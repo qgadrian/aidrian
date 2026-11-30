@@ -32,7 +32,8 @@
 //      and nothing is owed. A waiver above low through an accepted residual, on any pass record, keeps it off too, also
 //      after the waiver ends, until a listing holds the finding as fixed, or until the body no longer lists it and a pass
 //      of exactly the head carries it as ended, having weighed it again (settled.mjs heldWaiver, bodyAccepts): the gate then
-//      reads the body through the forge, at the head, once.
+//      reads the body through the forge, at the head, once. So does a fix_now finding above low that a residual line of the
+//      body accepted, while the record holds it accepted (findings.mjs bodyAcceptedAboveLow).
 //      `round_limit` on exactly the head counts in place of `received` only with a judge's `waive` verdict that stands for
 //      that head under the unattended waiver (lib/review/waiver-stand.mjs waivedReview): the team's
 //      `github.unattendedWaiver.allow` on both branches, read with the policies above, and this machine's switch; every
@@ -96,7 +97,7 @@ import { configPathIn, foldPath, isGuardedPath, isPluginRepository, isPolicyPath
 import { hostOf } from './remotes.mjs';
 import { feedbackOwed } from './pr-product-feedback.mjs';
 import { prNumber, repoName } from './review-gate.mjs';
-import { isFindingId } from './review/findings.mjs';
+import { bodyAcceptedAboveLow, isFindingId } from './review/findings.mjs';
 import { detectHost, sessionIdentity } from './hosts/index.mjs';
 import { readHumanSignoffs, trustVerdict } from './review/merge-trust.mjs';
 import { closingContextOf, closingTextsProblem, forgeClosingProblem, markOnce } from './closing-words.mjs';
@@ -585,7 +586,9 @@ export function changesRequested({ reviewDecision, latestReviews }) {
 // A finding above low that an accepted residual waived is the author's word on a reviewer's finding, so the merge waits
 // for the Human, whatever the review's outcome, and after the waiver ends, until a listing holds the finding as fixed, or,
 // with `accepts` (settled.mjs bodyAccepts over the pull request's body at `head`), until the body no longer lists it and a
-// pass of `head` re-weighed it (settled.mjs heldWaiver). `accepts` may throw, and its throw goes to the caller.
+// pass of `head` re-weighed it (settled.mjs heldWaiver). `accepts` may throw, and its throw goes to the caller. A fix_now
+// finding above low that a residual line of the body accepted (findings.mjs bodyAcceptedAboveLow) holds it the same way,
+// while the record holds it accepted.
 export function reviewProblem(state, head, unreviewed = {}, { accepts = null } = {}) {
   if (!state) return 'this machine holds no review record for it: run `aidrian pr review`';
   const owing = owed(state);
@@ -598,6 +601,8 @@ export function reviewProblem(state, head, unreviewed = {}, { accepts = null } =
     const why = noneNeededProblem(outcome, unreviewed);
     if (why) return `${status}, and ${why}, so the merge waits for the Human`;
   } else if (outcome.status !== 'received') return status;
+  const accepted = bodyAcceptedAboveLow(state);
+  if (accepted) return `a residual line of the body accepted ${isFindingId(accepted.id) ? `finding ${accepted.id}` : 'a finding with no id'}, a fix_now finding of ${accepted.severity} severity, so the merge waits for the Human`;
   const waived = heldWaiver(state, { head, accepts });
   if (!waived) return null;
   // A record without the residual's text names the finding by its id.

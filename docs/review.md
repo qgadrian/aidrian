@@ -705,6 +705,21 @@ A finding may add `"cites"`, the written project rule it breaks, which turns a `
 ([Reviewers](#reviewers)). A finding that reports a `priorFindings` entry again sets `id` to that entry's id; the engine
 checks it ([Finding ids](#finding-ids)), and a mint mark in the file is never read.
 
+A `fix_now` finding recorded `accepted` stops blocking only while the pull request body accepts it too.
+Every step of `aidrian pr review` reads the body before it reads any result, and marks such a finding `accepted_by: "residual"`
+while an item of the Accepted residuals section (`github.pullRequest.residuals.section`) names it, every item read.
+An item names it as an [anchored residual](#reviewers) names a raised finding: `<title>: <why>`, or `<title> (<file>): <why>`.
+The step takes the mark off once no item names it, and the finding blocks again.
+Only a finding of `medium` or `low` severity with no security mark, on a pull request from inside the team, takes the mark.
+A `high` or `critical` finding, one flagged `security`, and a twin of a security finding never do, nor does a `needs_axis`
+one, which is classified first. The mark comes from the step alone: a findings file, a reviewer's output, or a posted copy
+cannot give it, and the blocking test checks severity and security again whatever the record says.
+The summary's findings table shows such a finding as `accepted by a residual line of the body`.
+While the record holds a `medium` one accepted that way, `aidrian pr auto-merge` refuses, and the merge waits for the Human,
+as for a [waiver above low](#reviewers). Among an exec pass's settled findings it is no direct acceptance: its body line
+settles a repeat as an anchor, only while the body lists it. `aidrian pr attest` reads no body, so the `open` count it
+prints still holds the finding, until the next step.
+
 Each finding then has an outcome in the finding index: `open`; `fixed`, when a pass lists it as fixed; `accepted`, when
 it is accepted and no longer blocks, or repeated as already ruled; or `not_reported`, when the pass it is listed to
 returns a result for the head without it. Only `aidrian pr attest` closes a finding as fixed: a finding left out is

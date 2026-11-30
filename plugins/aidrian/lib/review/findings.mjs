@@ -11,8 +11,9 @@ import { isObject } from '../fs.mjs';
 import { decideDisposition, loadTable } from '../finding-disposition.mjs';
 
 export const FINDING_STATES = Object.freeze(['open', 'fixed', 'accepted']);
-// The dispositions an accepted finding may close with. fix_now never closes until it is fixed, and a finding with
-// no axes, or words the table does not know, stays open until it is classified.
+// The dispositions an accepted finding may close with. fix_now never closes until it is fixed, unless a residual line of
+// the pull request body accepts it (BODY_ACCEPTED), and a finding with no axes, or words the table does not know, stays
+// open until it is classified.
 const ACCEPTABLE = new Set(['accepted_residual', 'acceptable_as_is', 'drop_unless_cited']);
 export const ACCEPTABLE_DISPOSITIONS = Object.freeze([...ACCEPTABLE]);
 export const MAX_FINDINGS = 200;
@@ -77,12 +78,25 @@ export function settledMatch(finding, value, settled) {
   return { entry: null, note: `names an accepted residual, which settles only a ${RESIDUAL_CAP} finding ${quoted}` };
 }
 
+// The `accepted_by` of a fix_now finding a reviewer recorded as accepted that a residual line of the pull request body
+// names: only the review step sets it, from the body it reads (settled.mjs acceptByBody), and clears it once the body
+// drops the line. A findings file or a reviewer's output never gives it.
+export const BODY_ACCEPTED = 'residual';
+
+// Whether a finding is one a body's residual line may accept: recorded as accepted by its reviewer, rated fix_now by the
+// table, of a severity the table knows at PRIOR_CAP at most, and no security finding, by its mark or by a critical or
+// high severity. A finding with no axes yet (needs_axis) is classified first; a high, critical, or security one is fixed.
+export const bodyAcceptable = (finding) => isObject(finding) && finding.state === 'accepted' && finding.disposition === 'fix_now'
+  && severityOf(finding.severity) !== null && noHigher(finding.severity, PRIOR_CAP) && !securitySeverity(finding.severity) && !flagged(finding.security);
+
 // Whether one classified finding still blocks its pass: open and not acceptable as-is, or accepted with a disposition
-// that cannot be accepted. One that repeats a settled finding never does: `already_ruled` survives parseFindings only
-// when it names an entry of the settled list and the finding's own disposition can be accepted (ruling).
+// that cannot be accepted, unless the step found a residual line of the body that accepts it (BODY_ACCEPTED). One that
+// repeats a settled finding never does: `already_ruled` survives parseFindings only when it names an entry of the
+// settled list and the finding's own disposition can be accepted (ruling).
 export function blocks(finding) {
   if (typeof finding.already_ruled === 'string' && finding.already_ruled.trim() !== '') return false;
   if (finding.state === 'fixed') return false;
+  if (finding.accepted_by === BODY_ACCEPTED && bodyAcceptable(finding)) return false;
   if (!ACCEPTABLE.has(finding.disposition)) return true;
   return finding.state === 'open' && finding.disposition !== 'acceptable_as_is';
 }
@@ -293,6 +307,13 @@ export function recordedFindings(state) {
   const rounds = listOf(state?.rounds).filter(isObject).flatMap((round) => listOf(round.findings));
   const index = Object.values(isObject(state?.index) ? state.index : {});
   return [...passes, ...rounds, ...index].filter(isObject);
+}
+
+// The first finding the record holds as accepted by a residual line of the body (BODY_ACCEPTED) above low severity, or
+// null: the author's word on a fix_now a reviewer raised, so `aidrian pr auto-merge` waits for the Human while it stands.
+// Read from every pass's lists and the finding index, so a finding stored without an id holds too.
+export function bodyAcceptedAboveLow(state) {
+  return recordedFindings(state).find((finding) => finding.state === 'accepted' && finding.accepted_by === BODY_ACCEPTED && severityOf(finding.severity) !== 'low') ?? null;
 }
 
 // Stores the security mark on every finding `state` holds that is marked, critical or high, or a twin of one, in every

@@ -727,7 +727,7 @@ test('itemState applies the table: what counts for each kind, and who may give i
   assert.equal(state('defect', by('fix-now', null), { status: 'confirmed', head: HEAD }), 'not_rechecked');
 });
 
-test('answer enforces the table: a choice takes only the Human, a minor refuses a session answer but defer, and decided alone stays owed', (t) => {
+test('answer enforces the table: a choice takes only the Human, a minor refuses a session answer but defer, and decided alone is refused as no answer', (t) => {
   const r = repo(t);
   const polish = finding('F2', 'A tiny polish item', { severity: 'polish' });
   const choice = finding('F3', 'A rule to decide', { owner: 'product-manager' });
@@ -743,18 +743,20 @@ test('answer enforces the table: a choice takes only the Human, a minor refuses 
   refused(['PF2', 'defer'], /reason/u);
   refused(['PF3', 'issue', '--issue', 'A-1'], /Human/u);
   refused(['PF3', 'decided', '--by', 'product-manager', '--reason', 'x'], /Human/u);
+  refused(['PF3', 'decided', '--by', 'human', '--reason', 'Keep the rule'], /decided is not final.*documented --doc/u);
   refused(['PF3', 'bogus'], /decision must be/u);
   refused(['PF1', 'drop', '--by', 'human'], /drop needs --reason/u);
   refused(['PF9', 'fix-now'], /no item/u);
   assert.deepEqual(readTriage(r.audits).reports, {}, 'a refused answer records nothing');
   assert.equal(answer('PF2', 'defer', '--reason', 'next cycle').code, 0);
   assert.equal(answer('PF1', 'fix-now').code, 0);
-  assert.equal(answer('PF3', 'decided', '--by', 'human', '--reason', 'Keep the rule').code, 0);
   const owed = status(t, r).json.owed.map(({ id, state }) => [id, state]);
   assert.deepEqual(owed, [['PF1', 'not_rechecked'], ['PF3', 'unanswered']]);
   const triage = readTriage(r.audits).reports[REPORT];
   assert.deepEqual([triage.F2.decision, triage.F2.reason, triage.F2.by], ['defer', 'next cycle', null]);
-  assert.deepEqual([triage.F3.decision, triage.F3.by], ['decided', 'human']);
+  assert.equal(triage.F3, undefined, 'a decided that would answer nothing is not recorded');
+  assert.equal(answer('PF3', 'documented', '--by', 'human', '--doc', 'docs/rules.md#Known gaps').code, 0);
+  assert.deepEqual(status(t, r).json.owed.map(({ id }) => id), ['PF1'], 'the Human\'s final decision answers the choice');
   assert.ok(recordOf(r).items.every((item) => !('answer' in item)), 'nothing of a persona item\'s answer lands in the record');
 });
 
@@ -772,6 +774,20 @@ test('answer goes through allowedDecisions: a held item takes the Human\'s decis
   assert.ok(!/decided --by human/u.test(covered.err.join('\n')), 'covered is no question of a hold');
   assert.equal(run(t, r, ['answer', '7', 'PF1', 'decided', '--by', 'human', '--reason', 'Fix it']).code, 0);
   assert.equal(run(t, r, ['answer', '7', 'PF1', 'fix-now']).code, 0);
+});
+
+// A product-manager item holds no verdict, so decided can never release one there: answer took it with exit 0, and status
+// kept the choice owed, with nothing saying why.
+test('answer refuses decided on a product-manager choice, which it would leave owed, and takes the Human\'s final decision', (t) => {
+  const r = repo(t);
+  recorded(t, r, [], { extra: [{ source: 'product-manager', title: 'Which business an Owner of several gets in one email', kind: 'choice' }] });
+  const decided = run(t, r, ['answer', '7', 'PF1', 'decided', '--by', 'human', '--reason', 'One chosen business sets it', '--doc', 'docs/product/emails.md']);
+  assert.equal(decided.code, 3);
+  assert.match(decided.err.join('\n'), /nothing was recorded: decided is not final/u);
+  assert.equal(recordOf(r).items[0].answer, null, 'a refused answer records nothing');
+  assert.deepEqual(status(t, r).json.owed.map(({ id, state }) => [id, state]), [['PF1', 'unanswered']]);
+  assert.equal(run(t, r, ['answer', '7', 'PF1', 'documented', '--by', 'human', '--doc', 'docs/product/emails.md#Stable truths']).code, 0);
+  assert.equal(status(t, r).json.reason, 'nothing_open');
 });
 
 test('a product-manager item keeps its answer in the record', (t) => {

@@ -520,7 +520,14 @@ function openProblem(item, decision, entry) {
   return `${decision} is not open for ${JSON.stringify(item.title)} yet: the Human decides first, with decided --by human`;
 }
 
-// `answer`: the table, decisionProblem, and allowedDecisions, then, for a persona item, one decision in triage.json. Its
+// Why `decided` would answer nothing here, or null: it is not final (itemState), so it serves only to release a verdict
+// heldFor finds holding the item. Given anywhere else, exit 0 would read as an answer while `status` still owes the item.
+function notFinalProblem(item, decision, entry) {
+  if (decision !== 'decided' || heldFor(item, entry)) return null;
+  return `decided is not final, so ${JSON.stringify(item.title)} would stay owed: record the Human's final decision with --by human instead, such as documented --doc '<path#section>' when a doc now records it, issue --issue <key>, or defer --reason '<why>'`;
+}
+
+// `answer`: the table, decisionProblem, allowedDecisions, and decided only on a held item, then, for a persona item, one decision in triage.json. Its
 // time sets it apart from a decision the record found under the key, so the item can count again: it is after the item's
 // `adopted_at`, by a millisecond when the clock reads the same or earlier.
 function answer({ argv: [value, id, decision], values, project, forge, remotes, now }) {
@@ -533,7 +540,8 @@ function answer({ argv: [value, id, decision], values, project, forge, remotes, 
   const adopted = Date.parse(item.adopted_at ?? '');
   const at = new Date(Math.max(now().getTime(), Number.isNaN(adopted) ? 0 : adopted + 1)).toISOString();
   const entry = { decision, issue: values.issue ?? null, url: values.url ?? null, reason: values.reason ?? null, doc: values.doc ?? null, by: values.by ?? null, date: today(), at };
-  const problem = decisionProblem(entry) ?? openProblem(item, decision, decisionOf(item, triage)) ?? tableProblem(item, entry);
+  const current = decisionOf(item, triage);
+  const problem = decisionProblem(entry) ?? openProblem(item, decision, current) ?? tableProblem(item, entry) ?? notFinalProblem(item, decision, current);
   if (problem) throw new Error(`nothing was recorded: ${problem}`);
   if (item.source === PERSONA) {
     const [, report, findingId] = AUDIT_KEY.exec(item.audit_key);

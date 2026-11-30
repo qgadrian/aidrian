@@ -13,7 +13,7 @@ import { recordFindings } from '../plugins/aidrian/lib/review/findings.mjs';
 import { escapeLines, gitPaths, postedCopy, textChecker, untextedBlocking } from '../plugins/aidrian/lib/review/publish.mjs';
 import { recordPass } from '../plugins/aidrian/lib/review/record.mjs';
 import {
-  BODY_LIMIT, clip, emptyState, HELD_LINE, heldMessage, heldRevision, prunePasses, publishState, readLocalState, readRecord, refreshSummary, stateFromComment, summaryBody, writeLocalState,
+  BODY_LIMIT, clip, emptyState, HELD_LINE, heldMessage, heldRevision, prunePasses, publishState, readLocalState, readRecord, recordFile, refreshSummary, stateFromComment, summaryBody, writeLocalState,
 } from '../plugins/aidrian/lib/review/state.mjs';
 
 import { FACT_READS, factReads, READING_MARK, tally } from './git-call-log.mjs';
@@ -658,6 +658,54 @@ test('a machine that adopts a copy ties its own closed high finding`s twin, and 
   const [twin] = next.passes['engine:codex-local'].list;
   assert.deepEqual([twin.id, twin.security, twin.file, twin.line], ['R2-2', true, undefined, undefined], 'the mark is stored and posted, and the place withheld');
   assert.equal(readLocalState(project, 7).passes['engine:codex-local'].list[0].security, true, 'stored in the local record');
+});
+
+test('a read that merges an old-name record holding a security twin ties the twin, and the body-accepted finding blocks', (t) => {
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-absorb-')));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(path.join(dir, '.aidrian'));
+  writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1, state: { dir: 'state' } }));
+  const project = projectAt(dir);
+  const head = 'c'.repeat(40);
+  const tile = { title: 'Tiles below the touch target', file: 'src/app.js', severity: 'medium', likelihood: 'routine', affects: 'operators', cost: 'bounded', disposition: 'fix_now' };
+  // The repository's own file: a medium fix_now a residual line of the body accepted.
+  const ux = { head, reviewer: 'codex-local', itemized: true, findings: 1, open: 0, list: [{ id: 'R1-1', mint: '00000001', ...tile, state: 'accepted', accepted_by: 'residual' }] };
+  writeLocalState(project, { ...emptyState(7, 'o/r'), idCounter: 2, rounds: [{ head, at: ISO }], passes: { 'agent:ux': ux } }, { repo: 'o/r' });
+  const own = readLocalState(project, 7, 'o/r');
+  assert.deepEqual([own.passes['agent:ux'].open, own.passes['agent:ux'].list[0].security], [0, undefined], 'alone, nothing marks it');
+  // A newer record under the old name, which a session on an older plugin wrote, holding its security twin.
+  const twin = { id: 'R1-2', mint: '00000002', ...tile, state: 'fixed', security: true };
+  const old = { ...own, revision: own.revision + 4, passes: { ...own.passes, 'agent:security': { head, reviewer: 'security-reviewer', itemized: true, findings: 1, open: 0, list: [twin] } } };
+  writeFileSync(recordFile(project, 7, null), `${JSON.stringify(old, null, 2)}\n`);
+  const merged = readLocalState(project, 7, 'o/r');
+  assert.ok(merged.passes['agent:security'], 'the reader merged the old-name record');
+  const [finding] = merged.passes['agent:ux'].list;
+  assert.deepEqual([finding.security, finding.accepted_by, merged.passes['agent:ux'].open], [true, 'residual', 1], 'the twin takes the mark on the read, and the finding blocks');
+  assert.equal(merged.index['R1-1'].state, 'open', 'its index entry is open');
+});
+
+test('a merged read gives a finding a pass lists as fixed no index entry, so the attest after it closes the entry with its range', (t) => {
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-absorb-range-')));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(path.join(dir, '.aidrian'));
+  writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1, state: { dir: 'state' } }));
+  const project = projectAt(dir);
+  const [base, head] = ['a'.repeat(40), 'c'.repeat(40)];
+  const ux = { head, reviewer: 'codex-local', itemized: true, findings: 0, open: 0, list: [] };
+  const planNote = { head, base, current: ['agent:ux', 'agent:fix'], passes: {} };
+  writeLocalState(project, { ...emptyState(7, 'o/r'), idCounter: 2, rounds: [{ head, at: ISO }], planNote, passes: { 'agent:ux': ux } }, { repo: 'o/r' });
+  const own = readLocalState(project, 7, 'o/r');
+  // A newer record under the old name, which a session on an older plugin wrote, with a pass that lists a finding as
+  // fixed and no index entry for it.
+  const fixed = { id: 'R1-2', mint: '00000002', title: 'Refund total unchecked', file: 'src/app.js', severity: 'high', disposition: 'fix_now', state: 'fixed' };
+  const old = { ...own, revision: own.revision + 4, passes: { ...own.passes, 'agent:fix': { head, reviewer: 'codex-local', itemized: true, findings: 1, open: 0, list: [fixed] } } };
+  writeFileSync(recordFile(project, 7, null), `${JSON.stringify(old, null, 2)}\n`);
+  const merged = readLocalState(project, 7, 'o/r');
+  assert.ok(merged.passes['agent:fix'], 'the reader merged the old-name record');
+  assert.equal(merged.index['R1-2'], undefined, 'the read writes no index entry, which would have no range');
+  recordPass(project, { pr: 7, repo: 'o/r', pass: 'agent:ux', head, reviewer: 'codex-local', findings: 0, fixed: 0 });
+  const entry = readLocalState(project, 7, 'o/r').index['R1-2'];
+  assert.deepEqual([entry?.state, entry?.closed_in], ['fixed', { from: base, to: head }], 'the attest closes it with the range from the plan note\'s base');
 });
 
 test('the record with 200 itemized findings in one pass, each with an id and a full body, fits the comment or is held, on a private repository', () => {

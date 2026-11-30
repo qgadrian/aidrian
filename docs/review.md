@@ -367,7 +367,13 @@ their merge: the newer of the two, with every Human entry of the other (sign-off
 its owed entries, and the higher id counter. Each merged list ends in time order, so an older waive the other copy holds
 lands before a newer refuse, and the refuse still stands. A stage sign-off travels with its quota stop's choice: a signed or chosen stop
 only the other holds is added, the later choice of a stop both hold wins with its own sign-off, and a stop the newer one
-recorded again on that head, or let go as older than the latest ten, stays gone. The next write keeps that merge, past the old file's revision, before it removes
+recorded again on that head, or let go as older than the latest ten, stays gone.
+The merge is normalized as a write is: a security finding of one copy marks its twins in the other, and a body acceptance
+that mark ends blocks again, before any reader judges the record.
+It gives no finding a new index entry: a later write does.
+An attest's write, or a step's once a stage of its plan completes, names the range that closes a fixed finding;
+any other write closes the entry with no range, which only its display reads.
+The next write keeps that merge, past the old file's revision, before it removes
 the old file. A newer copy of the same review on the pull request, built by a writer that never read this machine's record,
 such as that older session, keeps every Human entry this machine holds and the copy lacks, since nothing takes one back.
 A review that started over, on another first round, keeps none of the earlier review's entries.
@@ -717,9 +723,19 @@ cannot give it, and the blocking test checks severity and security again whateve
 The summary's findings table shows such a finding as `accepted by a residual line of the body`.
 While the record holds a `medium` one accepted that way, `aidrian pr auto-merge` refuses, and the merge waits for the Human,
 as for a [waiver above low](#reviewers), and no judge's waiver at the round cap stands.
-A `low` one lets auto-merge through only while the body at the head, which the gate reads once, still names it:
-a line dropped after the step keeps the merge off until the next step.
-Only the pass results hold the mark: a finding a later result leaves out loses it, in the finding index too. Among an exec pass's settled findings it is no direct acceptance: its body line
+A `low` one lets auto-merge through, waived at the cap or not, only while the body at the head, which the gate reads once,
+still names it: a line dropped after the step keeps the merge off until the next step.
+A security mark a twin brings later makes the finding block on the write that brings it: the pass's `open` count follows,
+and its index entry opens.
+The mark stays until the next step takes it off, so on a write outside a step, such as `aidrian pr attest`,
+auto-merge and a judge's waiver at the round cap keep holding the finding.
+An attest that raises the count notes a finished outcome as `incomplete` (**An attest after a finished review** below).
+Any other write leaves the outcome as it was, but the raised count stays after the mark comes off,
+so a clean merge from the base branch after it carries no review (**Merge from the base branch** in [Rounds](#rounds)).
+Only the pass results hold the mark: a finding a later result leaves out loses it in the finding index too, and opens
+again there.
+On a reviewed head the omission check closes it as `not_reported`; on a head a clean merge carries, it stays open until
+the omission check of a reviewed step closes it. Among an exec pass's settled findings it is no direct acceptance: its body line
 settles a repeat as an anchor, only while the body lists it. `aidrian pr attest` reads no body, so the `open` count it
 prints still holds the finding, until the next step.
 
@@ -728,6 +744,13 @@ it is accepted and no longer blocks, or repeated as already ruled; or `not_repor
 returns a result for the head without it. Only `aidrian pr attest` closes a finding as fixed: a finding left out is
 never read as fixed. Flow results gate the review step; they are not a merge gate by themselves, so protect the branch
 with the checks the review posts.
+
+**An attest after a finished review.** A `received` or `none_needed` outcome holds no pass of its plan with a finding
+open, and `aidrian pr auto-merge` and the [merge guard](hooks.md#merge-guard) trust it without reading a count.
+An `aidrian pr attest` after it that leaves a pass of the noted plan with `open` above 0 notes the outcome as
+`incomplete` on the head it covered, with a reason that says to run `aidrian pr review` again.
+That pass is the attested one, or another whose count a security twin raised; a record with no plan note reads every pass.
+Both gates then refuse the head until the next step judges it again.
 
 ## Paths
 
@@ -1044,7 +1067,14 @@ nothing. A flow's required checks are read for that commit too.
 **Merge from the base branch.** A head is a clean merge from the base branch when all four hold: it is a two-parent
 merge commit; its first parent is the head of the last `received` outcome; its other parent is an ancestor of the
 base branch tip; and git's own merge of the two parents (`git merge-tree --write-tree`) has no conflict and gives the
-merge commit's tree exactly. A clean merge dispatches no reviewer and opens no round: the step records `received` on
+merge commit's tree exactly. A clean merge dispatches no reviewer and opens no round, unless a pass holds a finding that
+blocks once the body is read again. That is a `fix_now` finding the body no longer names, which a residual line accepted
+([Findings one by one](#findings-one-by-one)), or one a write after the outcome opened without judging it again:
+an attest whose security twin ended a body acceptance, or a pass attested with a finding that blocks.
+A pass of the reviewed head's plan with `open` above 0 refuses the carry; a record with no plan note reads every pass.
+A pass the plan left out never runs and blocks no outcome, so its count refuses no carry either.
+The merge is then reviewed as any other head is, so the pass that lists the finding runs again and the plan's reasons
+say why, while the other passes' results are reused within the pull request's own files. Otherwise the step records `received` on
 the merge head, with `carried_from` naming the head whose review it carries and `carried_base` the base commit it
 merged in, and publishes the record, so the [merge guard](hooks.md#merge-guard) and `aidrian pr auto-merge` read a
 finished review on that head. The summary comment shows it under **Carried review**: the merge head, the base commit,

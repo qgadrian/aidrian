@@ -11,7 +11,7 @@ import { closingRange, readReading } from './dispatch.mjs';
 import { recordHumanSignoff } from './signoff-store.mjs';
 import { gitPaths } from './publish.mjs';
 import * as quota from './quota.mjs';
-import { heldMessage, otherRecordMessage, otherRecordRepo, readRecord, sameCommit, writeLocalState } from './state.mjs';
+import { FINISHED, heldMessage, noteOutcome, otherRecordMessage, otherRecordRepo, readRecord, sameCommit, writeLocalState } from './state.mjs';
 
 const SHA_FULL = /^[0-9a-f]{40}$/iu;
 
@@ -89,8 +89,27 @@ function writePass(project, { pr, repo, pass, head, reviewer, findings, fixed, a
     mint, securityPass: note?.security === true, paths: gitPaths(project.root).at(head), listed: Array.isArray(note?.listed) ? note.listed : null,
     plan: notedPlan(state), stage: note?.stage ?? null, range: closingRange(project.root, base),
   });
+  reopenOutcome(state);
   writeLocalState(project, state, { repo });
   return recorded;
+}
+
+// A finished outcome (`received`, `none_needed`) holds no pass of its plan with a finding open, and auto-merge
+// (pr-auto-merge.mjs reviewProblem) and the merge guard (rules/github/merge-review.mjs) trust it without reading a count.
+// An attest after it that leaves a pass of the noted plan (findings.mjs notedPlan; every pass without a note) with `open`
+// above 0, its own pass or another whose count a security twin raised (findings.mjs holdUnacceptable), notes the outcome
+// as `incomplete` on the head it covered, so both wait until the next step judges that head again.
+// Known limit: two attests at once after a finished review can write a stale `received` back over this, as a write
+// takes in another's passes, not its outcome (state.mjs takeRecorded).
+function reopenOutcome(state) {
+  const outcome = isObject(state.outcome) ? state.outcome : null;
+  if (!outcome || !FINISHED.has(outcome.status) || typeof outcome.head !== 'string') return;
+  const passes = isObject(state.passes) ? state.passes : {};
+  const ids = notedPlan(state)?.map((pass) => pass.id) ?? Object.keys(passes);
+  const holding = ids.filter((id) => passes[id]?.open > 0);
+  if (!holding.length) return;
+  const reason = `${holding.join(', ')} ${holding.length === 1 ? 'holds a finding' : 'hold findings'} that block${holding.length === 1 ? 's' : ''}, recorded after the review of ${outcome.head.slice(0, 7)} finished: run \`aidrian pr review\` again`;
+  noteOutcome(state, { status: 'incomplete', head: outcome.head, reason });
 }
 
 // `aidrian pr signoff <PR> --flow <id> --head <sha>`: the Human's sign-off of a flow on a head. An audit entry, not

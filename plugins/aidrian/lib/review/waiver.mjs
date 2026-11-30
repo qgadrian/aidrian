@@ -52,7 +52,7 @@ import { mayFollowTeamDefault } from '../project.mjs';
 import { hostOf } from '../remotes.mjs';
 import { forgeRepo, repoName } from '../review-gate.mjs';
 import { localRefSolo, viewSolo } from '../solo.mjs';
-import { bodyAcceptedAboveLow, isFindingId, noHigher, severityOf } from './findings.mjs';
+import { bodyAcceptedHeld, isFindingId, noHigher, severityOf } from './findings.mjs';
 import { boundedReads, holdToBase } from './in-force.mjs';
 import { botProblem, flowsFloor, readHumanSignoffs, recordedFlows, signoffProblem, unsignedFlows } from './merge-trust.mjs';
 import { postContext, readReading } from './dispatch.mjs';
@@ -180,11 +180,11 @@ export function judgeProblem({ project, config, state, entry }) {
 // findings.mjs tieTwins does for critical, high, and their twins, from a security pass, or the security reviewer's).
 // The finding index is read too: every open entry meets the same rules, its stage from the entry or the plan note.
 // An accepted residual above low on any pass record (settled.mjs heldWaiver) refuses as well, and so does a fix_now
-// finding above low that a residual line of the body accepted (findings.mjs bodyAcceptedAboveLow), which no open count
-// shows. The Human's sign-offs are signoffOwed's.
+// finding above low, or marked security since, that a residual line of the body accepted (findings.mjs
+// bodyAcceptedHeld), which no open count shows. The Human's sign-offs are signoffOwed's.
 export function capProblem(state, head) {
   if (heldWaiver(state)) return 'an accepted residual waived a finding above low severity, and only the Human lets that merge';
-  if (bodyAcceptedAboveLow(state)) return 'a residual line of the body accepted a fix_now finding above low severity, and only the Human lets that merge';
+  if (bodyAcceptedHeld(state)) return 'a residual line of the body accepted a fix_now finding above low severity or marked security, and only the Human lets that merge';
   const cause = state?.outcome?.cap;
   if (!isObject(cause) || typeof cause.head !== 'string' || !sameCommit(cause.head, head)) {
     return 'the record keeps no cause of the round cap on this head, as a record from an older plugin, so what stopped the review cannot be told';

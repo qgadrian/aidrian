@@ -6,7 +6,7 @@ import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { auditNudge, readTriage, recordDecision, today } from '../plugins/aidrian/lib/audits.mjs';
+import { auditNudge, DECISION_NEEDS, decisionProblem, DECISIONS, readTriage, recordDecision, today } from '../plugins/aidrian/lib/audits.mjs';
 import { heldFolders, itemState } from '../plugins/aidrian/lib/feedback-record.mjs';
 import { createGithubForge } from '../plugins/aidrian/lib/forges/github.mjs';
 import { accessTerms, deriveKind, HUMAN_ACTIONS, issueRefusal, neutralized, refusalContext, refusedKind, runProductFeedback } from '../plugins/aidrian/lib/pr-product-feedback.mjs';
@@ -201,7 +201,8 @@ test('status owes not run, unanswered, and not re-checked with exit 2; the JSON 
   assert.equal(run(t, r, ['answer', '7', 'PF1', 'fix-now']).code, 0);
   const notRechecked = status(t, r);
   assert.deepEqual([notRechecked.code, notRechecked.json.reason, notRechecked.json.owed[0].state], [2, 'not_rechecked', 'not_rechecked']);
-  assert.match(notRechecked.json.owed[0].command, /^aidrian pr product-feedback recheck 7 PF1 confirmed\|reopened/u);
+  assert.equal(notRechecked.json.owed[0].command, 'aidrian pr product-feedback recheck 7 PF1 <outcome>');
+  assert.deepEqual(notRechecked.json.owed[0].outcomes, ['confirmed', 'reopened']);
 });
 
 test('status exits 3 on an error: a gh failure, an unparsable record, an unreadable triage record', (t) => {
@@ -727,7 +728,7 @@ test('itemState applies the table: what counts for each kind, and who may give i
   assert.equal(state('defect', by('fix-now', null), { status: 'confirmed', head: HEAD }), 'not_rechecked');
 });
 
-test('answer enforces the table: a choice takes only the Human, a minor refuses a session answer but defer, and decided alone stays owed', (t) => {
+test('answer enforces the table: a choice takes only the Human, a minor refuses a session answer but defer, and decided alone is refused as no answer', (t) => {
   const r = repo(t);
   const polish = finding('F2', 'A tiny polish item', { severity: 'polish' });
   const choice = finding('F3', 'A rule to decide', { owner: 'product-manager' });
@@ -743,18 +744,22 @@ test('answer enforces the table: a choice takes only the Human, a minor refuses 
   refused(['PF2', 'defer'], /reason/u);
   refused(['PF3', 'issue', '--issue', 'A-1'], /Human/u);
   refused(['PF3', 'decided', '--by', 'product-manager', '--reason', 'x'], /Human/u);
+  refused(['PF3', 'decided'], /decided is not final/u);
+  refused(['PF3', 'decided', '--by', 'product-manager', '--reason', 'x'], /decided is not final/u);
+  refused(['PF3', 'decided', '--by', 'human', '--reason', 'Keep the rule'], /decided is not final.*documented --doc/u);
   refused(['PF3', 'bogus'], /decision must be/u);
   refused(['PF1', 'drop', '--by', 'human'], /drop needs --reason/u);
   refused(['PF9', 'fix-now'], /no item/u);
   assert.deepEqual(readTriage(r.audits).reports, {}, 'a refused answer records nothing');
   assert.equal(answer('PF2', 'defer', '--reason', 'next cycle').code, 0);
   assert.equal(answer('PF1', 'fix-now').code, 0);
-  assert.equal(answer('PF3', 'decided', '--by', 'human', '--reason', 'Keep the rule').code, 0);
   const owed = status(t, r).json.owed.map(({ id, state }) => [id, state]);
   assert.deepEqual(owed, [['PF1', 'not_rechecked'], ['PF3', 'unanswered']]);
   const triage = readTriage(r.audits).reports[REPORT];
   assert.deepEqual([triage.F2.decision, triage.F2.reason, triage.F2.by], ['defer', 'next cycle', null]);
-  assert.deepEqual([triage.F3.decision, triage.F3.by], ['decided', 'human']);
+  assert.equal(triage.F3, undefined, 'a decided that would answer nothing is not recorded');
+  assert.equal(answer('PF3', 'documented', '--by', 'human', '--doc', 'docs/rules.md#Known gaps').code, 0);
+  assert.deepEqual(status(t, r).json.owed.map(({ id }) => id), ['PF1'], 'the Human\'s final decision answers the choice');
   assert.ok(recordOf(r).items.every((item) => !('answer' in item)), 'nothing of a persona item\'s answer lands in the record');
 });
 
@@ -772,6 +777,55 @@ test('answer goes through allowedDecisions: a held item takes the Human\'s decis
   assert.ok(!/decided --by human/u.test(covered.err.join('\n')), 'covered is no question of a hold');
   assert.equal(run(t, r, ['answer', '7', 'PF1', 'decided', '--by', 'human', '--reason', 'Fix it']).code, 0);
   assert.equal(run(t, r, ['answer', '7', 'PF1', 'fix-now']).code, 0);
+});
+
+// Two answers at once: the first reads the hold, then another releases it and records the Human's final decision before
+// the first writes. Checked against its first read, the first replaced that final decision with decided, and the item was
+// owed again. The `now` seam runs between the first read and the write, so it stands in for the other invocation.
+test('answer checks a decided against the decision read under the write lock, so a final decision given meanwhile stands', (t) => {
+  const r = repo(t);
+  recorded(t, r, [finding('F1', 'Something is broken')]);
+  decide(r, REPORT, 'F1', { verdict: { value: 'silent', by: 'product-manager', reason: 'searched' } });
+  let meanwhile = false;
+  const now = () => {
+    if (!meanwhile) {
+      meanwhile = true;
+      const at = new Date(Date.now() + 1000).toISOString();
+      decide(r, REPORT, 'F1', { decision: 'decided', by: 'human', reason: 'Fix it', at });
+      decide(r, REPORT, 'F1', { decision: 'documented', by: 'human', doc: 'docs/rules.md#Known gaps', at: new Date(Date.now() + 2000).toISOString() });
+    }
+    return new Date();
+  };
+  const late = run(t, r, ['answer', '7', 'PF1', 'decided', '--by', 'human', '--reason', 'Keep it'], {}, { now });
+  assert.ok(meanwhile, 'the other answer ran between the first read and the write');
+  assert.equal(late.code, 3, late.out.join('\n'));
+  assert.match(late.err.join('\n'), /nothing was recorded: decided is not final/u);
+  assert.deepEqual([readTriage(r.audits).reports[REPORT].F1.decision, readTriage(r.audits).reports[REPORT].F1.doc], ['documented', 'docs/rules.md#Known gaps'], 'the final decision stands');
+  assert.equal(status(t, r).json.reason, 'nothing_open');
+});
+
+test('DECISION_NEEDS names exactly the decisions decisionProblem refuses with nothing beside them', () => {
+  for (const decision of DECISIONS) {
+    const bare = decisionProblem({ decision, by: 'human' });
+    assert.equal(Boolean(bare), decision in DECISION_NEEDS, `${decision}: ${bare}`);
+    if (!(decision in DECISION_NEEDS)) continue;
+    const given = { issue: { issue: 'ABC-1' }, duplicate: { url: 'https://example.com/1' }, documented: { doc: 'docs/rules.md#Known gaps' } }[decision] ?? { reason: 'why' };
+    assert.equal(decisionProblem({ decision, by: 'human', ...given }), null, `${decision} with what DECISION_NEEDS names`);
+  }
+});
+
+// A product-manager item holds no verdict, so decided can never release one there: answer took it with exit 0, and status
+// kept the choice owed, with nothing saying why.
+test('answer refuses decided on a product-manager choice, which it would leave owed, and takes the Human\'s final decision', (t) => {
+  const r = repo(t);
+  recorded(t, r, [], { extra: [{ source: 'product-manager', title: 'Which business an Owner of several gets in one email', kind: 'choice' }] });
+  const decided = run(t, r, ['answer', '7', 'PF1', 'decided', '--by', 'human', '--reason', 'One chosen business sets it', '--doc', 'docs/product/emails.md']);
+  assert.equal(decided.code, 3);
+  assert.match(decided.err.join('\n'), /nothing was recorded: decided is not final/u);
+  assert.equal(recordOf(r).items[0].answer, null, 'a refused answer records nothing');
+  assert.deepEqual(status(t, r).json.owed.map(({ id, state }) => [id, state]), [['PF1', 'unanswered']]);
+  assert.equal(run(t, r, ['answer', '7', 'PF1', 'documented', '--by', 'human', '--doc', 'docs/product/emails.md#Stable truths']).code, 0);
+  assert.equal(status(t, r).json.reason, 'nothing_open');
 });
 
 test('a product-manager item keeps its answer in the record', (t) => {
@@ -1444,12 +1498,39 @@ test('items lists every item and where it stands, whatever auto says, and no rec
     ['PF2', 'choice', 'persona', 'unanswered', null, HEAD],
     ['PF3', 'minor', 'product-manager', 'unanswered', null, HEAD],
   ]);
-  assert.equal(json.items[0].command, 'aidrian pr product-feedback recheck 7 PF1 confirmed|reopened');
-  assert.match(json.items[1].command, /answer 7 PF2 <decision> --by human/u);
+  // A fix's re-check command holds a placeholder too, and its two outcomes are listed apart.
+  assert.equal(json.items[0].command, 'aidrian pr product-feedback recheck 7 PF1 <outcome>');
+  assert.deepEqual([json.items[0].outcomes, json.items[1].outcomes, json.items[2].outcomes], [['confirmed', 'reopened'], null, null]);
+  assert.ok(json.items.every(({ command }) => !command.includes('|')), 'no command joins its values with |, which a shell runs as a pipeline');
+  // A choice's command holds a placeholder, which a shell never runs as a pipeline, and its final decisions are listed
+  // apart, each with what it needs, never decided.
+  assert.equal(json.items[1].command, 'aidrian pr product-feedback answer 7 PF2 <decision> --by human');
+  assert.deepEqual(json.items[1].decisions, [
+    { decision: 'issue', needs: '--issue <key> or --url <url>' },
+    { decision: 'fix-now', needs: null },
+    { decision: 'duplicate', needs: '--issue <key> or --url <url>' },
+    { decision: 'drop', needs: "--reason '<why>'" },
+    { decision: 'defer', needs: null },
+    { decision: 'documented', needs: "--doc '<path#section>'" },
+  ]);
+  assert.deepEqual([json.items[0].decisions, json.items[2].decisions], [null, null], 'only a choice lists decisions');
+  const owedText = run(t, r, ['status', '7'], { ...later, files: { [MAIN_FILE]: configText() } }).out;
+  assert.ok(owedText.includes("  <decision>: issue (--issue <key> or --url <url>), fix-now, duplicate (--issue <key> or --url <url>), drop (--reason '<why>'), defer, documented (--doc '<path#section>')"), owedText.join('\n'));
+  assert.ok(owedText.includes('  <outcome>: confirmed, reopened'), owedText.join('\n'));
+  // The ready hold's deny names the same values beside each command, so a session that relays it asks for a decision's value.
+  const fake = fakeGh({ view: { headRefOid: LATER } });
+  const forge = (cwd, options) => createGithubForge({ ...options, cwd, run: (args) => fake.gh(args) });
+  const denied = readyCheck('gh pr ready 7', { cwd: r.dir, env: {}, now: () => 0, forge, unattendedMark: () => null }) ?? '';
+  assert.ok(denied.includes('"Something is broken": `aidrian pr product-feedback recheck 7 PF1 <outcome>`, with <outcome>: confirmed, reopened'), denied);
+  assert.ok(denied.includes("\"A rule to decide\": `aidrian pr product-feedback answer 7 PF2 <decision> --by human`, with <decision>: issue (--issue <key> or --url <url>), fix-now, duplicate (--issue <key> or --url <url>), drop (--reason '<why>'), defer, documented (--doc '<path#section>')"), denied);
   // The text output names each item by its title, for a person.
   const text = run(t, r, ['items', '7'], later);
   assert.deepEqual(text.out, ['- "Something is broken", defect: not_rechecked', '- "A rule to decide", choice: unanswered', '- "The guest is told nothing", minor: unanswered']);
   assert.equal(status(t, r, { ...later, files: { [MAIN_FILE]: configText({ auto: false }) } }).json.reason, 'off', 'items reads the record; status still says off');
+  // An answered item needs no command, and lists neither decisions nor outcomes, each null as the docs say.
+  assert.equal(run(t, r, ['answer', '7', 'PF3', 'defer', '--reason', 'later'], later).code, 0);
+  const answered = JSON.parse(run(t, r, ['items', '7', '--json'], later).out.join('\n')).items[2];
+  assert.deepEqual([answered.state, answered.command, answered.decisions, answered.outcomes], ['answered', null, null, null]);
 });
 
 test('items names the head the record was written at apart from the head now, and each re-check its own head', (t) => {

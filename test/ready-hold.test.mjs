@@ -500,7 +500,7 @@ test('a defect answered fix-now, fixed, and re-checked confirmed reaches ready; 
   assert.match(owedNow(dir).reason('gh pr ready 7') ?? '', /The absence list loses its filter on reload.*answer 7 PF1 fix-now/u);
   assert.equal(feedback(dir, HEAD, 'answer', URL7, 'PF1', 'fix-now'), 0);
   // The fix moves the head; until a re-check records it, the hold names the re-check.
-  assert.match(owedNow(dir, { head: LATER }).reason('gh pr ready 7') ?? '', /recheck 7 PF1 confirmed\|reopened/u);
+  assert.match(owedNow(dir, { head: LATER }).reason('gh pr ready 7') ?? '', /`aidrian pr product-feedback recheck 7 PF1 <outcome>`, with <outcome>: confirmed, reopened/u);
   assert.equal(feedback(dir, LATER, 'recheck', URL7, 'PF1', 'reopened'), 0);
   assert.match(owedNow(dir, { head: LATER }).reason('gh pr ready 7') ?? '', /still owed/u, 'reopened stays owed');
   assert.equal(feedback(dir, LATER, 'recheck', URL7, 'PF1', 'confirmed'), 0);

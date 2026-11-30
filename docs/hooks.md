@@ -922,7 +922,8 @@ and merges leaves the guard its own time. It decides in this order:
    [Bash rules](#bash-rules) describes, and a command that marks more than one pull request ready, whose deny says to run one
    `gh pr ready <n>` per command, since one deadline cannot check them all. The second also holds where git says maybe.
 5. Otherwise it runs `status` for each pull request the call marks, in its own process, at each project's root, and refuses
-   on exit 2, naming each owed item with the command that answers it. A bare number with no repository goes to `status` as it
+   on exit 2, naming each owed item with the command that answers it, and what the command's placeholder takes: each decision
+   of a choice with the value it needs, or a re-check's `confirmed` and `reopened`. A bare number with no repository goes to `status` as it
    is; any other target is viewed once with `gh pr view <target as written> [-R <value as written>]`, so every spelling gh
    reads, such as `http://`, `www.`, a URL's tail, `-R` as a URL or `git@`, is read as gh reads it, and with a URL `-R` is
    ignored as gh ignores it. `status` takes that view and asks for the pull request no more. Each literal graphql id is read

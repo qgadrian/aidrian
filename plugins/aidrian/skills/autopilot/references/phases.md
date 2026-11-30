@@ -110,8 +110,8 @@ Then:
    `aidrian pr checks <n>` says ready.
    Then run `aidrian pr product-feedback status <n>`, and the re-check when only that is owed, by that file's
    § Before `gh pr ready`. On exit 0, mark it ready with `gh pr ready <n>`.
-   Pending, failing, or any other exit: leave it a draft and say why. The report lists each owed item with its command,
-   and each open product choice as a Decision for the Human.
+   Pending, failing, or any other exit: leave it a draft and say why. The report lists each owed item with its command
+   and what its `decisions` or `outcomes` list, and each open product choice as a Decision for the Human.
    In a project run's issue session, run no re-check: on exit 2, the draft stays, and the result and the body line are
    that file's § Before `gh pr ready`.
    After `gh pr ready`, push nothing more: a later finding belongs in a new pull request.

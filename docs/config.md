@@ -805,6 +805,12 @@ aidrian pr product-feedback diff <PR>
 `items` lists every item of the record and where it stands, whatever `auto` says, with `recorded: false` when there is no record;
 `--json` gives `head`, gh's head now; `recorded_head`, the head the record was written at, which the comment names; `limited`; and each
 item's id, title, kind, source, `audit_key`, `found_at` head, `state`, decision, re-check with its own head, and the command that answers it.
+No command joins the values it takes with `|`, which a shell runs as a pipeline.
+A choice's command holds the placeholder `<decision>`, and its `decisions` lists the final decisions it takes, each with the value it
+`needs`, such as `--doc '<path#section>'` for `documented`, or null.
+A fix waiting for its re-check has the command `recheck <PR> <item> <outcome>`, and its `outcomes` lists `confirmed` and `reopened`.
+Each of the two is null on every other item.
+`status` gives the same, its text prints those values on a line of their own under the command, and the ready hold's deny names them beside it.
 `diff` writes the pull request's diff, read with `--repo <host>/<owner>/<name>`, to `diff.patch` beside the record, a path held
 inside the state folder, and prints that path, alone, on stdout: the [pr-product-feedback](personas.md#product-feedback-on-a-pull-request) skill's
 product-manager read takes it, since that agent runs no shell.
@@ -839,7 +845,7 @@ that fails, exits 3 with nothing written, so the feedback stays owed.
 | `nothing_open` | 0 | The record holds nothing owed. |
 | `state_dir` | 2 | The working copy's `state.dir` differs from the default branch's, and the record is read from it. |
 | `not_run` | 2 | No record, one whose `repo`, `pr`, or `version` does not match, or an empty one with no report and no read named. An unparsable one exits 3. |
-| `unanswered` | 2 | An item has no answer that counts. `owed` lists each item's id, title, and the command that answers it. |
+| `unanswered` | 2 | An item has no answer that counts. `owed` lists each item's id, title, and the command that answers it, with its `decisions` and `outcomes`. |
 | `not_rechecked` | 2 | What is left is a fix-now with no re-check confirmed at a different head. |
 
 `status` takes `auto`, `files`, and `review.visual.targets` only from GitHub, at the default branch and at the base, with the
@@ -985,8 +991,15 @@ An item is answered when it has a final decision from the [triage vocabulary](pe
 | `minor` | `defer` from anyone, with a reason; any other final decision only with `by: human` | none |
 
 A decision with no `by` is the session's. `answer` checks this table and refuses what would not count; a held item takes the
-Human's `decided` first, and `status` names that command for it. A `fix-now` re-checked as `reopened` keeps its decision and is owed
-through its re-check. `--by human` is held to the Human's own word by the [answer rule](hooks.md#bash-rules).
+Human's `decided` first, and `status` names that command for it. `answer` takes `decided` only there, to release the hold:
+on any other item, a `product-manager` item included, it is refused, and the Human's decision is recorded as a final one,
+such as `documented --doc <path#section>` when a doc now records it.
+A `decided` on an item with no hold that arrives another way, such as `aidrian audits record` or an older answer, stays owed,
+and `status` names the final decisions it takes.
+`answer` checks again under the lock its write takes, against the decision it reads there, so a hold another `answer` released
+in between, or a final decision it gave, is what decides; a `decided` never replaces that final decision.
+A `fix-now` re-checked as `reopened` keeps its decision and is owed through its re-check.
+`--by human` is held to the Human's own word by the [answer rule](hooks.md#bash-rules).
 
 ### Post
 

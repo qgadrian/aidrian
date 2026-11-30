@@ -344,6 +344,13 @@ export function recordDecision(dir, targets, entry) {
   });
 }
 
+// What a decision needs beside it, as the commands spell it: decisionProblem refuses each of these decisions without it,
+// and a test holds the two together. `status` and `items` show it beside a choice's command, so a session asks the
+// Human for it with the decision.
+export const DECISION_NEEDS = {
+  issue: '--issue <key> or --url <url>', duplicate: '--issue <key> or --url <url>', drop: "--reason '<why>'", covered: "--reason '<why>'", documented: "--doc '<path#section>'", decided: "--reason '<the decision>'",
+};
+
 // The problem with a decision's fields, or null: an issue or a duplicate names the tracker issue; a drop gives a reason.
 export function decisionProblem({ decision, issue, url, reason, doc, by }) {
   if (!DECISIONS.includes(decision)) return `decision must be ${DECISIONS.join(', ')}`;

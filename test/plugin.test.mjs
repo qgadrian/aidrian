@@ -11,6 +11,7 @@ import { parse } from 'yaml';
 import { decisionClasses, VOCAB_PATH } from '../plugins/aidrian/lib/decisions.mjs';
 import { backgroundPrompt, continuationContext } from '../plugins/aidrian/lib/handoff-continue.mjs';
 import { pluginTags } from '../plugins/aidrian/lib/knowledge.mjs';
+import { choiceDecisions } from '../plugins/aidrian/lib/pr-product-feedback.mjs';
 import { runAutoMerge } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { bannedPatterns } from '../scripts/banned-terms.mjs';
@@ -1764,7 +1765,16 @@ test('pr-product-feedback walks before the product read, posts only through its 
   assert.match(skill, /Otherwise running this skill is the request to post, so do not ask\./u);
   // The answer rule reads the question: the pull request, the item's id, and its title in double quotes.
   assert.match(skill, /The question names `#<number>`, the item's id, and its title in double quotes, and no other item/u);
-  assert.match(skill, /aidrian pr product-feedback answer '<pr>' <id> <decision> --by human/u);
+  // The command holds a placeholder, never the decisions joined with `|`, which a shell runs as a pipeline; the decisions
+  // a choice takes are listed apart, each with the value it needs, so a session asks the Human for it.
+  assert.ok(skill.includes("`aidrian pr product-feedback answer '<pr>' <id> <decision> --by human`"), 'the answer command holds a placeholder');
+  assert.doesNotMatch(skill, /answer '<pr>' <id> [a-z-]+\|/u, 'no answer command joins decisions with |');
+  const listed = choiceDecisions().map(({ decision, needs }) => (needs ? `\`${decision}\` with \`${needs}\`` : `\`${decision}\``));
+  const spoken = `where \`<decision>\` is ${listed.slice(0, -1).join(', ')}, or ${listed.at(-1)}.`;
+  assert.ok(skill.replace(/\s+/gu, ' ').includes(spoken), `the skill lists each final decision with what it needs: ${spoken}`);
+  // A Human who runs the command by hand gets the value each decision needs, and the values a placeholder takes.
+  assert.match(skill, /list each question with its command and each decision with what it needs, for the Human to run in their own shell\./u);
+  assert.ok(skill.replace(/\s+/gu, ' ').includes('with its `command` from `items --json` and each value its `decisions` or `outcomes` lists, with what it `needs`.'), 'the reply relays what each placeholder takes');
   // A later run re-checks the fixes alone; --full runs everything.
   assert.match(skill, /with `recorded` false, or with `--full`, do the full run; else the re-check run/u);
   assert.match(skill, /re-check the fixes alone, and walk nothing else\. Read \[references\/recheck-run\.md\]\(references\/recheck-run\.md\) before the first re-check/u);

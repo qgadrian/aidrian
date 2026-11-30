@@ -43,7 +43,7 @@ import { forgeFor } from '../../forges/index.mjs';
 import { resolvedPath } from '../../fs.mjs';
 import { runGit } from '../../git.mjs';
 import { VIEW_FIELDS } from '../../pr-auto-merge.mjs';
-import { feedbackStatus, issueReads, localFeedback } from '../../pr-product-feedback.mjs';
+import { feedbackStatus, issueReads, localFeedback, placeholderValues } from '../../pr-product-feedback.mjs';
 import { findProject } from '../../project.mjs';
 import { originRepo, repoName } from '../../review-gate.mjs';
 import { shellPlain, walkCommands } from '../../shell-lex.mjs';
@@ -188,7 +188,12 @@ const mainBranchOf = (project) => (pr) => {
   return shown.status === 0 ? shown.stdout.trim().replace(/^refs\/remotes\/origin\//u, '') || null : null;
 };
 
-const owedLine = ({ title, command }) => `${JSON.stringify(title)}: \`${command}\``;
+// One owed item in the deny: its title, its command, and what the command's placeholder takes, such as each decision of
+// a choice with the value it needs, so a session that relays the deny names that value too.
+const owedLine = (each) => {
+  const values = placeholderValues(each);
+  return `${JSON.stringify(each.title)}: \`${each.command}\`${values ? `, with ${values}` : ''}`;
+};
 
 // The stop an issue session records while product feedback is owed on `pr`, which it does not run.
 export const issueStop = (pr) => `product feedback is owed on #${pr}, which an issue session does not run: the Human runs pr-product-feedback on it, then marks it ready`;

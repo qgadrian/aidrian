@@ -97,8 +97,8 @@ Then take each open product choice to the Human, one question at a time, with th
 (AskUserQuestion in Claude Code). The question names `#<number>`, the item's id, and its title in double quotes, and no
 other item; it gives the recommendation in one plain line. Each option's label is one decision alone, such as `Fix now` or
 `Defer`, with any note in its description, never its label; the recommended first. Record the answer with
-`aidrian pr product-feedback answer '<pr>' <id> <decision> --by human`, adding `--reason` with the Human's words when
-the decision needs one. With no Human present, or on a host whose answers no hook can read, such as Codex, ask nothing:
+`aidrian pr product-feedback answer '<pr>' <id> issue|fix-now|duplicate|drop|defer|documented --by human`,
+adding `--reason` with the Human's words when the decision needs one. With no Human present, or on a host whose answers no hook can read, such as Codex, ask nothing:
 list each question with its command, for the Human to run in their own shell.
 
 Reply with what happened to the comment (posted, edited, waiting for the Human, or failed), the items by kind, and each

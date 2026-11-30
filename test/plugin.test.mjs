@@ -11,6 +11,7 @@ import { parse } from 'yaml';
 import { decisionClasses, VOCAB_PATH } from '../plugins/aidrian/lib/decisions.mjs';
 import { backgroundPrompt, continuationContext } from '../plugins/aidrian/lib/handoff-continue.mjs';
 import { pluginTags } from '../plugins/aidrian/lib/knowledge.mjs';
+import { CHOICE_DECISIONS } from '../plugins/aidrian/lib/pr-product-feedback.mjs';
 import { runAutoMerge } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { bannedPatterns } from '../scripts/banned-terms.mjs';
@@ -1764,7 +1765,7 @@ test('pr-product-feedback walks before the product read, posts only through its 
   assert.match(skill, /Otherwise running this skill is the request to post, so do not ask\./u);
   // The answer rule reads the question: the pull request, the item's id, and its title in double quotes.
   assert.match(skill, /The question names `#<number>`, the item's id, and its title in double quotes, and no other item/u);
-  assert.match(skill, /aidrian pr product-feedback answer '<pr>' <id> <decision> --by human/u);
+  assert.ok(skill.includes(`aidrian pr product-feedback answer '<pr>' <id> ${CHOICE_DECISIONS.join('|')} --by human`), 'the answer command names the final decisions a choice takes');
   // A later run re-checks the fixes alone; --full runs everything.
   assert.match(skill, /with `recorded` false, or with `--full`, do the full run; else the re-check run/u);
   assert.match(skill, /re-check the fixes alone, and walk nothing else\. Read \[references\/recheck-run\.md\]\(references\/recheck-run\.md\) before the first re-check/u);

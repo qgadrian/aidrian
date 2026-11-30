@@ -987,7 +987,9 @@ An item is answered when it has a final decision from the [triage vocabulary](pe
 A decision with no `by` is the session's. `answer` checks this table and refuses what would not count; a held item takes the
 Human's `decided` first, and `status` names that command for it. `answer` takes `decided` only there, to release the hold:
 on any other item, a `product-manager` item included, it is refused, and the Human's decision is recorded as a final one,
-such as `documented --doc <path#section>` when a doc now records it. A `decided` recorded before that check stays owed.
+such as `documented --doc <path#section>` when a doc now records it.
+A `decided` on an item with no hold that arrives another way, such as `aidrian audits record` or an older answer, stays owed,
+and `status` names the final decisions it takes.
 A `fix-now` re-checked as `reopened` keeps its decision and is owed through its re-check.
 `--by human` is held to the Human's own word by the [answer rule](hooks.md#bash-rules).
 

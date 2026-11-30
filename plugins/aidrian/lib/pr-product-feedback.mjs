@@ -32,7 +32,7 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { decisionProblem, readTriage, recordDecision, reportName, sidecarName, sidecarProblems, today } from './audits.mjs';
+import { decisionProblem, FINAL, readTriage, recordDecision, reportName, sidecarName, sidecarProblems, today } from './audits.mjs';
 import { commandConfig, DEFAULTS, loadConfig, stateDirProblem, strictConfigFromText } from './config.mjs';
 import { AUDIT_KEY, cleanTitle, decisionFields, decisionOf, heldFor, itemState, openDecisions, KINDS, noteFeedbackFolder, PERSONA, PRODUCT_MANAGER, readRecord, RECORD_VERSION, recordPath } from './feedback-record.mjs';
 import { forgeFor } from './forges/index.mjs';
@@ -343,13 +343,16 @@ function status({ argv: [value], values, project, forge, remotes, env }) {
   return exit;
 }
 
+// The final decisions a product choice takes from the Human: FINAL, without `covered`, which no finding takes (openProblem).
+export const CHOICE_DECISIONS = FINAL.filter((decision) => decision !== 'covered');
+
 // The command that answers an owed item, for what it counts to be given. A held item takes the Human's decision first.
 function commandFor(number, item, state, entry) {
   const { id, kind } = item;
   const base = 'aidrian pr product-feedback';
   if (state === 'not_rechecked') return `${base} recheck ${number} ${id} confirmed|reopened`;
   if (heldFor(item, entry)) return `${base} answer ${number} ${id} decided --by human --reason '<the decision>'`;
-  if (kind === 'choice') return `${base} answer ${number} ${id} <decision> --by human`;
+  if (kind === 'choice') return `${base} answer ${number} ${id} ${CHOICE_DECISIONS.join('|')} --by human`;
   if (kind === 'minor') return `${base} answer ${number} ${id} defer --reason '<why>'`;
   return `${base} answer ${number} ${id} fix-now`;
 }
@@ -522,12 +525,13 @@ function openProblem(item, decision, entry) {
 
 // Why `decided` would answer nothing here, or null: it is not final (itemState), so it serves only to release a verdict
 // heldFor finds holding the item. Given anywhere else, exit 0 would read as an answer while `status` still owes the item.
+// `answer` asks it first, so no other refusal points to a decided that would then be refused.
 function notFinalProblem(item, decision, entry) {
   if (decision !== 'decided' || heldFor(item, entry)) return null;
   return `decided is not final, so ${JSON.stringify(item.title)} would stay owed: record the Human's final decision with --by human instead, such as documented --doc '<path#section>' when a doc now records it, issue --issue <key>, or defer --reason '<why>'`;
 }
 
-// `answer`: the table, decisionProblem, allowedDecisions, and decided only on a held item, then, for a persona item, one decision in triage.json. Its
+// `answer`: decided only on a held item, decisionProblem, allowedDecisions, and the table, then, for a persona item, one decision in triage.json. Its
 // time sets it apart from a decision the record found under the key, so the item can count again: it is after the item's
 // `adopted_at`, by a millisecond when the clock reads the same or earlier.
 function answer({ argv: [value, id, decision], values, project, forge, remotes, now }) {
@@ -541,7 +545,7 @@ function answer({ argv: [value, id, decision], values, project, forge, remotes, 
   const at = new Date(Math.max(now().getTime(), Number.isNaN(adopted) ? 0 : adopted + 1)).toISOString();
   const entry = { decision, issue: values.issue ?? null, url: values.url ?? null, reason: values.reason ?? null, doc: values.doc ?? null, by: values.by ?? null, date: today(), at };
   const current = decisionOf(item, triage);
-  const problem = decisionProblem(entry) ?? openProblem(item, decision, current) ?? tableProblem(item, entry) ?? notFinalProblem(item, decision, current);
+  const problem = notFinalProblem(item, decision, current) ?? decisionProblem(entry) ?? openProblem(item, decision, current) ?? tableProblem(item, entry);
   if (problem) throw new Error(`nothing was recorded: ${problem}`);
   if (item.source === PERSONA) {
     const [, report, findingId] = AUDIT_KEY.exec(item.audit_key);

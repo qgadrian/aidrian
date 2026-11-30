@@ -743,6 +743,8 @@ test('answer enforces the table: a choice takes only the Human, a minor refuses 
   refused(['PF2', 'defer'], /reason/u);
   refused(['PF3', 'issue', '--issue', 'A-1'], /Human/u);
   refused(['PF3', 'decided', '--by', 'product-manager', '--reason', 'x'], /Human/u);
+  refused(['PF3', 'decided'], /decided is not final/u);
+  refused(['PF3', 'decided', '--by', 'product-manager', '--reason', 'x'], /decided is not final/u);
   refused(['PF3', 'decided', '--by', 'human', '--reason', 'Keep the rule'], /decided is not final.*documented --doc/u);
   refused(['PF3', 'bogus'], /decision must be/u);
   refused(['PF1', 'drop', '--by', 'human'], /drop needs --reason/u);
@@ -1461,7 +1463,7 @@ test('items lists every item and where it stands, whatever auto says, and no rec
     ['PF3', 'minor', 'product-manager', 'unanswered', null, HEAD],
   ]);
   assert.equal(json.items[0].command, 'aidrian pr product-feedback recheck 7 PF1 confirmed|reopened');
-  assert.match(json.items[1].command, /answer 7 PF2 <decision> --by human/u);
+  assert.equal(json.items[1].command, 'aidrian pr product-feedback answer 7 PF2 issue|fix-now|duplicate|drop|defer|documented --by human', 'a choice names its final decisions, never decided');
   // The text output names each item by its title, for a person.
   const text = run(t, r, ['items', '7'], later);
   assert.deepEqual(text.out, ['- "Something is broken", defect: not_rechecked', '- "A rule to decide", choice: unanswered', '- "The guest is told nothing", minor: unanswered']);

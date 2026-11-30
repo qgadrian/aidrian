@@ -175,6 +175,26 @@ test('a clean merge from the base branch carries the received review: no reviewe
   assert.equal(r.comments[0].body.includes('**Carried review:**'), false);
 });
 
+test('a clean merge carries no review once the body drops the residual line that accepted a fix_now finding', async (t) => {
+  for (const [body, carried] of [['## Summary\n\nWhy.\n\n## Accepted residuals\n\n- Tiles below the touch target: ruled\n', true], ['## Summary\n\nWhy.\n', false]]) {
+    const r = repo(t);
+    const change = r.forge.change;
+    // A pull request from inside the team, whose body the step reads.
+    Object.assign(r.forge, { change: () => ({ ...change(), body, isCrossRepository: false }), pull: () => ({ author_association: 'MEMBER', base: { repo: { fork: false } } }) });
+    assert.equal((await r.step({ exec: recorder().exec })).status, 'received');
+    const state = readLocalState(r.project(), 7);
+    const [pass] = Object.keys(state.passes);
+    // The step's own mark on a medium fix_now its reviewer recorded as accepted, which the body named when it was reviewed.
+    Object.assign(state.passes[pass], { itemized: true, open: 0, list: [{ title: 'Tiles below the touch target', file: 'src/app.js', severity: 'medium', likelihood: 'routine', affects: 'operators', cost: 'bounded', disposition: 'fix_now', state: 'accepted', accepted_by: 'residual' }] });
+    writeLocalState(r.project(), state);
+    r.mergeMain({ 'src/lib.js': 'export const lib = 1;\n' });
+    const again = recorder();
+    const result = await r.step({ exec: again.exec });
+    if (carried) assert.deepEqual([result.status, result.carried_from, again.inputs.length], ['received', r.first, 0], 'the line stands: the review carries');
+    else assert.deepEqual([result.carried_from, again.inputs.length], [undefined, 1], 'the line is gone: the finding is open again, so the review does not carry, and the reviewer weighs it again');
+  }
+});
+
 test('a clean merge that brings in a new flow over the change reviews the merge head against it', async (t) => {
   const r = repo(t);
   assert.equal((await r.step({ exec: recorder().exec })).status, 'received');

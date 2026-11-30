@@ -1916,11 +1916,11 @@ const CONFIRMS = { name: 'claude-code', capabilities: { judgeDispatch: true } };
 // `closing`, when given, is { context, title?, body? }: the pull request's title and body on the forge, and the issue
 // and teams its project run holds it to. `mark`, when given, is the one read of the session's mark that both the run's
 // budget and the closing words come from, in place of `run`.
-function waived(t, r, { config = waiverConfig(), card = HEAD, run = undefined, unattended = false, head = HEAD, runHost = CONFIRMS, closing = null, mark = null } = {}) {
+function waived(t, r, { config = waiverConfig(), card = HEAD, run = undefined, unattended = false, head = HEAD, runHost = CONFIRMS, closing = null, mark = null, body = null } = {}) {
   const out = [];
   t.mock.method(console, 'log', (line) => out.push(line));
   t.mock.method(console, 'error', () => {});
-  const { forge, calls } = fakeForge({ files: { 'acme/notes@main:.aidrian/config.json': config }, view: { headRefOid: head } });
+  const { forge, calls } = fakeForge({ files: { 'acme/notes@main:.aidrian/config.json': config }, view: { headRefOid: head }, ...(body === null ? {} : { pullHead: () => ({ head: { sha: head }, body }) }) });
   // The issues the forge links to close at the merge: `closing.linkDuringCommits` is linked while the commits are read.
   const live = { closingIssues: [] };
   forge.reviewTrail = (repoName, n, { host, paths } = {}) => {
@@ -2002,6 +2002,29 @@ test('auto-merge refuses round_limit unless every part of the waiver holds: the 
   working.record(capped());
   logJudge(working);
   assert.equal(waived(t, working, { config: waiverConfig({ allow: false }) }).code, 1);
+});
+
+test('a judge\'s waiver at the cap never lets through a fix_now a body line accepted: above low it waits for the Human, low only while the body names it', (t) => {
+  const TITLE = 'Tiles below the touch target';
+  const named = `## Summary\n\nWhy.\n\n## Accepted residuals\n\n- ${TITLE}: ruled by product-manager\n`;
+  const accepted = (severity) => (state) => {
+    capped()(state);
+    state.passes = { 'agent:ux': { head: HEAD, itemized: true, open: 0, list: [{ id: 'R1-2', title: TITLE, file: 'src/app.js', severity, likelihood: 'routine', affects: 'operators', cost: 'bounded', disposition: 'fix_now', state: 'accepted', accepted_by: 'residual' }] } };
+  };
+  const medium = waiverRepo(t);
+  medium.record(accepted('medium'));
+  logJudge(medium);
+  const held = waived(t, medium, { body: named });
+  assert.deepEqual([held.code, held.result.reason, held.result.waived], [1, 'review', undefined]);
+  assert.match(held.result.why, /a residual line of the body accepted a fix_now finding above low severity or marked security, and only the Human lets that merge/u);
+  const low = waiverRepo(t);
+  low.record(accepted('low'));
+  logJudge(low);
+  const still = waived(t, low, { body: named });
+  assert.deepEqual([still.code, still.result.waived], [0, true], still.result.why);
+  const dropped = waived(t, low, { body: '## Summary\n\nWhy.\n' });
+  assert.deepEqual([dropped.code, dropped.result.reason, dropped.result.waived], [1, 'review', undefined]);
+  assert.match(dropped.result.why, /the body at head abcdef1 no longer names finding R1-2, which a residual line of it accepted: run `aidrian pr review` again/u);
 });
 
 test('a waived round cap never lets auto-merge skip the Human\'s sign-off of a flow, attended or not: with it in the store, it merges', (t) => {

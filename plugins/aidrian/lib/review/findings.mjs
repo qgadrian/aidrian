@@ -317,9 +317,10 @@ export function bodyAccepted(state) {
     .filter((finding) => isObject(finding) && finding.state === 'accepted' && finding.accepted_by === BODY_ACCEPTED);
 }
 
-// The first of those above low severity, or null: the author's word on a fix_now a reviewer raised, so `aidrian pr
-// auto-merge` and a judge's waiver at the round cap wait for the Human while it stands.
-export const bodyAcceptedAboveLow = (state) => bodyAccepted(state).find((finding) => severityOf(finding.severity) !== 'low') ?? null;
+// The first of those above low severity, or that no longer qualifies (bodyAcceptable), such as one a security twin
+// marked since, or null: the author's word on a fix_now a reviewer raised, so `aidrian pr auto-merge` and a judge's
+// waiver at the round cap wait for the Human while it stands.
+export const bodyAcceptedHeld = (state) => bodyAccepted(state).find((finding) => severityOf(finding.severity) !== 'low' || !bodyAcceptable(finding)) ?? null;
 
 // Stores the security mark on every finding `state` holds that is marked, critical or high, or a twin of one, in every
 // list that holds it and in the index (K1). The mark only widens. Every write of the record runs it (state.mjs
@@ -513,13 +514,30 @@ function closeOmitted(state, plan, { head, complete, range }) {
 //     and file (a pass's listing, then a round's entry, never another ruling), else the one its prior ruling named.
 //   - goes into the index under its id (A3): open, accepted, or closed as fixed with `closed_in` from `range(seen, to)`.
 // With `plan` and `complete` (the names of the stages whose every pass has a result for `head`), the open entries the
-// passes left out close as not reported again (closeOmitted). Then every twin of a marked finding takes the mark (tieTwins).
+// passes left out close as not reported again (closeOmitted). Then every twin of a marked finding takes the mark (tieTwins),
+// and a body acceptance that mark ends goes (endUnacceptable).
 export function recordFindings(state, passId, result, options = {}) {
   indexHeld(state, options.range ?? null);
   const recorded = typeof passId === 'string' && isObject(result) ? recordResult(state, passId, result, options) : null;
   if (Array.isArray(options.plan) && options.complete instanceof Set) closeOmitted(state, options.plan, options);
   tieTwins(state);
+  endUnacceptable(state);
   return recorded;
+}
+
+// Takes the body's acceptance (BODY_ACCEPTED) off every finding of `state` that no longer qualifies for it
+// (bodyAcceptable), such as one a security twin marked after its line accepted it, in each pass's list and the index,
+// and sets the `open` count of each result recorded one by one that it changed, so no count read later misses it.
+function endUnacceptable(state) {
+  for (const result of Object.values(isObject(state.passes) ? state.passes : {})) {
+    if (!isObject(result)) continue;
+    const ended = listOf(result.list).filter((finding) => isObject(finding) && finding.accepted_by === BODY_ACCEPTED && !bodyAcceptable(finding));
+    for (const finding of ended) delete finding.accepted_by;
+    if (ended.length && result.itemized === true) result.open = result.list.filter(isObject).filter(blocks).length;
+  }
+  for (const entry of Object.values(indexOf(state))) {
+    if (isObject(entry) && entry.accepted_by === BODY_ACCEPTED && !bodyAcceptable(entry)) delete entry.accepted_by;
+  }
 }
 
 // A new id and mint mark on `state`, `R<round>-<n>` with the counter raised, or null past the digit limits, where nothing

@@ -185,10 +185,15 @@ export function acceptByBody(state, body, section, { inside = () => true } = {})
     result.open = result.list.filter(blocks).length;
     changed.push(id);
   }
-  const marked = new Set(passes.flatMap(([, result]) => (isObject(result) && Array.isArray(result.list) ? result.list : []))
-    .filter((finding) => isObject(finding) && finding.accepted_by === BODY_ACCEPTED && isFindingId(finding.id)).map((finding) => finding.id));
+  const listed = passes.flatMap(([, result]) => (isObject(result) && Array.isArray(result.list) ? result.list : []))
+    .filter((finding) => isObject(finding) && isFindingId(finding.id));
+  const marked = new Set(listed.filter((finding) => finding.accepted_by === BODY_ACCEPTED).map((finding) => finding.id));
+  const held = new Set(listed.map((finding) => finding.id));
   for (const entry of Object.values(isObject(state?.index) ? state.index : {})) {
-    if (isObject(entry) && entry.accepted_by === BODY_ACCEPTED && !marked.has(entry.id)) delete entry.accepted_by;
+    if (!isObject(entry) || entry.accepted_by !== BODY_ACCEPTED || marked.has(entry.id)) continue;
+    delete entry.accepted_by;
+    // Accepted only on its line, and listed nowhere now: open again, so the omission check closes it as not reported.
+    if (!held.has(entry.id) && entry.state === 'accepted') entry.state = 'open';
   }
   return changed;
 }
@@ -282,15 +287,21 @@ export function heldWaiver(state, { head = null, accepts = null } = {}) {
 // every item read, past MAX_RESIDUALS too: an item whose text, cut as residualTexts cuts it, is the waiver's residual, or
 // one that names its finding, title and file, as the review pass reads a residual: namedBy over `raised`, the record's
 // raised findings as heldWaiver gathers them, with the waiver's own finding added when `raised` lacks it, so a lost entry
-// never ends a hold. A body that is no string lists nothing.
+// never ends a hold. A body that is no string lists nothing. Each line is resolved once per `raised` list, into the
+// title-and-file keys it names, so several entries asked over one list cost one pass over the lines.
 export function bodyAccepts(body, section) {
   const items = (typeof body === 'string' ? residualItems(body, section ?? undefined) ?? [] : []).map((item) => trim(trim(item?.text).replace(LIST_ITEM, ''))).filter(Boolean);
+  const resolved = new WeakMap();
+  const keysOf = (candidates) => {
+    if (!resolved.has(candidates)) resolved.set(candidates, new Set(items.flatMap((text) => namedBy(text, candidates)).map(where)));
+    return resolved.get(candidates);
+  };
   return (entry, raised = []) => {
     const residual = trim(entry?.residual);
     const own = { title: waiverTitle(entry), file: trim(entry?.file) };
     const finding = where(own);
     const candidates = raised.some((each) => where(each) === finding) || !own.title || !own.file ? raised : [...raised, own];
-    return items.some((text) => (residual !== '' && text.slice(0, MAX_RESIDUAL_CHARS) === residual) || namedBy(text, candidates).some((each) => where(each) === finding));
+    return (residual !== '' && items.some((text) => text.slice(0, MAX_RESIDUAL_CHARS) === residual)) || keysOf(candidates).has(finding);
   };
 }
 

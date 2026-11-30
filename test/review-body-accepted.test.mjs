@@ -4,8 +4,8 @@ import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { reviewProblem } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
-import { blocks, BODY_ACCEPTED, parseFindings } from '../plugins/aidrian/lib/review/findings.mjs';
+import { bodyProblem, reviewProblem } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
+import { blocks, BODY_ACCEPTED, listing, parseFindings, recordFindings } from '../plugins/aidrian/lib/review/findings.mjs';
 import { findingsTable } from '../plugins/aidrian/lib/review/publish.mjs';
 import { recordPass } from '../plugins/aidrian/lib/review/run.mjs';
 import { acceptByBody, bodyAccepts } from '../plugins/aidrian/lib/review/settled.mjs';
@@ -111,20 +111,36 @@ test('auto-merge reads the body again for a low finding a body line accepted, an
 });
 
 test('a judge\'s waiver at the round cap never stands over a medium finding a body line accepted', () => {
-  assert.match(capProblem(marked('medium', 'round_limit'), HEAD) ?? '', /a residual line of the body accepted a fix_now finding above low severity, and only the Human lets that merge/u);
+  assert.match(capProblem(marked('medium', 'round_limit'), HEAD) ?? '', /a residual line of the body accepted a fix_now finding above low severity or marked security, and only the Human lets that merge/u);
   assert.doesNotMatch(capProblem(marked('low', 'round_limit'), HEAD) ?? '', /a residual line of the body accepted/u);
 });
 
 test('a finding a later result leaves out loses its mark, in the index too, and holds no merge', () => {
   const state = marked('medium');
   state.passes['agent:ux'].list = [];
+  state.index['R1-2'].pass = 'agent:ux';
   assert.match(state.index['R1-2'].accepted_by, /residual/u);
   assert.equal(reviewProblem(state, HEAD), null, 'the index alone holds nothing');
   assert.deepEqual(acceptByBody(state, body([ruled(TILE)])), []);
   assert.equal(state.index['R1-2'].accepted_by, undefined, 'the stale mark is gone from the index');
+  assert.equal(state.index['R1-2'].state, 'open', 'and the finding is open again, so the omission check can close it');
+  assert.equal(listing(state, [{ id: 'agent:ux', reviewer: 'codex', stage: 'independent', files: null }]).get('R1-2'), 'agent:ux');
   const kept = marked('medium');
   acceptByBody(kept, body([ruled(TILE)]));
   assert.equal(kept.index['R1-2'].accepted_by, BODY_ACCEPTED, 'a mark a pass list holds stays');
+});
+
+test('a security mark a twin brings ends a body acceptance at once, and the gate holds one a record still carries', () => {
+  const state = marked('low');
+  state.passes['agent:ux'].list[0].security = true;
+  state.index['R1-2'].security = true;
+  recordFindings(state);
+  assert.deepEqual([state.passes['agent:ux'].list[0].accepted_by, state.passes['agent:ux'].open, state.index['R1-2'].accepted_by], [undefined, 1, undefined]);
+  const stale = marked('low');
+  stale.passes['agent:ux'].list[0].security = true;
+  const names = (entry, raised) => bodyAccepts(body([ruled(TILE)]))(entry, raised);
+  assert.match(bodyProblem(stale, HEAD, names) ?? '', /accepted finding R1-2, a fix_now finding of low severity marked security, so the merge waits for the Human/u);
+  assert.match(capProblem(stale, HEAD) ?? '', /above low severity or marked security/u);
 });
 
 test('the summary table names a finding the body accepted as such', () => {

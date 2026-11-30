@@ -717,9 +717,11 @@ cannot give it, and the blocking test checks severity and security again whateve
 The summary's findings table shows such a finding as `accepted by a residual line of the body`.
 While the record holds a `medium` one accepted that way, `aidrian pr auto-merge` refuses, and the merge waits for the Human,
 as for a [waiver above low](#reviewers), and no judge's waiver at the round cap stands.
-A `low` one lets auto-merge through only while the body at the head, which the gate reads once, still names it:
-a line dropped after the step keeps the merge off until the next step.
-Only the pass results hold the mark: a finding a later result leaves out loses it, in the finding index too. Among an exec pass's settled findings it is no direct acceptance: its body line
+A `low` one lets auto-merge through, waived at the cap or not, only while the body at the head, which the gate reads once,
+still names it: a line dropped after the step keeps the merge off until the next step.
+A security mark a twin brings later ends the acceptance on the write that brings it, and the pass's `open` count follows.
+Only the pass results hold the mark: a finding a later result leaves out loses it in the finding index too, and opens
+again there, so the omission check closes it as `not_reported`. Among an exec pass's settled findings it is no direct acceptance: its body line
 settles a repeat as an anchor, only while the body lists it. `aidrian pr attest` reads no body, so the `open` count it
 prints still holds the finding, until the next step.
 
@@ -1044,7 +1046,9 @@ nothing. A flow's required checks are read for that commit too.
 **Merge from the base branch.** A head is a clean merge from the base branch when all four hold: it is a two-parent
 merge commit; its first parent is the head of the last `received` outcome; its other parent is an ancestor of the
 base branch tip; and git's own merge of the two parents (`git merge-tree --write-tree`) has no conflict and gives the
-merge commit's tree exactly. A clean merge dispatches no reviewer and opens no round: the step records `received` on
+merge commit's tree exactly. A clean merge dispatches no reviewer and opens no round, unless the body no longer names a
+`fix_now` finding a residual line accepted ([Findings one by one](#findings-one-by-one)): that finding is open again, and
+the merge is reviewed as any head is. Otherwise the step records `received` on
 the merge head, with `carried_from` naming the head whose review it carries and `carried_base` the base commit it
 merged in, and publishes the record, so the [merge guard](hooks.md#merge-guard) and `aidrian pr auto-merge` read a
 finished review on that head. The summary comment shows it under **Carried review**: the merge head, the base commit,

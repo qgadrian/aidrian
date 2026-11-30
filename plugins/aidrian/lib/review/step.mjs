@@ -272,6 +272,15 @@ export async function prepareStep(s) {
     baseMerge = null;
     mergeNote = `the merge from ${info.baseRefName} could not be read (${stderrTail(error.message, { chars: 200 })}): the whole change is reviewed`;
   }
+  // The body decides what its residual lines accept on a carried head too (settled.mjs acceptByBody): a line it dropped
+  // reopens its finding, and a review with a finding open again is not carried, so the merge is reviewed as any head is.
+  if (baseMerge?.clean) {
+    const before = new Map(Object.entries(state.passes).map(([id, result]) => [id, result?.open ?? 0]));
+    for (const id of acceptByBody(state, info.body, config.github.pullRequest?.residuals?.section, { inside: () => fromInside(s) })) {
+      recordFindings(state, id, state.passes[id], { mint: state.floored === true, kept: true, range: closingRange(root, base) });
+      if (state.passes[id].open > before.get(id)) [baseMerge, mergeNote] = [null, `a finding the body's residual lines accepted is open again: the whole change is reviewed`];
+    }
+  }
   if (baseMerge?.clean) {
     // A carried review answers the closed findings' threads as a finished step does (replies.mjs answerThreads), before
     // the record is written, so their marks are kept and posted.

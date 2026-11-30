@@ -8,7 +8,8 @@ import { reviewProblem } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { blocks, BODY_ACCEPTED, parseFindings } from '../plugins/aidrian/lib/review/findings.mjs';
 import { findingsTable } from '../plugins/aidrian/lib/review/publish.mjs';
 import { recordPass } from '../plugins/aidrian/lib/review/run.mjs';
-import { acceptByBody } from '../plugins/aidrian/lib/review/settled.mjs';
+import { acceptByBody, bodyAccepts } from '../plugins/aidrian/lib/review/settled.mjs';
+import { capProblem } from '../plugins/aidrian/lib/review/waiver.mjs';
 import { readLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 import { clean, holdsAll, repo } from './review-run-fixture.mjs';
 
@@ -85,11 +86,45 @@ test('the residuals section config.json names is the one read, and a result reco
   assert.equal(counts.passes.p.open, 1);
 });
 
+const HEAD = 'a'.repeat(40);
+// A record whose pass lists the finding R1-2 as the step marks one a body line accepts, with its index entry.
+const marked = (severity, status = 'received') => {
+  const finding = { id: 'R1-2', title: TILE.title, file: FILE, severity, likelihood: 'routine', affects: 'operators', cost: 'bounded', disposition: 'fix_now', state: 'accepted', accepted_by: BODY_ACCEPTED };
+  return { passes: { 'agent:ux': { head: HEAD, itemized: true, list: [{ ...finding }], open: 0 } }, index: { 'R1-2': { ...finding } }, outcome: { status, head: HEAD } };
+};
+
 test('auto-merge waits for the Human while a medium finding stands on a body line; a low one does not hold it', () => {
-  const HEAD = 'a'.repeat(40);
-  const record = (severity) => ({ passes: {}, index: { 'R1-2': { id: 'R1-2', title: TILE.title, file: FILE, severity, disposition: 'fix_now', state: 'accepted', accepted_by: BODY_ACCEPTED } }, outcome: { status: 'received', head: HEAD } });
-  assert.match(reviewProblem(record('medium'), HEAD) ?? '', /a residual line of the body accepted finding R1-2, a fix_now finding of medium severity, so the merge waits for the Human/u);
-  assert.equal(reviewProblem(record('low'), HEAD), null);
+  const names = { accepts: bodyAccepts(body([ruled(TILE)])) };
+  assert.match(reviewProblem(marked('medium'), HEAD, {}, names) ?? '', /a residual line of the body accepted finding R1-2, a fix_now finding of medium severity, so the merge waits for the Human/u);
+  assert.equal(reviewProblem(marked('low'), HEAD, {}, names), null);
+});
+
+test('auto-merge reads the body again for a low finding a body line accepted, and refuses once the line is gone', () => {
+  let reads = 0;
+  const at = (text) => ({ accepts: (entry, raised) => (reads += 1, bodyAccepts(text)(entry, raised)) });
+  assert.equal(reviewProblem(marked('low'), HEAD, {}, at(body([ruled(TILE)]))), null);
+  assert.equal(reads, 1, 'the gate asked the body at the head');
+  assert.match(reviewProblem(marked('low'), HEAD, {}, at(NO_RESIDUALS)) ?? '', /the body at head aaaaaaa no longer names finding R1-2, which a residual line of it accepted: run `aidrian pr review` again/u);
+  assert.match(reviewProblem(marked('low'), HEAD) ?? '', /finding R1-2 stands on a residual line of the body, which this check did not read/u);
+  assert.equal(reviewProblem({ passes: {}, outcome: { status: 'received', head: HEAD } }, HEAD, {}, at(NO_RESIDUALS)), null);
+  assert.equal(reads, 2, 'no body read without such a finding');
+});
+
+test('a judge\'s waiver at the round cap never stands over a medium finding a body line accepted', () => {
+  assert.match(capProblem(marked('medium', 'round_limit'), HEAD) ?? '', /a residual line of the body accepted a fix_now finding above low severity, and only the Human lets that merge/u);
+  assert.doesNotMatch(capProblem(marked('low', 'round_limit'), HEAD) ?? '', /a residual line of the body accepted/u);
+});
+
+test('a finding a later result leaves out loses its mark, in the index too, and holds no merge', () => {
+  const state = marked('medium');
+  state.passes['agent:ux'].list = [];
+  assert.match(state.index['R1-2'].accepted_by, /residual/u);
+  assert.equal(reviewProblem(state, HEAD), null, 'the index alone holds nothing');
+  assert.deepEqual(acceptByBody(state, body([ruled(TILE)])), []);
+  assert.equal(state.index['R1-2'].accepted_by, undefined, 'the stale mark is gone from the index');
+  const kept = marked('medium');
+  acceptByBody(kept, body([ruled(TILE)]));
+  assert.equal(kept.index['R1-2'].accepted_by, BODY_ACCEPTED, 'a mark a pass list holds stays');
 });
 
 test('the summary table names a finding the body accepted as such', () => {

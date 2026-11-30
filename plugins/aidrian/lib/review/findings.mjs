@@ -309,12 +309,17 @@ export function recordedFindings(state) {
   return [...passes, ...rounds, ...index].filter(isObject);
 }
 
-// The first finding the record holds as accepted by a residual line of the body (BODY_ACCEPTED) above low severity, or
-// null: the author's word on a fix_now a reviewer raised, so `aidrian pr auto-merge` waits for the Human while it stands.
-// Read from every pass's lists and the finding index, so a finding stored without an id holds too.
-export function bodyAcceptedAboveLow(state) {
-  return recordedFindings(state).find((finding) => finding.state === 'accepted' && finding.accepted_by === BODY_ACCEPTED && severityOf(finding.severity) !== 'low') ?? null;
+// Every finding a pass's `list` holds as accepted by a residual line of the body (BODY_ACCEPTED), ids or not. Only the
+// pass lists count: the step sets and clears the mark there on each step (settled.mjs acceptByBody), while a round's copy,
+// or the index entry of a finding a later result left out, keeps the mark it had.
+export function bodyAccepted(state) {
+  return Object.values(isObject(state?.passes) ? state.passes : {}).filter(isObject).flatMap((result) => listOf(result.list))
+    .filter((finding) => isObject(finding) && finding.state === 'accepted' && finding.accepted_by === BODY_ACCEPTED);
 }
+
+// The first of those above low severity, or null: the author's word on a fix_now a reviewer raised, so `aidrian pr
+// auto-merge` and a judge's waiver at the round cap wait for the Human while it stands.
+export const bodyAcceptedAboveLow = (state) => bodyAccepted(state).find((finding) => severityOf(finding.severity) !== 'low') ?? null;
 
 // Stores the security mark on every finding `state` holds that is marked, critical or high, or a twin of one, in every
 // list that holds it and in the index (K1). The mark only widens. Every write of the record runs it (state.mjs

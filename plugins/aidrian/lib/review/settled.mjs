@@ -154,20 +154,24 @@ export const where = (finding) => JSON.stringify([trim(finding.title), trim(find
 // line of the body's residuals section `section` names it, as a pass reads a residual line (namedBy, over the record's
 // raised findings, every item read, past MAX_RESIDUALS too), and takes the mark off once none does. When `inside()` is
 // false, a pull request from outside, no line accepts anything; it is asked only once a finding could be accepted. Each
-// changed result's `open` follows. Returns the ids of the passes whose results changed. The step runs it before any
-// result is read, so the body it reads on that step decides.
+// line is resolved once, into the title-and-file keys it names. Each changed result's `open` follows, and an index entry
+// keeps the mark only while a pass's list holds its finding with it, so a finding a later result left out loses it.
+// Returns the ids of the passes whose results changed. The step runs it before any result is read, so the body it reads
+// on that step decides.
 export function acceptByBody(state, body, section, { inside = () => true } = {}) {
-  let items = null;
-  let raised = null;
+  let keys = null;
   const named = (finding) => {
     if (!bodyAcceptable(finding) || !trim(finding.title) || !trim(finding.file)) return false;
-    items ??= inside() === true && typeof body === 'string' ? (residualItems(body, section ?? undefined) ?? []).map((item) => trim(trim(item?.text).replace(LIST_ITEM, ''))).filter(Boolean) : [];
-    if (!items.length) return false;
-    raised ??= raisedOf(state);
-    return items.some((text) => namedBy(text, raised).some((each) => where(each) === where(finding)));
+    if (keys === null) {
+      const items = inside() === true && typeof body === 'string' ? (residualItems(body, section ?? undefined) ?? []).map((item) => trim(trim(item?.text).replace(LIST_ITEM, ''))).filter(Boolean) : [];
+      const raised = items.length ? raisedOf(state) : [];
+      keys = new Set(items.flatMap((text) => namedBy(text, raised)).map(where));
+    }
+    return keys.has(where(finding));
   };
   const changed = [];
-  for (const [id, result] of Object.entries(isObject(state?.passes) ? state.passes : {})) {
+  const passes = Object.entries(isObject(state?.passes) ? state.passes : {});
+  for (const [id, result] of passes) {
     if (!isObject(result) || result.itemized !== true || !Array.isArray(result.list)) continue;
     let moved = false;
     for (const finding of result.list.filter(isObject)) {
@@ -180,6 +184,11 @@ export function acceptByBody(state, body, section, { inside = () => true } = {})
     if (!moved) continue;
     result.open = result.list.filter(blocks).length;
     changed.push(id);
+  }
+  const marked = new Set(passes.flatMap(([, result]) => (isObject(result) && Array.isArray(result.list) ? result.list : []))
+    .filter((finding) => isObject(finding) && finding.accepted_by === BODY_ACCEPTED && isFindingId(finding.id)).map((finding) => finding.id));
+  for (const entry of Object.values(isObject(state?.index) ? state.index : {})) {
+    if (isObject(entry) && entry.accepted_by === BODY_ACCEPTED && !marked.has(entry.id)) delete entry.accepted_by;
   }
   return changed;
 }

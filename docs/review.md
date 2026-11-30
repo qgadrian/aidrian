@@ -716,7 +716,10 @@ one, which is classified first. The mark comes from the step alone: a findings f
 cannot give it, and the blocking test checks severity and security again whatever the record says.
 The summary's findings table shows such a finding as `accepted by a residual line of the body`.
 While the record holds a `medium` one accepted that way, `aidrian pr auto-merge` refuses, and the merge waits for the Human,
-as for a [waiver above low](#reviewers). Among an exec pass's settled findings it is no direct acceptance: its body line
+as for a [waiver above low](#reviewers), and no judge's waiver at the round cap stands.
+A `low` one lets auto-merge through only while the body at the head, which the gate reads once, still names it:
+a line dropped after the step keeps the merge off until the next step.
+Only the pass results hold the mark: a finding a later result leaves out loses it, in the finding index too. Among an exec pass's settled findings it is no direct acceptance: its body line
 settles a repeat as an anchor, only while the body lists it. `aidrian pr attest` reads no body, so the `open` count it
 prints still holds the finding, until the next step.
 

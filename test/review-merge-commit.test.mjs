@@ -7,6 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
+import { reviewProblem } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { baseMergeOf, cleanBaseMerge, isMergeCommit, parents, remergeDiff } from '../plugins/aidrian/lib/review/diff.mjs';
 import { passInput } from '../plugins/aidrian/lib/review/dispatch.mjs';
@@ -233,6 +234,38 @@ test('a pass recorded with a blocking finding after the review came back carries
   const result = await r.step({ exec: again.exec });
   assert.deepEqual([result.carried_from, again.inputs.length], [undefined, 1], 'not carried: the pass runs again');
   assert.ok(result.plan.reasons.includes('a pass holds a finding that blocks: the merge from main carries no review'), JSON.stringify(result.plan.reasons));
+});
+
+test('an attest of a blocking finding after the review came back notes the outcome incomplete, so auto-merge and the merge guard refuse the head', async (t) => {
+  const r = repo(t);
+  assert.equal((await r.step({ exec: recorder().exec })).status, 'received');
+  const before = readLocalState(r.project(), 7);
+  assert.deepEqual([reviewProblem(before, r.first), r.guard(r.first)], [null, null], 'the received review lets the head merge');
+  const [pass] = Object.keys(before.passes);
+  const attest = (list) => recordPass(r.project(), { pr: 7, repo: 'o/r', pass, head: r.first, reviewer: before.passes[pass].reviewer, findingsText: JSON.stringify(list) });
+  attest([]);
+  assert.equal(readLocalState(r.project(), 7).outcome.status, 'received', 'an attest that opens nothing leaves the outcome');
+  attest([{ title: 'Refund total unchecked', file: 'src/app.js', line: 1, state: 'open', severity: 'high', likelihood: 'routine', affects: 'operators', cost: 'bounded', disposition: 'fix_now' }]);
+  const state = readLocalState(r.project(), 7);
+  assert.equal(state.passes[pass].open, 1, 'the finding blocks');
+  assert.deepEqual([state.outcome.status, state.outcome.head], ['incomplete', r.first], 'the outcome is no longer finished');
+  assert.match(state.outcome.reason, new RegExp(`^${pass} holds a finding that blocks, recorded after the review of ${r.first.slice(0, 7)} finished: run \`aidrian pr review\` again$`, 'u'));
+  assert.match(reviewProblem(state, r.first) ?? '', /the review of head [0-9a-f]{7} is `incomplete`/u, 'auto-merge refuses');
+  assert.match(r.guard(r.first) ?? '', /Blocked/u, 'the merge guard refuses');
+});
+
+test('a pass the plan left out, with a finding open, refuses no carry to a clean merge', async (t) => {
+  const r = repo(t);
+  assert.equal((await r.step({ exec: recorder().exec })).status, 'received');
+  const state = readLocalState(r.project(), 7);
+  // A pass of an earlier plan, which no plan since names, with a finding it left open: it never runs again.
+  state.passes['agent:gone'] = { head: r.first, reviewer: 'code-reviewer', findings: 1, open: 1, list: null };
+  writeLocalState(r.project(), state);
+  assert.equal(readLocalState(r.project(), 7).planNote.current.includes('agent:gone'), false);
+  r.mergeMain({ 'src/lib.js': 'export const lib = 1;\n' });
+  const again = recorder();
+  const result = await r.step({ exec: again.exec });
+  assert.deepEqual([result.status, result.carried_from, again.inputs.length], ['received', r.first, 0], 'the review carries, and no reviewer runs');
 });
 
 test('a body line dropped on a clean merge re-runs only the pass whose finding it reopened, and the plan says why', async (t) => {

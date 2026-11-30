@@ -520,9 +520,18 @@ export function recordFindings(state, passId, result, options = {}) {
   indexHeld(state, options.range ?? null);
   const recorded = typeof passId === 'string' && isObject(result) ? recordResult(state, passId, result, options) : null;
   if (Array.isArray(options.plan) && options.complete instanceof Set) closeOmitted(state, options.plan, options);
+  normalizeFindings(state);
+  return recorded;
+}
+
+// The part of recordFindings that a read runs too, with no index entry written: every twin of a marked finding takes the
+// mark (tieTwins), and a body acceptance that mark ends blocks again (holdUnacceptable). A merged read (state.mjs
+// mergeRecords) runs this alone, so a step's or an attest's write, which knows the closing range, gives an id its index
+// entry, and a finding a pass lists as fixed keeps its `closed_in`.
+export function normalizeFindings(state) {
   tieTwins(state);
   holdUnacceptable(state);
-  return recorded;
+  return state;
 }
 
 // Counts every finding of `state` a residual line of the body accepted (BODY_ACCEPTED) that no longer qualifies for it

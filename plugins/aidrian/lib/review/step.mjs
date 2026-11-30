@@ -17,7 +17,7 @@ import { buildHistory, extensionLogger, grantedRounds, policyOf, revalidate, rou
 import { heldMessage, noteLocalOutcome, publishState, readLocalState, readRecord, recordFile, sameCommit, summaryToEdit } from './state.mjs';
 import { isObject } from '../fs.mjs';
 import { repoFlag } from '../remotes.mjs';
-import { isFindingId, MAX_COUNTER, recordFindings } from './findings.mjs';
+import { isFindingId, MAX_COUNTER, notedPlan, recordFindings } from './findings.mjs';
 import { deleteOwn, handledKeys } from './delete.mjs';
 import { mappedPosts } from './markers.mjs';
 import { fillThreads, raiseFloor, readMarked } from './inline.mjs';
@@ -276,16 +276,18 @@ export async function prepareStep(s) {
   // reopens its finding in its pass's list. A review carries only while no pass holds a blocking finding, after that
   // call: a `received` outcome had none open in its plan, but a write after it can open one without judging the outcome
   // again, such as an attest whose security twin ended a body acceptance (findings.mjs holdUnacceptable), which raises
-  // the count before this step reads it, or a pass attested with a finding that blocks. Any pass, in the plan or not,
-  // with `open` above 0 refuses the carry, so the merge is reviewed as any other head is: a pass with a finding open
-  // runs again, and the rest are reused under the bounded delta (resultFor). An index entry that no pass lists, which
-  // the same call opens again, raises no count: it stays open on a carried head until the omission check of a reviewed
-  // step closes it as `not_reported`.
+  // the count before this step reads it, or a pass attested with a finding that blocks. A pass of the reviewed head's
+  // noted plan (findings.mjs notedPlan; every pass without a note) with `open` above 0 refuses the carry, so the merge is
+  // reviewed as any other head is: a pass with a finding open runs again, and the rest are reused under the bounded delta
+  // (resultFor). A pass the plan left out never runs and blocks nothing (stages.mjs reads only the plan's passes), so its
+  // count refuses nothing either. An index entry that no pass lists, which the same call opens again, raises no count:
+  // it stays open on a carried head until the omission check of a reviewed step closes it as `not_reported`.
   let reopened = null;
   if (baseMerge?.clean) {
     const accepted = acceptByBody(state, info.body, config.github.pullRequest?.residuals?.section, { inside: () => fromInside(s) });
     for (const id of accepted) recordFindings(state, id, state.passes[id], { mint: state.floored === true, kept: true, range: closingRange(root, base) });
-    const holding = Object.entries(state.passes).filter(([, result]) => result?.open > 0).map(([id]) => id);
+    const planned = notedPlan(state)?.map((pass) => pass.id) ?? Object.keys(state.passes);
+    const holding = planned.filter((id) => state.passes[id]?.open > 0);
     if (holding.length) {
       reopened = holding.some((id) => accepted.includes(id))
         ? `a finding the body's residual lines accepted is open again: the merge from ${info.baseRefName} carries no review`

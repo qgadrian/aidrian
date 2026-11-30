@@ -684,6 +684,30 @@ test('a read that merges an old-name record holding a security twin ties the twi
   assert.equal(merged.index['R1-1'].state, 'open', 'its index entry is open');
 });
 
+test('a merged read gives a finding a pass lists as fixed no index entry, so the attest after it closes the entry with its range', (t) => {
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-absorb-range-')));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(path.join(dir, '.aidrian'));
+  writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1, state: { dir: 'state' } }));
+  const project = projectAt(dir);
+  const [base, head] = ['a'.repeat(40), 'c'.repeat(40)];
+  const ux = { head, reviewer: 'codex-local', itemized: true, findings: 0, open: 0, list: [] };
+  const planNote = { head, base, current: ['agent:ux', 'agent:fix'], passes: {} };
+  writeLocalState(project, { ...emptyState(7, 'o/r'), idCounter: 2, rounds: [{ head, at: ISO }], planNote, passes: { 'agent:ux': ux } }, { repo: 'o/r' });
+  const own = readLocalState(project, 7, 'o/r');
+  // A newer record under the old name, which a session on an older plugin wrote, with a pass that lists a finding as
+  // fixed and no index entry for it.
+  const fixed = { id: 'R1-2', mint: '00000002', title: 'Refund total unchecked', file: 'src/app.js', severity: 'high', disposition: 'fix_now', state: 'fixed' };
+  const old = { ...own, revision: own.revision + 4, passes: { ...own.passes, 'agent:fix': { head, reviewer: 'codex-local', itemized: true, findings: 1, open: 0, list: [fixed] } } };
+  writeFileSync(recordFile(project, 7, null), `${JSON.stringify(old, null, 2)}\n`);
+  const merged = readLocalState(project, 7, 'o/r');
+  assert.ok(merged.passes['agent:fix'], 'the reader merged the old-name record');
+  assert.equal(merged.index['R1-2'], undefined, 'the read writes no index entry, which would have no range');
+  recordPass(project, { pr: 7, repo: 'o/r', pass: 'agent:ux', head, reviewer: 'codex-local', findings: 0, fixed: 0 });
+  const entry = readLocalState(project, 7, 'o/r').index['R1-2'];
+  assert.deepEqual([entry?.state, entry?.closed_in], ['fixed', { from: base, to: head }], 'the attest closes it with the range from the plan note\'s base');
+});
+
 test('the record with 200 itemized findings in one pass, each with an id and a full body, fits the comment or is held, on a private repository', () => {
   const next = rng(200);
   const head = 'c'.repeat(40);

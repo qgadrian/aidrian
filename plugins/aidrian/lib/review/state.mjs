@@ -32,7 +32,7 @@ import { isObject } from '../fs.mjs';
 import { withGitFacts } from '../git.mjs';
 import { recordsFolder, remoteStateDirs, stateDir } from '../project.mjs';
 import { originRepo, repoName } from '../remotes.mjs';
-import { isClosed, isFindingId, isMint, recordedFindings, recordFindings } from './findings.mjs';
+import { isClosed, isFindingId, isMint, normalizeFindings, recordedFindings, recordFindings } from './findings.mjs';
 import { keepHuman, keepRecorded, keepWork, sameReview } from './record-merge.mjs';
 import { escapeLines, fillWithheld, findingsTable, flagName, isPostId, isPrivate, JUDGE_RULING, plainChecker, postedCopy, untextedBlocking, WITHHELD } from './publish.mjs';
 import { summaryLines as quotaLines } from './quota.mjs';
@@ -534,9 +534,11 @@ function absorb(base, other) {
   // there, may read as open again until its pass re-runs. Only two copies a mixed set of plugin versions let grow apart
   // are merged, which is rare, and an open finding only asks for one more look, never lets a merge through.
   mergeIndex(base, other);
-  // The merged read is normalized as a write is (findings.mjs recordFindings): a security finding of one copy marks its
-  // twins in the other, and a body acceptance that mark ends blocks again, before any reader judges the record.
-  recordFindings(base, null, null);
+  // The merged read is normalized as a write is (findings.mjs normalizeFindings): a security finding of one copy marks its
+  // twins in the other, and a body acceptance that mark ends blocks again, before any reader judges the record. It
+  // writes no index entry, so a step's or an attest's write gives it with the closing range, and a fixed finding keeps
+  // `closed_in`.
+  normalizeFindings(base);
   return base;
 }
 

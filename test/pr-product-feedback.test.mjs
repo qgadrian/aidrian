@@ -1527,6 +1527,10 @@ test('items lists every item and where it stands, whatever auto says, and no rec
   const text = run(t, r, ['items', '7'], later);
   assert.deepEqual(text.out, ['- "Something is broken", defect: not_rechecked', '- "A rule to decide", choice: unanswered', '- "The guest is told nothing", minor: unanswered']);
   assert.equal(status(t, r, { ...later, files: { [MAIN_FILE]: configText({ auto: false }) } }).json.reason, 'off', 'items reads the record; status still says off');
+  // An answered item needs no command, and lists neither decisions nor outcomes, each null as the docs say.
+  assert.equal(run(t, r, ['answer', '7', 'PF3', 'defer', '--reason', 'later'], later).code, 0);
+  const answered = JSON.parse(run(t, r, ['items', '7', '--json'], later).out.join('\n')).items[2];
+  assert.deepEqual([answered.state, answered.command, answered.decisions, answered.outcomes], ['answered', null, null, null]);
 });
 
 test('items names the head the record was written at apart from the head now, and each re-check its own head', (t) => {

@@ -744,7 +744,7 @@ function items({ argv: [value], values, project, forge, remotes }) {
     return {
       id: item.id, title: item.title, kind: item.kind, source: item.source, audit_key: item.audit_key ?? null, owner: item.owner ?? null, found_at: item.head ?? null, state: where,
       decision: entry?.decision ?? null, by: entry?.decision ? entry.by ?? null : null, rechecked: item.rechecked ?? null,
-      ...(where === 'answered' ? { command: null, decisions: null } : answerFor(pr.number, item, where, entry)),
+      ...(where === 'answered' ? { command: null, decisions: null, outcomes: null } : answerFor(pr.number, item, where, entry)),
     };
   });
   const result = {

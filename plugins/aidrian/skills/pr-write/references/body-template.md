@@ -49,7 +49,10 @@ Fixes <ISSUE-KEY, such as ABC-12 or #12>
   When config.json `github.pullRequest.sections` is set without `Decisions`, the same list goes at the end of `## Summary`,
   or of the first section on the closed list when Summary is not on it, as a `Decisions:` line and its bullets.
   When the `queue` that `aidrian decisions list --added-since` prints is `report`, it stays out of the body.
-- **Accepted residuals** come from `aidrian pr disposition` verdicts of `accepted_residual`.
+- **Accepted residuals** come from `aidrian pr disposition` verdicts of `accepted_residual`, and from a `fix_now` finding
+  of `medium` or `low` severity, no security finding, that its reviewer recorded `accepted` on a ruling: the line says who ruled.
+  Its line is what stops it blocking, and the next review step reads it
+  ([review-rules](../../orchestration/references/review-rules.md#disposition-actions)).
   Before the body ships, each one is set against the decisions on record and the ADR consequences (`aidrian decisions residuals`),
   and one that contradicts a decision is fixed or dropped, never shipped. A residual is dropped only when the defect no longer
   ships or is shown to be no defect, and then one line of why stays in the body: never delete the bullet alone while the defect ships.

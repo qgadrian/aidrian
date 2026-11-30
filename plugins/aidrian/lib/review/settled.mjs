@@ -9,7 +9,7 @@
 import { isObject } from '../fs.mjs';
 import { residualItems } from '../decisions.mjs';
 import { LIST_ITEM } from '../markdown-sections.mjs';
-import { ACCEPTABLE_DISPOSITIONS, blocks, FINDING_STATES, isFindingId, noHigher, PRIOR_CAP, RESIDUAL_CAP, settledMatch, severityOf } from './findings.mjs';
+import { ACCEPTABLE_DISPOSITIONS, blocks, BODY_ACCEPTED, bodyAcceptable, FINDING_STATES, isFindingId, noHigher, PRIOR_CAP, RESIDUAL_CAP, settledMatch, severityOf } from './findings.mjs';
 // A call-time cycle (state.mjs imports ruledLines): neither module reads the other's bindings while it loads.
 import { clip } from './state.mjs';
 
@@ -148,6 +148,50 @@ export function residualTexts(body, section) {
 
 // The same finding's key across passes: its title and its file.
 export const where = (finding) => JSON.stringify([trim(finding.title), trim(finding.file)]);
+
+// Marks, on every result `aidrian pr attest` recorded with its findings one by one, each finding a reviewer recorded as
+// accepted that the table rates fix_now (findings.mjs bodyAcceptable) as accepted by the body (BODY_ACCEPTED) while a
+// line of the body's residuals section `section` names it, as a pass reads a residual line (namedBy, over the record's
+// raised findings, every item read, past MAX_RESIDUALS too), and takes the mark off once none does. When `inside()` is
+// false, a pull request from outside, no line accepts anything; it is asked only once a finding could be accepted. Each
+// line is resolved once, into the title-and-file keys it names. Each changed result's `open` follows, and an index entry
+// keeps the mark only while a pass's list holds its finding with it, so a finding a later result left out loses it.
+// Returns the ids of the passes whose results changed. The step runs it before any result is read, so the body it reads
+// on that step decides.
+export function acceptByBody(state, body, section, { inside = () => true } = {}) {
+  let keys = null;
+  const named = (finding) => {
+    if (!bodyAcceptable(finding) || !trim(finding.title) || !trim(finding.file)) return false;
+    if (keys === null) {
+      const items = inside() === true && typeof body === 'string' ? (residualItems(body, section ?? undefined) ?? []).map((item) => trim(trim(item?.text).replace(LIST_ITEM, ''))).filter(Boolean) : [];
+      const raised = items.length ? raisedOf(state) : [];
+      keys = new Set(items.flatMap((text) => namedBy(text, raised)).map(where));
+    }
+    return keys.has(where(finding));
+  };
+  const changed = [];
+  const passes = Object.entries(isObject(state?.passes) ? state.passes : {});
+  for (const [id, result] of passes) {
+    if (!isObject(result) || result.itemized !== true || !Array.isArray(result.list)) continue;
+    let moved = false;
+    for (const finding of result.list.filter(isObject)) {
+      const accepts = named(finding);
+      if (accepts === (finding.accepted_by === BODY_ACCEPTED)) continue;
+      if (accepts) finding.accepted_by = BODY_ACCEPTED;
+      else delete finding.accepted_by;
+      moved = true;
+    }
+    if (!moved) continue;
+    result.open = result.list.filter(blocks).length;
+    changed.push(id);
+  }
+  const marked = new Set(passes.flatMap(([, result]) => (isObject(result) && Array.isArray(result.list) ? result.list : []))
+    .filter((finding) => isObject(finding) && finding.accepted_by === BODY_ACCEPTED && isFindingId(finding.id)).map((finding) => finding.id));
+  for (const entry of Object.values(isObject(state?.index) ? state.index : {})) {
+    if (isObject(entry) && entry.accepted_by === BODY_ACCEPTED && !marked.has(entry.id)) delete entry.accepted_by;
+  }
+  return changed;
+}
 
 // What one pass record holds: the rulings it made (`ruled`) and those it was offered (`carried`), an ended waiver among them.
 const onRecord = (result) => ['ruled', 'carried'].flatMap((key) => (Array.isArray(result?.[key]) ? result[key] : []));
@@ -336,7 +380,9 @@ export function raisedOf(state, listed = listedOf(state)) {
 // of only while the reviewer repeats it.
 // A direct acceptance settles only while no pass lists a finding of that title in that file that is not accepted, or
 // that blocks (fixed, reopened, or fix_now); one a ruling names is marked `already_ruled` and `carried` too, so the ruling
-// stays on the record while the acceptance stays listed and outlives it. A carried ruling holds only while its source is
+// stays on the record while the acceptance stays listed and outlives it. A fix_now the body accepts (acceptByBody) is no
+// direct acceptance: the residual line that names it settles its repeats as an anchor (anchoredResiduals), and only while
+// the body lists it. A carried ruling holds only while its source is
 // absent: while any pass lists a finding of that title in that file, in any state, that finding governs (accepted at its
 // severity now, or not at all). A finding ruled on a residual is not carried: the residual settles it again while the
 // body lists it, and stops when the body drops it. At most MAX_SETTLED, each title, file, and severity once, an anchored
@@ -349,7 +395,7 @@ export function recordSettled(state, prior, residuals = []) {
   const rulings = [prior, ...Object.values(state?.passes ?? {})].flatMap(rulingsOf)
     .filter((finding) => isObject(finding) && finding.from === 'prior' && trim(finding.already_ruled));
   const ruledOn = new Set(rulings.map((finding) => where({ title: finding.already_ruled, file: finding.file })));
-  const accepted = listed.filter(({ finding }) => finding.state === 'accepted' && !blocks(finding) && !live.has(where(finding)))
+  const accepted = listed.filter(({ finding }) => finding.state === 'accepted' && finding.accepted_by !== BODY_ACCEPTED && !blocks(finding) && !live.has(where(finding)))
     .map(({ id, finding }) => ({ ...inputCopy(finding), settled_by: id, ...(ruledOn.has(where(finding)) ? { already_ruled: trim(finding.title), carried: true } : {}) }));
   const carried = rulings
     .map(({ file, line, severity, settled_severity: cap, settled_by: by, accepted_by: acceptedBy, already_ruled: name }) => ({

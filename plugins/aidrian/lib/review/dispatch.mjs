@@ -90,7 +90,7 @@ export function settleCaptures(s) {
 // Whether the step's pull request comes from inside the team, read once a step: the body's residuals are its author's
 // word, so an outsider's waive nothing. The review step's CHANGE_FIELDS holds neither answer fromOutside needs. A failed
 // read, or an answer it cannot read, counts as outside.
-function fromInside(s) {
+export function fromInside(s) {
   if (s.inside !== undefined) return s.inside;
   try {
     const { forge, repo, n } = s;

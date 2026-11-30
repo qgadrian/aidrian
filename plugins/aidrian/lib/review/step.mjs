@@ -23,7 +23,8 @@ import { mappedPosts } from './markers.mjs';
 import { fillThreads, raiseFloor, readMarked } from './inline.mjs';
 import { answerThreads } from './replies.mjs';
 import { gitPaths, trackedSet, untextedBlocking } from './publish.mjs';
-import { closingRange, postContext, readReading } from './dispatch.mjs';
+import { closingRange, fromInside, postContext, readReading } from './dispatch.mjs';
+import { acceptByBody } from './settled.mjs';
 import * as quota from './quota.mjs';
 import { readManifest, visualMatrix, visualRoutes } from './visual.mjs';
 import { headToReview } from './pushed.mjs';
@@ -490,6 +491,11 @@ export async function prepareStep(s) {
   for (const [id, result] of Object.entries(state.passes)) {
     if (!holdsIdless(result)) continue;
     recordFindings(state, id, result, { mint: state.floored === true, securityPass: state.planNote.passes[id]?.security === true || state.dispatched?.[id]?.security === true, kept: true, range: closingRange(root, base) });
+  }
+  // A fix_now finding its reviewer recorded as accepted blocks nothing while a residual line of the body names it, and
+  // blocks again once the body drops the line (settled.mjs acceptByBody): read on every step, before any result is.
+  for (const id of acceptByBody(state, info.body, config.github.pullRequest?.residuals?.section, { inside: () => fromInside(s) })) {
+    recordFindings(state, id, state.passes[id], { mint: state.floored === true, kept: true, range: closingRange(root, base) });
   }
 
   const keptSignoffs = await keptSignoffsOf({ root, head, baseTip, cleanEnv, review, harnessFiles, plan, state });

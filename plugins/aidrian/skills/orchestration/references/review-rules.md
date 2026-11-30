@@ -95,7 +95,8 @@ Fix every finding a review identified; never leave one silently open. Do not go 
   but the table, not this list, decides each finding a review raised, a trivial contrived one included.
 - A gap a handoff names in its `risks` goes through `aidrian pr disposition` with its axes, like a review finding,
   instead of staying prose: a `fix_now` goes to its owner by the `orchestration` skill § 4.
-- The table decides what blocks: a finding blocks while it is `fix_now`, whatever setup it needs.
+- The table decides what blocks: a finding blocks while it is `fix_now`, whatever setup it needs,
+  unless a body line accepts it (§ Disposition actions).
 - Each round's findings get one fix pass. Add no hardening, check, or config that no review found.
 - When the fixes since round 1 pass half of what the pull request first added, or a finding comes back at a spot already
   fixed, stop before the next pass: whether the rest is worth its cost is a `scope` decision. Its options: fix the open
@@ -127,6 +128,15 @@ Fix every finding a review identified; never leave one silently open. Do not go 
 | `acceptable_as_is` | No fix: a reply with the reason. |
 | `drop_unless_cited` | A low finding that reaches only internal readers, needs a contrived setup, or costs a structural change: no fix unless it cites a written project rule, which `--cites` turns into `fix_now`. Otherwise a reply with the reason. |
 | `needs_axis` | A person's comment lacks likelihood or affects: set them from the comment and the code, or ask its author. |
+
+A `fix_now` finding stays open when its reviewer records it `accepted`: acceptance alone clears nothing.
+It stops blocking only while the body's Accepted residuals section has a line that names it, written with the `pr-write` skill:
+`<title>: <why>`, or `<title> (<file>): <why>`, the title exactly as the finding gives it.
+The line records who ruled, such as the Human or `product-manager`, and passes `aidrian decisions residuals` like any residual.
+The next `aidrian pr review` reads the body, and the finding blocks again once the line goes.
+This holds only for a `medium` or `low` finding from a pull request inside the team.
+A `high`, `critical`, or security finding, or the twin of one, is fixed: no line clears it.
+While a `medium` one stands on its line, `aidrian pr auto-merge` refuses, and the merge waits for the Human.
 
 ## The bot is out
 

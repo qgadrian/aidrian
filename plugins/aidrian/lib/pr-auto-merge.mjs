@@ -32,7 +32,9 @@
 //      and nothing is owed. A waiver above low through an accepted residual, on any pass record, keeps it off too, also
 //      after the waiver ends, until a listing holds the finding as fixed, or until the body no longer lists it and a pass
 //      of exactly the head carries it as ended, having weighed it again (settled.mjs heldWaiver, bodyAccepts): the gate then
-//      reads the body through the forge, at the head, once.
+//      reads the body through the forge, at the head, once. So does a fix_now finding above low that a residual line of the
+//      body accepted, while the record holds it accepted (findings.mjs bodyAcceptedAboveLow). A low one lets it through
+//      only while the body at the head, read the same way, still names it; else the review step runs again first.
 //      `round_limit` on exactly the head counts in place of `received` only with a judge's `waive` verdict that stands for
 //      that head under the unattended waiver (lib/review/waiver-stand.mjs waivedReview): the team's
 //      `github.unattendedWaiver.allow` on both branches, read with the policies above, and this machine's switch; every
@@ -96,13 +98,13 @@ import { configPathIn, foldPath, isGuardedPath, isPluginRepository, isPolicyPath
 import { hostOf } from './remotes.mjs';
 import { feedbackOwed } from './pr-product-feedback.mjs';
 import { prNumber, repoName } from './review-gate.mjs';
-import { isFindingId } from './review/findings.mjs';
+import { bodyAccepted, bodyAcceptedAboveLow, isFindingId } from './review/findings.mjs';
 import { detectHost, sessionIdentity } from './hosts/index.mjs';
 import { readHumanSignoffs, trustVerdict } from './review/merge-trust.mjs';
 import { closingContextOf, closingTextsProblem, forgeClosingProblem, markOnce } from './closing-words.mjs';
 import { driverHold } from './run-driver.mjs';
 import { readUnattendedMark } from './unattended-mark.mjs';
-import { bodyAccepts, heldWaiver } from './review/settled.mjs';
+import { bodyAccepts, heldWaiver, raisedOf } from './review/settled.mjs';
 import { owed } from './review/state.mjs';
 import { waiverKind } from './review/waiver.mjs';
 import { runOf, waivedReview } from './review/waiver-stand.mjs';
@@ -585,7 +587,10 @@ export function changesRequested({ reviewDecision, latestReviews }) {
 // A finding above low that an accepted residual waived is the author's word on a reviewer's finding, so the merge waits
 // for the Human, whatever the review's outcome, and after the waiver ends, until a listing holds the finding as fixed, or,
 // with `accepts` (settled.mjs bodyAccepts over the pull request's body at `head`), until the body no longer lists it and a
-// pass of `head` re-weighed it (settled.mjs heldWaiver). `accepts` may throw, and its throw goes to the caller.
+// pass of `head` re-weighed it (settled.mjs heldWaiver). `accepts` may throw, and its throw goes to the caller. A fix_now
+// finding above low that a residual line of the body accepted (findings.mjs bodyAcceptedAboveLow) holds it the same way,
+// while the record holds it accepted. A low one passes only while `accepts` says the body at `head` still names it: a body
+// edited after the step would have that finding block again, which only the next step records.
 export function reviewProblem(state, head, unreviewed = {}, { accepts = null } = {}) {
   if (!state) return 'this machine holds no review record for it: run `aidrian pr review`';
   const owing = owed(state);
@@ -598,6 +603,17 @@ export function reviewProblem(state, head, unreviewed = {}, { accepts = null } =
     const why = noneNeededProblem(outcome, unreviewed);
     if (why) return `${status}, and ${why}, so the merge waits for the Human`;
   } else if (outcome.status !== 'received') return status;
+  const accepted = bodyAcceptedAboveLow(state);
+  if (accepted) return `a residual line of the body accepted ${isFindingId(accepted.id) ? `finding ${accepted.id}` : 'a finding with no id'}, a fix_now finding of ${accepted.severity} severity, so the merge waits for the Human`;
+  const held = bodyAccepted(state);
+  const raised = held.length ? raisedOf(state) : [];
+  const unnamed = held.find((each) => typeof accepts !== 'function' || !accepts(each, raised));
+  if (unnamed) {
+    const name = isFindingId(unnamed.id) ? `finding ${unnamed.id}` : 'a finding with no id';
+    return typeof accepts === 'function'
+      ? `the body at head ${head.slice(0, 7)} no longer names ${name}, which a residual line of it accepted: run \`aidrian pr review\` again`
+      : `${name} stands on a residual line of the body, which this check did not read`;
+  }
   const waived = heldWaiver(state, { head, accepts });
   if (!waived) return null;
   // A record without the residual's text names the finding by its id.
@@ -817,8 +833,8 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
       const unreviewed = { files: listed.files, prefix, review: policy.review, errors: policies.policyErrors, ...unreviewedLists(policies, pr), startDocs: loaded, tree: headTree(forge, pr), pluginRepository };
       const state = scoped(recordFor(project, pr.number, pr.repo), project, pr.repo);
       const changes = changesRequested(pr);
-      // The body at the head, read once and only for a waiver above low the head's review re-weighed: the gate holds only
-      // the waivers it still lists.
+      // The body at the head, read once and only for a waiver above low the head's review re-weighed, or a fix_now finding
+      // a residual line accepted: the gate holds only the waivers it still lists, and passes only what the body still names.
       let accepted = null;
       const accepts = (entry, raised) => {
         accepted ??= bodyAt(forge, pr, policy.github.pullRequest?.residuals?.section);

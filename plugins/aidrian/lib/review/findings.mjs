@@ -529,7 +529,8 @@ export function recordFindings(state, passId, result, options = {}) {
 // (bodyAcceptable), such as one a security twin marked after its line accepted it, as blocking: each result recorded one
 // by one that holds one sets its `open` count, and the finding's index entry opens. The mark stays, so bodyAcceptedHeld
 // keeps auto-merge and a judge's waiver held on every write outside a step, until the next step's acceptByBody takes it
-// off and the outcome is computed again.
+// off and the outcome is computed again. The count stays raised after the mark comes off, so a clean merge from the base
+// branch after such a write carries no `received` review (step.mjs): a pass with `open` above 0 refuses the carry.
 function holdUnacceptable(state) {
   const ended = (finding) => isObject(finding) && finding.accepted_by === BODY_ACCEPTED && !bodyAcceptable(finding);
   for (const result of Object.values(isObject(state.passes) ? state.passes : {})) {

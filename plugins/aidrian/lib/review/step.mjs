@@ -273,16 +273,24 @@ export async function prepareStep(s) {
     mergeNote = `the merge from ${info.baseRefName} could not be read (${stderrTail(error.message, { chars: 200 })}): the whole change is reviewed`;
   }
   // The body decides what its residual lines accept on a carried head too (settled.mjs acceptByBody): a line it dropped
-  // reopens its finding in its pass's list, and a review whose pass has a finding open again is not carried, so the merge
-  // is reviewed as any other head is: the pass whose `open` count rose runs again, and the rest are reused under the
-  // bounded delta (resultFor). An index entry that no pass lists, which the same call opens again, raises no count: it
-  // stays open on a carried head until the omission check of a reviewed step closes it as `not_reported`.
+  // reopens its finding in its pass's list. A review carries only while no pass holds a blocking finding, after that
+  // call: a `received` outcome had none open in its plan, but a write after it can open one without judging the outcome
+  // again, such as an attest whose security twin ended a body acceptance (findings.mjs holdUnacceptable), which raises
+  // the count before this step reads it, or a pass attested with a finding that blocks. Any pass, in the plan or not,
+  // with `open` above 0 refuses the carry, so the merge is reviewed as any other head is: a pass with a finding open
+  // runs again, and the rest are reused under the bounded delta (resultFor). An index entry that no pass lists, which
+  // the same call opens again, raises no count: it stays open on a carried head until the omission check of a reviewed
+  // step closes it as `not_reported`.
   let reopened = null;
   if (baseMerge?.clean) {
-    const before = new Map(Object.entries(state.passes).map(([id, result]) => [id, result?.open ?? 0]));
-    for (const id of acceptByBody(state, info.body, config.github.pullRequest?.residuals?.section, { inside: () => fromInside(s) })) {
-      recordFindings(state, id, state.passes[id], { mint: state.floored === true, kept: true, range: closingRange(root, base) });
-      if (state.passes[id].open > before.get(id)) [baseMerge, reopened] = [null, `a finding the body's residual lines accepted is open again: the merge from ${info.baseRefName} carries no review`];
+    const accepted = acceptByBody(state, info.body, config.github.pullRequest?.residuals?.section, { inside: () => fromInside(s) });
+    for (const id of accepted) recordFindings(state, id, state.passes[id], { mint: state.floored === true, kept: true, range: closingRange(root, base) });
+    const holding = Object.entries(state.passes).filter(([, result]) => result?.open > 0).map(([id]) => id);
+    if (holding.length) {
+      reopened = holding.some((id) => accepted.includes(id))
+        ? `a finding the body's residual lines accepted is open again: the merge from ${info.baseRefName} carries no review`
+        : `a pass holds a finding that blocks: the merge from ${info.baseRefName} carries no review`;
+      baseMerge = null;
     }
   }
   if (baseMerge?.clean) {

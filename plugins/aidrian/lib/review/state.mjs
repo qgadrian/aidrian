@@ -534,6 +534,9 @@ function absorb(base, other) {
   // there, may read as open again until its pass re-runs. Only two copies a mixed set of plugin versions let grow apart
   // are merged, which is rare, and an open finding only asks for one more look, never lets a merge through.
   mergeIndex(base, other);
+  // The merged read is normalized as a write is (findings.mjs recordFindings): a security finding of one copy marks its
+  // twins in the other, and a body acceptance that mark ends blocks again, before any reader judges the record.
+  recordFindings(base, null, null);
   return base;
 }
 

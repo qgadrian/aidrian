@@ -195,6 +195,46 @@ test('a clean merge carries no review once the body drops the residual line that
   }
 });
 
+test('a security twin attested after the review came back carries no review to a clean merge, though the body still names the finding', async (t) => {
+  const r = repo(t);
+  const change = r.forge.change;
+  const body = '## Summary\n\nWhy.\n\n## Accepted residuals\n\n- Tiles below the touch target: ruled\n';
+  Object.assign(r.forge, { change: () => ({ ...change(), body, isCrossRepository: false }), pull: () => ({ author_association: 'MEMBER', base: { repo: { fork: false } } }) });
+  assert.equal((await r.step({ exec: recorder().exec })).status, 'received');
+  const state = readLocalState(r.project(), 7);
+  const [pass] = Object.keys(state.passes);
+  const tile = { title: 'Tiles below the touch target', file: 'src/app.js', severity: 'medium', likelihood: 'routine', affects: 'operators', cost: 'bounded', disposition: 'fix_now' };
+  // The step's own mark on a medium fix_now the body's line accepted, then a pass that carries its security twin, as an
+  // attest after the outcome writes it: the write blocks the finding again, and the outcome stays `received`.
+  Object.assign(state.passes[pass], { itemized: true, open: 0, list: [{ ...tile, state: 'accepted', accepted_by: 'residual' }] });
+  state.passes['agent:security'] = { head: r.first, reviewer: 'security-reviewer', itemized: true, findings: 1, open: 0, list: [{ ...tile, state: 'fixed', security: true }] };
+  writeLocalState(r.project(), state);
+  const held = readLocalState(r.project(), 7);
+  assert.deepEqual([held.passes[pass].open, held.passes[pass].list[0].security, held.outcome.status], [1, true, 'received'], 'the twin raised the count before any step');
+  const merge = r.mergeMain({ 'src/lib.js': 'export const lib = 1;\n' });
+  const again = recorder();
+  const result = await r.step({ exec: again.exec });
+  assert.deepEqual([result.carried_from, again.inputs.length], [undefined, 1], 'not carried: the pass holding the finding runs again');
+  assert.ok(result.plan.reasons.includes('a finding the body\'s residual lines accepted is open again: the merge from main carries no review'), JSON.stringify(result.plan.reasons));
+  const after = readLocalState(r.project(), 7).outcome;
+  assert.deepEqual([after.head, after.carried_from], [merge, undefined], 'the record carries no review to the merge head');
+});
+
+test('a pass recorded with a blocking finding after the review came back carries no review to a clean merge', async (t) => {
+  const r = repo(t);
+  assert.equal((await r.step({ exec: recorder().exec })).status, 'received');
+  const state = readLocalState(r.project(), 7);
+  const [pass] = Object.keys(state.passes);
+  Object.assign(state.passes[pass], { itemized: true, findings: 1, open: 1, list: [{ title: 'Refund total unchecked', file: 'src/app.js', severity: 'high', disposition: 'fix_now', state: 'open' }] });
+  writeLocalState(r.project(), state);
+  assert.equal(readLocalState(r.project(), 7).outcome.status, 'received', 'the write leaves the outcome as it was');
+  r.mergeMain({ 'src/lib.js': 'export const lib = 1;\n' });
+  const again = recorder();
+  const result = await r.step({ exec: again.exec });
+  assert.deepEqual([result.carried_from, again.inputs.length], [undefined, 1], 'not carried: the pass runs again');
+  assert.ok(result.plan.reasons.includes('a pass holds a finding that blocks: the merge from main carries no review'), JSON.stringify(result.plan.reasons));
+});
+
 test('a body line dropped on a clean merge re-runs only the pass whose finding it reopened, and the plan says why', async (t) => {
   const r = repo(t, { baseConfig: { version: 1, review: { rules: [{ when: { lines: { over: 0 } }, depth: 'split' }] } }, feature: { 'src/app.js': 'export const app = 2;\n', 'docs/guide.md': '# Guide\n\nRead me.\n' } });
   const change = r.forge.change;

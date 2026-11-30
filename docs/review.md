@@ -719,9 +719,14 @@ While the record holds a `medium` one accepted that way, `aidrian pr auto-merge`
 as for a [waiver above low](#reviewers), and no judge's waiver at the round cap stands.
 A `low` one lets auto-merge through, waived at the cap or not, only while the body at the head, which the gate reads once,
 still names it: a line dropped after the step keeps the merge off until the next step.
-A security mark a twin brings later ends the acceptance on the write that brings it, and the pass's `open` count follows.
+A security mark a twin brings later makes the finding block on the write that brings it: the pass's `open` count follows,
+and its index entry opens.
+The mark stays until the next step takes it off, so on a write outside a step, such as `aidrian pr attest`,
+auto-merge and a judge's waiver at the round cap keep holding the finding.
 Only the pass results hold the mark: a finding a later result leaves out loses it in the finding index too, and opens
-again there, so the omission check closes it as `not_reported`. Among an exec pass's settled findings it is no direct acceptance: its body line
+again there.
+On a reviewed head the omission check closes it as `not_reported`; on a head a clean merge carries, it stays open until
+the omission check of a reviewed step closes it. Among an exec pass's settled findings it is no direct acceptance: its body line
 settles a repeat as an anchor, only while the body lists it. `aidrian pr attest` reads no body, so the `open` count it
 prints still holds the finding, until the next step.
 
@@ -1048,7 +1053,8 @@ merge commit; its first parent is the head of the last `received` outcome; its o
 base branch tip; and git's own merge of the two parents (`git merge-tree --write-tree`) has no conflict and gives the
 merge commit's tree exactly. A clean merge dispatches no reviewer and opens no round, unless the body no longer names a
 `fix_now` finding a residual line accepted ([Findings one by one](#findings-one-by-one)): that finding is open again, and
-the merge is reviewed as any head is. Otherwise the step records `received` on
+the merge is reviewed as any other head is, so the pass that lists it runs again and the plan's reasons say why, while
+the other passes' results are reused within the pull request's own files. Otherwise the step records `received` on
 the merge head, with `carried_from` naming the head whose review it carries and `carried_base` the base commit it
 merged in, and publishes the record, so the [merge guard](hooks.md#merge-guard) and `aidrian pr auto-merge` read a
 finished review on that head. The summary comment shows it under **Carried review**: the merge head, the base commit,

@@ -130,17 +130,30 @@ test('a finding a later result leaves out loses its mark, in the index too, and 
   assert.equal(kept.index['R1-2'].accepted_by, BODY_ACCEPTED, 'a mark a pass list holds stays');
 });
 
-test('a security mark a twin brings ends a body acceptance at once, and the gate holds one a record still carries', () => {
-  const state = marked('low');
-  state.passes['agent:ux'].list[0].security = true;
-  state.index['R1-2'].security = true;
-  recordFindings(state);
-  assert.deepEqual([state.passes['agent:ux'].list[0].accepted_by, state.passes['agent:ux'].open, state.index['R1-2'].accepted_by], [undefined, 1, undefined]);
-  const stale = marked('low');
-  stale.passes['agent:ux'].list[0].security = true;
-  const names = (entry, raised) => bodyAccepts(body([ruled(TILE)]))(entry, raised);
-  assert.match(bodyProblem(stale, HEAD, names) ?? '', /accepted finding R1-2, a fix_now finding of low severity marked security, so the merge waits for the Human/u);
-  assert.match(capProblem(stale, HEAD) ?? '', /above low severity or marked security/u);
+// A cause of the round cap on HEAD that lets a judge's waiver stand by itself.
+const CAUSE = { head: HEAD, reviewed: HEAD, items: [], counted: 0, itemized: true, unrun: [], unsigned: [], flows: [], tests_removed: [], checks_failing: 0, bot: false, human: [] };
+
+test('a security mark a twin brings blocks a body-accepted finding on any write, and both gates keep holding it until the next step', () => {
+  for (const [severity, status] of [['medium', 'received'], ['low', 'received'], ['medium', 'round_limit'], ['low', 'round_limit']]) {
+    const label = `${severity}, ${status}`;
+    const state = marked(severity, status);
+    if (status === 'round_limit') state.outcome.cap = { ...CAUSE };
+    const names = { accepts: bodyAccepts(body([ruled(TILE)])) };
+    // Before the twin, a low one lets either gate through: the cause stands by itself.
+    if (severity === 'low') assert.equal(status === 'received' ? reviewProblem(state, HEAD, {}, names) : capProblem(state, HEAD), null, label);
+    // A pass that carries the twin, as attest, a concurrent write taken in, or a carried head's settle writes it.
+    state.passes['agent:security'] = { head: HEAD, itemized: true, open: 0, list: [{ id: 'R1-3', title: TILE.title, file: FILE, severity: 'medium', disposition: 'fix_now', state: 'fixed', security: true }] };
+    recordFindings(state);
+    const [finding] = state.passes['agent:ux'].list;
+    assert.deepEqual([finding.security, finding.accepted_by, state.passes['agent:ux'].open], [true, BODY_ACCEPTED, 1], `${label}: the mark stays, and the finding blocks`);
+    assert.deepEqual([state.index['R1-2'].state, state.index['R1-2'].accepted_by], ['open', BODY_ACCEPTED], `${label}: its index entry is open`);
+    const held = new RegExp(`a residual line of the body accepted finding R1-2, a fix_now finding of ${severity} severity marked security, so the merge waits for the Human`, 'u');
+    if (status === 'received') assert.match(reviewProblem(state, HEAD, {}, names) ?? '', held, label);
+    assert.match(bodyProblem(state, HEAD, names.accepts) ?? '', held, label);
+    assert.match(capProblem(state, HEAD) ?? '', /a residual line of the body accepted a fix_now finding above low severity or marked security, and only the Human lets that merge/u, label);
+    assert.deepEqual(acceptByBody(state, body([ruled(TILE)])), ['agent:ux'], `${label}: the next step takes the mark off`);
+    assert.deepEqual([finding.accepted_by, state.passes['agent:ux'].open, state.index['R1-2'].accepted_by, state.index['R1-2'].state], [undefined, 1, undefined, 'open'], label);
+  }
 });
 
 test('the summary table names a finding the body accepted as such', () => {

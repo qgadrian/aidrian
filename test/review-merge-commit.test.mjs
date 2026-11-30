@@ -195,6 +195,31 @@ test('a clean merge carries no review once the body drops the residual line that
   }
 });
 
+test('a body line dropped on a clean merge re-runs only the pass whose finding it reopened, and the plan says why', async (t) => {
+  const r = repo(t, { baseConfig: { version: 1, review: { rules: [{ when: { lines: { over: 0 } }, depth: 'split' }] } }, feature: { 'src/app.js': 'export const app = 2;\n', 'docs/guide.md': '# Guide\n\nRead me.\n' } });
+  const change = r.forge.change;
+  Object.assign(r.forge, { change: () => ({ ...change(), body: '## Summary\n\nWhy.\n', isCrossRepository: false }), pull: () => ({ author_association: 'MEMBER', base: { repo: { fork: false } } }) });
+  const until = async (exec) => {
+    let result;
+    for (let i = 0; i < 5 && (result?.status ?? 'running') === 'running'; i += 1) result = await r.step({ exec });
+    return result;
+  };
+  assert.equal((await until(recorder().exec)).status, 'received');
+  const state = readLocalState(r.project(), 7);
+  const ids = Object.keys(state.passes);
+  assert.equal(ids.length, 3, `two slices and the cross pass: ${ids.join(', ')}`);
+  const slice = ids.find((id) => JSON.stringify(state.passes[id].files) === '["src/app.js"]');
+  // The step's own mark on a medium fix_now its reviewer recorded as accepted, which an earlier body named.
+  Object.assign(state.passes[slice], { itemized: true, open: 0, list: [{ title: 'Tiles below the touch target', file: 'src/app.js', severity: 'medium', likelihood: 'routine', affects: 'operators', cost: 'bounded', disposition: 'fix_now', state: 'accepted', accepted_by: 'residual' }] });
+  writeLocalState(r.project(), state);
+  r.mergeMain({ 'src/lib.js': 'export const lib = 1;\n' });
+  const again = recorder();
+  const result = await until(again.exec);
+  assert.deepEqual([result.status, result.carried_from], ['received', undefined], 'the review does not carry');
+  assert.deepEqual(again.inputs.map((input) => input.files), [['src/app.js']], 'only the slice whose finding reopened runs again; the docs slice and the cross pass are reused');
+  assert.ok(result.plan.reasons.includes('a finding the body\'s residual lines accepted is open again: the merge from main carries no review'), JSON.stringify(result.plan.reasons));
+});
+
 test('a clean merge that brings in a new flow over the change reviews the merge head against it', async (t) => {
   const r = repo(t);
   assert.equal((await r.step({ exec: recorder().exec })).status, 'received');

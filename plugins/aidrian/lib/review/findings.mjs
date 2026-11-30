@@ -515,28 +515,28 @@ function closeOmitted(state, plan, { head, complete, range }) {
 //   - goes into the index under its id (A3): open, accepted, or closed as fixed with `closed_in` from `range(seen, to)`.
 // With `plan` and `complete` (the names of the stages whose every pass has a result for `head`), the open entries the
 // passes left out close as not reported again (closeOmitted). Then every twin of a marked finding takes the mark (tieTwins),
-// and a body acceptance that mark ends goes (endUnacceptable).
+// and a body acceptance that mark ends blocks again (holdUnacceptable).
 export function recordFindings(state, passId, result, options = {}) {
   indexHeld(state, options.range ?? null);
   const recorded = typeof passId === 'string' && isObject(result) ? recordResult(state, passId, result, options) : null;
   if (Array.isArray(options.plan) && options.complete instanceof Set) closeOmitted(state, options.plan, options);
   tieTwins(state);
-  endUnacceptable(state);
+  holdUnacceptable(state);
   return recorded;
 }
 
-// Takes the body's acceptance (BODY_ACCEPTED) off every finding of `state` that no longer qualifies for it
-// (bodyAcceptable), such as one a security twin marked after its line accepted it, in each pass's list and the index,
-// and sets the `open` count of each result recorded one by one that it changed, so no count read later misses it.
-function endUnacceptable(state) {
+// Counts every finding of `state` a residual line of the body accepted (BODY_ACCEPTED) that no longer qualifies for it
+// (bodyAcceptable), such as one a security twin marked after its line accepted it, as blocking: each result recorded one
+// by one that holds one sets its `open` count, and the finding's index entry opens. The mark stays, so bodyAcceptedHeld
+// keeps auto-merge and a judge's waiver held on every write outside a step, until the next step's acceptByBody takes it
+// off and the outcome is computed again.
+function holdUnacceptable(state) {
+  const ended = (finding) => isObject(finding) && finding.accepted_by === BODY_ACCEPTED && !bodyAcceptable(finding);
   for (const result of Object.values(isObject(state.passes) ? state.passes : {})) {
-    if (!isObject(result)) continue;
-    const ended = listOf(result.list).filter((finding) => isObject(finding) && finding.accepted_by === BODY_ACCEPTED && !bodyAcceptable(finding));
-    for (const finding of ended) delete finding.accepted_by;
-    if (ended.length && result.itemized === true) result.open = result.list.filter(isObject).filter(blocks).length;
+    if (isObject(result) && result.itemized === true && listOf(result.list).some(ended)) result.open = result.list.filter(isObject).filter(blocks).length;
   }
   for (const entry of Object.values(indexOf(state))) {
-    if (isObject(entry) && entry.accepted_by === BODY_ACCEPTED && !bodyAcceptable(entry)) delete entry.accepted_by;
+    if (ended(entry) && entry.state === 'accepted') entry.state = 'open';
   }
 }
 

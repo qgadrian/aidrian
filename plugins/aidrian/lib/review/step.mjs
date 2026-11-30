@@ -273,12 +273,16 @@ export async function prepareStep(s) {
     mergeNote = `the merge from ${info.baseRefName} could not be read (${stderrTail(error.message, { chars: 200 })}): the whole change is reviewed`;
   }
   // The body decides what its residual lines accept on a carried head too (settled.mjs acceptByBody): a line it dropped
-  // reopens its finding, and a review with a finding open again is not carried, so the merge is reviewed as any head is.
+  // reopens its finding in its pass's list, and a review whose pass has a finding open again is not carried, so the merge
+  // is reviewed as any other head is: the pass whose `open` count rose runs again, and the rest are reused under the
+  // bounded delta (resultFor). An index entry that no pass lists, which the same call opens again, raises no count: it
+  // stays open on a carried head until the omission check of a reviewed step closes it as `not_reported`.
+  let reopened = null;
   if (baseMerge?.clean) {
     const before = new Map(Object.entries(state.passes).map(([id, result]) => [id, result?.open ?? 0]));
     for (const id of acceptByBody(state, info.body, config.github.pullRequest?.residuals?.section, { inside: () => fromInside(s) })) {
       recordFindings(state, id, state.passes[id], { mint: state.floored === true, kept: true, range: closingRange(root, base) });
-      if (state.passes[id].open > before.get(id)) [baseMerge, mergeNote] = [null, `a finding the body's residual lines accepted is open again: the whole change is reviewed`];
+      if (state.passes[id].open > before.get(id)) [baseMerge, reopened] = [null, `a finding the body's residual lines accepted is open again: the merge from ${info.baseRefName} carries no review`];
     }
   }
   if (baseMerge?.clean) {
@@ -359,7 +363,7 @@ export async function prepareStep(s) {
   }
   // Agent passes merge per reviewer only now, after the plan command's passes joined, so one agent reads the diff once.
   plan = mergeStages(plan);
-  if (mergeNote) plan.reasons = [...plan.reasons, mergeNote];
+  plan.reasons = [...plan.reasons, ...[mergeNote, reopened].filter(Boolean)];
   // --with-bot (the skill's --await-codex): the review bot is the last stage, after this machine's engine. The stages
   // ask it when the head's round opens and await its answer last (lib/review/stages.mjs).
   if (opts.withBot && plan.depth !== 'none' && config.github.reviewer !== null && !plan.stages.some((stage) => stage.passes.some((pass) => pass.reviewer === 'pr-bot'))) {

@@ -99,6 +99,8 @@ function writePass(project, { pr, repo, pass, head, reviewer, findings, fixed, a
 // An attest after it that leaves a pass of the noted plan (findings.mjs notedPlan; every pass without a note) with `open`
 // above 0, its own pass or another whose count a security twin raised (findings.mjs holdUnacceptable), notes the outcome
 // as `incomplete` on the head it covered, so both wait until the next step judges that head again.
+// Known limit: two attests at once after a finished review can write a stale `received` back over this, as a write
+// takes in another's passes, not its outcome (state.mjs takeRecorded).
 function reopenOutcome(state) {
   const outcome = isObject(state.outcome) ? state.outcome : null;
   if (!outcome || !FINISHED.has(outcome.status) || typeof outcome.head !== 'string') return;

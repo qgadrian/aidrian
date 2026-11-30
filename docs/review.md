@@ -370,7 +370,9 @@ only the other holds is added, the later choice of a stop both hold wins with it
 recorded again on that head, or let go as older than the latest ten, stays gone.
 The merge is normalized as a write is: a security finding of one copy marks its twins in the other, and a body acceptance
 that mark ends blocks again, before any reader judges the record.
-It gives no finding a new index entry: a later write does, and a step's or an attest's names the range that closes a fixed finding.
+It gives no finding a new index entry: a later write does.
+An attest's write, or a step's once a stage of its plan completes, names the range that closes a fixed finding;
+any other write closes the entry with no range, which only its display reads.
 The next write keeps that merge, past the old file's revision, before it removes
 the old file. A newer copy of the same review on the pull request, built by a writer that never read this machine's record,
 such as that older session, keeps every Human entry this machine holds and the copy lacks, since nothing takes one back.

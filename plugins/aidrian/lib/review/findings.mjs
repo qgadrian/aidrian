@@ -526,8 +526,9 @@ export function recordFindings(state, passId, result, options = {}) {
 
 // The part of recordFindings that a read runs too, with no index entry written: every twin of a marked finding takes the
 // mark (tieTwins), and a body acceptance that mark ends blocks again (holdUnacceptable). A merged read (state.mjs
-// mergeRecords) runs this alone, so a step's or an attest's write, which knows the closing range, gives an id its index
-// entry, and a finding a pass lists as fixed keeps its `closed_in`.
+// mergeRecords) runs this alone and gives no id its index entry: a later write does. An attest's, or a step's once a
+// stage of its plan completes, names the range that closes a fixed finding; any other write closes the entry with no
+// range, which only its display reads.
 export function normalizeFindings(state) {
   tieTwins(state);
   holdUnacceptable(state);

@@ -536,8 +536,8 @@ function absorb(base, other) {
   mergeIndex(base, other);
   // The merged read is normalized as a write is (findings.mjs normalizeFindings): a security finding of one copy marks its
   // twins in the other, and a body acceptance that mark ends blocks again, before any reader judges the record. It
-  // writes no index entry, so a step's or an attest's write gives it with the closing range, and a fixed finding keeps
-  // `closed_in`.
+  // writes no index entry: a later write does. An attest's, or a step's once a stage of its plan completes, names the
+  // range that closes a fixed finding; any other write closes the entry with no range, which only its display reads.
   normalizeFindings(base);
   return base;
 }

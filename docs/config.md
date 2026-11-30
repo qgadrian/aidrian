@@ -805,9 +805,12 @@ aidrian pr product-feedback diff <PR>
 `items` lists every item of the record and where it stands, whatever `auto` says, with `recorded: false` when there is no record;
 `--json` gives `head`, gh's head now; `recorded_head`, the head the record was written at, which the comment names; `limited`; and each
 item's id, title, kind, source, `audit_key`, `found_at` head, `state`, decision, re-check with its own head, and the command that answers it.
+No command joins the values it takes with `|`, which a shell runs as a pipeline.
 A choice's command holds the placeholder `<decision>`, and its `decisions` lists the final decisions it takes, each with the value it
-`needs`, such as `--doc '<path#section>'` for `documented`, or null; `decisions` is null on every other item.
-`status` gives both, and its text prints the decisions on a line of their own under the command.
+`needs`, such as `--doc '<path#section>'` for `documented`, or null.
+A fix waiting for its re-check has the command `recheck <PR> <item> <outcome>`, and its `outcomes` lists `confirmed` and `reopened`.
+Each of the two is null on every other item.
+`status` gives the same, its text prints those values on a line of their own under the command, and the ready hold's deny names them beside it.
 `diff` writes the pull request's diff, read with `--repo <host>/<owner>/<name>`, to `diff.patch` beside the record, a path held
 inside the state folder, and prints that path, alone, on stdout: the [pr-product-feedback](personas.md#product-feedback-on-a-pull-request) skill's
 product-manager read takes it, since that agent runs no shell.
@@ -842,7 +845,7 @@ that fails, exits 3 with nothing written, so the feedback stays owed.
 | `nothing_open` | 0 | The record holds nothing owed. |
 | `state_dir` | 2 | The working copy's `state.dir` differs from the default branch's, and the record is read from it. |
 | `not_run` | 2 | No record, one whose `repo`, `pr`, or `version` does not match, or an empty one with no report and no read named. An unparsable one exits 3. |
-| `unanswered` | 2 | An item has no answer that counts. `owed` lists each item's id, title, and the command that answers it. |
+| `unanswered` | 2 | An item has no answer that counts. `owed` lists each item's id, title, and the command that answers it, with its `decisions` and `outcomes`. |
 | `not_rechecked` | 2 | What is left is a fix-now with no re-check confirmed at a different head. |
 
 `status` takes `auto`, `files`, and `review.visual.targets` only from GitHub, at the default branch and at the base, with the

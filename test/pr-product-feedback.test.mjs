@@ -201,7 +201,8 @@ test('status owes not run, unanswered, and not re-checked with exit 2; the JSON 
   assert.equal(run(t, r, ['answer', '7', 'PF1', 'fix-now']).code, 0);
   const notRechecked = status(t, r);
   assert.deepEqual([notRechecked.code, notRechecked.json.reason, notRechecked.json.owed[0].state], [2, 'not_rechecked', 'not_rechecked']);
-  assert.match(notRechecked.json.owed[0].command, /^aidrian pr product-feedback recheck 7 PF1 confirmed\|reopened/u);
+  assert.equal(notRechecked.json.owed[0].command, 'aidrian pr product-feedback recheck 7 PF1 <outcome>');
+  assert.deepEqual(notRechecked.json.owed[0].outcomes, ['confirmed', 'reopened']);
 });
 
 test('status exits 3 on an error: a gh failure, an unparsable record, an unreadable triage record', (t) => {
@@ -1497,7 +1498,10 @@ test('items lists every item and where it stands, whatever auto says, and no rec
     ['PF2', 'choice', 'persona', 'unanswered', null, HEAD],
     ['PF3', 'minor', 'product-manager', 'unanswered', null, HEAD],
   ]);
-  assert.equal(json.items[0].command, 'aidrian pr product-feedback recheck 7 PF1 confirmed|reopened');
+  // A fix's re-check command holds a placeholder too, and its two outcomes are listed apart.
+  assert.equal(json.items[0].command, 'aidrian pr product-feedback recheck 7 PF1 <outcome>');
+  assert.deepEqual([json.items[0].outcomes, json.items[1].outcomes, json.items[2].outcomes], [['confirmed', 'reopened'], null, null]);
+  assert.ok(json.items.every(({ command }) => !command.includes('|')), 'no command joins its values with |, which a shell runs as a pipeline');
   // A choice's command holds a placeholder, which a shell never runs as a pipeline, and its final decisions are listed
   // apart, each with what it needs, never decided.
   assert.equal(json.items[1].command, 'aidrian pr product-feedback answer 7 PF2 <decision> --by human');
@@ -1512,6 +1516,13 @@ test('items lists every item and where it stands, whatever auto says, and no rec
   assert.deepEqual([json.items[0].decisions, json.items[2].decisions], [null, null], 'only a choice lists decisions');
   const owedText = run(t, r, ['status', '7'], { ...later, files: { [MAIN_FILE]: configText() } }).out;
   assert.ok(owedText.includes("  <decision>: issue (--issue <key> or --url <url>), fix-now, duplicate (--issue <key> or --url <url>), drop (--reason '<why>'), defer, documented (--doc '<path#section>')"), owedText.join('\n'));
+  assert.ok(owedText.includes('  <outcome>: confirmed, reopened'), owedText.join('\n'));
+  // The ready hold's deny names the same values beside each command, so a session that relays it asks for a decision's value.
+  const fake = fakeGh({ view: { headRefOid: LATER } });
+  const forge = (cwd, options) => createGithubForge({ ...options, cwd, run: (args) => fake.gh(args) });
+  const denied = readyCheck('gh pr ready 7', { cwd: r.dir, env: {}, now: () => 0, forge, unattendedMark: () => null }) ?? '';
+  assert.ok(denied.includes('"Something is broken": `aidrian pr product-feedback recheck 7 PF1 <outcome>`, with <outcome>: confirmed, reopened'), denied);
+  assert.ok(denied.includes("\"A rule to decide\": `aidrian pr product-feedback answer 7 PF2 <decision> --by human`, with <decision>: issue (--issue <key> or --url <url>), fix-now, duplicate (--issue <key> or --url <url>), drop (--reason '<why>'), defer, documented (--doc '<path#section>')"), denied);
   // The text output names each item by its title, for a person.
   const text = run(t, r, ['items', '7'], later);
   assert.deepEqual(text.out, ['- "Something is broken", defect: not_rechecked', '- "A rule to decide", choice: unanswered', '- "The guest is told nothing", minor: unanswered']);

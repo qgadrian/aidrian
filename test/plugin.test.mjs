@@ -1772,6 +1772,9 @@ test('pr-product-feedback walks before the product read, posts only through its 
   const listed = choiceDecisions().map(({ decision, needs }) => (needs ? `\`${decision}\` with \`${needs}\`` : `\`${decision}\``));
   const spoken = `where \`<decision>\` is ${listed.slice(0, -1).join(', ')}, or ${listed.at(-1)}.`;
   assert.ok(skill.replace(/\s+/gu, ' ').includes(spoken), `the skill lists each final decision with what it needs: ${spoken}`);
+  // A Human who runs the command by hand gets the value each decision needs, and the values a placeholder takes.
+  assert.match(skill, /list each question with its command and each decision with what it needs, for the Human to run in their own shell\./u);
+  assert.ok(skill.replace(/\s+/gu, ' ').includes('with its `command` from `items --json` and each value its `decisions` or `outcomes` lists, with what it `needs`.'), 'the reply relays what each placeholder takes');
   // A later run re-checks the fixes alone; --full runs everything.
   assert.match(skill, /with `recorded` false, or with `--full`, do the full run; else the re-check run/u);
   assert.match(skill, /re-check the fixes alone, and walk nothing else\. Read \[references\/recheck-run\.md\]\(references\/recheck-run\.md\) before the first re-check/u);

@@ -340,7 +340,8 @@ function status({ argv: [value], values, project, forge, remotes, env }) {
     console.log(`product feedback ${result.state} for #${result.pr}: ${result.why}`);
     for (const each of result.owed) {
       console.log(`- ${JSON.stringify(each.title)}: ${each.command}`);
-      if (each.decisions) console.log(`  <decision>: ${decisionsText(each.decisions)}`);
+      const values = placeholderValues(each);
+      if (values) console.log(`  ${values}`);
     }
   }
   return exit;
@@ -352,19 +353,27 @@ export const CHOICE_DECISIONS = FINAL.filter((decision) => decision !== 'covered
 // Each decision of CHOICE_DECISIONS with what it needs beside it (DECISION_NEEDS), or null.
 export const choiceDecisions = () => CHOICE_DECISIONS.map((decision) => ({ decision, needs: DECISION_NEEDS[decision] ?? null }));
 
-// The line `status` prints under a choice's command: each decision, with what it needs in parentheses.
+// Each decision, with what it needs in parentheses.
 export const decisionsText = (decisions) => decisions.map(({ decision, needs }) => (needs ? `${decision} (${needs})` : decision)).join(', ');
 
-// What answers an owed item, for what it counts to be given: { command, decisions }. A held item takes the Human's
-// decision first. A choice's command holds the placeholder `<decision>`, never the decisions joined with `|`, which a
-// shell would run as a pipeline; `decisions` lists them (choiceDecisions), and is null on any other item.
+// What an owed item's command placeholder takes, as `status` prints it under the command and the ready hold's deny
+// beside it: `<decision>: ...` for a choice, `<outcome>: confirmed, reopened` for a fix to re-check, else null.
+export const placeholderValues = ({ decisions, outcomes }) => {
+  if (decisions) return `<decision>: ${decisionsText(decisions)}`;
+  return outcomes ? `<outcome>: ${outcomes.join(', ')}` : null;
+};
+
+// What answers an owed item, for what it counts to be given: { command, decisions, outcomes }. A held item takes the
+// Human's decision first. A command never joins the values it takes with `|`, which a shell would run as a pipeline: a
+// choice's holds the placeholder `<decision>`, and `decisions` lists them (choiceDecisions); a fix to re-check holds
+// `<outcome>`, and `outcomes` lists RECHECKS. Each is null on any other item.
 function answerFor(number, item, state, entry) {
   const { id, kind } = item;
   const base = 'aidrian pr product-feedback';
-  const only = (command) => ({ command, decisions: null });
-  if (state === 'not_rechecked') return only(`${base} recheck ${number} ${id} confirmed|reopened`);
+  const only = (command) => ({ command, decisions: null, outcomes: null });
+  if (state === 'not_rechecked') return { ...only(`${base} recheck ${number} ${id} <outcome>`), outcomes: [...RECHECKS] };
   if (heldFor(item, entry)) return only(`${base} answer ${number} ${id} decided --by human --reason '<the decision>'`);
-  if (kind === 'choice') return { command: `${base} answer ${number} ${id} <decision> --by human`, decisions: choiceDecisions() };
+  if (kind === 'choice') return { ...only(`${base} answer ${number} ${id} <decision> --by human`), decisions: choiceDecisions() };
   if (kind === 'minor') return only(`${base} answer ${number} ${id} defer --reason '<why>'`);
   return only(`${base} answer ${number} ${id} fix-now`);
 }

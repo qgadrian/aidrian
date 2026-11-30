@@ -3,7 +3,8 @@
 The steps a flow runs when it opens a draft or marks one ready: `pr-review-loop`, `orchestration`, `autopilot`, and
 `pr-merge-when-green`. `<n>` is the pull request's number. With product feedback off, the default, `status` exits 0, says
 why, and nothing else runs. `status --json` gives `state`, `reason`, and `owed`: each owed item's id, title, kind, state,
-and the command that answers it.
+the command that answers it, and what that command's placeholder takes: a choice's `decisions`, each with the value it
+`needs`, and a fix's re-check `outcomes`.
 
 ## After the draft opens
 
@@ -41,11 +42,11 @@ finding, by the `orchestration` skill's § 4, and push the fix with the next rou
    `<n>` with no `--full`. That is its re-check run: it walks only the fixed items and records each as confirmed or
    reopened. Then run `status` again, and mark it ready only on exit 0.
 3. Any other non-zero exit, or reopened after the re-check: leave the draft. Report what is owed, each item by its
-   title with its command, the same end as an open product choice.
+   title with its command and what its `decisions` or `outcomes` list, the same end as an open product choice.
 
 A product choice is the Human's. In a run with the Human present, ask as the `pr-product-feedback` skill's step 5 says.
-In an unattended run, ask nothing: the draft stays a draft, and the report lists each question with its command, as a
-decision for the Human. When `reason` is `opted_out`, say in the report that this machine opted out.
+In an unattended run, ask nothing: the draft stays a draft, and the report lists each question with its command and
+each decision with the value it `needs`, as a decision for the Human. When `reason` is `opted_out`, say in the report that this machine opted out.
 
 In a project run's issue session, mark it ready only on exit 0, and run no re-check. On exit 2, for any reason, leave
 the draft, and record the result `pr_open` with the stop "product feedback is owed on #<n>, which an issue session does

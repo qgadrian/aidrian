@@ -805,6 +805,9 @@ aidrian pr product-feedback diff <PR>
 `items` lists every item of the record and where it stands, whatever `auto` says, with `recorded: false` when there is no record;
 `--json` gives `head`, gh's head now; `recorded_head`, the head the record was written at, which the comment names; `limited`; and each
 item's id, title, kind, source, `audit_key`, `found_at` head, `state`, decision, re-check with its own head, and the command that answers it.
+A choice's command holds the placeholder `<decision>`, and its `decisions` lists the final decisions it takes, each with the value it
+`needs`, such as `--doc '<path#section>'` for `documented`, or null; `decisions` is null on every other item.
+`status` gives both, and its text prints the decisions on a line of their own under the command.
 `diff` writes the pull request's diff, read with `--repo <host>/<owner>/<name>`, to `diff.patch` beside the record, a path held
 inside the state folder, and prints that path, alone, on stdout: the [pr-product-feedback](personas.md#product-feedback-on-a-pull-request) skill's
 product-manager read takes it, since that agent runs no shell.
@@ -990,6 +993,8 @@ on any other item, a `product-manager` item included, it is refused, and the Hum
 such as `documented --doc <path#section>` when a doc now records it.
 A `decided` on an item with no hold that arrives another way, such as `aidrian audits record` or an older answer, stays owed,
 and `status` names the final decisions it takes.
+`answer` checks again under the lock its write takes, against the decision it reads there, so a hold another `answer` released
+in between, or a final decision it gave, is what decides; a `decided` never replaces that final decision.
 A `fix-now` re-checked as `reopened` keeps its decision and is owed through its re-check.
 `--by human` is held to the Human's own word by the [answer rule](hooks.md#bash-rules).
 

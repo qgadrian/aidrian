@@ -6,7 +6,7 @@ import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { auditNudge, readTriage, recordDecision, today } from '../plugins/aidrian/lib/audits.mjs';
+import { auditNudge, DECISION_NEEDS, decisionProblem, DECISIONS, readTriage, recordDecision, today } from '../plugins/aidrian/lib/audits.mjs';
 import { heldFolders, itemState } from '../plugins/aidrian/lib/feedback-record.mjs';
 import { createGithubForge } from '../plugins/aidrian/lib/forges/github.mjs';
 import { accessTerms, deriveKind, HUMAN_ACTIONS, issueRefusal, neutralized, refusalContext, refusedKind, runProductFeedback } from '../plugins/aidrian/lib/pr-product-feedback.mjs';
@@ -778,6 +778,41 @@ test('answer goes through allowedDecisions: a held item takes the Human\'s decis
   assert.equal(run(t, r, ['answer', '7', 'PF1', 'fix-now']).code, 0);
 });
 
+// Two answers at once: the first reads the hold, then another releases it and records the Human's final decision before
+// the first writes. Checked against its first read, the first replaced that final decision with decided, and the item was
+// owed again. The `now` seam runs between the first read and the write, so it stands in for the other invocation.
+test('answer checks a decided against the decision read under the write lock, so a final decision given meanwhile stands', (t) => {
+  const r = repo(t);
+  recorded(t, r, [finding('F1', 'Something is broken')]);
+  decide(r, REPORT, 'F1', { verdict: { value: 'silent', by: 'product-manager', reason: 'searched' } });
+  let meanwhile = false;
+  const now = () => {
+    if (!meanwhile) {
+      meanwhile = true;
+      const at = new Date(Date.now() + 1000).toISOString();
+      decide(r, REPORT, 'F1', { decision: 'decided', by: 'human', reason: 'Fix it', at });
+      decide(r, REPORT, 'F1', { decision: 'documented', by: 'human', doc: 'docs/rules.md#Known gaps', at: new Date(Date.now() + 2000).toISOString() });
+    }
+    return new Date();
+  };
+  const late = run(t, r, ['answer', '7', 'PF1', 'decided', '--by', 'human', '--reason', 'Keep it'], {}, { now });
+  assert.ok(meanwhile, 'the other answer ran between the first read and the write');
+  assert.equal(late.code, 3, late.out.join('\n'));
+  assert.match(late.err.join('\n'), /nothing was recorded: decided is not final/u);
+  assert.deepEqual([readTriage(r.audits).reports[REPORT].F1.decision, readTriage(r.audits).reports[REPORT].F1.doc], ['documented', 'docs/rules.md#Known gaps'], 'the final decision stands');
+  assert.equal(status(t, r).json.reason, 'nothing_open');
+});
+
+test('DECISION_NEEDS names exactly the decisions decisionProblem refuses with nothing beside them', () => {
+  for (const decision of DECISIONS) {
+    const bare = decisionProblem({ decision, by: 'human' });
+    assert.equal(Boolean(bare), decision in DECISION_NEEDS, `${decision}: ${bare}`);
+    if (!(decision in DECISION_NEEDS)) continue;
+    const given = { issue: { issue: 'ABC-1' }, duplicate: { url: 'https://example.com/1' }, documented: { doc: 'docs/rules.md#Known gaps' } }[decision] ?? { reason: 'why' };
+    assert.equal(decisionProblem({ decision, by: 'human', ...given }), null, `${decision} with what DECISION_NEEDS names`);
+  }
+});
+
 // A product-manager item holds no verdict, so decided can never release one there: answer took it with exit 0, and status
 // kept the choice owed, with nothing saying why.
 test('answer refuses decided on a product-manager choice, which it would leave owed, and takes the Human\'s final decision', (t) => {
@@ -1463,7 +1498,20 @@ test('items lists every item and where it stands, whatever auto says, and no rec
     ['PF3', 'minor', 'product-manager', 'unanswered', null, HEAD],
   ]);
   assert.equal(json.items[0].command, 'aidrian pr product-feedback recheck 7 PF1 confirmed|reopened');
-  assert.equal(json.items[1].command, 'aidrian pr product-feedback answer 7 PF2 issue|fix-now|duplicate|drop|defer|documented --by human', 'a choice names its final decisions, never decided');
+  // A choice's command holds a placeholder, which a shell never runs as a pipeline, and its final decisions are listed
+  // apart, each with what it needs, never decided.
+  assert.equal(json.items[1].command, 'aidrian pr product-feedback answer 7 PF2 <decision> --by human');
+  assert.deepEqual(json.items[1].decisions, [
+    { decision: 'issue', needs: '--issue <key> or --url <url>' },
+    { decision: 'fix-now', needs: null },
+    { decision: 'duplicate', needs: '--issue <key> or --url <url>' },
+    { decision: 'drop', needs: "--reason '<why>'" },
+    { decision: 'defer', needs: null },
+    { decision: 'documented', needs: "--doc '<path#section>'" },
+  ]);
+  assert.deepEqual([json.items[0].decisions, json.items[2].decisions], [null, null], 'only a choice lists decisions');
+  const owedText = run(t, r, ['status', '7'], { ...later, files: { [MAIN_FILE]: configText() } }).out;
+  assert.ok(owedText.includes("  <decision>: issue (--issue <key> or --url <url>), fix-now, duplicate (--issue <key> or --url <url>), drop (--reason '<why>'), defer, documented (--doc '<path#section>')"), owedText.join('\n'));
   // The text output names each item by its title, for a person.
   const text = run(t, r, ['items', '7'], later);
   assert.deepEqual(text.out, ['- "Something is broken", defect: not_rechecked', '- "A rule to decide", choice: unanswered', '- "The guest is told nothing", minor: unanswered']);

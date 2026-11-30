@@ -32,7 +32,7 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { decisionProblem, FINAL, readTriage, recordDecision, reportName, sidecarName, sidecarProblems, today } from './audits.mjs';
+import { DECISION_NEEDS, decisionProblem, FINAL, readTriage, recordDecision, reportName, sidecarName, sidecarProblems, today, TRIAGE_FILE } from './audits.mjs';
 import { commandConfig, DEFAULTS, loadConfig, stateDirProblem, strictConfigFromText } from './config.mjs';
 import { AUDIT_KEY, cleanTitle, decisionFields, decisionOf, heldFor, itemState, openDecisions, KINDS, noteFeedbackFolder, PERSONA, PRODUCT_MANAGER, readRecord, RECORD_VERSION, recordPath } from './feedback-record.mjs';
 import { forgeFor } from './forges/index.mjs';
@@ -297,7 +297,7 @@ export function feedbackStatus(value, project, { forge, remotes = () => checkout
   if (!record || (!record.items.length && !record.report && record.read_by !== PRODUCT_MANAGER)) return say(2, 'owed', 'not_run', notRun(pr.number));
   const triage = record.items.some((item) => item.source === PERSONA) ? readTriage(path.join(state, 'audits')) : null;
   const owed = record.items.map((item) => ({ item, entry: decisionOf(item, triage) })).map((each) => ({ ...each, state: itemState(each.item, each.entry) })).filter((each) => each.state !== 'answered')
-    .map((each) => ({ id: each.item.id, title: each.item.title, kind: each.item.kind, state: each.state, command: commandFor(pr.number, each.item, each.state, each.entry) }));
+    .map((each) => ({ id: each.item.id, title: each.item.title, kind: each.item.kind, state: each.state, ...answerFor(pr.number, each.item, each.state, each.entry) }));
   if (!owed.length) return clear('nothing_open');
   const reason = owed.some((each) => each.state === 'unanswered') ? 'unanswered' : 'not_rechecked';
   const count = `${owed.length} item${owed.length === 1 ? '' : 's'}`;
@@ -338,7 +338,10 @@ function status({ argv: [value], values, project, forge, remotes, env }) {
   if (values.json) console.log(JSON.stringify(result));
   else {
     console.log(`product feedback ${result.state} for #${result.pr}: ${result.why}`);
-    for (const each of result.owed) console.log(`- ${JSON.stringify(each.title)}: ${each.command}`);
+    for (const each of result.owed) {
+      console.log(`- ${JSON.stringify(each.title)}: ${each.command}`);
+      if (each.decisions) console.log(`  <decision>: ${decisionsText(each.decisions)}`);
+    }
   }
   return exit;
 }
@@ -346,15 +349,24 @@ function status({ argv: [value], values, project, forge, remotes, env }) {
 // The final decisions a product choice takes from the Human: FINAL, without `covered`, which no finding takes (openProblem).
 export const CHOICE_DECISIONS = FINAL.filter((decision) => decision !== 'covered');
 
-// The command that answers an owed item, for what it counts to be given. A held item takes the Human's decision first.
-function commandFor(number, item, state, entry) {
+// Each decision of CHOICE_DECISIONS with what it needs beside it (DECISION_NEEDS), or null.
+export const choiceDecisions = () => CHOICE_DECISIONS.map((decision) => ({ decision, needs: DECISION_NEEDS[decision] ?? null }));
+
+// The line `status` prints under a choice's command: each decision, with what it needs in parentheses.
+export const decisionsText = (decisions) => decisions.map(({ decision, needs }) => (needs ? `${decision} (${needs})` : decision)).join(', ');
+
+// What answers an owed item, for what it counts to be given: { command, decisions }. A held item takes the Human's
+// decision first. A choice's command holds the placeholder `<decision>`, never the decisions joined with `|`, which a
+// shell would run as a pipeline; `decisions` lists them (choiceDecisions), and is null on any other item.
+function answerFor(number, item, state, entry) {
   const { id, kind } = item;
   const base = 'aidrian pr product-feedback';
-  if (state === 'not_rechecked') return `${base} recheck ${number} ${id} confirmed|reopened`;
-  if (heldFor(item, entry)) return `${base} answer ${number} ${id} decided --by human --reason '<the decision>'`;
-  if (kind === 'choice') return `${base} answer ${number} ${id} ${CHOICE_DECISIONS.join('|')} --by human`;
-  if (kind === 'minor') return `${base} answer ${number} ${id} defer --reason '<why>'`;
-  return `${base} answer ${number} ${id} fix-now`;
+  const only = (command) => ({ command, decisions: null });
+  if (state === 'not_rechecked') return only(`${base} recheck ${number} ${id} confirmed|reopened`);
+  if (heldFor(item, entry)) return only(`${base} answer ${number} ${id} decided --by human --reason '<the decision>'`);
+  if (kind === 'choice') return { command: `${base} answer ${number} ${id} <decision> --by human`, decisions: choiceDecisions() };
+  if (kind === 'minor') return only(`${base} answer ${number} ${id} defer --reason '<why>'`);
+  return only(`${base} answer ${number} ${id} fix-now`);
 }
 
 // A sidecar this pull request's record may name: valid, of this pull request, and of the head gh reports now.
@@ -534,6 +546,9 @@ function notFinalProblem(item, decision, entry) {
 // `answer`: decided only on a held item, decisionProblem, allowedDecisions, and the table, then, for a persona item, one decision in triage.json. Its
 // time sets it apart from a decision the record found under the key, so the item can count again: it is after the item's
 // `adopted_at`, by a millisecond when the clock reads the same or earlier.
+// The checks run again on the decision read under the lock the write takes: another `answer` may release a hold or give
+// a final decision between the first read and the write, and a `decided` checked against the first read would then
+// replace that final decision and leave the item owed.
 function answer({ argv: [value, id, decision], values, project, forge, remotes, now }) {
   const pr = pullRequest(value, { forge, remotes });
   const state = writingState(project);
@@ -544,15 +559,24 @@ function answer({ argv: [value, id, decision], values, project, forge, remotes, 
   const adopted = Date.parse(item.adopted_at ?? '');
   const at = new Date(Math.max(now().getTime(), Number.isNaN(adopted) ? 0 : adopted + 1)).toISOString();
   const entry = { decision, issue: values.issue ?? null, url: values.url ?? null, reason: values.reason ?? null, doc: values.doc ?? null, by: values.by ?? null, date: today(), at };
-  const current = decisionOf(item, triage);
-  const problem = notFinalProblem(item, decision, current) ?? decisionProblem(entry) ?? openProblem(item, decision, current) ?? tableProblem(item, entry);
-  if (problem) throw new Error(`nothing was recorded: ${problem}`);
+  const refuse = (current) => {
+    const problem = notFinalProblem(item, decision, current) ?? decisionProblem(entry) ?? openProblem(item, decision, current) ?? tableProblem(item, entry);
+    if (problem) throw new Error(`nothing was recorded: ${problem}`);
+  };
+  refuse(decisionOf(item, triage));
   if (item.source === PERSONA) {
     const [, report, findingId] = AUDIT_KEY.exec(item.audit_key);
-    recordDecision(audits, [{ report, id: findingId }], entry);
+    mkdirSync(audits, { recursive: true });
+    // recordDecision takes this same lock, which withLocks lets it hold again inside.
+    withLocks([path.join(audits, TRIAGE_FILE)], () => {
+      refuse(decisionOf(item, readTriage(audits)));
+      recordDecision(audits, [{ report, id: findingId }], entry);
+    });
   } else {
     updateRecord(file, pr, (found) => {
-      findItem(found, id, pr).answer = entry;
+      const current = findItem(found, id, pr);
+      refuse(current.answer ?? null);
+      current.answer = entry;
     });
   }
   console.log(`recorded ${JSON.stringify(item.title)}: ${decision}`);
@@ -711,7 +735,7 @@ function items({ argv: [value], values, project, forge, remotes }) {
     return {
       id: item.id, title: item.title, kind: item.kind, source: item.source, audit_key: item.audit_key ?? null, owner: item.owner ?? null, found_at: item.head ?? null, state: where,
       decision: entry?.decision ?? null, by: entry?.decision ? entry.by ?? null : null, rechecked: item.rechecked ?? null,
-      command: where === 'answered' ? null : commandFor(pr.number, item, where, entry),
+      ...(where === 'answered' ? { command: null, decisions: null } : answerFor(pr.number, item, where, entry)),
     };
   });
   const result = {

@@ -84,8 +84,9 @@ const ACTIONS = {
   // Like `checks`, it exits 3 on a config with errors.
   resolve: async (args) => (await import('./pr-resolve.mjs')).runResolve(args, config(3)),
   disposition: async (args) => (await import('./finding-disposition.mjs')).runDisposition(args),
-  // Reads only origin's URL, so a config with errors is no error of it.
-  'project-hash': async (args) => (await import('./review/from-projects.mjs')).runProjectHash(args, projectAt(process.cwd())),
+  // Reads only the current folder's git config, never a project's or its config.json, so a config with errors is no
+  // error of it, and no git location variable moves it to another repository.
+  'project-hash': async (args) => (await import('./review/from-projects.mjs')).runProjectHash(args),
   // Reads the team keys from GitHub, so a working copy config with errors is no error of `status`; the actions that write
   // take the state folder from `commandConfig`, and exit 3.
   'product-feedback': async (args) => (await import('./pr-product-feedback.mjs')).runProductFeedback(args, projectAt(process.cwd())),

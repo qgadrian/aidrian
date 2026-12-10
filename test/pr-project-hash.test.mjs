@@ -12,8 +12,11 @@ import { cliCall } from './cli-call.mjs';
 // `aidrian pr project-hash` (docs/config.md#a-hashed-fromprojects-entry): the hashed github.autoMerge.fromProjects
 // entry for the checkout it runs in, from origin as a project run started there pins it, by the route's own code.
 
-// The environment of each call, with no git location or config variable of the runner's own.
-const ENV = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^GIT_/u.test(name)));
+// The environment of each call: the runner's, with no git variable of its own but the config isolation
+// scripts/test-state.mjs sets, so no developer's or system's git config reaches a call.
+const KEEP = ['GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM'];
+const ENV = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^GIT_/u.test(name) || KEEP.includes(name)));
+assert.ok(KEEP.every((name) => ENV[name]), 'the test state isolates git config');
 const NOTES = projectHash('github.com', 'acme/notes');
 
 test('aidrian pr project-hash prints the entry of the repository origin pins, in any spelling a run pins the same', async (t) => {
@@ -62,6 +65,15 @@ test('aidrian pr project-hash prints the entry of the repository origin pins, in
   writeFileSync(path.join(root, '.git', 'origin.inc'), '[remote "origin"]\n\turl = https://github.com/acme/notes.git\n');
   writeFileSync(config, `${base}[include]\n\tpath = origin.inc\n`);
   assert.deepEqual(await run(), { status: 0, stdout: `${NOTES}\n`, stderr: '' }, 'an included origin');
+  // A tab inside the quoted URL is the URL's, not a field break: a run pins it as the URL parser reads it.
+  origin('"https://github.com/acme/not\\tes.git"');
+  assert.deepEqual(await run(), { status: 0, stdout: `${projectHash('github.com', 'acme/notes')}\n`, stderr: '' }, 'a tab in the URL');
+  // With worktree config on, origin in the checkout's config.worktree is the checkout's own too.
+  writeFileSync(config, `${base}[extensions]\n\tworktreeConfig = true\n`);
+  execFileSync('git', ['-C', root, 'config', '--worktree', 'remote.origin.url', 'https://github.com/acme/notes.git'], { env: ENV });
+  assert.deepEqual(await run(), { status: 0, stdout: `${NOTES}\n`, stderr: '' }, 'origin in config.worktree');
+  rmSync(path.join(root, '.git', 'config.worktree'));
+  writeFileSync(config, base);
   // Inside the `.git` folder there is no working tree: no entry.
   const inGit = await cliCall(['pr', 'project-hash'], { cwd: path.join(root, '.git'), env: ENV });
   assert.deepEqual([inGit.status, inGit.stdout], [1, '']);
@@ -79,6 +91,12 @@ test('aidrian pr project-hash prints nothing outside a git checkout, whatever or
   const env = { ...ENV, GIT_CEILING_DIRECTORIES: outside, GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'remote.origin.url', GIT_CONFIG_VALUE_0: 'https://github.com/acme/notes.git' };
   const result = await cliCall(['pr', 'project-hash'], { cwd: path.join(outside, 'sub'), env });
   assert.deepEqual([result.status, result.stdout], [1, '']);
+  // GIT_DIR and GIT_WORK_TREE pointing at another checkout, this test's own, never move the read there.
+  const other = path.join(outside, 'other');
+  execFileSync('git', ['init', '-q', other], { env: ENV });
+  execFileSync('git', ['-C', other, 'config', 'remote.origin.url', 'https://github.com/acme/notes.git'], { env: ENV });
+  const redirected = await cliCall(['pr', 'project-hash'], { cwd: path.join(outside, 'sub'), env: { ...ENV, GIT_DIR: path.join(other, '.git'), GIT_WORK_TREE: other } });
+  assert.deepEqual([redirected.status, redirected.stdout], [1, '']);
 });
 
 // The one run of the shipped executable (docs/test-processes.md): its exit code and its streams, on success and refusal.

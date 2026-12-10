@@ -20,7 +20,7 @@ import { createHash } from 'node:crypto';
 
 import { pluginRepository } from '../config-version.mjs';
 import { remoteIdentity } from '../forges/index.mjs';
-import { runGit } from '../git.mjs';
+import { runGit, withoutLocation } from '../git.mjs';
 import { entryKind, FILE_MODES, treeLookup } from '../pr-auto-merge-docs.mjs';
 import { pinnedOf, readRun } from '../project-run.mjs';
 import { normalizeRemote, repositoryStateDir } from '../project.mjs';
@@ -145,31 +145,37 @@ export function projectHash(host, repo) {
   return `sha256:${createHash('sha256').update(`${String(host).toLowerCase()}/${String(repo).toLowerCase()}`).digest('hex')}`;
 }
 
-// The hashed `fromProjects` entry for `project`'s repository, as a project run started there pins it (project-run.mjs
+// The hashed `fromProjects` entry for the repository of the checkout at `cwd`, as a project run started there pins it (project-run.mjs
 // pinnedRepository, from origin's URL as git config holds it) and driverSource reads it back: `aidrian pr project-hash`.
 // It hashes the value pinnedRepository reads, the effective one across git's config scopes, includes followed, and only
 // when that value comes from the checkout's own config: null outside a working tree, such as in a `.git` folder or a
 // bare repository, when the user's, the system's, or the environment's config sets or overrides origin, since that is
 // no checkout's origin, and when origin is no network remote, such as a folder on disk, whose path pinnedOf would read
-// as an `owner/name` on github.com.
-export function projectEntry(project) {
-  const tree = runGit(['rev-parse', '--is-inside-work-tree'], project.root);
+// as an `owner/name` on github.com. The checkout's own config is its `.git/config` and, with worktree config on, its
+// `config.worktree`. Both reads are of the folder `cwd` alone, with git's location variables such as GIT_DIR dropped
+// from `env`, as `aidrian project` drops them, so no variable points them at another repository.
+export function projectEntry(cwd, env = process.env) {
+  const options = { env: withoutLocation(env) };
+  const tree = runGit(['rev-parse', '--is-inside-work-tree'], cwd, options);
   if (tree.status !== 0 || tree.stdout.trim() !== 'true') return null;
-  const origin = runGit(['config', '--show-scope', '--get', 'remote.origin.url'], project.root);
-  const [scope, url] = origin.status === 0 ? origin.stdout.replace(/\n$/u, '').split('\t') : [];
-  if (scope !== 'local' || remoteIdentity(url) === null) return null;
+  const origin = runGit(['config', '--show-scope', '--get', 'remote.origin.url'], cwd, options);
+  // `<scope>\t<value>\n`: the value may hold a tab of its own, so the scope ends at the first one.
+  const line = origin.status === 0 ? origin.stdout.replace(/\n$/u, '') : '';
+  const tab = line.indexOf('\t');
+  const [scope, url] = tab < 0 ? [null, null] : [line.slice(0, tab), line.slice(tab + 1)];
+  if (!['local', 'worktree'].includes(scope) || remoteIdentity(url) === null) return null;
   const pinned = pinnedOf(url);
   const repo = pinned ? repoName(`${pinned.owner}/${pinned.name}`) : null;
   return repo === null ? null : projectHash(pinned.host, repo);
 }
 
-// `aidrian pr project-hash`: prints projectEntry for the project at `cwd`, exit 0, or why it cannot, exit 1.
-export function runProjectHash(args, project) {
+// `aidrian pr project-hash`: prints projectEntry for the folder `cwd`, exit 0, or why it cannot, exit 1.
+export function runProjectHash(args, cwd = process.cwd(), env = process.env) {
   if (args.length) {
     console.error('usage: aidrian pr project-hash\n\nproject-hash takes no arguments: it prints the entry for the checkout it runs in');
     return 1;
   }
-  const entry = projectEntry(project);
+  const entry = projectEntry(cwd, env);
   if (entry === null) {
     console.error('aidrian pr project-hash: this folder is no git checkout whose own config sets origin to a repository on a forge, so no entry lists it; run it in the main checkout of the repository to list');
     return 1;

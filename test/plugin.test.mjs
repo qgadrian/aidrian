@@ -187,9 +187,25 @@ test('the orchestrator checks the work against the project`s core invariants, an
   // report named a shortened path and one no agent wrote, and the stop hook sent it back.
   const orchestrator = readFileSync(path.join(PLUGIN, 'agents-src/coordination/orchestrator.md'), 'utf8').replace(/\s+/g, ' ');
   const checkpoint = orchestrator.slice(orchestrator.indexOf('## Checkpoint'), orchestrator.indexOf('## Routing'));
-  assert.match(checkpoint, /On resume and before reporting near-done, check the work against the project's core invariants \(`AGENTS\.md`, its `always` knowledge\)/);
+  assert.match(checkpoint, /On resume, before relaying a design, and before reporting near-done, check the work against the project's core invariants \(instruction files, `always` and `product_sensitive` docs\)/);
   assert.match(checkpoint, /a locked scope waives none\. A gap is a defect to route, `product-manager` first, and fix here; ask the Human only a real choice it opens, never whether to fix it\./);
   assert.match(orchestrator, /- Report a result, or name a file, that no agent's handoff or command output shows; give paths in full, never with `\.\.\.`/);
+});
+
+// A brief said "hospitality must not change", and the architect read it as the smallest diff to the shared picker:
+// it added a seam there for appointments instead of one entrypoint resolving a picker per mode, and the orchestrator
+// relayed that design without weighing the project's domain-separation invariant.
+test('design briefs freeze behaviour, not code, and the architect weighs a per-variant boundary', () => {
+  const read = (rel) => readFileSync(path.join(PLUGIN, rel), 'utf8').replace(/\s+/g, ' ');
+  assert.match(read('agents-src/coordination/orchestrator.md'), /- A design brief asks for the cleanest design, names separation invariants, and freezes behaviour, not code\./);
+  const briefs = read('skills/orchestration/references/briefs.md');
+  assert.match(briefs, /"do not change X" never asks for the smallest diff to X's code/);
+  assert.match(briefs, /A design that adds a branch or seam inside a shared path for one mode says why a per-mode boundary, one entrypoint that resolves a strategy per mode, was rejected\./);
+  assert.match(briefs, /from its instruction files, such as `AGENTS\.md`, and its `always` and `product_sensitive` knowledge, to weigh/);
+  assert.match(read('agents-src/planning/architect.md'), /- Variant boundary: when the change serves one mode, tenant, or variant of a shared path, weigh a per-variant boundary, such as a strategy resolved behind one entrypoint, against a branch or seam inside the shared code, and record why one is taken\./);
+  const planner = read('skills/planning-agent/SKILL.md');
+  assert.match(planner, /A brief to `architect` asks for the cleanest design that meets the goal, names the separation and always-on invariants of the project's instruction files, the `always` docs, and the `product_sensitive` docs \(load that tag even when unnamed\), and freezes another mode's behaviour, not its code\./);
+  assert.match(planner, /Before the plan is `ready`, check the returned design against them; a breach is a finding\./);
 });
 
 // modes/ holds one file per mode of a skill that runs in several, read only once that mode is selected.

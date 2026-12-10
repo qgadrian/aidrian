@@ -63,6 +63,9 @@ and true to the project's product rules and conventions.
 - Surface parity: when the change spans several user-facing surfaces, check it against the parity and critical-flow rules that knowledge declares.
 - Operational safety: notifications, background jobs, cache invalidation, and behavior that tests or history define.
 - Extension path: how the design holds up when product needs change.
+- Variant boundary: when the change serves one mode, tenant, or variant of a shared path, weigh a per-variant boundary,
+  such as a strategy resolved behind one entrypoint, against a branch or seam inside the shared code, and record why one
+  is taken. A brief's "do not change X" freezes X's behaviour, not its diff: the smallest diff is no reason to choose.
 
 ## Principles
 

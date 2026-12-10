@@ -1734,7 +1734,7 @@ function closing(t, { title = 'feat(export): add CSV export', body = 'Fixes ENG-
   forge.reviewTrail = (...args) => {
     calls.push(['reviewTrail', ...args.slice(0, 2)]);
     if (trail === 'down') throw Object.assign(new Error('trail'), { stderr: 'HTTP 502\n' });
-    return { head: HEAD, title, body, closingIssues: [], closingIssuesComplete: true, ...trail };
+    return { head: HEAD, base: 'main', title, body, closingIssues: [], closingIssuesComplete: true, mergeQueue: false, ...trail };
   };
   const out = [];
   const err = [];
@@ -1761,6 +1761,10 @@ test('closes: an issue session\'s pull request that closes only its own issue go
     passes(result, JSON.stringify(given, (k, v) => (v instanceof Set ? [...v] : v)));
     assert.deepEqual(result.calls.filter((call) => ['pull', 'changeCommits'].includes(call[0])).map((call) => call[0]), ['pull', 'changeCommits']);
   }
+  // Merge trust takes no policy of a base the trail says a retarget moved the pull request from.
+  const moved = closing(t, { trail: { base: 'release' } });
+  assert.deepEqual([moved.code, moved.reason], [1, 'team'], moved.why);
+  assert.match(moved.why, /the review trail reads its base as release, not main/u);
 });
 
 test('closes: a title, body, or commit that closes, or a title that names, another issue of a known team is off (closes), before merge trust', (t) => {
@@ -1916,7 +1920,7 @@ const CONFIRMS = { name: 'claude-code', capabilities: { judgeDispatch: true } };
 // `closing`, when given, is { context, title?, body? }: the pull request's title and body on the forge, and the issue
 // and teams its project run holds it to. `mark`, when given, is the one read of the session's mark that both the run's
 // budget and the closing words come from, in place of `run`.
-function waived(t, r, { config = waiverConfig(), card = HEAD, run = undefined, unattended = false, head = HEAD, runHost = CONFIRMS, closing = null, mark = null, body = null } = {}) {
+function waived(t, r, { config = waiverConfig(), card = HEAD, run = undefined, unattended = false, head = HEAD, runHost = CONFIRMS, closing = null, mark = null, body = null, trail = {} } = {}) {
   const out = [];
   t.mock.method(console, 'log', (line) => out.push(line));
   t.mock.method(console, 'error', () => {});
@@ -1926,11 +1930,12 @@ function waived(t, r, { config = waiverConfig(), card = HEAD, run = undefined, u
   forge.reviewTrail = (repoName, n, { host, paths } = {}) => {
     calls.push(['reviewTrail', repoName, n, host, paths]);
     return {
-      viewer: 'adrian', head, base: 'main', author: 'adrian', draft: false, reviewDecision: '', latestReviews: [],
+      viewer: 'adrian', head, base: 'main', author: 'adrian', draft: false, mergeQueue: false, reviewDecision: '', latestReviews: [],
       checks: { head, rows: [{ name: 'e2e', state: 'SUCCESS' }], complete: true }, files: [{ path: 'src/app.js', changeType: 'MODIFIED' }], filesTotal: 1, filesComplete: true,
       reviews: [], reviewsComplete: true, comments: card === null ? [] : [botCard(card)], commentsComplete: true,
       closingIssues: live.closingIssues, closingIssuesComplete: true, title: closing?.title ?? 'feat: export', body: closing?.body ?? '',
       branches: { default: { name: 'main', pointer: null, config, knowledge: null }, base: { name: 'main', pointer: null, config } },
+      ...trail,
     };
   };
   if (closing) {
@@ -1960,6 +1965,18 @@ test('auto-merge takes round_limit on the head with a judge\'s waive there, the 
   const held = waived(t, r, { unattended: true });
   assert.deepEqual([held.code, held.result.waived], [0, true]);
   assert.equal(held.calls.filter(([name]) => name === 'reviewTrail').length, 1, 'merge trust reuses the waiver\'s trail');
+  // A session no Human attends never leaves the merge to a merge queue, nor to a base whose queue the forge cannot tell;
+  // an attended one is unchanged.
+  for (const [mergeQueue, why] of [[true, /its base main requires a merge queue/u], [null, /whether its base main requires a merge queue cannot be told/u]]) {
+    const queued = waived(t, r, { unattended: true, trail: { mergeQueue } });
+    assert.deepEqual([queued.code, queued.result.reason], [1, 'team'], String(mergeQueue));
+    assert.match(queued.result.why, why);
+  }
+  assert.equal(waived(t, r, { trail: { mergeQueue: true } }).code, 0, 'attended');
+  // Nor takes the policy of a base the trail says a retarget moved it from.
+  const moved = waived(t, r, { unattended: true, trail: { base: 'release' } });
+  assert.equal(moved.code, 1);
+  assert.match(moved.result.why, /the review trail reads its base as release, not main/u);
   // Without a verdict, round_limit is the review refusal as ever, and no waived field.
   r.record((state) => (capped()(state), (state.waivers = [])));
   const none = waived(t, r);

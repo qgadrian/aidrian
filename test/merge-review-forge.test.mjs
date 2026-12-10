@@ -17,10 +17,11 @@ import { activeRuns, appendToRun, initRun } from '../plugins/aidrian/lib/project
 import { currentDriver, driverHold, drivesRun, endedIn, runDriver } from '../plugins/aidrian/lib/project-run-guard.mjs';
 import { stateWorkFolders } from '../plugins/aidrian/lib/project-start.mjs';
 import { runSignoff } from '../plugins/aidrian/lib/review-gate.mjs';
+import { driverSource } from '../plugins/aidrian/lib/review/from-projects.mjs';
 import { botProblem, flowsFloor, NO_BOT, readHumanSignoffs, recordHumanSignoff, signoffFile, signoffFolder, signoffFolders, unsignedFlows } from '../plugins/aidrian/lib/review/merge-trust.mjs';
 import { recordSignoff } from '../plugins/aidrian/lib/review/run.mjs';
 import { emptyState, readLocalState, RECORD_LIST_CAP, recordFile, recordNames, recordProblem, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
-import { check as checkAt, checkMcp as checkMcpAt, endpointOf, MERGE_MUTATIONS, trailView } from '../plugins/aidrian/lib/rules/github/merge-review.mjs';
+import { check as checkAt, checkMcp as checkMcpAt, endpointOf, MERGE_MUTATIONS, pinnedFor, trailView, unattendedProblem } from '../plugins/aidrian/lib/rules/github/merge-review.mjs';
 import { markDriver, markFolder, markUnattended } from '../plugins/aidrian/lib/unattended-mark.mjs';
 import { check as signoffCheck, SUBAGENT_REASON, UNATTENDED_REASON } from '../plugins/aidrian/lib/rules/review-signoff.mjs';
 import { DRIVER, ISSUES, OTHER, recordIssue, runFixture, STARTED } from './project-start-fixture.mjs';
@@ -59,7 +60,7 @@ const card = (sha = HEAD, { unresolved = false, any = unresolved, ...extra } = {
 // The forge's review trail of #7 at HEAD, by default one the policy and the bot both pass: the gh user's own pull
 // request, its checks passed, the bot's card on the head, and both branches' config `text` from the forge.
 const trailOf = (text, over = {}) => ({
-  viewer: 'adrian', url: 'https://github.com/acme/notes/pull/7', head: HEAD, base: 'main', baseOid: 'b'.repeat(40), author: 'adrian', draft: false, reviewDecision: '', latestReviews: [],
+  viewer: 'adrian', url: 'https://github.com/acme/notes/pull/7', head: HEAD, base: 'main', baseOid: 'b'.repeat(40), author: 'adrian', draft: false, mergeQueue: false, reviewDecision: '', latestReviews: [],
   checks: { head: HEAD, rows: [{ name: 'e2e', state: 'SUCCESS' }], complete: true },
   files: [{ path: 'src/app.js', changeType: 'MODIFIED' }], filesTotal: 1, filesComplete: true,
   reviews: [], reviewsComplete: true, comments: [card()], commentsComplete: true,
@@ -178,7 +179,11 @@ const merge = (r, command, { mark = { root: r.dir }, trail = trailOf(r.text), ca
   check(command, { cwd, env: {}, input, viewPr: viewer, unattendedMark: () => mark, trustForge: guardForge(r.text, trail, calls, head, compare, headMode, headTree) });
 const mcp = (r, toolInput, { mark = { root: r.dir }, trail = trailOf(r.text), cwd = r.dir } = {}) =>
   checkMcp(toolInput, { cwd, input: { session_id: 'unattended-1' }, viewPr: viewer, unattendedMark: () => mark, trustForge: guardForge(r.text, trail) });
-const MERGE = `gh pr merge 7 --squash --match-head-commit ${HEAD}`;
+// A session no Human attends names the host and repository in the merge's own words (merge-review.mjs unattendedProblem).
+const MERGE = `gh pr merge https://github.com/acme/notes/pull/7 --squash --match-head-commit ${HEAD}`;
+const WIDGETS_MERGE = `gh pr merge https://github.com/acme/widgets/pull/7 --squash --match-head-commit ${HEAD}`;
+// The deny of a merge that does not name its host and repository in its own words, the merge tool's included.
+const UNNAMED = /does not name its host and repository in its own words, so where gh or the merge tool sends it cannot be told/u;
 const noBot = (r) => trailOf(r.text, { comments: [] });
 
 test('a forged review record with outcome received on the head, and no bot review of it on the forge, keeps auto-merge off and the merge guard denies an unattended merge', (t) => {
@@ -190,7 +195,7 @@ test('a forged review record with outcome received on the head, and no bot revie
   assert.match(off.result.why, /chatgpt-codex-connector\[bot\] has not passed head abcdef1 on the forge/u);
   assert.deepEqual(off.calls.at(-1), ['reviewTrail', 'acme/notes', 7, 'github.com', { pointer: '.aidrian.json', config: '.aidrian/config.json', knowledge: '.aidrian/knowledge' }]);
   assert.match(merge(r, MERGE, { trail: noBot(r) }) ?? '', /^Blocked: no Human attends this session, and this merges pull request #7, but chatgpt-codex-connector\[bot\] has not passed head abcdef1/u);
-  assert.match(mcp(r, { owner: 'acme', repo: 'notes', pullNumber: 7, sha: HEAD }, { trail: noBot(r) }) ?? '', /has not passed head abcdef1/u);
+  assert.match(mcp(r, { owner: 'acme', repo: 'notes', pullNumber: 7, sha: HEAD }, { trail: noBot(r) }) ?? '', UNNAMED, 'the merge tool names no host');
   // The bot's passing card on that head lets both through.
   assert.equal(autoMerge(t, r).code, 0);
   assert.equal(merge(r, MERGE), null);
@@ -205,14 +210,12 @@ test('a pull request opened ready whose product feedback is owed is refused by t
   const calls = [];
   assert.match(merge(r, MERGE, { calls }) ?? '', owed, 'gh pr merge');
   assert.deepEqual(calls.map(([name]) => name), ['reviewTrail'], 'the trail serves the check');
-  assert.match(mcp(r, { owner: 'acme', repo: 'notes', pullNumber: 7, sha: HEAD }) ?? '', owed, 'the GitHub MCP merge');
   const gate = autoMerge(t, r);
   assert.deepEqual([gate.code, gate.result.reason], [1, 'feedback'], 'auto-merge holds it for the same reason');
   // With it off on the default branch, both allow the merge: the same repository, its branches' config as GitHub gives it.
   const offText = JSON.stringify(configOf());
   const offTrail = trailOf(offText);
   assert.equal(merge(r, MERGE, { trail: offTrail, head: offText }), null);
-  assert.equal(mcp(r, { owner: 'acme', repo: 'notes', pullNumber: 7, sha: HEAD }, { trail: offTrail }), null);
   assert.equal(autoMerge(t, { ...r, text: offText }).code, 0);
   // Done feedback is found under GitHub's spelling of the repository, Acme/Notes, which the feedback commands keep the
   // record under, not the origin's acme/notes (merge-review.mjs trailView).
@@ -355,16 +358,17 @@ test('an unattended merge names its number and full head, in the repository the 
   // The Codex connector's auto-merge tool names no head.
   assert.match(mcp(r, { owner: 'acme', repo: 'notes', pullNumber: 7 }) ?? '', /does not name both its number and its full head/u);
   assert.deepEqual(calls, [], 'no forge read for a merge refused before it');
-  assert.equal(merge(r, `gh pr merge 7 -R Acme/Notes --match-head-commit ${HEAD}`, { calls }), null);
+  assert.equal(merge(r, `gh pr merge 7 -R github.com/Acme/Notes --match-head-commit ${HEAD}`, { calls }), null);
   assert.deepEqual(calls, [['reviewTrail', 'acme/notes', 7, 'github.com', { pointer: '.aidrian.json', config: '.aidrian/config.json', knowledge: '.aidrian/knowledge' }]],
     'one forge read, the trail, which holds both branches` configs: the pinned repository and its host, passed explicitly');
-  assert.equal(merge(r, `gh api -X PUT repos/acme/notes/pulls/7/merge -f sha=${HEAD}`), null, 'the API merge naming its head');
+  // gh api sends an endpoint and a body the guard reads only in part: no session no Human attends merges through it.
+  assert.match(merge(r, `gh api -X PUT repos/acme/notes/pulls/7/merge -f sha=${HEAD}`) ?? '', /it merges through `gh api`, and a session no Human attends merges only through `gh pr merge`/u, 'the API merge naming its head');
   // A last `--auto` that is off merges at once, at the head it names: judged as that merge, never as auto-merge.
-  assert.equal(merge(r, `gh pr merge 7 --auto --auto=false --match-head-commit ${HEAD}`), null, 'auto-merge turned off is a merge');
+  assert.equal(merge(r, `gh pr merge https://github.com/acme/notes/pull/7 --auto --auto=false --match-head-commit ${HEAD}`), null, 'auto-merge turned off is a merge');
   // Any word the shell fills in, a quoted body included, makes the switches unknown: refused as a possible auto-merge.
   assert.match(merge(r, `gh pr merge 7 --auto=false --body "$BODY" --match-head-commit ${HEAD}`) ?? '', /`--auto` leaves the merge to GitHub/u);
-  // The GitHub MCP server's own merge tool names the head as expectedHeadSha, which GitHub's merge enforces.
-  assert.equal(mcp(r, { owner: 'acme', repo: 'notes', pullNumber: 7, expectedHeadSha: HEAD }), null);
+  // The GitHub MCP server's own merge tool names the head as expectedHeadSha, but no host.
+  assert.match(mcp(r, { owner: 'acme', repo: 'notes', pullNumber: 7, expectedHeadSha: HEAD }) ?? '', UNNAMED);
   const failing = merge(r, MERGE, { trail: () => { throw new Error('gh: Bad credentials (HTTP 401)'); } });
   assert.match(failing ?? '', /the forge could not confirm it in time \(gh: Bad credentials \(HTTP 401\)\); running the merge once more is safe/u);
 });
@@ -380,26 +384,25 @@ test('an unattended merge naming another host, in any spelling gh takes, is refu
     `GH_REPO=ghe.example.com/acme/notes gh pr merge 7 ${named}`,
     `GH_HOST=ghe.example.com gh pr merge 7 ${named}`,
     `env GH_HOST=ghe.example.com gh pr merge 7 -R acme/notes ${named}`,
-    `gh api --hostname ghe.example.com -X PUT repos/acme/notes/pulls/7/merge -f sha=${HEAD}`,
-    `GH_HOST=ghe.example.com gh api -X PUT repos/acme/notes/pulls/7/merge -f sha=${HEAD}`,
   ]) assert.match(merge(r, command) ?? '', /^Blocked: no Human attends this session, and this merges pull request #7, but it names the host ghe\.example\.com, and this session works in acme\/notes on github\.com\./u, command);
   // curl is no merge the guard reads: a write to a merge URL is refused, on any host.
   assert.match(merge(r, `curl -X PUT https://api.github.com/repos/acme/notes/pulls/7/merge -d '{"sha":"${HEAD}"}'`) ?? '', /^Blocked: this curl call names a pull request's merge URL/u);
-  for (const command of [`GH_HOST=$H gh pr merge 7 ${named}`, `GH_REPO="$R" gh pr merge 7 ${named}`,
-    `gh api --hostname "$H" -X PUT repos/acme/notes/pulls/7/merge -f sha=${HEAD}`]) {
+  for (const command of [`GH_HOST=$H gh pr merge 7 ${named}`, `GH_REPO="$R" gh pr merge 7 ${named}`]) {
     assert.match(merge(r, command) ?? '', /but it names its repository or its host in a word the shell builds/u, command);
   }
   // A word the shell fills in among gh's own words may be an `--auto`: refused as a possible auto-merge before the host read.
   assert.match(merge(r, `gh pr merge 7 -R "$R" ${named}`) ?? '', /holds a word the shell fills in that may be it/u);
   for (const command of [
     MERGE,
-    `gh pr merge https://github.com/acme/notes/pull/7 ${named}`,
     `gh pr merge 7 -R github.com/acme/notes ${named}`,
-    `GH_HOST=github.com gh pr merge 7 ${named}`,
-    `GH_REPO=ghe.example.com/acme/notes gh pr merge 7 -R acme/notes ${named}`,
     `GH_HOST=ghe.example.com gh pr merge 7 -R github.com/acme/notes ${named}`,
-    `gh api --hostname github.com -X PUT repos/acme/notes/pulls/7/merge -f sha=${HEAD}`,
+    `GH_REPO=github.com/acme/notes gh pr merge 7 ${named}`,
   ]) assert.equal(merge(r, command), null, command);
+  // The pinned host alone is not enough: gh resolves a number against the checkout's remotes, and a bare owner/name on
+  // GH_HOST or its default host, so the merge names both in its own words, and the deny names the pinned ones.
+  for (const command of [`gh pr merge 7 -R acme/notes ${named}`, `GH_HOST=github.com gh pr merge 7 ${named}`]) {
+    assert.match(merge(r, command) ?? '', new RegExp(`${UNNAMED.source}: merge with \`gh pr merge https://github\.com/acme/notes/pull/7 <the team's strategy flag, such as --squash> --match-head-commit <the 40-character head>\`, or with \`-R github\.com/acme/notes\``, 'u'), command);
+  }
   // An attended merge is unchanged: the host is the unattended rule's.
   assert.equal(merge(r, `gh pr merge 7 -R ghe.example.com/acme/notes ${named}`, { mark: null }), null);
 });
@@ -450,10 +453,14 @@ test('a GraphQL merge, auto-merge, or queue mutation is refused to a session no 
   ]) {
     assert.match(merge(r, command) ?? '', /GraphQL call/u, command);
     const attended = merge(r, command, { mark: null }) ?? '';
-    assert.match(attended, /^Blocked: this is a GraphQL call .*by a node id the merge guard cannot match to a pull request's review record\. Merge with `gh pr merge <PR> --match-head-commit <sha>`/u, `attended: ${command}`);
+    assert.match(attended, /^Blocked: this is a GraphQL call .*by a node id the merge guard cannot match to a pull request's review record\. Merge with `gh pr merge <PR> <the team's strategy flag, such as --squash> --match-head-commit <sha>`/u, `attended: ${command}`);
   }
-  assert.equal(merge(r, `gh api graphql -F query=@${plain} -F n=$N`), null, 'a query that merges nothing');
+  assert.equal(merge(r, `gh api graphql -F query=@${plain} -F n="$N"`), null, 'a query that merges nothing');
+  // An unquoted variable may split into a query field or --input: a session no Human attends is held to it, an attended
+  // one is not.
+  assert.match(merge(r, `gh api graphql -F query=@${plain} -F n=$N`) ?? '', /is a `gh api` call that may merge a pull request, as a word the shell fills in/u);
   assert.equal(merge(r, `gh api graphql -F query=@${plain} -F n=$N`, { mark: null }), null, 'attended: a query that merges nothing');
+  assert.equal(merge(r, 'gh api -X PUT "$ENDPOINT"', { mark: null }), null, 'attended: a gh api call that merges only as the shell fills it in');
   assert.equal(merge(r, 'gh api repos/acme/notes/pulls/7', { mark: null }), null, 'attended: a GET of the pull request');
   assert.match(merge(r, 'echo mergePullRequest | bash') ?? '', /cannot read as commands/u, 'fed text naming one');
 });
@@ -466,7 +473,7 @@ test('a session no Human attends is held to the projects its mark names, whereve
   mkdirSync(nested);
   execFileSync('git', ['init', '-q'], { cwd: nested });
   assert.match(merge(r, MERGE, { cwd: nested, trail: noBot(r) }) ?? '', /has not passed head abcdef1/u);
-  assert.match(mcp(r, { owner: 'acme', repo: 'notes', pullNumber: 7, sha: HEAD }, { cwd: nested, trail: noBot(r) }) ?? '', /has not passed head abcdef1/u);
+  assert.match(mcp(r, { owner: 'acme', repo: 'notes', pullNumber: 7, sha: HEAD }, { cwd: nested, trail: noBot(r) }) ?? '', UNNAMED);
   assert.equal(merge(r, MERGE, { cwd: nested, mark: null }), null, 'attended, outside a project: no guard, as before');
   // A mark that names no project the guard can read denies, wherever the call runs.
   const outside = mkdtempSync(path.join(tmpdir(), 'aidrian-outside-'));
@@ -494,6 +501,8 @@ test('for a session no Human attends, the merge guard asks auto-merge`s policy o
   off({ comments: [card(), { id: 2, login: 'mallory', bot: false, association: 'NONE', body: 'hi', editors: [], editsComplete: true }] }, /mallory commented, and is no member/u);
   off({ latestReviews: [{ author: { login: 'lead' }, state: 'CHANGES_REQUESTED' }] }, /lead requested changes/u);
   off({ draft: true }, /it is a draft/u);
+  // On a base that requires a merge queue, gh asks GitHub to merge later, at whatever head it has then.
+  off({ mergeQueue: true }, /its base main requires a merge queue, where gh asks GitHub to merge it later, at whatever head it has then, so a merge no Human asks for leaves it to the Human/u);
   off({ checks: { head: HEAD, rows: [{ name: 'e2e', state: 'IN_PROGRESS' }], complete: true } }, /checks on head abcdef1 are pending/u);
   off({ checks: { head: HEAD, rows: [{ name: 'e2e', state: 'FAILURE' }], complete: true } }, /are failing/u);
   off({ checks: { head: HEAD, rows: [], complete: true } }, /e2e \(required, not reported yet\)/u);
@@ -513,10 +522,10 @@ test('a project run`s issue session merges only in the repository its run pinned
   const calls = [];
   const run = (command, mark) => check(command, { cwd: fx.dir, env: {}, input: { session_id: 'issue-1' }, viewPr: viewer, unattendedMark: () => mark, trustForge: guardForge(text, trailOf(text, WIDGETS), calls) });
   const mark = { root: fx.dir, project: 'launch', issue: 'ENG-1' };
-  assert.equal(run(MERGE, mark), null);
+  assert.equal(run(WIDGETS_MERGE, mark), null);
   assert.deepEqual(calls.map((call) => call.slice(0, 4)), [['reviewTrail', 'acme/widgets', 7, 'github.com']]);
   assert.match(run(`gh pr merge 7 -R acme/notes --match-head-commit ${HEAD}`, mark) ?? '', /it names acme\/notes, and this session works in acme\/widgets/u);
-  assert.match(run(MERGE, { ...mark, project: 'other-run' }) ?? '', /cannot be told: no project run of its mark pinned one/u, 'a run its mark names that is not there');
+  assert.match(run(WIDGETS_MERGE, { ...mark, project: 'other-run' }) ?? '', /cannot be told: no project run of its mark pinned one/u, 'a run its mark names that is not there');
 });
 
 test('a forged sign-off in the review record, a sandbox-writable folder, does not count as the Human`s: only the sign-off store does', (t) => {
@@ -919,7 +928,7 @@ test('`aidrian project init` refuses when it cannot file the driver mark, before
   assert.equal(existsSync(path.join(fx.state, 'runs', 'launch')), false, 'no run folder, no row');
 });
 
-test('a project run`s driver merges as a session no Human attends: the guard holds it to merge trust, and auto-merge says trust', (t) => {
+test('a project run`s driver whose run`s ledger cannot be read pins no repository: the guard and auto-merge refuse its merge', (t) => {
   const r = repo(t);
   r.record(forged());
   const home = path.join(r.root, 'home');
@@ -928,13 +937,17 @@ test('a project run`s driver merges as a session no Human attends: the guard hol
   mkdirSync(state);
   markDriver(session, { run: 'launch', root: r.dir, state });
   t.after(() => rmSync(path.join(markFolder(), `driver.${session}.json`), { force: true }));
-  const guard = check(MERGE, { cwd: r.dir, env: {}, input: { session_id: session }, viewPr: viewer, home, trustForge: guardForge(r.text, noBot(r)) });
-  assert.match(guard ?? '', /^Blocked: no Human attends this session, .* has not passed head abcdef1/u, 'by the default reader, from its driver mark');
+  // Its mark names a run whose ledger its state folder does not hold, so the repository it works in cannot be told:
+  // never the checkout's origin, which may have changed since the run began.
+  const guard = check(`gh pr merge 7 -R github.com/acme/notes --squash --match-head-commit ${HEAD}`, { cwd: r.dir, env: {}, input: { session_id: session }, viewPr: viewer, home, trustForge: guardForge(r.text, noBot(r)) });
+  assert.match(guard ?? '', /^Blocked: no Human attends this session, and this merges pull request #7, but the repository it merges in cannot be told/u, 'by the default reader, from its driver mark');
   const out = [];
   t.mock.method(console, 'log', (line) => out.push(line));
   const code = runAutoMerge(['7', '--json'], r.project, { forge: cliForge(r.text, { trail: noBot(r) }).forge, session, home });
   t.mock.restoreAll();
-  assert.deepEqual([code, JSON.parse(out.join('\n')).reason], [1, 'trust']);
+  const gated = JSON.parse(out.join('\n'));
+  assert.deepEqual([code, gated.reason], [1, 'team']);
+  assert.match(gated.why, /the repository it works in cannot be told/u);
   // A driver held with no project it can read authorizes nothing.
   writeFileSync(path.join(markFolder(), `driver.${session}.json`), 'not json');
   assert.match(check(MERGE, { cwd: r.dir, env: {}, input: { session_id: session }, viewPr: viewer, home, trustForge: guardForge(r.text, trailOf(r.text)) }) ?? '', /cannot be read/u);
@@ -1077,22 +1090,22 @@ function closingRun(t, { teams } = {}) {
 
 test('the merge guard refuses a run issue\'s merge whose body, title, commits, or merge text close or name another issue, read at merge time', (t) => {
   const { run, mcpRun } = closingRun(t);
-  assert.equal(run(MERGE), null, 'its own issue only');
+  assert.equal(run(WIDGETS_MERGE), null, 'its own issue only');
   for (const [over, why] of [
     [{ body: 'Fixes ENG-1, ENG-2' }, /its body says "Fixes ENG-2", so its merge would close an issue other than its own issue ENG-1/u],
     [{ title: 'feat: export for ENG-4' }, /its title names "ENG-4"/u],
     [{ messages: [{ oid: HEAD, message: 'Closes ENG-2' }] }, /commit abcdef1 says "Closes ENG-2"/u],
     [{ messagesComplete: false }, /the forge did not give its title and every commit message/u],
-  ]) assert.match(run(MERGE, { over }) ?? '', why, JSON.stringify(over));
+  ]) assert.match(run(WIDGETS_MERGE, { over }) ?? '', why, JSON.stringify(over));
   // The body edited after a passing auto-merge: the guard reads the forge again at the merge.
-  assert.equal(run(MERGE, { over: { body: 'Fixes ENG-1' } }), null);
-  assert.match(run(MERGE, { over: { body: 'Fixes ENG-1\nFixes ENG-4' } }) ?? '', /"Fixes ENG-4"/u);
+  assert.equal(run(WIDGETS_MERGE, { over: { body: 'Fixes ENG-1' } }), null);
+  assert.match(run(WIDGETS_MERGE, { over: { body: 'Fixes ENG-1\nFixes ENG-4' } }) ?? '', /"Fixes ENG-4"/u);
   // The merge's own commit subject and body, and text the guard cannot read.
-  assert.match(run(`gh pr merge 7 -t 'Closes ENG-2' --match-head-commit ${HEAD}`) ?? '', /the merge commit's subject says "Closes ENG-2"/u);
-  assert.match(run(`gh pr merge 7 -b 'resolves ENG-4' --match-head-commit ${HEAD}`) ?? '', /the merge commit's body says "resolves ENG-4"/u);
-  assert.match(run(`gh pr merge 7 -F body.md --match-head-commit ${HEAD}`) ?? '', /comes from a file or a variable the guard cannot read/u);
-  assert.match(mcpRun({ owner: 'acme', repo: 'widgets', pullNumber: 7, sha: HEAD, commit_message: 'Fixes ENG-2' }) ?? '', /the merge commit's body says "Fixes ENG-2"/u);
-  assert.equal(mcpRun({ owner: 'acme', repo: 'widgets', pullNumber: 7, sha: HEAD, commit_message: 'Fixes ENG-1' }), null);
+  assert.match(run(`gh pr merge 7 -R github.com/acme/widgets -t 'Closes ENG-2' --match-head-commit ${HEAD}`) ?? '', /the merge commit's subject says "Closes ENG-2"/u);
+  assert.match(run(`gh pr merge 7 -R github.com/acme/widgets -b 'resolves ENG-4' --match-head-commit ${HEAD}`) ?? '', /the merge commit's body says "resolves ENG-4"/u);
+  assert.match(run(`gh pr merge 7 -R github.com/acme/widgets -F body.md --match-head-commit ${HEAD}`) ?? '', /comes from a file or a variable the guard cannot read/u);
+  // The merge tool names no host, so a session no Human attends never merges through it, whatever its text.
+  assert.match(mcpRun({ owner: 'acme', repo: 'widgets', pullNumber: 7, sha: HEAD, commit_message: 'Fixes ENG-1' }) ?? '', UNNAMED);
 });
 
 test('the merge guard refuses a run issue\'s merge the forge links to close another issue, by hand in its sidebar included, or a cut list of them (#448)', (t) => {
@@ -1104,24 +1117,24 @@ test('the merge guard refuses a run issue\'s merge the forge links to close anot
     [{ closingIssues: [{ number: null, repo: null }] }, /links issue of no repository#\?/u],
     [{ closingIssuesComplete: false }, /the forge gave only part of the issues it links to the pull request to close at the merge/u],
     [{ closingIssues: undefined, closingIssuesComplete: undefined }, /only part of the issues it links/u],
-  ]) assert.match(run(MERGE, { over }) ?? '', why, JSON.stringify(over));
+  ]) assert.match(run(WIDGETS_MERGE, { over }) ?? '', why, JSON.stringify(over));
 });
 
 test('a run whose issue is a forge issue merges when the forge links that issue alone (#448)', (t) => {
   const { fx, run } = closingRun(t);
   const mark = { root: fx.dir, project: 'launch', issue: '12' };
-  assert.equal(run(MERGE, { mark, over: { body: 'Closes #12', closingIssues: [{ number: 12, repo: 'acme/widgets' }] } }), null, 'its own issue, linked');
-  assert.match(run(MERGE, { mark, over: { body: 'Closes #12', closingIssues: [{ number: 12, repo: 'acme/widgets' }, { number: 13, repo: 'acme/widgets' }] } }) ?? '', /links issue acme\/widgets#13/u);
+  assert.equal(run(WIDGETS_MERGE, { mark, over: { body: 'Closes #12', closingIssues: [{ number: 12, repo: 'acme/widgets' }] } }), null, 'its own issue, linked');
+  assert.match(run(WIDGETS_MERGE, { mark, over: { body: 'Closes #12', closingIssues: [{ number: 12, repo: 'acme/widgets' }, { number: 13, repo: 'acme/widgets' }] } }) ?? '', /links issue acme\/widgets#13/u);
 });
 
 test('the merge guard holds the run\'s driver, whose mark names no issue, to the issue whose branch the pull request is from; an attended merge reads none of it', (t) => {
   const { fx, run } = closingRun(t);
   const driver = { root: fx.dir, cwd: null };
-  assert.equal(run(MERGE, { mark: driver }), null);
-  assert.match(run(MERGE, { mark: driver, over: { body: 'Fixes ENG-1 and ENG-4' } }) ?? '', /"Fixes ENG-4", so its merge would close an issue other than its own issue ENG-1/u);
-  assert.equal(run(MERGE, { mark: driver, over: { headRef: 'feat/not-a-run-issue', body: 'Fixes ENG-4' } }), null, 'a pull request of no run issue is not held');
+  assert.equal(run(WIDGETS_MERGE, { mark: driver }), null);
+  assert.match(run(WIDGETS_MERGE, { mark: driver, over: { body: 'Fixes ENG-1 and ENG-4' } }) ?? '', /"Fixes ENG-4", so its merge would close an issue other than its own issue ENG-1/u);
+  assert.equal(run(WIDGETS_MERGE, { mark: driver, over: { headRef: 'feat/not-a-run-issue', body: 'Fixes ENG-4' } }), null, 'a pull request of no run issue is not held');
   // A mark whose tags name an issue it cannot read names none: any reference refuses.
-  assert.match(run(MERGE, { mark: { root: fx.dir, project: null, issue: null } }) ?? '', /mark names none it can read/u);
+  assert.match(run(WIDGETS_MERGE, { mark: { root: fx.dir, project: null, issue: null } }) ?? '', /mark names none it can read/u);
   const attended = check(`gh pr merge 7 -t 'Closes ENG-2' --match-head-commit ${HEAD}`, { cwd: fx.dir, env: {}, input: {}, viewPr: viewer, unattendedMark: () => null, trustForge: () => assert.fail('an attended merge asks the forge nothing') });
   assert.equal(attended, null);
 });
@@ -1140,14 +1153,14 @@ test('a missing sign-off of a security flow is a security decision: a flow whose
 
 test('a run whose snapshot names the workspace\'s teams refuses a key of a team outside the run, in a body, a title, and a merge body', (t) => {
   const { run } = closingRun(t, { teams: ['ENG', 'OPS', 'SEC'] });
-  assert.match(run(MERGE, { over: { body: 'Fixes ENG-1, OPS-5' } }) ?? '', /its body says "Fixes OPS-5"/u);
-  assert.match(run(MERGE, { over: { title: 'feat: export for SEC-2' } }) ?? '', /its title names "SEC-2"/u);
-  assert.match(run(`gh pr merge 7 -b 'Closes OPS-5' --match-head-commit ${HEAD}`) ?? '', /the merge commit's body says "Closes OPS-5"/u);
+  assert.match(run(WIDGETS_MERGE, { over: { body: 'Fixes ENG-1, OPS-5' } }) ?? '', /its body says "Fixes OPS-5"/u);
+  assert.match(run(WIDGETS_MERGE, { over: { title: 'feat: export for SEC-2' } }) ?? '', /its title names "SEC-2"/u);
+  assert.match(run(`gh pr merge 7 -R github.com/acme/widgets -b 'Closes OPS-5' --match-head-commit ${HEAD}`) ?? '', /the merge commit's body says "Closes OPS-5"/u);
   // No team is named UTF or SHA: those tokens are still no keys.
-  assert.equal(run(MERGE, { over: { title: 'fix: utf-8 BOM', messages: [{ oid: HEAD, message: 'Fixed SHA-256 check' }] } }), null);
+  assert.equal(run(WIDGETS_MERGE, { over: { title: 'fix: utf-8 BOM', messages: [{ oid: HEAD, message: 'Fixed SHA-256 check' }] } }), null);
   // With no teams in the snapshot, only the run's own teams are known, the residual docs/config.md names.
   const { run: plain } = closingRun(t);
-  assert.equal(plain(MERGE, { over: { body: 'Fixes ENG-1, OPS-5' } }), null);
+  assert.equal(plain(WIDGETS_MERGE, { over: { body: 'Fixes ENG-1, OPS-5' } }), null);
 });
 
 test('a missing sign-off is a security decision when any unsigned flow is a security one, even when the first is not', (t) => {
@@ -1199,7 +1212,7 @@ function waivedRun(t) {
   const text = JSON.stringify({ ...fx.committed, github: { ...CHECKS, autoMerge: TEAM, unattendedWaiver: { allow: true } } });
   const run = (mark, over = {}) => {
     const forge = () => ({ ...guardForge(text, trailOf(text, { ...WIDGETS, ...over }))(), change: () => ({ number: 7, headRefOid: HEAD, baseRefName: 'main', url: 'https://github.com/acme/widgets/pull/7' }) });
-    return check(MERGE, { cwd: fx.dir, env: {}, input: { session_id: 'issue-1' }, viewPr: viewer, unattendedMark: () => mark, waiverForge: forge, trustForge: forge });
+    return check(WIDGETS_MERGE, { cwd: fx.dir, env: {}, input: { session_id: 'issue-1' }, viewPr: viewer, unattendedMark: () => mark, waiverForge: forge, trustForge: forge });
   };
   const taken = () => fx.rows().filter((row) => row.event === 'waived').map((row) => row.pr);
   return { fx, run, taken };
@@ -1214,10 +1227,10 @@ test('a session no Human attends merging on a judge`s verdict at the round cap: 
   r.record(waivedCap);
   judgeDispatched(r.project);
   const text = JSON.stringify(config);
-  const run = (trail, { url = 'https://github.com/acme/notes/pull/7', mark = { root: r.dir } } = {}) => {
+  const run = (trail, { url = 'https://github.com/acme/notes/pull/7', mark = { root: r.dir }, command = MERGE } = {}) => {
     const calls = [];
     const forge = () => ({ ...guardForge(text, trail, calls)(), change: (ref) => (calls.push(['change', ref]), { number: 7, headRefOid: HEAD, baseRefName: 'main', url }) });
-    const reason = check(MERGE, { cwd: r.dir, env: {}, input: { session_id: 'unattended-1' }, viewPr: viewer, unattendedMark: () => mark, waiverForge: forge, trustForge: forge });
+    const reason = check(command, { cwd: r.dir, env: {}, input: { session_id: 'unattended-1' }, viewPr: viewer, unattendedMark: () => mark, waiverForge: forge, trustForge: forge });
     return { reason, trails: calls.filter(([name]) => name === 'reviewTrail').length, rest: calls.filter(([name]) => name === 'repository' || name === 'contents').length, calls };
   };
   const { calls: _calls, ...once } = run(trailOf(text));
@@ -1228,10 +1241,14 @@ test('a session no Human attends merging on a judge`s verdict at the round cap: 
   assert.equal(draft.trails, 1);
   // With no bot pass, the verdict does not stand, and the guard's own denial names why.
   assert.match(run(noBot(r)).reason ?? '', /is `round_limit`.*A judge's verdict cannot stand for this head: it never stands in for the review bot/su);
-  // The waiver's view names another repository than the one this session is pinned to: merge trust does not take the
-  // waiver's trail, and reads its own of the pinned repository.
+  // The waiver reads the pull request on the host and in the repository the merge names: when gh finds another, no
+  // verdict stands, and no trail of that other repository is read.
   const other = run(trailOf(text), { url: 'https://github.com/other/fork/pull/7' });
-  assert.deepEqual(other.calls.filter(([name]) => name === 'reviewTrail').map((call) => call[1]), ['other/fork', 'acme/notes']);
+  assert.match(other.reason ?? '', /A judge's verdict cannot stand for this head: gh found https:\/\/github\.com\/other\/fork\/pull\/7, not the pull request the merge names, https:\/\/github\.com\/acme\/notes\/pull\/7\./u);
+  assert.equal(other.trails, 0);
+  // A merge that names no host takes no verdict: gh resolves a bare owner/name on whichever host it is signed in to.
+  const bare = run(trailOf(text), { command: `gh pr merge 7 --squash --match-head-commit ${HEAD}` });
+  assert.match(bare.reason ?? '', /A judge's verdict stands only for a merge that names its host and repository in its own words: merge with `gh pr merge https:\/\/<host>\/<owner>\/<name>\/pull\/7 /u);
   // A session of a project run is held to the run's budget of waived merges in the guard too: a run whose ledger cannot
   // be read counts nothing, and the verdict does not stand.
   assert.match(run(trailOf(text), { mark: { root: r.dir, project: 'gone', issue: 'WID-1' } }).reason ?? '', /A judge's verdict cannot stand for this head: the ledger of project run gone cannot be read/u);
@@ -1249,12 +1266,42 @@ test('a waived merge a trust check refuses takes nothing from the project run\'s
   assert.deepEqual(taken(), [7]);
 });
 
+test('a merge from another project is the run`s current driver`s alone: a driver that handed the run over is held, and takes no route', (t) => {
+  const fx = runFixture(t);
+  const options = { env: fx.env, home: fx.home };
+  assert.equal(driverSource(DRIVER, options)?.repo, 'acme/widgets', 'the driver, by custody');
+  appendToRun(fx.state, 'launch', () => ({ rows: [{ event: 'driver', session: OTHER, from: DRIVER, sha256: 'a'.repeat(64), at: new Date().toISOString() }] }));
+  assert.equal(runDriver(DRIVER, options)?.run, 'launch', 'its driver mark still holds it');
+  assert.equal(driverSource(DRIVER, options), null, 'custody moved to another session');
+});
+
 test('a project run\'s driver merging on a judge\'s verdict is held to the run\'s budget of waived merges', (t) => {
   const { fx, run, taken } = waivedRun(t);
   const hold = driverHold(DRIVER, { env: fx.env, home: fx.home });
-  assert.deepEqual(hold, { root: fx.dir, cwd: null, driving: 'launch' }, 'the driver\'s hold names its run');
+  assert.deepEqual(hold, { root: fx.dir, cwd: null, driving: 'launch', state: fx.state }, 'the driver\'s hold names its run and the state folder of its ledger');
+  // The repository a merge from another project starts from is the run's pinned one, read from its ledger.
+  const source = driverSource(DRIVER, { env: fx.env, home: fx.home });
+  assert.deepEqual({ ...source, home: source?.home?.root }, { host: 'github.com', repo: 'acme/widgets', run: 'launch', home: fx.project.root });
+  assert.equal(driverSource('issue-1', { env: fx.env, home: fx.home }), null, 'a session that drives no run');
   appendToRun(fx.state, 'launch', () => ({ rows: [1, 2, 3].map((pr) => ({ event: 'waived', pr, head: HEAD, at: new Date().toISOString() })) }));
   assert.match(run(hold) ?? '', /A judge's verdict cannot stand for this head: project run launch merged 3 pull requests on a judge's verdict already, its most \(3\)/u);
   assert.deepEqual(taken(), [1, 2, 3]);
   assert.match(run({ ...hold, driving: null }) ?? '', /A judge's verdict cannot stand for this head: this session's unattended mark names a project run that cannot be read/u, 'a driver mark that names no run counts nothing');
+  // The repository a driver's hold works in is its run's pin, from the ledger, never the checkout's origin, which may
+  // change after the run began; a hold whose run or ledger cannot be read pins nothing.
+  execFileSync('git', ['remote', 'set-url', 'origin', 'git@github.com:acme/other.git'], { cwd: fx.dir });
+  assert.deepEqual(pinnedFor(fx.project, hold), { host: 'github.com', owner: 'acme', name: 'widgets' });
+  assert.equal(pinnedFor(fx.project, { ...hold, driving: null }), null);
+  assert.equal(pinnedFor(fx.project, { ...hold, state: null }), null);
+  assert.equal(pinnedFor(fx.project, { ...hold, driving: 'another-run' }), null);
+  // gh resolves a merge that names no repository against the checkout's remotes, which now name another: a driver's merge
+  // names its host and repository, or it is refused before the forge is read, told the run's own.
+  const at = Date.now();
+  const unnamed = unattendedProblem({ project: fx.project, merge: { pr: 7, head: HEAD, repo: null }, mark: hold, startedAt: at, now: () => at }) ?? '';
+  assert.match(unnamed, new RegExp(`${UNNAMED.source}: merge with \`gh pr merge https://github\.com/acme/widgets/pull/7 `, 'u'));
+  const named = unattendedProblem({ project: fx.project, merge: { pr: 7, head: HEAD, repo: 'github.com/acme/widgets', hosts: ['github.com'], hostGiven: true }, mark: hold, startedAt: at, now: () => at, forge: () => {
+    throw new Error('no forge here');
+  } }) ?? '';
+  assert.doesNotMatch(named, UNNAMED);
+  assert.match(named, /the forge could not confirm it in time/u, 'past the check, to the forge');
 });

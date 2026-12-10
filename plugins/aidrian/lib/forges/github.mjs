@@ -473,6 +473,7 @@ const TRAIL_QUERY = `query($o: String!, $r: String!, $n: Int!, $pointer: String!
       title
       body
       isDraft
+      isMergeQueueEnabled
       reviewDecision
       author { login }
       baseRef { name target { ... on Commit { ${POLICY_FILES} } } }
@@ -1336,6 +1337,8 @@ export function createGithubForge({ cwd, run = runGh, mediaType = null, timeoutM
         baseOid: typeof pr.baseRefOid === 'string' ? pr.baseRefOid : null,
         author: typeof pr.author?.login === 'string' ? pr.author.login : null,
         draft: pr.isDraft === true,
+        // Whether the base requires a merge queue, where `gh pr merge` asks GitHub to merge later: null when not given.
+        mergeQueue: typeof pr.isMergeQueueEnabled === 'boolean' ? pr.isMergeQueueEnabled : null,
         reviewDecision: typeof pr.reviewDecision === 'string' ? pr.reviewDecision : '',
         latestReviews: trailNodes(pr.latestReviews).nodes.map((each) => ({ author: { login: each?.author?.login ?? null }, state: each?.state ?? null })),
         // No rollup is no check reported: an empty, whole list.

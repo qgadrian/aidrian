@@ -20,6 +20,8 @@ import { check as delegateCheck } from '../plugins/aidrian/lib/rules/review-dele
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const HEAD = 'abcdef1234567890abcdef1234567890abcdef12';
+// The strategy placeholder a merge command a deny names carries (remotes.mjs STRATEGY_FLAG).
+const STRATEGY = '<the team\'s strategy flag, such as --squash>';
 const NEXT = '1234567890abcdef1234567890abcdef12345678';
 const URL = 'https://github.com/Acme/Notes/pull/5';
 const T0 = '2026-11-03T14:00:00.000Z';
@@ -331,7 +333,7 @@ test('aidrian pr delegate records the answer with the follow-up issue, and posts
   const { code, out, comments } = await delegate(t, r, ['--issue', '9', '--head', HEAD.slice(0, 7)], { issues: OPEN_ISSUE });
   assert.equal(code, 0);
   assert.deepEqual(out.delegation, { head: HEAD, kind: 'round_cap', answer: 'delegate', issue: 'acme/notes#9', url: 'https://github.com/Acme/Notes/issues/9' });
-  assert.match(out.next, new RegExp(`gh pr merge 5 --repo acme/notes --match-head-commit ${HEAD}`, 'u'));
+  assert.match(out.next, new RegExp(`gh pr merge https://github\\.com/acme/notes/pull/5 ${STRATEGY} --match-head-commit ${HEAD}`, 'u'));
   const [saved] = readLocalState(r.project(), 5).delegations;
   assert.deepEqual({ ...saved, at: null }, { head: HEAD, kind: 'round_cap', answer: 'delegate', issue: 'acme/notes#9', url: 'https://github.com/Acme/Notes/issues/9', by: 't', session: null, at: null });
   assert.equal(comments.length, 0, 'a local record posts nothing');
@@ -401,12 +403,12 @@ test('AC1: the Human leaves it to the session with only low findings open and an
   r.record(5, stopped());
   const merge = `gh pr merge 5 --match-head-commit ${HEAD}`;
   const deny = r.merge(merge) ?? '';
-  assert.ok(deny.includes(`run \`aidrian pr delegate 5 --issue <issue> --head ${HEAD}\` as its own command, then merge with \`gh pr merge 5 --match-head-commit ${HEAD}\``), deny);
+  assert.ok(deny.includes(`run \`aidrian pr delegate 5 --issue <issue> --head ${HEAD}\` as its own command, then merge with \`gh pr merge 5 ${STRATEGY} --match-head-commit ${HEAD}\``), deny);
   // The grant's own route follows the grant's sentence; the delegation's route comes after it, so neither reads as the other's next step.
   const grant = 'When the Human picks "Grant more review rounds", do not merge. Run `aidrian pr extend 5 --human approve`';
   assert.ok(deny.includes(grant), deny);
   assert.ok(deny.indexOf(grant) < deny.indexOf('When the Human instead answers in their own words'), 'the delegation route after the grant`s');
-  assert.ok(deny.indexOf(`then merge with \`gh pr merge 5 --match-head-commit ${HEAD}\``) > deny.indexOf('aidrian pr extend 5'), 'no extend step after the delegation`s merge');
+  assert.ok(deny.indexOf(`then merge with \`gh pr merge 5 ${STRATEGY} --match-head-commit ${HEAD}\``) > deny.indexOf('aidrian pr extend 5'), 'no extend step after the delegation`s merge');
   const question = /the question "([^"]+)"/u.exec(deny)[1];
   assert.equal(question, QUESTION);
   r.answer([question, 'whatever you recommend best']);
@@ -503,13 +505,13 @@ test('the deny names --repo in the delegation route when the remotes name severa
   one.record(5, stopped());
   assert.ok((one.merge(`gh pr merge 5 --match-head-commit ${HEAD}`) ?? '').includes(`--head ${HEAD}\` as its own command`), 'one remote: no --repo');
   const picked = one.merge(`gh pr merge 5 -R Acme/Notes --match-head-commit ${HEAD}`) ?? '';
-  assert.ok(picked.includes(`then merge with \`gh pr merge 5 --repo acme/notes --match-head-commit ${HEAD}\``), `one remote, a merge that names its repository keeps it: ${picked}`);
-  assert.ok(named.includes(`then merge with \`gh pr merge 5 --repo acme/notes --match-head-commit ${HEAD}\``), `the merge it suggests keeps the repository: ${named}`);
+  assert.ok(picked.includes(`then merge with \`gh pr merge 5 --repo acme/notes ${STRATEGY} --match-head-commit ${HEAD}\``), `one remote, a merge that names its repository keeps it: ${picked}`);
+  assert.ok(named.includes(`then merge with \`gh pr merge 5 --repo acme/notes ${STRATEGY} --match-head-commit ${HEAD}\``), `the merge it suggests keeps the repository: ${named}`);
   const state = readLocalState(r.project(), 5, 'acme/notes');
   state.delegations = [entry()];
   writeLocalState(r.project(), state, { repo: 'acme/notes' });
   const unnamed = r.merge('gh pr merge 5 -R Acme/Notes') ?? '';
-  assert.ok(unnamed.includes(`merge with \`gh pr merge 5 --repo acme/notes --match-head-commit ${HEAD}\``), `the head route keeps the repository: ${unnamed}`);
+  assert.ok(unnamed.includes(`merge with \`gh pr merge 5 --repo acme/notes ${STRATEGY} --match-head-commit ${HEAD}\``), `the head route keeps the repository: ${unnamed}`);
 });
 
 test('a "Grant more review rounds" answer after the recorded delegation outranks it at merge time', (t) => {

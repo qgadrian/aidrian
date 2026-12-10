@@ -66,3 +66,47 @@ export function remoteRepos(project, options) {
   if (status !== 0) return [];
   return stdout.split('\n').map((line) => repoName(line.slice(line.indexOf(' ') + 1))).filter(Boolean);
 }
+
+// The placeholder for the strategy flag of a merge command a message names where the team's github.autoMerge.strategy
+// is not read: gh refuses a merge with none, outside a merge queue, when it cannot ask.
+export const STRATEGY_FLAG = '<the team\'s strategy flag, such as --squash>';
+
+// The merge command a message names for pull request `pr` at `head`, by its URL on the host and in the repository
+// `where` (`host/owner/name`), each a placeholder when unknown: gh merges where the URL says, whatever its config, the
+// checkout's remotes, or the shell say, the form a session no Human attends must use (merge-review.mjs unattendedProblem).
+export function mergeHint({ where = null, pr = null, head = null }) {
+  return `gh pr merge https://${where ?? '<host>/<owner>/<name>'}/pull/${pr ?? '<PR>'} ${STRATEGY_FLAG} --match-head-commit ${head ?? '<the 40-character head>'}`;
+}
+
+// A host gh may reach, with a port for an enterprise one, and one owner or repository name as GitHub allows it.
+const HOST_PART = '[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?(?::\\d{1,5})?';
+const NAME_PART = '[A-Za-z0-9._-]+';
+const PULL_URL = new RegExp(`^https://(${HOST_PART})/(${NAME_PART})/(${NAME_PART})/pull/(\\d+)/?$`, 'u');
+const SELECTOR = new RegExp(`^(?:https://(${HOST_PART})/(${NAME_PART})/(${NAME_PART})/?|(?:(${HOST_PART})/)?(${NAME_PART})/(${NAME_PART}))$`, 'u');
+const dotted = (...parts) => parts.some((part) => part === '.' || part === '..');
+// The host gh takes from a URL: its hostname with no port, a leading lowercase `www.` dropped, then lower-cased.
+const urlHost = (host) => host.replace(/:\d+$/u, '').replace(/^www\./u, '').toLowerCase();
+
+// The pull request a URL names, { host, owner, name, number }, the host as gh takes it (urlHost), or null unless the URL is in the one
+// form gh and the merge guard read alike: `https://<host>/<owner>/<name>/pull/<digits>`, an optional trailing slash, and
+// nothing else. A percent escape, a backslash, a dot segment, userinfo, another segment, a query, or a fragment is null:
+// gh resolves a pull request from the URL's decoded path, which such a URL may make another than the one its text shows.
+export function pullUrl(text) {
+  const match = typeof text === 'string' ? PULL_URL.exec(text) : null;
+  if (!match || dotted(match[2], match[3]) || Number(match[4]) < 1) return null;
+  return { host: urlHost(match[1]), owner: match[2], name: match[3], number: Number(match[4]) };
+}
+
+// A selector's host gh may rewrite, once or twice (its URL read, then its repository's): any upper-case letter, a
+// port, or a `www.` prefix in any case. Such a spelling is refused rather than its rewrite guessed.
+const reshapedHost = (host) => /[A-Z:]/u.test(host) || /^www\./iu.test(host);
+
+// The repository a gh selector names, `-R` or GH_REPO, { host, owner, name }, its host null when it names none, or null
+// unless it is in a form gh and the merge guard read alike: `OWNER/NAME`, `HOST/OWNER/NAME`, or `https://HOST/OWNER/NAME`
+// with an optional trailing slash, each name as GitHub allows it, and a host in lower case with no port and no `www.`.
+export function repoSelector(text) {
+  const match = typeof text === 'string' ? SELECTOR.exec(text) : null;
+  if (!match) return null;
+  const [host, owner, name] = match[2] ? [match[1], match[2], match[3]] : [match[4] ?? null, match[5], match[6]];
+  return dotted(owner, name) || (host !== null && reshapedHost(host)) ? null : { host, owner, name };
+}

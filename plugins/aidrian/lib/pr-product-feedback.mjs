@@ -257,7 +257,10 @@ export const issueReads = () => ({ local: Object.freeze({ state: 'maybe', team: 
 // (rules/github/ready-hold.mjs) runs it in its own process, at the project root it found, with the forge it bounds.
 // The hold's seams: `view`, gh's answer to the pull request's view, so it is viewed once; `local`, localFeedback's answer
 // it already read; and `mainBranch(pr)`, the default branch's name when git already names it, or null to ask GitHub.
-export function feedbackStatus(value, project, { forge, remotes = () => checkoutRemotes(project.root), view = null, local = localFeedback(project), mainBranch = () => null }) {
+// `at`, { state, prefix }, judges a pull request of another repository than `project`'s, a merge from another project
+// (review/from-projects.mjs): its records in that repository's state folder `state`, its project at `prefix`, and the
+// team's switch alone, never this machine's, which is `project`'s.
+export function feedbackStatus(value, project, { forge, remotes = () => checkoutRemotes(project.root), view = null, local = localFeedback(project), mainBranch = () => null, at = null }) {
   if (local.state === 'off') {
     const target = parseTarget(value);
     if (target.refusal) throw new Error(target.refusal);
@@ -269,7 +272,7 @@ export function feedbackStatus(value, project, { forge, remotes = () => checkout
     return { exit: 0, result: { state: 'clear', reason, why, pr: target.number, repo, head: null, owed: [] } };
   }
   const pr = pullRequest(value, { forge, remotes }, VIEW_FIELDS, view);
-  const prefix = projectFolder(project.root);
+  const prefix = at ? at.prefix : projectFolder(project.root);
   if (prefix === null) throw new Error('git could not give the project\'s folder in the repository');
   const main = mainBranch(pr) ?? defaultBranch(forge, pr);
   const onMain = readBranch(forge, pr, main, prefix);
@@ -280,7 +283,7 @@ export function feedbackStatus(value, project, { forge, remotes = () => checkout
   const clear = (reason) => say(0, 'clear', reason, CLEAR_WORDS[reason]);
 
   const team = branches.some((config) => feedbackOf(config).auto === true);
-  const machine = project.localFeedbackAuto;
+  const machine = at ? undefined : project.localFeedbackAuto;
   if (!(machine ?? team)) return clear(machine === false && team ? 'opted_out' : 'off');
   const unlisted = read.find(({ config, visualBroken }) => feedbackOf(config).files === null && visualBroken);
   if (unlisted) throw new Error(`review.visual on ${unlisted.branch} has errors, and its targets are that branch's file list`);
@@ -288,10 +291,13 @@ export function feedbackStatus(value, project, { forge, remotes = () => checkout
   if (!lists.length) return clear('no_file_lists');
   if (!changedFilesMatch(pr, lists, prefix)) return clear('not_user_facing');
 
-  const working = loadConfig(project).config;
-  const moved = stateDirProblem(working, onMain.config, "the default branch's", 'the record');
-  if (moved) return say(2, 'owed', 'state_dir', moved);
-  const state = stateDir(project, { config: working });
+  let state = at?.state;
+  if (!at) {
+    const working = loadConfig(project).config;
+    const moved = stateDirProblem(working, onMain.config, "the default branch's", 'the record');
+    if (moved) return say(2, 'owed', 'state_dir', moved);
+    state = stateDir(project, { config: working });
+  }
   const record = readRecord(recordPath(state, pr.repo, pr.number), pr);
   // An empty record counts only when a run stands behind it: a report, or a read that named itself.
   if (!record || (!record.items.length && !record.report && record.read_by !== PRODUCT_MANAGER)) return say(2, 'owed', 'not_run', notRun(pr.number));
@@ -324,10 +330,11 @@ const feedbackRemedy = (number) => `run the pr-product-feedback skill on #${numb
 
 // feedbackHold's read, which throws when it cannot read instead of refusing, so `aidrian pr auto-merge` reports a read
 // that failed as an error a project run retries (exit 3), apart from feedback that is owed.
-export function feedbackOwed(forge, project, { number, repo, host, view = null, main = null }) {
+// `at` is feedbackStatus's, for a merge from another project.
+export function feedbackOwed(forge, project, { number, repo, host, view = null, main = null, at = null }) {
   const url = `https://${host}/${repo}/pull/${number}`;
   const reads = { ...issueReads(), ...(main ? { mainBranch: () => main } : {}) };
-  const { exit, result } = feedbackStatus(url, project, { forge, view, remotes: () => [`${host}/${repo}`.toLowerCase()], ...reads });
+  const { exit, result } = feedbackStatus(url, project, { forge, view, remotes: () => [`${host}/${repo}`.toLowerCase()], ...reads, at });
   return exit === 0 ? null : `product feedback is owed on #${number} (${result.why}): ${feedbackRemedy(number)}`;
 }
 

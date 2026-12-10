@@ -423,12 +423,14 @@ test('pr-merge-when-green pins each merge to the judged head, in order, and clea
   assert.equal(merges.length, 1, 'one merge command');
   for (const line of merges) {
     assert.match(line, /--match-head-commit <sha>/u);
+    // By the pull request's URL, which names its host and repository: the merge guard refuses an unattended merge that does not.
+    assert.match(line, /^gh pr merge <url> /u);
     assert.doesNotMatch(line, /--auto\b|--admin\b/u);
   }
   const text = readFileSync(path.join(dir, 'SKILL.md'), 'utf8');
   const section = (start, end) => text.slice(text.indexOf(start), end ? text.indexOf(end) : undefined);
   const merge = section('## 2. Merge', '## 3. Confirm');
-  const order = ['`aidrian pr auto-merge`', '`gh pr view`', 'gh pr merge <n>'].map((part) => merge.indexOf(part));
+  const order = ['`aidrian pr auto-merge`', '`gh pr view`', 'gh pr merge <url>'].map((part) => merge.indexOf(part));
   assert.ok(order.every((at) => at !== -1) && order[0] < order[1] && order[1] < order[2], `step 2 order: ${order}`);
   assert.match(merge.replace(/\s+/g, ' '), /when `isDraft` is true \(no `gh pr ready` here\)/u, 'a draft at the merge always stops');
   assert.match(merge.replace(/\s+/g, ' '), /Stop unless it exits 0, its `head` is `<sha>`, its `base` is step 0's `baseRefName`, and its `strategy`, `deleteBranch`, and `deleteWorktree` are step 0's\./u, 'a merge choice changed during the wait stops the run');

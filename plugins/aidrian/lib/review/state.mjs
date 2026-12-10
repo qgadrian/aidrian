@@ -252,7 +252,15 @@ function mergeResolved(entry, their) {
 // whichever remote is origin: a record never changes file when the remotes change, as when `gh repo fork` renames
 // origin to upstream. GitHub owners hold no `--`, so the name is one repository's. `pr-<N>-review.json` is the old name,
 // for a record written before the key, and for a record that names no repository.
-const folder = (project) => recordsFolder(stateDir(project));
+const folder = (project) => recordsFolder(project.recordsAt ? project.recordsAt.state : stateDir(project));
+
+// The records of repository `repo` kept in the state folder `state`, as a reader takes a project: no checkout behind it,
+// so no git read, and that one folder alone (recordFolders). A merge from another project reads that repository's
+// records this way (review/from-projects.mjs), never the merging session's own folder.
+export const foreignRecords = (state, repo) => Object.freeze({ recordsAt: Object.freeze({ state, repo: repoName(repo) }) });
+
+// The repository a record that names none is for: origin's, or a foreign folder's own (foreignRecords).
+export const recordsOrigin = (project) => (project.recordsAt ? project.recordsAt.repo : originRepo(project));
 const plainFile = (project, pr) => path.join(folder(project), `pr-${pr}-review.json`);
 // What a per-pull-request name adds for repository `repo`: `-<owner>--<name>`, or '' for none. Every file this machine
 // keeps of one pull request takes it: the review record, the attest record (review-gate.mjs), and the findings folder of
@@ -374,13 +382,14 @@ export function legacyFor(project, old, repo, { own = true } = {}) {
   if (!old) return null;
   const named = repoName(old.repo ?? null);
   if (named !== null) return named === repoName(repo) ? old : null;
-  return own && repoName(repo) === originRepo(project) ? old : null;
+  return own && repoName(repo) === recordsOrigin(project) ? old : null;
 }
 
 // The folders of this project's review records: its state folder's, then those of the default state folders its other
 // remotes' URLs name (project.mjs remoteStateDirs), where its records sat before a change of remotes moved the folder.
 // A failure to list the others leaves its own.
 export function recordFolders(project) {
+  if (project.recordsAt) return [folder(project)];
   let others = [];
   try {
     others = remoteStateDirs(project).map(recordsFolder);

@@ -256,7 +256,8 @@ such an answer, and never change its words or add an option to it.
   name the pull request or list every open finding, a moved head, or a finding above low; fix the issue and run it again, or ask the guard's
   question again for the rest.
 - Merge from the session that recorded it: the guard passes over an answer another session recorded.
-- Merge naming the head and repository, as its `next` says: `gh pr merge <n> --repo <owner>/<name> --match-head-commit <sha>`.
+- Merge by the pull request's URL, naming the head, as its `next` says:
+  `gh pr merge https://<host>/<owner>/<name>/pull/<n> --<strategy> --match-head-commit <sha>`.
 
 ## At the cap: a judge's waiver
 
@@ -268,7 +269,8 @@ no waiver: run the step again on it. The session runs no gate command: the step 
   branches through the forge, and this machine's switch, and checks that the review bot passed exactly this head on
   the forge; that open findings of this machine's own reviewers, each medium or lower and no security finding, are the
   whole cause of the cap; that no sign-off of the Human's is owed on the head; that this host confirms a judge; that no
-  judge ruled on this head yet; and, in a project run, that the run has not spent its waived merges.
+  judge ruled on this head yet; that the base requires no merge queue, and the forge can tell; and, in a project run,
+  that the run has not spent its waived merges.
   `may` false: report the stop with its `why`. A verdict never stands in for the review bot, and never lifts a
   sign-off the Human owes.
 - `may` true: one judge rules on landing, and only that one. At `extension_check` it is the check's own judge, whose
@@ -283,7 +285,8 @@ no waiver: run the step again on it. The session runs no gate command: the step 
   `land` asks the gate again and is refused, with nothing written, whenever the gate refuses: report that refusal.
 - On `land`: run no review step on this head, since its new outcome would come after the verdict. Under `autopilot`,
   merge only through the `pr-auto-merge` skill; `aidrian pr auto-merge` takes the verdict for that head alone.
-  Otherwise merge naming the head, as the command's `next` says: `gh pr merge <n> --match-head-commit <sha>`.
+  Otherwise merge by the pull request's URL, naming the head, as the command's `next` says:
+  `gh pr merge https://<host>/<owner>/<name>/pull/<n> --<strategy> --match-head-commit <sha>`.
   On `stop`, report the stop with the judge's evidence: the Human merges, or answers the merge guard's question with
   "Merge with the findings filed". On `extend`, go on as § At the cap: extra rounds says. An `extend` the command
   records as `stopped` by `unattended`, over a red flag under `"auto"`, asks no one: follow its `next`. For the review

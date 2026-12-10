@@ -2636,12 +2636,16 @@ writes: after each call of a tracker's issue read (Linear's `get_issue` and `lis
 says, in a project whose base branch's config.json sets `projectRun.allow`, the post-call tracker hook records each
 issue the tracker's answer holds, by its key, its title, description, and labels, under the unattended marks
 (`issue-reads/<session id>/`).
-A read that does not hold an issue's whole description is partial: one whose description ends with the marker the
-tracker adapter names for a description it cut short (Linear's `list_issues` cuts each one past 500 characters and ends
-it with ``… (truncated, use `get_issue` for full description)``), or one whose answer holds no description field, as a
-`fields` list that leaves it out gives. A partial read is recorded beside a whole one, never over it, and `init` keeps
-an issue's whole read whenever one was recorded, whatever the order of the reads: a later whole read replaces an
+A read that does not hold an issue's whole description is partial: one from a read the tracker adapter names as cutting
+descriptions short whose description ends with that read's whole marker (Linear's `list_issues` cuts each one past 500
+characters and ends it with ``… (truncated, use `get_issue` for full description)``, while the same words at the end of a
+`get_issue` description are the issue's own), or one whose answer holds no description field, as a `fields` list that
+leaves it out gives. A partial read is recorded beside a whole one, never over it, and `init` keeps an issue's whole read
+whenever one was recorded, in any marks folder and whatever the order of the reads: a later whole read replaces an
 earlier one, and a later partial read replaces only an earlier partial one, a cut description before one with none.
+Of two copies of one issue in one answer, as a host that gives it both as structured content and as text, the better
+read is recorded. A whole read's record says so (`whole: true`), so a read recorded by a plugin version older than that
+mark counts as partial until the issue is read again.
 An issue that may still start whose only text is partial would park its session on it, so `init` refuses the run,
 naming each such issue, and `init --check` prints one `blocker texts` line naming them all, whether or not
 `projectRun.mcpServers` holds a tracker server; both name the fix: read each issue in the driver session with the

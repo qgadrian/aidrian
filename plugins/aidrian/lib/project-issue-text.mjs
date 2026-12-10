@@ -5,10 +5,12 @@
 // its key, in `<marks>/issue-reads/<session>/<KEY>.json`, a folder under the unattended marks, and only in a project
 // whose base branch's config.json sets projectRun.allow. A partial read, cut short by the tracker (`textRead.truncated`)
 // or with no description field, goes beside it in `<KEY>.cut.json` or `<KEY>.part.json`, so whatever the order of the
-// reads it never wins over a whole one, and `init` refuses an issue that may start with only one (partialKeys).
+// reads it never wins over a whole one, and `init` refuses an issue that may start with only one (partialKeys). A whole
+// read's record says `whole: true`, so a `<KEY>.json` an earlier plugin version wrote, cut or not, reads as partial.
 // The agent gate hook refuses a subagent's or an unattended session's write there by reading the call
-// (handoff-guard.mjs unattendedMarkWriteDenial): a command that hides the path from that reading, such as an interpreter's one-liner that builds it, is not refused, the same residual as the marks
-// themselves. The read side checks what the write side does: no folder of the chain a symlink or another user's.
+// (handoff-guard.mjs unattendedMarkWriteDenial): a command that hides the path from that reading, such as an
+// interpreter's one-liner that builds it, is not refused, the same residual as the marks themselves. The read side
+// checks what the write side does: no folder of the chain a symlink or another user's.
 // `aidrian project init` keeps the recorded read of each snapshot issue, by key, from the session that runs it, whose
 // subagents' calls carry its id: an issue with no recorded read gets no text. Init removes the session's folder once
 // it kept the texts, the session-end hook removes it too, and each record, each `init`, and each `next` sweep folders
@@ -65,21 +67,23 @@ const hasText = (text) => Boolean(text.title || text.description || text.criteri
 // The issues a tracker's answer holds, as the adapter's `textRead` reads them: each object of `objects` (the host's
 // reading of the answer, hosts/response.mjs) that names an issue key in one of `keys`, or that lists such objects under
 // one of `lists`, at most READS_PER_ANSWER. [{ key, text }], each text kept (textOf). An object with no key the run could
-// take, such as one a UUID names alone, is left out. A text is `partial` with no `description` field, or one
-// `textRead.truncated` matches.
-export function issueReadsOf(objects, textRead) {
+// take, such as one a UUID names alone, is left out. A text is `partial` with no `description` field, or, from `tool`, a
+// tool of `textRead.truncatedBy`, with one `textRead.truncated` matches. Of two objects of one issue, as a host that
+// gives an answer both as structured content and as text, the better read is kept (rankOf), the later one of equals.
+export function issueReadsOf(objects, textRead, tool) {
   const keys = Array.isArray(textRead?.keys) ? textRead.keys : [];
   const lists = Array.isArray(textRead?.lists) ? textRead.lists : [];
-  const truncated = textRead?.truncated instanceof RegExp ? textRead.truncated : null;
+  const cuts = textRead?.truncated instanceof RegExp && Array.isArray(textRead.truncatedBy) && textRead.truncatedBy.includes(tool);
   const keyOf = (each) => keys.map((field) => each[field]).find((value) => typeof value === 'string' && ISSUE_TAG.test(value)) ?? null;
   const found = new Map();
   const take = (each) => {
-    if (!isObject(each) || found.size >= READS_PER_ANSWER) return;
+    if (!isObject(each)) return;
     const key = keyOf(each);
-    if (key === null) return;
-    const partial = !Object.hasOwn(each, 'description') || (typeof each.description === 'string' && Boolean(truncated?.test(each.description)));
+    if (key === null || (found.size >= READS_PER_ANSWER && !found.has(key))) return;
+    const partial = !Object.hasOwn(each, 'description') || (cuts && typeof each.description === 'string' && textRead.truncated.test(each.description));
     const text = textOf(each, { partial });
-    if (hasText(text)) found.set(key, text);
+    const was = found.get(key);
+    if (hasText(text) && (was === undefined || rankOf(text) <= rankOf(was))) found.set(key, text);
   };
   for (const object of Array.isArray(objects) ? objects : []) {
     if (!isObject(object)) continue;
@@ -89,14 +93,15 @@ export function issueReadsOf(objects, textRead) {
   return [...found].map(([key, text]) => ({ key, text }));
 }
 
-// Each kind of recorded read's file, in the order recordedTexts prefers: whole, cut short, with no description.
+// Each kind of recorded read's file, in the order recordedTexts prefers: whole, cut short, with no description; and the
+// kind of a text (textOf), its index there.
 const READ_FILES = Object.freeze(['.json', '.cut.json', '.part.json']);
-const readFileOf = (key, text) => `${key}${READ_FILES[text.partial !== true ? 0 : 2 - Boolean(text.description)]}`;
+const rankOf = (text) => (text.partial === true ? 2 - Boolean(text.description) : 0);
 
 // Records each of `reads` (issueReadsOf) for the session `session` in markFolder(env), owner-only, each through a
-// temporary file, a later read of a key replacing an earlier one of its kind (READ_FILES): the count written. Writes
-// nothing for a session id that cannot name a folder, or a folder that is a symlink, not a folder, or another user's.
-// First it sweeps the folders older than READS_AGE (sweepIssueReads). Never throws.
+// temporary file, a later read of a key replacing an earlier one of its kind (READ_FILES), a whole one marked `whole`:
+// the count written. Writes nothing for a session id that cannot name a folder, or a folder that is a symlink, not a
+// folder, or another user's. First it sweeps the folders older than READS_AGE (sweepIssueReads). Never throws.
 export function recordIssueReads(session, reads, { env = process.env, now = Date.now() } = {}) {
   if (typeof session !== 'string' || !SESSION.test(session) || !Array.isArray(reads) || reads.length === 0) return 0;
   sweepIssueReads({ env, now });
@@ -108,8 +113,9 @@ export function recordIssueReads(session, reads, { env = process.env, now = Date
     for (const { key, text } of reads) {
       if (!ISSUE_TAG.test(key)) continue;
       const temporary = path.join(folder, `.${key}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`);
-      writeFileSync(temporary, `${JSON.stringify({ key, ...text, at: new Date(now).toISOString() })}\n`, { mode: 0o600, flag: 'wx' });
-      renameSync(temporary, path.join(folder, readFileOf(key, text)));
+      const rank = rankOf(text);
+      writeFileSync(temporary, `${JSON.stringify({ key, ...text, ...(rank === 0 ? { whole: true } : {}), at: new Date(now).toISOString() })}\n`, { mode: 0o600, flag: 'wx' });
+      renameSync(temporary, path.join(folder, `${key}${READ_FILES[rank]}`));
       count += 1;
     }
   } catch {
@@ -128,36 +134,34 @@ function ownFolder(folder) {
   return true;
 }
 
-// The recorded read of each issue of `keys` the session `session` made (recordIssueReads), from the first folder of
-// markFolders that holds it, its whole read first, then a cut one, then one with no description (READ_FILES):
-// { [key]: { title, description, criteria, labels } }, with `partial: true` when no whole read is there. A file that is
-// a symlink, not a regular file, another user's, past READ_CAP, not JSON, or for another key, gives that issue no text;
-// and so does every file of a session folder that, or whose issue-reads folder, is a symlink, not a folder, or another
-// user's (ownFolder), as recordIssueReads refuses to write one.
+// The recorded read of each issue of `keys` the session `session` made (recordIssueReads), the best of every folder of
+// markFolders (bestRead): { [key]: { title, description, criteria, labels } }, with `partial: true` when no whole read
+// is there.
 export function recordedTexts(session, keys, { env = process.env, home } = {}) {
-  const texts = {};
-  if (typeof session !== 'string' || !SESSION.test(session)) return texts;
+  if (typeof session !== 'string' || !SESSION.test(session)) return {};
   const folders = markFolders({ env, ...(home ? { home } : {}) }).map((each) => path.join(each, READS_FOLDER, session));
-  for (const key of keys) {
-    if (!ISSUE_TAG.test(key)) continue;
-    for (const folder of folders) {
-      const there = entryOf(folder);
-      if (there === undefined) continue;
-      if (!safeOwnFolder(folder)) break;
-      let value;
-      for (const suffix of READ_FILES) {
-        value = readOwnJson(path.join(folder, `${key}${suffix}`));
-        if (value !== undefined) break;
-      }
+  return Object.fromEntries([...keys].filter((key) => ISSUE_TAG.test(key)).map((key) => [key, bestRead(folders, key)]).filter(([, text]) => text));
+}
+
+// The best recorded read of `key` in `folders`, in order, by kind (rankOf), the first of equals: a `<KEY>.json` with no
+// `whole: true` is partial. A file that is a symlink, not a regular file, another user's, past READ_CAP, not JSON, or for
+// another key, gives the issue no text; so does every file from the first session folder on that, or whose issue-reads
+// folder, is a symlink, not a folder, or another user's (ownFolder), as recordIssueReads refuses to write one.
+function bestRead(folders, key) {
+  let best;
+  for (const folder of folders) {
+    if (entryOf(folder) === undefined) continue;
+    if (!safeOwnFolder(folder)) break;
+    for (const suffix of READ_FILES) {
+      const value = readOwnJson(path.join(folder, `${key}${suffix}`));
       if (value === undefined) continue;
-      if (isObject(value) && value.key === key) {
-        const text = textOf(value);
-        if (hasText(text)) texts[key] = text;
-      }
-      break;
+      if (!isObject(value) || value.key !== key) return undefined;
+      const text = textOf(value, { partial: suffix === READ_FILES[0] && value.whole !== true });
+      if (hasText(text) && rankOf(text) === 0) return text;
+      if (hasText(text) && (best === undefined || rankOf(text) < rankOf(best))) best = text;
     }
   }
-  return texts;
+  return best;
 }
 
 // The keys of `keys` whose text of `texts` (recordedTexts) no whole read gave.

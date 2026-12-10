@@ -50,11 +50,12 @@ async function recordReads(input, tracker, project) {
   const tool = input.tool_name;
   const adapter = trackerOfTool(tool, tracker);
   const read = adapter?.run?.textRead;
-  if (!read || !(read.tools ?? []).includes(tool.slice(serverPrefix(tool).length))) return;
+  const short = read ? tool.slice(serverPrefix(tool).length) : null;
+  if (!read || !(read.tools ?? []).includes(short)) return;
   // Only where project runs are on, as the base branch commits it: a working copy cannot turn the record on.
   const { baseBranchConfig } = await import('../lib/handoff-continue.mjs');
   const base = baseBranchConfig(project, 'projectRun');
   if (base.why || base.config.projectRun?.allow !== true) return;
   const { issueReadsOf, recordIssueReads } = await import('../lib/project-issue-text.mjs');
-  recordIssueReads(input.session_id, issueReadsOf(detectHost({ input }).toolResponse(input.tool_response), read));
+  recordIssueReads(input.session_id, issueReadsOf(detectHost({ input }).toolResponse(input.tool_response), read, short));
 }

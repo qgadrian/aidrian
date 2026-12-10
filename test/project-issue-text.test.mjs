@@ -3,7 +3,7 @@
 // and `get_issue` with relations nests each related issue's id and title. In process, no child process.
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readdirSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -28,28 +28,84 @@ function folders() {
   const root = mkdtempSync(path.join(tmpdir(), 'issue-text-'));
   return { env: { XDG_STATE_HOME: path.join(root, 'state') }, home: path.join(root, 'home') };
 }
+const readsIn = (env) => path.join(env.XDG_STATE_HOME, 'aidrian', 'unattended', 'issue-reads', SESSION);
+// What the reads of `answer` by Linear's tool `tool` record.
+const readsOf = (answer, tool) => issueReadsOf([answer], READ, tool);
 
 test('a list read whose description carries the tracker\'s cut marker is partial, a whole get_issue read is not, and no related issue is read as one', () => {
-  const [listed] = issueReadsOf([listAnswer()], READ);
+  const [listed] = readsOf(listAnswer(), 'list_issues');
   assert.deepEqual([listed.key, listed.text.partial, listed.text.descriptionCut], ['TAX-17', true, true]);
-  const read = issueReadsOf([getAnswer()], READ);
+  const read = readsOf(getAnswer(), 'get_issue');
   assert.deepEqual(read.map(({ key }) => key), ['TAX-17'], 'the related issues nested under relations are no reads of their own');
   assert.deepEqual([read[0].text.description, Object.hasOwn(read[0].text, 'partial'), Object.hasOwn(read[0].text, 'descriptionCut')], [WHOLE, false, false]);
   // A get_issue whose field list leaves the description out, as the run's snapshot read once asked for it, holds none.
-  assert.deepEqual(issueReadsOf([{ id: 'TAX-17', statusType: 'unstarted', relations: getAnswer().relations }], READ), []);
-  const [titled] = issueReadsOf([{ id: 'TAX-17', title: 'Build the shell', relations: getAnswer().relations }], READ);
-  assert.equal(titled.text.partial, true, 'an answer with no description field is partial');
-  assert.equal(issueReadsOf([{ id: 'TAX-17', title: 'No text', description: null }], READ)[0].text.partial, undefined, 'a description the tracker says is empty is whole');
-  assert.equal(issueReadsOf([listAnswer()], { ...READ, truncated: undefined })[0].text.partial, undefined, 'the marker is the adapter\'s to name');
+  assert.deepEqual(readsOf({ id: 'TAX-17', statusType: 'unstarted', relations: getAnswer().relations }, 'get_issue'), []);
+  for (const tool of ['get_issue', 'list_issues']) {
+    const [titled] = readsOf({ id: 'TAX-17', title: 'Build the shell', relations: getAnswer().relations }, tool);
+    assert.equal(titled.text.partial, true, `${tool}: an answer with no description field is partial`);
+  }
+  assert.equal(readsOf({ id: 'TAX-17', title: 'No text', description: null }, 'get_issue')[0].text.partial, undefined, 'a description the tracker says is empty is whole');
+  assert.equal(issueReadsOf([listAnswer()], { ...READ, truncated: undefined }, 'list_issues')[0].text.partial, undefined, 'the marker is the adapter\'s to name');
+});
+
+test('only the tool that cuts a description marks it cut, by its whole marker', () => {
+  // An issue whose own description ends with the marker's words: whole from get_issue, which cuts nothing.
+  const own = { id: 'TAX-17', title: 'Quote Linear', description: `Linear ends a cut text with${MARKER}` };
+  assert.equal(readsOf(own, 'get_issue')[0].text.partial, undefined, 'get_issue answers the whole description');
+  assert.equal(readsOf({ issues: [own] }, 'list_issues')[0].text.partial, true, 'list_issues cuts it');
+  const bare = { id: 'TAX-17', title: 'Quote Linear', description: `Ends with ${MARKER.slice(2)}` };
+  assert.equal(readsOf({ issues: [bare] }, 'list_issues')[0].text.partial, undefined, 'the words without the ellipsis are no marker');
+  assert.equal(readsOf({ issues: [own] }, undefined)[0].text.partial, undefined, 'no tool named, nothing is cut');
+});
+
+test('of two objects of one issue in one answer, the better read is kept, the later of equals', () => {
+  const titled = { id: 'TAX-17', title: 'Build the shell' };
+  const cut = listAnswer().issues[0];
+  for (const [objects, want] of [
+    [[getAnswer(), titled], WHOLE], [[titled, getAnswer()], WHOLE], [[getAnswer(), { issues: [cut] }], WHOLE],
+    [[{ issues: [cut] }, titled], cut.description], [[titled, { issues: [cut] }], cut.description],
+    [[{ ...cut, title: 'first' }, { issues: [cut] }], cut.description],
+  ]) {
+    const reads = issueReadsOf(objects, READ, 'list_issues');
+    assert.deepEqual([reads.length, reads[0].text.description], [1, want], JSON.stringify(objects).slice(0, 80));
+  }
+  assert.equal(issueReadsOf([{ ...cut, title: 'first' }, { issues: [cut] }], READ, 'list_issues')[0].text.title, 'Build the shell', 'the later of equals');
+});
+
+test('a read an earlier plugin version recorded, with no whole mark, reads as partial', () => {
+  const { env, home } = folders();
+  mkdirSync(readsIn(env), { recursive: true, mode: 0o700 });
+  // The record the previous version wrote of a list_issues read: in `<KEY>.json`, with no partial or whole field.
+  writeFileSync(path.join(readsIn(env), 'TAX-17.json'), JSON.stringify({ key: 'TAX-17', title: 'Build the shell', description: listAnswer().issues[0].description, criteria: '', labels: [], at: new Date().toISOString() }), { mode: 0o600 });
+  const texts = recordedTexts(SESSION, ['TAX-17'], { env, home });
+  assert.deepEqual([texts['TAX-17'].partial, partialKeys(texts, ['TAX-17'])], [true, ['TAX-17']]);
+  // A whole read made since replaces it, and says so.
+  recordIssueReads(SESSION, readsOf(getAnswer(), 'get_issue'), { env });
+  assert.equal(recordedTexts(SESSION, ['TAX-17'], { env, home })['TAX-17'].partial, undefined);
+});
+
+test('a whole read in a later marks folder wins over a partial one in the first', () => {
+  for (const partial of ['list', 'titled']) {
+    const { env, home } = folders();
+    recordIssueReads(SESSION, partial === 'list' ? readsOf(listAnswer(), 'list_issues') : readsOf({ id: 'TAX-17', title: 'Build the shell' }, 'get_issue'), { env });
+    recordIssueReads(SESSION, readsOf(getAnswer(), 'get_issue'), { env: { XDG_STATE_HOME: path.join(home, '.local', 'state') } });
+    const texts = recordedTexts(SESSION, ['TAX-17'], { env, home });
+    assert.deepEqual([texts['TAX-17'].description, texts['TAX-17'].partial], [WHOLE, undefined], partial);
+  }
+  // Two partial reads across the folders: the cut description in the later one says more than none in the first.
+  const { env, home } = folders();
+  recordIssueReads(SESSION, readsOf({ id: 'TAX-17', title: 'Build the shell' }, 'get_issue'), { env });
+  recordIssueReads(SESSION, readsOf(listAnswer(), 'list_issues'), { env: { XDG_STATE_HOME: path.join(home, '.local', 'state') } });
+  assert.equal(recordedTexts(SESSION, ['TAX-17'], { env, home })['TAX-17'].description.endsWith(MARKER), true);
 });
 
 test('a whole read wins over a partial one of the same issue, whichever was recorded last', () => {
   for (const order of [['list', 'get'], ['get', 'list'], ['titled', 'list'], ['list', 'titled']]) {
     const { env, home } = folders();
-    const answers = { list: listAnswer(), get: getAnswer(), titled: { id: 'TAX-17', title: 'Build the shell' } };
-    for (const each of order) recordIssueReads(SESSION, issueReadsOf([answers[each]], READ), { env });
+    const answers = { list: [listAnswer(), 'list_issues'], get: [getAnswer(), 'get_issue'], titled: [{ id: 'TAX-17', title: 'Build the shell' }, 'get_issue'] };
+    for (const each of order) recordIssueReads(SESSION, readsOf(...answers[each]), { env });
     const texts = recordedTexts(SESSION, ['TAX-17'], { env, home });
-    const files = readdirSync(path.join(env.XDG_STATE_HOME, 'aidrian', 'unattended', 'issue-reads', SESSION)).sort();
+    const files = readdirSync(readsIn(env)).sort();
     if (order.includes('get')) {
       assert.deepEqual([texts['TAX-17'].description, texts['TAX-17'].partial, files], [WHOLE, undefined, ['TAX-17.cut.json', 'TAX-17.json']], order.join(' then '));
     } else {
@@ -61,7 +117,7 @@ test('a whole read wins over a partial one of the same issue, whichever was reco
 
 test('partialKeys names each issue whose kept text no whole read gave, in the order asked', () => {
   const { env, home } = folders();
-  recordIssueReads(SESSION, issueReadsOf([listAnswer('TAX-2'), getAnswer('TAX-1'), listAnswer('TAX-3')], READ), { env });
+  recordIssueReads(SESSION, [...readsOf(listAnswer('TAX-2'), 'list_issues'), ...readsOf(getAnswer('TAX-1'), 'get_issue'), ...readsOf(listAnswer('TAX-3'), 'list_issues')], { env });
   const texts = recordedTexts(SESSION, ['TAX-1', 'TAX-2', 'TAX-3', 'TAX-4'], { env, home });
   assert.deepEqual(partialKeys(texts, ['TAX-3', 'TAX-1', 'TAX-2', 'TAX-4']), ['TAX-3', 'TAX-2']);
 });

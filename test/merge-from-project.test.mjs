@@ -120,7 +120,7 @@ function gate(t, fx, { trail = trailOf(fx.text), files = ['src/app.js'], source 
   const forge = {
     change: () => ({ number: 7, headRefOid: HEAD, baseRefName: 'main', baseRefOid: 'b'.repeat(40), author: { login: 'adrian' }, url: 'https://github.com/acme/notes/pull/7', files: changed, changedFiles: changed.length, reviewDecision: '', latestReviews: [] }),
     repository: () => ({ default_branch: 'main' }),
-    contents: (repo, file) => {
+    contents: (_repo, file) => {
       if (file !== '.aidrian/config.json') throw notFound();
       return { type: 'file', encoding: 'base64', content: Buffer.from(fx.text).toString('base64') };
     },

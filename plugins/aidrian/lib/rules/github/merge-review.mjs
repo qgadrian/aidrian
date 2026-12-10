@@ -75,16 +75,16 @@ import { forgeFor, isTrustedCommenter, repoIdentity } from '../../forges/index.m
 import { knownPrefix } from '../../git.mjs';
 import { stateFolders } from '../../handoff-guard.mjs';
 // A cycle (pr-auto-merge.mjs imports this file), benign while neither uses the other's exports as it loads.
-import { branchPolicies, changesRequested, headPolicyProblem, includesGuardedPaths, includesPolicyFiles, localFileOf, pathsProblem, refusingBranches, startDocs, trailDocs, trailPaths, trailPolicies } from '../../pr-auto-merge.mjs';
+import { branchPolicies, changesRequested, headPolicyProblem, includesGuardedPaths, includesPolicyFiles, localFileOf, mergeSwitch, pathsProblem, refusingBranches, startDocs, trailDocs, trailPaths, trailPolicies } from '../../pr-auto-merge.mjs';
 import { computeVerdict } from '../../pr-checks.mjs';
 import { feedbackHold } from '../../pr-product-feedback.mjs';
-import { findProject, mayFollowTeamDefault, pluginProjectId, repositoryProjectId } from '../../project.mjs';
+import { findProject } from '../../project.mjs';
 import { closingTextsProblem, forgeClosingProblem, mergeClosingContext } from '../../closing-words.mjs';
 import { pinnedRepository, readRun } from '../../project-run.mjs';
 import { prNumber, remoteRepos, repoName } from '../../review-gate.mjs';
 import { baseProblem, boundedReads, recourse } from '../../review/in-force.mjs';
 import { delegationFor, lowOnly } from '../../review/delegation.mjs';
-import { driverSource, fromProject, fromProjectsProblem, noForeignRecord } from '../../review/from-projects.mjs';
+import { driverSource, fromProject, fromProjectsProblem, githubSpelling, isPluginTarget, noForeignRecord } from '../../review/from-projects.mjs';
 import { readHumanSignoffs, sameBot, trustProblem } from '../../review/merge-trust.mjs';
 import { CAPPED, clip, emptyState, FINISHED, openCount, owed, owedElsewhere, pendingOf, readLocalState, recordProblem, recordRepos, recordsOrigin, sameCommit, withRecordMemo } from '../../review/state.mjs';
 // A cycle (waiver.mjs → pr-auto-merge.mjs → this file), benign while neither uses the other's exports as it loads.
@@ -771,20 +771,23 @@ export function markProjects(mark) {
 // computeVerdict), so gh merges it at once rather than leave it to auto-merge or a queue.
 // `reads` is the forge the guard reads through, for headPolicyProblem's read of the head's config, and `repo` and `host`
 // the pull request's repository. For a merge from another project (`from`), no policy file is lifted, whatever the
-// team commits, so no pull request changes the list that lets it merge, and the plugin's own repository guards its
-// release script too, as the gate's paths check does.
+// team commits, so no pull request changes the list that lets it merge; the plugin's own repository's release script is
+// refused even under `includeGuardedPaths`, as the gate's paths check does; and the switch must be set on in the run's
+// main checkout `home`, since an unset one would follow the other repository's default (pr-auto-merge.mjs mergeSwitch).
 export function policyProblem({ trail, head, policies, base, prefix, docs, home, reads = null, repo = null, host = null, from = null }) {
   const refusing = refusingBranches(policies, base ?? policies.main, 'autoMerge');
   if (refusing.length) return `the team does not allow auto-merge (github.autoMerge.allow on ${refusing.join(' and ')}), which a merge no Human asks for needs`;
   const team = { ...policies.policy.github.autoMerge, allow: true };
-  const follows = home.localAutoMerge === 'unset' && team.default === 'on';
-  const local = follows && !mayFollowTeamDefault(home) ? 'off' : home.localAutoMerge;
+  const local = mergeSwitch(home, team, from);
   // A merge from another project names the run's main checkout, whose switch it reads, apart from the repository it merges in.
   if (!resolveAutoMerge({ autoMerge: team }, local).effective) return `this machine has not opted in to auto-merge (github.autoMerge in ${localFileOf(home, from)})`;
   const github = policies.policy.github;
   if (!github.requiredChecks.length) return 'the default branch names no required checks (github.requiredChecks), so a check that has not registered would read as passed';
-  const pluginRepository = from !== null && Boolean(pluginProjectId()) && repositoryProjectId(from.host, from.repo) === pluginProjectId();
-  const paths = pathsProblem({ files: trail.files ?? [], changedFiles: trail.filesTotal ?? -1 }, prefix, { includeGuardedPaths: includesGuardedPaths(policies), includePolicyFiles: !from && includesPolicyFiles(policies), policyFiles: policies.policyFiles, startDocs: docs, pluginRepository });
+  const pluginRepository = from !== null && isPluginTarget(from);
+  // Accepted residual: on a merge from another project, B's `includeGuardedPaths` still lifts the guarded paths, so a
+  // listed project's driver may merge a change to B's workflows, hooks, and merge guard; a team lists only projects it
+  // trusts with those paths (docs/config.md, github.autoMerge.fromProjects). The route exists to merge plugin fixes.
+  const paths = pathsProblem({ files: trail.files ?? [], changedFiles: trail.filesTotal ?? -1 }, prefix, { includeGuardedPaths: includesGuardedPaths(policies), includePolicyFiles: !from && includesPolicyFiles(policies), policyFiles: policies.policyFiles, startDocs: docs, pluginRepository, holdRelease: from !== null });
   if (paths) return paths;
   const headPolicy = from ? null : headPolicyProblem(reads, { repo, host, head, base: base ?? policies.main, baseOid: trail.baseOid ?? null }, policies, trail.files ?? [], prefix);
   if (headPolicy) return headPolicy;
@@ -864,7 +867,8 @@ export function unattendedProblem({ project, home = project, merge, mark, forge 
       })
       // Product feedback, as `aidrian pr auto-merge` reads it (pr-product-feedback.mjs feedbackHold), from the trail.
       ?? feedbackHold(trailForge(reads, trail, prefix), project, { number: pr, repo, host: pinned.host, view: trailView(trail, { number: pr, repo, host: pinned.host }), main: policies.main, ...(from ? { at: { state: from.records.recordsAt.state, prefix } } : {}) })
-      ?? mergeClosesProblem({ trail, merge, mark, home, pr: { repo, host: pinned.host } });
+      // A merge from another project is of no issue of the run, so B's own closing words are B's to keep.
+      ?? (from ? null : mergeClosesProblem({ trail, merge, mark, home, pr: { repo, host: pinned.host } }));
     return problem ? deny(problem) : null;
   } catch (error) {
     return deny(`the forge could not confirm it in time (${String(error?.message ?? error).split('\n')[0]}); running the merge once more is safe`);
@@ -911,6 +915,17 @@ const heldMark = (session, options = {}) => readUnattendedMark(session, options)
 const NO_PROJECT = 'Blocked: no Human attends this session, and this merges a pull request, but the project its unattended mark names cannot be read, ' +
   'so the merge guard cannot tell whose review and policy hold it. Or the Human merges in their own shell.';
 
+// fromProject's `spelled` for the guard: B's name as GitHub spells it, read off the review trail of pull request `pr`,
+// asked only when B's lower-case state folder holds no record of it. The trail is kept in `memo` for unattendedProblem,
+// which reads it no second time. A read that fails or runs out of the hook's time gives no spelling: B's lower-case
+// folder stands, and unattendedProblem refuses on its own read.
+const trailSpelling = (pr, { project, forge, startedAt, now, memo }) => ({ repo, host }) => {
+  const reads = budgetedForge(forge ?? ((options) => forgeFor(project.root, options)), startedAt + WAIVER_DEADLINE_MS, now);
+  const trail = reads.reviewTrail(repo, pr, { host, paths: trailPaths('') });
+  memo.trail = { key: trailKey(repo, host, pr, ''), value: trail };
+  return githubSpelling(trail?.url);
+};
+
 // The deny reason for `command`, or null. On inside a project, and, for a session no Human attends, wherever it runs.
 // `input` is the hook payload, for its transcript and the host's session id. `startedAt` is when the hook's process
 // started (hook-bash passes it); without it, when this check began. `unattendedMark` reads the session's unattended mark,
@@ -950,7 +965,7 @@ function checkCommand(command, { cwd, env, input, viewPr, waiverForge, startedAt
     // A session of a project run is held to the run's budget of waived merges (waiver.mjs budgetProblem).
     if (mark) Object.assign(memo, { run: runOf(mark), home: places.home });
     // A project run's driver merging in another repository than its run's: that repository's records and policy hold.
-    const from = mark ? fromProject({ repo: merge.repo, home: places.home, source }) : null;
+    const from = mark ? fromProject({ repo: merge.repo, home: places.home, source, pr: merge.pr, spelled: trailSpelling(merge.pr, { project, forge: trustForge, startedAt, now, memo }) }) : null;
     // Before any record is parsed: a session no Human attends is refused on record files planted to stall or mislead.
     const planted = mark && merge.pr !== null ? recordProblem(from?.records ?? project, merge.pr, { pastDeadline: () => now() >= startedAt + WAIVER_DEADLINE_MS }) : null;
     if (planted) return unattendedProblem({ project, home: places.home, merge, mark, startedAt, now, planted, from });
@@ -989,7 +1004,7 @@ function checkTool(toolInput, { cwd, input, viewPr, waiverForge, startedAt, now,
   if (pr === null) return unresolved(null, how);
   const text = { subject: typeof toolInput?.commit_title === 'string' ? toolInput.commit_title : null, body: typeof toolInput?.commit_message === 'string' ? toolInput.commit_message : null, unreadable: false };
   const memo = mark ? { run: runOf(mark), home: places.home } : {};
-  const from = mark ? fromProject({ repo, home: places.home, source }) : null;
+  const from = mark ? fromProject({ repo, home: places.home, source, pr, spelled: trailSpelling(pr, { project, forge: trustForge, startedAt, now, memo }) }) : null;
   const planted = mark ? recordProblem(from?.records ?? project, pr, { pastDeadline: () => now() >= startedAt + WAIVER_DEADLINE_MS }) : null;
   if (planted) return unattendedProblem({ project, home: places.home, merge: { pr, head, repo }, mark, startedAt, now, planted, from });
   const reason = judgeMerge({ project, pr, head, repo, viewPr, answers: transcriptAnswers(readTranscript(input?.transcript_path)), how, waiverForge, startedAt, now, memo, session: sessionOf(input), unattended: Boolean(mark), from });

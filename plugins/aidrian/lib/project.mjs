@@ -769,10 +769,11 @@ export function remoteStateDirs(project, { config = loadConfig(project).config, 
 }
 
 // The project id, and the default state folder, of the project at the root of repository `repo` (`owner/name`) on `host`,
-// as a checkout whose origin names it in lower case keeps them, with no checkout to read: how a merge from another
-// project finds that repository's review records (review/from-projects.mjs). A checkout whose origin spells the name
-// another way, or whose config sets `state.dir`, keeps another folder.
-export const repositoryProjectId = (host, repo) => repositoryId(normalizeRemote(`https://${host}/${repo}`.toLowerCase()));
+// as a checkout whose origin spells the name as `repo` does keeps them, with no checkout to read: how a merge from
+// another project finds that repository's review records (review/from-projects.mjs). The id keeps the name's case, as
+// projectId keeps origin's, so `Acme/Notes` and `acme/notes` are two folders; a checkout whose config sets `state.dir`
+// keeps another folder still.
+export const repositoryProjectId = (host, repo) => repositoryId(normalizeRemote(`https://${host}/${repo}`));
 export const repositoryStateDir = (host, repo, env = process.env) => path.join(stateRoot(env), 'projects', repositoryProjectId(host, repo));
 
 // The id of the project at `below` (empty at the root) in the repository `repository`, a normalized remote or a path.

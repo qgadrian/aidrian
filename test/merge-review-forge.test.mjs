@@ -1250,6 +1250,15 @@ test('a waived merge a trust check refuses takes nothing from the project run\'s
   assert.deepEqual(taken(), [7]);
 });
 
+test('a merge from another project is the run`s current driver`s alone: a driver that handed the run over is held, and takes no route', (t) => {
+  const fx = runFixture(t);
+  const options = { env: fx.env, home: fx.home };
+  assert.equal(driverSource(DRIVER, options)?.repo, 'acme/widgets', 'the driver, by custody');
+  appendToRun(fx.state, 'launch', () => ({ rows: [{ event: 'driver', session: OTHER, from: DRIVER, sha256: 'a'.repeat(64), at: new Date().toISOString() }] }));
+  assert.equal(runDriver(DRIVER, options)?.run, 'launch', 'its driver mark still holds it');
+  assert.equal(driverSource(DRIVER, options), null, 'custody moved to another session');
+});
+
 test('a project run\'s driver merging on a judge\'s verdict is held to the run\'s budget of waived merges', (t) => {
   const { fx, run, taken } = waivedRun(t);
   const hold = driverHold(DRIVER, { env: fx.env, home: fx.home });

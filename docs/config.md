@@ -2630,15 +2630,35 @@ preview deploys and ChatOps bots. It prints `ok NAME`, `blocker NAME: WHY`, `not
 or `ask NAME: WHAT` for a read the forge or tracker lacks, such as the decision label's existence, and exits 1 on any
 blocker. `init RUN --file PATH --check` checks the input as `init` would, prints its blockers
 (problems, cycles, issues started outside the run, a `resumed:` line for the started issues an earlier run parked, a `landed:` line for those whose pull request merged since, and, when `projectRun.mcpServers` holds no tracker server, each issue
-that may still start with no text, never a canceled or skipped one) and the `next` lines, and writes no run. An issue's text never comes from a file a session
+that may still start with no text, never a canceled or skipped one, and, whatever the servers, one line naming each
+issue that may still start whose text is partial, as below) and the `next` lines, and writes no run. An issue's text never comes from a file a session
 writes: after each call of a tracker's issue read (Linear's `get_issue` and `list_issues`), whatever `tracker.enabled`
 says, in a project whose base branch's config.json sets `projectRun.allow`, the post-call tracker hook records each
 issue the tracker's answer holds, by its key, its title, description, and labels, under the unattended marks
-(`issue-reads/<session id>/`). The agent gate hook refuses a subagent's or an unattended session's write there as it
+(`issue-reads/<session id>/`).
+A read that does not hold an issue's whole description is partial: one from a read the tracker adapter names as cutting
+descriptions short whose description ends with that read's whole marker (Linear's `list_issues` cuts each one past 500
+characters and ends it with ``… (truncated, use `get_issue` for full description)``, while the same words at the end of a
+`get_issue` description are the issue's own), or one whose answer holds no description field, as a `fields` list that
+leaves it out gives. A partial read is recorded beside a whole one, never over it, and `init` keeps an issue's whole read
+whenever one was recorded, in any marks folder and whatever the order of the reads. Of the reads of the best kind, whole,
+then cut, then with no description, it keeps the one recorded last, by its time, one with no readable time the oldest,
+whichever marks folder holds it: a later whole read replaces an earlier one, and a later partial read replaces only an
+earlier partial one.
+Of two copies of one issue in one answer, as a host that gives it both as structured content and as text, the better
+read is recorded. A whole read's record says so (`whole: true`), so a read recorded by a plugin version older than that
+mark counts as partial until the issue is read again.
+An issue that may still start whose only text is partial would park its session on it, so `init` refuses the run,
+naming each such issue, and `init --check` prints one `blocker texts` line naming them all, whether or not
+`projectRun.mcpServers` holds a tracker server; both name the fix: read each issue in the driver session with the
+tracker's full issue read, Linear's `get_issue` with no `fields` list, then run `init` or its check again. A canceled
+issue, or one skipped below it, never starts, so its partial text blocks nothing; their count of texts adds
+`N of them without the whole description`. The agent gate hook refuses a subagent's or an unattended session's write there as it
 reads the call, the same check that keeps the marks: a command that hides the path from that reading, such as an
 interpreter's one-liner that builds it, is not refused. `init` keeps, for each snapshot issue, the read its own session
 recorded, its subagents' reads included, and none for an issue no read recorded, nor any read through a symlinked or
-another user's folder. It then removes the session's recorded reads; the session-end hook removes them too (Claude
+another user's folder; a recorded file that is a symlink, another user's, too large, not JSON, or for another issue is
+skipped, and the issue's other reads still count. It then removes the session's recorded reads; the session-end hook removes them too (Claude
 Code), and each new record, each `init`, and each `next` remove those older than a day, on every host. It keeps each text capped, with hidden characters and controls but line feeds and
 tabs removed, in `<state>/runs/RUN/issues/ISSUE.json`, never in `snapshot.json`, and each start writes it read-only to the attempt's
 `issue.md`, fenced and marked as untrusted text from the tracker, which the issue's session reads instead of the tracker. The `project-autopilot` skill runs both in its

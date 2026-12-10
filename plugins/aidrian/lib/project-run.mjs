@@ -32,7 +32,7 @@ import { RUNS_FOLDER, startedUnattended } from './handoff-guard.mjs';
 import { looseFolder, openStore, SESSION_ID } from './handoff-markers.mjs';
 import { appendRowsAtOnce, withLocks } from './jsonl.mjs';
 import { defaultStateDir, stateDir, stateRoot } from './project.mjs';
-import { dropIssueReads, recordedTexts, sweepIssueReads, writeIssueTexts } from './project-issue-text.mjs';
+import { dropIssueReads, partialKeys, partialProblem, recordedTexts, sweepIssueReads, writeIssueTexts } from './project-issue-text.mjs';
 import { setupPointer } from './project-setup-doc.mjs';
 import { endedIn } from './run-driver.mjs';
 import { MARK_FOLDER, markDriver, readUnattendedMark } from './unattended-mark.mjs';
@@ -385,8 +385,9 @@ const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 // payload when one is known; attendedProblem says who may run it. It refuses a run id or snapshot that fails its checks,
 // a state folder runPlace refuses, a project whose origin names no forge repository, a run that exists already, and any
 // other run still active. Each issue's text is the tracker's own answer the session's reads recorded
-// (project-issue-text.mjs recordedTexts), never a file a session wrote. Throws jsonl.mjs's LOCKED when another process
-// holds the runs lock. `pullHead` reads an old ledger's pull request head (resumedIssues), none by default, and `landed`
+// (project-issue-text.mjs recordedTexts), never a file a session wrote; it refuses a run in which an issue that may start
+// has only a partial text, one the tracker cut short or whose answer held no description (partialProblem). Throws
+// jsonl.mjs's LOCKED when another process holds the runs lock. `pullHead` reads an old ledger's pull request head (resumedIssues), none by default, and `landed`
 // whether a pull request an earlier run named merged since (project-result.mjs landedPull), none by default.
 // `humanMerges({ resumed, startable, texts })` gives the lines that name each merge the run leaves to the Human that init
 // can see already (project-human-merges.mjs humanMergeLines), printed after the resumed and landed lines, none by
@@ -413,8 +414,12 @@ export function initRun({ project, config, run, file, session, input = {}, env =
   const clash = [...problems, ...resumedProblems(read.snapshot, resumed)];
   if (clash.length) return { exitCode: 1, out: [], err: ['aidrian project init: the snapshot input has problems; fix them and run init again', ...clash.slice(0, 20).map((problem) => `  ${problem}`)] };
   const snapshot = resumed.length ? { ...read.snapshot, resumed } : read.snapshot;
+  const startable = mayStart(planRun(snapshot, landedStates(landed)));
+  // A text the tracker cut short parks its issue's session at once: read it whole before any issue starts.
+  const partial = partialKeys(texts, read.snapshot.issues.map((issue) => issue.key).filter((key) => startable.has(key)));
+  if (partial.length) return refuse(partialProblem(partial, 'run init again'));
   // Read through the forge before the runs lock too, and printed in init's first output, before any issue starts.
-  const merges = humanMerges({ resumed, startable: mayStart(planRun(snapshot, landedStates(landed))), texts });
+  const merges = humanMerges({ resumed, startable, texts });
 
   mkdirSync(runsFolder(state), { recursive: true, mode: 0o700 });
   return withLocks([runsLock(state)], () => {
@@ -448,7 +453,7 @@ export function initRun({ project, config, run, file, session, input = {}, env =
         `run: ${run}`,
         `issues: ${read.snapshot.issues.length}`,
         `repository: ${repository.host}/${repository.owner}/${repository.name}`,
-        ...(kept ? [`issue text: ${kept} of ${read.snapshot.issues.length} kept for the issues' sessions to read`] : []),
+        ...(kept ? [`issue text: ${kept} of ${read.snapshot.issues.length} kept for the issues' sessions to read${cutLine(texts)}`] : []),
         ...(read.dropped ? [`dropped: ${read.dropped} fields the snapshot never keeps, such as titles and bodies`] : []),
         ...(resumed.length ? [resumedLine(resumed)] : []),
         ...(landed.length ? [landedLine(landed)] : []),
@@ -462,6 +467,13 @@ export function initRun({ project, config, run, file, session, input = {}, env =
 }
 
 const refuse = (reason) => ({ exitCode: 1, out: [], err: [`aidrian project init: ${reason}`] });
+
+// What init and its check add to their count of `texts` (recordedTexts) for the partial ones, or nothing. Init keeps one
+// only for an issue that never starts, since it refuses any other.
+export const cutLine = (texts) => {
+  const cut = partialKeys(texts, Object.keys(texts)).length;
+  return cut ? `, ${cut} of them without the whole description` : '';
+};
 
 // The line init and its check print for the started issues `resumed` (resumedIssues) the run starts all the same.
 export const resumedLine = (resumed) => `resumed: ${resumed.length} started ${resumed.length === 1 ? 'issue' : 'issues'} an earlier run parked on its branch, which this run starts again: ${resumed.map(({ key }) => key).join(', ')}`;

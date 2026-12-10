@@ -71,7 +71,8 @@ date, such as `billing-v2-20261118`), the file `<state>/tmp/<run>.snapshot.json`
 
 - Read with the tracker's tools (`knowledge/references/tracker.md`): Linear's `list_issues` with the project and
   `fields` `id`, `title`, `description`, `labels`, `gitBranchName`, `statusType`, `priority`, `parentId`, page by page;
-  then each issue's blockers through `get_issue` with relations.
+  then each issue through `get_issue` with relations and no `fields`, for its blockers and its whole description:
+  `list_issues` cuts each description past 500 characters, and a `fields` list that leaves `description` out reads none.
 - Read the tracker's team list, Linear's `list_teams` page by page, and keep every team's key, of the whole workspace
   and not only the project's, as `teams`: a pull request may close only its own issue, and the closing-word check sees
   a key only of a team it knows. A tracker whose keys are numbers alone, such as GitHub Issues, has no teams: leave
@@ -90,7 +91,9 @@ and prints `ok snapshot <n> issues, <m> with text`, a `resumed:` line naming eac
 on its branch, which the run starts again, a `landed:` line naming each one whose open pull request merged since, which
 the run records done and whose report moves it, a `blocker snapshot:` line for each problem, cycle, or issue
 started outside the run, a `blocker texts:` line for each issue that may still start whose text no read recorded when
-`projectRun.mcpServers` holds no tracker server its session could read it through, the `next` lines for turn 1, as
+`projectRun.mcpServers` holds no tracker server its session could read it through, and one naming each issue that may
+still start whose only text the tracker cut short or left the description out of (read each again with `get_issue`
+and no `fields`, then check again; `init` refuses them too), the `next` lines for turn 1, as
 many as `projectRun.maxParallel` starts at once, and a
 `note teams` line when the snapshot names no `teams`: read the team list again and add them before init.
 It also prints a `needs your merge` line for each merge the run leaves to the Human that it can see already:

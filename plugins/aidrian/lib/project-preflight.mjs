@@ -42,8 +42,8 @@ import { recordedDecision } from './project-decision.mjs';
 import { fullAutoLines } from './project-full-auto.mjs';
 import { holdLines } from './project-forge-holds.mjs';
 import { readRecordedDecision } from './project-decision-store.mjs';
-import { recordedTexts } from './project-issue-text.mjs';
-import { activeRuns, landedLine, landedStates, mayStart, nextLines, pinnedRepository, planRun, readRun, readSnapshotInput, refNames, resumedIssues, resumedLine, resumedProblems, runPlace, runsFolder, SERIAL, splitLanded, teamsNote } from './project-run.mjs';
+import { partialKeys, partialProblem, recordedTexts } from './project-issue-text.mjs';
+import { activeRuns, cutLine, landedLine, landedStates, mayStart, nextLines, pinnedRepository, planRun, readRun, readSnapshotInput, refNames, resumedIssues, resumedLine, resumedProblems, runPlace, runsFolder, SERIAL, splitLanded, teamsNote } from './project-run.mjs';
 import { landedPull, openPullHead } from './project-result.mjs';
 import { parallelOf, teamPolicy } from './project-run-gate.mjs';
 import { NO_TRUST_RECORD } from './project-recheck.mjs';
@@ -358,7 +358,9 @@ function forgeLines({ facade, repository, reviewer, lines, check, asks }) {
 // when the base branch's projectRun.mcpServers holds no tracker server an issue's session could read
 // the tracker through, a `blocker texts` line for each issue that may still start, ready or waiting on a blocker,
 // whose text no tracker read of `session` recorded
-// (project-issue-text.mjs recordedTexts); then `next` lines as `aidrian project next` prints them for turn 1, with the
+// (project-issue-text.mjs recordedTexts), and, whatever that list holds, one `blocker texts` line naming every issue that
+// may still start whose recorded text is partial (partialProblem), as init refuses them; then `next` lines as
+// `aidrian project next` prints them for turn 1, with the
 // maxParallel it reads (as project-run-gate.mjs runParallel reads it, through `forge` at the repository init would pin), and a
 // `note teams` line when the snapshot names no team of the workspace (project-run.mjs teamsNote). For each issue that may
 // still start whose decision this machine's recorded-decision store holds, while the team's policy turns the store on as
@@ -395,9 +397,11 @@ export function snapshotCheck({ project, config, file, session = null, env = pro
     blockers.push(...read.snapshot.issues.filter((issue) => startable.has(issue.key) && !kept.texts[issue.key])
       .map((issue) => `blocker texts: ${issue.key} has no text, and projectRun.mcpServers holds no tracker server its session could read it through; read it in this session with the tracker's own issue read, whose answer the run records`));
   }
+  const partial = partialKeys(kept.texts, read.snapshot.issues.map((issue) => issue.key).filter((key) => startable.has(key)));
+  if (partial.length) blockers.push(`blocker texts: ${partialProblem(partial, 'check again')}`);
   const teams = teamsNote(read.snapshot);
   const merges = humanMergeLines({ forge: facade, repository, prefix: () => knownPrefix(project.root), pluginRepository: isPluginRepository(project), resumed, startable, texts: kept.texts });
-  const out = [`ok snapshot ${read.snapshot.issues.length} issues, ${Object.keys(kept.texts).length} with text`, ...(resumed.length ? [resumedLine(resumed)] : []), ...(landed.length ? [landedLine(landed)] : []), ...merges, ...blockers, ...decisions.notes, ...nextLines(plan), ...(teams ? [`note teams: ${teams}`] : [])];
+  const out = [`ok snapshot ${read.snapshot.issues.length} issues, ${Object.keys(kept.texts).length} with text${cutLine(kept.texts)}`, ...(resumed.length ? [resumedLine(resumed)] : []), ...(landed.length ? [landedLine(landed)] : []), ...merges, ...blockers, ...decisions.notes, ...nextLines(plan), ...(teams ? [`note teams: ${teams}`] : [])];
   return blockers.length ? { exitCode: 1, out, err: ['aidrian project init --check: clear each blocker, then check again'] } : { exitCode: 0, out, err: [] };
 }
 

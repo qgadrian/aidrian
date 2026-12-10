@@ -505,6 +505,10 @@ export function wholeFiles(forge, pr) {
   return { ...pr, files };
 }
 
+// The plugin repository's release workflow, from its root, whose release job holds the write token: a guarded path as
+// every workflow is, which `holdRelease` keeps refused under `includeGuardedPaths` (pathsProblem).
+const PLUGIN_RELEASE_WORKFLOW = /^\.github\/workflows\/release\.yml$/iu;
+
 // Why the changed files keep auto-merge off, or null. A path is the branch's text, so it is quoted: it cannot break the line.
 // A list shorter than the count hides files, and a rename, or a file
 // with no change type, may hide the path it replaced, so those are off too.
@@ -517,8 +521,9 @@ export function wholeFiles(forge, pr) {
 // (PLUGIN_REPOSITORY_PATHS). `includeGuardedPaths` lifts only the guarded-path refusals, these included, the team having
 // accepted that risk on both branches, and never for a policy file (POLICY_PATHS), unless `includePolicyFiles` is on as
 // well (includesPolicyFiles): then neither a policy file nor one of `policyFiles` is refused. Alone it lifts nothing.
-// `holdRelease` keeps the release script refused under both lifts: a merge from another project never merges it
-// (review/from-projects.mjs), while the plugin repository's own merges keep the lift as documented.
+// `holdRelease` keeps the release script and the release workflow (PLUGIN_RELEASE_WORKFLOW) refused under both lifts: a
+// merge from another project never merges them (review/from-projects.mjs), while the plugin repository's own merges keep
+// the lift as documented.
 export function pathsProblem({ files, changedFiles }, prefix = '', { includeGuardedPaths = false, includePolicyFiles = false, policyFiles = [], startDocs = { docs: [], folder: null }, pluginRepository = false, holdRelease = false } = {}) {
   if (prefix === null) return 'git could not give the project\'s folder in the repository';
   if (files.length !== changedFiles) return `gh listed ${files.length} of its ${changedFiles} changed files`;
@@ -533,6 +538,8 @@ export function pathsProblem({ files, changedFiles }, prefix = '', { includeGuar
   const releaseLine = release && `it changes ${JSON.stringify(release.path)}, ${RELEASE_SCRIPT}`;
   if (includeGuardedPaths) {
     if (holdRelease && releaseLine) return releaseLine;
+    const workflow = holdRelease && pluginRepository && files.find(({ path }) => PLUGIN_RELEASE_WORKFLOW.test(path));
+    if (workflow) return `it changes ${JSON.stringify(workflow.path)}, the plugin repository's release workflow, which holds the write token`;
     if (includePolicyFiles) return null;
     const policy = files.find(({ path }) => isPolicyPath(path));
     if (policy) return `it changes ${JSON.stringify(policy.path)}, a policy file of aidrian, which includeGuardedPaths never lets through`;
@@ -838,7 +845,8 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
   const machine = from ? from.source.home : project;
   const local = mergeSwitch(machine, team, from);
   let { effective, reason } = resolveAutoMerge({ autoMerge: team }, local);
-  // The plugin's own repository guards its release script too (PLUGIN_REPOSITORY_PATHS); no other project does.
+  // The plugin's own repository guards its release script too (PLUGIN_REPOSITORY_PATHS); no other project does. A merge
+  // from another project into it holds its release workflow too, under any lift (pathsProblem `holdRelease`).
   const pluginRepository = from ? isPluginTarget(from) : isPluginRepository(project);
   // Which half of merge trust is missing, `bot` or `signoff`, when the reason is `trust`; else null.
   let trust = null;

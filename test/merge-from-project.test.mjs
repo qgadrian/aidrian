@@ -60,8 +60,18 @@ function checkout(root, name, origin, config) {
   writeFileSync(path.join(dir, '.gitignore'), '.aidrian.local.json\n');
   git('add', '.');
   git('-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'config');
-  writeFileSync(path.join(dir, '.aidrian.local.json'), SWITCH_ON);
-  return { dir, project: () => projectAt(dir) };
+  const local = path.join(dir, '.aidrian.local.json');
+  writeFileSync(local, SWITCH_ON);
+  // Its project, opened once, and again only after `setLocal` rewrites the local file: each opening costs git reads.
+  let opened = null;
+  let written = SWITCH_ON;
+  const setLocal = (text) => {
+    if (text === written) return;
+    writeFileSync(local, text);
+    written = text;
+    opened = null;
+  };
+  return { dir, project: () => (opened ??= projectAt(dir)), setLocal };
 }
 
 // A's main checkout, whose run the driver drives, and a checkout of B, where the driver runs `aidrian pr auto-merge`,
@@ -83,7 +93,7 @@ function fixture(t, { team = teamOf() } = {}) {
   const bState = repositoryStateDir('github.com', 'acme/notes');
   const folders = [path.join(root, 'a-state'), bState, signoffFolder()];
   t.after(() => {
-    writeFileSync(path.join(a.dir, '.aidrian.local.json'), SWITCH_ON);
+    a.setLocal(SWITCH_ON);
     for (const folder of folders) rmSync(folder, { recursive: true, force: true });
   });
   // The driver of a run pinned to A, its run's main checkout A's.
@@ -157,7 +167,7 @@ test('a project run`s driver merges a pull request of another repository whose t
   assert.equal(allowed.code, 0, allowed.result.why);
   assert.equal(allowed.result.repo, 'acme/notes');
   // The machine's switch is the run's main checkout's: off there, both refuse.
-  writeFileSync(path.join(fx.a.dir, '.aidrian.local.json'), JSON.stringify({ github: { autoMerge: 'off' } }));
+  fx.a.setLocal(JSON.stringify({ github: { autoMerge: 'off' } }));
   assert.match(guard(fx) ?? '', /this machine has not opted in to auto-merge \(github\.autoMerge in .*widgets\/\.aidrian\.local\.json, the project run's main checkout, which a merge from another project needs set on: unset is off\)/u);
   assert.equal(gate(t, fx).result.reason, 'local');
 });
@@ -232,7 +242,7 @@ test('a merge from another project needs the switch set on in the run`s main che
   const fx = fixture(t, { team: teamOf({ default: 'on' }) });
   fx.bRecord(fx.received());
   // Unset in A's main checkout, untracked, and B's team defaults to on.
-  writeFileSync(path.join(fx.a.dir, '.aidrian.local.json'), '{}');
+  fx.a.setLocal('{}');
   assert.match(guard(fx) ?? '', /this machine has not opted in to auto-merge \(github\.autoMerge in .*widgets\/\.aidrian\.local\.json, the project run's main checkout, which a merge from another project needs set on: unset is off\)/u);
   const off = gate(t, fx);
   assert.deepEqual([off.code, off.result.reason, off.result.local], [1, 'local', 'off']);
@@ -250,13 +260,21 @@ test('a merge from another project never merges the plugin repository`s release 
   const off = gate(t, fx, { trail, url, files: ['scripts/version.mjs'] });
   assert.deepEqual([off.code, off.result.reason], [1, 'paths']);
   assert.match(off.result.why, /the plugin repository's release script/u);
-  // The accepted residual: the team's lift still lets its other guarded paths through, such as a workflow.
-  const workflow = trailOf(fx.text, { url, files: [{ path: '.github/workflows/ci.yml', changeType: 'MODIFIED' }] });
-  assert.equal(guard(fx, { command, trail: workflow }), null);
-  // The plugin repository's own merges keep the lift as documented: only this route holds the release script.
-  const release = { files: [{ path: 'scripts/version.mjs', changeType: 'MODIFIED' }], changedFiles: 1 };
-  assert.equal(pathsProblem(release, '', { includeGuardedPaths: true, pluginRepository: true }), null);
-  assert.match(pathsProblem(release, '', { includeGuardedPaths: true, includePolicyFiles: true, pluginRepository: true, holdRelease: true }) ?? '', /release script/u);
+  // Nor its release workflow, which holds the same write token.
+  const workflow = trailOf(fx.text, { url, files: [{ path: '.github/workflows/release.yml', changeType: 'MODIFIED' }] });
+  assert.match(guard(fx, { command, trail: workflow }) ?? '', /it changes "\.github\/workflows\/release\.yml", the plugin repository's release workflow/u);
+  // The accepted residual: the team's lift still lets its other guarded paths through, such as another workflow. The guard
+  // and the gate judge paths by this one function, so it answers for both.
+  const changing = (file) => ({ files: [{ path: file, changeType: 'MODIFIED' }], changedFiles: 1 });
+  const route = { includeGuardedPaths: true, pluginRepository: true, holdRelease: true };
+  assert.equal(pathsProblem(changing('.github/workflows/ci.yml'), '', route), null);
+  // The plugin repository's own merges keep the lift as documented: only this route holds the release script and workflow.
+  for (const file of ['scripts/version.mjs', '.github/workflows/release.yml']) {
+    assert.equal(pathsProblem(changing(file), '', { includeGuardedPaths: true, pluginRepository: true }), null);
+    assert.match(pathsProblem(changing(file), '', { ...route, includePolicyFiles: true }) ?? '', /the plugin repository's release (?:script|workflow)/u);
+  }
+  // In another repository, a file at the release workflow's path is its own: the route's lift lets it through.
+  assert.equal(pathsProblem(changing('.github/workflows/release.yml'), '', { ...route, pluginRepository: false }), null);
 });
 
 test('the plugin`s own repository is told by its name, in whatever case its manifest writes it', () => {
@@ -300,7 +318,7 @@ test('a merge from another project is refused when that repository moves its rec
 test('a merge from another project takes no judge`s verdict at the round cap', (t) => {
   const fx = fixture(t, { team: teamOf() });
   // B's review stopped at its round cap on the head, and a judge waived it, under both waiver switches.
-  writeFileSync(path.join(fx.a.dir, '.aidrian.local.json'), JSON.stringify({ github: { autoMerge: 'on', unattendedWaiver: 'on' } }));
+  fx.a.setLocal(JSON.stringify({ github: { autoMerge: 'on', unattendedWaiver: 'on' } }));
   fx.bRecord((state) => {
     state.outcome = {
       status: 'round_limit', head: HEAD, at: '2026-12-10T09:00:00.000Z',

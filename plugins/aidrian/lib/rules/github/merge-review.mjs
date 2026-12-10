@@ -786,7 +786,8 @@ export function policyProblem({ trail, head, policies, base, prefix, docs, home,
   const pluginRepository = from !== null && isPluginTarget(from);
   // Accepted residual: on a merge from another project, B's `includeGuardedPaths` still lifts the guarded paths, so a
   // listed project's driver may merge a change to B's workflows, hooks, and merge guard; a team lists only projects it
-  // trusts with those paths (docs/config.md, github.autoMerge.fromProjects). The route exists to merge plugin fixes.
+  // trusts with those paths (docs/config.md, github.autoMerge.fromProjects). The route exists to merge plugin fixes. The
+  // plugin repository's release script and release workflow, which reach its write token, stay refused (`holdRelease`).
   const paths = pathsProblem({ files: trail.files ?? [], changedFiles: trail.filesTotal ?? -1 }, prefix, { includeGuardedPaths: includesGuardedPaths(policies), includePolicyFiles: !from && includesPolicyFiles(policies), policyFiles: policies.policyFiles, startDocs: docs, pluginRepository, holdRelease: from !== null });
   if (paths) return paths;
   const headPolicy = from ? null : headPolicyProblem(reads, { repo, host, head, base: base ?? policies.main, baseOid: trail.baseOid ?? null }, policies, trail.files ?? [], prefix);

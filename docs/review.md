@@ -1870,11 +1870,12 @@ run's ledger, and the pull request's repository B. The merge guard and `aidrian 
 Every other check of an unattended merge then runs against B, as for a merge in B itself: `github.autoMerge.allow` on
 both branches, B's required checks and every check of the exact head passed, the paths check with B's project at its
 repository's root and B's policy files never lifted, whatever B's `includePolicyFiles` says, so the pull request that
-edits `fromProjects` merges only by the Human, the plugin's own release script when B is the plugin's repository, even
-where B sets `includeGuardedPaths`, the gh user's own pull request, no outsider's comment, no changes requested, the
-review bot's verdict on exactly the head, the Human's sign-offs from the store under B's name, product feedback from B's
-state folder under B's team switch alone, and a merge that names its number and full head, with no `--auto` and no
-GraphQL. No judge's verdict at the round cap stands for it: the waiver's switches and budget are another repository's.
+edits `fromProjects` merges only by the Human, the plugin's own release script and release workflow when B is the
+plugin's repository, even where B sets `includeGuardedPaths`, since both reach the release job's write token, the gh
+user's own pull request, no outsider's comment, no changes requested, the review bot's verdict on exactly the head,
+the Human's sign-offs from the store under B's name, product feedback from B's state folder under B's team switch
+alone, and a merge that names its number and full head, with no `--auto` and no GraphQL.
+No judge's verdict at the round cap stands for it: the waiver's switches and budget are another repository's.
 No closing-word check holds it: the pull request is of no issue of the run, so its closing words are B's own.
 B's `includeGuardedPaths` still lifts B's other guarded paths for a listed project's driver, so it may merge a change
 to B's workflows, hooks, and merge guard: a team lists only projects it trusts to change those paths.
@@ -1887,8 +1888,10 @@ consent on this machine is the switch that already lets the run merge unattended
 B. `aidrian pr auto-merge` runs from a checkout of B, as `aidrian pr checks -R` needs, and its `checks` row still holds
 that checkout's lists to B's default branch. Residuals: a checkout of B whose origin spells B neither in lower case
 nor as GitHub does keeps its records in a folder the route never reads, so it refuses, and its deny names the two
-origins that work; and the driver runs outside any sandbox, so, as for any merge here, only the forge's branch
-protection proves a review.
+origins that work; the driver runs outside any sandbox, so, as for any merge here, only the forge's branch
+protection proves a review; and with no closing-word check on the route, the target pull request's text that pairs a
+closing word with one of the run's tracker keys could move a run issue if the tracker's forge integration covers the
+target.
 
 ### Finding ids
 

@@ -55,7 +55,7 @@ Rules:
 
 - Use the smallest specialist set required.
 - A brief to `architect` asks for the cleanest design that meets the goal, names the separation and always-on invariants
-  of the `always` and `product_sensitive` docs (load that tag even when unnamed), and freezes another mode's behaviour,
+  of `AGENTS.md`, the `always` docs, and the `product_sensitive` docs (load that tag even when unnamed), and freezes another mode's behaviour,
   not its code. Before the plan is `ready`, check the returned design against them; a breach is a finding.
 - Prefer one short evidence pass per unresolved question.
 - Stop once the local plan is decision-complete.

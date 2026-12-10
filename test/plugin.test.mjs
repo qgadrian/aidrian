@@ -201,9 +201,10 @@ test('design briefs freeze behaviour, not code, and the architect weighs a per-v
   const briefs = read('skills/orchestration/references/briefs.md');
   assert.match(briefs, /"do not change X" never asks for the smallest diff to X's code/);
   assert.match(briefs, /A design that adds a branch or seam inside a shared path for one mode says why a per-mode boundary, one entrypoint that resolves a strategy per mode, was rejected\./);
+  assert.match(briefs, /from `AGENTS\.md` and its `always` and `product_sensitive` knowledge, to weigh/);
   assert.match(read('agents-src/planning/architect.md'), /- Variant boundary: when the change serves one mode, tenant, or variant of a shared path, weigh a per-variant boundary, such as a strategy resolved behind one entrypoint, against a branch or seam inside the shared code, and record why one is taken\./);
   const planner = read('skills/planning-agent/SKILL.md');
-  assert.match(planner, /A brief to `architect` asks for the cleanest design that meets the goal, names the separation and always-on invariants of the `always` and `product_sensitive` docs \(load that tag even when unnamed\), and freezes another mode's behaviour, not its code\./);
+  assert.match(planner, /A brief to `architect` asks for the cleanest design that meets the goal, names the separation and always-on invariants of `AGENTS.md`, the `always` docs, and the `product_sensitive` docs \(load that tag even when unnamed\), and freezes another mode's behaviour, not its code\./);
   assert.match(planner, /Before the plan is `ready`, check the returned design against them; a breach is a finding\./);
 });
 

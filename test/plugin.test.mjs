@@ -187,7 +187,7 @@ test('the orchestrator checks the work against the project`s core invariants, an
   // report named a shortened path and one no agent wrote, and the stop hook sent it back.
   const orchestrator = readFileSync(path.join(PLUGIN, 'agents-src/coordination/orchestrator.md'), 'utf8').replace(/\s+/g, ' ');
   const checkpoint = orchestrator.slice(orchestrator.indexOf('## Checkpoint'), orchestrator.indexOf('## Routing'));
-  assert.match(checkpoint, /On resume, before relaying a design, and before reporting near-done, check the work against the project's core invariants \(`AGENTS\.md`, its `always` knowledge\)/);
+  assert.match(checkpoint, /On resume, before relaying a design, and before reporting near-done, check the work against the project's core invariants \(`AGENTS\.md`, its `always` and `product_sensitive` docs\)/);
   assert.match(checkpoint, /a locked scope waives none\. A gap is a defect to route, `product-manager` first, and fix here; ask the Human only a real choice it opens, never whether to fix it\./);
   assert.match(orchestrator, /- Report a result, or name a file, that no agent's handoff or command output shows; give paths in full, never with `\.\.\.`/);
 });
@@ -203,6 +203,7 @@ test('design briefs freeze behaviour, not code, and the architect weighs a per-v
   assert.match(briefs, /A design that adds a branch or seam inside a shared path for one mode says why a per-mode boundary, one entrypoint that resolves a strategy per mode, was rejected\./);
   assert.match(read('agents-src/planning/architect.md'), /- Variant boundary: when the change serves one mode, tenant, or variant of a shared path, weigh a per-variant boundary, such as a strategy resolved behind one entrypoint, against a branch or seam inside the shared code, and record why one is taken\./);
   assert.match(read('skills/planning-agent/SKILL.md'), /A brief to `architect` asks for the cleanest design that meets the goal, names the project's separation and always-on invariants to weigh, and freezes another mode's behaviour, never its code\./);
+  assert.match(read('skills/planning-agent/SKILL.md'), /Before the plan is `ready`, check the design it returns against those invariants; a design that breaks one is a finding\./);
 });
 
 // modes/ holds one file per mode of a skill that runs in several, read only once that mode is selected.

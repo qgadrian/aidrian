@@ -24,7 +24,7 @@ a `scope_collision` it raises. A copy named only in `decision` prose once shippe
 
 A design brief, to `architect` or a `planning-agent` that asks for a design, freezes behaviour the same way: "do not
 change X" never asks for the smallest diff to X's code. It asks for the cleanest design that meets the goal and names
-the project's separation and always-on invariants, from its `always` knowledge, to weigh. A design that adds a branch
+the project's separation and always-on invariants, from its `always` and `product_sensitive` knowledge, to weigh. A design that adds a branch
 or seam inside a shared path for one mode says why a per-mode boundary, one entrypoint that resolves a strategy per
 mode, was rejected. Before relaying the design to the Human or a planner, check it once against those invariants.
 

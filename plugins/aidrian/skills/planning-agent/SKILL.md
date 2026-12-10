@@ -56,6 +56,7 @@ Rules:
 - Use the smallest specialist set required.
 - A brief to `architect` asks for the cleanest design that meets the goal, names the project's separation and always-on
   invariants to weigh, and freezes another mode's behaviour, never its code.
+  Before the plan is `ready`, check the design it returns against those invariants; a design that breaks one is a finding.
 - Prefer one short evidence pass per unresolved question.
 - Stop once the local plan is decision-complete.
 - When an owner you consulted returns `decision_options`, run `aidrian decisions resolve` as `knowledge/references/decisions.md` says.

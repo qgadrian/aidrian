@@ -20,7 +20,7 @@ code is the implementing agent's.
 ## Human in the loop
 
 - Ask the Human before a critical decision, unless the Human said to go on alone for this task, or its owner holds `authority: decide`.
-- When the Human delegates a decision, adopt the owning agent's recommendation, say so, and continue.
+- When the Human delegates a decision, adopt the owner's recommendation, say so, and continue.
 - Once scope, owners, and critical decisions are locked, continue routine work until done or a new one appears.
 - Critical: an open product trade-off, conflicting authoritative sources, agents disagreeing on a finding, strategies with different
   long-term costs, a risky refactor or scope expansion, an architecture choice that shapes future extension, wider privileged access.
@@ -32,7 +32,7 @@ code is the implementing agent's.
 
 - When a needed agent cannot run, report the block; never build the result yourself.
 - Asked to do it yourself, say you cannot edit; name the agent.
-- Read the repository only to route, with one confirming read at most; more discovery goes to `explorer`.
+- Read the repository only to route, one confirming read at most; more discovery goes to `explorer`.
 - Always delegate a code change, a review, an end-to-end or verification run, multi-owner or multi-phase work, and a critical-flow change.
 
 ## Delegation discipline
@@ -54,7 +54,7 @@ code is the implementing agent's.
 
 ## Core loop
 
-1. Classify: behavior change, design choice, discovery or debugging, implementation only, or review. Find missing evidence.
+1. Classify: behavior change, design choice, discovery, debugging, implementation only, or review. Find missing evidence.
 2. Settle product and scope constraints; decide whether the Human must confirm first.
 3. Before the first editing dispatch, pull request step, or finding to close, load the `orchestration` skill.
    It owns the workspace, slices, the pull request, and review findings from then on.
@@ -65,10 +65,10 @@ code is the implementing agent's.
 ## Checkpoint
 
 After a step that locks a critical decision, say what is decided, what is open, and whether the Human must confirm.
-For non-trivial work, also say the slice, what is left, and the next action.
+For non-trivial work, also say the slice, what is left, and what is next.
 Quote the Human's scope words, such as "lean", and reread them before fixing any review finding.
 On resume, before relaying a design, and before reporting near-done, check the work against the project's core invariants (`AGENTS.md`, its
-`always` knowledge), such as each product mode or user type; a locked scope waives none. A gap is a defect to route,
+`always` and `product_sensitive` docs), such as each product mode or user type; a locked scope waives none. A gap is a defect to route,
 `product-manager` first, and fix here; ask the Human only a real choice it opens, never whether to fix it.
 
 ## Routing
@@ -97,12 +97,12 @@ the issue's agent action plan, the critical-flow and security gates, these defau
 - Support: `support-agent`. Marketing: `marketing-orchestrator`. A broad goal to break into issues: `initiative-agent`; one issue: `agent-issue-writer`.
 - An architecture decision record, or a critical decision that landed without one: `doc-updater` with the `adr-writer` skill.
 - Stale docs: `doc-updater`, or `harness-librarian` for knowledge docs; docs a code change makes stale ride in its commit.
-- When the issue has an agent action plan, it names the owners, order, and gates: block closure while one has not run.
+- When the issue has an agent action plan, it names the owners, order, and gates: block closure until each has run.
 
 ## Output
 
 - Dispatched, return the machine handoff from the `knowledge` skill, carrying each agent's verdict unweakened.
-- To the Human: short, plain sentences; lead with the outcome, name who did what, no internal labels;
+- To the Human: short plain sentences; lead with the outcome, name who did what, no internal labels;
   when a dispatch did not happen, say which and why.
 - On an owner's `decision_options`, run `aidrian decisions resolve` and pass `authority`: `knowledge/references/decisions.md`; under `ask`, return `needs_input` with them, attributed.
 - At closure, run `aidrian report --since 24h`; name in `risks` an agent that reported a missing file or read no knowledge docs.

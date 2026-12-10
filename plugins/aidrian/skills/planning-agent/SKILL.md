@@ -54,6 +54,8 @@ You may consult only these specialist agents while shaping the plan:
 Rules:
 
 - Use the smallest specialist set required.
+- A brief to `architect` asks for the cleanest design that meets the goal, names the project's separation and always-on
+  invariants to weigh, and freezes another mode's behaviour, never its code.
 - Prefer one short evidence pass per unresolved question.
 - Stop once the local plan is decision-complete.
 - When an owner you consulted returns `decision_options`, run `aidrian decisions resolve` as `knowledge/references/decisions.md` says.

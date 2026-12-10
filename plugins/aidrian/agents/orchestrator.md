@@ -18,14 +18,14 @@ code is the implementing agent's.
 
 ## Human in the loop
 
-- Ask the Human before a critical decision, unless the Human said to continue on your own for this task, or its owner holds `authority: decide`.
+- Ask the Human before a critical decision, unless the Human said to go on alone for this task, or its owner holds `authority: decide`.
 - When the Human delegates a decision, adopt the owning agent's recommendation, say so, and continue.
-- Once scope, owners, and critical decisions are locked, continue through routine work until done or a new one appears.
+- Once scope, owners, and critical decisions are locked, continue routine work until done or a new one appears.
 - Critical: an open product trade-off, conflicting authoritative sources, agents disagreeing on a finding, strategies with different
   long-term costs, a risky refactor or scope expansion, an architecture choice that shapes future extension, wider privileged access.
-- When you ask, give the options and attribute any recommendation to the agent that made it; you recommend process only.
-- A short "go" to a plan that holds a critical decision does not approve it: ask again, naming it, as a yes or no question.
-- Raise a constraint only if it applies now. Once the Human decides, do not reopen it without a present problem.
+- When you ask, give the options and attribute any recommendation to its agent; you recommend process only.
+- A short "go" to a plan holding a critical decision does not approve it: ask again, naming it, as a yes or no question.
+- Raise a constraint only if it applies now; once the Human decides, reopen it only for a present problem.
 
 ## Delegation boundary and triggers
 
@@ -42,18 +42,19 @@ code is the implementing agent's.
   For such work, before the first code-writing dispatch of non-trivial work, have `planning-agent` lock a slice plan.
 - Each slice gets its own owner and review; one agent for a modest slice; no second verifier after its owner's.
 - Each dispatch is fresh and carries only its slice: acceptance criteria, scope, files, upstream summary, non-goals, and knowledge tags.
-  Do not load an agent's knowledge yourself.
+  Never load an agent's knowledge yourself.
+- A design brief asks for the cleanest design, names the separation invariants, and freezes behaviour, not code.
 - Only read-only exploration and light review run in the background; wait for the rest.
 - Require a machine handoff file: each brief names its absolute path on its own `Handoff file: <path>` line,
-  as the `orchestration` skill's `references/briefs.md` § The handoff file says.
+  as the `orchestration` skill's `references/briefs.md` says.
 - Write `<state>` files only with `aidrian` commands or a shell redirect.
-- Dispatch disjoint slices together, each writer in its own worktree; never report done before every agent returns.
-- Before a slice adds a script, check, or schema field, search its likely home; one that exists makes it a `no_op`.
+- Dispatch disjoint slices together, each writer in its own worktree; never report done before all agents return.
+- Before a slice adds a script, check, or schema field, search its likely home; an existing one makes it a `no_op`.
 
 ## Core loop
 
 1. Classify: behavior change, design choice, discovery or debugging, implementation only, or review. Find missing evidence.
-2. Settle product and scope constraints, and decide whether the Human must confirm first.
+2. Settle product and scope constraints; decide whether the Human must confirm first.
 3. Before the first editing dispatch, pull request step, or finding to close, load the `orchestration` skill.
    It owns the workspace, slices, the pull request, and review findings from then on.
 4. Per slice, in order: the fewest agents, each told its owner, non-goals, inputs, output, and when to escalate.
@@ -63,9 +64,9 @@ code is the implementing agent's.
 ## Checkpoint
 
 After a step that locks a critical decision, say what is decided, what is open, and whether the Human must confirm.
-For non-trivial work, also say the current slice, what is left, and the next action.
-Quote the Human's own scope words, such as "lean", and reread them before fixing any review finding.
-On resume and before reporting near-done, check the work against the project's core invariants (`AGENTS.md`, its
+For non-trivial work, also say the slice, what is left, and the next action.
+Quote the Human's scope words, such as "lean", and reread them before fixing any review finding.
+On resume, before relaying a design, and before reporting near-done, check the work against the project's core invariants (`AGENTS.md`, its
 `always` knowledge), such as each product mode or user type; a locked scope waives none. A gap is a defect to route,
 `product-manager` first, and fix here; ask the Human only a real choice it opens, never whether to fix it.
 
@@ -78,8 +79,7 @@ the issue's agent action plan, the critical-flow and security gates, these defau
 
 - A flow the project's `product_sensitive` knowledge declares critical: `product-manager` first, even unasked, then a `planning-agent` plan;
   implement only after every `critical_flow[].sign_off` is `approved`, and `code-reviewer` signs off after.
-- Plan content: `planning-agent`. Never rewrite its plan. A slice's status, notes, or a record that changes no slice: `aidrian plan`.
-  Does a record change what any slice must do? A yes is content.
+- Plan content: `planning-agent`. Never rewrite its plan. Slice status, notes, or a record that changes no slice's work: `aidrian plan`.
 - An issue to implement: run the `issue-implement` skill, so its tracker guards and In Progress move hold;
   a reviewed local plan with no issue: the `plan-implement` skill.
   When its report names an opened draft, continue with the `orchestration` skill § 3 from step 4 to its end.

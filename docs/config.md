@@ -263,7 +263,8 @@ has more than one run, since two files may share a name; a run no list names is 
 Run `aidrian pr project-hash` in the main checkout of the repository to list, the one whose project runs merge here.
 It prints the entry, from that checkout's `origin` URL read the way a project run started there pins it, with the code the route matches with.
 It reads git alone, so no credentials in the URL leave the machine.
-It exits 1, printing no entry, outside a working tree and when origin names no repository on a forge, such as a folder on disk.
+It exits 1, printing no entry, outside the main checkout's working tree, such as in a linked worktree.
+So it does when origin names no repository on a forge, such as a folder on disk.
 So it does when the user's, the system's, or the environment's git config sets or overrides origin.
 The route's refusal also names the hash it looked for.
 

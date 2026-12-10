@@ -47,7 +47,7 @@ test('aidrian pr project-hash prints the entry of the repository origin pins, in
     origin(url);
     const refused = await run();
     assert.deepEqual([refused.status, refused.stdout], [1, ''], url);
-    assert.match(refused.stderr, /^aidrian pr project-hash: this folder is no git checkout whose own config sets origin to a repository on a forge/u, url);
+    assert.match(refused.stderr, /^aidrian pr project-hash: this folder is no main checkout whose own config sets origin to a repository on a forge/u, url);
   }
   // An origin the environment's config sets, or overrides over the checkout's own, is no checkout's origin: no entry.
   const env = (url) => ({ ...ENV, GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'remote.origin.url', GIT_CONFIG_VALUE_0: url });
@@ -74,6 +74,17 @@ test('aidrian pr project-hash prints the entry of the repository origin pins, in
   assert.deepEqual(await run(), { status: 0, stdout: `${NOTES}\n`, stderr: '' }, 'origin in config.worktree');
   rmSync(path.join(root, '.git', 'config.worktree'));
   writeFileSync(config, base);
+  // A linked worktree answers nothing, even with an origin of its own that differs from the main checkout's.
+  origin('https://github.com/acme/notes.git');
+  execFileSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '--allow-empty', '-m', 'init'], { env: ENV });
+  const linked = path.join(root, 'linked');
+  execFileSync('git', ['-C', root, 'worktree', 'add', '-q', '--detach', linked], { env: ENV });
+  writeFileSync(config, `${readFileSync(config, 'utf8')}[extensions]\n\tworktreeConfig = true\n`);
+  execFileSync('git', ['-C', linked, 'config', '--worktree', 'remote.origin.url', 'https://github.com/acme/other.git'], { env: ENV });
+  const fromLinked = await cliCall(['pr', 'project-hash'], { cwd: linked, env: ENV });
+  assert.deepEqual([fromLinked.status, fromLinked.stdout], [1, ''], 'a linked worktree');
+  assert.match(fromLinked.stderr, /not a linked worktree$/mu);
+  writeFileSync(config, base);
   // Inside the `.git` folder there is no working tree: no entry.
   const inGit = await cliCall(['pr', 'project-hash'], { cwd: path.join(root, '.git'), env: ENV });
   assert.deepEqual([inGit.status, inGit.stdout], [1, '']);
@@ -95,7 +106,7 @@ test('aidrian pr project-hash prints nothing outside a git checkout, whatever or
   const other = path.join(outside, 'other');
   execFileSync('git', ['init', '-q', other], { env: ENV });
   execFileSync('git', ['-C', other, 'config', 'remote.origin.url', 'https://github.com/acme/notes.git'], { env: ENV });
-  const redirected = await cliCall(['pr', 'project-hash'], { cwd: path.join(outside, 'sub'), env: { ...ENV, GIT_DIR: path.join(other, '.git'), GIT_WORK_TREE: other } });
+  const redirected = await cliCall(['pr', 'project-hash'], { cwd: path.join(outside, 'sub'), env: { ...ENV, GIT_CEILING_DIRECTORIES: outside, GIT_DIR: path.join(other, '.git'), GIT_WORK_TREE: other } });
   assert.deepEqual([redirected.status, redirected.stdout], [1, '']);
 });
 

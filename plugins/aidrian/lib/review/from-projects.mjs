@@ -156,8 +156,11 @@ export function projectHash(host, repo) {
 // from `env`, as `aidrian project` drops them, so no variable points them at another repository.
 export function projectEntry(cwd, env = process.env) {
   const options = { env: withoutLocation(env) };
-  const tree = runGit(['rev-parse', '--is-inside-work-tree'], cwd, options);
-  if (tree.status !== 0 || tree.stdout.trim() !== 'true') return null;
+  // A linked worktree may hold an origin of its own, in its config.worktree, which a run started there refuses when it
+  // differs from the main checkout's: only the main checkout, whose git folder is the common one, answers.
+  const tree = runGit(['rev-parse', '--path-format=absolute', '--is-inside-work-tree', '--git-dir', '--git-common-dir'], cwd, options);
+  const [inside, gitDir, commonDir] = tree.status === 0 ? tree.stdout.split('\n') : [];
+  if (inside !== 'true' || !gitDir || gitDir !== commonDir) return null;
   const origin = runGit(['config', '--show-scope', '--get', 'remote.origin.url'], cwd, options);
   // `<scope>\t<value>\n`: the value may hold a tab of its own, so the scope ends at the first one.
   const line = origin.status === 0 ? origin.stdout.replace(/\n$/u, '') : '';
@@ -177,7 +180,7 @@ export function runProjectHash(args, cwd = process.cwd(), env = process.env) {
   }
   const entry = projectEntry(cwd, env);
   if (entry === null) {
-    console.error('aidrian pr project-hash: this folder is no git checkout whose own config sets origin to a repository on a forge, so no entry lists it; run it in the main checkout of the repository to list');
+    console.error('aidrian pr project-hash: this folder is no main checkout whose own config sets origin to a repository on a forge, so no entry lists it; run it in the main checkout of the repository to list, not a linked worktree');
     return 1;
   }
   console.log(entry);

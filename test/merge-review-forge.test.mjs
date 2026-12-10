@@ -21,7 +21,7 @@ import { driverSource } from '../plugins/aidrian/lib/review/from-projects.mjs';
 import { botProblem, flowsFloor, NO_BOT, readHumanSignoffs, recordHumanSignoff, signoffFile, signoffFolder, signoffFolders, unsignedFlows } from '../plugins/aidrian/lib/review/merge-trust.mjs';
 import { recordSignoff } from '../plugins/aidrian/lib/review/run.mjs';
 import { emptyState, readLocalState, RECORD_LIST_CAP, recordFile, recordNames, recordProblem, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
-import { check as checkAt, checkMcp as checkMcpAt, endpointOf, MERGE_MUTATIONS, trailView } from '../plugins/aidrian/lib/rules/github/merge-review.mjs';
+import { check as checkAt, checkMcp as checkMcpAt, endpointOf, MERGE_MUTATIONS, pinnedFor, trailView } from '../plugins/aidrian/lib/rules/github/merge-review.mjs';
 import { markDriver, markFolder, markUnattended } from '../plugins/aidrian/lib/unattended-mark.mjs';
 import { check as signoffCheck, SUBAGENT_REASON, UNATTENDED_REASON } from '../plugins/aidrian/lib/rules/review-signoff.mjs';
 import { DRIVER, ISSUES, OTHER, recordIssue, runFixture, STARTED } from './project-start-fixture.mjs';
@@ -920,7 +920,7 @@ test('`aidrian project init` refuses when it cannot file the driver mark, before
   assert.equal(existsSync(path.join(fx.state, 'runs', 'launch')), false, 'no run folder, no row');
 });
 
-test('a project run`s driver merges as a session no Human attends: the guard holds it to merge trust, and auto-merge says trust', (t) => {
+test('a project run`s driver whose run`s ledger cannot be read pins no repository: the guard and auto-merge refuse its merge', (t) => {
   const r = repo(t);
   r.record(forged());
   const home = path.join(r.root, 'home');
@@ -929,13 +929,17 @@ test('a project run`s driver merges as a session no Human attends: the guard hol
   mkdirSync(state);
   markDriver(session, { run: 'launch', root: r.dir, state });
   t.after(() => rmSync(path.join(markFolder(), `driver.${session}.json`), { force: true }));
+  // Its mark names a run whose ledger its state folder does not hold, so the repository it works in cannot be told:
+  // never the checkout's origin, which may have changed since the run began.
   const guard = check(MERGE, { cwd: r.dir, env: {}, input: { session_id: session }, viewPr: viewer, home, trustForge: guardForge(r.text, noBot(r)) });
-  assert.match(guard ?? '', /^Blocked: no Human attends this session, .* has not passed head abcdef1/u, 'by the default reader, from its driver mark');
+  assert.match(guard ?? '', /^Blocked: no Human attends this session, and this merges pull request #7, but the repository it merges in cannot be told/u, 'by the default reader, from its driver mark');
   const out = [];
   t.mock.method(console, 'log', (line) => out.push(line));
   const code = runAutoMerge(['7', '--json'], r.project, { forge: cliForge(r.text, { trail: noBot(r) }).forge, session, home });
   t.mock.restoreAll();
-  assert.deepEqual([code, JSON.parse(out.join('\n')).reason], [1, 'trust']);
+  const gated = JSON.parse(out.join('\n'));
+  assert.deepEqual([code, gated.reason], [1, 'team']);
+  assert.match(gated.why, /the repository it works in cannot be told/u);
   // A driver held with no project it can read authorizes nothing.
   writeFileSync(path.join(markFolder(), `driver.${session}.json`), 'not json');
   assert.match(check(MERGE, { cwd: r.dir, env: {}, input: { session_id: session }, viewPr: viewer, home, trustForge: guardForge(r.text, trailOf(r.text)) }) ?? '', /cannot be read/u);
@@ -1262,7 +1266,7 @@ test('a merge from another project is the run`s current driver`s alone: a driver
 test('a project run\'s driver merging on a judge\'s verdict is held to the run\'s budget of waived merges', (t) => {
   const { fx, run, taken } = waivedRun(t);
   const hold = driverHold(DRIVER, { env: fx.env, home: fx.home });
-  assert.deepEqual(hold, { root: fx.dir, cwd: null, driving: 'launch' }, 'the driver\'s hold names its run');
+  assert.deepEqual(hold, { root: fx.dir, cwd: null, driving: 'launch', state: fx.state }, 'the driver\'s hold names its run and the state folder of its ledger');
   // The repository a merge from another project starts from is the run's pinned one, read from its ledger.
   const source = driverSource(DRIVER, { env: fx.env, home: fx.home });
   assert.deepEqual({ ...source, home: source?.home?.root }, { host: 'github.com', repo: 'acme/widgets', run: 'launch', home: fx.project.root });
@@ -1271,4 +1275,11 @@ test('a project run\'s driver merging on a judge\'s verdict is held to the run\'
   assert.match(run(hold) ?? '', /A judge's verdict cannot stand for this head: project run launch merged 3 pull requests on a judge's verdict already, its most \(3\)/u);
   assert.deepEqual(taken(), [1, 2, 3]);
   assert.match(run({ ...hold, driving: null }) ?? '', /A judge's verdict cannot stand for this head: this session's unattended mark names a project run that cannot be read/u, 'a driver mark that names no run counts nothing');
+  // The repository a driver's hold works in is its run's pin, from the ledger, never the checkout's origin, which may
+  // change after the run began; a hold whose run or ledger cannot be read pins nothing.
+  execFileSync('git', ['remote', 'set-url', 'origin', 'git@github.com:acme/other.git'], { cwd: fx.dir });
+  assert.deepEqual(pinnedFor(fx.project, hold), { host: 'github.com', owner: 'acme', name: 'widgets' });
+  assert.equal(pinnedFor(fx.project, { ...hold, driving: null }), null);
+  assert.equal(pinnedFor(fx.project, { ...hold, state: null }), null);
+  assert.equal(pinnedFor(fx.project, { ...hold, driving: 'another-run' }), null);
 });

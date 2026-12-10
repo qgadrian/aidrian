@@ -160,7 +160,8 @@ function readGh(args, environment, env, cwd) {
     if (variable.test(match[2]) || variable.test(match[1]) || !/^\d+$/u.test(match[2]) || !/^[^/]+\/[^/]+$/u.test(match[1])) return { pr: null, head: null, target: null, repo: null, unreadable: true };
     const sha = fields.map((flag) => literal(flag.value)).find((text) => text?.startsWith('sha='))?.slice('sha='.length) ?? null;
     const repo = fillRepo(match[1], invocationRepo(environment, env));
-    return { pr: Number(match[2]), head: sha && SHA.test(sha) ? sha : null, target: null, repo, text: apiMergeText(fields, flags) };
+    // `api`: a merge from another project never takes this form (unattendedProblem).
+    return { pr: Number(match[2]), head: sha && SHA.test(sha) ? sha : null, target: null, repo, text: apiMergeText(fields, flags), api: true };
   }
   if (command[0] !== 'pr' || command[1] !== 'merge') return null;
   const { words, flags } = readWords(args, new Set(MERGE_VALUES));
@@ -226,10 +227,10 @@ function hostNamed(word, { bare = false } = {}) {
 // then reads the checkout's remotes, the pinned one's for a session no Human attends); `gh api` reads `--hostname`,
 // else GH_HOST, else github.com, and GH_REPO too, which may fill its `{owner}/{repo}`. Every `-R` given is kept, and
 // for `gh api` every host it may use, so a merge is held to all of them; a word the shell builds is unread.
-// `hostGiven` is true when the command's own words name the host gh sends the merge to, whatever gh's config or the
-// shell's variables say: a pull request URL, an `-R` that names its host each time, or `gh api --hostname` each time. A
-// merge from another project needs it (unattendedProblem): a bare `OWNER/REPO` leaves the host to GH_HOST, which the
-// shell may set where the guard cannot read it, or to gh's default host.
+// `hostGiven` is true when a `gh pr merge`'s own words name the host gh sends the merge to, whatever gh's config or the
+// shell's variables say: a pull request URL, or an `-R` that names its host each time. A merge from another project
+// needs it (unattendedProblem): a bare `OWNER/REPO` leaves the host to GH_HOST, which the shell may set where the guard
+// cannot read it, or to gh's default host. `gh api` never sets it: that route takes no `gh api` merge at all.
 function ghHosts(args, environment, env, api) {
   const { words, flags } = readWords(args, new Set(api ? API_VALUES : MERGE_VALUES));
   const repos = flags.filter((flag) => ['-R', '--repo'].includes(flag.name)).map((flag) => flag.value ?? { text: '', dynamic: true });
@@ -240,10 +241,9 @@ function ghHosts(args, environment, env, api) {
   if (api) {
     const given = flags.filter((flag) => flag.name === '--hostname');
     const named = [ghRepo, ...repos].filter(Boolean).map((word) => hostNamed(word));
-    const hostnames = given.map((flag) => hostNamed(flag.value, { bare: true }));
-    named.push(...hostnames);
+    named.push(...given.map((flag) => hostNamed(flag.value, { bare: true })));
     if (!given.length) named.push(host ? hostNamed(host, { bare: true }) : API_HOST);
-    return placesOf(named, each(hostnames));
+    return placesOf(named);
   }
   if (words[2] && /:\/\//u.test(words[2].text)) return placesOf([hostNamed(words[2])], each([hostNamed(words[2])]));
   const chosen = repos.length ? repos : [ghRepo].filter(Boolean);
@@ -748,8 +748,15 @@ const FULL_SHA = /^[0-9a-f]{40}$/iu;
 
 // The repository a session no Human attends merges in, { host, owner, name }, or null: the one its project run pinned at
 // init, read from the run's ledger, which no such session writes, when its mark names a run; else the one the origin of
-// the main checkout `home` gives.
+// the main checkout `home` gives. A driver's hold (run-driver.mjs driverHold, `driving`) is pinned by its run's ledger in
+// the state folder its driver mark names, never by the origin, which may have changed since the run began: a hold whose
+// run or ledger cannot be read pins nothing.
 export function pinnedFor(home, mark) {
+  if (mark && Object.hasOwn(mark, 'driving')) {
+    if (typeof mark.driving !== 'string' || typeof mark.state !== 'string') return null;
+    const found = readRun(mark.state, mark.driving);
+    return found.problem ? null : found.init.repository;
+  }
   if (!mark?.project) return pinnedRepository(home);
   for (const state of stateFolders(home, loadConfig(home).config, { lazy: true })) {
     const found = readRun(state, mark.project);
@@ -873,6 +880,12 @@ export function unattendedProblem({ project, home = project, merge, mark, forge 
   const elsewhere = (merge.hosts ?? []).find((host) => host !== String(pinned.host).toLowerCase());
   if (elsewhere) return deny(`it names the host ${elsewhere}, and this session works in ${from ? from.source.repo : repo} on ${pinned.host}`);
   if (!from && merge.repo !== null && merge.repo !== undefined && repoName(merge.repo) !== repo.toLowerCase()) return deny(`it names ${merge.repo}, and this session works in ${repo}`);
+  // The route takes one form alone, whose host and head gh's own merge sends as written: a `gh api` call may carry an
+  // absolute endpoint on another host, or a body from --input that holds no head or another one.
+  if (from && merge.api) {
+    return deny(`it merges in ${from.repo}, another repository than this project run's, through \`gh api\`, and a merge from another project takes only ` +
+      `\`gh pr merge https://${from.source.host}/${from.repo}/pull/${pr} --match-head-commit <the 40-character head>\``);
+  }
   // A bare owner/name leaves the host to the shell's GH_HOST or gh's default host, and the merge tool names none.
   if (from && merge.hostGiven !== true) {
     return deny(`it merges in ${from.repo}, another repository than this project run's, and does not name its host in its own words, so where gh or the merge tool sends it cannot be told: ` +

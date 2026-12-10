@@ -1857,16 +1857,23 @@ run's ledger, and the pull request's repository B. The merge guard and `aidrian 
 - the session is the run's driver, by its driver mark and by custody in the run's ledger now, and its run's main
   checkout is the one its hold names, in the guard and in the gate alike; an issue session, a driver that handed the
   run over, a session with no run, and a session the Human attends get no route, and the gate refuses such a session
-  held to one repository a pull request of another, from that repository's checkout, as the guard refuses its merge;
-- the merge names B's host in its own words: by the pull request's address, by an `-R` that names the host, or by
-  `gh api --hostname`. A bare `-R owner/name` leaves the host to a `GH_HOST` the shell may set out of the guard's sight,
-  or to gh's default host, and the merge tool names none, so neither takes the route;
+  held to one repository a pull request of another, from that repository's checkout, as the guard refuses its merge.
+  A driver's hold is pinned by its run's ledger, in the state folder its driver mark names, never by its checkout's
+  origin, which may have changed since the run began, and a hold whose ledger cannot be read pins nothing and is refused;
+- the merge is `gh pr merge https://<host>/<B>/pull/<n> --match-head-commit <the 40-character head>`, or the same with
+  an `-R` that names the host, so its own words name B's host and gh's merge carries the head. A bare `-R owner/name`
+  leaves the host to a `GH_HOST` the shell may set out of the guard's sight, or to gh's default host, and the merge tool
+  names none, so neither takes the route. No `gh api` merge takes it, whatever its endpoint or fields: an absolute
+  endpoint goes to its own host whatever `--hostname` says, and with `--input` the body gh sends may hold no head or
+  another one;
 - B is on A's host, and B's default branch and the pull request's base, read from GitHub, both list A in
   [`github.autoMerge.fromProjects`](config.md#auto-merge). The trust anchor is B's own config on the forge: nothing in A,
   and no file a session of A writes, grants it, and a list on a feature base alone grants nothing. Each file that
   config was read from, the pointer and `config.json`, is a regular file on both branches, by its mode in that branch's
   git tree, read one folder at a time, with no link above it: the forge's file read follows a link inside the
-  repository, so a config kept behind one would let a pull request change the list by a path the paths check does not hold;
+  repository, so a config kept behind one would let a pull request change the list by a path the paths check does not hold.
+  The tree's entry must also be the blob of exactly the text read, and a file the read found absent absent from the
+  tree, so the mode and the content are one commit's: a branch that moved between the two reads refuses;
 - B's default branch sets no `state.dir`, and this machine's review record of the pull request is in B's default state
   folder, `$XDG_STATE_HOME/aidrian/projects/<B's project id>/reviews/`, the folder a checkout of B at its repository's
   root keeps when its origin names B in lower case, or, when that folder holds no record of the pull request, as
@@ -1874,7 +1881,8 @@ run's ledger, and the pull request's repository B. The merge guard and `aidrian 
   checkout, and never reads A's state folder for it: a record of B's pull request there, which a confined session of A
   may write, counts for nothing, and no record in either of B's folders refuses the merge. A record file of the pull
   request's number in both folders refuses it too, since an older finished review in one may stand beside a review still
-  owed in the other, and so does a record in the lower-case folder when GitHub's spelling of B cannot be read.
+  owed in the other, and so does a record in the lower-case folder when GitHub's spelling of B cannot be read, and either
+  folder that cannot be listed whole, such as one it may not open or one past its cap of entries.
 
 Every other check of an unattended merge then runs against B, as for a merge in B itself: `github.autoMerge.allow` on
 both branches, B's required checks and every check of the exact head passed, the paths check with B's project at its

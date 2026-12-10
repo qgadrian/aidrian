@@ -1,7 +1,8 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -14,7 +15,7 @@ import { repoName } from '../plugins/aidrian/lib/remotes.mjs';
 import { fromProject, isPluginTarget, policyLinkProblem } from '../plugins/aidrian/lib/review/from-projects.mjs';
 import { ONLY_NON_BEHAVIOUR } from '../plugins/aidrian/lib/review/plan.mjs';
 import { signoffFolder } from '../plugins/aidrian/lib/review/merge-trust.mjs';
-import { emptyState, foreignRecords, recordFile, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
+import { emptyState, foreignRecords, recordFile, recordFolders, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 import { check as checkAt, checkMcp } from '../plugins/aidrian/lib/rules/github/merge-review.mjs';
 
 // A merge from another project (docs/review.md#a-merge-from-another-project): a project run's driver pinned to
@@ -47,12 +48,13 @@ const trailOf = (text, over = {}) => ({
 });
 const notFound = () => Object.assign(new Error('gh: Not Found (HTTP 404)'), { stderr: 'gh: Not Found (HTTP 404)\n' });
 // B's git tree, one folder a SHA or ref, the same on both branches and at the head: the root holds the `.aidrian` folder
-// and `docs/`, `.aidrian` holds config.json at mode `configMode`, and `docs/` a regular guide.md. `aidrian` is the
-// root's entry for `.aidrian`, a folder unless a test makes it a link.
+// and `docs/`, `.aidrian` holds config.json, the blob of `config` at mode `configMode`, and `docs/` a regular guide.md.
+// `aidrian` is the root's entry for `.aidrian`, a folder unless a test makes it a link.
 const AIDRIAN = { path: '.aidrian', mode: '040000', type: 'tree', sha: 'd'.repeat(40) };
-const treeOf = ({ configMode = '100644', aidrian = AIDRIAN } = {}) => (sha) => {
+const blobId = (text) => createHash('sha1').update(`blob ${Buffer.byteLength(text)}\0`).update(text).digest('hex');
+const treeOf = ({ config, configMode = '100644', aidrian = AIDRIAN } = {}) => (sha) => {
   const root = [aidrian, { path: 'docs', mode: '040000', type: 'tree', sha: 'e'.repeat(40) }];
-  const entries = { main: root, [HEAD]: root, ['d'.repeat(40)]: [{ path: 'config.json', mode: configMode, type: 'blob', sha: 'f'.repeat(40) }], ['e'.repeat(40)]: [{ path: 'guide.md', mode: '100644', type: 'blob', sha: 'a'.repeat(40) }] }[sha];
+  const entries = { main: root, [HEAD]: root, ['d'.repeat(40)]: [{ path: 'config.json', mode: configMode, type: 'blob', sha: blobId(config) }], ['e'.repeat(40)]: [{ path: 'guide.md', mode: '100644', type: 'blob', sha: 'a'.repeat(40) }] }[sha];
   if (!entries) throw notFound();
   return { sha, tree: entries, truncated: false };
 };
@@ -129,7 +131,7 @@ function fixture(t, { team = teamOf() } = {}) {
 
 // The merge guard's check of `command` by the driver, from A's main checkout, on a clock that stands at the call; with
 // `tool`, of that merge tool call instead.
-function guard(fx, { command = MERGE, tool = null, trail = trailOf(fx.text), source = fx.source, mark = { root: fx.a.dir }, calls = [], tree = treeOf() } = {}) {
+function guard(fx, { command = MERGE, tool = null, trail = trailOf(fx.text), source = fx.source, mark = { root: fx.a.dir }, calls = [], tree = treeOf({ config: fx.text }) } = {}) {
   const at = Date.now();
   const forge = () => ({
     repository: () => ({ default_branch: 'main' }),
@@ -145,7 +147,7 @@ function guard(fx, { command = MERGE, tool = null, trail = trailOf(fx.text), sou
 
 // `aidrian pr auto-merge 7 --check --json` by the driver, from the checkout of B, the pull request at `url`, the driver's
 // hold naming `held`'s main checkout (A's), and the run's issue `runIssue` (none).
-function gate(t, fx, { trail = trailOf(fx.text), files = ['src/app.js'], source = fx.source, unattended = true, url = 'https://github.com/acme/notes/pull/7', held = { root: fx.a.dir }, runIssue, tree = treeOf() } = {}) {
+function gate(t, fx, { trail = trailOf(fx.text), files = ['src/app.js'], source = fx.source, unattended = true, url = 'https://github.com/acme/notes/pull/7', held = { root: fx.a.dir }, runIssue, tree = treeOf({ config: fx.text }) } = {}) {
   const out = [];
   t.mock.method(console, 'log', (line) => out.push(line));
   t.mock.method(console, 'error', () => {});
@@ -349,16 +351,23 @@ test('a merge from another project takes no judge`s verdict at the round cap', (
   assert.doesNotMatch(off.result.why, /judge's verdict/u);
 });
 
-test('a merge from another project names its host in its own words: a bare owner/name, or the merge tool, gets no route', (t) => {
+test('a merge from another project is `gh pr merge` naming its host in its own words: a bare owner/name, the merge tool, and gh api get no route', (t) => {
   const fx = fixture(t);
   fx.bRecord(fx.received());
   const unnamed = /it merges in acme\/notes, another repository than this project run's, and does not name its host in its own words/u;
   // gh sends a bare -R to GH_HOST, which the shell may set out of the guard's sight, or to its default host.
   assert.match(guard(fx, { command: `gh pr merge 7 -R acme/notes --squash --match-head-commit ${HEAD}` }) ?? '', unnamed);
-  assert.match(guard(fx, { command: `gh api -X PUT repos/acme/notes/pulls/7/merge -f sha=${HEAD}` }) ?? '', unnamed, 'gh api with no --hostname');
   // The merge tool names no host at all.
   assert.match(guard(fx, { tool: { owner: 'acme', repo: 'notes', pullNumber: 7, sha: HEAD } }) ?? '', unnamed);
-  assert.equal(guard(fx, { command: `gh api --hostname github.com -X PUT repos/acme/notes/pulls/7/merge -f sha=${HEAD}` }), null, 'gh api that names it');
+  // gh api may send an absolute endpoint to another host, or a body from --input with no head or another: never the route,
+  // with --hostname or without.
+  const api = /it merges in acme\/notes, another repository than this project run's, through `gh api`, and a merge from another project takes only `gh pr merge https:\/\/github\.com\/acme\/notes\/pull\/7 --match-head-commit/u;
+  for (const command of [
+    `gh api -X PUT repos/acme/notes/pulls/7/merge -f sha=${HEAD}`,
+    `gh api --hostname github.com -X PUT repos/acme/notes/pulls/7/merge -f sha=${HEAD}`,
+    `gh api --hostname github.com -X PUT https://ghe.example.com/api/v3/repos/acme/notes/pulls/7/merge -f sha=${HEAD}`,
+    `gh api --hostname github.com -X PUT repos/acme/notes/pulls/7/merge -f sha=${HEAD} --input body.json`,
+  ]) assert.match(guard(fx, { command }) ?? '', api, command);
 });
 
 test('a merge from another project waits for the Human on a none_needed review that team`s unreviewedPaths do not let stand', (t) => {
@@ -394,23 +403,54 @@ test('a merge from another project refuses when both of that repository`s state 
   assert.match(gate(t, fx, { url: 'https://github.com/Acme/Notes/pull/7' }).result.why, both);
 });
 
+test('a merge from another project refuses when either of that repository`s state folders cannot be listed', (t) => {
+  const fx = fixture(t);
+  // A finished review in the lower-case folder, and the folder for GitHub's spelling a link to itself, which no listing
+  // reads: it may hold a review still owed.
+  fx.bRecord(fx.received());
+  const [unlisted] = recordFolders(foreignRecords(repositoryStateDir('github.com', 'Acme/Notes'), 'acme/notes'));
+  mkdirSync(path.dirname(unlisted), { recursive: true });
+  t.after(() => rmSync(repositoryStateDir('github.com', 'Acme/Notes'), { recursive: true, force: true }));
+  symlinkSync(path.basename(unlisted), unlisted);
+  const from = fromProject({ repo: 'acme/notes', home: fx.a.project(), source: fx.source(), pr: 7, spelled: 'Acme/Notes' });
+  assert.match(from?.problem ?? '', /the review records folder .* cannot be listed/u);
+});
+
 test('a merge from another project reads that repository`s list only from regular files on both branches', (t) => {
   const fx = fixture(t);
   fx.bRecord(fx.received());
   // The config.json the forge's file read followed is a link on the default branch.
-  const linked = treeOf({ configMode: '120000' });
+  const linked = treeOf({ config: fx.text, configMode: '120000' });
   const link = /"\.aidrian\/config\.json" on acme\/notes main is a symlink, not a regular file/u;
   assert.match(guard(fx, { tree: linked }) ?? '', link);
   const off = gate(t, fx, { tree: linked });
   assert.deepEqual([off.code, off.result.reason], [1, 'team']);
   assert.match(off.result.why, link);
   // A link on the way to it, and a tree that cannot tell, refuse too.
-  const policies = { main: 'main', policyFiles: ['.aidrian.json', '.aidrian/config.json'] };
-  assert.match(policyLinkProblem(treeOf({ aidrian: { ...AIDRIAN, mode: '120000', type: 'blob' } }), policies, null, 'acme/notes') ?? '', /"\.aidrian" on acme\/notes main, on the path to "\.aidrian\/config\.json", is a symlink, not a folder/u);
+  const policies = { main: 'main', texts: [{ branch: 'main', file: '.aidrian.json', text: null }, { branch: 'main', file: '.aidrian/config.json', text: fx.text }] };
+  assert.match(policyLinkProblem(treeOf({ config: fx.text, aidrian: { ...AIDRIAN, mode: '120000', type: 'blob' } }), policies, null, 'acme/notes') ?? '', /"\.aidrian" on acme\/notes main, on the path to "\.aidrian\/config\.json", is a symlink, not a folder/u);
   assert.match(policyLinkProblem(() => {
     throw new Error('gh: timeout');
-  }, policies, 'release', 'acme/notes') ?? '', /cannot be told/u);
-  assert.equal(policyLinkProblem(treeOf(), policies, null, 'acme/notes'), null, 'no pointer on the branch, and a regular config');
+  }, policies, null, 'acme/notes') ?? '', /cannot be told/u);
+  assert.match(policyLinkProblem(treeOf({ config: fx.text }), policies, 'release', 'acme/notes') ?? '', /acme\/notes's policy on release was not read/u, 'a base with no read');
+  assert.equal(policyLinkProblem(treeOf({ config: fx.text }), policies, null, 'acme/notes'), null, 'no pointer on the branch, and a regular config');
+});
+
+test('a merge from another project refuses when that repository`s branch changed between the read of its config and of its tree', (t) => {
+  const fx = fixture(t);
+  fx.bRecord(fx.received());
+  // The tree's config.json is another text than the one read: the branch moved between the two reads.
+  const moved = /"\.aidrian\/config\.json" on acme\/notes main changed between the read of its text and the read of its tree/u;
+  assert.match(guard(fx, { tree: treeOf({ config: '{}' }) }) ?? '', moved);
+  assert.match(gate(t, fx, { tree: treeOf({ config: '{}' }) }).result.why, moved);
+  // A pointer the read found absent, which the tree holds, moved too; a branch with no read cannot be checked.
+  const pointer = (sha) => {
+    const read = treeOf({ config: fx.text })(sha);
+    return sha === 'main' ? { ...read, tree: [...read.tree, { path: '.aidrian.json', mode: '100644', type: 'blob', sha: 'c'.repeat(40) }] } : read;
+  };
+  const texts = [{ branch: 'main', file: '.aidrian.json', text: null }, { branch: 'main', file: '.aidrian/config.json', text: fx.text }];
+  assert.match(policyLinkProblem(pointer, { main: 'main', texts }, null, 'acme/notes') ?? '', /"\.aidrian\.json" on acme\/notes main changed between/u);
+  assert.match(policyLinkProblem(treeOf({ config: fx.text }), { main: 'main' }, null, 'acme/notes') ?? '', /which files acme\/notes's policy was read from cannot be told/u);
 });
 
 test('a merge from another project reads product feedback from that repository`s state folder alone', (t) => {

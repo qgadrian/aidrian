@@ -16,6 +16,8 @@
 //     (merge-review.mjs readMerge `hostGiven`).
 // No route for a session a Human attends: its merges are unchanged.
 
+import { createHash } from 'node:crypto';
+
 import { pluginRepository } from '../config-version.mjs';
 import { entryKind, FILE_MODES, treeLookup } from '../pr-auto-merge-docs.mjs';
 import { readRun } from '../project-run.mjs';
@@ -74,7 +76,17 @@ export function fromProject({ repo, host = null, home, source, pr = null, spelle
 
 // Whether a records folder set (foreignRecords) holds a record file of pull request `pr`, by name alone: one of any
 // repository, since a record of another repository of that number may hold entries owed on B (state.mjs owedElsewhere).
-const holds = (records, pr) => recordFolders(records).some((dir) => recordNames(dir, pr).names.length > 0);
+// { holds, problem }: a folder it cannot list whole (recordNames' `problem`, such as a permission error, a listing that
+// failed partway, or one past its cap) may hold one, so it is a `problem`, never an empty folder.
+function holdsRecord(records, pr) {
+  let holds = false;
+  for (const dir of recordFolders(records)) {
+    const listed = recordNames(dir, pr);
+    if (listed.problem) return { holds: true, problem: listed.problem };
+    holds ||= listed.names.length > 0;
+  }
+  return { holds, problem: null };
+}
 
 // B's records (state.mjs foreignRecords), as { records, problem }: B's default state folder as a checkout whose origin
 // names B in lower case keeps it, or the one a checkout whose origin spells B as GitHub does (`spelled`, fromProject's)
@@ -82,12 +94,14 @@ const holds = (records, pr) => recordFolders(records).some((dir) => recordNames(
 // origin's case (project.mjs projectId), so a review run in a checkout cloned as GitHub spells B is found. Both folders
 // are B's, by B's name alone; a checkout of B whose origin spells it a third way keeps its records where neither is looked
 // for. `problem` refuses, failing closed, when both folders hold a record file of `pr`, since an older finished review in
-// one may stand beside a review still owed in the other, and when the lower-case folder holds one and GitHub's spelling
-// cannot be read, since the other folder then cannot be looked in.
+// one may stand beside a review still owed in the other, when either folder cannot be listed whole, and when the
+// lower-case folder holds one and GitHub's spelling cannot be read, since the other folder then cannot be looked in.
 function recordsOf(host, repo, pr, spelled) {
   const lower = foreignRecords(repositoryStateDir(host, repo), repo);
   if (pr === null || pr === undefined) return { records: lower, problem: null };
-  const own = holds(lower, pr);
+  const first = holdsRecord(lower, pr);
+  if (first.problem) return { records: lower, problem: first.problem };
+  const own = first.holds;
   let name = null;
   try {
     name = typeof spelled === 'function' ? spelled({ repo, host }) : spelled;
@@ -98,7 +112,9 @@ function recordsOf(host, repo, pr, spelled) {
   }
   if (name === repo || repoName(name) !== repo) return { records: lower, problem: null };
   const github = foreignRecords(repositoryStateDir(host, name), repo);
-  if (!holds(github, pr)) return { records: lower, problem: null };
+  const second = holdsRecord(github, pr);
+  if (second.problem) return { records: github, problem: second.problem };
+  if (!second.holds) return { records: lower, problem: null };
   if (!own) return { records: github, problem: null };
   const both = `this machine holds review record files of #${pr} in both of ${repo}'s state folders (${lower.recordsAt.state} and ${github.recordsAt.state}), ` +
     'one a checkout of each spelling of its origin keeps, so which review stands cannot be told, and the merge waits for the Human';
@@ -136,23 +152,33 @@ export function fromProjectsProblem({ main, policy, basePolicy }, base, from) {
   return null;
 }
 
-// Why a file B's policy was read from is no regular file on one of the two branches that decide it, or null: each path of
-// `policyFiles` (the pointer and the config.json each branch's read located, pr-auto-merge.mjs branchPolicies) on the
-// default branch `main` and the base `base` (null: the default branch), looked up in that branch's git tree one folder at
-// a time through `tree(sha)` (pr-auto-merge-docs.mjs treeLookup), where a link has its own mode and is never followed.
-// The forge's file read follows a link inside the repository, so a config kept behind one would let a pull request change
-// the file that supplies `fromProjects` by a path the paths check does not hold. A path a branch does not hold passes,
-// since its read found nothing there; a link or submodule on the way to it, any mode but a regular file's, and a tree that
-// cannot tell refuse.
-export function policyLinkProblem(tree, { main, policyFiles }, base, repo) {
+// The git blob id of `text`, as a tree entry names the file that holds it.
+const blobId = (text) => createHash('sha1').update(`blob ${Buffer.byteLength(text)}\0`).update(text).digest('hex');
+
+// Why a file B's policy was read from is not, on one of the two branches that decide it, a regular file holding the text
+// that read gave, or null. Each read of `texts` (pr-auto-merge.mjs branchPolicies or trailPolicies: { branch, file,
+// text }, the pointer and the config.json it located) on the default branch `main` and the base `base` (null: the default
+// branch) is looked up in that branch's git tree, one folder at a time through `tree(sha)` (pr-auto-merge-docs.mjs
+// treeLookup), where a link has its own mode and is never followed. The forge's file read follows a link inside the
+// repository, so a config kept behind one would let a pull request change the file that supplies `fromProjects` by a path
+// the paths check does not hold. The entry must be a regular file whose blob is exactly the text read, which binds the
+// mode to the content at one commit: a branch that moved between the two reads, changing either, refuses. A file the
+// read found absent must be absent from the tree too. A link or submodule on the way to it, any mode but a regular
+// file's, a branch with no read, and a tree that cannot tell refuse.
+export function policyLinkProblem(tree, { main, texts }, base, repo) {
+  if (!Array.isArray(texts)) return `which files ${repo}'s policy was read from cannot be told, and a merge from another project reads its list only from regular files`;
   for (const branch of [...new Set([main, base ?? main])]) {
+    const reads = texts.filter((each) => each.branch === branch);
+    if (!reads.length) return `${repo}'s policy on ${branch} was not read, so the files that hold it cannot be checked`;
     const lookup = treeLookup(branch, tree);
-    for (const file of policyFiles) {
+    for (const { file, text } of reads) {
       const named = JSON.stringify(file);
       const { unread, above, entry } = lookup(file);
       if (unread) return `whether ${named} is a regular file on ${repo} ${branch} cannot be told (${unread}), and a merge from another project reads its list from it`;
       if (above) return `${JSON.stringify(above)} on ${repo} ${branch}, on the path to ${named}, is ${entryKind(entry)}, not a folder, and a merge from another project reads its list only from regular files`;
       if (entry && !FILE_MODES.has(entry.mode)) return `${named} on ${repo} ${branch} is ${entryKind(entry)}, not a regular file, and a merge from another project reads its list only from regular files`;
+      const moved = text === null ? Boolean(entry) : !entry || entry.sha !== blobId(text);
+      if (moved) return `${named} on ${repo} ${branch} changed between the read of its text and the read of its tree, so the list read is not the one the branch holds: running the merge once more is safe`;
     }
   }
   return null;

@@ -180,12 +180,15 @@ export function defaultBranch(forge, { repo, host }) {
 // repository, with its trailing slash: GitHub's paths start at the top, and config paths at the project root. `locate` and
 // `parse` find the file and read its text, for a caller that holds a broken file to stricter rules. `seen`, when given,
 // collects every path it reads from the top of the repository: the pointer file, then the config.json it located.
-// `ref`, when given, reads that commit instead, `branch` then only naming it in a message.
-export function branchConfig(forge, { repo, host }, branch, prefix = '', { locate = configPathIn, parse = configFromText, seen = null, ref = null } = {}) {
+// `ref`, when given, reads that commit instead, `branch` then only naming it in a message. `texts`, when given, collects
+// { branch, file, text } for each read, `text` null for no file.
+export function branchConfig(forge, { repo, host }, branch, prefix = '', { locate = configPathIn, parse = configFromText, seen = null, ref = null, texts = null } = {}) {
   const read = (name) => {
     const file = `${prefix}${name}`;
     seen?.push(file);
-    return branchText(forge, { repo, host }, branch, file, ref ?? `refs/heads/${branch}`);
+    const text = branchText(forge, { repo, host }, branch, file, ref ?? `refs/heads/${branch}`);
+    texts?.push({ branch, file, text });
+    return text;
   };
   const file = locate(read);
   return parse(read(file), file);
@@ -241,11 +244,12 @@ export function startDocs(forge, pr, branch, configFile, prefix = '') {
 }
 
 // The team's config at the two branches that decide a ceiling: { main, policy, basePolicy, policyFiles, policyErrors,
-// baseErrors, configFile }, the default branch's name, its config, the base's config (the same object when the base is the default
+// baseErrors, configFile, texts }, the default branch's name, its config, the base's config (the same object when the base is the default
 // branch), every path read for them on either branch, each once: the files the gate reads its policy from, including a
 // folder the pointer file names; and each config's errors, one line each, whose keys then hold their defaults (the
-// same list when the base is the default branch), and the config.json path the default branch's read located, from the
-// top of the repository. Read in this order: the default branch, its config, then the base's
+// same list when the base is the default branch), the config.json path the default branch's read located, from the
+// top of the repository, and each read's { branch, file, text }, text null for no file (review/from-projects.mjs
+// policyLinkProblem binds them to the branch's tree). Read in this order: the default branch, its config, then the base's
 // config, each config by branchConfig's reads. `pr` is { repo, host, base }; a null `base` is the default branch, for a
 // reader with no pull request (lib/solo.mjs). Throws as defaultBranch and branchConfig do.
 export function branchPolicies(forge, pr, prefix = '') {
@@ -253,12 +257,13 @@ export function branchPolicies(forge, pr, prefix = '') {
   const policyErrors = [];
   const main = defaultBranch(forge, pr);
   const base = pr.base ?? main;
-  const policy = branchConfig(forge, pr, main, prefix, { seen, parse: (text, file) => configFromText(text, file, policyErrors) });
+  const texts = [];
+  const policy = branchConfig(forge, pr, main, prefix, { seen, texts, parse: (text, file) => configFromText(text, file, policyErrors) });
   // branchConfig reads the located config.json last.
   const configFile = seen.at(-1);
   const baseErrors = base === main ? policyErrors : [];
-  const basePolicy = base === main ? policy : branchConfig(forge, pr, base, prefix, { seen, parse: (text, file) => configFromText(text, file, baseErrors) });
-  return { main, policy, basePolicy, policyFiles: [...new Set(seen)], policyErrors, baseErrors, configFile };
+  const basePolicy = base === main ? policy : branchConfig(forge, pr, base, prefix, { seen, texts, parse: (text, file) => configFromText(text, file, baseErrors) });
+  return { main, policy, basePolicy, policyFiles: [...new Set(seen)], policyErrors, baseErrors, configFile, texts };
 }
 
 // The paths a review trail reads each branch's policy files at (project.mjs trailPaths), for the merge guard.
@@ -273,12 +278,14 @@ export function trailPolicies(trail, pr, prefix = '') {
   const branch = pr.base ?? main.name;
   if (branch !== main.name && base?.name !== branch) return null;
   const paths = trailPaths(prefix);
-  const configOf = (files, errors, seen) => {
-    const read = (name) => {
-      const file = `${prefix}${name}`;
+  const texts = [];
+  const configOf = (files, errors, seen, name = files.name) => {
+    const read = (each) => {
+      const file = `${prefix}${each}`;
       seen.push(file);
       const text = { [paths.pointer]: files.pointer, [paths.config]: files.config }[file];
       if (text === undefined || text === false) throw new TrailMiss();
+      texts.push({ branch: name, file, text });
       return text;
     };
     const file = configPathIn(read);
@@ -291,7 +298,7 @@ export function trailPolicies(trail, pr, prefix = '') {
     const configFile = seen.at(-1);
     const baseErrors = branch === main.name ? policyErrors : [];
     const basePolicy = branch === main.name ? policy : configOf(base, baseErrors, seen);
-    return { main: main.name, policy, basePolicy, policyFiles: [...new Set(seen)], policyErrors, baseErrors, configFile };
+    return { main: main.name, policy, basePolicy, policyFiles: [...new Set(seen)], policyErrors, baseErrors, configFile, texts };
   } catch (error) {
     if (error instanceof TrailMiss) return null;
     throw error;

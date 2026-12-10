@@ -35,7 +35,7 @@ import { hostOf, repoName } from '../remotes.mjs';
 import { localRefSolo } from '../solo.mjs';
 import { scoped } from '../rules/github/merge-review.mjs';
 import { readUnattendedMark } from '../unattended-mark.mjs';
-import { botProblem, mergeQueueProblem } from './merge-trust.mjs';
+import { baseMovedProblem, botProblem, mergeQueueProblem } from './merge-trust.mjs';
 import { adoptedCopy, ownedBy, readLocalState, SHA_REF } from './state.mjs';
 import { isObject } from '../fs.mjs';
 import { budgetProblem, capProblem, judgeProblem, notWaivable, owedSignoffs, runLedger, runOf, waiverFor, waiverGate, waiverKind } from './waiver.mjs';
@@ -59,6 +59,8 @@ export function waiverMayRun({ project, config, state, pr, head, policies, repo,
   if (waiverKind(state, head) !== 'round_cap') return { why: state ? notWaivable(state, head, pr) : `this machine holds no review record for #${pr}` };
   const gate = waiverGate({ project, policies, repo, host, base, prefix });
   if (!gate.on) return { why: gate.why ?? 'the unattended waiver is off' };
+  const moved = baseMovedProblem(trail(), base);
+  if (moved) return { why: moved };
   const unconfirmed = judgeHostProblem({ host: runHost, config });
   if (unconfirmed) return { why: unconfirmed };
   const bot = botProblem(trail(), head, policies.policy.github.reviewer);
@@ -121,11 +123,19 @@ export function readGate({ pr, repo: given = null }, project, { forge = forgeFor
   if (prefix === null) return out(false, 'git could not give the project\'s folder in the repository');
   let trail;
   let policies;
+  const failed = (error) => ({ code: 3, error: `could not read the review trail or the team's config of #${pr} (${String(error?.message ?? error).split('\n')[0]})` });
   try {
     trail = forge.reviewTrail(repo, pr, { host, paths: trailPaths(prefix) });
+  } catch (error) {
+    return failed(error);
+  }
+  // The policy and the merge queue are the base's on the trail: a view's base a retarget has since moved is not.
+  const moved = baseMovedProblem(trail, base);
+  if (moved) return out(false, moved);
+  try {
     policies = trailPolicies(trail, { repo, base }, prefix) ?? branchPolicies(forge, { repo, host, base }, prefix);
   } catch (error) {
-    return { code: 3, error: `could not read the review trail or the team's config of #${pr} (${String(error?.message ?? error).split('\n')[0]})` };
+    return failed(error);
   }
   // A base that requires a merge queue, or whose queue the forge cannot tell, takes no merge no Human asks for (merge
   // trust): a verdict there would spend the head's one judge on a merge the guard and auto-merge then refuse.

@@ -314,6 +314,14 @@ test('a merge takes its number, repository, and host from one read of its pull r
   for (const command of [`gh pr merge 7 -R github.com/acme/n%6Ftes ${named}`, `GH_REPO=github.com/acme/n%6Ftes gh pr merge 7 ${named}`,
     `gh pr merge https://github.com/acme/notes/pull/7 -R github.com/acme/n%6Ftes ${named}`]) assert.equal(read(command).unreadable, true, command);
   assert.equal(read(`gh pr merge fix/pull/7 ${named}`).pr, null, 'a branch gh looks up');
+  // gh takes a URL's hostname with no port and a lowercase `www.` dropped: so does the guard, and those match the host.
+  for (const command of [`gh pr merge https://github.com:443/acme/notes/pull/7 ${named}`, `gh pr merge https://www.github.com/acme/notes/pull/7 ${named}`,
+    `gh pr merge 7 -R https://www.github.com:443/acme/notes ${named}`]) {
+    const merge = read(command);
+    assert.deepEqual([merge.pr, merge.repo, merge.hosts, merge.unreadable], [7, command.includes(' -R ') ? 'https://www.github.com:443/acme/notes' : 'acme/notes', ['github.com'], false], command);
+  }
+  // GH_REPO selects nothing beside a pull request URL, which gh resolves first: it is not read there.
+  assert.equal(read(`GH_REPO=github.com/acme/n%6Ftes gh pr merge https://github.com/acme/notes/pull/7 ${named}`).unreadable, false);
   // A merge the guard cannot read is refused before anything is read, attended or not.
   const at = Date.now();
   assert.match(judgeMerge({ project: null, ...read(`gh pr merge https://github.com/acme/n%6Ftes/pull/7 ${named}`), viewPr: () => assert.fail('no view'), startedAt: at, now: () => at }) ?? '', /could not read which one/u);
@@ -333,6 +341,10 @@ test('a judge`s verdict stands only for the pull request the merge names, read o
   assert.match(other.route, /A judge's verdict cannot stand for this head: gh found https:\/\/ghe\.example\.com\/acme\/notes\/pull\/7, not the pull request the merge names, https:\/\/github\.com\/acme\/notes\/pull\/7\./u);
   assert.equal(other.allow, false);
   assert.deepEqual(asked, ['github.com/acme/notes'], 'read with the host in --repo');
+  // gh's view may give the host as a URL with a port or a `www.`: read as gh reads it, it is the same pull request.
+  for (const url of ['https://www.github.com/acme/notes/pull/7', 'https://github.com:443/acme/notes/pull/7']) {
+    assert.doesNotMatch(waive({ unattended: true, destination, forge: forge(url) }).route ?? '', /gh found/u, url);
+  }
   assert.match(waive({ destination, forge: forge('https://github.com/acme/notes/pull/8') }).route, /gh found https:\/\/github\.com\/acme\/notes\/pull\/8, not the pull request the merge names/u, 'another number');
 });
 

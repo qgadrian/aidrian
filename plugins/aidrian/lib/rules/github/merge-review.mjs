@@ -187,8 +187,9 @@ function readGh(args, environment, env, cwd) {
   const number = target !== null && /^#?\d+$/u.test(target) ? Number(target.replace('#', '')) : null;
   const flagRepo = last('-R', '--repo');
   const ghRepo = invocationValue('GH_REPO', environment, env);
-  // A selector gh may read otherwise than the guard does, such as one with a percent escape, which gh's API path decodes.
-  const loose = [flagRepo, flagRepo ? null : ghRepo].some((word) => word && !word.dynamic && repoSelector(word.text) === null);
+  // A selector gh may read otherwise than the guard does, such as one with a percent escape, which gh's API path decodes:
+  // GH_REPO only where it selects the repository, with no pull request URL and no -R, since gh takes those first.
+  const loose = [flagRepo, flagRepo || url !== undefined ? null : ghRepo].some((word) => word && !word.dynamic && repoSelector(word.text) === null);
   return {
     pr: url === undefined ? (number === 0 ? null : number) : url?.number ?? null,
     head: head && SHA.test(head) ? head : null,

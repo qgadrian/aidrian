@@ -106,7 +106,7 @@ import { prNumber, repoName } from './review-gate.mjs';
 import { bodyAccepted, bodyAcceptedHeld, flagged, isFindingId } from './review/findings.mjs';
 import { detectHost, sessionIdentity } from './hosts/index.mjs';
 import { driverSource, fromProject, fromProjectsProblem, githubSpelling, isPluginTarget, noForeignRecord, policyLinkProblem } from './review/from-projects.mjs';
-import { mergeQueueProblem, readHumanSignoffs, trustVerdict } from './review/merge-trust.mjs';
+import { baseMovedProblem, mergeQueueProblem, readHumanSignoffs, trustVerdict } from './review/merge-trust.mjs';
 import { closingContextOf, closingTextsProblem, forgeClosingProblem, markOnce } from './closing-words.mjs';
 import { driverHold } from './run-driver.mjs';
 import { readUnattendedMark } from './unattended-mark.mjs';
@@ -998,8 +998,9 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
         } catch (error) {
           return fail(`could not read the review trail of #${pr.number} with gh (${ghError(error)})`);
         }
-        // A merge no Human asks for never leaves the merge to a merge queue, as the merge guard holds it.
-        const queued = mergeQueueProblem(trail, pr.base);
+        // A merge no Human asks for never leaves the merge to a merge queue, as the merge guard holds it, nor takes the
+        // policy of a base the trail says it was retargeted from.
+        const queued = baseMovedProblem(trail, pr.base) ?? mergeQueueProblem(trail, pr.base);
         const verdict = queued ? { kind: 'queue', why: queued } : trustVerdict({
           trail, head: pr.head, reviewer: policy.github.reviewer, files: listed.files, complete: true, configs: [policy, policies.basePolicy],
           prefix, policyFiles, state, signoffs: readHumanSignoffs({ repo: pr.repo, pr: pr.number }),

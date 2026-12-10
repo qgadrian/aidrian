@@ -1734,7 +1734,7 @@ function closing(t, { title = 'feat(export): add CSV export', body = 'Fixes ENG-
   forge.reviewTrail = (...args) => {
     calls.push(['reviewTrail', ...args.slice(0, 2)]);
     if (trail === 'down') throw Object.assign(new Error('trail'), { stderr: 'HTTP 502\n' });
-    return { head: HEAD, title, body, closingIssues: [], closingIssuesComplete: true, mergeQueue: false, ...trail };
+    return { head: HEAD, base: 'main', title, body, closingIssues: [], closingIssuesComplete: true, mergeQueue: false, ...trail };
   };
   const out = [];
   const err = [];
@@ -1969,6 +1969,10 @@ test('auto-merge takes round_limit on the head with a judge\'s waive there, the 
     assert.match(queued.result.why, why);
   }
   assert.equal(waived(t, r, { trail: { mergeQueue: true } }).code, 0, 'attended');
+  // Nor takes the policy of a base the trail says a retarget moved it from.
+  const moved = waived(t, r, { unattended: true, trail: { base: 'release' } });
+  assert.equal(moved.code, 1);
+  assert.match(moved.result.why, /the review trail reads its base as release, not main/u);
   // Without a verdict, round_limit is the review refusal as ever, and no waived field.
   r.record((state) => (capped()(state), (state.waivers = [])));
   const none = waived(t, r);

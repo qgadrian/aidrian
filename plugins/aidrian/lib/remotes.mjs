@@ -84,23 +84,26 @@ const NAME_PART = '[A-Za-z0-9._-]+';
 const PULL_URL = new RegExp(`^https://(${HOST_PART})/(${NAME_PART})/(${NAME_PART})/pull/(\\d+)/?$`, 'u');
 const SELECTOR = new RegExp(`^(?:https://(${HOST_PART})/(${NAME_PART})/(${NAME_PART})/?|(?:(${HOST_PART})/)?(${NAME_PART})/(${NAME_PART}))$`, 'u');
 const dotted = (...parts) => parts.some((part) => part === '.' || part === '..');
+// The host gh takes from a URL: its hostname with no port, a leading lowercase `www.` dropped, then lower-cased.
+const urlHost = (host) => host.replace(/:\d+$/u, '').replace(/^www\./u, '').toLowerCase();
 
-// The pull request a URL names, { host, owner, name, number }, the host lower-cased, or null unless the URL is in the one
+// The pull request a URL names, { host, owner, name, number }, the host as gh takes it (urlHost), or null unless the URL is in the one
 // form gh and the merge guard read alike: `https://<host>/<owner>/<name>/pull/<digits>`, an optional trailing slash, and
 // nothing else. A percent escape, a backslash, a dot segment, userinfo, another segment, a query, or a fragment is null:
 // gh resolves a pull request from the URL's decoded path, which such a URL may make another than the one its text shows.
 export function pullUrl(text) {
   const match = typeof text === 'string' ? PULL_URL.exec(text) : null;
   if (!match || dotted(match[2], match[3]) || Number(match[4]) < 1) return null;
-  return { host: match[1].toLowerCase(), owner: match[2], name: match[3], number: Number(match[4]) };
+  return { host: urlHost(match[1]), owner: match[2], name: match[3], number: Number(match[4]) };
 }
 
-// The repository a gh selector names, `-R` or GH_REPO, { host, owner, name }, its host lower-cased and null when it names
-// none, or null unless it is in a form gh and the merge guard read alike: `OWNER/NAME`, `HOST/OWNER/NAME`, or
-// `https://HOST/OWNER/NAME` with an optional trailing slash, each name as GitHub allows it.
+// The repository a gh selector names, `-R` or GH_REPO, { host, owner, name }, or null unless it is in a form gh and the
+// merge guard read alike: `OWNER/NAME`, `HOST/OWNER/NAME`, or `https://HOST/OWNER/NAME` with an optional trailing slash,
+// each name as GitHub allows it. Its host is null when it names none, a URL's as gh takes it (urlHost), and any other
+// lower-cased with a leading lowercase `www.` dropped.
 export function repoSelector(text) {
   const match = typeof text === 'string' ? SELECTOR.exec(text) : null;
   if (!match) return null;
-  const [host, owner, name] = match[2] ? [match[1], match[2], match[3]] : [match[4] ?? null, match[5], match[6]];
-  return dotted(owner, name) ? null : { host: host ? host.toLowerCase() : null, owner, name };
+  const [host, owner, name] = match[2] ? [urlHost(match[1]), match[2], match[3]] : [match[4] ? match[4].replace(/^www\./u, '').toLowerCase() : null, match[5], match[6]];
+  return dotted(owner, name) ? null : { host, owner, name };
 }

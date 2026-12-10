@@ -180,6 +180,14 @@ export function unsignedFlows({ flows, signoffs, head }) {
 // trustVerdict's sentence alone, or null.
 export const trustProblem = (args) => trustVerdict(args)?.why ?? null;
 
+// Why the review trail's base is not `base`, the one a pull request view gave and its policy was read for, or null: a
+// retarget moves the base and leaves the head, so a waiver or a merge read on the view's base could take the policy of a
+// base GitHub no longer merges into. A trail that names no base refuses.
+export function baseMovedProblem(trail, base) {
+  if (typeof trail?.base === 'string' && trail.base !== '' && trail.base === base) return null;
+  return `the review trail reads its base as ${typeof trail?.base === 'string' && trail.base !== '' ? trail.base : 'unknown'}, not ${base}, the base its policy was read for: it was retargeted, so run the step again on its new base`;
+}
+
 // Why the base `base` of a pull request keeps a merge no Human asks for off by its merge queue, or null, from the review
 // trail's `mergeQueue` (forges/github.mjs reviewTrail): on a base that requires one, `gh pr merge` asks GitHub to merge
 // later, which it may still do once the head has moved past the one checked. A trail that cannot tell refuses. The merge

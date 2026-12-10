@@ -520,6 +520,9 @@ test('both switches on and a waive entry: the merge guard lets round_limit on th
   assert.deepEqual(forge.calls[1].slice(1), ['acme/notes', 5, 'github.com', { pointer: '.aidrian.json', config: '.aidrian/config.json', knowledge: '.aidrian/knowledge' }], 'the trail names the pull request\'s repository, host, and the policy paths');
   assert.ok(forge.options.every((each) => each.killSignal === 'SIGKILL' && Number.isInteger(each.timeoutMs)), 'every call is bounded and killed');
   assert.equal(merge(r, `gh api -X PUT repos/acme/notes/pulls/5/merge -f sha=${HEAD}`), null, 'gh api naming the head');
+  // A view whose base the review trail no longer gives, after a retarget, takes no policy from it: no verdict stands.
+  const retargeted = teamForge({ main: ALLOW, release: ALLOW }, { view: { baseRefName: 'release' } });
+  assert.match(merge(r, `gh pr merge 5 --squash --match-head-commit ${HEAD}`, { forge: retargeted }) ?? '', /A judge's verdict cannot stand for this head: the review trail reads its base as main, not release, the base its policy was read for/u);
   // The MCP merge tool takes it the same way.
   assert.equal(checkMcp({ owner: 'acme', repo: 'notes', pullNumber: 5, sha: HEAD }, { cwd: r.dir, input: { transcript_path: r.transcript }, viewPr: viewer([]), waiverForge: teamForge() }), null);
 });
@@ -1162,6 +1165,9 @@ test('the review step reports the waiver gate at the cap, and offers its judge `
     assert.match(queued.waiver.why, why, String(mergeQueue));
     assert.equal(queued.dispatch, undefined, 'no judge dispatched');
   }
+  // Nor on a base a retarget moved since the view: the policy and the queue are the trail's base's.
+  const moved = offerWaiver(capped('round_limit'), r.project(), config, seams(gateForge(undefined, { view: { baseRefName: 'release' } })));
+  assert.match(moved.why, /the review trail reads its base as main, not release/u);
   // A machine that has not opted in reads nothing from the forge.
   const off = repo(t);
   off.record(5, roundLimit);

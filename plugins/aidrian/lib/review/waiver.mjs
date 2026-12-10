@@ -54,7 +54,7 @@ import { forgeRepo, repoName } from '../review-gate.mjs';
 import { localRefSolo, viewSolo } from '../solo.mjs';
 import { bodyAcceptedHeld, isFindingId, noHigher, severityOf } from './findings.mjs';
 import { boundedReads, holdToBase } from './in-force.mjs';
-import { botProblem, flowsFloor, readHumanSignoffs, recordedFlows, signoffProblem, unsignedFlows } from './merge-trust.mjs';
+import { baseMovedProblem, botProblem, flowsFloor, readHumanSignoffs, recordedFlows, signoffProblem, unsignedFlows } from './merge-trust.mjs';
 import { postContext, readReading } from './dispatch.mjs';
 import { heldWaiver } from './settled.mjs';
 import { heldMessage, mergePending, owed, publishState, readLocalState, readRecord, sameCommit, SHA_REF, writeLocalState } from './state.mjs';
@@ -462,11 +462,12 @@ function readWaiver({ project, state, pr, head, named = false, repo = null, view
     }
   }
   const base = typeof seen?.baseRefName === 'string' && seen.baseRefName !== '' ? seen.baseRefName : null;
-  const host = typeof seen?.url === 'string' ? hostOf(seen.url) : null;
+  const at = typeof seen?.url === 'string' ? pullUrl(seen.url) : null;
+  // The host as gh takes it from the URL (remotes.mjs pullUrl), which every later read names.
+  const host = at?.host ?? (typeof seen?.url === 'string' ? hostOf(seen.url) : null);
   const home = typeof seen?.url === 'string' ? repoName(seen.url) : null;
   if (!base || !host || !home) return unread;
   // The pull request gh found must be the one the merge names, on its host, in its repository, by its number.
-  const at = typeof seen.url === 'string' ? pullUrl(seen.url) : null;
   if (destination && (!at || at.host !== destination.host || `${at.owner}/${at.name}`.toLowerCase() !== destination.repo || at.number !== destination.number)) {
     return { ...none, route: ` A judge's verdict cannot stand for this head: gh found ${seen.url}, not the pull request the merge names, https://${destination.host}/${destination.repo}/pull/${destination.number}.` };
   }
@@ -480,6 +481,13 @@ function readWaiver({ project, state, pr, head, named = false, repo = null, view
   let policies;
   try {
     trail = reads.reviewTrail(home, pr, { host, paths: trailPaths(prefix) });
+  } catch {
+    return unread;
+  }
+  // The policy is the base's on the trail, the read merge trust judges: a view's base a retarget has since moved is not.
+  const moved = baseMovedProblem(trail, base);
+  if (moved) return { ...none, route: ` A judge's verdict cannot stand for this head: ${moved}.` };
+  try {
     policies = trailPolicies(trail, { repo: home, base }, prefix) ?? branchPolicies(reads, { repo: home, host, base }, prefix);
   } catch {
     return unread;

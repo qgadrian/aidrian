@@ -546,6 +546,10 @@ review owed, and every one of these holds on that head:
 - The pull request's base requires no merge queue, and the review trail can tell
   ([merge trust](review.md#merge-trust)): a verdict there would spend the head's one judge on a merge the guard and
   auto-merge then refuse. The offer at the cap, `aidrian pr waive --gate`, and the record of `land` all read it.
+- The base is the one the review trail gives, and the pull request's view gives the same: the policy above and the
+  merge queue are that base's. A retarget moves the base and leaves the head, so a view that names another base than
+  the trail refuses the verdict, in the guard, the gate, and auto-merge alike, and so does a merge no Human attends in
+  auto-merge's merge trust.
 
 The verdict binds to that head: a new push moves the head, and the verdict no longer covers it.
 The merge guard takes it only for a merge that names the head: `gh pr merge https://<host>/<owner>/<name>/pull/<PR> --squash --match-head-commit <sha>`,

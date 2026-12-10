@@ -1768,7 +1768,10 @@ URL in that one form alone, `https://<host>/<owner>/<name>/pull/<digits>` with a
 of letters, digits, `.`, `_`, and `-`, and an `-R` or `GH_REPO` as `OWNER/NAME`, `HOST/OWNER/NAME`, or
 `https://HOST/OWNER/NAME`, and takes the number, the repository, and the host from that one read: gh resolves the pull
 request from the decoded path, so a percent escape, a backslash, a dot segment, userinfo, another segment, a query, or
-a fragment could make it another than the text shows, and any of those refuses the merge, attended or not. Its own
+a fragment could make it another than the text shows, and any of those refuses the merge, attended or not. The host is
+the one gh takes from a URL: its hostname with no port and a leading lowercase `www.` dropped, so a URL on
+`github.com:443` or `www.github.com` names `github.com`. `GH_REPO` is read only where it selects the repository, with
+no pull request URL and no `-R`, which gh takes first. Its own
 words name the host and the repository: gh resolves a number alone against the checkout's remotes, and a bare `-R owner/name` on a
 `GH_HOST` the shell may set out of the guard's sight or on gh's default host. No `gh api` merge, REST or GraphQL, and no
 merge tool takes it: `gh api` sends an absolute endpoint to its own host whatever `--hostname` says, routes a path with

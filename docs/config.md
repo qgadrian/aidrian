@@ -2642,8 +2642,9 @@ characters and ends it with ``… (truncated, use `get_issue` for full descripti
 `get_issue` description are the issue's own), or one whose answer holds no description field, as a `fields` list that
 leaves it out gives. A partial read is recorded beside a whole one, never over it, and `init` keeps an issue's whole read
 whenever one was recorded, in any marks folder and whatever the order of the reads. Of the reads of the best kind, whole,
-then cut, then with no description, it keeps the one recorded last, by its time, whichever marks folder holds it: a
-later whole read replaces an earlier one, and a later partial read replaces only an earlier partial one.
+then cut, then with no description, it keeps the one recorded last, by its time, one with no readable time the oldest,
+whichever marks folder holds it: a later whole read replaces an earlier one, and a later partial read replaces only an
+earlier partial one.
 Of two copies of one issue in one answer, as a host that gives it both as structured content and as text, the better
 read is recorded. A whole read's record says so (`whole: true`), so a read recorded by a plugin version older than that
 mark counts as partial until the issue is read again.

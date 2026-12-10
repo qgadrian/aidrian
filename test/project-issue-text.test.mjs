@@ -138,6 +138,25 @@ test('of the reads of the best kind, the latest wins, whatever folder holds it',
   }
 });
 
+test('a time that is no date string counts as the oldest, never throwing, and the epoch is a time', () => {
+  // A whole read in the first folder with the given `at`, and one in the later folder at `later`, or with no `at`.
+  const timed = (at, later) => {
+    const { env, home } = folders();
+    mkdirSync(readsIn(env), { recursive: true, mode: 0o700 });
+    writeFileSync(path.join(readsIn(env), 'TAX-17.json'), JSON.stringify({ key: 'TAX-17', title: 'first', description: 'Rows.', criteria: '', labels: [], whole: true, ...(at === undefined ? {} : { at }) }), { mode: 0o600 });
+    const home2 = { XDG_STATE_HOME: path.join(home, '.local', 'state') };
+    mkdirSync(readsIn(home2), { recursive: true, mode: 0o700 });
+    writeFileSync(path.join(readsIn(home2), 'TAX-17.json'), JSON.stringify({ key: 'TAX-17', title: 'later', description: 'Rows.', criteria: '', labels: [], whole: true, ...(later === undefined ? {} : { at: later }) }), { mode: 0o600 });
+    return recordedTexts(SESSION, ['TAX-17'], { env, home })['TAX-17'].title;
+  };
+  // 99999 reads as a far year to Date.parse, so a number taken for a time would win.
+  for (const at of [99999, null, 'not a date', { toString: 1 }, { toString: 1, valueOf: 1 }]) {
+    assert.equal(timed(at, '2026-12-01T10:00:00Z'), 'later', JSON.stringify(at));
+  }
+  assert.equal(timed(undefined, new Date(0).toISOString()), 'later', 'the epoch is newer than no time');
+  assert.equal(timed(new Date(0).toISOString(), undefined), 'first', 'and stays so in the first folder');
+});
+
 test('a whole read wins over a partial one of the same issue, whichever was recorded last', () => {
   for (const order of [['list', 'get'], ['get', 'list'], ['titled', 'list'], ['list', 'titled']]) {
     const { env, home } = folders();

@@ -1884,7 +1884,8 @@ run's ledger, and the pull request's repository B. The merge guard and `aidrian 
   `github.autoMerge.strategy` as its flag, or the same with an `-R` that names the host, on a base that requires no
   merge queue, as [Merge trust](#merge-trust) holds every merge no Human attends;
 - B is on A's host, and B's default branch and the pull request's base, read from GitHub, both list A in
-  [`github.autoMerge.fromProjects`](config.md#auto-merge). The trust anchor is B's own config on the forge: nothing in A,
+  [`github.autoMerge.fromProjects`](config.md#auto-merge), by `owner/name` or by the `sha256:` hash of A's lower-cased
+  `host/owner/name`, which keeps a private A's name off a public B. The trust anchor is B's own config on the forge: nothing in A,
   and no file a session of A writes, grants it, and a list on a feature base alone grants nothing. Each file that
   config was read from, the pointer and `config.json`, is a regular file on both branches, by its mode in that branch's
   git tree, read one folder at a time, with no link above it: the forge's file read follows a link inside the

@@ -47,8 +47,13 @@ export const TYPES = {
   // also refuses an empty `re:`, since it would match every path.
   globs: [(value) => isTexts(value) && !pathsProblem(value), (value) => `a list of globs${isTexts(value) ? `, and it ${pathsProblem(value)}` : ''}`],
   someTexts: [(value) => isTexts(value) && value.length > 0, 'a non-empty list of non-empty strings'],
-  // Repositories as `owner/name`, each in GitHub's characters, such as `github.autoMerge.fromProjects` lists them.
-  repoNames: [(value) => Array.isArray(value) && value.every((each) => typeof each === 'string' && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u.test(each) && !each.split('/').some((part) => part === '.' || part === '..')), 'a list of repositories, each "owner/name"'],
+  // Repositories as `owner/name`, each in GitHub's characters, or `sha256:` and 64 lower-case hex digits, the hash of one's
+  // lower-cased `host/owner/name` (review/from-projects.mjs projectHash), such as `github.autoMerge.fromProjects` lists them.
+  repoNames: [
+    (value) => Array.isArray(value) && value.every((each) => typeof each === 'string' && (/^sha256:[0-9a-f]{64}$/u.test(each) ||
+      (/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u.test(each) && !each.split('/').some((part) => part === '.' || part === '..')))),
+    'a list of repositories, each "owner/name", or "sha256:" and the 64 lower-case hex digits of the SHA-256 of its lower-cased "host/owner/name"',
+  ],
   textsOrNull: [(value) => value === null || isTexts(value), 'a list of non-empty strings, or null'],
   patternOrNull: [(value) => value === null || isPattern(value), 'a regular expression as a string, or null'],
   patterns: [(value) => Array.isArray(value) && value.every(isInsensitivePattern), 'a list of valid regular expressions as strings'],

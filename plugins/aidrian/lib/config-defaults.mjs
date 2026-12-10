@@ -55,7 +55,8 @@ export const DEFAULTS = deepFreeze({
     // sessions write them and the guarded paths, only while `includeGuardedPaths` counts as well (pr-auto-merge.mjs
     // includesPolicyFiles, project-run-gate.mjs teamPolicy). `unreviewedPaths` lists the files a pull request whose review was `none_needed` may change and
     // still auto-merge, on both branches (pr-auto-merge-docs.mjs); empty, no such pull request auto-merges.
-    // `fromProjects` names the repositories, as `owner/name` on this repository's host, whose project runs' drivers may
+    // `fromProjects` names the repositories, as `owner/name` on this repository's host or the hash of one
+    // (review/from-projects.mjs projectHash), whose project runs' drivers may
     // merge in this one with no Human, on both branches (review/from-projects.mjs); empty, none may.
     autoMerge: { allow: false, default: 'off', strategy: null, deleteBranch: false, deleteWorktree: false, includeGuardedPaths: false, includePolicyFiles: false, unreviewedPaths: [], fromProjects: [] },
     // The team's ceiling on a recorded judge verdict standing in for the Human's answer to the merge guard's question

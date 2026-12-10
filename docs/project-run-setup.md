@@ -224,7 +224,8 @@ Then per issue, in the attended driver session before `init`:
    The section stands alone: it names the question and the chosen path in full, never an option's number or "as above".
    The whole description holds no HTML comment, `<details>` block, or `+++` line, fenced or not, and stays under
    20,000 characters: either voids every grant on the issue.
-2. Read the issue with the tracker's own full issue read, Linear's `get_issue`, so the run records its description.
+2. Read the issue with the tracker's own full issue read, Linear's `get_issue` with no `fields` list, so the run records
+   its whole description: a description `list_issues` cut short voids the grant.
 3. Run `aidrian project decision <issue> --heading "<heading>"`, read the section it prints, then run the `--record`
    command its last line prints, which carries the heading and the project's path attached, `--heading='<heading>'`
    and `--project='<path>'`: it writes the entry to this machine's store and prints where.

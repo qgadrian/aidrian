@@ -3,9 +3,11 @@
 // writes: after each call of a tracker adapter's issue read (`run.textRead`, such as Linear's `get_issue` and
 // `list_issues`), the post-call tracker hook (scripts/hook-tracker-post.mjs) records each issue the answer holds, by
 // its key, in `<marks>/issue-reads/<session>/<KEY>.json`, a folder under the unattended marks, and only in a project
-// whose base branch's config.json sets projectRun.allow. The agent gate hook refuses a subagent's or an unattended
-// session's write there by reading the call (handoff-guard.mjs unattendedMarkWriteDenial): a command that hides the path
-// from that reading, such as an interpreter's one-liner that builds it, is not refused, the same residual as the marks
+// whose base branch's config.json sets projectRun.allow. A partial read, cut short by the tracker (`textRead.truncated`)
+// or with no description field, goes beside it in `<KEY>.cut.json` or `<KEY>.part.json`, so whatever the order of the
+// reads it never wins over a whole one, and `init` refuses an issue that may start with only one (partialKeys).
+// The agent gate hook refuses a subagent's or an unattended session's write there by reading the call
+// (handoff-guard.mjs unattendedMarkWriteDenial): a command that hides the path from that reading, such as an interpreter's one-liner that builds it, is not refused, the same residual as the marks
 // themselves. The read side checks what the write side does: no folder of the chain a symlink or another user's.
 // `aidrian project init` keeps the recorded read of each snapshot issue, by key, from the session that runs it, whose
 // subagents' calls carry its id: an issue with no recorded read gets no text. Init removes the session's folder once
@@ -43,16 +45,19 @@ const kept = (value, cap) => (typeof value === 'string' ? stripHidden(value).rep
 
 // One issue's text, each field kept (kept): { title, description, criteria, labels }, from `given`, whose labels are
 // strings or objects with a `name`, and `descriptionCut: true` when the cap cut the description off, or `given` says an
-// earlier keeping did, so no recorded decision is pinned on a description cut off (project-decision.mjs).
-function textOf(given) {
+// earlier keeping did, so no recorded decision is pinned on a description cut off (project-decision.mjs); and both
+// that and `partial: true` with `partial`, or when `given` says so: the tracker's answer held no whole description.
+function textOf(given, { partial = false } = {}) {
   const labels = (Array.isArray(given.labels) ? given.labels : []).map((label) => (isObject(label) ? label.name : label));
-  const cut = given.descriptionCut === true || kept(given.description, Infinity).length > TEXT_CAPS.description;
+  const short = partial || given.partial === true;
+  const cut = short || given.descriptionCut === true || kept(given.description, Infinity).length > TEXT_CAPS.description;
   return {
     title: kept(given.title, TEXT_CAPS.title),
     description: kept(given.description, TEXT_CAPS.description),
     criteria: kept(given.criteria, TEXT_CAPS.criteria),
     labels: labels.slice(0, TEXT_CAPS.labels).map((label) => kept(label, TEXT_CAPS.label)).filter(Boolean),
     ...(cut ? { descriptionCut: true } : {}),
+    ...(short ? { partial: true } : {}),
   };
 }
 const hasText = (text) => Boolean(text.title || text.description || text.criteria || text.labels.length);
@@ -60,17 +65,20 @@ const hasText = (text) => Boolean(text.title || text.description || text.criteri
 // The issues a tracker's answer holds, as the adapter's `textRead` reads them: each object of `objects` (the host's
 // reading of the answer, hosts/response.mjs) that names an issue key in one of `keys`, or that lists such objects under
 // one of `lists`, at most READS_PER_ANSWER. [{ key, text }], each text kept (textOf). An object with no key the run could
-// take, such as one a UUID names alone, is left out.
+// take, such as one a UUID names alone, is left out. A text is `partial` with no `description` field, or one
+// `textRead.truncated` matches.
 export function issueReadsOf(objects, textRead) {
   const keys = Array.isArray(textRead?.keys) ? textRead.keys : [];
   const lists = Array.isArray(textRead?.lists) ? textRead.lists : [];
+  const truncated = textRead?.truncated instanceof RegExp ? textRead.truncated : null;
   const keyOf = (each) => keys.map((field) => each[field]).find((value) => typeof value === 'string' && ISSUE_TAG.test(value)) ?? null;
   const found = new Map();
   const take = (each) => {
     if (!isObject(each) || found.size >= READS_PER_ANSWER) return;
     const key = keyOf(each);
     if (key === null) return;
-    const text = textOf(each);
+    const partial = !Object.hasOwn(each, 'description') || (typeof each.description === 'string' && Boolean(truncated?.test(each.description)));
+    const text = textOf(each, { partial });
     if (hasText(text)) found.set(key, text);
   };
   for (const object of Array.isArray(objects) ? objects : []) {
@@ -81,10 +89,14 @@ export function issueReadsOf(objects, textRead) {
   return [...found].map(([key, text]) => ({ key, text }));
 }
 
+// Each kind of recorded read's file, in the order recordedTexts prefers: whole, cut short, with no description.
+const READ_FILES = Object.freeze(['.json', '.cut.json', '.part.json']);
+const readFileOf = (key, text) => `${key}${READ_FILES[text.partial !== true ? 0 : 2 - Boolean(text.description)]}`;
+
 // Records each of `reads` (issueReadsOf) for the session `session` in markFolder(env), owner-only, each through a
-// temporary file, a later read of a key replacing an earlier one: the count written. Writes nothing for a session id
-// that cannot name a folder, or a folder that is a symlink, not a folder, or another user's. First it sweeps the
-// folders older than READS_AGE (sweepIssueReads). Never throws.
+// temporary file, a later read of a key replacing an earlier one of its kind (READ_FILES): the count written. Writes
+// nothing for a session id that cannot name a folder, or a folder that is a symlink, not a folder, or another user's.
+// First it sweeps the folders older than READS_AGE (sweepIssueReads). Never throws.
 export function recordIssueReads(session, reads, { env = process.env, now = Date.now() } = {}) {
   if (typeof session !== 'string' || !SESSION.test(session) || !Array.isArray(reads) || reads.length === 0) return 0;
   sweepIssueReads({ env, now });
@@ -97,7 +109,7 @@ export function recordIssueReads(session, reads, { env = process.env, now = Date
       if (!ISSUE_TAG.test(key)) continue;
       const temporary = path.join(folder, `.${key}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`);
       writeFileSync(temporary, `${JSON.stringify({ key, ...text, at: new Date(now).toISOString() })}\n`, { mode: 0o600, flag: 'wx' });
-      renameSync(temporary, path.join(folder, `${key}.json`));
+      renameSync(temporary, path.join(folder, readFileOf(key, text)));
       count += 1;
     }
   } catch {
@@ -117,10 +129,11 @@ function ownFolder(folder) {
 }
 
 // The recorded read of each issue of `keys` the session `session` made (recordIssueReads), from the first folder of
-// markFolders that holds it: { [key]: { title, description, criteria, labels } }. A file that is a symlink, not a regular
-// file, another user's, past READ_CAP, not JSON, or for another key, gives that issue no text; and so does every file of
-// a session folder that, or whose issue-reads folder, is a symlink, not a folder, or another user's (ownFolder), as
-// recordIssueReads refuses to write one.
+// markFolders that holds it, its whole read first, then a cut one, then one with no description (READ_FILES):
+// { [key]: { title, description, criteria, labels } }, with `partial: true` when no whole read is there. A file that is
+// a symlink, not a regular file, another user's, past READ_CAP, not JSON, or for another key, gives that issue no text;
+// and so does every file of a session folder that, or whose issue-reads folder, is a symlink, not a folder, or another
+// user's (ownFolder), as recordIssueReads refuses to write one.
 export function recordedTexts(session, keys, { env = process.env, home } = {}) {
   const texts = {};
   if (typeof session !== 'string' || !SESSION.test(session)) return texts;
@@ -131,7 +144,11 @@ export function recordedTexts(session, keys, { env = process.env, home } = {}) {
       const there = entryOf(folder);
       if (there === undefined) continue;
       if (!safeOwnFolder(folder)) break;
-      const value = readOwnJson(path.join(folder, `${key}.json`));
+      let value;
+      for (const suffix of READ_FILES) {
+        value = readOwnJson(path.join(folder, `${key}${suffix}`));
+        if (value !== undefined) break;
+      }
       if (value === undefined) continue;
       if (isObject(value) && value.key === key) {
         const text = textOf(value);
@@ -141,6 +158,16 @@ export function recordedTexts(session, keys, { env = process.env, home } = {}) {
     }
   }
   return texts;
+}
+
+// The keys of `keys` whose text of `texts` (recordedTexts) no whole read gave.
+export const partialKeys = (texts, keys) => [...keys].filter((key) => texts[key]?.partial === true);
+
+// Why init and its check refuse the issues `keys` (partialKeys), and the fix, ending with `again`.
+export function partialProblem(keys, again) {
+  const [who, has, whose] = keys.length === 1 ? ['the issue', 'has', 'its session'] : [`${keys.length} issues`, 'have', 'their sessions'];
+  return `${who} that may start, ${keys.join(', ')}, ${has} only a text the tracker cut short or left the description out of, so ${whose} would park on it; ` +
+    `read each in this session with the tracker's full issue read, with no field list, whose answer holds the whole description, then ${again}`;
 }
 
 // The lstat of `file`, or undefined when nothing is there.

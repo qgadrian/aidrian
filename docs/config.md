@@ -2630,11 +2630,24 @@ preview deploys and ChatOps bots. It prints `ok NAME`, `blocker NAME: WHY`, `not
 or `ask NAME: WHAT` for a read the forge or tracker lacks, such as the decision label's existence, and exits 1 on any
 blocker. `init RUN --file PATH --check` checks the input as `init` would, prints its blockers
 (problems, cycles, issues started outside the run, a `resumed:` line for the started issues an earlier run parked, a `landed:` line for those whose pull request merged since, and, when `projectRun.mcpServers` holds no tracker server, each issue
-that may still start with no text, never a canceled or skipped one) and the `next` lines, and writes no run. An issue's text never comes from a file a session
+that may still start with no text, never a canceled or skipped one, and, whatever the servers, one line naming each
+issue that may still start whose text is partial, as below) and the `next` lines, and writes no run. An issue's text never comes from a file a session
 writes: after each call of a tracker's issue read (Linear's `get_issue` and `list_issues`), whatever `tracker.enabled`
 says, in a project whose base branch's config.json sets `projectRun.allow`, the post-call tracker hook records each
 issue the tracker's answer holds, by its key, its title, description, and labels, under the unattended marks
-(`issue-reads/<session id>/`). The agent gate hook refuses a subagent's or an unattended session's write there as it
+(`issue-reads/<session id>/`).
+A read that does not hold an issue's whole description is partial: one whose description ends with the marker the
+tracker adapter names for a description it cut short (Linear's `list_issues` cuts each one past 500 characters and ends
+it with ``… (truncated, use `get_issue` for full description)``), or one whose answer holds no description field, as a
+`fields` list that leaves it out gives. A partial read is recorded beside a whole one, never over it, and `init` keeps
+an issue's whole read whenever one was recorded, whatever the order of the reads: a later whole read replaces an
+earlier one, and a later partial read replaces only an earlier partial one, a cut description before one with none.
+An issue that may still start whose only text is partial would park its session on it, so `init` refuses the run,
+naming each such issue, and `init --check` prints one `blocker texts` line naming them all, whether or not
+`projectRun.mcpServers` holds a tracker server; both name the fix: read each issue in the driver session with the
+tracker's full issue read, Linear's `get_issue` with no `fields` list, then run `init` or its check again. A canceled
+issue, or one skipped below it, never starts, so its partial text blocks nothing; their count of texts adds
+`N of them without the whole description`. The agent gate hook refuses a subagent's or an unattended session's write there as it
 reads the call, the same check that keeps the marks: a command that hides the path from that reading, such as an
 interpreter's one-liner that builds it, is not refused. `init` keeps, for each snapshot issue, the read its own session
 recorded, its subagents' reads included, and none for an issue no read recorded, nor any read through a symlinked or

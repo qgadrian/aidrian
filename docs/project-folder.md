@@ -187,7 +187,8 @@ $XDG_STATE_HOME/aidrian/projects/<project-id>/
   each session started with ([hooks.md](hooks.md#agent-gates)), `unattended/`, the marks of the sessions the
   [background handoff route](handoff.md#the-background-route) started, owner-only, kept 30 days, with each project run
   driver's `driver.<session id>.json` ([hooks.md](hooks.md#agent-gates)) and `issue-reads/<session id>/`, the issue texts
-  a tracker read answered a session, which a [project run](config.md#project-run) keeps, swept after a day, `hook-counts/`,
+  a tracker read answered a session, `<KEY>.json` for a whole read and `<KEY>.cut.json` or `<KEY>.part.json` for one
+  without the whole description, which a [project run](config.md#project-run) keeps, swept after a day, `hook-counts/`,
   the hooks' counts folder, which holds their block counts and markers, such as the
   [session-length reminder](handoff.md#the-reminder)'s, and `signoffs/`, the
   [sign-off store](review.md#merge-trust), `<owner>/<name>/<PR>.json`, owner-only, which only `aidrian pr signoff` in a

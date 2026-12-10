@@ -41,8 +41,10 @@ export default {
     issue: { tool: 'save_issue', key: 'id', status: 'state', label: 'addLabels', unlabel: 'removeLabels', started: 'started', done: 'completed', fields: ['estimate', 'patch'], text: ['patch'], anchors: ['old_string'] },
     comment: { tool: 'save_comment', key: 'issueId', body: 'body' },
     // The reads whose answers hold issues' text (lib/project-issue-text.mjs issueReadsOf): an issue by its key field,
-    // `identifier` or an `id` that is a key, or a list of them under `issues` or `nodes`.
-    textRead: { tools: ['get_issue', 'list_issues'], keys: ['identifier', 'id'], lists: ['issues', 'nodes'] },
+    // `identifier` or an `id` that is a key, or a list of them under `issues` or `nodes`. `list_issues` cuts a long
+    // description at 500 characters and ends it with the marker `truncated` matches, "… (truncated, use `get_issue` for full
+    // description)"; `get_issue` with no `fields` answers the whole one.
+    textRead: { tools: ['get_issue', 'list_issues'], keys: ['identifier', 'id'], lists: ['issues', 'nodes'], truncated: /\(truncated, use `get_issue` for full description\)\s*$/u },
     labelRead: 'list_issue_labels',
     statusRead: 'list_issue_statuses',
   },

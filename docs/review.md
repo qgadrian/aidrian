@@ -1860,12 +1860,16 @@ run's ledger, and the pull request's repository B. The merge guard and `aidrian 
   held to one repository a pull request of another, from that repository's checkout, as the guard refuses its merge.
   A driver's hold is pinned by its run's ledger, in the state folder its driver mark names, never by its checkout's
   origin, which may have changed since the run began, and a hold whose ledger cannot be read pins nothing and is refused;
-- the merge is `gh pr merge https://<host>/<B>/pull/<n> --match-head-commit <the 40-character head>`, or the same with
-  an `-R` that names the host, so its own words name B's host and gh's merge carries the head. A bare `-R owner/name`
+- the merge is `gh pr merge https://<host>/<B>/pull/<n> --squash --match-head-commit <the 40-character head>`, with B's
+  `github.autoMerge.strategy` as its flag (`--squash` here), since gh refuses a merge with none when it cannot ask, or
+  the same with an `-R` that names the host, so its own words name B's host and gh's merge carries the head. A bare `-R owner/name`
   leaves the host to a `GH_HOST` the shell may set out of the guard's sight, or to gh's default host, and the merge tool
   names none, so neither takes the route. No `gh api` merge takes it, whatever its endpoint or fields: an absolute
   endpoint goes to its own host whatever `--hostname` says, and with `--input` the body gh sends may hold no head or
   another one;
+- the pull request's base requires no merge queue, as the review trail's `isMergeQueueEnabled` says: on such a base gh
+  asks GitHub to merge later, which it may do once the head has moved past the one checked, and a trail that cannot
+  tell refuses;
 - B is on A's host, and B's default branch and the pull request's base, read from GitHub, both list A in
   [`github.autoMerge.fromProjects`](config.md#auto-merge). The trust anchor is B's own config on the forge: nothing in A,
   and no file a session of A writes, grants it, and a list on a feature base alone grants nothing. Each file that

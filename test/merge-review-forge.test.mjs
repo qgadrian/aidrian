@@ -21,7 +21,7 @@ import { driverSource } from '../plugins/aidrian/lib/review/from-projects.mjs';
 import { botProblem, flowsFloor, NO_BOT, readHumanSignoffs, recordHumanSignoff, signoffFile, signoffFolder, signoffFolders, unsignedFlows } from '../plugins/aidrian/lib/review/merge-trust.mjs';
 import { recordSignoff } from '../plugins/aidrian/lib/review/run.mjs';
 import { emptyState, readLocalState, RECORD_LIST_CAP, recordFile, recordNames, recordProblem, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
-import { check as checkAt, checkMcp as checkMcpAt, endpointOf, MERGE_MUTATIONS, pinnedFor, trailView } from '../plugins/aidrian/lib/rules/github/merge-review.mjs';
+import { check as checkAt, checkMcp as checkMcpAt, endpointOf, MERGE_MUTATIONS, pinnedFor, trailView, unattendedProblem } from '../plugins/aidrian/lib/rules/github/merge-review.mjs';
 import { markDriver, markFolder, markUnattended } from '../plugins/aidrian/lib/unattended-mark.mjs';
 import { check as signoffCheck, SUBAGENT_REASON, UNATTENDED_REASON } from '../plugins/aidrian/lib/rules/review-signoff.mjs';
 import { DRIVER, ISSUES, OTHER, recordIssue, runFixture, STARTED } from './project-start-fixture.mjs';
@@ -931,7 +931,7 @@ test('a project run`s driver whose run`s ledger cannot be read pins no repositor
   t.after(() => rmSync(path.join(markFolder(), `driver.${session}.json`), { force: true }));
   // Its mark names a run whose ledger its state folder does not hold, so the repository it works in cannot be told:
   // never the checkout's origin, which may have changed since the run began.
-  const guard = check(MERGE, { cwd: r.dir, env: {}, input: { session_id: session }, viewPr: viewer, home, trustForge: guardForge(r.text, noBot(r)) });
+  const guard = check(`gh pr merge 7 -R github.com/acme/notes --squash --match-head-commit ${HEAD}`, { cwd: r.dir, env: {}, input: { session_id: session }, viewPr: viewer, home, trustForge: guardForge(r.text, noBot(r)) });
   assert.match(guard ?? '', /^Blocked: no Human attends this session, and this merges pull request #7, but the repository it merges in cannot be told/u, 'by the default reader, from its driver mark');
   const out = [];
   t.mock.method(console, 'log', (line) => out.push(line));
@@ -1282,4 +1282,14 @@ test('a project run\'s driver merging on a judge\'s verdict is held to the run\'
   assert.equal(pinnedFor(fx.project, { ...hold, driving: null }), null);
   assert.equal(pinnedFor(fx.project, { ...hold, state: null }), null);
   assert.equal(pinnedFor(fx.project, { ...hold, driving: 'another-run' }), null);
+  // gh resolves a merge that names no repository against the checkout's remotes, which now name another: a driver's merge
+  // names its repository, or it is refused before anything is read.
+  const at = Date.now();
+  const unnamed = unattendedProblem({ project: fx.project, merge: { pr: 7, head: HEAD, repo: null }, mark: hold, startedAt: at, now: () => at }) ?? '';
+  assert.match(unnamed, /it names no repository, so gh merges in the one the checkout's remotes resolve to/u);
+  const named = unattendedProblem({ project: fx.project, merge: { pr: 7, head: HEAD, repo: 'github.com/acme/widgets', hosts: ['github.com'], hostGiven: true }, mark: hold, startedAt: at, now: () => at, forge: () => {
+    throw new Error('no forge here');
+  } }) ?? '';
+  assert.doesNotMatch(named, /names no repository/u);
+  assert.match(named, /the forge could not confirm it in time/u, 'past the check, to the forge');
 });

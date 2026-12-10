@@ -1014,6 +1014,7 @@ test('the review trail: one GraphQL call naming the host and the policy paths it
           history: { totalCount: 101, nodes: [{ commit: { oid: sha, message: 'feat: x' } }] },
           closingIssuesReferences: { totalCount: 2, nodes: [{ number: 12, repository: { name: 'Notes', owner: { login: 'Acme' } } }, { number: 3, repository: null }] },
           isDraft: false,
+          isMergeQueueEnabled: true,
           reviewDecision: 'APPROVED',
           author: { login: 'adrian' },
           baseRef: { name: 'release', target: { pointer: { object: { text: 'cut', isTruncated: true } }, config: blob('{}') } },
@@ -1037,7 +1038,7 @@ test('the review trail: one GraphQL call naming the host and the policy paths it
   assert.deepEqual(forge.reviewTrail('acme/notes', 7, { paths }), {
     viewer: 'adrian', url: 'https://github.com/Acme/Notes/pull/7', head: sha, headRef: 'feat/x', title: 'feat: x', body: 'Fixes ENG-1', messages: [{ oid: sha, message: 'feat: x' }], messagesComplete: false,
     closingIssues: [{ number: 12, repo: 'acme/notes' }, { number: 3, repo: null }], closingIssuesComplete: true,
-    base: 'release', baseOid: 'c'.repeat(40), author: 'adrian', draft: false, reviewDecision: 'APPROVED',
+    base: 'release', baseOid: 'c'.repeat(40), author: 'adrian', draft: false, mergeQueue: true, reviewDecision: 'APPROVED',
     latestReviews: [{ author: { login: 'lead' }, state: 'APPROVED' }],
     checks: { head: sha, rows: [{ name: 'e2e', state: 'IN_PROGRESS', run: null, workflowId: null, event: null }, { name: 'deploy', state: 'SUCCESS' }], complete: true },
     files: [{ path: 'src/a.js', changeType: 'MODIFIED' }], filesTotal: 2, filesComplete: false,
@@ -1054,6 +1055,10 @@ test('the review trail: one GraphQL call naming the host and the policy paths it
   }, 'the last editor, each edit`s editor, whoever deleted an edit, and a file given only in part as false');
   // The issues GitHub links to close at the merge, a sidebar link among them, with the count that says the list is whole (#448).
   assert.match(args()[0].find((arg) => String(arg).startsWith('query=')), /closingIssuesReferences\(first: 100\) \{ totalCount nodes \{ number repository \{ name owner \{ login \} \} \} \}/u);
+  // Whether the base requires a merge queue, which a merge from another project never leaves the merge to; not given, unknown.
+  assert.match(args()[0].find((arg) => String(arg).startsWith('query=')), /\bisMergeQueueEnabled\b/u);
+  const unknown = { data: { ...answer.data, repository: { ...answer.data.repository, pullRequest: { ...answer.data.repository.pullRequest, isMergeQueueEnabled: undefined } } } };
+  assert.equal(recorded(() => JSON.stringify(unknown)).forge.reviewTrail('acme/notes', 7, { paths }).mergeQueue, null);
   const cut = { data: { ...answer.data, repository: { ...answer.data.repository, pullRequest: { ...answer.data.repository.pullRequest, closingIssuesReferences: { totalCount: 101, nodes: [] } } } } };
   assert.equal(recorded(() => JSON.stringify(cut)).forge.reviewTrail('acme/notes', 7, { paths }).closingIssuesComplete, false, 'a list shorter than its count');
   const none = { data: { ...answer.data, repository: { ...answer.data.repository, pullRequest: { ...answer.data.repository.pullRequest, closingIssuesReferences: undefined } } } };

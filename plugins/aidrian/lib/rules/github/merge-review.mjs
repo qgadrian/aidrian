@@ -84,7 +84,7 @@ import { pinnedRepository, readRun } from '../../project-run.mjs';
 import { prNumber, remoteRepos, repoName } from '../../review-gate.mjs';
 import { baseProblem, boundedReads, recourse } from '../../review/in-force.mjs';
 import { delegationFor, lowOnly } from '../../review/delegation.mjs';
-import { driverSource, fromProject, fromProjectsProblem, githubSpelling, isPluginTarget, noForeignRecord, policyLinkProblem } from '../../review/from-projects.mjs';
+import { driverSource, fromProject, fromProjectsProblem, githubSpelling, isPluginTarget, mergeQueueProblem, noForeignRecord, policyLinkProblem } from '../../review/from-projects.mjs';
 import { readHumanSignoffs, sameBot, trustProblem } from '../../review/merge-trust.mjs';
 import { bodyAccepts } from '../../review/settled.mjs';
 import { CAPPED, clip, emptyState, FINISHED, openCount, owed, owedElsewhere, pendingOf, readLocalState, recordProblem, recordRepos, recordsOrigin, sameCommit, withRecordMemo } from '../../review/state.mjs';
@@ -160,8 +160,13 @@ function readGh(args, environment, env, cwd) {
     if (variable.test(match[2]) || variable.test(match[1]) || !/^\d+$/u.test(match[2]) || !/^[^/]+\/[^/]+$/u.test(match[1])) return { pr: null, head: null, target: null, repo: null, unreadable: true };
     const sha = fields.map((flag) => literal(flag.value)).find((text) => text?.startsWith('sha='))?.slice('sha='.length) ?? null;
     const repo = fillRepo(match[1], invocationRepo(environment, env));
-    // `api`: a merge from another project never takes this form (unattendedProblem).
-    return { pr: Number(match[2]), head: sha && SHA.test(sha) ? sha : null, target: null, repo, text: apiMergeText(fields, flags), api: true };
+    // `api`: a merge from another project never takes this form (unattendedProblem). `elsewhere`: an endpoint that does
+    // not start at `repos/`, such as an absolute URL, which gh sends to its own host whatever --hostname says, or one a
+    // word the shell builds may make one. `input`: a body from --input, which gh sends in place of the fields, so the
+    // `sha` field read here may not be the head GitHub checks. A session no Human attends is refused either (unattendedProblem).
+    const elsewhere = !/^\/?repos\//u.test(words[1]?.text ?? '');
+    const input = flags.some((flag) => flag.name === '--input');
+    return { pr: Number(match[2]), head: sha && SHA.test(sha) ? sha : null, target: null, repo, text: apiMergeText(fields, flags), api: true, ...(elsewhere ? { elsewhere } : {}), ...(input ? { input } : {}) };
   }
   if (command[0] !== 'pr' || command[1] !== 'merge') return null;
   const { words, flags } = readWords(args, new Set(MERGE_VALUES));
@@ -745,6 +750,9 @@ function takeWaived(memo) {
 }
 
 const FULL_SHA = /^[0-9a-f]{40}$/iu;
+// The strategy word of a merge command a deny names, where the team's github.autoMerge.strategy is not read yet: gh
+// refuses a merge with none outside a merge queue when it cannot ask.
+const STRATEGY_FLAG = '<the team\'s strategy flag, such as --squash>';
 
 // The repository a session no Human attends merges in, { host, owner, name }, or null: the one its project run pinned at
 // init, read from the run's ledger, which no such session writes, when its mark names a run; else the one the origin of
@@ -867,6 +875,17 @@ export function unattendedProblem({ project, home = project, merge, mark, forge 
   if (pr === null || typeof head !== 'string' || !FULL_SHA.test(head)) {
     return deny('it does not name both its number and its full head commit, so the guard cannot confirm what gh merges: merge with `gh pr merge <PR> --match-head-commit <the 40-character head>`');
   }
+  // A REST merge holds only when gh sends it where it reads and with the head it names; a merge from another project
+  // takes no REST merge at all, below.
+  if (!from && merge.api && (merge.elsewhere || merge.input)) {
+    const why = merge.elsewhere ? 'its endpoint does not start at `repos/`, and gh sends an absolute one to its own host whatever --hostname says' : 'its body comes from --input, which gh sends in place of its fields, so the head GitHub checks may not be the one it names';
+    return deny(`${why}: merge with \`gh pr merge ${pr} -R <host>/<owner>/<name> ${STRATEGY_FLAG} --match-head-commit <the 40-character head>\``);
+  }
+  // A driver's repository is its run's pin, and gh resolves a merge that names none against the checkout's remotes, which
+  // may name another since the run began, and where an upstream remote or gh's own default outranks origin.
+  if (!from && mark && Object.hasOwn(mark, 'driving') && (merge.repo === null || merge.repo === undefined)) {
+    return deny(`it names no repository, so gh merges in the one the checkout's remotes resolve to, which may not be the project run's: name it, as \`gh pr merge https://<host>/<owner>/<name>/pull/${pr} ${STRATEGY_FLAG} --match-head-commit <the 40-character head>\``);
+  }
   const records = from?.records ?? project;
   const unreadable = planted ?? from?.problem ?? recordProblem(records, pr, { pastDeadline: () => now() >= startedAt + WAIVER_DEADLINE_MS });
   if (unreadable) return deny(unreadable);
@@ -884,12 +903,12 @@ export function unattendedProblem({ project, home = project, merge, mark, forge 
   // absolute endpoint on another host, or a body from --input that holds no head or another one.
   if (from && merge.api) {
     return deny(`it merges in ${from.repo}, another repository than this project run's, through \`gh api\`, and a merge from another project takes only ` +
-      `\`gh pr merge https://${from.source.host}/${from.repo}/pull/${pr} --match-head-commit <the 40-character head>\``);
+      `\`gh pr merge https://${from.source.host}/${from.repo}/pull/${pr} ${STRATEGY_FLAG} --match-head-commit <the 40-character head>\``);
   }
   // A bare owner/name leaves the host to the shell's GH_HOST or gh's default host, and the merge tool names none.
   if (from && merge.hostGiven !== true) {
     return deny(`it merges in ${from.repo}, another repository than this project run's, and does not name its host in its own words, so where gh or the merge tool sends it cannot be told: ` +
-      `merge with \`gh pr merge https://${from.source.host}/${from.repo}/pull/${pr} --match-head-commit <the 40-character head>\`, or with \`-R ${from.source.host}/${from.repo}\``);
+      `merge with \`gh pr merge https://${from.source.host}/${from.repo}/pull/${pr} ${STRATEGY_FLAG} --match-head-commit <the 40-character head>\`, or with \`-R ${from.source.host}/${from.repo}\``);
   }
   const deadline = startedAt + WAIVER_DEADLINE_MS;
   const reads = budgetedForge(forge ?? ((options) => forgeFor(project.root, options)), deadline, now);
@@ -910,7 +929,7 @@ export function unattendedProblem({ project, home = project, merge, mark, forge 
     // The record, read once and only when a check reaches it.
     let read;
     const state = () => (read ??= { value: scoped(recordFor(records, pr, repo), records, repo) }).value;
-    const problem = (from ? fromProjectsProblem(policies, base, from) ?? policyLinkProblem((sha) => reads.tree(repo, sha, { host: pinned.host }), policies, base, repo) : null)
+    const problem = (from ? fromProjectsProblem(policies, base, from) ?? policyLinkProblem((sha) => reads.tree(repo, sha, { host: pinned.host }), policies, base, repo) ?? mergeQueueProblem(trail, base ?? policies.main) : null)
       ?? policyProblem({ trail, head, policies, base, prefix, docs, home, reads, repo, host: pinned.host, from })
       ?? (from ? routeReviewProblem({ state: state(), head, trail, policies, base, prefix, docs, reads, repo, host: pinned.host, from }) : null)
       ?? trustProblem({

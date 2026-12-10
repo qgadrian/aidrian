@@ -12,11 +12,12 @@ import { recordPath } from '../plugins/aidrian/lib/feedback-record.mjs';
 import { pathsProblem, runAutoMerge } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { projectAt, repositoryStateDir } from '../plugins/aidrian/lib/project.mjs';
 import { repoName } from '../plugins/aidrian/lib/remotes.mjs';
-import { fromProject, isPluginTarget, policyLinkProblem } from '../plugins/aidrian/lib/review/from-projects.mjs';
+import { fromProject, isPluginTarget, mergeQueueProblem, policyLinkProblem } from '../plugins/aidrian/lib/review/from-projects.mjs';
 import { ONLY_NON_BEHAVIOUR } from '../plugins/aidrian/lib/review/plan.mjs';
 import { signoffFolder } from '../plugins/aidrian/lib/review/merge-trust.mjs';
 import { emptyState, foreignRecords, recordFile, recordFolders, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
-import { check as checkAt, checkMcp } from '../plugins/aidrian/lib/rules/github/merge-review.mjs';
+import { check as checkAt, checkMcp, readMerge, unattendedProblem } from '../plugins/aidrian/lib/rules/github/merge-review.mjs';
+import { lexCommand, readInvocation } from '../plugins/aidrian/lib/shell-lex.mjs';
 
 // A merge from another project (docs/review.md#a-merge-from-another-project): a project run's driver pinned to
 // acme/widgets (A) merges pull request #7 of acme/notes (B), only when B's own team lists A on the forge, and every
@@ -37,7 +38,7 @@ const card = (sha = HEAD) => ({
 });
 // The forge's review trail of B's #7 at HEAD, holding B's config `text` on both branches, which every check passes.
 const trailOf = (text, over = {}) => ({
-  viewer: 'adrian', url: 'https://github.com/acme/notes/pull/7', head: HEAD, base: 'main', baseOid: 'b'.repeat(40), author: 'adrian', draft: false, reviewDecision: '', latestReviews: [],
+  viewer: 'adrian', url: 'https://github.com/acme/notes/pull/7', head: HEAD, base: 'main', baseOid: 'b'.repeat(40), author: 'adrian', draft: false, mergeQueue: false, reviewDecision: '', latestReviews: [],
   checks: { head: HEAD, rows: [{ name: 'e2e', state: 'SUCCESS' }], complete: true },
   files: [{ path: 'src/app.js', changeType: 'MODIFIED' }], filesTotal: 1, filesComplete: true,
   reviews: [], reviewsComplete: true, comments: [card()], commentsComplete: true,
@@ -225,6 +226,39 @@ test('a merge from another project waits for the review bot`s pass of exactly th
   assert.deepEqual([off.code, off.result.reason, off.result.trust], [1, 'trust', 'bot']);
 });
 
+test('a merge from another project leaves a base that requires a merge queue to the Human, and one the forge cannot tell', (t) => {
+  const fx = fixture(t);
+  fx.bRecord(fx.received());
+  // On such a base gh asks GitHub to merge later, which it may do once the head has moved.
+  const queued = /its base main requires a merge queue, where gh asks GitHub to merge it later/u;
+  const trail = trailOf(fx.text, { mergeQueue: true });
+  assert.match(guard(fx, { trail }) ?? '', queued);
+  const off = gate(t, fx, { trail });
+  assert.deepEqual([off.code, off.result.reason], [1, 'team']);
+  assert.match(off.result.why, queued);
+  assert.match(mergeQueueProblem({ mergeQueue: null }, 'main') ?? '', /whether its base main requires a merge queue cannot be told/u);
+  assert.equal(mergeQueueProblem({ mergeQueue: false }, 'main'), null);
+});
+
+test('a session no Human attends merges through gh api only at a relative endpoint, with its fields as the body', () => {
+  const read = (command) => readMerge(readInvocation(lexCommand(command)[0]), {});
+  const at = Date.now();
+  const deny = (command) => unattendedProblem({ project: null, merge: read(command), mark: { root: '/nowhere' }, startedAt: at, now: () => at }) ?? '';
+  const sha = `-f sha=${HEAD}`;
+  // gh sends an absolute endpoint to its own host whatever --hostname says, and a word the shell builds may make one.
+  for (const command of [`gh api --hostname github.com -X PUT https://ghe.example.com/api/v3/repos/acme/widgets/pulls/7/merge ${sha}`, `gh api -X PUT "$BASE"/repos/acme/widgets/pulls/7/merge ${sha}`]) {
+    assert.equal(read(command).elsewhere, true, command);
+    assert.match(deny(command), /its endpoint does not start at `repos\/`/u, command);
+  }
+  // A body from --input replaces the fields, so the sha read is not the head GitHub checks.
+  const input = `gh api -X PUT repos/acme/widgets/pulls/7/merge ${sha} --input body.json`;
+  assert.equal(read(input).input, true);
+  assert.match(deny(input), /its body comes from --input/u);
+  // A relative endpoint with its fields is read as before: no such mark.
+  const plain = read(`gh api -X PUT /repos/acme/widgets/pulls/7/merge ${sha}`);
+  assert.deepEqual([plain.elsewhere, plain.input], [undefined, undefined]);
+});
+
 test('a merge from another project reads that repository`s record alone: one planted in the run`s own state folder counts for nothing', (t) => {
   const fx = fixture(t);
   // A record of B's #7, finished on the head, in A's state folder, which a confined session of A may write.
@@ -361,7 +395,7 @@ test('a merge from another project is `gh pr merge` naming its host in its own w
   assert.match(guard(fx, { tool: { owner: 'acme', repo: 'notes', pullNumber: 7, sha: HEAD } }) ?? '', unnamed);
   // gh api may send an absolute endpoint to another host, or a body from --input with no head or another: never the route,
   // with --hostname or without.
-  const api = /it merges in acme\/notes, another repository than this project run's, through `gh api`, and a merge from another project takes only `gh pr merge https:\/\/github\.com\/acme\/notes\/pull\/7 --match-head-commit/u;
+  const api = /it merges in acme\/notes, another repository than this project run's, through `gh api`, and a merge from another project takes only `gh pr merge https:\/\/github\.com\/acme\/notes\/pull\/7 <the team's strategy flag, such as --squash> --match-head-commit/u;
   for (const command of [
     `gh api -X PUT repos/acme/notes/pulls/7/merge -f sha=${HEAD}`,
     `gh api --hostname github.com -X PUT repos/acme/notes/pulls/7/merge -f sha=${HEAD}`,

@@ -105,7 +105,7 @@ import { feedbackOwed } from './pr-product-feedback.mjs';
 import { prNumber, repoName } from './review-gate.mjs';
 import { bodyAccepted, bodyAcceptedHeld, flagged, isFindingId } from './review/findings.mjs';
 import { detectHost, sessionIdentity } from './hosts/index.mjs';
-import { driverSource, fromProject, fromProjectsProblem, githubSpelling, isPluginTarget, noForeignRecord, policyLinkProblem } from './review/from-projects.mjs';
+import { driverSource, fromProject, fromProjectsProblem, githubSpelling, isPluginTarget, mergeQueueProblem, noForeignRecord, policyLinkProblem } from './review/from-projects.mjs';
 import { readHumanSignoffs, trustVerdict } from './review/merge-trust.mjs';
 import { closingContextOf, closingTextsProblem, forgeClosingProblem, markOnce } from './closing-words.mjs';
 import { driverHold } from './run-driver.mjs';
@@ -998,11 +998,14 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
         } catch (error) {
           return fail(`could not read the review trail of #${pr.number} with gh (${ghError(error)})`);
         }
-        const verdict = trustVerdict({
+        // A merge from another project never leaves the merge to a merge queue, as the merge guard holds it.
+        const queued = from ? mergeQueueProblem(trail, pr.base) : null;
+        const verdict = queued ? { kind: 'queue', why: queued } : trustVerdict({
           trail, head: pr.head, reviewer: policy.github.reviewer, files: listed.files, complete: true, configs: [policy, policies.basePolicy],
           prefix, policyFiles, state, signoffs: readHumanSignoffs({ repo: pr.repo, pr: pr.number }),
         });
-        if (verdict) [effective, reason, why, trust] = [false, 'trust', verdict.why, verdict.kind];
+        if (queued) [effective, reason, why] = [false, 'team', queued];
+        else if (verdict) [effective, reason, why, trust] = [false, 'trust', verdict.why, verdict.kind];
         if (verdict?.kind === 'signoff') signoff = { flow: verdict.flow, signoffClass: signoffClassOf(policy, verdict.unsigned ?? [verdict.flow]) };
       }
     }

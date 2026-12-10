@@ -831,20 +831,23 @@ the merge to GitHub. Before any record is parsed, its pull request's record file
 session makes that the checks above let through, with a record or none, the Human's answer, or a waiver, must also:
 name its number and its full 40-character head (`--match-head-commit`, `sha=`, the merge tool's `sha`, or the GitHub MCP
 server's `expectedHeadSha`, which its merge passes to GitHub), in the repository the session is pinned to, its project
-run's, read from the run's ledger, a driver's from the ledger in the state folder its driver mark names, else the main checkout's origin (a merge naming another repository is refused, but for a
+run's, read from the run's ledger, a driver's from the ledger in the state folder its driver mark names, else the main checkout's origin; a driver's merge names its repository, by a URL or `-R`, since gh resolves one that names none against the checkout's remotes, which may name another since the run began (a merge naming another repository is refused, but for a
 project run's driver's [merge from another project](review.md#a-merge-from-another-project), which that repository's team
 grants in `github.autoMerge.fromProjects`, and which every check below then holds to that repository and its own records,
-with the run's main checkout's switch set on, not unset, the merge a `gh pr merge` naming that repository's host in its own words, never a `gh api` merge or the merge tool, and no closing-word check, since that pull request is of no issue of the run), and on
+with the run's main checkout's switch set on, not unset, the merge a `gh pr merge` naming that repository's host in its own words, never a `gh api` merge or the merge tool, a base that requires no merge queue, and no closing-word check, since that pull request is of no issue of the run), and on
 its host: the host the merge names, read as gh reads it, must be the pinned host, and a repository or host the shell
 builds refuses. `gh pr merge` reads a pull request URL, else `-R HOST/OWNER/NAME` or a URL, else `GH_REPO`, with
 `GH_HOST` for a bare `OWNER/NAME` or none; `gh api` reads `--hostname`, else `GH_HOST`, else `github.com`, and
-`GH_REPO`'s host too, since it may fill `{owner}/{repo}`; read
+`GH_REPO`'s host too, since it may fill `{owner}/{repo}`, and its REST merge must name an endpoint that starts at `repos/`, never an
+absolute one, which gh sends to its own host, and carry no `--input`, whose body replaces the `sha` field it names; read
 its record files bounded, each parsed once a call; and pass on the forge, in one GraphQL
 read on the waiver's clock below, `aidrian pr auto-merge`'s policy and [merge trust](review.md#merge-trust). The policy:
 `github.autoMerge.allow` on both branches, the main checkout's own switch on, the default branch's required checks named,
 the paths check with `includeGuardedPaths` and the policy files, the gh user's own pull request, no outsider's comment
 or review in comment and review lists the forge gave whole, no changes requested, not a draft, and every check of exactly the head finished and passed, so gh merges at
-once rather than leave the merge to auto-merge or a merge queue. For a pull request of a [project run](config.md#project-run)'s
+once rather than leave the merge to auto-merge or a merge queue. Residual: outside a merge from another project the guard
+does not read whether the base requires a merge queue, where `gh pr merge` asks GitHub to merge later, which it may keep
+after the head moves; a team that runs one relies on the queue's own required checks. For a pull request of a [project run](config.md#project-run)'s
 issue, the issue its mark names, or, for any other mark such as the driver's, the issue whose snapshot branch, or a branch any attempt of it recorded, is the
 pull request's head, the merge also keeps [`closes`](config.md#when-it-is-on): its title, body, and every commit
 message, as the same read gives them at merge time, and the merge's own subject and body (`-t`, `-b`, `commit_title`,

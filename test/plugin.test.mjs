@@ -187,7 +187,7 @@ test('the orchestrator checks the work against the project`s core invariants, an
   // report named a shortened path and one no agent wrote, and the stop hook sent it back.
   const orchestrator = readFileSync(path.join(PLUGIN, 'agents-src/coordination/orchestrator.md'), 'utf8').replace(/\s+/g, ' ');
   const checkpoint = orchestrator.slice(orchestrator.indexOf('## Checkpoint'), orchestrator.indexOf('## Routing'));
-  assert.match(checkpoint, /On resume, before relaying a design, and before reporting near-done, check the work against the project's core invariants \(`AGENTS\.md`, its `always` and `product_sensitive` docs\)/);
+  assert.match(checkpoint, /On resume, before relaying a design, and before reporting near-done, check the work against the project's core invariants \(instruction files, `always` and `product_sensitive` docs\)/);
   assert.match(checkpoint, /a locked scope waives none\. A gap is a defect to route, `product-manager` first, and fix here; ask the Human only a real choice it opens, never whether to fix it\./);
   assert.match(orchestrator, /- Report a result, or name a file, that no agent's handoff or command output shows; give paths in full, never with `\.\.\.`/);
 });

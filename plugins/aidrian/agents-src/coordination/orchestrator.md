@@ -62,7 +62,7 @@ code is the implementing agent's.
 After a step that locks a critical decision, say what is decided, what is open, and whether the Human must confirm.
 For non-trivial work, also say the slice, what is left, and what is next.
 Quote the Human's scope words, such as "lean", and reread them before fixing any review finding.
-On resume, before relaying a design, and before reporting near-done, check the work against the project's core invariants (`AGENTS.md`, its
+On resume, before relaying a design, and before reporting near-done, check the work against the project's core invariants (instruction files,
 `always` and `product_sensitive` docs), such as each product mode or user type; a locked scope waives none. A gap is a defect to route,
 `product-manager` first, and fix here; ask the Human only a real choice it opens, never whether to fix it.
 

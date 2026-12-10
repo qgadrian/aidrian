@@ -845,7 +845,9 @@ grants in `github.autoMerge.fromProjects`, and which every check below then hold
 with the run's main checkout's switch set on, not unset, and no closing-word check, since that pull request is of no issue of the run), and on
 its host: the host the merge names, read as gh reads it, must be the pinned host, and a repository or host the shell
 builds refuses. The merge names that host and repository in its own words: a pull request URL, an `-R HOST/OWNER/NAME`
-or `-R` URL, or, with neither, `GH_REPO=HOST/OWNER/NAME` assigned in the command itself. gh resolves a number alone
+or `-R` URL, or, with neither, `GH_REPO=HOST/OWNER/NAME` assigned in the command itself, each read in the one form
+[merge trust](review.md#merge-trust) gives, from which the guard takes the number, the repository, and the host alike;
+a URL or a selector in any other form, such as one with a percent escape, refuses the merge in every session. gh resolves a number alone
 against the checkout's remotes, which may name another repository since the run began, and where an upstream remote or
 gh's own default outranks origin, and a bare `OWNER/NAME` on `GH_HOST` or gh's default host, so either refuses, and so
 does `GH_HOST` alone, and the merge tool, which names no host; the denial names the URL form, on the pinned host and

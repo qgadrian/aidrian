@@ -92,7 +92,7 @@ const card = (sha = HEAD) => ({
 // the review bot's card passing `head` (or the commit `bot` names); `rest: true` leaves the base out of it, so the policies are read over REST.
 // Every call is counted with the options it was built with, so a test can say none was made, or what each was bounded
 // at. `tick` is how long each call takes on a test clock.
-function teamForge(branches = { main: ALLOW }, { base = 'main', head = HEAD, view = {}, clock = null, tick = 0, bot = true, rest = false } = {}) {
+function teamForge(branches = { main: ALLOW }, { base = 'main', head = HEAD, view = {}, clock = null, tick = 0, bot = true, rest = false, mergeQueue = false } = {}) {
   const calls = [];
   const options = [];
   const step = () => clock && (clock.now += tick);
@@ -103,7 +103,7 @@ function teamForge(branches = { main: ALLOW }, { base = 'main', head = HEAD, vie
       calls.push(['reviewTrail', name, n, given?.host, given?.paths]);
       step();
       return {
-        head, base, mergeQueue: false, files: [{ path: 'src/app.js', changeType: 'MODIFIED' }], filesTotal: 1, filesComplete: true, reviews: [], reviewsComplete: true, comments: bot === false ? [] : [card(bot === true ? head : bot)], commentsComplete: true,
+        head, base, mergeQueue, files: [{ path: 'src/app.js', changeType: 'MODIFIED' }], filesTotal: 1, filesComplete: true, reviews: [], reviewsComplete: true, comments: bot === false ? [] : [card(bot === true ? head : bot)], commentsComplete: true,
         branches: { default: { name: 'main', pointer: null, config: text('main'), knowledge: null }, base: rest ? null : { name: base, pointer: null, config: text(base) } },
       };
     },
@@ -1155,6 +1155,13 @@ test('the review step reports the waiver gate at the cap, and offers its judge `
   const noBot = offerLand(capped('round_limit'), offerWaiver(capped('round_limit'), r.project(), config, seams(gateForge(undefined, { bot: false }))));
   assert.match(noBot.waiver.why, /a verdict never stands in for the review bot/u);
   assert.equal(noBot.dispatch, undefined, 'no judge dispatched');
+  // A base that requires a merge queue, or whose queue the forge cannot tell, takes no merge no Human asks for: no judge
+  // spends the head's one verdict on it.
+  for (const [mergeQueue, why] of [[true, /its base main requires a merge queue/u], [null, /whether its base main requires a merge queue cannot be told/u]]) {
+    const queued = offerLand(capped('round_limit'), offerWaiver(capped('round_limit'), r.project(), config, seams(gateForge(undefined, { mergeQueue }))));
+    assert.match(queued.waiver.why, why, String(mergeQueue));
+    assert.equal(queued.dispatch, undefined, 'no judge dispatched');
+  }
   // A machine that has not opted in reads nothing from the forge.
   const off = repo(t);
   off.record(5, roundLimit);

@@ -16,7 +16,8 @@ import { fromProject, isPluginTarget, policyLinkProblem } from '../plugins/aidri
 import { ONLY_NON_BEHAVIOUR } from '../plugins/aidrian/lib/review/plan.mjs';
 import { mergeQueueProblem, signoffFolder } from '../plugins/aidrian/lib/review/merge-trust.mjs';
 import { emptyState, foreignRecords, recordFile, recordFolders, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
-import { check as checkAt, checkMcp, readMerge, unattendedProblem } from '../plugins/aidrian/lib/rules/github/merge-review.mjs';
+import { guardWaiver } from '../plugins/aidrian/lib/review/waiver.mjs';
+import { check as checkAt, checkMcp, judgeMerge, readMerge, unattendedProblem } from '../plugins/aidrian/lib/rules/github/merge-review.mjs';
 import { lexCommand, readInvocation } from '../plugins/aidrian/lib/shell-lex.mjs';
 
 // A merge from another project (docs/review.md#a-merge-from-another-project): a project run's driver pinned to
@@ -295,6 +296,44 @@ test('a merge names its host and repository in its own words only by a URL, a ho
     [`gh pr merge 7 ${named}`, { GH_REPO: 'github.com/acme/notes' }], [`GH_REPO=acme/notes gh pr merge 7 ${named}`, {}]]) {
     assert.equal(read(command, env).hostGiven, undefined, `${command} ${JSON.stringify(env)}`);
   }
+});
+
+test('a merge takes its number, repository, and host from one read of its pull request URL, in the one form gh and the guard read alike', () => {
+  const read = (command) => readMerge(readInvocation(lexCommand(command)[0]), {});
+  const named = `--squash --match-head-commit ${HEAD}`;
+  const plain = read(`gh pr merge https://github.com/acme/notes/pull/7/ ${named}`);
+  assert.deepEqual([plain.pr, plain.repo, plain.hosts, plain.hostGiven, plain.unreadable], [7, 'acme/notes', ['github.com'], true, false]);
+  // gh resolves the pull request from the URL's decoded path, which any other form may make another than its text shows.
+  for (const url of ['https://github.com/acme/n%6Ftes/pull/7', 'https://github.com/acme/notes/pull/%37', 'https://github.com/acme/notes/pull/7?x=1', 'https://github.com/acme/notes/pull/7#x',
+    'https://me@github.com/acme/notes/pull/7', 'https://github.com/acme/notes/pull/7/files', `https://github.com/acme/${'.'.repeat(2)}/notes/pull/7`, 'http://github.com/acme/notes/pull/7',
+    'https://github.com/acme\\notes/pull/7']) {
+    const merge = read(`gh pr merge '${url}' ${named}`);
+    assert.deepEqual([merge.pr, merge.unreadable, merge.hostGiven, merge.hostUnread], [null, true, undefined, true], url);
+  }
+  // A selector gh may read otherwise is refused too, as is a branch whose name holds a pull request's path.
+  for (const command of [`gh pr merge 7 -R github.com/acme/n%6Ftes ${named}`, `GH_REPO=github.com/acme/n%6Ftes gh pr merge 7 ${named}`,
+    `gh pr merge https://github.com/acme/notes/pull/7 -R github.com/acme/n%6Ftes ${named}`]) assert.equal(read(command).unreadable, true, command);
+  assert.equal(read(`gh pr merge fix/pull/7 ${named}`).pr, null, 'a branch gh looks up');
+  // A merge the guard cannot read is refused before anything is read, attended or not.
+  const at = Date.now();
+  assert.match(judgeMerge({ project: null, ...read(`gh pr merge https://github.com/acme/n%6Ftes/pull/7 ${named}`), viewPr: () => assert.fail('no view'), startedAt: at, now: () => at }) ?? '', /could not read which one/u);
+});
+
+test('a judge`s verdict stands only for the pull request the merge names, read on its host', () => {
+  const state = emptyState(7, 'acme/notes');
+  state.outcome = { status: 'round_limit', head: HEAD, at: '2026-11-18T09:00:00.000Z' };
+  const project = { localUnattendedWaiver: 'on', root: '/nowhere' };
+  const at = Date.now();
+  const asked = [];
+  const forge = (url) => () => ({ change: (ref, fields, given) => (asked.push(given?.repo), { number: 7, headRefOid: HEAD, baseRefName: 'main', url }) });
+  const waive = (over) => guardWaiver({ project, state, pr: 7, head: HEAD, named: true, repo: 'acme/notes', startedAt: at, now: () => at, ...over });
+  // The verdict's pull request is read on the named host, and must be the one the merge names.
+  const destination = { host: 'github.com', repo: 'acme/notes', number: 7 };
+  const other = waive({ unattended: true, destination, forge: forge('https://ghe.example.com/acme/notes/pull/7') });
+  assert.match(other.route, /A judge's verdict cannot stand for this head: gh found https:\/\/ghe\.example\.com\/acme\/notes\/pull\/7, not the pull request the merge names, https:\/\/github\.com\/acme\/notes\/pull\/7\./u);
+  assert.equal(other.allow, false);
+  assert.deepEqual(asked, ['github.com/acme/notes'], 'read with the host in --repo');
+  assert.match(waive({ destination, forge: forge('https://github.com/acme/notes/pull/8') }).route, /gh found https:\/\/github\.com\/acme\/notes\/pull\/8, not the pull request the merge names/u, 'another number');
 });
 
 test('a merge from another project reads that repository`s record alone: one planted in the run`s own state folder counts for nothing', (t) => {

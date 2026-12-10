@@ -333,7 +333,7 @@ test('aidrian pr delegate records the answer with the follow-up issue, and posts
   const { code, out, comments } = await delegate(t, r, ['--issue', '9', '--head', HEAD.slice(0, 7)], { issues: OPEN_ISSUE });
   assert.equal(code, 0);
   assert.deepEqual(out.delegation, { head: HEAD, kind: 'round_cap', answer: 'delegate', issue: 'acme/notes#9', url: 'https://github.com/Acme/Notes/issues/9' });
-  assert.match(out.next, new RegExp(`gh pr merge 5 --repo acme/notes --match-head-commit ${HEAD}`, 'u'));
+  assert.match(out.next, new RegExp(`gh pr merge https://github\\.com/acme/notes/pull/5 ${STRATEGY} --match-head-commit ${HEAD}`, 'u'));
   const [saved] = readLocalState(r.project(), 5).delegations;
   assert.deepEqual({ ...saved, at: null }, { head: HEAD, kind: 'round_cap', answer: 'delegate', issue: 'acme/notes#9', url: 'https://github.com/Acme/Notes/issues/9', by: 't', session: null, at: null });
   assert.equal(comments.length, 0, 'a local record posts nothing');

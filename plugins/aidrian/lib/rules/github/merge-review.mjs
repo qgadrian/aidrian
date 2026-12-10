@@ -84,8 +84,8 @@ import { feedbackHold } from '../../pr-product-feedback.mjs';
 import { findProject } from '../../project.mjs';
 import { closingTextsProblem, forgeClosingProblem, mergeClosingContext } from '../../closing-words.mjs';
 import { pinnedRepository, readRun } from '../../project-run.mjs';
-import { mergeHint, STRATEGY_FLAG } from '../../remotes.mjs';
-import { prNumber, remoteRepos, repoName } from '../../review-gate.mjs';
+import { mergeHint, pullUrl, repoSelector, STRATEGY_FLAG } from '../../remotes.mjs';
+import { remoteRepos, repoName } from '../../review-gate.mjs';
 import { baseProblem, boundedReads, recourse } from '../../review/in-force.mjs';
 import { delegationFor, lowOnly } from '../../review/delegation.mjs';
 import { driverSource, fromProject, fromProjectsProblem, githubSpelling, isPluginTarget, noForeignRecord, policyLinkProblem } from '../../review/from-projects.mjs';
@@ -180,16 +180,24 @@ function readGh(args, environment, env, cwd) {
   const last = (...names) => flags.filter((flag) => names.includes(flag.name)).at(-1)?.value ?? null;
   const target = words[2] ? literal(words[2]) : null;
   const head = literal(last('--match-head-commit'));
-  const urlRepo = /\/pull\//u.test(target ?? '') ? repoName(target) : null;
+  // A URL names its pull request only in the one form gh and the guard read alike (pullUrl): its number, repository,
+  // and host all come from that one read. A number names one, and any other word is a branch gh looks up.
+  const url = target !== null && /:\/\//u.test(target) ? pullUrl(target) : undefined;
+  const urlRepo = url ? `${url.owner}/${url.name}`.toLowerCase() : null;
+  const number = target !== null && /^#?\d+$/u.test(target) ? Number(target.replace('#', '')) : null;
   const flagRepo = last('-R', '--repo');
+  const ghRepo = invocationValue('GH_REPO', environment, env);
+  // A selector gh may read otherwise than the guard does, such as one with a percent escape, which gh's API path decodes.
+  const loose = [flagRepo, flagRepo ? null : ghRepo].some((word) => word && !word.dynamic && repoSelector(word.text) === null);
   return {
-    pr: target === null ? null : prNumber(target),
+    pr: url === undefined ? (number === 0 ? null : number) : url?.number ?? null,
     head: head && SHA.test(head) ? head : null,
     target,
     repo: flagRepo ? literal(flagRepo) : urlRepo ?? invocationRepo(environment, env),
-    // A target the rule cannot read, such as `"$PR"`, is no pull request it can check; nor is a pull request URL whose
-    // repository or host an `-R` beside it contradicts, since the guard would read one and gh may merge the other.
-    unreadable: (Boolean(words[2]) && target === null) || selectorsDisagree(target, urlRepo, flagRepo),
+    // A target the rule cannot read, such as `"$PR"`, is no pull request it can check; nor is a URL in any other form
+    // than pullUrl's, a selector in any other than repoSelector's, or a pull request URL whose repository or host an
+    // `-R` beside it contradicts, since the guard would read one and gh may merge the other.
+    unreadable: (Boolean(words[2]) && target === null) || url === null || loose || selectorsDisagree(url, flagRepo),
     text: mergeText(last('-t', '--subject'), last('-b', '--body'), last('-F', '--body-file')),
     // `--auto` leaves the merge to GitHub once the checks pass, at whatever head the branch has then. gh reads its last
     // value: `--auto=false` merges at once. With a word the shell fills in (switchValue), which may be an `--auto`, it
@@ -234,13 +242,13 @@ function reshapes(args, words, flags) {
 // readGh's answer for a `gh api` call that may merge, for a session no Human attends alone (checkCommand).
 const UNSURE = Object.freeze({ pr: null, head: null, target: null, repo: null, unreadable: true, api: true, unsure: true });
 
-// Whether a pull request URL `target` (its repository `urlRepo`) and an `-R` value `flagRepo` beside it name different
-// repositories, or different hosts when the `-R` names one, or the `-R` is one the shell builds.
-function selectorsDisagree(target, urlRepo, flagRepo) {
-  if (!urlRepo || !flagRepo) return false;
-  if (flagRepo.dynamic) return true;
-  const host = hostNamed(flagRepo);
-  return repoName(flagRepo.text) !== urlRepo || (typeof host === 'string' && host !== hostNamed({ text: target, dynamic: false }));
+// Whether a pull request URL read by pullUrl, `url`, and an `-R` value `flagRepo` beside it name different repositories,
+// or different hosts when the `-R` names one, or the `-R` is one the shell builds or repoSelector cannot read.
+function selectorsDisagree(url, flagRepo) {
+  if (!url || !flagRepo) return false;
+  const selector = flagRepo.dynamic ? null : repoSelector(flagRepo.text);
+  if (!selector) return true;
+  return `${selector.owner}/${selector.name}`.toLowerCase() !== `${url.owner}/${url.name}`.toLowerCase() || (selector.host !== null && selector.host !== url.host);
 }
 
 // The value of the variable `name` for one gh invocation, after its assignments and env changes, as a word, or null
@@ -290,10 +298,19 @@ function ghHosts(args, environment, env, api) {
     if (!given.length) named.push(host ? hostNamed(host, { bare: true }) : API_HOST);
     return placesOf(named);
   }
-  if (words[2] && /:\/\//u.test(words[2].text)) return placesOf([hostNamed(words[2])], each([hostNamed(words[2])]));
+  // The host of a pull request URL and of a selector, as pullUrl and repoSelector read them: the one read readGh takes
+  // its number and repository from.
+  if (words[2] && /:\/\//u.test(words[2].text)) {
+    const url = words[2].dynamic ? null : pullUrl(words[2].text);
+    return url ? placesOf([url.host], true) : placesOf([UNREAD_HOST]);
+  }
+  const selectorHost = (word) => {
+    const selector = word.dynamic ? null : repoSelector(word.text);
+    return selector ? selector.host : UNREAD_HOST;
+  };
   const chosen = repos.length ? repos : [ghRepo].filter(Boolean);
   const own = repos.length ? repos : [assignedValue('GH_REPO', environment)].filter(Boolean);
-  return placesOf(withHost(chosen.map((word) => hostNamed(word))), each(own.map((word) => hostNamed(word))));
+  return placesOf(withHost(chosen.map(selectorHost)), each(own.map(selectorHost)));
 }
 
 // The value the command itself gives the variable `name` for one invocation, after its assignments and env changes, as a
@@ -666,7 +683,7 @@ function delegated({ state, pr, head, capped, named, session, answers = [], coun
 // every merge of one command; `now` the clock. `session` is the merging session's id from the hook, or null.
 // `from`, a merge from another project (review/from-projects.mjs fromProject), reads that repository's records alone,
 // needs one, and takes no judge's verdict; the hold on this checkout's working copy is `project`'s as for any merge.
-export function judgeMerge({ project, pr = null, head = null, target = null, repo = null, hosts = [], unreadable = false, viewPr, answers = [], how = MERGE_HOW, waiverForge = null, startedAt = null, now = Date.now, memo = {}, session = null, unattended = false, from = null }) {
+export function judgeMerge({ project, pr = null, head = null, target = null, repo = null, hosts = [], hostGiven = false, unreadable = false, viewPr, answers = [], how = MERGE_HOW, waiverForge = null, startedAt = null, now = Date.now, memo = {}, session = null, unattended = false, from = null }) {
   startedAt ??= now();
   // Only a merge that names its head can take a recorded verdict: otherwise gh merges whatever head the branch has then.
   const named = head !== null;
@@ -734,7 +751,10 @@ export function judgeMerge({ project, pr = null, head = null, target = null, rep
   if (delegation.allow) return null;
   // A judge's recorded verdict, under both switches, for the round cap on this head only (waiverKind); none for a merge
   // from another project, whose switches and budget are the other repository's.
-  const waiver = from ? { allow: false, note: '', route: '' } : guardWaiver({ project, state, pr, head, named, repo, view, forge: waiverForge, startedAt, now, memo });
+  // The pull request the merge names in its own words, host included (readMerge `hostGiven`): the waiver reads that one
+  // alone, so gh resolves no bare owner/name on another host it is signed in to.
+  const destination = hostGiven === true && hosts.length === 1 && repoName(repo) ? { host: hosts[0], repo: repoName(repo), number: pr } : null;
+  const waiver = from ? { allow: false, note: '', route: '' } : guardWaiver({ project, state, pr, head, named, repo, view, forge: waiverForge, startedAt, now, memo, destination, unattended });
   const question = `Merge pull request #${pr} at ${sha7} before its review is finished?`;
   // The remotes are read only for the delegation route, which only a capped review whose open findings are all low names.
   const repoArg = delegation.delegable ? repoArgFor(project, repo) : '';

@@ -1227,10 +1227,10 @@ test('a session no Human attends merging on a judge`s verdict at the round cap: 
   r.record(waivedCap);
   judgeDispatched(r.project);
   const text = JSON.stringify(config);
-  const run = (trail, { url = 'https://github.com/acme/notes/pull/7', mark = { root: r.dir } } = {}) => {
+  const run = (trail, { url = 'https://github.com/acme/notes/pull/7', mark = { root: r.dir }, command = MERGE } = {}) => {
     const calls = [];
     const forge = () => ({ ...guardForge(text, trail, calls)(), change: (ref) => (calls.push(['change', ref]), { number: 7, headRefOid: HEAD, baseRefName: 'main', url }) });
-    const reason = check(MERGE, { cwd: r.dir, env: {}, input: { session_id: 'unattended-1' }, viewPr: viewer, unattendedMark: () => mark, waiverForge: forge, trustForge: forge });
+    const reason = check(command, { cwd: r.dir, env: {}, input: { session_id: 'unattended-1' }, viewPr: viewer, unattendedMark: () => mark, waiverForge: forge, trustForge: forge });
     return { reason, trails: calls.filter(([name]) => name === 'reviewTrail').length, rest: calls.filter(([name]) => name === 'repository' || name === 'contents').length, calls };
   };
   const { calls: _calls, ...once } = run(trailOf(text));
@@ -1241,10 +1241,14 @@ test('a session no Human attends merging on a judge`s verdict at the round cap: 
   assert.equal(draft.trails, 1);
   // With no bot pass, the verdict does not stand, and the guard's own denial names why.
   assert.match(run(noBot(r)).reason ?? '', /is `round_limit`.*A judge's verdict cannot stand for this head: it never stands in for the review bot/su);
-  // The waiver's view names another repository than the one this session is pinned to: merge trust does not take the
-  // waiver's trail, and reads its own of the pinned repository.
+  // The waiver reads the pull request on the host and in the repository the merge names: when gh finds another, no
+  // verdict stands, and no trail of that other repository is read.
   const other = run(trailOf(text), { url: 'https://github.com/other/fork/pull/7' });
-  assert.deepEqual(other.calls.filter(([name]) => name === 'reviewTrail').map((call) => call[1]), ['other/fork', 'acme/notes']);
+  assert.match(other.reason ?? '', /A judge's verdict cannot stand for this head: gh found https:\/\/github\.com\/other\/fork\/pull\/7, not the pull request the merge names, https:\/\/github\.com\/acme\/notes\/pull\/7\./u);
+  assert.equal(other.trails, 0);
+  // A merge that names no host takes no verdict: gh resolves a bare owner/name on whichever host it is signed in to.
+  const bare = run(trailOf(text), { command: `gh pr merge 7 --squash --match-head-commit ${HEAD}` });
+  assert.match(bare.reason ?? '', /A judge's verdict stands only for a merge that names its host and repository in its own words: merge with `gh pr merge https:\/\/<host>\/<owner>\/<name>\/pull\/7 /u);
   // A session of a project run is held to the run's budget of waived merges in the guard too: a run whose ledger cannot
   // be read counts nothing, and the verdict does not stand.
   assert.match(run(trailOf(text), { mark: { root: r.dir, project: 'gone', issue: 'WID-1' } }).reason ?? '', /A judge's verdict cannot stand for this head: the ledger of project run gone cannot be read/u);

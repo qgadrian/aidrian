@@ -35,7 +35,7 @@ import { hostOf, repoName } from '../remotes.mjs';
 import { localRefSolo } from '../solo.mjs';
 import { scoped } from '../rules/github/merge-review.mjs';
 import { readUnattendedMark } from '../unattended-mark.mjs';
-import { botProblem } from './merge-trust.mjs';
+import { botProblem, mergeQueueProblem } from './merge-trust.mjs';
 import { adoptedCopy, ownedBy, readLocalState, SHA_REF } from './state.mjs';
 import { isObject } from '../fs.mjs';
 import { budgetProblem, capProblem, judgeProblem, notWaivable, owedSignoffs, runLedger, runOf, waiverFor, waiverGate, waiverKind } from './waiver.mjs';
@@ -127,6 +127,10 @@ export function readGate({ pr, repo: given = null }, project, { forge = forgeFor
   } catch (error) {
     return { code: 3, error: `could not read the review trail or the team's config of #${pr} (${String(error?.message ?? error).split('\n')[0]})` };
   }
+  // A base that requires a merge queue, or whose queue the forge cannot tell, takes no merge no Human asks for (merge
+  // trust): a verdict there would spend the head's one judge on a merge the guard and auto-merge then refuse.
+  const queued = mergeQueueProblem(trail, base);
+  if (queued) return out(false, queued);
   // The record is read from the working copy's state folder, which must be the default branch's, as auto-merge holds it.
   const folder = stateDirProblem(working, policies.policy, `${repo} ${policies.main}`);
   if (folder) return out(false, folder);

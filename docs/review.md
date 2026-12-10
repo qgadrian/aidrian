@@ -1763,8 +1763,13 @@ for both: the waiver's read serves merge trust.
 
 Such a session merges only one way: `gh pr merge https://<host>/<owner>/<name>/pull/<n> --squash --match-head-commit <the 40-character head>`,
 with the team's `github.autoMerge.strategy` as its flag (`--squash` here), since gh refuses a merge with none when it
-cannot ask, or the same with an `-R` that names the host, as `aidrian pr auto-merge` prints it. Its own words name the
-host and the repository: gh resolves a number alone against the checkout's remotes, and a bare `-R owner/name` on a
+cannot ask, or the same with an `-R` that names the host, as `aidrian pr auto-merge` prints it. The guard reads the
+URL in that one form alone, `https://<host>/<owner>/<name>/pull/<digits>` with an optional trailing slash, each name
+of letters, digits, `.`, `_`, and `-`, and an `-R` or `GH_REPO` as `OWNER/NAME`, `HOST/OWNER/NAME`, or
+`https://HOST/OWNER/NAME`, and takes the number, the repository, and the host from that one read: gh resolves the pull
+request from the decoded path, so a percent escape, a backslash, a dot segment, userinfo, another segment, a query, or
+a fragment could make it another than the text shows, and any of those refuses the merge, attended or not. Its own
+words name the host and the repository: gh resolves a number alone against the checkout's remotes, and a bare `-R owner/name` on a
 `GH_HOST` the shell may set out of the guard's sight or on gh's default host. No `gh api` merge, REST or GraphQL, and no
 merge tool takes it: `gh api` sends an absolute endpoint to its own host whatever `--hostname` says, routes a path with
 a query or fragment after `/merge`, and with `--input` sends a body that may hold no head or another one, and the merge

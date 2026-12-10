@@ -543,11 +543,17 @@ review owed, and every one of these holds on that head:
   `trust`, `"trust": "signoff"`, naming the flow.
 - The review bot, the default branch's `github.reviewer`, passed exactly that head on GitHub, read from the review
   trail as [merge trust](review.md#merge-trust) reads it. With no bot set, nothing is waived.
+- The pull request's base requires no merge queue, and the review trail can tell
+  ([merge trust](review.md#merge-trust)): a verdict there would spend the head's one judge on a merge the guard and
+  auto-merge then refuse. The offer at the cap, `aidrian pr waive --gate`, and the record of `land` all read it.
 
 The verdict binds to that head: a new push moves the head, and the verdict no longer covers it.
 The merge guard takes it only for a merge that names the head: `gh pr merge https://<host>/<owner>/<name>/pull/<PR> --squash --match-head-commit <sha>`,
 with the team's `strategy` as its flag (`--squash` here), as the verdict's `next` prints it. A session no Human attends
-names the host and repository this way, or with a host-named `-R` ([merge trust](review.md#merge-trust)).
+names the host and repository this way, or with a host-named `-R` ([merge trust](review.md#merge-trust)). The guard
+reads the verdict's pull request on that host and in that repository, by `--repo <host>/<owner>/<name>`, and a verdict
+stands only when the pull request gh finds there is the one the merge names, by host, repository, and number; for a
+session no Human attends, a merge that names no host takes no verdict at all.
 [Auto-merge](#auto-merge) takes it in place of `received` when, beside the above, the verdict names its judge
 (`--judge <agent id>`) and the recording session's [dispatch log](dispatch-log.md) holds that judge's dispatch, a
 `code-reviewer`, between the cap and the verdict. Only a host whose hook writes that row confirms a judge: Claude Code

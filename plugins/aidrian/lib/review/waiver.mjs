@@ -49,7 +49,7 @@ import { isObject } from '../fs.mjs';
 import { stateFolders } from '../handoff-guard.mjs';
 import { appendToRun, readRun } from '../project-run.mjs';
 import { mayFollowTeamDefault } from '../project.mjs';
-import { hostOf, mergeHint } from '../remotes.mjs';
+import { hostOf, mergeHint, pullUrl } from '../remotes.mjs';
 import { forgeRepo, repoName } from '../review-gate.mjs';
 import { localRefSolo, viewSolo } from '../solo.mjs';
 import { bodyAcceptedHeld, isFindingId, noHigher, severityOf } from './findings.mjs';
@@ -429,7 +429,7 @@ export function guardWaiver(args) {
   }
 }
 
-function readWaiver({ project, state, pr, head, named = false, repo = null, view = null, forge = null, startedAt, now = Date.now, memo = null }) {
+function readWaiver({ project, state, pr, head, named = false, repo = null, view = null, forge = null, startedAt, now = Date.now, memo = null, destination = null, unattended = false }) {
   const none = { allow: false, note: '', route: '' };
   const local = project.localUnattendedWaiver;
   if ((local !== 'on' && local !== 'unset') || !state?.outcome || owed(state).length) return none;
@@ -456,7 +456,7 @@ function readWaiver({ project, state, pr, head, named = false, repo = null, view
   let seen = view?.baseRefName && view?.url ? view : null;
   if (!seen) {
     try {
-      seen = reads.change(String(pr), VIEW_FIELDS, { repo });
+      seen = reads.change(String(pr), VIEW_FIELDS, { repo: destination ? `${destination.host}/${destination.repo}` : repo });
     } catch {
       return unread;
     }
@@ -465,6 +465,11 @@ function readWaiver({ project, state, pr, head, named = false, repo = null, view
   const host = typeof seen?.url === 'string' ? hostOf(seen.url) : null;
   const home = typeof seen?.url === 'string' ? repoName(seen.url) : null;
   if (!base || !host || !home) return unread;
+  // The pull request gh found must be the one the merge names, on its host, in its repository, by its number.
+  const at = typeof seen.url === 'string' ? pullUrl(seen.url) : null;
+  if (destination && (!at || at.host !== destination.host || `${at.owner}/${at.name}`.toLowerCase() !== destination.repo || at.number !== destination.number)) {
+    return { ...none, route: ` A judge's verdict cannot stand for this head: gh found ${seen.url}, not the pull request the merge names, https://${destination.host}/${destination.repo}/pull/${destination.number}.` };
+  }
   const rest = Math.floor(deadline - now());
   const prefix = rest > 0 ? knownPrefix(project.root, { timeout: Math.min(READ_TIMEOUT_MS, rest) }) : null;
   if (prefix === null) return unread;
@@ -483,6 +488,12 @@ function readWaiver({ project, state, pr, head, named = false, repo = null, view
   const gate = waiverGate({ project, forge: reads, repo: home, host, base, prefix, localSolo, memo, policies });
   if (gate.reason === 'unread') return unread;
   if (!gate.on) return none;
+  // A session no Human attends merges only a pull request it names with its host and repository, so a verdict stands
+  // only for that one: gh resolves a bare owner/name on whichever host it is signed in to, and the reads above may have
+  // gone there. Nothing is allowed, and the hint names no host from them.
+  if (unattended && !destination) {
+    return { ...none, route: ` A judge's verdict stands only for a merge that names its host and repository in its own words: merge with \`${mergeHint({ pr, head })}\`.` };
+  }
   // A verdict never stands in for the review bot, and never lifts what else stopped the review or a sign-off the Human
   // owes: each is read before the verdict, so the denial says why none can stand. The sign-off store and the run's
   // ledger and records are read only with time left in the hook.

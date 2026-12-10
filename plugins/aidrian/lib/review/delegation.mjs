@@ -31,7 +31,7 @@ import { forgeFor } from '../forges/index.mjs';
 import { isObject } from '../fs.mjs';
 import { runGit } from '../git.mjs';
 import { sessionIdentity } from '../hosts/index.mjs';
-import { givenRepo, namesChange, repoName } from '../remotes.mjs';
+import { givenRepo, hostOf, mergeHint, namesChange, repoName } from '../remotes.mjs';
 import { prNumber } from '../review-gate.mjs';
 import { isFindingId, noHigher, RESIDUAL_CAP, severityOf } from './findings.mjs';
 import { CAPPED, heldMessage, mergePending, openCount, owed, publishState, readLocalState, readRecord, sameCommit, SHA_REF, writeLocalState } from './state.mjs';
@@ -307,7 +307,8 @@ export async function runDelegate(args, project, config, deps = {}) {
     const io = { comments: () => comments, post: (body) => forge.postComment(repo, pr, body), edit: (id, body) => forge.editComment(repo, id, body), viewer: () => forge.viewer() };
     summaryError = publishState(state, io, 'delegation recorded', postContext({ forge, repo, n: pr, project, configs: [committed, config], env }));
   }
-  const next = `merge with \`gh pr merge ${pr} --repo ${repoName(repo) ?? repo} --match-head-commit ${current}\`: the merge guard takes this answer only for a merge that names that head, while every open finding stays low`;
+  const host = typeof view?.url === 'string' ? hostOf(view.url) : null;
+  const next = `merge with \`${mergeHint({ where: `${host ?? '<host>'}/${repoName(repo) ?? repo}`, pr, head: current })}\`: the merge guard takes this answer only for a merge that names that head, while every open finding stays low`;
   const delegation = { head: entry.head, kind: entry.kind, answer: entry.answer, issue: entry.issue, url: entry.url };
   console.log(JSON.stringify({ status: 'recorded', pr, delegation, next, ...(summaryError ? { summary_error: summaryError } : {}) }, null, 2));
   return 0;

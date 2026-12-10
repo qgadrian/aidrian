@@ -20,7 +20,7 @@ import { createHash } from 'node:crypto';
 
 import { pluginRepository } from '../config-version.mjs';
 import { entryKind, FILE_MODES, treeLookup } from '../pr-auto-merge-docs.mjs';
-import { readRun } from '../project-run.mjs';
+import { pinnedRepository, readRun } from '../project-run.mjs';
 import { normalizeRemote, repositoryStateDir } from '../project.mjs';
 import { repoName } from '../remotes.mjs';
 import { driverAfter, runDriver } from '../run-driver.mjs';
@@ -141,6 +141,30 @@ export function isPluginTarget({ host, repo }, repository = pluginRepository()) 
 // one so, since a plain entry would publish its name. The hash hides a name nobody guesses, not one a reader can.
 export function projectHash(host, repo) {
   return `sha256:${createHash('sha256').update(`${String(host).toLowerCase()}/${String(repo).toLowerCase()}`).digest('hex')}`;
+}
+
+// The hashed `fromProjects` entry for `project`'s repository, as a project run started there pins it (project-run.mjs
+// pinnedRepository, from origin's URL as git config holds it) and driverSource reads it back: `aidrian pr project-hash`.
+// Null when origin names no repository on a forge.
+export function projectEntry(project) {
+  const pinned = pinnedRepository(project);
+  const repo = pinned ? repoName(`${pinned.owner}/${pinned.name}`) : null;
+  return repo === null ? null : projectHash(pinned.host, repo);
+}
+
+// `aidrian pr project-hash`: prints projectEntry for the project at `cwd`, exit 0, or why it cannot, exit 1.
+export function runProjectHash(args, project) {
+  if (args.length) {
+    console.error('usage: aidrian pr project-hash\n\nproject-hash takes no arguments: it prints the entry for the checkout it runs in');
+    return 1;
+  }
+  const entry = projectEntry(project);
+  if (entry === null) {
+    console.error('aidrian pr project-hash: origin names no repository on a forge here, so a project run could not start in this checkout and no entry lists it');
+    return 1;
+  }
+  console.log(entry);
+  return 0;
 }
 
 // Whether a `fromProjects` entry `each` lists the run's repository `source` ({ host, repo }, driverSource's): a hashed

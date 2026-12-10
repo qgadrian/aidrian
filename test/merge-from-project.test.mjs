@@ -2,7 +2,7 @@ import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -12,7 +12,7 @@ import { recordPath } from '../plugins/aidrian/lib/feedback-record.mjs';
 import { pathsProblem, runAutoMerge } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { projectAt, repositoryStateDir } from '../plugins/aidrian/lib/project.mjs';
 import { repoName } from '../plugins/aidrian/lib/remotes.mjs';
-import { fromProject, fromProjectsProblem, isPluginTarget, policyLinkProblem, projectHash } from '../plugins/aidrian/lib/review/from-projects.mjs';
+import { fromProject, fromProjectsProblem, isPluginTarget, policyLinkProblem, projectEntry, projectHash } from '../plugins/aidrian/lib/review/from-projects.mjs';
 import { ONLY_NON_BEHAVIOUR } from '../plugins/aidrian/lib/review/plan.mjs';
 import { mergeQueueProblem, signoffFolder } from '../plugins/aidrian/lib/review/merge-trust.mjs';
 import { emptyState, foreignRecords, recordFile, recordFolders, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
@@ -654,4 +654,21 @@ test('a repository lists a project run`s repository by the hash of its lower-cas
   }
   // A base that lists it by hash, while the default branch does not, grants nothing.
   assert.match(fromProjectsProblem(policies([], [hashed]), 'release', from) ?? '', /in github\.autoMerge\.fromProjects on main, by name/u);
+});
+
+test('aidrian pr project-hash prints the entry a project run started in the checkout is matched by, from origin as git holds it', (t) => {
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-project-hash-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  execFileSync('git', ['init', '-q', root]);
+  const config = path.join(root, '.git', 'config');
+  const base = readFileSync(config, 'utf8');
+  // No origin: no entry.
+  assert.equal(projectEntry({ root }), null);
+  const hashed = projectHash('github.com', 'acme/widgets');
+  // Any spelling of origin that pins github.com/acme/widgets gives its entry: case, the scp form, credentials, a port,
+  // and GitHub's ssh host alias, as the run's ledger pins it (project-run.mjs pinnedRepository).
+  for (const url of ['git@GitHub.com:Acme/Widgets.git', 'https://user:secret@github.com/acme/widgets/', 'ssh://git@ssh.github.com:443/acme/widgets.git']) {
+    writeFileSync(config, `${base}[remote "origin"]\n\turl = ${url}\n`);
+    assert.equal(projectEntry({ root }), hashed, url);
+  }
 });

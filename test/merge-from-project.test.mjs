@@ -315,10 +315,20 @@ test('a merge takes its number, repository, and host from one read of its pull r
     `gh pr merge https://github.com/acme/notes/pull/7 -R github.com/acme/n%6Ftes ${named}`]) assert.equal(read(command).unreadable, true, command);
   assert.equal(read(`gh pr merge fix/pull/7 ${named}`).pr, null, 'a branch gh looks up');
   // gh takes a URL's hostname with no port and a lowercase `www.` dropped: so does the guard, and those match the host.
-  for (const command of [`gh pr merge https://github.com:443/acme/notes/pull/7 ${named}`, `gh pr merge https://www.github.com/acme/notes/pull/7 ${named}`,
-    `gh pr merge 7 -R https://www.github.com:443/acme/notes ${named}`]) {
+  for (const command of [`gh pr merge https://github.com:443/acme/notes/pull/7 ${named}`, `gh pr merge https://www.github.com/acme/notes/pull/7 ${named}`]) {
     const merge = read(command);
-    assert.deepEqual([merge.pr, merge.repo, merge.hosts, merge.unreadable], [7, command.includes(' -R ') ? 'https://www.github.com:443/acme/notes' : 'acme/notes', ['github.com'], false], command);
+    assert.deepEqual([merge.pr, merge.repo, merge.hosts, merge.unreadable], [7, 'acme/notes', ['github.com'], false], command);
+  }
+  // A selector's host gh may rewrite once or twice is refused, not guessed: upper case, a port, or `www.` in any case.
+  for (const command of [`gh pr merge 7 -R https://WWW.github.com/acme/notes ${named}`, `gh pr merge 7 -R https://Www.Github.com/acme/notes ${named}`,
+    `gh pr merge 7 -R https://github.com:443/acme/notes ${named}`, `gh pr merge 7 -R https://www.github.com:443/acme/notes ${named}`,
+    `GH_REPO=WWW.github.com/acme/notes gh pr merge 7 ${named}`, `gh pr merge 7 -R GitHub.com/acme/notes ${named}`]) {
+    const merge = read(command);
+    assert.deepEqual([merge.unreadable, merge.hostUnread], [true, true], command);
+  }
+  for (const command of [`gh pr merge 7 -R https://github.com/acme/notes ${named}`, `GH_REPO=github.com/acme/notes gh pr merge 7 ${named}`]) {
+    const merge = read(command);
+    assert.deepEqual([merge.unreadable, merge.hosts], [false, ['github.com']], command);
   }
   // GH_REPO selects nothing beside a pull request URL, which gh resolves first: it is not read there.
   assert.equal(read(`GH_REPO=github.com/acme/n%6Ftes gh pr merge https://github.com/acme/notes/pull/7 ${named}`).unreadable, false);
@@ -327,7 +337,7 @@ test('a merge takes its number, repository, and host from one read of its pull r
   assert.match(judgeMerge({ project: null, ...read(`gh pr merge https://github.com/acme/n%6Ftes/pull/7 ${named}`), viewPr: () => assert.fail('no view'), startedAt: at, now: () => at }) ?? '', /could not read which one/u);
 });
 
-test('a judge`s verdict stands only for the pull request the merge names, read on its host', () => {
+test('a judge`s verdict stands only for the pull request the merge names, read on its host', (t) => {
   const state = emptyState(7, 'acme/notes');
   state.outcome = { status: 'round_limit', head: HEAD, at: '2026-11-18T09:00:00.000Z' };
   const project = { localUnattendedWaiver: 'on', root: '/nowhere' };
@@ -341,10 +351,17 @@ test('a judge`s verdict stands only for the pull request the merge names, read o
   assert.match(other.route, /A judge's verdict cannot stand for this head: gh found https:\/\/ghe\.example\.com\/acme\/notes\/pull\/7, not the pull request the merge names, https:\/\/github\.com\/acme\/notes\/pull\/7\./u);
   assert.equal(other.allow, false);
   assert.deepEqual(asked, ['github.com/acme/notes'], 'read with the host in --repo');
-  // gh's view may give the host as a URL with a port or a `www.`: read as gh reads it, it is the same pull request.
+  // gh's view may give the host as a URL with a port or a `www.`: read as gh reads it, it is the same pull request, and
+  // the review trail is read on that host. A checkout of its own gives the project's folder; the trail read then fails.
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-waiver-host-')));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  execFileSync('git', ['init', '-q', dir]);
+  const trailHosts = [];
+  const reaching = (url) => () => ({ ...forge(url)(), reviewTrail: (name, n, given) => (trailHosts.push([name, n, given?.host]), assert.fail('trail down')) });
   for (const url of ['https://www.github.com/acme/notes/pull/7', 'https://github.com:443/acme/notes/pull/7']) {
-    assert.doesNotMatch(waive({ unattended: true, destination, forge: forge(url) }).route ?? '', /gh found/u, url);
+    assert.doesNotMatch(waive({ project: { ...project, root: dir }, unattended: true, destination, forge: reaching(url) }).route ?? '', /gh found/u, url);
   }
+  assert.deepEqual(trailHosts, [['acme/notes', 7, 'github.com'], ['acme/notes', 7, 'github.com']], 'the trail is read on gh\'s host');
   assert.match(waive({ destination, forge: forge('https://github.com/acme/notes/pull/8') }).route, /gh found https:\/\/github\.com\/acme\/notes\/pull\/8, not the pull request the merge names/u, 'another number');
 });
 

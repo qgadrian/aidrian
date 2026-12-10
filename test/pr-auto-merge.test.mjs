@@ -1761,6 +1761,10 @@ test('closes: an issue session\'s pull request that closes only its own issue go
     passes(result, JSON.stringify(given, (k, v) => (v instanceof Set ? [...v] : v)));
     assert.deepEqual(result.calls.filter((call) => ['pull', 'changeCommits'].includes(call[0])).map((call) => call[0]), ['pull', 'changeCommits']);
   }
+  // Merge trust takes no policy of a base the trail says a retarget moved the pull request from.
+  const moved = closing(t, { trail: { base: 'release' } });
+  assert.deepEqual([moved.code, moved.reason], [1, 'team'], moved.why);
+  assert.match(moved.why, /the review trail reads its base as release, not main/u);
 });
 
 test('closes: a title, body, or commit that closes, or a title that names, another issue of a known team is off (closes), before merge trust', (t) => {

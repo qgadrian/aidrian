@@ -97,13 +97,16 @@ export function pullUrl(text) {
   return { host: urlHost(match[1]), owner: match[2], name: match[3], number: Number(match[4]) };
 }
 
-// The repository a gh selector names, `-R` or GH_REPO, { host, owner, name }, or null unless it is in a form gh and the
-// merge guard read alike: `OWNER/NAME`, `HOST/OWNER/NAME`, or `https://HOST/OWNER/NAME` with an optional trailing slash,
-// each name as GitHub allows it. Its host is null when it names none, a URL's as gh takes it (urlHost), and any other
-// lower-cased with a leading lowercase `www.` dropped.
+// A selector's host gh may rewrite, once or twice (its URL read, then its repository's): any upper-case letter, a
+// port, or a `www.` prefix in any case. Such a spelling is refused rather than its rewrite guessed.
+const reshapedHost = (host) => /[A-Z:]/u.test(host) || /^www\./iu.test(host);
+
+// The repository a gh selector names, `-R` or GH_REPO, { host, owner, name }, its host null when it names none, or null
+// unless it is in a form gh and the merge guard read alike: `OWNER/NAME`, `HOST/OWNER/NAME`, or `https://HOST/OWNER/NAME`
+// with an optional trailing slash, each name as GitHub allows it, and a host in lower case with no port and no `www.`.
 export function repoSelector(text) {
   const match = typeof text === 'string' ? SELECTOR.exec(text) : null;
   if (!match) return null;
-  const [host, owner, name] = match[2] ? [urlHost(match[1]), match[2], match[3]] : [match[4] ? match[4].replace(/^www\./u, '').toLowerCase() : null, match[5], match[6]];
-  return dotted(owner, name) ? null : { host, owner, name };
+  const [host, owner, name] = match[2] ? [match[1], match[2], match[3]] : [match[4] ?? null, match[5], match[6]];
+  return dotted(owner, name) || (host !== null && reshapedHost(host)) ? null : { host, owner, name };
 }

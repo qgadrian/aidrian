@@ -260,14 +260,29 @@ has more than one run, since two files may share a name; a run no list names is 
 
 ### A hashed fromProjects entry
 
-Run this in a checkout of the repository to list, the one whose project runs merge here. It reads that checkout's `origin`, the remote a project run pins, and asks GitHub for its name as GitHub spells it, so it never takes a `GH_REPO` or `GH_HOST` override, and it prints nothing when the lookup fails:
+Run this in the main checkout of the repository to list, the one whose project runs merge here.
+It reads that checkout's `origin` URL, the one a project run pins, with git alone.
+So no credentials in the URL leave the machine, and no `GH_REPO` override applies.
+It keeps the URL's host, with `ssh.github.com` read as `github.com`, and its last two path parts, lower-cased, as the route does.
+It prints nothing unless the hash succeeded:
 
 ```sh
-url=$(git remote get-url origin) &&
-  repo=$(env -u GH_REPO -u GH_HOST gh repo view "$url" --json url -q .url) &&
-  [ -n "$repo" ] &&
-  printf 'sha256:%s\n' "$(printf %s "${repo#https://}" | tr '[:upper:]' '[:lower:]' | shasum -a 256 | cut -d' ' -f1)"
+id=$(git config --get remote.origin.url | sed -E -e 's#^[A-Za-z][A-Za-z0-9+.-]*://([^@/]*@)?([^/:]+)(:[0-9]+)?/#\2/#' -e 's#^([^@/:]*@)?([^/:]+):#\2/#' -e 's#(\.git)?/*$##' | tr '[:upper:]' '[:lower:]' | sed 's#^ssh\.github\.com/#github.com/#' | awk -F/ 'NF>=3 {print $1"/"$(NF-1)"/"$NF}') &&
+  [ -n "$id" ] &&
+  hash=$(printf %s "$id" | shasum -a 256 | cut -d' ' -f1) &&
+  [ ${#hash} -eq 64 ] &&
+  printf 'sha256:%s\n' "$hash"
 ```
+
+The route's refusal names the hash it looked for, which is the one to list whenever the two differ.
+
+The hash keeps the name off the list only while no other public text names it.
+Before the change that adds the entry, add the listed repository's name to this repository's git-ignored
+[`.banned-terms.local`](#public-text), so the public-text rule refuses a post that names it.
+Then keep the name out of that change's commit message, title, body, and review comments: GitHub keeps their edit history.
+Whoever approves the change cannot read the name from the hash.
+So they run the commands above in their own checkout of the repository the change is meant to list.
+They merge only when the hash they get is the one the change adds.
 
 ### Changed defaults
 

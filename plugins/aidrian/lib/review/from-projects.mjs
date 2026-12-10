@@ -19,6 +19,8 @@
 import { createHash } from 'node:crypto';
 
 import { pluginRepository } from '../config-version.mjs';
+import { remoteIdentity } from '../forges/identity.mjs';
+import { runGit } from '../git.mjs';
 import { entryKind, FILE_MODES, treeLookup } from '../pr-auto-merge-docs.mjs';
 import { pinnedRepository, readRun } from '../project-run.mjs';
 import { normalizeRemote, repositoryStateDir } from '../project.mjs';
@@ -145,8 +147,12 @@ export function projectHash(host, repo) {
 
 // The hashed `fromProjects` entry for `project`'s repository, as a project run started there pins it (project-run.mjs
 // pinnedRepository, from origin's URL as git config holds it) and driverSource reads it back: `aidrian pr project-hash`.
-// Null when origin names no repository on a forge.
+// Null outside a git checkout, when the checkout's own config sets no origin, since a URL from the user's or the
+// environment's config is no checkout's origin, and when origin is no network remote, such as a folder on disk, whose
+// path pinnedRepository would read as an `owner/name` on github.com.
 export function projectEntry(project) {
+  const origin = runGit(['config', '--local', '--get', 'remote.origin.url'], project.root);
+  if (origin.status !== 0 || remoteIdentity(origin.stdout.trim()) === null) return null;
   const pinned = pinnedRepository(project);
   const repo = pinned ? repoName(`${pinned.owner}/${pinned.name}`) : null;
   return repo === null ? null : projectHash(pinned.host, repo);
@@ -160,7 +166,7 @@ export function runProjectHash(args, project) {
   }
   const entry = projectEntry(project);
   if (entry === null) {
-    console.error('aidrian pr project-hash: origin names no repository on a forge here, so a project run could not start in this checkout and no entry lists it');
+    console.error('aidrian pr project-hash: this folder is no git checkout whose own config sets origin to a repository on a forge, so no entry lists it; run it in the main checkout of the repository to list');
     return 1;
   }
   console.log(entry);

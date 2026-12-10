@@ -269,7 +269,7 @@ The hash keeps the name off the list only while no other public text names it.
 Before the change that adds the entry, add the listed repository's name to this repository's git-ignored
 [`.banned-terms.local`](#public-text).
 The public-text rule then refuses the `gh pr` and `gh issue` posts it reads that name it, on this machine only.
-It reads no review submitted another way, such as in GitHub's web page, and no other machine's posts.
+It reads no review, whether sent with `gh pr review` or in GitHub's web page, and no other machine's posts.
 So keep the name out of that change's commit message, title, body, and every review comment by hand too: GitHub keeps their edit history.
 Whoever approves the change cannot read the name from the hash.
 So they run `aidrian pr project-hash` in their own checkout of the repository the change is meant to list.

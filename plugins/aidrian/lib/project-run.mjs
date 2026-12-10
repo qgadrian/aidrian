@@ -357,7 +357,12 @@ function storeProblem(project, config, state) {
 // The repository `project` is in, as the forge names it from its origin remote: { host, owner, name }, or null.
 export function pinnedRepository(project) {
   const { status, stdout } = runGit(['config', '--get', 'remote.origin.url'], project.root);
-  const identity = status === 0 ? repoIdentity(stdout.trim()) : null;
+  return status === 0 ? pinnedOf(stdout) : null;
+}
+
+// The repository the origin URL `url` pins, as pinnedRepository reads it: { host, owner, name }, or null.
+export function pinnedOf(url) {
+  const identity = repoIdentity(String(url).trim());
   if (!identity) return null;
   const parts = identity.path.split('/');
   const name = parts.pop();

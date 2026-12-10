@@ -129,10 +129,17 @@ test('github.autoMerge: strategy is null, "squash", "merge", or "rebase"; a team
     '.aidrian/config.json: "github.autoMerge.deleteBranch" must be true or false',
     '.aidrian/config.json: "github.autoMerge.includeGuardedPaths" must be true or false',
     '.aidrian/config.json: "github.autoMerge.includePolicyFiles" must be true or false',
-    '.aidrian/config.json: "github.autoMerge.fromProjects" must be a list of repositories, each "owner/name"',
+    '.aidrian/config.json: "github.autoMerge.fromProjects" must be a list of repositories, each "owner/name", or "sha256:" and the 64 lower-case hex digits of the SHA-256 of its lower-cased "host/owner/name"',
   ]);
-  const listed = loadConfig(project(t, { version: 1, github: { autoMerge: { fromProjects: ['acme/widgets', 'Acme/Notes.js'] } } }));
-  assert.deepEqual([listed.errors, listed.config.github.autoMerge.fromProjects], [[], ['acme/widgets', 'Acme/Notes.js']]);
+  // A hashed entry is `sha256:` and exactly 64 lower-case hex digits; any other is a config error.
+  for (const malformed of [`sha256:${'A'.repeat(64)}`, `sha256:${'a'.repeat(63)}`, `sha256:${'a'.repeat(65)}`, `SHA256:${'a'.repeat(64)}`, 'sha256:', `sha256:${'g'.repeat(64)}`]) {
+    const one = loadConfig(project(t, { version: 1, github: { autoMerge: { fromProjects: [malformed] } } }));
+    assert.equal(one.errors.length, 1, malformed);
+    assert.match(one.errors[0], /"github\.autoMerge\.fromProjects" must be a list of repositories/u, malformed);
+  }
+  const hashed = `sha256:${'0f'.repeat(32)}`;
+  const listed = loadConfig(project(t, { version: 1, github: { autoMerge: { fromProjects: ['acme/widgets', 'Acme/Notes.js', hashed] } } }));
+  assert.deepEqual([listed.errors, listed.config.github.autoMerge.fromProjects], [[], ['acme/widgets', 'Acme/Notes.js', hashed]]);
   assert.deepEqual(bad.config.github.autoMerge, DEFAULTS.github.autoMerge);
 });
 

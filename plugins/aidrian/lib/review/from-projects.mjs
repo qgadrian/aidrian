@@ -19,8 +19,10 @@
 import { createHash } from 'node:crypto';
 
 import { pluginRepository } from '../config-version.mjs';
+import { remoteIdentity } from '../forges/index.mjs';
+import { runGit, withoutLocation } from '../git.mjs';
 import { entryKind, FILE_MODES, treeLookup } from '../pr-auto-merge-docs.mjs';
-import { readRun } from '../project-run.mjs';
+import { pinnedOf, readRun } from '../project-run.mjs';
 import { normalizeRemote, repositoryStateDir } from '../project.mjs';
 import { repoName } from '../remotes.mjs';
 import { driverAfter, runDriver } from '../run-driver.mjs';
@@ -136,17 +138,71 @@ export function isPluginTarget({ host, repo }, repository = pluginRepository()) 
   return named !== null && named === repoName(repo) && normalizeRemote(repository).split('/')[0] === String(host).toLowerCase();
 }
 
+// The `github.autoMerge.fromProjects` entry that lists repository `repo` (`owner/name`) on `host` without its name:
+// `sha256:` and the SHA-256, in lower-case hex, of its lower-cased `host/owner/name`. A public repository lists a private
+// one so, since a plain entry would publish its name. The hash hides a name nobody guesses, not one a reader can.
+export function projectHash(host, repo) {
+  return `sha256:${createHash('sha256').update(`${String(host).toLowerCase()}/${String(repo).toLowerCase()}`).digest('hex')}`;
+}
+
+// The hashed `fromProjects` entry for the repository of the checkout at `cwd`, as a project run started there pins it (project-run.mjs
+// pinnedRepository, from origin's URL as git config holds it) and driverSource reads it back: `aidrian pr project-hash`.
+// It hashes the value pinnedRepository reads, the effective one across git's config scopes, includes followed, and only
+// when that value comes from the checkout's own config: null outside a working tree, such as in a `.git` folder or a
+// bare repository, when the user's, the system's, or the environment's config sets or overrides origin, since that is
+// no checkout's origin, and when origin is no network remote, such as a folder on disk, whose path pinnedOf would read
+// as an `owner/name` on github.com. The checkout's own config is its `.git/config` and, with worktree config on, its
+// `config.worktree`. Both reads are of the folder `cwd` alone, with git's location variables such as GIT_DIR dropped
+// from `env`, as `aidrian project` drops them, so no variable points them at another repository.
+export function projectEntry(cwd, env = process.env) {
+  const options = { env: withoutLocation(env) };
+  // A linked worktree may hold an origin of its own, in its config.worktree, which a run started there refuses when it
+  // differs from the main checkout's: only the main checkout, whose git folder is the common one, answers.
+  const tree = runGit(['rev-parse', '--path-format=absolute', '--is-inside-work-tree', '--git-dir', '--git-common-dir'], cwd, options);
+  const [inside, gitDir, commonDir] = tree.status === 0 ? tree.stdout.split('\n') : [];
+  if (inside !== 'true' || !gitDir || gitDir !== commonDir) return null;
+  const origin = runGit(['config', '--show-scope', '--get', 'remote.origin.url'], cwd, options);
+  // `<scope>\t<value>\n`: the value may hold a tab of its own, so the scope ends at the first one.
+  const line = origin.status === 0 ? origin.stdout.replace(/\n$/u, '') : '';
+  const tab = line.indexOf('\t');
+  const [scope, url] = tab < 0 ? [null, null] : [line.slice(0, tab), line.slice(tab + 1)];
+  if (!['local', 'worktree'].includes(scope) || remoteIdentity(url) === null) return null;
+  const pinned = pinnedOf(url);
+  const repo = pinned ? repoName(`${pinned.owner}/${pinned.name}`) : null;
+  return repo === null ? null : projectHash(pinned.host, repo);
+}
+
+// `aidrian pr project-hash`: prints projectEntry for the folder `cwd`, exit 0, or why it cannot, exit 1.
+export function runProjectHash(args, cwd = process.cwd(), env = process.env) {
+  if (args.length) {
+    console.error('usage: aidrian pr project-hash\n\nproject-hash takes no arguments: it prints the entry for the checkout it runs in');
+    return 1;
+  }
+  const entry = projectEntry(cwd, env);
+  if (entry === null) {
+    console.error('aidrian pr project-hash: this folder is no main checkout whose own config sets origin to a repository on a forge, so no entry lists it; run it in the main checkout of the repository to list, not a linked worktree');
+    return 1;
+  }
+  console.log(entry);
+  return 0;
+}
+
+// Whether a `fromProjects` entry `each` lists the run's repository `source` ({ host, repo }, driverSource's): a hashed
+// entry by projectHash of its host and name, a plain one by its `owner/name`, on B's host, which fromProjectsProblem
+// has already held to the run's.
+const listsSource = (each, source) => (typeof each === 'string' && each.startsWith('sha256:') ? each === projectHash(source.host, source.repo) : repoName(each) === source.repo);
+
 // Why B's team, read from the forge as `policies` (pr-auto-merge.mjs branchPolicies or trailPolicies), does not let the
 // project runs of `from.source` merge in it, or null: B on another host than A, A missing from
-// `github.autoMerge.fromProjects` on the default branch or on the base `base` (null: the default branch), or a
-// `state.dir` on the default branch, which moves B's records out of the folder the route reads.
+// `github.autoMerge.fromProjects` on the default branch or on the base `base` (null: the default branch), by name or by
+// its hash (projectHash), or a `state.dir` on the default branch, which moves B's records out of the folder the route reads.
 export function fromProjectsProblem({ main, policy, basePolicy }, base, from) {
   const { source, repo, host } = from;
   if (host !== source.host) return `it is a pull request of ${host}, and this project run's repository ${source.repo} is on ${source.host}: a merge from another project stays on its run's host`;
   const lists = (config) => (Array.isArray(config?.github?.autoMerge?.fromProjects) ? config.github.autoMerge.fromProjects : []);
-  const missing = [...new Set([[main, policy], [base ?? main, basePolicy]].filter(([, config]) => !lists(config).some((each) => repoName(each) === source.repo)).map(([name]) => name))];
+  const missing = [...new Set([[main, policy], [base ?? main, basePolicy]].filter(([, config]) => !lists(config).some((each) => listsSource(each, source))).map(([name]) => name))];
   if (missing.length) {
-    return `${repo} does not list ${source.repo} in github.autoMerge.fromProjects on ${missing.join(' and ')}, so this project run of ${source.repo} may not merge in it; only that list, on ${repo}'s own branches, grants it`;
+    return `${repo} does not list ${source.repo} in github.autoMerge.fromProjects on ${missing.join(' and ')}, by name or as ${projectHash(source.host, source.repo)}, so this project run of ${source.repo} may not merge in it; only that list, on ${repo}'s own branches, grants it`;
   }
   if (policy?.state?.dir) return `${repo} sets state.dir on ${main}, so this machine's review record of it is not in the state folder its name gives, and a merge from another project reads it nowhere else`;
   return null;

@@ -12,7 +12,7 @@ import { recordPath } from '../plugins/aidrian/lib/feedback-record.mjs';
 import { pathsProblem, runAutoMerge } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { projectAt, repositoryStateDir } from '../plugins/aidrian/lib/project.mjs';
 import { repoName } from '../plugins/aidrian/lib/remotes.mjs';
-import { fromProject, isPluginTarget, policyLinkProblem } from '../plugins/aidrian/lib/review/from-projects.mjs';
+import { fromProject, fromProjectsProblem, isPluginTarget, policyLinkProblem, projectHash } from '../plugins/aidrian/lib/review/from-projects.mjs';
 import { ONLY_NON_BEHAVIOUR } from '../plugins/aidrian/lib/review/plan.mjs';
 import { mergeQueueProblem, signoffFolder } from '../plugins/aidrian/lib/review/merge-trust.mjs';
 import { emptyState, foreignRecords, recordFile, recordFolders, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
@@ -633,4 +633,25 @@ test('the gate takes the route only when the session`s hold names the run`s main
   assert.match(former.result.why, /it is a pull request of acme\/notes on github\.com, while this session works in acme\/widgets on github\.com/u);
   const issue = gate(t, ok, { source: () => null, held: { root: ok.a.dir, project: 'launch', issue: 'ENG-1' } });
   assert.deepEqual([issue.code, issue.result.reason], [1, 'team']);
+});
+
+test('a repository lists a project run`s repository by the hash of its lower-cased host and name, and no other hash grants it', () => {
+  const sha = (text) => `sha256:${createHash('sha256').update(text).digest('hex')}`;
+  assert.equal(projectHash('github.com', 'acme/widgets'), sha('github.com/acme/widgets'));
+  assert.equal(projectHash('GitHub.com', 'Acme/Widgets'), projectHash('github.com', 'acme/widgets'), 'case never changes the hash');
+  const from = { source: { host: 'github.com', repo: 'acme/widgets' }, repo: 'acme/notes', host: 'github.com' };
+  const policies = (main, base = main) => ({ main: 'main', policy: teamOf({ fromProjects: main }), basePolicy: teamOf({ fromProjects: base }) });
+  const hashed = projectHash('github.com', 'acme/widgets');
+  // Listed only by its hash on both branches, the route is granted, beside other entries of either form too.
+  assert.equal(fromProjectsProblem(policies([hashed]), null, from), null);
+  assert.equal(fromProjectsProblem(policies(['acme/other', projectHash('github.com', 'acme/other'), hashed]), 'release', from), null);
+  // The hash of another repository, of the run's name on another host, of its name with no host, or in another spelling
+  // grants nothing, and the refusal names the hash the run's repository is listed by.
+  for (const other of [projectHash('github.com', 'acme/other'), projectHash('ghe.example.com', 'acme/widgets'), sha('acme/widgets'), hashed.toUpperCase(), hashed.slice('sha256:'.length)]) {
+    const problem = fromProjectsProblem(policies([other]), null, from) ?? '';
+    assert.match(problem, /^acme\/notes does not list acme\/widgets in github\.autoMerge\.fromProjects on main, by name or as sha256:[0-9a-f]{64}, so\b/u, other);
+    assert.ok(problem.includes(hashed), other);
+  }
+  // A base that lists it by hash, while the default branch does not, grants nothing.
+  assert.match(fromProjectsProblem(policies([], [hashed]), 'release', from) ?? '', /in github\.autoMerge\.fromProjects on main, by name/u);
 });

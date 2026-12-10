@@ -1226,6 +1226,7 @@ test('aidrian pr prints its usage for an unknown action, and await-review report
     '               [--source bot [--round N]]',
     '       aidrian pr disposition --manifest FILE',
     '       aidrian pr disposition --vocab',
+    '       aidrian pr project-hash',
     '       aidrian pr product-feedback status PR [--json]',
     '       aidrian pr product-feedback record PR [--report FILE] [--items FILE]',
     '               [--none-found --read-by product-manager]',

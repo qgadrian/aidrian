@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "requires": { "aidrian": "0.73.1" },
+  "requires": { "aidrian": "0.103.0" },
   "names": { "human": "the Human", "ai": "Aidrian" },
   "git": {
     "defaultBranch": "main",
@@ -16,7 +16,7 @@
       "Check (Node 26)",
       "Conventional Commit title"
     ],
-    "autoMerge": { "allow": true, "strategy": "squash", "deleteBranch": true, "includeGuardedPaths": true }
+    "autoMerge": { "allow": true, "strategy": "squash", "deleteBranch": true, "includeGuardedPaths": true, "fromProjects": ["sha256:8241788784462aff1032e9a363ff71fff1b18a153465577d47b779c4ebf68663"] }
   },
   "review": { "engine": "codex-local", "record": "local" },
   "session": { "handoff": { "mode": "auto", "maxChain": "unlimited" } },

@@ -19,10 +19,10 @@
 import { createHash } from 'node:crypto';
 
 import { pluginRepository } from '../config-version.mjs';
-import { remoteIdentity } from '../forges/identity.mjs';
+import { remoteIdentity } from '../forges/index.mjs';
 import { runGit } from '../git.mjs';
 import { entryKind, FILE_MODES, treeLookup } from '../pr-auto-merge-docs.mjs';
-import { pinnedRepository, readRun } from '../project-run.mjs';
+import { pinnedOf, readRun } from '../project-run.mjs';
 import { normalizeRemote, repositoryStateDir } from '../project.mjs';
 import { repoName } from '../remotes.mjs';
 import { driverAfter, runDriver } from '../run-driver.mjs';
@@ -147,13 +147,18 @@ export function projectHash(host, repo) {
 
 // The hashed `fromProjects` entry for `project`'s repository, as a project run started there pins it (project-run.mjs
 // pinnedRepository, from origin's URL as git config holds it) and driverSource reads it back: `aidrian pr project-hash`.
-// Null outside a git checkout, when the checkout's own config sets no origin, since a URL from the user's or the
-// environment's config is no checkout's origin, and when origin is no network remote, such as a folder on disk, whose
-// path pinnedRepository would read as an `owner/name` on github.com.
+// It hashes the value pinnedRepository reads, the effective one across git's config scopes, includes followed, and only
+// when that value comes from the checkout's own config: null outside a working tree, such as in a `.git` folder or a
+// bare repository, when the user's, the system's, or the environment's config sets or overrides origin, since that is
+// no checkout's origin, and when origin is no network remote, such as a folder on disk, whose path pinnedOf would read
+// as an `owner/name` on github.com.
 export function projectEntry(project) {
-  const origin = runGit(['config', '--local', '--get', 'remote.origin.url'], project.root);
-  if (origin.status !== 0 || remoteIdentity(origin.stdout.trim()) === null) return null;
-  const pinned = pinnedRepository(project);
+  const tree = runGit(['rev-parse', '--is-inside-work-tree'], project.root);
+  if (tree.status !== 0 || tree.stdout.trim() !== 'true') return null;
+  const origin = runGit(['config', '--show-scope', '--get', 'remote.origin.url'], project.root);
+  const [scope, url] = origin.status === 0 ? origin.stdout.replace(/\n$/u, '').split('\t') : [];
+  if (scope !== 'local' || remoteIdentity(url) === null) return null;
+  const pinned = pinnedOf(url);
   const repo = pinned ? repoName(`${pinned.owner}/${pinned.name}`) : null;
   return repo === null ? null : projectHash(pinned.host, repo);
 }

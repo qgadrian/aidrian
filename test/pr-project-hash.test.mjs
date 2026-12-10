@@ -1,6 +1,6 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -46,10 +46,25 @@ test('aidrian pr project-hash prints the entry of the repository origin pins, in
     assert.deepEqual([refused.status, refused.stdout], [1, ''], url);
     assert.match(refused.stderr, /^aidrian pr project-hash: this folder is no git checkout whose own config sets origin to a repository on a forge/u, url);
   }
-  // No origin in the checkout's own config, even with one in the environment's: no entry.
+  // An origin the environment's config sets, or overrides over the checkout's own, is no checkout's origin: no entry.
+  const env = (url) => ({ ...ENV, GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'remote.origin.url', GIT_CONFIG_VALUE_0: url });
   writeFileSync(config, base);
-  const env = { ...ENV, GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'remote.origin.url', GIT_CONFIG_VALUE_0: 'https://github.com/acme/notes.git' };
-  assert.deepEqual([(await cliCall(['pr', 'project-hash'], { cwd: root, env })).status, (await run()).status], [1, 1]);
+  for (const [local, override] of [[null, 'https://github.com/acme/notes.git'], ['https://github.com/acme/notes.git', 'https://github.com/acme/other.git'], ['https://github.com/acme/notes.git', 'acme/other.git']]) {
+    if (local) origin(local);
+    const overridden = await cliCall(['pr', 'project-hash'], { cwd: root, env: env(override) });
+    assert.deepEqual([overridden.status, overridden.stdout], [1, ''], `${local} ${override}`);
+  }
+  // No origin at all: no entry.
+  writeFileSync(config, base);
+  const none = await run();
+  assert.deepEqual([none.status, none.stdout], [1, '']);
+  // An origin the checkout's config includes from another file is the checkout's own, as a run pins it.
+  writeFileSync(path.join(root, '.git', 'origin.inc'), '[remote "origin"]\n\turl = https://github.com/acme/notes.git\n');
+  writeFileSync(config, `${base}[include]\n\tpath = origin.inc\n`);
+  assert.deepEqual(await run(), { status: 0, stdout: `${NOTES}\n`, stderr: '' }, 'an included origin');
+  // Inside the `.git` folder there is no working tree: no entry.
+  const inGit = await cliCall(['pr', 'project-hash'], { cwd: path.join(root, '.git'), env: ENV });
+  assert.deepEqual([inGit.status, inGit.stdout], [1, '']);
   // Arguments are refused.
   origin('https://github.com/acme/notes.git');
   const extra = await cliCall(['pr', 'project-hash', 'acme/notes'], { cwd: root, env: ENV });
@@ -64,4 +79,19 @@ test('aidrian pr project-hash prints nothing outside a git checkout, whatever or
   const env = { ...ENV, GIT_CEILING_DIRECTORIES: outside, GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'remote.origin.url', GIT_CONFIG_VALUE_0: 'https://github.com/acme/notes.git' };
   const result = await cliCall(['pr', 'project-hash'], { cwd: path.join(outside, 'sub'), env });
   assert.deepEqual([result.status, result.stdout], [1, '']);
+});
+
+// The one run of the shipped executable (docs/test-processes.md): its exit code and its streams, on success and refusal.
+test('bin/aidrian pr project-hash exits 0 with the entry alone on stdout, and 1 with nothing on stdout when it has none', (t) => {
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-project-hash-bin-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  execFileSync('git', ['init', '-q', root], { env: ENV });
+  const bin = path.join(import.meta.dirname, '..', 'plugins', 'aidrian', 'bin', 'aidrian');
+  const run = () => spawnSync(bin, ['pr', 'project-hash'], { cwd: root, env: ENV, encoding: 'utf8' });
+  const none = run();
+  assert.deepEqual([none.status, none.stdout], [1, '']);
+  assert.match(none.stderr, /^aidrian pr project-hash: /u);
+  writeFileSync(path.join(root, '.git', 'config'), `${readFileSync(path.join(root, '.git', 'config'), 'utf8')}[remote "origin"]\n\turl = git@github.com:acme/notes.git\n`);
+  const listed = run();
+  assert.deepEqual([listed.status, listed.stdout, listed.stderr], [0, `${NOTES}\n`, '']);
 });

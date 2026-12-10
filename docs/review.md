@@ -1856,16 +1856,25 @@ run's ledger, and the pull request's repository B. The merge guard and `aidrian 
 
 - the session is the run's driver, by its driver mark and by custody in the run's ledger now, and its run's main
   checkout is the one its hold names, in the guard and in the gate alike; an issue session, a driver that handed the
-  run over, a session with no run, and a session the Human attends get no route;
+  run over, a session with no run, and a session the Human attends get no route, and the gate refuses such a session
+  held to one repository a pull request of another, from that repository's checkout, as the guard refuses its merge;
+- the merge names B's host in its own words: by the pull request's address, by an `-R` that names the host, or by
+  `gh api --hostname`. A bare `-R owner/name` leaves the host to a `GH_HOST` the shell may set out of the guard's sight,
+  or to gh's default host, and the merge tool names none, so neither takes the route;
 - B is on A's host, and B's default branch and the pull request's base, read from GitHub, both list A in
   [`github.autoMerge.fromProjects`](config.md#auto-merge). The trust anchor is B's own config on the forge: nothing in A,
-  and no file a session of A writes, grants it, and a list on a feature base alone grants nothing;
+  and no file a session of A writes, grants it, and a list on a feature base alone grants nothing. Each file that
+  config was read from, the pointer and `config.json`, is a regular file on both branches, by its mode in that branch's
+  git tree, read one folder at a time, with no link above it: the forge's file read follows a link inside the
+  repository, so a config kept behind one would let a pull request change the list by a path the paths check does not hold;
 - B's default branch sets no `state.dir`, and this machine's review record of the pull request is in B's default state
   folder, `$XDG_STATE_HOME/aidrian/projects/<B's project id>/reviews/`, the folder a checkout of B at its repository's
   root keeps when its origin names B in lower case, or, when that folder holds no record of the pull request, as
   GitHub spells B, read from the pull request's address on the forge. The guard finds it from B's name alone, with no
   checkout, and never reads A's state folder for it: a record of B's pull request there, which a confined session of A
-  may write, counts for nothing, and no record in either of B's folders refuses the merge.
+  may write, counts for nothing, and no record in either of B's folders refuses the merge. A record file of the pull
+  request's number in both folders refuses it too, since an older finished review in one may stand beside a review still
+  owed in the other, and so does a record in the lower-case folder when GitHub's spelling of B cannot be read.
 
 Every other check of an unattended merge then runs against B, as for a merge in B itself: `github.autoMerge.allow` on
 both branches, B's required checks and every check of the exact head passed, the paths check with B's project at its
@@ -1873,6 +1882,8 @@ repository's root and B's policy files never lifted, whatever B's `includePolicy
 edits `fromProjects` merges only by the Human, the plugin's own release script and release workflow when B is the
 plugin's repository, even where B sets `includeGuardedPaths`, since both reach the release job's write token, the gh
 user's own pull request, no outsider's comment, no changes requested, the review bot's verdict on exactly the head,
+B's review record as `aidrian pr auto-merge` decides it, so a `none_needed` review stands only where B's
+`unreviewedPaths` lets it and an accepted residual above low waits for the Human, in the guard as in the gate,
 the Human's sign-offs from the store under B's name, product feedback from B's state folder under B's team switch
 alone, and a merge that names its number and full head, with no `--auto` and no GraphQL.
 No judge's verdict at the round cap stands for it: the waiver's switches and budget are another repository's.

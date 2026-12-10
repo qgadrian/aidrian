@@ -9,11 +9,15 @@
 //     grants. A's config never names B;
 //   - B's default branch sets no `state.dir`, so B's review records are in B's default state folder, found from B's name
 //     alone (project.mjs repositoryStateDir), in lower case or as GitHub spells it (recordsOf), never the session's own
-//     state folder, which a confined session of A may write; that folder holds a record of the pull request. Every check
-//     of an unattended merge then runs against B.
+//     state folder, which a confined session of A may write; that folder holds a record of the pull request, and the
+//     other spelling's folder none. Every check of an unattended merge then runs against B, its review as
+//     `aidrian pr auto-merge` decides it (pr-auto-merge.mjs reviewProblem), and B's policy files are regular files on
+//     both branches (policyLinkProblem). The merge guard takes it only for a merge that names B's host in its own words
+//     (merge-review.mjs readMerge `hostGiven`).
 // No route for a session a Human attends: its merges are unchanged.
 
 import { pluginRepository } from '../config-version.mjs';
+import { entryKind, FILE_MODES, treeLookup } from '../pr-auto-merge-docs.mjs';
 import { readRun } from '../project-run.mjs';
 import { normalizeRemote, repositoryStateDir } from '../project.mjs';
 import { repoName } from '../remotes.mjs';
@@ -47,12 +51,12 @@ export function driverSource(session, options = {}) {
 }
 
 // The merge from another project that a merge of repository `repo` (as the merge names it; null when it names none) on
-// `host` makes, for a session no Human attends whose hold names the main checkout `home`: { source, repo, host, records },
-// B lower-cased and its records (recordsOf) for pull request `pr`; or null when the merge is of the session's own
-// repository, names none, or the session is no project run's driver of `home`. `source` is driverSource's answer, or a
-// function that gives it; `spelled` B's name as GitHub spells it, or a function of { repo, host } that reads it, asked
-// only when B's lower-case folder holds no record of `pr`. A host other than A's is the caller's to refuse: the route
-// keeps it as given.
+// `host` makes, for a session no Human attends whose hold names the main checkout `home`: { source, repo, host, records,
+// problem }, B lower-cased, its records (recordsOf) for pull request `pr`, and why they cannot be told (recordsOf), or
+// null; or null when the merge is of the session's own repository, names none, or the session is no project run's
+// driver of `home`. `source` is driverSource's answer, or a function that gives it; `spelled` B's name as GitHub spells
+// it, or a function of { repo, host } that reads it, asked for every merge that names `pr`. A host other than A's is the
+// caller's to refuse: the route keeps it as given.
 export function fromProject({ repo, host = null, home, source, pr = null, spelled = null }) {
   const target = repo === null || repo === undefined ? null : repoName(repo);
   if (target === null) return null;
@@ -65,27 +69,40 @@ export function fromProject({ repo, host = null, home, source, pr = null, spelle
   if (!from || !home || from.home?.root !== home.root) return null;
   const at = (host ?? from.host).toLowerCase();
   if (target === from.repo && at === from.host) return null;
-  return { source: from, repo: target, host: at, records: recordsOf(at, target, pr, spelled) };
+  return { source: from, repo: target, host: at, ...recordsOf(at, target, pr, spelled) };
 }
 
-// Whether a records folder set (foreignRecords) holds a record file of pull request `pr`, by name alone.
+// Whether a records folder set (foreignRecords) holds a record file of pull request `pr`, by name alone: one of any
+// repository, since a record of another repository of that number may hold entries owed on B (state.mjs owedElsewhere).
 const holds = (records, pr) => recordFolders(records).some((dir) => recordNames(dir, pr).names.length > 0);
 
-// B's records (state.mjs foreignRecords): B's default state folder as a checkout whose origin names B in lower case keeps
-// it; or, when that folder holds no record of `pr` and the one a checkout whose origin spells B as GitHub does
-// (`spelled`, fromProject's) holds one, that folder. A checkout's state folder keeps its origin's case
-// (project.mjs projectId), so a review run in a checkout cloned as GitHub spells B is found. Both folders are B's, by
-// B's name alone; a checkout of B whose origin spells it a third way keeps its records where neither is looked for.
+// B's records (state.mjs foreignRecords), as { records, problem }: B's default state folder as a checkout whose origin
+// names B in lower case keeps it, or the one a checkout whose origin spells B as GitHub does (`spelled`, fromProject's)
+// keeps, whichever holds a record file of `pr`; the lower-case one when neither does. A checkout's state folder keeps its
+// origin's case (project.mjs projectId), so a review run in a checkout cloned as GitHub spells B is found. Both folders
+// are B's, by B's name alone; a checkout of B whose origin spells it a third way keeps its records where neither is looked
+// for. `problem` refuses, failing closed, when both folders hold a record file of `pr`, since an older finished review in
+// one may stand beside a review still owed in the other, and when the lower-case folder holds one and GitHub's spelling
+// cannot be read, since the other folder then cannot be looked in.
 function recordsOf(host, repo, pr, spelled) {
   const lower = foreignRecords(repositoryStateDir(host, repo), repo);
-  if (pr === null || pr === undefined || holds(lower, pr)) return lower;
+  if (pr === null || pr === undefined) return { records: lower, problem: null };
+  const own = holds(lower, pr);
   let name = null;
   try {
     name = typeof spelled === 'function' ? spelled({ repo, host }) : spelled;
   } catch {}
-  if (typeof name !== 'string' || name === repo || repoName(name) !== repo) return lower;
+  if (typeof name !== 'string') {
+    const unread = `${repo}'s name as GitHub spells it could not be read, so whether its other state folder also holds a review of #${pr} cannot be told; running the merge once more is safe`;
+    return { records: lower, problem: own ? unread : null };
+  }
+  if (name === repo || repoName(name) !== repo) return { records: lower, problem: null };
   const github = foreignRecords(repositoryStateDir(host, name), repo);
-  return holds(github, pr) ? github : lower;
+  if (!holds(github, pr)) return { records: lower, problem: null };
+  if (!own) return { records: github, problem: null };
+  const both = `this machine holds review record files of #${pr} in both of ${repo}'s state folders (${lower.recordsAt.state} and ${github.recordsAt.state}), ` +
+    'one a checkout of each spelling of its origin keeps, so which review stands cannot be told, and the merge waits for the Human';
+  return { records: lower, problem: both };
 }
 
 // B's `owner/name` as the forge's address `url` of one of its pull requests spells it, or null.
@@ -116,6 +133,28 @@ export function fromProjectsProblem({ main, policy, basePolicy }, base, from) {
     return `${repo} does not list ${source.repo} in github.autoMerge.fromProjects on ${missing.join(' and ')}, so this project run of ${source.repo} may not merge in it; only that list, on ${repo}'s own branches, grants it`;
   }
   if (policy?.state?.dir) return `${repo} sets state.dir on ${main}, so this machine's review record of it is not in the state folder its name gives, and a merge from another project reads it nowhere else`;
+  return null;
+}
+
+// Why a file B's policy was read from is no regular file on one of the two branches that decide it, or null: each path of
+// `policyFiles` (the pointer and the config.json each branch's read located, pr-auto-merge.mjs branchPolicies) on the
+// default branch `main` and the base `base` (null: the default branch), looked up in that branch's git tree one folder at
+// a time through `tree(sha)` (pr-auto-merge-docs.mjs treeLookup), where a link has its own mode and is never followed.
+// The forge's file read follows a link inside the repository, so a config kept behind one would let a pull request change
+// the file that supplies `fromProjects` by a path the paths check does not hold. A path a branch does not hold passes,
+// since its read found nothing there; a link or submodule on the way to it, any mode but a regular file's, and a tree that
+// cannot tell refuse.
+export function policyLinkProblem(tree, { main, policyFiles }, base, repo) {
+  for (const branch of [...new Set([main, base ?? main])]) {
+    const lookup = treeLookup(branch, tree);
+    for (const file of policyFiles) {
+      const named = JSON.stringify(file);
+      const { unread, above, entry } = lookup(file);
+      if (unread) return `whether ${named} is a regular file on ${repo} ${branch} cannot be told (${unread}), and a merge from another project reads its list from it`;
+      if (above) return `${JSON.stringify(above)} on ${repo} ${branch}, on the path to ${named}, is ${entryKind(entry)}, not a folder, and a merge from another project reads its list only from regular files`;
+      if (entry && !FILE_MODES.has(entry.mode)) return `${named} on ${repo} ${branch} is ${entryKind(entry)}, not a regular file, and a merge from another project reads its list only from regular files`;
+    }
+  }
   return null;
 }
 

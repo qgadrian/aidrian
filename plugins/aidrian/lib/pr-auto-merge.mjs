@@ -105,7 +105,7 @@ import { feedbackOwed } from './pr-product-feedback.mjs';
 import { prNumber, repoName } from './review-gate.mjs';
 import { bodyAccepted, bodyAcceptedHeld, flagged, isFindingId } from './review/findings.mjs';
 import { detectHost, sessionIdentity } from './hosts/index.mjs';
-import { driverSource, fromProject, fromProjectsProblem, githubSpelling, isPluginTarget, noForeignRecord } from './review/from-projects.mjs';
+import { driverSource, fromProject, fromProjectsProblem, githubSpelling, isPluginTarget, noForeignRecord, policyLinkProblem } from './review/from-projects.mjs';
 import { readHumanSignoffs, trustVerdict } from './review/merge-trust.mjs';
 import { closingContextOf, closingTextsProblem, forgeClosingProblem, markOnce } from './closing-words.mjs';
 import { driverHold } from './run-driver.mjs';
@@ -114,7 +114,7 @@ import { bodyAccepts, heldWaiver, raisedOf } from './review/settled.mjs';
 import { owed } from './review/state.mjs';
 import { waiverKind } from './review/waiver.mjs';
 import { runOf, waivedReview } from './review/waiver-stand.mjs';
-import { markProjects, recordFor, scoped } from './rules/github/merge-review.mjs';
+import { heldElsewhere, markProjects, recordFor, scoped } from './rules/github/merge-review.mjs';
 
 // The hold of `session`, or null when a Human attends it: its unattended mark, a pending or unreadable one included, or
 // the one its driver mark stands for.
@@ -323,7 +323,7 @@ export function trailDocs(trail, configFile, prefix = '') {
 // What the `none_needed` route of the review check reads from the two branches' configs (pr-auto-merge-docs.mjs
 // noneNeededProblem): each branch's `github.autoMerge.unreviewedPaths`, the default branch first and the base once, and
 // the errors either config has under that key, each naming its branch.
-function unreviewedLists({ main, policy, basePolicy, policyErrors, baseErrors }, { repo, base }) {
+export function unreviewedLists({ main, policy, basePolicy, policyErrors, baseErrors }, { repo, base }) {
   const branches = [[main, policy, policyErrors], ...(base === main ? [] : [[base, basePolicy, baseErrors]])];
   return {
     lists: branches.map(([branch, config]) => [`${repo} ${branch}`, config.github.autoMerge.unreviewedPaths]),
@@ -792,7 +792,8 @@ export function mergeSwitch(machine, team, from) {
 // root, no policy file lifted, no judge's verdict, no closing-word check, and the switch of the run's main checkout,
 // set on there, not this checkout's. `held`
 // gives the session's hold, its unattended mark or the one its driver mark stands for, whose main checkout the route's
-// run must be, as in the merge guard.
+// run must be, as in the merge guard; with no route, the pull request must be of the repository it works in
+// (merge-review.mjs heldElsewhere), or the gate refuses it as the guard refuses its merge.
 export function gateVerdict(argv, project, { forge = forgeFor(project.root), session = sessionIdentity(process.env).session, home, held = () => holdOf(session, home ? { home } : {}), unattended = () => held() !== null, mark = markOnce(session, home ? { home } : {}), run = () => (mark().unreadable ? null : runOf(mark().mark)), runHost = detectHost(), runIssue = () => closingContextOf(mark(), home ? { home } : {}), source = () => driverSource(session, home ? { home } : {}), out = console } = {}) {
   const fail = (message) => {
     out.error(`aidrian pr auto-merge: ${message}`);
@@ -817,6 +818,16 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
     const holdHome = driving ? markProjects(held())?.home : null;
     if (holdHome) from = fromProject({ repo: pr.repo, host: pr.host, home: holdHome, source: driving, pr: pr.number, spelled: githubSpelling(view?.url) });
   } catch {}
+  // A session no Human attends that takes no route is held to the repository it works in, as the merge guard holds it: a
+  // pull request of another, from that repository's checkout, gets no verdict under that checkout's switch and records.
+  let stray = null;
+  if (!from) {
+    try {
+      stray = unattended() ? heldElsewhere(held(), pr) : null;
+    } catch (error) {
+      stray = `no Human attends this session, and the repository it works in could not be read (${String(error?.message ?? error).split('\n')[0]})`;
+    }
+  }
   let team;
   // An empty prefix is the repository root, so a failed lookup is null, which the paths check refuses, never the root.
   // A merge from another project takes that repository's project at its root, as the merge guard does.
@@ -858,7 +869,8 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
     ? `the team does not allow it (github.autoMerge.allow on ${pr.repo} ${refusing.join(' and ')})`
     : reason === 'local' ? `this machine has not opted in (github.autoMerge in ${localFileOf(machine, from)})` : null;
   // The other repository's team must list this run's repository, on both branches, before anything else counts.
-  const foreign = from ? fromProjectsProblem(policies, pr.base, from) : null;
+  // Its files that supply that list are regular files on both branches: the forge's file read follows a link.
+  const foreign = from ? fromProjectsProblem(policies, pr.base, from) ?? policyLinkProblem(headTree(forge, pr), policies, pr.base, pr.repo) : stray;
   if (foreign) [effective, reason, why] = [false, 'team', foreign];
   // The pull request with every changed file, once the paths check has read the whole list: the review check sorts it.
   let listed = pr;
@@ -905,7 +917,7 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
       };
       let problem;
       try {
-        problem = changes ?? (from && !state ? noForeignRecord(pr.number, from) : null) ?? reviewProblem(state, pr.head, unreviewed, { accepts });
+        problem = changes ?? from?.problem ?? (from && !state ? noForeignRecord(pr.number, from) : null) ?? reviewProblem(state, pr.head, unreviewed, { accepts });
       } catch (error) {
         return fail(error.message);
       }

@@ -11,7 +11,8 @@ import { recordPath } from '../plugins/aidrian/lib/feedback-record.mjs';
 import { pathsProblem, runAutoMerge } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { projectAt, repositoryStateDir } from '../plugins/aidrian/lib/project.mjs';
 import { repoName } from '../plugins/aidrian/lib/remotes.mjs';
-import { fromProject, isPluginTarget } from '../plugins/aidrian/lib/review/from-projects.mjs';
+import { fromProject, isPluginTarget, policyLinkProblem } from '../plugins/aidrian/lib/review/from-projects.mjs';
+import { ONLY_NON_BEHAVIOUR } from '../plugins/aidrian/lib/review/plan.mjs';
 import { signoffFolder } from '../plugins/aidrian/lib/review/merge-trust.mjs';
 import { emptyState, foreignRecords, recordFile, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 import { check as checkAt, checkMcp } from '../plugins/aidrian/lib/rules/github/merge-review.mjs';
@@ -26,7 +27,8 @@ const BOT = 'chatgpt-codex-connector';
 const CHECKS = { requiredChecks: ['e2e'], conditionalChecks: [], ignoreCancelledChecks: [] };
 // B's team: auto-merge allowed, A listed. No `state.dir`, so B's records are in its default state folder.
 const teamOf = (autoMerge = {}) => ({ version: 1, github: { ...CHECKS, autoMerge: { allow: true, strategy: 'squash', deleteBranch: true, fromProjects: ['acme/widgets'], ...autoMerge } } });
-const MERGE = `gh pr merge 7 -R acme/notes --squash --match-head-commit ${HEAD}`;
+// The merge names B's host in its own words, as the route needs.
+const MERGE = `gh pr merge 7 -R github.com/acme/notes --squash --match-head-commit ${HEAD}`;
 
 const card = (sha = HEAD) => ({
   id: 9, login: BOT, bot: true, association: 'NONE', at: '2026-12-10T10:00:00Z', editors: [BOT], editsComplete: true,
@@ -44,6 +46,16 @@ const trailOf = (text, over = {}) => ({
   ...over,
 });
 const notFound = () => Object.assign(new Error('gh: Not Found (HTTP 404)'), { stderr: 'gh: Not Found (HTTP 404)\n' });
+// B's git tree, one folder a SHA or ref, the same on both branches and at the head: the root holds the `.aidrian` folder
+// and `docs/`, `.aidrian` holds config.json at mode `configMode`, and `docs/` a regular guide.md. `aidrian` is the
+// root's entry for `.aidrian`, a folder unless a test makes it a link.
+const AIDRIAN = { path: '.aidrian', mode: '040000', type: 'tree', sha: 'd'.repeat(40) };
+const treeOf = ({ configMode = '100644', aidrian = AIDRIAN } = {}) => (sha) => {
+  const root = [aidrian, { path: 'docs', mode: '040000', type: 'tree', sha: 'e'.repeat(40) }];
+  const entries = { main: root, [HEAD]: root, ['d'.repeat(40)]: [{ path: 'config.json', mode: configMode, type: 'blob', sha: 'f'.repeat(40) }], ['e'.repeat(40)]: [{ path: 'guide.md', mode: '100644', type: 'blob', sha: 'a'.repeat(40) }] }[sha];
+  if (!entries) throw notFound();
+  return { sha, tree: entries, truncated: false };
+};
 
 // This machine's auto-merge switch on, in a checkout's local file.
 const SWITCH_ON = JSON.stringify({ github: { autoMerge: 'on' } });
@@ -117,10 +129,11 @@ function fixture(t, { team = teamOf() } = {}) {
 
 // The merge guard's check of `command` by the driver, from A's main checkout, on a clock that stands at the call; with
 // `tool`, of that merge tool call instead.
-function guard(fx, { command = MERGE, tool = null, trail = trailOf(fx.text), source = fx.source, mark = { root: fx.a.dir }, calls = [] } = {}) {
+function guard(fx, { command = MERGE, tool = null, trail = trailOf(fx.text), source = fx.source, mark = { root: fx.a.dir }, calls = [], tree = treeOf() } = {}) {
   const at = Date.now();
   const forge = () => ({
     repository: () => ({ default_branch: 'main' }),
+    tree: (_repo, sha) => tree(sha),
     contents: () => {
       throw notFound();
     },
@@ -132,7 +145,7 @@ function guard(fx, { command = MERGE, tool = null, trail = trailOf(fx.text), sou
 
 // `aidrian pr auto-merge 7 --check --json` by the driver, from the checkout of B, the pull request at `url`, the driver's
 // hold naming `held`'s main checkout (A's), and the run's issue `runIssue` (none).
-function gate(t, fx, { trail = trailOf(fx.text), files = ['src/app.js'], source = fx.source, unattended = true, url = 'https://github.com/acme/notes/pull/7', held = { root: fx.a.dir }, runIssue } = {}) {
+function gate(t, fx, { trail = trailOf(fx.text), files = ['src/app.js'], source = fx.source, unattended = true, url = 'https://github.com/acme/notes/pull/7', held = { root: fx.a.dir }, runIssue, tree = treeOf() } = {}) {
   const out = [];
   t.mock.method(console, 'log', (line) => out.push(line));
   t.mock.method(console, 'error', () => {});
@@ -145,6 +158,7 @@ function gate(t, fx, { trail = trailOf(fx.text), files = ['src/app.js'], source 
       return { type: 'file', encoding: 'base64', content: Buffer.from(fx.text).toString('base64') };
     },
     compare: () => ({ behind_by: 0 }),
+    tree: (_repo, sha) => tree(sha),
     viewer: () => 'adrian',
     conversationComments: () => [],
     reviews: () => [],
@@ -188,7 +202,7 @@ test('a merge from another project is refused when that repository`s team does n
   const trail = trailOf(fx.text, { base: 'release', branches: { default: { name: 'main', pointer: null, config: bare, knowledge: null }, base: { name: 'release', pointer: null, config: fx.text } } });
   assert.match(guard(fx, { trail }) ?? '', /does not list acme\/widgets in github\.autoMerge\.fromProjects on main\b/u);
   // A session that drives no run is held to its own repository, as before.
-  assert.match(guard(fx, { source: () => null }) ?? '', /it names acme\/notes, and this session works in acme\/widgets/u);
+  assert.match(guard(fx, { source: () => null }) ?? '', /it names github\.com\/acme\/notes, and this session works in acme\/widgets/u);
 });
 
 test('a merge from another project never merges a change to that repository`s policy files, whatever its team lifts', (t) => {
@@ -335,13 +349,68 @@ test('a merge from another project takes no judge`s verdict at the round cap', (
   assert.doesNotMatch(off.result.why, /judge's verdict/u);
 });
 
-test('a merge from another project through the merge tool is judged as the command is', (t) => {
+test('a merge from another project names its host in its own words: a bare owner/name, or the merge tool, gets no route', (t) => {
   const fx = fixture(t);
   fx.bRecord(fx.received());
-  const tool = { owner: 'acme', repo: 'notes', pullNumber: 7, sha: HEAD };
-  assert.equal(guard(fx, { tool }), null);
-  const unlisted = fixture(t, { team: teamOf({ fromProjects: [] }) });
-  assert.match(guard(unlisted, { tool }) ?? '', /acme\/notes does not list acme\/widgets in github\.autoMerge\.fromProjects/u);
+  const unnamed = /it merges in acme\/notes, another repository than this project run's, and does not name its host in its own words/u;
+  // gh sends a bare -R to GH_HOST, which the shell may set out of the guard's sight, or to its default host.
+  assert.match(guard(fx, { command: `gh pr merge 7 -R acme/notes --squash --match-head-commit ${HEAD}` }) ?? '', unnamed);
+  assert.match(guard(fx, { command: `gh api -X PUT repos/acme/notes/pulls/7/merge -f sha=${HEAD}` }) ?? '', unnamed, 'gh api with no --hostname');
+  // The merge tool names no host at all.
+  assert.match(guard(fx, { tool: { owner: 'acme', repo: 'notes', pullNumber: 7, sha: HEAD } }) ?? '', unnamed);
+  assert.equal(guard(fx, { command: `gh api --hostname github.com -X PUT repos/acme/notes/pulls/7/merge -f sha=${HEAD}` }), null, 'gh api that names it');
+});
+
+test('a merge from another project waits for the Human on a none_needed review that team`s unreviewedPaths do not let stand', (t) => {
+  const fx = fixture(t);
+  fx.bRecord((state) => {
+    state.outcome = { status: 'none_needed', head: HEAD, at: '2026-12-10T09:00:00.000Z', reasons: [ONLY_NON_BEHAVIOUR], depth: 'none' };
+  });
+  const trail = trailOf(fx.text, { files: [{ path: 'docs/guide.md', changeType: 'MODIFIED' }] });
+  const waits = /the review of head abcdef1 is `none_needed`, and the team lists no github\.autoMerge\.unreviewedPaths on acme\/notes main/u;
+  assert.match(guard(fx, { trail }) ?? '', waits);
+  assert.match(gate(t, fx, { trail, files: ['docs/guide.md'] }).result.why, waits, 'as the gate decides it');
+  // With the list on both branches, the same record stands.
+  const listed = fixture(t, { team: teamOf({ unreviewedPaths: ['docs/**'] }) });
+  assert.equal(guard(listed, { trail: trailOf(listed.text, { files: [{ path: 'docs/guide.md', changeType: 'MODIFIED' }] }) }), null);
+});
+
+test('a merge from another project refuses when both of that repository`s state folders hold a record of the pull request', (t) => {
+  const fx = fixture(t);
+  // An earlier review, finished, from a checkout whose origin names B in lower case; a review still owed on the head,
+  // from a checkout cloned as GitHub spells B.
+  fx.bRecord(fx.received());
+  fx.bRecord((state) => {
+    state.pending = [{ kind: 'review', id: 'r1', at: '2026-12-10T09:30:00.000Z' }];
+  }, { spelled: 'Acme/Notes' });
+  const both = /holds review record files of #7 in both of acme\/notes's state folders .*so which review stands cannot be told/u;
+  assert.match(guard(fx, { trail: trailOf(fx.text, { url: 'https://github.com/Acme/Notes/pull/7' }) }) ?? '', both);
+  // GitHub's spelling unread, with a record in the lower-case folder, cannot rule the other folder out.
+  const unread = fromProject({ repo: 'acme/notes', home: fx.a.project(), source: fx.source(), pr: 7, spelled: () => {
+    throw new Error('no time left');
+  } });
+  assert.match(unread.problem, /acme\/notes's name as GitHub spells it could not be read/u);
+  // The gate reads the same two folders, by the spelling its view of the pull request gives.
+  assert.match(gate(t, fx, { url: 'https://github.com/Acme/Notes/pull/7' }).result.why, both);
+});
+
+test('a merge from another project reads that repository`s list only from regular files on both branches', (t) => {
+  const fx = fixture(t);
+  fx.bRecord(fx.received());
+  // The config.json the forge's file read followed is a link on the default branch.
+  const linked = treeOf({ configMode: '120000' });
+  const link = /"\.aidrian\/config\.json" on acme\/notes main is a symlink, not a regular file/u;
+  assert.match(guard(fx, { tree: linked }) ?? '', link);
+  const off = gate(t, fx, { tree: linked });
+  assert.deepEqual([off.code, off.result.reason], [1, 'team']);
+  assert.match(off.result.why, link);
+  // A link on the way to it, and a tree that cannot tell, refuse too.
+  const policies = { main: 'main', policyFiles: ['.aidrian.json', '.aidrian/config.json'] };
+  assert.match(policyLinkProblem(treeOf({ aidrian: { ...AIDRIAN, mode: '120000', type: 'blob' } }), policies, null, 'acme/notes') ?? '', /"\.aidrian" on acme\/notes main, on the path to "\.aidrian\/config\.json", is a symlink, not a folder/u);
+  assert.match(policyLinkProblem(() => {
+    throw new Error('gh: timeout');
+  }, policies, 'release', 'acme/notes') ?? '', /cannot be told/u);
+  assert.equal(policyLinkProblem(treeOf(), policies, null, 'acme/notes'), null, 'no pointer on the branch, and a regular config');
 });
 
 test('a merge from another project reads product feedback from that repository`s state folder alone', (t) => {
@@ -376,4 +445,12 @@ test('the gate takes the route only when the session`s hold names the run`s main
   fx.bRecord(fx.received());
   assert.match(gate(t, fx).result.why, /does not list acme\/widgets/u, 'the route, refused by B`s list');
   assert.doesNotMatch(gate(t, fx, { held: { root: fx.b.dir } }).result.why ?? '', /fromProjects/u, 'a hold of another main checkout takes no route');
+  // A session held to A that drives no run, such as a driver that handed the run over, or an issue session, is refused
+  // on B's checkout as the merge guard refuses it, never judged under B's switch and records.
+  const ok = fixture(t);
+  const former = gate(t, ok, { source: () => null });
+  assert.deepEqual([former.code, former.result.reason], [1, 'team']);
+  assert.match(former.result.why, /it is a pull request of acme\/notes on github\.com, while this session works in acme\/widgets on github\.com/u);
+  const issue = gate(t, ok, { source: () => null, held: { root: ok.a.dir, project: 'launch', issue: 'ENG-1' } });
+  assert.deepEqual([issue.code, issue.result.reason], [1, 'team']);
 });

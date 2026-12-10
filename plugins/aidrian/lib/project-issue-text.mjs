@@ -143,10 +143,11 @@ export function recordedTexts(session, keys, { env = process.env, home } = {}) {
   return Object.fromEntries([...keys].filter((key) => ISSUE_TAG.test(key)).map((key) => [key, bestRead(folders, key)]).filter(([, text]) => text));
 }
 
-// The best recorded read of `key` in `folders`, in order, by kind (rankOf), the first of equals: a `<KEY>.json` with no
-// `whole: true` is partial. A file that is a symlink, not a regular file, another user's, past READ_CAP, not JSON, or for
-// another key, gives the issue no text; so does every file from the first session folder on that, or whose issue-reads
-// folder, is a symlink, not a folder, or another user's (ownFolder), as recordIssueReads refuses to write one.
+// The best recorded read of `key` in `folders` by kind (rankOf), the latest by its `at` of that kind, the first of equal
+// times, one with no time the oldest: a `<KEY>.json` with no `whole: true` is partial. A file that is a symlink, not a
+// regular file, another user's, past READ_CAP, not JSON, or for another key, is skipped; the search stops at the first
+// session folder that, or whose issue-reads folder, is a symlink, not a folder, or another user's (ownFolder), as
+// recordIssueReads refuses to write one.
 function bestRead(folders, key) {
   let best;
   for (const folder of folders) {
@@ -154,14 +155,13 @@ function bestRead(folders, key) {
     if (!safeOwnFolder(folder)) break;
     for (const suffix of READ_FILES) {
       const value = readOwnJson(path.join(folder, `${key}${suffix}`));
-      if (value === undefined) continue;
-      if (!isObject(value) || value.key !== key) return undefined;
-      const text = textOf(value, { partial: suffix === READ_FILES[0] && value.whole !== true });
-      if (hasText(text) && rankOf(text) === 0) return text;
-      if (hasText(text) && (best === undefined || rankOf(text) < rankOf(best))) best = text;
+      if (!isObject(value) || value.key !== key) continue;
+      const read = { text: textOf(value, { partial: suffix === READ_FILES[0] && value.whole !== true }), at: Date.parse(value.at) || -Infinity };
+      const [rank, was] = [rankOf(read.text), best && rankOf(best.text)];
+      if (hasText(read.text) && (best === undefined || rank < was || (rank === was && read.at > best.at))) best = read;
     }
   }
-  return best;
+  return best?.text;
 }
 
 // The keys of `keys` whose text of `texts` (recordedTexts) no whole read gave.

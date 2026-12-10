@@ -3,7 +3,7 @@
 // and `get_issue` with relations nests each related issue's id and title. In process, no child process.
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -97,6 +97,45 @@ test('a whole read in a later marks folder wins over a partial one in the first'
   recordIssueReads(SESSION, readsOf({ id: 'TAX-17', title: 'Build the shell' }, 'get_issue'), { env });
   recordIssueReads(SESSION, readsOf(listAnswer(), 'list_issues'), { env: { XDG_STATE_HOME: path.join(home, '.local', 'state') } });
   assert.equal(recordedTexts(SESSION, ['TAX-17'], { env, home })['TAX-17'].description.endsWith(MARKER), true);
+});
+
+test('a recorded file that fails a check is skipped, never erasing a valid read beside it or in a later folder', () => {
+  const titledRead = { key: 'TAX-17', title: 'Build the shell', criteria: '', labels: [] };
+  for (const bad of ['not json', 'another key', 'a symlink']) {
+    const { env, home } = folders();
+    recordIssueReads(SESSION, readsOf(listAnswer(), 'list_issues'), { env });
+    const file = path.join(readsIn(env), 'TAX-17.part.json');
+    if (bad === 'a symlink') symlinkSync(path.join(readsIn(env), 'TAX-17.cut.json'), file);
+    else writeFileSync(file, bad === 'not json' ? '{' : JSON.stringify({ ...titledRead, key: 'TAX-18' }), { mode: 0o600 });
+    const text = recordedTexts(SESSION, ['TAX-17'], { env, home })['TAX-17'];
+    assert.deepEqual([text?.partial, text?.description.endsWith(MARKER)], [true, true], `a cut read beside ${bad}`);
+  }
+  // A file that is no JSON in the first folder, and the only read in the later one.
+  const { env, home } = folders();
+  mkdirSync(readsIn(env), { recursive: true, mode: 0o700 });
+  writeFileSync(path.join(readsIn(env), 'TAX-17.json'), '{', { mode: 0o600 });
+  recordIssueReads(SESSION, readsOf(listAnswer(), 'list_issues'), { env: { XDG_STATE_HOME: path.join(home, '.local', 'state') } });
+  assert.equal(recordedTexts(SESSION, ['TAX-17'], { env, home })['TAX-17']?.partial, true, 'the later folder\'s read');
+});
+
+test('of the reads of the best kind, the latest wins, whatever folder holds it', () => {
+  const [older, newer] = [Date.parse('2026-12-01T10:00:00Z'), Date.parse('2026-12-01T11:00:00Z')];
+  const whole = (title) => readsOf({ ...getAnswer(), title }, 'get_issue');
+  for (const [first, later, want] of [[older, newer, 'later'], [newer, older, 'first'], [older, older, 'first']]) {
+    const { env, home } = folders();
+    recordIssueReads(SESSION, whole('first'), { env, now: first });
+    recordIssueReads(SESSION, whole('later'), { env: { XDG_STATE_HOME: path.join(home, '.local', 'state') }, now: later });
+    assert.equal(recordedTexts(SESSION, ['TAX-17'], { env, home })['TAX-17'].title, want);
+  }
+  // A record an earlier plugin version wrote, with no whole mark, against a cut read: the newer one, whichever it is, and
+  // a record with no time is the older.
+  for (const [legacy, cut, want] of [[older, newer, 'cut'], [newer, older, 'legacy'], [undefined, older, 'cut']]) {
+    const { env, home } = folders();
+    recordIssueReads(SESSION, readsOf({ issues: [{ ...listAnswer().issues[0], title: 'cut' }] }, 'list_issues'), { env, now: cut });
+    writeFileSync(path.join(readsIn(env), 'TAX-17.json'), JSON.stringify({ key: 'TAX-17', title: 'legacy', description: 'Rows.', criteria: '', labels: [], ...(legacy ? { at: new Date(legacy).toISOString() } : {}) }), { mode: 0o600 });
+    const text = recordedTexts(SESSION, ['TAX-17'], { env, home })['TAX-17'];
+    assert.deepEqual([text.title, text.partial], [want, true]);
+  }
 });
 
 test('a whole read wins over a partial one of the same issue, whichever was recorded last', () => {

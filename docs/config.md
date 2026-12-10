@@ -2641,8 +2641,9 @@ descriptions short whose description ends with that read's whole marker (Linear'
 characters and ends it with ``… (truncated, use `get_issue` for full description)``, while the same words at the end of a
 `get_issue` description are the issue's own), or one whose answer holds no description field, as a `fields` list that
 leaves it out gives. A partial read is recorded beside a whole one, never over it, and `init` keeps an issue's whole read
-whenever one was recorded, in any marks folder and whatever the order of the reads: a later whole read replaces an
-earlier one, and a later partial read replaces only an earlier partial one, a cut description before one with none.
+whenever one was recorded, in any marks folder and whatever the order of the reads. Of the reads of the best kind, whole,
+then cut, then with no description, it keeps the one recorded last, by its time, whichever marks folder holds it: a
+later whole read replaces an earlier one, and a later partial read replaces only an earlier partial one.
 Of two copies of one issue in one answer, as a host that gives it both as structured content and as text, the better
 read is recorded. A whole read's record says so (`whole: true`), so a read recorded by a plugin version older than that
 mark counts as partial until the issue is read again.
@@ -2655,7 +2656,8 @@ issue, or one skipped below it, never starts, so its partial text blocks nothing
 reads the call, the same check that keeps the marks: a command that hides the path from that reading, such as an
 interpreter's one-liner that builds it, is not refused. `init` keeps, for each snapshot issue, the read its own session
 recorded, its subagents' reads included, and none for an issue no read recorded, nor any read through a symlinked or
-another user's folder. It then removes the session's recorded reads; the session-end hook removes them too (Claude
+another user's folder; a recorded file that is a symlink, another user's, too large, not JSON, or for another issue is
+skipped, and the issue's other reads still count. It then removes the session's recorded reads; the session-end hook removes them too (Claude
 Code), and each new record, each `init`, and each `next` remove those older than a day, on every host. It keeps each text capped, with hidden characters and controls but line feeds and
 tabs removed, in `<state>/runs/RUN/issues/ISSUE.json`, never in `snapshot.json`, and each start writes it read-only to the attempt's
 `issue.md`, fenced and marked as untrusted text from the tracker, which the issue's session reads instead of the tracker. The `project-autopilot` skill runs both in its

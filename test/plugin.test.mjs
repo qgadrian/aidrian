@@ -197,7 +197,7 @@ test('the orchestrator checks the work against the project`s core invariants, an
 // relayed that design without weighing the project's domain-separation invariant.
 test('design briefs freeze behaviour, not code, and the architect weighs a per-variant boundary', () => {
   const read = (rel) => readFileSync(path.join(PLUGIN, rel), 'utf8').replace(/\s+/g, ' ');
-  assert.match(read('agents-src/coordination/orchestrator.md'), /- A design brief asks for the cleanest design, names the separation invariants, and freezes behaviour, not code\./);
+  assert.match(read('agents-src/coordination/orchestrator.md'), /- A design brief asks for the cleanest design, names separation invariants, and freezes behaviour, not code\./);
   const briefs = read('skills/orchestration/references/briefs.md');
   assert.match(briefs, /"do not change X" never asks for the smallest diff to X's code/);
   assert.match(briefs, /A design that adds a branch or seam inside a shared path for one mode says why a per-mode boundary, one entrypoint that resolves a strategy per mode, was rejected\./);

@@ -1846,6 +1846,43 @@ team sets it only when that is acceptable. A cloud role whose OIDC trust names a
 `repo:<owner>/<name>:*`, is a secret by another name: any pushed branch's workflow can assume it, so its trust names a
 protected branch or a held environment.
 
+### A merge from another project
+
+A project run is pinned to one repository, and a merge in a session no Human attends names that repository, or the
+guard refuses it. One route crosses it: a project run's driver, held by its driver mark, may merge a pull request of
+another repository, such as a fix to the plugin that an app's run found and waits on, when that repository's team grants
+it (`plugins/aidrian/lib/review/from-projects.mjs`). Call the run's repository A, its pinned repository read from the
+run's ledger, and the pull request's repository B. The merge guard and `aidrian pr auto-merge` take it only when:
+
+- the session is the run's driver, and its run's main checkout is the one its hold names; an issue session, a session
+  with no run, and a session the Human attends get no route;
+- B is on A's host, and B's default branch and the pull request's base, read from GitHub, both list A in
+  [`github.autoMerge.fromProjects`](config.md#auto-merge). The trust anchor is B's own config on the forge: nothing in A,
+  and no file a session of A writes, grants it, and a list on a feature base alone grants nothing;
+- B's default branch sets no `state.dir`, and this machine's review record of the pull request is in B's default state
+  folder, `$XDG_STATE_HOME/aidrian/projects/<B's project id>/reviews/`, the folder a checkout of B at its repository's
+  root keeps when its origin names B in lower case. The guard finds it from B's name alone, with no checkout, and never
+  reads A's state folder for it: a record of B's pull request there, which a confined session of A may write, counts
+  for nothing, and no record in B's folder refuses the merge.
+
+Every other check of an unattended merge then runs against B, as for a merge in B itself: `github.autoMerge.allow` on
+both branches, B's required checks and every check of the exact head passed, the paths check with B's project at its
+repository's root and B's policy files never lifted, whatever B's `includePolicyFiles` says, so the pull request that
+edits `fromProjects` merges only by the Human, the plugin's own release script when B is the plugin's repository, the gh
+user's own pull request, no outsider's comment, no changes requested, the review bot's verdict on exactly the head, the
+Human's sign-offs from the store under B's name, product feedback from B's state folder under B's team switch alone,
+the closing-word check, and a merge that names its number and full head, with no `--auto` and no GraphQL. No judge's
+verdict at the round cap stands for it: the waiver's switches and budget are another repository's.
+
+The machine's switch is A's: the run's main checkout's `github.autoMerge`, as for the run's own merges. The guard has
+no deterministic way to find B's checkout on this machine: no file maps a repository to its checkouts, the state
+folder's name is a hash of the origin URL, and a session could make a checkout of its own that names B. So the Human's
+consent on this machine is the switch that already lets the run merge unattended, and B's team list is the consent of
+B. `aidrian pr auto-merge` runs from a checkout of B, as `aidrian pr checks -R` needs, and its `checks` row still holds
+that checkout's lists to B's default branch. Residuals: a checkout of B whose origin spells B with capitals keeps its
+records in another folder, so the route finds no record and refuses; and the driver runs outside any sandbox, so, as
+for any merge here, only the forge's branch protection proves a review.
+
 ### Finding ids
 
 Every finding a pass records, a repeat a reviewer returned as already ruled included, gets an id, `R<round>-<n>`: the

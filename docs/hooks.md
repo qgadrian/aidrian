@@ -831,7 +831,9 @@ the merge to GitHub. Before any record is parsed, its pull request's record file
 session makes that the checks above let through, with a record or none, the Human's answer, or a waiver, must also:
 name its number and its full 40-character head (`--match-head-commit`, `sha=`, the merge tool's `sha`, or the GitHub MCP
 server's `expectedHeadSha`, which its merge passes to GitHub), in the repository the session is pinned to, its project
-run's, read from the run's ledger, else the main checkout's origin (a merge naming another repository is refused), and on
+run's, read from the run's ledger, else the main checkout's origin (a merge naming another repository is refused, but for a
+project run's driver's [merge from another project](review.md#a-merge-from-another-project), which that repository's team
+grants in `github.autoMerge.fromProjects`, and which every check below then holds to that repository and its own records), and on
 its host: the host the merge names, read as gh reads it, must be the pinned host, and a repository or host the shell
 builds refuses. `gh pr merge` reads a pull request URL, else `-R HOST/OWNER/NAME` or a URL, else `GH_REPO`, with
 `GH_HOST` for a bare `OWNER/NAME` or none; `gh api` reads `--hostname`, else `GH_HOST`, else `github.com`, and

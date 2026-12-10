@@ -5,7 +5,9 @@
 //      from GitHub, as the pull request's repository commits it on each branch now: never from the working copy, its
 //      folder override, or a local ref, so a pull request cannot raise its own ceiling, a feature base cannot raise the
 //      default branch's, a fork checkout reads the upstream's, and no stale fetch keeps an old one. The strategy and
-//      the cleanup come from the default branch.
+//      the cleanup come from the default branch. For a project run's driver no Human attends, a pull request of another
+//      repository than its run's is a merge from another project (review/from-projects.mjs): `team` also needs both
+//      branches to list the run's repository in `github.autoMerge.fromProjects`, and gateVerdict holds the rest to it.
 //   2. checks: the default branch names `github.requiredChecks`, and the working copy's three check lists and its
 //      `state.dir` are the default branch's. A named check that has not registered is pending, so naming them keeps a
 //      draft's partial set of checks from reading as ready. `aidrian pr checks` reads the working copy, so equal lists
@@ -90,17 +92,20 @@
 // Exit 0 on, 1 off, 3 error (an argument, a gh read, or a pull request gh describes only in part); exit 0 merges nothing.
 // A failed read of the full file list, or of the head after it, is off (paths): the paths check names it.
 
+import path from 'node:path';
+
 import { configFromText, loadConfig, resolveAutoMerge, stateDirProblem, strictConfigFromText } from './config.mjs';
 import { forgeFor, isTrustedCommenter } from './forges/index.mjs';
 import { knownPrefix } from './git.mjs';
 import { indexedAlways } from './knowledge.mjs';
 import { entryKind, FILE_MODES, noneNeededProblem, RELEASE_SCRIPT, startLoadProblem, startUnreadable, treeLookup } from './pr-auto-merge-docs.mjs';
-import { configPathIn, foldPath, isGuardedPath, isPluginRepository, isPolicyPath, knowledgeIn, strictConfigPathIn, mayFollowTeamDefault, PLUGIN_REPOSITORY_PATHS, trailPaths } from './project.mjs';
+import { configPathIn, foldPath, isGuardedPath, isPluginRepository, isPolicyPath, knowledgeIn, strictConfigPathIn, mayFollowTeamDefault, PLUGIN_REPOSITORY_PATHS, pluginProjectId, repositoryProjectId, trailPaths } from './project.mjs';
 import { hostOf } from './remotes.mjs';
 import { feedbackOwed } from './pr-product-feedback.mjs';
 import { prNumber, repoName } from './review-gate.mjs';
 import { bodyAccepted, bodyAcceptedHeld, flagged, isFindingId } from './review/findings.mjs';
 import { detectHost, sessionIdentity } from './hosts/index.mjs';
+import { driverSource, fromProject, fromProjectsProblem, noForeignRecord } from './review/from-projects.mjs';
 import { readHumanSignoffs, trustVerdict } from './review/merge-trust.mjs';
 import { closingContextOf, closingTextsProblem, forgeClosingProblem, markOnce } from './closing-words.mjs';
 import { driverHold } from './run-driver.mjs';
@@ -745,6 +750,10 @@ export function runAutoMergeCommand(argv, project, options = {}) {
   return { merged: 0, queued: 0, requested: 0, closed: 1, none: 4 }[merge];
 }
 
+// The local file whose switch the gate read, as its refusal names it: for a merge from another project, the project
+// run's main checkout's, by its full path.
+export const localFileOf = (machine, from) => (from ? `${path.join(machine.root, machine.paths.local)}, the project run's main checkout` : machine.paths.local);
+
 // The gate's verdict: { code, result, host, localErrors }, `code` 0 on and 1 off, `result` the --json object, `host` the
 // pull request's, and `localErrors` the local file's errors when the reason is local; or { code: 3 } once it printed
 // the error to `out.error`. `forge` is the test seam: the forge facade (lib/forges), whose methods throw as gh does. `unattended`
@@ -753,8 +762,12 @@ export function runAutoMergeCommand(argv, project, options = {}) {
 // mark names (waiver-stand.mjs runOf), for the run's budget of waived merges; `runHost` the host it runs under, which
 // must confirm a waiver's judge (waiver-stand.mjs judgeHostProblem); `runIssue` the issue that run holds the session to,
 // for the closing-word check (closing-words.mjs runClosingContext). Both come from one read of the mark (`mark`,
-// closing-words.mjs markOnce); a mark that cannot be read names a run whose budget cannot be counted.
-export function gateVerdict(argv, project, { forge = forgeFor(project.root), session = sessionIdentity(process.env).session, home, unattended = () => heldSession(session, home ? { home } : {}), mark = markOnce(session, home ? { home } : {}), run = () => (mark().unreadable ? null : runOf(mark().mark)), runHost = detectHost(), runIssue = () => closingContextOf(mark(), home ? { home } : {}), out = console } = {}) {
+// closing-words.mjs markOnce); a mark that cannot be read names a run whose budget cannot be counted. `source` gives
+// the repository a project run's driver works in (review/from-projects.mjs driverSource), asked only when no Human
+// attends: a pull request of another repository is then a merge from another project, judged as the merge guard judges
+// it, that repository's team listing the run's repository, its records from its own state folder, its project at its
+// root, no policy file lifted, no judge's verdict, and the switch of the run's main checkout, not this checkout's.
+export function gateVerdict(argv, project, { forge = forgeFor(project.root), session = sessionIdentity(process.env).session, home, unattended = () => heldSession(session, home ? { home } : {}), mark = markOnce(session, home ? { home } : {}), run = () => (mark().unreadable ? null : runOf(mark().mark)), runHost = detectHost(), runIssue = () => closingContextOf(mark(), home ? { home } : {}), source = () => driverSource(session, home ? { home } : {}), out = console } = {}) {
   const fail = (message) => {
     out.error(`aidrian pr auto-merge: ${message}`);
     return { code: 3 };
@@ -770,9 +783,16 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
     return fail(`could not read the pull request with gh (${ghError(error)})`);
   }
   if (typeof pr === 'string') return fail(pr);
+  // A merge from another project, only for a project run's driver no Human attends: its own main checkout is `home`.
+  let driving = null;
+  try {
+    driving = unattended() ? source() : null;
+  } catch {}
+  const from = driving ? fromProject({ repo: pr.repo, host: pr.host, home: driving.home, source: driving }) : null;
   let team;
   // An empty prefix is the repository root, so a failed lookup is null, which the paths check refuses, never the root.
-  const prefix = knownPrefix(project.root);
+  // A merge from another project takes that repository's project at its root, as the merge guard does.
+  const prefix = from ? '' : knownPrefix(project.root);
   let refusing;
   let main;
   let policy;
@@ -785,18 +805,21 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
     ({ main, policy, policyFiles } = policies);
     refusing = refusingBranches(policies, pr.base, 'autoMerge');
     includeGuarded = includesGuardedPaths(policies);
-    includePolicy = includesPolicyFiles(policies);
+    // No policy file merges from another project, whatever the team lifts: the list that lets it merge is one.
+    includePolicy = !from && includesPolicyFiles(policies);
     team = { ...policy.github.autoMerge, allow: refusing.length === 0 };
   } catch (error) {
     return fail(error.message);
   }
 
   // A tracked local file is no machine's own, so it follows no default of "on". Read only when that default would apply.
-  const followsDefault = project.localAutoMerge === 'unset' && team.allow && team.default === 'on';
-  const local = followsDefault && !mayFollowTeamDefault(project) ? 'off' : project.localAutoMerge;
+  // A merge from another project takes the switch of the run's main checkout, as the merge guard does.
+  const machine = from ? from.source.home : project;
+  const followsDefault = machine.localAutoMerge === 'unset' && team.allow && team.default === 'on';
+  const local = followsDefault && !mayFollowTeamDefault(machine) ? 'off' : machine.localAutoMerge;
   let { effective, reason } = resolveAutoMerge({ autoMerge: team }, local);
   // The plugin's own repository guards its release script too (PLUGIN_REPOSITORY_PATHS); no other project does.
-  const pluginRepository = isPluginRepository(project);
+  const pluginRepository = from ? Boolean(pluginProjectId()) && repositoryProjectId(from.host, from.repo) === pluginProjectId() : isPluginRepository(project);
   // Which half of merge trust is missing, `bot` or `signoff`, when the reason is `trust`; else null.
   let trust = null;
   // With `trust` "signoff": the flow whose sign-off is missing, and the class of the decision it is for the Human.
@@ -805,7 +828,10 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
   let waived = false;
   let why = reason === 'team'
     ? `the team does not allow it (github.autoMerge.allow on ${pr.repo} ${refusing.join(' and ')})`
-    : reason === 'local' ? `this machine has not opted in (github.autoMerge in ${project.paths.local})` : null;
+    : reason === 'local' ? `this machine has not opted in (github.autoMerge in ${localFileOf(machine, from)})` : null;
+  // The other repository's team must list this run's repository, on both branches, before anything else counts.
+  const foreign = from ? fromProjectsProblem(policies, pr.base, from) : null;
+  if (foreign) [effective, reason, why] = [false, 'team', foreign];
   // The pull request with every changed file, once the paths check has read the whole list: the review check sorts it.
   let listed = pr;
   // What the start hook loads, read once the list is whole: the paths check and the review check both refuse on it.
@@ -839,7 +865,8 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
         return fail(error.message);
       }
       const unreviewed = { files: listed.files, prefix, review: policy.review, errors: policies.policyErrors, ...unreviewedLists(policies, pr), startDocs: loaded, tree: headTree(forge, pr), pluginRepository };
-      const state = scoped(recordFor(project, pr.number, pr.repo), project, pr.repo);
+      const records = from?.records ?? project;
+      const state = scoped(recordFor(records, pr.number, pr.repo), records, pr.repo);
       const changes = changesRequested(pr);
       // The body at the head, read once and only for a waiver above low the head's review re-weighed, or a fix_now finding
       // a residual line accepted: the gate holds only the waivers it still lists, and passes only what the body still names.
@@ -850,7 +877,7 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
       };
       let problem;
       try {
-        problem = changes ?? reviewProblem(state, pr.head, unreviewed, { accepts });
+        problem = changes ?? (from && !state ? noForeignRecord(pr.number, from) : null) ?? reviewProblem(state, pr.head, unreviewed, { accepts });
       } catch (error) {
         return fail(error.message);
       }
@@ -862,7 +889,7 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
       // A read taken now, kept for every reader after it: the closing check takes its snapshot after its commit reads,
       // so a link added while they ran is seen, and merge trust then judges that same snapshot.
       const freshTrail = () => (trail = forge.reviewTrail(pr.repo, pr.number, { host: pr.host, paths: trailPaths(prefix) }));
-      if (!outsider && !changes && problem && waiverKind(state, pr.head) === 'round_cap') {
+      if (!from && !outsider && !changes && problem && waiverKind(state, pr.head) === 'round_cap') {
         let stand;
         try {
           stand = waivedReview({
@@ -893,7 +920,7 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
       let feedback = null;
       if (!outsider && !problem && !owedSignoff) {
         try {
-          feedback = feedbackOwed(forge, project, { number: pr.number, repo: pr.repo, host: pr.host, view, main });
+          feedback = feedbackOwed(forge, project, { number: pr.number, repo: pr.repo, host: pr.host, view, main, ...(from ? { at: { state: from.records.recordsAt.state, prefix } } : {}) });
         } catch (error) {
           return fail(`could not read the product feedback of #${pr.number} (${ghError(error)}); the merge stays off until it can`);
         }
@@ -938,7 +965,7 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
     effective, reason, why, allow: team.allow, local, strategy: team.strategy, deleteBranch: team.deleteBranch,
     deleteWorktree: team.deleteWorktree, pr: pr.number, head: pr.head, repo: pr.repo, base: pr.base, ...(waived ? { waived } : {}), ...(trust ? { trust } : {}), ...(trust === 'signoff' ? signoff ?? {} : {}),
   };
-  const localErrors = reason === 'local' ? project.errors.filter((each) => each.startsWith(`${project.paths.local}:`)) : [];
+  const localErrors = reason === 'local' ? machine.errors.filter((each) => each.startsWith(`${machine.paths.local}:`)) : [];
   return { code: effective ? 0 : 1, result, host: pr.host, localErrors };
 }
 

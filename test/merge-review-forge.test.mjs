@@ -17,6 +17,7 @@ import { activeRuns, appendToRun, initRun } from '../plugins/aidrian/lib/project
 import { currentDriver, driverHold, drivesRun, endedIn, runDriver } from '../plugins/aidrian/lib/project-run-guard.mjs';
 import { stateWorkFolders } from '../plugins/aidrian/lib/project-start.mjs';
 import { runSignoff } from '../plugins/aidrian/lib/review-gate.mjs';
+import { driverSource } from '../plugins/aidrian/lib/review/from-projects.mjs';
 import { botProblem, flowsFloor, NO_BOT, readHumanSignoffs, recordHumanSignoff, signoffFile, signoffFolder, signoffFolders, unsignedFlows } from '../plugins/aidrian/lib/review/merge-trust.mjs';
 import { recordSignoff } from '../plugins/aidrian/lib/review/run.mjs';
 import { emptyState, readLocalState, RECORD_LIST_CAP, recordFile, recordNames, recordProblem, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
@@ -1253,6 +1254,10 @@ test('a project run\'s driver merging on a judge\'s verdict is held to the run\'
   const { fx, run, taken } = waivedRun(t);
   const hold = driverHold(DRIVER, { env: fx.env, home: fx.home });
   assert.deepEqual(hold, { root: fx.dir, cwd: null, driving: 'launch' }, 'the driver\'s hold names its run');
+  // The repository a merge from another project starts from is the run's pinned one, read from its ledger.
+  const source = driverSource(DRIVER, { env: fx.env, home: fx.home });
+  assert.deepEqual({ ...source, home: source?.home?.root }, { host: 'github.com', repo: 'acme/widgets', run: 'launch', home: fx.project.root });
+  assert.equal(driverSource('issue-1', { env: fx.env, home: fx.home }), null, 'a session that drives no run');
   appendToRun(fx.state, 'launch', () => ({ rows: [1, 2, 3].map((pr) => ({ event: 'waived', pr, head: HEAD, at: new Date().toISOString() })) }));
   assert.match(run(hold) ?? '', /A judge's verdict cannot stand for this head: project run launch merged 3 pull requests on a judge's verdict already, its most \(3\)/u);
   assert.deepEqual(taken(), [1, 2, 3]);

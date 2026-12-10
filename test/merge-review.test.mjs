@@ -21,6 +21,8 @@ import { lexCommand, readInvocation } from '../plugins/aidrian/lib/shell-lex.mjs
 import { hookCall } from './hook-call.mjs';
 
 const HEAD = 'abcdef1234567890abcdef1234567890abcdef12';
+// The strategy placeholder every merge command a deny names carries (remotes.mjs STRATEGY_FLAG).
+const STRATEGY = '<the team\'s strategy flag, such as --squash>';
 const NEXT = '1234567890abcdef1234567890abcdef12345678';
 
 // A git repository with an origin and one commit, holding a project whose state folder is beside it (never a real
@@ -329,7 +331,7 @@ test('the capped deny names the delegation route only when every itemized open f
   assert.ok(reason.includes('When the Human picks "Grant more review rounds", do not merge. Run `aidrian pr extend 5 --human approve`: it records the grant when an extension waits ' +
     'for the Human, and otherwise its refusal names the route to one more round. When the Human instead answers in their own words that the session decides, ' +
     'the session may ship, since every open finding is low: file what the review left open as an open follow-up issue that names pull request #5, ' +
-    `run \`aidrian pr delegate 5 --issue <issue> --head ${HEAD}\` as its own command, then merge with \`gh pr merge 5 --match-head-commit ${HEAD}\`. Or the Human merges`), reason);
+    `run \`aidrian pr delegate 5 --issue <issue> --head ${HEAD}\` as its own command, then merge with \`gh pr merge 5 ${STRATEGY} --match-head-commit ${HEAD}\`. Or the Human merges`), reason);
   assert.doesNotMatch(reason, /recommend/iu);
   assert.doesNotMatch(reason, /\b(?:I|you|your)\b/u);
   for (const [name, severities] of [['a medium', ['low', 'medium']], ['a high', ['high']], ['an unknown severity', ['low', 'urgent']]]) {
@@ -345,7 +347,7 @@ test('a recorded delegation lets a capped merge that names its head run, while e
   assert.equal(r.run(`gh api -X PUT repos/acme/notes/pulls/5/merge -f sha=${HEAD}`), null, 'the API naming its sha');
   assert.equal(checkMcp({ owner: 'acme', repo: 'notes', pullNumber: 5, sha: HEAD }, { cwd: r.dir, input: { transcript_path: r.transcript }, viewPr: r.viewer() }), null, 'the merge tool with its sha');
   const unnamed = r.run('gh pr merge 5') ?? '';
-  assert.match(unnamed, new RegExp(`The Human's recorded answer covers this head, but only for a merge that names it: merge with \`gh pr merge 5 --match-head-commit ${HEAD}\`, or give the merge tool its \`sha\`\\.$`, 'u'));
+  assert.match(unnamed, new RegExp(`The Human's recorded answer covers this head, but only for a merge that names it: merge with \`gh pr merge 5 ${STRATEGY} --match-head-commit ${HEAD}\`, or give the merge tool its \`sha\`\\.$`, 'u'));
   assert.ok(checkMcp({ owner: 'acme', repo: 'notes', pullNumber: 5 }, { cwd: r.dir, input: { transcript_path: r.transcript }, viewPr: r.viewer() }), 'the merge tool with no sha');
   for (const [name, edit] of [
     ['a medium finding open', (state) => (itemized(['low', 'medium'])(state), (state.delegations = [DELEGATED]))],
@@ -507,7 +509,7 @@ test('the MCP merge tool is guarded too', (t) => {
   assert.match(mcp({ owner: 'acme', repo: 'notes', pullNumber: 5 }) ?? '', /never sent/u);
   assert.equal(mcp({ owner: 'acme', repo: 'notes', pullNumber: 6 }), null);
   assert.equal(mcp({ owner: 'other', repo: 'notes', pullNumber: 5 }), null);
-  assert.match(mcp({ owner: 'acme', repo: 'notes' }) ?? '', /gh pr merge <PR> --match-head-commit/u);
+  assert.match(mcp({ owner: 'acme', repo: 'notes' }) ?? '', /gh pr merge <PR> <the team's strategy flag, such as --squash> --match-head-commit/u);
   const hook = (toolInput) => spawnSync(process.execPath, ['plugins/aidrian/scripts/hook-mcp-github.mjs'], {
     input: JSON.stringify({ tool_name: 'mcp__github__merge_pull_request', cwd: r.dir, tool_input: toolInput }),
     encoding: 'utf8',
@@ -1121,7 +1123,7 @@ test('a merge naming no repository, of a number recorded for several repositorie
   writeLocalState(r.project, upstream);
   const denied = r.run(`gh pr merge 5 --match-head-commit ${HEAD}`) ?? '';
   assert.match(denied, /with no repository named, and this machine holds review records of #5 for several repositories \(acme\/notes, up\/notes\)/u, 'the newest record, the upstream`s finished one, does not clear origin`s running review');
-  assert.match(denied, /`gh pr merge 5 -R <owner>\/<name> --match-head-commit <sha>`/u);
+  assert.match(denied, /`gh pr merge 5 -R <owner>\/<name> <the team's strategy flag, such as --squash> --match-head-commit <sha>`/u);
   assert.match(r.run(`gh pr merge 5 -R acme/notes --match-head-commit ${HEAD}`) ?? '', /is `running`/u, 'named: origin`s own record');
   assert.equal(r.run(`gh pr merge 5 -R up/notes --match-head-commit ${HEAD}`), null, 'named: the upstream`s own record');
   assert.equal(r.run(`gh pr merge 6 --match-head-commit ${HEAD}`), null, 'a number with no record is not ambiguous');

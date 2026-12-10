@@ -12,9 +12,9 @@ import { recordPath } from '../plugins/aidrian/lib/feedback-record.mjs';
 import { pathsProblem, runAutoMerge } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { projectAt, repositoryStateDir } from '../plugins/aidrian/lib/project.mjs';
 import { repoName } from '../plugins/aidrian/lib/remotes.mjs';
-import { fromProject, isPluginTarget, mergeQueueProblem, policyLinkProblem } from '../plugins/aidrian/lib/review/from-projects.mjs';
+import { fromProject, isPluginTarget, policyLinkProblem } from '../plugins/aidrian/lib/review/from-projects.mjs';
 import { ONLY_NON_BEHAVIOUR } from '../plugins/aidrian/lib/review/plan.mjs';
-import { signoffFolder } from '../plugins/aidrian/lib/review/merge-trust.mjs';
+import { mergeQueueProblem, signoffFolder } from '../plugins/aidrian/lib/review/merge-trust.mjs';
 import { emptyState, foreignRecords, recordFile, recordFolders, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 import { check as checkAt, checkMcp, readMerge, unattendedProblem } from '../plugins/aidrian/lib/rules/github/merge-review.mjs';
 import { lexCommand, readInvocation } from '../plugins/aidrian/lib/shell-lex.mjs';
@@ -240,23 +240,61 @@ test('a merge from another project leaves a base that requires a merge queue to 
   assert.equal(mergeQueueProblem({ mergeQueue: false }, 'main'), null);
 });
 
-test('a session no Human attends merges through gh api only at a relative endpoint, with its fields as the body', () => {
+test('a session no Human attends merges only through gh pr merge: every gh api merge, and every gh api call its shell words may make one, is refused', () => {
   const read = (command) => readMerge(readInvocation(lexCommand(command)[0]), {});
   const at = Date.now();
   const deny = (command) => unattendedProblem({ project: null, merge: read(command), mark: { root: '/nowhere' }, startedAt: at, now: () => at }) ?? '';
   const sha = `-f sha=${HEAD}`;
-  // gh sends an absolute endpoint to its own host whatever --hostname says, and a word the shell builds may make one.
-  for (const command of [`gh api --hostname github.com -X PUT https://ghe.example.com/api/v3/repos/acme/widgets/pulls/7/merge ${sha}`, `gh api -X PUT "$BASE"/repos/acme/widgets/pulls/7/merge ${sha}`]) {
-    assert.equal(read(command).elsewhere, true, command);
-    assert.match(deny(command), /its endpoint does not start at `repos\/`/u, command);
+  // GitHub routes a path with a query or fragment after /merge as the merge itself: read as one, attended or not.
+  for (const suffix of ['?x=1', '#x']) {
+    const merge = read(`gh api -X PUT repos/acme/widgets/pulls/7/merge${suffix} ${sha}`);
+    assert.deepEqual([merge?.pr, merge?.head, merge?.repo, merge?.api], [7, HEAD, 'acme/widgets', true], suffix);
   }
-  // A body from --input replaces the fields, so the sha read is not the head GitHub checks.
-  const input = `gh api -X PUT repos/acme/widgets/pulls/7/merge ${sha} --input body.json`;
-  assert.equal(read(input).input, true);
-  assert.match(deny(input), /its body comes from --input/u);
-  // A relative endpoint with its fields is read as before: no such mark.
-  const plain = read(`gh api -X PUT /repos/acme/widgets/pulls/7/merge ${sha}`);
-  assert.deepEqual([plain.elsewhere, plain.input], [undefined, undefined]);
+  const only = /merges through `gh api`, and a session no Human attends merges only through `gh pr merge`, which sends the head it names to the host and repository it names: merge with `gh pr merge https:\/\/<host>\/<owner>\/<name>\/pull\/7 <the team's strategy flag, such as --squash> --match-head-commit <the 40-character head>`/u;
+  for (const command of [
+    `gh api -X PUT repos/acme/widgets/pulls/7/merge ${sha}`,
+    `gh api -X PUT /repos/acme/widgets/pulls/7/merge?x=1 ${sha}`,
+    `gh api --hostname github.com -X PUT https://ghe.example.com/api/v3/repos/acme/widgets/pulls/7/merge ${sha}`,
+    `gh api -X PUT repos/acme/widgets/pulls/7/merge ${sha} --input body.json`,
+    `gh api -X PUT "$BASE"/repos/acme/widgets/pulls/7/merge ${sha}`,
+  ]) assert.match(deny(command), only, command);
+  // A word the shell fills in may set the endpoint, the method, a field, or --input: such a call that may write to a path
+  // that may reach a merge is held as one.
+  const unsure = /is a `gh api` call that may merge a pull request, as a word the shell fills in, its method, or its path may make it/u;
+  for (const command of [
+    'gh api -X PUT "$ENDPOINT"',
+    `gh api repos/acme/widgets/pulls/7/merge $ARGS`,
+    `gh api "$X" repos/acme/widgets/pulls/7/merge`,
+    'gh api -X PUT repos/acme/widgets/pulls/$N/comments',
+    'gh api repos/acme/widgets/merges -f base=main -f head=fix/guard',
+    'gh api -X PUT repos/acme/widgets/pulls/7//merge',
+    'gh api -X PUT repos/acme/widgets/pulls/7/%6derge',
+    'gh api graphql -F n=$N -f query=\'query { viewer { login } }\'',
+  ]) {
+    assert.equal(read(command)?.unsure, true, command);
+    assert.match(deny(command), unsure, command);
+  }
+  // What only reads, or writes where no merge is, is no merge: a quoted variable stays one word.
+  for (const command of [
+    'gh api "repos/acme/widgets/pulls/$N/comments"',
+    'gh api repos/acme/widgets/pulls/7/merge',
+    'gh api repos/acme/widgets/issues/7/comments -f body="$BODY"',
+    'gh api graphql -F n="$N" -f query=\'query { viewer { login } }\'',
+  ]) assert.equal(read(command), null, command);
+});
+
+test('a merge names its host and repository in its own words only by a URL, a host-named -R, or a GH_REPO the command itself assigns', () => {
+  const read = (command, env = {}) => readMerge(readInvocation(lexCommand(command)[0]), env);
+  const named = `--squash --match-head-commit ${HEAD}`;
+  for (const command of [`gh pr merge https://github.com/acme/notes/pull/7 ${named}`, `gh pr merge 7 -R github.com/acme/notes ${named}`, `GH_REPO=github.com/acme/notes gh pr merge 7 ${named}`]) {
+    assert.equal(read(command).hostGiven, true, command);
+  }
+  // gh resolves a number against the checkout's remotes, a bare owner/name on GH_HOST or its default host, and a GH_REPO
+  // the shell exported may not be the one the guard reads.
+  for (const [command, env] of [[`gh pr merge 7 ${named}`, {}], [`gh pr merge 7 -R acme/notes ${named}`, {}], [`GH_HOST=github.com gh pr merge 7 ${named}`, {}],
+    [`gh pr merge 7 ${named}`, { GH_REPO: 'github.com/acme/notes' }], [`GH_REPO=acme/notes gh pr merge 7 ${named}`, {}]]) {
+    assert.equal(read(command, env).hostGiven, undefined, `${command} ${JSON.stringify(env)}`);
+  }
 });
 
 test('a merge from another project reads that repository`s record alone: one planted in the run`s own state folder counts for nothing', (t) => {
@@ -388,14 +426,14 @@ test('a merge from another project takes no judge`s verdict at the round cap', (
 test('a merge from another project is `gh pr merge` naming its host in its own words: a bare owner/name, the merge tool, and gh api get no route', (t) => {
   const fx = fixture(t);
   fx.bRecord(fx.received());
-  const unnamed = /it merges in acme\/notes, another repository than this project run's, and does not name its host in its own words/u;
+  const unnamed = /it merges in acme\/notes, another repository than this project run's, and does not name its host and repository in its own words, so where gh or the merge tool sends it cannot be told: merge with `gh pr merge https:\/\/github\.com\/acme\/notes\/pull\/7 <the team's strategy flag, such as --squash> --match-head-commit <the 40-character head>`, or with `-R github\.com\/acme\/notes`/u;
   // gh sends a bare -R to GH_HOST, which the shell may set out of the guard's sight, or to its default host.
   assert.match(guard(fx, { command: `gh pr merge 7 -R acme/notes --squash --match-head-commit ${HEAD}` }) ?? '', unnamed);
   // The merge tool names no host at all.
   assert.match(guard(fx, { tool: { owner: 'acme', repo: 'notes', pullNumber: 7, sha: HEAD } }) ?? '', unnamed);
   // gh api may send an absolute endpoint to another host, or a body from --input with no head or another: never the route,
   // with --hostname or without.
-  const api = /it merges in acme\/notes, another repository than this project run's, through `gh api`, and a merge from another project takes only `gh pr merge https:\/\/github\.com\/acme\/notes\/pull\/7 <the team's strategy flag, such as --squash> --match-head-commit/u;
+  const api = /it merges through `gh api`, and a session no Human attends merges only through `gh pr merge`/u;
   for (const command of [
     `gh api -X PUT repos/acme/notes/pulls/7/merge -f sha=${HEAD}`,
     `gh api --hostname github.com -X PUT repos/acme/notes/pulls/7/merge -f sha=${HEAD}`,

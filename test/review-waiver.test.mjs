@@ -28,6 +28,8 @@ const ROOT = path.resolve(import.meta.dirname, '..');
 const GATES_HOOK = path.join(ROOT, 'plugins/aidrian/scripts/hook-agent-gates.mjs');
 const LOCAL = '.aidrian.local.json';
 const HEAD = 'abcdef1234567890abcdef1234567890abcdef12';
+// The strategy placeholder a merge command a message names carries (remotes.mjs STRATEGY_FLAG).
+const STRATEGY = '<the team\'s strategy flag, such as --squash>';
 // Today's denial ends at the Human's own shell, with the one merge command to hand over (#390).
 const SHELL_TAIL = /Or the Human merges in their own shell \(`!` in the prompt\): .*; hand over `gh pr merge 5 --match-head-commit [0-9a-f]{40}`, with the team's merge-strategy flag, for the Human to run\.$/u;
 const NEXT = '1234567890abcdef1234567890abcdef12345678';
@@ -101,7 +103,7 @@ function teamForge(branches = { main: ALLOW }, { base = 'main', head = HEAD, vie
       calls.push(['reviewTrail', name, n, given?.host, given?.paths]);
       step();
       return {
-        head, base, files: [{ path: 'src/app.js', changeType: 'MODIFIED' }], filesTotal: 1, filesComplete: true, reviews: [], reviewsComplete: true, comments: bot === false ? [] : [card(bot === true ? head : bot)], commentsComplete: true,
+        head, base, mergeQueue: false, files: [{ path: 'src/app.js', changeType: 'MODIFIED' }], filesTotal: 1, filesComplete: true, reviews: [], reviewsComplete: true, comments: bot === false ? [] : [card(bot === true ? head : bot)], commentsComplete: true,
         branches: { default: { name: 'main', pointer: null, config: text('main'), knowledge: null }, base: rest ? null : { name: base, pointer: null, config: text(base) } },
       };
     },
@@ -262,7 +264,7 @@ test('aidrian pr waive records a round_cap verdict on the current head, visible 
   assert.equal(code, 0);
   assert.equal(out.status, 'recorded');
   assert.deepEqual({ ...out.waiver, at: null }, { head: HEAD, kind: 'round_cap', verdict: 'waive', reason: 'the three open findings are style nits', judge: 'unknown', at: null });
-  assert.match(out.next, new RegExp(`gh pr merge 5 --match-head-commit ${HEAD} --repo acme/notes\``, 'u'));
+  assert.match(out.next, new RegExp(`gh pr merge https://github\\.com/acme/notes/pull/5 ${STRATEGY} --match-head-commit ${HEAD}\``, 'u'));
   assert.equal(readLocalState(r.project(), 5).waivers.length, 1);
   assert.equal(issue.length, 1, 'posted the summary comment');
   assert.equal(stateFromComment(issue[0].body, 5).waivers[0].head, HEAD, 'the comment carries the record');
@@ -299,8 +301,10 @@ test('aidrian pr waive in a fork checkout reads, records, and prints the one rep
   assert.equal(readLocalState(project, 5, 'up/notes').waivers.length, 1, 'the verdict is in up/notes\'s record');
   assert.equal(readLocalState(project, 5, 'acme/notes'), null, 'origin\'s holds none');
   // A waive's merge names that same repository.
-  const named = verdictNext({ verdict: 'waive', head: HEAD }, 5, LOCAL, 'up/notes');
-  assert.match(named, new RegExp(`gh pr merge 5 --match-head-commit ${HEAD} --repo up/notes\``, 'u'));
+  const named = verdictNext({ verdict: 'waive', head: HEAD }, 5, LOCAL, 'up/notes', 'github.com');
+  assert.match(named, new RegExp(`gh pr merge https://github\\.com/up/notes/pull/5 ${STRATEGY} --match-head-commit ${HEAD}\``, 'u'));
+  // With no host known, the URL keeps the repository and a placeholder for the host.
+  assert.match(verdictNext({ verdict: 'waive', head: HEAD }, 5, LOCAL, 'up/notes'), /gh pr merge https:\/\/<host>\/up\/notes\/pull\/5 /u);
 });
 
 test('a verdict whose pull request the forge cannot look up exits 3 with nothing written: aidrian pr waive and aidrian pr extend --judge alike', async (t) => {
@@ -589,7 +593,7 @@ test('a verdict counts only for a merge that names its head', (t) => {
   for (const command of ['gh pr merge 5 --squash', 'gh api -X PUT repos/acme/notes/pulls/5/merge']) {
     const reason = merge(r, command);
     assert.match(reason ?? '', /is `round_limit`/u, command);
-    assert.match(reason, /A judge's recorded verdict waives this head, but only for a merge that names it: merge with `gh pr merge 5 --match-head-commit abcdef1234567890abcdef1234567890abcdef12 --repo acme\/notes`, or give the merge tool its `sha`\.$/u, command);
+    assert.match(reason, /A judge's recorded verdict waives this head, but only for a merge that names it: merge with `gh pr merge https:\/\/github\.com\/acme\/notes\/pull\/5 <the team's strategy flag, such as --squash> --match-head-commit abcdef1234567890abcdef1234567890abcdef12`, or, in a session a Human attends, give the merge tool its `sha`\.$/u, command);
   }
   const mcp = checkMcp({ owner: 'acme', repo: 'notes', pullNumber: 5 }, { cwd: r.dir, input: { transcript_path: r.transcript }, viewPr: viewer([]), waiverForge: teamForge() });
   assert.match(mcp ?? '', /only for a merge that names it/u, 'the MCP tool without sha');
@@ -769,7 +773,7 @@ test('the guard\'s own head lookup shares the deadline: past it, a merge that na
   });
   assert.equal(forge.calls.length, 2, 'the first merge was waived');
   assert.equal(clock.now, WAIVER_DEADLINE_MS);
-  assert.match(reason ?? '', /^Blocked: this merges pull request #6, and the merge guard could not read its head commit in time to check its review\. Name both: `gh pr merge <PR> --match-head-commit <sha>`/u);
+  assert.match(reason ?? '', /^Blocked: this merges pull request #6, and the merge guard could not read its head commit in time to check its review\. Name both: `gh pr merge <PR> <the team's strategy flag, such as --squash> --match-head-commit <sha>`/u);
   assert.deepEqual(views, [], 'no lookup made');
   // With time left, the lookup is bounded by it.
   const bounded = [];
@@ -1166,7 +1170,7 @@ test('aidrian pr extend --verdict land at the check: stops it, the cap stands, a
   assert.equal(code, 0);
   assert.deepEqual({ ...out.waiver, at: null }, { head: HEAD, kind: 'round_cap', verdict: 'waive', reason: 'R2-1 is acceptable_as_is at src/a.js:3', judge: 'unknown', ...JUDGE, at: null });
   assert.deepEqual([out.extension.status, out.extension.by], ['stopped', 'judge']);
-  assert.match(out.next, new RegExp(`gh pr merge 5 --match-head-commit ${HEAD} --repo acme/notes\`[\\s\\S]*run no review step on this head first`, 'u'), 'the merge names the pull request\'s repository');
+  assert.match(out.next, new RegExp(`gh pr merge https://github\\.com/acme/notes/pull/5 ${STRATEGY} --match-head-commit ${HEAD}\`[\\s\\S]*run no review step on this head first`, 'u'), 'the merge names the pull request\'s repository and host');
   const state = readLocalState(r.project(), 5);
   assert.deepEqual([state.outcome.status, state.outcome.at, state.outcome.cap.head], ['round_limit', T0, HEAD], 'the cap stands, at the time it was reached');
   assert.equal(state.extensions[0].judge.verdict, 'land');

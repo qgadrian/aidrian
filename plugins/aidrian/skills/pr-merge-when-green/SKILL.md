@@ -100,7 +100,7 @@ Read the hard rules again. Right before each merge attempt, the retry too:
 Then run this once:
 
 ```bash
-gh pr merge <n> --repo <owner>/<repo> --<strategy> --match-head-commit <sha>   # add --delete-branch when the run's choice deletes it
+gh pr merge <url> --<strategy> --match-head-commit <sha>   # <url> from step 0's view; add --delete-branch when the run's choice deletes it
 ```
 
 With `--dry-run`, print the command and stop.

@@ -485,7 +485,8 @@ What each rule matches:
 - Ready checks: the same `gh pr ready` calls, but not the `gh api` form, and a `gh pr edit` with `--title`, `--body`, or
   `--body-file` (`-t`, `-b`, `-F`), or any `gh pr create`, in the same command as one ([Ready checks](#ready-checks)).
 - Merge guard: `gh pr merge` but `--disable-auto` and a read of its `--help` or `-h`, `--auto` included, and a `gh api repos/<owner>/<name>/pulls/<n>/merge`
-  sent as a PUT or a POST ([Merge guard](#merge-guard)). A switch is read only when every word of the gh command is written
+  sent as a PUT or a POST, a query or fragment after it included ([Merge guard](#merge-guard)); for a session no Human
+  attends, also a `gh api` call a word the shell fills in may turn into a merge. A switch is read only when every word of the gh command is written
   out. A word the shell fills in or expands, quoted or not, anywhere in it, a `--body "$BODY"` included, may be any option, a
   cluster, or a value that eats one, so then no switch exempts and `--auto` counts as on. With every word written out, gh's
   reading holds: the last of a switch given twice wins, and `-h` anywhere prints help. So `--help`, `-h`, and
@@ -641,7 +642,9 @@ A `gh pr merge` whose pull request URL and `-R` name different repositories or h
 is one the shell builds, is refused as a merge it cannot read.
 
 Two kinds of call are refused outright inside a project, for every session, with a denial that says to merge with
-`gh pr merge <PR> --match-head-commit <sha>`, which the guard checks:
+`gh pr merge <PR> <the team's strategy flag, such as --squash> --match-head-commit <sha>`, which the guard checks.
+Every command a denial names carries that placeholder where the team's strategy is not read, since gh refuses a merge
+with no strategy when it cannot ask:
 
 - A `gh api` GraphQL call that may merge: one whose `query` field names `mergePullRequest`,
   `enablePullRequestAutoMerge`, or `enqueuePullRequest`, at any endpoint, or one to GraphQL whose query names one, from
@@ -693,7 +696,7 @@ It never reads pull request comments. Outside the unattended waiver below, its o
 `gh pr view --json number,headRefOid,baseRefName,url`, made only when the
 command names no head or no pull request and a record may apply, and stopped after 3 seconds, or sooner at the
 deadline the unattended waiver's paragraph below states. A merge whose head it then
-cannot read is refused with a reason that says to pass `gh pr merge <PR> --match-head-commit <sha>`; so is one whose
+cannot read is refused with a reason that says to pass `gh pr merge <PR> <the team's strategy flag, such as --squash> --match-head-commit <sha>`; so is one whose
 pull request number it cannot read, such as `gh pr merge "$PR"`, or a `gh api` merge path whose number or repository
 part is a variable; a method it cannot read, `-X "$M"`, counts as a merge.
 The review record is one file a repository and number ([review.md](review.md#answering-in-the-session)), and a record
@@ -743,7 +746,7 @@ When every open finding of the head is low, the reason also names a third route,
 that the session decides, such as "whatever you recommend": the session files what the review left open as an open
 follow-up issue that names the pull request, runs `aidrian pr delegate <PR> --issue <issue> --head <sha>` as its own
 command, ending in `--repo <owner>/<name>` when this checkout's remotes name several repositories (the merge's own when
-it names one), then merges with `gh pr merge <PR> --match-head-commit <sha>`, with `--repo <owner>/<name>` when the merge named its repository. Every open finding is low when the record's last
+it names one), then merges with `gh pr merge <PR> <the team's strategy flag, such as --squash> --match-head-commit <sha>`, with `--repo <owner>/<name>` when the merge named its repository. Every open finding is low when the record's last
 round is for the head and lists each of its open findings, as many as its count, each `low` and none marked security,
 and the cap's cause kept on the outcome is for the head, lists every pass's open findings, each `low`, none marked
 security, and none missing from the round (another stage's finding, or a second pass's id for one, refuses), and names no
@@ -825,36 +828,42 @@ says, and any `gh api` call whose `query`
 field names `mergePullRequest`, `enablePullRequestAutoMerge`, or `enqueuePullRequest`, at any endpoint, or a GraphQL call
 (`graphql`, `/graphql`, `graphql/`, `graphql?x=1`, or an absolute URL whose path is GraphQL's, or an endpoint the
 shell builds) whose query is in a file it names or the shell builds, and fed text naming one, are refused: each leaves
-the merge to GitHub. Before any record is parsed, its pull request's record files are checked: more than 8, more than
+the merge to GitHub. So is every REST merge through `gh api`, whatever its endpoint's form (relative, absolute, or
+with a query or fragment after `/merge`), fields, or `--input`, and every `gh api` call a word the shell fills in may
+turn into one: a word that splits or globs into several, one the shell builds in an option's name, or one among two or
+more positional words may set the method, the endpoint, or a field, so such a call refuses when it may write and its
+path may reach a merge, which an endpoint the shell builds, a `merge` or `merges` segment, a dot segment, or an escape
+may. A GraphQL call with a word that splits or globs refuses too. Such a session merges only through `gh pr merge`, which
+sends the head it names to the host and repository it names. Before any record is parsed, its pull request's record files are checked: more than 8, more than
 8 MiB in all, or one that is a link, a FIFO, a hard link, or over 2 MiB refuses, and so does a records folder past
 20,000 entries, or one the guard cannot list within its time, each folder read one entry at a time. Every other merge such a
 session makes that the checks above let through, with a record or none, the Human's answer, or a waiver, must also:
-name its number and its full 40-character head (`--match-head-commit`, `sha=`, the merge tool's `sha`, or the GitHub MCP
-server's `expectedHeadSha`, which its merge passes to GitHub), in the repository the session is pinned to, its project
-run's, read from the run's ledger, a driver's from the ledger in the state folder its driver mark names, else the main checkout's origin; a driver's merge names its repository, by a URL or `-R`, since gh resolves one that names none against the checkout's remotes, which may name another since the run began (a merge naming another repository is refused, but for a
+name its number and its full 40-character head (`--match-head-commit`), in the repository the session is pinned to, its project
+run's, read from the run's ledger, a driver's from the ledger in the state folder its driver mark names, else the main checkout's origin (a merge naming another repository is refused, but for a
 project run's driver's [merge from another project](review.md#a-merge-from-another-project), which that repository's team
 grants in `github.autoMerge.fromProjects`, and which every check below then holds to that repository and its own records,
-with the run's main checkout's switch set on, not unset, the merge a `gh pr merge` naming that repository's host in its own words, never a `gh api` merge or the merge tool, a base that requires no merge queue, and no closing-word check, since that pull request is of no issue of the run), and on
+with the run's main checkout's switch set on, not unset, and no closing-word check, since that pull request is of no issue of the run), and on
 its host: the host the merge names, read as gh reads it, must be the pinned host, and a repository or host the shell
-builds refuses. `gh pr merge` reads a pull request URL, else `-R HOST/OWNER/NAME` or a URL, else `GH_REPO`, with
-`GH_HOST` for a bare `OWNER/NAME` or none; `gh api` reads `--hostname`, else `GH_HOST`, else `github.com`, and
-`GH_REPO`'s host too, since it may fill `{owner}/{repo}`, and its REST merge must name an endpoint that starts at `repos/`, never an
-absolute one, which gh sends to its own host, and carry no `--input`, whose body replaces the `sha` field it names; read
+builds refuses. The merge names that host and repository in its own words: a pull request URL, an `-R HOST/OWNER/NAME`
+or `-R` URL, or, with neither, `GH_REPO=HOST/OWNER/NAME` assigned in the command itself. gh resolves a number alone
+against the checkout's remotes, which may name another repository since the run began, and where an upstream remote or
+gh's own default outranks origin, and a bare `OWNER/NAME` on `GH_HOST` or gh's default host, so either refuses, and so
+does `GH_HOST` alone, and the merge tool, which names no host; the denial names the URL form, on the pinned host and
+repository. It must also read
 its record files bounded, each parsed once a call; and pass on the forge, in one GraphQL
 read on the waiver's clock below, `aidrian pr auto-merge`'s policy and [merge trust](review.md#merge-trust). The policy:
 `github.autoMerge.allow` on both branches, the main checkout's own switch on, the default branch's required checks named,
 the paths check with `includeGuardedPaths` and the policy files, the gh user's own pull request, no outsider's comment
 or review in comment and review lists the forge gave whole, no changes requested, not a draft, and every check of exactly the head finished and passed, so gh merges at
-once rather than leave the merge to auto-merge or a merge queue. Residual: outside a merge from another project the guard
-does not read whether the base requires a merge queue, where `gh pr merge` asks GitHub to merge later, which it may keep
-after the head moves; a team that runs one relies on the queue's own required checks. For a pull request of a [project run](config.md#project-run)'s
+once rather than leave the merge to auto-merge or a merge queue; and a base that requires no merge queue, read in the
+same GraphQL read (`isMergeQueueEnabled`): on one that does, `gh pr merge` asks GitHub to merge later, which it may
+still do after the head moves, so a base that requires one, or one the forge cannot tell, refuses. For a pull request of a [project run](config.md#project-run)'s
 issue, the issue its mark names, or, for any other mark such as the driver's, the issue whose snapshot branch, or a branch any attempt of it recorded, is the
 pull request's head, the merge also keeps [`closes`](config.md#when-it-is-on): its title, body, and every commit
-message, as the same read gives them at merge time, and the merge's own subject and body (`-t`, `-b`, `commit_title`,
-`commit_message`), close or name no other issue of a team the run knows, and the issues the forge links to the pull
+message, as the same read gives them at merge time, and the merge's own subject and body (`-t`, `-b`), close or name
+no other issue of a team the run knows, and the issues the forge links to the pull
 request to close at the merge, one linked by hand in its sidebar included, are the run's own alone, as `aidrian pr
-auto-merge` reads them through the same check. A body from a file (`-F`, `@file`,
-`--input`) or a variable refuses, and so do commit messages or closing issues the forge gave only in part. A read that fails or runs out of time refuses, and says
+auto-merge` reads them through the same check. A body from a file (`-F`) or a variable refuses, and so do commit messages or closing issues the forge gave only in part. A read that fails or runs out of time refuses, and says
 one more try is safe. Whether GitHub keeps `--match-head-commit` when a push lands between the guard's read and the
 merge is not verified live; the guard's read is of the same head it names. An attended session's merges are unchanged,
 and read nothing more.

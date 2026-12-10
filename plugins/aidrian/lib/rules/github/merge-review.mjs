@@ -2,7 +2,8 @@
 // while a gate review is out, or while the review of the pull request's head has not finished. docs/hooks.md#merge-guard.
 // A merge is:
 //   - `gh pr merge` (but `--disable-auto`, and `--help` or `-h`, which merge nothing), `--auto` included;
-//   - `gh api repos/<owner>/<name>/pulls/<n>/merge` sent as a PUT or a POST;
+//   - `gh api repos/<owner>/<name>/pulls/<n>/merge` sent as a PUT or a POST, a query or fragment after it included, and,
+//     for a session no Human attends, a `gh api` call a word the shell fills in may make one (readMerge `unsure`);
 //   - the MCP tool `mcp__github__merge_pull_request`, or a host connector's call that stands for it (scripts/hook-mcp-github.mjs).
 // A GraphQL call through `gh api` that may merge (MERGE_MUTATIONS) names its pull request by a node id no record is keyed
 // by, and a curl call that names a merge URL, GraphQL, or a mutation is no call the rule reads (readCurl), so inside a
@@ -59,8 +60,10 @@
 // A read that fails or would begin too late keeps the denial.
 // A session no Human attends (its unattended mark, lib/unattended-mark.mjs, read by the host's session id) may not take
 // the record's word alone, which a project run's confined session can write: a merge the checks above let through, with
-// a record or none, the Human's answer, or a waiver, must also name its number and full head, in the repository and on
-// the host the session is pinned to (every host the merge names, ghHosts), and pass lib/review/merge-trust.mjs trustProblem on the forge (unattendedProblem); a pull request
+// a record or none, the Human's answer, or a waiver, must also be `gh pr merge`, never `gh api` or the merge tool, name
+// its number and full head, in the repository and on the host the session is pinned to, both named in its own words
+// (every host the merge names, ghHosts, and `hostGiven`), on a base that requires no merge queue, and pass
+// lib/review/merge-trust.mjs trustProblem on the forge (unattendedProblem); a pull request
 // of a project run's issue may close or link no other issue, by its title, body, commits, the merge's own subject and
 // body, and the issues the forge links to it, by hand in its sidebar included (mergeClosesProblem). A project run's
 // driver may merge in another repository than its run's only as a merge from another project (review/from-projects.mjs):
@@ -81,11 +84,12 @@ import { feedbackHold } from '../../pr-product-feedback.mjs';
 import { findProject } from '../../project.mjs';
 import { closingTextsProblem, forgeClosingProblem, mergeClosingContext } from '../../closing-words.mjs';
 import { pinnedRepository, readRun } from '../../project-run.mjs';
+import { mergeHint, STRATEGY_FLAG } from '../../remotes.mjs';
 import { prNumber, remoteRepos, repoName } from '../../review-gate.mjs';
 import { baseProblem, boundedReads, recourse } from '../../review/in-force.mjs';
 import { delegationFor, lowOnly } from '../../review/delegation.mjs';
-import { driverSource, fromProject, fromProjectsProblem, githubSpelling, isPluginTarget, mergeQueueProblem, noForeignRecord, policyLinkProblem } from '../../review/from-projects.mjs';
-import { readHumanSignoffs, sameBot, trustProblem } from '../../review/merge-trust.mjs';
+import { driverSource, fromProject, fromProjectsProblem, githubSpelling, isPluginTarget, noForeignRecord, policyLinkProblem } from '../../review/from-projects.mjs';
+import { mergeQueueProblem, readHumanSignoffs, sameBot, trustProblem } from '../../review/merge-trust.mjs';
 import { bodyAccepts } from '../../review/settled.mjs';
 import { CAPPED, clip, emptyState, FINISHED, openCount, owed, owedElsewhere, pendingOf, readLocalState, recordProblem, recordRepos, recordsOrigin, sameCommit, withRecordMemo } from '../../review/state.mjs';
 // A cycle (waiver.mjs → pr-auto-merge.mjs → this file), benign while neither uses the other's exports as it loads.
@@ -146,27 +150,25 @@ function readGh(args, environment, env, cwd) {
     if (queryNamesMutation(flags)) return { graphql: true, pr: null, head: null, target: null, repo: null, unreadable: false };
     if (words[1]?.dynamic || endpointOf(words[1]?.text) === 'graphql') {
       const graphql = graphqlMerge(args, flags, cwd);
-      if (graphql || !words[1]?.dynamic) return graphql;
+      // A word that splits may add a query field, or `--input`, which graphqlMerge cannot see.
+      if (graphql || !words[1]?.dynamic) return graphql ?? (reshapes(args, words, flags) ? { ...UNSURE } : null);
     }
-    // The path as written, a variable included: `repos/<repo part>/pulls/<number>/merge`.
-    const match = /(?:^|\/)repos\/(.+)\/pulls\/([^/]+)\/merge\/?$/u.exec(words[1]?.text ?? '');
+    // The path gh requests, a variable included: `repos/<repo part>/pulls/<number>/merge`, with no query or fragment,
+    // which GitHub routes without, and no scheme, host, or enterprise `api/v3/` of an absolute URL.
+    const route = restPath(words[1]?.text ?? '');
+    const match = /(?:^|\/)repos\/(.+)\/pulls\/([^/]+)\/merge\/?$/iu.exec(route);
     const fields = flags.filter((flag) => ['-f', '--raw-field', '-F', '--field'].includes(flag.name));
     // A method the rule cannot read (`-X "$M"`) may be PUT: it counts as a merge.
     const given = flags.filter((flag) => flag.name === '-X' || flag.name === '--method').at(-1)?.value;
     const method = given?.dynamic ? 'PUT' : literal(given)?.toUpperCase() ?? (fields.length || flags.some((flag) => flag.name === '--input') ? 'POST' : 'GET');
-    if (!match || !['PUT', 'POST'].includes(method)) return null;
+    if (!match || !['PUT', 'POST'].includes(method)) return mayMergeRest(args, words, flags, route, method, given) ? { ...UNSURE } : null;
     // A number or repository part the rule cannot read (`$PR`, `${PR}`) is a merge it cannot check: refused.
     const variable = /[$`]/u;
-    if (variable.test(match[2]) || variable.test(match[1]) || !/^\d+$/u.test(match[2]) || !/^[^/]+\/[^/]+$/u.test(match[1])) return { pr: null, head: null, target: null, repo: null, unreadable: true };
+    if (variable.test(match[2]) || variable.test(match[1]) || !/^\d+$/u.test(match[2]) || !/^[^/]+\/[^/]+$/u.test(match[1])) return { pr: null, head: null, target: null, repo: null, unreadable: true, api: true };
     const sha = fields.map((flag) => literal(flag.value)).find((text) => text?.startsWith('sha='))?.slice('sha='.length) ?? null;
     const repo = fillRepo(match[1], invocationRepo(environment, env));
-    // `api`: a merge from another project never takes this form (unattendedProblem). `elsewhere`: an endpoint that does
-    // not start at `repos/`, such as an absolute URL, which gh sends to its own host whatever --hostname says, or one a
-    // word the shell builds may make one. `input`: a body from --input, which gh sends in place of the fields, so the
-    // `sha` field read here may not be the head GitHub checks. A session no Human attends is refused either (unattendedProblem).
-    const elsewhere = !/^\/?repos\//u.test(words[1]?.text ?? '');
-    const input = flags.some((flag) => flag.name === '--input');
-    return { pr: Number(match[2]), head: sha && SHA.test(sha) ? sha : null, target: null, repo, text: apiMergeText(fields, flags), api: true, ...(elsewhere ? { elsewhere } : {}), ...(input ? { input } : {}) };
+    // `api`: a session no Human attends merges only through `gh pr merge` (unattendedProblem), so none takes this form.
+    return { pr: Number(match[2]), head: sha && SHA.test(sha) ? sha : null, target: null, repo, text: apiMergeText(fields, flags), api: true };
   }
   if (command[0] !== 'pr' || command[1] !== 'merge') return null;
   const { words, flags } = readWords(args, new Set(MERGE_VALUES));
@@ -195,6 +197,42 @@ function readGh(args, environment, env, cwd) {
     ...(value('--auto') !== false ? { auto: true } : {}),
   };
 }
+
+// The path of a `gh api` endpoint as gh requests it: without a query or fragment, and for an absolute URL without its
+// scheme, host, and an enterprise `api/v3/`. Its case is kept: the repository part names a record folder.
+function restPath(text) {
+  let rest = text.trim();
+  const url = /^[a-z][a-z0-9+.-]*:\/\/[^/?#]*(.*)$/isu.exec(rest);
+  if (url) rest = url[1];
+  rest = rest.replace(/[?#].*$/su, '').replace(/^\/+/u, '');
+  return url ? rest.replace(/^api\/(?:v3\/)?/iu, '') : rest;
+}
+
+// Whether a `gh api` call that reads as no REST merge of a pull request may be one all the same, for a session no Human
+// attends, which merges only through `gh pr merge` (readMerge `unsure`; checkCommand passes it over for a session a Human
+// attends). It may when it may write, and its path may reach a merge. It may write when its method, as read, is not GET or
+// HEAD, or one the shell fills in, or a word the shell fills in may reshape the call (reshapes). Its path may reach a
+// merge when such a word may, when the endpoint is missing or built by the shell, or when it names a `merge` or `merges`
+// segment (a pull request's merge, or a branch merged into another), a dot segment, or an escape.
+function mayMergeRest(args, words, flags, route, method, given) {
+  const reshaped = reshapes(args, words, flags);
+  const writes = reshaped || Boolean(given?.dynamic) || !['GET', 'HEAD'].includes(method);
+  const endpoint = words[1];
+  const reaches = reshaped || !endpoint || endpoint.dynamic || /(?:^|\/)merges?(?:\/|$)|(?:^|\/)\.\.?(?:\/|$)|[%\\]/iu.test(route);
+  return writes && reaches;
+}
+
+// Whether a word the shell fills in may change how gh reads a `gh api` call's words: one that splits or globs into
+// several, a value included; one the shell builds in an option's name; or one among two or more positional words,
+// which gh may read as an option (switchValue reads the same of `gh pr merge`).
+function reshapes(args, words, flags) {
+  const positional = words.slice(1);
+  return args.some((token) => token.splits || token.expands) || flags.some((flag) => /[$`]/u.test(flag.name)) ||
+    (positional.length > 1 && positional.some((token) => token.dynamic));
+}
+
+// readGh's answer for a `gh api` call that may merge, for a session no Human attends alone (checkCommand).
+const UNSURE = Object.freeze({ pr: null, head: null, target: null, repo: null, unreadable: true, api: true, unsure: true });
 
 // Whether a pull request URL `target` (its repository `urlRepo`) and an `-R` value `flagRepo` beside it name different
 // repositories, or different hosts when the `-R` names one, or the `-R` is one the shell builds.
@@ -232,10 +270,12 @@ function hostNamed(word, { bare = false } = {}) {
 // then reads the checkout's remotes, the pinned one's for a session no Human attends); `gh api` reads `--hostname`,
 // else GH_HOST, else github.com, and GH_REPO too, which may fill its `{owner}/{repo}`. Every `-R` given is kept, and
 // for `gh api` every host it may use, so a merge is held to all of them; a word the shell builds is unread.
-// `hostGiven` is true when a `gh pr merge`'s own words name the host gh sends the merge to, whatever gh's config or the
-// shell's variables say: a pull request URL, or an `-R` that names its host each time. A merge from another project
+// `hostGiven` is true when a `gh pr merge`'s own words name the host and repository gh sends the merge to, whatever gh's
+// config, the checkout's remotes, or the shell's exported variables say: a pull request URL, an `-R` that names its host
+// each time, or, with neither, a GH_REPO that names its host, assigned in the command itself. A session no Human attends
 // needs it (unattendedProblem): a bare `OWNER/REPO` leaves the host to GH_HOST, which the shell may set where the guard
-// cannot read it, or to gh's default host. `gh api` never sets it: that route takes no `gh api` merge at all.
+// cannot read it, or to gh's default host, and a number alone leaves both to the remotes. `gh api` never sets it: no
+// session no Human attends merges through `gh api`.
 function ghHosts(args, environment, env, api) {
   const { words, flags } = readWords(args, new Set(api ? API_VALUES : MERGE_VALUES));
   const repos = flags.filter((flag) => ['-R', '--repo'].includes(flag.name)).map((flag) => flag.value ?? { text: '', dynamic: true });
@@ -252,7 +292,19 @@ function ghHosts(args, environment, env, api) {
   }
   if (words[2] && /:\/\//u.test(words[2].text)) return placesOf([hostNamed(words[2])], each([hostNamed(words[2])]));
   const chosen = repos.length ? repos : [ghRepo].filter(Boolean);
-  return placesOf(withHost(chosen.map((word) => hostNamed(word))), each(repos.map((word) => hostNamed(word))));
+  const own = repos.length ? repos : [assignedValue('GH_REPO', environment)].filter(Boolean);
+  return placesOf(withHost(chosen.map((word) => hostNamed(word))), each(own.map((word) => hostNamed(word))));
+}
+
+// The value the command itself gives the variable `name` for one invocation, after its assignments and env changes, as a
+// word, or null when it gives none, clears it, or leaves it to the shell's own environment.
+function assignedValue(name, environment) {
+  let value = null;
+  for (const change of environment) {
+    if (change.clear) value = change.keep?.includes(name) ? value : null;
+    else if (change.name === name) value = change.value ?? null;
+  }
+  return value === null || value.text === '' ? null : value;
 }
 const API_HOST = 'github.com';
 
@@ -357,11 +409,11 @@ const graphqlCall = (unreadable) => `${unreadable ? 'is a GraphQL call whose que
 // is keyed by, so the guard cannot check the review it owes, and refuses it outright.
 export const graphqlReason = (unreadable) =>
   `Blocked: this ${graphqlCall(unreadable)}, by a node id the merge guard cannot match to a pull request's review record. ` +
-  'Merge with `gh pr merge <PR> --match-head-commit <sha>`, which the guard checks; a query that only reads runs as before.';
+  `Merge with \`gh pr merge <PR> ${STRATEGY_FLAG} --match-head-commit <sha>\`, which the guard checks; a query that only reads runs as before.`;
 
 // The deny for a curl call that names a merge URL, GraphQL's endpoint, or a merge mutation, in any session (readCurl).
 export const CURL_REASON = 'Blocked: this curl call names a pull request\'s merge URL, GraphQL\'s endpoint, or a merge mutation, and the merge guard reads ' +
-  'no curl call, so it cannot check the review a merge owes. Merge with `gh pr merge <PR> --match-head-commit <sha>`, and read with `gh pr view` or `gh api`, ' +
+  `no curl call, so it cannot check the review a merge owes. Merge with \`gh pr merge <PR> ${STRATEGY_FLAG} --match-head-commit <sha>\`, and read with \`gh pr view\` or \`gh api\`, ` +
   'which the guard reads.';
 
 // The largest query file a `gh api graphql` call may name that the rule reads.
@@ -485,7 +537,7 @@ function cappedAsk({ pr, count, last, head, delegable, repoArg, mergeArg = repoA
 const delegateRoute = (pr, head, repoArg, mergeArg = repoArg) =>
   'When the Human instead answers in their own words that the session decides, the session may ship, since every open finding is low: ' +
   `file what the review left open as an open follow-up issue that names pull request #${pr}, run \`aidrian pr delegate ${pr} --issue <issue> --head ${head}${repoArg}\` ` +
-  `as its own command, then merge with \`gh pr merge ${pr}${mergeArg} --match-head-commit ${head}\`. `;
+  `as its own command, then merge with \`gh pr merge ${pr}${mergeArg} ${STRATEGY_FLAG} --match-head-commit ${head}\`. `;
 
 // ` --repo <owner>/<name>` for a command in a checkout whose remotes name several repositories: the merge's own when it
 // names one, else a placeholder; '' with one remote. A git read that fails reads as one remote.
@@ -531,7 +583,7 @@ const guards = (state) => Boolean(state) && (owed(state).length > 0 || state.out
 const ambiguous = (pr, repos) =>
   `Blocked: this merges pull request #${pr} with no repository named, and this machine holds review records of #${pr} for ` +
   `several repositories (${repos.join(', ')}), so the merge guard cannot tell which one it checks. Name it: ` +
-  `\`gh pr merge ${pr} -R <owner>/<name> --match-head-commit <sha>\`.`;
+  `\`gh pr merge ${pr} -R <owner>/<name> ${STRATEGY_FLAG} --match-head-commit <sha>\`.`;
 // A merge with no repository named, of a number this machine holds records of for more than one repository.
 const ambiguousRecords = (project, pr, repo) => {
   if (repo !== null || pr === null) return null;
@@ -543,14 +595,14 @@ export const unresolved = (pr, how) =>
   `Blocked: this merges ${pr === null ? 'a pull request' : `pull request #${pr}`}, and the merge guard could not read ` +
   `${pr === null ? 'which one, or its head commit,' : 'its head commit'} in time to check its review. ${how}`;
 
-const MERGE_HOW = 'Name both: `gh pr merge <PR> --match-head-commit <sha>`, with the head the review covered.';
+const MERGE_HOW = `Name both: \`gh pr merge <PR> ${STRATEGY_FLAG} --match-head-commit <sha>\`, with the head the review covered.`;
 
 // A merge named in text the rule cannot read as commands: `gh pr merge`, or a `pulls/<n>/merge` API path.
 const MERGE_TEXT = /\bpr\s+merge\b|\bpulls\/[^\s/]+\/merge\b/u;
 export const UNREAD_REASON =
   'Blocked: this feeds a shell text the merge guard cannot read as commands (a pipe into a shell, a script, or nesting ' +
   'too deep), and that text names a merge, so the guard cannot check its review. Run the merge as its own command, ' +
-  '`gh pr merge <PR> --match-head-commit <sha>`.';
+  `\`gh pr merge <PR> ${STRATEGY_FLAG} --match-head-commit <sha>\`.`;
 
 // The part of `state` that is for repository `repo` (null: unknown, so all of it): the owed entries for it, and the
 // outcome and rounds when the record is. An entry's repository is its own `repo`, else the record's, else origin's;
@@ -603,7 +655,7 @@ function delegated({ state, pr, head, capped, named, session, answers = [], coun
   if (granted) taken = null;
   let route = '';
   if (granted) route = ` The Human granted more review rounds after the recorded answer, so it no longer stands: do not merge; run \`aidrian pr extend ${pr} --human approve\`.`;
-  else if (taken && !named) route = ` The Human's recorded answer covers this head, but only for a merge that names it: merge with \`gh pr merge ${pr}${repoArg} --match-head-commit ${head}\`, or give the merge tool its \`sha\`.`;
+  else if (taken && !named) route = ` The Human's recorded answer covers this head, but only for a merge that names it: merge with \`gh pr merge ${pr}${repoArg} ${STRATEGY_FLAG} --match-head-commit ${head}\`, or give the merge tool its \`sha\`.`;
   return { allow: Boolean(taken) && named, delegable, route };
 }
 
@@ -750,9 +802,6 @@ function takeWaived(memo) {
 }
 
 const FULL_SHA = /^[0-9a-f]{40}$/iu;
-// The strategy word of a merge command a deny names, where the team's github.autoMerge.strategy is not read yet: gh
-// refuses a merge with none outside a merge queue when it cannot ask.
-const STRATEGY_FLAG = '<the team\'s strategy flag, such as --squash>';
 
 // The repository a session no Human attends merges in, { host, owner, name }, or null: the one its project run pinned at
 // init, read from the run's ledger, which no such session writes, when its mark names a run; else the one the origin of
@@ -849,42 +898,41 @@ export function policyProblem({ trail, head, policies, base, prefix, docs, home,
 // The deny reason, or null, for a merge `merge` ({ pr, head, repo, auto?, graphql? }) that the record's checks let
 // through, made by a session no Human attends, whose unattended mark (lib/unattended-mark.mjs) is `mark`, held to the
 // projects `project` and `home` (markProjects). The record is this machine's word, which a project run's confined session
-// can write, so the merge also rests on the forge and the sign-off store: the merge must name its number and its full
-// head, so gh merges the commit the forge was asked about, and neither leave the merge to GitHub (`--auto`, a GraphQL
-// mutation) nor read as no record through a record file it cannot read (state.mjs recordProblem); its repository is the
-// pinned one (pinnedFor), passed to every forge read, and a merge naming another is refused. Then git's project folder,
+// can write, so the merge also rests on the forge and the sign-off store: the merge must be `gh pr merge`, never `gh api`,
+// whose endpoint and body the guard reads only in part, name its number and its full head, so gh merges the commit the
+// forge was asked about, and neither leave the merge to GitHub (`--auto`, a GraphQL mutation) nor read as no record
+// through a record file it cannot read (state.mjs recordProblem); its repository is the pinned one (pinnedFor), passed to
+// every forge read, named with its host in the merge's own words (readMerge `hostGiven`), and a merge naming another is
+// refused, as is one the merge tool makes, which names no host. Then git's project folder,
 // and one forge read, the review trail, which also gives both branches' policy files and the knowledge folder; only a
 // pointer to another folder reads branchPolicies and startDocs as well, through the policies the waiver read when it read
 // them (`memo`). A trail the waiver read for the same repository, host, pull request, and folder (`memo.trail`) is not
-// read again. It then asks policyProblem and merge-trust.mjs trustProblem. Every read is on budgetedForge's clock, the
+// read again. It then asks policyProblem, merge-trust.mjs mergeQueueProblem, and trustProblem. Every read is on budgetedForge's clock, the
 // waiver's: none begins at WAIVER_DEADLINE_MS from `startedAt`; one that fails or runs out of time keeps the merge
 // refused. `forge` is budgetedForge's `make`, the test seam.
 // A merge from another project (`from`, review/from-projects.mjs fromProject) is held to that repository instead of the
 // pinned one: its records alone, its project at its root, its team's `github.autoMerge.fromProjects` naming the run's
 // repository on both branches (fromProjectsProblem), its policy files regular files on both (policyLinkProblem) and
 // never lifted, and then every check above, the main checkout `home`'s switch included, and its review record as
-// `aidrian pr auto-merge` decides it (pr-auto-merge.mjs reviewProblem). It must name its host in its own words
-// (readMerge `hostGiven`), so the merge tool, which names none, gets no route.
+// `aidrian pr auto-merge` decides it (pr-auto-merge.mjs reviewProblem).
 export function unattendedProblem({ project, home = project, merge, mark, forge = null, startedAt, now = Date.now, memo = {}, planted = null, from = null }) {
   const { pr, head } = merge;
   const deny = (why) => `Blocked: no Human attends this session, and this merges ${pr === null ? 'a pull request' : `pull request #${pr}`}, but ${why}. ` +
     'A merge no Human asks for rests on the forge as well as this machine\'s review record: the team\'s auto-merge policy, the review bot\'s verdict on exactly the head, ' +
     'and the Human\'s sign-off, from the sign-off store, of every flow that asks for one (docs/review.md, Merge trust). Or the Human merges in their own shell.';
-  if (merge.graphql) return deny(`it ${graphqlCall(merge.unreadable)}: merge with \`gh pr merge <PR> --match-head-commit <the 40-character head>\``);
-  if (merge.auto) return deny('`--auto` leaves the merge to GitHub once the checks pass, at whatever head the branch has then, and this command gives it, or holds a word the shell fills in that may be it: merge with `gh pr merge <PR> --match-head-commit <the 40-character head>`, every other word written out, once every check passed');
+  // The one form a session no Human attends merges with, its host and repository written out (`where`) when known.
+  const how = (where = from ? `${from.source.host}/${from.repo}` : null) => `merge with \`${mergeHint({ where, pr })}\``;
+  if (merge.graphql) return deny(`it ${graphqlCall(merge.unreadable)}: ${how()}`);
+  // `gh api` sends a body and an endpoint the guard reads only in part: an absolute URL to its own host, whatever
+  // --hostname says, a query or fragment after the path, a body from --input in place of the fields, or words the
+  // shell fills in. `gh pr merge` sends the head it names to the host and repository it names.
+  if (merge.api) {
+    const what = merge.unsure ? 'is a `gh api` call that may merge a pull request, as a word the shell fills in, its method, or its path may make it' : 'merges through `gh api`';
+    return deny(`it ${what}, and a session no Human attends merges only through \`gh pr merge\`, which sends the head it names to the host and repository it names: ${how()}, every word written out`);
+  }
+  if (merge.auto) return deny(`\`--auto\` leaves the merge to GitHub once the checks pass, at whatever head the branch has then, and this command gives it, or holds a word the shell fills in that may be it: ${how()}, every other word written out, once every check passed`);
   if (pr === null || typeof head !== 'string' || !FULL_SHA.test(head)) {
-    return deny('it does not name both its number and its full head commit, so the guard cannot confirm what gh merges: merge with `gh pr merge <PR> --match-head-commit <the 40-character head>`');
-  }
-  // A REST merge holds only when gh sends it where it reads and with the head it names; a merge from another project
-  // takes no REST merge at all, below.
-  if (!from && merge.api && (merge.elsewhere || merge.input)) {
-    const why = merge.elsewhere ? 'its endpoint does not start at `repos/`, and gh sends an absolute one to its own host whatever --hostname says' : 'its body comes from --input, which gh sends in place of its fields, so the head GitHub checks may not be the one it names';
-    return deny(`${why}: merge with \`gh pr merge ${pr} -R <host>/<owner>/<name> ${STRATEGY_FLAG} --match-head-commit <the 40-character head>\``);
-  }
-  // A driver's repository is its run's pin, and gh resolves a merge that names none against the checkout's remotes, which
-  // may name another since the run began, and where an upstream remote or gh's own default outranks origin.
-  if (!from && mark && Object.hasOwn(mark, 'driving') && (merge.repo === null || merge.repo === undefined)) {
-    return deny(`it names no repository, so gh merges in the one the checkout's remotes resolve to, which may not be the project run's: name it, as \`gh pr merge https://<host>/<owner>/<name>/pull/${pr} ${STRATEGY_FLAG} --match-head-commit <the 40-character head>\``);
+    return deny(`it does not name both its number and its full head commit, so the guard cannot confirm what gh merges: ${how()}`);
   }
   const records = from?.records ?? project;
   const unreadable = planted ?? from?.problem ?? recordProblem(records, pr, { pastDeadline: () => now() >= startedAt + WAIVER_DEADLINE_MS });
@@ -899,16 +947,13 @@ export function unattendedProblem({ project, home = project, merge, mark, forge 
   const elsewhere = (merge.hosts ?? []).find((host) => host !== String(pinned.host).toLowerCase());
   if (elsewhere) return deny(`it names the host ${elsewhere}, and this session works in ${from ? from.source.repo : repo} on ${pinned.host}`);
   if (!from && merge.repo !== null && merge.repo !== undefined && repoName(merge.repo) !== repo.toLowerCase()) return deny(`it names ${merge.repo}, and this session works in ${repo}`);
-  // The route takes one form alone, whose host and head gh's own merge sends as written: a `gh api` call may carry an
-  // absolute endpoint on another host, or a body from --input that holds no head or another one.
-  if (from && merge.api) {
-    return deny(`it merges in ${from.repo}, another repository than this project run's, through \`gh api\`, and a merge from another project takes only ` +
-      `\`gh pr merge https://${from.source.host}/${from.repo}/pull/${pr} ${STRATEGY_FLAG} --match-head-commit <the 40-character head>\``);
-  }
-  // A bare owner/name leaves the host to the shell's GH_HOST or gh's default host, and the merge tool names none.
-  if (from && merge.hostGiven !== true) {
-    return deny(`it merges in ${from.repo}, another repository than this project run's, and does not name its host in its own words, so where gh or the merge tool sends it cannot be told: ` +
-      `merge with \`gh pr merge https://${from.source.host}/${from.repo}/pull/${pr} ${STRATEGY_FLAG} --match-head-commit <the 40-character head>\`, or with \`-R ${from.source.host}/${from.repo}\``);
+  // gh resolves a number alone against the checkout's remotes, which may name another repository since the run began,
+  // and where an upstream remote or gh's own default outranks origin; a bare owner/name on the shell's GH_HOST or gh's
+  // default host; and the merge tool names no host at all. So the merge names both in its own words (readMerge `hostGiven`).
+  if (merge.hostGiven !== true) {
+    const where = `${pinned.host}/${repo}`;
+    return deny(`it ${from ? `merges in ${from.repo}, another repository than this project run's, and ` : ''}does not name its host and repository in its own words, so where gh or the merge tool sends it cannot be told: ` +
+      `${how(where)}, or with \`-R ${where}\``);
   }
   const deadline = startedAt + WAIVER_DEADLINE_MS;
   const reads = budgetedForge(forge ?? ((options) => forgeFor(project.root, options)), deadline, now);
@@ -929,8 +974,9 @@ export function unattendedProblem({ project, home = project, merge, mark, forge 
     // The record, read once and only when a check reaches it.
     let read;
     const state = () => (read ??= { value: scoped(recordFor(records, pr, repo), records, repo) }).value;
-    const problem = (from ? fromProjectsProblem(policies, base, from) ?? policyLinkProblem((sha) => reads.tree(repo, sha, { host: pinned.host }), policies, base, repo) ?? mergeQueueProblem(trail, base ?? policies.main) : null)
+    const problem = (from ? fromProjectsProblem(policies, base, from) ?? policyLinkProblem((sha) => reads.tree(repo, sha, { host: pinned.host }), policies, base, repo) : null)
       ?? policyProblem({ trail, head, policies, base, prefix, docs, home, reads, repo, host: pinned.host, from })
+      ?? mergeQueueProblem(trail, base ?? policies.main)
       ?? (from ? routeReviewProblem({ state: state(), head, trail, policies, base, prefix, docs, reads, repo, host: pinned.host, from }) : null)
       ?? trustProblem({
         trail, head, reviewer: policies.policy.github.reviewer, files: Array.isArray(trail?.files) ? trail.files : [], complete: trail?.filesComplete === true,
@@ -1045,13 +1091,15 @@ function checkCommand(command, { cwd, env, input, viewPr, waiverForge, startedAt
     const merge = readMerge(invocation, env, { cwd });
     if (!merge) continue;
     const mark = markOf();
+    // A `gh api` call that may merge only as the shell fills in its words: a session no Human attends alone is held to it.
+    if (merge.unsure && !mark) continue;
     const places = mark ? markProjects(mark) : null;
     if (mark && !places) return NO_PROJECT;
     const project = places?.project ?? found;
     if (!project) continue;
     if (merge.outright) return CURL_REASON;
     if (merge.graphql && !mark) return graphqlReason(merge.unreadable);
-    if (mark && (merge.graphql || merge.auto)) return unattendedProblem({ project, home: places.home, merge, mark, startedAt, now });
+    if (mark && (merge.graphql || merge.auto || merge.api)) return unattendedProblem({ project, home: places.home, merge, mark, startedAt, now });
     // A session of a project run is held to the run's budget of waived merges (waiver.mjs budgetProblem).
     if (mark) Object.assign(memo, { run: runOf(mark), home: places.home });
     // A project run's driver merging in another repository than its run's: that repository's records and policy hold.
@@ -1090,7 +1138,7 @@ function checkTool(toolInput, { cwd, input, viewPr, waiverForge, startedAt, now,
   const given = [toolInput?.sha, toolInput?.expectedHeadSha].find((each) => typeof each === 'string' && each !== '');
   const head = typeof given === 'string' && SHA.test(given) ? given : null;
   const pr = Number.isInteger(n) && n > 0 ? n : null;
-  const how = 'Merge with `gh pr merge <PR> --match-head-commit <sha>` instead, which names the head.';
+  const how = `Merge with \`gh pr merge <PR> ${STRATEGY_FLAG} --match-head-commit <sha>\` instead, which names the head.`;
   if (pr === null) return unresolved(null, how);
   const text = { subject: typeof toolInput?.commit_title === 'string' ? toolInput.commit_title : null, body: typeof toolInput?.commit_message === 'string' ? toolInput.commit_message : null, unreadable: false };
   const memo = mark ? { run: runOf(mark), home: places.home } : {};

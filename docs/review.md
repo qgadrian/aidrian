@@ -1761,6 +1761,17 @@ the review bot, waives only this machine's reviewers' findings of `medium` sever
 bot passed the head, so a waived merge meets both checks below as any other does. The guard reads the review trail once
 for both: the waiver's read serves merge trust.
 
+Such a session merges only one way: `gh pr merge https://<host>/<owner>/<name>/pull/<n> --squash --match-head-commit <the 40-character head>`,
+with the team's `github.autoMerge.strategy` as its flag (`--squash` here), since gh refuses a merge with none when it
+cannot ask, or the same with an `-R` that names the host, as `aidrian pr auto-merge` prints it. Its own words name the
+host and the repository: gh resolves a number alone against the checkout's remotes, and a bare `-R owner/name` on a
+`GH_HOST` the shell may set out of the guard's sight or on gh's default host. No `gh api` merge, REST or GraphQL, and no
+merge tool takes it: `gh api` sends an absolute endpoint to its own host whatever `--hostname` says, routes a path with
+a query or fragment after `/merge`, and with `--input` sends a body that may hold no head or another one, and the merge
+tool names no host. Its base must require no merge queue, as the review trail's `isMergeQueueEnabled` says: on such a
+base gh asks GitHub to merge later, which it may do once the head has moved past the one checked, and a trail that
+cannot tell refuses. The guard and `aidrian pr auto-merge` both hold it.
+
 1. **The review bot's verdict, on the forge.** The default branch's `github.reviewer`, read from GitHub, a bot account,
    passed exactly the merge's head: an approving review of that commit, or its own status card saying its code review of
    that full commit completed and found nothing (`has_any_findings` and `has_unresolved_findings` both false), with
@@ -1861,15 +1872,8 @@ run's ledger, and the pull request's repository B. The merge guard and `aidrian 
   A driver's hold is pinned by its run's ledger, in the state folder its driver mark names, never by its checkout's
   origin, which may have changed since the run began, and a hold whose ledger cannot be read pins nothing and is refused;
 - the merge is `gh pr merge https://<host>/<B>/pull/<n> --squash --match-head-commit <the 40-character head>`, with B's
-  `github.autoMerge.strategy` as its flag (`--squash` here), since gh refuses a merge with none when it cannot ask, or
-  the same with an `-R` that names the host, so its own words name B's host and gh's merge carries the head. A bare `-R owner/name`
-  leaves the host to a `GH_HOST` the shell may set out of the guard's sight, or to gh's default host, and the merge tool
-  names none, so neither takes the route. No `gh api` merge takes it, whatever its endpoint or fields: an absolute
-  endpoint goes to its own host whatever `--hostname` says, and with `--input` the body gh sends may hold no head or
-  another one;
-- the pull request's base requires no merge queue, as the review trail's `isMergeQueueEnabled` says: on such a base gh
-  asks GitHub to merge later, which it may do once the head has moved past the one checked, and a trail that cannot
-  tell refuses;
+  `github.autoMerge.strategy` as its flag, or the same with an `-R` that names the host, on a base that requires no
+  merge queue, as [Merge trust](#merge-trust) holds every merge no Human attends;
 - B is on A's host, and B's default branch and the pull request's base, read from GitHub, both list A in
   [`github.autoMerge.fromProjects`](config.md#auto-merge). The trust anchor is B's own config on the forge: nothing in A,
   and no file a session of A writes, grants it, and a list on a feature base alone grants nothing. Each file that

@@ -179,3 +179,14 @@ export function unsignedFlows({ flows, signoffs, head }) {
 
 // trustVerdict's sentence alone, or null.
 export const trustProblem = (args) => trustVerdict(args)?.why ?? null;
+
+// Why the base `base` of a pull request keeps a merge no Human asks for off by its merge queue, or null, from the review
+// trail's `mergeQueue` (forges/github.mjs reviewTrail): on a base that requires one, `gh pr merge` asks GitHub to merge
+// later, which it may still do once the head has moved past the one checked. A trail that cannot tell refuses. The merge
+// guard (merge-review.mjs unattendedProblem) and `aidrian pr auto-merge` both ask it.
+export function mergeQueueProblem(trail, base) {
+  if (trail?.mergeQueue === false) return null;
+  return trail?.mergeQueue === true
+    ? `its base ${base} requires a merge queue, where gh asks GitHub to merge it later, at whatever head it has then, so a merge no Human asks for leaves it to the Human`
+    : `whether its base ${base} requires a merge queue cannot be told from the forge, so a merge no Human asks for leaves it to the Human`;
+}

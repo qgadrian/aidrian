@@ -184,16 +184,6 @@ export function policyLinkProblem(tree, { main, texts }, base, repo) {
   return null;
 }
 
-// Why the base `base` of B's pull request keeps a merge from another project off by its merge queue, or null, from the
-// review trail's `mergeQueue` (forges/github.mjs reviewTrail): on a base that requires one, `gh pr merge` asks GitHub to
-// merge later, which it may still do once the head has moved past the one checked. A trail that cannot tell refuses.
-export function mergeQueueProblem(trail, base) {
-  if (trail?.mergeQueue === false) return null;
-  return trail?.mergeQueue === true
-    ? `its base ${base} requires a merge queue, where gh asks GitHub to merge it later, at whatever head it has then, so a merge from another project leaves it to the Human`
-    : `whether its base ${base} requires a merge queue cannot be told from the forge, so a merge from another project leaves it to the Human`;
-}
-
 // The deny when B's state folder holds no review record of the pull request: a merge from another project rests on B's
 // own review, which the session's folder can neither give nor stand in for. Its folder is found from B's name alone, in
 // lower case or as GitHub spells it (recordsOf), so the deny names the origin a checkout of B needs.

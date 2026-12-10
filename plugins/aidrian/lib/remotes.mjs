@@ -66,3 +66,14 @@ export function remoteRepos(project, options) {
   if (status !== 0) return [];
   return stdout.split('\n').map((line) => repoName(line.slice(line.indexOf(' ') + 1))).filter(Boolean);
 }
+
+// The placeholder for the strategy flag of a merge command a message names where the team's github.autoMerge.strategy
+// is not read: gh refuses a merge with none, outside a merge queue, when it cannot ask.
+export const STRATEGY_FLAG = '<the team\'s strategy flag, such as --squash>';
+
+// The merge command a message names for pull request `pr` at `head`, by its URL on the host and in the repository
+// `where` (`host/owner/name`), each a placeholder when unknown: gh merges where the URL says, whatever its config, the
+// checkout's remotes, or the shell say, the form a session no Human attends must use (merge-review.mjs unattendedProblem).
+export function mergeHint({ where = null, pr = null, head = null }) {
+  return `gh pr merge https://${where ?? '<host>/<owner>/<name>'}/pull/${pr ?? '<PR>'} ${STRATEGY_FLAG} --match-head-commit ${head ?? '<the 40-character head>'}`;
+}

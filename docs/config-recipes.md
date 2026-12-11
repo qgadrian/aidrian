@@ -270,7 +270,9 @@ Full autonomy and autopilot merge with no person looking, so they turn on two ch
   `agent:designer` and `agent:ux-specialist`, puts them in the plan of each change that triggers it.
 - `review.productFeedback.auto` makes a user-facing pull request owe product feedback before it is marked ready: the
   `product-manager` agent's read, and a persona's walk of the change in the running app when the project has a usable
-  persona. The feedback is no approval and no merge block; only the ready mark waits for it.
+  persona. The feedback is no approval and no merge block; only the ready mark waits for it. A product choice in it
+  stays the Human's, so an unattended run leaves that draft; `review.productFeedback.decidedBy: "product-manager"` lets
+  a `product-manager` agent's verdict settle it instead ([Who decides](config.md#who-decides)).
 
 A change that matches only `review.productFeedback.files`, and no target, gets feedback but no capture.
 Product feedback reads its list from the default branch and the base, never from the pull request: each branch gives

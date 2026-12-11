@@ -82,6 +82,7 @@ import { ENVIRONMENT_CAUSES, recheckHalt } from './project-recheck.mjs';
 import { ATTEMPT_ENV, cacheVars, registryHosts } from './project-registries.mjs';
 import { CLAIM_VAR, newClaim, writeClaim } from './project-token.mjs';
 import { afterFailure, cleanText, CAPS, DROP_FILE, ingestDrops, RESULT_CAP, validateResult, writeDrop } from './project-result.mjs';
+import { ingestFeedback } from './project-feedback.mjs';
 import { decisionStoreFolder, decisionStoreFolders, readRecordedDecision } from './project-decision-store.mjs';
 import { DECISION_SCOPE, recordedDecision, writeDecisionFile } from './project-decision.mjs';
 import { fenceFor, writeIssueFile } from './project-issue-text.mjs';
@@ -1200,6 +1201,10 @@ function startLines({ result, state, run, key, attempt, session, base: ahead, pr
   return { exitCode: 1, out: orphans, err: [`aidrian project start: ${why}`] };
 }
 
+// Whether `line`, one of a wait pass's, says how issue `key` settled. A `feedback KEY ...` line settles nothing, so an
+// issue that settles in the same pass still gets its `settled` line.
+const settles = (line, key) => !line.startsWith('feedback ') && line.includes(` ${key} `);
+
 // Waits, at most `maxWait` seconds, for an issue of run `run` to settle, as the driver: it settles orphan starts, takes
 // in the results confined sessions handed over (lib/project-result.mjs ingestDrops), records an issue whose whole chain
 // of sessions the host lists as ended with no result (`ended no_result`), and stops and records one that ran past
@@ -1262,13 +1267,13 @@ export function waitRun({ project, config, run, maxWait = WAIT_DEFAULT, env = pr
     const began = time();
     if (last && until - began < slowest + WAIT_MARGIN) return last;
     const at = pass === 0 ? now : began;
-    const { lines, lingering, release } = waitPass({ state, run, store, cap, host, env, home, spawn, policy, forge: facade, session, now: at });
+    const { lines, lingering, release } = waitPass({ project, state, run, store, cap, host, env, home, spawn, policy, forge: facade, session, now: at });
     if (release) released = mergeRelease(released, release);
     const found = readRun(state, run);
     if (found.problem) return { ...refuse(found.problem), out: released };
     for (const [key, was] of before) {
       const is = found.states.get(key);
-      if (was.state === 'running' && is && is.state !== 'running' && !lines.some((line) => line.includes(` ${key} `))) lines.push(`settled ${key} ${is.state}${is.decision ? ` ${is.decision}` : ''}`);
+      if (was.state === 'running' && is && is.state !== 'running' && !lines.some((line) => settles(line, key))) lines.push(`settled ${key} ${is.state}${is.decision ? ` ${is.decision}` : ''}`);
     }
     const running = planRun(found.snapshot, found.states, { maxParallel: SERIAL }).running;
     const paused = pauseOf(found, time());
@@ -1320,14 +1325,15 @@ function settlePolicy(project, team) {
 // The hours `policy` (settlePolicy) holds the session of the start row `start` to.
 const hoursOf = (policy, start) => (typeof policy.hoursOf === 'function' ? policy.hoursOf(start) : policy.issueHours);
 
-// One read of `wait` by the driver `session`: orphans, handed-over results, ended sessions, a pause that lifts, then
+// One read of `wait` by the driver `session`: orphans, handed-over product feedback (project-feedback.mjs), handed-over
+// results, ended sessions, a pause that lifts, then
 // sessions that run on after their issue settled, the stop of each the host still holds after its `gone` row
 // (project-linger.mjs), and the sweep of ended attempts' folders: { lines, lingering, release }, with releaseAttempts'
 // answer in `release`, null when it asked no host.
-function waitPass({ state, run, store, cap, host, env, home, spawn, policy, forge, session, now }) {
+function waitPass({ project, state, run, store, cap, host, env, home, spawn, policy, forge, session, now }) {
   const lines = settleOrphans({ state, run, store, cap, env, spawn, now });
   const dropped = readRun(state, run);
-  if (!dropped.problem) lines.push(...ingestDrops({ state, run, found: dropped, forge, now }));
+  if (!dropped.problem) lines.push(...ingestFeedback({ project, state, run, found: dropped, forge, env, now }), ...ingestDrops({ state, run, found: dropped, forge, now }));
   lines.push(...endedLines({ state, run, store, cap, env, home, spawn, policy, now }));
   // Once every limit this read met is recorded, so each of them holds the pause it joined.
   const lifted = liftPause({ state, run, cap, env, home, custodian: session, now });

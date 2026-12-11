@@ -6,11 +6,12 @@
 // must be the issue's own on the forge. Anything else ends the attempt `bad_result`. The drop's `tree`, the word the
 // session's `result` read of its clone (lib/project-tree.mjs), goes into the result row alone, for the sweep.
 
-import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, renameSync, writeFileSync } from 'node:fs';
+import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 
 import { cleanText, maskSecrets } from './clean-text.mjs';
+import { readDrop } from './drop-file.mjs';
 import { changeNotFound } from './forges/index.mjs';
 import { appendToRun, HOST_DENIED_MERGE, issueBranch, runFolder, SHA } from './project-run.mjs';
 import { ATTEMPT_CEILING, ISSUE_ATTEMPTS, latestStart, spentAttempts } from './project-run-guard.mjs';
@@ -27,13 +28,11 @@ import { TREE_WORDS } from './project-tree.mjs';
 // ENVIRONMENT_CAUSES, which alone decides the checks the driver's re-check runs (project-recheck.mjs).
 export const RESULT_STATUSES = Object.freeze(['merged', 'pr_open', 'parked', 'blocked', 'failed', 'environment']);
 export const DECISION_CLASSES = Object.freeze(['product', 'ux', 'architecture', 'security', 'scope', 'other']);
-// The largest result file read, the most decisions and options it keeps, and each text field's length.
-export const RESULT_CAP = 64 * 1024;
+// The most decisions and options a result keeps, and each text field's length. RESULT_CAP, the largest result file read,
+// is drop-file.mjs's.
 const MAX_DECISIONS = 10;
 const MAX_OPTIONS = 6;
 export const CAPS = Object.freeze({ question: 300, option: 120, stop: 300 });
-// The file a session hands its result over in, in its attempt's drop folder.
-export const DROP_FILE = 'result.json';
 
 const iso = (now) => new Date(now).toISOString();
 // A value a problem names, as one short scalar: a string masked (maskSecrets) and only then cut at 40, so no part of a
@@ -47,7 +46,6 @@ const quote = (value) => {
   const text = JSON.stringify(maskSecrets(value));
   return text.length > 40 ? `${text.slice(0, 37)}...` : text;
 };
-const processUid = () => (typeof process.getuid === 'function' ? process.getuid() : null);
 
 // What an issue becomes after its attempt number `attempt` ended without a result it may be merged on, with `spent` the
 // attempts of it that count (project-run-guard.mjs spentAttempts), that one included: open again while attempts remain
@@ -56,8 +54,10 @@ const processUid = () => (typeof process.getuid === 'function' ? process.getuid(
 // open would leave it waiting on a start the gate refuses.
 export const afterFailure = (key, spent, attempt) => (spent < ISSUE_ATTEMPTS && attempt < ATTEMPT_CEILING ? { event: 'issue', key, state: 'open' } : { event: 'issue', key, state: 'parked', decision: 'attempts' });
 
-// cleanText lives in lib/clean-text.mjs, which the tracker hook loads with no forge import; it is re-exported here.
+// cleanText lives in lib/clean-text.mjs, which the tracker hook loads with no forge import; it is re-exported here, and
+// so are the drop folder's reads and writes, which lib/drop-file.mjs holds with no ledger import.
 export { cleanText };
+export { DROP_FILE, plainFolderProblem, readDrop, RESULT_CAP, writeDrop } from './drop-file.mjs';
 
 // The result a session wrote, `value`: { result, problems }, where `result` is { status, pr, decisions, stop } with only
 // those fields, `cause` on an `environment` one, which must carry one of ENVIRONMENT_CAUSES, and `stopCause` on a
@@ -177,62 +177,6 @@ export function writeResultFile(state, run, key, value) {
   renameSync(temporary, target);
 }
 
-
-// Why the folder `dir` is not a plain folder of this user, or null: no link, no other kind of file, no other owner.
-export function plainFolderProblem(dir) {
-  let stat;
-  try {
-    stat = lstatSync(dir);
-  } catch (error) {
-    return `${dir} cannot be read (${error.code ?? 'no code'})`;
-  }
-  const uid = processUid();
-  if (stat.isSymbolicLink() || !stat.isDirectory()) return `${dir} is not a plain folder`;
-  if (Number.isInteger(uid) && stat.uid !== uid) return `${dir} belongs to another user`;
-  return null;
-}
-
-// Writes `value`, the checked result of an issue's session, to `result.json` in its attempt's drop folder `drop`,
-// owner-only, through a temporary file: null, or why it could not.
-export function writeDrop(drop, value) {
-  const folder = plainFolderProblem(drop);
-  if (folder) return folder;
-  const temporary = path.join(drop, `.${DROP_FILE}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`);
-  try {
-    writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600, flag: 'wx' });
-    renameSync(temporary, path.join(drop, DROP_FILE));
-    return null;
-  } catch (error) {
-    return `the drop folder ${drop} cannot be written (${error.code ?? 'no code'})`;
-  }
-}
-
-// The result in the drop folder `drop`: { missing: true } when there is none yet, { value } when it is a regular file of
-// this user with one link, under RESULT_CAP, holding JSON, or { problem }. Opened without following a link, and checked
-// on the open file.
-export function readDrop(drop) {
-  let fd;
-  try {
-    fd = openSync(path.join(drop, DROP_FILE), constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
-  } catch (error) {
-    return error.code === 'ENOENT' ? { missing: true } : { problem: `the drop's result cannot be opened as a file (${error.code ?? 'no code'})` };
-  }
-  try {
-    const stat = fstatSync(fd);
-    const uid = processUid();
-    if (!stat.isFile()) return { problem: 'the drop\'s result is not a regular file' };
-    if (stat.nlink !== 1) return { problem: `the drop's result has ${stat.nlink} links` };
-    if (Number.isInteger(uid) && stat.uid !== uid) return { problem: 'the drop\'s result belongs to another user' };
-    if (stat.size > RESULT_CAP) return { problem: `the drop's result is over ${RESULT_CAP} bytes` };
-    const buffer = Buffer.alloc(stat.size);
-    const read = readSync(fd, buffer, 0, stat.size, 0);
-    return { value: JSON.parse(buffer.subarray(0, read).toString('utf8')) };
-  } catch {
-    return { problem: 'the drop\'s result is not JSON' };
-  } finally {
-    closeSync(fd);
-  }
-}
 
 // Why the forge does not show the pull request of a handed-over `result` as the issue's own work, null when it does,
 // or { retry } when the forge cannot answer now. Only merged and pr_open name one: it must be in the pinned

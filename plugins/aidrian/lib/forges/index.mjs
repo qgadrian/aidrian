@@ -43,8 +43,8 @@ export const forgeWorkflowFolders = () => [...WORKFLOW_FOLDERS];
 // selfHosted, onChange }, `labels` null when the file names none the check can know, and `onChange` whether the file
 // runs for a change a pull request waits on; forgeCiJobReports(job, entry), whether a check whose name contains `entry`
 // may come from `job`, by the forge's naming of a job's checks; and forgeReadFailure(error), { refused, reason } for a
-// forge read that threw, `refused` when the forge said this user may not read it. The runners and the queued jobs
-// themselves are forgeFor's `runners` and `queuedJobs` reads. Today every repository is served by GitHub.
+// forge read that threw, `refused` when the forge said this user may not read it. The runners themselves are forgeFor's
+// `runners` read. Today every repository is served by GitHub.
 export const forgeCiFolder = () => CI_FOLDER;
 export const forgeCiJobs = (text) => workflowJobs(text);
 export const forgeCiJobReports = (job, entry) => mayReport(job, entry);

@@ -26,7 +26,7 @@ const FACADE = [
   'postReview', 'reviewComment', 'deleteReviewComment', 'findingThreads', 'replyToReviewComment', 'resolveThread', 'unresolveThread',
   'commit', 'checkRuns', 'compare', 'compareUrl', 'deployments', 'deploymentStatuses', 'uploadImages',
   'mergeState', 'rerunFailedChecks', 'branchAllowsForce', 'updateBranch', 'changeCommits', 'changeEnds', 'workflowRun',
-  'reviewerSeen', 'ciWorkflows', 'runners', 'queuedJobs', 'refProtection', 'workflowSecrets',
+  'reviewerSeen', 'ciWorkflows', 'runners', 'refProtection', 'workflowSecrets',
 ];
 
 // The adapter over a recording gh: `answer(args)` is what gh prints for one call. Each call is kept with its options.

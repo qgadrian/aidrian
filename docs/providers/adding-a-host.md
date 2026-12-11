@@ -414,13 +414,10 @@ The adapter implements the methods of `lib/forges/github.mjs`, each with the arg
   the reviewer reviewed, or left a comment whose body `counts` accepts on, any of the repository's last `limit` pull
   requests, as `{ changes, seen }`, a bot's login compared with or without its `[bot]` suffix (preflight's `counts`
   skips a usage-limit notice and a status card that does not yet say the review completed, which show no finished review); `ciWorkflows(repo, { host })`, the names of its active CI workflows;
-  `runners(repo, { host })`, `{ runners, shared }`: the repository's own self-hosted runners as `{ name, online, labels }`,
-  and whether runners outside that list, as its organization's, may serve it (false for a repository a personal account
-  owns), which the runner check of the preflight and every start reads (`lib/project-runners.mjs`; GitHub shows them to
-  an administrator of the repository alone, and a read that fails is a note there, never a block);
-  `queuedJobs(repo, { host, files, before })`, the jobs of the workflow files `files` that a run for a change has kept
-  queued since before `before`, as `{ labels, file, since }`, which the runner check reads for an organization's
-  repository before it stops on an offline runner;
+  `runners(repo, { host })`, the repository's own self-hosted runners as `{ name, online, labels }`, which the runner
+  check of the preflight and every start reads (`lib/project-runners.mjs`; GitHub shows them to an administrator of the
+  repository alone, lists no runner of its organization or enterprise there, and a read that fails is a note there,
+  never a block);
   `refProtection(repo, { host, token })`, `{ branch, protected, why, tags, admin }`: the default branch's name, whether a rule that
   asks for a pull request there binds the signed-in user (true; false; null when the forge shows the rule's settings
   only to an administrator, which the preflight asks of the driver and a start halts on), why not, `admin` true and

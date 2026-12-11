@@ -14,8 +14,8 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { createGithubForge } from '../plugins/aidrian/lib/forges/github.mjs';
-import { queuedJobRows, runnerRows, workflowJobs } from '../plugins/aidrian/lib/forges/github-runners.mjs';
-import { QUEUED_LONG_MS, REREAD_MS, requiredJob, runnerCheck } from '../plugins/aidrian/lib/project-runners.mjs';
+import { runnerRows, workflowJobs } from '../plugins/aidrian/lib/forges/github-runners.mjs';
+import { REREAD_MS, requiredJob, runnerCheck } from '../plugins/aidrian/lib/project-runners.mjs';
 import { runFixture } from './project-start-fixture.mjs';
 
 // A workflow whose required job asks for a self-hosted runner with the label `light`, beside one GitHub hosts.
@@ -118,16 +118,14 @@ test('a job counts as required when a required check\'s name may come from it, a
   assert.equal(requiredJob({ id: 'deploy', name: '${{ matrix.os }} build' }, ['build']), true, 'its text between expressions still counts');
 });
 
-test('runnerRows reads GitHub\'s runner pages, and the adapter lists the repository\'s runners and its owner\'s kind on the pinned host', () => {
+test('runnerRows reads GitHub\'s runner pages, and the adapter lists the repository\'s runners on the pinned host in one call', () => {
   const pages = [{ total_count: 2, runners: [{ id: 1, name: 'box-1', status: 'offline', labels: [{ name: 'self-hosted' }, { name: 'light' }] }] }, { runners: [{ id: 2, name: 'box-2', status: 'online', busy: true, labels: [{ name: 'self-hosted' }] }] }];
   assert.deepEqual(runnerRows(pages), [{ name: 'box-1', online: false, labels: ['self-hosted', 'light'] }, { name: 'box-2', online: true, labels: ['self-hosted'] }]);
-  for (const [type, shared] of [['User', false], ['Organization', true]]) {
-    const calls = [];
-    const forge = createGithubForge({ cwd: '/repo', run: (args) => (calls.push(args), JSON.stringify(args.includes('--paginate') ? pages : { owner: { type } })) });
-    const read = forge.runners('acme/widgets', { host: 'github.com' });
-    assert.deepEqual([read.runners.map((each) => each.name), read.shared], [['box-1', 'box-2'], shared], type);
-    assert.deepEqual(calls, [['api', '--hostname', 'github.com', 'repos/acme/widgets/actions/runners?per_page=100', '--paginate', '--slurp'], ['api', '--hostname', 'github.com', 'repos/acme/widgets']]);
-  }
+  const calls = [];
+  const forge = createGithubForge({ cwd: '/repo', run: (args) => (calls.push(args), JSON.stringify(pages)) });
+  assert.deepEqual(forge.runners('acme/widgets', { host: 'github.com' }).map((each) => each.name), ['box-1', 'box-2']);
+  assert.deepEqual(calls, [['api', '--hostname', 'github.com', 'repos/acme/widgets/actions/runners?per_page=100', '--paginate', '--slurp']]);
+  assert.equal(forge.queuedJobs, undefined, 'no queued-job read');
 });
 
 test('workflowJobs reads a workflow\'s triggers: only one that runs for a change a pull request waits on counts', () => {
@@ -163,35 +161,6 @@ jobs:
   assert.equal(jobs.unclosed.labels, null, 'a collection no line closes names no label');
 });
 
-test('queuedJobRows keeps the long-queued jobs of a change\'s workflow runs of the files asked, and the adapter reads them', () => {
-  const now = Date.parse('2026-12-01T12:00:00Z');
-  const before = now - QUEUED_LONG_MS;
-  const old = '2026-12-01T10:00:00Z';
-  const CI = '.github/workflows/ci.yml';
-  const workflowRuns = [
-    { id: 1, event: 'pull_request', path: CI, created_at: old },
-    { id: 2, event: 'release', path: CI, created_at: old },
-    { id: 3, event: 'pull_request', path: '.github/workflows/other.yml', created_at: old },
-    { id: 4, event: 'push', path: CI, created_at: '2026-12-01T11:55:00Z' },
-  ];
-  const jobs = {
-    1: [{ status: 'queued', created_at: old, labels: ['self-hosted', 'light'] }, { status: 'in_progress', created_at: old, labels: ['ubuntu-latest'] }, { status: 'queued', created_at: '2026-12-01T11:59:00Z', labels: ['self-hosted', 'light'] }],
-  };
-  const read = [];
-  const rows = queuedJobRows({ runs: workflowRuns, files: ['ci.yml'], before, jobsOf: (id) => (read.push(id), jobs[id] ?? []) });
-  assert.deepEqual(rows, [{ labels: ['self-hosted', 'light'], file: 'ci.yml', since: old }]);
-  assert.deepEqual(read, [1], 'a release run, another file, and a run too new are not read');
-  const routes = [];
-  const forge = createGithubForge({ cwd: '/repo', run: (args) => {
-    routes.push(args[3]);
-    if (args[3].endsWith('/jobs?per_page=100')) return JSON.stringify({ jobs: jobs[1] });
-    return JSON.stringify({ workflow_runs: args[3].includes('status=queued') ? workflowRuns : [] });
-  } });
-  assert.deepEqual(forge.queuedJobs('acme/widgets', { host: 'github.com', files: ['ci.yml'], before }), rows);
-  const prefix = 'repos/acme/widgets/actions';
-  assert.deepEqual(routes, [`${prefix}/runs?status=queued&per_page=100`, `${prefix}/runs?status=in_progress&per_page=100`, `${prefix}/runs/1/jobs?per_page=100`]);
-});
-
 // A repository whose base tip holds `workflows` in the CI folder, and its tip.
 function repository(t, workflows) {
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-runners-')));
@@ -206,30 +175,37 @@ function repository(t, workflows) {
   return { root, tip: git('rev-parse', 'HEAD') };
 }
 
-// A runner read of `runners` for a repository a personal account owns, unless `shared`.
-const listed = (runners, shared = false) => ({ runners, shared });
 // An error shaped as execFileSync throws it for a gh call that failed.
 const ghFailed = (stderr) => Object.assign(new Error(`Command failed: gh api repos/acme/widgets/actions/runners\n${stderr}`), { status: 1, stderr });
+const OFFLINE = 'no online runner for self-hosted,light, which "Check" in ci.yml asks for: the repository\'s runner with those labels, box-1, is offline, so its checks would stay queued and no pull request of the run could merge, unless a runner outside the repository\'s list serves them; bring one online, or remove an offline runner the repository no longer uses';
+const UNCARRIED = 'no runner of the repository carries self-hosted,light, which "Check" in ci.yml asks for, so a runner outside the repository\'s list, as its organization\'s, may serve it, and whether one is online was not checked';
 
-test('runnerCheck: no online runner of a personal account\'s repository is a problem naming the labels and the stale registration; an online one, or hosted labels, are not', (t) => {
+test('runnerCheck: the repository\'s own runners with the labels all offline is a problem naming them and the stale registration; an online one, or hosted labels, are not', (t) => {
   const { root, tip } = repository(t, { 'ci.yml': SELF_HOSTED, 'hosted.yaml': HOSTED });
   const asked = [];
   const check = (runners, requiredChecks = ['Check']) => runnerCheck({ root, tip, repository: REPOSITORY, requiredChecks, facade: { runners: (repo, options) => (asked.push([repo, options]), runners) } });
-  const offline = check(listed([runner('box-1', 'offline'), runner('other', 'online', ['self-hosted', 'heavy'])]));
-  assert.equal(offline.problem, 'no online runner for self-hosted,light, which "Check" in ci.yml asks for: the repository\'s runner with those labels, box-1, is offline, and a repository a personal account owns has no runner of an organization to serve it, so its checks would stay queued and no pull request of the run could merge; bring one online, or remove an offline runner the repository no longer uses');
-  assert.deepEqual(offline.notes, []);
+  assert.deepEqual(check([runner('box-1', 'offline'), runner('other', 'online', ['self-hosted', 'heavy'])]), { problem: OFFLINE, notes: [], unchecked: [] });
   assert.deepEqual(asked.at(-1), ['acme/widgets', { host: 'github.com' }]);
-  assert.match(check(listed([])).problem, /: no runner of the repository carries them, and a repository a personal account owns .*; register a runner with those labels$/u);
-  assert.deepEqual(check(listed([runner('box-1', 'offline'), runner('box-2', 'online')])), { problem: null, notes: [] }, 'one online runner is enough');
-  assert.deepEqual(check(listed([runner('Box', 'online', ['Self-Hosted', 'LIGHT'])])), { problem: null, notes: [] }, 'labels compare in any case');
+  assert.deepEqual(check([runner('box-1', 'offline'), runner('box-2', 'online')]), { problem: null, notes: [], unchecked: [] }, 'one online runner is enough');
+  assert.deepEqual(check([runner('Box', 'online', ['Self-Hosted', 'LIGHT'])]), { problem: null, notes: [], unchecked: [] }, 'labels compare in any case');
   // Only the hosted jobs required: the forge is never asked.
   const before = asked.length;
-  assert.deepEqual(check(listed([runner('box-1', 'offline')]), ['Check build', 'lint']), { problem: null, notes: [] });
+  assert.deepEqual(check([runner('box-1', 'offline')], ['Check build', 'lint']), { problem: null, notes: [], unchecked: [] });
   assert.equal(asked.length, before, 'no runner read for GitHub-hosted labels');
   // A forge that offers no read degrades to a note.
   const bare = runnerCheck({ root, tip, repository: REPOSITORY, requiredChecks: ['Check'], facade: {} });
   assert.match(bare.notes[0], /^this forge offers no runner read/u);
   assert.equal(bare.problem, null);
+});
+
+test('runnerCheck: labels no runner of the repository carries, as in the usual organization setup, are no problem and no note, only an unchecked line, from one forge call', (t) => {
+  const { root, tip } = repository(t, { 'ci.yml': SELF_HOSTED });
+  let calls = 0;
+  const waits = [];
+  const result = runnerCheck({ root, tip, repository: REPOSITORY, requiredChecks: ['Check'], pause: (ms) => waits.push(ms), facade: { runners: () => (calls += 1, [runner('other', 'offline', ['self-hosted', 'heavy'])]) } });
+  assert.deepEqual(result, { problem: null, notes: [], unchecked: [UNCARRIED] });
+  assert.deepEqual([calls, waits], [1, []], 'one read, and no pause');
+  assert.doesNotMatch(UNCARRIED, /serves it either|no runner of its organization/u, 'it states only what it saw');
 });
 
 test('runnerCheck: a read the forge refuses blames access, and one it could not answer says so, each with gh\'s own reason', (t) => {
@@ -246,47 +222,36 @@ test('runnerCheck: a read the forge refuses blames access, and one it could not 
   }
 });
 
-test('runnerCheck: for an organization\'s repository, no online runner of its own is a note until a job asking for those labels waits queued long', (t) => {
-  const { root, tip } = repository(t, { 'ci.yml': SELF_HOSTED });
-  const now = Date.parse('2026-12-01T12:00:00Z');
-  const asked = [];
-  const check = (queuedJobs) => runnerCheck({ root, tip, repository: REPOSITORY, requiredChecks: ['Check'], now, facade: { runners: () => listed([runner('box-1', 'offline')], true), ...(queuedJobs ? { queuedJobs: (repo, options) => (asked.push([repo, options]), queuedJobs()) } : {}) } });
-  const quiet = check(() => []);
-  assert.equal(quiet.problem, null);
-  assert.deepEqual(quiet.notes, ['no online runner of the repository for self-hosted,light, which "Check" in ci.yml asks for: the repository\'s runner with those labels, box-1, is offline; a runner of its organization may serve it, so the run stops on it only once a job that asks for those labels waits queued over 30 minutes; if none serves it, bring one online, or remove an offline runner the repository no longer uses']);
-  assert.deepEqual(asked.at(-1), ['acme/widgets', { host: 'github.com', files: ['ci.yml'], before: now - QUEUED_LONG_MS }]);
-  const stuck = check(() => [{ labels: ['self-hosted', 'Light'], file: 'ci.yml', since: '2026-12-01T10:00:00Z' }]);
-  assert.equal(stuck.problem, 'no online runner for self-hosted,light, which "Check" in ci.yml asks for: the repository\'s runner with those labels, box-1, is offline, and a job that asks for them has waited queued since 2026-12-01T10:00:00Z in ci.yml, so no runner of its organization serves it either, so its checks would stay queued and no pull request of the run could merge; bring one online, or remove an offline runner the repository no longer uses');
-  assert.equal(check(() => [{ labels: ['self-hosted', 'heavy'], file: 'ci.yml', since: '2026-12-01T10:00:00Z' }]).problem, null, 'a job queued on other labels');
-  const unread = check(() => { throw ghFailed('gh: Server Error (HTTP 500)\n'); });
-  assert.equal(unread.problem, null);
-  assert.match(unread.notes[0], /^the forge could not list the repository's queued jobs now \(gh: Server Error \(HTTP 500\)\), so whether a job waits queued on a runner for self-hosted,light was not checked/u);
-  assert.match(check(null).notes[0], /^this forge offers no queued-job read/u);
-});
-
 test('runnerCheck: a workflow that runs on no change, as a release, is never asked after', (t) => {
   const release = SELF_HOSTED.replace('on: [pull_request]', 'on:\n  release:\n    types: [published]\n  workflow_dispatch:');
   const { root, tip } = repository(t, { 'release.yml': release });
   let asked = 0;
-  const result = runnerCheck({ root, tip, repository: REPOSITORY, requiredChecks: ['Check'], facade: { runners: () => (asked += 1, listed([runner('box-1', 'offline')])) } });
-  assert.deepEqual(result, { problem: null, notes: [] });
+  const result = runnerCheck({ root, tip, repository: REPOSITORY, requiredChecks: ['Check'], facade: { runners: () => (asked += 1, [runner('box-1', 'offline')]) } });
+  assert.deepEqual(result, { problem: null, notes: [], unchecked: [] });
   assert.equal(asked, 0);
 });
 
-test('runnerCheck: with a pause, a stop reads the runners again and stops only on what is still offline', (t) => {
+test('runnerCheck: with a pause, a stop reads the runners again and stops only on what is still offline; a second read that fails is a note', (t) => {
   const { root, tip } = repository(t, { 'ci.yml': SELF_HOSTED });
   const reads = (...answers) => {
     const waits = [];
     let n = 0;
-    const result = runnerCheck({ root, tip, repository: REPOSITORY, requiredChecks: ['Check'], pause: (ms) => waits.push(ms), facade: { runners: () => answers[Math.min(n++, answers.length - 1)] } });
+    const runners = () => {
+      const answer = answers[Math.min(n++, answers.length - 1)];
+      if (answer instanceof Error) throw answer;
+      return answer;
+    };
+    const result = runnerCheck({ root, tip, repository: REPOSITORY, requiredChecks: ['Check'], pause: (ms) => waits.push(ms), facade: { runners } });
     return { result, waits, n };
   };
-  const back = reads(listed([runner('box-1', 'offline')]), listed([runner('box-1', 'online')]));
-  assert.deepEqual([back.result, back.waits, back.n], [{ problem: null, notes: [] }, [REREAD_MS], 2], 'a runner back online after its restart');
-  const gone = reads(listed([runner('box-1', 'offline')]));
-  assert.match(gone.result.problem ?? '', /^no online runner for self-hosted,light/u);
-  assert.deepEqual([gone.waits, gone.n], [[REREAD_MS], 2]);
-  const fine = reads(listed([runner('box-1', 'online')]));
+  const back = reads([runner('box-1', 'offline')], [runner('box-1', 'online')]);
+  assert.deepEqual([back.result, back.waits, back.n], [{ problem: null, notes: [], unchecked: [] }, [REREAD_MS], 2], 'a runner back online after its restart');
+  const gone = reads([runner('box-1', 'offline')]);
+  assert.deepEqual([gone.result.problem, gone.waits, gone.n], [OFFLINE, [REREAD_MS], 2]);
+  const unread = reads([runner('box-1', 'offline')], ghFailed('gh: Server Error (HTTP 502)\n'));
+  assert.equal(unread.result.problem, null, 'one offline reading and a failed one never halt');
+  assert.match(unread.result.notes[0], /^the forge could not list the repository's runners now \(gh: Server Error \(HTTP 502\)\), so whether a runner came back online for self-hosted,light, .*, which the first read found offline, was not checked/u);
+  const fine = reads([runner('box-1', 'online')]);
   assert.deepEqual([fine.waits, fine.n], [[], 1], 'no pause when nothing would stop');
 });
 
@@ -298,13 +263,13 @@ const withCi = (workflow = SELF_HOSTED, requiredChecks = ['Check']) => ({
 
 test('preflight blocks when no runner can serve a required job, naming the labels, and passes an online one or a refused read', (t) => {
   const fx = runFixture(t, { init: false, ...withCi() });
-  fx.forge.runners = () => listed([runner('box-1', 'offline')]);
+  fx.forge.runners = () => ([runner('box-1', 'offline')]);
   const blocked = fx.cmd(['preflight']);
   const line = blocked.out.find((each) => each.startsWith('blocker runners:'));
   assert.ok(line?.startsWith('blocker runners: no online runner for self-hosted,light, which "Check" in ci.yml asks for'), blocked.out.join('\n'));
   assert.match(line, /remove an offline runner the repository no longer uses \(setup: \S+#ci-runners\)$/u);
   assert.equal(blocked.exitCode, 1);
-  fx.forge.runners = () => listed([runner('box-1', 'online')]);
+  fx.forge.runners = () => ([runner('box-1', 'online')]);
   const passed = fx.cmd(['preflight']).out;
   assert.ok(passed.includes('ok runners'), passed.join('\n'));
   assert.ok(!passed.some((each) => each.startsWith('blocker runners') || each.startsWith('note runners')));
@@ -313,13 +278,18 @@ test('preflight blocks when no runner can serve a required job, naming the label
   const unread = fx.cmd(['preflight']).out;
   assert.ok(unread.includes('ok runners'), unread.join('\n'));
   assert.match(unread.find((each) => each.startsWith('note runners:')) ?? '', /does not show this user the repository's runners \(gh: Not Found \(HTTP 404\)\)/u);
+  // No runner of the repository carries the labels: the preflight notes what it did not check, and blocks nothing.
+  fx.forge.runners = () => [];
+  const uncarried = fx.cmd(['preflight']).out;
+  assert.ok(uncarried.includes('ok runners'), uncarried.join('\n'));
+  assert.ok(uncarried.includes(`note runners: ${UNCARRIED}`), uncarried.join('\n'));
 });
 
 test('preflight asks after no runner for a required job GitHub hosts, nor for one of a release-only workflow', (t) => {
   for (const workflow of [HOSTED, SELF_HOSTED.replace('on: [pull_request]', 'on: release')]) {
     const fx = runFixture(t, { init: false, ...withCi(workflow, ['Check']) });
     let asked = 0;
-    fx.forge.runners = () => (asked += 1, listed([runner('box-1', 'offline')]));
+    fx.forge.runners = () => (asked += 1, ([runner('box-1', 'offline')]));
     const out = fx.cmd(['preflight']).out;
     assert.ok(out.includes('ok runners'), out.join('\n'));
     assert.equal(asked, 0);
@@ -328,7 +298,7 @@ test('preflight asks after no runner for a required job GitHub hosts, nor for on
 
 test('a start halts with the setup pointer when the runner stays offline on a second read, starts nothing, and starts when it comes back', (t) => {
   const fx = runFixture(t, withCi());
-  fx.forge.runners = () => listed([runner('box-1', 'offline')]);
+  fx.forge.runners = () => ([runner('box-1', 'offline')]);
   const waits = [];
   const halted = fx.cmd(['start', 'launch', 'ENG-1'], { pause: (ms) => waits.push(ms) });
   assert.equal(halted.exitCode, 1);
@@ -339,18 +309,24 @@ test('a start halts with the setup pointer when the runner stays offline on a se
   assert.ok(!fx.rows().some((row) => row.event === 'start'), 'no start row: the issue is neither started nor parked');
   // Offline on the first read, back on the second, as after a runner's restart: the start goes on.
   let n = 0;
-  fx.forge.runners = () => listed([runner('box-1', n++ === 0 ? 'offline' : 'online')]);
+  fx.forge.runners = () => ([runner('box-1', n++ === 0 ? 'offline' : 'online')]);
   const started = fx.cmd(['start', 'launch', 'ENG-1']);
   assert.equal(started.exitCode, 0, started.err.join('\n'));
   assert.equal(n, 2);
   assert.equal(fx.claude.starts().length, 1);
 });
 
-test('a start the forge cannot list runners for goes on, with a note', (t) => {
-  const fx = runFixture(t, withCi());
-  fx.forge.runners = () => { throw ghFailed('gh: Server Error (HTTP 502)\n'); };
-  const started = fx.cmd(['start', 'launch', 'ENG-1']);
-  assert.equal(started.exitCode, 0, started.err.join('\n'));
-  assert.match(started.out.find((each) => each.startsWith('note runners:')) ?? '', /could not list the repository's runners now \(gh: Server Error \(HTTP 502\)\)/u);
-  assert.equal(fx.claude.starts().length, 1);
+test('a start the forge cannot list runners for goes on, with a note; one whose labels no runner of the repository carries goes on with none', (t) => {
+  for (const [runners, note] of [[() => { throw ghFailed('gh: Server Error (HTTP 502)\n'); }, true], [() => [runner('org-box', 'online', ['self-hosted', 'heavy'])], false]]) {
+    const fx = runFixture(t, withCi());
+    let calls = 0;
+    fx.forge.runners = () => (calls += 1, runners());
+    const started = fx.cmd(['start', 'launch', 'ENG-1']);
+    assert.equal(started.exitCode, 0, started.err.join('\n'));
+    const lines = started.out.filter((each) => each.startsWith('note runners:'));
+    if (note) assert.match(lines[0] ?? '', /could not list the repository's runners now \(gh: Server Error \(HTTP 502\)\)/u);
+    else assert.deepEqual(lines, [], 'nothing wrong, nothing printed');
+    assert.equal(calls, 1, 'one runner read');
+    assert.equal(fx.claude.starts().length, 1);
+  }
 });

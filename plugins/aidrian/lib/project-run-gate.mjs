@@ -39,9 +39,9 @@
 //      or a session the host says could not push, reach the forge, run as confined as it is meant to, or would be let
 //      write a guarded folder (a halt); a forge that cannot be asked now; a default branch, tags, or CI secrets the
 //      forge, read with the token the session gets, does not hold it to (project-forge-holds.mjs holdsProblem: a halt,
-//      or a retry for a read that fails); a state file with a second hard link (a halt); a required CI job no runner
-//      can serve, still so on a second read of the runners (project-runners.mjs runnerCheck: a halt, or a note when
-//      the forge cannot list them or an organization's runner may serve the job). No session loads the main checkout's host files: it works in its clone, which loads none of them, under a
+//      or a retry for a read that fails); a state file with a second hard link (a halt); a required CI job whose
+//      runners in the repository are all offline, still so on a second read (project-runners.mjs runnerCheck: a halt,
+//      or a note when a read fails). No session loads the main checkout's host files: it works in its clone, which loads none of them, under a
 //      sandbox that may also deny it reads there;
 //   7. a clone whose host config or instruction files differ from the base tip, or from the branch's head the review
 //      bot and the Human passed (reviewedProblem), or hold any such file untracked or git-ignored, each compared by its
@@ -601,10 +601,11 @@ function startPlace(context) {
   if (forgeHeld?.retry) return { answer: noted(retryAnswer('start', forgeHeld.retry, orphans)) };
   const tripped = access?.halt ?? forgeHeld?.halt ?? linkTripwire({ state, run, store, env, home, main });
   if (tripped) return { answer: noted(haltAnswer(tripped, { lines: orphans })) };
-  // A required check no runner can serve stays queued for good, so the issue's pull request could never merge: the run
-  // halts with that cause, once a second read of the runners after REREAD_MS still finds them offline. A forge that
-  // cannot list the runners, or an organization's runner that may serve the job, leaves a note, and the start goes on.
-  const runners = runnerCheck({ root: project.root, tip: base.tip, facade, repository: found.init.repository, requiredChecks: policy.requiredChecks, env, now: context.now, pause: context.pause ?? pauseSync });
+  // A required check whose runners in the repository are all offline stays queued for good, so the issue's pull request
+  // could never merge: the run halts with that cause, once a second read of the runners after REREAD_MS still finds
+  // them offline. A read that fails leaves a note, and the start goes on; labels no runner of the repository carries,
+  // which the preflight notes, leave nothing.
+  const runners = runnerCheck({ root: project.root, tip: base.tip, facade, repository: found.init.repository, requiredChecks: policy.requiredChecks, env, pause: context.pause ?? pauseSync });
   if (runners.problem) return { answer: noted(haltAnswer(runners.problem, { lines: orphans, lift: `fix it, then start again${setupPointer('runners')}` })) };
   orphans.push(...runners.notes.map((each) => `note runners: ${each}`));
   // The branch the issue's latest start worked on, which every attempt goes on on.

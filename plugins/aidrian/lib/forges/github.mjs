@@ -6,7 +6,7 @@
 import { isRefName } from '../git.mjs';
 import { hasHidden } from '../hidden-text.mjs';
 import { runGh } from './github-cli.mjs';
-import { CI_FOLDER, queuedJobRows, runnerRows } from './github-runners.mjs';
+import { CI_FOLDER, runnerRows } from './github-runners.mjs';
 import { apiStatus, receivePackStatus, tokenMayPush, tokenReadProblems } from './github-token.mjs';
 
 // The author associations GitHub gives the people who belong to a repository.
@@ -943,24 +943,10 @@ export function createGithubForge({ cwd, run = runGh, mediaType = null, timeoutM
     // The names of the repository's active CI workflows, for a project run's preflight.
     ciWorkflows: (repo, { host } = {}) => (rest(`repos/${repo}/actions/workflows`, { host })?.workflows ?? [])
       .filter((workflow) => workflow?.state === 'active').map((workflow) => String(workflow.name)),
-    // The repository's own self-hosted runners, for a project run's runner check: { runners, shared }, `runners` each
-    // { name, online, labels }, and `shared` whether runners outside that list may serve the repository, as its
-    // organization's do: false for a repository a personal account owns, which has none. GitHub shows the list to a user
-    // who administers the repository alone, and lists no runner of its organization there; a read it refuses throws as
-    // gh threw it.
-    runners: (repo, { host } = {}) => ({
-      runners: runnerRows(list(`repos/${repo}/actions/runners?per_page=100`, { host })),
-      shared: rest(`repos/${repo}`, { host })?.owner?.type !== 'User',
-    }),
-    // The jobs of the repository's workflow files `files` (names in the CI folder) that a run for a change has kept queued
-    // since before `before`, a time in milliseconds, for a project run's runner check: each { labels, file, since }. It
-    // reads the latest queued and running runs, and the jobs of the oldest few of them that match (queuedJobRows).
-    queuedJobs: (repo, { host, files = [], before = Date.now() } = {}) => queuedJobRows({
-      runs: ['queued', 'in_progress'].flatMap((status) => rest(`repos/${repo}/actions/runs?status=${status}&per_page=100`, { host })?.workflow_runs ?? []),
-      files,
-      before,
-      jobsOf: (id) => rest(`repos/${repo}/actions/runs/${id}/jobs?per_page=100`, { host })?.jobs,
-    }),
+    // The repository's own self-hosted runners, for a project run's runner check: each { name, online, labels }. GitHub
+    // shows them to a user who administers the repository alone, and lists no runner of its organization or enterprise
+    // here; a read it refuses throws as gh threw it.
+    runners: (repo, { host } = {}) => runnerRows(list(`repos/${repo}/actions/runners?per_page=100`, { host })),
     // What guards the default branch and the tags of `repo` from the signed-in user, whose token a project run's issue
     // session keeps, for the run's preflight: { branch, protected, why, tags }. `branch` is the default branch's name;
     // `protected` true when an active ruleset that asks for a pull request there may never be bypassed by that user, or

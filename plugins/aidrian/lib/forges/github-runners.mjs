@@ -17,9 +17,6 @@ const SELF_HOSTED = 'self-hosted';
 // a merge waits on.
 const CHANGE_EVENTS = new Set(['pull_request', 'pull_request_target', 'push', 'merge_group']);
 
-// The most workflow runs whose jobs a queued-job read asks after.
-const QUEUED_RUNS = 5;
-
 const EXPRESSION = /\$\{\{/u;
 const EXPRESSIONS = /\$\{\{[\s\S]*?\}\}/gu;
 const JOB_KEY = /^([A-Za-z_][A-Za-z0-9_-]*)\s*:$/u;
@@ -239,25 +236,4 @@ export function runnerRows(pages) {
       online: runner?.status === 'online',
       labels: (Array.isArray(runner?.labels) ? runner.labels : []).map((label) => (typeof label === 'string' ? label : label?.name)).filter((label) => typeof label === 'string'),
     }));
-}
-
-// The jobs still queued since before `before` (a time in milliseconds) of the workflow runs `runs`, as GitHub lists them,
-// for a change event, from the files `files` of the CI folder: each { labels, file, since }. `jobsOf(id)` reads one
-// run's jobs; at most QUEUED_RUNS runs, the oldest first, are read.
-export function queuedJobRows({ runs, files, before, jobsOf }) {
-  const wanted = new Set(files);
-  const fileOf = (run) => {
-    const at = String(run?.path ?? '').replace(/@.*$/u, '');
-    return at.startsWith(`${CI_FOLDER}/`) ? at.slice(CI_FOLDER.length + 1) : null;
-  };
-  const older = (time) => Date.parse(time) <= before;
-  return (Array.isArray(runs) ? runs : [])
-    .filter((run) => CHANGE_EVENTS.has(run?.event) && wanted.has(fileOf(run)) && older(run?.created_at))
-    .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))
-    .slice(0, QUEUED_RUNS)
-    .flatMap((run) => {
-      const jobs = jobsOf(run.id);
-      return (Array.isArray(jobs) ? jobs : []).filter((job) => job?.status === 'queued' && older(job?.created_at))
-        .map((job) => ({ labels: (Array.isArray(job.labels) ? job.labels : []).filter((label) => typeof label === 'string'), file: fileOf(run), since: job.created_at }));
-    });
 }

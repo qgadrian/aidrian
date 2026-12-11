@@ -34,6 +34,7 @@ The keys are in [Project run](config.md#project-run); how a start confines its s
 | [Team config](#team-config) | team | both | `policy`, `tracker`, `handoff` |
 | [Host start](#host-start) | team, and on Codex each install | both | `host` |
 | [Auto-merge and CI](#auto-merge-and-ci) | team and machine | both | `auto-merge`, `ci`, `note merge-permission` |
+| [CI runners](#ci-runners) | repository | both | `runners`, `note runners` |
 | [Review bot](#review-bot) | repository | both | `reviewer`, `reviewer-seen` |
 | [Forge rules](#forge-rules) | repository | both | `branch-protection`, `release-tags`, `workflow-secrets` |
 | [This machine](#this-machine) | machine and project | both | `machine` |
@@ -326,6 +327,22 @@ With both `includeGuardedPaths` and `includePolicyFiles` on, a policy file can m
 The pointer file `.aidrian.json`, a renamed file, and a file outside a nested project's folder wait for you even then.
 `init` and `init --check` print a `needs your merge` line for each one they can see already ([Project run](config.md#project-run)).
 The run's first turn gives you each line, so you know before you leave which merges are yours.
+
+### CI runners
+
+A required check whose job waits for a self-hosted runner that is offline stays queued for good, so no issue's pull
+request can merge. The preflight reads the base branch's workflow files, and for each job a `github.requiredChecks`
+entry may come from whose `runs-on` names `self-hosted`, it lists the repository's runners through the forge
+(`lib/project-runners.mjs`). When every runner of the repository that carries all of the job's labels is offline, it
+prints `blocker runners: no online runner for <labels>`, with the job, its file, and the runners; every start asks
+again, and halts the run with that cause, so the driver stops before it parks one issue after another on checks that
+never start. Bring one of those runners online, then run the preflight again.
+
+Nothing else blocks. A job on a runner GitHub hosts, such as `ubuntu-latest`, is never checked, nor one whose `runs-on`
+holds an expression or names only a runner group. A `note runners` line says what was not checked: the forge cannot
+list the runners, since GitHub shows them only to a user who administers the repository, or it could not answer; or
+no runner of the repository carries the labels, so one of its organization may serve the job, which the repository's
+read does not list.
 
 ### When the host blocks the merge
 

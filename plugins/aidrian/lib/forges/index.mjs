@@ -6,6 +6,7 @@
 // payloads are: a second forge reshapes them with its adapter.
 
 import { apiWrite, changeNotFound, CONFIG_COMMANDS, createGithubForge, diffTooLarge, domains, GITHUB_JSON, isLogin, isTrustedCommenter, MAX_BODY, REF_COMMANDS, REVIEWS_PAGE, servedRepository, TOKEN_VARS, WORKFLOW_FOLDERS } from './github.mjs';
+import { CI_FOLDER, workflowJobs } from './github-runners.mjs';
 import { gitHelperValue, loginStep, tokenNote, tokenVarFor } from './github-token.mjs';
 import { remoteIdentity, repoIdentity } from './identity.mjs';
 
@@ -36,6 +37,13 @@ const ADAPTER_REF_COMMANDS = Object.freeze([REF_COMMANDS]);
 export const forgeRefCommands = () => ADAPTER_REF_COMMANDS.flat();
 export const forgeApiWrite = (program, tokens) => apiWrite(program, tokens);
 export const forgeWorkflowFolders = () => [...WORKFLOW_FOLDERS];
+
+// What a project run's runner check reads of the CI the forge runs (lib/project-runners.mjs): forgeCiFolder(), the
+// repository folder of the workflow files, and forgeCiJobs(text), the jobs of one such file, each { id, name, labels,
+// selfHosted }, `labels` null when the file names none the check can know. The runners themselves are forgeFor's
+// `runners` read. Today every repository is served by GitHub.
+export const forgeCiFolder = () => CI_FOLDER;
+export const forgeCiJobs = (text) => workflowJobs(text);
 
 // The network hosts a session must reach to push to, and read from, the forge serving `repository`, { host, ... } as a
 // project run pins it: the allowlist of a confined session's sandbox. Today every repository is served by GitHub.

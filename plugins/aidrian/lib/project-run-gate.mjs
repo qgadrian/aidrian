@@ -39,7 +39,9 @@
 //      or a session the host says could not push, reach the forge, run as confined as it is meant to, or would be let
 //      write a guarded folder (a halt); a forge that cannot be asked now; a default branch, tags, or CI secrets the
 //      forge, read with the token the session gets, does not hold it to (project-forge-holds.mjs holdsProblem: a halt,
-//      or a retry for a read that fails); a state file with a second hard link (a halt). No session loads the main checkout's host files: it works in its clone, which loads none of them, under a
+//      or a retry for a read that fails); a state file with a second hard link (a halt); a required CI job whose
+//      self-hosted runners in the repository are all offline (project-runners.mjs runnerCheck: a halt, or a note when
+//      the forge cannot list them). No session loads the main checkout's host files: it works in its clone, which loads none of them, under a
 //      sandbox that may also deny it reads there;
 //   7. a clone whose host config or instruction files differ from the base tip, or from the branch's head the review
 //      bot and the Human passed (reviewedProblem), or hold any such file untracked or git-ignored, each compared by its
@@ -91,6 +93,7 @@ import { custody, custodyWaiverProblem, driverOf, endedIn, hostContinued, ISSUE_
 import { accessProblem, feedbackHeld, guardedFolders, haltAnswer, hostStartProblem, indexLinkProblem, linkTripwire, placeHolders, prepareAttempt, runLog, runLogFile, stateWorkFolders, sweepAttempts, unverifiedNote, writeShellVars } from './project-start.mjs';
 import { ancestorProblem, commitFiles, commitGitlinks, isGuarded, namedFiles, pushProblem, repositoryProblem, trustProblem } from './project-trust.mjs';
 import { holdsProblem } from './project-forge-holds.mjs';
+import { runnerCheck } from './project-runners.mjs';
 import { treeLines, treeOf, TREE_STATUSES } from './project-tree.mjs';
 import { pushPreflight } from './push-preflight.mjs';
 import { signoffFolder, signoffFolders, storePathProblem } from './review/signoff-store.mjs';
@@ -246,6 +249,8 @@ export function teamPolicy(project, repository, forge, { tip = null } = {}) {
     reviewer: sameReviewer(local.config.github?.reviewer, policies.policy.github?.reviewer),
     includeGuardedPaths: guardedPaths,
     includePolicyFiles: guardedPaths && local.config.github?.autoMerge?.includePolicyFiles === true && policies.policy.github?.autoMerge?.includePolicyFiles === true,
+    // The forge's copy alone: the checks a merge waits on, whose runners the runner check asks after.
+    requiredChecks: Array.isArray(policies.policy.github?.requiredChecks) ? policies.policy.github.requiredChecks.filter((each) => typeof each === 'string') : [],
   };
 }
 
@@ -593,6 +598,11 @@ function startPlace(context) {
   if (forgeHeld?.retry) return { answer: noted(retryAnswer('start', forgeHeld.retry, orphans)) };
   const tripped = access?.halt ?? forgeHeld?.halt ?? linkTripwire({ state, run, store, env, home, main });
   if (tripped) return { answer: noted(haltAnswer(tripped, { lines: orphans })) };
+  // A required check whose only runners are offline stays queued for good, so the issue's pull request could never
+  // merge: the run halts with that cause. A forge that cannot list the runners leaves a note, and the start goes on.
+  const runners = runnerCheck({ root: project.root, tip: base.tip, facade, repository: found.init.repository, requiredChecks: policy.requiredChecks, env });
+  if (runners.problem) return { answer: noted(haltAnswer(runners.problem, { lines: orphans })) };
+  orphans.push(...runners.notes.map((each) => `note runners: ${each}`));
   // The branch the issue's latest start worked on, which every attempt goes on on.
   const branch = issueBranch(current, key);
   // A started issue an earlier run parked (project-run.mjs resumedIssues): its branch on the forge is that run's work,

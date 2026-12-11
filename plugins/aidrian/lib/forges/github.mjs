@@ -6,6 +6,7 @@
 import { isRefName } from '../git.mjs';
 import { hasHidden } from '../hidden-text.mjs';
 import { runGh } from './github-cli.mjs';
+import { runnerRows } from './github-runners.mjs';
 import { apiStatus, receivePackStatus, tokenMayPush, tokenReadProblems } from './github-token.mjs';
 
 // The author associations GitHub gives the people who belong to a repository.
@@ -942,6 +943,10 @@ export function createGithubForge({ cwd, run = runGh, mediaType = null, timeoutM
     // The names of the repository's active CI workflows, for a project run's preflight.
     ciWorkflows: (repo, { host } = {}) => (rest(`repos/${repo}/actions/workflows`, { host })?.workflows ?? [])
       .filter((workflow) => workflow?.state === 'active').map((workflow) => String(workflow.name)),
+    // The repository's own self-hosted runners, for a project run's runner check: each { name, online, labels }. GitHub
+    // shows them to a user who administers the repository alone, and lists no runner of its organization here; a read it
+    // refuses throws as gh threw it.
+    runners: (repo, { host } = {}) => runnerRows(list(`repos/${repo}/actions/runners?per_page=100`, { host })),
     // What guards the default branch and the tags of `repo` from the signed-in user, whose token a project run's issue
     // session keeps, for the run's preflight: { branch, protected, why, tags }. `branch` is the default branch's name;
     // `protected` true when an active ruleset that asks for a pull request there may never be bypassed by that user, or

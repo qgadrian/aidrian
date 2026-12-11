@@ -198,21 +198,42 @@ const owedLine = (each) => {
 // The stop an issue session records while product feedback is owed on `pr`, which it cannot answer.
 export const issueStop = (pr) => `product feedback is owed on #${pr}, which an issue session cannot answer: the Human runs pr-product-feedback on it, then marks it ready`;
 
-// The deny for a pull request status says is owed. In an issue session it names the stop the run records instead.
-function owedReason({ pr, reason, why, owed, decided_by: decidedBy }, strict = false) {
-  if (strict) {
-    return `Blocked: this marks pull request #${pr} ready, and its product feedback is still owed: ${why}. ` +
-      `A project run's issue session answers no product feedback: leave the draft, and record the result pr_open with the stop "${issueStop(pr)}".`;
-  }
+// The deny for a pull request status says is owed. In an issue session it names what the session owes the run's gate,
+// or the stop the run records (issueReason). Where the team lets the product manager decide, a choice is the product
+// manager's verdict, and only an item a persona verdict holds waits for the Human's own `decided`.
+function owedReason(result, strict = false) {
+  if (strict) return issueReason(result);
+  const { pr, reason, why, owed, decided_by: decidedBy } = result;
   const what = reason === 'not_run'
     ? `${why}. Run the \`pr-product-feedback\` skill on it`
     : `${why}: ${owed.map(owedLine).join('; ')}`;
-  const byManager = ' The team lets the product manager decide: record the product-manager agent\'s verdict on each item with --by product-manager, never --by human.';
-  const byHuman = ' A product choice is the Human\'s: ask with AskUserQuestion, or with no Human present report the question and leave the draft.';
-  const choiceLine = decidedBy === 'product-manager' ? byManager : byHuman;
+  const ask = 'ask with AskUserQuestion, or with no Human present report the question and leave the draft.';
+  const managed = decidedBy === 'product-manager';
+  const choiceLine = managed
+    ? ' The team lets the product manager decide: record the product-manager agent\'s verdict on each choice with the command shown, --by product-manager, never --by human.'
+    : ` A product choice is the Human's: ${ask}`;
   const choice = owed.some((each) => each.kind === 'choice') ? choiceLine : '';
-  return `Blocked: this marks pull request #${pr} ready, and its product feedback is still owed: ${what}.${choice} ` +
+  const held = managed && owed.some((each) => HELD_COMMAND.test(each.command ?? '')) ? ` An item a persona verdict holds waits for the Human's own decided --by human: ${ask}` : '';
+  return `Blocked: this marks pull request #${pr} ready, and its product feedback is still owed: ${what}.${choice}${held} ` +
     `Then run \`aidrian pr product-feedback status ${pr}\` until it exits 0, and mark it ready after that; until then it stays a draft.`;
+}
+
+// The command status gives an item a persona verdict holds (pr-product-feedback.mjs answerFor).
+const HELD_COMMAND = / decided --by human /u;
+const IN_A_FLOW = 'the `pr-product-feedback` skill\'s `references/in-a-flow.md` § In a project run\'s issue session';
+
+// The deny in a project run's issue session. What the session still owes the run's gate comes first: the
+// product-manager read on not_run, and, where the team lets the product manager decide, a re-check of each fix on
+// not_rechecked, each handed over. Anything else is the Human's, so the deny names the stop the run records.
+function issueReason({ pr, reason, why, decided_by: decidedBy }) {
+  const lead = `Blocked: this marks pull request #${pr} ready, and its product feedback is still owed: ${why}.`;
+  const stop = `leave the draft, and record the result pr_open with the stop "${issueStop(pr)}".`;
+  let handOver = null;
+  if (reason === 'not_run') handOver = 'hand the product-manager read over to the run\'s gate';
+  else if (reason === 'not_rechecked' && decidedBy === 'product-manager') handOver = 'hand a re-check of each fix over to the run\'s gate';
+  if (!handOver) return `${lead} What is left is the Human's, which a project run's issue session cannot answer: ${stop}`;
+  return `${lead} First ${handOver}, as ${IN_A_FLOW} says, then run \`aidrian pr product-feedback status ${pr}\`, ` +
+    `and mark it ready only once it exits 0. While it stays owed after that, ${stop}`;
 }
 
 export const FED_REASON =

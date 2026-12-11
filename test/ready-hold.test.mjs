@@ -328,6 +328,7 @@ test('in a project run\'s issue session the hold asks GitHub past refs the sessi
   assert.match(owed.reason ?? '', /still owed/u, 'an issue mark asks GitHub, which says owed');
   assert.match(owed.reason, /record the result pr_open with the stop "product feedback is owed on #7, which an issue session cannot answer: the Human runs pr-product-feedback on it, then marks it ready"/u);
   assert.doesNotMatch(owed.reason, /Run the `pr-product-feedback` skill/u, 'an issue session is never told to run it');
+  assert.match(owed.reason, /First hand the product-manager read over to the run's gate, as the `pr-product-feedback` skill's `references\/in-a-flow\.md` § In a project run's issue session says/u, 'nothing read yet: the deny names the hand-over the session owes');
   // The default branch's name comes from GitHub too, never from the clone's origin/HEAD.
   assert.ok(owed.calls.some(({ args }) => args.at(-1) === 'repos/acme/notes'), 'the default branch read from GitHub');
   assert.equal(judge('gh pr ready 7', { head: HEAD, config: configText({ auto: false, files: ['src/**'] }) }, issue).reason, null, 'clear on GitHub runs');
@@ -507,6 +508,32 @@ test('a defect answered fix-now, fixed, and re-checked confirmed reaches ready; 
   assert.equal(owedNow(dir, { head: LATER }).reason('gh pr ready 7'), null, 'confirmed at a later head clears');
 });
 
+test('in an issue session the deny names the hand-over the session still owes, and the Human\'s stop only for the rest', (t) => {
+  const dir = repo(t);
+  const issue = () => ({ project: 'proj', issue: 'ENG-1', root: null, cwd: dir });
+  const DECIDING = configText({ ...ON, decidedBy: 'product-manager' });
+  const denied = (spec) => owedNow(dir, { head: HEAD, ...spec }, { unattendedMark: issue }).reason('gh pr ready 7') ?? '';
+  const STOP = /While it stays owed after that, leave the draft, and record the result pr_open with the stop "product feedback is owed on #7, which an issue session cannot answer/u;
+  // A fix waiting for its re-check: under the opt-in, the session hands a re-check over; with the Human deciding, it stops.
+  recordDefect(dir);
+  assert.equal(feedback(dir, HEAD, 'answer', URL7, 'PF1', 'fix-now'), 0);
+  const recheck = denied({ config: DECIDING });
+  assert.match(recheck, /waiting for a re-check of the fix\. First hand a re-check of each fix over to the run's gate, as the `pr-product-feedback` skill's `references\/in-a-flow\.md` § In a project run's issue session says, then run `aidrian pr product-feedback status 7`, and mark it ready only once it exits 0\./u);
+  assert.match(recheck, STOP);
+  const human = denied({});
+  assert.doesNotMatch(human, /First hand/u, 'with the Human deciding, a re-check is the Human\'s');
+  assert.match(human, /What is left is the Human's, which a project run's issue session cannot answer: leave the draft, and record the result pr_open/u);
+  // An item still unanswered after the hand-over is the Human's, whoever decides.
+  const choice = path.join(dir, '../state/tmp/choice.json');
+  writeFileSync(choice, JSON.stringify([{ source: 'product-manager', title: 'Whether a cancelled absence frees its shift', kind: 'choice' }]));
+  assert.equal(feedback(dir, HEAD, 'record', URL7, '--items', choice), 0);
+  for (const spec of [{}, { config: DECIDING }]) {
+    const left = denied(spec);
+    assert.match(left, /still owed an answer or a re-check\. What is left is the Human's/u, JSON.stringify(spec));
+    assert.doesNotMatch(left, /First hand|--by /u, JSON.stringify(spec));
+  }
+});
+
 test('an open product choice holds the draft, and the deny says the choice is the Human\'s', (t) => {
   const dir = repo(t);
   const items = path.join(dir, '../state/tmp/items.json');
@@ -517,7 +544,9 @@ test('an open product choice holds the draft, and the deny says the choice is th
   assert.match(denied, /leave the draft/u);
   // Where GitHub's config lets the product manager decide, the deny names that route, and never the Human's word.
   const managed = owedNow(dir, { head: HEAD, config: configText({ ...ON, decidedBy: 'product-manager' }) }).reason('gh pr ready 7') ?? '';
-  assert.match(managed, /The team lets the product manager decide: record the product-manager agent's verdict on each item with --by product-manager, never --by human\./u);
+  assert.match(managed, /The team lets the product manager decide: record the product-manager agent's verdict on each choice with the command shown, --by product-manager, never --by human\./u);
+  assert.match(managed, /`aidrian pr product-feedback answer 7 PF1 <decision> --by product-manager`/u, 'the command names the product manager');
+  assert.doesNotMatch(managed.replace('never --by human', ''), /--by human/u, 'no command in the deny names the Human');
   assert.doesNotMatch(managed, /A product choice is the Human's/u);
 });
 

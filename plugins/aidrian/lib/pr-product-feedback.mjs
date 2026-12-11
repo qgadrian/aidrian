@@ -77,8 +77,9 @@ export function deriveKind({ owner, severity, label }) {
 }
 
 // Why this decision may not be given for this kind by this answerer, or null: the table of itemState, at the door.
-// `--by product-manager` may give what the Human gives but `decided`; it counts as the Human's only where the team's
-// review.productFeedback.decidedBy says `product-manager` (itemState), and the answer rule holds `--by human` alone.
+// `--by product-manager` may give what the Human gives but `decided`, and on a defect only fix-now or defer with a
+// reason; it counts as the Human's only where the team's review.productFeedback.decidedBy says `product-manager`
+// (itemState), and the answer rule holds `--by human` alone.
 function tableProblem({ kind }, { decision, by, reason }) {
   const human = by === 'human';
   const decider = human || by === PRODUCT_MANAGER;
@@ -89,7 +90,9 @@ function tableProblem({ kind }, { decision, by, reason }) {
     if (decision === 'defer') return reason?.trim() ? null : 'defer on a minor item needs --reason';
     return decider ? null : `a minor item takes defer with a reason from a session; ${decision} ${ask}`;
   }
-  return decision === 'fix-now' || decider ? null : `this item is a defect, which takes fix-now from a session; ${decision} ${ask}`;
+  if (decision === 'fix-now' || human) return null;
+  if (by === PRODUCT_MANAGER && decision === 'defer') return reason?.trim() ? null : 'defer on a defect needs --reason';
+  return `this item is a defect, which takes fix-now from a session, and fix-now or defer with a reason as the product manager's verdict where review.productFeedback.decidedBy says "${PRODUCT_MANAGER}"; ${decision} counts only as the Human's, with --by human`;
 }
 
 // The state folder of a command that writes feedback (record, answer, recheck, post, diff), noted under the state root
@@ -326,7 +329,7 @@ export function feedbackStatus(value, project, { forge, remotes = () => checkout
   if (!record || (!record.items.length && !record.report && record.read_by !== PRODUCT_MANAGER)) return say(2, 'owed', 'not_run', notRun(pr.number));
   const triage = record.items.some((item) => item.source === PERSONA) ? readTriage(path.join(state, 'audits')) : null;
   const owed = record.items.map((item) => ({ item, entry: decisionOf(item, triage) })).map((each) => ({ ...each, state: itemState(each.item, each.entry, { decidedBy }) })).filter((each) => each.state !== 'answered')
-    .map((each) => ({ id: each.item.id, title: each.item.title, kind: each.item.kind, state: each.state, ...answerFor(pr.number, each.item, each.state, each.entry) }));
+    .map((each) => ({ id: each.item.id, title: each.item.title, kind: each.item.kind, state: each.state, ...answerFor(pr.number, each.item, each.state, each.entry, decidedBy) }));
   if (!owed.length) return clear('nothing_open');
   const reason = owed.some((each) => each.state === 'unanswered') ? 'unanswered' : 'not_rechecked';
   const count = `${owed.length} item${owed.length === 1 ? '' : 's'}`;
@@ -394,16 +397,19 @@ export const placeholderValues = ({ decisions, outcomes }) => {
 };
 
 // What answers an owed item, for what it counts to be given: { command, decisions, outcomes }. A held item takes the
-// Human's decision first. A command never joins the values it takes with `|`, which a shell would run as a pipeline: a
+// Human's decision first, whoever decides the rest. A choice is the Human's, `--by human`, unless `decidedBy`, the
+// team's review.productFeedback.decidedBy, lets the product manager decide: then it is the product manager's verdict,
+// `--by product-manager`. A command never joins the values it takes with `|`, which a shell would run as a pipeline: a
 // choice's holds the placeholder `<decision>`, and `decisions` lists them (choiceDecisions); a fix to re-check holds
 // `<outcome>`, and `outcomes` lists RECHECKS. Each is null on any other item.
-function answerFor(number, item, state, entry) {
+function answerFor(number, item, state, entry, decidedBy = 'human') {
   const { id, kind } = item;
   const base = 'aidrian pr product-feedback';
   const only = (command) => ({ command, decisions: null, outcomes: null });
   if (state === 'not_rechecked') return { ...only(`${base} recheck ${number} ${id} <outcome>`), outcomes: [...RECHECKS] };
   if (heldFor(item, entry)) return only(`${base} answer ${number} ${id} decided --by human --reason '<the decision>'`);
-  if (kind === 'choice') return { ...only(`${base} answer ${number} ${id} <decision> --by human`), decisions: choiceDecisions() };
+  const by = decidedBy === PRODUCT_MANAGER ? PRODUCT_MANAGER : 'human';
+  if (kind === 'choice') return { ...only(`${base} answer ${number} ${id} <decision> --by ${by}`), decisions: choiceDecisions() };
   if (kind === 'minor') return only(`${base} answer ${number} ${id} defer --reason '<why>'`);
   return only(`${base} answer ${number} ${id} fix-now`);
 }
@@ -459,7 +465,9 @@ const higherKind = (a, b) => (KINDS.indexOf(a) <= KINDS.indexOf(b) ? a : b);
 // An item that takes a key notes when (`adopted_at`, `at`): a verdict's settle written before then still holds (heldFor),
 // whoever's decision stands under the key now. A carry that copies the item's own decision keeps the item's time, since
 // the copy is its decision; one that finds a decision under the new key takes the time of the carry.
-function mergeItems(earlier, inputs, sidecar, pr, triage, at) {
+// An item a carry may take is one still open as `status` reads it: a product manager's decision counts by the team's
+// review.productFeedback.decidedBy, which `decider()` reads, only for an item one settled.
+function mergeItems(earlier, inputs, sidecar, pr, triage, at, decider = () => 'human') {
   const items = structuredClone(earlier);
   const added = [];
   const copies = [];
@@ -483,7 +491,11 @@ function mergeItems(earlier, inputs, sidecar, pr, triage, at) {
     const missing = [...findings].filter(([key]) => !given.includes(key)).map(([, finding]) => JSON.stringify(cleanTitle(finding.title)));
     if (missing.length) throw new Error(`the sidecar's findings left out: ${missing.join(', ')}`);
     const carried = new Set(value.carried_forward.map((key) => (key.includes('#') ? key : `${value.supersedes}#${key}`)));
-    const candidates = items.filter((item) => item.source === PERSONA && carried.has(item.audit_key) && itemState(item, decisionOf(item, triage)) !== 'answered');
+    const open = (item) => {
+      const entry = decisionOf(item, triage);
+      return itemState(item, entry, { decidedBy: entry?.by === PRODUCT_MANAGER ? decider() : 'human' }) !== 'answered';
+    };
+    const candidates = items.filter((item) => item.source === PERSONA && carried.has(item.audit_key) && open(item));
     const taken = new Set();
     for (const { key, from } of inputs.persona) {
       const finding = findings.get(key);
@@ -521,9 +533,21 @@ function mergeItems(earlier, inputs, sidecar, pr, triage, at) {
   return { items: [...items, ...added], copies };
 }
 
+const once = (read) => {
+  let value;
+  return () => (value ??= read());
+};
+// The project's folder in its repository, from the top. Throws when git cannot give it.
+function ownFolder(project) {
+  const prefix = projectFolder(project.root);
+  if (prefix === null) throw new Error('git could not give the project\'s folder in the repository');
+  return prefix;
+}
+
 // `record`: writes the record of this run, under its lock. A run names itself: a report, items, or a read that found
 // nothing. A decision is copied before the record is written, so a failure between them leaves a record that a second
-// run copies again.
+// run copies again. A carry onto a persona item a product manager settled reads the team's decidedBy from GitHub
+// (teamDecider), so the item is open for it only where `status` would owe it.
 function record({ argv: [value], values, project, forge, remotes, now }) {
   const inputs = readInputs(values.items);
   const noneFound = values['none-found'] === true;
@@ -544,7 +568,7 @@ function record({ argv: [value], values, project, forge, remotes, now }) {
     const needsTriage = sidecar || earlier?.items.some((item) => item.source === PERSONA);
     const triage = needsTriage ? readTriage(audits) : null;
     const at = now().toISOString();
-    const { items, copies } = mergeItems(earlier?.items ?? [], inputs, sidecar, pr, triage, at);
+    const { items, copies } = mergeItems(earlier?.items ?? [], inputs, sidecar, pr, triage, at, once(() => teamDecider(forge, pr, ownFolder(project))));
     for (const { key, entry } of copies) {
       const [, report, id] = AUDIT_KEY.exec(key);
       recordDecision(audits, [{ report, id }], entry);
@@ -566,7 +590,8 @@ function record({ argv: [value], values, project, forge, remotes, now }) {
 // With `decidedBy` `product-manager`, the team's opt-in as the gate read it from GitHub, each item's verdict becomes its
 // answer, `by: product-manager` and `via: hand-over`, unless the Human answered it already, and each re-check of a
 // fix-now, at a head other than the one the item was found at, becomes its re-check. With the opt-in off, no verdict
-// or re-check is kept: the record holds the items alone. `root` is the state root a moved state folder is noted under.
+// or re-check is kept: the record holds the items alone. The record names the product manager's read (`read_by`) only
+// for a hand-over that found nothing or listed items. `root` is the state root a moved state folder is noted under.
 // Returns the record written; throws as `record` does.
 export function recordHandedRead({ state, root, pr, limited, handOver, decidedBy, at }) {
   noteFeedbackFolder(state, root);
@@ -577,8 +602,10 @@ export function recordHandedRead({ state, root, pr, limited, handOver, decidedBy
     const inputs = { persona: [], manager: handOver.items.map(({ title, kind }) => ({ title, kind })) };
     const items = mergeItems(earlier?.items ?? [], inputs, null, pr, null, at).items;
     if (decidedBy === PRODUCT_MANAGER) applyVerdicts(items, handOver, pr, at);
+    // The read names itself only when it ran: a hand-over of re-checks alone keeps the earlier record's word.
+    const readBy = handOver.noneFound || handOver.items.length ? PRODUCT_MANAGER : earlier?.read_by ?? null;
     const next = {
-      version: RECORD_VERSION, pr: pr.number, repo: pr.repo, head: pr.head, limited, report: earlier?.report ?? null, read_by: PRODUCT_MANAGER, comment_id: earlier?.comment_id ?? null, recorded_at: at, items,
+      version: RECORD_VERSION, pr: pr.number, repo: pr.repo, head: pr.head, limited, report: earlier?.report ?? null, read_by: readBy, comment_id: earlier?.comment_id ?? null, recorded_at: at, items,
     };
     writeRecord(file, next);
     return next;

@@ -1,7 +1,9 @@
 // The files of an attempt's drop folder, the one folder beside its clone a confined issue session writes and its run's
 // gate reads (lib/project-result.mjs for the result, lib/project-feedback.mjs for a product feedback hand-over): each
-// written owner-only through a temporary file, and read as untrusted, without following a link. It imports nothing of
-// the ledger, so the product feedback command, which hooks load, writes a hand-over without it.
+// written owner-only through a temporary file, and read as untrusted, without following a link. It imports Node alone,
+// so the product feedback command (pr-product-feedback.mjs), which the Bash and GitHub MCP hooks load through the merge
+// guard, writes a hand-over without loading the run's gate: project-result.mjs, project-feedback.mjs, or
+// project-run-gate.mjs, which test/project-feedback.test.mjs holds out of those hooks' imports.
 
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, renameSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';

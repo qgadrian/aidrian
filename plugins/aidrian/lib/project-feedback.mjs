@@ -16,15 +16,22 @@
 //     never over the Human's answer. With the opt-in off, no verdict or re-check is written, so the session's data
 //     answers nothing.
 // A forge that cannot answer now leaves the hand-over for the next read; anything else ends it, taken in or refused, with
-// a receipt in the drop folder for the session and one line for the driver.
+// a receipt in the drop folder for the session and one line for the driver. A config GitHub gives that cannot be read,
+// such as an unknown decidedBy, refuses it: no later read mends it until a branch changes.
+// The receipt is written before the hand-over is removed, so a session that finds its hand-over gone finds the receipt.
+// A drop folder the gate cannot write or remove the hand-over from refuses it, and never fails the driver's `wait`; a
+// receipt beside a hand-over says the gate ended that hand-over, since the session's `record` removes the receipt before
+// it hands over, so the gate leaves it. Accepted residual: a drop folder the session made unwritable gets the refusal
+// line again on each `wait`, until its attempt ends.
 
-import { rmSync } from 'node:fs';
+import { accessSync, constants, existsSync, rmSync } from 'node:fs';
 import path from 'node:path';
 
 import { readDrop, writeDrop } from './drop-file.mjs';
 import { checkHandOver, FEEDBACK_DROP, FEEDBACK_RECEIPT } from './feedback-handover.mjs';
 import { changeNotFound } from './forges/index.mjs';
 import { LOCKED } from './jsonl.mjs';
+import { notFound } from './pr-auto-merge.mjs';
 import { recordHandedRead, teamDecider } from './pr-product-feedback.mjs';
 import { fromOutside, parseTarget, projectFolder } from './pr-resolve.mjs';
 import { issueBranch, SHA } from './project-run.mjs';
@@ -45,14 +52,61 @@ export function ingestFeedback({ project, state, run, found, forge, env, now }) 
     const start = latestStart(found, key);
     if (typeof start?.drop !== 'string') continue;
     const read = readDrop(start.drop, FEEDBACK_DROP);
-    if (read.missing) continue;
+    if (read.missing || existsSync(path.join(start.drop, FEEDBACK_RECEIPT))) continue;
+    const closed = closedFolder(start.drop);
+    if (closed) {
+      lines.push(`feedback ${key} refused: ${closed}`);
+      continue;
+    }
     const taken = takeIn({ project, state, run, key, start, read, branch: issueBranch(found, key), repository: found.init.repository, forge, env, now });
     if (taken.retry) continue;
-    rmSync(path.join(start.drop, FEEDBACK_DROP), { force: true });
-    writeDrop(start.drop, taken.receipt, FEEDBACK_RECEIPT);
-    lines.push(taken.line);
+    const unended = endHandOver(start.drop, taken.receipt);
+    if (!unended) lines.push(taken.line);
+    else if (taken.receipt.taken) lines.push(`feedback ${key} refused: ${unended}, though the record of #${taken.receipt.pr} holds its read`);
+    else lines.push(`${taken.line}; ${unended}`);
   }
   return lines;
+}
+
+// Why the gate cannot end a hand-over in the drop folder `drop`, or null: it must write the receipt there and remove the
+// hand-over. Asked before any forge read or record write, so a folder that refuses both costs neither.
+function closedFolder(drop) {
+  try {
+    accessSync(drop, constants.W_OK);
+    return null;
+  } catch (error) {
+    return `the drop folder cannot be written, so the hand-over cannot be ended (${error.code ?? 'no code'})`;
+  }
+}
+
+// Ends the hand-over in the drop folder `drop`: writes `receipt`, then removes the hand-over. null, or why it could not.
+function endHandOver(drop, receipt) {
+  const unwritten = writeDrop(drop, receipt, FEEDBACK_RECEIPT);
+  try {
+    rmSync(path.join(drop, FEEDBACK_DROP), { force: true });
+  } catch (error) {
+    return `the hand-over cannot be removed from the drop folder (${error.code ?? 'no code'})${unwritten ? `, and ${unwritten}` : ''}`;
+  }
+  return unwritten;
+}
+
+// The team's review.productFeedback.decidedBy for `pr` (teamDecider): { decidedBy }, { retry: true } when a forge call
+// failed to answer, or { problem } when GitHub answered with a config that cannot be read.
+function deciderOf(forge, pr, prefix) {
+  let failed = false;
+  const watched = (call) => (...args) => {
+    try {
+      return call(...args);
+    } catch (error) {
+      if (!notFound(error)) failed = true;
+      throw error;
+    }
+  };
+  try {
+    return { decidedBy: teamDecider({ ...forge, repository: watched(forge.repository), contents: watched(forge.contents) }, pr, prefix) };
+  } catch (error) {
+    return failed ? { retry: true } : { problem: `the team's config cannot be read (${firstLine(error)})` };
+  }
 }
 
 // One hand-over of issue `key`, read from its latest start's drop: { retry: true } while the forge or the record's lock
@@ -67,12 +121,10 @@ function takeIn({ project, state, run, key, start, read, branch, repository, for
   if (pull.retry || pull.problem) return pull.retry ? pull : refuse(pull.problem);
   const prefix = projectFolder(project.root);
   if (prefix === null) return refuse('git could not give the project\'s folder in the repository');
-  let decidedBy;
-  try {
-    decidedBy = teamDecider(forge, pull.pr, prefix);
-  } catch {
-    return { retry: true };
-  }
+  const decider = deciderOf(forge, pull.pr, prefix);
+  if (decider.retry) return decider;
+  if (decider.problem) return refuse(decider.problem);
+  const { decidedBy } = decider;
   const at = new Date(now).toISOString();
   let written;
   try {

@@ -64,8 +64,9 @@ export function openDecisions(item, entry) {
 // verdict it settled still holds (heldFor): a session's decision a held item cannot take, such as fix-now, does not count.
 // `decidedBy` is the team's review.productFeedback.decidedBy, as `status` reads it from GitHub: with `product-manager`,
 // a `by: product-manager` decision counts as the Human's would, but where a held verdict waits for the Human's own word;
-// with anything else, it counts as a session's. A decision or re-check a hand-over wrote (HANDED) counts only with
-// `product-manager`, so with the opt-in off no session data answers an item.
+// with anything else, it counts as a session's. On a defect, the product manager's verdict counts only as fix-now or a
+// defer with a reason: any other decision on a defect stays the Human's. A decision or re-check a hand-over wrote
+// (HANDED) counts only with `product-manager`, so with the opt-in off no session data answers an item.
 export function itemState(item, entry, { decidedBy = 'human' } = {}) {
   const decision = entry?.decision;
   if (!FINAL.includes(decision)) return 'unanswered';
@@ -79,6 +80,8 @@ export function itemState(item, entry, { decidedBy = 'human' } = {}) {
     return human ? 'answered' : 'unanswered';
   }
   if (item.kind === 'choice' ? !human : decision !== 'fix-now' && !human) return 'unanswered';
+  const reasonedDefer = decision === 'defer' && Boolean(entry.reason?.trim());
+  if (item.kind === 'defect' && entry.by === PRODUCT_MANAGER && decision !== 'fix-now' && !reasonedDefer) return 'unanswered';
   return decision === 'fix-now' && !confirmedElsewhere(item, manager) ? 'not_rechecked' : 'answered';
 }
 

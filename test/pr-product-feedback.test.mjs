@@ -1694,6 +1694,65 @@ test('answer --by product-manager settles a choice only where the team lets the 
   assert.equal(run(t, r, ['answer', '7', 'PF1', 'decided', '--by', 'product-manager', '--reason', 'Ship it']).code, 3, 'decided stays the Human\'s');
 });
 
+test('status gives a choice the product manager\'s command where the team lets the product manager decide, and the Human\'s elsewhere', (t) => {
+  const r = repo(t);
+  assert.equal(run(t, r, ['record', '7', '--items', itemsFile(r, [{ source: 'product-manager', title: 'Which time zone the export uses', kind: 'choice' }])]).code, 0);
+  const managed = status(t, r, { files: DECIDING });
+  assert.deepEqual([managed.code, managed.json.decided_by, managed.json.owed[0].command], [2, 'product-manager', 'aidrian pr product-feedback answer 7 PF1 <decision> --by product-manager']);
+  const text = run(t, r, ['status', '7'], { files: DECIDING });
+  assert.match(text.out.join('\n'), /- "Which time zone the export uses": aidrian pr product-feedback answer 7 PF1 <decision> --by product-manager$/mu);
+  assert.doesNotMatch(`${JSON.stringify(managed.json)}\n${text.out.join('\n')}`, /--by human/u, 'nothing under the opt-in names the Human');
+  assert.equal(status(t, r).json.owed[0].command, 'aidrian pr product-feedback answer 7 PF1 <decision> --by human', 'the Human decides by default');
+});
+
+test('the product manager settles a defect only with fix-now or a defer with a reason; any other decision on it stays the Human\'s', (t) => {
+  const pm = (title, verdict) => ({ source: 'product-manager', title, kind: 'defect', verdict });
+  const r = repo(t);
+  handed(r, { items: [pm('The list loses its filter', { decision: 'drop', reason: 'not ours' }), pm('The export drops a column', { decision: 'issue', issue: 'ENG-9' }), pm('The filter resets on reload', { decision: 'defer', reason: 'after launch' })] }, { decidedBy: 'product-manager' });
+  const items = recordOf(r).items;
+  assert.deepEqual(items.map(({ answer }) => answer?.decision ?? null), [null, null, 'defer'], 'the gate keeps no drop or issue on a defect');
+  const owed = status(t, r, { files: DECIDING });
+  assert.deepEqual([owed.json.reason, owed.json.owed.map(({ id }) => id)], ['unanswered', ['PF1', 'PF2']]);
+  // Through answer: the door refuses them too, and a defer needs its reason.
+  for (const [argv, why] of [[['PF1', 'drop', '--reason', 'not ours'], /fix-now or defer with a reason as the product manager's verdict/u], [['PF1', 'duplicate', '--issue', 'ENG-9'], /fix-now or defer/u], [['PF1', 'defer'], /defer on a defect needs --reason/u]]) {
+    const refused = run(t, r, ['answer', '7', ...argv, '--by', 'product-manager']);
+    assert.equal(refused.code, 3, argv.join(' '));
+    assert.match(refused.err.join('\n'), why);
+  }
+  // A decision written another way, such as one an older record holds, counts for nothing either.
+  const state = (decision, more = {}) => itemState({ kind: 'defect', head: HEAD, rechecked: null }, { decision, by: 'product-manager', ...more }, { decidedBy: 'product-manager' });
+  assert.deepEqual([state('drop', { reason: 'x' }), state('documented', { doc: 'docs/a.md#b' }), state('defer'), state('defer', { reason: 'later' }), state('fix-now')], ['unanswered', 'unanswered', 'unanswered', 'answered', 'not_rechecked']);
+});
+
+test('a hand-over of re-checks alone names no read: with no earlier record, status still owes the read', (t) => {
+  const r = repo(t);
+  handed(r, { items: [], rechecks: [{ id: 'PF1', outcome: 'confirmed' }] }, { decidedBy: 'product-manager' });
+  assert.equal(recordOf(r).read_by, null);
+  for (const options of [{}, { files: DECIDING }]) assert.deepEqual([status(t, r, options).code, status(t, r, options).json.reason], [2, 'not_run']);
+  // A read that listed items, or found none, names itself, and a later re-check keeps that word.
+  handed(r, { none_found: true });
+  handed(r, { items: [], rechecks: [{ id: 'PF1', outcome: 'confirmed' }] }, { decidedBy: 'product-manager' });
+  assert.equal(recordOf(r).read_by, 'product-manager');
+});
+
+test('record carries a persona item the product manager settled as status reads it: open only where the Human decides', (t) => {
+  const settled = (t2, files) => {
+    const r = repo(t2);
+    recorded(t2, r, [finding('F1', 'The older words')]);
+    decide(r, REPORT, 'F1', { decision: 'defer', by: 'product-manager', reason: 'after launch' });
+    sidecar(r, NEXT, [finding('F1', 'The newer words')], { supersedes: REPORT, carried_forward: ['F1'], head: LATER });
+    return { r, result: run(t2, r, ['record', '7', '--report', NEXT, '--items', itemsFile(r, [{ audit_key: key(NEXT, 'F1') }], 'next.json')], { view: { headRefOid: LATER }, files }) };
+  };
+  // Under the opt-in the item is answered, so the new finding is its own item, as after the Human's answer.
+  const managed = settled(t, DECIDING);
+  assert.equal(managed.result.code, 0, managed.result.err.join('\n'));
+  assert.deepEqual(recordOf(managed.r).items.map(({ id, audit_key: at }) => [id, at]), [['PF1', key(REPORT, 'F1')], ['PF2', key(NEXT, 'F1')]]);
+  // Where the Human decides, it is still open, and the carry must name it.
+  const human = settled(t, undefined);
+  assert.equal(human.result.code, 3);
+  assert.match(human.result.err.join('\n'), /carried_from/u);
+});
+
 // A project whose folder is an attempt's clone of a project run, `<state>/runs/<run>/attempts/ENG-1.1/work`, with its
 // drop folder beside it.
 function attemptRepo(t) {

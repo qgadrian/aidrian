@@ -11,7 +11,7 @@ import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 
 import { cleanText, maskSecrets } from './clean-text.mjs';
-import { DROP_FILE, readDrop, RESULT_CAP } from './drop-file.mjs';
+import { readDrop } from './drop-file.mjs';
 import { changeNotFound } from './forges/index.mjs';
 import { appendToRun, HOST_DENIED_MERGE, issueBranch, runFolder, SHA } from './project-run.mjs';
 import { ATTEMPT_CEILING, ISSUE_ATTEMPTS, latestStart, spentAttempts } from './project-run-guard.mjs';

@@ -1201,6 +1201,10 @@ function startLines({ result, state, run, key, attempt, session, base: ahead, pr
   return { exitCode: 1, out: orphans, err: [`aidrian project start: ${why}`] };
 }
 
+// Whether `line`, one of a wait pass's, says how issue `key` settled. A `feedback KEY ...` line settles nothing, so an
+// issue that settles in the same pass still gets its `settled` line.
+const settles = (line, key) => !line.startsWith('feedback ') && line.includes(` ${key} `);
+
 // Waits, at most `maxWait` seconds, for an issue of run `run` to settle, as the driver: it settles orphan starts, takes
 // in the results confined sessions handed over (lib/project-result.mjs ingestDrops), records an issue whose whole chain
 // of sessions the host lists as ended with no result (`ended no_result`), and stops and records one that ran past
@@ -1269,7 +1273,7 @@ export function waitRun({ project, config, run, maxWait = WAIT_DEFAULT, env = pr
     if (found.problem) return { ...refuse(found.problem), out: released };
     for (const [key, was] of before) {
       const is = found.states.get(key);
-      if (was.state === 'running' && is && is.state !== 'running' && !lines.some((line) => line.includes(` ${key} `))) lines.push(`settled ${key} ${is.state}${is.decision ? ` ${is.decision}` : ''}`);
+      if (was.state === 'running' && is && is.state !== 'running' && !lines.some((line) => settles(line, key))) lines.push(`settled ${key} ${is.state}${is.decision ? ` ${is.decision}` : ''}`);
     }
     const running = planRun(found.snapshot, found.states, { maxParallel: SERIAL }).running;
     const paused = pauseOf(found, time());

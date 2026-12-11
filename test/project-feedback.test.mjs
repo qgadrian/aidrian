@@ -6,14 +6,14 @@
 
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 
 import { itemState, recordPath } from '../plugins/aidrian/lib/feedback-record.mjs';
 import { FEEDBACK_DROP, FEEDBACK_RECEIPT } from '../plugins/aidrian/lib/feedback-handover.mjs';
 import { ingestFeedback } from '../plugins/aidrian/lib/project-feedback.mjs';
-import { runFixture } from './project-start-fixture.mjs';
+import { recordIssue, runFixture } from './project-start-fixture.mjs';
 
 const HEAD = 'a'.repeat(40);
 const URL12 = 'https://github.com/acme/widgets/pull/12';
@@ -32,7 +32,11 @@ function started(t, { view = {}, association = 'MEMBER', decidedBy } = {}) {
   };
   if (decidedBy) fx.serveConfig({ ...fx.committed, review: { productFeedback: { auto: true, files: ['src/**'], decidedBy } } });
   const { drop, attempt } = fx.rows().findLast((row) => row.event === 'start' && row.key === 'ENG-1');
-  const hand = (value) => writeFileSync(path.join(drop, FEEDBACK_DROP), JSON.stringify({ run: 'launch', key: 'ENG-1', attempt, pr: 12, ...value }));
+  // As the session's `record` hands over: the gate's earlier receipt goes first.
+  const hand = (value) => {
+    rmSync(path.join(drop, FEEDBACK_RECEIPT), { force: true });
+    writeFileSync(path.join(drop, FEEDBACK_DROP), JSON.stringify({ run: 'launch', key: 'ENG-1', attempt, pr: 12, ...value }));
+  };
   const takeIn = () => ingestFeedback({ project: fx.project, state: fx.state, run: 'launch', found: fx.run(), forge: fx.forge, env: fx.env, now: Date.now() });
   const file = recordPath(fx.state, 'acme/widgets', 12);
   const record = () => JSON.parse(readFileSync(file, 'utf8'));
@@ -175,4 +179,107 @@ test('the driver\'s wait takes the hand-over in and prints its line', (t) => {
   assert.ok(waited.out.includes('feedback ENG-1 #12 recorded 0 items at aaaaaaa, decided by human'), waited.out.join('\n'));
   assert.deepEqual(fx.record().items, []);
   assert.equal(fx.record().read_by, 'product-manager', 'a read that found nothing names itself');
+});
+
+test('a folder at the hand-over\'s path is refused, with its receipt, and the driver\'s wait goes on to the results', (t) => {
+  const fx = started(t);
+  mkdirSync(path.join(fx.drop, FEEDBACK_DROP));
+  const refused = 'feedback ENG-1 refused: the drop\'s product-feedback.json is not a regular file; the hand-over cannot be removed from the drop folder (ERR_FS_EISDIR)';
+  assert.deepEqual(fx.takeIn(), [refused]);
+  // The receipt is written before the removal, so it stands although the removal failed.
+  assert.deepEqual(fx.receipt(), { taken: false, why: 'the drop\'s product-feedback.json is not a regular file' });
+  assert.deepEqual(fx.takeIn(), [], 'a receipt beside a hand-over: the gate ended it, and leaves it');
+  // In the driver's wait, beside a result the session handed over: wait exits 0 and takes the result in.
+  rmSync(path.join(fx.drop, FEEDBACK_RECEIPT));
+  writeFileSync(path.join(fx.drop, 'result.json'), JSON.stringify({ run: 'launch', key: 'ENG-1', attempt: fx.attempt, status: 'failed', pr: null, decisions: [], stop: 'x' }));
+  const waited = fx.cmd(['wait', 'launch', '--max-wait', '0']);
+  assert.equal(waited.exitCode, 0, waited.err.join('\n'));
+  assert.ok(waited.out.includes(refused), waited.out.join('\n'));
+  assert.ok(waited.out.some((line) => line.startsWith('result ENG-1 failed -> ')), waited.out.join('\n'));
+});
+
+test('a drop folder the gate cannot write is refused before any forge read, and the driver\'s wait exits 0', { skip: (process.platform === 'win32' || process.getuid?.() === 0) && 'needs folder modes that bind this user' }, (t) => {
+  const fx = started(t);
+  fx.hand({ items: [pm('A gap', 'choice')] });
+  const before = fx.forge.calls.length;
+  const refused = 'feedback ENG-1 refused: the drop folder cannot be written, so the hand-over cannot be ended (EACCES)';
+  chmodSync(fx.drop, 0o500);
+  try {
+    assert.deepEqual(fx.takeIn(), [refused]);
+    assert.deepEqual(fx.forge.calls.slice(before), [], 'no forge read');
+    assert.equal(existsSync(fx.file), false, 'no record');
+    const waited = fx.cmd(['wait', 'launch', '--max-wait', '0']);
+    assert.equal(waited.exitCode, 0, waited.err.join('\n'));
+    assert.ok(waited.out.includes(refused), waited.out.join('\n'));
+  } finally {
+    // Before the fixture's own cleanup, which removes the folder.
+    chmodSync(fx.drop, 0o700);
+  }
+});
+
+test('a config GitHub gives that cannot be read refuses the hand-over; a forge that fails to answer leaves it', (t) => {
+  const fx = started(t);
+  fx.serveConfig({ ...fx.committed, review: { productFeedback: { auto: true, files: ['src/**'], decidedBy: 'pm' } } });
+  fx.hand({ items: [pm('A gap', 'choice')] });
+  const [line] = fx.takeIn();
+  assert.match(line, /^feedback ENG-1 refused: the team's config cannot be read \(.*"review\.productFeedback\.decidedBy" must be "human" or "product-manager"/u);
+  assert.equal(existsSync(fx.file), false);
+  assert.equal(fx.receipt().taken, false);
+  assert.equal(existsSync(path.join(fx.drop, FEEDBACK_DROP)), false);
+  // The config's read itself failing is the forge's: the hand-over waits for the next read.
+  fx.serveConfig(fx.committed);
+  const own = fx.forge.contents;
+  fx.forge.contents = () => {
+    throw Object.assign(new Error('gh: HTTP 502'), { stderr: 'gh: HTTP 502' });
+  };
+  fx.hand({ items: [pm('A gap', 'choice')] });
+  assert.deepEqual(fx.takeIn(), []);
+  assert.equal(existsSync(path.join(fx.drop, FEEDBACK_DROP)), true);
+  fx.forge.contents = own;
+  assert.deepEqual(fx.takeIn(), ['feedback ENG-1 #12 recorded 1 item at aaaaaaa, decided by human']);
+});
+
+test('an issue that settles in the pass that takes its hand-over in still prints its settled line', (t) => {
+  const fx = started(t);
+  const view = fx.forge.change;
+  // Another process parks the issue while the gate reads the forge.
+  fx.forge.change = (ref, fields, options) => {
+    if (ref === '12' && fx.run().states.get('ENG-1').state === 'running') recordIssue(fx.state, 'launch', { key: 'ENG-1', state: 'parked', decision: 'attempts' });
+    return view(ref, fields, options);
+  };
+  fx.hand({ none_found: true });
+  const waited = fx.cmd(['wait', 'launch', '--max-wait', '0']);
+  assert.equal(waited.exitCode, 0, waited.err.join('\n'));
+  assert.ok(waited.out.includes('feedback ENG-1 #12 recorded 0 items at aaaaaaa, decided by human'), waited.out.join('\n'));
+  assert.ok(waited.out.includes('settled ENG-1 parked attempts'), waited.out.join('\n'));
+});
+
+// What a module loads by a literal relative path: static imports and re-exports, and literal dynamic imports.
+const IMPORTS = [/\bfrom\s*(['"])(\.\.?\/[^'"]+)\1/gu, /\bimport\s*\(?\s*(['"])(\.\.?\/[^'"]+)\1/gu];
+function loaded(entry) {
+  const root = path.join(import.meta.dirname, '..');
+  const seen = new Set();
+  const queue = [entry];
+  while (queue.length) {
+    const file = queue.shift();
+    if (seen.has(file)) continue;
+    seen.add(file);
+    const text = readFileSync(path.join(root, file), 'utf8');
+    for (const pattern of IMPORTS) {
+      for (const match of text.matchAll(pattern)) {
+        const target = path.posix.normalize(path.posix.join(path.posix.dirname(file), match[2]));
+        if (target.endsWith('.mjs') && existsSync(path.join(root, target))) queue.push(target);
+      }
+    }
+  }
+  return seen;
+}
+
+test('the hooks that load the product feedback command load none of the run\'s gate', () => {
+  for (const hook of ['scripts/hook-bash.mjs', 'scripts/hook-mcp-github.mjs']) {
+    const files = loaded(`plugins/aidrian/${hook}`);
+    // The walk reaches the command and its drop file, so a broken walk cannot pass by reaching nothing.
+    for (const reached of ['lib/pr-product-feedback.mjs', 'lib/drop-file.mjs', 'lib/feedback-handover.mjs']) assert.ok(files.has(`plugins/aidrian/${reached}`), `${hook} reaches ${reached}`);
+    for (const gate of ['lib/project-result.mjs', 'lib/project-feedback.mjs', 'lib/project-run-gate.mjs']) assert.equal(files.has(`plugins/aidrian/${gate}`), false, `${hook} loads ${gate}`);
+  }
 });

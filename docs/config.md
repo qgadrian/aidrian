@@ -183,6 +183,7 @@ In a group such as `github`, set only the keys you change; the others keep their
 | `review.productFeedback.allWidths` | `null`, the default, or `{ "files": [...] }`: when a pull request changes a listed file, the persona walk does each in-scope browser task once per width of `review.visual.viewports`. Read from the working copy, as `maxPersonas` is. It multiplies the walks by the widths: [Walking every width](#walking-every-width). |
 | `review.productFeedback.auto` | `true` makes a pull request that changes a user-facing file owe [product feedback](#product-feedback). `false`, the default. Read from the default branch and the base, never the working copy: it is on when either says true. With neither list below, it is an error here, and `status` reads it as clear. |
 | `review.productFeedback.files` | The globs, or `re:` patterns, of the user-facing files. `null`, the default, uses `review.visual.targets[].files`. Read from the default branch and the base, as their union. |
+| `review.productFeedback.decidedBy` | Who settles a product feedback item only the Human settles otherwise: `"human"`, the default, or `"product-manager"`, a `product-manager` agent's verdict. Read from the default branch and the base: it is `"product-manager"` only when both say so. Any other value is a config error: [Who decides](#who-decides). |
 | `review.productFeedback` in `.aidrian.local.json` | This machine's choice: `{ "auto": true }` or `{ "auto": false }`, and no other key. Read only from the main checkout's file. It wins over the branches both ways: [Product feedback](#product-feedback). |
 | `terms.file` | The [terms file](#terms) of banned terms and their replacements, relative to the project root; `null` turns the rule off. |
 | `docs.wrapLimit` | The longest line, in characters, allowed in a Markdown file an agent writes; `0` turns the check off. |
@@ -837,10 +838,16 @@ settle them with no person, from a `product-manager` agent's verdict judged agai
   say `"product-manager"`, so a branch can never turn it on. A working copy's value, and `.aidrian.local.json`, count for nothing.
 - A verdict is recorded with `--by product-manager`, never `--by human`: `answer <PR> <item> <decision> --by product-manager`,
   which the [answer rule](hooks.md#bash-rules) leaves alone, since it holds `--by human` alone.
-  The verdicts: a `defect` takes `fix-now`, then its re-check; a `minor` item takes `defer` with a reason; a `choice` takes
-  the agent's recommendation, with what that decision needs, such as `--reason` or `--issue`.
-- With it on, `status` counts a `--by product-manager` answer as it counts the Human's. With it off, such an answer
+  The verdicts: a `defect` takes `fix-now`, then its re-check, or `defer` with a reason; a `minor` item takes `defer` with
+  a reason; a `choice` takes the agent's recommendation, with what that decision needs, such as `--reason` or `--issue`.
+  Any other decision on a defect, such as `drop`, `duplicate`, `documented`, or `issue`, stays the Human's:
+  `answer` refuses it with `--by product-manager`, the run's gate keeps none from a hand-over, and `status` counts none.
+- With it on, `status` counts a `--by product-manager` answer as it counts the Human's, and the command it gives a
+  choice, in its text, its `--json` `owed`, and the ready hold's deny, ends `--by product-manager`. An item a persona
+  verdict holds still takes the Human's own `decided` first. With it off, a `--by product-manager` answer
   counts as a session's: a `defer` on a minor item or a `fix-now` on a defect, never a choice.
+- `record`, carrying a persona item onto a new report, reads it from GitHub too, when the item's decision is a
+  `--by product-manager` one: such an item is open for the carry only where `status` would owe it.
 - `--by human` stays the Human's own word, held by the answer rule; nothing the product manager or a session writes is one.
 - A project run's issue session settles through the run's gate ([In an issue session](#in-an-issue-session)).
 
@@ -966,6 +973,14 @@ On `not_run`, the session hands over its product-manager read, by the `pr-produc
   from another repository; the record takes its head and `limited` from the forge, as `record` does, and the gate reads
   `decidedBy` from GitHub's config at the default branch and the base, as `status` does.
   A forge that cannot answer now, or a record another process holds, leaves the hand-over for the next `wait`.
+  A config GitHub gives that cannot be read, such as a `decidedBy` of another value, refuses it, with the config's error.
+- The gate writes its receipt before it removes the hand-over, so a session that finds the hand-over gone finds the receipt.
+  A drop folder it cannot write, or a hand-over it cannot remove, such as a folder at its path, refuses it with a
+  `feedback <issue> refused: ...` line; the driver's `wait` goes on and exits 0. A receipt beside a hand-over says the
+  gate ended that one, since `record` removes the receipt before it hands over, so the gate leaves it.
+  Accepted residuals: a drop folder the session made unwritable prints the refusal on each `wait` until the attempt ends,
+  and a newer hand-over written between the gate's reads and its removal is removed unread, its session taking the
+  older receipt as its own.
 - The record merges as `record`'s does: every earlier item stays, a product-manager item the read left out included,
   and no item lowers its kind, so a hand-over drops no owed item.
 - With `decidedBy` `"human"`, the gate keeps no verdict and no re-check: the record holds the items alone, each owed.
@@ -973,6 +988,8 @@ On `not_run`, the session hands over its product-manager read, by the `pr-produc
   `via: "hand-over"`, when the item's table takes it, and never over an answer the Human gave. A re-check counts only
   for a `fix-now`, and a confirmation only at a head other than the one the item was found at.
   `status` counts an answer or a re-check with `via: "hand-over"` only while `decidedBy` says `"product-manager"`.
+- The record names the product manager's read, `read_by: "product-manager"`, only for a hand-over that found nothing or
+  listed items: one of re-checks alone, onto no earlier record, leaves `status` at `not_run`.
 - No answer of the Human's, `by: "human"`, is ever written from a hand-over.
 
 So with `auto` on, a pull request whose read found nothing leaves draft and may merge with no person, and with

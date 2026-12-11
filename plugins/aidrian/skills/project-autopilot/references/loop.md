@@ -50,6 +50,8 @@ named and go on from that output as step 2 says.
    - only `running <key>` and `lingering <key> attempt <n>` lines: step 3 again.
    - `released <key> attempt <n>`: the host still held the session of a settled attempt, and wait stopped it.
      Go on by the other lines.
+   - `feedback <key> ...`: wait took in the product feedback that issue's session handed over, or refused it. The
+     session goes on by itself. Go on by the other lines; with none but `running` lines, step 3 again.
    - `not released <key> attempt <n>: ...`: the host still holds the session of a settled attempt, and wait could not
      stop it. It ends no wait and prints again each wait while it holds. Go on by the other lines: the final report names
      only what the last `wait` or `end` printed, and, when that one printed a `note sessions:` line, each such session

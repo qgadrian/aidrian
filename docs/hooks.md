@@ -954,7 +954,8 @@ default one costs two more, for the base's config, and a ready on another remote
 its default branch; on a slow network those can pass the deadline, and the command then runs.
 A gh call that fails, one past the deadline, `status` exiting 3, or anything else it cannot read about the state lets the
 command run. The deny never names the override or the local opt-out as a route. A choice is the Human's, so an unattended
-run leaves the draft.
+run leaves the draft, unless the team's [`review.productFeedback.decidedBy`](config.md#who-decides) lets the product manager
+decide: then the deny says to record the product-manager agent's verdict with `--by product-manager`.
 
 ### In an issue session
 
@@ -984,8 +985,8 @@ A pull request opened as no draft, or marked ready by a form this hook cannot re
 the [auto-merge gate](config.md#auto-merge)'s `feedback` row, for every merge it judges, and the [merge guard](#merge-guard),
 for a merge in a session no Human attends, run the same check.
 The deny of an owed pull request names the stop the run records,
-`pr_open` with "product feedback is owed on #<n>, which an issue session does not run: …", never the skill:
-the step is the Human's ([In an issue session](config.md#in-an-issue-session)).
+`pr_open` with "product feedback is owed on #<n>, which an issue session cannot answer: …", never the skill:
+what is owed then is the Human's ([In an issue session](config.md#in-an-issue-session)).
 A project without product feedback pays the gh calls of each ready there.
 `AIDRIAN_ALLOW_UNHELD_READY=1` still lets every one run, and outside issue sessions nothing changes.
 

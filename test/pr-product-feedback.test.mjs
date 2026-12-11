@@ -7,9 +7,10 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { auditNudge, DECISION_NEEDS, decisionProblem, DECISIONS, readTriage, recordDecision, today } from '../plugins/aidrian/lib/audits.mjs';
+import { checkHandOver, FEEDBACK_DIFF, FEEDBACK_DROP, FEEDBACK_RECEIPT } from '../plugins/aidrian/lib/feedback-handover.mjs';
 import { heldFolders, itemState } from '../plugins/aidrian/lib/feedback-record.mjs';
 import { createGithubForge } from '../plugins/aidrian/lib/forges/github.mjs';
-import { accessTerms, deriveKind, HUMAN_ACTIONS, issueRefusal, neutralized, refusalContext, refusedKind, runProductFeedback } from '../plugins/aidrian/lib/pr-product-feedback.mjs';
+import { accessTerms, deriveKind, HANDOVER_WAIT, HUMAN_ACTIONS, issueRefusal, neutralized, recordHandedRead, refusalContext, refusedKind, runProductFeedback } from '../plugins/aidrian/lib/pr-product-feedback.mjs';
 import { ATTEMPT_ENV } from '../plugins/aidrian/lib/project-registries.mjs';
 import { check as readyCheck } from '../plugins/aidrian/lib/rules/github/ready-hold.mjs';
 import { configPathIn, projectAt, stateRoot, strictConfigPathIn } from '../plugins/aidrian/lib/project.mjs';
@@ -441,7 +442,7 @@ test('record cleans every title, of any length, and a forged title with a hidden
   assert.equal(status(t, r).code, 3, 'a format character in a record');
 });
 
-test('in a project run\'s issue session, diff, record, answer, recheck, and post exit 3 with the line, and write and call nothing', (t) => {
+test('in a project run\'s issue session, answer, recheck, and post exit 3 with the line, and diff and record write nothing outside an attempt\'s clone', (t) => {
   const r = repo(t);
   recorded(t, r, [finding('F1', 'The save button hides')]);
   const issue = { env: { [ATTEMPT_ENV]: 'launch/ENG-1.1/0123456789abcdef' } };
@@ -457,10 +458,14 @@ test('in a project run\'s issue session, diff, record, answer, recheck, and post
   const notes = path.join(stateRoot(), 'feedback-folders');
   const before = [files(r.state), files(notes)];
   const items = itemsFile(r, [{ source: 'product-manager', title: 'The list loses its filter', kind: 'defect' }]);
+  // diff and record hand over in the attempt's drop folder alone: from a folder that is no attempt's clone they stop first.
+  for (const argv of [['diff', '7'], ['record', '7', '--items', items], ['record', URL7, '--none-found', '--read-by', 'product-manager']]) {
+    const result = run(t, r, argv, {}, issue);
+    assert.equal(result.code, 3, argv.join(' '));
+    assert.match(result.err[0], /this folder is no attempt clone of a project run, so there is no drop folder to hand the read over in/u);
+    assert.deepEqual([result.calls, result.writes], [[], []], `${argv.join(' ')}: no forge call`);
+  }
   const forms = [
-    ['diff', '7'],
-    ['record', '7', '--items', items],
-    ['record', URL7, '--none-found', '--read-by', 'product-manager'],
     ['answer', '7', 'PF1', 'fix-now'],
     ['answer', '7', 'PF1', 'decided', '--by', 'human', '--reason', 'Ship it'],
     ['recheck', '7', 'PF1', 'confirmed'],
@@ -471,7 +476,7 @@ test('in a project run\'s issue session, diff, record, answer, recheck, and post
     const result = run(t, r, argv, {}, issue);
     assert.equal(result.code, 3, argv.join(' '));
     assert.deepEqual(result.err, [`aidrian pr product-feedback: ${issueRefusal(7)}`], argv.join(' '));
-    assert.match(result.err[0], /a project run's issue session does not run product feedback; the Human runs the pr-product-feedback skill on #7 in a session they attend/u);
+    assert.match(result.err[0], /a project run's issue session does not answer, re-check, or post product feedback; the Human runs the pr-product-feedback skill on #7 in a session they attend/u);
     assert.deepEqual(result.calls, [], `${argv.join(' ')}: no forge call`);
     assert.deepEqual(result.writes, []);
   }
@@ -1629,4 +1634,123 @@ test('refusalContext: the one context the post and the review engine check text 
   assert.equal(refusedKind('the password is correct-horse', context), 'the value of a variable product-access names');
   assert.equal(refusedKind('a plain sentence', context), null);
   assert.throws(() => refusalContext(project, { state: '', env: {}, access: () => { throw new Error('a knowledge index cannot be read'); } }), /cannot be read/u);
+});
+
+// The run's gate's write of a hand-over (recordHandedRead), as lib/project-feedback.mjs makes it with the forge's head and
+// limited, into `r`'s state folder.
+function handed(r, value, { decidedBy = 'human', head = HEAD } = {}) {
+  const { handOver, problem } = checkHandOver({ run: 'launch', key: 'ENG-1', attempt: 1, pr: 7, ...value });
+  assert.equal(problem, undefined);
+  return recordHandedRead({ state: r.state, root: stateRoot(), pr: { repo: 'acme/notes', number: 7, head }, limited: false, handOver, decidedBy, at: new Date().toISOString() });
+}
+const DECIDING = { [MAIN_FILE]: configText({ ...ON, decidedBy: 'product-manager' }) };
+const ISSUE = { env: { [ATTEMPT_ENV]: 'launch/ENG-1.1/0123456789abcdef' } };
+const issueHold = (r, options) => {
+  const fake = fakeGh(options);
+  const forge = (cwd, more) => createGithubForge({ ...more, cwd, run: (args) => fake.gh(args) });
+  return readyCheck('gh pr ready 7', { cwd: r.dir, env: {}, now: () => 0, forge, unattendedMark: () => ({ issue: 'ENG-1', root: null, cwd: r.dir }) });
+};
+
+test('with product feedback on and the Human deciding, an issue session\'s pull request leaves draft with no person when the read found nothing', (t) => {
+  const r = repo(t);
+  handed(r, { none_found: true });
+  const clear = status(t, r, {}, ISSUE);
+  assert.deepEqual([clear.code, clear.json.reason, clear.json.decided_by], [0, 'nothing_open', 'human'], clear.err.join('\n'));
+  assert.equal(issueHold(r), null, 'the ready hold lets it leave draft');
+  // A read that found items keeps each owed, whatever verdict the hand-over carried.
+  handed(r, { items: [{ source: 'product-manager', title: 'The list loses its filter', kind: 'minor', verdict: { decision: 'defer', reason: 'later' } }] });
+  const owed = status(t, r, {}, ISSUE);
+  assert.deepEqual([owed.code, owed.json.reason, owed.json.owed.map(({ id }) => id)], [2, 'unanswered', ['PF1']]);
+  assert.match(issueHold(r) ?? '', /still owed/u);
+});
+
+test('with decidedBy product-manager on GitHub, the product manager\'s verdicts settle every item, and a branch cannot turn it on', (t) => {
+  const r = repo(t);
+  const pm = (title, kind, verdict) => ({ source: 'product-manager', title, kind, verdict });
+  handed(r, { items: [pm('Which time zone the export uses', 'choice', { decision: 'issue', issue: 'ENG-9' }), pm('The list loses its filter', 'defect', { decision: 'fix-now' }), pm('The empty state could say more', 'minor', { decision: 'defer', reason: 'polish' })] }, { decidedBy: 'product-manager' });
+  const fixes = status(t, r, { files: DECIDING }, ISSUE);
+  assert.deepEqual([fixes.code, fixes.json.reason, fixes.json.decided_by, fixes.json.owed.map(({ id }) => id)], [2, 'not_rechecked', 'product-manager', ['PF2']]);
+  // The same record under a team that keeps the Human deciding, or whose base branch alone opts in: every item owed.
+  const human = status(t, r, {}, ISSUE);
+  assert.deepEqual([human.code, human.json.reason, human.json.owed.length], [2, 'unanswered', 3]);
+  const baseOnly = status(t, r, { ...ON_RELEASE, files: { [MAIN_FILE]: configText(), [BASE_FILE]: configText({ ...ON, decidedBy: 'product-manager' }) } }, ISSUE);
+  assert.deepEqual([baseOnly.json.decided_by, baseOnly.json.owed.length], ['human', 3]);
+  // The fix confirmed at a later head: nothing is owed, and the ready hold lets the draft go.
+  handed(r, { items: [], rechecks: [{ id: 'PF2', outcome: 'confirmed' }] }, { decidedBy: 'product-manager', head: LATER });
+  const done = status(t, r, { files: DECIDING, view: { headRefOid: LATER } }, ISSUE);
+  assert.deepEqual([done.code, done.json.reason], [0, 'nothing_open'], done.err.join('\n'));
+  assert.equal(issueHold(r, { files: DECIDING, view: { headRefOid: LATER } }), null);
+  assert.doesNotMatch(readFileSync(r.file, 'utf8'), /"by": "human"/u, 'no verdict is ever the Human\'s');
+});
+
+test('answer --by product-manager settles a choice only where the team lets the product manager decide; --by human stays the Human\'s', (t) => {
+  const r = repo(t);
+  const items = itemsFile(r, [{ source: 'product-manager', title: 'Which time zone the export uses', kind: 'choice' }]);
+  assert.equal(run(t, r, ['record', '7', '--items', items]).code, 0);
+  const answered = run(t, r, ['answer', '7', 'PF1', 'issue', '--issue', 'ENG-9', '--by', 'product-manager']);
+  assert.equal(answered.code, 0, answered.err.join('\n'));
+  assert.equal(recordOf(r).items[0].answer.by, 'product-manager');
+  assert.deepEqual([status(t, r).json.reason, status(t, r, { files: DECIDING }).code], ['unanswered', 0]);
+  assert.equal(run(t, r, ['answer', '7', 'PF1', 'decided', '--by', 'product-manager', '--reason', 'Ship it']).code, 3, 'decided stays the Human\'s');
+});
+
+// A project whose folder is an attempt's clone of a project run, `<state>/runs/<run>/attempts/ENG-1.1/work`, with its
+// drop folder beside it.
+function attemptRepo(t) {
+  const r = repo(t, { below: path.join('runs-state', 'runs', 'launch', 'attempts', 'ENG-1.1', 'work') });
+  const drop = path.join(path.dirname(r.dir), 'drop');
+  mkdirSync(drop);
+  return { ...r, drop };
+}
+
+test('in an issue session, record hands the read over in the drop folder, writes no record, and waits for the gate', (t) => {
+  const r = attemptRepo(t);
+  const items = itemsFile(r, [{ source: 'product-manager', title: 'The list loses its filter', kind: 'defect', verdict: { decision: 'fix-now' }, by: 'human' }]);
+  let handedOver = null;
+  // The gate, as the driver's wait runs it: it reads the hand-over, takes it away, and writes its receipt.
+  const gate = () => {
+    const file = path.join(r.drop, FEEDBACK_DROP);
+    if (!existsSync(file)) return;
+    handedOver = JSON.parse(readFileSync(file, 'utf8'));
+    rmSync(file);
+    writeFileSync(path.join(r.drop, FEEDBACK_RECEIPT), JSON.stringify({ taken: true }));
+  };
+  const taken = run(t, r, ['record', '7', '--items', items], {}, { ...ISSUE, pause: gate, clock: () => 0 });
+  assert.equal(taken.code, 0, taken.err.join('\n'));
+  assert.match(taken.out.join('\n'), /the run's gate recorded the product-manager read of #7/u);
+  assert.deepEqual([handedOver.run, handedOver.key, handedOver.attempt, handedOver.pr], ['launch', 'ENG-1', 1, 7]);
+  assert.deepEqual([taken.calls, taken.writes], [[], []], 'no forge call');
+  assert.equal(existsSync(path.join(r.dir, 'state', 'product-feedback')), false, 'no record written');
+  // A gate that refuses, and one that never comes.
+  const refusing = () => {
+    rmSync(path.join(r.drop, FEEDBACK_DROP), { force: true });
+    writeFileSync(path.join(r.drop, FEEDBACK_RECEIPT), JSON.stringify({ taken: false, why: 'pull request #7 is not from the issue\'s branch' }));
+  };
+  const refused = run(t, r, NONE_FOUND, {}, { ...ISSUE, pause: refusing, clock: () => 0 });
+  assert.deepEqual([refused.code, refused.err[0]], [3, 'aidrian pr product-feedback: the run\'s gate refused the read: pull request #7 is not from the issue\'s branch']);
+  let now = 0;
+  const late = run(t, r, NONE_FOUND, {}, { ...ISSUE, pause: (ms) => { now += ms; }, clock: () => now });
+  assert.equal(late.code, 3);
+  assert.match(late.err[0], /has not taken it in within 120 seconds/u);
+  assert.ok(now >= HANDOVER_WAIT);
+  // The walk is the Human's: a persona item or a report is refused before anything is written.
+  rmSync(path.join(r.drop, FEEDBACK_DROP), { force: true });
+  for (const argv of [['record', '7', '--report', REPORT], ['record', '7', '--items', itemsFile(r, [{ audit_key: key(REPORT, 'F1') }], 'walk.json')]]) {
+    const walk = run(t, r, argv, {}, { ...ISSUE, pause: gate, clock: () => 0 });
+    assert.equal(walk.code, 3, argv.join(' '));
+    assert.match(walk.err[0], /the persona walk is the Human's/u);
+    assert.equal(existsSync(path.join(r.drop, FEEDBACK_DROP)), false);
+  }
+});
+
+test('in an issue session, diff writes the diff in the drop folder, never beside the record', (t) => {
+  const r = attemptRepo(t);
+  const diff = '--- a/src/ui/page.js\n+++ b/src/ui/page.js\n';
+  const fake = fakeGh();
+  const gh = (args) => (args[0] === 'pr' && args[1] === 'diff' ? diff : fake.gh(args));
+  const result = run(t, r, ['diff', '7'], {}, { ...ISSUE, gh });
+  assert.equal(result.code, 0, result.err.join('\n'));
+  assert.equal(result.out[0], path.join(r.drop, FEEDBACK_DIFF));
+  assert.equal(readFileSync(path.join(r.drop, FEEDBACK_DIFF), 'utf8'), diff);
+  assert.equal(existsSync(path.join(r.dir, 'state', 'product-feedback')), false);
 });

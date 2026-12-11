@@ -326,7 +326,7 @@ test('in a project run\'s issue session the hold asks GitHub past refs the sessi
   assert.deepEqual([off.reason, off.calls.length], [null, 0], 'no issue mark: git says off, as today');
   const owed = judge('gh pr ready 7', { head: HEAD }, issue);
   assert.match(owed.reason ?? '', /still owed/u, 'an issue mark asks GitHub, which says owed');
-  assert.match(owed.reason, /record the result pr_open with the stop "product feedback is owed on #7, which an issue session does not run: the Human runs pr-product-feedback on it, then marks it ready"/u);
+  assert.match(owed.reason, /record the result pr_open with the stop "product feedback is owed on #7, which an issue session cannot answer: the Human runs pr-product-feedback on it, then marks it ready"/u);
   assert.doesNotMatch(owed.reason, /Run the `pr-product-feedback` skill/u, 'an issue session is never told to run it');
   // The default branch's name comes from GitHub too, never from the clone's origin/HEAD.
   assert.ok(owed.calls.some(({ args }) => args.at(-1) === 'repos/acme/notes'), 'the default branch read from GitHub');
@@ -515,6 +515,10 @@ test('an open product choice holds the draft, and the deny says the choice is th
   const denied = owedNow(dir).reason('gh pr ready 7') ?? '';
   assert.match(denied, /A product choice is the Human's/u);
   assert.match(denied, /leave the draft/u);
+  // Where GitHub's config lets the product manager decide, the deny names that route, and never the Human's word.
+  const managed = owedNow(dir, { head: HEAD, config: configText({ ...ON, decidedBy: 'product-manager' }) }).reason('gh pr ready 7') ?? '';
+  assert.match(managed, /The team lets the product manager decide: record the product-manager agent's verdict on each item with --by product-manager, never --by human\./u);
+  assert.doesNotMatch(managed, /A product choice is the Human's/u);
 });
 
 test('the MCP form holds draft false through the server\'s two tools, and passes draft true or no draft', (t) => {

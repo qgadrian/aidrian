@@ -28,8 +28,13 @@ export const cleanTitle = (title) => [...String(title).replace(/\s+/gu, ' ').rep
 export const decisionFields = (entry) => Object.fromEntries(DECISION_FIELDS.map((field) => [field, entry[field] ?? null]));
 const sameDecision = (entry, kept) => DECISION_FIELDS.every((field) => (entry?.[field] ?? null) === (kept[field] ?? null));
 
-// A re-check confirmed at another head than the one the item was found at. It reads no ancestry.
-const confirmedElsewhere = ({ rechecked, head }) => rechecked?.status === 'confirmed' && typeof rechecked.head === 'string' && rechecked.head !== head;
+// The `via` of an answer or a re-check the run's gate wrote from an issue session's hand-over (project-feedback.mjs): it
+// counts only where the team lets the product manager decide (itemState `decidedBy`).
+export const HANDED = 'hand-over';
+
+// A re-check confirmed at another head than the one the item was found at. It reads no ancestry. A hand-over's counts
+// only with `manager`, the team's product-manager opt-in.
+const confirmedElsewhere = ({ rechecked, head }, manager) => rechecked?.status === 'confirmed' && (rechecked.via !== HANDED || manager) && typeof rechecked.head === 'string' && rechecked.head !== head;
 
 // The verdict that holds this item's decision back, or null: audits `held`, and also one whose settle is no answer the
 // Human gave on this item. A settle with no time, or none that can be read, still holds. On an item `record` adopted with
@@ -57,18 +62,24 @@ export function openDecisions(item, entry) {
 // otherwise counts and has no confirmed re-check. A decision with no `by` is the session's. A decision the record found
 // under the item's key when it adopted it, and did not copy there itself, is no answer until another replaces it, and a
 // verdict it settled still holds (heldFor): a session's decision a held item cannot take, such as fix-now, does not count.
-export function itemState(item, entry) {
+// `decidedBy` is the team's review.productFeedback.decidedBy, as `status` reads it from GitHub: with `product-manager`,
+// a `by: product-manager` decision counts as the Human's would, but where a held verdict waits for the Human's own word;
+// with anything else, it counts as a session's. A decision or re-check a hand-over wrote (HANDED) counts only with
+// `product-manager`, so with the opt-in off no session data answers an item.
+export function itemState(item, entry, { decidedBy = 'human' } = {}) {
   const decision = entry?.decision;
   if (!FINAL.includes(decision)) return 'unanswered';
   if (isObject(item.unasked_decision) && sameDecision(entry, item.unasked_decision)) return 'unanswered';
-  const human = entry.by === 'human';
-  if (!human && !openDecisions(item, entry).includes(decision)) return 'unanswered';
+  const manager = decidedBy === PRODUCT_MANAGER;
+  if (entry.via === HANDED && !manager) return 'unanswered';
+  const human = entry.by === 'human' || (manager && entry.by === PRODUCT_MANAGER);
+  if (entry.by !== 'human' && !openDecisions(item, entry).includes(decision)) return 'unanswered';
   if (item.kind === 'minor') {
     if (decision === 'defer') return entry.reason?.trim() ? 'answered' : 'unanswered';
     return human ? 'answered' : 'unanswered';
   }
   if (item.kind === 'choice' ? !human : decision !== 'fix-now' && !human) return 'unanswered';
-  return decision === 'fix-now' && !confirmedElsewhere(item) ? 'not_rechecked' : 'answered';
+  return decision === 'fix-now' && !confirmedElsewhere(item, manager) ? 'not_rechecked' : 'answered';
 }
 
 // The decision entry of an item: for a persona item from triage.json, and for a product-manager item its answer.

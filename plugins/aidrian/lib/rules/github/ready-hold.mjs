@@ -195,19 +195,22 @@ const owedLine = (each) => {
   return `${JSON.stringify(each.title)}: \`${each.command}\`${values ? `, with ${values}` : ''}`;
 };
 
-// The stop an issue session records while product feedback is owed on `pr`, which it does not run.
-export const issueStop = (pr) => `product feedback is owed on #${pr}, which an issue session does not run: the Human runs pr-product-feedback on it, then marks it ready`;
+// The stop an issue session records while product feedback is owed on `pr`, which it cannot answer.
+export const issueStop = (pr) => `product feedback is owed on #${pr}, which an issue session cannot answer: the Human runs pr-product-feedback on it, then marks it ready`;
 
 // The deny for a pull request status says is owed. In an issue session it names the stop the run records instead.
-function owedReason({ pr, reason, why, owed }, strict = false) {
+function owedReason({ pr, reason, why, owed, decided_by: decidedBy }, strict = false) {
   if (strict) {
     return `Blocked: this marks pull request #${pr} ready, and its product feedback is still owed: ${why}. ` +
-      `A project run's issue session does not run product feedback: leave the draft, and record the result pr_open with the stop "${issueStop(pr)}".`;
+      `A project run's issue session answers no product feedback: leave the draft, and record the result pr_open with the stop "${issueStop(pr)}".`;
   }
   const what = reason === 'not_run'
     ? `${why}. Run the \`pr-product-feedback\` skill on it`
     : `${why}: ${owed.map(owedLine).join('; ')}`;
-  const choice = owed.some((each) => each.kind === 'choice') ? ' A product choice is the Human\'s: ask with AskUserQuestion, or with no Human present report the question and leave the draft.' : '';
+  const byManager = ' The team lets the product manager decide: record the product-manager agent\'s verdict on each item with --by product-manager, never --by human.';
+  const byHuman = ' A product choice is the Human\'s: ask with AskUserQuestion, or with no Human present report the question and leave the draft.';
+  const choiceLine = decidedBy === 'product-manager' ? byManager : byHuman;
+  const choice = owed.some((each) => each.kind === 'choice') ? choiceLine : '';
   return `Blocked: this marks pull request #${pr} ready, and its product feedback is still owed: ${what}.${choice} ` +
     `Then run \`aidrian pr product-feedback status ${pr}\` until it exits 0, and mark it ready after that; until then it stays a draft.`;
 }

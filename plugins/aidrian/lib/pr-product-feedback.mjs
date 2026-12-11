@@ -23,20 +23,25 @@
 // Exit codes: `status` 0 clear, 2 owed, 3 error; every other action 0 done, 3 refused or failed, with the record untouched.
 //
 // In a project run's issue session, which the start's marker in the environment names (project-registries.mjs
-// ATTEMPT_ENV), every action that writes feedback or calls the forge to post is refused before it does either: the run's
-// product feedback is the Human's (docs/config.md#product-feedback). `status` and `items` still run. The marker is only
-// the message: the session's sandbox, which grants no feedback folder, is the control.
+// ATTEMPT_ENV), `answer`, `recheck`, and `post` are refused before they write or call the forge: an answer and a post are
+// the Human's (docs/config.md#in-an-issue-session). `diff` writes the diff in the attempt's drop folder instead, and
+// `record` hands the product-manager read over there (handOver), as data the run's gate records outside the sandbox
+// (project-feedback.mjs, recordHandedRead). `status` and `items` still run. The marker is only the message: the
+// session's sandbox, which grants no feedback folder, is the control.
 
-import { mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
+import { attemptOf, systemReal } from './attempt-clone.mjs';
 import { DECISION_NEEDS, decisionProblem, FINAL, readTriage, recordDecision, reportName, sidecarName, sidecarProblems, today, TRIAGE_FILE } from './audits.mjs';
 import { commandConfig, DEFAULTS, loadConfig, stateDirProblem, strictConfigFromText } from './config.mjs';
-import { AUDIT_KEY, cleanTitle, decisionFields, decisionOf, heldFor, itemState, openDecisions, KINDS, noteFeedbackFolder, PERSONA, PRODUCT_MANAGER, readRecord, RECORD_VERSION, recordPath } from './feedback-record.mjs';
+import { AUDIT_KEY, cleanTitle, decisionFields, decisionOf, HANDED, heldFor, itemState, openDecisions, KINDS, noteFeedbackFolder, PERSONA, PRODUCT_MANAGER, readRecord, RECORD_VERSION, recordPath } from './feedback-record.mjs';
+import { readDrop, writeDrop } from './drop-file.mjs';
+import { checkHandOver, FEEDBACK_DIFF, FEEDBACK_DROP, FEEDBACK_RECEIPT } from './feedback-handover.mjs';
 import { forgeFor } from './forges/index.mjs';
-import { isDirectory, isFile, isObject, isWithin } from './fs.mjs';
+import { isDirectory, isFile, isObject, isWithin, pauseSync } from './fs.mjs';
 import { runGit } from './git.mjs';
 import { withLocks } from './jsonl.mjs';
 import { loadKnowledge } from './knowledge.mjs';
@@ -72,16 +77,19 @@ export function deriveKind({ owner, severity, label }) {
 }
 
 // Why this decision may not be given for this kind by this answerer, or null: the table of itemState, at the door.
+// `--by product-manager` may give what the Human gives but `decided`; it counts as the Human's only where the team's
+// review.productFeedback.decidedBy says `product-manager` (itemState), and the answer rule holds `--by human` alone.
 function tableProblem({ kind }, { decision, by, reason }) {
   const human = by === 'human';
-  const ask = 'it counts only as the Human\'s, with --by human';
-  if (decision === 'decided') return human ? null : `decided is the Human's product decision: ${ask}`;
-  if (kind === 'choice') return human ? null : `this item is a product choice: ${ask}`;
+  const decider = human || by === PRODUCT_MANAGER;
+  const ask = `it counts only as the Human's, with --by human, or as the product manager's verdict where review.productFeedback.decidedBy says "${PRODUCT_MANAGER}", with --by ${PRODUCT_MANAGER}`;
+  if (decision === 'decided') return human ? null : 'decided is the Human\'s product decision: it counts only as the Human\'s, with --by human';
+  if (kind === 'choice') return decider ? null : `this item is a product choice: ${ask}`;
   if (kind === 'minor') {
     if (decision === 'defer') return reason?.trim() ? null : 'defer on a minor item needs --reason';
-    return human ? null : `a minor item takes defer with a reason from a session; ${decision} ${ask}`;
+    return decider ? null : `a minor item takes defer with a reason from a session; ${decision} ${ask}`;
   }
-  return decision === 'fix-now' || human ? null : `this item is a defect, which takes fix-now from a session; ${decision} ${ask}`;
+  return decision === 'fix-now' || decider ? null : `this item is a defect, which takes fix-now from a session; ${decision} ${ask}`;
 }
 
 // The state folder of a command that writes feedback (record, answer, recheck, post, diff), noted under the state root
@@ -252,6 +260,19 @@ export function localFeedback(project, { list = readdirSync } = {}) {
 // the default branch's name comes from GitHub (`mainBranch` null). GitHub's config at the default branch and the base decides.
 export const issueReads = () => ({ local: Object.freeze({ state: 'maybe', team: false }), mainBranch: () => null });
 
+// Who settles what only the Human settles otherwise, from the configs `branches` GitHub gave at the default branch and
+// the base: `product-manager` only when every one of them sets review.productFeedback.decidedBy so, else `human`.
+const decidersOf = (branches) => (branches.every((config) => feedbackOf(config).decidedBy === PRODUCT_MANAGER) ? PRODUCT_MANAGER : 'human');
+
+// decidersOf for pull request `pr`, { repo, host, base }, of the project at `prefix` in its repository, as GitHub's
+// config at the default branch and at the base says now: what the run's gate reads before it keeps a hand-over's
+// verdicts (project-feedback.mjs). Throws when either cannot be read.
+export function teamDecider(forge, pr, prefix) {
+  const main = defaultBranch(forge, pr);
+  const branches = [...new Set([main, pr.base])].map((branch) => readBranch(forge, pr, branch, prefix).config);
+  return decidersOf(branches);
+}
+
 // What `status` says of pull request `value`, as { exit, result }: exit 0 clear, 2 owed, and an error thrown. Everything it
 // reads of the team, it reads from GitHub, once localFeedback has not said off. It prints nothing, so the ready hold
 // (rules/github/ready-hold.mjs) runs it in its own process, at the project root it found, with the forge it bounds.
@@ -269,7 +290,7 @@ export function feedbackStatus(value, project, { forge, remotes = () => checkout
     // Read from git alone, which may lag GitHub until a fetch: say what was read, not what the team chose. A local `auto` of
     // false says off whatever the refs say, so its words name the machine's opt-out.
     const why = reason === 'off' && project.localFeedbackAuto !== false ? LOCAL_OFF_WORDS : CLEAR_WORDS.opted_out;
-    return { exit: 0, result: { state: 'clear', reason, why, pr: target.number, repo, head: null, owed: [] } };
+    return { exit: 0, result: { state: 'clear', reason, why, pr: target.number, repo, head: null, decided_by: null, owed: [] } };
   }
   const pr = pullRequest(value, { forge, remotes }, VIEW_FIELDS, view);
   const prefix = at ? at.prefix : projectFolder(project.root);
@@ -279,7 +300,9 @@ export function feedbackStatus(value, project, { forge, remotes = () => checkout
   const onBase = pr.base === main ? onMain : readBranch(forge, pr, pr.base, prefix);
   const read = [onMain, onBase];
   const branches = read.map(({ config }) => config);
-  const say = (exit, state, reason, why, owed = []) => ({ exit, result: { state, reason, why, pr: pr.number, repo: pr.repo, head: pr.head, owed } });
+  // The product manager decides only where every branch read says so: a branch can never turn it on (decidersOf).
+  const decidedBy = decidersOf(branches);
+  const say = (exit, state, reason, why, owed = []) => ({ exit, result: { state, reason, why, pr: pr.number, repo: pr.repo, head: pr.head, decided_by: decidedBy, owed } });
   const clear = (reason) => say(0, 'clear', reason, CLEAR_WORDS[reason]);
 
   const team = branches.some((config) => feedbackOf(config).auto === true);
@@ -302,7 +325,7 @@ export function feedbackStatus(value, project, { forge, remotes = () => checkout
   // An empty record counts only when a run stands behind it: a report, or a read that named itself.
   if (!record || (!record.items.length && !record.report && record.read_by !== PRODUCT_MANAGER)) return say(2, 'owed', 'not_run', notRun(pr.number));
   const triage = record.items.some((item) => item.source === PERSONA) ? readTriage(path.join(state, 'audits')) : null;
-  const owed = record.items.map((item) => ({ item, entry: decisionOf(item, triage) })).map((each) => ({ ...each, state: itemState(each.item, each.entry) })).filter((each) => each.state !== 'answered')
+  const owed = record.items.map((item) => ({ item, entry: decisionOf(item, triage) })).map((each) => ({ ...each, state: itemState(each.item, each.entry, { decidedBy }) })).filter((each) => each.state !== 'answered')
     .map((each) => ({ id: each.item.id, title: each.item.title, kind: each.item.kind, state: each.state, ...answerFor(pr.number, each.item, each.state, each.entry) }));
   if (!owed.length) return clear('nothing_open');
   const reason = owed.some((each) => each.state === 'unanswered') ? 'unanswered' : 'not_rechecked';
@@ -533,6 +556,108 @@ function record({ argv: [value], values, project, forge, remotes, now }) {
     return next;
   });
   console.log(`recorded ${written.items.length} item${written.items.length === 1 ? '' : 's'} for #${pr.number} at ${pr.head.slice(0, 7)}: ${file}`);
+  return 0;
+}
+
+// Writes the record of a project run's issue session's product-manager read, as the run's gate takes it in outside the
+// session's sandbox (project-feedback.mjs ingestFeedback): `pr` is { repo, number, head } and `limited` as the gate read
+// them from the forge, and `handOver` the checked hand-over (feedback-handover.mjs checkHandOver). It merges as `record`
+// does (mergeItems): every earlier item stays, a product-manager item the read left out included, and none lowers its kind.
+// With `decidedBy` `product-manager`, the team's opt-in as the gate read it from GitHub, each item's verdict becomes its
+// answer, `by: product-manager` and `via: hand-over`, unless the Human answered it already, and each re-check of a
+// fix-now, at a head other than the one the item was found at, becomes its re-check. With the opt-in off, no verdict
+// or re-check is kept: the record holds the items alone. `root` is the state root a moved state folder is noted under.
+// Returns the record written; throws as `record` does.
+export function recordHandedRead({ state, root, pr, limited, handOver, decidedBy, at }) {
+  noteFeedbackFolder(state, root);
+  const file = recordPath(state, pr.repo, pr.number);
+  mkdirSync(path.dirname(file), { recursive: true });
+  return withLocks([file], () => {
+    const earlier = readRecord(file, pr);
+    const inputs = { persona: [], manager: handOver.items.map(({ title, kind }) => ({ title, kind })) };
+    const items = mergeItems(earlier?.items ?? [], inputs, null, pr, null, at).items;
+    if (decidedBy === PRODUCT_MANAGER) applyVerdicts(items, handOver, pr, at);
+    const next = {
+      version: RECORD_VERSION, pr: pr.number, repo: pr.repo, head: pr.head, limited, report: earlier?.report ?? null, read_by: PRODUCT_MANAGER, comment_id: earlier?.comment_id ?? null, recorded_at: at, items,
+    };
+    writeRecord(file, next);
+    return next;
+  });
+}
+
+// The product manager's verdicts and re-checks of a hand-over, on the merged `items`, in place (recordHandedRead). A
+// verdict the item's table refuses (tableProblem), or one on an item the Human answered, is left out; so is a re-check
+// of an item with no fix-now, or a confirmation at the head the item was found at.
+function applyVerdicts(items, handOver, pr, at) {
+  for (const { title, verdict } of handOver.items) {
+    const item = items.find((each) => each.source === PRODUCT_MANAGER && each.title === title);
+    if (!verdict || !item || item.answer?.by === 'human') continue;
+    const entry = { ...verdict, by: PRODUCT_MANAGER, via: HANDED, date: at.slice(0, 10), at };
+    if (!tableProblem(item, entry)) item.answer = entry;
+  }
+  for (const { id, outcome } of handOver.rechecks) {
+    const item = items.find((each) => each.id === id && each.source === PRODUCT_MANAGER);
+    if (item?.answer?.decision !== 'fix-now' || (outcome === 'confirmed' && item.head === pr.head)) continue;
+    item.rechecked = { status: outcome, head: pr.head, date: at.slice(0, 10), by: PRODUCT_MANAGER, via: HANDED };
+  }
+}
+
+// How long `record` in an issue session waits for the run's gate to take its hand-over in, and how often it looks. The
+// driver's `wait` reads every running issue's drop at least every 30 seconds.
+export const HANDOVER_WAIT = 120_000;
+const HANDOVER_STEP = 5000;
+const WALK_IS_HUMAN = 'an issue session hands over the product-manager read alone: the persona walk is the Human\'s, in a session they attend';
+
+// The attempt whose clone `project` is, for an issue session's diff and hand-over: its drop folder is the one place the
+// session writes them. Throws when the project's root is no attempt's clone.
+function sessionAttempt(project) {
+  const at = attemptOf(project.root);
+  if (!at || systemReal(project.root) !== at.work) throw new Error('this folder is no attempt clone of a project run, so there is no drop folder to hand the read over in');
+  return at;
+}
+
+// What an issue session's --items file hands over: a JSON list of product-manager items, each
+// { source: "product-manager", title, kind, verdict? }, or { items, rechecks }. A persona item is the Human's walk.
+function handedItems(file) {
+  if (!file) return { items: [], rechecks: [] };
+  let value;
+  try {
+    value = JSON.parse(readFileSync(path.resolve(file), 'utf8'));
+  } catch (error) {
+    throw new Error(`--items: ${error.message}`);
+  }
+  const items = Array.isArray(value) ? value : value?.items ?? [];
+  if (!Array.isArray(items)) throw new Error('--items: must be a JSON list of items, or { items, rechecks }');
+  if (items.some((each) => isObject(each) && each.audit_key !== undefined)) throw new Error(WALK_IS_HUMAN);
+  return { items, rechecks: Array.isArray(value) ? [] : value?.rechecks ?? [] };
+}
+
+// `record` in a project run's issue session: hands the product-manager read over to the run's gate, as data in the
+// attempt's drop folder, and waits for the gate to take it in. It writes no record, makes no forge call, and takes no
+// persona walk. `pause` and `clock` are the wait's seams.
+function handOver({ argv: [value], values, project, now, pause, clock }) {
+  if (values.report) throw new Error(WALK_IS_HUMAN);
+  const read = handedItems(values.items);
+  const noneFound = values['none-found'] === true;
+  if (noneFound && values['read-by'] !== PRODUCT_MANAGER) throw new Error(`--none-found names the read: --read-by ${PRODUCT_MANAGER}`);
+  if (!noneFound && values['read-by'] !== undefined) throw new Error('--read-by goes with --none-found');
+  const target = parseTarget(value);
+  if (target.refusal) throw new Error(target.refusal);
+  const at = sessionAttempt(project);
+  const given = { run: at.run, key: at.key, attempt: at.attempt, pr: target.number, items: read.items, rechecks: read.rechecks, none_found: noneFound, at: now().toISOString() };
+  const { problem } = checkHandOver(given);
+  if (problem) throw new Error(problem);
+  rmSync(path.join(at.drop, FEEDBACK_RECEIPT), { force: true });
+  const written = writeDrop(at.drop, given, FEEDBACK_DROP);
+  if (written) throw new Error(written);
+  const until = clock() + HANDOVER_WAIT;
+  while (existsSync(path.join(at.drop, FEEDBACK_DROP)) && clock() < until) pause(HANDOVER_STEP);
+  if (existsSync(path.join(at.drop, FEEDBACK_DROP))) {
+    throw new Error(`handed over, and the run's gate has not taken it in within ${HANDOVER_WAIT / 1000} seconds: run status before the ready step`);
+  }
+  const receipt = readDrop(at.drop, FEEDBACK_RECEIPT).value;
+  if (receipt?.taken !== true) throw new Error(`the run's gate refused the read: ${cleanTitle(typeof receipt?.why === 'string' ? receipt.why : 'it gave no reason')}`);
+  console.log(`the run's gate recorded the product-manager read of #${target.number}: run status to read what is owed`);
   return 0;
 }
 
@@ -768,11 +893,11 @@ function items({ argv: [value], values, project, forge, remotes }) {
 // path, alone, on stdout. The diff is data an agent reads; nothing here runs it. gh reads it from the repository the pull
 // request is in; when gh refuses it as too large, pr-diff.mjs diffs its two commits in this checkout instead, and a
 // line on stderr says so.
-function diff({ argv: [value], project, forge, remotes }) {
+// In a project run's issue session, it writes the diff in the attempt's drop folder instead, as FEEDBACK_DIFF.
+function diff({ argv: [value], project, forge, remotes, env }) {
+  const issue = inIssueSession(env) ? sessionAttempt(project) : null;
   const pr = pullRequest(value, { forge, remotes });
-  const state = writingState(project);
-  const file = path.join(path.dirname(recordPath(state, pr.repo, pr.number)), 'diff.patch');
-  if (!isWithin(path.join(state, 'product-feedback'), file)) throw new Error(`the diff of ${pr.repo}#${pr.number} would leave the state folder`);
+  const file = issue ? path.join(issue.drop, FEEDBACK_DIFF) : feedbackDiffFile(project, pr);
   const { text, local } = pullRequestDiff({ forge, pr, root: project.root });
   if (typeof text !== 'string') throw new Error(`gh returned no diff for #${pr.number}`);
   writeAtomic(file, text);
@@ -781,12 +906,20 @@ function diff({ argv: [value], project, forge, remotes }) {
   return 0;
 }
 
+// Where `diff` writes outside an issue session: beside the record, under the state folder.
+function feedbackDiffFile(project, pr) {
+  const state = writingState(project);
+  const file = path.join(path.dirname(recordPath(state, pr.repo, pr.number)), 'diff.patch');
+  if (!isWithin(path.join(state, 'product-feedback'), file)) throw new Error(`the diff of ${pr.repo}#${pr.number} would leave the state folder`);
+  return file;
+}
+
 const localNote = (pr, { command, fetched }) => `gh refused the diff of #${pr.number} as too large, so it came from the local fallback: ${command} in this checkout${fetched.length ? `, after fetching ${fetched.join(' ')}` : ''}`;
 
 // The actions an issue session never runs, and the line each refusal prints for pull request `number`.
-export const HUMAN_ACTIONS = Object.freeze(['diff', 'record', 'answer', 'recheck', 'post']);
+export const HUMAN_ACTIONS = Object.freeze(['answer', 'recheck', 'post']);
 // `number` is null when the argument names no pull request.
-export const issueRefusal = (number) => `a project run's issue session does not run product feedback; the Human runs the pr-product-feedback skill on ${number === null ? 'the pull request' : `#${number}`} in a session they attend`;
+export const issueRefusal = (number) => `a project run's issue session does not answer, re-check, or post product feedback; the Human runs the pr-product-feedback skill on ${number === null ? 'the pull request' : `#${number}`} in a session they attend`;
 const inIssueSession = (env) => typeof env?.[ATTEMPT_ENV] === 'string' && env[ATTEMPT_ENV] !== '';
 
 const TEXT = { type: 'string' };
@@ -800,15 +933,17 @@ const ACTIONS = {
   diff: { options: {}, operands: 1, run: diff },
 };
 
-// The CLI body. `forge`, `remotes`, `env`, `access`, and `now` are the test seams: the forge facade (lib/forges), whose
-// methods throw as gh does, () → checkoutRemotes, the environment, (project) → the product-access docs' text, and () → the
-// time a record says it was written.
+// The CLI body. `forge`, `remotes`, `env`, `access`, `now`, `pause`, and `clock` are the test seams: the forge facade
+// (lib/forges), whose methods throw as gh does, () → checkoutRemotes, the environment, (project) → the product-access
+// docs' text, () → the time a record says it was written, and the pause and the clock an issue session's hand-over waits by.
 export function runProductFeedback(argv, project, {
   forge = forgeFor(project.root),
   remotes = () => checkoutRemotes(project.root),
   env = process.env,
   access = projectAccessDocs,
   now = () => new Date(),
+  pause = pauseSync,
+  clock = Date.now,
 } = {}) {
   const fail = (message) => {
     console.error(`aidrian pr product-feedback: ${message}`);
@@ -828,8 +963,9 @@ export function runProductFeedback(argv, project, {
     const target = parseTarget(parsed.positionals[0]);
     return fail(issueRefusal(target.refusal ? null : target.number));
   }
+  const body = name === 'record' && inIssueSession(env) ? handOver : run;
   try {
-    return run({ argv: parsed.positionals, values: parsed.values, project, forge, remotes, env, access, now });
+    return body({ argv: parsed.positionals, values: parsed.values, project, forge, remotes, env, access, now, pause, clock });
   } catch (error) {
     return fail(error.message);
   }

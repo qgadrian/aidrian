@@ -43,13 +43,15 @@ export const REVIEW_DEFAULTS = Object.freeze({
   // Whether a judge's ruling (`aidrian pr settle`) may close an unverified or disputed invariant in place of the Human
   // (lib/review/approvals.mjs). The base branch's value is the one in force, and the machine must turn it on too.
   unattendedSignoff: Object.freeze({ allow: false }),
-  productFeedback: Object.freeze({ auto: false, files: null, maxPersonas: 2, allWidths: null }),
+  productFeedback: Object.freeze({ auto: false, files: null, maxPersonas: 2, allWidths: null, decidedBy: 'human' }),
   // Whether a small gap the pull request did not bring, already in the base or outside the issue's scope, is fixed in the
   // same pull request when its fix is trivial, instead of reported as pre-existing or filed as a new issue
   // (lib/finding-disposition.mjs statusDrift, docs/review.md#small-gaps).
   fixSmallGaps: false,
 });
 
+// Who may settle a product feedback item that only the Human settles otherwise (review.productFeedback.decidedBy).
+export const DECIDERS = Object.freeze(['human', 'product-manager']);
 export const FEEDBACK_NO_LIST = '"review.productFeedback.auto" is true, and neither review.productFeedback.files nor review.visual.targets says which files are user-facing';
 
 // The visual review's limits: images one route may ask for across viewports, locales, and variants (a config error
@@ -153,8 +155,10 @@ function checkPublish(publish, bad) {
 }
 
 // `review.productFeedback`: how many personas persona-audit picks for a pull request, whether a pull request owes
-// product feedback, the files that make it owe it, and `allWidths`, the files whose change walks each in-scope task at
-// every width of review.visual.viewports. A bad value keeps the default.
+// product feedback, the files that make it owe it, `allWidths`, the files whose change walks each in-scope task at
+// every width of review.visual.viewports, and `decidedBy`, who settles what only the Human settles otherwise: `human`,
+// or `product-manager`, which lets a product-manager verdict count (feedback-record.mjs itemState). A bad value keeps
+// the default.
 function checkProductFeedback(feedback, bad) {
   const out = { ...REVIEW_DEFAULTS.productFeedback };
   if (!isObject(feedback)) {
@@ -173,7 +177,10 @@ function checkProductFeedback(feedback, bad) {
       else if (someTexts(value)) bad(`"review.productFeedback.files" ${pathsProblem(value)}`);
       else bad('"review.productFeedback.files" must be null or a non-empty list of globs');
     } else if (key === 'allWidths') out.allWidths = checkAllWidths(value, bad);
-    else bad(`unknown key "review.productFeedback.${key}"`);
+    else if (key === 'decidedBy') {
+      if (DECIDERS.includes(value)) out.decidedBy = value;
+      else bad(`"review.productFeedback.decidedBy" must be ${DECIDERS.map((each) => `"${each}"`).join(' or ')}`);
+    } else bad(`unknown key "review.productFeedback.${key}"`);
   }
   return out;
 }

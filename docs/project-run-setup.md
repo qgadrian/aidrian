@@ -34,6 +34,7 @@ The keys are in [Project run](config.md#project-run); how a start confines its s
 | [Team config](#team-config) | team | both | `policy`, `tracker`, `handoff` |
 | [Host start](#host-start) | team, and on Codex each install | both | `host` |
 | [Auto-merge and CI](#auto-merge-and-ci) | team and machine | both | `auto-merge`, `ci`, `note merge-permission` |
+| [CI runners](#ci-runners) | repository | both | `runners`, `note runners` |
 | [Review bot](#review-bot) | repository | both | `reviewer`, `reviewer-seen` |
 | [Forge rules](#forge-rules) | repository | both | `branch-protection`, `release-tags`, `workflow-secrets` |
 | [This machine](#this-machine) | machine and project | both | `machine` |
@@ -326,6 +327,31 @@ With both `includeGuardedPaths` and `includePolicyFiles` on, a policy file can m
 The pointer file `.aidrian.json`, a renamed file, and a file outside a nested project's folder wait for you even then.
 `init` and `init --check` print a `needs your merge` line for each one they can see already ([Project run](config.md#project-run)).
 The run's first turn gives you each line, so you know before you leave which merges are yours.
+
+### CI runners
+
+A required check whose job waits for a self-hosted runner that is offline stays queued for good, so no issue's pull
+request can merge. The preflight reads the base branch's workflow files that run for a change a pull request waits on
+(`pull_request`, `pull_request_target`, `push`, or `merge_group`), and for each job a `github.requiredChecks` entry may
+come from whose `runs-on` names `self-hosted`, it lists the repository's runners through the forge, one read
+(`lib/project-runners.mjs`). When the repository has its own runners with all of the job's labels and every one of them
+is offline, it prints `blocker runners: no online runner for <labels>`, with the job, its file, and the runners.
+Every start asks again, reads the runners a second time a minute later, and halts the run when they are still offline,
+so a runner's restart does not stop the run, and the driver stops before it parks one issue after another on checks
+that never start. Bring one of those runners online, or remove an offline runner the repository no longer uses, such as
+a machine that was replaced, since it still carries the labels; then run the preflight again.
+
+Nothing else blocks. A job on a runner GitHub hosts, such as `ubuntu-latest`, is never checked, nor one whose `runs-on`
+holds an expression or names only a runner group, one whose name is only an expression, or one of a workflow that runs
+only on a release, a schedule, a manual dispatch, or a call from another workflow. The repository's read lists no
+runner of its organization or enterprise, so labels no runner of the repository carries are not checked: the preflight
+prints a `note runners` line for them, and a start says nothing. A `note runners` line also says when the forge does
+not show the runners to this user, since GitHub shows them only to a user who administers the repository, or could not
+answer now, on the first read or the second; such a start goes on.
+
+What this check does not catch: an organization's or enterprise's runner that is offline; a repository runner that is
+offline while a runner outside the repository's list serves the same labels, which halts the run until the stale
+registration is removed; and a `push` workflow filtered to branches a pull request never uses, which still counts.
 
 ### When the host blocks the merge
 

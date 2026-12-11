@@ -6,6 +6,7 @@
 import { isRefName } from '../git.mjs';
 import { hasHidden } from '../hidden-text.mjs';
 import { runGh } from './github-cli.mjs';
+import { CI_FOLDER, runnerRows } from './github-runners.mjs';
 import { apiStatus, receivePackStatus, tokenMayPush, tokenReadProblems } from './github-token.mjs';
 
 // The author associations GitHub gives the people who belong to a repository.
@@ -292,7 +293,7 @@ export const REF_COMMANDS = Object.freeze([
 // The folders of a repository whose files the forge runs, with the repository's secrets, on a push to any branch:
 // GitHub's workflows, and the actions a workflow calls from the repository. A project run's issue session never writes
 // them (lib/unattended-write.mjs).
-export const WORKFLOW_FOLDERS = Object.freeze(['.github/workflows', '.github/actions']);
+export const WORKFLOW_FOLDERS = Object.freeze([CI_FOLDER, '.github/actions']);
 
 // gh api's options that take the next word, and those of them that send a field, which makes gh's default method POST.
 const API_VALUES = new Set(['-X', '--method', '-f', '--raw-field', '-F', '--field', '--input', '-H', '--header', '-q', '--jq', '-t', '--template', '-p', '--preview', '--hostname', '--cache']);
@@ -942,6 +943,10 @@ export function createGithubForge({ cwd, run = runGh, mediaType = null, timeoutM
     // The names of the repository's active CI workflows, for a project run's preflight.
     ciWorkflows: (repo, { host } = {}) => (rest(`repos/${repo}/actions/workflows`, { host })?.workflows ?? [])
       .filter((workflow) => workflow?.state === 'active').map((workflow) => String(workflow.name)),
+    // The repository's own self-hosted runners, for a project run's runner check: each { name, online, labels }. GitHub
+    // shows them to a user who administers the repository alone, and lists no runner of its organization or enterprise
+    // here; a read it refuses throws as gh threw it.
+    runners: (repo, { host } = {}) => runnerRows(list(`repos/${repo}/actions/runners?per_page=100`, { host })),
     // What guards the default branch and the tags of `repo` from the signed-in user, whose token a project run's issue
     // session keeps, for the run's preflight: { branch, protected, why, tags }. `branch` is the default branch's name;
     // `protected` true when an active ruleset that asks for a pull request there may never be bypassed by that user, or

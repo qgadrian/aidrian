@@ -15,7 +15,10 @@
 // (lib/project-full-auto.mjs). A check whose input a failed one gives is still run where it can be, on what the base branch says alone,
 // so one pass names every blocker. Then what the run needs to finish with no one: the tracker's server among the
 // team's projectRun.mcpServers, each tracker server there mapped so the run rule can hold it, auto-merge on with
-// required checks, a handoff route for the driver, and, through the forge, the reviewer bot seen, CI workflows, a
+// required checks, a handoff route for the driver, and, through the forge, the reviewer bot seen, CI workflows, an
+// online runner among the repository's own with each self-hosted label set a required job asks for (lib/project-runners.mjs,
+// which every start asks again, and which a forge that cannot list the runners, or labels no runner of the repository
+// carries, turns into a note), a
 // default branch that asks the signed-in user for a pull request, admin or not, a tag rule that user cannot bypass that
 // stops any tag being created or moved, and no CI secret a workflow file that token may push could read, each unless the
 // team accepts it, since an issue's session keeps that user's token, read with that very token where the host hands
@@ -41,6 +44,7 @@ import { isPluginRepository, mayFollowTeamDefault, projectId } from './project.m
 import { recordedDecision } from './project-decision.mjs';
 import { fullAutoLines } from './project-full-auto.mjs';
 import { holdLines } from './project-forge-holds.mjs';
+import { runnerCheck } from './project-runners.mjs';
 import { readRecordedDecision } from './project-decision-store.mjs';
 import { partialKeys, partialProblem, recordedTexts } from './project-issue-text.mjs';
 import { activeRuns, cutLine, landedLine, landedStates, mayStart, nextLines, pinnedRepository, planRun, readRun, readSnapshotInput, refNames, resumedIssues, resumedLine, resumedProblems, runPlace, runsFolder, SERIAL, splitLanded, teamsNote } from './project-run.mjs';
@@ -147,6 +151,10 @@ export function preflightCommand({ project, config, run = null, env = process.en
   const reviewer = base.config?.github?.reviewer;
   check('reviewer', base.why ? `the base branch's config.json cannot be read (${base.why})` : NO_REVIEWER.has(reviewer) ? 'the base branch sets no github.reviewer, so no bot reviews an issue\'s pull request before an unattended merge' : null);
   forgeLines({ facade, repository, reviewer, lines, check, asks });
+  // The required checks as the forge's default branch lists them, else as the base branch does.
+  const runners = runnerCheck({ root: project.root, tip: baseBranchTip(project.root), facade, repository, requiredChecks: read.problem ? base.config?.github?.requiredChecks : read.requiredChecks, env });
+  check('runners', runners.problem);
+  lines.push(...[...runners.notes, ...runners.unchecked].map((each) => `note runners: ${each}`));
   // Read with the token the access check found, the one the issue sessions get, else with the forge CLI's own login.
   holdLines({ facade, repository, policy, token: access.token, lines, check, asks });
   if (tracker.adapter?.run?.labelRead) {

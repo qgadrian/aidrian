@@ -26,7 +26,7 @@ const FACADE = [
   'postReview', 'reviewComment', 'deleteReviewComment', 'findingThreads', 'replyToReviewComment', 'resolveThread', 'unresolveThread',
   'commit', 'checkRuns', 'compare', 'compareUrl', 'deployments', 'deploymentStatuses', 'uploadImages',
   'mergeState', 'rerunFailedChecks', 'branchAllowsForce', 'updateBranch', 'changeCommits', 'changeEnds', 'workflowRun',
-  'reviewerSeen', 'ciWorkflows', 'refProtection', 'workflowSecrets',
+  'reviewerSeen', 'ciWorkflows', 'runners', 'refProtection', 'workflowSecrets',
 ];
 
 // The adapter over a recording gh: `answer(args)` is what gh prints for one call. Each call is kept with its options.
@@ -232,7 +232,7 @@ test('the forge token helpers: GH_TOKEN, which gh and its git helper read, the l
 });
 
 test('the facade index gives shared code forgeFor and its helpers, and nothing of GitHub`s by name', () => {
-  assert.deepEqual(Object.keys(facade).sort(), ['MAX_BODY', 'REVIEWS_PAGE', 'changeNotFound', 'diffTooLarge', 'forgeApiWrite', 'forgeConfigCommands', 'forgeDomains', 'forgeFor', 'forgeGitHelper', 'forgeLoginStep', 'forgeRefCommands', 'forgeTokenNote', 'forgeTokenVar', 'forgeTokenVars', 'forgeWorkflowFolders', 'isLogin', 'isTrustedCommenter', 'remoteIdentity', 'repoIdentity', 'servedRepository']);
+  assert.deepEqual(Object.keys(facade).sort(), ['MAX_BODY', 'REVIEWS_PAGE', 'changeNotFound', 'diffTooLarge', 'forgeApiWrite', 'forgeCiFolder', 'forgeCiJobReports', 'forgeCiJobs', 'forgeConfigCommands', 'forgeDomains', 'forgeFor', 'forgeGitHelper', 'forgeLoginStep', 'forgeReadFailure', 'forgeRefCommands', 'forgeTokenNote', 'forgeTokenVar', 'forgeTokenVars', 'forgeWorkflowFolders', 'isLogin', 'isTrustedCommenter', 'remoteIdentity', 'repoIdentity', 'servedRepository']);
   assert.equal(facade.servedRepository, servedRepository);
   // The forge CLI's subcommands that write the user's config, for the unattended write allowlist.
   const commands = facade.forgeConfigCommands();
@@ -252,6 +252,14 @@ test('the facade index gives shared code forgeFor and its helpers, and nothing o
   assert.equal(facade.diffTooLarge(failed('gh: Server Error (HTTP 502)')), false);
   assert.equal(facade.diffTooLarge(failed('a branch named PullRequest.diff too_large-fix failed')), false);
   assert.equal(facade.diffTooLarge(null), false);
+  // A read the forge refuses this user, from gh's own last line, against one it could not answer.
+  assert.deepEqual(facade.forgeReadFailure(Object.assign(new Error('Command failed: gh api x'), { stderr: 'gh: Must have admin rights to Repository. (HTTP 403)\n' })), { refused: true, reason: 'gh: Must have admin rights to Repository. (HTTP 403)' });
+  assert.deepEqual(facade.forgeReadFailure(failed('gh: Server Error (HTTP 502)')), { refused: false, reason: 'gh: Server Error (HTTP 502)' });
+  assert.deepEqual(facade.forgeReadFailure(new Error('spawnSync gh ETIMEDOUT')), { refused: false, reason: 'spawnSync gh ETIMEDOUT' });
+  // The forge's naming of a job's checks: a filled-in expression, and a job with no name reported by its id.
+  assert.equal(facade.forgeCiJobReports({ id: 'test', name: null }, 'test (22)'), true);
+  assert.equal(facade.forgeCiJobReports({ id: 'test', name: '${{ matrix.name }}' }, 'build'), false);
+  assert.equal(facade.forgeWorkflowFolders()[0], facade.forgeCiFolder(), 'one workflows folder');
   assert.deepEqual(['amy', 'amy-d2', 'A'.repeat(39)].filter(facade.isLogin).length, 3);
   assert.deepEqual(['', '-amy', 'amy-', 'a--b', 'amy d', 'A'.repeat(40), null].filter(facade.isLogin), [], 'not a login');
   assert.equal(facade.isTrustedCommenter, isTrustedCommenter);

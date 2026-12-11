@@ -331,18 +331,28 @@ The run's first turn gives you each line, so you know before you leave which mer
 ### CI runners
 
 A required check whose job waits for a self-hosted runner that is offline stays queued for good, so no issue's pull
-request can merge. The preflight reads the base branch's workflow files, and for each job a `github.requiredChecks`
-entry may come from whose `runs-on` names `self-hosted`, it lists the repository's runners through the forge
-(`lib/project-runners.mjs`). When every runner of the repository that carries all of the job's labels is offline, it
-prints `blocker runners: no online runner for <labels>`, with the job, its file, and the runners; every start asks
-again, and halts the run with that cause, so the driver stops before it parks one issue after another on checks that
-never start. Bring one of those runners online, then run the preflight again.
+request can merge. The preflight reads the base branch's workflow files that run for a change a pull request waits on
+(`pull_request`, `pull_request_target`, `push`, or `merge_group`), and for each job a `github.requiredChecks` entry may
+come from whose `runs-on` names `self-hosted`, it lists the repository's runners through the forge
+(`lib/project-runners.mjs`). When no runner of the repository that carries all of the job's labels is online, it prints
+`blocker runners: no online runner for <labels>`, with the job, its file, and the runners, if:
+
+- a personal account owns the repository, so no runner of an organization can serve the job; or
+- a job of that file that asks for those labels has waited queued for over 30 minutes, so no runner of the
+  organization serves it either.
+
+Every start asks again, reads the runners a second time a minute later, and halts the run when they are still offline,
+so a runner's restart does not stop the run, and the driver stops before it parks one issue after another on checks
+that never start. Bring one of those runners online, or remove an offline runner the repository no longer uses, such as
+a machine that was replaced, since it still carries the labels; then run the preflight again.
 
 Nothing else blocks. A job on a runner GitHub hosts, such as `ubuntu-latest`, is never checked, nor one whose `runs-on`
-holds an expression or names only a runner group. A `note runners` line says what was not checked: the forge cannot
-list the runners, since GitHub shows them only to a user who administers the repository, or it could not answer; or
-no runner of the repository carries the labels, so one of its organization may serve the job, which the repository's
-read does not list.
+holds an expression or names only a runner group, one whose name is only an expression, or one of a workflow that runs
+only on a release, a schedule, a manual dispatch, or a call from another workflow. A `note runners` line says what was
+not checked, and why: the forge does not show the runners to this user, since GitHub shows them only to a user who
+administers the repository; it could not answer now; or no runner of an organization's repository with the labels is
+online, and no job has waited long enough yet to tell whether one of its organization, which the repository's read does
+not list, serves the job. An organization's runner that is busy for over 30 minutes reads as none, and halts the run.
 
 ### When the host blocks the merge
 

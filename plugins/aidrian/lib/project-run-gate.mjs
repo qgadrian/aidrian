@@ -39,9 +39,9 @@
 //      or a session the host says could not push, reach the forge, run as confined as it is meant to, or would be let
 //      write a guarded folder (a halt); a forge that cannot be asked now; a default branch, tags, or CI secrets the
 //      forge, read with the token the session gets, does not hold it to (project-forge-holds.mjs holdsProblem: a halt,
-//      or a retry for a read that fails); a state file with a second hard link (a halt); a required CI job whose
-//      self-hosted runners in the repository are all offline (project-runners.mjs runnerCheck: a halt, or a note when
-//      the forge cannot list them). No session loads the main checkout's host files: it works in its clone, which loads none of them, under a
+//      or a retry for a read that fails); a state file with a second hard link (a halt); a required CI job no runner
+//      can serve, still so on a second read of the runners (project-runners.mjs runnerCheck: a halt, or a note when
+//      the forge cannot list them or an organization's runner may serve the job). No session loads the main checkout's host files: it works in its clone, which loads none of them, under a
 //      sandbox that may also deny it reads there;
 //   7. a clone whose host config or instruction files differ from the base tip, or from the branch's head the review
 //      bot and the Human passed (reviewedProblem), or hold any such file untracked or git-ignored, each compared by its
@@ -94,6 +94,7 @@ import { accessProblem, feedbackHeld, guardedFolders, haltAnswer, hostStartProbl
 import { ancestorProblem, commitFiles, commitGitlinks, isGuarded, namedFiles, pushProblem, repositoryProblem, trustProblem } from './project-trust.mjs';
 import { holdsProblem } from './project-forge-holds.mjs';
 import { runnerCheck } from './project-runners.mjs';
+import { setupPointer } from './project-setup-doc.mjs';
 import { treeLines, treeOf, TREE_STATUSES } from './project-tree.mjs';
 import { pushPreflight } from './push-preflight.mjs';
 import { signoffFolder, signoffFolders, storePathProblem } from './review/signoff-store.mjs';
@@ -211,11 +212,12 @@ export function guardedFeedback(state, { env }) {
 // The team's projectRun for `project`, as the base branch commits it: through this checkout's git, which only refuses,
 // and through the forge at the repository init pinned, `repository`. { maxParallel, maxStarts, issueHours, solo,
 // unverifiedHosts, workflowSecretsAccepted, forgeProtectionAccepted, outsideSandbox, mcpServers, registries, localBinding,
-// recordedDecisions, fullAuto, reviewer, includeGuardedPaths, includePolicyFiles } with each number the lowest of the two reads and its
+// recordedDecisions, fullAuto, reviewer, includeGuardedPaths, includePolicyFiles, requiredChecks } with each number the lowest of the two reads and its
 // CEILINGS value, each switch, recordedDecisions and fullAuto among them, true only when both reads set it, outsideSandbox and
 // registries the names both reads list, mcpServers the servers both reads define alike, `reviewer` the forge's github.reviewer
 // when both reads name the same, else null, `includeGuardedPaths` github.autoMerge.includeGuardedPaths as a switch, and
-// `includePolicyFiles` github.autoMerge.includePolicyFiles as a switch that is on only while `includeGuardedPaths` is, or
+// `includePolicyFiles` github.autoMerge.includePolicyFiles as a switch that is on only while `includeGuardedPaths` is,
+// `requiredChecks` the forge's github.requiredChecks strings alone, which the runner check reads (project-runners.mjs), or
 // { problem }: with `transient` when the forge could not answer now, and with issueHours when it answered and
 // withdrew projectRun.allow. A forge read that fails refuses. With `tip`, the local half is read at that commit, the
 // base the start pinned, and never at the base ref, which may move after the pin.
@@ -473,7 +475,8 @@ function settleOrphans({ state, run, store, cap, env, spawn, now }) {
 
 // Starts the session of issue `key` of run `run` for the session the host names in `env`, and returns { exitCode, out,
 // err }. `forge` is the forge facade the policy is read through; `spawn` and `wait` the host adapter's stand-ins in a
-// test; `home` a test's home folder; `platform` the operating system the host's sandbox runs on, this one's by default.
+// test; `home` a test's home folder; `platform` the operating system the host's sandbox runs on, this one's by default;
+// `pause` the pause before a second read of the CI runners (project-runners.mjs), pauseSync by default.
 export function startIssue(given) {
   const context = startContext({ env: process.env, now: Date.now(), forge: null, platform: process.platform, ...given });
   if (context.answer) return context.answer;
@@ -598,10 +601,11 @@ function startPlace(context) {
   if (forgeHeld?.retry) return { answer: noted(retryAnswer('start', forgeHeld.retry, orphans)) };
   const tripped = access?.halt ?? forgeHeld?.halt ?? linkTripwire({ state, run, store, env, home, main });
   if (tripped) return { answer: noted(haltAnswer(tripped, { lines: orphans })) };
-  // A required check whose only runners are offline stays queued for good, so the issue's pull request could never
-  // merge: the run halts with that cause. A forge that cannot list the runners leaves a note, and the start goes on.
-  const runners = runnerCheck({ root: project.root, tip: base.tip, facade, repository: found.init.repository, requiredChecks: policy.requiredChecks, env });
-  if (runners.problem) return { answer: noted(haltAnswer(runners.problem, { lines: orphans })) };
+  // A required check no runner can serve stays queued for good, so the issue's pull request could never merge: the run
+  // halts with that cause, once a second read of the runners after REREAD_MS still finds them offline. A forge that
+  // cannot list the runners, or an organization's runner that may serve the job, leaves a note, and the start goes on.
+  const runners = runnerCheck({ root: project.root, tip: base.tip, facade, repository: found.init.repository, requiredChecks: policy.requiredChecks, env, now: context.now, pause: context.pause ?? pauseSync });
+  if (runners.problem) return { answer: noted(haltAnswer(runners.problem, { lines: orphans, lift: `fix it, then start again${setupPointer('runners')}` })) };
   orphans.push(...runners.notes.map((each) => `note runners: ${each}`));
   // The branch the issue's latest start worked on, which every attempt goes on on.
   const branch = issueBranch(current, key);

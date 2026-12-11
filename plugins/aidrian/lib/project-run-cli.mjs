@@ -85,7 +85,7 @@ export const commands = {
 // read in the home folder of the user this process runs as, which no variable of a command's environment moves, so only
 // an in-process caller can point it elsewhere. So are `forge`, the forge facade the team's policy and a merge are read
 // through, `spawn` and `wait`, the host adapter's stand-ins for its command and its pause, `pause`, wait's pause between
-// reads, `clock`, the clock that moves wait's later reads on from `now`, `now`, and `platform`, the operating system a start's host sandbox runs on. Throws what parseArgs and
+// reads and a start's before its second read of the CI runners, `clock`, the clock that moves wait's later reads on from `now`, `now`, and `platform`, the operating system a start's host sandbox runs on. Throws what parseArgs and
 // commandConfig throw, which lib/cli.mjs reports. `autoMerge(url)` is stop-action's stand-in for the auto-merge answer,
 // and `exec` the keychain read's execFileSync for start and preflight (lib/project-token.mjs).
 // `confine` returns a promise of the answer (lib/project-confine.mjs runConfine), the others the answer itself.
@@ -170,7 +170,7 @@ function projectAction(args, { cwd = process.cwd(), env = process.env, home, for
   // The preflight's checks of a halt's cause, for this run on its pinned repository, which the driver's start of the
   // halted issue runs (project-recheck.mjs).
   const recheck = ({ repository, names }) => recheckLines({ project, config, run, repository, names, env, home, ...(forge ? { forge } : {}), ...(platform ? { platform } : {}), ...(exec ? { exec } : {}) });
-  if (action === 'start') return startIssue({ ...gate, key: second, spawn, wait, recheck, ...(platform ? { platform } : {}), ...(exec ? { exec } : {}) });
+  if (action === 'start') return startIssue({ ...gate, key: second, spawn, wait, recheck, ...(pause ? { pause } : {}), ...(platform ? { platform } : {}), ...(exec ? { exec } : {}) });
   if (action === 'result') {
     if (!values.file) return fail('project result needs --file');
     return recordResult({ ...gate, key: second, file: path.resolve(cwd, values.file), uncommitted: values.uncommitted === true });

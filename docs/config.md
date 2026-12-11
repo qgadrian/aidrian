@@ -2637,10 +2637,10 @@ the base branch's tracker, with no server in `projectRun.mcpServers` named like 
 lists the servers the run rule maps to no tracker, each of which must be no tracker connection); auto-merge allowed on
 the forge's default branch with `github.requiredChecks` listed and this machine's switch on; `session.handoff.continue`
 set to `"background"`, since `"clear"` waits on a person; `github.reviewer`, with the bot seen on a recent
-pull request and an active CI workflow, read through the forge; an online runner of the repository for each
-self-hosted label set a job that a required check may come from asks for, which every start asks again and halts the
-run on (`runners`; a `note runners` line when the forge cannot list the runners, or none carries the labels,
-[CI runners](project-run-setup.md#ci-runners)); and, through the forge too, read with the token the
+pull request and an active CI workflow, read through the forge; a runner that can serve each self-hosted label set a
+job of a workflow that runs for a change, and that a required check may come from, asks for, which every start asks
+again and halts the run on (`runners`; a `note runners` line when the forge cannot list the runners, or an
+organization's runner may serve the job, [CI runners](project-run-setup.md#ci-runners)); and, through the forge too, read with the token the
 issue sessions get where the host hands one, as every start reads them again before it launches a session (a rule or
 secret that does not hold halts the run there, and a read that fails retries the start), a rule on the default branch
 that asks the signed-in user, whose token an issue's session keeps, for a pull request, administrator or not, with no

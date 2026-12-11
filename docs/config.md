@@ -978,9 +978,11 @@ On `not_run`, the session hands over its product-manager read, by the `pr-produc
   A drop folder it cannot write, or a hand-over it cannot remove, such as a folder at its path, refuses it with a
   `feedback <issue> refused: ...` line; the driver's `wait` goes on and exits 0. A receipt beside a hand-over says the
   gate ended that one, since `record` removes the receipt before it hands over, so the gate leaves it.
-  Accepted residuals: a drop folder the session made unwritable prints the refusal on each `wait` until the attempt ends,
-  and a newer hand-over written between the gate's reads and its removal is removed unread, its session taking the
-  older receipt as its own.
+  A drop folder the session made unwritable is refused once per attempt: a marker in the run's own folder,
+  `feedback-refused/<issue>.<attempt>`, records the line, so a refusal that repeats on later passes ends no `wait`.
+  Accepted residuals: a newer hand-over written between the gate's reads and its removal is removed unread, its session
+  taking the older receipt as its own; and a newer hand-over that lands beside an older receipt, not through `record`,
+  which removes the receipt first, is skipped, so a session that waits on it times out and exits 3.
 - The record merges as `record`'s does: every earlier item stays, a product-manager item the read left out included,
   and no item lowers its kind, so a hand-over drops no owed item.
 - With `decidedBy` `"human"`, the gate keeps no verdict and no re-check: the record holds the items alone, each owed.

@@ -21,10 +21,10 @@
 // The receipt is written before the hand-over is removed, so a session that finds its hand-over gone finds the receipt.
 // A drop folder the gate cannot write or remove the hand-over from refuses it, and never fails the driver's `wait`; a
 // receipt beside a hand-over says the gate ended that hand-over, since the session's `record` removes the receipt before
-// it hands over, so the gate leaves it. Accepted residual: a drop folder the session made unwritable gets the refusal
-// line again on each `wait`, until its attempt ends.
+// it hands over, so the gate leaves it. A drop folder the session made unwritable is refused once per attempt
+// (firstRefusal), so a refusal that repeats on every pass ends no `wait` on its own.
 
-import { accessSync, constants, existsSync, rmSync } from 'node:fs';
+import { accessSync, constants, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { readDrop, writeDrop } from './drop-file.mjs';
@@ -34,7 +34,7 @@ import { LOCKED } from './jsonl.mjs';
 import { notFound } from './pr-auto-merge.mjs';
 import { recordHandedRead, teamDecider } from './pr-product-feedback.mjs';
 import { fromOutside, parseTarget, projectFolder } from './pr-resolve.mjs';
-import { issueBranch, SHA } from './project-run.mjs';
+import { issueBranch, runFolder, SHA } from './project-run.mjs';
 import { latestStart } from './project-run-guard.mjs';
 import { stateRoot } from './project.mjs';
 import { hostOf, repoName } from './remotes.mjs';
@@ -55,7 +55,7 @@ export function ingestFeedback({ project, state, run, found, forge, env, now }) 
     if (read.missing || existsSync(path.join(start.drop, FEEDBACK_RECEIPT))) continue;
     const closed = closedFolder(start.drop);
     if (closed) {
-      lines.push(`feedback ${key} refused: ${closed}`);
+      if (firstRefusal(state, run, key, start.attempt)) lines.push(`feedback ${key} refused: ${closed}`);
       continue;
     }
     const taken = takeIn({ project, state, run, key, start, read, branch: issueBranch(found, key), repository: found.init.repository, forge, env, now });
@@ -76,6 +76,20 @@ function closedFolder(drop) {
     return null;
   } catch (error) {
     return `the drop folder cannot be written, so the hand-over cannot be ended (${error.code ?? 'no code'})`;
+  }
+}
+
+// Whether the gate prints the refusal of attempt `attempt` of issue `key` now: only the first time, which a marker in the
+// run's own folder records, outside the session's sandbox. The folder stays unwritable on every later pass, and a line
+// there would end each driver's `wait` at once. A marker that cannot be written prints nothing, for the same reason.
+function firstRefusal(state, run, key, attempt) {
+  const folder = path.join(runFolder(state, run), 'feedback-refused');
+  try {
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
+    writeFileSync(path.join(folder, `${key}.${attempt}`), '', { flag: 'wx', mode: 0o600 });
+    return true;
+  } catch {
+    return false;
   }
 }
 

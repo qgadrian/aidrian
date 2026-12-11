@@ -198,19 +198,32 @@ test('a folder at the hand-over\'s path is refused, with its receipt, and the dr
   assert.ok(waited.out.some((line) => line.startsWith('result ENG-1 failed -> ')), waited.out.join('\n'));
 });
 
-test('a drop folder the gate cannot write is refused before any forge read, and the driver\'s wait exits 0', { skip: (process.platform === 'win32' || process.getuid?.() === 0) && 'needs folder modes that bind this user' }, (t) => {
+test('a drop folder the gate cannot write is refused once per attempt, before any forge read, and never ends a wait again', { skip: (process.platform === 'win32' || process.getuid?.() === 0) && 'needs folder modes that bind this user' }, (t) => {
   const fx = started(t);
   fx.hand({ items: [pm('A gap', 'choice')] });
   const before = fx.forge.calls.length;
   const refused = 'feedback ENG-1 refused: the drop folder cannot be written, so the hand-over cannot be ended (EACCES)';
   chmodSync(fx.drop, 0o500);
   try {
-    assert.deepEqual(fx.takeIn(), [refused]);
-    assert.deepEqual(fx.forge.calls.slice(before), [], 'no forge read');
+    const first = fx.cmd(['wait', 'launch', '--max-wait', '0']);
+    assert.equal(first.exitCode, 0, first.err.join('\n'));
+    assert.ok(first.out.includes(refused), first.out.join('\n'));
+    assert.deepEqual(fx.forge.calls.slice(before).filter(([name, ref]) => name === 'change' && ref === '12'), [], 'no forge read of the pull request');
     assert.equal(existsSync(fx.file), false, 'no record');
-    const waited = fx.cmd(['wait', 'launch', '--max-wait', '0']);
+    assert.deepEqual(fx.takeIn(), [], 'printed once per attempt');
+    // The next wait reads the same folder on each pass, and the refusal ends none of them: it waits its whole time. Its
+    // clock steps 1 ms a read, so the wait still reaches its deadline.
+    let clock = Date.now();
+    const start = clock;
+    const pauses = [];
+    const pause = (ms) => {
+      pauses.push(ms);
+      clock += ms;
+    };
+    const waited = fx.cmd(['wait', 'launch', '--max-wait', '90'], { now: clock, clock: () => (clock += 1), pause });
     assert.equal(waited.exitCode, 0, waited.err.join('\n'));
-    assert.ok(waited.out.includes(refused), waited.out.join('\n'));
+    assert.deepEqual(waited.out, ['running ENG-1']);
+    assert.ok(pauses.length >= 2 && clock - start >= 60_000, `the wait read more than once (${pauses.length} pauses)`);
   } finally {
     // Before the fixture's own cleanup, which removes the folder.
     chmodSync(fx.drop, 0o700);

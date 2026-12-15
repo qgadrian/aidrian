@@ -34,8 +34,8 @@ This repository opts into [push first](hooks.md#push-first) and the [check-run r
 since `npm test` and the script behind it run the whole suite here too. So a session's `npm run check`, bare `npm test`,
 or bare `node scripts/run-tests.mjs` is refused while the pushed branch lacks a commit older than 5 minutes, and a `## Tests run` line that says one of them passed needs a finished run of it.
 With `env -C`, write a literal absolute path: a run in a variable's folder supports no line.
-`npm test -- <files>` runs only those files, and push first leaves it alone. Its `requires.aidrian` asks for 0.73.1, the first release whose
-config check knows the `testing` keys; an older installed plugin rejects them.
+`npm test -- <files>` runs only those files, and push first leaves it alone. Its `requires.aidrian` asks for 0.103.0, the first release whose
+config check reads a hashed `github.autoMerge.fromProjects` entry; an older installed plugin rejects the config.
 
 `npm test` and `npm run check` run the suite through `scripts/run-tests.mjs`, which runs `node --test` with its arguments
 and passes the runner's output through. After the run it prints on stderr the ten test files that took the most time,

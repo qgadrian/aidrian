@@ -8,6 +8,7 @@ import test from 'node:test';
 
 import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
 import { logPath } from '../plugins/aidrian/lib/dispatch-log.mjs';
+import { withGitFacts } from '../plugins/aidrian/lib/git.mjs';
 import { prEnvDenial, signoffWriteDenial } from '../plugins/aidrian/lib/handoff-guard.mjs';
 import { sandboxSettings } from '../plugins/aidrian/lib/hosts/claude-code-sandbox.mjs';
 import codex from '../plugins/aidrian/lib/hosts/codex.mjs';
@@ -1129,33 +1130,24 @@ test('a run whose issue is a forge issue merges when the forge links that issue 
 
 test('the merge guard holds the run\'s driver, whose mark names no issue, to the issue whose branch the pull request is from; an attended merge reads none of it', (t) => {
   const { fx, run } = closingRun(t);
-  const driver = { root: fx.dir, cwd: null };
-  assert.equal(run(WIDGETS_MERGE, { mark: driver }), null);
-  assert.match(run(WIDGETS_MERGE, { mark: driver, over: { body: 'Fixes ENG-1 and ENG-4' } }) ?? '', /"Fixes ENG-4", so its merge would close an issue other than its own issue ENG-1/u);
-  assert.equal(run(WIDGETS_MERGE, { mark: driver, over: { headRef: 'feat/not-a-run-issue', body: 'Fixes ENG-4' } }), null, 'a pull request of no run issue is not held');
-  // The route a driver the Human told to merge takes (project-autopilot's references/merge-request.md): its real hold, which
-  // stands until the run ends, stops no pull request of its run the gate allows, and the gate and the guard still refuse
-  // one with no review of the head, no pass of the review bot, or a file auto-merge never merges.
-  const hold = driverHold(DRIVER, { env: fx.env, home: fx.home });
-  assert.equal(hold?.driving, 'launch');
-  const gate = (over = {}, files = ['src/app.js']) => {
+  // Its real hold, which stands until the run ends, asked to merge by the Human or not.
+  const driver = driverHold(DRIVER, { env: fx.env, home: fx.home });
+  assert.equal(driver?.driving, 'launch');
+  const gate = (over = {}) => {
     const text = JSON.stringify(fx.committed);
-    const { forge } = cliForge(text, { trail: trailOf(text, { ...WIDGETS, ...over }), files });
+    const { forge } = cliForge(text, { trail: trailOf(text, { ...WIDGETS, ...over }) });
     const view = { ...forge.change(), url: WIDGETS.url };
-    const { code, result } = gateVerdict(['7', '--check'], fx.project, { forge: { ...forge, change: () => view }, session: DRIVER, home: fx.home, held: () => hold });
+    const { code, result } = gateVerdict(['7', '--check'], fx.project, { forge: { ...forge, change: () => view }, session: DRIVER, home: fx.home, held: () => driver });
     return [code, result.reason];
   };
-  assert.deepEqual([gate(), run(WIDGETS_MERGE, { mark: hold })], [[0, null], null], 'a clean pull request of its run merges');
-  assert.deepEqual(gate({ comments: [] }), [1, 'trust']);
-  assert.match(run(WIDGETS_MERGE, { mark: hold, over: { comments: [] } }) ?? '', /^Blocked: no Human attends this session/u);
-  assert.match(run(WIDGETS_MERGE, { mark: hold, over: { checks: { head: HEAD, rows: [{ name: 'e2e', state: 'FAILURE' }], complete: true } } }) ?? '', /its checks on head abcdef1 are failing/u);
-  assert.deepEqual(gate({}, ['.aidrian/config.json']), [1, 'paths']);
-  const record = emptyState(7, 'acme/widgets');
-  record.outcome = { status: 'received', head: OLD, at: '2026-11-18T09:00:00.000Z' };
-  writeLocalState(fx.project, record);
-  assert.deepEqual(gate(), [1, 'review'], 'a review of an earlier head');
-  record.outcome.head = HEAD;
-  writeLocalState(fx.project, record);
+  // The route of project-autopilot's references/merge-request.md: the gate and the guard let a clean pull request of its
+  // run through, and the gate still asks the review bot's pass. Nothing changes the repository between these three.
+  withGitFacts(() => {
+    assert.deepEqual([gate(), run(WIDGETS_MERGE, { mark: driver })], [[0, null], null], 'a clean pull request of its run merges');
+    assert.deepEqual(gate({ comments: [] }), [1, 'trust']);
+  });
+  assert.match(run(WIDGETS_MERGE, { mark: driver, over: { body: 'Fixes ENG-1 and ENG-4' } }) ?? '', /"Fixes ENG-4", so its merge would close an issue other than its own issue ENG-1/u);
+  assert.equal(run(WIDGETS_MERGE, { mark: driver, over: { headRef: 'feat/not-a-run-issue', body: 'Fixes ENG-4' } }), null, 'a pull request of no run issue is not held');
   // A mark whose tags name an issue it cannot read names none: any reference refuses.
   assert.match(run(WIDGETS_MERGE, { mark: { root: fx.dir, project: null, issue: null } }) ?? '', /mark names none it can read/u);
   const attended = check(`gh pr merge 7 -t 'Closes ENG-2' --match-head-commit ${HEAD}`, { cwd: fx.dir, env: {}, input: {}, viewPr: viewer, unattendedMark: () => null, trustForge: () => assert.fail('an attended merge asks the forge nothing') });

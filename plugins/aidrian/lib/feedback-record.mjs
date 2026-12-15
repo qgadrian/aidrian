@@ -32,18 +32,15 @@ const sameDecision = (entry, kept) => DECISION_FIELDS.every((field) => (entry?.[
 // the record's `read_via` while its last read is one. The record's `handed` lists the hand-overs the gate took in, oldest
 // first, each { line, receipt }: what it printed, and the receipt it gives the session.
 export const HANDED = 'hand-over';
-// The most hand-overs a record lists, the oldest dropped past it: each is a whole product read, so no attempt gives as many.
-export const HANDED_KEPT = 200;
+// The most hand-overs a record lists: past it the gate takes no more in, so it never loses one that could come again.
+export const HANDED_MOST = 200;
 
 // The hand-over `id` (feedback-handover.mjs handOverId) that `record` lists as applied, { line, receipt }, or undefined.
-export const appliedHandOver = (record, id) => record?.handed?.find(({ receipt }) => receipt.hand_over === id);
+export const appliedHandOver = (record, id) => record?.handed.find(({ receipt }) => receipt.hand_over === id);
 
-// The head what hand-overs gave `record` counts at for the pull request `pr`, { head, base }, or null: `pr`'s, while the
-// last one's read is of that head against that base branch. So a push, or a new base, owes a new read.
-export function handedHead(record, { head, base }) {
-  const receipt = record?.handed?.at(-1)?.receipt;
-  return receipt?.head === head && receipt.base === base ? head : null;
-}
+// Whether what hand-overs gave `record` counts for the pull request `pr`, { head, base }: only while the last one's read
+// is of that head against that base branch. So a push, or a new base, owes a new read, which settles it again.
+export const handedStands = (record, { head, base }) => record?.handed.at(-1)?.receipt.head === head && record.handed.at(-1).receipt.base === base;
 
 // The verdict that holds this item's decision back, or null: audits `held`, and also one whose settle is no answer the
 // Human gave on this item. A settle with no time, or none that can be read, still holds. On an item `record` adopted with
@@ -78,14 +75,14 @@ const confirmedElsewhere = ({ rechecked, head }) => rechecked?.status === 'confi
 // a `by: product-manager` decision counts as the Human's would, but where a held verdict waits for the Human's own word;
 // with anything else, it counts as a session's. On a defect, the product manager's verdict counts only as fix-now or a
 // defer with a reason: any other decision on a defect stays the Human's. A decision or re-check a hand-over wrote
-// (HANDED) counts only with `product-manager`, so with the opt-in off no session data answers an item, and only with
-// `handed`, the caller's handedHead: a decision while there is one, and a re-check only when it was made at that head.
-export function itemState(item, entry, { decidedBy = 'human', handed = null } = {}) {
+// (HANDED) counts only with `product-manager`, so the opt-in off lets no session data answer, and with `handed` (handedStands).
+export function itemState(item, entry, { decidedBy = 'human', handed = false } = {}) {
   const decision = entry?.decision;
   if (!FINAL.includes(decision)) return 'unanswered';
   if (isObject(item.unasked_decision) && sameDecision(entry, item.unasked_decision)) return 'unanswered';
   const manager = decidedBy === PRODUCT_MANAGER;
-  if (entry.via === HANDED && !(manager && handed)) return 'unanswered';
+  const counts = ({ via }) => via !== HANDED || (manager && handed);
+  if (!counts(entry)) return 'unanswered';
   const human = entry.by === 'human' || (manager && entry.by === PRODUCT_MANAGER);
   if (entry.by !== 'human' && !openDecisions(item, entry).includes(decision)) return 'unanswered';
   if (item.kind === 'minor') {
@@ -95,7 +92,6 @@ export function itemState(item, entry, { decidedBy = 'human', handed = null } = 
   if (item.kind === 'choice' ? !human : decision !== 'fix-now' && !human) return 'unanswered';
   const reasonedDefer = decision === 'defer' && Boolean(entry.reason?.trim());
   if (item.kind === 'defect' && entry.by === PRODUCT_MANAGER && decision !== 'fix-now' && !reasonedDefer) return 'unanswered';
-  const counts = ({ via, head }) => via !== HANDED || (manager && head === handed);
   return decision === 'fix-now' && !(confirmedElsewhere(item) && counts(item.rechecked)) ? 'not_rechecked' : 'answered';
 }
 
@@ -164,6 +160,7 @@ const itemProblem = (item) => {
 
 // The record at `file` for this pull request, or null when there is none or its repo, pr, or version does not match,
 // which reads as not run. One that cannot be parsed, or whose items cannot be read, throws: never replaced, never clear.
+// Its `handed` is always a list, empty for one that is none, so no record stops the gate's look through them all.
 export function readRecord(file, { repo, number }) {
   let text;
   try {
@@ -182,6 +179,7 @@ export function readRecord(file, { repo, number }) {
   if (!Array.isArray(value.items)) throw new Error(`${file}: items is not a list`);
   const problem = value.items.map(itemProblem).find(Boolean);
   if (problem) throw new Error(`${file}: ${problem}`);
+  value.handed = Array.isArray(value.handed) ? value.handed.filter((each) => isObject(each?.receipt)) : [];
   return value;
 }
 

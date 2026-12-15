@@ -10,7 +10,7 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, wr
 import path from 'node:path';
 import test from 'node:test';
 
-import { HANDED_KEPT, handedHead, itemState, recordPath } from '../plugins/aidrian/lib/feedback-record.mjs';
+import { HANDED_MOST, handedStands, itemState, recordPath } from '../plugins/aidrian/lib/feedback-record.mjs';
 import { FEEDBACK_DROP, FEEDBACK_RECEIPT } from '../plugins/aidrian/lib/feedback-handover.mjs';
 import { ingestFeedback } from '../plugins/aidrian/lib/project-feedback.mjs';
 import { recordIssue, runFixture } from './project-start-fixture.mjs';
@@ -135,12 +135,21 @@ test('a hand-over drops no owed item and lowers no kind, and one the record list
   };
   fx.takeIn();
   assert.deepEqual(fx.record(), kept);
-  // The list is bounded, the oldest dropped.
-  writeFileSync(fx.file, JSON.stringify({ ...kept, handed: Array.from({ length: HANDED_KEPT }, (_, index) => ({ line: `${index}`, receipt: { hand_over: `${index}` } })) }));
+  // At the most the record lists, a new one is refused with the way out, so none it lists is lost.
+  const full = { ...kept, handed: Array.from({ length: HANDED_MOST }, (_, index) => ({ line: `${index}`, receipt: { hand_over: `${index}` } })) };
+  writeFileSync(fx.file, JSON.stringify(full));
   fx.hand({ none_found: true });
-  fx.takeIn();
-  const { handed } = fx.record();
-  assert.deepEqual([handed.length, handed[0].line, handed.at(-1).receipt.head], [HANDED_KEPT, '1', HEAD]);
+  const why = 'the record cannot be written (it holds 200 hand-overs, the most it takes, so a person records the feedback of #12, in a session they attend)';
+  assert.deepEqual([fx.takeIn(), fx.record(), fx.receipt()], [[`feedback ENG-1 refused: ${why}`], full, { taken: false, why }]);
+  // A `handed` that is no list, here or in another pull request's record, reads as none.
+  const other = recordPath(fx.state, 'acme/widgets', 13);
+  mkdirSync(path.dirname(other), { recursive: true });
+  for (const handed of [kept.handed[0], null, [null]]) {
+    for (const [file, pr] of [[fx.file, 12], [other, 13]]) writeFileSync(file, JSON.stringify({ ...kept, pr, handed }));
+    fx.hand({ none_found: true });
+    assert.deepEqual(fx.takeIn(), ['feedback ENG-1 #12 recorded 2 items at aaaaaaa, decided by product-manager']);
+    assert.equal(fx.record().handed.length, 1);
+  }
 });
 
 test('with the opt-in on GitHub, each verdict is the product manager\'s, never the Human\'s, and never over the Human\'s answer', (t) => {
@@ -155,7 +164,7 @@ test('with the opt-in on GitHub, each verdict is the product manager\'s, never t
   ]);
   // A confirmation at the head the item was found at is no re-check.
   assert.equal(items[1].rechecked, null);
-  assert.deepEqual(items.map((item) => itemState(item, item.answer, { decidedBy: 'product-manager', handed: HEAD })), ['answered', 'not_rechecked', 'answered']);
+  assert.deepEqual(items.map((item) => itemState(item, item.answer, { decidedBy: 'product-manager', handed: true })), ['answered', 'not_rechecked', 'answered']);
   assert.deepEqual(items.map((item) => itemState(item, item.answer)), ['unanswered', 'unanswered', 'unanswered'], 'a hand-over\'s answer counts for nothing once the opt-in is off');
   // The Human answered the choice since: a later verdict leaves it.
   const record = fx.record();
@@ -184,12 +193,13 @@ test('with the opt-in, a re-check at a new head confirms a fix, and the pull req
   fx.takeIn();
   const [item] = fx.record().items;
   assert.deepEqual(item.rechecked, { status: 'confirmed', head: later, date: item.rechecked.date, by: 'product-manager', via: 'hand-over' });
-  assert.equal(itemState(item, item.answer, { decidedBy: 'product-manager', handed: later }), 'answered');
+  assert.equal(itemState(item, item.answer, { decidedBy: 'product-manager', handed: true }), 'answered');
   // All of it counts for that head and base alone: not after a push, nor on another base branch.
-  assert.deepEqual([{ head: later, base: 'main' }, { head: 'e'.repeat(40), base: 'main' }, { head: later, base: 'release' }].map((pr) => handedHead(fx.record(), pr)), [later, null, null]);
-  assert.equal(itemState(item, item.answer, { decidedBy: 'product-manager', handed: 'e'.repeat(40) }), 'not_rechecked', 'a confirmation is of its own head');
+  assert.deepEqual([{ head: later, base: 'main' }, { head: 'e'.repeat(40), base: 'main' }, { head: later, base: 'release' }].map((pr) => handedStands(fx.record(), pr)), [true, false, false]);
   assert.equal(itemState(item, item.answer, { decidedBy: 'product-manager' }), 'unanswered');
   assert.equal(itemState(item, item.answer), 'unanswered');
+  const humans = { ...item.answer, by: 'human', via: undefined };
+  assert.deepEqual([{ handed: true }, { decidedBy: 'product-manager' }].map((more) => itemState(item, humans, more)), ['not_rechecked', 'not_rechecked'], 'nor does its re-check of the Human\'s own fix-now');
 });
 
 test('the gate refuses a hand-over of another pull request, attempt, or shape, and records nothing', (t) => {

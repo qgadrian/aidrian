@@ -1708,18 +1708,20 @@ test('with decidedBy product-manager on GitHub, the product manager\'s verdicts 
   const done = status(t, r, at(LATER), ISSUE);
   assert.deepEqual([done.code, done.json.reason], [0, 'nothing_open'], done.err.join('\n'));
   assert.equal(issueHold(r, at(LATER)), null);
-  // A push, and a new read that says nothing of the fix: its confirmation was of the earlier head, so it is owed again.
-  // A read that finds the same gap again drops it too, at that head and at the next.
+  // A confirmation is of the read that gave it: a new read that leaves it out owes it again, at that head, after a push, or
+  // after a retarget at the same head, and one that finds the same gap again drops it too.
   const THIRD = 'c'.repeat(40);
-  const fourth = { rechecks: [{ id: 'PF2', outcome: 'confirmed' }] };
-  const owedAt = (head) => [status(t, r, at(head), ISSUE).json.owed.map(({ id, state }) => [id, state]), stands(at(head)).map(([state]) => state)];
-  const OWED = [[['PF2', 'not_rechecked']], ['answered', 'not_rechecked', 'answered']];
-  handed(r, { none_found: true }, { decidedBy: 'product-manager', head: THIRD });
-  assert.deepEqual(owedAt(THIRD), OWED);
-  handed(r, { none_found: true, ...fourth }, { decidedBy: 'product-manager', head: THIRD });
-  assert.deepEqual(owedAt(THIRD), [[], ['answered', 'answered', 'answered']]);
-  handed(r, { items: [read.items[1]], ...fourth }, { decidedBy: 'product-manager', head: THIRD });
-  assert.deepEqual([owedAt(THIRD), recordOf(r).items[1].rechecked], [OWED, null]);
+  const confirms = { rechecks: [{ id: 'PF2', outcome: 'confirmed' }] };
+  const released = { ...at(LATER), view: { headRefOid: LATER, baseRefName: 'release' }, files: { ...DECIDING, [BASE_FILE]: DECIDING[MAIN_FILE] } };
+  const owedIn = (options) => [status(t, r, options, ISSUE).json.owed.map(({ id, state }) => [id, state]), stands(options).map(([state]) => state)];
+  for (const [where, options] of [[{ head: LATER }, at(LATER)], [{ head: LATER, base: 'release' }, released], [{ head: THIRD }, at(THIRD)]]) {
+    handed(r, { none_found: true }, { decidedBy: 'product-manager', ...where });
+    assert.deepEqual([owedIn(options), recordOf(r).items[1].rechecked], [[[['PF2', 'not_rechecked']], ['answered', 'not_rechecked', 'answered']], null]);
+    handed(r, { none_found: true, ...confirms }, { decidedBy: 'product-manager', ...where });
+    assert.deepEqual(owedIn(options), [[], ['answered', 'answered', 'answered']]);
+  }
+  handed(r, { items: [read.items[1]], ...confirms }, { decidedBy: 'product-manager', head: THIRD });
+  assert.deepEqual(owedIn(at(THIRD))[0], [['PF2', 'not_rechecked']]);
   // A push after that owes it all again, in status, the hold, and items alike: verdicts and confirmations too.
   const pushed = at('d'.repeat(40));
   assert.equal(status(t, r, pushed, ISSUE).json.reason, 'stale_read');
@@ -1849,6 +1851,15 @@ test('in an issue session, record hands the read over in the drop folder, writes
     unread(NOT_WRITTEN, '--diff', file);
   }
   unread(NOT_WRITTEN, '--diff', path.join(r.drop, 'none.patch'));
+  // The same bytes under the same name through a linked folder, and where `..` after a link lands outside the drop folder.
+  mkdirSync(path.join(path.dirname(outside), 'sub'));
+  symlinkSync(path.dirname(outside), path.join(r.drop, 'linked'));
+  symlinkSync(path.join(path.dirname(outside), 'sub'), path.join(r.drop, 'sub'));
+  for (const way of ['linked', 'sub/..']) {
+    const file = `${r.drop}/${way}/${path.basename(diff)}`;
+    assert.equal(readFileSync(file, 'utf8'), whole);
+    unread(NOT_WRITTEN, '--diff', file);
+  }
   // Its own name over a link to the same bytes, and over an edited patch.
   rmSync(diff);
   symlinkSync(outside, diff);

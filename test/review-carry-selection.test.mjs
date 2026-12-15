@@ -100,6 +100,7 @@ test('a carried ruling answers the violated verdicts it was made on alone, besid
   const own = { head, covered: null };
   assert.deepEqual(open({ more: own }), [], 'a ruling of this very head');
   assert.deepEqual(open({ more: own, a: { ...violated, recording: 'b'.repeat(16) } }), ['unspecified'], 'its verdict recorded again after the ruling, or while it was written');
+  for (const useless of [[], 'e'.repeat(64)]) assert.deepEqual(open({ more: { ...own, answers: useless } }), ['unspecified'], 'a copy that withheld an id, or a digest');
   assert.deepEqual(open({ more: { ...own, answers: undefined } }), [], 'one an older release wrote on this head');
   const old = { ...violated, recording: undefined };
   assert.deepEqual(open({ a: old }), ['unspecified'], 'a result an older release recorded');

@@ -563,7 +563,7 @@ function absorb(base, other) {
 // `removed` names the posts this write deleted or found gone (delete.mjs removedPosts), which that merge never maps again.
 // `decide(taken)`, when given, runs after that merge and before the record is written, with the ids of the passes it
 // took and `extensions` when it took the file's extension checks, so the review step sets its outcome from the very read
-// the write merged (run.mjs settle).
+// the write merged (run.mjs settle), and an overrule is refused on it (record.mjs recordOverrule): a throw writes nothing.
 // One call reads each folder's roots, prefix, and remote URLs once (lib/git.mjs withGitFacts), or as the open call does.
 export function writeLocalState(project, state, options) {
   return withGitFacts(() => writeState(project, state, options));
@@ -607,7 +607,7 @@ function sinceRead(state, disk, read) {
 // finding index entry `state` lacks, such as one an `attest` minted; what `disk` closed, marked, or mapped in the index
 // (mergeIndex); and the higher id counter and revision, so the next write is past both. The extension checks are the
 // one exception, when the file's are not the ones `state` was read with (none, for a state no reader returned, such as
-// a new record's). The review step's write, the one that passes `decide`, keeps the file's whole, a judge's verdict or
+// a new record's). A write that passes `decide`, the review step's or an overrule's, keeps the file's whole, a judge's verdict or
 // the Human's answer over the step's change, and `extensions` is among the ids taken, so the step saves the retry and
 // its next step reads the checks again. Any other write keeps them too when it did not change them itself, as an
 // attest; one that did, such as `aidrian pr extend` recording a verdict, throws (extensionsConflict) before it changes

@@ -561,19 +561,21 @@ the flow covers asks nobody again. An `--accept` never carries. The overrule car
 - the base branch did not change how the project is reviewed either, from where the ruled head forked to its tip.
 
 When the step records a dispute, it saves on its `disputes.items[]` entry what a ruling on it rests on: `answers`, the
-ids of the results that answer `violated`, and `covered`, the files the flow covers on that head. Each result gets a
-random id, `recording`, when a reviewer's answer is recorded: a reused result keeps it, an answer recorded again gets
-a new one, and the step gives one to a result an older release recorded, before it lists the dispute. `covered` is `null` when the review ran under a `planCommand`, which may add files to any flow, or
-judged a merge's own changes alone. The ruling keeps both. One with no `covered` list or no `answers`, as an
-older release wrote, carries nothing, and neither does one past a change that cannot be read. `--overrule` refuses when
-a `violated` verdict it would answer was recorded again since the dispute, even in the same words: run the review again,
-then settle what it prints.
+ids of every result on record that answers `violated`, and `covered`, the files the flow covers on that head. Each result
+gets a random id, `recording`, when a reviewer's answer is recorded: a reused result keeps it, an answer recorded again
+gets a new one, and the step gives one to a result an older release recorded, before it lists the dispute. `covered` is
+`null` when the review ran under a `planCommand`, which may add files to any flow, or judged a merge's own changes alone.
+The ruling keeps both. One with no `covered` list carries nothing, and neither does one past a change that cannot be read.
 
-An overrule counts, on its own head and on one it carries to, only while the `violated` verdicts counted there are the
-recordings it answered. One more, or one a reviewer records again at any time, even in the same words, is a verdict nobody
-ruled on: the invariant is disputed again at the next step, which prints its `--overrule` command. An overrule an older
-release wrote, with no `answers`, counts on its own head alone, whatever is recorded there. While a carried overrule stands,
-`--overrule` on the new head is refused, the judge's too: nothing is left to settle.
+An overrule counts, on its own head and on one it carries to, only while the `violated` results on record are the ones in
+its `answers`. One more, one less, or one a reviewer records again at any time, even in the same words, and nobody ruled
+on what is there: the invariant is disputed again at the next step, which prints its `--overrule` command. A `violated`
+result that waits to run again counts as well, so its new answer can ask once more. Until that step, `--overrule`, its
+`--check`, and `--last` make the same comparison and refuse. `--overrule` makes it on the record merged with any answer
+recorded while the command ran. An overrule or a dispute an older release wrote has no `answers`: it counts on its own
+head alone, whatever is recorded there. An empty list, or anything but a list, answers nothing.
+
+While a carried overrule stands, `--overrule` on the new head is refused, the judge's too: nothing is left to settle.
 A pass with a file list, as an agent's on the flow, keeps its verdict
 past a push that touches none of those files; the independent model and a pass over the whole change run again on every
 push. As on the ruled head, the invariant passes only on another reviewer's valid evidence, never on the ruling alone.
@@ -590,8 +592,9 @@ the merge did not touch, and an overrule counts there only by the rule above. A 
 acceptances carries its finished review as before, so nobody accepts again. Once the carry stops, an acceptance, the
 Human's too, holds for its own head only, so its invariant waits for a new one on the merge head.
 
-A machine that adopts the [posted copy](#the-posted-copy) of a private pull request carries the same rulings. `answers`
-and `covered` are each posted whole or not at all, and a copy that is not private holds neither: no machine builds on it.
+A machine that adopts the [posted copy](#the-posted-copy) of a private pull request carries the same rulings. `covered`
+is posted whole or not at all, and `answers` whole or as an empty list. A copy that is not private holds no `covered` and
+an empty `answers`: no machine builds on it.
 A `recording` id says nothing of the verdict's text, so it posts where a reason is withheld.
 
 ## Visual review

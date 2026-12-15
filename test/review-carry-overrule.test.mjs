@@ -4,6 +4,7 @@ import test from 'node:test';
 
 import { reviewProblem } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { lastSignoff } from '../plugins/aidrian/lib/review-gate.mjs';
+import { answersFor } from '../plugins/aidrian/lib/review/flows.mjs';
 import { recordFindings } from '../plugins/aidrian/lib/review/findings.mjs';
 import { postedCopy } from '../plugins/aidrian/lib/review/publish.mjs';
 import { recordOverrule, recordPass } from '../plugins/aidrian/lib/review/run.mjs';
@@ -19,8 +20,8 @@ test('an overrule carries over a push that touches nothing the flow covers, and 
   const flows = { booking: { files: ['src/booking/**'], require: AGENTS } };
   const r = repo(t, { baseConfig: { version: 1, github: { maxReviewRounds: 5 }, review: { flows } }, change: (write) => write('src/booking/a.js', '1\n') });
   const first = await r.step({ exec: engine('holds') });
-  const attest = (pass) => {
-    const verdictsText = pass.agent === 'security-engineer' ? JSON.stringify([answer('violated')]) : holdsAll(pass, 'src/booking/a.js:1');
+  const attest = (pass, violated = pass.agent === 'security-engineer') => {
+    const verdictsText = violated ? JSON.stringify([answer('violated')]) : holdsAll(pass, 'src/booking/a.js:1');
     recordPass(r.project, { pr: 7, repo: 'o/r', pass: pass.pass, head: first.head, reviewer: pass.agent, findings: 0, fixed: 0, verdictsText });
   };
   for (const pass of first.dispatch) attest(pass);
@@ -30,10 +31,27 @@ test('an overrule carries over a push that touches nothing the flow covers, and 
   writeLocalState(r.project, older);
   const disputed = await r.step({ exec: engine('holds') });
   assert.deepEqual([disputed.status, disputed.flows?.[0].disputed], ['fix_required', ['unspecified']]);
-  const overrule = (head, by = 'Tester') => recordOverrule(r.project, { pr: 7, repo: 'o/r', flow: 'booking', invariant: 'unspecified', head, by, reason: 'the lock is taken by the caller' });
-  const violator = first.dispatch.find((pass) => pass.agent === 'security-engineer');
-  attest(violator);
-  for (const by of ['Tester', 'judge:critic']) assert.throws(() => overrule(first.head, by), /a violated verdict on invariant unspecified of flow booking was recorded again since the review/u, 'the same words recorded again need a fresh dispute');
+  const overrule = (head, by = 'Tester', more = {}) => recordOverrule(r.project, { pr: 7, repo: 'o/r', flow: 'booking', invariant: 'unspecified', head, by, reason: 'the lock is taken by the caller', ...more });
+  const [violator, other] = ['security-engineer', 'code-reviewer'].map((agent) => first.dispatch.find((pass) => pass.agent === agent));
+  const stale = /the violated verdicts on invariant unspecified of flow booking are not the ones the review of [0-9a-f]{7} of o\/r#7 listed: run/u;
+  attest(other, true);
+  assert.throws(() => overrule(first.head, 'Tester', { dryRun: true }), stale, 'every listed verdict stands, beside one the dispute never listed');
+  attest(other);
+  const hashed = readLocalState(r.project, 7);
+  assert.match(hashed.disputes.items[0].answers.join(), /^[0-9a-f]{16}$/u, 'the older result has an id');
+  hashed.disputes.items[0].answers = 'e'.repeat(64);
+  assert.equal(answersFor(hashed, hashed.disputes.items[0], true), false, 'a digest an earlier build saved answers nothing');
+  overrule(first.head, 'Tester', { dryRun: true });
+  // An attest that lands between the command's read and its write, with the same words.
+  let landed = false;
+  const landing = Object.assign(new String('the caller locks'), { toString: () => {
+    if (!landed) attest(violator);
+    landed = true;
+    return 'the caller locks';
+  } });
+  assert.throws(() => overrule(first.head, 'Tester', { reason: landing }), stale, 'judged on the merged record');
+  assert.equal(readLocalState(r.project, 7).overrulings, undefined, 'nothing is written');
+  assert.throws(() => overrule(first.head, 'judge:critic'), stale, 'the same words recorded again need a fresh dispute');
   await r.step({ exec: engine('holds') });
   overrule(first.head);
 
@@ -44,7 +62,7 @@ test('an overrule carries over a push that touches nothing the flow covers, and 
   const state = readLocalState(r.project, 7);
   assert.deepEqual(state.disputes, { head: pushed, items: [{ flow: 'booking', invariant: 'unspecified', carried_from: first.head }] });
   assert.deepEqual(state.overrulings.map((each) => each.head), [first.head], 'the ruling itself stays on the head it was made on');
-  for (const by of ['Tester', 'judge:critic']) assert.throws(() => overrule(pushed, by), new RegExp(`already stands on ${pushed.slice(0, 7)} of o/r#7: it carried from ${first.head.slice(0, 7)}`, 'u'), `nothing is left for ${by} to settle`);
+  assert.throws(() => overrule(pushed, 'judge:critic'), new RegExp(`already stands on ${pushed.slice(0, 7)} of o/r#7: it carried from ${first.head.slice(0, 7)}`, 'u'), 'nothing is left to settle, for a judge either');
   assert.ok(summaryOf(r).includes(`- the overrule of booking/unspecified on \`${first.head.slice(0, 7)}\` carries to head \`${pushed.slice(0, 7)}\`: the change since touches nothing the flow covers`), summaryOf(r));
   assert.equal(reviewProblem(state, pushed), null, 'auto-merge reads the finished review, as it does with a ruling on its own head');
 
@@ -62,21 +80,30 @@ test('--last takes a dispute a carried ruling settles, and the posted record kee
   const basis = { answers: ['c'.repeat(16), 'd'.repeat(16)], covered: ['src/a.js', 'src/b.js'] };
   const state = (items) => ({ signoffable: { head, flows: ['booking'] }, outcome: { status: 'human_required', head }, disputes: { head, items } });
   assert.throws(() => lastSignoff(state([item]), { pr: 7, repo: 'o/r', head }), /has a disputed invariant/u);
-  assert.deepEqual(lastSignoff(state([{ ...item, carried_from: from }]), { pr: 7, repo: 'o/r', head }), { flow: 'booking', head });
-  const ruledOn = (answers) => ({ ...state([{ ...item, ...basis }]), overrulings: [{ ...item, head, answers }] });
-  assert.deepEqual(lastSignoff(ruledOn(basis.answers), { pr: 7, repo: 'o/r', head }), { flow: 'booking', head });
-  assert.throws(() => lastSignoff(ruledOn(['f'.repeat(16)]), { pr: 7, repo: 'o/r', head }), /has a disputed invariant/u, 'a ruling on verdicts replaced since');
+  // The ruling of `on` answered `basis`, and the record now holds the violated results `now`.
+  const last = (on, now = basis.answers, ruling = basis) => lastSignoff({
+    ...state([{ ...item, ...(on === head ? basis : { carried_from: on }) }]), overrulings: [{ ...item, head: on, ...ruling }],
+    passes: Object.fromEntries(now.map((recording, i) => [i, { recording, verdicts: [answer('violated')] }])),
+  }, { pr: 7, repo: 'o/r', head });
+  for (const on of [head, from]) {
+    assert.deepEqual(last(on, basis.answers.toReversed()), { flow: 'booking', head });
+    assert.throws(() => last(on, ['c'.repeat(16), 'f'.repeat(16)]), /has a disputed invariant/u, 'a verdict recorded again since the review');
+    assert.throws(() => last(on, [...basis.answers, 'f'.repeat(16)]), /has a disputed invariant/u, 'one more since');
+  }
+  assert.deepEqual(last(head, basis.answers, {}), { flow: 'booking', head }, 'a ruling an older release wrote, on its own head');
+  assert.throws(() => last(from, basis.answers, {}), /has a disputed invariant/u);
   const note = { version: 1, revision: 1, pr: 7, repo: 'o/r', planNote: { head, passes: {}, pairs: [item] } };
   const record = { ...note, ...state([{ ...item, carried_from: from }, { ...item, ...basis }]), overrulings: [{ ...item, head: from, ...basis }] };
   const posted = (visibility, checker) => postedCopy(record, { reading: { visibility, inside: true }, names: [], ...(checker ? { checker } : {}) });
   const open = posted('PUBLIC', { allows: () => true });
-  assert.deepEqual([open.copy.disputes.items, open.copy.overrulings, open.withheld], [[{ ...item, carried_from: from }, item], [{ ...item, head: from }], 0], 'no file list and no result id on a public copy');
+  assert.deepEqual([open.copy.disputes.items, open.copy.overrulings, open.withheld], [[{ ...item, carried_from: from }, { ...item, answers: [] }], [{ ...item, head: from, answers: [] }], 0], 'no file list and no result id on a public copy');
   assert.deepEqual(posted('PRIVATE', { allows: () => true }).copy.overrulings, record.overrulings);
   const digest = { ...item, answers: 'e'.repeat(64) };
   const { copy } = postedCopy({ ...note, ...state([digest]), overrulings: [digest] }, { reading: { visibility: 'PRIVATE', inside: true }, names: [], checker: { allows: () => true } });
-  assert.deepEqual([copy.disputes.items, copy.overrulings], [[item], [item]], 'no digest of a verdict, only a list of ids');
+  assert.deepEqual([copy.disputes.items, copy.overrulings], [[{ ...item, answers: [] }], [{ ...item, answers: [] }]], 'no digest of a verdict, and no ruling that reads as an older release`s');
   assert.deepEqual(posted('PRIVATE', { allows: (text) => text !== 'src/b.js' }).copy.overrulings, [{ ...item, head: from, answers: basis.answers }], 'a list with a file withheld is left out whole');
-  assert.deepEqual(posted('PRIVATE', { allows: (text) => text !== basis.answers[1] }).copy.overrulings, [{ ...item, head: from, covered: basis.covered }], 'and one with a result withheld');
+  const cut = posted('PRIVATE', { allows: (text) => text !== basis.answers[1] }).copy;
+  assert.deepEqual([cut.disputes.items[1], cut.overrulings], [{ ...item, ...basis, answers: [] }, [{ ...item, head: from, ...basis, answers: [] }]], 'an id withheld leaves an empty list');
 });
 
 test('each recording of a result gets its own id, and a result read again keeps it', () => {

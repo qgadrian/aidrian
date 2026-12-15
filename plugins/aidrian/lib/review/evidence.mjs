@@ -2,7 +2,7 @@
 // overrulings, and acceptances, and the approvals outside the tool. lib/review/step.mjs builds these for its step.
 
 import { changedFiles, diffLines, isAncestor, mergeBase } from './diff.mjs';
-import { citationProblem, flowState, sameRecordings, textOf, violatedIn } from './flows.mjs';
+import { answersFor, citationProblem, flowState, textOf, violatedRecordings } from './flows.mjs';
 import { approvalsSwitch, hasApprovers, isJudgeRuling, readApprovals, settleSwitch } from './approvals.mjs';
 import { contentFlows } from './content.mjs';
 import { touchedCitations } from './cited.mjs';
@@ -92,13 +92,10 @@ export function evidenceOf(s) {
   const settle = settleSwitch(review, project, () => viewSolo(project, s.info, { forge }));
   const stands = (each) => !isJudgeRuling(each) || (settle.on && each.flow !== HARNESS_FLOW);
   // The overrules that count on this head, its own and those that carry here (carriedRulingsOf): a violated verdict another
-  // reviewer disputes with evidence. Each answers the violated verdicts it was made on, and no other: with one more, one
-  // less, or one recorded again since, nobody ruled on these, so the invariant is open again. Only one of this head with
-  // no `answers`, as an older release wrote, counts by its head alone.
-  const violatedNow = (flowId, invariant) => violatedIn(passes.map(resultFor), flowId, invariant);
+  // reviewer disputes with evidence. Each answers the violated verdicts it was made on, and no other (flows.mjs answersFor).
   const ownHead = (each) => sameCommit(each.head, head);
   const rulingsOn = (flowId) => [...carriedRulings, ...(state.overrulings ?? []).filter(ownHead)]
-    .filter((each) => each.flow === flowId && stands(each) && ((ownHead(each) && !each.answers) || sameRecordings(each.answers, violatedNow(flowId, each.invariant))));
+    .filter((each) => each.flow === flowId && stands(each) && answersFor(state, each, ownHead(each)));
   const overruledOn = (flowId) => new Set(rulingsOn(flowId).map((each) => each.invariant));
   // The disputes of a flow on this head. One a carried ruling settles names its head. Any other holds what a ruling on it
   // rests on: `answers`, the ids of the results that answer violated, and `covered`, the files the flow covers, null where this
@@ -108,7 +105,7 @@ export function evidenceOf(s) {
     const covered = review.planCommand || s.scope || !flow.files?.length ? null : flow.files;
     return flowStatus(flow).disputed.map((invariant) => {
       const ruling = rulings.findLast((each) => each.invariant === invariant);
-      return { flow: flow.id, invariant, ...(ruling && !ownHead(ruling) ? { carried_from: ruling.head } : { answers: violatedNow(flow.id, invariant), covered }) };
+      return { flow: flow.id, invariant, ...(ruling && !ownHead(ruling) ? { carried_from: ruling.head } : { answers: violatedRecordings(state, flow.id, invariant), covered }) };
     });
   };
   // Evidence outside the tool (lib/review/approvals.mjs): a named approver's review of this head, read once per step,

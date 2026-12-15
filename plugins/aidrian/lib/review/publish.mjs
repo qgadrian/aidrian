@@ -475,18 +475,18 @@ function privateCopy(value, checker, counter) {
     if (MARKS.has(key)) continue;
     let kept = keyAllowed(key, checker) ? privateCopy(each, checker, counter) : undefined;
     // A slice's report to the cross pass is posted whole or not at all: one with a string withheld is left out, so
-    // the machine that builds on the copy knows it lacks it (fillWithheld) and runs the slice again. So are the two
-    // lists a ruling rests on: from part of one, it would carry over a verdict or a file left out.
+    // the machine that builds on the copy knows it lacks it (fillWithheld) and runs the slice again. So are the
+    // files a ruling covers: from part of the list, it would carry over a push to a file left out.
     if (REPORT_KEYS.has(key) && Array.isArray(each) && Array.isArray(kept) && kept.length < each.length) kept = undefined;
-    // Only a list of result ids: a digest of the verdicts would confirm a guess at a reason this copy withholds.
-    if (key === 'answers' && !Array.isArray(each)) kept = undefined;
+    // With an id withheld, or no list, an empty one, which answers nothing: none would read as an older release's ruling.
+    if (key === 'answers' && !(Array.isArray(each) && kept.length === each.length)) kept = [];
     if (kept === undefined) counter.n += 1;
     else out[key] = kept;
   }
   return judgeKept(value, out);
 }
 const MARKS = new Set(['adopted', 'evidenceWithheld', 'notesWithheld']);
-const REPORT_KEYS = new Set(['contracts', 'cross_notes', 'answers', 'covered']);
+const REPORT_KEYS = new Set(['contracts', 'cross_notes', 'covered']);
 
 // What marks a ruling as a judge's, not the Human's: the prefix of its `by` (lib/review/approvals.mjs JUDGE_PREFIX,
 // which test/review-publish.test.mjs holds equal). A copy that cannot post the judge's name posts the prefix alone, so
@@ -645,8 +645,8 @@ function allowlisted(state, post, counter) {
     return JUDGE.test(value) && names.reviewers.has(JUDGE.exec(value)[1]) ? value : JUDGE_RULING;
   };
   // What a ruling rests on (evidence.mjs disputesOf) stays off this copy, uncounted: no machine builds on it, and it would
-  // list files.
-  const unposted = { answers: () => undefined, covered: () => undefined };
+  // list files. The empty list answers nothing, as in a private copy.
+  const unposted = { answers: () => [], covered: () => undefined };
   const acceptance = pairEntry({ ...unposted, head: sha, at: date, by: judgeBy, kind: word(), evidence: check((value) => typeof value === 'string' && URL.test(value)) });
   const keyed = (map, keyOk) => (value) => {
     if (!isObject(value)) return drop();

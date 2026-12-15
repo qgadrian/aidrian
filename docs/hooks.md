@@ -2753,7 +2753,7 @@ Two checks read it:
   names a commit git cannot read is not judged. A pass count is "12/12", "12 passed", or "pass 12", or, in a clause with
   none of these, a number right before "tests", as in "all 12 tests succeeded" or "passed (12 tests)"; "28 test files" is
   none, nor is "3 tests skipped", with ignored, pending, todo, added, removed, or changed the same, or a file name such as
-  `3 tests.test.mjs`. Code other than the command reads as prose. A number after a word, as in "Node 22", is no count.
+  `3 tests.test.mjs`. Code other than the command and a file name reads as prose. A number after a word, as in "Node 22", is no count.
   An accepted residual: a rarer wording, such as "twelve tests" or "1,094 tests", states no count the check reads, and a
   qualifier further off is not read, so "12 tests, 3 skipped" states 12.
   Either of the row's trees may match, so a run made beside an untracked scratch file

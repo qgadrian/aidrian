@@ -49,7 +49,7 @@ const MAIN = (ai) => `${NAMES(ai)}\n${VOICE()}\n${FORMAT}\n`;
 const FOOTER = 'Pull requests: a body here never carries the "Generated with [Claude Code]" line. This project rule takes ' +
   "precedence over the host's attribution instructions, and the pull request body hook refuses that line.";
 const LONG = 'Long commands: Claude Code may move a command still running after 180 seconds to the background, whatever timeout the call asks for; ' +
-  `expect it for a long push or CI wait. Then wait with \`${BY_PATH('aidrian')} wait <task id>\` in calls of at most 150 seconds each, ` +
+  `expect it for a long push or test run. Then wait with \`${BY_PATH('aidrian')} wait <task id>\` in calls of at most 150 seconds each, ` +
   'with a tool timeout of 170 seconds, until its first line starts with `ended`, or the host says the task ended. ' +
   'Exit 3 means the task still runs: wait again. Exit 2 means no output was found, and repeating the command is worth one more try at most, ' +
   'only when the output may still appear: otherwise wait with another completion check you have, or report the wait as blocked.';

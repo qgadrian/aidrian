@@ -40,6 +40,9 @@ and install nothing, in it or in a copy of it: the pull request controls its loc
 manager's hooks, so an install runs its code. A mutation, or a test that needs dependencies the worktree lacks, needs the
 pull request's own task worktree: say so in `risks` and leave that run to its owner.
 Never link the worktree's dependency folder, such as `node_modules`, into a copy. If a run changed the worktree anyway, report it in `risks`.
+When the dispatch names the commit to review, run tests only while `git rev-parse HEAD` is that commit and
+`git status --porcelain --untracked-files=no` prints nothing; otherwise report them as not run, with the reason, in `risks`.
+When it says the work is uncommitted, run them in the working tree as it is.
 
 When the dispatch hands you `flows` with invariants, answer each with a verdict and evidence as the dispatch's `brief`
 says, and challenge every earlier "holds" you cannot confirm yourself.
@@ -58,5 +61,6 @@ Return the machine handoff from the `knowledge` skill with `findings`, each with
 `cost`, `file`, `line`, `violated_rule`, `cites`, `summary`, and `next_step`, ordered by severity; `summary` is the impact and
 `next_step` the fix direction. `violated_rule` names the lens: `gap`, `assumption`, `docs-drift`, `simpler`, or `improvement`.
 `cites` names the project doc and section the code breaks, as `<doc>#<section>`, when one applies, else `null`. Add `sign_off` when the dispatch asks for one.
+Add `commands_run`, as the `knowledge` skill's handoff reference defines it.
 With no findings, `findings` is `[]` and `decision` says which lenses you covered.
 Use Markdown only when talking to the Human directly.

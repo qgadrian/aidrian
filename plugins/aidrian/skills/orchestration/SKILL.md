@@ -35,8 +35,9 @@ Never put a second agent on work the first may still be doing.
 An idle notice is not a result: before you act on one, check the branch and pull request yourself,
 with `git ls-remote --heads origin <branch>` and `gh pr view <n>`, and read its handoff file. A replayed handoff is stale.
 An agent that ends its turn while a command or agent it started in the background still runs goes idle, and nothing wakes it.
-So every brief to an agent that pushes, waits on CI, or starts a reviewer says to wait in the foreground:
-start a long push or CI wait, wait for it before the turn ends when the host moves it to the background, and run the reviewer in the foreground.
+So every brief says to wait in the foreground for a push, test run, or reviewer, also once the host moves it to the background,
+and, after a push, to confirm the remote has the commit and return.
+You wait on CI, in the foreground where no background wait wakes you.
 
 **Briefs.** Read `references/briefs.md` before the first brief, before a retraction, and before several pull
 requests land: the handoff file, decisions on record, pushes, logs, and landing order.

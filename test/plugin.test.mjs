@@ -1668,18 +1668,42 @@ test('every agent that returns findings asks for cites, the written rule a findi
   assert.match(read('skills/knowledge/references/handoff.md'), /`violated_rule` \(the rule or lens the finding names, a label no table reads\), `cites`/u);
 });
 
-test('every agent that pushes, and the orchestration skill, says to wait in the foreground for what it starts', () => {
+test('every agent that pushes, and the orchestration skill, says to wait in the foreground for what it starts, and leaves CI to the sender', () => {
   // A subagent that ends its turn with a background push or reviewer running goes idle, and nothing wakes it.
   const read = (rel) => readFileSync(path.join(PLUGIN, rel), 'utf8').replace(/\s+/g, ' ');
   for (const rel of ['agents-src/build/backend-developer.md', 'agents-src/build/frontend-developer.md', 'agents-src/harness/harness-mechanic.md']) {
     const text = read(rel);
     assert.equal((text.match(/Wait in the foreground for every command and agent you start/g) ?? []).length, 1, `${rel} states the rule once`);
-    assert.match(text, /Start a long push or CI wait, and when the host moves it to the background, wait for it before you end the turn; run a reviewer agent in the foreground\./, rel);
+    assert.match(text, /When the host moves a long push or test run to the background, wait for it before you end the turn; run a reviewer agent in the foreground\./, rel);
+    assert.match(text, /never wait on CI: after a push, confirm with `git ls-remote --heads origin <branch>` that the remote has your commit, and return\. The session that sent you waits on CI\./, rel);
   }
   assert.match(read('agents-src/coordination/integrator.md'), /Start the push, and when the host moves it to the background, wait for it before you end the turn: once you end your turn, nothing wakes you/);
   const skill = read('skills/orchestration/SKILL.md');
   assert.match(skill, /An idle notice is not a result: before you act on one, check the branch and pull request yourself/);
-  assert.match(skill, /every brief to an agent that pushes, waits on CI, or starts a reviewer says to wait in the foreground: start a long push or CI wait, wait for it before the turn ends when the host moves it to the background, and run the reviewer in the foreground\./);
+  assert.match(skill, /every brief says to wait in the foreground for a push, test run, or reviewer, also once the host moves it to the background, and, after a push, to confirm the remote has the commit and return\. You wait on CI, in the foreground where no background wait wakes you\./);
+  assert.match(read('skills/orchestration/references/briefs.md'), /When its work became obsolete while it waits on something, stop it: a message can wait until its turn ends\./);
+});
+
+test('a review of a commit reads that commit, and a review before the commit says it reads uncommitted work', () => {
+  // A reviewer once ran against a fixer's uncommitted edits. The engine's own brief: test/review-run-posts.test.mjs.
+  const read = (rel) => readFileSync(path.join(PLUGIN, rel), 'utf8').replace(/\s+/g, ' ');
+  assert.match(read('skills/pr-review-loop/references/review-plan.md'), /The agent reads the code at `head`, never in the working tree/);
+  assert.match(read('skills/pr-review-fix/steps/fix-loop.md'), /it reads the code at that commit, `git show <sha>:<path>`, never in the working tree/);
+  assert.match(read('skills/specialist-review/references/lenses.md'), /This review covers uncommitted work: .*read each file in the working tree, not at Head\./);
+  assert.match(read('skills/issue-implement/steps/phases-1-4-implement.md'), /Each reviewer's brief says that this work is uncommitted, so it reads and tests the working tree, not a commit\./);
+});
+
+test('each reviewer that runs tests checks it is on the named commit first, and reports what it ran apart from what it read', () => {
+  const read = (rel) => readFileSync(path.join(PLUGIN, rel), 'utf8').replace(/\s+/g, ' ');
+  const field = read('skills/knowledge/references/handoff.md').match(/- `commands_run` \(([^)]*)\).*?(?= - `)/u);
+  assert.match(field[0], /A case only read, such as a test nobody ran, is reported as read, not run\./);
+  for (const name of ['code-reviewer', 'security-engineer', 'critic']) {
+    const text = read(`agents-src/review/${name}.md`);
+    assert.match(text, /When the dispatch names the commit to review, run tests only while `git rev-parse HEAD` is that commit and `git status --porcelain --untracked-files=no` prints nothing; otherwise report them as not run/, name);
+    assert.match(text, /When it says the work is uncommitted, run them in the working tree as it is\./, name);
+    assert.ok(field[1].includes(`\`${name}\``), `commands_run asks ${name}`);
+    assert.match(text, /`commands_run`/, name);
+  }
 });
 
 test('each flow runs product feedback after its draft opens, and status and its re-check before each gh pr ready', () => {

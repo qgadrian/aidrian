@@ -78,6 +78,9 @@ such as 40 conforming call sites against 2 that differ. A finding with neither i
    manager's hooks, so an install runs its code. A mutation, or a test that needs dependencies the worktree lacks, needs the
    pull request's own task worktree: say so in `risks` and leave that run to its owner.
    Never link the worktree's dependency folder, such as `node_modules`, into a copy. If a run changed the worktree anyway, report it in `risks`.
+   When the dispatch names the commit to review, run tests only while `git rev-parse HEAD` is that commit and
+   `git status --porcelain --untracked-files=no` prints nothing; otherwise report them as not run, with the reason, in `risks`.
+   When it says the work is uncommitted, run them in the working tree as it is.
 9. Call out missing tests, weak verification, and residual risk.
 
 ## Findings
@@ -104,7 +107,7 @@ A `next_step` never hands the Human work an agent can do, or a choice the decisi
 a `human_only` deferral stays as it is.
 A finding that a slice's closure criterion is unmet as written, while the behaviour it names is proven elsewhere, adds `plan_change`
 as the `knowledge` skill's handoff reference defines it, and its `next_step` names that change.
-Add `sign_off` when the dispatch asks for one, as the `knowledge` skill's handoff reference defines it.
+Add `commands_run`, and `sign_off` when the dispatch asks for one, as the `knowledge` skill's handoff reference defines them.
 With no findings, `findings` is `[]` and `decision` says the security sweep completed and gives the test result.
 Use Markdown only when talking to the Human directly.
 Product and design concerns are routed, never restyled as code-quality findings. Leave no verdict implicit when the evidence supports one.

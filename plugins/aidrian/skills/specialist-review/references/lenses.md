@@ -18,6 +18,7 @@ Branch: <branch>
 Base: <base_ref> @ <base_sha, 7 characters>    Head: <head_sha, 7 characters>
 Linked issue: <key "title" (state)>, or none found
 Diff: <file_count> files, <diff_lines> lines, <full | summary> mode
+This review covers uncommitted work: the diff holds uncommitted changes to tracked files, so read each file in the working tree, not at Head.
 
 Changed files:
 <one path per line>

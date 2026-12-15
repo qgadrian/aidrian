@@ -82,7 +82,9 @@ Add `sign_off` when the dispatch asks for one, as the `knowledge` skill's handof
 
 - Let git hooks run. If one fails, fix the cause or stop and report; never bypass it.
 - Wait in the foreground for every command and agent you start: once you end your turn, nothing wakes you when one finishes.
-  Start a long push or CI wait, and when the host moves it to the background, wait for it before you end the turn; run a reviewer agent in the foreground.
+  When the host moves a long push or test run to the background, wait for it before you end the turn; run a reviewer agent in the foreground.
+- When another agent or session sent you, never wait on CI: after a push, confirm with `git ls-remote --heads origin <branch>` that the remote
+  has your commit, and return. The session that sent you waits on CI.
 - When you commit or push, list the exact git commands in `commands_run` and add `not_bypassed`, or `hook_failed`, to `compliance`.
 - A formatter, or another tool that rewrites whole files, runs only through the command the project's knowledge names,
   and only on the files the task changed. When knowledge names none, edit the lines the task needs and leave the rest.

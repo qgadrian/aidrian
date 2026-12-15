@@ -440,8 +440,8 @@ Two commands keep a ledger honest, `roles` tells the skill who runs each role, `
 A product-mode ledger carries `mode: product`: a premise, 2 or 3 options, the end user's interview and walkthrough, two grillers' points, a draft,
 a ruling, and an `outcome`. It has no rebuttal round, and only `human_answer` settles it, on a rule or an escalation.
 The ruling may also hold `class`, `reversible`, `docs`, `domain`, `severity`, and `reverts_by`, and each `outcome.flips_if` entry `settles_from_repo`, `settles_from_data`, `count`, and `could_harden_undo`.
-`sizing: { question, result, source, not_run }` says how often the problem happens in real data, and a `count` is the same without the question:
-a `result` with its `source`, or `not_run` with why. `check` exits 1 on an `open` ledger with no `sizing`, on a `count` or `sizing` that holds neither or both,
+`sizing: { question, result, source, not_run }` says how often the problem happens in real data, `counts` lists the ones run at the ruling in the same shape, and a `count` is the same without the question:
+a `result` with its `source`, or `not_run` with why. `check` exits 1 on an `open` ledger with no `sizing`, on a `count`, `sizing`, or entry of `counts` that holds neither or both,
 and on a `complete` ledger whose fact has `settles_from_data` true, or left out beside a `sizing`, and no `count`,
 so the Human is never asked over a count nobody ran. A `complete` ledger written before these fields stays valid.
 An optional `provisional: { marker }` records work continuing on the recommendation under the decision marker `marker` names.

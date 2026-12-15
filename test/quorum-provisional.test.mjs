@@ -76,6 +76,21 @@ test('product ledger: a flipping fact real data could settle is counted, or expl
   assert.doesNotMatch(open.stdout, /ruling: invalid/u);
 });
 
+test('product ledger: each count run at the ruling stays beside the first one, on a rule that dropped its fact and on an escalation alike', async (t) => {
+  const d = decideProject(t);
+  const counts = [{ question: 'who is hit', result: '2 of 90', source: 'orders, one month' }, { question: 'for how long', not_run: 'the read was refused' }];
+  const escalated = { ruling: { ...productLedger().ruling, decision: 'escalate', winner: null }, outcome: null };
+  for (const over of [{}, escalated]) {
+    const kept = await d.check(productLedger({ sizing: SIZED, counts, ...(over.ruling ? over : { outcome: { conditions: [], flips_if: [], disputes: [] } }) }));
+    assert.equal(kept.status, 0, kept.stderr);
+  }
+  for (const [entry, message] of [[{ question: 'q' }, /counts\[0\] holds neither a result nor why it was not run/u], [{ question: 'q', result: '2' }, /counts\[0\] holds a result with no source/u], [{ result: '2', source: 's' }, /counts\[0\]\.question is missing/u]]) {
+    const bad = await d.check(productLedger({ sizing: SIZED, counts: [entry] }));
+    assert.equal(bad.status, 1, JSON.stringify(entry));
+    assert.match(bad.stderr, message);
+  }
+});
+
 test('product ledger: a new field off its shape stops the check, and a decide ledger admits none of them', async (t) => {
   const d = decideProject(t);
   const full = carrying();

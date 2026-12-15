@@ -25,10 +25,14 @@ function countGap(count) {
 // anyone argues it, and a complete one, the state in which the Human is asked, has run or explained the count of each
 // flipping fact that real data could settle: one that does not say counts as one, as its brief tells the judge, on a ledger
 // with `sizing`. A ledger written before these fields has neither, and once complete stays valid.
-function countProblems({ status, sizing, outcome }) {
+function countProblems({ status, sizing, counts, outcome }) {
   const problems = [];
   const sized = sizing === undefined && status !== 'open' ? null : countGap(sizing);
   if (sized) problems.push(`sizing ${sized}: before the debate, count how often this happens and to whom, or say why not`);
+  for (const [at, count] of (counts ?? []).entries()) {
+    const gap = countGap(count);
+    if (gap) problems.push(`counts[${at}] ${gap}: say what "${shown(count.question)}" found, or why it was not run`);
+  }
   for (const [at, { fact, settles_from_data: countable, count }] of (outcome?.flips_if ?? []).entries()) {
     const gap = count !== undefined || (status === 'complete' && (countable ?? sizing !== undefined)) ? countGap(count) : null;
     if (gap) problems.push(`outcome.flips_if[${at}].count ${gap}: count "${shown(fact)}" in real data, or say why not, before the Human is asked`);

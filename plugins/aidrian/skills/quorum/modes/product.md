@@ -64,7 +64,7 @@ answer (`null` again when deferred), and runs `quorum check`.
 
 When the project is not the working directory, a brief's first line is `Project root: <path>`.
 `<the count>` is the count's line, in the words the coordinator wrote in round 2: its question with the result, window, and source, or why it was not run.
-`sizing` holds it once the ledger is open, with any count round 8 added. In a brief, this line follows it:
+`sizing` holds it once the ledger is open. Each entry of `counts`, which round 8 adds, follows it in the same words. In a brief, this line follows it:
 `Rare, or zero, never drops or weakens an option on security, money, lost data, or another person's data.`
 An input over 2 KB, such as the trace or the cases, may be the path of its exact copy in `<state>`, never a summary.
 `against` and `winner` always name a position's id, `A` to `C`.
@@ -106,7 +106,7 @@ The product owner has no shell: for the Evidence block's `route` and `search`, i
    and `outcome: null`, and run `quorum check`.
    **Count.** Once it is valid, run one read-only dispatch, in all, that counts every `flips_if` fact whose `settles_from_data` is not `false`,
    by the same section, and write each `count`. On an escalation, it counts what would settle it, when real data could.
-   Add each result to `sizing` too, with its question, window, and source, in place of a `not_run`: a new ruling may drop the fact it settled, and an escalation holds none.
+   Add each to the ledger's `counts` too, an entry with its `question` and the `result` and `source`, or `not_run`: a new ruling may drop the fact it settled, and an escalation holds none.
    A result that changes the pick or settles the escalation: send the Ruling brief again with it, on a dispatch left, and otherwise write the escalate, naming the number.
    A second ruling gets no second count: carry over the `count` of a fact it repeats, and write `not_run` for a new one.
    `quorum check` refuses a `complete` ledger with such a fact and no `count`.
@@ -114,7 +114,7 @@ The product owner has no shell: for the Evidence block's `route` and `search`, i
    - `interview`: ask the end user the new question; add the answer to `witness.interview`, up to its limit; then round 7. With no witness, a `loop` of `interview` counts as a missing ruling.
    - `grill`: round 6 with the reason, new points taking the next free ids, and with none free the griller's first ones stand; then round 7.
    - `shape`: no option survives. The Shape brief with the reason;
-     a new question file and ledger, carrying `trace`, `premise`, `witness`, `loops`, and `trigger`, with the same `sizing`.
+     a new question file and ledger, carrying `trace`, `premise`, `witness`, `loops`, and `trigger`, with the same `sizing` and `counts`.
      Its `## Count` holds `<the count>` and only what this Shape left out, never the earlier one's; then round 6.
    Then rule again. With no loop left, rule on what exists, and put what stays open in `outcome.flips_if`, or escalate.
 9. **Ask the Human.** First write `status: complete` with `human_answer: null`, and run `quorum check`, so a session that
@@ -137,7 +137,7 @@ Each position is an option named by its label, with its citations in the descrip
 with the one reason that decides it; on an escalation with no leaning, say that no option is recommended.
 Say which written rule would change, from the option's `Rule changed:` line, which persona played the end user and what it said,
 marked as simulated, or, with `witness` `null`, that no end user took part, and each fact that would flip the ruling and how to settle it.
-Give `sizing`, each `count`, and the options' sizes as `knowledge/references/decisions.md` § Size it first says,
+Give `sizing`, each of `counts`, and the options' sizes as `knowledge/references/decisions.md` § Size it first says,
 and name each option the count left out, and why, from the question file's `## Count`.
 Report `resolve`'s `authority` and `reason` beside the question, or `ask` and why it did not answer.
 The answer goes into `human_answer`, word for word. Deferred, it stays `null`, the report's Open questions carries the
@@ -151,7 +151,7 @@ After the core's Ledger item, which also names each role's agent and the questio
 2. **End user (simulated)**: the interview's main answers, the walkthrough, and what only a real user could confirm.
 3. **Recommendation**: the winner, or `escalated`; whether it moved from the draft; its conditions;
    and the Human's answer, `provisional` with its marker, or `deferred`.
-4. **What would flip it**: each fact, its count, and how to settle it; and the number in `sizing`.
+4. **What would flip it**: each fact, its count, and how to settle it; and the numbers in `sizing` and `counts`.
 5. **Disputes left**: each topic and its owner.
 6. **Options**: each label, its case, and each backed point against it; and each option the count left out, and why.
 7. **Next**: on an approved option, the written rule to change, from its `Rule changed:` line, and the skill that writes it,
@@ -197,7 +197,7 @@ Return one JSON object, in the handoff's artifacts: {"answers": [{"question", "a
 Role: product owner shaping a decision. The trace: <the tracer's answer>. Question: <the Human's text>.
 The end user's interview, simulated: <each question and answer, or none>.
 The count: <the count>. When it is a result, one option is the smallest change that covers the people it shows, and an option it makes pointless goes in "left_out";
-with fewer than 2 left, return those. Cite it as a `plan` citation of `#Count`, quoting that line word for word.
+with fewer than 2 left, return those. Cite it as a `plan` citation of `#Count`, quoting at most 200 characters of it, word for word.
 <On a loop: why the earlier options failed: the reason.> The docs not settling the point does not block you here: the Human approves.
 Propose 2 or 3 options that differ in what a user gets, and the strongest case for each, in at most 200 words, from the
 product's docs, decision records, code, and data committed to the repository. A persona's answer is not evidence.

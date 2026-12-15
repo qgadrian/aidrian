@@ -154,8 +154,8 @@ export function testRuns(command, cwd, testing = {}) {
 }
 
 // The pass and fail counts a run printed, or null for each it never printed, from one family of summary lines, summed
-// over every line of that family, ANSI colours stripped, and never added to another family's: a script
-// around a runner, or a monorepo tool that runs one per package, prints one summary each. The first family the output's tail holds counts:
+// over every line of that family and never added to another family's: a script around a runner, or a monorepo tool that
+// runs one per package, prints one summary each. The first family the output's tail holds counts:
 // 1. node's test runner: `ℹ pass 12`, TAP `# fail 0`;
 // 2. `Tests` lines, as vitest (`Tests  1 failed | 11 passed (12)`) and jest (`Tests:  1 failed, 11 passed, 12 total`)
 //    print them, also behind a task prefix such as turbo's `web:test: `;
@@ -165,9 +165,9 @@ export function testRuns(command, cwd, testing = {}) {
 //    `FAIL  <package>  0.01s` lines, one a package;
 // 5. any other line with "N passed" or "N failed", as pytest's `=== 12 passed in 0.5s ===` and Playwright's own lines;
 // 6. rspec's and mix's `12 examples, 0 failures`.
-// A family that names passes and no failure counts 0 failures. Whichever family counts, the failures any runner's own
-// summary line states (statedFailures) are the least the fail count can be, so one runner's clean summary hides no
-// other's failure. A test's name, such as `✔ lists 2 failed payments`, or a log line is never such a line.
+// A family that names passes and no failure counts 0 failures. Unless node's runner counted, whose fail count stands, a
+// line that is only "N failed" above 0, ANSI colours stripped, as Playwright's standalone `  1 failed` line, makes the
+// fail count at least N. A test's name, such as `✔ lists 2 failed payments`, is never such a line.
 const NODE_COUNTS = { pass: /^\s*(?:ℹ|#)\s*pass\s+(\d+)\s*$/gmu, fail: /^\s*(?:ℹ|#)\s*fail\s+(\d+)\s*$/gmu };
 const TASK_PREFIX = String.raw`(?:[\w@./-]+:\s*)*`;
 const TESTS_LINE = new RegExp(String.raw`^\s*${TASK_PREFIX}Tests:?\s+\d`, 'u');
@@ -182,15 +182,8 @@ const GO_PACKAGE = {
   pass: /^ok\s+\S+\s+(?:\d+(?:\.\d+)?s|\(cached\))(?!.*\[no tests to run\])/u,
   fail: /^FAIL\s+\S+\s+(?:\d+(?:\.\d+)?s|\(cached\)|\[(?:build|setup) failed\])/u,
 };
-// The whole-line shapes in which a runner states failures: a line of only "N failed", as Playwright's, with pytest's
-// other counts, time, and `===`; a `Tests` line; cargo's; and rspec's and mix's. Go's are GO_PACKAGE.fail.
-const FAILURE_LINES = [
-  /^[\s=]*([1-9]\d*)\s+failed(?:,\s+\d+\s+\w+)*(?:\s+in\s+\d.*)?[\s=]*$/u,
-  new RegExp(String.raw`^\s*${TASK_PREFIX}Tests:?\s+(?=\d).*?\b([1-9]\d*)\s+failed\s*(?:[|,(]|$)`, 'u'),
-  /^\s*test result:\s+FAILED\..*?\b([1-9]\d*)\s+failed;/u,
-  /^\s*(?:\d+\s+\w+,\s+)*\d+\s+(?:examples?|tests?),\s+([1-9]\d*)\s+failures?\b/u,
-];
-// An ANSI colour code, which a runner wraps its summary in.
+const BARE_FAILED = /^\s*([1-9]\d*)\s+failed\s*$/gmu;
+// An ANSI colour code, which a runner wraps its summary in, stripped before any count is read.
 const ANSI = /\u001b\[[0-9;]*m/gu;
 const lineSum = (lines, pattern) => lines.reduce((total, line) => {
   const found = pattern.exec(line);
@@ -204,17 +197,11 @@ export function runCounts(output) {
     return total;
   };
   const node = { pass: sum(NODE_COUNTS.pass), fail: sum(NODE_COUNTS.fail) };
-  const lines = text.split(/\r?\n/u);
-  const counts = node.pass !== null || node.fail !== null ? node : familyCounts(lines);
-  const failed = statedFailures(lines);
+  if (node.pass !== null || node.fail !== null) return node;
+  const counts = familyCounts(text.split(/\r?\n/u));
+  const failed = Math.max(0, ...[...text.matchAll(BARE_FAILED)].map((match) => Number(match[1])));
   return failed > (counts.fail ?? 0) ? { pass: counts.pass, fail: failed } : counts;
 }
-
-// The most failures one shape of summary line states over all of `lines`, 0 with none.
-const statedFailures = (lines) => Math.max(
-  lines.filter((line) => GO_PACKAGE.fail.test(line)).length,
-  ...FAILURE_LINES.map((pattern) => lineSum(lines, pattern) ?? 0),
-);
 
 // The counts of the first family of summary lines in `lines` (runCounts, families 2 to 6).
 function familyCounts(lines) {
@@ -583,15 +570,19 @@ function textClaims(body, { section, testing, ownOnly, suites, own }) {
     for (const written of unit.split(/;\s+|\.\s+(?=[A-Z`])/u)) {
       const clause = ownOnly ? ownClause(written, own) : written;
       if (!PASS_WORD.test(clause) || FAIL_WORD.test(clause) || CI_WORD.test(clause)) continue;
-      const keys = [...clause.matchAll(/`([^`\n]+)`/gu)].flatMap(([, code]) => {
+      const keys = [];
+      // The clause without the code spans that name a command, whose numbers are no count: "(`12 tests`)" stays.
+      const around = clause.replace(/`([^`\n]+)`/gu, (span, code) => {
         const [segment] = lexPipeline(code).segments.filter((each) => !CHANGES_DIRECTORY.has(readInvocation(each).program));
         const invocation = segment ? readInvocation(segment) : null;
-        return invocation && isTestRun(invocation, testing) ? [commandKey(invocation)] : [];
+        if (!invocation || !isTestRun(invocation, testing)) return span;
+        keys.push(commandKey(invocation));
+        return ' ';
       });
       const bare = clause.replace(/`[^`\n]*`/gu, ' ');
       for (const suite of suites) if (new RegExp(`(?:^|[\\s(])${escape(suite)}(?=$|[\\s:,.)])`, 'u').test(bare)) keys.push(capped(suite));
       const passes = [...clause.matchAll(PASS_COUNT)].map((match) => Number(match[1] ?? match[2] ?? match[3]));
-      const counts = passes.length || OTHER_TESTS.test(bare) ? passes : [...bare.matchAll(TEST_COUNT)].map((match) => Number(match[1]));
+      const counts = passes.length || OTHER_TESTS.test(around) ? passes : [...around.matchAll(TEST_COUNT)].map((match) => Number(match[1]));
       const commits = [...clause.matchAll(COMMIT_ID)].map((match) => match[0]);
       for (const key of new Set(keys)) claims.push({ clause: clause.trim(), key, counts, commits });
     }

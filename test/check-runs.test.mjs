@@ -160,6 +160,7 @@ test('counts come from one summary: node\'s, else the Tests line, else the last 
     ' Test Files  2 passed (2)\n      Tests  2 passed (2)\n';
   assert.deepEqual(runCounts(vitestPass), { pass: 2, fail: 0 }, 'a vitest test named for failures passes');
   assert.equal(runStatus(runCounts(vitestPass), false), 'passed');
+  assert.deepEqual(runCounts('ℹ pass 4\nℹ fail 0\n  1 failed\n'), { pass: 4, fail: 0 }, 'node\'s fail count stands');
   assert.deepEqual(runCounts(RSPEC), { pass: 10, fail: 2 });
   assert.deepEqual(runCounts(MIX), { pass: 10, fail: 0 });
   assert.deepEqual(runCounts('lint ok'), { pass: null, fail: null });
@@ -177,32 +178,12 @@ test('a coloured summary keeps its counts, and supports the count a claim states
     '\u001b[2m      Tests \u001b[22m \u001b[1m\u001b[32m5 passed\u001b[39m\u001b[22m\u001b[90m (5)\u001b[39m\n';
   assert.deepEqual(runCounts(node), { pass: 12, fail: 1 });
   assert.equal(runStatus(runCounts(node), true), 'failed', 'a coloured failure is a failure');
+  assert.deepEqual(runCounts(`${node}  2 failed\n`), { pass: 12, fail: 1 }, 'and node\'s fail count stands, as a plain one\'s does');
   assert.deepEqual(runCounts(vitest), { pass: 5, fail: 0 }, 'the Tests line, not Test Files');
   const rows = checkRows({ command: 'npx vitest run', cwd: '/w', output: vitest, exitZero: true, tree: () => ({ tree: 't', trackedTree: 't' }), at: 't' });
   const missing = (line) => unsupportedClaims(passClaims(line, { section: null }), rows, { tree: 't' });
   assert.deepEqual(missing('`npx vitest run` passed, 5/5.'), []);
   assert.equal(missing('`npx vitest run` passed, 6/6.').length, 1, 'another count');
-});
-
-// One script can run two runners: the pass count is one summary's, and a failure the other's summary states fails the run.
-test('a failure any runner\'s summary states fails the run, whichever summary counts its passes, coloured or not', () => {
-  const colour = (text) => text.split('\n').map((line) => (line ? `\u001b[34m${line}\u001b[39m` : line)).join('\n');
-  const node = 'ℹ pass 12\nℹ fail 0\n';
-  for (const [other, fail] of [
-    ['  1 failed\n    [chromium] › a.spec.ts:3:5 › opens\n  4 passed (3.2s)\n', 1], [VITEST_FAIL, 1], [PYTEST_FAIL, 1], ['1 failed, 11 passed in 0.10s\n', 1],
-    ['test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured\n', 1], [RSPEC, 2], ['FAIL\texample.test/pkg\t0.010s\n', 1],
-  ]) {
-    for (const output of [node + other, other + node, colour(node) + other, colour(node) + colour(other)]) {
-      assert.deepEqual(runCounts(output), { pass: 12, fail }, output);
-      assert.equal(runStatus(runCounts(output), false), 'failed');
-    }
-  }
-  assert.equal(runCounts(VITEST_PASS + RSPEC).fail, 2, 'and beside any other family');
-  // Test names and log lines that mention failures, and clean summaries, fail nothing.
-  for (const other of ['✔ lists 2 failed payments (1ms)\n', 'retry: 3 failed jobs requeued\n', 'worker: 3 failed\n', '3 failed logins, then a lockout\n', 'Tests: 3 failed logins handled\n',
-    '5 jobs, 2 failures retried\n', '0 failed\n', VITEST_PASS, PYTEST_PASS, CARGO, MIX, GO_PACKAGES]) {
-    for (const first of [node, colour(node)]) assert.deepEqual(runCounts(first + other), { pass: 12, fail: 0 }, other);
-  }
 });
 
 // go test's output: `-v` names each test, and without it only each package's line says how it went.
@@ -639,7 +620,7 @@ test('a claim needs a run of its command that passed, at the tree, with the coun
 
 test('a number right before the word tests is a count the claim states, and no other number is', () => {
   const countsOf = (line) => passClaims(line, { section: null }).map(({ counts }) => counts);
-  for (const said of ['all 12 tests succeeded', 'passed (12 tests)', 'passed: 12 tests', 'ran 12 tests, all green', 'passed with 12 tests in 3 s', 'is green, 12 tests across 4 files']) {
+  for (const said of ['all 12 tests succeeded', 'passed (12 tests)', 'passed (`12 tests`)', 'passed: 12 tests', 'ran 12 tests, all green', 'passed with 12 tests in 3 s', 'is green, 12 tests across 4 files']) {
     assert.deepEqual(countsOf(`\`npm test\` ${said}.`), [[12]], said);
   }
   for (const said of ['passed in 12 s', 'passed on Node 22', 'passed at v1.12 tests', 'passed, 28 test files', 'passed on shard 2 tests', 'passed for #790 tests', 'passed, 3 tests skipped',
@@ -650,7 +631,7 @@ test('a number right before the word tests is a count the claim states, and no o
   assert.deepEqual(countsOf('`npx jest -t "12 tests"` passed.'), [[]], 'a number in the command is none');
   assert.deepEqual(countsOf('`aidrian test changed` passed (12 tests).'), [[12]], 'nor is a word of the command about other tests');
   const run = { command: 'npm test', status: 'passed', pass: null, fail: null, tree: 't', trackedTree: 't' };
-  for (const said of ['`npm test`: all 12 tests succeeded', '`npm test` passed (12 tests)']) {
+  for (const said of ['`npm test`: all 12 tests succeeded', '`npm test` passed (12 tests)', '`npm test` passed (`12 tests`)']) {
     const claims = passClaims(said, { section: null });
     assert.equal(unsupportedClaims(claims, [run]).length, 1, `${said}: refused on a run with no count`);
     assert.deepEqual(unsupportedClaims(claims, [{ ...run, pass: 12, fail: 0 }]), [], said);

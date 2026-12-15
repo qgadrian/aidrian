@@ -159,9 +159,13 @@ export function signoffProblem({ flows, reasons = new Map(), signoffs, head }) {
 // bot's verdict first (`kind` "bot"), then the sign-offs ("signoff", with `flow`, the first flow whose sign-off is missing, and `unsigned`, every one). `trail` is the forge's reviewTrail, `reviewer` and
 // `configs` read from the forge, `files` and `complete` the changed files, `state` the review record, read only for the
 // flows it names.
-export function trustVerdict({ trail, head, reviewer, files, complete, configs, prefix, policyFiles = [], state, signoffs }) {
+export function trustVerdict({ trail, head, reviewer, ...rest }) {
   const bot = botProblem(trail, head, reviewer);
-  if (bot) return { kind: 'bot', why: bot };
+  return bot ? { kind: 'bot', why: bot } : signoffVerdict({ head, ...rest });
+}
+
+// The sign-off half of trustVerdict, which reads no review trail.
+export function signoffVerdict({ head, files, complete, configs, prefix, policyFiles = [], state, signoffs }) {
   const floor = flowsFloor({ files, complete, configs, prefix, policyFiles });
   const flows = new Set([...recordedFlows(state, head), ...floor.flows]);
   const signoff = signoffProblem({ flows, reasons: floor.reasons, signoffs, head });

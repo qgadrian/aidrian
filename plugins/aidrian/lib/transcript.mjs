@@ -421,7 +421,9 @@ const printedReviews = (output, command) => [...withoutCommand(output, command).
 // with a boolean `effective` and a whole-number `pr`. A refusal names a path when its sentence, the `why` of the object
 // under `reason` "paths", opens `it changes "<path>",` as each refusal of pathsProblem that names a changed file does:
 // a guarded path, a policy file, a file the gate reads its policy from, the release script, a start-loaded knowledge doc,
-// and a file outside the project's folder. A refusal for a rename, a file count, or any other reason names none.
+// and a file outside the project's folder. A refusal for a rename whose old path cannot be told, a file count, or any
+// other reason names none. The lines after a refusal's first, and the object's `others`, list what else refuses
+// (pr-auto-merge.mjs otherRefusals), and are no verdict.
 // test/transcript.test.mjs builds those sentences from pathsProblem itself, so its wording and this reader stay in step.
 // The `s` flag lets the sentence hold a line separator, such as U+2028 in a path, which `.` would stop at.
 const GATE_LINE = /^auto-merge (on|allowed|off) for #(\d+)(?: at [0-9a-f]+[^:]*: |: )(.*)$/su;

@@ -2359,6 +2359,8 @@ earlier in the turn, is read there as well.
   has `effective` false, `reason` `"paths"`, and a `why` of that shape: a guarded path, a policy file, a file the gate
   reads its policy from, the release script, a knowledge doc the start hook loads, or a file outside the project's folder.
   A refusal for a rename whose old path cannot be told, a file count, or any other reason names no path and does not count.
+  Only that first line, or the object's own `reason` and `why`, is read: the other refusals the gate lists after it, or in
+  `others` ([When it is on](config.md#when-it-is-on)), are no refusal to hand over by themselves.
 - The gate counts only as a Bash call that runs `aidrian pr auto-merge`, by any path to aidrian. Its verdicts are read
   in order, each for the next gate command that could print it: one given that pull request, or one given none, which
   reads the current branch's. Fewer verdicts than gate commands count, as in `aidrian pr auto-merge && aidrian pr

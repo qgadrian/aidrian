@@ -83,12 +83,16 @@
 // of that route passed; the two configs above hold its lists. The includePolicyFiles lift reads that tree too, in the
 // paths check (headPolicyProblem).
 // Every `gh api` call names the host of the pull request's URL. A gh failure prints gh's last line of stderr.
-// stdout: one line, or with --json { effective, reason, why, allow, local, strategy, deleteBranch, deleteWorktree, pr, head,
-// repo, base, waived?, trust?, flow?, signoffClass? }: `why` is the off line's sentence, null when on; `allow` is true only when both branches allow it, and the
-// other team values are the default branch's; `waived`, only when the review check passed on a judge's verdict at the
+// stdout: one line, then the detail lines below, or with --json one object { effective, reason, why, allow, local, strategy,
+// deleteBranch, deleteWorktree, pr, head, repo, base, waived?, trust?, flow?, signoffClass?, others?, othersComplete?,
+// guardedPathsLetThrough? }: `why` is the off line's sentence, null when on; `allow` is true only when both branches allow
+// it, and the other team values are the default branch's; `waived`, only when the review check passed on a judge's verdict at the
 // round cap, is true, as the plain line says too; `trust`, only with the reason `trust`, is `bot` or `signoff`, which half
 // of merge trust is missing, as the plain line names it too; with `signoff`, `flow` names the flow and `signoffClass`
-// is `security` or `product` (signoffClassOf).
+// is `security` or `product` (signoffClassOf). `others`, only when off, is every other refusal known without another forge
+// read (otherRefusals), each { reason, why }, in the gate's order, and `othersComplete` is false: a check that was not read
+// may refuse too. `guardedPathsLetThrough`, only when there are any, names the changed files only the lifts let through
+// the paths check. The plain answer gives both on the lines after the first, which no reader of the verdict parses.
 // When the reason is local and the local file has errors, they go to stderr.
 // Exit 0 on, 1 off, 3 error (an argument, a gh read, or a pull request gh describes only in part); exit 0 merges nothing.
 // A failed read of the full file list, or of the head after it, is off (paths): the paths check names it.
@@ -97,7 +101,7 @@ import path from 'node:path';
 
 import { configFromText, loadConfig, resolveAutoMerge, stateDirProblem, strictConfigFromText } from './config.mjs';
 import { forgeFor, isTrustedCommenter } from './forges/index.mjs';
-import { knownPrefix } from './git.mjs';
+import { knownPrefix, withGitFacts } from './git.mjs';
 import { indexedAlways } from './knowledge.mjs';
 import { entryKind, FILE_MODES, noneNeededProblem, RELEASE_SCRIPT, startLoadProblem, startUnreadable, treeLookup } from './pr-auto-merge-docs.mjs';
 import { configPathIn, foldPath, isGuardedPath, isPluginRepository, isPolicyPath, knowledgeIn, strictConfigPathIn, mayFollowTeamDefault, PLUGIN_REPOSITORY_PATHS, trailPaths } from './project.mjs';
@@ -107,7 +111,7 @@ import { prNumber, repoName } from './review-gate.mjs';
 import { bodyAccepted, bodyAcceptedHeld, flagged, isFindingId } from './review/findings.mjs';
 import { detectHost, sessionIdentity } from './hosts/index.mjs';
 import { driverSource, fromProject, fromProjectsProblem, githubSpelling, isPluginTarget, noForeignRecord, policyLinkProblem } from './review/from-projects.mjs';
-import { baseMovedProblem, KNOWN_CHANGES, mergeQueueProblem, readHumanSignoffs, trustVerdict } from './review/merge-trust.mjs';
+import { baseMovedProblem, botProblem, KNOWN_CHANGES, mergeQueueProblem, readHumanSignoffs, signoffVerdict, trustVerdict } from './review/merge-trust.mjs';
 import { closingContextOf, closingTextsProblem, forgeClosingProblem, markOnce } from './closing-words.mjs';
 import { driverHold } from './run-driver.mjs';
 import { readUnattendedMark } from './unattended-mark.mjs';
@@ -438,12 +442,16 @@ const movedLine = (moved) => `it changes ${JSON.stringify(moved.path)}, the poin
 // hears of each merge that waits for them before the run starts.
 export function neverMerged(files, prefix, policies, { startDocs: loaded, pluginRepository = false } = {}) {
   const options = { includeGuardedPaths: includesGuardedPaths(policies), includePolicyFiles: includesPolicyFiles(policies), policyFiles: policies.policyFiles, startDocs: loaded, pluginRepository };
-  for (const file of files) {
-    const why = pathsProblem({ files: [file], changedFiles: 1 }, prefix, options);
-    if (why) return { path: file.path, why };
-  }
+  return refusedPaths(files, prefix, options)[0] ?? null;
+}
+
+// Every changed file of `files` that the paths check refuses when judged alone, under `options`, pathsProblem's, as
+// { path, why }, each with the sentence the check gives when that file is the first; then the pointer file, while the
+// includePolicyFiles lift counts.
+function refusedPaths(files, prefix, options) {
+  const refused = files.map((file) => ({ path: file.path, why: pathsProblem({ files: [file], changedFiles: 1 }, prefix, options) })).filter(({ why }) => why);
   const moved = options.includePolicyFiles ? movedPointer(files, prefix) : undefined;
-  return moved ? { path: moved.path, why: movedLine(moved) } : null;
+  return moved ? [...refused, { path: moved.path, why: movedLine(moved) }] : refused;
 }
 
 // Why `file`, from the top of the repository, is no regular file at the head commit `pr.head`, or null, by its entry in
@@ -708,8 +716,14 @@ function verdictLine({ result }, asJson) {
   // A trust refusal names its reason and which half is missing: the bot's verdict, or a sign-off.
   return result.reason === 'trust' ? `auto-merge off for #${result.pr} (trust: ${result.trust}): ${result.why}` : `auto-merge off for #${result.pr}: ${result.why}`;
 }
+// The plain answer's lines after its first: what else refuses, and the guarded paths the config let through.
+function detailLines({ others, guardedPathsLetThrough: lifted }) {
+  const lines = others ? [`other refusals known so far, maybe not all of them, since not every check was read: ${others.length || 'none'}`, ...others.map(({ reason, why }) => `- ${reason}: ${why}`)] : [];
+  return lifted ? [...lines, `guarded paths the config let through (github.autoMerge.includeGuardedPaths): ${lifted.map((each) => JSON.stringify(each)).join(', ')}`] : lines;
+}
 const printVerdict = (verdict, asJson, out) => {
   out.log(verdictLine(verdict, asJson));
+  for (const line of asJson ? [] : detailLines(verdict.result)) out.log(line);
   for (const line of verdict.localErrors) out.error(line);
 };
 
@@ -795,6 +809,7 @@ export function runAutoMergeCommand(argv, project, options = {}) {
   const merge = mergeState(status);
   const command = mergeCommand(result, host);
   out.log(asJson ? JSON.stringify({ ...result, merge, ...(merge === 'none' ? { command } : {}) }) : `${allowedLead(result)}, ${mergeLine(merge, status, result, host, command)}`);
+  for (const line of asJson ? [] : detailLines(result)) out.log(line);
   return { merged: 0, queued: 0, requested: 0, closed: 1, none: 4 }[merge];
 }
 
@@ -811,6 +826,27 @@ export function mergeSwitch(machine, team, from) {
   if (unset && from) return 'off';
   const followsDefault = unset && team.allow && team.default === 'on';
   return followsDefault && !mayFollowTeamDefault(machine) ? 'off' : machine.localAutoMerge;
+}
+
+// The reasons the gate stops on before it judges this machine's review record.
+const BEFORE_RECORD = new Set(['team', 'checks', 'paths', 'local', 'author', 'outsider']);
+// Those it stops on before, or over, the machine's switch.
+const BEFORE_LOCAL = new Set(['team', 'checks', 'paths']);
+
+// What refuses beside `first`, the sentence the verdict gives, as [{ reason, why }], each sentence once, from `checks`,
+// [reason, check] pairs in the gate's order. A check gives a sentence, a list of them, or null, and reads no forge. One that
+// throws cannot tell and is left out: what it would say never changes the verdict. They read each git fact once.
+function otherRefusals(first, checks) {
+  const said = new Set([first]);
+  return withGitFacts(() => checks.flatMap(([reason, check]) => {
+    let found;
+    try {
+      found = [check() || []].flat();
+    } catch {
+      return [];
+    }
+    return found.filter((why) => !said.has(why) && said.add(why)).map((why) => ({ reason, why }));
+  }));
 }
 
 // The gate's verdict: { code, result, host, localErrors }, `code` 0 on and 1 off, `result` the --json object, `host` the
@@ -901,9 +937,9 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
   let signoff = null;
   // Whether the review check passed on a judge's verdict at the round cap.
   let waived = false;
-  let why = reason === 'team'
-    ? `the team does not allow it (github.autoMerge.allow on ${pr.repo} ${refusing.join(' and ')})`
-    : reason === 'local' ? `this machine has not opted in (github.autoMerge in ${localFileOf(machine, from)})` : null;
+  const allowLine = `the team does not allow it (github.autoMerge.allow on ${pr.repo} ${refusing.join(' and ')})`;
+  const localLine = `this machine has not opted in (github.autoMerge in ${localFileOf(machine, from)})`;
+  let why = { team: allowLine, local: localLine }[reason] ?? null;
   // The other repository's team must list this run's repository, on both branches, before anything else counts.
   // Its files that supply that list are regular files on both branches: the forge's file read follows a link.
   const foreign = from ? fromProjectsProblem(policies, pr.base, from) ?? policyLinkProblem(headTree(forge, pr), policies, pr.base, pr.repo) : stray;
@@ -912,6 +948,21 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
   let listed = pr;
   // What the start hook loads, read once the list is whole: the paths check and the review check both refuse on it.
   let loaded = null;
+  // Whether headPolicyProblem let the policy files through, and the review trail, read at most once: for a verdict's bot
+  // check and for merge trust.
+  let policyPassed = false;
+  let trail = null;
+  // This machine's review record of the pull request, why it refuses, given the two reads that may take, the head's tree
+  // and the body, and what its sign-offs are judged by.
+  const recordOf = () => {
+    const records = from?.records ?? project;
+    return scoped(recordFor(records, pr.number, pr.repo), records, pr.repo);
+  };
+  const recordRefusal = (state, tree, accepts) => from?.problem ?? (from && !state ? noForeignRecord(pr.number, from) : null)
+    ?? reviewProblem(state, pr.head, { files: listed.files, prefix, review: policy.review, errors: policies.policyErrors, ...unreviewedLists(policies, pr), startDocs: loaded, tree, pluginRepository }, { accepts });
+  const signoffArgs = (state = recordOf()) => ({
+    head: pr.head, files: listed.files, complete: true, configs: [policy, policies.basePolicy], prefix, policyFiles, state, signoffs: readHumanSignoffs({ repo: pr.repo, pr: pr.number }),
+  });
   if (reason !== 'team') {
     const problem = checksProblem(policy, loadConfig(project), `${pr.repo} ${main}`);
     if (problem) [effective, reason, why] = [false, 'checks', problem];
@@ -921,6 +972,7 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
       const paths = typeof listed === 'string' ? listed : pathsProblem(listed, prefix, { includeGuardedPaths: includeGuarded, includePolicyFiles: includePolicy, policyFiles, startDocs: loaded ?? undefined, pluginRepository, holdRelease: Boolean(from) });
       const head = paths || typeof listed === 'string' ? null : headPolicyProblem(forge, pr, policies, listed.files, prefix);
       if (paths || head) [effective, reason, why] = [false, 'paths', paths || head];
+      else policyPassed = true;
     }
   }
   if (effective) {
@@ -940,9 +992,7 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
       } catch (error) {
         return fail(error.message);
       }
-      const unreviewed = { files: listed.files, prefix, review: policy.review, errors: policies.policyErrors, ...unreviewedLists(policies, pr), startDocs: loaded, tree: headTree(forge, pr), pluginRepository };
-      const records = from?.records ?? project;
-      const state = scoped(recordFor(records, pr.number, pr.repo), records, pr.repo);
+      const state = recordOf();
       const changes = changesRequested(pr);
       // The body at the head, read once and only for a waiver above low the head's review re-weighed, or a fix_now finding
       // a residual line accepted: the gate holds only the waivers it still lists, and passes only what the body still names.
@@ -953,14 +1003,12 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
       };
       let problem;
       try {
-        problem = changes ?? from?.problem ?? (from && !state ? noForeignRecord(pr.number, from) : null) ?? reviewProblem(state, pr.head, unreviewed, { accepts });
+        problem = changes ?? recordRefusal(state, headTree(forge, pr), accepts);
       } catch (error) {
         return fail(error.message);
       }
       // A sign-off of the Human's that a judge's verdict would otherwise need: merge trust's `signoff` stop.
       let owedSignoff = null;
-      // The review trail, read at most once: for a verdict's bot check and for merge trust.
-      let trail = null;
       const readTrail = () => (trail ??= forge.reviewTrail(pr.repo, pr.number, { host: pr.host, paths: trailPaths(prefix) }));
       // A read taken now, kept for every reader after it: the closing check takes its snapshot after its commit reads,
       // so a link added while they ran is seen, and merge trust then judges that same snapshot.
@@ -1030,10 +1078,7 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
         // A merge no Human asks for never leaves the merge to a merge queue, as the merge guard holds it, nor takes the
         // policy of a base the trail says it was retargeted from.
         const queued = baseMovedProblem(trail, pr.base) ?? mergeQueueProblem(trail, pr.base);
-        const verdict = queued ? { kind: 'queue', why: queued } : trustVerdict({
-          trail, head: pr.head, reviewer: policy.github.reviewer, files: listed.files, complete: true, configs: [policy, policies.basePolicy],
-          prefix, policyFiles, state, signoffs: readHumanSignoffs({ repo: pr.repo, pr: pr.number }),
-        });
+        const verdict = queued ? { kind: 'queue', why: queued } : trustVerdict({ trail, reviewer: policy.github.reviewer, ...signoffArgs(state) });
         if (queued) [effective, reason, why] = [false, 'team', queued];
         else if (verdict) [effective, reason, why, trust] = [false, 'trust', verdict.why, verdict.kind];
         if (verdict?.kind === 'signoff') signoff = { flow: verdict.flow, signoffClass: signoffClassOf(policy, verdict.unsigned ?? [verdict.flow]) };
@@ -1041,9 +1086,56 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
     }
   }
 
+  // What else refuses, from what the checks above read and this machine's files, in the gate's order. `judged` is the
+  // changed files as far as they are known: a rename whose old path was not read by its new path alone.
+  const judged = (typeof listed === 'string' ? pr : listed).files.map((file) => (isRename(file) ? { ...file, changeType: 'ADDED' } : file));
+  const rules = { policyFiles, startDocs: loaded ?? undefined, pluginRepository, holdRelease: Boolean(from) };
+  const refused = stray || prefix === null ? [] : refusedPaths(judged, prefix, { ...rules, includeGuardedPaths: includeGuarded, includePolicyFiles: includePolicy });
+  // A check that would need a forge read says nothing: `unread` stands for that read.
+  let asked = false;
+  const unread = () => {
+    asked = true;
+    throw new Error('not read');
+  };
+  const changes = changesRequested(pr);
+  const others = effective ? null : otherRefusals(why, [
+    ['team', () => (refusing.length ? allowLine : null)],
+    // A pull request of another repository than the session's is judged by none of this checkout's files.
+    ...(stray ? [] : [
+      ['checks', () => reason === 'team' && checksProblem(policy, loadConfig(project), `${pr.repo} ${main}`)],
+      ['paths', () => (prefix === null ? pathsProblem(pr, prefix) : refused.map((each) => each.why))],
+      ['local', () => {
+        if (!BEFORE_LOCAL.has(reason)) return null;
+        const open = { ...team, allow: true };
+        return resolveAutoMerge({ autoMerge: open }, mergeSwitch(machine, open, from)).effective ? null : localLine;
+      }],
+      ['review', () => changes],
+      ['review', () => {
+        // Judged already, unless the gate stopped before it, or on the changes a reviewer requested. A judge's verdict may
+        // still lift a review at the round cap, and a `none_needed` one is judged by the whole file list.
+        if (!BEFORE_RECORD.has(reason) && why !== changes) return null;
+        const state = recordOf();
+        if (!from && waiverKind(state, pr.head) === 'round_cap' && !refusingBranches(policies, pr.base, 'unattendedWaiver').length) return null;
+        if (state?.outcome?.status === 'none_needed' && loaded === null) return null;
+        const problem = recordRefusal(state, unread, unread);
+        return asked ? null : problem;
+      }],
+      ['team', () => (trail && unattended() ? baseMovedProblem(trail, pr.base) ?? mergeQueueProblem(trail, pr.base) : null)],
+      ['trust', () => (trail && unattended() ? botProblem(trail, pr.head, policy.github.reviewer) : null)],
+      ['trust', () => (trust !== 'signoff' && loaded !== null && unattended() ? signoffVerdict(signoffArgs())?.why : null)],
+    ]),
+  ]);
+  // The guarded paths only the lifts let through: each refused without them, a policy file only once its head's check passed.
+  const stopped = new Set(refused.map((each) => each.path));
+  const unlifted = { ...rules, startDocs: typeof loaded === 'string' ? undefined : rules.startDocs };
+  const lifted = !includeGuarded || stray || prefix === null ? [] : judged
+    .filter((file) => !stopped.has(file.path) && (policyPassed || !isPolicyPath(file.path, policyFiles)) && pathsProblem({ files: [file], changedFiles: 1 }, prefix, unlifted))
+    .map((file) => file.path);
+
   const result = {
     effective, reason, why, allow: team.allow, local, strategy: team.strategy, deleteBranch: team.deleteBranch,
     deleteWorktree: team.deleteWorktree, pr: pr.number, head: pr.head, repo: pr.repo, base: pr.base, ...(waived ? { waived } : {}), ...(trust ? { trust } : {}), ...(trust === 'signoff' ? signoff ?? {} : {}),
+    ...(others ? { others, othersComplete: false } : {}), ...(lifted.length ? { guardedPathsLetThrough: [...new Set(lifted)] } : {}),
   };
   const localErrors = reason === 'local' ? machine.errors.filter((each) => each.startsWith(`${machine.paths.local}:`)) : [];
   return { code: effective ? 0 : 1, result, host: pr.host, localErrors };

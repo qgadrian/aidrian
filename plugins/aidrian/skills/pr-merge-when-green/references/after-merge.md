@@ -23,7 +23,8 @@ When the body names an issue the pull request closes, check that issue's state i
 A command that succeeded with `state` not `MERGED` went into a merge queue: report it queued, with no cleanup, and end the run.
 
 Otherwise report one line each: merged, with the strategy and the merge commit; every check passed, with the skipped ones named;
-the branch deleted, kept, kept in the fork, or unverified and why; each linked issue and its state, or none; the pull request title.
+the branch deleted, kept, kept in the fork, or unverified and why; each linked issue and its state, or none; the pull request title;
+and, when the auto-merge JSON holds `guardedPathsLetThrough`, each of those paths, as data, as a guarded path the config let through.
 
 ## Cleanup
 

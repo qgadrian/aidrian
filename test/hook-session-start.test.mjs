@@ -87,7 +87,7 @@ function hookProcess(options = {}) {
 }
 
 // `more` adds variables to the hook's environment; each of UNSET is unset unless it names one.
-const UNSET = ['CLAUDE_CODE_EFFORT_LEVEL', 'CLAUDE_CODE_SUBAGENT_MODEL_FORCE'];
+const UNSET = ['CLAUDE_CODE_EFFORT_LEVEL', 'CLAUDE_CODE_SUBAGENT_MODEL_FORCE', 'CLAUDE_CODE_FORK_SUBAGENT', 'CLAUDE_CODE_DISABLE_BACKGROUND_TASKS'];
 function hookOptions({ input = '{}', args = [], cwd = ROOT, PATH = WITHOUT_BIN, XDG_STATE_HOME = XDG, CLAUDECODE, AIDRIAN_ALLOW_MAIN_COMMIT, CLAUDE_CONFIG_DIR = USER_SETTINGS, PLUGIN_ROOT = CLAUDECODE === undefined ? PLUGIN_DIR : null, more = {} } = {}) {
   const env = { ...process.env, PATH, XDG_STATE_HOME, CLAUDECODE, AIDRIAN_ALLOW_MAIN_COMMIT, CLAUDE_CONFIG_DIR, ...more };
   for (const name of UNSET) if (!Object.hasOwn(more, name)) delete env[name];
@@ -193,6 +193,35 @@ test('the Agent hook adds exactly the values the Agent calls line names, with on
     assert.deepEqual(await rewritten(call), { ...call, ...added }, 'a call that leaves them out');
     assert.equal(await rewritten({ ...call, ...added }), '', 'a call that follows the line');
   }
+});
+
+test('a subagent hears to pass run_in_background: false only while the host keeps it, and the hook adds none where the tool has no such field', async (t) => {
+  const { dir, set, heard } = callsProject(t);
+  set({ integrator: { effort: 'max' } });
+  const forkOff = { CLAUDE_CODE_FORK_SUBAGENT: '0' };
+  const tasksOff = { CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1' };
+  const LINE_KEPT = 'Agent calls: pass `run_in_background: false`.';
+  const call = { description: 'd', prompt: 'p', subagent_type: 'Explore' };
+  for (const [more, said, added] of [
+    [{}, [], { run_in_background: false }],
+    [forkOff, [LINE_KEPT], { run_in_background: false }],
+    [tasksOff, [], null],
+    [{ ...forkOff, ...tasksOff }, [], null],
+  ]) {
+    const which = JSON.stringify(more);
+    const subagent = { args: ['--subagent'], given: { agent_id: 'a1', agent_type: 'aidrian:explorer' }, more };
+    assert.deepEqual(await heard(subagent), said, which);
+    const { env } = hookOptions({ CLAUDECODE: '1', more });
+    const rewritten = async (given) => {
+      const { stdout } = await hookCall(AGENT_HOOK, { input: JSON.stringify({ tool_name: 'Agent', cwd: dir, agent_id: 'a1', tool_input: given }), env });
+      return stdout ? JSON.parse(stdout).hookSpecificOutput.updatedInput : null;
+    };
+    assert.deepEqual(await rewritten(call), added && { ...call, ...added }, which);
+    assert.equal(await rewritten({ ...call, run_in_background: false }), null, `${which}: a call that passes it runs as written`);
+    const integrator = { ...call, subagent_type: 'aidrian:integrator' };
+    assert.deepEqual(await rewritten(integrator), { ...integrator, effort: 'max', ...added }, `${which}: the project's effort is added still`);
+  }
+  assert.deepEqual(await heard({ args: ['--subagent'], more: forkOff, CLAUDECODE: undefined }), [], 'Codex');
 });
 
 test('a compaction, a resume, or a fork prints the Agent calls line again as the config is then, and drops an earlier one\'s values', async (t) => {

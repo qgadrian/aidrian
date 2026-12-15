@@ -342,6 +342,13 @@ export default {
     // it: auto mode refuses a call a hook changed after its review. docs/providers/claude-code.md#models-and-effort.
     agentCallValues: ({ env, models }) => Object.keys(models.claude.agents).map((name) => [name, agentOverrides(models, name, env)])
       .filter(([, values]) => Object.keys(values).length),
+    // What becomes of `run_in_background: false` on an Agent call (docs/providers/claude-code.md#background-agents):
+    // 'none', background tasks are off and the tool has no such field; 'kept', fork mode is off and the call waits for its
+    // agent; 'dropped', fork mode is on, the default, and the host takes the field out of the call.
+    foregroundFlag: ({ env }) => {
+      if (env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS === '1') return 'none';
+      return env.CLAUDE_CODE_FORK_SUBAGENT === '0' ? 'kept' : 'dropped';
+    },
     // A background agent's report reaches the subagent that started it even after that subagent ended its turn: the host
     // starts it again with the report (SubagentStart fires, and the report arrives as a message), and tells the subagent's
     // own dispatcher it stopped only once it stops with no live background child. Seen on 2.1.3xx in each of the four

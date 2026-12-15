@@ -95,7 +95,7 @@ it", and the session sends it again with the values. So the main session's [star
 `Agent calls:` names the values that differ from the agent's file, and the hook is the fallback. In local transcripts of
 the three weeks to 2026-12-15, auto mode refused 150 calls the hook had changed, 144 of a main session and 6 of a
 subagent, and none of over 280 that a main session sent with both a model and an effort.
-A subagent hears no such line: the hook still fills in its call, so auto mode may ask for it twice.
+A subagent does not hear the model and effort values: the hook still fills them in, so auto mode may ask for its call twice.
 
 - A changed model or effort reaches the sessions started after the change. An open one keeps passing what its start line
   named, which the hook takes for the call's own choice, until it compacts or is resumed: the host then runs the start
@@ -132,6 +132,12 @@ the call's `run_in_background` says. So the Agent hook's rewrite to `run_in_back
 records as applied, does not move a subagent's dispatch to the foreground there, and its dispatch row stays
 `async_launched`. Only `CLAUDE_CODE_FORK_SUBAGENT=0` in the session's environment turns the mode off, which also removes
 the `fork` agent type. A child's `.meta.json` `launchedWithDefaults` says the call named no model, not that it named no flag.
+
+Two settings change that. With `CLAUDE_CODE_FORK_SUBAGENT=0` the host keeps the flag, so the rewrite would change a call
+auto mode reviewed, and a subagent's start text says to pass it. A subagent without the Agent tool hears that too: the
+hook reads no tool list. With `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1` the Agent tool has no such field
+([environment variables](https://code.claude.com/docs/en/env-vars)), so the hook adds none and no line asks for it.
+The adapter tells the three apart as `capabilities.foregroundFlag`.
 
 What the [background check](../hooks.md#background-check) guarded against does not happen on this host. A background
 agent's report reaches the subagent that started it after that subagent ended its turn: Claude Code starts it again

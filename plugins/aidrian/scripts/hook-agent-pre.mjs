@@ -8,6 +8,7 @@ import { agentCall } from '../lib/agent-models.mjs';
 import { loadConfig } from '../lib/config.mjs';
 import { foregroundDispatch } from '../lib/foreground-dispatch.mjs';
 import { isMain, print, runHook } from '../lib/hook-io.mjs';
+import { detectHost } from '../lib/hosts/index.mjs';
 import { findProject } from '../lib/project.mjs';
 
 // The hook's body, for the payload `input` (lib/hook-io.mjs callHook).
@@ -16,7 +17,10 @@ export async function handle(input) {
   const project = findProject(typeof input.cwd === 'string' ? input.cwd : process.cwd());
   if (!project) return;
   const modelled = agentCall(input.tool_input, loadConfig(project).config.models, process.env);
-  const updatedInput = foregroundDispatch(input, modelled ?? input.tool_input) ?? modelled;
+  // A host whose agent tool has no such field now (capabilities.foregroundFlag) gets none added.
+  const flag = detectHost({ input }).capabilities.foregroundFlag?.({ env: process.env });
+  const moved = flag === 'none' ? null : foregroundDispatch(input, modelled ?? input.tool_input);
+  const updatedInput = moved ?? modelled;
   if (updatedInput) print(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', updatedInput } }));
 }
 

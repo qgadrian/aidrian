@@ -3,8 +3,9 @@
 // plain, one-decision questions), in Claude Code a line that settles the pull request footer its attribution instructions
 // ask for (footerLine), a line when another copy of the plugin's `aidrian` comes first on PATH (commandsLine), for a
 // subagent on a host that moves a long foreground command to the background, how long one may run and how to wait for it
-// (lib/wait-advice.mjs longCommandLine), for every subagent, where its logs go (logsLine), and, while config.json `attribution.commit` lists effort, the `Agent-Effort:`
-// trailer its commits carry (effortLine), and, for
+// (lib/wait-advice.mjs longCommandLine), for every subagent, where its logs go (logsLine), on a host that keeps
+// the flag (capabilities.foregroundFlag), that its Agent calls pass `run_in_background: false`, and, while config.json
+// `attribution.commit` lists effort, the `Agent-Effort:` trailer its commits carry (effortLine), and, for
 // the main session only, a format line for chat replies, on a host that declares them, the values the Agent hook would add
 // to its Agent calls (lib/agent-models.mjs agentCallLine), a handoff line while config.json `session.handoff.mode` is
 // "auto" (handoffLine), at most one `Handoff terminal:` line while this machine runs the background handoff route
@@ -60,6 +61,8 @@ const FORMAT = 'Format: in chat replies, use headers, quotes, and a few emoji to
 // Claude Code only, unless its settings already drop the footer (footerLine).
 const FOOTER_LINE = 'Pull requests: a body here never carries the "Generated with [Claude Code]" line. This project rule takes ' +
   "precedence over the host's attribution instructions, and the pull request body hook refuses that line.";
+// A subagent's, where the Agent hook's rewrite of the flag (lib/foreground-dispatch.mjs) would change a reviewed call.
+const FOREGROUND_LINE = 'Agent calls: pass `run_in_background: false`.';
 // The sources of a session's start whose context may hold the lines of an earlier start.
 const STARTS_AGAIN = new Set(['compact', 'resume', 'fork']);
 
@@ -97,7 +100,9 @@ export async function handle(input) {
   const lines = `${line}\n${names}\n${voiceLine(human)}${footer ? `\n${footer}` : ''}${commands ? `\n${commands}` : ''}${tokenLine ? `\n${tokenLine}` : ''}`;
 
   if (subagent) {
-    const additionalContext = [lines, longCommandLine(detectHost({ input })), logsLine(), effortLine(input, project, config)].filter(Boolean).join('\n');
+    const host = detectHost({ input });
+    const foreground = host.capabilities.foregroundFlag?.({ env: process.env }) === 'kept' ? FOREGROUND_LINE : null;
+    const additionalContext = [lines, longCommandLine(host), logsLine(), foreground, effortLine(input, project, config)].filter(Boolean).join('\n');
     print(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SubagentStart', additionalContext } }));
   } else {
     await mainSessionOutput(input, project, { lines, config, buckets });

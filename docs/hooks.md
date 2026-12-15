@@ -86,6 +86,8 @@ At the start of every session and subagent, the hook prints:
   ([Waiting for a long command](#waiting-for-a-long-command));
 - in a subagent, one `Logs:` line: write logs to the agent's own folder, `<state>/tmp/<issue or slice>/`, never to a
   shared name another agent may overwrite, as the orchestration skill's briefs say;
+- in a subagent, in Claude Code with fork mode turned off and background tasks on, the line
+  ``Agent calls: pass `run_in_background: false`.`` ([Background agents](providers/claude-code.md#background-agents));
 - in the main session only, one `Format:` line: headers, quotes, and a few emoji in chat replies, never in commits,
   pull requests, docs, or code, which a subagent's report feeds, so a subagent does not get it;
 - in the main session only, in Claude Code, one `Agent calls:` line that names the [`models`](config.md#models) values
@@ -2212,8 +2214,8 @@ with no shell, which cannot wait in the foreground, answered them by handing bac
 
 The send-back alone did not hold: subagents still ended their turn with a background agent running. So the Agent hook
 also rewrites the dispatch before it runs: a call a subagent makes, one whose payload has `agent_id`, runs with
-`run_in_background: false` unless it already sets that. A call that leaves the flag out is rewritten too: Claude Code
-launches a subagent's dispatch in the background by default. The subagent then gets the child's report as the call's result, and
+`run_in_background: false` unless it already sets that, or the host's tool has no such field now.
+A call that leaves the flag out is rewritten too: Claude Code launches a subagent's dispatch in the background by default. The subagent then gets the child's report as the call's result, and
 several dispatches in one turn still run side by side. The main session's background dispatches run as written, since a
 background agent's report wakes it. A background shell is left as it is, for a server the subagent polls; the stop hook
 still checks it. A host whose agent tool reaches no hook, such as Codex, is not rewritten. Claude Code applies the rewrite

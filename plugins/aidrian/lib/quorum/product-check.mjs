@@ -7,7 +7,7 @@ import { MAX_PLAN_OBJECTIONS } from '../config.mjs';
 import { isDecisionId } from '../decisions.mjs';
 import { passing, refParts, shown } from './citations.mjs';
 import { checkDecideLedger, decideIdProblems, decideVerdictProblems, firstRulingEntries } from './decide-check.mjs';
-import { sameModelProblems, schemaProblems } from './ledger.mjs';
+import { sameModelProblems, saysText, schemaProblems } from './ledger.mjs';
 import { MAX_PRODUCT_POSITIONS, PRODUCT_CROSS_ID, PRODUCT_LEDGER_SCHEMA } from './product-schema.mjs';
 import { continueGap, rulingGap } from './route.mjs';
 
@@ -16,10 +16,9 @@ const decideView = (ledger) => ({ ...ledger, rebuttals: [], final_ruling: null }
 
 // Why a count does not say what it found, as the end of a line, or null: it holds a result with its source, or why it was not run.
 function countGap(count) {
-  const says = (value) => typeof value === 'string' && value.trim() !== '';
-  if (!count || (!says(count.result) && !says(count.not_run))) return 'holds neither a result nor why it was not run';
-  if (says(count.result) && says(count.not_run)) return 'holds both a result and why it was not run';
-  return says(count.result) && !says(count.source) ? 'holds a result with no source' : null;
+  if (!count || (!saysText(count.result) && !saysText(count.not_run))) return 'holds neither a result nor why it was not run';
+  if (saysText(count.result) && saysText(count.not_run)) return 'holds both a result and why it was not run';
+  return saysText(count.result) && !saysText(count.source) ? 'holds a result with no source' : null;
 }
 
 // The counts a product ledger owes, as lines that stop the check. An open ledger says how often the problem happens before

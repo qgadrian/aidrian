@@ -8,6 +8,7 @@ import { loadTable as severityTable } from '../finding-disposition.mjs';
 import { isObject } from '../fs.mjs';
 import { committedConfigFile } from '../project.mjs';
 import { shown } from './citations.mjs';
+import { saysText } from './ledger.mjs';
 
 // The deciding agent's five answers on how hard a call is, in the order docs/config.md gives them.
 const HARDNESS_QUESTIONS = 5;
@@ -143,7 +144,7 @@ export function routeAfterRuling({ autoStart, approval }, ledger, answer, domain
   if (approval !== 'review-later') return waits('quorum', 'approval is first, so the Human approves');
   const held = continueGap(ledger);
   if (held) return human(held);
-  const unsettled = (entry) => entry.settles_from_repo && !entry.count?.result;
+  const unsettled = (entry) => entry.settles_from_repo && !saysText(entry.count?.result);
   const settle = entries.filter(unsettled);
   const listed = entries.filter((entry) => !unsettled(entry));
   if (settle.length) return waits('quorum', 'settle the facts in `settle` from the repository first: a result that keeps the winner is recorded and work continues, and any other waits for the Human', settle, listed);

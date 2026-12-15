@@ -267,7 +267,10 @@ test('quorum route --ledger: a listed fact carries its count, so the batch revie
   // A fact the repository could settle too is settled once its count ran, and not by a count that did not.
   const both = (found) => ledgerRoute(t, repo, routeLedger([{ ...flip('common', true, false), settles_from_data: true, count: found }]));
   assert.deepEqual([(await both(count)).wait, (await both(count)).settle.length], [false, 0]);
-  assert.deepEqual([(await both({ not_run: 'refused' })).wait, (await both({ not_run: 'refused' })).settle.length], [true, 1]);
+  for (const unrun of [{ not_run: 'refused' }, { result: ' ', not_run: 'refused' }]) {
+    const out = await both(unrun);
+    assert.deepEqual([out.wait, out.settle.length], [true, 1], JSON.stringify(unrun));
+  }
 });
 
 test('quorum route --ledger: a flips_if entry missing either boolean waits, and no entry shape reads as false', async (t) => {

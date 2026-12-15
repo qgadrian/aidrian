@@ -1166,6 +1166,14 @@ test('how often a problem happens is counted before it is argued, by one rule th
   }
 });
 
+test('a product debate keeps every count it ran, and Shape cites a line that already exists', () => {
+  const mode = flat('plugins/aidrian/skills/quorum/modes/product.md');
+  assert.match(mode, /Write its line now, as `<the count>` says: the Shape brief quotes it, and round 4 copies it unchanged into `## Count`/);
+  assert.doesNotMatch(mode.slice(mode.indexOf('## Shape '), mode.indexOf('## Grill ')), /<the `## Count` line>/);
+  assert.match(mode, /Add each result to `sizing` too, with its question, window, and source, in place of a `not_run`/);
+  assert.match(mode, /Its `## Count` holds `<the count>` and only what this Shape left out, never the earlier one's/);
+});
+
 test('a run the Human starts always asks, and only a run the route started continues provisionally', () => {
   const mode = flat('plugins/aidrian/skills/quorum/modes/product.md');
   assert.match(mode, /A run the Human started, or one whose route waits, asks one question/);

@@ -152,6 +152,7 @@ test('counts come from one summary: node\'s, else the Tests line, else the last 
   assert.deepEqual(runCounts(JEST_TWO), { pass: 7, fail: 1 }, 'two jest runs, the first failing');
   assert.deepEqual(runCounts(TURBO), { pass: 8, fail: 0 }, 'Tests lines behind a task prefix, not Test Files');
   assert.deepEqual(runCounts(`${VITEST_PASS}  2 failed\n`), { pass: 5, fail: 2 }, 'a bare failed line fails the run');
+  assert.deepEqual(runCounts(`${JEST_PASS}1\nfailed\n`), { pass: 5, fail: 0 }, 'a number and the word on two lines are no such line');
   assert.deepEqual(runCounts(`${VITEST_PASS}\u001b[31m  2 failed\u001b[39m\n`), { pass: 5, fail: 2 }, 'in colour too');
   const nodePass = '✔ lists 2 failed payments (1.2ms)\n✔ retries 3 failed jobs (0.4ms)\nℹ tests 2\nℹ pass 2\nℹ fail 0\n';
   assert.deepEqual(runCounts(nodePass), { pass: 2, fail: 0 }, 'a node test named for failures passes');
@@ -629,6 +630,8 @@ test('a number right before the word tests is a count the claim states, and no o
   }
   assert.deepEqual(countsOf('`npm test` passed 40/40, 3 tests in a new file.'), [[40]], 'a pass count is the one stated');
   assert.deepEqual(countsOf('`npx jest -t "12 tests"` passed.'), [[]], 'a number in the command is none');
+  assert.deepEqual(countsOf('`npm test` passed (12 tests), including `changed.test.mjs`.'), [[12]], 'a file name in code speaks of no other tests');
+  assert.deepEqual(countsOf('`npm test` passed (`12 tests`), including `changed.test.mjs`.'), [[12]], 'nor beside a count in code');
   assert.deepEqual(countsOf('`aidrian test changed` passed (12 tests).'), [[12]], 'nor is a word of the command about other tests');
   const run = { command: 'npm test', status: 'passed', pass: null, fail: null, tree: 't', trackedTree: 't' };
   for (const said of ['`npm test`: all 12 tests succeeded', '`npm test` passed (12 tests)', '`npm test` passed (`12 tests`)']) {

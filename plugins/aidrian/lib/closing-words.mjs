@@ -15,6 +15,7 @@ import { readdirSync } from 'node:fs';
 
 import { confinedRun } from './attempt-clone.mjs';
 import { loadConfig } from './config.mjs';
+import { resolvedPath } from './fs.mjs';
 import { stateFolders } from './handoff-guard.mjs';
 import { findProject } from './project.mjs';
 import { attemptBranches, ISSUE_KEY, readRun, RUN_ID, runsFolder } from './project-run.mjs';
@@ -140,14 +141,23 @@ export function forgeClosingProblem(trail, { own }, pr) {
 // snapshot's `teams`, every team of the tracker workspace when the driver gave them, and its issues' teams.
 const prefixesOf = (found, own) => new Set([prefixOf(own), ...(found.snapshot.teams ?? []), ...found.snapshot.issues.map((issue) => prefixOf(issue.key))].filter(Boolean));
 
-// The run `run` of the project at the main checkout `root`, as readRun reads it in a state folder the project's runs
-// may be kept in, or null.
-function runAt(root, run, { home } = {}) {
-  const project = typeof root === 'string' ? findProject(root) : null;
+// The project whose own folder is `root`, the main checkout an unattended mark names, or null: never one above it, which
+// findProject walks up to when the checkout is gone, emptied, or masked. Every mark names the project's own folder, so a
+// folder below one is no mark's root, and cannot be told from a checkout that lost its files.
+export function markedProject(root) {
+  const project = typeof root === 'string' && root !== '' ? findProject(root) : null;
+  return project && resolvedPath(project.root) === resolvedPath(root) ? project : null;
+}
+
+// The run `run` of the project at the main checkout `root` (markedProject), as readRun reads it in a state folder the
+// project's runs may be kept in, or null. The run must be that checkout's: its init row names it as `main`, which
+// project-run.mjs initRun has written since the first run, so a run of the same id started elsewhere is not taken.
+export function runAt(root, run, { home } = {}) {
+  const project = markedProject(root);
   if (!project || typeof run !== 'string' || !RUN_ID.test(run)) return null;
   for (const state of stateFolders(project, loadConfig(project).config, { lazy: true, ...(home ? { home } : {}) })) {
     const found = readRun(state, run);
-    if (!found.problem) return found;
+    if (!found.problem && found.init.main === resolvedPath(project.checkouts.at(-1))) return found;
   }
   return null;
 }

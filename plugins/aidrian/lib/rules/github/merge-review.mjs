@@ -77,13 +77,12 @@ import { confinedRun } from '../../attempt-clone.mjs';
 import { loadConfig, resolveAutoMerge } from '../../config.mjs';
 import { forgeFor, isTrustedCommenter, repoIdentity } from '../../forges/index.mjs';
 import { knownPrefix } from '../../git.mjs';
-import { stateFolders } from '../../handoff-guard.mjs';
 // A cycle (pr-auto-merge.mjs imports this file), benign while neither uses the other's exports as it loads.
 import { branchPolicies, changesRequested, headPolicyProblem, includesGuardedPaths, includesPolicyFiles, localFileOf, mergeSwitch, pathsProblem, refusingBranches, reviewProblem, startDocs, trailDocs, trailPaths, trailPolicies, unreviewedLists } from '../../pr-auto-merge.mjs';
 import { computeVerdict } from '../../pr-checks.mjs';
 import { feedbackHold } from '../../pr-product-feedback.mjs';
 import { findProject } from '../../project.mjs';
-import { closingTextsProblem, forgeClosingProblem, mergeClosingContext } from '../../closing-words.mjs';
+import { closingTextsProblem, forgeClosingProblem, markedProject, mergeClosingContext, runAt } from '../../closing-words.mjs';
 import { pinnedRepository, readRun } from '../../project-run.mjs';
 import { mergeHint, pullUrl, repoSelector, STRATEGY_FLAG } from '../../remotes.mjs';
 import { remoteRepos, repoName } from '../../review-gate.mjs';
@@ -826,8 +825,8 @@ function takeWaived(memo) {
 const FULL_SHA = /^[0-9a-f]{40}$/iu;
 
 // The repository a session no Human attends merges in, { host, owner, name }, or null: the one its project run pinned at
-// init, read from the run's ledger, which no such session writes, when its mark names a run; else the one the origin of
-// the main checkout `home` gives. A driver's hold (run-driver.mjs driverHold, `driving`) is pinned by its run's ledger in
+// init, read from the run's ledger, which no such session writes, when its mark names a run (closing-words.mjs runAt);
+// else the one the origin of the main checkout `home` gives. A driver's hold (run-driver.mjs driverHold, `driving`) is pinned by its run's ledger in
 // the state folder its driver mark names, never by the origin, which may have changed since the run began: a hold whose
 // run or ledger cannot be read pins nothing.
 export function pinnedFor(home, mark) {
@@ -837,11 +836,7 @@ export function pinnedFor(home, mark) {
     return found.problem ? null : found.init.repository;
   }
   if (!mark?.project) return pinnedRepository(home);
-  for (const state of stateFolders(home, loadConfig(home).config, { lazy: true })) {
-    const found = readRun(state, mark.project);
-    if (!found.problem) return found.init.repository;
-  }
-  return null;
+  return runAt(home.root, mark.project)?.init.repository ?? null;
 }
 
 // Why a session no Human attends, held by `hold` (its unattended mark, or the one its driver mark stands for), may not
@@ -870,13 +865,13 @@ export function heldElsewhere(hold, pr) {
 // The projects a session no Human attends is held to, from its unattended mark alone, never from the folder a call runs
 // in, which such a session may make a project of its own (`git init` in a folder of its clone): `project`, the one the
 // gate started it in (the mark's `cwd`), for its folder in the repository and its record folders, else its main
-// checkout's; and `home`, the main checkout's (`root`), whose policy and switches hold. Null when the main checkout
-// does not resolve to a project, whatever the start folder.
+// checkout's; and `home`, the main checkout's (`root`), whose policy and switches hold. Null when the main checkout is
+// itself no project (closing-words.mjs markedProject), whatever the start folder or a project above it.
 export function markProjects(mark) {
-  const at = (folder) => (typeof folder === 'string' && folder !== '' ? findProject(folder) : null);
-  const home = at(mark?.root);
+  const home = markedProject(mark?.root);
   if (!home) return null;
-  return { project: at(mark?.cwd) ?? home, home };
+  const start = typeof mark.cwd === 'string' && mark.cwd !== '' ? findProject(mark.cwd) : null;
+  return { project: start ?? home, home };
 }
 
 // What a merge no Human asks for needs of the team's policy, as `aidrian pr auto-merge` asks it, from the review trail

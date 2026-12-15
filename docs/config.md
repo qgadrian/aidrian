@@ -2614,6 +2614,8 @@ Under those same checks, `aidrian pr auto-merge` takes the repository the sessio
 its closing words are held to, from the run's ledger beside the clone, which the session cannot write, so its answer is
 the one it gives outside the sandbox. A main checkout that is gone, or that the process cannot tell is denied, gives
 neither: the gate stays off, as `team`. That includes Linux, where the host masks a denied folder with an empty one.
+No project above that checkout stands in for it, for the gate or the merge guard, and outside the sandbox too the run
+counts only when its init row names that same checkout.
 
 `init` reads none of these keys and does not check `allow`; `next` and `init --check` read `maxParallel` from the default branch, as `start` and `wait` read them all.
 

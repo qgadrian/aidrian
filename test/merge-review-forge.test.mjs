@@ -24,8 +24,8 @@ import { driverSource } from '../plugins/aidrian/lib/review/from-projects.mjs';
 import { botProblem, flowsFloor, NO_BOT, readHumanSignoffs, recordHumanSignoff, signoffFile, signoffFolder, signoffFolders, unsignedFlows } from '../plugins/aidrian/lib/review/merge-trust.mjs';
 import { recordSignoff } from '../plugins/aidrian/lib/review/run.mjs';
 import { emptyState, readLocalState, RECORD_LIST_CAP, recordFile, recordNames, recordProblem, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
-import { check as checkAt, checkMcp as checkMcpAt, endpointOf, MERGE_MUTATIONS, pinnedFor, trailView, unattendedProblem } from '../plugins/aidrian/lib/rules/github/merge-review.mjs';
-import { markDriver, markFolder, markUnattended } from '../plugins/aidrian/lib/unattended-mark.mjs';
+import { check as checkAt, checkMcp as checkMcpAt, endpointOf, heldElsewhere, MERGE_MUTATIONS, pinnedFor, trailView, unattendedProblem } from '../plugins/aidrian/lib/rules/github/merge-review.mjs';
+import { markDriver, markFolder, markUnattended, readUnattendedMark } from '../plugins/aidrian/lib/unattended-mark.mjs';
 import { check as signoffCheck, SUBAGENT_REASON, UNATTENDED_REASON } from '../plugins/aidrian/lib/rules/review-signoff.mjs';
 import { DRIVER, ISSUES, OTHER, recordIssue, runFixture, STARTED } from './project-start-fixture.mjs';
 
@@ -965,11 +965,13 @@ function confinedSession(t, { ledger = 'notes' } = {}) {
   const session = 'abcd1234-0000-4000-8000-00000000c0f1';
   const home = path.join(r.root, 'home');
   const state = stateDir(r.project);
-  const build = (root, repository = ledger) => {
+  const build = (root, repository = ledger, main = r.dir) => {
+    t.after(() => rmSync(path.join(root, 'runs'), { recursive: true, force: true }));
     const run = path.join(root, 'runs', 'launch');
     const folder = path.join(run, 'attempts', 'ENG-1.1');
     const work = path.join(folder, 'work');
     mkdirSync(path.join(work, '.aidrian'), { recursive: true });
+    rmSync(path.join(folder, 'git'), { recursive: true, force: true });
     cpSync(path.join(r.dir, '.git'), path.join(folder, 'git'), { recursive: true });
     writeFileSync(path.join(work, '.git'), 'gitdir: ../git\n');
     cpSync(path.join(r.dir, '.aidrian/config.json'), path.join(work, '.aidrian/config.json'));
@@ -977,7 +979,7 @@ function confinedSession(t, { ledger = 'notes' } = {}) {
     writeFileSync(path.join(run, 'snapshot.json'), snapshot);
     const at = new Date().toISOString();
     const rows = [
-      { event: 'init', run: 'launch', main: r.dir, session: DRIVER, at, repository: { host: 'github.com', owner: 'acme', name: repository }, issues: ISSUES.length, sha256: createHash('sha256').update(snapshot).digest('hex') },
+      { event: 'init', run: 'launch', main, session: DRIVER, at, repository: { host: 'github.com', owner: 'acme', name: repository }, issues: ISSUES.length, sha256: createHash('sha256').update(snapshot).digest('hex') },
       { event: 'start', key: 'ENG-1', attempt: 1, session: DRIVER, cwd: work, machine: { autoMerge: 'on' }, outcome: 'started', at },
     ];
     writeFileSync(path.join(run, 'ledger.jsonl'), rows.map((row) => `${JSON.stringify(row)}\n`).join(''));
@@ -1009,7 +1011,10 @@ function confinedSession(t, { ledger = 'notes' } = {}) {
     const code = runAutoMerge(['7', '--json'], projectAt(work), { forge, session, home, out: { log: (line) => out.push(line), error: (line) => out.push(JSON.stringify({ error: line })) } });
     return { code, ...JSON.parse(out[0]) };
   };
-  return { ...r, session, home, folder, work, build, mark, denied, gate };
+  // What the mark alone tells the gate: why #7 of acme/notes is another repository's, and the closing words' context.
+  const held = () => heldElsewhere(readUnattendedMark(session, { home }), { repo: 'acme/notes', host: 'github.com' });
+  const context = () => runClosingContext(session, { home });
+  return { ...r, session, home, folder, work, state, build, mark, denied, gate, held, context };
 }
 const skipAsRoot = (t) => process.getuid?.() === 0 && (t.skip('root reads a folder whatever its mode'), true);
 
@@ -1020,9 +1025,8 @@ test('the whole merge gate passes for an issue session denied the main checkout,
   const inside = fx.denied(fx.gate);
   assert.deepEqual([outside.code, inside.code], [0, 0], `${outside.why} / ${inside.why}`);
   // The closing words are held to the same issue and the same teams in the sandbox as outside it.
-  const context = () => runClosingContext(fx.session, { home: fx.home });
-  assert.deepEqual(context(), { own: 'ENG-1', prefixes: new Set(['ENG', 'OPS']) });
-  assert.deepEqual(fx.denied(context), context());
+  assert.deepEqual(fx.context(), { own: 'ENG-1', prefixes: new Set(['ENG', 'OPS']) });
+  assert.deepEqual(fx.denied(fx.context), fx.context());
 });
 
 test('an issue session denied the main checkout is off for a pull request of another repository than its run pinned', (t) => {
@@ -1042,7 +1046,31 @@ test('a main checkout that is gone, or a mark that is not of the attempt the led
   const away = path.join(fx.root, 'away');
   renameSync(fx.dir, away);
   refused('gone, not denied', fx.gate());
+  // A project above the checkout, with a run of the same id on the same repository, is not the one the mark names: not
+  // when the checkout is gone, emptied, or holds only leftover files.
   renameSync(away, fx.dir);
+  mkdirSync(path.join(fx.root, '.aidrian'));
+  writeFileSync(path.join(fx.root, '.aidrian/config.json'), JSON.stringify({ version: 1 }));
+  fx.build(stateDir(projectAt(fx.root)), 'notes', fx.root);
+  renameSync(fx.dir, away);
+  const unknown = { own: 'ENG-1', prefixes: null };
+  const enclosed = (label) => {
+    refused(`${label}, in an enclosing project`, fx.gate());
+    assert.deepEqual(fx.context(), unknown, label);
+  };
+  enclosed('gone');
+  mkdirSync(fx.dir);
+  enclosed('emptied');
+  writeFileSync(path.join(fx.dir, 'leftover.txt'), 'x');
+  enclosed('leftover files');
+  rmSync(fx.dir, { recursive: true });
+  renameSync(away, fx.dir);
+  // The checkout is there, but the run of that id in its state folder was started in another one.
+  fx.build(fx.state, 'notes', path.join(fx.root, 'other-clone'));
+  assert.match(fx.held() ?? '', /the repository it works in cannot be told/u, 'another checkout`s run');
+  assert.deepEqual(fx.context(), unknown, 'another checkout`s run');
+  fx.build(fx.state);
+  assert.deepEqual([fx.held(), fx.context().prefixes?.has('OPS')], [null, true]);
   for (const [label, over, tags] of [
     ['another issue', {}, { issue: 'ENG-2' }], ['another run', {}, { project: 'other' }],
     ['another start folder', { cwd: fx.root }], ['no start folder', { cwd: null }],
@@ -1056,6 +1084,29 @@ test('a main checkout that is gone, or a mark that is not of the attempt the led
   rmSync(fx.work, { recursive: true });
   symlinkSync(made.work, fx.work);
   refused('a link to a ledger the session made', fx.denied(fx.gate));
+});
+
+test('a session that reads the main checkout is told its run from a mark of a linked worktree, a link, or a project below the repository root', (t) => {
+  const fx = confinedSession(t);
+  const told = (label) => assert.deepEqual([fx.held(), fx.context()], [null, { own: 'ENG-1', prefixes: new Set(['ENG', 'OPS']) }], label);
+  // A linked worktree as `git worktree add` leaves one.
+  const tree = path.join(fx.root, 'tree');
+  const admin = path.join(fx.dir, '.git/worktrees/tree');
+  mkdirSync(admin, { recursive: true });
+  for (const [name, text] of [['HEAD', 'ref: refs/heads/main'], ['commondir', '../..'], ['gitdir', path.join(tree, '.git')]]) writeFileSync(path.join(admin, name), `${text}\n`);
+  cpSync(path.join(fx.dir, '.aidrian'), path.join(tree, '.aidrian'), { recursive: true });
+  writeFileSync(path.join(tree, '.git'), `gitdir: ${admin}\n`);
+  fx.mark({ root: tree });
+  told('a linked worktree');
+  const link = path.join(fx.root, 'link');
+  symlinkSync(fx.dir, link);
+  fx.mark({ root: link });
+  told('a link to the checkout');
+  const below = path.join(fx.dir, 'packages/app');
+  cpSync(path.join(fx.dir, '.aidrian'), path.join(below, '.aidrian'), { recursive: true });
+  fx.build(stateDir(projectAt(below)), 'notes', below);
+  fx.mark({ root: below });
+  told('a project below the repository root');
 });
 
 test('many planted record files, or too many bytes of them, refuse an unattended merge inside the hook`s time', (t) => {

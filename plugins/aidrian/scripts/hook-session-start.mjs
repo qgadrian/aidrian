@@ -3,7 +3,7 @@
 // plain, one-decision questions), in Claude Code a line that settles the pull request footer its attribution instructions
 // ask for (footerLine), a line when another copy of the plugin's `aidrian` comes first on PATH (commandsLine), for a
 // subagent on a host that moves a long foreground command to the background, how long one may run and how to wait for it
-// (lib/wait-advice.mjs longCommandLine), and, while config.json `attribution.commit` lists effort, the `Agent-Effort:`
+// (lib/wait-advice.mjs longCommandLine), for every subagent, where its logs go (logsLine), and, while config.json `attribution.commit` lists effort, the `Agent-Effort:`
 // trailer its commits carry (effortLine), and, for
 // the main session only, a format line for chat replies, a handoff line while config.json `session.handoff.mode` is
 // "auto" (handoffLine), at most one `Handoff terminal:` line while this machine runs the background handoff route
@@ -93,7 +93,7 @@ export async function handle(input) {
   const lines = `${line}\n${names}\n${voiceLine(human)}${footer ? `\n${footer}` : ''}${commands ? `\n${commands}` : ''}${tokenLine ? `\n${tokenLine}` : ''}`;
 
   if (subagent) {
-    const additionalContext = [lines, longCommandLine(detectHost({ input })), effortLine(input, project, config)].filter(Boolean).join('\n');
+    const additionalContext = [lines, longCommandLine(detectHost({ input })), logsLine(), effortLine(input, project, config)].filter(Boolean).join('\n');
     print(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SubagentStart', additionalContext } }));
   } else {
     await mainSessionOutput(input, project, { lines, config, buckets });
@@ -101,6 +101,13 @@ export async function handle(input) {
 }
 
 if (isMain(import.meta.url)) await runHook(handle);
+
+// Where a subagent's logs go, as the orchestration skill's briefs say it, for one whose brief does not: two agents that
+// wrote to one log once reported each other's test count.
+function logsLine() {
+  return `Logs: write them to this agent's own folder, \`<state>/tmp/<issue or slice>/\`, where \`${binCommand('aidrian')} state\` prints ` +
+    '`<state>`, never to a shared name another agent may overwrite.';
+}
 
 // Prints the main session's lines once: `lines`, the format line, then the lines below. An error stops the lines that
 // follow it, and those before it still print, as when each printed on its own. After a clear that delivers a

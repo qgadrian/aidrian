@@ -662,13 +662,20 @@ function units(lines) {
 }
 
 // Whether a row supports a claim at `tree`: the same command, passed with more than 0 passes when it printed a count
-// (a run of no tests proves nothing), at that tree when one is given, and with each count the claim states. The tree is
+// (a run of no tests proves nothing), at that tree when one is given, and with each count the claim states, so a run
+// that printed no count, as one whose output went to a file, supports only a claim that states none. The tree is
 // the row's full one, or its tracked one only while no untracked code or test file sat beside the run, which it may
 // have loaded and the commit lacks. A run whose folder is unknown has null trees, so it is at none that is given, and
 // still supports a claim read at any tree, as a subagent's report's: it finished in this session with that count.
 const atTree = (run, tree) => tree === null || run.tree === tree || (run.trackedTree === tree && !run.untrackedCode?.length);
 const supports = (run, { key, counts }, tree) => run.command === key && run.status === 'passed' && run.pass !== 0
-  && atTree(run, tree) && (run.pass === null || run.pass === undefined || counts.every((count) => count === run.pass));
+  && atTree(run, tree) && counts.every((count) => count === run.pass);
+
+// Whether a row is of a run that passed with no pass count the record could read, and what a claim that states one is told.
+const uncounted = (run) => run.status === 'passed' && typeof run.pass !== 'number';
+const COUNT_UNREAD = 'A run of it passed but showed no count the record can read, as when its output goes to a file, so it supports ' +
+  'no stated count. Run it again as the only test run of its call, with the runner\'s summary visible in the call\'s output. ' +
+  'When that summary holds no count the record can read, as with mocha\'s "12 passing", say it passed and leave the count out.';
 
 // The claims no row of `runs` supports (supports).
 export function unsupportedClaims(claims, runs, { tree = null } = {}) {
@@ -700,8 +707,11 @@ export function claimProblem(missing, runs, { where, byTree = false }) {
   const unknown = byTree && held.some(unplaced)
     ? ` A run's folder could not be told from its command, as with one a variable holds, so that run supports no claim here. ${RUN_PLACED}`
     : '';
+  const unread = missing.some(({ key, counts }) => counts.length > 0 && held.some((run) => run.command === key && uncounted(run)))
+    ? ` ${COUNT_UNREAD}`
+    : '';
   return `${where} says ${named} passed, but no run of it that a shell call finished with a pass, ${stated}` +
-    `is on this session's record. ${record}${untracked}${unknown} Quote only output a tool returned in this session; a run stopped or still running ` +
+    `is on this session's record. ${record}${unread}${untracked}${unknown} Quote only output a tool returned in this session; a run stopped or still running ` +
     'is "not finished", never a result, and a CI result is quoted from the checks the forge shows. ' +
     'To get a result, run the command in the foreground to its end, or `aidrian test changed` for the test files this change touches.';
 }
@@ -712,6 +722,7 @@ export function claimProblem(missing, runs, { where, byTree = false }) {
 // commit's, or null. Only a run that can support a pass claim, at a commit to name, is one to cite. It states what the record holds and composes no line: a record key drops quotes and
 // a long one is cut, so the key only names the run.
 const CITE = 'Cite one finished run: its command as written in the call that ran it, its counts, and its commit.';
+const CITE_UNCOUNTED = 'Cite it with no count: its command as written in the call that ran it, and its commit.';
 const NO_COMMIT = 'Commit the files it ran on and cite that commit, or run it at the commit you cite.';
 const NO_CITE = 'Report that outcome, or get a passing run.';
 export function claimFacts({ key }, runs, { tree, commitOf = () => null, named = () => null }) {
@@ -739,6 +750,7 @@ export function claimFacts({ key }, runs, { tree, commitOf = () => null, named =
     ...(nearest.status === 'unjudged' ? ['its output showed no count and its exit status is unknown'] : []),
   ];
   const uncited = unplaced(nearest) ? RUN_PLACED : NO_COMMIT;
-  const citable = commit ? CITE : uncited;
+  const cite = uncounted(nearest) ? CITE_UNCOUNTED : CITE;
+  const citable = commit ? cite : uncited;
   return `${facts.join('; ')}. ${passed(nearest) ? citable : NO_CITE}`;
 }

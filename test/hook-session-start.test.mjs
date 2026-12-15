@@ -53,6 +53,8 @@ const LONG = 'Long commands: Claude Code may move a command still running after 
   'with a tool timeout of 170 seconds, until its first line starts with `ended`, or the host says the task ended. ' +
   'Exit 3 means the task still runs: wait again. Exit 2 means no output was found, and repeating the command is worth one more try at most, ' +
   'only when the output may still appear: otherwise wait with another completion check you have, or report the wait as blocked.';
+const LOGS = `Logs: write them to this agent's own folder, \`<state>/tmp/<issue or slice>/\`, where \`${BY_PATH('aidrian')} state\` prints \`<state>\`, ` +
+  'never to a shared name another agent may overwrite.';
 // An empty Claude Code user settings folder, so a developer's own settings never reach these tests.
 const USER_SETTINGS = mkdtempSync(path.join(tmpdir(), 'aidrian-start-claude-'));
 test.after(() => rmSync(USER_SETTINGS, { recursive: true, force: true }));
@@ -111,8 +113,18 @@ test('at subagent start, the same lines but the format line come as SubagentStar
   const { status, stdout } = await hook({ args: ['--subagent'], input: JSON.stringify({ cwd: EXAMPLE, agent_type: 'Explore' }), CLAUDECODE: '1' });
   assert.equal(status, 0);
   assert.deepEqual(JSON.parse(stdout), {
-    hookSpecificOutput: { hookEventName: 'SubagentStart', additionalContext: `${LINE(BY_PATH('aidrian-knowledge'))}\n${NAMES('Claude')}\n${VOICE()}\n${FOOTER}\n${LONG}` },
+    hookSpecificOutput: { hookEventName: 'SubagentStart', additionalContext: `${LINE(BY_PATH('aidrian-knowledge'))}\n${NAMES('Claude')}\n${VOICE()}\n${FOOTER}\n${LONG}\n${LOGS}` },
   });
+});
+
+test('a subagent on every host hears where its logs go, and the main session does not', async () => {
+  const input = JSON.stringify({ cwd: EXAMPLE, agent_type: 'Explore' });
+  const logs = (stdout) => stdout.split('\n').filter((line) => line.startsWith('Logs:'));
+  const heard = async (options) => logs(JSON.parse((await hook({ args: ['--subagent'], input, ...options })).stdout).hookSpecificOutput.additionalContext);
+  assert.deepEqual(await heard({ CLAUDECODE: '1' }), [LOGS]);
+  assert.deepEqual(await heard({}), [LOGS], 'Codex');
+  assert.deepEqual(await heard({ PLUGIN_ROOT: null }), [LOGS], 'a host no adapter claims');
+  assert.deepEqual(logs((await hook({ input, CLAUDECODE: '1' })).stdout), []);
 });
 
 test('only a subagent on a host that declares a foreground limit hears how to wait for a long command', async () => {
@@ -582,11 +594,11 @@ test('when another copy of the plugin\'s aidrian comes first on PATH, one line n
   assert.equal(first.status, 0);
   assert.deepEqual(first.stdout.split('\n').slice(3, 5), [line, FORMAT], 'after the voice line, in the main session');
   const subagent = JSON.parse((await hook({ input, args: ['--subagent'], PATH: `${other}${path.delimiter}${WITHOUT_BIN}` })).stdout);
-  assert.match(subagent.hookSpecificOutput.additionalContext, new RegExp(`\n${line.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')}$`, 'u'), 'and in a subagent');
+  assert.match(subagent.hookSpecificOutput.additionalContext, new RegExp(`\n${line.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')}\nLogs:`, 'u'), 'and in a subagent');
   // Every command a subagent is told to run is this copy's then, each by its bare name where this copy's comes first.
   const told = async (PATH) => JSON.parse((await hook({ input, args: ['--subagent'], CLAUDECODE: '1', PATH })).stdout).hookSpecificOutput.additionalContext;
   const behind = await told(`${other}${path.delimiter}${BIN}${path.delimiter}${WITHOUT_BIN}`);
-  assert.ok(behind.startsWith(LINE('aidrian-knowledge')) && behind.includes(line) && behind.endsWith(`\n${LONG}`), behind);
+  assert.ok(behind.startsWith(LINE('aidrian-knowledge')) && behind.includes(line) && behind.includes(`\n${LONG}\n`), behind);
   writeFileSync(path.join(other, 'aidrian-knowledge'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
   assert.ok((await told(`${other}${path.delimiter}${BIN}${path.delimiter}${WITHOUT_BIN}`)).startsWith(LINE(BY_PATH('aidrian-knowledge'))));
   const ahead = await told(`${BIN}${path.delimiter}${other}${path.delimiter}${WITHOUT_BIN}`);
@@ -721,7 +733,7 @@ test('no main-checkout line in a subagent, with the guard off, or without an ori
   git('switch', '-q', '-c', 'side');
   const input = JSON.stringify({ cwd: dir });
   const { additionalContext } = JSON.parse((await hook({ input, args: ['--subagent'] })).stdout).hookSpecificOutput;
-  assert.equal(additionalContext.split('\n').length, 3);
+  assert.equal(additionalContext.split('\n').length, 4);
   assert.doesNotMatch(additionalContext, /main checkout|Local main/);
 
   const off = gitRepo(t, { version: 1, git: { mainCheckout: { guard: false } } });

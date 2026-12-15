@@ -24,7 +24,9 @@
 // checkout when it started the attempt, outside the sandbox (project-run-gate.mjs launchStart), which the clone carries
 // as `machine` (confinedMachine) only while this process is denied the main checkout and the session's own mark, which
 // the gate filed, names the run, the issue, that main checkout, and this very work folder as the one it started in. A
-// hook, which runs outside the sandbox, reads the link and the main checkout's own file as before.
+// hook, which runs outside the sandbox, reads the link and the main checkout's own file as before. What else such a
+// session's own command would look up from that checkout, the run its issue belongs to, it takes from the same ledger
+// under the same checks (confinedRun).
 
 import { spawnSync } from 'node:child_process';
 import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readSync, realpathSync } from 'node:fs';
@@ -139,18 +141,10 @@ function linkOf(at) {
   return { ...at, unlinked: true, ...(machine ? { machine } : {}) };
 }
 
-// The machine facts the start row of the attempt `at` recorded, { autoMerge, feedbackAuto? }, for a session the sandbox denies the main
-// checkout the ledger's `init` row names, or null: the start row names this work folder, the main checkout is denied
-// to this process (a read refused, never one that is gone), the attempt's git folder sends git nowhere else
-// (gitExtraProblem), and the anchored session's mark, not pending, names the run, the issue, that main checkout as its
-// root, and this work folder as the folder the gate started it in. `autoMerge` is "on", "off", or "unset" for a local
-// file that sets none and that git tracks not, which may follow a team default of "on".
+// The machine facts the start row of the attempt `at` recorded, { autoMerge, feedbackAuto? }, for the anchored session,
+// when the sandbox denies it the main checkout (confinedStart), or null. `autoMerge` is "on", "off", or "unset" for a
+// local file that sets none and that git tracks not, which may follow a team default of "on".
 function confinedMachine(at, rows, init) {
-  const main = init?.event === 'init' && init.run === at.run && typeof init.main === 'string' && path.isAbsolute(init.main) ? init.main : null;
-  if (main === null || !denied(main) || gitExtraProblem(at) !== null) return null;
-  const start = (rows ?? []).findLast((row) => row?.event === 'start' && row.key === at.key && row.attempt === at.attempt && typeof row.cwd === 'string' && real(row.cwd) === at.work);
-  const autoMerge = start?.machine?.autoMerge;
-  if (!['on', 'off', 'unset'].includes(autoMerge)) return null;
   const { session, env, home } = anchorOf();
   if (typeof session !== 'string' || typeof readers?.readMark !== 'function') return null;
   let mark;
@@ -159,9 +153,35 @@ function confinedMachine(at, rows, init) {
   } catch {
     return null;
   }
-  const own = mark && !mark.pending && mark.root === main && mark.project === at.run && mark.issue === at.key && typeof mark.cwd === 'string' && real(mark.cwd) === at.work;
-  const feedbackAuto = start.machine.feedbackAuto;
-  return own ? { autoMerge, ...(typeof feedbackAuto === 'boolean' ? { feedbackAuto } : {}) } : null;
+  const { autoMerge, feedbackAuto } = confinedStart(at, rows, init, mark)?.machine ?? {};
+  if (!['on', 'off', 'unset'].includes(autoMerge)) return null;
+  return { autoMerge, ...(typeof feedbackAuto === 'boolean' ? { feedbackAuto } : {}) };
+}
+
+// The start row of the attempt `at` for the session whose unattended mark is `mark`, when the sandbox denies this
+// process the main checkout the ledger's `init` row names, or null: the start row names this work folder, the main
+// checkout is denied (a read refused, never one that is gone), the attempt's git folder sends git nowhere else
+// (gitExtraProblem), and the mark, not pending, names the run, the issue, that main checkout as its root, and this work
+// folder as the folder the gate started it in, whose parent, which no session writes, is the attempt's own folder, so a
+// link put in the work folder's place leads to no other ledger.
+function confinedStart(at, rows, init, mark) {
+  const main = init?.event === 'init' && init.run === at.run && typeof init.main === 'string' && path.isAbsolute(init.main) ? init.main : null;
+  if (main === null || !denied(main) || gitExtraProblem(at) !== null) return null;
+  const own = mark && !mark.pending && mark.root === main && mark.project === at.run && mark.issue === at.key
+    && typeof mark.cwd === 'string' && real(mark.cwd) === at.work && real(path.dirname(mark.cwd)) === at.folder;
+  if (!own) return null;
+  return (rows ?? []).findLast((row) => row?.event === 'start' && row.key === at.key && row.attempt === at.attempt && typeof row.cwd === 'string' && real(row.cwd) === at.work) ?? null;
+}
+
+// Where the ledger of the run lies that the issue session with the unattended mark `mark` works for, { state, run }, for
+// project-run.mjs readRun, when the sandbox denies this process the main checkout the mark names (confinedStart), or
+// null: a checkout it can read, one that is gone, and a mark that names no started attempt give none, so the caller
+// looks the run up from the main checkout, and refuses when it cannot.
+export function confinedRun(mark) {
+  const at = typeof mark?.cwd === 'string' ? attemptOf(mark.cwd) : null;
+  if (!at) return null;
+  const rows = ledgerRows(path.join(at.state, 'runs', at.run, 'ledger.jsonl'));
+  return confinedStart(at, rows, rows?.[0], mark) ? { state: at.state, run: at.run } : null;
 }
 
 // Whether this process is refused a read of the folder `folder`, as a confined session's sandbox refuses the main

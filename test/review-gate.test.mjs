@@ -355,7 +355,7 @@ test('the MCP hook holds the gate for the comment tools of a GitHub MCP server a
   for (const [tool, number] of calls) assert.equal(hook(tool, { owner: 'acme', repo: 'notes', ...number, body: '@codex review' }).status, 0, tool);
 });
 
-test('aidrian pr signoff --last stores nothing when a verdict its ruling answered is recorded again between its two reads', async (t) => {
+test('aidrian pr signoff --last stores nothing when another write lands between its read and its write', async (t) => {
   const { project, head } = repo(t, { version: 1, review: { record: 'local' } });
   const recordFile = path.join(stateDir(project), 'reviews', 'pr-7-review-acme--notes.json');
   const ruling = { flow: 'booking', invariant: 'cap', head, answers: ['a'.repeat(16)] };
@@ -365,6 +365,8 @@ test('aidrian pr signoff --last stores nothing when a verdict its ruling answere
     disputes: { head, items: [ruling] }, overrulings: [ruling], passes: pass('a'.repeat(16)),
   };
   writeLocalState(project, seed);
+  const text = readFileSync(recordFile, 'utf8');
+  const read = JSON.parse(text);
   const { openSync: open } = fs;
   const opening = (as) => {
     fs.openSync = as;
@@ -386,16 +388,25 @@ test('aidrian pr signoff --last stores nothing when a verdict its ruling answere
   };
   landing(0);
   assert.equal(await last('--check'), 0);
-  const each = reads / 2;
-  assert.ok(Number.isInteger(each) && each > 0, `the command reads the record twice: ${reads}`);
-  for (const args of [['--check'], []]) {
-    writeFileSync(recordFile, JSON.stringify(seed));
-    landing(each + 1, () => writeFileSync(recordFile, JSON.stringify({ ...seed, passes: pass('b'.repeat(16)) })));
-    await assert.rejects(last(...args), /flow booking has a disputed invariant/u);
-    assert.ok(reads > each, 'the second read saw it');
-    assert.equal(readHumanSignoffs({ repo: 'acme/notes', pr: 7 }).flows.booking, undefined);
+  const each = reads;
+  assert.ok(each > 0);
+  const updatedAt = '2020-01-01T00:00:00.000Z';
+  for (const moved of [
+    { revision: read.revision + 1, passes: pass('b'.repeat(16)) },
+    { revision: read.revision + 1, signoffable: { head, flows: ['other'] } },
+    // A step writes its running mark and its next write under one revision.
+    { updatedAt, passes: pass('b'.repeat(16)) },
+  ]) {
+    writeFileSync(recordFile, text);
+    landing(each + 1, () => writeFileSync(recordFile, JSON.stringify({ ...read, ...moved })));
+    await assert.rejects(last(), /the review record of acme\/notes#7 changed while this command ran, so nothing was recorded/u);
+    assert.deepEqual(readHumanSignoffs({ repo: 'acme/notes', pr: 7 }).flows, {});
     assert.deepEqual(readLocalState(project, 7).signoffs, {});
   }
+  writeFileSync(recordFile, text);
+  landing(0);
+  assert.equal(await last(), 0);
+  assert.equal(readHumanSignoffs({ repo: 'acme/notes', pr: 7 }).flows.booking?.head, head);
 });
 
 test('aidrian pr signoff --last signs off the one flow the last review left waiting, and refuses the rest', async (t) => {

@@ -85,7 +85,6 @@ export function ingestNote(reason) {
 export const sameCommit = (a, b) => typeof a === 'string' && typeof b === 'string' && (a === b || (Math.min(a.length, b.length) >= 7 && (a.startsWith(b) || b.startsWith(a))));
 // A commit SHA as a command takes it: 7 to 40 hex.
 export const SHA_REF = /^[0-9a-f]{7,40}$/iu;
-// A commit's full name, the one form that names a single commit in any checkout.
 export const SHA_FULL = /^[0-9a-f]{40}$/iu;
 
 // `outcome` is the review step's last return, { status, head, at, reason?, reasons?, depth?, carried_from?, carried_base? }, which the
@@ -502,7 +501,7 @@ export function readLocalState(project, pr, repo) {
 const writtenFile = (project, pr, repo) => readFile(file(project, pr, repo), pr);
 
 // The record file each state a reader returned was read beside, or its writer last wrote (writeState): the file that
-// write reads again (writtenFile), as { revision, updatedAt, rounds, extensions, recordings } with the first round and each pass's id alone, or null
+// write reads again (writtenFile), as { revision, updatedAt, rounds, extensions } with the first round alone, or null
 // when there was none. Kept beside the state, never in it, so a write tells another command's write since then from its
 // own read (takeRecorded) by the same file it compares, whatever revision a posted copy or an old-name record gave the
 // state, and a step's running mark, which lowers the state's revision after it writes (step.mjs), stays its own.
@@ -511,7 +510,7 @@ function noteRead(state, record) {
   if (!isObject(state)) return state;
   const first = Array.isArray(record?.rounds) && isObject(record.rounds[0]) ? [structuredClone(record.rounds[0])] : [];
   const extensions = Array.isArray(record?.extensions) ? structuredClone(record.extensions) : [];
-  readFrom.set(state, record ? { revision: record.revision ?? 0, updatedAt: record.updatedAt ?? null, rounds: first, extensions, recordings: Object.fromEntries(Object.entries(state.passes ?? {}).map(([id, pass]) => [id, pass?.recording])) } : null);
+  readFrom.set(state, record ? { revision: record.revision ?? 0, updatedAt: record.updatedAt ?? null, rounds: first, extensions } : null);
   return state;
 }
 
@@ -561,9 +560,9 @@ function absorb(base, other) {
 // A write first takes in what another command recorded in the same file since `state` was read (takeRecorded), so a
 // review step that held its copy for minutes never loses an `attest`, a sign-off, or an extension recorded meanwhile.
 // `removed` names the posts this write deleted or found gone (delete.mjs removedPosts), which that merge never maps again.
-// `decide(taken)`, when given, runs after that merge and before the record is written, with the ids of the passes it
+// `decide(taken, moved)`, when given, runs after that merge and before the record is written, with the ids of the passes it
 // took and `extensions` when it took the file's extension checks, so the review step sets its outcome from the very read
-// the write merged (run.mjs settle), and an overrule is refused on it (record.mjs recordOverrule): a throw writes nothing.
+// the write merged (run.mjs settle), and whether the file moved since `state` was read (isOther): a throw writes nothing.
 // One call reads each folder's roots, prefix, and remote URLs once (lib/git.mjs withGitFacts), or as the open call does.
 export function writeLocalState(project, state, options) {
   return withGitFacts(() => writeState(project, state, options));
@@ -571,7 +570,8 @@ export function writeLocalState(project, state, options) {
 
 function writeState(project, state, { repo = null, removed = new Set(), decide = undefined } = {}) {
   ownedBy(state, repo);
-  takeRecorded(state, readFile(file(project, state.pr, state.repo), state.pr), { removed, read: readOf(state), decide });
+  const [disk, read] = [readFile(file(project, state.pr, state.repo), state.pr), readOf(state)];
+  takeRecorded(state, disk, { removed, read, decide: decide && ((taken) => decide(taken, isOther(disk, read))) });
   recordFindings(state, null, null);
   state.revision = (state.revision ?? 0) + 1;
   state.updatedAt = new Date().toISOString();
@@ -581,6 +581,9 @@ function writeState(project, state, { repo = null, removed = new Set(), decide =
 
 // The local record `state` was read from (noteRead), null for none, or undefined when no reader returned `state`.
 const readOf = (state) => (readFrom.has(state) ? readFrom.get(state) : undefined);
+
+// Whether the file `disk` is not the one `read` notes: a step's running mark and its next write share a revision (step.mjs).
+const isOther = (disk, read) => (disk?.revision ?? 0) !== (read?.revision ?? 0) || (disk?.updatedAt ?? null) !== (read?.updatedAt ?? null);
 
 // Whether `disk`, this machine's record file now, holds another write made since `state` was read: { since }, the time
 // passes recorded after count from, or null. With `read`, the local record `state` was read from (null for none): the
@@ -592,7 +595,7 @@ const readOf = (state) => (readFrom.has(state) ? readFrom.get(state) : undefined
 function sinceRead(state, disk, read) {
   if (!isObject(disk)) return null;
   if (read !== undefined) {
-    if (read && (disk.revision ?? 0) === read.revision && (disk.updatedAt ?? null) === read.updatedAt) return null;
+    if (read && !isOther(disk, read)) return null;
     if (read?.rounds.length && !(sameReview(read, disk) && sameReview(state, read))) return null;
     return { since: read?.updatedAt ?? '' };
   }
@@ -607,7 +610,7 @@ function sinceRead(state, disk, read) {
 // finding index entry `state` lacks, such as one an `attest` minted; what `disk` closed, marked, or mapped in the index
 // (mergeIndex); and the higher id counter and revision, so the next write is past both. The extension checks are the
 // one exception, when the file's are not the ones `state` was read with (none, for a state no reader returned, such as
-// a new record's). A write that passes `decide`, the review step's or an overrule's, keeps the file's whole, a judge's verdict or
+// a new record's). A write that passes `decide`, the review step's or a ruling's, keeps the file's whole, a judge's verdict or
 // the Human's answer over the step's change, and `extensions` is among the ids taken, so the step saves the retry and
 // its next step reads the checks again. Any other write keeps them too when it did not change them itself, as an
 // attest; one that did, such as `aidrian pr extend` recording a verdict, throws (extensionsConflict) before it changes
@@ -639,7 +642,7 @@ function mergeSince(state, disk, removed, read, step) {
   state.pending = mergePending(disk.pending, state.pending);
   // Accepted residual: a pass is taken by its recorded time, so one an attest stamped before another command's write
   // the step then read, and saved after that read, is not taken, and the step's save can overwrite it.
-  const taken = keepRecorded(state, disk, gate.since, { lineage: true, read: read?.recordings });
+  const taken = keepRecorded(state, disk, gate.since, { lineage: true });
   if (changed) {
     state.extensions = structuredClone(Array.isArray(disk.extensions) ? disk.extensions : []);
     taken.push('extensions');

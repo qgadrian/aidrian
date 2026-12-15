@@ -24,7 +24,7 @@ import { recordsFolder, stateDir } from './project.mjs';
 import { givenRepo, originRepo, remoteRepos, repoName } from './remotes.mjs';
 import { answersFor } from './review/flows.mjs';
 import { HUMAN } from './review/quota.mjs';
-import { heldMessage, legacyFor, otherRecordMessage, otherRecordRepo, readLocalState, recordFolders, readRecord as readReviewRecord, repoKey, sameCommit, SUMMARY_MARKER, visualReviewed } from './review/state.mjs';
+import { legacyFor, readLocalState, recordFolders, repoKey, sameCommit, SUMMARY_MARKER, visualReviewed } from './review/state.mjs';
 import { FINDING_MARKER } from './review/inline.mjs';
 
 // The markers that start a post the engine itself makes: a finding's (lib/review/inline.mjs), the review summary's, and
@@ -458,13 +458,7 @@ export async function runSignoff(args, project, config = null, { forge, by: rule
     if (typeof current !== 'string' || !SHA.test(current)) throw new Error(`could not read the head of ${repo}#${pr} from the forge: give the long form, aidrian pr signoff ${pr} --flow <id> --head <sha>`);
     const remote = remoteState(repo, pr, forge, await holdToNamedBase(project, config, repo, view.baseRefName));
     const reading = remoteReading(repo, pr, forge);
-    const record = readReviewRecord(project, pr, remote ?? [], repo, reading);
-    if (record.held !== undefined) throw new Error(heldMessage(pr, record.held, record.why, record.finding));
-    const other = otherRecordRepo(record.state, repo);
-    if (other) throw new Error(otherRecordMessage(pr, other, repo, '--last reads'));
-    const { flow, head } = lastSignoff(record.state, { pr, repo, head: current });
-    // recordSignoff reads the record again: one written between the two reads takes the same refusals before any write.
-    recordSignoff(project, { pr, repo, flow, head, storeHead: current, by, remote, reading, dryRun, check: (state) => lastSignoff(state, { pr, repo, head: current }) });
+    const { flow, head } = recordSignoff(project, { pr, repo, storeHead: current, by, remote, reading, dryRun, select: (state) => lastSignoff(state, { pr, repo, head: current }) });
     return done(`${by}'s sign-off of flow ${flow} on ${head.slice(0, 7)}`, `recorded ${by}'s sign-off of flow ${flow} on ${head.slice(0, 7)}. Run \`aidrian pr review\` again.`);
   }
   const held = await holdToNamedBase(project, config, repo, namedBase(project, pr, repo, forge));

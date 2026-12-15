@@ -1,5 +1,6 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync } from 'node:fs';
 import test from 'node:test';
 
 import { reviewProblem } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
@@ -8,7 +9,7 @@ import { answersFor } from '../plugins/aidrian/lib/review/flows.mjs';
 import { recordFindings } from '../plugins/aidrian/lib/review/findings.mjs';
 import { postedCopy } from '../plugins/aidrian/lib/review/publish.mjs';
 import { recordOverrule, recordPass } from '../plugins/aidrian/lib/review/run.mjs';
-import { emptyState, readLocalState, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
+import { emptyState, readLocalState, recordFile, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 import { holdsAll, repo, summaryOf } from './review-run-fixture.mjs';
 
 const AGENTS = ['agent:code-reviewer', 'agent:security-engineer'];
@@ -42,18 +43,19 @@ test('an overrule carries over a push that touches nothing the flow covers, and 
   hashed.disputes.items[0].answers = 'e'.repeat(64);
   assert.equal(answersFor(hashed, hashed.disputes.items[0], true), false, 'a digest an earlier build saved answers nothing');
   overrule(first.head, 'Tester', { dryRun: true });
-  // An attest that lands between the command's read and its write, with the same words, in the very millisecond of the
-  // recording it replaces.
-  t.mock.timers.enable({ apis: ['Date'], now: Date.parse(hashed.passes[violator.pass].at) });
-  let landed = false;
+  // A pass the record did not hold lands between the command's read and its write, in the very millisecond of the write
+  // the command read.
+  const onDisk = recordFile(r.project, 7, 'o/r');
+  const before = JSON.parse(readFileSync(onDisk, 'utf8'));
+  const late = { ...before.passes[violator.pass], at: before.updatedAt, recording: 'f'.repeat(16) };
   const landing = Object.assign(new String('the caller locks'), { toString: () => {
-    if (!landed) attest(violator);
-    landed = true;
+    writeFileSync(onDisk, JSON.stringify({ ...before, revision: before.revision + 1, passes: { ...before.passes, late } }));
     return 'the caller locks';
   } });
-  assert.throws(() => overrule(first.head, 'Tester', { reason: landing }), stale, 'judged on the merged record');
-  t.mock.timers.reset();
+  assert.throws(() => overrule(first.head, 'Tester', { reason: landing }), /the review record of o\/r#7 changed while this command ran, so nothing was recorded: run the command again/u);
   assert.equal(readLocalState(r.project, 7).overrulings, undefined, 'nothing is written');
+  writeFileSync(onDisk, JSON.stringify(before));
+  attest(violator);
   assert.throws(() => overrule(first.head, 'judge:critic'), stale, 'the same words recorded again need a fresh dispute');
   await r.step({ exec: engine('holds') });
   overrule(first.head);

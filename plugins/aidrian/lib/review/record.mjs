@@ -30,6 +30,12 @@ function current(project, pr, repo, remote, reading) {
   return record.state;
 }
 
+// A write's `decide` that refuses a record another write moved since this command read it. Known limit: it misses a step
+// whose running mark and next write share a millisecond, and a write between the reader's two reads (readLocalState).
+const ifUnmoved = ({ pr, repo }) => (_taken, moved) => {
+  if (moved) throw new Error(`the review record of ${repo}#${pr} changed while this command ran, so nothing was recorded: run the command again`);
+};
+
 // The forge's reading of pull request `pr`, as a function readRecord calls only when it needs it: the same forge
 // remoteState reads the comments through.
 export const remoteReading = (repo, pr, forge = forgeFor(undefined)) => () => readReading(forge, repo, pr);
@@ -98,8 +104,7 @@ function writePass(project, { pr, repo, pass, head, reviewer, findings, fixed, a
 // above 0, its own pass or another whose count a security twin raised (findings.mjs holdUnacceptable), notes the outcome
 // as `incomplete` on the head it covered, so both wait until the next step judges that head again.
 // Known limit: two attests at once after a finished review can write a stale `received` back over this, as a write
-// takes in another's passes, not its outcome (state.mjs takeRecorded); nor does a sign-off's `check` (recordSignoff) judge
-// an attest that lands between it and that write.
+// takes in another's passes, not its outcome (state.mjs takeRecorded).
 function reopenOutcome(state) {
   const outcome = isObject(state.outcome) ? state.outcome : null;
   if (!outcome || !FINISHED.has(outcome.status) || typeof outcome.head !== 'string') return;
@@ -118,11 +123,12 @@ function reopenOutcome(state) {
 // and a store it cannot write keeps the record unwritten as well. Only a session the Human attends can write the store.
 // The flow is one the last review on that head left to the Human (`signoffable`), or one in `floor`, the flows a merge
 // no Human asks for needs on that head by what the forge alone gives (merge-trust.mjs flowsFloor), so every sign-off such
-// a merge asks for can be given. `check(state)`, when given, throws on a record the sign-off may not be written to.
+// a merge asks for can be given. `select(state)` names the flow and head from the record itself, or throws, and then a
+// record that moved since is refused before the store is written (ifUnmoved). Returns the sign-off with its flow.
 // With `dryRun`, every refusal runs and nothing is written: `aidrian pr signoff --check`.
-export function recordSignoff(project, { pr, repo, flow, head, storeHead = null, floor = [], by, remote = null, reading = undefined, dryRun = false, check = null }) {
+export function recordSignoff(project, { pr, repo, storeHead = null, floor = [], by, remote = null, reading = undefined, dryRun = false, select = null, ...named }) {
   const state = current(project, pr, repo, remote, reading);
-  check?.(state);
+  const { flow, head } = select?.(state) ?? named;
   const asked = state.signoffable;
   const onHead = Boolean(asked) && sameCommit(asked.head, head);
   const floored = floor.includes(flow);
@@ -135,16 +141,17 @@ export function recordSignoff(project, { pr, repo, flow, head, storeHead = null,
   if (full === null) throw new Error(`the sign-off store takes the full head commit the sign-off is for, not ${head}`);
   state.signoffs[flow] = { head, by, at: new Date().toISOString() };
   if (!dryRun) {
-    recordHumanSignoff({ repo, pr, flow, head: full, by });
-    writeLocalState(project, state, { repo });
+    writeLocalState(project, state, { repo, decide: (taken, moved) => {
+      if (select) ifUnmoved({ pr, repo })(taken, moved);
+      recordHumanSignoff({ repo, pr, flow, head: full, by });
+    } });
   }
-  return state.signoffs[flow];
+  return { flow, ...state.signoffs[flow] };
 }
 
 // `aidrian pr signoff <PR> --flow <id> --overrule <invariant> --head <sha> --reason <text>`: the Human settles a
 // dispute on one head, where one reviewer answered violated and another answered holds or not_affected with evidence.
-// The invariant then passes on that evidence, there and on a later head the ruling carries to (evidence.mjs
-// carriedRulingsOf). An audit entry, not proof, listed with the overrides in the summary.
+// The invariant then passes on that evidence. An audit entry, not proof, listed with the overrides in the summary.
 export function recordOverrule(project, { pr, repo, flow, invariant, head, by, reason, remote = null, reading = undefined, dryRun = false }) {
   const state = current(project, pr, repo, remote, reading);
   if (!String(reason ?? '').trim()) throw new Error('--overrule needs --reason: say why the violated verdict is wrong');
@@ -153,17 +160,13 @@ export function recordOverrule(project, { pr, repo, flow, invariant, head, by, r
   const dispute = disputes.find((each) => each.flow === flow && each.invariant === invariant);
   if (!dispute) throw new Error(overruleRefusal({ pr, repo, flow, invariant, head, invariants: state.invariants }));
   if (dispute.carried_from) throw new Error(`the ruling on invariant ${invariant} of flow ${flow} already stands on ${head.slice(0, 7)} of ${repo}#${pr}: it carried from ${String(dispute.carried_from).slice(0, 7)}, so nothing is left to settle. If a reviewer answered since, run \`aidrian pr review ${pr}\` again first`);
-  // The ruling rests on what the step saw when it recorded the dispute (evidence.mjs disputesOf), and keeps both. A write
-  // judges that against the record merged with any other write (state.mjs takeRecorded), and a dry run against its read.
+  // The ruling rests on what the step saw when it recorded the dispute (evidence.mjs disputesOf), and keeps both.
   const { answers, covered } = dispute;
-  const decide = () => {
-    if (!answersFor(state, dispute, true)) throw new Error(`the violated verdicts on invariant ${invariant} of flow ${flow} are not the ones the review of ${head.slice(0, 7)} of ${repo}#${pr} listed: run \`aidrian pr review ${pr}\` again, then settle what it prints`);
-  };
+  if (!answersFor(state, dispute, true)) throw new Error(`the violated verdicts on invariant ${invariant} of flow ${flow} are not the ones the review of ${head.slice(0, 7)} of ${repo}#${pr} listed: run \`aidrian pr review ${pr}\` again, then settle what it prints`);
   const entry = { flow, invariant, head, by, reason: reason.trim().slice(0, 300), at: new Date().toISOString(), ...(answers ? { answers, covered } : {}) };
   state.overrulings = [...(state.overrulings ?? []).filter((each) => !(each.flow === flow && each.invariant === invariant && sameCommit(each.head, head))), entry];
   state.overrides = [...state.overrides, `${by} overruled the violated verdict on ${flow}/${invariant} at ${head.slice(0, 7)}: ${entry.reason}`];
-  if (dryRun) decide();
-  else writeLocalState(project, state, { repo, decide });
+  if (!dryRun) writeLocalState(project, state, { repo, decide: ifUnmoved({ pr, repo }) });
   return entry;
 }
 

@@ -1,6 +1,8 @@
 // Applies a project's `models` config (docs/config.md#models) to this plugin's agents, one way per host.
 //   Claude Code: a PreToolUse hook rewrites the Agent tool call, whose `model` and `effort` win over the agent file's,
 //   and a start line names the values, so a session that passes them has its call run as written (agentCallLine).
+//   The hook reads the config at each call and the line at its print alone, so a session passes what its line named until
+//   the line prints again: at a compaction, a resume, or a new session.
 //   Codex: install-agents.mjs writes `model` and `model_reasoning_effort` into the role it installs into a project.
 // No dependencies: this file runs from the installed plugin.
 
@@ -10,11 +12,11 @@ const PLUGIN = 'aidrian:';
 
 // The Agent tool input with the project's model and effort for this plugin's agent, or null when nothing changes.
 // A model or effort the call already carries was chosen for that one dispatch, so it stays, and a value the agent's own
-// file already sets is not added.
-export function agentCall(toolInput, models) {
+// file already sets, or a field the host's tool does not take under `env`, is not added.
+export function agentCall(toolInput, models, env = {}) {
   const type = toolInput?.subagent_type;
   if (typeof type !== 'string' || !type.startsWith(PLUGIN)) return null;
-  const added = Object.entries(agentOverrides(models, type.slice(PLUGIN.length))).filter(([field]) => toolInput[field] === undefined);
+  const added = Object.entries(agentOverrides(models, type.slice(PLUGIN.length), env)).filter(([field]) => toolInput[field] === undefined);
   return added.length ? { ...toolInput, ...Object.fromEntries(added) } : null;
 }
 

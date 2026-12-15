@@ -87,8 +87,11 @@ real hook, not with a live plugin install.
 
 ## Models and effort
 
-A hook adds the project's `models.claude` choice to each Agent tool call that leaves it out, from the next call on.
+A hook adds the project's `models.claude` choice to each Agent tool call that leaves it out.
 [config.md](../config.md#models) has the keys. It adds no value the agent's own file already sets.
+A changed model or effort reaches the sessions and subagents that start after the change. An open one keeps passing what
+its start line, below, named, which the hook takes for the call's own choice, until it compacts or is resumed: the host
+then runs the start hook again, which prints the line from the config as it is.
 
 Auto mode refuses a call a hook changed after its review, "a hook changed this call's input after auto mode reviewed
 it", and the session sends it again with the values. So the [start line](../hooks.md#start-lines) `Agent calls:` names
@@ -96,15 +99,16 @@ the values that differ from the agent's file, for the main session and for a sub
 is the fallback. In local transcripts of the three weeks to 2026-12-15, auto mode refused 150 calls the hook had
 changed, and none of over 280 that a main session sent with both a model and an effort.
 
-- The line names only what the Agent tool takes: `model` and `effort`
+- The line and the hook name only what the Agent tool takes: `model` and `effort`
   ([its input](https://code.claude.com/docs/en/agent-sdk/typescript)), and no `model` while
   `CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1`, under which a call cannot pass one.
-- It asks a subagent for `run_in_background: false` only with `CLAUDE_CODE_FORK_SUBAGENT=0`, and not with
-  `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`, which removes the field. With fork mode on, the host drops the field: each of
+- Neither sets `run_in_background: false` with `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`, which removes the field. The line
+  asks a subagent for it only with `CLAUDE_CODE_FORK_SUBAGENT=0`. With fork mode on, the host drops the field: each of
   the 150 refusals quotes the changed call, and none of them holds it, whatever the call or the hook had set.
-  So there its rewrite alone changes no reviewed call.
-- A subagent has the Agent tool unless its definition's `tools` or `disallowedTools` leaves it out, or it is a built-in
-  one such as Explore. One at the host's nesting limit, which no payload tells, gets a line it cannot use.
+  So there the hook's rewrite of it alone changes no reviewed call.
+- A subagent has the Agent tool unless its definition's `tools` or `disallowedTools` leaves it out, an `Agent(<type>)`
+  entry in the second included, or it is a built-in one such as Explore. One at the host's
+  nesting limit, which no payload tells, gets a line it cannot use.
 - Not verified: the line in a live session, a session with fork mode off, and `claude -p`, where a subagent's call may
   still keep `run_in_background` with fork mode on, so the hook's rewrite may meet a refusal there.
 

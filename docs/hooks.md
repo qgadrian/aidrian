@@ -2213,7 +2213,8 @@ with no shell, which cannot wait in the foreground, answered them by handing bac
 
 The send-back alone did not hold: subagents still ended their turn with a background agent running. So the Agent hook
 also rewrites the dispatch before it runs: a call a subagent makes, one whose payload has `agent_id`, runs with
-`run_in_background: false` unless it already sets that. A call that leaves the flag out is rewritten too: Claude Code
+`run_in_background: false` unless it already sets that, or the host's settings
+[remove the field](providers/claude-code.md#models-and-effort). A call that leaves the flag out is rewritten too: Claude Code
 launches a subagent's dispatch in the background by default. The subagent then gets the child's report as the call's result, and
 several dispatches in one turn still run side by side. The main session's background dispatches run as written, since a
 background agent's report wakes it. A background shell is left as it is, for a server the subagent polls; the stop hook

@@ -23,7 +23,7 @@
 //      including a folder the pointer file names (branchPolicies' policyFiles), unless both branches also commit
 //      `github.autoMerge.includePolicyFiles` true, which lifts those two refusals too (includesPolicyFiles). `gh pr view` lists at most 100 files,
 //      and gives no old path of a rename, so a longer list, or one that holds a rename, is read whole from the forge's
-//      full list (wholeFiles), at the head and the base commit the view gave.
+//      full list (wholeFiles), at the head and the base commit the view gave. One of more than 300 files is off.
 //   4. local: the main checkout's local file turns it on (project.localAutoMerge), or sets nothing under the default
 //      branch's `github.autoMerge.default` "on".
 //   5. author: the pull request is the gh user's own.
@@ -481,31 +481,33 @@ const isRename = (file) => file.changeType === 'RENAMED';
 // The most files GitHub lists for a comparison of two commits.
 const COMPARED_FILES = 300;
 
+// Why no list of a pull request of `changedFiles` files can be judged, or null.
+export const tooManyFiles = (changedFiles) => (changedFiles > COMPARED_FILES
+  ? `it changes ${changedFiles} files, more than the ${COMPARED_FILES} GitHub lists between two commits, so no read can tie the whole list to the commits judged, and the Human merges it` : null);
+
 // The pull request with every changed file, as each path rule judges it, or a string saying why its list is not whole.
 // `gh pr view` lists at most 100 files of `changedFiles`, and no old path of a rename. Up to COMPARED_FILES, GitHub's
 // comparison of the view's own two commits gives the rest, each rename with its `previous_filename`. `baseOid`, the base
 // commit GitHub keeps for the pull request, is the one its file list compares from, and two commits name one comparison,
-// so no push or retarget changes the answer. Past COMPARED_FILES, the pull request's paged list gives up to 3000. It
-// names no commit, and nothing binds a rename's old path there, so a rename in either list is refused.
-// A list at fixed commits does not say the pull request is still of them, so after either list the head, the base
+// so no push or retarget changes the answer. Past COMPARED_FILES, only the pull request's paged list is left, which names
+// no commit, so it is refused unread (tooManyFiles).
+// A list at fixed commits does not say the pull request is still of them, so after it the head, the base
 // branch, and the base commit are read again, in one read, and any other than the view's is refused: a push, or a
 // retarget, whose policy and files were not the ones judged. The base branch's own advance moves none of the three.
 // A rename is returned as a deletion of the old path and an addition of the new one, and `changedFiles` counts both, so
 // no rule knows a rename. A failed call, an entry with no path or no known status, a rename with no old path, a path
 // listed twice, a count other than `changedFiles`, or a list that leaves out a file the view gave, or disagrees on
 // whether one is a rename, is refused too.
-// A view that lists as many files as it counts, or more, and no rename, is returned as it is, with nothing read.
+// Otherwise a view that lists as many files as it counts, or more, and no rename, is returned as it is, with nothing read.
 export function wholeFiles(forge, pr) {
   const { repo, host, number, head, base, baseOid, changedFiles } = pr;
+  const many = tooManyFiles(changedFiles);
+  if (many) return many;
   if (pr.files.length >= changedFiles && !pr.files.some(isRename)) return pr;
-  const pinned = changedFiles <= COMPARED_FILES;
-  const unbound = (file) => `it renames a file to ${JSON.stringify(file.path)} among ${changedFiles} changed files, and GitHub lists at most ${COMPARED_FILES} with the old path at fixed commits`;
-  const seen = pinned ? undefined : pr.files.find(isRename);
-  if (seen) return unbound(seen);
   if (!(SHA.test(baseOid ?? '') && SHA.test(head))) return `gh gives no full base and head commit of #${number} to compare, so its changed files cannot be listed`;
   let entries;
   try {
-    entries = pinned ? forge.compareFiles(repo, baseOid, head, { host }) : forge.changeFiles(repo, number, { host });
+    entries = forge.compareFiles(repo, baseOid, head, { host });
   } catch (error) {
     return `could not read the ${changedFiles} changed files of #${number} with gh (${ghError(error)})`;
   }
@@ -517,13 +519,12 @@ export function wholeFiles(forge, pr) {
       return `gh listed changed file ${index + 1} of #${number} with no path or no known status (${JSON.stringify(status ?? null)})`;
     }
     const file = { path, changeType: REST_CHANGE_TYPES[status], from };
-    if (isRename(file) && !pinned) return unbound(file);
     if (isRename(file) && (typeof from !== 'string' || from === '' || from === path)) return `gh lists ${JSON.stringify(path)} as renamed, and gives no path it was renamed from`;
     files.push(file);
   }
   const paths = new Map(files.map((file) => [file.path, file]));
   if (paths.size !== files.length) return `gh listed a changed file of #${number} twice`;
-  if (files.length !== changedFiles) return `gh listed ${files.length} of its ${changedFiles} changed files, and GitHub lists at most ${pinned ? COMPARED_FILES : 3000}`;
+  if (files.length !== changedFiles) return `gh listed ${files.length} of its ${changedFiles} changed files, and GitHub lists at most ${COMPARED_FILES}`;
   const missing = pr.files.find(({ path }) => !paths.has(path));
   if (missing) return `the full file list leaves out ${JSON.stringify(missing.path)}, which the view lists`;
   const unlike = pr.files.find((file) => isRename(file) !== isRename(paths.get(file.path)));

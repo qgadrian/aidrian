@@ -345,8 +345,7 @@ The adapter implements the methods of `lib/forges/github.mjs`, each with the arg
   which a local diff reads when the forge refuses one too large,
   where `mergedChanges` and `openChanges` take a `repo` option, the repository the check below names,
   `nodeChange`, the pull request a GraphQL node id names, `changeEdits(repo, n, { host })`, when its body was last edited
-  and its title last renamed, `changeFiles`, every changed file past the 100 `change` lists,
-  `compareFiles(repo, base, head, { host })`, the same entries between two commits, a rename with its old path, and
+  and its title last renamed, `compareFiles(repo, base, head, { host })`, every changed file between two commits, a rename with its old path, and
   `reviewTrail(repo, n, { host })`, what a merge no Human asks for confirms in one call: the head, the base, the first
   100 changed files, the newest 100 reviews, and the first 100 conversation comments, each author's login and whether it
   is a bot, and every editor of a comment ([Merge trust](../review.md#merge-trust)); and the head branch, title, body,

@@ -67,6 +67,9 @@ export function waiverMayRun({ project, config, state, pr, head, policies, repo,
   if (bot) return { why: `a verdict never stands in for the review bot, and ${bot}` };
   const cap = capProblem(state, head);
   if (cap) return { why: cap };
+  // A list that cannot be judged is refused itself: the sign-offs it would fall back to may all be there already.
+  const { filesProblem } = trail();
+  if (filesProblem) return { why: filesProblem };
   const owes = owedSignoffs({ state, head, trail: trail(), policies, prefix, repo, pr });
   // A sign-off the Human owes is merge trust's `signoff` half, so a caller can report it as merge trust does.
   if (owes) return { why: owes.why, kind: 'signoff', unsigned: owes.unsigned };

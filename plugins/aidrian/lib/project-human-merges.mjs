@@ -12,7 +12,7 @@
 
 import path from 'node:path';
 
-import { branchPolicies, ghError, includesPolicyFiles, movedPointer, neverMerged, readView, startDocs, VIEW_FIELDS, wholeFiles } from './pr-auto-merge.mjs';
+import { branchPolicies, ghError, includesPolicyFiles, movedPointer, neverMerged, readView, startDocs, tooManyFiles, VIEW_FIELDS, wholeFiles } from './pr-auto-merge.mjs';
 import { isPolicyPath } from './project.mjs';
 
 // The line prefix of every merge this module names, which the driver gives the Human word for word.
@@ -66,6 +66,8 @@ function pullLine({ forge, repository, pinned, folder, pluginRepository, policie
   const pr = readView(view);
   if (typeof pr === 'string') return unknown(pr);
   if (pr.repo.toLowerCase() !== pinned.repo.toLowerCase() || pr.host.toLowerCase() !== repository.host.toLowerCase()) return {};
+  const many = tooManyFiles(pr.changedFiles);
+  if (many) return { named: true, line: `${NEEDS_MERGE}: #${number}: ${many}` };
   let policies;
   try {
     policies = policiesOf(pr.base);
@@ -95,7 +97,8 @@ function kept(read, keyOf = (each) => each) {
 // isPluginRepository), `resumed` resumedIssues' resumed entries ({ key, pr, branch }), `startable` the keys of the issues the
 // run may still start (project-run.mjs mayStart), and `texts` the recorded tracker texts by key. Each line starts with
 // NEEDS_MERGE:
-//   `needs your merge: #<n> changes <path>, which auto-merge never merges`, for an open pull request;
+//   `needs your merge: #<n> changes <path>, which auto-merge never merges`, or `needs your merge: #<n>: <why>` for one
+//   of too many files (pr-auto-merge.mjs tooManyFiles), for an open pull request;
 //   `needs your merge, maybe: <key>'s text names <path>, ...`, for an issue's text;
 //   `needs your merge, unknown: ...`, for a read that failed, naming what cannot be told.
 export function humanMergeLines({ forge, repository, prefix = () => '', pluginRepository = false, resumed = [], startable = [], texts = {} }) {

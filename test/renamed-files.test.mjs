@@ -142,19 +142,14 @@ judging('a rename whose old path cannot be told, whose two lists disagree, or wh
   assert.equal(now({ ...LIVE, head: { sha: OLD } }), 'the head moved from abcdef1 to 1234567 while gh listed its files');
   assert.equal(now({}), 'the head moved from abcdef1 to none while gh listed its files');
   assert.equal(read([renamed('src/a.js', 'src/b.js')], FAILED), 'could not read the head and base of #7 again with gh (gh: Bad Gateway (HTTP 502))');
-  // Past 300 files only the paged list is left, which names no commit: a rename there is refused, seen in either list.
+  // Past 300 files only the pull request's own list is left, which names no commit: refused, a rename in it or not, with nothing read.
   const many = (n, first) => Array.from({ length: n }, (_, i) => ({ filename: `src/f-${i}.js`, status: 'modified', ...(i === 0 ? first : {}) }));
   const viewed = (entries, first = {}) => ({ ...view, files: entries.slice(0, 100).map(({ filename }, i) => ({ path: filename, changeType: 'MODIFIED', ...(i === 0 ? first : {}) })), changedFiles: entries.length });
-  const unbound = 'it renames a file to "src/f-0.js" among 301 changed files, and GitHub lists at most 300 with the old path at fixed commits';
-  assert.equal(wholeFiles({}, viewed(many(301), { changeType: 'RENAMED' })), unbound, 'in the view, with nothing read');
-  const swapped = many(301, { status: 'renamed', previous_filename: 'src/old.js' });
-  assert.equal(wholeFiles({ changeFiles: () => swapped, compareFiles: () => assert.fail('past its limit') }, viewed(swapped)), unbound, 'in the paged list');
+  const unbound = 'it changes 301 files, more than the 300 GitHub lists between two commits, so no read can tie the whole list to the commits judged, and the Human merges it';
+  for (const first of [{}, { changeType: 'RENAMED' }]) assert.equal(wholeFiles({}, viewed(many(301), first)), unbound);
+  assert.equal(wholeFiles({}, { ...viewed(many(301)), files: many(301).map(({ filename }) => ({ path: filename, changeType: 'MODIFIED' })) }), unbound, 'a view that lists them all');
   const most = many(300, { status: 'renamed', previous_filename: 'AGENTS.md' });
   assert.equal(wholeFiles({ compareFiles: () => most, pull: () => LIVE }, viewed(most, { changeType: 'RENAMED' })).files[0].path, 'AGENTS.md', 'at the limit');
-  // A retarget there keeps the head, the count, and the first 100 paths, and lists another file in place of a guarded one.
-  const elsewhere = many(301);
-  assert.equal(wholeFiles({ changeFiles: () => elsewhere, pull: () => RETARGETED }, viewed(elsewhere)), MOVED);
-  assert.equal(wholeFiles({ changeFiles: () => elsewhere, pull: () => LIVE }, viewed(elsewhere)).files.length, 301);
   const pair = [['src/a.js', 'src/b.js']];
   // Under every lift too: what is hidden may be a path no lift covers.
   const open = { text: JSON.stringify(configOf({ github: { ...CHECKS, autoMerge: { ...LIFTED, includePolicyFiles: true } } })) };
@@ -171,7 +166,7 @@ judging('the old path is read only when a rename is listed, from the two commits
   const r = repo(t);
   r.record(forged());
   const { calls, ranges, options } = judge(t, r, [['src/a.js', 'src/b.js']]);
-  const listReads = (names) => names.filter((name) => ['compareFiles', 'changeFiles', 'pull'].includes(name));
+  const listReads = (names) => names.filter((name) => ['compareFiles', 'pull'].includes(name));
   assert.deepEqual(listReads(calls.gate), ['compareFiles', 'pull'], 'the gate: the list, then the head and base again');
   for (const range of ranges) assert.deepEqual(range, ['acme/notes', BASE, HEAD, { host: 'github.com' }], 'never a pull request or branch, which another push or base would move');
   assert.equal(ranges.length, 2);

@@ -22,7 +22,7 @@ const FACADE = [
   'id', 'cwd', 'isTrustedCommenter', 'hosts', 'changeRef', 'changesState', 'changeUrl', 'pullUrl',
   'change', 'mergedChanges', 'openChanges', 'checks', 'repo', 'repository', 'branchHead', 'hasCommit', 'contents', 'tree', 'visibility', 'viewer', 'authToken', 'tokenCanPush', 'tokenReads',
   'conversationComments', 'comment', 'issue', 'postComment', 'editComment', 'deleteComment', 'reactions',
-  'pull', 'mergeStatus', 'diff', 'nodeChange', 'changeEdits', 'reviewTrail', 'changeFiles', 'reviews', 'reviewComments', 'changeEvidence', 'reviewsWithComments', 'reviewThreads',
+  'pull', 'mergeStatus', 'diff', 'nodeChange', 'changeEdits', 'reviewTrail', 'reviews', 'reviewComments', 'changeEvidence', 'reviewsWithComments', 'reviewThreads',
   'postReview', 'reviewComment', 'deleteReviewComment', 'findingThreads', 'replyToReviewComment', 'resolveThread', 'unresolveThread',
   'commit', 'checkRuns', 'compare', 'compareFiles', 'compareUrl', 'deployments', 'deploymentStatuses', 'uploadImages',
   'mergeState', 'rerunFailedChecks', 'branchAllowsForce', 'updateBranch', 'changeCommits', 'changeEnds', 'workflowRun',
@@ -795,7 +795,6 @@ test('aidrian pr auto-merge`s calls: --hostname on every REST call, the contents
   forge.contents('acme/notes', 'sub dir/.aidrian/config.json', 'refs/heads/feat/stack', { host: 'ghe.acme.io' });
   assert.equal(forge.viewer({ host: 'ghe.acme.io' }), 'me');
   for (const read of [forge.conversationComments, forge.reviews, forge.reviewComments]) assert.deepEqual(read('acme/notes', 7, { host: 'ghe.acme.io' }), [{ id: 1 }, { id: 2 }]);
-  assert.deepEqual(forge.changeFiles('acme/notes', 7, { host: 'ghe.acme.io' }), [{ id: 1 }, { id: 2 }], 'every page of the file list, joined');
   assert.equal(forge.pull('acme/notes', 7, { host: 'ghe.acme.io' }).login, 'me');
   assert.deepEqual(forge.compareFiles('acme/notes', 'c1', 'c2', { host: 'ghe.acme.io' }), [{ id: 3 }], 'the comparison`s file list alone');
   forge.tree('acme/notes', 'abcdef1234567890abcdef1234567890abcdef12', { host: 'ghe.acme.io' });
@@ -809,8 +808,6 @@ test('aidrian pr auto-merge`s calls: --hostname on every REST call, the contents
     ['api', ...H, 'repos/acme/notes/issues/7/comments', '--paginate', '--slurp'],
     ['api', ...H, 'repos/acme/notes/pulls/7/reviews', '--paginate', '--slurp'],
     ['api', ...H, 'repos/acme/notes/pulls/7/comments', '--paginate', '--slurp'],
-    // Past the 300 files of a comparison: the whole list, 100 a page, then the head again.
-    ['api', ...H, 'repos/acme/notes/pulls/7/files?per_page=100', '--paginate', '--slurp'],
     ['api', ...H, 'repos/acme/notes/pulls/7'],
     // With a rename, or past gh pr view's 100 files: every file is on the first page, so one commit a page.
     ['api', ...H, 'repos/acme/notes/compare/c1...c2?per_page=1'],
@@ -819,7 +816,6 @@ test('aidrian pr auto-merge`s calls: --hostname on every REST call, the contents
   ]);
   const empty = recorded(() => '').forge;
   assert.deepEqual(empty.reviews('acme/notes', 7, { host: 'ghe.acme.io' }), [], 'an empty answer is no entries');
-  assert.deepEqual(empty.changeFiles('acme/notes', 7, { host: 'ghe.acme.io' }), [], 'an empty file list is no entries, which the gate counts as short');
   assert.throws(() => recorded(() => 'not json').forge.viewer({ host: 'github.com' }), SyntaxError, 'an answer that is no JSON throws');
 });
 

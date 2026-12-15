@@ -418,8 +418,9 @@ The team switch is read from the base branch; this machine's is `"unattendedSign
 which only the main session sets, or, unset there, the team's [`solo`](config.md#solo), read at the pull request's base
 on GitHub. A ruling takes the same refusals as the matching sign-off, and
 shows in the summary as `judge:<agent>`. Its `--accept` holds for one head. Its `--overrule` carries to a later head by
-the same rule as the Human's ([A ruling on a later head](#a-ruling-on-a-later-head)), and counts there only while both
-switches are on, read again on every step. It never clears an undisputed violated invariant, signs a whole flow or stage,
+the same rule as the Human's ([A ruling on a later head](#a-ruling-on-a-later-head)). Either counts only while both
+switches are on, read again on every step: with one off, a [clean merge from the base branch](#rounds) carries no review
+of a record that holds a judge's ruling, and the passes' results are judged again without it. It never clears an undisputed violated invariant, signs a whole flow or stage,
 or touches `harness-config`, so a `signoff: "human"` flow and a change to the review's own config still ask the Human.
 Like the [unattended waiver](config.md#unattended-waiver), a ruling is the session's word, not proof.
 
@@ -559,12 +560,14 @@ the flow covers asks nobody again. An `--accept` never carries. The overrule car
   doc a flow cites, so no flow's definition and no invariant changed;
 - the base branch did not change how the project is reviewed either, from where the ruled head forked to its tip.
 
-A flow whose covered files cannot be told, such as one only the plan command names, and a change that cannot be read
-carry nothing.
+With a `planCommand`, which may add files to any flow, nothing carries, and neither does a ruling past a change that
+cannot be read.
 
-A carried overrule answers only the `violated` verdicts given by the ruled head. Once a reviewer runs again on the new
-head and answers `violated`, that is a new verdict nobody ruled on, even with the same words: the invariant is disputed
-again and the step prints its `--overrule` command. A pass with a file list, as an agent's on the flow, keeps its verdict
+A carried overrule answers only the `violated` verdicts on record when it was made, given by the ruled head or an
+ancestor. One recorded later, on the new head or again on the ruled one, is a new verdict nobody ruled on, even with the
+same words: the invariant is disputed again and the step prints its `--overrule` command. A result or a ruling with no
+time on record, as an older release wrote, carries nothing. While a carried overrule stands, `--overrule` on the new
+head is refused, the judge's too: nothing is left to settle. A pass with a file list, as an agent's on the flow, keeps its verdict
 past a push that touches none of those files; the independent model and a pass over the whole change run again on every
 push. As on the ruled head, the invariant passes only on another reviewer's valid evidence, never on the ruling alone.
 

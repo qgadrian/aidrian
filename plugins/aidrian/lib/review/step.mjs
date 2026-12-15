@@ -30,7 +30,7 @@ import { readManifest, visualMatrix, visualRoutes } from './visual.mjs';
 import { headToReview } from './pushed.mjs';
 import { runPlanCommand, stderrTail } from './base-worktree.mjs';
 import { baseReviewAt, baseReviewMoved, commandFiles, holdToBase, reviewInForce } from './in-force.mjs';
-import { carriedRulingsOf, evidenceOf, keptSignoffsOf, selectionSince } from './evidence.mjs';
+import { carriedRulingsOf, evidenceOf, judgeRulingOff, keptSignoffsOf, selectionSince } from './evidence.mjs';
 import { sessionIdentity } from '../hosts/index.mjs';
 import { readUnattendedMark } from '../unattended-mark.mjs';
 
@@ -283,6 +283,13 @@ export async function prepareStep(s) {
   // count refuses nothing either. An index entry that no pass lists, which the same call opens again, raises no count:
   // it stays open on a carried head until the omission check of a reviewed step closes it as `not_reported`.
   let reopened = null;
+  // Nor does a review carry that may stand on a judge's ruling once a switch that lets it count is off: the passes'
+  // results are reused as on any other head, and the ruling is judged again (evidence.mjs evidenceOf).
+  const unjudged = baseMerge?.clean ? judgeRulingOff(s) : null;
+  if (unjudged) {
+    reopened = `a judge's ruling no longer counts (${unjudged}): the merge from ${info.baseRefName} carries no review`;
+    baseMerge = null;
+  }
   if (baseMerge?.clean) {
     const accepted = acceptByBody(state, info.body, config.github.pullRequest?.residuals?.section, { inside: () => fromInside(s) });
     for (const id of accepted) recordFindings(state, id, state.passes[id], { mint: state.floored === true, kept: true, range: closingRange(root, base) });

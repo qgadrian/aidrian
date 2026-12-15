@@ -12,11 +12,11 @@ const answer = (verdict) => ({ flow: 'booking', invariant: 'unspecified', verdic
 // The rulings that carry to the checkout's head, as the review step asks for them.
 function carryContext(r, { review, harnessFiles = new Set([CONFIG]), plan = { flows: [...Object.keys(review.flows), 'harness-config'].map((id) => ({ id })) } }) {
   const checked = checkReview(review, CONFIG, []);
-  return async (from, { flow = 'booking', base = 'main', planCommand = null } = {}) => {
+  return async (from, { flow = 'booking', base = 'main', planCommand = null, selectedSince = null } = {}) => {
     const inForce = { ...checked, planCommand };
     const given = { project: r.project, root: r.dir, head: r.git('rev-parse', 'HEAD'), baseTip: r.git('rev-parse', base), cleanEnv: process.env, review: inForce, harnessFiles, plan };
     const state = { overrulings: [{ flow, invariant: 'i', head: from, by: 'Tester' }] };
-    return (await carriedRulingsOf({ ...given, state, selectedSince: selectionSince(given) })).length === 1;
+    return (await carriedRulingsOf({ ...given, state, selectedSince: selectedSince ?? selectionSince(given) })).length === 1;
   };
 }
 
@@ -58,8 +58,10 @@ test('a ruling does not carry when its cover or the change cannot be told, or th
   const carries = carryContext(r, { review });
   assert.equal(await carries(ruled), true);
   assert.equal(await carries(ruled.slice(0, 10)), false, 'a short name');
-  assert.equal(await carries(ruled, { flow: 'named' }), false, 'a flow nothing selected on the ruled head but a plan command');
-  assert.equal(await carries(ruled, { planCommand: 'exit 3' }), false, 'a selection that fails');
+  assert.equal(await carries(ruled, { flow: 'named' }), false, 'a flow nothing selected on the ruled head');
+  assert.equal(await carries(ruled, { selectedSince: async () => { throw new Error('git failed'); } }), false, 'a selection that fails');
+  const planCommand = `echo '{"depth":"none","stages":[],"flows":[]}'`;
+  for (const flow of ['booking', 'harness-config']) assert.equal(await carries(ruled, { flow, planCommand }), false, `a plan command may have added files to ${flow}`);
   r.git('switch', '-q', 'main');
   r.write('src/other.js', '1\n');
   r.commit();
@@ -78,10 +80,10 @@ test('a carried ruling needs the other reviewer`s evidence, and a judge`s both s
   r.write('src/app.js', '2\n');
   const head = r.commit();
   const flow = { id: 'booking', invariants: [{ id: 'unspecified' }] };
-  const status = ({ by = 'Tester', holds = 'src/booking/a.js:1', violatedAt = ruled, verdict = 'violated', allow = true, local = 'on' } = {}) => {
-    const ruling = { flow: 'booking', invariant: 'unspecified', head: ruled, by };
+  const status = ({ by = 'Tester', holds = 'src/booking/a.js:1', violatedAt = ruled, recorded = '2026-01-01T00:00:00.000Z', ruledOn = '2026-01-01T00:00:01.000Z', verdict = 'violated', allow = true, local = 'on' } = {}) => {
+    const ruling = { flow: 'booking', invariant: 'unspecified', head: ruled, by, at: ruledOn };
     const results = {
-      a: { head: violatedAt, verdicts: [answer(verdict)] },
+      a: { head: violatedAt, at: recorded, verdicts: [answer(verdict)] },
       b: { head, verdicts: [{ ...answer('holds'), evidence: holds }] },
     };
     return evidenceOf({
@@ -92,7 +94,10 @@ test('a carried ruling needs the other reviewer`s evidence, and a judge`s both s
   };
   assert.equal(status().signed, true);
   assert.deepEqual(status({ holds: 'src/gone.js:1' }).open, ['unspecified'], 'the ruling never stands alone');
-  assert.deepEqual(status({ violatedAt: head }).open, ['unspecified'], 'a verdict given after the ruling');
+  assert.deepEqual(status({ violatedAt: head }).open, ['unspecified'], 'a verdict of a later head');
+  assert.deepEqual(status({ recorded: '2026-01-01T00:00:02.000Z' }).open, ['unspecified'], 'a verdict recorded on the ruled head after the ruling');
+  assert.deepEqual(status({ recorded: null }).open, ['unspecified'], 'a verdict with no time');
+  assert.deepEqual(status({ ruledOn: null }).open, ['unspecified'], 'a ruling with no time');
   assert.deepEqual(status({ verdict: 'cannot_verify', holds: 'src/gone.js:1' }).unverified, ['unspecified'], 'an acceptance of the earlier head closes nothing');
   const judge = 'judge:code-reviewer';
   assert.equal(status({ by: judge }).signed, true);

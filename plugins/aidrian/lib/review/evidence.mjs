@@ -62,11 +62,12 @@ export async function keptSignoffsOf({ root, head, plan, state, selectedSince })
 // Human). The ruled head, recorded in full, is an ancestor; the change since selects nothing of the flow and changes
 // nothing that decides how the project is reviewed, a flow's definition or invariant included; it touches no file the
 // flow covered on the ruled head, though it no longer selects the flow, as an edit beside an added-line pattern; and the
-// base branch did not change how the project is reviewed since that head forked from it. A cover that cannot be told, as
-// of a flow only the plan command names, and a read that fails, carry nothing. Nothing is written for a carried ruling
+// base branch did not change how the project is reviewed since that head forked from it. With a plan command, which may add
+// files to any flow, nothing carries; nor does a ruling on a flow nothing selected there, or past a read that fails. Nothing is written for a carried ruling
 // but the dispute it settles (lib/review/run.mjs finish), so each head reads the rulings themselves, never a carry.
 // evidenceOf holds each one against the verdicts of the head.
 export async function carriedRulingsOf({ project, head, baseTip, review, harnessFiles, plan, state, selectedSince }) {
+  if (review.planCommand) return [];
   const root = project.root;
   const carries = async ({ flow, head: from }) => {
     if (!plan.flows.some((each) => each.id === flow) || !SHA_FULL.test(from) || sameCommit(from, head) || !isAncestor(root, from, head)) return false;
@@ -88,28 +89,39 @@ export async function carriedRulingsOf({ project, head, baseTip, review, harness
   return carried;
 }
 
+// Whether a judge's ruling counts in the step `s`: { on, off } (approvals.mjs settleSwitch). A machine that leaves its
+// switch unset follows the team's `solo`, read from the pull request's base on the forge.
+const judgeSwitch = ({ project, review, info, forge }) => settleSwitch(review, project, () => viewSolo(project, info, { forge }));
+
+// Why a finished review may no longer be carried whole to a merge head, or null: the record holds a judge's ruling, of
+// any head, which that review may stand on, and a switch is off now. The switches are read only when there is one.
+export function judgeRulingOff(s) {
+  const judged = [...(s.state.overrulings ?? []), ...(s.state.acceptances ?? [])].some(isJudgeRuling);
+  return judged ? judgeSwitch(s).off : null;
+}
+
 // The step's readers of what holds each flow's invariants on this head, for the step context `s`. `s.manifest` is read
 // at each call: the capture of this head may land during the step.
 export function evidenceOf(s) {
   const { project, root, n, repo, head, forge, review, state, plan, passes, resultFor, carriedRulings } = s;
   const verdictsFor = (flowId) => passes.filter((pass) => (pass.flows ?? []).includes(flowId)).flatMap((pass) => {
     const result = resultFor(pass);
-    return (result?.verdicts ?? []).filter((verdict) => verdict.flow === flowId).map((verdict) => ({ ...verdict, at: result.head, reviewer: pass.reviewer }));
+    return (result?.verdicts ?? []).filter((verdict) => verdict.flow === flowId).map((verdict) => ({ ...verdict, at: result.head, recorded: result.at, reviewer: pass.reviewer }));
   });
   // A capture is evidence for the head it was taken of: a verdict carried forward from an earlier head cites that
   // head's captures. The keys live in the review record too, so another machine without the images can check them.
   const capturesOf = (at) => new Set([...(state.captured?.[at] ?? []), ...captureKeys(at === head ? s.manifest : readManifest(project, n, at))]);
   // A judge's ruling counts only while both switches are on, and never on the flow that guards the review's own config.
-  // A machine that leaves its switch unset follows the team's `solo`, read from the pull request's base on the forge.
-  const settle = settleSwitch(review, project, () => viewSolo(project, s.info, { forge }));
+  const settle = judgeSwitch(s);
   const stands = (each) => !isJudgeRuling(each) || (settle.on && each.flow !== HARNESS_FLOW);
   // The invariants overruled on this head: a violated verdict another reviewer disputes with evidence.
   const ruledOn = (flowId) => (state.overrulings ?? []).filter((each) => each.flow === flowId && sameCommit(each.head, head) && stands(each)).map((each) => each.invariant);
-  // A ruling of an earlier head that carries here (carriedRulingsOf) answers only the violated verdicts given by the head
-  // it was made on: one a reviewer gave since was never ruled on, so the invariant is open again.
+  // A ruling of an earlier head that carries here (carriedRulingsOf) answers only the violated verdicts on record when it
+  // was made, given by its head or an ancestor: one recorded since, on whatever head, was never ruled on, so the
+  // invariant is open again. A pass result or a ruling with no time, as an older release wrote, answers for nothing.
   const answersAll = (ruling) => verdictsFor(ruling.flow)
     .filter((verdict) => verdict.invariant === ruling.invariant && verdict.verdict === 'violated')
-    .every((verdict) => verdict.at === ruling.head || isAncestor(root, verdict.at, ruling.head));
+    .every((verdict) => verdict.recorded < ruling.at && (verdict.at === ruling.head || isAncestor(root, verdict.at, ruling.head)));
   const carriedOn = (flowId) => carriedRulings.filter((each) => each.flow === flowId && stands(each) && answersAll(each));
   const overruledOn = (flowId) => new Set([...ruledOn(flowId), ...carriedOn(flowId).map((each) => each.invariant)]);
   // The disputes of a flow on this head, each with the head of the carried ruling that settles it, when one does.

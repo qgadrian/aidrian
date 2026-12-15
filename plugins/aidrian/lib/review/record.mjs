@@ -148,9 +148,10 @@ export function recordOverrule(project, { pr, repo, flow, invariant, head, by, r
   if (!String(reason ?? '').trim()) throw new Error('--overrule needs --reason: say why the violated verdict is wrong');
   const disputes = state.disputes && sameCommit(state.disputes.head, head) ? state.disputes.items : null;
   if (!disputes) throw new Error(`no review of ${repo}#${pr} ran on ${head.slice(0, 7)}: run \`aidrian pr review ${pr}\` on that head first`);
-  if (!disputes.some((each) => each.flow === flow && each.invariant === invariant)) {
-    throw new Error(overruleRefusal({ pr, repo, flow, invariant, head, invariants: state.invariants }));
-  }
+  const dispute = disputes.find((each) => each.flow === flow && each.invariant === invariant);
+  if (!dispute) throw new Error(overruleRefusal({ pr, repo, flow, invariant, head, invariants: state.invariants }));
+  // A second ruling here would answer the verdicts of this head too, which the one that carried does not.
+  if (dispute.carried_from) throw new Error(`the ruling on invariant ${invariant} of flow ${flow} already stands on ${head.slice(0, 7)} of ${repo}#${pr}: it carried from ${String(dispute.carried_from).slice(0, 7)}, so nothing is left to settle. If a reviewer answered since, run \`aidrian pr review ${pr}\` again first`);
   const entry = { flow, invariant, head, by, reason: reason.trim().slice(0, 300), at: new Date().toISOString() };
   state.overrulings = [...(state.overrulings ?? []).filter((each) => !(each.flow === flow && each.invariant === invariant && sameCommit(each.head, head))), entry];
   state.overrides = [...state.overrides, `${by} overruled the violated verdict on ${flow}/${invariant} at ${head.slice(0, 7)}: ${entry.reason}`];

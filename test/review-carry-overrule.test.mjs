@@ -24,7 +24,8 @@ test('an overrule carries over a push that touches nothing the flow covers, and 
   }
   const disputed = await r.step({ exec: engine('holds') });
   assert.deepEqual([disputed.status, disputed.flows?.[0].disputed], ['fix_required', ['unspecified']]);
-  recordOverrule(r.project, { pr: 7, repo: 'o/r', flow: 'booking', invariant: 'unspecified', head: first.head, by: 'Tester', reason: 'the lock is taken by the caller' });
+  const overrule = (head, by = 'Tester') => recordOverrule(r.project, { pr: 7, repo: 'o/r', flow: 'booking', invariant: 'unspecified', head, by, reason: 'the lock is taken by the caller' });
+  overrule(first.head);
 
   r.write('src/app.js', 'export const app = 2;\n');
   const pushed = r.commit();
@@ -33,6 +34,7 @@ test('an overrule carries over a push that touches nothing the flow covers, and 
   const state = readLocalState(r.project, 7);
   assert.deepEqual(state.disputes, { head: pushed, items: [{ flow: 'booking', invariant: 'unspecified', carried_from: first.head }] });
   assert.deepEqual(state.overrulings.map((each) => each.head), [first.head], 'the ruling itself stays on the head it was made on');
+  for (const by of ['Tester', 'judge:critic']) assert.throws(() => overrule(pushed, by), new RegExp(`already stands on ${pushed.slice(0, 7)} of o/r#7: it carried from ${first.head.slice(0, 7)}`, 'u'), `nothing is left for ${by} to settle`);
   assert.ok(summaryOf(r).includes(`- the overrule of booking/unspecified on \`${first.head.slice(0, 7)}\` carries to head \`${pushed.slice(0, 7)}\`: the change since touches nothing the flow covers`), summaryOf(r));
   assert.equal(reviewProblem(state, pushed), null, 'auto-merge reads the finished review, as it does with a ruling on its own head');
 

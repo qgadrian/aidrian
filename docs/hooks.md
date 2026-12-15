@@ -2747,7 +2747,8 @@ Two checks read it:
   in backticks or, for a `testing.fullSuite` command, as plain words, and says it passed (a pass word, a check mark, or
   "N/N"), needs a row of that command that passed with more than 0 passes, at the tree of HEAD in the folder gh runs in,
   or of the commit the clause names, such as "at 056c3c2", and with each pass count the clause states,
-  so a run with no count supports no stated one. An id of digits
+  so a run with no count supports no stated one. The check reads forms such as 12/12 and "12 passed"; another wording,
+  such as "all 12 tests succeeded", states no count it reads. An id of digits
   alone, as about one abbreviated id in 27 is, names a commit only after "at" or "commit", and only when git knows that
   commit; otherwise it is a number, such as "at 1234567 ms", and is not the commit the clause names. A clause that
   names a commit git cannot read is not judged. A number after a word, as in "Node 22", is no count.

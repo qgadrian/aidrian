@@ -53,7 +53,7 @@ import { answerPending, CAPPED, emptyState, mergeIndex, mergePending, noteOutcom
 import * as quota from './quota.mjs';
 import { ghImage } from './visual.mjs';
 import { prepareStep } from './step.mjs';
-import { runStages } from './stages.mjs';
+import { capFlows, runStages } from './stages.mjs';
 
 export { DEPENDENCY_DIRS, stderrTail } from './base-worktree.mjs';
 export { reviewInForce } from './in-force.mjs';
@@ -229,13 +229,16 @@ function capReached(s, extra) {
   const { state, head, policy, n, repo, info, planHistory, extensionLog, repoArg = '', opts } = s;
   noteFindings(s, extra);
   const cause = capCause(s, extra);
+  // The result prints every violated verdict that counts on this head. The round keeps the stopping stage's alone,
+  // as every round before it does, so the check at the cap compares like with like.
+  const flows = capFlows(s, extra.flows);
   // A head that only caught up with the base since the last round (step.mjs `catchUp`): the cap carries to it as it
   // stood, with the last round's cause, and no extra-round check runs: one still waiting for its judge or the Human is
   // retired in the same write (extension.mjs retireChecks). The Human may still raise the cap.
   if (s.catchUp && !sameCommit(state.rounds.at(-1)?.head, head)) {
     retireChecks(state, { source: 'plan', head, log: extensionLog });
     const { raise } = raiseAsk({ pr: n, repo, source: 'plan', round: state.rounds.length, granted: grantedRounds(state, 'plan', policy), withBot: Boolean(opts?.withBot) });
-    return finish(s, 'round_limit', { ...extra, carried_from: s.catchUp.from, carried_base: s.catchUp.base, ...(raise ? { raise } : {}), cap: cause });
+    return finish(s, 'round_limit', { ...extra, carried_from: s.catchUp.from, carried_base: s.catchUp.base, ...(raise ? { raise } : {}), cap: cause }, flows);
   }
   // The bot's cap may be what stopped the step: the question then raises past the bot's rounds, with the bot.
   const botRounds = Number.isInteger(extra?.bot?.codex_rounds) ? extra.bot.codex_rounds : null;
@@ -250,7 +253,7 @@ function capReached(s, extra) {
   const { status, ...carried } = decision;
   // A check waiting for its judge keeps the cause too: a judge's `land` (`aidrian pr extend --verdict land`) stops the
   // check, and the cap then stands with this cause, as the next step would return it.
-  return finish(s, status, { ...extra, ...carried, ...(CAPPED.has(status) ? { cap: cause } : {}) });
+  return finish(s, status, { ...extra, ...carried, ...(CAPPED.has(status) ? { cap: cause } : {}) }, flows);
 }
 
 // A reviewer out of quota: the stop goes on the record for this head, and the Human is asked what replaces it, unless
@@ -352,13 +355,14 @@ function mergePosted(s) {
   if (posted) mergeIndex(s.state, posted, removedPosts(s.deletes), { closed: own, strict: !own });
 }
 
-function finish(s, status, extra) {
+// `flows` is the list the result prints, when it holds more than the round keeps (capReached).
+function finish(s, status, extra, flows = extra.flows) {
   const { forge, repo, n, head, base, onPr, summary, state, plan, passes, resultFor, fallbacks, keptSignoffs, maxRounds, flowStatus, outsideClosed, approvalPath, approvals } = s;
   mergePosted(s);
   answerRequests(s);
   noteFindings(s, extra);
   // `round_kept`: a quiet push kept the round (lib/review/stages.mjs), the head it moved from and why.
-  const result = { status, pr: n, repo, head, base, depth: plan.depth, round: state.rounds.length, ...(s.roundKept ? { round_kept: s.roundKept } : {}), max_rounds: maxRounds, engine: plan.engine, ...extra };
+  const result = { status, pr: n, repo, head, base, depth: plan.depth, round: state.rounds.length, ...(s.roundKept ? { round_kept: s.roundKept } : {}), max_rounds: maxRounds, engine: plan.engine, ...extra, ...(flows ? { flows } : {}) };
   // A security mark this step set itself, after its first sweep (an exec pass's findings, the plan note, the ids given
   // late, each through the twin rule), is deleted for in this same step, before anything posts or the record is written:
   // the same sweep, over the step's final record, skipping every comment the first one dealt with.

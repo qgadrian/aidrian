@@ -303,12 +303,7 @@ export async function runStages(s) {
         open: open.map(([pass, result]) => ({ pass: pass.id, reviewer: pass.reviewer, head: result.head, open: result.open, findings: result.list ?? null, ...(result.floor === true ? { floor: true } : {}), ...(result.bot?.holds_finding ? { holds_finding: true } : {}), ...(result.dropped?.length ? { dropped: result.dropped } : {}) })),
         // One entry per mistake when slices and the cross pass report the same one.
         ...(stage.passes.some((pass) => pass.role) ? { findings_merged: dedupe(open.map(([pass, result]) => [pass.id, result.list ?? []])) } : {}),
-        flows: unsigned.map(([flow, status]) => ({
-          flow: flow.id, violated: status.open, unverified: status.unverified,
-          // Reviewers disagree: the Human decides, and the invariant then passes on the evidence.
-          ...(status.disputed.some((id) => status.open.includes(id)) ? { disputed: status.disputed.filter((id) => status.open.includes(id)), overrule: status.disputed.filter((id) => status.open.includes(id)).map((id) => overruleCommand(s, flow, id)) } : {}),
-          next: nextSteps(s, flow, status),
-        })),
+        flows: unsigned.map(([flow, status]) => flowEntry(s, flow, status)),
       });
     }
     // A stage the Human chose to review in place of an out-of-quota reviewer waits for their sign-off before the next.
@@ -334,6 +329,31 @@ export async function runStages(s) {
   return finish('received', {});
 }
 
+// One flow left unsigned on this head, as a result's `flows` lists it.
+function flowEntry(s, flow, status) {
+  const disputed = status.disputed.filter((id) => status.open.includes(id));
+  return {
+    flow: flow.id, violated: status.open, unverified: status.unverified,
+    // Reviewers disagree: the Human decides, and the invariant then passes on the evidence.
+    ...(disputed.length ? { disputed, overrule: disputed.map((id) => overruleCommand(s, flow, id)) } : {}),
+    next: nextSteps(s, flow, status),
+  };
+}
+
+// The flows a result at the round cap lists: `listed`, those of the stage that stopped it, then every other flow of the
+// plan with a violated verdict that counts on this head. The last round runs the final stage first, so that stage may have
+// found a violation an earlier stage's stop would leave out, and no later round would show it. Undefined when there is
+// none to add.
+// SHORTCUT: on a head pushed past the cap that no round reviewed, a verdict whose files the push touched does not count,
+// so its reason is not shown. It is enough that the cause still names the flow in `unsigned`, with the head it was
+// reviewed at, and still blocks; showing the reason needs the verdicts kept on the round's cause (run.mjs capCause).
+export function capFlows(s, listed = []) {
+  const held = new Set(listed.map((entry) => entry.flow));
+  const others = s.plan.flows.filter((flow) => !held.has(flow.id)).map((flow) => [flow, s.flowStatus(flow)]);
+  const added = others.filter(([, status]) => status.open.length).map(([flow, status]) => flowEntry(s, flow, status));
+  return added.length ? [...listed, ...added] : undefined;
+}
+
 // The Human's way out of a dispute on this head.
 function overruleCommand({ n, head, repoArg = '' }, flow, id) {
   return `aidrian pr signoff ${n} --flow ${flow.id} --overrule ${id} --head ${head} --reason "<why>"${repoArg}`;
@@ -344,13 +364,18 @@ function overruleCommand({ n, head, repoArg = '' }, flow, id) {
 // evidence: an approver's review when the invariant names approvers and both switches are on, the Human's
 // acceptance, and, for a flow a visual reviewer judges with no capture of this head, the capture's own status line.
 // `commands` holds only `aidrian pr signoff` commands, for the Human's shell once `--check` passes; `notes` holds
-// the rest: the fix to make, the approval to ask for, the capture's status.
+// the rest: the fix to make, the approval to ask for, the capture's status. A violated or disputed entry's `verdicts`
+// holds what each reviewer wrote. That text is untrusted, so it stays in those fields, as a finding's does in its own,
+// and never enters a note, which the session follows.
 function nextSteps(s, flow, status) {
-  const { n, head, repoArg = '', passes, visualEntries, manifest, isVisual, approvalPath, rejectedVerdicts, settle } = s;
+  const { n, head, repoArg = '', passes, visualEntries, manifest, isVisual, approvalPath, rejectedVerdicts, violatedVerdicts, settle } = s;
   const judged = settle?.on && flow.id !== HARNESS_FLOW;
-  const violated = status.open.map((id) => (status.disputed.includes(id)
-    ? { invariant: id, state: 'disputed', commands: [overruleCommand(s, flow, id)], notes: [], ...(judged ? { settle: `aidrian pr settle ${n} --flow ${flow.id} --overrule ${id} --head ${head} --judge <agent> --reason "<why>"${repoArg}` } : {}) }
-    : { invariant: id, state: 'violated', commands: [], notes: ['fix the code'] }));
+  const violated = status.open.map((id) => {
+    const verdicts = violatedVerdicts(flow.id, id);
+    const missing = verdicts.filter((each) => each.reason === null).map((each) => `the reason is missing: the record holds none for the violated verdict of ${each.reviewer}, which still blocks. Check the invariant against the change yourself`);
+    if (!status.disputed.includes(id)) return { invariant: id, state: 'violated', verdicts, commands: [], notes: ['fix the code', ...missing] };
+    return { invariant: id, state: 'disputed', verdicts, commands: [overruleCommand(s, flow, id)], notes: missing, ...(judged ? { settle: `aidrian pr settle ${n} --flow ${flow.id} --overrule ${id} --head ${head} --judge <agent> --reason "<why>"${repoArg}` } : {}) };
+  });
   const visualFlow = visualEntries.length > 0 && passes.some((pass) => isVisual(pass) && (pass.flows ?? []).includes(flow.id));
   const capture = visualFlow && captureKeys(manifest).size === 0
     ? (manifest ? `the visual capture of ${head.slice(0, 7)} is ${manifest.status}${manifest.reason ? `: ${manifest.reason}` : ''}` : `no visual capture of ${head.slice(0, 7)} ran`)

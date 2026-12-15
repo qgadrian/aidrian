@@ -516,7 +516,8 @@ through [auto-merge](#auto-merge): with both switches on, any `aidrian pr auto-m
 one under `autopilot`. A verdict never stands in for the review bot: it waives only the findings of this machine's own
 reviewers, and only once the bot passed the head. It never lifts a sign-off the Human owes: one found before any
 verdict is read stops `aidrian pr auto-merge` as [merge trust](#when-it-is-on) does, `trust: "signoff"`, with its
-`flow` and `signoffClass`. Nor does it lift the [`closes`](#when-it-is-on) check, which a waived merge meets first.
+`flow` and `signoffClass`. Nor does it lift the [`closes`](#when-it-is-on) check, which a waived merge meets first. It never stands on a changed-file list
+that cannot be judged: one the review trail cuts short, at more than 100 files, or a rename whose old path cannot be told.
 
 ### Turn it on
 

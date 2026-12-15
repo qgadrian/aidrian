@@ -1507,6 +1507,7 @@ Among them, on exactly that head:
   `security-engineer`;
 - a review round stopped on the head: a cause judged past the cap by attested results alone (`past_cap`) is never waived;
 - the cause was not rebuilt from an older plugin's record (`reconstructed`), which keeps no flow check or bot result;
+- the forge's review trail lists every changed file, at most 100, with each rename's old path read;
 - no sign-off of the Human's is owed on the head;
 - the review bot passed exactly the head on the forge: a verdict never stands in for it;
 - the host confirms the judge's dispatch in the dispatch log, which Codex cannot, and no judge has ruled on the head yet;

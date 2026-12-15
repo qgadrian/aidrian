@@ -207,7 +207,8 @@ judging('a rename asks the sign-off of the flow either path belongs to, and of a
   const unread = wholeTrail({ compareFiles: () => [renamed('', 'src/b.js')] }, trail, at);
   assert.deepEqual(floor(unread), ['harness-config', 'payments', 'search']);
   assert.match(unread.filesProblem, /gives no path it was renamed from/u);
-  assert.equal(wholeTrail({}, trailOf(r.text, { files: trail.files, filesTotal: 101, filesComplete: false }), at).filesProblem, undefined, 'a list cut short is refused by its count, and not read again');
+  assert.equal(wholeTrail({}, trailOf(r.text, { files: trail.files, filesTotal: 101, filesComplete: false }), at).filesProblem, 'gh listed 1 of its 101 changed files', 'a list cut short is refused by its count, and not read again');
+  assert.equal(wholeTrail({}, trailOf(r.text, { files: [], filesTotal: 1 }), at).filesProblem, 'gh listed 0 of its 1 changed files', 'an entry the trail dropped');
 });
 
 test('the project-folder rule, and a project run`s init, judge both paths of a rename', () => {

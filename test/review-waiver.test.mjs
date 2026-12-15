@@ -92,10 +92,10 @@ const card = (sha = HEAD) => ({
 // and `branches` maps a branch to its config.json. The review trail gives both branches' config.json and, with `bot`,
 // the review bot's card passing `head` (or the commit `bot` names); `rest: true` leaves the base out of it, so the policies are read over REST.
 // `renamed`, [old path, new path], makes the one changed file a rename, whose old path only the comparison gives,
-// and `live` the base the pull request has once that was read.
+// `live` the base the pull request has once that was read, and `total` the changed files the trail counts.
 // Every call is counted with the options it was built with, so a test can say none was made, or what each was bounded
 // at. `tick` is how long each call takes on a test clock.
-function teamForge(branches = { main: ALLOW }, { base = 'main', head = HEAD, view = {}, clock = null, tick = 0, bot = true, rest = false, mergeQueue = false, renamed = null, live = base } = {}) {
+function teamForge(branches = { main: ALLOW }, { base = 'main', head = HEAD, view = {}, clock = null, tick = 0, bot = true, rest = false, mergeQueue = false, renamed = null, live = base, total = 1 } = {}) {
   const calls = [];
   const options = [];
   const step = () => clock && (clock.now += tick);
@@ -106,7 +106,7 @@ function teamForge(branches = { main: ALLOW }, { base = 'main', head = HEAD, vie
       calls.push(['reviewTrail', name, n, given?.host, given?.paths]);
       step();
       return {
-        head, base, baseOid: 'b'.repeat(40), mergeQueue, files: [renamed ? { path: renamed[1], changeType: 'RENAMED' } : { path: 'src/app.js', changeType: 'MODIFIED' }], filesTotal: 1, filesComplete: true, reviews: [], reviewsComplete: true, comments: bot === false ? [] : [card(bot === true ? head : bot)], commentsComplete: true,
+        head, base, baseOid: 'b'.repeat(40), mergeQueue, files: [renamed ? { path: renamed[1], changeType: 'RENAMED' } : { path: 'src/app.js', changeType: 'MODIFIED' }], filesTotal: total, filesComplete: total === 1, reviews: [], reviewsComplete: true, comments: bot === false ? [] : [card(bot === true ? head : bot)], commentsComplete: true,
         branches: { default: { name: 'main', pointer: null, config: text('main'), knowledge: null }, base: rest ? null : { name: base, pointer: null, config: text(base) } },
       };
     },
@@ -968,11 +968,11 @@ test('a renamed file owes the sign-off of the flow either of its paths is in, an
     }
     assert.deepEqual(forge.calls.slice(2), [['compareFiles', 'acme/notes', 'b'.repeat(40), HEAD, 'github.com'], ['pull', 'acme/notes', 5, 'github.com']], name);
   }
-  // A retarget while the list was read refuses by itself, with every sign-off an unread rename falls back to on record.
+  // A retarget while the list was read, and a trail that lists only some of the files, refuse by themselves, with every sign-off an unread rename falls back to on record.
   for (const flow of ['payments', 'harness-config']) recordHumanSignoff({ repo: 'acme/notes', pr: 5, flow, head: HEAD, by: 'the Human' });
   t.after(() => rmSync(signoffFile('acme/notes', 5)));
-  for (const [live, why] of [['main', null], ['release', /its base moved from main at bbbbbbb to release at bbbbbbb while gh listed its files/u]]) {
-    const options = { renamed: ['src/pay/a.js', 'src/b.js'], live };
+  const renamed = ['src/pay/a.js', 'src/b.js'];
+  for (const [options, why] of [[{ renamed }, null], [{ renamed, live: 'release' }, /its base moved from main at bbbbbbb to release at bbbbbbb while gh listed its files/u], [{ total: 301 }, /gh listed 1 of its 301 changed files/u]]) {
     r.record(5, (state) => (roundLimit(state), waiver(state)));
     const denied = merge(r, `gh pr merge 5 --match-head-commit ${HEAD}`, { forge: teamForge(branches, options) });
     r.record(5, roundLimit);

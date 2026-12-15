@@ -865,7 +865,8 @@ aidrian pr product-feedback diff <PR>
 
 `<PR>` is what `aidrian pr resolve` takes, held to the checkout's remotes the same way. `status` exits 0, clear, with a reason;
 2, owed, with what is owed; and 3 on an error. Each other command exits 0, or 3 with the record untouched.
-`items` lists every item of the record and where it stands, whatever `auto` says, with `recorded: false` when there is no record;
+`items` lists every item of the record and where it stands, whatever `auto` says, with `recorded: false` when there is no record.
+An item stands as `status` counts it: once the record holds one, `items` reads [`decidedBy`](#who-decides) from GitHub too, and exits 3 when it cannot.
 `--json` gives `head`, gh's head now; `recorded_head`, the head the record was written at, which the comment names; `limited`; and each
 item's id, title, kind, source, `audit_key`, `found_at` head, `state`, decision, re-check with its own head, and the command that answers it.
 No command joins the values it takes with `|`, which a shell runs as a pipeline.
@@ -908,7 +909,7 @@ that fails, exits 3 with nothing written, so the feedback stays owed.
 | `nothing_open` | 0 | The record holds nothing owed. |
 | `state_dir` | 2 | The working copy's `state.dir` differs from the default branch's, and the record is read from it. |
 | `not_run` | 2 | No record, one whose `repo`, `pr`, or `version` does not match, or an empty one with no report and no read named. An unparsable one exits 3. |
-| `unanswered` | 2 | An item has no answer that counts. `owed` lists each item's id, title, and the command that answers it, with its `decisions` and `outcomes`. |
+| `unanswered` | 2 | An item has no answer that counts. `owed` lists each item's id, title, kind, source, and the command that answers it, with its `decisions` and `outcomes`. |
 | `not_rechecked` | 2 | What is left is a fix-now with no re-check confirmed at a different head. |
 
 `status` takes `auto`, `files`, and `review.visual.targets` only from GitHub, at the default branch and at the base, with the
@@ -956,10 +957,12 @@ There `status` reads no git ref, which the session could have rewritten:
 GitHub's config at the default branch and the base decides, as for the ready hold.
 On `not_run`, the session hands over its product-manager read, by the `pr-product-feedback` skill's `references/in-a-flow.md` § In a project run's issue session:
 
-- `diff <PR>` writes the diff in the attempt's drop folder, `product-feedback-diff.patch`, instead of beside the record.
+- `diff <PR>` writes the diff in the attempt's drop folder, `product-feedback-diff.patch`, instead of beside the record,
+  and beside it `product-feedback-diff.json`: the repository, the number, and the head that diff is of.
 - `record <PR> --items <file>`, or `--none-found --read-by product-manager`, writes no record and makes no forge call.
   It writes the hand-over, `product-feedback.json`, in the attempt's drop folder: the run, the issue, the attempt,
-  the number, each item's source, title, kind, and verdict, and the re-checks of fixes, `{ "items", "rechecks" }`.
+  the number, the head the last `diff` was of, each item's source, title, kind, and verdict, and the re-checks of fixes, `{ "items", "rechecks" }`.
+  It exits 3 when this attempt's last `diff` was not of that number, or when `<PR>` is a URL of another repository.
   A persona item or `--report` exits 3: the walk is the Human's.
   It then waits up to two minutes while the gate takes it in, and reads the gate's receipt, `product-feedback-taken.json`:
   exit 0 when the gate recorded it, else exit 3 with the gate's reason, or with the line that it has not taken it in yet.
@@ -967,14 +970,17 @@ On `not_run`, the session hands over its product-manager read, by the `pr-produc
   and prints `feedback <issue> #<n> recorded <count> items at <head>, decided by <who>`, or `feedback <issue> refused: <why>`.
   It reads the hand-over as untrusted, with no link followed, and keeps only the number, each item's title and kind,
   each verdict's decision and the text that decision needs, and each re-check's item id and outcome:
-  any other field, such as an answer's `by`, the head, or `limited`, is dropped.
-  The hand-over must name the issue's running attempt.
+  any other field, such as an answer's `by` or `limited`, is dropped.
+  The hand-over must name the issue's running attempt, and the head its read is of must be the forge's head now: one the
+  branch moved past is refused, so no read, verdict, or re-check counts for a revision nobody read, and the session starts again from `diff`.
   The forge decides the rest: the pull request must be open, in the pinned repository, and from the issue's branch, not
   from another repository; the record takes its head and `limited` from the forge, as `record` does, and the gate reads
   `decidedBy` from GitHub's config at the default branch and the base, as `status` does.
   A forge that cannot answer now, or a record another process holds, leaves the hand-over for the next `wait`.
   A config GitHub gives that cannot be read, such as a `decidedBy` of another value, refuses it, with the config's error.
 - The gate writes its receipt before it removes the hand-over, so a session that finds the hand-over gone finds the receipt.
+  A receipt it cannot write, as on a full disk, leaves the hand-over, with one `feedback <issue> kept: ...` line per attempt:
+  the next `wait` takes it in again, to the same record.
   A drop folder it cannot write, or a hand-over it cannot remove, such as a folder at its path, refuses it with a
   `feedback <issue> refused: ...` line; the driver's `wait` goes on and exits 0. A receipt beside a hand-over says the
   gate ended that one, since `record` removes the receipt before it hands over, so the gate leaves it.
@@ -988,7 +994,8 @@ On `not_run`, the session hands over its product-manager read, by the `pr-produc
 - With `decidedBy` `"human"`, the gate keeps no verdict and no re-check: the record holds the items alone, each owed.
 - With `decidedBy` `"product-manager"`, each verdict becomes its item's answer, `by: "product-manager"` and
   `via: "hand-over"`, when the item's table takes it, and never over an answer the Human gave. A re-check counts only
-  for a `fix-now`, and a confirmation only at a head other than the one the item was found at.
+  for a `fix-now` of a product-manager item, never a persona item's, which the Human re-checks in a session they attend,
+  and a confirmation only at a head other than the one the item was found at. As after the attended `recheck`, a later push leaves it confirmed.
   `status` counts an answer or a re-check with `via: "hand-over"` only while `decidedBy` says `"product-manager"`.
 - The record names the product manager's read, `read_by: "product-manager"`, only for a hand-over that found nothing or
   listed items: one of re-checks alone, onto no earlier record, leaves `status` at `not_run`.

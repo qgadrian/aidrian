@@ -3,20 +3,23 @@
 // (lib/project-feedback.mjs). docs/config.md#in-an-issue-session describes the hand-over.
 //
 // The session writes it (`aidrian pr product-feedback record` in an issue session), and the gate reads it again as
-// untrusted (checkHandOver): it keeps the run, the issue, the attempt, the pull request's number, each item's title and
-// kind, and, for the team's product-manager opt-in alone (review.productFeedback.decidedBy), each item's verdict and each
-// re-check of a fix. Any other field, such as an answer's `by`, the head, or `limited`, is dropped, so no session data can
-// name the Human or move what the post rule trusts; the gate records a verdict as the product manager's, and drops it
-// with the opt-in off.
+// untrusted (checkHandOver): it keeps the run, the issue, the attempt, the pull request's number, the head the read is of,
+// each item's title and kind, and, for the team's product-manager opt-in alone (review.productFeedback.decidedBy), each
+// item's verdict and each re-check of a fix. Any other field, such as an answer's `by` or `limited`, is dropped, so no
+// session data can name the Human or move what the post rule trusts; the gate records a verdict as the product manager's,
+// and drops it with the opt-in off. The head only refuses a hand-over the forge has moved past, and is never recorded:
+// the record takes the forge's.
 
 import { decisionProblem, FINAL } from './audits.mjs';
 import { cleanTitle, KINDS, PRODUCT_MANAGER } from './feedback-record.mjs';
 import { isObject } from './fs.mjs';
 
-// The hand-over, the gate's receipt of it, and the diff `diff` writes for the read, each in the attempt's drop folder.
+// The hand-over, the gate's receipt of it, the diff `diff` writes for the read, and what that diff is of,
+// { repository, pr, head }, which `record` takes the read's head from, each in the attempt's drop folder.
 export const FEEDBACK_DROP = 'product-feedback.json';
 export const FEEDBACK_RECEIPT = 'product-feedback-taken.json';
 export const FEEDBACK_DIFF = 'product-feedback-diff.patch';
+export const FEEDBACK_DIFF_OF = 'product-feedback-diff.json';
 // The most items one hand-over gives.
 export const MAX_ITEMS = 50;
 // The decisions a verdict may take: FINAL, without `covered`, which no finding takes. `decided` is never final.
@@ -25,6 +28,7 @@ const RECHECKS = ['confirmed', 'reopened'];
 const ITEM_ID = /^PF[1-9]\d*$/u;
 // The longest text a verdict keeps in each field.
 const TEXT_LIMIT = 300;
+const HEAD = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u;
 const RUN = /^[a-z0-9][a-z0-9-]{0,63}$/u;
 const KEY = /^(?:[A-Z][A-Z0-9]{0,15}-)?[1-9][0-9]{0,8}$/u;
 
@@ -39,15 +43,16 @@ function checkVerdict(given) {
   return problem ? { problem: `a verdict: ${problem}` } : { verdict };
 }
 
-// The hand-over `value` as the gate keeps it: { handOver: { run, key, attempt, pr, items, noneFound, rechecks } } with
-// `items` a list of { title, kind, verdict }, each title once at its highest kind, `verdict` null when none is given, and
+// The hand-over `value` as the gate keeps it: { handOver: { run, key, attempt, pr, head, items, noneFound, rechecks } }
+// with `items` a list of { title, kind, verdict }, each title once at its highest kind, `verdict` null when none is given, and
 // `rechecks` a list of { id, outcome }, or { problem }. A read that found nothing says so with `none_found: true` and no
 // item; one that found any lists them; a hand-over of re-checks alone may do neither.
 export function checkHandOver(value) {
   if (!isObject(value)) return { problem: 'the hand-over is not a JSON object' };
-  const { run, key, attempt, pr } = value;
+  const { run, key, attempt, pr, head } = value;
   if (typeof run !== 'string' || !RUN.test(run) || typeof key !== 'string' || !KEY.test(key) || !Number.isInteger(attempt) || attempt < 1) return { problem: 'the hand-over names no run, issue, or attempt' };
   if (!Number.isInteger(pr) || pr < 1 || pr > 1e9) return { problem: 'the hand-over names no pull request number' };
+  if (typeof head !== 'string' || !HEAD.test(head)) return { problem: 'the hand-over names no head commit its read is of' };
   const given = value.items ?? [];
   if (!Array.isArray(given) || given.length > MAX_ITEMS) return { problem: `"items" is not a list of at most ${MAX_ITEMS}` };
   const kept = new Map();
@@ -69,5 +74,5 @@ export function checkHandOver(value) {
   const noneFound = value.none_found === true;
   if (noneFound && kept.size) return { problem: 'a read that found nothing lists no item' };
   if (!noneFound && !kept.size && !rechecks.length) return { problem: 'a read lists what it found, or says none_found' };
-  return { handOver: { run, key, attempt, pr, items: [...kept.values()], noneFound, rechecks: rechecks.map(({ id, outcome }) => ({ id, outcome })) } };
+  return { handOver: { run, key, attempt, pr, head, items: [...kept.values()], noneFound, rechecks: rechecks.map(({ id, outcome }) => ({ id, outcome })) } };
 }

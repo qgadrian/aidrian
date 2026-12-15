@@ -5,7 +5,7 @@
 // guard, writes a hand-over without loading the run's gate: project-result.mjs, project-feedback.mjs, or
 // project-run-gate.mjs, which test/project-feedback.test.mjs holds out of those hooks' imports.
 
-import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, renameSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 
@@ -32,7 +32,7 @@ export function plainFolderProblem(dir) {
 
 // Writes `value`, the checked result of an issue's session, to `result.json` in its attempt's drop folder `drop`, or to
 // the file `name` there, such as a product feedback hand-over (feedback-handover.mjs), owner-only, through a temporary
-// file: null, or why it could not.
+// file: null, or why it could not, with the temporary file removed, so a caller may try again.
 export function writeDrop(drop, value, name = DROP_FILE) {
   const folder = plainFolderProblem(drop);
   if (folder) return folder;
@@ -42,6 +42,9 @@ export function writeDrop(drop, value, name = DROP_FILE) {
     renameSync(temporary, path.join(drop, name));
     return null;
   } catch (error) {
+    try {
+      rmSync(temporary, { force: true });
+    } catch {}
     return `the drop folder ${drop} cannot be written (${error.code ?? 'no code'})`;
   }
 }

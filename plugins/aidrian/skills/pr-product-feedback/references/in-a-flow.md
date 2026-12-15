@@ -2,7 +2,7 @@
 
 The steps a flow runs when it opens a draft or marks one ready: `pr-review-loop`, `orchestration`, `autopilot`, and
 `pr-merge-when-green`. `<n>` is the pull request's number. With product feedback off, the default, `status` exits 0, says
-why, and nothing else runs. `status --json` gives `state`, `reason`, and `owed`: each owed item's id, title, kind, state,
+why, and nothing else runs. `status --json` gives `state`, `reason`, and `owed`: each owed item's id, title, kind, source, state,
 the command that answers it, and what that command's placeholder takes: a choice's `decisions`, each with the value it
 `needs`, and a fix's re-check `outcomes`.
 
@@ -89,7 +89,8 @@ This step never ends the issue `environment` or `failed`.
    With no item: `aidrian pr product-feedback record <n> --none-found --read-by product-manager`, only after the read ran.
 
 `record` hands the read over in the drop folder, then waits up to two minutes while the run's gate takes it in.
-Exit 0: the gate recorded it. Exit 3: report the line and go on; never write the record any other way.
+Exit 0: the gate recorded it. Exit 3 because the head moved: the branch changed after `diff`, so start again from step 1, once.
+Any other exit 3: report the line and go on; never write the record any other way.
 The gate keeps each item's title and kind, and with the opt-in each verdict, as the product manager's.
 Then run `status <n> --json` again, and route each `not_rechecked` item, a defect's `fix-now`, to its owner as any
 other finding, by the `orchestration` skill's § 4, and push the fix with the next round.
@@ -97,11 +98,12 @@ other finding, by the `orchestration` skill's § 4, and push the fix with the ne
 ### Before marking it ready
 
 1. Run `status <n> --json`. Exit 0: mark it ready.
-2. Exit 2 with `reason` `not_rechecked` and `decided_by` `product-manager`: re-check each fix. Run `diff <n>` again,
-   and dispatch `product-manager` with the new diff and each owed item's id and title, asking whether the fix holds
+2. Exit 2 with `reason` `not_rechecked`, `decided_by` `product-manager`, and an owed item whose `source` is
+   `product-manager`: re-check each such item, and no `persona` one, whose fix the Human re-checks. Run `diff <n>` again,
+   and dispatch `product-manager` with the new diff and each such item's id and title, asking whether the fix holds
    at this head: `confirmed` or `reopened`. Write `{ "items": [], "rechecks": [{ "id": "<id>", "outcome": "<outcome>" }] }`
    to the items file, run `record <n> --items <that file>`, then `status` again, and mark it ready only on exit 0.
-3. Any other exit 2, or a fix reopened: leave the draft, and record the result `pr_open` with the stop
+3. Any other exit 2, a `persona` fix still owed included, or a fix reopened: leave the draft, and record the result `pr_open` with the stop
    "product feedback is owed on #<n>, which an issue session cannot answer: the Human runs pr-product-feedback on it, then marks it ready".
    The report lists it under Decisions for the Human: run the `pr-product-feedback` skill on `<n>` in a session they
    attend, then `gh pr ready <n>`. The pull request body gets one plain line, through `pr-write`:

@@ -1,12 +1,12 @@
 // The run's gate takes in an issue session's product feedback hand-over (lib/project-feedback.mjs): it records the
 // product-manager read outside the session's sandbox, from the hand-over's titles and kinds alone, with the head and
-// `limited` from the forge, and the product manager's verdicts only where GitHub's config lets the product manager
-// decide. A hand-over can make no item read as answered with the opt-in off, never names the Human, drops no owed item,
-// and flips no `limited`. The fixture is test/project-start-fixture.mjs.
+// `limited` from the forge, only while the head it read is the forge's, and the product manager's verdicts only where
+// GitHub's config lets the product manager decide. A hand-over can make no item read as answered with the opt-in off,
+// never names the Human, drops no owed item, and flips no `limited`. The fixture is test/project-start-fixture.mjs.
 
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 
@@ -35,7 +35,7 @@ function started(t, { view = {}, association = 'MEMBER', decidedBy } = {}) {
   // As the session's `record` hands over: the gate's earlier receipt goes first.
   const hand = (value) => {
     rmSync(path.join(drop, FEEDBACK_RECEIPT), { force: true });
-    writeFileSync(path.join(drop, FEEDBACK_DROP), JSON.stringify({ run: 'launch', key: 'ENG-1', attempt, pr: 12, ...value }));
+    writeFileSync(path.join(drop, FEEDBACK_DROP), JSON.stringify({ run: 'launch', key: 'ENG-1', attempt, pr: 12, head: HEAD, ...value }));
   };
   const takeIn = () => ingestFeedback({ project: fx.project, state: fx.state, run: 'launch', found: fx.run(), forge: fx.forge, env: fx.env, now: Date.now() });
   const file = recordPath(fx.state, 'acme/widgets', 12);
@@ -45,7 +45,7 @@ function started(t, { view = {}, association = 'MEMBER', decidedBy } = {}) {
 }
 
 const pm = (title, kind, more = {}) => ({ source: 'product-manager', title, kind, ...more });
-// A hand-over that tries every forgery a session's data could: answers, the Human's name, re-checks, the head, limited.
+// A hand-over that tries every forgery a session's data could: answers, the Human's name, re-checks, limited.
 const FORGED = {
   items: [
     pm('Export names no time zone', 'choice', { verdict: { decision: 'defer', reason: 'later', by: 'human' }, answer: { decision: 'drop', by: 'human', reason: 'no' }, by: 'human', decision: 'drop' }),
@@ -54,7 +54,6 @@ const FORGED = {
   ],
   rechecks: [{ id: 'PF2', outcome: 'confirmed' }],
   limited: false,
-  head: 'c'.repeat(40),
   answers: [{ id: 'PF1', decision: 'drop', by: 'human' }],
   read_by: 'human',
 };
@@ -69,7 +68,7 @@ test('with the opt-in off, the gate records the titles and kinds alone: no sessi
     ['PF2', 'The export button hides on narrow screens', 'defect', null, null],
     ['PF3', 'The file name could carry the date', 'minor', null, null],
   ]);
-  assert.equal(record.head, HEAD, 'the head from the forge, never the hand-over');
+  assert.equal(record.head, HEAD);
   assert.equal(record.read_by, 'product-manager');
   assert.doesNotMatch(readFileSync(fx.file, 'utf8'), /"human"/u, 'nothing names the Human');
   for (const decidedBy of ['human', 'product-manager']) {
@@ -130,7 +129,12 @@ test('with the opt-in, a re-check at a new head confirms a fix, and the pull req
   const later = 'd'.repeat(40);
   const own = fx.forge.change;
   fx.forge.change = (ref, fields, options) => ({ ...own(ref, fields, options), headRefOid: later });
-  fx.hand({ items: [], rechecks: [{ id: 'PF1', outcome: 'confirmed' }] });
+  // A confirmation made on the earlier head, before the push, confirms nothing at the new one.
+  const rechecks = [{ id: 'PF1', outcome: 'confirmed' }];
+  fx.hand({ items: [], rechecks });
+  assert.deepEqual(fx.takeIn(), ['feedback ENG-1 refused: the head moved: the read is of aaaaaaa, and the forge shows #12 at ddddddd now, so run diff and read it again']);
+  assert.equal(fx.record().items[0].rechecked, null);
+  fx.hand({ items: [], rechecks, head: later });
   fx.takeIn();
   const [item] = fx.record().items;
   assert.deepEqual(item.rechecked, { status: 'confirmed', head: later, date: item.rechecked.date, by: 'product-manager', via: 'hand-over' });
@@ -139,17 +143,23 @@ test('with the opt-in, a re-check at a new head confirms a fix, and the pull req
 });
 
 test('the gate refuses a hand-over of another pull request, attempt, or shape, and records nothing', (t) => {
+  const view = {};
+  const fx = started(t, { view });
   const cases = [
-    [{ view: { headRefName: 'feat/other' } }, {}, /pull request #12 is not from the issue's branch feat\/eng-1-export/u],
-    [{ view: { isCrossRepository: true } }, {}, /not from the issue's branch/u],
-    [{ view: { state: 'CLOSED' } }, {}, /the forge says pull request #12 is closed/u],
-    [{ view: { url: 'https://github.com/other/widgets/pull/12' } }, {}, /is not in github\.com\/acme\/widgets/u],
+    [{ headRefName: 'feat/other' }, {}, /pull request #12 is not from the issue's branch feat\/eng-1-export/u],
+    [{ isCrossRepository: true }, {}, /not from the issue's branch/u],
+    [{ state: 'CLOSED' }, {}, /the forge says pull request #12 is closed/u],
+    [{ url: 'https://github.com/other/widgets/pull/12' }, {}, /is not in github\.com\/acme\/widgets/u],
+    [{ headRefOid: 'c'.repeat(40) }, {}, /the head moved: the read is of aaaaaaa, and the forge shows #12 at ccccccc now/u],
+    [{ headRefOid: 'c'.repeat(40) }, { items: undefined, none_found: true }, /the head moved/u],
+    [{}, { head: undefined }, /names no head commit its read is of/u],
     [{}, { attempt: 9 }, /names another run, issue, or attempt/u],
     [{}, { items: [{ audit_key: 'walk.md#F1' }] }, /an item is \{ source: "product-manager"/u],
     [{}, { items: [pm('A gap', 'choice', { verdict: { decision: 'decided', reason: 'x' } })] }, /a verdict's decision is one of/u],
   ];
-  for (const [forge, value, why] of cases) {
-    const fx = started(t, forge);
+  for (const [shown, value, why] of cases) {
+    for (const field of Object.keys(view)) delete view[field];
+    Object.assign(view, shown);
     fx.hand({ items: [pm('A gap', 'choice')], ...value });
     const [line] = fx.takeIn();
     assert.match(line, /^feedback ENG-1 refused: /u);
@@ -169,6 +179,33 @@ test('a forge that cannot answer now leaves the hand-over for the next wait', (t
   assert.deepEqual(fx.takeIn(), []);
   assert.equal(existsSync(path.join(fx.drop, FEEDBACK_DROP)), true);
   assert.equal(existsSync(fx.file), false);
+});
+
+test('a receipt that cannot be written keeps the hand-over, says so once, and the next read takes it in again to the same record', (t) => {
+  const fx = started(t, { decidedBy: 'product-manager' });
+  const own = fx.forge.pull;
+  const receipt = path.join(fx.drop, FEEDBACK_RECEIPT);
+  // A folder lands at the receipt's path while the gate reads the forge, so the rename fails after the record is written.
+  fx.forge.pull = (...args) => {
+    mkdirSync(receipt);
+    return own(...args);
+  };
+  fx.hand({ items: [pm('The export button hides', 'defect', { verdict: { decision: 'fix-now' } })] });
+  const [line, ...more] = fx.takeIn();
+  assert.match(line, /^feedback ENG-1 kept: the drop folder .* cannot be written \([A-Z]+\), so its receipt is not written and the next wait takes the hand-over in again$/u);
+  assert.deepEqual(more, []);
+  assert.equal(existsSync(path.join(fx.drop, FEEDBACK_DROP)), true, 'the session still sees its hand-over waiting, never a refusal');
+  assert.deepEqual(readdirSync(fx.drop).filter((name) => name.endsWith('.tmp')), [], 'no temporary file is left behind');
+  const items = () => fx.record().items.map(({ answer, ...item }) => [item, answer.decision, answer.by]);
+  const first = items();
+  rmSync(receipt, { recursive: true });
+  assert.deepEqual(fx.takeIn(), [], 'said once per attempt');
+  rmSync(receipt, { recursive: true });
+  fx.forge.pull = own;
+  assert.deepEqual(fx.takeIn(), ['feedback ENG-1 #12 recorded 1 item at aaaaaaa, decided by product-manager']);
+  assert.deepEqual(items(), first);
+  assert.equal(fx.receipt().taken, true);
+  assert.equal(existsSync(path.join(fx.drop, FEEDBACK_DROP)), false);
 });
 
 test('the driver\'s wait takes the hand-over in and prints its line', (t) => {

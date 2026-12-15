@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
+import { recordDecision } from '../plugins/aidrian/lib/audits.mjs';
 import { runGh } from '../plugins/aidrian/lib/forges/github-cli.mjs';
 import { createGithubForge } from '../plugins/aidrian/lib/forges/github.mjs';
 import { localFeedback, runProductFeedback } from '../plugins/aidrian/lib/pr-product-feedback.mjs';
@@ -518,8 +519,23 @@ test('in an issue session the deny names the hand-over the session still owes, a
   recordDefect(dir);
   assert.equal(feedback(dir, HEAD, 'answer', URL7, 'PF1', 'fix-now'), 0);
   const recheck = denied({ config: DECIDING });
-  assert.match(recheck, /waiting for a re-check of the fix\. First hand a re-check of each fix over to the run's gate, as the `pr-product-feedback` skill's `references\/in-a-flow\.md` § In a project run's issue session says, then run `aidrian pr product-feedback status 7`, and mark it ready only once it exits 0\./u);
+  assert.match(recheck, /waiting for a re-check of the fix\. First hand a re-check of each product-manager fix over to the run's gate, as the `pr-product-feedback` skill's `references\/in-a-flow\.md` § In a project run's issue session says, then run `aidrian pr product-feedback status 7`, and mark it ready only once it exits 0\./u);
   assert.match(recheck, STOP);
+  // A persona fix an attended review left: the gate takes no re-check of it, so it is the Human's under the opt-in too.
+  const file = path.join(dir, '../state/product-feedback/acme/notes/pr-7/record.json');
+  const kept = readFileSync(file, 'utf8');
+  const persona = JSON.parse(kept);
+  persona.items = [{ ...persona.items[0], source: 'persona', audit_key: 'floor-manager-2026-11-03.md#F1' }];
+  writeFileSync(file, JSON.stringify(persona));
+  recordDecision(path.join(dir, '../state/audits'), [{ report: 'floor-manager-2026-11-03.md', id: 'F1' }], { decision: 'fix-now' });
+  const walked = denied({ config: DECIDING });
+  assert.match(walked, /waiting for a re-check of the fix\. What is left is the Human's/u);
+  assert.doesNotMatch(walked, /First hand/u);
+  // Beside one the gate takes, the deny offers that one alone.
+  const [own] = JSON.parse(kept).items;
+  writeFileSync(file, JSON.stringify({ ...persona, items: [...persona.items, { ...own, id: 'PF2' }] }));
+  assert.match(denied({ config: DECIDING }), /First hand a re-check of each product-manager fix over/u);
+  writeFileSync(file, kept);
   const human = denied({});
   assert.doesNotMatch(human, /First hand/u, 'with the Human deciding, a re-check is the Human\'s');
   assert.match(human, /What is left is the Human's, which a project run's issue session cannot answer: leave the draft, and record the result pr_open/u);

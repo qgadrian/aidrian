@@ -557,12 +557,13 @@ export function wholeFiles(forge, pr) {
 
 // The review trail `trail` of pull request `number` of `repo` on `host`, with its renames judged as wholeFiles judges
 // them, for the merge guard and a judge's verdict, whose file list is the trail's. Only a whole list that holds a rename
-// is read again. When that read cannot say, the files stay as they are, a rename among them, which every path rule
-// refuses on, and `filesProblem` says why. Each trail is read once, so every check of one merge judges the same list.
+// is read again. When that read cannot say, or the trail lists another number of files than it counts, the files stay as
+// they are and `filesProblem` says why, which every reader refuses on. Each trail is read once, so every check of one merge judges the same list.
 const wholeTrails = new WeakMap();
 export function wholeTrail(forge, trail, { repo, host, number }) {
   const { head, base, baseOid, files, filesTotal: changedFiles } = trail ?? {};
-  if (trail?.filesComplete !== true || typeof head !== 'string' || !Array.isArray(files) || !files.some(isRename)) return trail;
+  if (trail && (trail.filesComplete !== true || files?.length !== changedFiles)) return { ...trail, filesProblem: `gh listed ${files?.length ?? 'none'} of its ${changedFiles ?? 'uncounted'} changed files` };
+  if (typeof head !== 'string' || !Array.isArray(files) || !files.some(isRename)) return trail;
   if (!wholeTrails.has(trail)) {
     const whole = wholeFiles(forge, { repo, host, number, head, base, baseOid, files, changedFiles });
     wholeTrails.set(trail, typeof whole === 'string' ? { ...trail, filesProblem: whole } : { ...trail, files: whole.files, filesTotal: whole.changedFiles });

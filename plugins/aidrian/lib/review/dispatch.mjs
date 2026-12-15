@@ -199,10 +199,13 @@ function passResiduals(s, pass) {
   return fromInside(s) ? residualTexts(s.info?.body, s.config.github.pullRequest?.residuals?.section) : [];
 }
 
-// Whether this review ran on another head before `head`, so a pass now is a later one, whatever range it reads: a slice
-// a fix repacked, or a stage that first runs now, reads the whole change, yet can see the branch's earlier heads
-// (reviewers.mjs unreleasedBrief).
-const reviewedBefore = (state, head) => [...state.rounds, ...Object.values(state.passes)].some((each) => each.head !== head);
+// Whether the record names any head but `head`, so a pass now is a later one, whatever range it reads: a slice a fix
+// repacked, or a stage that first runs now, reads the whole change, yet can see the branch's earlier heads (reviewers.mjs
+// unreleasedBrief). A quiet push moves its round to the new head and keeps the earlier one in `quiet` (stages.mjs).
+const reviewedBefore = (state, head) => [
+  ...state.rounds.flatMap((round) => [round.head, ...(round.quiet ?? []).map((each) => each.from)]),
+  ...Object.values(state.passes).map((result) => result.head),
+].some((each) => each !== head);
 
 // The input every reviewer of a pass reads. An exec pass also reads what is settled (lib/review/settled.mjs): the
 // record's accepted findings, its own last rulings, and the raised findings a residual names among `priorFindings`, and

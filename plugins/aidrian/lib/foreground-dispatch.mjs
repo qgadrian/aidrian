@@ -12,7 +12,8 @@
 // session, for any caller but an in-process teammate: the launch is forced asynchronous whatever `run_in_background` says.
 // Only `CLAUDE_CODE_FORK_SUBAGENT=0` in the session's environment turns that off. So on such a session a subagent's
 // dispatch stays `async_launched`, and the stop hook relies on the host waking the subagent with the child's report
-// instead (capabilities.wakesOnChildReport, docs/providers/claude-code.md#background-agents).
+// instead (capabilities.wakesOnChildReport, docs/providers/claude-code.md#background-agents). With the mode off, a
+// subagent's start line asks for the flag on the call itself (lib/agent-models.mjs agentCallLine), and this stays the fallback.
 //
 // It reads the standard payload: `agent_id`, set on a call a subagent makes, and the Agent tool's `run_in_background`.
 // A host that names them otherwise maps to them in its adapter's `hookInput` (lib/hosts/).

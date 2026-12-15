@@ -87,8 +87,26 @@ real hook, not with a live plugin install.
 
 ## Models and effort
 
-A hook adds the project's `models.claude` choice to each Agent tool call, from the next call on.
-[config.md](../config.md#models) has the keys.
+A hook adds the project's `models.claude` choice to each Agent tool call that leaves it out, from the next call on.
+[config.md](../config.md#models) has the keys. It adds no value the agent's own file already sets.
+
+Auto mode refuses a call a hook changed after its review, "a hook changed this call's input after auto mode reviewed
+it", and the session sends it again with the values. So the [start line](../hooks.md#start-lines) `Agent calls:` names
+the values that differ from the agent's file, for the main session and for a subagent with the Agent tool, and the hook
+is the fallback. In local transcripts of the three weeks to 2026-12-15, auto mode refused 150 calls the hook had
+changed, and none of over 280 that a main session sent with both a model and an effort.
+
+- The line names only what the Agent tool takes: `model` and `effort`
+  ([its input](https://code.claude.com/docs/en/agent-sdk/typescript)), and no `model` while
+  `CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1`, under which a call cannot pass one.
+- It asks a subagent for `run_in_background: false` only with `CLAUDE_CODE_FORK_SUBAGENT=0`, and not with
+  `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`, which removes the field. With fork mode on, the host drops the field: each of
+  the 150 refusals quotes the changed call, and none of them holds it, whatever the call or the hook had set.
+  So there its rewrite alone changes no reviewed call.
+- A subagent has the Agent tool unless its definition's `tools` or `disallowedTools` leaves it out, or it is a built-in
+  one such as Explore. One at the host's nesting limit, which no payload tells, gets a line it cannot use.
+- Not verified: the line in a live session, a session with fork mode off, and `claude -p`, where a subagent's call may
+  still keep `run_in_background` with fork mode on, so the hook's rewrite may meet a refusal there.
 
 - The Agent tool takes only the four `claude` model names in config.md, never a full model id or `inherit`.
 - A model or effort the dispatching agent passes for one call still wins.

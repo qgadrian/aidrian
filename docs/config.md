@@ -1315,6 +1315,7 @@ A team can choose others in `config.json`, and one developer in the git-ignored 
 
 `.aidrian.local.json` wins over `config.json`, and `config.json` wins over the agent file, one value at a time:
 set `model`, `effort`, or both, and the other keeps the value from below.
+A value equal to the agent file's changes nothing.
 `aidrian check` names an unknown host, agent, or key, and a value the host does not take.
 
 | Host | `model` | `effort` |

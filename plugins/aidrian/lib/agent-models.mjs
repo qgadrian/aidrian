@@ -1,19 +1,34 @@
 // Applies a project's `models` config (docs/config.md#models) to this plugin's agents, one way per host.
-//   Claude Code: a PreToolUse hook rewrites the Agent tool call, whose `model` and `effort` win over the agent file's.
+//   Claude Code: a PreToolUse hook rewrites the Agent tool call, whose `model` and `effort` win over the agent file's,
+//   and a start line names the values, so a session that passes them has its call run as written (agentCallLine).
 //   Codex: install-agents.mjs writes `model` and `model_reasoning_effort` into the role it installs into a project.
 // No dependencies: this file runs from the installed plugin.
+
+import { agentOverrides } from './hosts/claude-code-agents.mjs';
 
 const PLUGIN = 'aidrian:';
 
 // The Agent tool input with the project's model and effort for this plugin's agent, or null when nothing changes.
-// A model or effort the call already carries was chosen for that one dispatch, so it stays.
+// A model or effort the call already carries was chosen for that one dispatch, so it stays, and a value the agent's own
+// file already sets is not added.
 export function agentCall(toolInput, models) {
   const type = toolInput?.subagent_type;
   if (typeof type !== 'string' || !type.startsWith(PLUGIN)) return null;
-  const name = type.slice(PLUGIN.length);
-  const chosen = Object.hasOwn(models.claude.agents, name) ? models.claude.agents[name] : {};
-  const added = Object.entries(chosen).filter(([field]) => toolInput[field] === undefined);
+  const added = Object.entries(agentOverrides(models, type.slice(PLUGIN.length))).filter(([field]) => toolInput[field] === undefined);
   return added.length ? { ...toolInput, ...Object.fromEntries(added) } : null;
+}
+
+// The start line that names what the Agent hook would add to this session's or subagent's calls, or null with nothing to
+// add or on a host that declares no `capabilities.agentCallValues`. The values come from the checked config, so each is a
+// name the host lists. `ask` is the capability's: { input, env, checkouts, models, subagent }.
+export function agentCallLine(host, ask) {
+  const { agents, foreground } = host.capabilities.agentCallValues?.(ask) ?? {};
+  const named = (values) => Object.entries(values).map(([field, value]) => `${field} ${value}`).join(', ');
+  const parts = [
+    ...(foreground ? ['`run_in_background: false` on every call'] : []),
+    ...(agents?.length ? [`for these \`${PLUGIN}\` agents, unless the call needs another value: ${agents.map(([name, values]) => `${name} (${named(values)})`).join('; ')}`] : []),
+  ];
+  return parts.length ? `Agent calls: set these on the call, since the host may refuse one a hook fills in: ${parts.join('; ')}.` : null;
 }
 
 // A generated Codex role with the project's model and effort for its agent. scripts/build.mjs writes the lines this edits:

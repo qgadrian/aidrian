@@ -1,11 +1,10 @@
-// The effort a Claude Code subagent runs at, as its start can tell it, for the `Agent-Effort:` hint the SubagentStart hook
+// What a Claude Code agent's definition says: the values config.json overrides (agentOverrides), what the start line names
+// for the caller's Agent calls (agentCallValues), and the effort a subagent runs at, as its start can tell it, for the `Agent-Effort:` hint the SubagentStart hook
 // gives it (scripts/hook-session-start.mjs effortLine). The hint only saves a commit's first try: the attribution rule
 // (lib/rules/attribution.mjs) reads the effort from the subagent's own transcript at commit time, and stays the authority.
 
 import { closeSync, constants, fstatSync, lstatSync, openSync, opendirSync, readSync, statSync } from 'node:fs';
 import path from 'node:path';
-
-import { agentCall } from '../agent-models.mjs';
 
 // This plugin's generated Claude Code agents (scripts/build.mjs), and the project folder the host reads agents from.
 const PLUGIN_AGENTS = path.resolve(import.meta.dirname, '../../agents');
@@ -128,12 +127,57 @@ function listed(folder) {
   return names.filter((name) => name.endsWith('.md')).sort();
 }
 
+// The model and effort the project's config.json `models` gives this plugin's agent `name`, each only when it differs from
+// the one in the agent's own file: the rest already applies, so a call needs none of it. A file it cannot read differs.
+export function agentOverrides(models, name) {
+  const chosen = Object.hasOwn(models.claude.agents, name) ? Object.entries(models.claude.agents[name]) : [];
+  const text = chosen.length ? definitionOf(`${PREFIX}${name}`, []) ?? '' : '';
+  return Object.fromEntries(chosen.filter(([field, value]) => frontmatterValue(text, field) !== value));
+}
+
+// Built-in agents with no Agent tool, which no file defines. 625 runs of Explore, claude-code-guide, and web-fetch in
+// local transcripts made no Agent call; Plan, of which none was seen, is documented with Explore's tools.
+const NO_DISPATCH = new Set(['Explore', 'Plan', 'claude-code-guide', 'web-fetch']);
+// The Agent tool, or its older name, in a tool list, as `Agent(worker)` too. A `disallowedTools` entry with a
+// parenthesis denies one agent type alone, not the tool.
+const ALLOWS_AGENT = /(?<![\w-])(?:Agent|Task)(?![\w-])/u;
+const DENIES_AGENT = /(?<![\w-])(?:Agent|Task)(?![\w(-])/u;
+
+// Whether an agent of the type `type` has the Agent tool, as its definition's `tools` and `disallowedTools` say, each on
+// one line or as a YAML list below its key. The main session, and an agent no file here defines, count as having it.
+function canDispatch(type, folders) {
+  if (!type) return true;
+  const text = definitionOf(type, type.startsWith(PREFIX) ? [] : folders());
+  if (text === null) return !NO_DISPATCH.has(type);
+  const block = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u.exec(text)?.[1] ?? '';
+  const list = (key) => new RegExp(`^${key}:([^\\n]*(?:\\n(?:[ \\t]|-[ \\t])[^\\n]*)*)`, 'mu').exec(block)?.[1].trim() ?? '';
+  const tools = list('tools');
+  return !DENIES_AGENT.test(list('disallowedTools')) && (tools === '' || ALLOWS_AGENT.test(tools));
+}
+
+// What the Agent hook would add to the calls of the session or subagent that starts with the payload `input`, of the fields
+// its Agent tool takes (docs/providers/claude-code.md#models-and-effort): { agents, foreground }, `agents` as
+// [name, { model, effort }] and `foreground` whether a subagent's calls take `run_in_background: false`; null when the
+// hook adds nothing or the caller has no Agent tool. `folders()` gives a project agent's folders, asked only for one.
+//   model: not while CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1, under which a call passes none.
+//   run_in_background: only with fork mode off (CLAUDE_CODE_FORK_SUBAGENT=0). With it on, the host drops the field from the
+//     call, so the hook's rewrite of it is no change. CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1 removes the field too.
+export function agentCallValues({ input, env, folders, models, subagent }) {
+  const foreground = subagent && env.CLAUDE_CODE_FORK_SUBAGENT === '0' && env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS !== '1';
+  const agents = Object.keys(models.claude.agents).map((name) => {
+    const { model, ...rest } = agentOverrides(models, name);
+    return [name, model === undefined || env.CLAUDE_CODE_SUBAGENT_MODEL_FORCE === '1' ? rest : { model, ...rest }];
+  }).filter(([, values]) => Object.keys(values).length);
+  const type = typeof input?.agent_type === 'string' ? input.agent_type : '';
+  return (foreground || agents.length) && canDispatch(type, folders) ? { agents, foreground } : null;
+}
+
 // The effort the subagent of the SubagentStart payload `input` runs at, one of `efforts`, or null, the first of:
 //   1. the level the payload carries (`effort.level`);
 //   2. `override`, the level the host's environment sets for every agent (CLAUDE_CODE_EFFORT_LEVEL); `auto` or `unset`
 //      there leaves the effort to the launcher, and then no hint names one;
 //   3. the effort the project's config.json `models` gives this plugin's agent, as the Agent tool's PreToolUse hook adds
-//      it to the dispatch (agent-models.mjs agentCall);
+//      it to the dispatch (agentOverrides);
 //   4. its definition's `effort:` frontmatter, from this plugin's agents or the first of `folders` there is.
 // A dispatch that sets its own effort may still differ, which the commit check names.
 export function subagentEffort({ input, folders = [], efforts, models, override = null }) {
@@ -142,7 +186,7 @@ export function subagentEffort({ input, folders = [], efforts, models, override 
   if (AUTOMATIC.has(override)) return null;
   if (efforts.includes(override)) return override;
   const type = typeof input?.agent_type === 'string' ? input.agent_type : '';
-  const configured = type && models ? agentCall({ subagent_type: type }, models)?.effort : undefined;
+  const configured = type.startsWith(PREFIX) && models ? agentOverrides(models, type.slice(PREFIX.length)).effort : undefined;
   if (efforts.includes(configured)) return configured;
   const text = type ? definitionOf(type, folders) : null;
   const declared = text === null ? null : frontmatterValue(text, 'effort');

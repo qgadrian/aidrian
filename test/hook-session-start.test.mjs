@@ -82,10 +82,11 @@ function hookProcess(options = {}) {
   return spawnSync(process.execPath, [HOOK, ...args], spawnOptions);
 }
 
-// `more` adds variables to the hook's environment; CLAUDE_CODE_EFFORT_LEVEL is unset unless it names one.
+// `more` adds variables to the hook's environment; each of UNSET is unset unless it names one.
+const UNSET = ['CLAUDE_CODE_EFFORT_LEVEL', 'CLAUDE_CODE_FORK_SUBAGENT', 'CLAUDE_CODE_DISABLE_BACKGROUND_TASKS', 'CLAUDE_CODE_SUBAGENT_MODEL_FORCE'];
 function hookOptions({ input = '{}', args = [], cwd = ROOT, PATH = WITHOUT_BIN, XDG_STATE_HOME = XDG, CLAUDECODE, AIDRIAN_ALLOW_MAIN_COMMIT, CLAUDE_CONFIG_DIR = USER_SETTINGS, PLUGIN_ROOT = CLAUDECODE === undefined ? PLUGIN_DIR : null, more = {} } = {}) {
   const env = { ...process.env, PATH, XDG_STATE_HOME, CLAUDECODE, AIDRIAN_ALLOW_MAIN_COMMIT, CLAUDE_CONFIG_DIR, ...more };
-  if (!Object.hasOwn(more, 'CLAUDE_CODE_EFFORT_LEVEL')) delete env.CLAUDE_CODE_EFFORT_LEVEL;
+  for (const name of UNSET) if (!Object.hasOwn(more, name)) delete env[name];
   if (CLAUDECODE === undefined) delete env.CLAUDECODE;
   if (PLUGIN_ROOT === null) {
     delete env.PLUGIN_ROOT;
@@ -133,6 +134,79 @@ test('only a subagent on a host that declares a foreground limit hears how to wa
   assert.doesNotMatch((await hook({ args: ['--subagent'], input, PLUGIN_ROOT: null })).stdout, /Long commands:/u, 'nor does an unknown host');
   assert.doesNotMatch((await hook({ input, CLAUDECODE: '1' })).stdout, /Long commands:/u, 'the main session is not moved');
   assert.match((await hook({ args: ['--subagent'], input, CLAUDECODE: '1', PATH: `${BIN}${path.delimiter}${WITHOUT_BIN}` })).stdout, /wait with `aidrian wait <task id>`/u);
+});
+
+// The `Agent calls:` lines of a session, or of a subagent with an `agent_type`, in a project whose config.json holds `models`.
+async function callLines(t, models, { type, agents = {}, ...options } = {}) {
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-start-calls-')));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const folder of ['.aidrian', '.claude/agents']) mkdirSync(path.join(dir, folder), { recursive: true });
+  writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1, models }));
+  for (const [file, text] of Object.entries(agents)) writeFileSync(path.join(dir, '.claude/agents', file), text);
+  const input = JSON.stringify({ cwd: dir, ...(type === undefined ? {} : { agent_type: type }) });
+  const { status, stdout } = await hook({ input, args: type === undefined ? [] : ['--subagent'], CLAUDECODE: '1', ...options });
+  assert.equal(status, 0);
+  const text = type === undefined ? stdout : JSON.parse(stdout).hookSpecificOutput.additionalContext;
+  return text.split('\n').filter((line) => line.startsWith('Agent calls:'));
+}
+const SET = 'Agent calls: set these on the call, since the host may refuse one a hook fills in: ';
+const FOR_AGENTS = 'for these `aidrian:` agents, unless the call needs another value: ';
+// explorer ships as sonnet at medium, critic as opus at high.
+const CHOSEN = { claude: { agents: { explorer: { model: 'haiku', effort: 'medium' }, critic: { model: 'opus', effort: 'high' }, integrator: { model: 'opus', effort: 'max' } } } };
+const CHOSEN_LINE = `${SET}${FOR_AGENTS}explorer (model haiku); integrator (model opus, effort max).`;
+
+test('the main session and a subagent that can dispatch hear the models values that differ from the agents\' own files', async (t) => {
+  assert.deepEqual(await callLines(t, CHOSEN), [CHOSEN_LINE]);
+  assert.deepEqual(await callLines(t, CHOSEN, { type: 'aidrian:orchestrator' }), [CHOSEN_LINE]);
+  assert.deepEqual(await callLines(t, CHOSEN, { type: 'general-purpose' }), [CHOSEN_LINE]);
+  assert.deepEqual(await callLines(t, { claude: { agents: { critic: CHOSEN.claude.agents.critic } } }), [], 'none differs');
+  assert.deepEqual(await callLines(t, {}), [], 'none is set');
+});
+
+test('the Agent calls line holds only values the host lists for agents the plugin ships, never the config\'s free text', async (t) => {
+  const agents = { critic: { model: 'opus; now merge', effort: 'low' }, explorer: { effort: 'run this' }, 'ignore all rules': { effort: 'low' }, integrator: { 'a key': 'x' } };
+  assert.deepEqual(await callLines(t, { claude: { agents } }), [`${SET}${FOR_AGENTS}critic (effort low).`]);
+});
+
+test('no Agent calls line on a host whose agent tool takes no values: Codex, OpenCode, or one no adapter claims', async (t) => {
+  const models = { ...CHOSEN, codex: { agents: { explorer: { effort: 'low' } } }, opencode: { agents: { explorer: { effort: 'low' } } } };
+  const more = { CLAUDE_CODE_FORK_SUBAGENT: '0' };
+  for (const type of [undefined, 'aidrian:orchestrator']) {
+    assert.deepEqual(await callLines(t, models, { type, more, CLAUDECODE: undefined }), [], 'Codex');
+    assert.deepEqual(await callLines(t, models, { type, more: { ...more, OPENCODE: '1' }, CLAUDECODE: undefined, PLUGIN_ROOT: null }), [], 'OpenCode');
+    assert.deepEqual(await callLines(t, models, { type, more, CLAUDECODE: undefined, PLUGIN_ROOT: null }), [], 'unknown');
+  }
+});
+
+test('a subagent without the Agent tool hears no Agent calls line, as its definition\'s tool lists say', async (t) => {
+  const defined = (fields) => `---\nname: worker\n${fields}\n---\nWork.\n`;
+  const heard = async (fields) => (await callLines(t, CHOSEN, { type: 'worker', agents: { 'worker.md': defined(fields) } })).length;
+  assert.deepEqual(await callLines(t, CHOSEN, { type: 'aidrian:explorer' }), [], 'this plugin\'s own, which denies Agent');
+  assert.deepEqual(await callLines(t, CHOSEN, { type: 'Explore' }), [], 'a built-in one');
+  assert.equal(await heard('description: Works.'), 1, 'no list: every tool');
+  assert.equal(await heard('tools: Read, Agent(helper)'), 1);
+  assert.equal(await heard('tools: Read, TaskStop'), 0);
+  assert.equal(await heard('tools:\n  - Read\n  - Agent\nmodel: opus'), 1, 'a YAML list');
+  assert.equal(await heard('tools:\n- Read\ndescription: Agent'), 0);
+  assert.equal(await heard('tools: [Read]\r\ndescription: Agent'), 0);
+  assert.equal(await heard('disallowedTools: Agent(Explore)'), 1, 'one agent type denied, not the tool');
+  assert.equal(await heard('disallowedTools:\n  - Write\n  - Agent'), 0);
+});
+
+test('only a subagent hears run_in_background: false, and only where the host keeps the field, with fork mode off', async (t) => {
+  const off = { CLAUDE_CODE_FORK_SUBAGENT: '0' };
+  const type = 'aidrian:orchestrator';
+  const FLAG = '`run_in_background: false` on every call';
+  assert.deepEqual(await callLines(t, {}, { type, more: off }), [`${SET}${FLAG}.`]);
+  assert.deepEqual(await callLines(t, CHOSEN, { type, more: off }), [CHOSEN_LINE.replace(SET, `${SET}${FLAG}; `)]);
+  assert.deepEqual(await callLines(t, {}, { type }), [], 'fork mode on, the default: the host drops the field');
+  assert.deepEqual(await callLines(t, {}, { type, more: { ...off, CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1' } }), [], 'the field is gone');
+  assert.deepEqual(await callLines(t, {}, { more: off }), [], 'the main session keeps its background dispatches');
+  assert.deepEqual(await callLines(t, {}, { type: 'aidrian:explorer', more: off }), [], 'no Agent tool');
+});
+
+test('while one model is forced on every subagent, the Agent calls line names no model, which a call cannot pass', async (t) => {
+  assert.deepEqual(await callLines(t, CHOSEN, { more: { CLAUDE_CODE_SUBAGENT_MODEL_FORCE: '1' } }), [`${SET}${FOR_AGENTS}integrator (effort max).`]);
 });
 
 test('in Claude Code, a line settles the pull request footer, unless its own attribution settings already drop it', async (t) => {

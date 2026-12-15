@@ -86,6 +86,11 @@ At the start of every session and subagent, the hook prints:
   ([Waiting for a long command](#waiting-for-a-long-command));
 - in a subagent, one `Logs:` line: write logs to the agent's own folder, `<state>/tmp/<issue or slice>/`, never to a
   shared name another agent may overwrite, as the orchestration skill's briefs say;
+- in Claude Code, in the main session and in a subagent that has the Agent tool, one `Agent calls:` line while the
+  [Agent hook](#background-check) would add a value to a call: the [`models`](config.md#models) values that differ from
+  the agent's own file, and, for a subagent with fork mode off, `run_in_background: false`. The session passes them on
+  the call, since the host's auto mode refuses a call a hook changed after its review
+  ([Models and effort](providers/claude-code.md#models-and-effort)). Nothing prints when there is nothing to add;
 - in the main session only, one `Format:` line: headers, quotes, and a few emoji in chat replies, never in commits,
   pull requests, docs, or code, which a subagent's report feeds, so a subagent does not get it;
 - in the main session only, while [`session.handoff.mode`](handoff.md#the-reminder) is `"auto"`, one `Handoff:` line:
@@ -186,7 +191,7 @@ A session that reaches a known server the key leaves out hears it at the start.
 | Automatic lessons from the stop hook and the blocking rules | `"lessons": { "auto": false }` |
 | A Bash rule, once | Its override variable, set by a person: [Overrides](#overrides) |
 
-The knowledge, names, lessons, `Long commands:`, and `Logs:` start lines and the [announce check](#announced-work) have no switch; they act only inside a project folder.
+The knowledge, names, lessons, `Long commands:`, `Logs:`, and `Agent calls:` start lines and the [announce check](#announced-work) have no switch; they act only inside a project folder.
 The [review-loop check](#review-loop-check) has no switch of its own: it follows `github.reviewLoop`.
 The [merge hand-back check](#merge-hand-back-check) has no switch: it acts only on a refusal the gate printed in the turn.
 The main-checkout start lines follow the commit guard, so they are off with it.
@@ -2214,7 +2219,8 @@ several dispatches in one turn still run side by side. The main session's backgr
 background agent's report wakes it. A background shell is left as it is, for a server the subagent polls; the stop hook
 still checks it. A host whose agent tool reaches no hook, such as Codex, is not rewritten. Claude Code applies the rewrite
 but still runs the dispatch in the background while its fork-subagent mode is on, its default in an interactive session
-([Background agents](providers/claude-code.md#background-agents)).
+([Background agents](providers/claude-code.md#background-agents)). With the mode off, the `Agent calls:`
+[start line](#start-lines) asks a subagent for the flag on the call itself, and the rewrite is the fallback.
 
 Claude Code's SubagentStop payload lists the session's in-flight tasks in `background_tasks`, without the agent that started each.
 A task is the subagent's own only when one of its own calls launched or resumed it, as the structured result Claude Code

@@ -28,17 +28,26 @@ From the run's main checkout, between two passes of the loop:
    number elsewhere. A parked issue with no row, as when its attempt ended with no result, is left: say so.
 2. Each row is what an issue's session claimed, so check it once, by its recorded URL:
    `gh pr view <url> --json state,headRefName,headRefOid,isCrossRepository,url`. Keep it only when `url` has the
-   recorded host, owner, repository name, and number, the first three compared ignoring case, `state` is `OPEN`, `headRefName` is the row's branch, and `isCrossRepository` is false. Any other answer, or none:
-   leave it, and name it. `headRefOid` is its `<head>` below.
+   recorded host, owner, repository name, and number, the first three compared ignoring case, `state` is `OPEN`,
+   `headRefName` is the row's branch, and `isCrossRepository` is false. Any other answer, or none: leave it, and name it.
+   `headRefOid` is its `<head>` below.
 3. Before any merge, tell the Human which pull requests are on the list and which are left. The list never grows.
-4. Run `aidrian project wait <run> --max-wait 0`, and follow its lines as [loop.md](loop.md) step 3 says. Merge only for an
-   issue with no sign that its session still runs: the wait exits 0, prints no `note sessions:` line, and prints no `running`,
+4. The session check: run `aidrian project wait <run> --max-wait 0`. Do what its lines ask for, as
+   [loop.md](loop.md) step 3 says, each owed report included, then come back here, whatever step those lines lead to.
+   Only § Stop ends this route: each pull request not merged yet is left. Merge only for an issue
+   with no sign that its session still runs: the wait exits 0, prints no `note sessions:` line, and prints no `running`,
    `lingering`, `resumed`, `not released`, or `could not be stopped` line for that issue. Leave every other one, name it,
    and say why. A wait with none of them means the host lists no live background session for the issue's attempts.
-5. Run step 4's check again right before each merge, and again after any wait or retry, and leave an issue it no longer keeps.
-   For each one kept, one at a time, run `aidrian pr auto-merge <url> --check --json`. Only when it exits 0 and its
-   `head` is `<head>`, follow the `pr-auto-merge` skill's step 3 with that URL, and pass `<head>` to `--match-head-commit`:
-   when the merge steps read another head, stop this one. A refusal of one never stops the next.
+5. For each one kept, one at a time, run `aidrian pr auto-merge <url> --check --json`. Only when it exits 0 and its
+   `head` is `<head>`, follow the `pr-auto-merge` skill's step 3 with that URL, which runs `pr-merge-when-green`:
+   - In that skill's § 2 Merge, after its numbered checks 1 and 2 and directly before its `gh pr merge` command, run
+     step 4's session check again: at the first attempt, and again at the retry. Its wait for checks and its retry can last
+     long enough for a session to run again. When the check no longer keeps this issue, do not merge: leave it, and say why.
+     Only here, do what the wait's lines ask for once this pull request is merged or left, not before.
+   - Pass `<head>` to `--match-head-commit`. When the gate or the merge steps read another head, leave this one, and say
+     that its head moved.
+
+   A refusal of one never stops the next.
 6. A refusal may come from the gate, as when the team's auto-merge is off, the merge steps, the merge guard, or the
    host. Never work around it or clear it here. Keep its reason as printed, and one command for the Human: the one
    the reason names, such as a sign-off's, else `gh pr merge <url> --<strategy> --match-head-commit <head>`, with the
@@ -53,4 +62,5 @@ Then go on with the loop.
 
 Say that the run ended, so the driver merges nothing. Do steps 1 and 2, and give the Human one command for each pull request they
 keep: `gh pr merge <url> --<strategy> --match-head-commit <head>`, with the team's `github.autoMerge.strategy`, or one
-the repository allows when it sets none. Say that nothing here checked its review, its sign-offs, or its checks.
+the repository allows when it sets none. Say that nothing here checked its
+review, its sign-offs, its checks, or whether a session of its issue still runs.

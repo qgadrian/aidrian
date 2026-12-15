@@ -15,7 +15,7 @@ import { hostname, tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { noteStarted } from '../plugins/aidrian/lib/handoff-markers.mjs';
+import { noteStarted, readStarted } from '../plugins/aidrian/lib/handoff-markers.mjs';
 import { cleanText, mergeRelease, RESULT_CAP, validateResult, WAIT_MARGIN, waitRun } from '../plugins/aidrian/lib/project-run-gate.mjs';
 import { DROP_FILE, ingestDrops } from '../plugins/aidrian/lib/project-result.mjs';
 import { rereadResult } from '../plugins/aidrian/lib/project-report.mjs';
@@ -490,6 +490,23 @@ test('an attempt of a parked issue whose sessions cannot all be looked up is not
   const unseen = { lines: ['note sessions: Claude Code: not every session of a parked issue\'s attempt could be looked up, so it may still hold one'], unread: ['ENG-1 attempt 1'] };
   assert.deepEqual(releaseRead(fx, undefined, { store }), unseen);
   assert.deepEqual(releaseRead(fx), { lines: [resumedLine(NEXT.id)], unread: [] }, 'read again, it is named');
+  // The record that links the two is there and gives none: cut short, no file of ours, or of another shape.
+  const record = path.join(fx.store.dir, `started-${CHILD}.json`);
+  const whole = readFileSync(record, 'utf8');
+  for (const [why, damage] of [
+    ['cut short', () => writeFileSync(record, whole.slice(0, 20))],
+    ['of another shape', () => writeFileSync(record, '{}\n')],
+    ['a folder', () => { rmSync(record); mkdirSync(record); }],
+  ]) {
+    damage();
+    assert.deepEqual(releaseRead(fx), unseen, why);
+    assert.equal(readStarted(fx.store, CHILD), null, `${why}: every other reader still reads none`);
+  }
+  // With no record there, the chain is whole: the session started none.
+  rmSync(record, { recursive: true });
+  assert.deepEqual(releaseRead(fx), { lines: [], unread: [] }, 'absent');
+  writeFileSync(record, whole);
+  assert.deepEqual(releaseRead(fx), { lines: [resumedLine(NEXT.id)], unread: [] }, 'whole again');
   // A member whose id the host's listing cannot be asked for.
   const unnamed = fx.run();
   for (const row of unnamed.rows) if (row.event === 'start') Object.assign(row, { id: 'x', child: null });

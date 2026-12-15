@@ -97,9 +97,10 @@ export function lingeringStarts({ found, store, cap, env, spawn, now }) {
 //   - `resumed KEY attempt N: ` and a text for the first the host lists as not ended, beside any `not released` line. It
 //     only reports: that member is left alone, and no row says so;
 // and, once for each reason, `note sessions: <host name>: <reason>` when the host cannot say now which it holds, or whether one it holds
-// ended, or, of an attempt of a parked issue, when its chain goes on past what was read (issueChain) or the host cannot
-// say whether it holds a member: the driver merges the pull requests of parked issues alone, so such an attempt of any
-// other issue repeats no note each wait. A member still listed as not ended within LINGER_GRACE of `wait`'s own stop of its chain (`gone`, `how:
+// ended, or, of an attempt of a parked issue, when its chain may go on past what was read (issueChain) or the host
+// cannot say whether it holds a member: the driver merges the pull requests of parked issues alone, so such an attempt of any
+// other issue repeats no note each wait. A start record the sweep removed after its day reads as none, which hides no
+// session: an issue's session is confined, so it starts no continuation (handoff-continue.mjs CONFINED_ISSUE). A member still listed as not ended within LINGER_GRACE of `wait`'s own stop of its chain (`gone`, `how:
 // 'stopped'`) counts as one it cannot say of, as the listing may not show that stop yet; any other `gone` row is
 // written once the host listed the chain ended, so a member not ended after it runs again. `unread` names, as `KEY
 // attempt N`, each attempt it could not read and prints no `released` or `not released` line of: every one when the

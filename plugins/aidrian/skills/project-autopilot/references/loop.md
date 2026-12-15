@@ -62,7 +62,8 @@ named and go on from that output as step 2 says.
      `released` line of its attempt, or neither names it nor prints a `note sessions:` line. Never § Stop for it, whatever
      its words.
    - `note sessions: <host name>: <reason>`: the host cannot say now which sessions it still holds, or whether a
-     session it holds ended. Note it, and go on by the other lines.
+     session it holds ended, or not every session of a parked issue's attempt could be looked up. Note it, and go on by
+     the other lines.
    - `overdue <key> ...`, or `limited <key> attempt <n>: ...` or `lingered <key> attempt <n>: ...` that says `could not
      be stopped`, then the host's command that stops it by hand: a session the run could not stop.
      Note it, and go on; a second such line for the same issue: § Stop, with that line as the cause. A `not released`

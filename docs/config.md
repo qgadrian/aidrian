@@ -501,8 +501,9 @@ ask its driver, in the driver's own session, to merge them, and the `project-aut
 - An issue keeps its pull request while `aidrian project wait` shows any sign that its session still runs, or cannot read
   the host's sessions. A session that resumed after its attempt ended is such a sign: `wait` prints a `resumed` line for
   it. A wait with none of them means the host lists no live background session for the issue's attempts. The driver
-  runs that check again right before each merge, and again after any wait or retry. The merge also names the head the gate
-  judged, so a push stops it.
+  runs that check once for the list, and again inside `pr-merge-when-green`'s merge step: after its wait for checks and
+  directly before its merge command, at the first attempt and at the retry. The merge also names the head the gate judged,
+  so a push stops it.
 - It covers no review, sign-off, or check, no file the team's config holds back, no draft, and no other repository.
 - Where the team's auto-merge is off, or anything else refuses, the driver reports the reason and the one command the
   Human runs.
@@ -2912,7 +2913,7 @@ not ended prints `resumed <issue> attempt <n>: a session of it, <id>, runs again
 ended, so it was left alone`, and no `released` line. For two minutes after `wait` itself stopped a session that ran on
 after its issue settled, the host may not list that stop yet, so one it still lists as at work prints the
 `note sessions:` line instead. So does an attempt of a parked issue when not every session of its chain could be looked
-up, such as while the continuation store cannot be read: the driver merges the pull requests of parked issues alone, so
+up, such as while the continuation store, or a start record in it, cannot be read: the driver merges the pull requests of parked issues alone, so
 an attempt of any other issue prints no such note. None of the four ends a `wait`, and a `resumed` line changes no
 record: each prints once, after the lines that did, when it returns, or with the refusal of a `wait` that could no longer
 read the run, and `wait` still prints `idle`. Within one `wait`, a `not released` or `resumed` line of an earlier pass stays only while the latest

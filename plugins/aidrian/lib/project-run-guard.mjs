@@ -21,7 +21,7 @@ import { loadConfig } from './config.mjs';
 import { DROP_FILE } from './drop-file.mjs';
 import { BACKGROUND_HOPS, baseBranchConfig } from './handoff-continue.mjs';
 import { PROJECT_SUB, PROJECT_SUBCOMMANDS, PROJECT_WORD, stateFolders } from './handoff-guard.mjs';
-import { openStore, readStarted, readStartedDated, SESSION_ID } from './handoff-markers.mjs';
+import { lookStarted, openStore, readStartedDated, SESSION_ID } from './handoff-markers.mjs';
 import { isWithin, resolvedPath } from './fs.mjs';
 import { indexFilesIn } from './index-edits.mjs';
 import { detectHost, opaqueShellCommand } from './hosts/index.mjs';
@@ -305,14 +305,15 @@ export const latestStart = (found, key) => startsOf(found, key).filter((row) => 
 
 // The sessions of the issue's chain from the start row `start`: { chain, complete }, where `chain` is [{ id, session }],
 // the started session first, then each continuation its start record names, read over FLOOR_WINDOW, at most
-// BACKGROUND_HOPS + 1 sessions; `complete` is false when the last one read has a start record still, so the chain may go
-// on past what was read. A session known only by the id the host printed is looked up by that prefix.
+// BACKGROUND_HOPS + 1 sessions; `complete` is false when the chain may go on past what was read: the last one read has a
+// start record still, or one may be there that cannot be read (startedOf). A session known only by the id the host
+// printed is looked up by that prefix.
 export function issueChain(store, start, { now = Date.now() } = {}) {
   const chain = [{ id: start.id, session: start.child ?? null }];
   if (store.refused) return { chain, complete: false };
   for (let hop = 0; hop <= BACKGROUND_HOPS; hop += 1) {
-    const record = startedOf(store, chain.at(-1), now);
-    if (!record || record.project) return { chain, complete: true };
+    const { value: record, unread } = startedOf(store, chain.at(-1), now);
+    if (!record || record.project) return { chain, complete: !unread };
     if (hop === BACKGROUND_HOPS) return { chain, complete: false };
     chain.push({ id: record.id, session: record.session ?? null });
   }
@@ -320,19 +321,20 @@ export function issueChain(store, start, { now = Date.now() } = {}) {
 }
 
 // The start record of the chain member `member`, by its full id, or by the full id of the one session whose record's
-// name starts with its printed id.
+// name starts with its printed id, as handoff-markers.mjs lookStarted gives it: { value, unread }. It is `unread` too
+// when the store cannot be listed, or several records' names start with that id.
 function startedOf(store, member, now) {
-  if (member.session) return readStarted(store, member.session, { now, window: FLOOR_WINDOW });
-  const own = readStarted(store, member.id, { now, window: FLOOR_WINDOW });
-  if (own) return own;
+  const look = (session) => lookStarted(store, session, { now, window: FLOOR_WINDOW });
+  const own = look(member.session ?? member.id);
+  if (member.session || own.value || own.unread) return own;
   let names;
   try {
     names = readdirSync(store.dir);
-  } catch {
-    return null;
+  } catch (error) {
+    return { value: null, unread: error?.code !== 'ENOENT' };
   }
   const full = names.map((name) => /^started-([\w-]{1,128})\.json$/u.exec(name)?.[1]).filter((id) => id !== undefined && id !== member.id && id.startsWith(member.id));
-  return full.length === 1 ? readStarted(store, full[0], { now, window: FLOOR_WINDOW }) : null;
+  return full.length === 1 ? look(full[0]) : { value: null, unread: full.length > 1 };
 }
 
 // Whether `session` is the newest session of the issue's chain, as issueChain read it: the last one, of a chain read to

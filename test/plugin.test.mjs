@@ -455,8 +455,14 @@ test('a project run\'s driver the Human told to merge has one route, which every
   assert.match(route, /Keep it only when `url` has the recorded host, owner, repository name, and number, the first three compared ignoring case, `state` is `OPEN`, `headRefName` is the row's branch, and `isCrossRepository` is false\./u);
   assert.match(route, /Before any merge, tell the Human which pull requests are on the list and which are left\. The list never grows\./u);
   assert.match(route, /prints no `note sessions:` line, and prints no `running`, `lingering`, `resumed`, `not released`, or `could not be stopped` line for that issue\. Leave every other one, name it, and say why\. A wait with none of them means the host lists no live background session for the issue's attempts\./u);
-  assert.match(route, /5\. Run step 4's check again right before each merge, and again after any wait or retry, and leave an issue it no longer keeps\./u);
-  assert.match(route, /run `aidrian pr auto-merge <url> --check --json`\. Only when it exits 0 and its `head` is `<head>`, follow the `pr-auto-merge` skill's step 3 with that URL, and pass `<head>` to `--match-head-commit`/u);
+  assert.match(route, /4\. The session check: run `aidrian project wait <run> --max-wait 0`\. .* then come back here, whatever step those lines lead to\. Only § Stop ends this route/u);
+  // The session check runs again at a point of the merge skill that skill still has: past its wait for checks and its two
+  // numbered checks, with nothing but the merge command after it, for each attempt.
+  assert.match(route, /In that skill's § 2 Merge, after its numbered checks 1 and 2 and directly before its `gh pr merge` command, run step 4's session check again: at the first attempt, and again at the retry\./u);
+  assert.match(route, /When the check no longer keeps this issue, do not merge: leave it, and say why\./u);
+  const mergeSteps = read('pr-merge-when-green/SKILL.md');
+  assert.match(mergeSteps, /## 1\. Wait for a verdict .*## 2\. Merge Read the hard rules again\. Right before each merge attempt, the retry too: 1\. (?:(?! [3-9]\. ).)* 2\. (?:(?! [3-9]\. ).)*Then run this once: ```bash gh pr merge <url> /u);
+  assert.match(route, /run `aidrian pr auto-merge <url> --check --json`\. Only when it exits 0 and its `head` is `<head>`, follow the `pr-auto-merge` skill's step 3 with that URL, which runs `pr-merge-when-green`: .* Pass `<head>` to `--match-head-commit`\. When the gate or the merge steps read another head, leave this one/u);
   assert.match(route, /Never work around it or clear it here\. Keep its reason as printed, and one command for the Human/u);
   assert.match(route, /When the gate exits 3, read the head again with step 2's command; when that fails too, report the failed read instead of a command\./u);
 });

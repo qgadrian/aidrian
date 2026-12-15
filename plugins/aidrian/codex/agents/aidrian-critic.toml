@@ -45,7 +45,7 @@ manager's hooks, so an install runs its code. A mutation, or a test that needs d
 pull request's own task worktree: say so in `risks` and leave that run to its owner.
 Never link the worktree's dependency folder, such as `node_modules`, into a copy. If a run changed the worktree anyway, report it in `risks`.
 When the dispatch names the commit to review, run tests only while `git rev-parse HEAD` is that commit and
-`git status --porcelain` prints nothing, so the tree is clean, untracked files included; otherwise report them as not run, with the reason, in `risks`.
+`git status --porcelain --untracked-files=normal` prints nothing, so the tree is clean, untracked files included; otherwise report them as not run, with the reason, in `risks`.
 When it says the work is uncommitted, run them in the working tree as it is.
 
 When the dispatch hands you `flows` with invariants, answer each with a verdict and evidence as the dispatch's `brief`

@@ -773,6 +773,17 @@ test('an issue session that handed off is neither held at its stop nor allowed t
   assert.deepEqual(fx.recorded({ status: 'failed', stop: 'x' }, CONT).out, ['result ENG-1 failed -> open']);
 });
 
+test('a result is refused to a session whose start record cannot be read, as a failed read and never as a handoff', (t) => {
+  const fx = started(t);
+  mkdirSync(fx.store.dir, { recursive: true, mode: 0o700 });
+  writeFileSync(path.join(fx.store.dir, `started-${CHILD}.json`), '{"sha');
+  const { exitCode, err } = fx.result({ status: 'failed', stop: 'x' });
+  assert.equal(exitCode, 1);
+  assert.match(err[0], /the start records of the issue's sessions could not all be read, so whether this session is the newest of the issue's chain cannot be told, and only that one records the issue's result/u);
+  assert.doesNotMatch(err.join('\n'), /handed the issue's work on|continuation/u);
+  assert.equal(fx.run().states.get('ENG-1').state, 'running');
+});
+
 test('result text loses format and tag characters by category, and every mention marker, however doubled or prefixed', () => {
   const tags = String.fromCodePoint(0xe0041, 0xe0042, 0xe007f);
   assert.equal(cleanText(`hide${tags}me`, 99), 'hideme');

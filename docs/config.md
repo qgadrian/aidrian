@@ -501,9 +501,10 @@ ask its driver, in the driver's own session, to merge them, and the `project-aut
 - An issue keeps its pull request while `aidrian project wait` shows any sign that its session still runs, or cannot read
   the host's sessions. A session that resumed after its attempt ended is such a sign: `wait` prints a `resumed` line for
   it. A wait with none of them means the host lists no live background session for the issue's attempts. The driver
-  runs that check once for the list, and again inside `pr-merge-when-green`'s merge step: after its wait for checks and
-  directly before its merge command, at the first attempt and at the retry. The merge also names the head the gate judged,
-  so a push stops it.
+  runs that check once for the list, and again at each merge attempt, the retry too: after `pr-merge-when-green`'s wait
+  for checks, and before that skill's own last checks, so a late `do-not-merge` label still stops the merge. A wait that
+  stops the run, as one with a `note policy:` line, ends the route at once. The seconds between the session check and the
+  merge are accepted: the merge names the head the gate judged, so a push in them stops it.
 - It covers no review, sign-off, or check, no file the team's config holds back, no draft, and no other repository.
 - Where the team's auto-merge is off, or anything else refuses, the driver reports the reason and the one command the
   Human runs.

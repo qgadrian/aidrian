@@ -341,6 +341,11 @@ function startedOf(store, member, now) {
 // its end. A session that handed the work on is not.
 const newest = ({ chain, complete }, session) => complete && isMember(chain.at(-1), session);
 
+// Why `session` cannot be told to be the newest of a chain issueChain could not read to its end, or null: the chain was,
+// or it names a later session, so `session` handed the work on.
+const unreadChain = ({ chain, complete }, session) => (complete || chain.slice(0, -1).some((member) => isMember(member, session)) ? null
+  : 'the start records of the issue\'s sessions could not all be read, so whether this session is the newest of the issue\'s chain cannot be told');
+
 // Why `session` may not record the result of issue `key` of the run `found`, or null: the issue is not running, no start
 // held a session for it, `session` is not the newest session of the chain of that start (issueChain), or its unattended
 // mark names another run or issue.
@@ -353,6 +358,8 @@ export function resultAuthorProblem({ found, store, key, session, mark, now = Da
   if (!isSession(session)) return 'this host tells the command no session id, so the run cannot tell whether this session works the issue';
   const { chain, complete } = issueChain(store, start, { now });
   if (!chain.some((member) => isMember(member, session))) return `only the session the run started for the issue ${key}, ${start.child ?? start.id}, or a continuation of it, records its result`;
+  const unread = unreadChain({ chain, complete }, session);
+  if (unread) return `${unread}, and only that one records the issue's result`;
   if (!newest({ chain, complete }, session)) return `this session handed the issue's work on to a continuation, which records the issue's result: only the newest session of the issue's chain records it`;
   if (mark && (mark.project !== found.init.run || mark.issue !== key)) return `this session's unattended mark names ${mark.issue ? `the issue ${mark.issue} of the run ${mark.project}` : 'no issue of a project run'}, not the issue ${key} of the run ${found.init.run}`;
   return null;
@@ -369,7 +376,10 @@ export function stopActorProblem({ found, store, key, session, mark, now = Date.
   if (found.states.get(key)?.state !== 'running') return `the issue ${key} is not running in the run ${found.init.run}, so no session acts on its pull request`;
   const start = latestStart(found, key);
   if (!start) return `no start of the issue ${key} held a session, so no session acts on its pull request`;
-  if (!newest(issueChain(store, start, { now }), session)) return `only the newest session of the chain the run started for the issue ${key}, ${start.child ?? start.id}, acts on its pull request`;
+  const read = issueChain(store, start, { now });
+  const unread = unreadChain(read, session);
+  if (unread) return `${unread}, and only that one acts on its pull request`;
+  if (!newest(read, session)) return `only the newest session of the chain the run started for the issue ${key}, ${start.child ?? start.id}, acts on its pull request`;
   if (mark && (mark.project !== found.init.run || mark.issue !== key)) return `this session's unattended mark names ${mark.issue ? `the issue ${mark.issue} of the run ${mark.project}` : 'no issue of a project run'}, not the issue ${key} of the run ${found.init.run}`;
   return null;
 }

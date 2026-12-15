@@ -34,20 +34,22 @@ From the run's main checkout, between two passes of the loop:
 3. Before any merge, tell the Human which pull requests are on the list and which are left. The list never grows.
 4. The session check: run `aidrian project wait <run> --max-wait 0`. Do what its lines ask for, as
    [loop.md](loop.md) step 3 says, each owed report included, then come back here, whatever step those lines lead to.
-   Only § Stop ends this route: each pull request not merged yet is left. Merge only for an issue
-   with no sign that its session still runs: the wait exits 0, prints no `note sessions:` line, and prints no `running`,
-   `lingering`, `resumed`, `not released`, or `could not be stopped` line for that issue. Leave every other one, name it,
-   and say why. A wait with none of them means the host lists no live background session for the issue's attempts.
+   Only a line or exit that leads to § Stop, `note policy:` included, ends this route: follow it at once, and merge
+   nothing more. Merge only for an issue with no sign that its session still runs: the wait exits 0, prints no
+   `note sessions:` line, and prints no `running`, `lingering`, `resumed`, `not released`, or `could not be stopped` line
+   for that issue. Leave every other one, name it, and say why. A wait with none of them means the host lists no live
+   background session for the issue's attempts.
 5. For each one kept, one at a time, run `aidrian pr auto-merge <url> --check --json`. Only when it exits 0 and its
-   `head` is `<head>`, follow the `pr-auto-merge` skill's step 3 with that URL, which runs `pr-merge-when-green`:
-   - In that skill's § 2 Merge, after its numbered checks 1 and 2 and directly before its `gh pr merge` command, run
-     step 4's session check again: at the first attempt, and again at the retry. Its wait for checks and its retry can last
-     long enough for a session to run again. When the check no longer keeps this issue, do not merge: leave it, and say why.
-     Only here, do what the wait's lines ask for once this pull request is merged or left, not before.
-   - Pass `<head>` to `--match-head-commit`. When the gate or the merge steps read another head, leave this one, and say
-     that its head moved.
+   `head` is `<head>`, follow the `pr-auto-merge` skill's step 3 with that URL, which runs `pr-merge-when-green`.
+   In that skill's § 2 Merge, once its wait for checks is over, each attempt, the retry too, keeps this order:
+   1. Step 4's session check again. Follow a § Stop at once, as there. When the check no longer keeps this issue, leave
+      it. Other work its lines ask for, such as an owed report, waits until this pull request is merged or left.
+   2. That section's numbered checks 1 and 2, last, so a late `do-not-merge` label still stops the merge.
+   3. Its `gh pr merge`, with `<head>` as `--match-head-commit`. The seconds since the session check are accepted, as a
+      session that runs again in them can change nothing that merges: only `<head>` does.
 
-   A refusal of one never stops the next.
+   When the gate or the merge steps read another head, leave this one, and say that its head moved. A refusal of one
+   never stops the next.
 6. A refusal may come from the gate, as when the team's auto-merge is off, the merge steps, the merge guard, or the
    host. Never work around it or clear it here. Keep its reason as printed, and one command for the Human: the one
    the reason names, such as a sign-off's, else `gh pr merge <url> --<strategy> --match-head-commit <head>`, with the

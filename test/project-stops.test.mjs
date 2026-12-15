@@ -425,6 +425,15 @@ test('the caps hold across attempts: the driver\'s sweep archives an attempt\'s 
   assert.match(second.act(on(), STARTED[1].session).out[0], /^park .*base update has reached its cap of 2 for this issue/u);
 });
 
+test('it is refused to a session whose start record cannot be read, as a failed read', (t) => {
+  const fx = stopped(t);
+  mkdirSync(fx.store.dir, { recursive: true, mode: 0o700 });
+  writeFileSync(path.join(fx.store.dir, `started-${CHILD}.json`), '{"sha');
+  const { exitCode, err } = fx.act(on());
+  assert.equal(exitCode, 1);
+  assert.match(err[0], /the start records of the issue's sessions could not all be read, so whether this session is the newest of the issue's chain cannot be told, and only that one acts on its pull request/u);
+});
+
 test('only the issue\'s own session runs it: not the driver, another issue\'s session, or a session whose mark names another issue or run', (t) => {
   const fx = stopped(t);
   // ENG-4 runs too, in the session OTHER, as a start the gate wrote names it.

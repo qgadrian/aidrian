@@ -1239,8 +1239,9 @@ const settles = (line, key) => !line.startsWith('feedback ') && line.includes(` 
 // `-> parked attempts` once the issue's attempt numbers ran out); it
 // waits on a session that runs on after its issue settled, and stops it once LINGER_GRACE has passed (`lingered KEY
 // attempt N ended|stopped`, lib/project-linger.mjs); it stops each session the host still holds after its `gone` row
-// (`released KEY attempt N`, `not released KEY attempt N: ...`, or `note sessions: REASON`, each printed once when the
-// wait returns or refuses, and none of them a reason to return); then it removes the folders of confined attempts whose session ended.
+// (`released KEY attempt N`, `not released KEY attempt N: ...`, `resumed KEY attempt N: ...` for one that runs again and
+// is left alone, or `note sessions: REASON`, each printed once when the wait returns or refuses, and none of them a
+// reason to return); then it removes the folders of confined attempts whose session ended.
 // It returns once any issue settles, none runs, none runs on, and the run is not paused, or the time is up, with a line
 // for each: `settled KEY STATE`, `result KEY STATUS -> STATE`, `ended KEY REASON -> STATE`, `orphan ...`, `running KEY`,
 // `lingering KEY attempt N`, `paused until TIME` while a pause lasts, or `idle` when none runs or runs on.
@@ -1314,11 +1315,12 @@ export function waitRun({ project, config, run, maxWait = WAIT_DEFAULT, env = pr
 }
 
 // The release lines one wait prints (project-linger.mjs releaseAttempts): `held`, those of its passes so far, with
-// `lines`, those of one more, each once. A `not released KEY attempt N: ...` line of an earlier pass stays only while the
-// latest pass that could read that attempt repeats it, so a session that runs no more is never left for the Human to stop
-// by hand: one whose `unread` names the attempt keeps it. A `note sessions:` line is the latest pass's alone.
+// `lines`, those of one more, each once. A `not released KEY attempt N: ...` or `resumed KEY attempt N: ...` line of an
+// earlier pass stays only while the latest pass that could read that attempt repeats it, so a session that runs no more
+// is never left for the Human to stop by hand, nor named as running: one whose `unread` names the attempt keeps it. A
+// `note sessions:` line is the latest pass's alone.
 export function mergeRelease(held, { lines, unread }) {
-  const stands = (line) => line.startsWith('released ') || unread.some((attempt) => line.startsWith(`not released ${attempt}:`));
+  const stands = (line) => line.startsWith('released ') || unread.some((attempt) => ['not released', 'resumed'].some((word) => line.startsWith(`${word} ${attempt}:`)));
   return [...held.filter((line) => !lines.includes(line) && stands(line)), ...lines];
 }
 

@@ -1543,6 +1543,15 @@ test('Claude Code held matches a full id, a printed short id, and no row, from o
   assert.deepEqual(calls, [['agents', '--json']]);
 });
 
+test('Claude Code held is unknown, never false, for a session no row names while a row of the listing cannot be read', () => {
+  const sessions = [{ id: '42cf8d0a', session: BLOCKED }, { id: 'ffff0000' }, { id: '0badf00d', session: OWN }];
+  const ask = (rows) => { const { run, resolve } = agentsListing(rows); return heldSessions({ sessions, env: {}, run, resolve }).held; };
+  assert.deepEqual(ask(ROWS_2_1_331), [true, false, false], 'every row reads, the interactive one left out');
+  for (const row of [null, 'ffff0000', {}, { kind: 'background', state: 'working' }, { kind: 'background', sessionId: '?' }, { sessionId: 'ffff0000-1111-4222-8333-444455556666' }, { kind: 'other', sessionId: 'ffff0000-1111-4222-8333-444455556666' }]) {
+    assert.deepEqual(ask([...ROWS_2_1_331, row]), [true, null, null], JSON.stringify(row));
+  }
+});
+
 test('Claude Code\'s adapter answers backgroundList and backgroundHeld through a claude on PATH', { skip: process.platform === 'win32' }, (t) => {
   const bin = mkdtempSync(path.join(tmpdir(), 'aidrian-bg-'));
   t.after(() => rmSync(bin, { recursive: true, force: true }));

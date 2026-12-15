@@ -748,12 +748,15 @@ const RESTING = new Set(['done', 'blocked']);
 
 // The plain listing, `claude agents --json` with no `--all`, which holds the sessions the supervisor still keeps, a
 // finished one among them (`state: "done"`, `status: "idle"`, a `pid`, read on 2.1.331), while `--all` adds the
-// completed ones it holds no more: { list } or { problem }.
+// completed ones it holds no more: { list, whole } or { problem }. `whole` is false when a row cannot be read: it is no
+// object, or has no `sessionId` of the id shape or no `kind` known here.
 function heldListing({ env, run, resolve }) {
   const claude = resolve(env);
   if (!claude) return { problem: NO_CLAUDE };
-  const list = listed(run, claude, undefined);
-  return list ? { list } : { problem: '`claude agents --json` did not answer, so the background sessions it holds are unknown' };
+  const rows = listedRows(run, claude, undefined);
+  const list = rows?.filter((each) => each !== null && typeof each === 'object');
+  const readable = (each) => typeof each.sessionId === 'string' && ID.test(each.sessionId) && ['background', 'interactive'].includes(each.kind);
+  return list ? { list, whole: list.length === rows.length && list.every(readable) } : { problem: '`claude agents --json` did not answer, so the background sessions it holds are unknown' };
 }
 
 // The background sessions the host holds, from one read of the plain listing: { sessions: [{ id, session, name, cwd,
@@ -778,14 +781,15 @@ export function listBackground({ env, run = runCommand, resolve = claudeOnPath }
 }
 
 // Which of `sessions`, each { id, session } as a start record names it, the host still holds, from one read of the
-// plain listing: { held: [true | false | null, ...] } in their order, null for a member that names no session, or
-// { problem }. A member is held when a background row names it (namesSession).
+// plain listing: { held: [true | false | null, ...] } in their order, null for a member that names no session,
+// or that no background row names while a row of the listing cannot be read, as that row may be its own; or { problem }.
+// A member is held when a background row names it (namesSession).
 export function heldSessions({ sessions, env, run = runCommand, resolve = claudeOnPath }) {
   const read = heldListing({ env, run, resolve });
   if (read.problem) return read;
   const rows = backgroundRows(read.list);
   const known = ({ id, session }) => [id, session].some((each) => typeof each === 'string' && ID.test(each));
-  return { held: sessions.map((member) => (known(member) ? rows.some((row) => namesSession(row, member)) : null)) };
+  return { held: sessions.map((member) => (known(member) ? rows.some((row) => namesSession(row, member)) || (read.whole ? false : null) : null)) };
 }
 
 // Stops the background session `session` this process runs in, listed under the id `id`, with `claude stop`: whether it

@@ -1170,6 +1170,8 @@ sessions the supervisor keeps, while `--all` adds the completed ones it no longe
   row gave it, reads as null.
 - A start record is held when a background row names it: by its full id when it has one, else by the printed id, as
   the row's `id`, its `sessionId`, or the start of its `sessionId`, as `sessionEnded` matches.
+  When a row of the listing cannot be read, as one that is no object, or has no `sessionId` of the id shape or a `kind`
+  other than `background` and `interactive`, a start record no row names is unknown, never let go.
 - With no `claude` on PATH, or a listing that gives no answer, both answer `{ problem }`.
 
 Verified live on Claude Code 2.1.331, while seven idle sessions were stopped by hand: the plain listing gave finished

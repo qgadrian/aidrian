@@ -4,18 +4,21 @@ import test from 'node:test';
 
 import { checkReview } from '../plugins/aidrian/lib/review/config.mjs';
 import { carriedRulingsOf, evidenceOf, selectionSince } from '../plugins/aidrian/lib/review/evidence.mjs';
+import { violatedHash } from '../plugins/aidrian/lib/review/flows.mjs';
 import { repo } from './review-run-fixture.mjs';
 
 const CONFIG = '.aidrian/config.json';
 const answer = (verdict) => ({ flow: 'booking', invariant: 'unspecified', verdict, evidence: 'src/booking/a.js:1', reason: 'it saves with no lock' });
 
+// The files each flow covered on the ruled head, as its ruling saved them.
+const COVERED = { booking: ['src/booking/a.js'], charge: ['src/pay.js'], 'harness-config': [CONFIG], gone: ['src/gone.js'] };
+
 // The rulings that carry to the checkout's head, as the review step asks for them.
 function carryContext(r, { review, harnessFiles = new Set([CONFIG]), plan = { flows: [...Object.keys(review.flows), 'harness-config'].map((id) => ({ id })) } }) {
   const checked = checkReview(review, CONFIG, []);
-  return async (from, { flow = 'booking', base = 'main', planCommand = null, selectedSince = null } = {}) => {
-    const inForce = { ...checked, planCommand };
-    const given = { project: r.project, root: r.dir, head: r.git('rev-parse', 'HEAD'), baseTip: r.git('rev-parse', base), cleanEnv: process.env, review: inForce, harnessFiles, plan };
-    const state = { overrulings: [{ flow, invariant: 'i', head: from, by: 'Tester' }] };
+  return async (from, { flow = 'booking', base = 'main', covered = COVERED[flow], selectedSince = null } = {}) => {
+    const given = { project: r.project, root: r.dir, head: r.git('rev-parse', 'HEAD'), baseTip: r.git('rev-parse', base), cleanEnv: process.env, review: checked, harnessFiles, plan };
+    const state = { overrulings: [{ flow, invariant: 'i', head: from, by: 'Tester', ...(covered ? { covered } : {}) }] };
     return (await carriedRulingsOf({ ...given, state, selectedSince: selectedSince ?? selectionSince(given) })).length === 1;
   };
 }
@@ -49,8 +52,8 @@ test('a ruling carries only past a push that leaves the flow, its definition, an
   assert.equal(await carries(ruled), false, 'the ruled head is no ancestor');
 });
 
-test('a ruling does not carry when its cover or the change cannot be told, or the base changed how the project is reviewed', async (t) => {
-  const review = { flows: { booking: { files: ['src/booking/**'] }, named: { files: ['src/named/**'] } } };
+test('a ruling does not carry when its covered files or the change cannot be told, or the base changed how the project is reviewed', async (t) => {
+  const review = { flows: { booking: { files: ['src/booking/**'] } } };
   const r = repo(t, { baseConfig: { version: 1, review }, change: (write) => write('src/booking/a.js', '1\n') });
   const ruled = r.git('rev-parse', 'HEAD');
   r.write('src/app.js', '2\n');
@@ -58,10 +61,8 @@ test('a ruling does not carry when its cover or the change cannot be told, or th
   const carries = carryContext(r, { review });
   assert.equal(await carries(ruled), true);
   assert.equal(await carries(ruled.slice(0, 10)), false, 'a short name');
-  assert.equal(await carries(ruled, { flow: 'named' }), false, 'a flow nothing selected on the ruled head');
+  for (const covered of [null, 'src/**']) assert.equal(await carries(ruled, { covered }), false, 'no list of the covered files');
   assert.equal(await carries(ruled, { selectedSince: async () => { throw new Error('git failed'); } }), false, 'a selection that fails');
-  const planCommand = `echo '{"depth":"none","stages":[],"flows":[]}'`;
-  for (const flow of ['booking', 'harness-config']) assert.equal(await carries(ruled, { flow, planCommand }), false, `a plan command may have added files to ${flow}`);
   r.git('switch', '-q', 'main');
   r.write('src/other.js', '1\n');
   r.commit();
@@ -74,33 +75,42 @@ test('a ruling does not carry when its cover or the change cannot be told, or th
   assert.equal(await carries(ruled), false, 'a base that changed the flow');
 });
 
-test('a carried ruling needs the other reviewer`s evidence, and a judge`s both switches; an acceptance never carries', (t) => {
+test('a carried ruling answers the violated verdicts it was made on alone, beside another reviewer`s evidence, and a judge`s needs both switches', (t) => {
   const r = repo(t, { change: (write) => write('src/booking/a.js', '1\n') });
   const ruled = r.git('rev-parse', 'HEAD');
   r.write('src/app.js', '2\n');
   const head = r.commit();
-  const flow = { id: 'booking', invariants: [{ id: 'unspecified' }] };
-  const status = ({ by = 'Tester', holds = 'src/booking/a.js:1', violatedAt = ruled, recorded = '2026-01-01T00:00:00.000Z', ruledOn = '2026-01-01T00:00:01.000Z', verdict = 'violated', allow = true, local = 'on' } = {}) => {
-    const ruling = { flow: 'booking', invariant: 'unspecified', head: ruled, by, at: ruledOn };
-    const results = {
-      a: { head: violatedAt, at: recorded, verdicts: [answer(verdict)] },
-      b: { head, verdicts: [{ ...answer('holds'), evidence: holds }] },
-    };
+  const flow = { id: 'booking', files: ['src/booking/a.js'], invariants: [{ id: 'unspecified' }] };
+  const violated = { head: ruled, verdicts: [answer('violated')] };
+  const answers = violatedHash([['a', violated]], 'booking', 'unspecified');
+  // The readers of a head where pass a recorded `a`, b holds with evidence `holds`, and the ruling `more` changes carries.
+  const read = ({ a = violated, holds = 'src/booking/a.js:1', more = {}, allow = true, local = 'on', planCommand = null, scope = null, counted = null } = {}) => {
+    const ruling = { flow: 'booking', invariant: 'unspecified', head: ruled, by: 'Tester', answers, ...more };
+    const results = { a, b: { head, verdicts: [{ ...answer('holds'), evidence: holds }] } };
     return evidenceOf({
-      project: { ...r.project, localUnattendedSignoff: local }, root: r.dir, n: 7, repo: 'o/r', head, forge: r.forge, manifest: null,
-      review: { unattendedSignoff: { allow } }, state: { overrulings: [ruling], acceptances: [ruling] }, plan: { flows: [flow] },
+      project: { ...r.project, localUnattendedSignoff: local }, root: r.dir, n: 7, repo: 'o/r', head, forge: r.forge, manifest: null, scope,
+      review: { unattendedSignoff: { allow }, planCommand }, state: { overrulings: [ruling], acceptances: [ruling], passes: { ...results, ...counted } }, plan: { flows: [flow] },
       passes: ['a', 'b'].map((id) => ({ id, reviewer: id, flows: ['booking'] })), resultFor: (pass) => results[pass.id], carriedRulings: [ruling],
-    }).flowStatus(flow);
+    });
   };
-  assert.equal(status().signed, true);
-  assert.deepEqual(status({ holds: 'src/gone.js:1' }).open, ['unspecified'], 'the ruling never stands alone');
-  assert.deepEqual(status({ violatedAt: head }).open, ['unspecified'], 'a verdict of a later head');
-  assert.deepEqual(status({ recorded: '2026-01-01T00:00:02.000Z' }).open, ['unspecified'], 'a verdict recorded on the ruled head after the ruling');
-  assert.deepEqual(status({ recorded: null }).open, ['unspecified'], 'a verdict with no time');
-  assert.deepEqual(status({ ruledOn: null }).open, ['unspecified'], 'a ruling with no time');
-  assert.deepEqual(status({ verdict: 'cannot_verify', holds: 'src/gone.js:1' }).unverified, ['unspecified'], 'an acceptance of the earlier head closes nothing');
-  const judge = 'judge:code-reviewer';
-  assert.equal(status({ by: judge }).signed, true);
-  assert.deepEqual(status({ by: judge, allow: false }).open, ['unspecified'], 'the team switch is off');
-  assert.deepEqual(status({ by: judge, local: 'off' }).open, ['unspecified'], 'this machine`s switch is off');
+  const open = (options) => read(options).flowStatus(flow).open;
+  assert.deepEqual(open(), []);
+  assert.deepEqual(open({ holds: 'src/gone.js:1' }), ['unspecified'], 'the ruling never stands alone');
+  assert.deepEqual(open({ a: { ...violated, head } }), ['unspecified'], 'the same words on a later head');
+  for (const changed of [{ reason: 'it reads a stale slot' }, { evidence: 'src/booking/a.js:2' }]) {
+    assert.deepEqual(open({ a: { ...violated, verdicts: [{ ...answer('violated'), ...changed }] } }), ['unspecified'], 'a verdict replaced on the ruled head');
+  }
+  assert.deepEqual(open({ more: { answers: undefined } }), ['unspecified'], 'a ruling an older release wrote');
+  assert.deepEqual(read({ a: { head, verdicts: [] }, holds: 'src/gone.js:1' }).flowStatus(flow).unverified, ['unspecified'], 'an acceptance of the earlier head closes nothing');
+  const judge = { by: 'judge:code-reviewer' };
+  assert.deepEqual(open({ more: judge }), []);
+  assert.deepEqual(open({ more: judge, allow: false }), ['unspecified'], 'the team switch is off');
+  assert.deepEqual(open({ more: judge, local: 'off' }), ['unspecified'], 'this machine`s switch is off');
+  // What a dispute saves for a ruling on it.
+  const saved = (options) => read({ more: { answers: undefined }, ...options }).disputesOf(flow);
+  const entry = { flow: 'booking', invariant: 'unspecified' };
+  assert.deepEqual(read().disputesOf(flow), [{ ...entry, carried_from: ruled }]);
+  assert.deepEqual(saved(), [{ ...entry, answers, covered: flow.files }]);
+  for (const unknown of [{ planCommand: 'node plan.mjs' }, { scope: {} }]) assert.deepEqual(saved(unknown), [{ ...entry, answers, covered: null }], 'the plan cannot tell every file');
+  assert.deepEqual(saved({ counted: { b: { head: ruled, verdicts: [answer('violated')] } } }), [entry], 'a violated verdict on record that does not count here');
 });

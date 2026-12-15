@@ -2,7 +2,7 @@
 // overrulings, and acceptances, and the approvals outside the tool. lib/review/step.mjs builds these for its step.
 
 import { changedFiles, diffLines, isAncestor, mergeBase } from './diff.mjs';
-import { citationProblem, flowState, textOf } from './flows.mjs';
+import { citationProblem, flowState, textOf, violatedHash } from './flows.mjs';
 import { approvalsSwitch, hasApprovers, isJudgeRuling, readApprovals, settleSwitch } from './approvals.mjs';
 import { contentFlows } from './content.mjs';
 import { touchedCitations } from './cited.mjs';
@@ -13,14 +13,6 @@ import { sameCommit, SHA_FULL } from './state.mjs';
 import { captureKeys, readManifest } from './visual.mjs';
 import { runPlanCommand } from './base-worktree.mjs';
 
-// What the change from `from` to `to` selects by its paths, added lines, and content: { changes, flows }.
-function selectionOf({ root, review }, from, to) {
-  const changes = changedFiles(root, from, to);
-  const { addedLines, removedFiles } = diffLines(root, from, to);
-  const flows = [...detectFlows(review.flows, { sorted: classify(changes, review), addedLines, removedFiles }), ...contentFlows({ root, head: to, changes, addedLines, flows: review.flows })];
-  return { changes, flows };
-}
-
 // The ids of the flows the change from an earlier head to `head` selects, read once a head, through the same selection
 // as the plan: its globs, added-line patterns, content tracing, plan command, tests, and invariants doc. What the Human
 // or a judge settled on that earlier head holds here only while it selects nothing of the flow.
@@ -29,8 +21,10 @@ export function selectionSince({ root, head, baseTip, cleanEnv, review, harnessF
   const reselected = new Map();
   return async (from) => {
     if (reselected.has(from)) return reselected.get(from);
-    const { changes: since, flows } = selectionOf({ root, review }, from, head);
-    const ids = new Set(flows.map((flow) => flow.id));
+    const since = changedFiles(root, from, head);
+    const lines = diffLines(root, from, head);
+    const ids = new Set(detectFlows(review.flows, { sorted: classify(since, review), addedLines: lines.addedLines, removedFiles: lines.removedFiles }).map((flow) => flow.id));
+    for (const flow of contentFlows({ root, head, changes: since, addedLines: lines.addedLines, flows: review.flows })) ids.add(flow.id);
     const sincePaths = new Set(since.map((change) => change.file));
     for (const [id, definition] of Object.entries(review.flows)) {
       const tests = (definition.tests ?? []).map(pathPattern);
@@ -58,27 +52,20 @@ export async function keptSignoffsOf({ root, head, plan, state, selectedSince })
   return keptSignoffs;
 }
 
-// The overrulings of earlier heads, the Human's or a judge's, that may count on `head` (docs/review.md, Sign-off by the
-// Human). The ruled head, recorded in full, is an ancestor; the change since selects nothing of the flow and changes
-// nothing that decides how the project is reviewed, a flow's definition or invariant included; it touches no file the
-// flow covered on the ruled head, though it no longer selects the flow, as an edit beside an added-line pattern; and the
-// base branch did not change how the project is reviewed since that head forked from it. With a plan command, which may add
-// files to any flow, nothing carries; nor does a ruling on a flow nothing selected there, or past a read that fails. Nothing is written for a carried ruling
-// but the dispute it settles (lib/review/run.mjs finish), so each head reads the rulings themselves, never a carry.
-// evidenceOf holds each one against the verdicts of the head.
+// The overrulings of earlier heads, the Human's or a judge's, that may count on `head` (docs/review.md, A ruling on a
+// later head). The ruled head, recorded in full, is an ancestor; the change since selects nothing of the flow, changes
+// nothing that decides how the project is reviewed, and touches no file the ruling says the flow covered; and the base
+// branch did not change how the project is reviewed since that head forked from it. A ruling with no such files, and a
+// read that fails, carry nothing. evidenceOf holds each one against the verdicts of the head. No ruling is written for a
+// carry, so each head reads the rulings themselves.
 export async function carriedRulingsOf({ project, head, baseTip, review, harnessFiles, plan, state, selectedSince }) {
-  if (review.planCommand) return [];
   const root = project.root;
-  const carries = async ({ flow, head: from }) => {
-    if (!plan.flows.some((each) => each.id === flow) || !SHA_FULL.test(from) || sameCommit(from, head) || !isAncestor(root, from, head)) return false;
+  const carries = async ({ flow, head: from, covered }) => {
+    if (!Array.isArray(covered) || !plan.flows.some((each) => each.id === flow)) return false;
+    if (!SHA_FULL.test(from) || sameCommit(from, head) || !isAncestor(root, from, head)) return false;
     const selected = await selectedSince(from);
-    if (selected.has(flow) || selected.has(HARNESS_FLOW)) return false;
-    const fork = mergeBase(root, baseTip, from);
-    if (baseReviewMoved(project, { from: fork, to: baseTip, flows: review.flows, harnessFiles }).length) return false;
-    // The harness flow covers the files the selection just read, and no other.
-    if (flow === HARNESS_FLOW) return true;
-    const covered = new Set(selectionOf({ root, review }, fork, from).flows.filter((each) => each.id === flow).flatMap((each) => each.files));
-    return covered.size > 0 && !changedFiles(root, from, head).some((change) => covered.has(change.file));
+    if (selected.has(flow) || selected.has(HARNESS_FLOW) || changedFiles(root, from, head).some((change) => covered.includes(change.file))) return false;
+    return baseReviewMoved(project, { from: mergeBase(root, baseTip, from), to: baseTip, flows: review.flows, harnessFiles }).length === 0;
   };
   const carried = [];
   for (const ruling of state.overrulings ?? []) {
@@ -89,48 +76,42 @@ export async function carriedRulingsOf({ project, head, baseTip, review, harness
   return carried;
 }
 
-// Whether a judge's ruling counts in the step `s`: { on, off } (approvals.mjs settleSwitch). A machine that leaves its
-// switch unset follows the team's `solo`, read from the pull request's base on the forge.
-const judgeSwitch = ({ project, review, info, forge }) => settleSwitch(review, project, () => viewSolo(project, info, { forge }));
-
-// Why a finished review may no longer be carried whole to a merge head, or null: the record holds a judge's ruling, of
-// any head, which that review may stand on, and a switch is off now. The switches are read only when there is one.
-export function judgeRulingOff(s) {
-  const judged = [...(s.state.overrulings ?? []), ...(s.state.acceptances ?? [])].some(isJudgeRuling);
-  return judged ? judgeSwitch(s).off : null;
-}
-
 // The step's readers of what holds each flow's invariants on this head, for the step context `s`. `s.manifest` is read
 // at each call: the capture of this head may land during the step.
 export function evidenceOf(s) {
   const { project, root, n, repo, head, forge, review, state, plan, passes, resultFor, carriedRulings } = s;
   const verdictsFor = (flowId) => passes.filter((pass) => (pass.flows ?? []).includes(flowId)).flatMap((pass) => {
     const result = resultFor(pass);
-    return (result?.verdicts ?? []).filter((verdict) => verdict.flow === flowId).map((verdict) => ({ ...verdict, at: result.head, recorded: result.at, reviewer: pass.reviewer }));
+    return (result?.verdicts ?? []).filter((verdict) => verdict.flow === flowId).map((verdict) => ({ ...verdict, at: result.head, reviewer: pass.reviewer }));
   });
   // A capture is evidence for the head it was taken of: a verdict carried forward from an earlier head cites that
   // head's captures. The keys live in the review record too, so another machine without the images can check them.
   const capturesOf = (at) => new Set([...(state.captured?.[at] ?? []), ...captureKeys(at === head ? s.manifest : readManifest(project, n, at))]);
   // A judge's ruling counts only while both switches are on, and never on the flow that guards the review's own config.
-  const settle = judgeSwitch(s);
+  // A machine that leaves its switch unset follows the team's `solo`, read from the pull request's base on the forge.
+  const settle = settleSwitch(review, project, () => viewSolo(project, s.info, { forge }));
   const stands = (each) => !isJudgeRuling(each) || (settle.on && each.flow !== HARNESS_FLOW);
   // The invariants overruled on this head: a violated verdict another reviewer disputes with evidence.
   const ruledOn = (flowId) => (state.overrulings ?? []).filter((each) => each.flow === flowId && sameCommit(each.head, head) && stands(each)).map((each) => each.invariant);
-  // A ruling of an earlier head that carries here (carriedRulingsOf) answers only the violated verdicts on record when it
-  // was made, given by its head or an ancestor: one recorded since, on whatever head, was never ruled on, so the
-  // invariant is open again. A pass result or a ruling with no time, as an older release wrote, answers for nothing.
-  const answersAll = (ruling) => verdictsFor(ruling.flow)
-    .filter((verdict) => verdict.invariant === ruling.invariant && verdict.verdict === 'violated')
-    .every((verdict) => verdict.recorded < ruling.at && (verdict.at === ruling.head || isAncestor(root, verdict.at, ruling.head)));
-  const carriedOn = (flowId) => carriedRulings.filter((each) => each.flow === flowId && stands(each) && answersAll(each));
+  // A ruling of an earlier head that carries here (carriedRulingsOf) answers the violated verdicts it was made on, and no
+  // other: any verdict more, less, or reworded since was never ruled on, so the invariant is open again.
+  const violatedNow = (flowId, invariant) => violatedHash(passes.map((pass) => [pass.id, resultFor(pass)]), flowId, invariant);
+  const carriedOn = (flowId) => carriedRulings.filter((each) => each.flow === flowId && stands(each) && each.answers === violatedNow(flowId, each.invariant));
   const overruledOn = (flowId) => new Set([...ruledOn(flowId), ...carriedOn(flowId).map((each) => each.invariant)]);
-  // The disputes of a flow on this head, each with the head of the carried ruling that settles it, when one does.
+  // The disputes of a flow on this head. One a carried ruling settles names its head. Any other holds what a ruling on it
+  // rests on: `answers`, the hash of its violated verdicts, and `covered`, the files the flow covers, null where this
+  // plan cannot tell: a plan command may add files to any flow, and a merge's own changes are not the whole change.
+  // With a result on record that does not count here, the hash of the record is another, and the entry holds neither.
   const disputesOf = (flow) => {
     const ruled = ruledOn(flow.id);
     const carried = carriedOn(flow.id);
+    const covered = review.planCommand || s.scope || !flow.files?.length ? null : flow.files;
     return flowStatus(flow).disputed.map((invariant) => {
+      const entry = { flow: flow.id, invariant };
       const from = ruled.includes(invariant) ? null : carried.findLast((each) => each.invariant === invariant)?.head;
-      return { flow: flow.id, invariant, ...(from ? { carried_from: from } : {}) };
+      if (from) return { ...entry, carried_from: from };
+      const answers = violatedNow(flow.id, invariant);
+      return answers === violatedHash(passes.map(({ id }) => [id, state.passes[id]]), flow.id, invariant) ? { ...entry, answers, covered } : entry;
     });
   };
   // Evidence outside the tool (lib/review/approvals.mjs): a named approver's review of this head, read once per step,

@@ -419,8 +419,7 @@ which only the main session sets, or, unset there, the team's [`solo`](config.md
 on GitHub. A ruling takes the same refusals as the matching sign-off, and
 shows in the summary as `judge:<agent>`. Its `--accept` holds for one head. Its `--overrule` carries to a later head by
 the same rule as the Human's ([A ruling on a later head](#a-ruling-on-a-later-head)). Either counts only while both
-switches are on, read again on every step: with one off, a [clean merge from the base branch](#rounds) carries no review
-of a record that holds a judge's ruling, and the passes' results are judged again without it. It never clears an undisputed violated invariant, signs a whole flow or stage,
+switches are on, read again on every step. It never clears an undisputed violated invariant, signs a whole flow or stage,
 or touches `harness-config`, so a `signoff: "human"` flow and a change to the review's own config still ask the Human.
 Like the [unattended waiver](config.md#unattended-waiver), a ruling is the session's word, not proof.
 
@@ -554,20 +553,24 @@ An `--overrule`, the Human's or a judge's, carries to a later head by the same s
 the flow covers asks nobody again. An `--accept` never carries. The overrule carries when all of these hold:
 
 - the ruled head, recorded by its full SHA as the printed command gives it, is an ancestor of the new one: a rebase asks again;
-- the change since selects nothing of the flow, and touches none of the files the flow covered on the ruled head, such as
-  one an `added` pattern selected;
+- the change since selects nothing of the flow, and touches none of the files the ruling saved as covered, such as one an
+  `added` pattern selected;
 - the change since leaves how the project is reviewed alone: `config.json`, the files the review commands name, and every
   doc a flow cites, so no flow's definition and no invariant changed;
 - the base branch did not change how the project is reviewed either, from where the ruled head forked to its tip.
 
-With a `planCommand`, which may add files to any flow, nothing carries, and neither does a ruling past a change that
-cannot be read.
+When the step records a dispute, it saves on its `disputes.items[]` entry what a ruling on it rests on: `answers`, a hash
+of the `violated` verdicts it lists, each with its pass, head, reason, and evidence, and `covered`, the files the flow
+covers on that head. `covered` is `null` when the review ran under a `planCommand`, which may add files to any flow, or
+judged a merge's own changes alone. The ruling keeps both. One with no `covered` list or no `answers`, as an older release
+wrote, carries nothing, and neither does one past a change that cannot be read. `--overrule` refuses when a `violated`
+verdict changed since the dispute was recorded: run the review again, then settle what it prints.
 
-A carried overrule answers only the `violated` verdicts on record when it was made, given by the ruled head or an
-ancestor. One recorded later, on the new head or again on the ruled one, is a new verdict nobody ruled on, even with the
-same words: the invariant is disputed again and the step prints its `--overrule` command. A result or a ruling with no
-time on record, as an older release wrote, carries nothing. While a carried overrule stands, `--overrule` on the new
-head is refused, the judge's too: nothing is left to settle. A pass with a file list, as an agent's on the flow, keeps its verdict
+A carried overrule counts only while the `violated` verdicts on the new head have the hash it answered. One more, one
+replaced on the ruled head, or one a reviewer gives again on the new head, even in the same words, is a verdict nobody
+ruled on: the invariant is disputed again and the step prints its `--overrule` command. While a carried overrule stands,
+`--overrule` on the new head is refused, the judge's too: nothing is left to settle.
+A pass with a file list, as an agent's on the flow, keeps its verdict
 past a push that touches none of those files; the independent model and a pass over the whole change run again on every
 push. As on the ruled head, the invariant passes only on another reviewer's valid evidence, never on the ruling alone.
 
@@ -576,6 +579,13 @@ The record keeps the ruling on the head it was made on, and `disputes.items[]` o
 themselves, so no carry builds on another. Auto-merge reads a head that stands on a carried overrule as it reads one
 with an overrule of its own: the review is `received`, and the ruling alone neither stops the merge nor
 lets it through. The sign-offs [merge trust](#merge-trust) asks for stay exact to the head.
+
+A [clean merge from the base branch](#rounds) carries no finished review while the record holds any overrule or
+acceptance: the step reviews the merge head, reusing each pass's result the merge did not touch, and judges the rulings
+there. An overrule carries to it by the rule above, and an acceptance does not, so its invariant waits for a new one.
+
+A machine that adopts the [posted copy](#the-posted-copy) of a private pull request carries the same rulings. `covered` is
+posted whole or not at all, and a copy that is not private holds neither field: no machine builds on it.
 
 ## Visual review
 
@@ -1115,7 +1125,8 @@ nothing. A flow's required checks are read for that commit too.
 **Merge from the base branch.** A head is a clean merge from the base branch when all four hold: it is a two-parent
 merge commit; its first parent is the head of the last `received` outcome; its other parent is an ancestor of the
 base branch tip; and git's own merge of the two parents (`git merge-tree --write-tree`) has no conflict and gives the
-merge commit's tree exactly. A clean merge dispatches no reviewer and opens no round, unless a pass holds a finding that
+merge commit's tree exactly. A clean merge dispatches no reviewer and opens no round, unless the record holds an
+overrule or an acceptance ([A ruling on a later head](#a-ruling-on-a-later-head)), or a pass holds a finding that
 blocks once the body is read again. That is a `fix_now` finding the body no longer names, which a residual line accepted
 ([Findings one by one](#findings-one-by-one)), or one a write after the outcome opened without judging it again:
 an attest whose security twin ended a body acceptance, or a pass attested with a finding that blocks.

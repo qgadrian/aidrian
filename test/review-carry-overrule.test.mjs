@@ -18,13 +18,18 @@ test('an overrule carries over a push that touches nothing the flow covers, and 
   const flows = { booking: { files: ['src/booking/**'], require: AGENTS } };
   const r = repo(t, { baseConfig: { version: 1, github: { maxReviewRounds: 5 }, review: { flows } }, change: (write) => write('src/booking/a.js', '1\n') });
   const first = await r.step({ exec: engine('holds') });
-  for (const pass of first.dispatch) {
-    const verdictsText = pass.agent === 'security-engineer' ? JSON.stringify([answer('violated')]) : holdsAll(pass, 'src/booking/a.js:1');
+  const attest = (pass, reason = 'it saves with no lock') => {
+    const verdictsText = pass.agent === 'security-engineer' ? JSON.stringify([{ ...answer('violated'), reason }]) : holdsAll(pass, 'src/booking/a.js:1');
     recordPass(r.project, { pr: 7, repo: 'o/r', pass: pass.pass, head: first.head, reviewer: pass.agent, findings: 0, fixed: 0, verdictsText });
-  }
+  };
+  for (const pass of first.dispatch) attest(pass);
   const disputed = await r.step({ exec: engine('holds') });
   assert.deepEqual([disputed.status, disputed.flows?.[0].disputed], ['fix_required', ['unspecified']]);
   const overrule = (head, by = 'Tester') => recordOverrule(r.project, { pr: 7, repo: 'o/r', flow: 'booking', invariant: 'unspecified', head, by, reason: 'the lock is taken by the caller' });
+  const violator = first.dispatch.find((pass) => pass.agent === 'security-engineer');
+  attest(violator, 'it reads a stale slot');
+  for (const by of ['Tester', 'judge:critic']) assert.throws(() => overrule(first.head, by), /a violated verdict on invariant unspecified of flow booking changed since the review/u, 'nobody saw the new verdict beside the dispute');
+  attest(violator);
   overrule(first.head);
 
   r.write('src/app.js', 'export const app = 2;\n');
@@ -43,16 +48,21 @@ test('an overrule carries over a push that touches nothing the flow covers, and 
   const open = await r.step({ exec: engine('violated') });
   assert.deepEqual([open.status, open.flows?.[0].disputed], ['fix_required', ['unspecified']], 'nobody ruled on the new verdict');
   assert.deepEqual(open.flows[0].overrule, [`aidrian pr signoff 7 --flow booking --overrule unspecified --head ${again} --reason "<why>"`]);
-  assert.deepEqual(readLocalState(r.project, 7).disputes.items, [{ flow: 'booking', invariant: 'unspecified' }]);
+  assert.equal(readLocalState(r.project, 7).disputes.items[0].carried_from, undefined);
 });
 
 test('--last takes a dispute a carried ruling settles, and the posted record keeps where it came from', () => {
   const [from, head] = ['a'.repeat(40), 'b'.repeat(40)];
   const item = { flow: 'booking', invariant: 'unspecified' };
+  const basis = { answers: 'c'.repeat(64), covered: ['src/a.js', 'src/b.js'] };
   const state = (items) => ({ signoffable: { head, flows: ['booking'] }, outcome: { status: 'human_required', head }, disputes: { head, items } });
   assert.throws(() => lastSignoff(state([item]), { pr: 7, repo: 'o/r', head }), /has a disputed invariant/u);
   assert.deepEqual(lastSignoff(state([{ ...item, carried_from: from }]), { pr: 7, repo: 'o/r', head }), { flow: 'booking', head });
   const note = { version: 1, revision: 1, pr: 7, repo: 'o/r', planNote: { head, passes: {}, pairs: [item] } };
-  const { copy } = postedCopy({ ...note, ...state([{ ...item, carried_from: from }]) }, { reading: { visibility: 'PUBLIC', inside: true }, names: [] });
-  assert.deepEqual(copy.disputes, { head, items: [{ ...item, carried_from: from }] });
+  const record = { ...note, ...state([{ ...item, carried_from: from }, { ...item, ...basis }]), overrulings: [{ ...item, head: from, ...basis }] };
+  const posted = (visibility, checker) => postedCopy(record, { reading: { visibility, inside: true }, names: [], ...(checker ? { checker } : {}) });
+  const open = posted('PUBLIC', { allows: () => true });
+  assert.deepEqual([open.copy.disputes.items, open.copy.overrulings, open.withheld], [[{ ...item, carried_from: from }, item], [{ ...item, head: from }], 0], 'no file list and no hash on a public copy');
+  assert.deepEqual(posted('PRIVATE', { allows: () => true }).copy.overrulings, record.overrulings);
+  assert.deepEqual(posted('PRIVATE', { allows: (text) => text !== 'src/b.js' }).copy.overrulings, [{ ...item, head: from, answers: basis.answers }], 'a list with a file withheld is left out whole');
 });

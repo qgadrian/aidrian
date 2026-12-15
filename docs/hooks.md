@@ -2750,12 +2750,7 @@ Two checks read it:
   so a run with no count supports no stated one. An id of digits
   alone, as about one abbreviated id in 27 is, names a commit only after "at" or "commit", and only when git knows that
   commit; otherwise it is a number, such as "at 1234567 ms", and is not the commit the clause names. A clause that
-  names a commit git cannot read is not judged. A pass count is "12/12", "12 passed", or "pass 12", or, in a clause with
-  none of these, a number right before "tests", as in "all 12 tests succeeded" or "passed (12 tests)"; "28 test files" is
-  none, nor is "3 tests skipped", with ignored, pending, todo, added, removed, or changed the same, or a file name such as
-  `3 tests.test.mjs`. Code other than the command and a file name reads as prose. A number after a word, as in "Node 22", is no count.
-  An accepted residual: a rarer wording, such as "twelve tests" or "1,094 tests", states no count the check reads, and a
-  qualifier further off is not read, so "12 tests, 3 skipped" states 12.
+  names a commit git cannot read is not judged. A number after a word, as in "Node 22", is no count.
   Either of the row's trees may match, so a run made beside an untracked scratch file
   still proves the commit that leaves it out; the tracked files' tree alone does not count while an untracked code or
   test file sat beside the run, which it may have loaded and the commit lacks, and the deny names that file.

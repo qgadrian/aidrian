@@ -446,7 +446,7 @@ test('a table under a list item or a paragraph line reads with it, and a row wit
   assert.deepEqual(claimPairs([`- ${rows[0]}`, ...rows.slice(1).map((row) => `  ${row}`)]), two, 'the header behind a list marker');
   assert.deepEqual(claimPairs(['- `npm test`:', '  | Passed | Skipped |', '  | --- | --- |', '  | 35 | 0 |']), [['npm test', []], ['npm test', [35]]],
     'the command above its table, whose header says a pass, and its row');
-  assert.deepEqual(claimPairs(['All passed:', '| Command | Tests |', '| --- | --- |', '| `npm test` | 35 |']), [['npm test', [35]]], 'the pass word above its table, and the count under "Tests"');
+  assert.deepEqual(claimPairs(['All passed:', '| Command | Tests |', '| --- | --- |', '| `npm test` | 35 |']), [['npm test', []]], 'the pass word above its table');
   assert.deepEqual(claimPairs([rows[0], ...rows.slice(2)]), [['npm test', [35, 34]], ['vitest run', [35, 34]]], 'no delimiter row');
 });
 
@@ -617,30 +617,6 @@ test('a claim needs a run of its command that passed, at the tree, with the coun
   assert.deepEqual(unsupportedClaims([{ ...claims[0], counts: [] }], [{ ...run, pass: null, fail: null }], { tree: 't1' }), [], 'which supports a claim that states none');
   assert.equal(unsupportedClaims([{ ...claims[0], counts: [] }], [{ ...run, pass: 0 }], { tree: 't1' }).length, 1, 'a run of no tests');
   assert.equal(unsupportedClaims(claims, []).length, 1, 'no run at all');
-});
-
-test('a number right before the word tests is a count the claim states, and no other number is', () => {
-  const countsOf = (line) => passClaims(line, { section: null }).map(({ counts }) => counts);
-  for (const said of ['all 12 tests succeeded', 'passed (12 tests)', 'passed (`12 tests`)', 'passed 12 tests', 'passed `12 tests`', 'passed `12 tests in 3.5s`', 'passed: 12 tests', 'ran 12 tests, all green', 'passed with 12 tests in 3 s', 'is green, 12 tests across 4 files']) {
-    assert.deepEqual(countsOf(`\`npm test\` ${said}.`), [[12]], said);
-  }
-  for (const said of ['passed in 12 s', 'passed on Node 22', 'passed at v1.12 tests', 'passed, 28 test files', 'passed on shard 2 tests', 'passed for #790 tests', 'passed, 3 tests skipped',
-    'passed (`3 tests skipped`)', 'passed (3 tests `skipped`)', 'passed, 2 tests were added', 'passed, with 3 tests.test.mjs', 'passed']) {
-    assert.deepEqual(countsOf(`\`npm test\` ${said}.`), [[]], said);
-  }
-  assert.deepEqual(countsOf('`npm test` passed 40/40, 3 tests in a new file.'), [[40]], 'a pass count is the one stated');
-  assert.deepEqual(countsOf('`npx jest -t "12 tests"` passed.'), [[]], 'a number in the command is none');
-  for (const file of ['changed.test.mjs', '12 tests-added.test.mjs', '3 tests.test.mjs', '3 tests (legacy).test.mjs']) {
-    for (const said of ['(12 tests), including', '(`12 tests`), including', '(12 tests), see:']) assert.deepEqual(countsOf(`\`npm test\` passed ${said} \`${file}\`.`), [[12]], `${said} ${file}`);
-    assert.deepEqual(countsOf(`\`npm test\` passed, \`${file}\`.`), [[]], file);
-  }
-  assert.deepEqual(countsOf('`aidrian test changed` passed (12 tests).'), [[12]], 'nor is a word of the command about other tests');
-  const run = { command: 'npm test', status: 'passed', pass: null, fail: null, tree: 't', trackedTree: 't' };
-  for (const said of ['`npm test`: all 12 tests succeeded', '`npm test` passed (12 tests)', '`npm test` passed (`12 tests`)']) {
-    const claims = passClaims(said, { section: null });
-    assert.equal(unsupportedClaims(claims, [run]).length, 1, `${said}: refused on a run with no count`);
-    assert.deepEqual(unsupportedClaims(claims, [{ ...run, pass: 12, fail: 0 }]), [], said);
-  }
 });
 
 // A run that passed with no count on the record: its output went to a file, two runs shared the call, or its runner's

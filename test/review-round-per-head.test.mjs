@@ -4,6 +4,7 @@ import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { reviewedBefore } from '../plugins/aidrian/lib/review/dispatch.mjs';
 import { recordPass } from '../plugins/aidrian/lib/review/run.mjs';
 import { readLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 import { capProblem } from '../plugins/aidrian/lib/review/waiver.mjs';
@@ -82,6 +83,37 @@ test('a quiet push with a pass attested on it keeps the round on its head when a
   assert.deepEqual([failed.status, failed.round, failed.round_kept?.from], ['incomplete', 1, first.head], 'the output still names the kept round');
   const [round, ...more] = readLocalState(r.project, 7).rounds;
   assert.deepEqual([round.head, round.quiet?.map((each) => each.from), more.length], [pushed, [first.head], 0], 'the attested pass is a review of the new head');
+});
+
+// The earlier head stays on record in the round's `quiet` list alone: the engine's pass first runs once the code-reviewer
+// pass is attested on the pushed head, and that attest replaced the only result of the first head.
+test('after a quiet push, a stage that first runs on the new head is still told of the earlier one', async (t) => {
+  const r = booking(t, { maxReviewRounds: 10 });
+  const first = await r.step({ exec: clean });
+  const pass = first.dispatch[0].pass;
+  attest(r, pass, first.head);
+  r.write('src/app.js', '// the app number\nexport const app = 1;\n');
+  const pushed = r.commit('a comment');
+  assert.equal((await r.step({ exec: clean })).dispatch[0].pass, pass, 'its open finding runs it again');
+  attestClean(r, pass, pushed);
+  const { rounds, passes } = readLocalState(r.project, 7);
+  assert.deepEqual([rounds.map((round) => [round.head, round.quiet.map((each) => each.from)]), Object.values(passes).map((each) => each.head)], [[[pushed, [first.head]]], [pushed]]);
+  const inputs = [];
+  await r.step({ exec: async (reviewer, input) => (inputs.push(input), clean(reviewer, input)) });
+  assert.deepEqual(inputs.map((input) => [input.context, input.mergeBase]), [['full', r.git('merge-base', 'main', 'HEAD')]]);
+});
+
+test('a saved round whose quiet list is malformed names no earlier head, and stops nothing', () => {
+  for (const quiet of [{}, [null], [{}]]) assert.equal(reviewedBefore({ rounds: [{ head: 'b', quiet }], passes: {} }, 'b'), false);
+  assert.equal(reviewedBefore({ rounds: [{ head: 'b', quiet: [null, { from: 'a' }] }], passes: {} }, 'b'), true);
+});
+
+test('a pass attested before any step ran makes the next head a later one', async (t) => {
+  const r = booking(t, { maxReviewRounds: 10 });
+  attest(r, 'flow:booking:code-reviewer', r.git('rev-parse', 'HEAD'));
+  push(r, 1);
+  const step = await r.step({ exec: clean });
+  assert.deepEqual([step.round, step.dispatch[0].mergeBase], [1, r.git('merge-base', 'main', 'HEAD')]);
 });
 
 // A plan command's one stage of two exec passes of two files. An exec pass is never dispatched, so its attest records

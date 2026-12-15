@@ -16,7 +16,8 @@ import { stateDir } from '../project.mjs';
 import { resolvePublish } from '../config-local.mjs';
 import { fileAt, isAncestor } from './diff.mjs';
 import { blocks, isFindingId, listedTo, recordedFindings } from './findings.mjs';
-import { baseMergedBrief, belowRootBrief, earlierVerdictsBrief, flowBaseBrief, ID_BRIEF, remergeBrief, VERDICT_MEANING } from './reviewers.mjs';
+import { baseMergedBrief, belowRootBrief, earlierVerdictsBrief, flowBaseBrief, ID_BRIEF, remergeBrief, unreleasedBrief, VERDICT_MEANING } from './reviewers.mjs';
+import { identities } from './record-merge.mjs';
 import { contextFindings, idCopy, recordSettled, residualTexts } from './settled.mjs';
 import { patternsOf, textChecker } from './publish.mjs';
 import * as quota from './quota.mjs';
@@ -199,6 +200,12 @@ function passResiduals(s, pass) {
   return fromInside(s) ? residualTexts(s.info?.body, s.config.github.pullRequest?.residuals?.section) : [];
 }
 
+// Whether the record names any head but `head`, so a pass now is a later one, whatever range it reads: a slice a fix
+// repacked, or a stage that first runs now, reads the whole change, yet can see the branch's earlier heads (reviewers.mjs
+// unreleasedBrief). A quiet push moves its round to the new head and keeps the earlier one in `quiet` (stages.mjs).
+export const reviewedBefore = (state, head) => [...state.rounds.flatMap(identities), ...Object.values(state.passes)]
+  .some((each) => each?.head && each.head !== head);
+
 // The input every reviewer of a pass reads. An exec pass also reads what is settled (lib/review/settled.mjs): the
 // record's accepted findings, its own last rulings, and the raised findings a residual names among `priorFindings`, and
 // the pull request body's accepted residuals as `acceptedResiduals`, so it does not re-raise them. Its own last findings
@@ -277,6 +284,7 @@ export function passInput(s, pass, stage) {
     // An invariant is a claim about the whole change, so a delta pass still judges its flows from the merge base:
     // judged on the delta, a narrowing an earlier push made reads as a weakening, and a new head hides a violation.
     ...(flows.length && from !== base ? { flowBase: base } : {}),
+    ...(reviewedBefore(state, head) ? { mergeBase: base } : {}),
     ...(checklist ? { checklist: { path: checklist, text: fileAt(root, baseTip, checklist) } } : {}),
     ...(manifest && isVisual(pass) ? { visual: visualInput(manifest, state.captures ?? {}, visualChecklist) } : {}),
   };
@@ -341,6 +349,7 @@ export function dispatchFor(s, pass, stage) {
     input.flows.length ? VERDICT_MEANING : null,
     earlierVerdictsBrief(input),
     input.flowBase ? flowBaseBrief(input) : null,
+    unreleasedBrief(input),
     input.remerge ? remergeBrief(input) : null,
     input.baseMerged ? baseMergedBrief(input) : null,
     input.visual ? 'Review the captures in `visual` (open each `file`), with their measured facts, as well as the diff.' : null,

@@ -4,6 +4,7 @@ import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { reviewedBefore } from '../plugins/aidrian/lib/review/dispatch.mjs';
 import { recordPass } from '../plugins/aidrian/lib/review/run.mjs';
 import { readLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 import { capProblem } from '../plugins/aidrian/lib/review/waiver.mjs';
@@ -100,6 +101,11 @@ test('after a quiet push, a stage that first runs on the new head is still told 
   const inputs = [];
   await r.step({ exec: async (reviewer, input) => (inputs.push(input), clean(reviewer, input)) });
   assert.deepEqual(inputs.map((input) => [input.context, input.mergeBase]), [['full', r.git('merge-base', 'main', 'HEAD')]]);
+});
+
+test('a saved round whose quiet list is malformed names no earlier head, and stops nothing', () => {
+  for (const quiet of [{}, [null], [{}]]) assert.equal(reviewedBefore({ rounds: [{ head: 'b', quiet }], passes: {} }, 'b'), false);
+  assert.equal(reviewedBefore({ rounds: [{ head: 'b', quiet: [null, { from: 'a' }] }], passes: {} }, 'b'), true);
 });
 
 test('a pass attested before any step ran makes the next head a later one', async (t) => {

@@ -17,6 +17,7 @@ import { resolvePublish } from '../config-local.mjs';
 import { fileAt, isAncestor } from './diff.mjs';
 import { blocks, isFindingId, listedTo, recordedFindings } from './findings.mjs';
 import { baseMergedBrief, belowRootBrief, earlierVerdictsBrief, flowBaseBrief, ID_BRIEF, remergeBrief, unreleasedBrief, VERDICT_MEANING } from './reviewers.mjs';
+import { identities } from './record-merge.mjs';
 import { contextFindings, idCopy, recordSettled, residualTexts } from './settled.mjs';
 import { patternsOf, textChecker } from './publish.mjs';
 import * as quota from './quota.mjs';
@@ -202,10 +203,8 @@ function passResiduals(s, pass) {
 // Whether the record names any head but `head`, so a pass now is a later one, whatever range it reads: a slice a fix
 // repacked, or a stage that first runs now, reads the whole change, yet can see the branch's earlier heads (reviewers.mjs
 // unreleasedBrief). A quiet push moves its round to the new head and keeps the earlier one in `quiet` (stages.mjs).
-const reviewedBefore = (state, head) => [
-  ...state.rounds.flatMap((round) => [round.head, ...(round.quiet ?? []).map((each) => each.from)]),
-  ...Object.values(state.passes).map((result) => result.head),
-].some((each) => each !== head);
+export const reviewedBefore = (state, head) => [...state.rounds.flatMap(identities), ...Object.values(state.passes)]
+  .some((each) => each?.head && each.head !== head);
 
 // The input every reviewer of a pass reads. An exec pass also reads what is settled (lib/review/settled.mjs): the
 // record's accepted findings, its own last rulings, and the raised findings a residual names among `priorFindings`, and

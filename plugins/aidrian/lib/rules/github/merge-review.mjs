@@ -927,8 +927,8 @@ export function policyProblem({ trail, head, policies, base, prefix, docs, home,
 // refused, as is one the merge tool makes, which names no host. Then git's project folder,
 // and one forge read, the review trail, which also gives both branches' policy files and the knowledge folder; only a
 // pointer to another folder reads branchPolicies and startDocs as well, through the policies the waiver read when it read
-// them (`memo`), and only a trail that lists a rename reads the changed files with their old paths
-// (wholeTrail). A trail the waiver read for the same repository, host, pull request, and folder (`memo.trail`) is not
+// them (`memo`), and only a trail that lists a rename reads the changed files with their old paths, and
+// the head and base after them (wholeTrail). A trail the waiver read for the same repository, host, pull request, and folder (`memo.trail`) is not
 // read again. It then asks policyProblem, merge-trust.mjs mergeQueueProblem, and trustProblem. Every read is on budgetedForge's clock, the
 // waiver's: none begins at WAIVER_DEADLINE_MS from `startedAt`; one that fails or runs out of time keeps the merge
 // refused. `forge` is budgetedForge's `make`, the test seam.

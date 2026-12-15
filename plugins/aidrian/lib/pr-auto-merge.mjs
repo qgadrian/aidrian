@@ -76,7 +76,7 @@
 // contents API, at `refs/heads/<branch>` (once when the base is the default branch); and, only when the team, the checks,
 // the paths, and the machine all allow it, `gh api user` for the login, then the pull request's three comment lists.
 // When the view lists fewer files than it counts, or a rename, and the team and the checks allow it, the full file list
-// (wholeFiles; past 300 files, the pull request's head again after it), before the login. Then, with a whole list, the default branch's knowledge folder beside its
+// (wholeFiles) and the pull request's head and base again after it, before the login. Then, with a whole list, the default branch's knowledge folder beside its
 // config.json and each `.json` index in it (startDocs). Last, once, the review trail: for a judge's verdict at the round
 // cap under the unattended waiver, and for a session no Human attends when every other check allows it.
 // The `none_needed` route of the review check reads the head's tree too, one folder at a time, after every other check
@@ -95,7 +95,7 @@
 // the paths check. The plain answer gives both on the lines after the first, which no reader of the verdict parses.
 // When the reason is local and the local file has errors, they go to stderr.
 // Exit 0 on, 1 off, 3 error (an argument, a gh read, or a pull request gh describes only in part); exit 0 merges nothing.
-// A failed read of the full file list, or of the head after it, is off (paths): the paths check names it.
+// A failed read of the full file list, or of the head and base after it, is off (paths): the paths check names it.
 
 import path from 'node:path';
 
@@ -494,21 +494,23 @@ const COMPARED_FILES = 300;
 // comparison of the view's own two commits gives the rest, each rename with its `previous_filename`. `baseOid`, the base
 // commit GitHub keeps for the pull request, is the one its file list compares from, and two commits name one comparison,
 // so no push or retarget changes the answer. Past COMPARED_FILES, the pull request's paged list gives up to 3000. It
-// names no commit, so the head is read again after it, and a head other than the view's means a file may come from a
-// newer push: refused. Nothing binds a rename's old path there, so a rename in either list is refused too.
+// names no commit, and nothing binds a rename's old path there, so a rename in either list is refused.
+// A list at fixed commits does not say the pull request is still of them, so after either list the head, the base
+// branch, and the base commit are read again, in one read, and any other than the view's is refused: a push, or a
+// retarget, whose policy and files were not the ones judged. The base branch's own advance moves none of the three.
 // A rename is returned as a deletion of the old path and an addition of the new one, and `changedFiles` counts both, so
 // no rule knows a rename. A failed call, an entry with no path or no known status, a rename with no old path, a path
 // listed twice, a count other than `changedFiles`, or a list that leaves out a file the view gave, or disagrees on
 // whether one is a rename, is refused too.
 // A view that lists as many files as it counts, or more, and no rename, is returned as it is, with nothing read.
 export function wholeFiles(forge, pr) {
-  const { repo, host, number, head, baseOid, changedFiles } = pr;
+  const { repo, host, number, head, base, baseOid, changedFiles } = pr;
   if (pr.files.length >= changedFiles && !pr.files.some(isRename)) return pr;
   const pinned = changedFiles <= COMPARED_FILES;
   const unbound = (file) => `it renames a file to ${JSON.stringify(file.path)} among ${changedFiles} changed files, and GitHub lists at most ${COMPARED_FILES} with the old path at fixed commits`;
   const seen = pinned ? undefined : pr.files.find(isRename);
   if (seen) return unbound(seen);
-  if (pinned && !(SHA.test(baseOid ?? '') && SHA.test(head))) return `gh gives no full base and head commit of #${number} to compare, so its changed files cannot be listed`;
+  if (!(SHA.test(baseOid ?? '') && SHA.test(head))) return `gh gives no full base and head commit of #${number} to compare, so its changed files cannot be listed`;
   let entries;
   try {
     entries = pinned ? forge.compareFiles(repo, baseOid, head, { host }) : forge.changeFiles(repo, number, { host });
@@ -534,14 +536,16 @@ export function wholeFiles(forge, pr) {
   if (missing) return `the full file list leaves out ${JSON.stringify(missing.path)}, which the view lists`;
   const unlike = pr.files.find((file) => isRename(file) !== isRename(paths.get(file.path)));
   if (unlike) return `the full file list and the view disagree on whether ${JSON.stringify(unlike.path)} is renamed`;
-  if (!pinned) {
-    let now;
-    try {
-      now = forge.pull(repo, number, { host })?.head?.sha;
-    } catch (error) {
-      return `could not read the head of #${number} again with gh (${ghError(error)})`;
-    }
-    if (now !== head) return `the head moved from ${head.slice(0, 7)} to ${String(now ?? 'none').slice(0, 7)} while gh listed its files`;
+  let now;
+  try {
+    now = forge.pull(repo, number, { host });
+  } catch (error) {
+    return `could not read the head and base of #${number} again with gh (${ghError(error)})`;
+  }
+  const short = (sha) => String(sha ?? 'none').slice(0, 7);
+  if (now?.head?.sha !== head) return `the head moved from ${short(head)} to ${short(now?.head?.sha)} while gh listed its files`;
+  if (now.base?.ref !== base || now.base.sha !== baseOid) {
+    return `its base moved from ${base ?? 'none'} at ${short(baseOid)} to ${now.base?.ref ?? 'none'} at ${short(now.base?.sha)} while gh listed its files`;
   }
   const judged = files.flatMap((file) => {
     const { path, changeType, from } = file;
@@ -556,10 +560,10 @@ export function wholeFiles(forge, pr) {
 // refuses on, and `filesProblem` says why. Each trail is read once, so every check of one merge judges the same list.
 const wholeTrails = new WeakMap();
 export function wholeTrail(forge, trail, { repo, host, number }) {
-  const { head, baseOid, files, filesTotal: changedFiles } = trail ?? {};
+  const { head, base, baseOid, files, filesTotal: changedFiles } = trail ?? {};
   if (trail?.filesComplete !== true || typeof head !== 'string' || !Array.isArray(files) || !files.some(isRename)) return trail;
   if (!wholeTrails.has(trail)) {
-    const whole = wholeFiles(forge, { repo, host, number, head, baseOid, files, changedFiles });
+    const whole = wholeFiles(forge, { repo, host, number, head, base, baseOid, files, changedFiles });
     wholeTrails.set(trail, typeof whole === 'string' ? { ...trail, filesProblem: whole } : { ...trail, files: whole.files, filesTotal: whole.changedFiles });
   }
   return wholeTrails.get(trail);

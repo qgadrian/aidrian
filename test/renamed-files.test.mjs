@@ -10,7 +10,7 @@ import { withGitFacts } from '../plugins/aidrian/lib/git.mjs';
 import { neverMerged, pathsProblem, runAutoMerge, wholeFiles, wholeTrail } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { flowsFloor } from '../plugins/aidrian/lib/review/merge-trust.mjs';
 import { check } from '../plugins/aidrian/lib/rules/github/merge-review.mjs';
-import { CHECKS, cliForge, configOf, forged, HEAD, PAYMENTS, repo, TEAM, trailOf } from './merge-trust-fixture.mjs';
+import { CHECKS, cliForge, configOf, forged, HEAD, OLD, PAYMENTS, repo, TEAM, trailOf } from './merge-trust-fixture.mjs';
 
 const MERGE = `gh pr merge https://github.com/acme/notes/pull/7 --squash --match-head-commit ${HEAD}`;
 const LIFTED = { ...TEAM, includeGuardedPaths: true };
@@ -23,15 +23,19 @@ const judging = (name, body) => test(name, (t) => withGitFacts(() => body(t)));
 
 // The base commit the view and the trail give, which GitHub compares the head with.
 const BASE = 'b'.repeat(40);
+// What the read after the list gives while nothing moved, and once the pull request was retargeted at the same head.
+const LIVE = { head: { sha: HEAD }, base: { ref: 'main', sha: BASE } };
+const RETARGETED = { ...LIVE, base: { ref: 'release', sha: 'c'.repeat(40) } };
+const MOVED = 'its base moved from main at bbbbbbb to release at ccccccc while gh listed its files';
 
 // What GitHub's REST comparison gives for `from` renamed to `to`.
 const renamed = (from, to) => ({ filename: to, status: 'renamed', previous_filename: from });
 
 // The answers of the gate and of the merge guard, for a session no Human attends, on a pull request that renames each
 // [old path, new path] of `renames`, under the team's `config` on GitHub: { gate, guard, calls, ranges }, `gate` the --json
-// object, `guard` the deny reason or null, and `ranges` what each comparison was asked of. `rest` stands in for the comparison's file list, and
-// `always` names the docs the start hook loads. `clock` is the guard's, which each forge call moves on by `tick`.
-function judge(t, r, renames, { text = r.text, rest = renames.map(([from, to]) => renamed(from, to)), always = [], clock = null, tick = 0 } = {}) {
+// object, `guard` the deny reason or null, and `ranges` what each comparison was asked of. `rest` stands in for the comparison's
+// file list, `live` for the pull request read after it, and `always` names the docs the start hook loads. `clock` is the guard's, which each forge call moves on by `tick`.
+function judge(t, r, renames, { text = r.text, rest = renames.map(([from, to]) => renamed(from, to)), live = LIVE, always = [], clock = null, tick = 0 } = {}) {
   const files = renames.map(([, to]) => ({ path: to, changeType: 'RENAMED' }));
   const index = JSON.stringify({ dir: 'docs', always: always.map((doc) => doc.replace('docs/', '')), docs: {} });
   const knowledge = always.length ? [{ name: 'rules.json', type: 'blob', text: index }] : null;
@@ -55,6 +59,7 @@ function judge(t, r, renames, { text = r.text, rest = renames.map(([from, to]) =
     change: seam('change', () => ({ ...change(), files, changedFiles: files.length })),
     contents: seam('contents', listing),
     compareFiles: seam('compareFiles', (...args) => (ranges.push(args), typeof rest === 'function' ? rest() : rest)),
+    pull: seam('pull', () => live),
     reviewTrail: seam('reviewTrail', () => trail),
   });
   const out = [];
@@ -109,12 +114,12 @@ judging('a file renamed out of, or into, a guarded, policy, or start-document pa
   bothRefuse(judge(t, r, [['docs/new.json', '.aidrian.json']], open), pointer, 'a file renamed to the pointer file');
 });
 
-judging('a rename whose old path cannot be told, or whose two lists disagree, keeps the merge off in the gate and the guard alike', (t) => {
+judging('a rename whose old path cannot be told, whose two lists disagree, or whose head or base moved meanwhile, keeps the merge off in the gate and the guard alike', (t) => {
   const r = repo(t);
   r.record(forged());
-  // Each case by the one read both make; two of them through the gate and the guard.
-  const view = { repo: 'acme/notes', host: 'github.com', number: 7, head: HEAD, baseOid: BASE, files: [{ path: 'src/b.js', changeType: 'RENAMED' }], changedFiles: 1 };
-  const read = (rest) => wholeFiles({ compareFiles: typeof rest === 'function' ? rest : () => rest }, view);
+  // Each case by the one read both make; three of them through the gate and the guard.
+  const view = { repo: 'acme/notes', host: 'github.com', number: 7, head: HEAD, base: 'main', baseOid: BASE, files: [{ path: 'src/b.js', changeType: 'RENAMED' }], changedFiles: 1 };
+  const read = (rest, pull = () => LIVE) => wholeFiles({ compareFiles: typeof rest === 'function' ? rest : () => rest, pull }, view);
   const none = 'gh lists "src/b.js" as renamed, and gives no path it was renamed from';
   for (const previous of [undefined, null, '', 5, 'src/b.js']) assert.equal(read([renamed(previous, 'src/b.js')]), none, `previous_filename ${JSON.stringify(previous)}`);
   assert.equal(read([{ filename: 'src/b.js', status: 'added' }]), 'the full file list and the view disagree on whether "src/b.js" is renamed', 'added in one list');
@@ -126,23 +131,39 @@ judging('a rename whose old path cannot be told, or whose two lists disagree, ke
   const unread = { compareFiles: () => assert.fail('no comparison read') };
   const commits = 'gh gives no full base and head commit of #7 to compare, so its changed files cannot be listed';
   for (const part of [{ baseOid: null }, { baseOid: 'b'.repeat(7) }, { baseOid: undefined }, { head: 'abcdef1' }]) assert.equal(wholeFiles(unread, { ...view, ...part }), commits, JSON.stringify(part));
+  // Those commits fix the list, not the pull request: it is judged only while it is still of both, on the same branch.
+  const now = (live) => read([renamed('src/a.js', 'src/b.js')], () => live);
+  const moved = (to) => `its base moved from main at bbbbbbb to ${to} while gh listed its files`;
+  assert.equal(typeof now(LIVE), 'object');
+  assert.equal(now(RETARGETED), MOVED);
+  assert.equal(now({ ...LIVE, base: { ...LIVE.base, sha: 'c'.repeat(40) } }), moved('main at ccccccc'), 'another base commit');
+  assert.equal(now({ ...LIVE, base: { ...LIVE.base, ref: 'release' } }), moved('release at bbbbbbb'), 'another base branch at the same commit');
+  assert.equal(now({ head: LIVE.head }), moved('none at none'), 'no base');
+  assert.equal(now({ ...LIVE, head: { sha: OLD } }), 'the head moved from abcdef1 to 1234567 while gh listed its files');
+  assert.equal(now({}), 'the head moved from abcdef1 to none while gh listed its files');
+  assert.equal(read([renamed('src/a.js', 'src/b.js')], FAILED), 'could not read the head and base of #7 again with gh (gh: Bad Gateway (HTTP 502))');
   // Past 300 files only the paged list is left, which names no commit: a rename there is refused, seen in either list.
   const many = (n, first) => Array.from({ length: n }, (_, i) => ({ filename: `src/f-${i}.js`, status: 'modified', ...(i === 0 ? first : {}) }));
   const viewed = (entries, first = {}) => ({ ...view, files: entries.slice(0, 100).map(({ filename }, i) => ({ path: filename, changeType: 'MODIFIED', ...(i === 0 ? first : {}) })), changedFiles: entries.length });
   const unbound = 'it renames a file to "src/f-0.js" among 301 changed files, and GitHub lists at most 300 with the old path at fixed commits';
   assert.equal(wholeFiles({}, viewed(many(301), { changeType: 'RENAMED' })), unbound, 'in the view, with nothing read');
-  const moved = many(301, { status: 'renamed', previous_filename: 'src/old.js' });
-  assert.equal(wholeFiles({ changeFiles: () => moved, compareFiles: () => assert.fail('past its limit') }, viewed(moved)), unbound, 'in the paged list');
+  const swapped = many(301, { status: 'renamed', previous_filename: 'src/old.js' });
+  assert.equal(wholeFiles({ changeFiles: () => swapped, compareFiles: () => assert.fail('past its limit') }, viewed(swapped)), unbound, 'in the paged list');
   const most = many(300, { status: 'renamed', previous_filename: 'AGENTS.md' });
-  assert.equal(wholeFiles({ compareFiles: () => most }, viewed(most, { changeType: 'RENAMED' })).files[0].path, 'AGENTS.md', 'at the limit');
+  assert.equal(wholeFiles({ compareFiles: () => most, pull: () => LIVE }, viewed(most, { changeType: 'RENAMED' })).files[0].path, 'AGENTS.md', 'at the limit');
+  // A retarget there keeps the head, the count, and the first 100 paths, and lists another file in place of a guarded one.
+  const elsewhere = many(301);
+  assert.equal(wholeFiles({ changeFiles: () => elsewhere, pull: () => RETARGETED }, viewed(elsewhere)), MOVED);
+  assert.equal(wholeFiles({ changeFiles: () => elsewhere, pull: () => LIVE }, viewed(elsewhere)).files.length, 301);
   const pair = [['src/a.js', 'src/b.js']];
   // Under every lift too: what is hidden may be a path no lift covers.
   const open = { text: JSON.stringify(configOf({ github: { ...CHECKS, autoMerge: { ...LIFTED, includePolicyFiles: true } } })) };
   bothRefuse(judge(t, r, pair, { ...open, rest: [renamed(undefined, 'src/b.js')] }), none, 'no old path, under both lifts');
   bothRefuse(judge(t, r, pair, { rest: [{ filename: 'src/b.js', status: 'added' }] }), 'the full file list and the view disagree on whether "src/b.js" is renamed', 'two lists that disagree');
+  bothRefuse(judge(t, r, pair, { live: RETARGETED }), MOVED, 'a retarget that lasts, its files read at the commits before it');
   // A view that gives a file as no rename, where the full list, read since the view is short, gives one.
   const short = { ...view, files: [{ path: 'src/b.js', changeType: 'ADDED' }], changedFiles: 2 };
-  const longer = { compareFiles: () => [renamed('AGENTS.md', 'src/b.js'), { filename: 'src/c.js', status: 'modified' }] };
+  const longer = { compareFiles: () => [renamed('AGENTS.md', 'src/b.js'), { filename: 'src/c.js', status: 'modified' }], pull: () => LIVE };
   assert.equal(wholeFiles(longer, short), 'the full file list and the view disagree on whether "src/b.js" is renamed');
 });
 
@@ -151,11 +172,11 @@ judging('the old path is read only when a rename is listed, from the two commits
   r.record(forged());
   const { calls, ranges, options } = judge(t, r, [['src/a.js', 'src/b.js']]);
   const listReads = (names) => names.filter((name) => ['compareFiles', 'changeFiles', 'pull'].includes(name));
-  assert.deepEqual(listReads(calls.gate), ['compareFiles'], 'the gate: one read');
+  assert.deepEqual(listReads(calls.gate), ['compareFiles', 'pull'], 'the gate: the list, then the head and base again');
   for (const range of ranges) assert.deepEqual(range, ['acme/notes', BASE, HEAD, { host: 'github.com' }], 'never a pull request or branch, which another push or base would move');
   assert.equal(ranges.length, 2);
-  assert.deepEqual(calls.guard, ['reviewTrail', 'compareFiles'], 'the guard: each once, for every check of the merge');
-  assert.deepEqual(options.map(({ timeoutMs, killSignal }) => [timeoutMs, killSignal]), [[3000, 'SIGKILL'], [3000, 'SIGKILL']]);
+  assert.deepEqual(calls.guard, ['reviewTrail', 'compareFiles', 'pull'], 'the guard: each once, for every check of the merge');
+  assert.deepEqual(options.map(({ timeoutMs, killSignal }) => [timeoutMs, killSignal]), [[3000, 'SIGKILL'], [3000, 'SIGKILL'], [1000, 'SIGKILL']]);
   const plain = judge(t, r, []);
   assert.deepEqual([listReads(plain.calls.gate), plain.calls.guard], [[], ['reviewTrail']], 'no rename, no read');
   // The team's refusal comes first in both, with no list read.
@@ -163,11 +184,11 @@ judging('the old path is read only when a rename is listed, from the two commits
   assert.equal(off.gate.reason, 'team');
   assert.match(off.guard ?? '', /the team does not allow auto-merge/u);
   assert.deepEqual([listReads(off.calls.gate), listReads(off.calls.guard)], [[], []]);
-  // Each call takes 2.1 s: the list has the 1.9 s left. At 4.1 s a call, none is left, and it never begins.
-  assert.deepEqual(judge(t, r, [['src/a.js', 'src/b.js']], { clock: { now: 0 }, tick: 2100 }).options.map(({ timeoutMs }) => timeoutMs), [3000, 1900]);
-  const late = judge(t, r, [['src/a.js', 'src/b.js']], { clock: { now: 0 }, tick: 4100 });
-  assert.deepEqual(late.calls.guard, ['reviewTrail']);
-  assert.match(late.guard ?? '', /but could not read the 1 changed files of #7 with gh \(no time left in the hook to read compareFiles\)/u);
+  // Each call takes 2.1 s: the list begins at 2.1 s with the 1.9 s left, and at 4.2 s no read of the head begins.
+  const late = judge(t, r, [['src/a.js', 'src/b.js']], { clock: { now: 0 }, tick: 2100 });
+  assert.deepEqual(late.calls.guard, ['reviewTrail', 'compareFiles']);
+  assert.deepEqual(late.options.map(({ timeoutMs }) => timeoutMs), [3000, 1900]);
+  assert.match(late.guard ?? '', /but could not read the head and base of #7 again with gh \(no time left in the hook to read pull\)/u);
 });
 
 judging('a rename asks the sign-off of the flow either path belongs to, and of a flow whose test it moves away, and product feedback for either path, and no other', (t) => {
@@ -195,8 +216,8 @@ judging('a rename asks the sign-off of the flow either path belongs to, and of a
 });
 
 test('the project-folder rule, and a project run`s init, judge both paths of a rename', () => {
-  const pr = { repo: 'acme/notes', host: 'github.com', number: 7, head: HEAD, baseOid: BASE, changedFiles: 1 };
-  const read = (from, to) => wholeFiles({ compareFiles: () => [renamed(from, to)] }, { ...pr, files: [{ path: to, changeType: 'RENAMED' }] });
+  const pr = { repo: 'acme/notes', host: 'github.com', number: 7, head: HEAD, base: 'main', baseOid: BASE, changedFiles: 1 };
+  const read = (from, to) => wholeFiles({ compareFiles: () => [renamed(from, to)], pull: () => LIVE }, { ...pr, files: [{ path: to, changeType: 'RENAMED' }] });
   assert.deepEqual(read('apps/web/a.js', 'apps/web/b.js').files, [{ path: 'apps/web/a.js', changeType: 'DELETED' }, { path: 'apps/web/b.js', changeType: 'ADDED' }]);
   const outside = (file) => `it changes ${JSON.stringify(file)}, outside this project's folder, which its review does not cover`;
   assert.equal(pathsProblem(read('apps/web/a.js', 'apps/web/b.js'), 'apps/web/'), null);

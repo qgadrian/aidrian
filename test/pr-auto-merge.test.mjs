@@ -63,7 +63,7 @@ const BASE_TIP = 'b'.repeat(40);
 // default branch, or a function standing in for `repository`; `user` is the login, or a function standing in for
 // `viewer`; `comments` holds the pull request's lists, `issues` (conversationComments), `reviews`, and `pulls` (reviewComments),
 // each a list or a function standing in for the call. `restFiles` is the full file list `compareFiles` and `changeFiles` give, or a
-// function standing in for it (by default a 404); `pullHead` is the head `pull` gives, or a function standing in for it.
+// function standing in for it (by default a 404); `pullHead` is the head `pull` gives beside the view's base, or a function standing in for it.
 // A `files` value that is a list of names is a folder: `contents` lists it. `modes` maps a path from the top of the
 // repository to its git mode at the head, over every file `files` holds there and every changed file of the view, each a
 // regular file unless named; `tree` reads a folder of that tree by its SHA, the head itself for the root, or is a function
@@ -145,7 +145,7 @@ function fakeForge({ files = { 'acme/notes@main:.aidrian/config.json': configTex
     },
     pull: (repo, n, { host } = {}) => {
       calls.push(['pull', repo, n, host]);
-      return typeof pullHead === 'function' ? pullHead() : { head: { sha: pullHead } };
+      return typeof pullHead === 'function' ? pullHead() : { head: { sha: pullHead }, base: { ref: described.baseRefName, sha: described.baseRefOid } };
     },
     conversationComments: list('conversationComments', 'issues'),
     reviews: list('reviews', 'reviews'),
@@ -1192,15 +1192,15 @@ const NAMES_310 = Array.from({ length: 310 }, (_, i) => `src/file-${String(i).pa
 const VIEW_310 = { ...VIEW_110, changedFiles: 310 };
 const restEntries = (paths = NAMES, status = 'modified') => paths.map((filename) => ({ filename, status, additions: 1, patch: '@@' }));
 
-test('past gh pr view`s 100 files, the full list is read at the commits the view gave, past 300 the paged one at its head, and every file is judged', (t) => {
+test('past gh pr view`s 100 files, the full list is read at the commits the view gave, past 300 the paged one, each before a read of the head and base, and every file is judged', (t) => {
   const r = repo(t);
   r.record((state) => finished(state));
   const whole = run(t, r, ['7', '--json'], { view: VIEW_110, restFiles: restEntries() });
   assert.deepEqual([whole.code, json(whole).reason], [0, null], 'a 110-file pull request whose files all pass is on');
   const reads = whole.calls.map((call) => call[0]);
   const lists = ({ calls }) => calls.filter((call) => ['compareFiles', 'changeFiles', 'pull'].includes(call[0]));
-  assert.deepEqual(lists(whole), [['compareFiles', 'acme/notes', BASE_TIP, HEAD, 'github.com']]);
-  assert.ok(reads.indexOf('compareFiles') < reads.indexOf('viewer'), 'the list, then the login');
+  assert.deepEqual(lists(whole), [['compareFiles', 'acme/notes', BASE_TIP, HEAD, 'github.com'], ['pull', 'acme/notes', 7, 'github.com']]);
+  assert.ok(reads.indexOf('pull') < reads.indexOf('viewer'), 'the list, then the head and base again, then the login');
   const paged = run(t, r, ['7', '--json'], { view: VIEW_310, restFiles: restEntries(NAMES_310) });
   assert.deepEqual([paged.code, lists(paged)], [0, [['changeFiles', 'acme/notes', 7, 'github.com'], ['pull', 'acme/notes', 7, 'github.com']]], 'the list, then the head again');
   const ghe = run(t, r, ['7', '--json'], { view: { ...VIEW_110, url: 'https://ghe.acme.io/acme/notes/pull/7' }, restFiles: restEntries() });
@@ -1219,7 +1219,7 @@ test('past gh pr view`s 100 files, the full list is read at the commits the view
   assert.equal(run(t, r, ['7'], { view: { changedFiles: 1 }, restFiles: () => assert.fail('no list read') }).code, 0, 'a whole view reads no list');
 });
 
-test('a full file list that is short, fails, holds a malformed entry, or was read after the head moved is off (paths)', (t) => {
+test('a full file list that is short, fails, holds a malformed entry, or was read after the head or the base moved is off (paths)', (t) => {
   const r = repo(t);
   r.record((state) => finished(state));
   const off = (options) => {
@@ -1245,10 +1245,12 @@ test('a full file list that is short, fails, holds a malformed entry, or was rea
   assert.equal(off({ ...past, restFiles: restEntries() }), 'gh listed 110 of its 310 changed files, and GitHub lists at most 3000');
   assert.equal(off({ ...past, pullHead: OLD }), 'the head moved from abcdef1 to 1234567 while gh listed its files');
   assert.equal(off({ ...past, pullHead: () => ({}) }), 'the head moved from abcdef1 to none while gh listed its files');
+  const live = { pullHead: () => ({ head: { sha: HEAD }, base: { ref: 'release', sha: 'c'.repeat(40) } }) };
+  for (const each of [past, { restFiles: restEntries() }]) assert.equal(off({ ...each, ...live }), 'its base moved from main at bbbbbbb to release at ccccccc while gh listed its files', 'a retarget at the same head');
   const headFailed = () => {
     throw Object.assign(new Error('Command failed: gh api'), { stderr: 'gh: Not Found (HTTP 404)\n' });
   };
-  assert.equal(off({ ...past, pullHead: headFailed }), 'could not read the head of #7 again with gh (gh: Not Found (HTTP 404))');
+  assert.equal(off({ ...past, pullHead: headFailed }), 'could not read the head and base of #7 again with gh (gh: Not Found (HTTP 404))');
 });
 
 test('a pull request whose files or reviews gh does not describe exits 3', (t) => {

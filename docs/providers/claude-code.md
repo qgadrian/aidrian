@@ -133,11 +133,14 @@ records as applied, does not move a subagent's dispatch to the foreground there,
 `async_launched`. Only `CLAUDE_CODE_FORK_SUBAGENT=0` in the session's environment turns the mode off, which also removes
 the `fork` agent type. A child's `.meta.json` `launchedWithDefaults` says the call named no model, not that it named no flag.
 
-Two settings change that. With `CLAUDE_CODE_FORK_SUBAGENT=0` the host keeps the flag, so the rewrite would change a call
-auto mode reviewed, and a subagent's start text says to pass it. A subagent without the Agent tool hears that too: the
-hook reads no tool list. With `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1` the Agent tool has no such field
+So that the rewrite changes no call auto mode reviewed, every subagent's start text says to pass the flag itself. One
+without the Agent tool hears that too: the hook reads no tool list. Where the host drops the field, passing it does no
+harm: in transcripts of interactive auto-mode sessions on 2.1.32x to 2.1.34x, about 1,400 calls that set it went
+through, ten of them with `false`, and the 5 refused as changed by a hook each had a model and an effort added too. No
+subagent's call with `false` is among them.
+With `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1` the Agent tool has no such field
 ([environment variables](https://code.claude.com/docs/en/env-vars)), so the hook adds none and no line asks for it.
-The adapter tells the three apart as `capabilities.foregroundFlag`.
+The adapter answers both as `capabilities.foregroundFlag`.
 
 What the [background check](../hooks.md#background-check) guarded against does not happen on this host. A background
 agent's report reaches the subagent that started it after that subagent ended its turn: Claude Code starts it again

@@ -59,6 +59,8 @@ const LONG = 'Long commands: Claude Code may move a command still running after 
   'only when the output may still appear: otherwise wait with another completion check you have, or report the wait as blocked.';
 const LOGS = `Logs: write them to this agent's own folder, \`<state>/tmp/<issue or slice>/\`, where \`${BY_PATH('aidrian')} state\` prints \`<state>\`, ` +
   'never to a shared name another agent may overwrite.';
+// In Claude Code, the last line of a subagent's start unless it hears its effort.
+const FOREGROUND = 'Agent calls: pass `run_in_background: false`.';
 // An empty Claude Code user settings folder, so a developer's own settings never reach these tests.
 const USER_SETTINGS = mkdtempSync(path.join(tmpdir(), 'aidrian-start-claude-'));
 test.after(() => rmSync(USER_SETTINGS, { recursive: true, force: true }));
@@ -87,7 +89,7 @@ function hookProcess(options = {}) {
 }
 
 // `more` adds variables to the hook's environment; each of UNSET is unset unless it names one.
-const UNSET = ['CLAUDE_CODE_EFFORT_LEVEL', 'CLAUDE_CODE_SUBAGENT_MODEL_FORCE', 'CLAUDE_CODE_FORK_SUBAGENT', 'CLAUDE_CODE_DISABLE_BACKGROUND_TASKS'];
+const UNSET = ['CLAUDE_CODE_EFFORT_LEVEL', 'CLAUDE_CODE_SUBAGENT_MODEL_FORCE', 'CLAUDE_CODE_DISABLE_BACKGROUND_TASKS'];
 function hookOptions({ input = '{}', args = [], cwd = ROOT, PATH = WITHOUT_BIN, XDG_STATE_HOME = XDG, CLAUDECODE, AIDRIAN_ALLOW_MAIN_COMMIT, CLAUDE_CONFIG_DIR = USER_SETTINGS, PLUGIN_ROOT = CLAUDECODE === undefined ? PLUGIN_DIR : null, more = {} } = {}) {
   const env = { ...process.env, PATH, XDG_STATE_HOME, CLAUDECODE, AIDRIAN_ALLOW_MAIN_COMMIT, CLAUDE_CONFIG_DIR, ...more };
   for (const name of UNSET) if (!Object.hasOwn(more, name)) delete env[name];
@@ -118,7 +120,7 @@ test('at subagent start, the same lines but the format line come as SubagentStar
   const { status, stdout } = await hook({ args: ['--subagent'], input: JSON.stringify({ cwd: EXAMPLE, agent_type: 'Explore' }), CLAUDECODE: '1' });
   assert.equal(status, 0);
   assert.deepEqual(JSON.parse(stdout), {
-    hookSpecificOutput: { hookEventName: 'SubagentStart', additionalContext: `${LINE(BY_PATH('aidrian-knowledge'))}\n${NAMES('Claude')}\n${VOICE()}\n${FOOTER}\n${LONG}\n${LOGS}` },
+    hookSpecificOutput: { hookEventName: 'SubagentStart', additionalContext: `${LINE(BY_PATH('aidrian-knowledge'))}\n${NAMES('Claude')}\n${VOICE()}\n${FOOTER}\n${LONG}\n${LOGS}\n${FOREGROUND}` },
   });
 });
 
@@ -163,7 +165,7 @@ test('the main session hears the models values that differ from the agents\' own
   const { set, heard } = callsProject(t);
   set(CHOSEN);
   assert.deepEqual(await heard(), [`${SET}explorer (model haiku); integrator (model opus, effort max).`]);
-  assert.deepEqual(await heard({ args: ['--subagent'], given: { agent_type: 'aidrian:orchestrator' } }), []);
+  assert.deepEqual(await heard({ args: ['--subagent'], given: { agent_type: 'aidrian:orchestrator' } }), [FOREGROUND]);
   const models = { claude: { agents: CHOSEN }, codex: { agents: CHOSEN }, opencode: { agents: CHOSEN } };
   for (const host of [codex, opencode, UNKNOWN_HOST]) assert.equal(agentCallLine(host, { env: {}, models, again: true }), null, host.id);
   set({ critic: CHOSEN.critic });
@@ -195,18 +197,13 @@ test('the Agent hook adds exactly the values the Agent calls line names, with on
   }
 });
 
-test('a subagent hears to pass run_in_background: false only while the host keeps it, and the hook adds none where the tool has no such field', async (t) => {
+test('a subagent hears to pass run_in_background: false, and the hook adds it, only while the host\'s tool has the field', async (t) => {
   const { dir, set, heard } = callsProject(t);
   set({ integrator: { effort: 'max' } });
-  const forkOff = { CLAUDE_CODE_FORK_SUBAGENT: '0' };
-  const tasksOff = { CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1' };
-  const LINE_KEPT = 'Agent calls: pass `run_in_background: false`.';
   const call = { description: 'd', prompt: 'p', subagent_type: 'Explore' };
   for (const [more, said, added] of [
-    [{}, [], { run_in_background: false }],
-    [forkOff, [LINE_KEPT], { run_in_background: false }],
-    [tasksOff, [], null],
-    [{ ...forkOff, ...tasksOff }, [], null],
+    [{}, [FOREGROUND], { run_in_background: false }],
+    [{ CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1' }, [], null],
   ]) {
     const which = JSON.stringify(more);
     const subagent = { args: ['--subagent'], given: { agent_id: 'a1', agent_type: 'aidrian:explorer' }, more };
@@ -221,7 +218,7 @@ test('a subagent hears to pass run_in_background: false only while the host keep
     const integrator = { ...call, subagent_type: 'aidrian:integrator' };
     assert.deepEqual(await rewritten(integrator), { ...integrator, effort: 'max', ...added }, `${which}: the project's effort is added still`);
   }
-  assert.deepEqual(await heard({ args: ['--subagent'], more: forkOff, CLAUDECODE: undefined }), [], 'Codex');
+  assert.deepEqual(await heard({ args: ['--subagent'], CLAUDECODE: undefined }), [], 'Codex');
 });
 
 test('a compaction, a resume, or a fork prints the Agent calls line again as the config is then, and drops an earlier one\'s values', async (t) => {

@@ -86,7 +86,7 @@ At the start of every session and subagent, the hook prints:
   ([Waiting for a long command](#waiting-for-a-long-command));
 - in a subagent, one `Logs:` line: write logs to the agent's own folder, `<state>/tmp/<issue or slice>/`, never to a
   shared name another agent may overwrite, as the orchestration skill's briefs say;
-- in a subagent, in Claude Code with fork mode turned off and background tasks on, the line
+- in a subagent, in Claude Code unless its background tasks are turned off, the line
   ``Agent calls: pass `run_in_background: false`.`` ([Background agents](providers/claude-code.md#background-agents));
 - in the main session only, one `Format:` line: headers, quotes, and a few emoji in chat replies, never in commits,
   pull requests, docs, or code, which a subagent's report feeds, so a subagent does not get it;

@@ -18,8 +18,8 @@ export async function handle(input) {
   if (!project) return;
   const modelled = agentCall(input.tool_input, loadConfig(project).config.models, process.env);
   // A host whose agent tool has no such field now (capabilities.foregroundFlag) gets none added.
-  const flag = detectHost({ input }).capabilities.foregroundFlag?.({ env: process.env });
-  const moved = flag === 'none' ? null : foregroundDispatch(input, modelled ?? input.tool_input);
+  const taken = detectHost({ input }).capabilities.foregroundFlag?.({ env: process.env }) ?? true;
+  const moved = taken ? foregroundDispatch(input, modelled ?? input.tool_input) : null;
   const updatedInput = moved ?? modelled;
   if (updatedInput) print(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', updatedInput } }));
 }

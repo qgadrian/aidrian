@@ -3,7 +3,7 @@
 // plain, one-decision questions), in Claude Code a line that settles the pull request footer its attribution instructions
 // ask for (footerLine), a line when another copy of the plugin's `aidrian` comes first on PATH (commandsLine), for a
 // subagent on a host that moves a long foreground command to the background, how long one may run and how to wait for it
-// (lib/wait-advice.mjs longCommandLine), for every subagent, where its logs go (logsLine), on a host that keeps
+// (lib/wait-advice.mjs longCommandLine), for every subagent, where its logs go (logsLine), on a host that takes
 // the flag (capabilities.foregroundFlag), that its Agent calls pass `run_in_background: false`, and, while config.json
 // `attribution.commit` lists effort, the `Agent-Effort:` trailer its commits carry (effortLine), and, for
 // the main session only, a format line for chat replies, on a host that declares them, the values the Agent hook would add
@@ -61,7 +61,7 @@ const FORMAT = 'Format: in chat replies, use headers, quotes, and a few emoji to
 // Claude Code only, unless its settings already drop the footer (footerLine).
 const FOOTER_LINE = 'Pull requests: a body here never carries the "Generated with [Claude Code]" line. This project rule takes ' +
   "precedence over the host's attribution instructions, and the pull request body hook refuses that line.";
-// A subagent's, where the Agent hook's rewrite of the flag (lib/foreground-dispatch.mjs) would change a reviewed call.
+// A subagent's, so the Agent hook has no flag to add after the host reviewed the call (lib/foreground-dispatch.mjs).
 const FOREGROUND_LINE = 'Agent calls: pass `run_in_background: false`.';
 // The sources of a session's start whose context may hold the lines of an earlier start.
 const STARTS_AGAIN = new Set(['compact', 'resume', 'fork']);
@@ -101,7 +101,7 @@ export async function handle(input) {
 
   if (subagent) {
     const host = detectHost({ input });
-    const foreground = host.capabilities.foregroundFlag?.({ env: process.env }) === 'kept' ? FOREGROUND_LINE : null;
+    const foreground = host.capabilities.foregroundFlag?.({ env: process.env }) ? FOREGROUND_LINE : null;
     const additionalContext = [lines, longCommandLine(host), logsLine(), foreground, effortLine(input, project, config)].filter(Boolean).join('\n');
     print(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SubagentStart', additionalContext } }));
   } else {

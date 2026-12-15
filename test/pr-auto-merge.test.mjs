@@ -656,6 +656,11 @@ test('review: a listed file that is a dot path, a host instruction file, a guard
   const [copied, why] = reviewOf(t, r, { files: everything(), view: { files: [{ path: 'README.md', changeType: 'COPIED' }], changedFiles: 1 } });
   assert.equal(copied, 1, 'a copy');
   assert.match(why, /it adds "README\.md" as a copy of another file, which gh does not name/u);
+  // A rename is judged by both its paths, each by every rule above.
+  const renaming = (from, to) => reviewOf(t, r, { files: onMain(), view: { files: [{ path: to, changeType: 'RENAMED' }], changedFiles: 1 }, restFiles: [{ filename: to, status: 'renamed', previous_filename: from }] });
+  assert.deepEqual(renaming('guide/a.md', 'guide/b.md')[0], 0, 'a rename between two listed files');
+  assert.match(renaming('src/app.js', 'guide/b.md')[1], /it changes "src\/app\.js", which the default branch's review\.nonBehaviour does not list/u, 'renamed out of code');
+  assert.match(renaming('guide/a.md', 'notes/b.md')[1], /it changes "notes\/b\.md", which github\.autoMerge\.unreviewedPaths on acme\/notes main does not list/u, 'renamed to an unlisted path');
 });
 
 test('review: files are sorted by the default branch\'s review lists, built-in or its own, never the head\'s or the base\'s', (t) => {
@@ -903,7 +908,7 @@ test('a changed file that instructs an AI session or decides CI, or a file list 
   for (const changeType of ['RENAMED', '', null, undefined]) {
     assert.deepEqual(reasonOf(t, r, { view: { files: [{ path: 'docs/guide.md', changeType }] } }), [1, 'paths'], String(changeType));
   }
-  assert.match(run(t, r, ['7'], { view: { files: [{ path: 'notes.md', changeType: 'RENAMED' }] } }).out[0], /gh lists "notes\.md" as RENAMED/u);
+  assert.match(run(t, r, ['7'], { view: { files: [{ path: 'notes.md', changeType: 'RENAMED' }] } }).out[0], /could not read the 1 changed files of #7 with gh/u, 'a rename whose old path gh does not give (test/renamed-files.test.mjs)');
   const cut = { view: { files: [{ path: 'src/app.js', changeType: 'MODIFIED' }], changedFiles: 101 } };
   assert.deepEqual(reasonOf(t, r, cut), [1, 'paths'], 'a shorter list hides files, and no full list could be read');
   assert.match(run(t, r, ['7'], cut).out[0], /could not read the 101 changed files of #7 with gh \(gh: Not Found \(HTTP 404\)\)/u);
@@ -964,8 +969,8 @@ test('includeGuardedPaths true on the default branch and the base lets a guarded
 
   // Every other refusal of the paths check stays.
   const renamed = run(t, r, ['7'], onStack(both, { path: 'notes.md', changeType: 'RENAMED' }));
-  assert.deepEqual([renamed.code, renamed.out[0]], [1, 'auto-merge off for #7: gh lists "notes.md" as RENAMED, which may hide the path it replaced']);
-  assert.deepEqual(reasonOf(t, r, onStack(both, { path: '.github/workflows/ci.yml', changeType: 'RENAMED' })), [1, 'paths'], 'a guarded rename');
+  assert.deepEqual([renamed.code, renamed.out[0]], [1, 'auto-merge off for #7: could not read the 1 changed files of #7 with gh (gh: Not Found (HTTP 404))']);
+  assert.deepEqual(reasonOf(t, r, onStack(both, { path: '.github/workflows/ci.yml', changeType: 'RENAMED' })), [1, 'paths'], 'a guarded rename whose old path gh does not give');
   const typeless = run(t, r, ['7'], onStack(both, { path: 'notes.md', changeType: '' }));
   assert.deepEqual([typeless.code, typeless.out[0]], [1, 'auto-merge off for #7: gh lists "notes.md" as no change type, which may hide the path it replaced']);
   const cut = { files: both, view: { baseRefName: 'feat/stack', files: [{ path: 'src/app.js', changeType: 'MODIFIED' }], changedFiles: 101 } };
@@ -1194,7 +1199,9 @@ test('past gh pr view`s 100 files, the paged list is read whole at the head the 
     assert.deepEqual(reasonOf(t, r, { view: VIEW_110, restFiles: restEntries(NAMES, status) }), [0, null], status);
   }
   const renamed = run(t, r, ['7'], { view: VIEW_110, restFiles: [...restEntries(NAMES.slice(0, 109)), { filename: NAMES[109], status: 'renamed', previous_filename: 'AGENTS.md' }] });
-  assert.deepEqual([renamed.code, renamed.out[0]], [1, `auto-merge off for #7: gh lists "${NAMES[109]}" as RENAMED, which may hide the path it replaced`]);
+  assert.deepEqual([renamed.code, renamed.out[0]], [1, 'auto-merge off for #7: it changes "AGENTS.md", which instructs AI sessions, or decides CI\'s verdict or auto-merge'], 'a rename past the first 100, by its old path');
+  const moved = [...restEntries(NAMES.slice(0, 109)), { filename: NAMES[109], status: 'renamed', previous_filename: 'src/old.js' }];
+  assert.deepEqual(reasonOf(t, r, { view: VIEW_110, restFiles: moved }), [0, null], 'a rename between two plain paths');
   const guarded = run(t, r, ['7'], { view: VIEW_110, restFiles: restEntries([...NAMES.slice(0, 109), '.github/workflows/ci.yml']) });
   assert.deepEqual([guarded.code, guarded.out[0]], [1, 'auto-merge off for #7: it changes ".github/workflows/ci.yml", which instructs AI sessions, or decides CI\'s verdict or auto-merge'], 'a guarded file past the first 100');
   assert.equal(run(t, r, ['7'], { view: { changedFiles: 1 }, restFiles: () => assert.fail('no list read') }).code, 0, 'a whole view reads no list');
@@ -1920,11 +1927,11 @@ const CONFIRMS = { name: 'claude-code', capabilities: { judgeDispatch: true } };
 // `closing`, when given, is { context, title?, body? }: the pull request's title and body on the forge, and the issue
 // and teams its project run holds it to. `mark`, when given, is the one read of the session's mark that both the run's
 // budget and the closing words come from, in place of `run`.
-function waived(t, r, { config = waiverConfig(), card = HEAD, run = undefined, unattended = false, head = HEAD, runHost = CONFIRMS, closing = null, mark = null, body = null, trail = {} } = {}) {
+function waived(t, r, { config = waiverConfig(), card = HEAD, run = undefined, unattended = false, head = HEAD, runHost = CONFIRMS, closing = null, mark = null, body = null, trail = {}, view = {}, restFiles } = {}) {
   const out = [];
   t.mock.method(console, 'log', (line) => out.push(line));
   t.mock.method(console, 'error', () => {});
-  const { forge, calls } = fakeForge({ files: { 'acme/notes@main:.aidrian/config.json': config }, view: { headRefOid: head }, ...(body === null ? {} : { pullHead: () => ({ head: { sha: head }, body }) }) });
+  const { forge, calls } = fakeForge({ files: { 'acme/notes@main:.aidrian/config.json': config }, view: { headRefOid: head, ...view }, restFiles, ...(body === null ? {} : { pullHead: () => ({ head: { sha: head }, body }) }) });
   // The issues the forge links to close at the merge: `closing.linkDuringCommits` is linked while the commits are read.
   const live = { closingIssues: [] };
   forge.reviewTrail = (repoName, n, { host, paths } = {}) => {
@@ -1965,6 +1972,12 @@ test('auto-merge takes round_limit on the head with a judge\'s waive there, the 
   const held = waived(t, r, { unattended: true });
   assert.deepEqual([held.code, held.result.waived], [0, true]);
   assert.equal(held.calls.filter(([name]) => name === 'reviewTrail').length, 1, 'merge trust reuses the waiver\'s trail');
+  // A trail that lists a rename is judged by both its paths, as the guard judges it: here no flow of the Human's has either.
+  const flows = { payments: { files: ['src/pay/**'], signoff: 'human', invariants: [{ id: 'p1', text: 'a payment is never charged twice' }] } };
+  const paid = JSON.stringify({ ...JSON.parse(waiverConfig()), review: { flows } });
+  const renaming = (from, to) => waived(t, r, { config: paid, view: { files: [{ path: to, changeType: 'RENAMED' }] }, restFiles: [{ filename: to, status: 'renamed', previous_filename: from }], trail: { files: [{ path: to, changeType: 'RENAMED' }] } });
+  assert.deepEqual([renaming('src/a.js', 'src/b.js').result.why], [null]);
+  assert.match(renaming('src/pay/a.js', 'src/b.js').result.why, /flow payments needs the Human's sign-off on head abcdef1 \(it changes a file of the flow\)/u);
   // A session no Human attends never leaves the merge to a merge queue, nor to a base whose queue the forge cannot tell;
   // an attended one is unchanged.
   for (const [mergeQueue, why] of [[true, /its base main requires a merge queue/u], [null, /whether its base main requires a merge queue cannot be told/u]]) {

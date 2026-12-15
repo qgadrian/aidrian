@@ -44,7 +44,7 @@ import { knownPrefix } from '../git.mjs';
 import { sessionIdentity } from '../hosts/index.mjs';
 // A cycle: pr-auto-merge.mjs imports merge-review.mjs, which imports this file. It is benign while each module uses the
 // other's exports only inside functions, never while it loads: keep it that way.
-import { branchPolicies, refusingBranches, soloOn, trailPaths, trailPolicies } from '../pr-auto-merge.mjs';
+import { branchPolicies, refusingBranches, soloOn, trailPaths, trailPolicies, wholeTrail } from '../pr-auto-merge.mjs';
 import { isObject } from '../fs.mjs';
 import { stateFolders } from '../handoff-guard.mjs';
 import { appendToRun, readRun } from '../project-run.mjs';
@@ -368,6 +368,9 @@ export function budgetedForge(make, deadline, now = Date.now) {
     // The head's compare with its base, and its git tree, which the policy-file lift reads (pr-auto-merge.mjs
     // headPolicyProblem).
     compare: call('compare', READ_TIMEOUT_MS), tree: call('tree', READ_TIMEOUT_MS),
+    // Every changed file with a rename's old path, and the head after it (pr-auto-merge.mjs wholeFiles), only when the
+    // review trail lists a rename. The list, which carries each file's patch, may take as long as a view.
+    changeFiles: call('changeFiles', VIEW_TIMEOUT_MS), pull: call('pull', READ_TIMEOUT_MS),
     // The merge guard's trust read for a session no Human attends (merge-review.mjs), one GraphQL call, as long as a view.
     reviewTrail: call('reviewTrail', VIEW_TIMEOUT_MS),
   };
@@ -418,7 +421,8 @@ export const trailKey = (repo, host, pr, prefix) => `${String(repo).toLowerCase(
 // `startedAt` when the hook's process started, by `now`, the one clock for every merge of one command. `memo`, when given,
 // keeps the review trail and the policies the gate read, for the merge guard's trust check.
 // The forge reads, after the view: the review trail, one GraphQL call, which gives both branches' policy files (only a
-// pointer to another folder reads them over REST too) and the review bot's verdict. With the gate on, a verdict stands
+// pointer to another folder reads them over REST too) and the review bot's verdict, and, when it lists a rename, the
+// rename's old path (wholeTrail). With the gate on, a verdict stands
 // only when capProblem passes and the bot passed exactly the head (merge-trust.mjs botProblem).
 // Any throw, from a read or the clock, is the `unread` denial: the hook's own catch would let the merge run.
 export function guardWaiver(args) {
@@ -513,7 +517,7 @@ function readWaiver({ project, state, pr, head, named = false, repo = null, view
   const cap = capProblem(state, head);
   if (cap) return cannot(cap);
   if (late()) return unread;
-  const owes = signoffOwed({ state, head, trail, policies, prefix, repo: home, pr });
+  const owes = signoffOwed({ state, head, trail: wholeTrail(reads, trail, { repo: home, host, number: pr }), policies, prefix, repo: home, pr });
   if (owes) return cannot(owes);
   // A session of a project run is held to the run's budget of waived merges (`memo.run`), its ledger read through the
   // main checkout and its config (`memo.home`, merge-review.mjs check), as the guard reads the run's pinned repository.

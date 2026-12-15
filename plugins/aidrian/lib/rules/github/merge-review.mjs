@@ -78,7 +78,7 @@ import { loadConfig, resolveAutoMerge } from '../../config.mjs';
 import { forgeFor, isTrustedCommenter, repoIdentity } from '../../forges/index.mjs';
 import { knownPrefix } from '../../git.mjs';
 // A cycle (pr-auto-merge.mjs imports this file), benign while neither uses the other's exports as it loads.
-import { branchPolicies, changesRequested, headPolicyProblem, includesGuardedPaths, includesPolicyFiles, localFileOf, mergeSwitch, pathsProblem, refusingBranches, reviewProblem, startDocs, trailDocs, trailPaths, trailPolicies, unreviewedLists } from '../../pr-auto-merge.mjs';
+import { branchPolicies, changesRequested, headPolicyProblem, includesGuardedPaths, includesPolicyFiles, localFileOf, mergeSwitch, pathsProblem, refusingBranches, reviewProblem, startDocs, trailDocs, trailPaths, trailPolicies, unreviewedLists, wholeTrail } from '../../pr-auto-merge.mjs';
 import { computeVerdict } from '../../pr-checks.mjs';
 import { feedbackHold } from '../../pr-product-feedback.mjs';
 import { findProject } from '../../project.mjs';
@@ -881,11 +881,11 @@ export function markProjects(mark) {
 // no changes requested, not a draft, and every check of exactly the head finished and passed (pr-checks.mjs
 // computeVerdict), so gh merges it at once rather than leave it to auto-merge or a queue.
 // `reads` is the forge the guard reads through, for headPolicyProblem's read of the head's config, and `repo` and `host`
-// the pull request's repository. For a merge from another project (`from`), no policy file is lifted, whatever the
+// the pull request's repository, and `pr` its number, for wholeTrail's read of a rename's old path. For a merge from another project (`from`), no policy file is lifted, whatever the
 // team commits, so no pull request changes the list that lets it merge; the plugin's own repository's release script is
 // refused even under `includeGuardedPaths`, as the gate's paths check does; and the switch must be set on in the run's
 // main checkout `home`, since an unset one would follow the other repository's default (pr-auto-merge.mjs mergeSwitch).
-export function policyProblem({ trail, head, policies, base, prefix, docs, home, reads = null, repo = null, host = null, from = null }) {
+export function policyProblem({ trail, head, policies, base, prefix, docs, home, reads = null, repo = null, host = null, pr = null, from = null }) {
   const refusing = refusingBranches(policies, base ?? policies.main, 'autoMerge');
   if (refusing.length) return `the team does not allow auto-merge (github.autoMerge.allow on ${refusing.join(' and ')}), which a merge no Human asks for needs`;
   const team = { ...policies.policy.github.autoMerge, allow: true };
@@ -899,9 +899,10 @@ export function policyProblem({ trail, head, policies, base, prefix, docs, home,
   // listed project's driver may merge a change to B's workflows, hooks, and merge guard; a team lists only projects it
   // trusts with those paths (docs/config.md, github.autoMerge.fromProjects). The route exists to merge plugin fixes. The
   // plugin repository's release script and release workflow, which reach its write token, stay refused (`holdRelease`).
-  const paths = pathsProblem({ files: trail.files ?? [], changedFiles: trail.filesTotal ?? -1 }, prefix, { includeGuardedPaths: includesGuardedPaths(policies), includePolicyFiles: !from && includesPolicyFiles(policies), policyFiles: policies.policyFiles, startDocs: docs, pluginRepository, holdRelease: from !== null });
+  const listed = wholeTrail(reads, trail, { repo, host, number: pr });
+  const paths = listed.filesProblem ?? pathsProblem({ files: listed.files ?? [], changedFiles: listed.filesTotal ?? -1 }, prefix, { includeGuardedPaths: includesGuardedPaths(policies), includePolicyFiles: !from && includesPolicyFiles(policies), policyFiles: policies.policyFiles, startDocs: docs, pluginRepository, holdRelease: from !== null });
   if (paths) return paths;
-  const headPolicy = from ? null : headPolicyProblem(reads, { repo, host, head, base: base ?? policies.main, baseOid: trail.baseOid ?? null }, policies, trail.files ?? [], prefix);
+  const headPolicy = from ? null : headPolicyProblem(reads, { repo, host, head, base: base ?? policies.main, baseOid: trail.baseOid ?? null }, policies, listed.files ?? [], prefix);
   if (headPolicy) return headPolicy;
   if (typeof trail.author !== 'string' || typeof trail.viewer !== 'string' || trail.author.toLowerCase() !== trail.viewer.toLowerCase()) return `it is ${trail.author ?? 'nobody'}'s pull request, not ${trail.viewer ?? 'the gh user'}'s`;
   if (trail.commentsComplete !== true || trail.reviewsComplete !== true) return `the forge gave only part of its ${trail.commentsComplete !== true ? 'comments' : 'reviews'}, so who commented cannot be told`;
@@ -926,7 +927,8 @@ export function policyProblem({ trail, head, policies, base, prefix, docs, home,
 // refused, as is one the merge tool makes, which names no host. Then git's project folder,
 // and one forge read, the review trail, which also gives both branches' policy files and the knowledge folder; only a
 // pointer to another folder reads branchPolicies and startDocs as well, through the policies the waiver read when it read
-// them (`memo`). A trail the waiver read for the same repository, host, pull request, and folder (`memo.trail`) is not
+// them (`memo`), and only a trail that lists a rename reads the changed files with their old paths, and the head after
+// them (wholeTrail). A trail the waiver read for the same repository, host, pull request, and folder (`memo.trail`) is not
 // read again. It then asks policyProblem, merge-trust.mjs mergeQueueProblem, and trustProblem. Every read is on budgetedForge's clock, the
 // waiver's: none begins at WAIVER_DEADLINE_MS from `startedAt`; one that fails or runs out of time keeps the merge
 // refused. `forge` is budgetedForge's `make`, the test seam.
@@ -994,12 +996,14 @@ export function unattendedProblem({ project, home = project, merge, mark, forge 
     // The record, read once and only when a check reaches it.
     let read;
     const state = () => (read ??= { value: scoped(recordFor(records, pr, repo), records, repo) }).value;
+    // The trail with its renames judged by both paths, as policyProblem judged them, for every check after it.
+    const judged = () => wholeTrail(reads, trail, { repo, host: pinned.host, number: pr });
     const problem = (from ? fromProjectsProblem(policies, base, from) ?? policyLinkProblem((sha) => reads.tree(repo, sha, { host: pinned.host }), policies, base, repo) : null)
-      ?? policyProblem({ trail, head, policies, base, prefix, docs, home, reads, repo, host: pinned.host, from })
+      ?? policyProblem({ trail, head, policies, base, prefix, docs, home, reads, repo, host: pinned.host, pr, from })
       ?? mergeQueueProblem(trail, base ?? policies.main)
-      ?? (from ? routeReviewProblem({ state: state(), head, trail, policies, base, prefix, docs, reads, repo, host: pinned.host, from }) : null)
+      ?? (from ? routeReviewProblem({ state: state(), head, trail: judged(), policies, base, prefix, docs, reads, repo, host: pinned.host, from }) : null)
       ?? trustProblem({
-        trail, head, reviewer: policies.policy.github.reviewer, files: Array.isArray(trail?.files) ? trail.files : [], complete: trail?.filesComplete === true,
+        trail, head, reviewer: policies.policy.github.reviewer, files: Array.isArray(trail?.files) ? judged().files : [], complete: trail?.filesComplete === true,
         configs: [policies.policy, policies.basePolicy], prefix, policyFiles: policies.policyFiles, state: state(), signoffs: readHumanSignoffs({ repo, pr }),
       })
       // Product feedback, as `aidrian pr auto-merge` reads it (pr-product-feedback.mjs feedbackHold), from the trail.

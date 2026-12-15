@@ -90,9 +90,10 @@ const card = (sha = HEAD) => ({
 // The waiver's forge seam, budgetedForge's `make`: the pull request is on `base` at `head`, the default branch is `main`,
 // and `branches` maps a branch to its config.json. The review trail gives both branches' config.json and, with `bot`,
 // the review bot's card passing `head` (or the commit `bot` names); `rest: true` leaves the base out of it, so the policies are read over REST.
+// `renamed`, [old path, new path], makes the one changed file a rename, whose old path only the paged file list gives.
 // Every call is counted with the options it was built with, so a test can say none was made, or what each was bounded
 // at. `tick` is how long each call takes on a test clock.
-function teamForge(branches = { main: ALLOW }, { base = 'main', head = HEAD, view = {}, clock = null, tick = 0, bot = true, rest = false, mergeQueue = false } = {}) {
+function teamForge(branches = { main: ALLOW }, { base = 'main', head = HEAD, view = {}, clock = null, tick = 0, bot = true, rest = false, mergeQueue = false, renamed = null } = {}) {
   const calls = [];
   const options = [];
   const step = () => clock && (clock.now += tick);
@@ -103,10 +104,12 @@ function teamForge(branches = { main: ALLOW }, { base = 'main', head = HEAD, vie
       calls.push(['reviewTrail', name, n, given?.host, given?.paths]);
       step();
       return {
-        head, base, mergeQueue, files: [{ path: 'src/app.js', changeType: 'MODIFIED' }], filesTotal: 1, filesComplete: true, reviews: [], reviewsComplete: true, comments: bot === false ? [] : [card(bot === true ? head : bot)], commentsComplete: true,
+        head, base, mergeQueue, files: [renamed ? { path: renamed[1], changeType: 'RENAMED' } : { path: 'src/app.js', changeType: 'MODIFIED' }], filesTotal: 1, filesComplete: true, reviews: [], reviewsComplete: true, comments: bot === false ? [] : [card(bot === true ? head : bot)], commentsComplete: true,
         branches: { default: { name: 'main', pointer: null, config: text('main'), knowledge: null }, base: rest ? null : { name: base, pointer: null, config: text(base) } },
       };
     },
+    changeFiles: (name, n, given) => (calls.push(['changeFiles', name, n, given?.host]), step(), [{ filename: renamed[1], status: 'renamed', previous_filename: renamed[0] }]),
+    pull: (name, n, given) => (calls.push(['pull', name, n, given?.host]), step(), { head: { sha: head } }),
     repository: (name, given) => (calls.push(['repository', name, given?.host]), step(), { default_branch: 'main' }),
     contents: (name, file, ref, given) => {
       calls.push(['contents', name, file, ref, given?.host]);
@@ -942,6 +945,26 @@ test('a verdict never lifts a sign-off the Human owes on the head: a flow the re
     r.record(5, (state) => (roundLimit(state), waiver(state), edit(state)));
     const reason = merge(r, command, { forge: teamForge(branches) }) ?? '';
     assert.match(reason, /A judge's verdict cannot stand for this head: (flow payments needs the Human's sign-off on head abcdef1|the record names no flows the Human signs off on this head)/u, name);
+  }
+});
+
+test('a renamed file owes the sign-off of the flow either of its paths is in, and no other, for the guard`s verdict and for the gate', async (t) => {
+  const r = repo(t, { local: ON });
+  const branches = { main: { ...ALLOW, review: { flows: { payments: { files: ['src/pay/**'], signoff: 'human', invariants: [{ id: 'p1', text: 'a payment is never charged twice' }] } } } } };
+  const owed = /flow payments needs the Human's sign-off on head abcdef1 \(it changes a file of the flow\)/u;
+  for (const [renamed, why] of [[['src/a.js', 'src/b.js'], null], [['src/pay/a.js', 'src/b.js'], owed], [['src/a.js', 'src/pay/b.js'], owed]]) {
+    r.record(5, (state) => (roundLimit(state), waiver(state)));
+    const forge = teamForge(branches, { renamed });
+    const denied = merge(r, `gh pr merge 5 --match-head-commit ${HEAD}`, { forge });
+    r.record(5, roundLimit);
+    const asked = await gate(t, r, { forge: gateForge(branches, { renamed }) });
+    const name = renamed.join(' to ');
+    if (why === null) assert.deepEqual([denied, asked.result.why], [null, null], name);
+    else {
+      assert.match(denied ?? '', why, name);
+      assert.match(asked.result.why ?? '', why, name);
+    }
+    assert.deepEqual(forge.calls.slice(2), [['changeFiles', 'acme/notes', 5, 'github.com'], ['pull', 'acme/notes', 5, 'github.com']], name);
   }
 });
 

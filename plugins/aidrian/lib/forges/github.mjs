@@ -1217,9 +1217,8 @@ export function createGithubForge({ cwd, run = runGh, mediaType = null, timeoutM
     },
     // The pull request a GraphQL node id names: GitHub's answer, `data.node.url`, whose node is null for any other id.
     nodeChange: (id) => json(['api', 'graphql', '-f', `query=${NODE_QUERY}`, '-f', `id=${id}`]),
-    // Every changed file of the pull request, each as GitHub's REST entry ({ filename, status, ... }, and
-    // `previous_filename`, a rename's old path, which no other read gives), all pages, 100 a page. GitHub lists at
-    // most 3000; `gh pr view` lists at most 100. The list names no commit: it compares the head now with `pull`'s `base.sha`.
+    // Every changed file of the pull request, each as GitHub's REST entry ({ filename, status, ... }), all pages, 100 a
+    // page. GitHub lists at most 3000; `gh pr view` lists at most 100. The list names no commit: it is the head now.
     changeFiles: (repo, n, { host } = {}) => list(`repos/${repo}/pulls/${n}/files?per_page=100`, { host }),
     reviews: (repo, n, { host } = {}) => list(`repos/${repo}/pulls/${n}/reviews`, { host }),
     reviewComments: (repo, n, { host } = {}) => list(`repos/${repo}/pulls/${n}/comments`, { host }),
@@ -1383,6 +1382,9 @@ export function createGithubForge({ cwd, run = runGh, mediaType = null, timeoutM
     // The check runs of one commit, every page.
     checkRuns: (repo, sha) => (list(`repos/${repo}/commits/${sha}/check-runs`) ?? []).flatMap((page) => page.check_runs ?? []),
     compare: (repo, base, head, { host } = {}) => rest(`repos/${repo}/compare/${base}...${head}`, { host }),
+    // The files that changed from the merge base of two commits to `head`, as changeFiles gives them, a rename with its old
+    // path as `previous_filename`. GitHub lists at most 300, all on the first page whatever its size, so one commit a page.
+    compareFiles: (repo, base, head, { host } = {}) => rest(`repos/${repo}/compare/${base}...${head}?per_page=1`, { host })?.files,
     // The web link that shows the commits from `from` to `to` of `repo` (R9), on the forge's own identity of that
     // repository: the `html_url` GitHub answers for it, read once per repository, so a GitHub Enterprise repository
     // links to its own host. Built only from two full-hex SHAs, an owner login and a repository name GitHub accepts, and

@@ -108,8 +108,8 @@ function teamForge(branches = { main: ALLOW }, { base = 'main', head = HEAD, vie
         branches: { default: { name: 'main', pointer: null, config: text('main'), knowledge: null }, base: rest ? null : { name: base, pointer: null, config: text(base) } },
       };
     },
-    changeFiles: (name, n, given) => (calls.push(['changeFiles', name, n, given?.host]), step(), [{ filename: renamed[1], status: 'renamed', previous_filename: renamed[0] }]),
-    pull: (name, n, given) => (calls.push(['pull', name, n, given?.host]), step(), { head: { sha: head }, base: { ref: base, sha: 'b'.repeat(40) } }),
+    compareFiles: (name, from, to, given) => (calls.push(['compareFiles', name, from, to, given?.host]), step(), [{ filename: renamed[1], status: 'renamed', previous_filename: renamed[0] }]),
+    pull: (name, n, given) => (calls.push(['pull', name, n, given?.host]), step(), { head: { sha: head } }),
     repository: (name, given) => (calls.push(['repository', name, given?.host]), step(), { default_branch: 'main' }),
     contents: (name, file, ref, given) => {
       calls.push(['contents', name, file, ref, given?.host]);
@@ -964,7 +964,7 @@ test('a renamed file owes the sign-off of the flow either of its paths is in, an
       assert.match(denied ?? '', why, name);
       assert.match(asked.result.why ?? '', why, name);
     }
-    assert.deepEqual(forge.calls.slice(2), [['changeFiles', 'acme/notes', 5, 'github.com'], ['pull', 'acme/notes', 5, 'github.com']], name);
+    assert.deepEqual(forge.calls.slice(2), [['compareFiles', 'acme/notes', 'b'.repeat(40), HEAD, 'github.com']], name);
   }
 });
 

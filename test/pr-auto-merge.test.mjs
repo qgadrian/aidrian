@@ -2227,7 +2227,7 @@ test('a refusal that only a further forge read could settle is never listed as k
   const waiver = (title) => ({ title, file: 'src/app.js', severity: 'medium', settled_severity: 'medium', already_ruled: title, from: 'residual', residual: `${title}: why` });
   assert.deepEqual(others((state) => {
     finished(state, OLD);
-    state.passes = { 'agent:ux': { head: OLD, itemized: true, open: 0, list: [accepted('R1-2', 'low'), accepted('R1-4', 'medium'), accepted('R1-5', 'medium')], carried: [waiver('First'), waiver('Second'), waiver('First')] } };
+    state.passes = { 'agent:ux': { head: OLD, itemized: true, open: 0, list: [accepted('R1-2', 'low'), accepted('R1-4', 'medium'), accepted('R1-5', 'medium')], carried: [waiver('First'), waiver('Second'), { ...waiver('First'), ended: true }] } };
   }), [
     'the last review covered 1234567, not head abcdef1',
     ...['R1-4, a fix_now finding of medium', 'R1-5, a fix_now finding of medium'].map((each) => `a residual line of the body accepted finding ${each} severity, so the merge waits for the Human`),

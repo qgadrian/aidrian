@@ -572,9 +572,10 @@ its `answers`. One more, one less, or one a reviewer records again at any time, 
 on what is there: the invariant is disputed again at the next step, which prints its `--overrule` command. A `violated`
 result that waits to run again counts as well, so its new answer can ask once more. Until that step, `--overrule`, its
 `--check`, and `--last` make the same comparison and refuse. `--overrule` and `--last` also refuse when another command
-wrote the record after they read it: they record nothing, in the sign-off store either, and ask to be run again. An
-overrule or a dispute an older release wrote has no `answers`: it counts on its own head alone, whatever is recorded
-there. An empty list, or anything but a list, answers nothing.
+wrote the record after they read it: they record nothing, in the sign-off store either, and ask to be run again, except
+in the milliseconds between that check and their own write, since records take no lock. An overrule or a dispute an older
+release wrote has no `answers`: it counts on its own head alone, whatever is recorded there. An empty list, or anything
+but a list, answers nothing.
 
 While a carried overrule stands, `--overrule` on the new head is refused, the judge's too: nothing is left to settle.
 A pass with a file list, as an agent's on the flow, keeps its verdict

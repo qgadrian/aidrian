@@ -389,19 +389,21 @@ test('aidrian pr signoff --last stores nothing when another write lands between 
   landing(0);
   assert.equal(await last('--check'), 0);
   const each = reads;
-  assert.ok(each > 0);
-  const updatedAt = '2020-01-01T00:00:00.000Z';
+  assert.ok(each > 1, `the command reads the record again after the read it judges: ${reads}`);
   for (const moved of [
-    { revision: read.revision + 1, passes: pass('b'.repeat(16)) },
     { revision: read.revision + 1, signoffable: { head, flows: ['other'] } },
-    // A step writes its running mark and its next write under one revision.
-    { updatedAt, passes: pass('b'.repeat(16)) },
+    // Some writes keep the revision and the write time, as the step's note of a stop on a finding it holds no text for.
+    { passes: pass('b'.repeat(16)) },
+    { outcome: { status: 'incomplete', head, at: 'x' } },
   ]) {
-    writeFileSync(recordFile, text);
-    landing(each + 1, () => writeFileSync(recordFile, JSON.stringify({ ...read, ...moved })));
-    await assert.rejects(last(), /the review record of acme\/notes#7 changed while this command ran, so nothing was recorded/u);
-    assert.deepEqual(readHumanSignoffs({ repo: 'acme/notes', pr: 7 }).flows, {});
-    assert.deepEqual(readLocalState(project, 7).signoffs, {});
+    // Before each read after the first, which gave the state: the command's other reads, and its write's own.
+    for (let at = 2; at <= each + 1; at += 1) {
+      writeFileSync(recordFile, text);
+      landing(at, () => writeFileSync(recordFile, JSON.stringify({ ...read, ...moved })));
+      await assert.rejects(last(), /the review record of acme\/notes#7 changed while this command ran, so nothing was recorded/u, `${Object.keys(moved)} before read ${at}`);
+      assert.deepEqual(readHumanSignoffs({ repo: 'acme/notes', pr: 7 }).flows, {});
+      assert.deepEqual(readLocalState(project, 7).signoffs, {});
+    }
   }
   writeFileSync(recordFile, text);
   landing(0);

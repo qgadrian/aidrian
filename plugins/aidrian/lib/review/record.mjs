@@ -30,8 +30,8 @@ function current(project, pr, repo, remote, reading) {
   return record.state;
 }
 
-// A write's `decide` that refuses a record another write moved since this command read it. Known limit: it misses a step
-// whose running mark and next write share a millisecond, and a write between the reader's two reads (readLocalState).
+// A write's `decide` that refuses a record another write moved since this command read it. Known limit: records take no
+// lock, so a write between that check and this command's own write is lost (state.mjs takeRecorded).
 const ifUnmoved = ({ pr, repo }) => (_taken, moved) => {
   if (moved) throw new Error(`the review record of ${repo}#${pr} changed while this command ran, so nothing was recorded: run the command again`);
 };

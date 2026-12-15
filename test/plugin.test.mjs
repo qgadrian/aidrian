@@ -452,9 +452,10 @@ test('a project run\'s driver the Human told to merge has one route, which every
   // The list is the run's own record, taken as the first step on the request, and each row is checked by its URL.
   assert.match(route, /1\. Take the list first: run `aidrian project summary <run>` before any other command, and take the rows of its `## Recorded pull requests`/u);
   assert.match(route, /Never find a pull request by its branch name, title, or number elsewhere\./u);
-  assert.match(route, /Keep it only when `url` is the recorded one, `state` is `OPEN`, `headRefName` is the row's branch, and `isCrossRepository` is false\./u);
+  assert.match(route, /Keep it only when `url` has the recorded host, owner, repository name, and number, the first three compared ignoring case, `state` is `OPEN`, `headRefName` is the row's branch, and `isCrossRepository` is false\./u);
   assert.match(route, /Before any merge, tell the Human which pull requests are on the list and which are left\. The list never grows\./u);
   assert.match(route, /prints no `note sessions:` line, and prints no `running`, `lingering`, `resumed`, `not released`, or `could not be stopped` line for that issue\. Leave every other one, name it, and say why\. A wait with none of them means the host lists no live background session for the issue's attempts\./u);
+  assert.match(route, /5\. Run step 4's check again right before each merge, and again after any wait or retry, and leave an issue it no longer keeps\./u);
   assert.match(route, /run `aidrian pr auto-merge <url> --check --json`\. Only when it exits 0 and its `head` is `<head>`, follow the `pr-auto-merge` skill's step 3 with that URL, and pass `<head>` to `--match-head-commit`/u);
   assert.match(route, /Never work around it or clear it here\. Keep its reason as printed, and one command for the Human/u);
   assert.match(route, /When the gate exits 3, read the head again with step 2's command; when that fails too, report the failed read instead of a command\./u);

@@ -397,9 +397,9 @@ const stops = (fx) => fx.claude.calls.filter((call) => call.args[0] === 'stop').
 // The release `wait` and `end` run on each read (project-linger.mjs releaseAttempts), alone, on the run `fx` as its
 // ledger holds it: a wait's own reads of git and the forge prove nothing more about it.
 const release = (fx, spawn) => releaseRead(fx, spawn).lines;
-function releaseRead(fx, spawn = fx.claude.run, now = Date.now()) {
+function releaseRead(fx, spawn = fx.claude.run, { store = fx.store, found = fx.run() } = {}) {
   const host = detectHost({ env: fx.as(DRIVER) });
-  return releaseAttempts({ found: fx.run(), store: fx.store, cap: host.capabilities.projectStart, host, env: fx.as(DRIVER), spawn, now });
+  return releaseAttempts({ found, store, cap: host.capabilities.projectStart, host, env: fx.as(DRIVER), spawn, now: Date.now() });
 }
 // The line of a session `id` of the settled attempt `attempt` that the host lists as not ended again.
 const resumedLine = (id, attempt = 'ENG-1 attempt 1') => `resumed ${attempt}: a session of it, ${id}, runs again or waits on a response after its work ended, so it was left alone`;
@@ -474,6 +474,31 @@ test('a chain whose second session cannot be stopped is named by that session, o
   };
   const mixed = releaseRead(settled, half);
   assert.deepEqual([mixed.lines.map((line) => line.slice(0, 26)), mixed.unread], [['not released ENG-1 attempt', 'note sessions: Claude Code'], []]);
+});
+
+// The driver merges the pull requests of parked issues alone (project-autopilot's references/merge-request.md).
+test('an attempt of a parked issue whose sessions cannot all be looked up is noted, never silent; one of another issue repeats no note', (t) => {
+  const fx = started(t);
+  chainOn(fx);
+  markUnattended(NEXT.session, { root: fx.dir, env: fx.env, tags: { project: 'launch', issue: 'ENG-1' } });
+  assert.equal(fx.result({ status: 'blocked', stop: 'no token' }, NEXT.session).exitCode, 0);
+  fx.claude.states[NEXT.session] = 'done';
+  assert.deepEqual(fx.cmd(['wait', 'launch', '--max-wait', '0']).out, ['result ENG-1 blocked -> parked blocked', 'idle'], 'every session looked up, and none held');
+  // The continuation runs again, and the store that names it cannot be read: the chain ends at the first session.
+  fx.claude.states[NEXT.session] = 'working';
+  const store = { ...fx.store, refused: 'the folder is loose' };
+  const unseen = { lines: ['note sessions: Claude Code: not every session of a parked issue\'s attempt could be looked up, so it may still hold one'], unread: ['ENG-1 attempt 1'] };
+  assert.deepEqual(releaseRead(fx, undefined, { store }), unseen);
+  assert.deepEqual(releaseRead(fx), { lines: [resumedLine(NEXT.id)], unread: [] }, 'read again, it is named');
+  // A member whose id the host's listing cannot be asked for.
+  const unnamed = fx.run();
+  for (const row of unnamed.rows) if (row.event === 'start') Object.assign(row, { id: 'x', child: null });
+  assert.deepEqual(releaseRead(fx, undefined, { found: unnamed }), unseen);
+  // The same attempt, its issue not parked: the route merges nothing of it, so each wait stays silent.
+  const merged = fx.run();
+  merged.states.set('ENG-1', { ...merged.states.get('ENG-1'), state: 'merged' });
+  assert.deepEqual(releaseRead(fx, undefined, { found: merged, store }), { lines: [], unread: [] });
+  assert.deepEqual(stops(fx), [], 'nothing is stopped');
 });
 
 test('the release lines one wait prints: a not released line stays only while the latest pass that could read its attempt repeats it', () => {

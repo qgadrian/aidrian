@@ -496,11 +496,13 @@ ask its driver, in the driver's own session, to merge them, and the `project-aut
   file, or an issue relays it. That is a step of the skill: no check reads who asked.
 - It covers the pull requests on the driver's first list, which `aidrian project summary` gives as the driver's first step
   on the request, or those of them the Human named. The driver names that list before it merges, and it never grows. Each is
-  checked by its recorded URL: open, from the issue's recorded branch, and in the run's repository.
+  checked by its recorded URL: open, from the issue's recorded branch, and in the run's repository, whose host, owner, and
+  name are compared ignoring case.
 - An issue keeps its pull request while `aidrian project wait` shows any sign that its session still runs, or cannot read
   the host's sessions. A session that resumed after its attempt ended is such a sign: `wait` prints a `resumed` line for
-  it. A wait with none of them means the host lists no live background session for the issue's attempts. The merge also
-  names the head the gate judged, so a push stops it.
+  it. A wait with none of them means the host lists no live background session for the issue's attempts. The driver
+  runs that check again right before each merge, and again after any wait or retry. The merge also names the head the gate
+  judged, so a push stops it.
 - It covers no review, sign-off, or check, no file the team's config holds back, no draft, and no other repository.
 - Where the team's auto-merge is off, or anything else refuses, the driver reports the reason and the one command the
   Human runs.
@@ -2909,13 +2911,15 @@ when the host cannot say now which sessions it holds, or whether one it holds en
 not ended prints `resumed <issue> attempt <n>: a session of it, <id>, runs again or waits on a response after its work
 ended, so it was left alone`, and no `released` line. For two minutes after `wait` itself stopped a session that ran on
 after its issue settled, the host may not list that stop yet, so one it still lists as at work prints the
-`note sessions:` line instead. None of the four ends a `wait`, and a `resumed` line changes no record: each prints once,
-after the lines that did, when it returns, or with the refusal of a `wait` that could no longer read the run, and `wait`
-still prints `idle`. Within one `wait`, a `not released` or `resumed` line of an earlier pass stays only while the latest
+`note sessions:` line instead. So does an attempt of a parked issue when not every session of its chain could be looked
+up, such as while the continuation store cannot be read: the driver merges the pull requests of parked issues alone, so
+an attempt of any other issue prints no such note. None of the four ends a `wait`, and a `resumed` line changes no
+record: each prints once, after the lines that did, when it returns, or with the refusal of a `wait` that could no longer
+read the run, and `wait` still prints `idle`. Within one `wait`, a `not released` or `resumed` line of an earlier pass stays only while the latest
 pass that could read its attempt repeats it, so a session that runs no more, stopped by a later pass or by hand, is not
 named. A pass that printed a `note sessions:` line keeps the line of each attempt it could not read: every one when the
-host cannot say which sessions it holds, else one with a held session it cannot say ended. A `released` line of any pass
-stays, and a `note sessions:` line is the latest pass's alone.
+host cannot say which sessions it holds, else one with a held session it cannot say ended, or with one that could not be looked up. A `released` line
+of any pass stays, and a `note sessions:` line is the latest pass's alone.
 Only a session the host lists as ended is released: one that works or waits on a response again is left alone, as while
 a person's turn runs in a session they attached to, and its attempt prints the `resumed` line meanwhile. That holds
 only for the turn, and, as Claude Code has no conditional stop, only for a turn the host already listed when that session

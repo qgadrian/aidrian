@@ -27,15 +27,16 @@ From the run's main checkout, between two passes of the loop:
    `## Recorded pull requests`, or only those the Human named. Never find a pull request by its branch name, title, or
    number elsewhere. A parked issue with no row, as when its attempt ended with no result, is left: say so.
 2. Each row is what an issue's session claimed, so check it once, by its recorded URL:
-   `gh pr view <url> --json state,headRefName,headRefOid,isCrossRepository,url`. Keep it only when `url` is the recorded
-   one, `state` is `OPEN`, `headRefName` is the row's branch, and `isCrossRepository` is false. Any other answer, or none:
+   `gh pr view <url> --json state,headRefName,headRefOid,isCrossRepository,url`. Keep it only when `url` has the
+   recorded host, owner, repository name, and number, the first three compared ignoring case, `state` is `OPEN`, `headRefName` is the row's branch, and `isCrossRepository` is false. Any other answer, or none:
    leave it, and name it. `headRefOid` is its `<head>` below.
 3. Before any merge, tell the Human which pull requests are on the list and which are left. The list never grows.
 4. Run `aidrian project wait <run> --max-wait 0`, and follow its lines as [loop.md](loop.md) step 3 says. Merge only for an
    issue with no sign that its session still runs: the wait exits 0, prints no `note sessions:` line, and prints no `running`,
    `lingering`, `resumed`, `not released`, or `could not be stopped` line for that issue. Leave every other one, name it,
    and say why. A wait with none of them means the host lists no live background session for the issue's attempts.
-5. For each one kept, one at a time, run `aidrian pr auto-merge <url> --check --json`. Only when it exits 0 and its
+5. Run step 4's check again right before each merge, and again after any wait or retry, and leave an issue it no longer keeps.
+   For each one kept, one at a time, run `aidrian pr auto-merge <url> --check --json`. Only when it exits 0 and its
    `head` is `<head>`, follow the `pr-auto-merge` skill's step 3 with that URL, and pass `<head>` to `--match-head-commit`:
    when the merge steps read another head, stop this one. A refusal of one never stops the next.
 6. A refusal may come from the gate, as when the team's auto-merge is off, the merge steps, the merge guard, or the

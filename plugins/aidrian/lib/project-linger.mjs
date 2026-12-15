@@ -96,17 +96,19 @@ export function lingeringStarts({ found, store, cap, env, spawn, now }) {
 //     once each held member ended and stopped, so never while one still works, or the host cannot say whether it ended;
 //   - `resumed KEY attempt N: ` and a text for the first the host lists as not ended, beside any `not released` line. It
 //     only reports: that member is left alone, and no row says so;
-// and, once, `note sessions: <host name>: <reason>` when the host cannot say now which it holds, or whether one it holds
-// ended. A member still listed as not ended within LINGER_GRACE of `wait`'s own stop of its chain (`gone`, `how:
+// and, once for each reason, `note sessions: <host name>: <reason>` when the host cannot say now which it holds, or whether one it holds
+// ended, or, of an attempt of a parked issue, when its chain goes on past what was read (issueChain) or the host cannot
+// say whether it holds a member: the driver merges the pull requests of parked issues alone, so such an attempt of any
+// other issue repeats no note each wait. A member still listed as not ended within LINGER_GRACE of `wait`'s own stop of its chain (`gone`, `how:
 // 'stopped'`) counts as one it cannot say of, as the listing may not show that stop yet; any other `gone` row is
 // written once the host listed the chain ended, so a member not ended after it runs again. `unread` names, as `KEY
 // attempt N`, each attempt it could not read and prints no `released` or `not released` line of: every one when the
-// host cannot say which it holds, else one with a session that may have ended. A host that by design holds no such
-// session, and a member it answers false or null for, stops nothing and prints nothing.
+// host cannot say which it holds, else one with a session that may have ended, or may be held unseen. A host that by
+// design holds no such session, and a member it answers false for, stops nothing and prints nothing.
 export function releaseAttempts({ found, store, cap, host, env, spawn, now }) {
   const gone = new Map(found.rows.filter((row) => row.event === 'gone').map((row) => [attemptOf(row), row]));
   const attempts = startRows(found).filter((row) => row.outcome === 'started' && gone.has(attemptOf(row)))
-    .map((row) => ({ row, chain: issueChain(store, row, { now }).chain }));
+    .map((row) => ({ row, ...issueChain(store, row, { now }) }));
   const stopping = (row) => gone.get(attemptOf(row)).how === 'stopped' && now - timeOf(gone.get(attemptOf(row))) < LINGER_GRACE;
   if (attempts.length === 0) return { lines: [], unread: [] };
   const read = backgroundHeld(host, { sessions: attempts.flatMap(({ chain }) => chain), env, run: spawn });
@@ -115,11 +117,15 @@ export function releaseAttempts({ found, store, cap, host, env, spawn, now }) {
   const lines = [];
   const unread = [];
   let unsure = false;
+  let unseen = false;
   let first = 0;
-  for (const { row, chain } of attempts) {
-    const held = chain.filter((_, index) => read.held[first + index] === true);
+  for (const { row, chain, complete } of attempts) {
+    const answers = read.held.slice(first, first + chain.length);
+    const held = chain.filter((_, index) => answers[index] === true);
     first += chain.length;
-    if (held.length === 0) continue;
+    const blind = (!complete || answers.includes(null)) && found.states.get(row.key)?.state === 'parked';
+    unseen ||= blind;
+    if (held.length === 0 && !blind) continue;
     const stuck = [];
     const working = [];
     let stopped = 0;
@@ -135,16 +141,20 @@ export function releaseAttempts({ found, store, cap, host, env, spawn, now }) {
     unsure ||= unknown;
     const attempt = attemptName(row);
     if (stuck.length > 0) lines.push(`not released ${attempt}: ${notStopped(cap, stuck[0], 'stayed with the host after its work ended and ')}`);
+    else if (unknown || blind) unread.push(attempt);
     else if (stopped === held.length) lines.push(`released ${attempt}`);
-    else if (unknown) unread.push(attempt);
     if (working.length > 0) lines.push(`resumed ${attempt}: ${sessionOfIt(shownId(working[0]))} runs again or waits on a response after its work ended, so it was left alone`);
   }
   if (unsure) lines.push(`note sessions: ${hostName(host)}: ${UNSURE}`);
+  if (unseen) lines.push(`note sessions: ${hostName(host)}: ${UNSEEN}`);
   return { lines, unread };
 }
 
 // Why a held session of a settled attempt was left alone when the host's listing gave no answer whether it ended.
 const UNSURE = 'it holds a session of a settled attempt and cannot say now whether that session ended, so it was left alone';
+
+// Why the host may hold a session of a parked issue's attempt that no line names.
+const UNSEEN = 'not every session of a parked issue\'s attempt could be looked up, so it may still hold one';
 
 // The line a settled start's session that runs on prints in `next` and `wait`.
 export const lingerLine = (row) => `lingering ${row.key} attempt ${row.attempt}`;

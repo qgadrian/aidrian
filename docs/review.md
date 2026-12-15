@@ -419,7 +419,8 @@ which only the main session sets, or, unset there, the team's [`solo`](config.md
 on GitHub. A ruling takes the same refusals as the matching sign-off, and
 shows in the summary as `judge:<agent>`. Its `--accept` holds for one head. Its `--overrule` carries to a later head by
 the same rule as the Human's ([A ruling on a later head](#a-ruling-on-a-later-head)). Either counts only while both
-switches are on, read again on every step. It never clears an undisputed violated invariant, signs a whole flow or stage,
+switches are on, read again on every step, so a [clean merge from the base branch](#rounds) carries no finished review of
+a record that holds one. It never clears an undisputed violated invariant, signs a whole flow or stage,
 or touches `harness-config`, so a `signoff: "human"` flow and a change to the review's own config still ask the Human.
 Like the [unattended waiver](config.md#unattended-waiver), a ruling is the session's word, not proof.
 
@@ -559,15 +560,17 @@ the flow covers asks nobody again. An `--accept` never carries. The overrule car
   doc a flow cites, so no flow's definition and no invariant changed;
 - the base branch did not change how the project is reviewed either, from where the ruled head forked to its tip.
 
-When the step records a dispute, it saves on its `disputes.items[]` entry what a ruling on it rests on: `answers`, a hash
-of the `violated` verdicts it lists, each with its pass, head, reason, and evidence, and `covered`, the files the flow
-covers on that head. `covered` is `null` when the review ran under a `planCommand`, which may add files to any flow, or
-judged a merge's own changes alone. The ruling keeps both. One with no `covered` list or no `answers`, as an older release
-wrote, carries nothing, and neither does one past a change that cannot be read. `--overrule` refuses when a `violated`
-verdict changed since the dispute was recorded: run the review again, then settle what it prints.
+When the step records a dispute, it saves on its `disputes.items[]` entry what a ruling on it rests on: `answers`, the
+ids of the results that answer `violated`, and `covered`, the files the flow covers on that head. Each result gets a
+random id, `recording`, when a reviewer's answer is recorded: a reused result keeps it, and an answer recorded again gets
+a new one. `covered` is `null` when the review ran under a `planCommand`, which may add files to any flow, or
+judged a merge's own changes alone. The ruling keeps both. One with no `covered` list or no `answers`, as on a result an
+older release recorded, carries nothing, and neither does one past a change that cannot be read. `--overrule` refuses when
+a `violated` verdict changed or was recorded again since the dispute, even in the same words: run the review again, then
+settle what it prints.
 
-A carried overrule counts only while the `violated` verdicts on the new head have the hash it answered. One more, one
-replaced on the ruled head, or one a reviewer gives again on the new head, even in the same words, is a verdict nobody
+A carried overrule counts only while the `violated` verdicts on the new head are the recordings it answered. One more, or
+one a reviewer records again, on the ruled head or the new one, even in the same words, is a verdict nobody
 ruled on: the invariant is disputed again and the step prints its `--overrule` command. While a carried overrule stands,
 `--overrule` on the new head is refused, the judge's too: nothing is left to settle.
 A pass with a file list, as an agent's on the flow, keeps its verdict
@@ -581,13 +584,14 @@ with an overrule of its own: the review is `received`, and the ruling alone neit
 lets it through. The sign-offs [merge trust](#merge-trust) asks for stay exact to the head.
 
 A [clean merge from the base branch](#rounds) carries no finished review while the record holds an overrule, the
-Human's or a judge's, of any head: the step reviews the merge head, reusing each pass's result the merge did not touch,
-and the overrule counts there only by the rule above. A record that holds acceptances and no overrule carries its
-finished review as before, so nobody accepts again. With both, the overrule stops the carry, and an acceptance holds for
-its own head only, so its invariant waits for a new one on the merge head.
+Human's or a judge's, or a judge's acceptance, of any head: the step reviews the merge head, reusing each pass's result
+the merge did not touch, and an overrule counts there only by the rule above. A record whose only rulings are the Human's
+acceptances carries its finished review as before, so nobody accepts again. Once the carry stops, an acceptance, the
+Human's too, holds for its own head only, so its invariant waits for a new one on the merge head.
 
-A machine that adopts the [posted copy](#the-posted-copy) of a private pull request carries the same rulings. `covered` is
-posted whole or not at all, and a copy that is not private holds neither field: no machine builds on it.
+A machine that adopts the [posted copy](#the-posted-copy) of a private pull request carries the same rulings. `answers`
+and `covered` are each posted whole or not at all, and a copy that is not private holds neither: no machine builds on it.
+A `recording` id says nothing of the verdict's text, so it posts where a reason is withheld.
 
 ## Visual review
 
@@ -1128,7 +1132,7 @@ nothing. A flow's required checks are read for that commit too.
 merge commit; its first parent is the head of the last `received` outcome; its other parent is an ancestor of the
 base branch tip; and git's own merge of the two parents (`git merge-tree --write-tree`) has no conflict and gives the
 merge commit's tree exactly. A clean merge dispatches no reviewer and opens no round, unless the record holds an
-overrule ([A ruling on a later head](#a-ruling-on-a-later-head)), or a pass holds a finding that
+overrule or a judge's acceptance ([A ruling on a later head](#a-ruling-on-a-later-head)), or a pass holds a finding that
 blocks once the body is read again. That is a `fix_now` finding the body no longer names, which a residual line accepted
 ([Findings one by one](#findings-one-by-one)), or one a write after the outcome opened without judging it again:
 an attest whose security twin ended a body acceptance, or a pass attested with a finding that blocks.

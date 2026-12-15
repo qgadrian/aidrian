@@ -5,6 +5,7 @@
 import { roundCapProblem } from '../pr-await-review.mjs';
 import { isolate } from './env.mjs';
 import { baseCatchUp, baseMergeOf, changedFiles, diffLines, fileAt, isAncestor, mergeBase, mergesBetween, parents, QUIET_TEST_FILES, quietDelta, remergeDiff, resolve } from './diff.mjs';
+import { isJudgeRuling } from './approvals.mjs';
 import { checkReview } from './config.mjs';
 import { invariantsOf } from './flows.mjs';
 import { packageRoots } from './split.mjs';
@@ -283,11 +284,11 @@ export async function prepareStep(s) {
   // count refuses nothing either. An index entry that no pass lists, which the same call opens again, raises no count:
   // it stays open on a carried head until the omission check of a reviewed step closes it as `not_reported`.
   let reopened = null;
-  // Nor does a review carry whose record holds an overrule, the Human's or a judge's: it may have stood on one, and a
-  // verdict recorded since may be one nobody ruled on. The passes' results are reused as on any other head, and each
-  // overrule is judged again (evidence.mjs). An acceptance alone stops nothing: the review carries with it.
-  if (baseMerge?.clean && state.overrulings?.length) {
-    reopened = `the record holds an overrule of an invariant: the merge from ${info.baseRefName} carries no review`;
+  // Nor does a review carry whose record holds an overrule, or an acceptance a judge gave: it may have stood on one, and
+  // a verdict recorded since may be one nobody ruled on, or a judge's switch may be off. The passes' results are reused as
+  // on any other head, and each ruling is judged again (evidence.mjs). The Human's acceptance alone stops nothing.
+  if (baseMerge?.clean && (state.overrulings?.length || state.acceptances?.some(isJudgeRuling))) {
+    reopened = `the record holds an overrule or a judge's acceptance: the merge from ${info.baseRefName} carries no review`;
     baseMerge = null;
   }
   if (baseMerge?.clean) {

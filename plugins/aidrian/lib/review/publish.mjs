@@ -426,7 +426,7 @@ const FIXED_KEYS = new Set([
   'disposition', 'accepted_by', 'settled_severity', 'settled_by', 'ended', 'residual', 'ruled_id', 'aliases', 'mint',
   'already_ruled', 'round', 'pass', 'requested_head', 'index', 'closed_in', 'seen', 'placed', 'current', 'to',
   'thread', 'reviewId', 'commentId', 'fallbackId', 'replyId', 'replied', 'resolved', 'earlier', 'textless', 'resolvedByEngine',
-  'delegations', 'issue', 'answers', 'covered',
+  'delegations', 'issue', 'answers', 'covered', 'recording',
 ]);
 // The keys of a finding's thread that name a comment, as the delete's `textless` mark lists them.
 const THREAD_COMMENT_KEYS = new Set(['replyId', 'commentId', 'fallbackId']);
@@ -475,8 +475,8 @@ function privateCopy(value, checker, counter) {
     if (MARKS.has(key)) continue;
     let kept = keyAllowed(key, checker) ? privateCopy(each, checker, counter) : undefined;
     // A slice's report to the cross pass is posted whole or not at all: one with a string withheld is left out, so
-    // the machine that builds on the copy knows it lacks it (fillWithheld) and runs the slice again. So are the files a
-    // ruling's flow covered: from part of the list, the ruling would carry over a push to a file left out.
+    // the machine that builds on the copy knows it lacks it (fillWithheld) and runs the slice again. So are the two
+    // lists a ruling rests on: from part of one, it would carry over a verdict or a file left out.
     if (REPORT_KEYS.has(key) && Array.isArray(each) && Array.isArray(kept) && kept.length < each.length) kept = undefined;
     if (kept === undefined) counter.n += 1;
     else out[key] = kept;
@@ -484,7 +484,7 @@ function privateCopy(value, checker, counter) {
   return judgeKept(value, out);
 }
 const MARKS = new Set(['adopted', 'evidenceWithheld', 'notesWithheld']);
-const REPORT_KEYS = new Set(['contracts', 'cross_notes', 'covered']);
+const REPORT_KEYS = new Set(['contracts', 'cross_notes', 'answers', 'covered']);
 
 // What marks a ruling as a judge's, not the Human's: the prefix of its `by` (lib/review/approvals.mjs JUDGE_PREFIX,
 // which test/review-publish.test.mjs holds equal). A copy that cannot post the judge's name posts the prefix alone, so
@@ -643,7 +643,7 @@ function allowlisted(state, post, counter) {
     return JUDGE.test(value) && names.reviewers.has(JUDGE.exec(value)[1]) ? value : JUDGE_RULING;
   };
   // What a ruling rests on (evidence.mjs disputesOf) stays off this copy, uncounted: no machine builds on it, and it would
-  // list files and confirm a guess at a reason left out.
+  // list files.
   const unposted = { answers: () => undefined, covered: () => undefined };
   const acceptance = pairEntry({ ...unposted, head: sha, at: date, by: judgeBy, kind: word(), evidence: check((value) => typeof value === 'string' && URL.test(value)) });
   const keyed = (map, keyOk) => (value) => {

@@ -4,7 +4,6 @@ import test from 'node:test';
 
 import { checkReview } from '../plugins/aidrian/lib/review/config.mjs';
 import { carriedRulingsOf, evidenceOf, selectionSince } from '../plugins/aidrian/lib/review/evidence.mjs';
-import { violatedHash } from '../plugins/aidrian/lib/review/flows.mjs';
 import { repo } from './review-run-fixture.mjs';
 
 const CONFIG = '.aidrian/config.json';
@@ -81,8 +80,8 @@ test('a carried ruling answers the violated verdicts it was made on alone, besid
   r.write('src/app.js', '2\n');
   const head = r.commit();
   const flow = { id: 'booking', files: ['src/booking/a.js'], invariants: [{ id: 'unspecified' }] };
-  const violated = { head: ruled, verdicts: [answer('violated')] };
-  const answers = violatedHash([['a', violated]], 'booking', 'unspecified');
+  const answers = ['a'.repeat(16)];
+  const violated = { head: ruled, recording: answers[0], verdicts: [answer('violated')] };
   // The readers of a head where pass a recorded `a`, b holds with evidence `holds`, and the ruling `more` changes carries.
   const read = ({ a = violated, holds = 'src/booking/a.js:1', more = {}, allow = true, local = 'on', planCommand = null, scope = null, counted = null } = {}) => {
     const ruling = { flow: 'booking', invariant: 'unspecified', head: ruled, by: 'Tester', answers, ...more };
@@ -96,11 +95,10 @@ test('a carried ruling answers the violated verdicts it was made on alone, besid
   const open = (options) => read(options).flowStatus(flow).open;
   assert.deepEqual(open(), []);
   assert.deepEqual(open({ holds: 'src/gone.js:1' }), ['unspecified'], 'the ruling never stands alone');
-  assert.deepEqual(open({ a: { ...violated, head } }), ['unspecified'], 'the same words on a later head');
-  for (const changed of [{ reason: 'it reads a stale slot' }, { evidence: 'src/booking/a.js:2' }]) {
-    assert.deepEqual(open({ a: { ...violated, verdicts: [{ ...answer('violated'), ...changed }] } }), ['unspecified'], 'a verdict replaced on the ruled head');
-  }
+  assert.deepEqual(open({ a: { ...violated, recording: 'b'.repeat(16) } }), ['unspecified'], 'the same words recorded again');
   assert.deepEqual(open({ more: { answers: undefined } }), ['unspecified'], 'a ruling an older release wrote');
+  const old = { ...violated, recording: undefined };
+  assert.deepEqual(open({ a: old }), ['unspecified'], 'a result an older release recorded');
   assert.deepEqual(read({ a: { head, verdicts: [] }, holds: 'src/gone.js:1' }).flowStatus(flow).unverified, ['unspecified'], 'an acceptance of the earlier head closes nothing');
   const judge = { by: 'judge:code-reviewer' };
   assert.deepEqual(open({ more: judge }), []);
@@ -112,5 +110,6 @@ test('a carried ruling answers the violated verdicts it was made on alone, besid
   assert.deepEqual(read().disputesOf(flow), [{ ...entry, carried_from: ruled }]);
   assert.deepEqual(saved(), [{ ...entry, answers, covered: flow.files }]);
   for (const unknown of [{ planCommand: 'node plan.mjs' }, { scope: {} }]) assert.deepEqual(saved(unknown), [{ ...entry, answers, covered: null }], 'the plan cannot tell every file');
-  assert.deepEqual(saved({ counted: { b: { head: ruled, verdicts: [answer('violated')] } } }), [entry], 'a violated verdict on record that does not count here');
+  assert.deepEqual(saved({ counted: { b: { ...violated, recording: 'b'.repeat(16) } } }), [entry], 'a violated verdict on record that does not count here');
+  assert.deepEqual(saved({ a: old }), [entry], 'a result with no id');
 });

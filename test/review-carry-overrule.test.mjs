@@ -4,9 +4,10 @@ import test from 'node:test';
 
 import { reviewProblem } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { lastSignoff } from '../plugins/aidrian/lib/review-gate.mjs';
+import { recordFindings } from '../plugins/aidrian/lib/review/findings.mjs';
 import { postedCopy } from '../plugins/aidrian/lib/review/publish.mjs';
 import { recordOverrule, recordPass } from '../plugins/aidrian/lib/review/run.mjs';
-import { readLocalState } from '../plugins/aidrian/lib/review/state.mjs';
+import { emptyState, readLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 import { holdsAll, repo, summaryOf } from './review-run-fixture.mjs';
 
 const AGENTS = ['agent:code-reviewer', 'agent:security-engineer'];
@@ -18,8 +19,8 @@ test('an overrule carries over a push that touches nothing the flow covers, and 
   const flows = { booking: { files: ['src/booking/**'], require: AGENTS } };
   const r = repo(t, { baseConfig: { version: 1, github: { maxReviewRounds: 5 }, review: { flows } }, change: (write) => write('src/booking/a.js', '1\n') });
   const first = await r.step({ exec: engine('holds') });
-  const attest = (pass, reason = 'it saves with no lock') => {
-    const verdictsText = pass.agent === 'security-engineer' ? JSON.stringify([{ ...answer('violated'), reason }]) : holdsAll(pass, 'src/booking/a.js:1');
+  const attest = (pass) => {
+    const verdictsText = pass.agent === 'security-engineer' ? JSON.stringify([answer('violated')]) : holdsAll(pass, 'src/booking/a.js:1');
     recordPass(r.project, { pr: 7, repo: 'o/r', pass: pass.pass, head: first.head, reviewer: pass.agent, findings: 0, fixed: 0, verdictsText });
   };
   for (const pass of first.dispatch) attest(pass);
@@ -27,9 +28,9 @@ test('an overrule carries over a push that touches nothing the flow covers, and 
   assert.deepEqual([disputed.status, disputed.flows?.[0].disputed], ['fix_required', ['unspecified']]);
   const overrule = (head, by = 'Tester') => recordOverrule(r.project, { pr: 7, repo: 'o/r', flow: 'booking', invariant: 'unspecified', head, by, reason: 'the lock is taken by the caller' });
   const violator = first.dispatch.find((pass) => pass.agent === 'security-engineer');
-  attest(violator, 'it reads a stale slot');
-  for (const by of ['Tester', 'judge:critic']) assert.throws(() => overrule(first.head, by), /a violated verdict on invariant unspecified of flow booking changed since the review/u, 'nobody saw the new verdict beside the dispute');
   attest(violator);
+  for (const by of ['Tester', 'judge:critic']) assert.throws(() => overrule(first.head, by), /a violated verdict on invariant unspecified of flow booking was recorded again or changed since the review/u, 'the same words recorded again need a fresh dispute');
+  await r.step({ exec: engine('holds') });
   overrule(first.head);
 
   r.write('src/app.js', 'export const app = 2;\n');
@@ -54,7 +55,7 @@ test('an overrule carries over a push that touches nothing the flow covers, and 
 test('--last takes a dispute a carried ruling settles, and the posted record keeps where it came from', () => {
   const [from, head] = ['a'.repeat(40), 'b'.repeat(40)];
   const item = { flow: 'booking', invariant: 'unspecified' };
-  const basis = { answers: 'c'.repeat(64), covered: ['src/a.js', 'src/b.js'] };
+  const basis = { answers: ['c'.repeat(16), 'd'.repeat(16)], covered: ['src/a.js', 'src/b.js'] };
   const state = (items) => ({ signoffable: { head, flows: ['booking'] }, outcome: { status: 'human_required', head }, disputes: { head, items } });
   assert.throws(() => lastSignoff(state([item]), { pr: 7, repo: 'o/r', head }), /has a disputed invariant/u);
   assert.deepEqual(lastSignoff(state([{ ...item, carried_from: from }]), { pr: 7, repo: 'o/r', head }), { flow: 'booking', head });
@@ -62,7 +63,18 @@ test('--last takes a dispute a carried ruling settles, and the posted record kee
   const record = { ...note, ...state([{ ...item, carried_from: from }, { ...item, ...basis }]), overrulings: [{ ...item, head: from, ...basis }] };
   const posted = (visibility, checker) => postedCopy(record, { reading: { visibility, inside: true }, names: [], ...(checker ? { checker } : {}) });
   const open = posted('PUBLIC', { allows: () => true });
-  assert.deepEqual([open.copy.disputes.items, open.copy.overrulings, open.withheld], [[{ ...item, carried_from: from }, item], [{ ...item, head: from }], 0], 'no file list and no hash on a public copy');
+  assert.deepEqual([open.copy.disputes.items, open.copy.overrulings, open.withheld], [[{ ...item, carried_from: from }, item], [{ ...item, head: from }], 0], 'no file list and no result id on a public copy');
   assert.deepEqual(posted('PRIVATE', { allows: () => true }).copy.overrulings, record.overrulings);
   assert.deepEqual(posted('PRIVATE', { allows: (text) => text !== 'src/b.js' }).copy.overrulings, [{ ...item, head: from, answers: basis.answers }], 'a list with a file withheld is left out whole');
+  assert.deepEqual(posted('PRIVATE', { allows: (text) => text !== basis.answers[1] }).copy.overrulings, [{ ...item, head: from, covered: basis.covered }], 'and one with a result withheld');
+});
+
+test('each recording of a result gets its own id, and a result read again keeps it', () => {
+  const state = emptyState(7, 'o/r');
+  const result = { head: 'a'.repeat(40), reviewer: 'code-reviewer', findings: 0, open: 0, verdicts: [answer('violated')] };
+  const id = (from, options) => recordFindings(state, 'p', from, options).recording;
+  const first = id(result);
+  assert.match(first, /^[0-9a-f]{16}$/u);
+  assert.equal(id(state.passes.p, { kept: true }), first);
+  assert.notEqual(id({ ...result, recording: first }), first, 'the same words recorded again, whatever id they claim');
 });

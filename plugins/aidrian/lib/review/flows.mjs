@@ -1,8 +1,6 @@
 // Critical flows at review time: the invariants a flow's reviewer answers, the check of each verdict's evidence, and
 // whether a flow is signed off. docs/review.md#flows describes them.
 
-import { createHash } from 'node:crypto';
-
 import { isObject } from '../fs.mjs';
 import { runGit, showPrefix } from '../git.mjs';
 import { closes, expandTabs, fencedIn, fenceOf, indentOf, slug } from '../markdown-sections.mjs';
@@ -299,14 +297,15 @@ export function flowState(invariants, verdicts, check, overruled = new Set(), ap
 // `value` when it is a string that holds text, else null.
 export const textOf = (value) => (typeof value === 'string' && value.trim() !== '' ? value : null);
 
-// What tells the violated verdicts on one invariant from any others: a hash of each one's pass, head, reason, and
-// evidence, which a posted copy keeps. `results` lists [pass id, its result or null].
-export function violatedHash(results, flow, invariant) {
-  const listed = results.flatMap(([pass, result]) => (result?.verdicts ?? [])
-    .filter((each) => each.flow === flow && each.invariant === invariant && each.verdict === 'violated')
-    .map((each) => JSON.stringify([pass, result.head, flow, invariant, each.reason ?? null, each.evidence ?? null])));
-  return createHash('sha256').update(listed.sort().join('\n')).digest('hex');
+// The sorted `recording` ids of the results that answer violated on one invariant (findings.mjs recordResult), or null with
+// none, or with one that has no id, as an older release recorded: what a ruling on the invariant answers.
+export function violatedIn(results, flow, invariant) {
+  const ids = results.filter((result) => result?.verdicts?.some((each) => each.flow === flow && each.invariant === invariant && each.verdict === 'violated')).map((result) => result.recording);
+  return ids.length && ids.every(textOf) ? ids.sort() : null;
 }
+
+// Whether two such lists name the same recordings; a missing one matches nothing.
+export const sameRecordings = (a, b) => Array.isArray(a) && Array.isArray(b) && a.join() === b.join();
 
 // The verdicts in a file an agent pass recorded: [{ flow, invariant, verdict, evidence, reason }]; throws on a bad file,
 // and on a violated verdict with no reason, while the reviewer that gave it can still be asked for one.

@@ -597,9 +597,38 @@ test('a claim needs a run of its command that passed, at the tree, with the coun
   assert.equal(unsupportedClaims(claims, [{ ...run, pass: 4031, fail: 40, status: 'failed' }], { tree: 't1' }).length, 1, 'a failed run');
   assert.equal(unsupportedClaims(claims, [{ ...run, status: 'unjudged', pass: null, fail: null }], { tree: 't1' }).length, 1, 'an unjudged run');
   assert.equal(unsupportedClaims(claims, [{ ...run, pass: 12 }], { tree: 't1' }).length, 1, 'another count');
-  assert.deepEqual(unsupportedClaims(claims, [{ ...run, pass: null }], { tree: 't1' }), [], 'a run that printed no count');
+  assert.equal(unsupportedClaims(claims, [{ ...run, pass: null, fail: null }], { tree: 't1' }).length, 1, 'a run that printed no count');
+  assert.deepEqual(unsupportedClaims([{ ...claims[0], counts: [] }], [{ ...run, pass: null, fail: null }], { tree: 't1' }), [], 'which supports a claim that states none');
   assert.equal(unsupportedClaims([{ ...claims[0], counts: [] }], [{ ...run, pass: 0 }], { tree: 't1' }).length, 1, 'a run of no tests');
   assert.equal(unsupportedClaims(claims, []).length, 1, 'no run at all');
+});
+
+// A run that passed with no count on the record: its output went to a file, two runs shared the call, or its runner's
+// summary is of no family runCounts reads. A claim written as the refusal says then clears it.
+test('a stated count needs a run that showed one, and the refusal names the ways on', () => {
+  const rowsOf = (command, output) => checkRows({ command, cwd: '/w', output, exitZero: true, tree: () => ({ tree: 't', trackedTree: 't' }), at: 't' });
+  const missing = (line, rows) => unsupportedClaims(passClaims(line, { section: null }), rows, { tree: 't' });
+  const summary = 'ℹ pass 12\nℹ fail 0\n';
+  for (const [command, output, why] of [
+    ['npm test > test.log 2>&1', '', 'output in a file'],
+    ['npm test && node --test a.test.mjs', summary, 'two runs in one call'],
+    ['npm test', '  12 passing (30ms)\n', 'a mocha summary'],
+    ['npm test', 'Ran 12 tests in 0.001s\n\nOK\n', 'a unittest summary'],
+  ]) {
+    const rows = rowsOf(command, output);
+    assert.deepEqual([rows[0].status, rows[0].pass], ['passed', null], why);
+    const refused = missing('`npm test` passed, 12/12.', rows);
+    assert.equal(refused.length, 1, why);
+    const said = claimProblem(refused, rows, { where: 'Your report' });
+    assert.match(said, /Run it again as the only test run of its call, with the runner's summary visible in the call's output\./u, why);
+    assert.match(said, /say it passed and leave the count out\./u, why);
+    assert.deepEqual(missing('`npm test` passed.', rows), [], `${why}: the same claim without the count`);
+  }
+  assert.deepEqual(missing('`npm test` passed, 12/12.', rowsOf('npm test', summary)), [], 'run again with the summary visible');
+  assert.deepEqual(missing('`npm test` passed, 12/12.', rowsOf('npm test > test.log 2>&1 && tail -n 8 test.log', summary)), [], 'or with the log\'s end shown by the same call');
+  // A refusal for another cause does not blame the count.
+  const other = rowsOf('npm test', summary);
+  assert.doesNotMatch(claimProblem(missing('`npm test` passed, 13/13.', other), other, { where: 'Your report' }), /showed no count/u);
 });
 
 test('the record appends, reads back, and keeps its newest rows past its cap', () => {

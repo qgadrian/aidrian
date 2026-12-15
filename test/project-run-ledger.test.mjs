@@ -567,8 +567,11 @@ test('summary.md names the pull request each parked issue`s latest result record
   const note = 'As each issue\'s session recorded it, not checked: it may be closed, merged, or not the issue\'s own.';
   const row = (key, pr, from) => `- ${key}: https://github.com/acme/widgets/pull/${pr} from \`${from}\``;
   assert.equal(section(), [note, '', row('ENG-1', 12, 'feat/eng-1-export'), row('ENG-4', 14, branch)].join('\n'));
-  // One found closed, one of another status, a number of a wrong shape, and an issue no longer parked are left out.
-  for (const bad of [{ status: 'pr_open', pr: 12, head: null }, { status: 'blocked', pr: 12 }, ...[null, 0, 1.5, 1e9 + 1, '12', '12) text'].map((pr) => ({ status: 'parked', pr }))]) {
+  // One the take-in found closed stays a claim: it may have been reopened, and the live lookup decides.
+  settle('ENG-1', { status: 'pr_open', pr: 12, head: null });
+  assert.match(section(), /^- ENG-1: https:\/\/github\.com\/acme\/widgets\/pull\/12 from /mu);
+  // A result of another status, a number of a wrong shape, and an issue no longer parked are left out.
+  for (const bad of [{ status: 'blocked', pr: 12 }, ...[null, 0, 1.5, 1e9 + 1, '12', '12) text'].map((pr) => ({ status: 'parked', pr }))]) {
     settle('ENG-1', bad);
     assert.equal(section(), [note, '', row('ENG-4', 14, branch)].join('\n'), JSON.stringify(bad));
   }

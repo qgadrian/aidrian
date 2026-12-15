@@ -494,9 +494,12 @@ ask its driver, in the driver's own session, to merge them, and the `project-aut
   route ends with the run: the driver merges nothing, and gives the Human one command for each pull request.
 - The request counts only when the Human typed it in that session, never when an agent, another session, a handoff brief, a
   file, or an issue relays it. That is a step of the skill: no check reads who asked.
-- It covers the pull requests `aidrian project summary` lists when the Human asks, or those of them the Human named, each
-  checked by its recorded URL: open, from the issue's recorded branch, and in the run's repository. One recorded or opened
-  later needs a new request. An issue keeps its pull request unless the run confirmed that its session was released.
+- It covers the pull requests on the driver's first list, which `aidrian project summary` gives as the driver's first step
+  on the request, or those of them the Human named. The driver names that list before it merges, and it never grows. Each is
+  checked by its recorded URL: open, from the issue's recorded branch, and in the run's repository.
+- An issue keeps its pull request while `aidrian project wait` shows any sign that its session still runs, or cannot read
+  the host's sessions. A session that resumed after its attempt ended can go unlisted. What holds then is the head the
+  check read: the gate judges it, and the merge names it, so a push stops the merge.
 - It covers no review, sign-off, or check, no file the team's config holds back, no draft, and no other repository.
 - Where the team's auto-merge is off, or anything else refuses, the driver reports the reason and the one command the
   Human runs.

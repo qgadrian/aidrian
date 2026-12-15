@@ -15,7 +15,7 @@ the Human asks again in the new driver's session. A question, such as whether th
 
 | The request covers | It does not cover |
 | --- | --- |
-| This run's pull requests recorded and open when the Human asks, or only those of them the Human named | One recorded or opened later, which needs a new request, one that is not this run's, or one of another repository |
+| This run's pull requests that the driver's first list shows, or only those of them the Human named: step 1 takes that list first, on the request | One that is not on that list, which needs a new request, one that is not this run's, or one of another repository |
 | The rule that nobody asked, and `pr-auto-merge`'s step 1 | The recorded clean review, the sign-offs, every check green, the merge guard, and the files the team's config holds back |
 | The merge itself | A draft marked ready, a fix, a push, a review, or a sign-off |
 
@@ -23,17 +23,19 @@ the Human asks again in the new driver's session. A question, such as whether th
 
 From the run's main checkout, between two passes of the loop:
 
-1. Fix the set first: run `aidrian project summary <run>` before any other command, and take the rows of its
+1. Take the list first: run `aidrian project summary <run>` before any other command, and take the rows of its
    `## Recorded pull requests`, or only those the Human named. Never find a pull request by its branch name, title, or
    number elsewhere. A parked issue with no row, as when its attempt ended with no result, is left: say so.
 2. Each row is what an issue's session claimed, so check it once, by its recorded URL:
    `gh pr view <url> --json state,headRefName,headRefOid,isCrossRepository,url`. Keep it only when `url` is the recorded
    one, `state` is `OPEN`, `headRefName` is the row's branch, and `isCrossRepository` is false. Any other answer, or none:
    leave it, and name it. `headRefOid` is its `<head>` below.
-3. Tell the Human which pull requests are in the set and which are left. The set never grows after this.
+3. Before any merge, tell the Human which pull requests are on the list and which are left. The list never grows.
 4. Run `aidrian project wait <run> --max-wait 0`, and follow its lines as [loop.md](loop.md) step 3 says. Merge only for an
-   issue whose session it confirms released: it exits 0, prints no `note sessions:` line, and prints no `running`,
+   issue with no sign that its session still runs: the wait exits 0, prints no `note sessions:` line, and prints no `running`,
    `lingering`, `not released`, or `could not be stopped` line for that issue. Leave every other one, and say why.
+   No sign is no proof: the wait prints nothing for a session that resumed after its attempt ended. What holds then is
+   `<head>`: the gate judges it and the merge names it, so a push stops the merge.
 5. For each one kept, one at a time, run `aidrian pr auto-merge <url> --check --json`. Only when it exits 0 and its
    `head` is `<head>`, follow the `pr-auto-merge` skill's step 3 with that URL, and pass `<head>` to `--match-head-commit`:
    when the merge steps read another head, stop this one. A refusal of one never stops the next.

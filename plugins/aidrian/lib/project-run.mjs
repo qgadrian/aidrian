@@ -1110,14 +1110,13 @@ export const PULL_CAP = 1e9;
 
 // The section of summary.md for the pull request each parked issue's latest result names, `pr_open` or `parked`, or none:
 // its URL in the repository the run pinned, and the issue's branch, from the ledger alone. The issue's session wrote the
-// number, and a `parked` one was never checked against the forge, so a row is a claim a reader checks by its URL
-// (the project-autopilot skill's references/merge-request.md). One the result's own check found closed (a null `head`
-// on a `pr_open`, project-result.mjs droppedPullProblem) is left out.
+// number, so a row is a claim a reader checks by its URL (the project-autopilot skill's references/merge-request.md):
+// one the result's own check found closed is listed too, since it may have been reopened.
 function recordedPullLines(found) {
   const { host, owner, name } = found.init.repository;
   const rows = found.snapshot.issues.map(({ key }) => found.rows.findLast((row) => row.event === 'result' && row.key === key))
     .filter((row) => ['pr_open', 'parked'].includes(row?.status) && Number.isInteger(row.pr) && row.pr > 0 && row.pr <= PULL_CAP
-      && !(row.status === 'pr_open' && row.head === null) && found.states.get(row.key)?.state === 'parked');
+      && found.states.get(row.key)?.state === 'parked');
   if (!rows.length) return [];
   return [
     '## Recorded pull requests',

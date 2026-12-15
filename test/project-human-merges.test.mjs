@@ -47,7 +47,7 @@ function stubForge({ autoMerge = { allow: true }, branches = {}, views = {}, con
       if (!view) throw notFound();
       if (typeof view === 'function') return view();
       const files = view.files.map((path) => ({ path, changeType: 'MODIFIED' }));
-      return { number: Number(ref), headRefOid: HEAD, baseRefName: view.base ?? 'main', baseRefOid: BASE, author: { login: 'adrian' }, url: `https://github.com/Acme/widgets/pull/${ref}`, files, changedFiles: files.length, reviewDecision: '', latestReviews: [], state: view.state ?? 'OPEN', headRefName: view.branch ?? BRANCH, isCrossRepository: view.fork === true };
+      return { number: Number(ref), headRefOid: HEAD, baseRefName: view.base ?? 'main', baseRefOid: BASE, author: { login: 'adrian' }, url: `https://github.com/Acme/widgets/pull/${ref}`, files, changedFiles: view.count ?? files.length, reviewDecision: '', latestReviews: [], state: view.state ?? 'OPEN', headRefName: view.branch ?? BRANCH, isCrossRepository: view.fork === true };
     },
   };
   return forge;
@@ -72,6 +72,12 @@ test('a resumed issue whose open pull request changes .aidrian/config.json is na
     'needs your merge: #12 changes ".aidrian/config.json", which auto-merge never merges',
     'needs your merge, maybe: ENG-3\'s text names ".aidrian.local.json", a policy file auto-merge never merges, so a pull request that changes it waits for your merge',
   ]);
+  // One of more files than any read ties to its commits is the Human's too, and no policy is read for it.
+  const many = stubForge({ views: { 14: { files: ['src/app.js'], count: 301 } } });
+  assert.deepEqual(lines(many, { resumed: [{ key: 'ENG-1', pr: 14 }], startable, texts: { 'ENG-1': texts['ENG-1'] } }), [
+    'needs your merge: #14: it changes 301 files, more than the 300 GitHub lists between two commits, so no read can tie the whole list to the commits judged, and the Human merges it',
+  ]);
+  assert.deepEqual(many.calls.map(([name]) => name), ['change']);
   // Each pull request is read in the pinned repository, with its state.
   assert.deepEqual(forge.calls.filter(([method]) => method === 'change').map(([, ref, fields, options]) => [ref, fields.endsWith(',state,headRefName,isCrossRepository'), options.repo]), [['12', true, 'github.com/Acme/widgets'], ['13', true, 'github.com/Acme/widgets']]);
 });

@@ -518,7 +518,10 @@ function readWaiver({ project, state, pr, head, named = false, repo = null, view
   const cap = capProblem(state, head);
   if (cap) return cannot(cap);
   if (late()) return unread;
-  const owes = signoffOwed({ state, head, trail: wholeTrail(reads, trail, { repo: home, host, number: pr }), policies, prefix, repo: home, pr });
+  // A list that cannot be judged is refused itself: the sign-offs it would fall back to may all be there already.
+  const listed = wholeTrail(reads, trail, { repo: home, host, number: pr });
+  if (listed.filesProblem) return cannot(listed.filesProblem);
+  const owes = signoffOwed({ state, head, trail: listed, policies, prefix, repo: home, pr });
   if (owes) return cannot(owes);
   // A session of a project run is held to the run's budget of waived merges (`memo.run`), its ledger read through the
   // main checkout and its config (`memo.home`, merge-review.mjs check), as the guard reads the run's pinned repository.

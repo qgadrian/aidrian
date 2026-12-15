@@ -13,14 +13,17 @@ export const CI_FOLDER = '.github/workflows';
 const SELF_HOSTED = 'self-hosted';
 
 // The events whose runs report checks on a pull request's head: a pull request's own, a push to its branch, and a merge
-// queue's. A workflow that runs on none of them, as on a release, a schedule, or a manual dispatch alone, gives no check
-// a merge waits on.
-const CHANGE_EVENTS = new Set(['pull_request', 'pull_request_target', 'push', 'merge_group']);
+// queue's; and a review or a deployment of it, whose checks GitHub counts too. A workflow that runs on none of them, as
+// on a release, a schedule, or a manual dispatch alone, gives no check a merge waits on.
+const CHANGE_EVENTS = new Set(['pull_request', 'pull_request_target', 'pull_request_review', 'push', 'merge_group', 'deployment', 'deployment_status']);
 
 const EXPRESSION = /\$\{\{/u;
 const EXPRESSIONS = /\$\{\{[\s\S]*?\}\}/gu;
 const JOB_KEY = /^([A-Za-z_][A-Za-z0-9_-]*)\s*:$/u;
-const ON_KEY = /^(?:on|"on"|'on')\s*:\s*(.*)$/u;
+const ON_KEY = /^on\s*:\s*(.*)$/u;
+const QUOTED_KEY = /^(["'])([A-Za-z0-9_-]+)\1\s*:/u;
+// `text` with the quotes of the key it starts with taken off, so `"runs-on": x` reads as `runs-on: x`.
+const bareKey = (text) => text.replace(QUOTED_KEY, '$2:');
 const escaped = (text) => text.replace(/[\\^$.*+?()[\]{}|]/gu, '\\$&');
 
 // Whether a quote at `text[i]` opens a quoted scalar: only at a scalar's start, after a key's colon, an item's dash, or a
@@ -105,7 +108,7 @@ function inlineLabels(value) {
     return labels.length ? labels : null;
   }
   if (value.startsWith('{') && value.endsWith('}')) {
-    const entry = flowItems(value.slice(1, -1)).map((item) => /^labels\s*:\s*(.*)$/su.exec(item)).find(Boolean);
+    const entry = flowItems(value.slice(1, -1)).map((item) => /^labels\s*:\s*(.*)$/su.exec(bareKey(item))).find(Boolean);
     return entry ? inlineLabels(entry[1].trim()) : null;
   }
   if (value.startsWith('[') || value.startsWith('{')) return null;
@@ -171,13 +174,26 @@ function jobLabels(children, own, at) {
   return blockLabels(below);
 }
 
-// The jobs of the workflow file `text`, each { id, name, labels, selfHosted, onChange }: `name` its `name`, or null with
-// none; `labels` what its `runs-on` names, or null when that holds an expression or no label; `selfHosted` whether those
+// Whether the `strategy` at `at` among a job's own lines `children`, at indent `own`, declares a matrix.
+function hasMatrix(children, own, at) {
+  if (at === -1) return false;
+  const inline = children[at].body.replace(/^strategy\s*:\s*/u, '');
+  if (inline) return flowItems((flowValue(inline, children.slice(at + 1)) ?? '').slice(1, -1)).some((item) => /^matrix\s*:/u.test(bareKey(item)));
+  const level = children[at + 1]?.indent;
+  for (const row of children.slice(at + 1)) {
+    if (row.indent <= own) return false;
+    if (row.indent === level && /^matrix\s*:/u.test(row.body)) return true;
+  }
+  return false;
+}
+
+// The jobs of the workflow file `text`, each { id, name, matrix, labels, selfHosted, onChange }: `name` its `name`, or
+// null with none; `matrix` whether it declares one; `labels` what its `runs-on` names, or null when that holds an expression or no label; `selfHosted` whether those
 // labels ask for a self-hosted runner; `onChange` whether the workflow runs on an event whose checks a pull request
 // waits on (CHANGE_EVENTS). A text with no top-level `jobs` has none.
 export function workflowJobs(text) {
   const rows = String(text ?? '').split(/\r?\n/u)
-    .map((raw) => ({ indent: /^ */u.exec(raw)[0].length, body: uncommented(raw.trim()) }))
+    .map((raw) => ({ indent: /^ */u.exec(raw)[0].length, body: bareKey(uncommented(raw.trim())) }))
     .filter((row) => row.body !== '' && !row.body.startsWith('#'));
   const onChange = triggers(rows).some((event) => CHANGE_EVENTS.has(event));
   const at = rows.findIndex((row) => row.indent === 0 && /^jobs\s*:$/u.test(row.body));
@@ -198,7 +214,7 @@ export function workflowJobs(text) {
     const named = key('name');
     const name = named === -1 ? null : scalar(children[named].body.replace(/^name\s*:\s*/u, '')) || null;
     const labels = jobLabels(children, own, key('runs-on'));
-    return { id, name, labels, selfHosted: Boolean(labels?.some((label) => label.toLowerCase() === SELF_HOSTED)), onChange };
+    return { id, name, matrix: hasMatrix(children, own, key('strategy')), labels, selfHosted: Boolean(labels?.some((label) => label.toLowerCase() === SELF_HOSTED)), onChange };
   });
 }
 
@@ -212,11 +228,11 @@ function mayContain(name, entry) {
   return new RegExp(`^${parts.map(escaped).join('[\\s\\S]*')}$`, 'u').test(entry);
 }
 
-// Whether a check whose name contains `entry` may come from the job `job` ({ id, name }): GitHub names a job's check by
+// Whether a check whose name contains `entry` may come from the job `job` ({ id, name, matrix }): GitHub names a job's check by
 // its `name`, and a job with none by its id, with a matrix its id and the matrix values in brackets.
 export function mayReport(job, entry) {
   if (typeof entry !== 'string' || entry === '') return false;
-  const names = job.name ? [job.name] : [job.id, `${job.id} (\${{ matrix }})`];
+  const names = job.name ? [job.name] : [job.id, ...(job.matrix ? [`${job.id} (\${{ matrix }})`] : [])];
   return names.some((name) => mayContain(name, entry));
 }
 

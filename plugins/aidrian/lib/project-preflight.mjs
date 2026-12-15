@@ -49,7 +49,7 @@ import { readRecordedDecision } from './project-decision-store.mjs';
 import { partialKeys, partialProblem, recordedTexts } from './project-issue-text.mjs';
 import { activeRuns, cutLine, landedLine, landedStates, mayStart, nextLines, pinnedRepository, planRun, readRun, readSnapshotInput, refNames, resumedIssues, resumedLine, resumedProblems, runPlace, runsFolder, SERIAL, splitLanded, teamsNote } from './project-run.mjs';
 import { landedPull, openPullHead } from './project-result.mjs';
-import { parallelOf, teamPolicy } from './project-run-gate.mjs';
+import { forgeHead, parallelOf, teamPolicy } from './project-run-gate.mjs';
 import { NO_TRUST_RECORD } from './project-recheck.mjs';
 import { setupPointer } from './project-setup-doc.mjs';
 import { accessProblem, commitProblem, guardedFolders, hostStartProblem, PROBE_BRANCH } from './project-start.mjs';
@@ -152,7 +152,10 @@ export function preflightCommand({ project, config, run = null, env = process.en
   check('reviewer', base.why ? `the base branch's config.json cannot be read (${base.why})` : NO_REVIEWER.has(reviewer) ? 'the base branch sets no github.reviewer, so no bot reviews an issue\'s pull request before an unattended merge' : null);
   forgeLines({ facade, repository, reviewer, lines, check, asks });
   // The required checks as the forge's default branch lists them, else as the base branch does.
-  const runners = runnerCheck({ root: project.root, tip: baseBranchTip(project.root), facade, repository, requiredChecks: read.problem ? base.config?.github?.requiredChecks : read.requiredChecks, env });
+  const tip = baseBranchTip(project.root);
+  const behind = repository ? behindNote(forgeHead(repository, facade), tip) : null;
+  const runners = behind ? { problem: null, notes: [behind], unchecked: [] }
+    : runnerCheck({ root: project.root, tip, facade, repository, requiredChecks: read.problem ? base.config?.github?.requiredChecks : read.requiredChecks, env });
   check('runners', runners.problem);
   lines.push(...[...runners.notes, ...runners.unchecked].map((each) => `note runners: ${each}`));
   // Read with the token the access check found, the one the issue sessions get, else with the forge CLI's own login.
@@ -167,6 +170,13 @@ export function preflightCommand({ project, config, run = null, env = process.en
   lines.push(...fullAutoLines({ base, policy: read, projectKey: projectId(project), env }));
   const blocked = lines.some((line) => line.startsWith('blocker ') || line.startsWith('retry '));
   return { exitCode: blocked ? 1 : 0, out: lines, err: blocked ? ['aidrian project preflight: fix each blocker line, wait out each retry line, then run it again'] : [] };
+}
+
+// Why the workflow files at the local base tip `tip` may not be the ones the forge runs, whose head of the default branch
+// is `head` (forgeHead), as a note, or null when they are: a start fetches that head first, and this check fetches nothing.
+function behindNote(head, tip) {
+  if (head.problem) return `${head.problem}, so the runners were not checked against its current workflow files; every start checks them`;
+  return head.sha === tip ? null : `the local copy of ${head.main} is not at the head the forge has, so the runners were not checked; run \`git fetch origin\`, then run the preflight again`;
 }
 
 // Why a commit in a clone made as an attempt's would fail, the start gate's own probe (project-start.mjs commitProblem),

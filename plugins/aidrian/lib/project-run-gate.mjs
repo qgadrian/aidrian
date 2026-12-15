@@ -1154,13 +1154,9 @@ function earlierEnded({ cap, store, earlier, env, spawn, state, run }) {
   return chainEnded({ cap, store, id: earlier.id, session: earlier.session, env, spawn, now: Date.now() });
 }
 
-// The commit issues are cut from and checked against: the head of the default branch, as the forge reports it at the
-// repository init pinned, `repository`, fetched into the default branch's remote-tracking ref under `env`. { tip, main },
-// `main` the default branch's name, or { problem }, with `transient` when the forge could not answer now, or git could
-// not fetch the head, as teamPolicy marks its own read: only a head that moved after a good fetch, and a local base ref
-// that names another commit, are refusals: the forge cannot say, the fetch fails, or a local base ref, which any session's git can move, names
-// another commit.
-export function forgeBase(project, repository, forge, env = process.env) {
+// The head of the default branch of `repository` as the forge reports it, { main, sha }, or { problem }, with `transient`
+// when the forge could not answer now.
+export function forgeHead(repository, forge) {
   const named = `${repository.owner}/${repository.name}`;
   let main;
   let sha;
@@ -1171,6 +1167,19 @@ export function forgeBase(project, repository, forge, env = process.env) {
     return { problem: `the forge cannot say which commit the default branch of ${repository.host}/${named} is at (${String(error.message).split('\n')[0]})`, transient: true };
   }
   if (typeof sha !== 'string' || !/^[0-9a-f]{40}$/u.test(sha)) return { problem: `the forge names no commit for the default branch of ${repository.host}/${named}` };
+  return { main, sha };
+}
+
+// The commit issues are cut from and checked against: the head of the default branch, as the forge reports it at the
+// repository init pinned, `repository`, fetched into the default branch's remote-tracking ref under `env`. { tip, main },
+// `main` the default branch's name, or { problem }, with `transient` when the forge could not answer now, or git could
+// not fetch the head, as teamPolicy marks its own read: only a head that moved after a good fetch, and a local base ref
+// that names another commit, are refusals: the forge cannot say, the fetch fails, or a local base ref, which any session's git can move, names
+// another commit.
+export function forgeBase(project, repository, forge, env = process.env) {
+  const head = forgeHead(repository, forge);
+  if (head.problem) return head;
+  const { main, sha } = head;
   const fetched = gateGit(['fetch', '--quiet', '--no-tags', 'origin', `+refs/heads/${main}:refs/remotes/origin/${main}`], project.root, { env });
   if (fetched.status !== 0) return { problem: `git could not fetch the default branch ${main} from origin (${String(fetched.stderr ?? '').trim().split('\n').at(-1) || `exit ${fetched.status}`})`, transient: true };
   const tracked = gateGit(['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${main}^{commit}`], project.root, { timeout: 30_000 }).stdout?.trim();

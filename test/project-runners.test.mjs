@@ -110,7 +110,9 @@ test('a job counts as required when a required check\'s name may come from it, a
   assert.equal(requiredJob({ id: 'check', name: 'Check' }, ['Check']), true);
   assert.equal(requiredJob({ id: 'check', name: 'Check (Node ${{ matrix.node }})' }, ['Check (Node 22)']), true, 'a matrix name filled in');
   assert.equal(requiredJob({ id: 'check', name: 'Check (Node ${{ matrix.node }})' }, ['Check']), true, 'a part of the name');
-  assert.equal(requiredJob({ id: 'test', name: null }, ['test (22)']), true, 'a nameless matrix job reports its id and its values');
+  assert.equal(requiredJob({ id: 'test', name: null, matrix: true }, ['test (22)']), true, 'a nameless matrix job reports its id and its values');
+  assert.equal(requiredJob({ id: 'test', name: null, matrix: false }, ['test (22)']), false, 'another job supplies the matrix check');
+  assert.equal(requiredJob({ id: 'test', name: null, matrix: false }, ['test']), true);
   assert.equal(requiredJob({ id: 'lint', name: 'Lint' }, ['Check']), false);
   assert.equal(requiredJob({ id: 'check', name: 'Check' }, []), false);
   // A name of expressions alone says no text the check can know, so it matches no entry rather than every one.
@@ -131,7 +133,7 @@ test('runnerRows reads GitHub\'s runner pages, and the adapter lists the reposit
 test('workflowJobs reads a workflow\'s triggers: only one that runs for a change a pull request waits on counts', () => {
   const job = '\njobs:\n  check:\n    name: Check\n    runs-on: [self-hosted, light]\n';
   const onChange = (on) => workflowJobs(`name: CI\n${on}${job}`)[0].onChange;
-  for (const on of ['on: pull_request', 'on: [push, pull_request]', '"on": merge_group', 'on: { pull_request_target: { types: [opened] } }', 'on:\n  pull_request:\n    branches: [main]\n  workflow_dispatch:', 'on:\n  - release\n  - push', 'on: [\n    release,\n    pull_request\n  ]']) {
+  for (const on of ['on: pull_request', 'on: [push, pull_request]', '"on": merge_group', 'on: { pull_request_target: { types: [opened] } }', 'on: { "pull_request": { types: [opened] } }', 'on: pull_request_review', 'on: [deployment]', 'on: deployment_status', 'on:\n  pull_request:\n    branches: [main]\n  workflow_dispatch:', 'on:\n  - release\n  - push', 'on: [\n    release,\n    pull_request\n  ]']) {
     assert.equal(onChange(on), true, on);
   }
   for (const on of ['on: release', 'on: [release, workflow_dispatch]', 'on:\n  schedule:\n    - cron: "0 3 * * *"\n  workflow_dispatch:', 'on:\n  release:\n    types: [published]', 'on: workflow_call', '']) {
@@ -159,6 +161,39 @@ jobs:
   assert.deepEqual([jobs.spread.name, jobs.spread.labels, jobs.spread.selfHosted], ['Don\'t ship', ['self-hosted', 'gpu'], true]);
   assert.deepEqual(jobs.spreadLabels.labels, ['self-hosted', 'arm64']);
   assert.equal(jobs.unclosed.labels, null, 'a collection no line closes names no label');
+});
+
+test('workflowJobs reads a quoted key as the same key unquoted, and says which job declares a matrix', () => {
+  const jobs = Object.fromEntries(workflowJobs(`'on': pull_request
+"jobs":
+  "build":
+    "name": Other
+    'runs-on': { "group": builders, "labels": [self-hosted, light] }
+  quotedLabels:
+    "runs-on":
+      "labels": [self-hosted, gpu]
+    "strategy":
+      fail-fast: false
+      "matrix":
+        node: [22, 24]
+  flow:
+    runs-on: self-hosted
+    strategy: { fail-fast: false, matrix: { node: [22] } }
+  expression:
+    runs-on: self-hosted
+    strategy:
+      matrix: \${{ fromJson(needs.plan.outputs.matrix) }}
+  none:
+    runs-on: self-hosted
+    strategy:
+      fail-fast: false
+    env:
+      matrix: no
+`).map((each) => [each.id, each]));
+  assert.deepEqual([jobs.build.name, jobs.build.labels, jobs.build.onChange], ['Other', ['self-hosted', 'light'], true]);
+  assert.equal(requiredJob(jobs.build, ['build']), false, 'its check is named Other');
+  assert.deepEqual(jobs.quotedLabels.labels, ['self-hosted', 'gpu']);
+  assert.deepEqual(Object.values(jobs).map((job) => [job.id, job.matrix]), [['build', false], ['quotedLabels', true], ['flow', true], ['expression', true], ['none', false]]);
 });
 
 // A repository whose base tip holds `workflows` in the CI folder, and its tip.
@@ -251,6 +286,10 @@ test('runnerCheck: with a pause, a stop reads the runners again and stops only o
   const unread = reads([runner('box-1', 'offline')], ghFailed('gh: Server Error (HTTP 502)\n'));
   assert.equal(unread.result.problem, null, 'one offline reading and a failed one never halt');
   assert.match(unread.result.notes[0], /^the forge could not list the repository's runners now \(gh: Server Error \(HTTP 502\)\), so whether a runner came back online for self-hosted,light, .*, which the first read found offline, was not checked/u);
+  const two = repository(t, { 'ci.yml': `${SELF_HOSTED}  gpu:\n    name: Check gpu\n    runs-on: [self-hosted, gpu]\n` });
+  const pools = [[runner('box-1', 'offline'), runner('gpu-1', 'online', ['self-hosted', 'gpu'])], [runner('box-1', 'online'), runner('gpu-1', 'offline', ['self-hosted', 'gpu'])]];
+  const swapped = runnerCheck({ ...two, repository: REPOSITORY, requiredChecks: ['Check'], pause: () => {}, facade: { runners: () => pools.shift() } });
+  assert.deepEqual(swapped, { problem: null, notes: [], unchecked: [] }, 'one pool back and another gone between the reads: each was offline once');
   const fine = reads([runner('box-1', 'online')]);
   assert.deepEqual([fine.waits, fine.n], [[], 1], 'no pause when nothing would stop');
 });
@@ -283,6 +322,12 @@ test('preflight blocks when no runner can serve a required job, naming the label
   const uncarried = fx.cmd(['preflight']).out;
   assert.ok(uncarried.includes('ok runners'), uncarried.join('\n'));
   assert.ok(uncarried.includes(`note runners: ${UNCARRIED}`), uncarried.join('\n'));
+  // Workflow files behind the forge's head may name runners CI no longer asks for: a note, and no runner read.
+  fx.forge.runners = () => ([runner('box-1', 'offline')]);
+  fx.forge.branchHead = () => 'f'.repeat(40);
+  const behind = fx.cmd(['preflight']).out;
+  assert.ok(behind.includes('ok runners'), behind.join('\n'));
+  assert.match(behind.find((each) => each.startsWith('note runners:')) ?? '', /the local copy of main is not at the head the forge has, .* run `git fetch origin`/u);
 });
 
 test('preflight asks after no runner for a required job GitHub hosts, nor for one of a release-only workflow', (t) => {

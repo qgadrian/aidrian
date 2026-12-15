@@ -257,7 +257,8 @@ test('the facade index gives shared code forgeFor and its helpers, and nothing o
   assert.deepEqual(facade.forgeReadFailure(failed('gh: Server Error (HTTP 502)')), { refused: false, reason: 'gh: Server Error (HTTP 502)' });
   assert.deepEqual(facade.forgeReadFailure(new Error('spawnSync gh ETIMEDOUT')), { refused: false, reason: 'spawnSync gh ETIMEDOUT' });
   // The forge's naming of a job's checks: a filled-in expression, and a job with no name reported by its id.
-  assert.equal(facade.forgeCiJobReports({ id: 'test', name: null }, 'test (22)'), true);
+  assert.equal(facade.forgeCiJobReports({ id: 'test', name: null, matrix: true }, 'test (22)'), true);
+  assert.equal(facade.forgeCiJobReports({ id: 'test', name: null, matrix: false }, 'test (22)'), false, 'a job with no matrix reports its id alone');
   assert.equal(facade.forgeCiJobReports({ id: 'test', name: '${{ matrix.name }}' }, 'build'), false);
   assert.equal(facade.forgeWorkflowFolders()[0], facade.forgeCiFolder(), 'one workflows folder');
   assert.deepEqual(['amy', 'amy-d2', 'A'.repeat(39)].filter(facade.isLogin).length, 3);

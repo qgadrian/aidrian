@@ -20,7 +20,7 @@ import { gateGit } from './git.mjs';
 // How long a start waits before it reads the runners a second time, once the first read would stop the run.
 export const REREAD_MS = 60_000;
 
-// Whether a required check may come from `job` ({ id, name }): a check counts as required when its name contains an
+// Whether a required check may come from `job` ({ id, name, matrix }): a check counts as required when its name contains an
 // entry of `requiredChecks` (pr-checks.mjs computeVerdict), by the forge's naming of a job's checks.
 export function requiredJob(job, requiredChecks) {
   return (requiredChecks ?? []).some((entry) => typeof entry === 'string' && entry !== '' && forgeCiJobReports(job, entry));
@@ -82,7 +82,7 @@ function offlineProblem({ need, carrying }) {
 // `tip`, through the forge facade `facade`: { problem, notes, unchecked }. `problem` names each label set whose runners
 // in the repository are all offline, or is null; `notes` says what a read that failed left unchecked; `unchecked` names
 // each label set no runner of the repository carries, which the preflight notes. With `pause`, a first reading that
-// would stop pauses REREAD_MS and reads the runners again, and stops only on what is still offline then.
+// would stop pauses REREAD_MS and reads the runners again, and stops only on a label set offline in both readings.
 export function runnerCheck({ root, tip, facade, repository, requiredChecks, env = process.env, pause = null }) {
   const clear = { problem: null, notes: [], unchecked: [] };
   const needs = repository ? selfHostedNeeds({ root, tip, requiredChecks, env }) : [];
@@ -97,14 +97,16 @@ export function runnerCheck({ root, tip, facade, repository, requiredChecks, env
     }
   };
   let answer = read();
+  let first = null;
   if (answer.error) return { ...clear, notes: [failedNote(answer.error, all)] };
   if (pause && answer.seen.offline.length) {
     pause(REREAD_MS);
-    const first = answer.seen.offline;
+    first = answer.seen.offline;
     answer = read();
     if (answer.error) return { ...clear, notes: [failedNote(answer.error, `whether a runner came back online for ${first.map((row) => asked(row.need)).join('; ')}, which the first read found offline,`)] };
   }
-  const { offline, uncarried } = answer.seen;
+  const { uncarried } = answer.seen;
+  const offline = answer.seen.offline.filter((row) => !first || first.some((each) => each.need === row.need));
   const unchecked = uncarried.map((need) => `no runner of the repository carries ${asked(need)}, so a runner outside the repository's list, as its organization's, may serve it, and whether one is online was not checked`);
   return { problem: offline.length ? offline.map(offlineProblem).join('; ') : null, notes: [], unchecked };
 }

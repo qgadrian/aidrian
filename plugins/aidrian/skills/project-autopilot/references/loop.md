@@ -29,7 +29,9 @@ named and go on from that output as step 2 says.
    - an `unverified:` or `note runners:` line is a note, not a refusal. So is an `offered`, `not taken`, or `kept` line: [existing-work.md](existing-work.md).
    - `paused until <time>`, exit 1: a usage limit paused the run. Not a refusal: step 1, whose `next` says so.
    - exit 0, `lifted the pause until <time>: <cause>`: the start ended the pause early and launched nothing. Then step 1.
-   - a line `halt <cause>`, exit 1: § Halt. A `recheck kept the halt:` line after it names what kept it.
+   - a line `halt no online runner for ...`, exit 1: § Halt, but this halt is not recorded, so nothing is there to
+     resume: the fix to tell the Human is to bring the runner online, then run this start again.
+   - any other line `halt <cause>`, exit 1: § Halt. A `recheck kept the halt:` line after it names what kept it.
    - exit 0, `recheck lifted the halt: <cause>; ok <checks>`: the start lifted the halt of this issue and launched
      nothing. Then step 1.
    - exit 75, `retry: <why>`: § Retry. A session that runs on after its issue settled gives this too: a wait.

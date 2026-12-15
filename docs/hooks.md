@@ -861,7 +861,7 @@ once rather than leave the merge to auto-merge or a merge queue; and a base that
 same GraphQL read (`isMergeQueueEnabled`): on one that does, `gh pr merge` asks GitHub to merge later, which it may
 still do after the head moves, so a base that requires one, or one the forge cannot tell, refuses.
 That read gives no old path of a renamed file: only when it lists one, the guard also reads the changed files, and then
-the head again, on the same clock, and judges the rename by both paths, as the [`paths` check](config.md#when-it-is-on)
+the head and the base again, on the same clock, and judges the rename by both paths, as the [`paths` check](config.md#when-it-is-on)
 does. For a pull request of a [project run](config.md#project-run)'s
 issue, the issue its mark names, or, for any other mark such as the driver's, the issue whose snapshot branch, or a branch any attempt of it recorded, is the
 pull request's head, the merge also keeps [`closes`](config.md#when-it-is-on): its title, body, and every commit

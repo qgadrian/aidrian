@@ -104,12 +104,12 @@ function teamForge(branches = { main: ALLOW }, { base = 'main', head = HEAD, vie
       calls.push(['reviewTrail', name, n, given?.host, given?.paths]);
       step();
       return {
-        head, base, mergeQueue, files: [renamed ? { path: renamed[1], changeType: 'RENAMED' } : { path: 'src/app.js', changeType: 'MODIFIED' }], filesTotal: 1, filesComplete: true, reviews: [], reviewsComplete: true, comments: bot === false ? [] : [card(bot === true ? head : bot)], commentsComplete: true,
+        head, base, baseOid: 'b'.repeat(40), mergeQueue, files: [renamed ? { path: renamed[1], changeType: 'RENAMED' } : { path: 'src/app.js', changeType: 'MODIFIED' }], filesTotal: 1, filesComplete: true, reviews: [], reviewsComplete: true, comments: bot === false ? [] : [card(bot === true ? head : bot)], commentsComplete: true,
         branches: { default: { name: 'main', pointer: null, config: text('main'), knowledge: null }, base: rest ? null : { name: base, pointer: null, config: text(base) } },
       };
     },
     changeFiles: (name, n, given) => (calls.push(['changeFiles', name, n, given?.host]), step(), [{ filename: renamed[1], status: 'renamed', previous_filename: renamed[0] }]),
-    pull: (name, n, given) => (calls.push(['pull', name, n, given?.host]), step(), { head: { sha: head } }),
+    pull: (name, n, given) => (calls.push(['pull', name, n, given?.host]), step(), { head: { sha: head }, base: { ref: base, sha: 'b'.repeat(40) } }),
     repository: (name, given) => (calls.push(['repository', name, given?.host]), step(), { default_branch: 'main' }),
     contents: (name, file, ref, given) => {
       calls.push(['contents', name, file, ref, given?.host]);

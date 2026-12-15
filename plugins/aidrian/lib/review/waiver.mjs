@@ -368,7 +368,7 @@ export function budgetedForge(make, deadline, now = Date.now) {
     // The head's compare with its base, and its git tree, which the policy-file lift reads (pr-auto-merge.mjs
     // headPolicyProblem).
     compare: call('compare', READ_TIMEOUT_MS), tree: call('tree', READ_TIMEOUT_MS),
-    // Every changed file with a rename's old path, and the head after it (pr-auto-merge.mjs wholeFiles), only when the
+    // Every changed file with a rename's old path, and the head and base after it (pr-auto-merge.mjs wholeFiles), only when the
     // review trail lists a rename. The list, which carries each file's patch, may take as long as a view.
     changeFiles: call('changeFiles', VIEW_TIMEOUT_MS), pull: call('pull', READ_TIMEOUT_MS),
     // The merge guard's trust read for a session no Human attends (merge-review.mjs), one GraphQL call, as long as a view.

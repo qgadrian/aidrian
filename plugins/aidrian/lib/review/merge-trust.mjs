@@ -144,19 +144,21 @@ export const recordedFlows = (state, head) => (isObject(state?.signoffable) && s
 
 // Why the Human's sign-offs do not cover a merge of `head`, or null: each of `flows` needs an entry of the store
 // (`signoffs`, readHumanSignoffs's answer) on exactly `head`. `reasons` says why the floor took a flow.
-export function signoffProblem({ flows, reasons = new Map(), signoffs, head }) {
-  if (signoffs.problem) return signoffs.problem;
-  for (const flow of [...flows].sort()) {
-    const entry = signoffs.flows[flow];
-    if (entry && entry.head === head.toLowerCase()) continue;
+export const signoffProblem = (args) => signoffProblems(args)[0] ?? null;
+
+// signoffProblem's sentence for every flow whose sign-off is missing (unsignedFlows), or the store's own one when it cannot
+// be read.
+export function signoffProblems({ flows, reasons = new Map(), signoffs, head }) {
+  if (signoffs.problem) return [signoffs.problem];
+  return unsignedFlows({ flows, signoffs, head }).map((flow) => {
     const why = reasons.get(flow) ? ` (${reasons.get(flow)})` : '';
     return `flow ${flow} needs the Human's sign-off on head ${head.slice(0, 7)}${why}, and this machine's sign-off store holds none for that head: only \`aidrian pr signoff\` in a session the Human attends records one`;
-  }
-  return null;
+  });
 }
 
-// Why the forge and the sign-off store do not let a merge no Human asks for go ahead, as { kind, why, flow? }, or null: the
-// bot's verdict first (`kind` "bot"), then the sign-offs ("signoff", with `flow`, the first flow whose sign-off is missing, and `unsigned`, every one). `trail` is the forge's reviewTrail, `reviewer` and
+// Why the forge and the sign-off store do not let a merge no Human asks for go ahead, as { kind, why, flow? }, or null:
+// the bot's verdict first (`kind` "bot"), then the sign-offs ("signoff", with `flow`, the first flow whose sign-off is
+// missing, `unsigned`, every one, and `whys`, the sentence of each). `trail` is the forge's reviewTrail, `reviewer` and
 // `configs` read from the forge, `files` and `complete` the changed files, `state` the review record, read only for the
 // flows it names.
 export function trustVerdict({ trail, head, reviewer, ...rest }) {
@@ -168,8 +170,8 @@ export function trustVerdict({ trail, head, reviewer, ...rest }) {
 export function signoffVerdict({ head, files, complete, configs, prefix, policyFiles = [], state, signoffs }) {
   const floor = flowsFloor({ files, complete, configs, prefix, policyFiles });
   const flows = new Set([...recordedFlows(state, head), ...floor.flows]);
-  const signoff = signoffProblem({ flows, reasons: floor.reasons, signoffs, head });
-  return signoff ? { kind: 'signoff', why: signoff, flow: unsignedFlow({ flows, signoffs, head }), unsigned: unsignedFlows({ flows, signoffs, head }) } : null;
+  const whys = signoffProblems({ flows, reasons: floor.reasons, signoffs, head });
+  return whys.length ? { kind: 'signoff', why: whys[0], whys, flow: unsignedFlow({ flows, signoffs, head }), unsigned: unsignedFlows({ flows, signoffs, head }) } : null;
 }
 
 // The flow signoffProblem names: the first of `flows`, sorted, the store holds no sign-off of on `head`, or null when no

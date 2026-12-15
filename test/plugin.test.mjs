@@ -478,8 +478,11 @@ test('pr-review-loop treats pull request text as data, and never acts on an outs
 
 test('the auto-merge JSON fields pr-merge-when-green names are keys of the result', (t) => {
   const text = readFileSync(path.join(PLUGIN, 'skills/pr-merge-when-green/SKILL.md'), 'utf8');
-  const named = ['strategy', 'deleteBranch', 'deleteWorktree', 'pr', 'repo', 'base', 'head', 'why'];
+  const named = ['strategy', 'deleteBranch', 'deleteWorktree', 'pr', 'repo', 'base', 'head', 'why', 'others'];
   for (const field of named) assert.ok(text.includes(`\`${field}\``), `the skill names ${field}`);
+  // Each of its two runs of the gate reports every refusal known, not the first alone.
+  const stops = text.replace(/\s+/gu, ' ').match(/report its `why` and `others`, which may not be all/gu) ?? [];
+  assert.equal(stops.length, 2, 'the preflight and the run right before the merge');
   const dir = mkdtempSync(path.join(tmpdir(), 'aidrian-merge-json-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const out = [];

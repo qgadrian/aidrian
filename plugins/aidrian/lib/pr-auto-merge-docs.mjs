@@ -190,6 +190,12 @@ function fileProblem(file, prefix, review, lists, loaded, pluginRepository) {
   return unlisted ? `it changes ${named}, which github.autoMerge.unreviewedPaths on ${unlisted[0]} does not list` : null;
 }
 
+// noneNeededProblem's first half, from the outcome alone: why its plan is not that of a change that needs no review, or null.
+export function planProblem({ reasons, depth }) {
+  if (!Array.isArray(reasons) || reasons.length !== 1 || reasons[0] !== ONLY_NON_BEHAVIOUR) return `its plan's reasons are not exactly ${JSON.stringify([ONLY_NON_BEHAVIOUR])}`;
+  return depth === 'none' ? null : 'its plan\'s depth is not `none`';
+}
+
 // Why a `none_needed` outcome on the head does not stand for a review, or null. `files` is the paths check's whole list
 // of changed files from the top of the repository, `prefix` the project's folder in it, `review` the default branch's
 // `review` group, `errors` that config's errors, `lists` each branch's `unreviewedPaths` as [[`<repo> <branch>`, list]],
@@ -197,9 +203,8 @@ function fileProblem(file, prefix, review, lists, loaded, pluginRepository) {
 // is what the start hook loads (startLoadProblem), and `tree` reads a folder of the head's tree (modeProblem); with
 // either missing, the route is off. `pluginRepository` guards the plugin repository's release script (pathProblem).
 export function noneNeededProblem(outcome, { files = null, prefix = '', review = null, errors = [], lists = null, listErrors = [], startDocs = null, tree = null, pluginRepository = false }) {
-  const { reasons } = outcome;
-  if (!Array.isArray(reasons) || reasons.length !== 1 || reasons[0] !== ONLY_NON_BEHAVIOUR) return `its plan's reasons are not exactly ${JSON.stringify([ONLY_NON_BEHAVIOUR])}`;
-  if (outcome.depth !== 'none') return 'its plan\'s depth is not `none`';
+  const plan = planProblem(outcome);
+  if (plan) return plan;
   if (!Array.isArray(files) || !Array.isArray(review?.ignore) || !Array.isArray(review?.nonBehaviour) || !Array.isArray(lists) || !lists.length) return 'the gate has no file list or no lists to sort it by';
   if (startDocs === null || typeof tree !== 'function') return 'the gate has not read what the start hook loads, or cannot read the head\'s tree';
   const unreadable = startUnreadable(startDocs);

@@ -103,7 +103,7 @@ import { configFromText, loadConfig, resolveAutoMerge, stateDirProblem, strictCo
 import { forgeFor, isTrustedCommenter } from './forges/index.mjs';
 import { knownPrefix, withGitFacts } from './git.mjs';
 import { indexedAlways } from './knowledge.mjs';
-import { entryKind, FILE_MODES, noneNeededProblem, RELEASE_SCRIPT, startLoadProblem, startUnreadable, treeLookup } from './pr-auto-merge-docs.mjs';
+import { entryKind, FILE_MODES, noneNeededProblem, planProblem, RELEASE_SCRIPT, startLoadProblem, startUnreadable, treeLookup } from './pr-auto-merge-docs.mjs';
 import { configPathIn, foldPath, isGuardedPath, isPluginRepository, isPolicyPath, knowledgeIn, strictConfigPathIn, mayFollowTeamDefault, PLUGIN_REPOSITORY_PATHS, trailPaths } from './project.mjs';
 import { hostOf } from './remotes.mjs';
 import { feedbackOwed } from './pr-product-feedback.mjs';
@@ -968,6 +968,9 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
   // check and for merge trust.
   let policyPassed = false;
   let trail = null;
+  // Why the review record refuses, null when it does not and undefined until it is judged, and each owed sign-off's sentence.
+  let reviewed;
+  let owedLines = null;
   // This machine's review record of the pull request, why it refuses, given the two reads that may take, the head's tree
   // and the body, and what its sign-offs are judged by.
   const recordOf = () => {
@@ -1019,7 +1022,8 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
       };
       let problem;
       try {
-        problem = changes ?? recordRefusal(state, headTree(forge, pr), accepts);
+        if (!changes) reviewed = recordRefusal(state, headTree(forge, pr), accepts);
+        problem = changes ?? reviewed;
       } catch (error) {
         return fail(error.message);
       }
@@ -1052,6 +1056,7 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
         else if (stand.kind === 'signoff') {
           [problem, owedSignoff] = [null, stand.why];
           const unsigned = stand.unsigned ?? [];
+          owedLines = stand.whys;
           signoff = { flow: unsigned[0] ?? null, signoffClass: signoffClassOf(policy, unsigned) };
         } else problem = `${problem}, and no judge's verdict lets it merge: ${stand.why}`;
       }
@@ -1098,7 +1103,10 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
         const verdict = queued ? { kind: 'queue', why: queued } : trustVerdict({ trail, reviewer: policy.github.reviewer, ...signoffArgs(state) });
         if (queued) [effective, reason, why] = [false, 'team', queued];
         else if (verdict) [effective, reason, why, trust] = [false, 'trust', verdict.why, verdict.kind];
-        if (verdict?.kind === 'signoff') signoff = { flow: verdict.flow, signoffClass: signoffClassOf(policy, verdict.unsigned ?? [verdict.flow]) };
+        if (verdict?.kind === 'signoff') {
+          signoff = { flow: verdict.flow, signoffClass: signoffClassOf(policy, verdict.unsigned ?? [verdict.flow]) };
+          owedLines = verdict.whys;
+        }
       }
     }
   }
@@ -1128,24 +1136,29 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
       }],
       ['review', () => changes],
       ['review', () => {
-        // Judged already, unless the gate stopped before it, or on the changes a reviewer requested. A judge's verdict may
-        // still lift a review at the round cap, and a `none_needed` one is judged by the whole file list.
+        // Judged already, unless the gate stopped before it, or on the changes a reviewer requested; an outsider's comment
+        // refuses before what was judged. A judge's verdict may still lift a review at the round cap, and past its plan a
+        // `none_needed` one is judged by the whole file list.
         if (!BEFORE_RECORD.has(reason) && why !== changes) return null;
         const state = recordOf();
         if (!from && waiverKind(state, pr.head) === 'round_cap' && !refusingBranches(policies, pr.base, 'unattendedWaiver').length) return null;
-        if (state?.outcome?.status === 'none_needed' && loaded === null) return null;
+        if (reviewed !== undefined) return reviewed;
+        const { status, head } = state?.outcome ?? {};
+        if (status === 'none_needed' && loaded === null && !owed(state).length && head === pr.head && !planProblem(state.outcome)) return null;
         const problem = recordRefusal(state, unread, unread);
         return asked ? null : problem;
       }],
       ['team', () => (trail && unattended() ? baseMovedProblem(trail, pr.base) ?? mergeQueueProblem(trail, pr.base) : null)],
       ['trust', () => (trail && unattended() ? botProblem(trail, pr.head, policy.github.reviewer) : null)],
-      ['trust', () => (trust !== 'signoff' && loaded !== null && unattended() ? signoffVerdict(signoffArgs())?.why : null)],
+      ['trust', () => owedLines ?? (loaded !== null && unattended() ? signoffVerdict(signoffArgs())?.whys : null)],
     ]),
   ]);
-  // The guarded paths only the lifts let through: each refused without them, a policy file only once its head's check passed.
+  // The guarded paths only the lifts let through: each refused without them, a policy file only once its head's check passed,
+  // and none from a list that is cut short or holds a rename with no old path read, which hides what it refuses.
+  const verified = typeof listed !== 'string' && listed.files.length === listed.changedFiles && !listed.files.some(isRename);
   const stopped = new Set(refused.map((each) => each.path));
   const unlifted = { ...rules, startDocs: typeof loaded === 'string' ? undefined : rules.startDocs };
-  const lifted = !includeGuarded || stray || prefix === null ? [] : judged
+  const lifted = !includeGuarded || !verified || stray || prefix === null ? [] : judged
     .filter((file) => !stopped.has(file.path) && (policyPassed || !isPolicyPath(file.path, policyFiles)) && pathsProblem({ files: [file], changedFiles: 1 }, prefix, unlifted))
     .map((file) => file.path);
 

@@ -54,7 +54,7 @@ import { forgeRepo, repoName } from '../review-gate.mjs';
 import { localRefSolo, viewSolo } from '../solo.mjs';
 import { bodyAcceptedHeld, isFindingId, noHigher, severityOf } from './findings.mjs';
 import { boundedReads, holdToBase } from './in-force.mjs';
-import { baseMovedProblem, botProblem, flowsFloor, readHumanSignoffs, recordedFlows, signoffProblem, unsignedFlows } from './merge-trust.mjs';
+import { baseMovedProblem, botProblem, flowsFloor, readHumanSignoffs, recordedFlows, signoffProblems, unsignedFlows } from './merge-trust.mjs';
 import { postContext, readReading } from './dispatch.mjs';
 import { heldWaiver } from './settled.mjs';
 import { heldMessage, mergePending, owed, publishState, readLocalState, readRecord, sameCommit, SHA_REF, writeLocalState } from './state.mjs';
@@ -220,18 +220,19 @@ export function capProblem(state, head) {
 // attended or not. `trail` is the forge's review trail, `policies` branchPolicies' answer.
 export const signoffOwed = (args) => owedSignoffs(args)?.why ?? null;
 
-// signoffOwed's answer with the flows it is for: { why, unsigned } or null, `unsigned` every flow, sorted, whose sign-off
-// is missing on `head`, every flow when the store cannot be read, and none when the record names no flows for that head.
+// signoffOwed's answer with the flows it is for: { why, whys, unsigned } or null, `whys` the sentence of each, and
+// `unsigned` every flow, sorted, whose sign-off is missing on `head`, every flow when the
+// store cannot be read, and none when the record names no flows for that head.
 export function owedSignoffs({ state, head, trail, policies, prefix, repo, pr, signoffs = null }) {
   if (!isObject(state?.signoffable) || typeof state.signoffable.head !== 'string' || !sameCommit(state.signoffable.head, head)) {
-    return { why: 'the record names no flows the Human signs off on this head, so whether a sign-off is owed cannot be told', unsigned: [] };
+    return { why: 'the record names no flows the Human signs off on this head, so whether a sign-off is owed cannot be told', whys: [], unsigned: [] };
   }
   const floor = flowsFloor({ files: Array.isArray(trail?.files) ? trail.files : [], complete: trail?.filesComplete === true, configs: [policies.policy, policies.basePolicy], prefix, policyFiles: policies.policyFiles });
   const human = Array.isArray(state.outcome?.cap?.human) ? state.outcome.cap.human.filter((flow) => typeof flow === 'string') : [];
   const flows = new Set([...recordedFlows(state, head), ...floor.flows, ...human]);
   const store = signoffs ?? readHumanSignoffs({ repo, pr });
-  const why = signoffProblem({ flows, reasons: floor.reasons, signoffs: store, head });
-  return why ? { why, unsigned: unsignedFlows({ flows, signoffs: store, head }) } : null;
+  const whys = signoffProblems({ flows, reasons: floor.reasons, signoffs: store, head });
+  return whys.length ? { why: whys[0], whys, unsigned: unsignedFlows({ flows, signoffs: store, head }) } : null;
 }
 
 // The most pull requests one project run merges on a judge's verdict; past it, the issue is parked for the Human.

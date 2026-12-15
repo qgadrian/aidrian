@@ -2212,13 +2212,27 @@ test('a refusal that only a further forge read could settle is never listed as k
   }), []);
   // A `none_needed` review is judged by the whole file list, which a team refusal never read.
   const team = { files: { 'acme/notes@main:.aidrian/config.json': configText({ ...TEAM, allow: false }) }, why: 'the team does not allow it (github.autoMerge.allow on acme/notes main)', view: modified('docs/a.md') };
-  assert.deepEqual(others((state) => finished(state, HEAD, 'none_needed'), team), []);
+  assert.deepEqual(others((state) => noneNeeded(state), team), []);
   assert.deepEqual(others((state) => finished(state, OLD), team), ['the last review covered 1234567, not head abcdef1']);
+  // What the record alone refuses needs no file list.
+  assert.deepEqual(others((state) => noneNeeded(state, OLD), team), ['the last review covered 1234567, not head abcdef1']);
+  assert.deepEqual(others((state) => (noneNeeded(state), state.pending.push({ kind: 'request', head: HEAD, at: CAP_AT, by: 'the Human' })), team), ['1 review entry is still owed']);
+  assert.deepEqual(others((state) => noneNeeded(state, HEAD, undefined, 'single'), team), ['the review of head abcdef1 is `none_needed`, and its plan\'s depth is not `none`, so the merge waits for the Human']);
   // Nor does the list read the head's tree, which says whether each file of such a review is a regular file.
   const switchedOff = repo(t, { local: 'off' });
   switchedOff.record((state) => noneNeeded(state));
   const modes = run(t, switchedOff, ['7', '--json'], listed(changing('README.md')));
   assert.deepEqual([json(modes).reason, json(modes).others, modes.calls.some(([name]) => name === 'tree')], ['local', [], false]);
+  // An outsider's comment is named before a review already judged: the list then holds that answer, with no second read.
+  const mallory = { comments: { issues: [{ user: { login: 'mallory' }, author_association: 'NONE' }] } };
+  r.record((state) => noneNeeded(state));
+  const judged = run(t, r, ['7', '--json'], listed(changing('README.md'), { ...mallory, modes: { 'README.md': '120000' } }));
+  assert.equal(json(judged).reason, 'outsider');
+  assert.deepEqual(json(judged).others.map((each) => each.why.replace(/^.*(?="README)/u, '')), ['"README.md", a symbolic link at the head, which a server or site builder may follow, so the merge waits for the Human']);
+  assert.equal(judged.calls.filter(([name]) => name === 'tree').length, 1);
+  // One at the round cap stays out: the gate asks no judge's verdict on a pull request an outsider commented on.
+  r.record(capped());
+  assert.deepEqual(json(run(t, r, ['7', '--json'], { ...mallory, ...config({ allow: true }) })).others, []);
 });
 
 test('the gate names the guarded paths only the config let through, on a pass and a refusal, and no path it refuses', (t) => {
@@ -2238,12 +2252,22 @@ test('the gate names the guarded paths only the config let through, on a pass an
   assert.deepEqual([refused.others.map(({ why }) => /"([^"]+)"/u.exec(why)?.[1]), refused.guardedPathsLetThrough], [['.aidrian.json'], ['AGENTS.md']]);
   const unknown = json(run(t, r, ['7', '--json'], onStack(both, 'AGENTS.md', { path: 'CLAUDE.md', changeType: 'SWAPPED' })));
   assert.deepEqual([unknown.reason, unknown.guardedPathsLetThrough], ['paths', ['AGENTS.md']], 'a guarded path refused for its change type');
+  // A path is named only from a whole list, each rename of it by both paths: one nothing read may hide a refused one.
+  const hidden = { ...onStack(both, { path: 'AGENTS.md', changeType: 'RENAMED' }, 'CLAUDE.md') };
+  const rest = (from) => ({ restFiles: [{ filename: 'AGENTS.md', status: 'renamed', previous_filename: from }, { filename: 'CLAUDE.md', status: 'modified' }] });
+  const through = (options) => {
+    const result = json(run(t, r, ['7', '--json'], { ...hidden, ...options }));
+    return [result.reason, result.guardedPathsLetThrough];
+  };
+  assert.deepEqual(through(rest('docs/a.md')), [null, ['AGENTS.md', 'CLAUDE.md']]);
+  assert.deepEqual(through(rest(undefined)), ['paths', undefined], 'no old path');
+  assert.deepEqual(through({ files: branches(LIFTED, { ...LIFTED, allow: false }) }), ['team', undefined], 'a rename the gate never read');
   // includePolicyFiles lets one through only once the head's own config passed.
   const policies = { ...LIFTED, includePolicyFiles: true };
   const open = { ...branches(policies, policies), [`acme/notes@${HEAD}:.aidrian/config.json`]: configText(policies) };
   const lifted = (options = {}) => json(run(t, r, ['7', '--json'], { ...onStack(open, 'AGENTS.md', '.aidrian/config.json'), ...options }));
-  const [through, behind] = [lifted(), lifted({ compare: { behind_by: 1 } })];
-  assert.deepEqual([through.reason, through.guardedPathsLetThrough], [null, ['AGENTS.md', '.aidrian/config.json']]);
+  const [passed, behind] = [lifted(), lifted({ compare: { behind_by: 1 } })];
+  assert.deepEqual([passed.reason, passed.guardedPathsLetThrough], [null, ['AGENTS.md', '.aidrian/config.json']]);
   assert.deepEqual([behind.reason, behind.guardedPathsLetThrough], ['paths', ['AGENTS.md']]);
   // With the lift on, knowledge the gate cannot read refuses nothing, and names no plain file as guarded.
   const broken = { ...both, 'acme/notes@main:.aidrian/knowledge': ['x.json'], 'acme/notes@main:.aidrian/knowledge/x.json': '{' };
@@ -2266,4 +2290,17 @@ test('in a session no Human attends, a refusal lists the sign-offs still owed, a
   assert.deepEqual(owing({ trail: { mergeQueue: true }, card: OLD }), ['team', null, ['trust: bot', 'trust: payments']]);
   assert.deepEqual(owing({}), ['trust', 'signoff', []], 'the refusal itself is listed once');
   assert.deepEqual(owing({ unattended: false, view: modified('src/pay/a.js', 'AGENTS.md') }), ['paths', null, []], 'an attended session owes none');
+  // Each flow without its sign-off is a line of its own, the one the refusal names only there.
+  const two = JSON.stringify({ ...JSON.parse(waiverConfig()), review: { flows: { ...flows, search: { ...flows.payments, files: ['src/search/**'] } } } });
+  const named = (files, options) => {
+    const { reason, why, others } = judged({ config: two, view: modified(...files), ...options });
+    return [reason, ...[why, ...others.map((each) => each.why)].map((each) => /^flow (\w+) needs the Human's sign-off/u.exec(each)?.[1] ?? null)];
+  };
+  const both = ['src/search/a.js', 'src/pay/a.js'];
+  assert.deepEqual(named([...both, 'AGENTS.md']), ['paths', null, 'payments', 'search']);
+  assert.deepEqual(named(both), ['trust', 'payments', 'search']);
+  // At the round cap the sign-offs come from the waiver's own check, the flow its last round left to the Human included.
+  r.record(capped(HEAD, {}, { human: ['refunds'] }));
+  const trail = { files: modified(...both).files, filesTotal: 2 };
+  assert.deepEqual(named(both, { trail, unattended: false }), ['trust', 'payments', 'refunds', 'search']);
 });

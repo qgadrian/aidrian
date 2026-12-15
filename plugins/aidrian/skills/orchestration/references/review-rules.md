@@ -95,6 +95,9 @@ Fix every finding a review identified; never leave one silently open. Do not go 
   but the table, not this list, decides each finding a review raised, a trivial contrived one included.
 - A gap a handoff names in its `risks` goes through `aidrian pr disposition` with its axes, like a review finding,
   instead of staying prose: a `fix_now` goes to its owner by the `orchestration` skill § 4.
+- When `knowledge/references/decisions.md` § Size it first calls for a count before a finding's fix, the count is evidence for `likelihood`,
+  in the vocabulary's own words, over a window long enough to have met the condition.
+  It never lowers a finding on security, money, lost data, or another person's data.
 - The table decides what blocks: a finding blocks while it is `fix_now`, whatever setup it needs,
   unless a body line accepts it (§ Disposition actions).
 - Each round's findings get one fix pass. Add no hardening, check, or config that no review found.

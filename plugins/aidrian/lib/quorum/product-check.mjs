@@ -7,19 +7,46 @@ import { MAX_PLAN_OBJECTIONS } from '../config.mjs';
 import { isDecisionId } from '../decisions.mjs';
 import { passing, refParts, shown } from './citations.mjs';
 import { checkDecideLedger, decideIdProblems, decideVerdictProblems, firstRulingEntries } from './decide-check.mjs';
-import { sameModelProblems, schemaProblems } from './ledger.mjs';
+import { sameModelProblems, saysText, schemaProblems } from './ledger.mjs';
 import { MAX_PRODUCT_POSITIONS, PRODUCT_CROSS_ID, PRODUCT_LEDGER_SCHEMA } from './product-schema.mjs';
 import { continueGap, rulingGap } from './route.mjs';
 
 // A product ledger as the decide rules see it: no rebuttal round, and no final ruling.
 const decideView = (ledger) => ({ ...ledger, rebuttals: [], final_ruling: null });
 
+// Why a count does not say what it found, as the end of a line, or null: it holds a result with its source, or why it was not run.
+function countGap(count) {
+  if (!count || (!saysText(count.result) && !saysText(count.not_run))) return 'holds neither a result nor why it was not run';
+  if (saysText(count.result) && saysText(count.not_run)) return 'holds both a result and why it was not run';
+  return saysText(count.result) && !saysText(count.source) ? 'holds a result with no source' : null;
+}
+
+// The counts a product ledger owes, as lines that stop the check. An open ledger says how often the problem happens before
+// anyone argues it, and a complete one, the state in which the Human is asked, has run or explained the count of each
+// flipping fact that real data could settle: one that does not say counts as one, as its brief tells the judge, on a ledger
+// with `sizing`. A ledger written before these fields has none of them, and once complete stays valid; one with `counts` owes a `sizing`.
+function countProblems({ status, sizing, counts, outcome }) {
+  const problems = [];
+  const older = status !== 'open' && sizing === undefined && counts === undefined;
+  const sized = older ? null : countGap(sizing);
+  if (sized) problems.push(`sizing ${sized}: before the debate, count how often this happens and to whom, or say why not`);
+  for (const [at, count] of (counts ?? []).entries()) {
+    const gap = countGap(count);
+    if (gap) problems.push(`counts[${at}] ${gap}: say what "${shown(count.question)}" found, or why it was not run`);
+  }
+  for (const [at, { fact, settles_from_data: countable, count }] of (outcome?.flips_if ?? []).entries()) {
+    const gap = count !== undefined || (status === 'complete' && (countable ?? sizing !== undefined)) ? countGap(count) : null;
+    if (gap) problems.push(`outcome.flips_if[${at}].count ${gap}: count "${shown(fact)}" in real data, or say why not, before the Human is asked`);
+  }
+  return problems;
+}
+
 // Why a product ledger does not fit, as lines that stop the check: the decide id rules on its positions, cases, and
 // ruling; at most three positions; griller points U1 to E5, each once, by the id's letter, against a position; a draft
 // for a position; an outcome only with a rule; a Human answer only to a ruling; and a provisional record only on a ledger
 // `route --ledger` could continue on, naming an id a marker can hold. A complete ledger has a
-// case per position, a ruling, and, on a rule, an outcome. Its ruling never stands without `human_answer`, so an
-// unanswered one is complete and deferred.
+// case per position, a ruling, and, on a rule, an outcome; countProblems says what it owes in counts. Its ruling never
+// stands without `human_answer`, so an unanswered one is complete and deferred.
 export function productProblems(ledger, maxLoops = MAX_PLAN_OBJECTIONS) {
   const problems = decideIdProblems({ ...decideView(ledger), cross: [], human_answer: null });
   if (ledger.positions.length > MAX_PRODUCT_POSITIONS) problems.push(`product mode holds at most ${MAX_PRODUCT_POSITIONS} positions, not ${ledger.positions.length}`);
@@ -45,6 +72,7 @@ export function productProblems(ledger, maxLoops = MAX_PLAN_OBJECTIONS) {
     if (gap) problems.push(`provisional: ${gap}`);
     if (!isDecisionId(ledger.provisional.marker)) problems.push(`provisional: marker ${JSON.stringify(ledger.provisional.marker)} is no decision marker's id`);
   }
+  problems.push(...countProblems(ledger));
   if (ledger.status === 'complete') {
     const cased = new Set(ledger.cases.map(({ position }) => position));
     for (const id of known) if (!cased.has(id)) problems.push(`position ${id} has no case in a complete ledger`);

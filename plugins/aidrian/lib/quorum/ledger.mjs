@@ -8,6 +8,9 @@ import { PRODUCT_LEDGER_SCHEMA } from './product-schema.mjs';
 // The ledger schema of each mode. A ledger with no `mode` is a plan-mode ledger under the rules it was written with.
 export const LEDGER_SCHEMAS = Object.freeze({ plan: LEDGER_SCHEMA, decide: DECIDE_LEDGER_SCHEMA, product: PRODUCT_LEDGER_SCHEMA });
 export const modeOf = (ledger) => (isObject(ledger) ? ledger.mode ?? 'plan' : 'plan');
+
+// Whether a ledger's field holds words: a blank one says nothing, to the check and the route alike.
+export const saysText = (value) => typeof value === 'string' && value.trim() !== '';
 // The schema a ledger is held to; a mode with no schema is held to the plan schema, whose `mode` enum refuses it.
 const schemaOf = (ledger) => {
   const mode = modeOf(ledger);

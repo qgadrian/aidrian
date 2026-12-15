@@ -1642,7 +1642,7 @@ Three commands read the group, so the skill text never parses this file:
 - `aidrian quorum roles plan` and `aidrian quorum roles decide` read the whole group, `maxObjections` included,
   and print that mode's roles, judge, and caps as one JSON line, which the coordinator follows. The decide caps are `3N + 2 + C` for each position count N
   from 2 to 4, where C counts the first N positions whose runner is Codex: 9, 12, and 16 with the defaults.
-  `aidrian quorum roles product` reads it too; a product run makes at most 10 dispatches, plus 6 per loop: 22 with the defaults.
+  `aidrian quorum roles product` reads it too; a product run makes at most 10 dispatches, plus 6 per loop: 22 with the defaults, and up to 2 counts of real data outside that cap.
 - `aidrian quorum route` reads `quorum.product.autoStart`, `approval`, and `maxAutoRuns` from the base branch:
   [Automatic product quorums](#automatic-product-quorums).
 
@@ -1748,8 +1748,9 @@ so the pull request's Decisions section and the `decision-review` skill both sho
 
 Before turning `autoStart` on:
 
-- **Cost.** One run makes at most 22 dispatches with the default `maxLoops`, plus one read-only `explorer` dispatch for the settle step.
-  At the default `maxAutoRuns` an unsupervised session can spend 69 dispatches this way.
+- **Cost.** One run makes at most 22 dispatches with the default `maxLoops`, plus up to 2 read-only counts of real data
+  and one read-only `explorer` dispatch for the settle step.
+  At the default `maxAutoRuns` an unsupervised session can spend 75 dispatches this way.
 - **Unreviewed choices.** `review-later` with auto-merge can ship a choice no person reviewed: the work continues on the recommendation,
   and the pull request can merge before the batch review reaches it.
 - **Different winners.** Winners have varied between runs: three blind runs on one question chose two different winners.
@@ -2725,7 +2726,10 @@ the base branch's tracker, with no server in `projectRun.mcpServers` named like 
 lists the servers the run rule maps to no tracker, each of which must be no tracker connection); auto-merge allowed on
 the forge's default branch with `github.requiredChecks` listed and this machine's switch on; `session.handoff.continue`
 set to `"background"`, since `"clear"` waits on a person; `github.reviewer`, with the bot seen on a recent
-pull request and an active CI workflow, read through the forge; and, through the forge too, read with the token the
+pull request and an active CI workflow, read through the forge; an online runner among the repository's own with each
+self-hosted label set that a job of a workflow that runs for a change, and that a required check may come from, asks
+for, which every start asks again and halts the run on (`runners`; a `note runners` line when the forge cannot list the
+runners, or no runner of the repository carries the labels, [CI runners](project-run-setup.md#ci-runners)); and, through the forge too, read with the token the
 issue sessions get where the host hands one, as every start reads them again before it launches a session (a rule or
 secret that does not hold halts the run there, and a read that fails retries the start), a rule on the default branch
 that asks the signed-in user, whose token an issue's session keeps, for a pull request, administrator or not, with no

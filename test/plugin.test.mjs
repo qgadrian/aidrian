@@ -14,6 +14,7 @@ import { pluginTags } from '../plugins/aidrian/lib/knowledge.mjs';
 import { choiceDecisions } from '../plugins/aidrian/lib/pr-product-feedback.mjs';
 import { runAutoMerge } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { projectAt } from '../plugins/aidrian/lib/project.mjs';
+import { MAX_QUOTE } from '../plugins/aidrian/lib/quorum/plan-schema.mjs';
 import { bannedPatterns } from '../scripts/banned-terms.mjs';
 import { CLAUDE_AGENTS, GROUPS, readAgents } from '../scripts/build.mjs';
 
@@ -957,7 +958,7 @@ test('product mode starts on the Human\'s word or the route\'s, and the Ruling r
   assert.doesNotMatch(text, /Start this mode only when the Human asks/);
   assert.match(text, /Write `ruling`, with its `class`, `reversible`, `docs`, `domain`, `severity`, and `reverts_by`, and `outcome`/, 'the route waits on any of them missing');
   const brief = text.slice(text.indexOf('## Ruling '));
-  assert.match(brief, /"flips_if": \[\{"fact", "how_to_settle", "settles_from_repo", "could_harden_undo"\}\]/);
+  assert.match(brief, /"flips_if": \[\{"fact", "how_to_settle", "settles_from_repo", "settles_from_data", "could_harden_undo"\}\]/);
   assert.match(brief, /`reversible` is one comma-separated string or a list of the four words/);
   assert.match(brief, /`domain` is <the decision's domain>/);
   assert.match(brief, /`severity` is the harm if it is wrong/);
@@ -1151,6 +1152,29 @@ test('a provisional ledger resumes at the first step not done, and the second lo
   assert.match(mode, /A complete ledger the core reuses with `provisional` set and `human_answer` `null` asks nothing while the route lets work continue: it resumes the continue path of `knowledge\/references\/decisions\.md` at the first step not yet done, and never reruns the writer when `provisional` already holds this marker\. When the route waits, that file's § After a ruling applies\./);
   assert.match(mode, /On a provisional one, the same line resumes that continue path while the route lets work continue, and otherwise follows § After a ruling\./);
   assert.match(flat(RULE_FILE), /Then, with or without a fact to settle, take the \[second look\]\(#second-look\)/);
+});
+
+test('how often a problem happens is counted before it is argued, by one rule the rest point to', () => {
+  const rule = flat(RULE_FILE);
+  const section = rule.slice(rule.indexOf('## Size it first'), rule.indexOf('## The order'));
+  for (const words of ['A small fix or an obvious defect needs no count', 'read-only, aggregate numbers, no personal data', 'Report a refused read; never reach the data another way',
+    'Work, an option, or a finding on security, money, lost data, or another person\'s data is never dropped or downgraded for being rare, a count of zero included',
+    'access rules and the person\'s own both hold', 'Never invent a number', 'before the Human is asked and before any build']) assert.ok(section.includes(words), words);
+  const pointer = /`knowledge\/references\/decisions\.md` § Size it first/;
+  for (const file of ['agents-src/coordination/orchestrator.md', 'agents-src/product-design/product-manager.md', 'agents-src/planning/architect.md',
+    'skills/quorum/modes/product.md', 'skills/orchestration/references/review-rules.md', 'skills/session-handoff/references/brief-reread.md']) {
+    assert.match(flat(`plugins/aidrian/${file}`), pointer, file);
+  }
+});
+
+test('a product debate keeps every count it ran, and Shape cites a line that already exists', () => {
+  const mode = flat('plugins/aidrian/skills/quorum/modes/product.md');
+  assert.match(mode, /Write its line now, as `<the count>` says: the Shape brief quotes it, and round 4 copies it unchanged into `## Count`/);
+  assert.doesNotMatch(mode.slice(mode.indexOf('## Shape '), mode.indexOf('## Grill ')), /<the `## Count` line>/);
+  const most = Number(/Cite it as a `plan` citation of `#Count`, quoting at most (\d+) characters of it, word for word/.exec(mode)?.[1]);
+  assert.ok(most > 0 && '😀'.repeat(most).length <= MAX_QUOTE, 'a quote that long passes the citation check, whatever its characters');
+  assert.match(mode, /Add each to the ledger's `counts` too, an entry with its `question` and the `result` and `source`, or `not_run`/);
+  assert.match(mode, /Its `## Count` holds `<the count>` and only what this Shape left out, never the earlier one's/);
 });
 
 test('a run the Human starts always asks, and only a run the route started continues provisionally', () => {

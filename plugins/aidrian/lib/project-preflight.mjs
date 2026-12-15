@@ -15,7 +15,10 @@
 // (lib/project-full-auto.mjs). A check whose input a failed one gives is still run where it can be, on what the base branch says alone,
 // so one pass names every blocker. Then what the run needs to finish with no one: the tracker's server among the
 // team's projectRun.mcpServers, each tracker server there mapped so the run rule can hold it, auto-merge on with
-// required checks, a handoff route for the driver, and, through the forge, the reviewer bot seen, CI workflows, a
+// required checks, a handoff route for the driver, and, through the forge, the reviewer bot seen, CI workflows, an
+// online runner among the repository's own with each self-hosted label set a required job asks for (lib/project-runners.mjs,
+// which every start asks again, and which a forge that cannot list the runners, or labels no runner of the repository
+// carries, turns into a note), a
 // default branch that asks the signed-in user for a pull request, admin or not, a tag rule that user cannot bypass that
 // stops any tag being created or moved, and no CI secret a workflow file that token may push could read, each unless the
 // team accepts it, since an issue's session keeps that user's token, read with that very token where the host hands
@@ -38,14 +41,15 @@ import { continueRoutes, detectHost, hostName, mergePermission } from './hosts/i
 import { isQuotaNotice } from './pr-await-review.mjs';
 import { branchPolicies } from './pr-auto-merge.mjs';
 import { isPluginRepository, mayFollowTeamDefault, projectId } from './project.mjs';
-import { recordedDecision } from './project-decision.mjs';
+import { recordedDecision, shellQuoted } from './project-decision.mjs';
 import { fullAutoLines } from './project-full-auto.mjs';
 import { holdLines } from './project-forge-holds.mjs';
+import { runnerCheck } from './project-runners.mjs';
 import { readRecordedDecision } from './project-decision-store.mjs';
 import { partialKeys, partialProblem, recordedTexts } from './project-issue-text.mjs';
 import { activeRuns, cutLine, landedLine, landedStates, mayStart, nextLines, pinnedRepository, planRun, readRun, readSnapshotInput, refNames, resumedIssues, resumedLine, resumedProblems, runPlace, runsFolder, SERIAL, splitLanded, teamsNote } from './project-run.mjs';
 import { landedPull, openPullHead } from './project-result.mjs';
-import { parallelOf, teamPolicy } from './project-run-gate.mjs';
+import { forgeHead, parallelOf, teamPolicy } from './project-run-gate.mjs';
 import { NO_TRUST_RECORD } from './project-recheck.mjs';
 import { setupPointer } from './project-setup-doc.mjs';
 import { accessProblem, commitProblem, guardedFolders, hostStartProblem, PROBE_BRANCH } from './project-start.mjs';
@@ -103,7 +107,8 @@ export function preflightCommand({ project, config, run = null, env = process.en
     check('instructions', ancestorProblem(path.join(runsFolder(place.state), 'attempts'), { project, tip: baseBranchTip(project.root), env }));
     check('commit', commitCheck({ state: place.state, run, main, env }));
   }
-  const base = baseBranchTip(project.root) ? baseBranchConfig(project, 'projectRun') : { why: 'git names no base branch commit' };
+  const tip = baseBranchTip(project.root);
+  const base = tip ? baseBranchConfig(project, 'projectRun', undefined, tip) : { why: 'git names no base branch commit' };
   const facade = forge ?? forgeFor(project.root);
   const read = repository ? teamPolicy(project, repository, facade) : { problem: 'the repository is unknown, so the forge\'s config cannot be read' };
   check('policy', read.problem ?? null);
@@ -147,6 +152,12 @@ export function preflightCommand({ project, config, run = null, env = process.en
   const reviewer = base.config?.github?.reviewer;
   check('reviewer', base.why ? `the base branch's config.json cannot be read (${base.why})` : NO_REVIEWER.has(reviewer) ? 'the base branch sets no github.reviewer, so no bot reviews an issue\'s pull request before an unattended merge' : null);
   forgeLines({ facade, repository, reviewer, lines, check, asks });
+  // The required checks and the workflow files, both of the commit `tip`, which must be the forge's head.
+  const behind = repository ? behindNote(forgeHead(repository, facade), tip) : null;
+  const runners = behind ? { problem: null, notes: [behind], unchecked: [] }
+    : runnerCheck({ root: project.root, tip, facade, repository, requiredChecks: base.config?.github?.requiredChecks, env });
+  check('runners', runners.problem);
+  lines.push(...[...runners.notes, ...runners.unchecked].map((each) => `note runners: ${each}`));
   // Read with the token the access check found, the one the issue sessions get, else with the forge CLI's own login.
   holdLines({ facade, repository, policy, token: access.token, lines, check, asks });
   if (tracker.adapter?.run?.labelRead) {
@@ -159,6 +170,13 @@ export function preflightCommand({ project, config, run = null, env = process.en
   lines.push(...fullAutoLines({ base, policy: read, projectKey: projectId(project), env }));
   const blocked = lines.some((line) => line.startsWith('blocker ') || line.startsWith('retry '));
   return { exitCode: blocked ? 1 : 0, out: lines, err: blocked ? ['aidrian project preflight: fix each blocker line, wait out each retry line, then run it again'] : [] };
+}
+
+// Why the workflow files at the local base tip `tip` may not be the ones the forge runs, whose head of the default branch
+// is `head` (forgeHead), as a note, or null when they are: a start fetches that head first, and this check fetches nothing.
+function behindNote(head, tip) {
+  if (head.problem) return `${head.problem}, so the runners were not checked against its current workflow files; every start checks them`;
+  return head.sha === tip ? null : `the local copy of ${head.main} is not at the head the forge has, so the runners were not checked; run \`git fetch origin ${shellQuoted(`+refs/heads/${head.main}:refs/remotes/origin/${head.main}`)}\` and \`git remote set-head origin -a\`, then run the preflight again`;
 }
 
 // Why a commit in a clone made as an attempt's would fail, the start gate's own probe (project-start.mjs commitProblem),

@@ -573,9 +573,10 @@ on what is there: the invariant is disputed again at the next step, which prints
 result that waits to run again counts as well, so its new answer can ask once more. Until that step, `--overrule`, its
 `--check`, and `--last` make the same comparison and refuse. `--overrule` and `--last` also refuse when another command
 wrote the record after they read it: they record nothing, in the sign-off store either, and ask to be run again, except
-in the milliseconds between that check and their own write, since records take no lock. An overrule or a dispute an older
-release wrote has no `answers`: it counts on its own head alone, whatever is recorded there. An empty list, or anything
-but a list, answers nothing.
+in the milliseconds between that check and their own write, since records take no lock, and except for a write to the
+old-name record file by a plugin from before records were kept per repository. An overrule or a dispute an older release
+wrote has no `answers`: it counts on its own head alone, whatever is recorded there. An empty list, or anything but a
+list, answers nothing.
 
 While a carried overrule stands, `--overrule` on the new head is refused, the judge's too: nothing is left to settle.
 A pass with a file list, as an agent's on the flow, keeps its verdict
@@ -2107,7 +2108,8 @@ A pass's list still holds each of its findings in full; a re-recorded list and a
   the old id holds both ids, one more open finding.
   A write with no other write since its read writes what it holds.
   No lock spans the read and the write, so a write landing between them is still lost; that window is one write, not a
-  step. Two writes that mint one id for different findings keep the first entry the writer holds.
+  step. Two writes that mint one id for different findings keep the first entry the writer holds. Of two results of one
+  pass recorded in the same millisecond, the writer keeps its own and the other is lost.
 
 ### The posted copy
 

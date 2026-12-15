@@ -254,6 +254,20 @@ test('an attest of a blocking finding after the review came back notes the outco
   assert.match(r.guard(r.first) ?? '', /Blocked/u, 'the merge guard refuses');
 });
 
+for (const key of ['overrulings', 'acceptances']) {
+  test(`a clean merge is reviewed, not carried, when the record holds one of the ${key}`, async (t) => {
+    const r = repo(t);
+    assert.equal((await r.step({ exec: recorder().exec })).status, 'received');
+    const state = readLocalState(r.project(), 7);
+    state[key] = [{ flow: 'booking', invariant: 'unspecified', head: r.first, by: 'Tester', reason: 'seen', at: new Date().toISOString() }];
+    writeLocalState(r.project(), state);
+    const merge = r.mergeMain({ 'src/lib.js': 'export const lib = 1;\n' });
+    const result = await r.step({ exec: recorder().exec });
+    assert.deepEqual([result.status, result.head, result.carried_from], ['received', merge, undefined]);
+    assert.ok(result.plan.reasons.includes('the record holds a ruling on an invariant: the merge from main carries no review'), JSON.stringify(result.plan.reasons));
+  });
+}
+
 test('a pass the plan left out, with a finding open, refuses no carry to a clean merge', async (t) => {
   const r = repo(t);
   assert.equal((await r.step({ exec: recorder().exec })).status, 'received');

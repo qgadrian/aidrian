@@ -26,10 +26,11 @@ named and go on from that output as step 2 says.
    - exit 0, `started <key> attempt <n> session <id>`: the issue runs in its own session. Set its started status once,
      as [tracker-writes.md](tracker-writes.md) § The started status says. Then step 1.
    - exit 0, `parked <key> unreconciled: ...`: nothing started; follow [existing-work.md](existing-work.md), then step 1.
-   - an `unverified:` line is a note, not a refusal. So is an `offered`, `not taken`, or `kept` line: [existing-work.md](existing-work.md).
+   - an `unverified:` or `note runners:` line is a note, not a refusal. So is an `offered`, `not taken`, or `kept` line: [existing-work.md](existing-work.md).
    - `paused until <time>`, exit 1: a usage limit paused the run. Not a refusal: step 1, whose `next` says so.
    - exit 0, `lifted the pause until <time>: <cause>`: the start ended the pause early and launched nothing. Then step 1.
-   - a line `halt <cause>`, exit 1: § Halt. A `recheck kept the halt:` line after it names what kept it.
+   - a line `halt no online runner for ...`, exit 1: § Halt, with step 4's `start` in place of `resume`.
+   - any other line `halt <cause>`, exit 1: § Halt. A `recheck kept the halt:` line after it names what kept it.
    - exit 0, `recheck lifted the halt: <cause>; ok <checks>`: the start lifted the halt of this issue and launched
      nothing. Then step 1.
    - exit 75, `retry: <why>`: § Retry. A session that runs on after its issue settled gives this too: a wait.
@@ -108,7 +109,9 @@ forge that could not answer, may pass then with no change.
    no wait ends it.
 3. `aidrian project summary <run>`.
 4. Tell the Human, in the final report: the cause on the `halt` line, the fix on stderr after `halt:`,
-   and `aidrian project resume <run>` for the Human to run once it is fixed. When the re-check's lines were only
+   and `aidrian project resume <run>` for the Human to run once it is fixed. A cause that begins `no online runner for`
+   is not recorded in the run, and `resume` refuses it: say instead that the run goes on with `aidrian project start <run> <key>`
+   once the runner is online. When the re-check's lines were only
    `retry` lines, say the forge could not answer, and that the next driver start of the run re-checks the halt. Name each session step 2 left running by
    its issue, its attempt, and the session id its `could not be stopped` line names, `a session of it, <id>, ...`,
    or, when that line names none, the id of its `started <key> attempt <n> session <id>` line: the Human stops it by

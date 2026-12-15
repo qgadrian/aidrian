@@ -146,37 +146,63 @@ export function agentOverrides(models, name, env) {
 // Built-in agents with no Agent tool, which no file defines. 625 runs of Explore, claude-code-guide, and web-fetch in
 // local transcripts made no Agent call; Plan, of which none was seen, is documented with Explore's tools.
 const NO_DISPATCH = new Set(['Explore', 'Plan', 'claude-code-guide', 'web-fetch']);
-// The Agent tool, or its older name, in a tool list without its specifiers: `Agent(worker)` names the whole tool, in
-// `disallowedTools` too (code.claude.com/docs/en/sub-agents, Available tools).
-const AGENT_TOOL = /(?<![\w-])(?:Agent|Task)(?![\w-])/u;
-// A quoted YAML scalar, kept, or a comment, dropped, as `scalar` reads them.
-const QUOTED_OR_COMMENT = /("(?:[^"\\\n]|\\.)*"|'(?:[^'\n]|'')*')|(?:^|[ \t])#[^\n]*/gmu;
 
-// Whether an agent of the type `type` has the Agent tool, as its definition's `tools` and `disallowedTools` say, each on
-// one line or as a YAML list below its key. The main session, and an agent no file here defines, count as having it.
+// The names in the tool list `key` of the frontmatter `block`, each without its specifier: `Agent(worker)` names the whole
+// tool, in `disallowedTools` too (code.claude.com/docs/en/sub-agents, Available tools). The list is on the key's line or
+// a YAML list below it; an empty set is no list, while `[]` is one. Read once, left to right: a YAML quote opens only at
+// an entry's start, a comment runs to the line's end, a parenthesis inside another nests, and an entry ends at a comma or
+// a blank outside every parenthesis, or at its line's end, so one left open takes no later line.
+function toolNames(block, key) {
+  const lines = block.split(/\r?\n/u);
+  const at = lines.findIndex((line) => line.startsWith(`${key}:`));
+  if (at < 0) return new Set();
+  const next = lines.findIndex((line, index) => index > at && /^[^\s#-]/u.test(line));
+  const text = lines.slice(at, next < 0 ? undefined : next).join('\n').slice(key.length + 1);
+  const names = new Set();
+  let [name, depth, quote] = ['', 0, null];
+  for (let i = 0; i < text.length; i += 1) {
+    const char = text[i];
+    if (quote === '"' && char === '\\') i += 1;
+    else if (quote === '\'' && char === quote && text[i + 1] === quote) i += 1;
+    else if (char === quote) quote = null;
+    else if (!quote && !depth && name === '' && (char === '"' || char === '\'')) quote = char;
+    else if (!quote && char === '#' && /^\s?$/u.test(text[i - 1] ?? '')) while (i + 1 < text.length && text[i + 1] !== '\n') i += 1;
+    else if (char === '(') depth += 1;
+    else if (char === ')') depth = Math.max(0, depth - 1);
+    else if ((char === '\n' && !quote) || (!depth && /[\s,[\]]/u.test(char))) {
+      names.add(char === '[' ? char : name);
+      [name, depth] = ['', 0];
+    } else if (!depth) name += char;
+  }
+  names.add(name).delete('');
+  return names;
+}
+
+// Whether an agent of the type `type` has the Agent tool, or its older name Task, as its definition's `tools` and
+// `disallowedTools` say. The main session, and an agent no file here defines, count as having it.
 function canDispatch(type, folders) {
   if (!type) return true;
   const text = definitionOf(type, type.startsWith(PREFIX) ? [] : folders());
   if (text === null) return !NO_DISPATCH.has(type);
-  const block = (/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u.exec(text)?.[1] ?? '')
-    .replace(QUOTED_OR_COMMENT, (_, quoted) => quoted ?? '').replace(/\n[ \t\r]*(?=\n)/gu, '');
-  const list = (key) => new RegExp(`^${key}:([^\\n]*(?:\\n(?:[ \\t]|-[ \\t])[^\\n]*)*)`, 'mu').exec(block)?.[1].replace(/\([^)\n]*\)/gu, '').trim() ?? '';
-  const tools = list('tools');
-  return !AGENT_TOOL.test(list('disallowedTools')) && (tools === '' || AGENT_TOOL.test(tools));
+  const block = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u.exec(text)?.[1] ?? '';
+  const holdsAgent = (names) => names.has('Agent') || names.has('Task');
+  const tools = toolNames(block, 'tools');
+  return !holdsAgent(toolNames(block, 'disallowedTools')) && (tools.size === 0 || holdsAgent(tools));
 }
 
 // What the Agent hook would add to the calls of the session or subagent that starts with the payload `input`, of the fields
 // its Agent tool takes (docs/providers/claude-code.md#models-and-effort): { agents, foreground }, `agents` as
 // [name, { model, effort }] and `foreground` whether a subagent's calls take `run_in_background: false`; null when the
-// hook adds nothing or the caller has no Agent tool. `folders()` gives a project agent's folders, asked only for one.
+// caller has no Agent tool, or the hook adds nothing and no earlier line may have named values (`again`). `folders()` gives
+// a project agent's folders, asked only for one.
 // `run_in_background` only with fork mode off (CLAUDE_CODE_FORK_SUBAGENT=0): with it on, the host drops the field from the
 // call, so the hook's rewrite of it is no change.
-export function agentCallValues({ input, env, folders, models, subagent }) {
+export function agentCallValues({ input, env, folders, models, subagent, again = false }) {
   const foreground = subagent && env.CLAUDE_CODE_FORK_SUBAGENT === '0' && agentCallTakes('run_in_background', env);
   const agents = Object.keys(models.claude.agents).map((name) => [name, agentOverrides(models, name, env)])
     .filter(([, values]) => Object.keys(values).length);
   const type = typeof input?.agent_type === 'string' ? input.agent_type : '';
-  return (foreground || agents.length) && canDispatch(type, folders) ? { agents, foreground } : null;
+  return (foreground || agents.length || again) && canDispatch(type, folders) ? { agents, foreground } : null;
 }
 
 // The effort the subagent of the SubagentStart payload `input` runs at, one of `efforts`, or null, the first of:

@@ -7,6 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 
+import { agentCallLine } from '../plugins/aidrian/lib/agent-models.mjs';
 import { snapshotPath } from '../plugins/aidrian/lib/gate-snapshot.mjs';
 import { GIT_TIMEOUT_MS } from '../plugins/aidrian/lib/git.mjs';
 import { DEFINITION_CAP, readDefinition, SCAN_BUDGET } from '../plugins/aidrian/lib/hosts/claude-code-agents.mjs';
@@ -150,7 +151,7 @@ async function callLines(t, models, { type, agents = {}, ...options } = {}) {
   const text = type === undefined ? stdout : JSON.parse(stdout).hookSpecificOutput.additionalContext;
   return text.split('\n').filter((line) => line.startsWith('Agent calls:'));
 }
-const SET = 'Agent calls: set these on the call, since the host may refuse one a hook fills in: ';
+const SET = 'Agent calls: set these, the whole list, on the call, since the host may refuse one a hook fills in: ';
 const FOR_AGENTS = 'for these `aidrian:` agents, unless the call needs another value: ';
 // explorer ships as sonnet at medium, critic as opus at high.
 const CHOSEN = { claude: { agents: { explorer: { model: 'haiku', effort: 'medium' }, critic: { model: 'opus', effort: 'high' }, integrator: { model: 'opus', effort: 'max' } } } };
@@ -181,22 +182,38 @@ test('no Agent calls line on a host whose agent tool takes no values: Codex, Ope
 
 test('a subagent without the Agent tool hears no Agent calls line, as its definition\'s tool lists say', async (t) => {
   const defined = (fields) => `---\nname: worker\n${fields}\n---\nWork.\n`;
-  const heard = async (fields) => (await callLines(t, CHOSEN, { type: 'worker', agents: { 'worker.md': defined(fields) } })).length;
+  assert.deepEqual(await callLines(t, CHOSEN, { type: 'worker', agents: { 'worker.md': defined('tools: Read, TaskStop') } }), [], 'a project agent');
+  // The rest ask the adapter, which the line above goes through, so no case starts git.
+  const dir = mkdtempSync(path.join(tmpdir(), 'aidrian-start-tools-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(path.join(dir, '.claude/agents'), { recursive: true });
+  const heard = (fields) => {
+    writeFileSync(path.join(dir, '.claude/agents/worker.md'), defined(fields));
+    return claudeCode.capabilities.agentCallValues({ input: { agent_type: 'worker' }, env: {}, checkouts: () => [dir], models: CHOSEN, subagent: true }) === null ? 0 : 1;
+  };
   assert.deepEqual(await callLines(t, CHOSEN, { type: 'aidrian:explorer' }), [], 'this plugin\'s own, which denies Agent');
   assert.deepEqual(await callLines(t, CHOSEN, { type: 'Explore' }), [], 'a built-in one');
-  assert.equal(await heard('description: Works.'), 1, 'no list: every tool');
-  assert.equal(await heard('tools: Read, Agent(helper)'), 1);
-  assert.equal(await heard('tools: Read, TaskStop'), 0);
-  assert.equal(await heard('tools:\n  - Read\n  - Agent\nmodel: opus'), 1, 'a YAML list');
-  assert.equal(await heard('tools:\n- Read\ndescription: Agent'), 0);
-  assert.equal(await heard('tools: [Read]\r\ndescription: Agent'), 0);
-  assert.equal(await heard('disallowedTools: Agent(Explore)'), 0, 'a specifier still removes the whole tool');
-  assert.equal(await heard('disallowedTools: Write # Agent is still allowed'), 1, 'a comment names no tool');
-  assert.equal(await heard('tools: Read # Agent is unavailable'), 0);
-  assert.equal(await heard('tools:\n  - Read # Agent comes next\n# a note\n\n  - "Agent" # here'), 1, 'comments and a blank line inside a list');
-  assert.equal(await heard('disallowedTools: ["Bash(echo # it)", Agent]'), 0, 'a quoted # is the entry\'s own');
-  assert.equal(await heard('tools: Bash(Agent *)'), 0, 'a specifier names no tool');
-  assert.equal(await heard('disallowedTools:\n  - Write\n  - Agent'), 0);
+  assert.equal(heard('description: Works.'), 1, 'no list: every tool');
+  assert.equal(heard('tools: Read, Agent(helper)'), 1);
+  assert.equal(heard('tools:\n  - Read\n  - Agent\nmodel: opus'), 1, 'a YAML list');
+  assert.equal(heard('tools:\n- Read\ndescription: Agent'), 0);
+  assert.equal(heard('tools: [Read]\r\ndescription: Agent'), 0);
+  assert.equal(heard('disallowedTools: Agent(Explore)'), 0, 'a specifier still removes the whole tool');
+  assert.equal(heard('disallowedTools: Write # Agent is still allowed'), 1, 'a comment names no tool');
+  assert.equal(heard('tools: Read # Agent is unavailable'), 0);
+  assert.equal(heard('tools:\n  - Read # Agent comes next\n# a note\n\n  - "Agent" # here'), 1, 'comments and a blank line inside a list');
+  assert.equal(heard('disallowedTools: ["Bash(echo # it)", Agent]'), 0, 'a quoted # is the entry\'s own');
+  assert.equal(heard('tools: Bash(Agent *)'), 0, 'a specifier names no tool');
+  assert.equal(heard('disallowedTools: \'Bash(echo "$(pwd)" Agent "x")\''), 1, 'a nested parenthesis stays in its specifier');
+  assert.equal(heard('tools: \'Bash(echo "$(pwd)", Agent, x)\''), 0);
+  assert.equal(heard('tools: "Bash(echo \\"$(pwd)\\" it\'s), Agent"'), 1, 'and the entry after it is read');
+  assert.equal(heard('tools:\n  - Bash(echo (\n  - Agent'), 1, 'one left open ends with its line');
+  assert.equal(heard('tools: []'), 0, 'an empty list names no tool');
+  // Near the largest definition read: a scan that starts again at each opening would not end in the hook's time.
+  assert.equal(heard(`disallowedTools: ${'('.repeat(65_000)}`), 1);
+  assert.equal(heard(`tools: Agent, ${'('.repeat(65_000)}`), 1);
+  assert.equal(heard(`tools: ${'\\\\"'.repeat(21_000)}`), 0);
+  assert.equal(heard('disallowedTools:\n  - Write\n  - Agent'), 0);
 });
 
 test('only a subagent hears run_in_background: false, and only where the host keeps the field, with fork mode off', async (t) => {
@@ -239,17 +256,27 @@ test('the Agent hook adds no field the Agent calls line left out because the hos
   }
 });
 
-test('after a compaction the Agent calls line prints again, with the config as it is then', async (t) => {
-  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-start-compact-')));
+test('a compaction, a resume, or a fork prints the Agent calls line again as the config is then, and drops an earlier one\'s values', async (t) => {
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-start-again-')));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   mkdirSync(path.join(dir, '.aidrian'));
-  const heard = async (source, model) => {
-    writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1, models: { claude: { agents: { explorer: { model } } } } }));
-    const { stdout } = await hook({ input: JSON.stringify({ cwd: dir, source }), CLAUDECODE: '1' });
-    return stdout.split('\n').filter((line) => line.startsWith('Agent calls:'));
+  const heard = async (source, model, options = {}) => {
+    const agents = model === undefined ? {} : { explorer: { model } };
+    writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1, models: { claude: { agents } } }));
+    const { stdout } = await hook({ input: JSON.stringify({ cwd: dir, source, agent_type: options.type }), CLAUDECODE: '1', ...options });
+    const text = stdout.startsWith('{') ? JSON.parse(stdout).hookSpecificOutput.additionalContext : stdout;
+    return text.split('\n').filter((line) => line.startsWith('Agent calls:'));
   };
-  assert.deepEqual(await heard('startup', 'haiku'), [`${SET}${FOR_AGENTS}explorer (model haiku).`]);
-  assert.deepEqual(await heard('compact', 'opus'), [`${SET}${FOR_AGENTS}explorer (model opus).`]);
+  const DROP = ['Agent calls: no values to set; drop any an earlier start line named.'];
+  for (const source of ['startup', 'clear']) assert.deepEqual(await heard(source), [], `${source}: no earlier line in the context`);
+  for (const source of ['compact', 'resume', 'fork']) assert.deepEqual(await heard(source), DROP, `${source}: the last override removed`);
+  assert.deepEqual(await heard('compact', 'haiku'), [`${SET}${FOR_AGENTS}explorer (model haiku).`]);
+  // What else decides the line asks for no session's start, so no case starts git.
+  const again = (host, model, type) => agentCallLine(host, { input: { agent_type: type }, env: {}, checkouts: () => [dir], models: { claude: { agents: { explorer: { model } } } }, again: true });
+  assert.equal(again(claudeCode, 'sonnet'), DROP[0], 'back to the agent\'s own value');
+  assert.equal(again(claudeCode, 'sonnet', 'aidrian:explorer'), null, 'a session run as an agent with no Agent tool');
+  assert.equal(again(codex, 'haiku'), null, 'Codex never had a line');
+  assert.deepEqual(await heard('resume', undefined, { type: 'general-purpose', args: ['--subagent'] }), [], 'a subagent: its payload never says it goes on');
   const { hooks } = JSON.parse(readFileSync(path.join(PLUGIN_DIR, 'hooks/hooks.json'), 'utf8'));
   const starts = hooks.SessionStart.filter((group) => group.hooks.some(({ command }) => command.includes('hook-session-start.mjs')));
   assert.deepEqual(starts.map(({ matcher }) => matcher), [undefined], 'no matcher: the hook runs on every source, a compaction too');

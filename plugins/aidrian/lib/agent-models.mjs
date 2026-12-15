@@ -2,7 +2,7 @@
 //   Claude Code: a PreToolUse hook rewrites the Agent tool call, whose `model` and `effort` win over the agent file's,
 //   and a start line names the values, so a session that passes them has its call run as written (agentCallLine).
 //   The hook reads the config at each call and the line at its print alone, so a session passes what its line named until
-//   the line prints again: at a compaction, a resume, or a new session.
+//   the line prints again, at a compaction or a resume, and a subagent until it ends.
 //   Codex: install-agents.mjs writes `model` and `model_reasoning_effort` into the role it installs into a project.
 // No dependencies: this file runs from the installed plugin.
 
@@ -20,17 +20,21 @@ export function agentCall(toolInput, models, env = {}) {
   return added.length ? { ...toolInput, ...Object.fromEntries(added) } : null;
 }
 
-// The start line that names what the Agent hook would add to this session's or subagent's calls, or null with nothing to
-// add or on a host that declares no `capabilities.agentCallValues`. The values come from the checked config, so each is a
-// name the host lists. `ask` is the capability's: { input, env, checkouts, models, subagent }.
+// The start line that names what the Agent hook would add to this session's or subagent's calls, as the whole list, so it
+// replaces one an earlier start printed; null on a host that declares no `capabilities.agentCallValues`. With nothing to
+// add it is null too, or, where the start keeps an earlier line in the context (`again`), a line that drops its values.
+// The values come from the checked config, so each is a name the host lists. `ask` is the capability's: { input, env,
+// checkouts, models, subagent, again }.
 export function agentCallLine(host, ask) {
-  const { agents, foreground } = host.capabilities.agentCallValues?.(ask) ?? {};
+  const given = host.capabilities.agentCallValues?.(ask);
+  if (!given) return null;
   const named = (values) => Object.entries(values).map(([field, value]) => `${field} ${value}`).join(', ');
   const parts = [
-    ...(foreground ? ['`run_in_background: false` on every call'] : []),
-    ...(agents?.length ? [`for these \`${PLUGIN}\` agents, unless the call needs another value: ${agents.map(([name, values]) => `${name} (${named(values)})`).join('; ')}`] : []),
+    ...(given.foreground ? ['`run_in_background: false` on every call'] : []),
+    ...(given.agents.length ? [`for these \`${PLUGIN}\` agents, unless the call needs another value: ${given.agents.map(([name, values]) => `${name} (${named(values)})`).join('; ')}`] : []),
   ];
-  return parts.length ? `Agent calls: set these on the call, since the host may refuse one a hook fills in: ${parts.join('; ')}.` : null;
+  if (!parts.length) return 'Agent calls: no values to set; drop any an earlier start line named.';
+  return `Agent calls: set these, the whole list, on the call, since the host may refuse one a hook fills in: ${parts.join('; ')}.`;
 }
 
 // A generated Codex role with the project's model and effort for its agent. scripts/build.mjs writes the lines this edits:

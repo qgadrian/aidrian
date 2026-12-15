@@ -90,7 +90,8 @@ At the start of every session and subagent, the hook prints:
   [Agent hook](#background-check) would add a value to a call: the [`models`](config.md#models) values that differ from
   the agent's own file, and, for a subagent with fork mode off, `run_in_background: false`. The session passes them on
   the call, since the host's auto mode refuses a call a hook changed after its review
-  ([Models and effort](providers/claude-code.md#models-and-effort)). Nothing prints when there is nothing to add;
+  ([Models and effort](providers/claude-code.md#models-and-effort)). Nothing prints when there is nothing to add, but for
+  a main session that compacted, was resumed, or is a fork, whose line then says to drop the values an earlier one named;
 - in the main session only, one `Format:` line: headers, quotes, and a few emoji in chat replies, never in commits,
   pull requests, docs, or code, which a subagent's report feeds, so a subagent does not get it;
 - in the main session only, while [`session.handoff.mode`](handoff.md#the-reminder) is `"auto"`, one `Handoff:` line:

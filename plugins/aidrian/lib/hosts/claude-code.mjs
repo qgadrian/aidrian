@@ -340,7 +340,7 @@ export default {
     judgeDispatch: true,
     // What the Agent hook would add to the caller's Agent calls, for the start line that names it: auto mode refuses a call a
     // hook changed after its review, and the session sends it again. docs/providers/claude-code.md#models-and-effort.
-    agentCallValues: ({ input, env, checkouts, models, subagent }) => agentCallValues({ input, env, models, subagent, folders: () => agentFolders(checkouts()) }),
+    agentCallValues: ({ input, env, checkouts, models, subagent, again }) => agentCallValues({ input, env, models, subagent, again, folders: () => agentFolders(checkouts()) }),
     // A background agent's report reaches the subagent that started it even after that subagent ended its turn: the host
     // starts it again with the report (SubagentStart fires, and the report arrives as a message), and tells the subagent's
     // own dispatcher it stopped only once it stops with no live background child. Seen on 2.1.3xx in each of the four

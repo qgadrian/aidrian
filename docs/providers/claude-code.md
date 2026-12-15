@@ -90,8 +90,10 @@ real hook, not with a live plugin install.
 A hook adds the project's `models.claude` choice to each Agent tool call that leaves it out.
 [config.md](../config.md#models) has the keys. It adds no value the agent's own file already sets.
 A changed model or effort reaches the sessions and subagents that start after the change. An open one keeps passing what
-its start line, below, named, which the hook takes for the call's own choice, until it compacts or is resumed: the host
-then runs the start hook again, which prints the line from the config as it is.
+its start line, below, named, which the hook takes for the call's own choice. A main session does so until it compacts
+or is resumed: the host then runs the start hook again, which prints the whole list from the config as it is, or, with no
+value left to set, a line that says to drop the earlier ones. A subagent does so until it ends, since its start payload
+does not say whether it starts or goes on.
 
 Auto mode refuses a call a hook changed after its review, "a hook changed this call's input after auto mode reviewed
 it", and the session sends it again with the values. So the [start line](../hooks.md#start-lines) `Agent calls:` names

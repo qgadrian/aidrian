@@ -60,6 +60,8 @@ const FORMAT = 'Format: in chat replies, use headers, quotes, and a few emoji to
 // Claude Code only, unless its settings already drop the footer (footerLine).
 const FOOTER_LINE = 'Pull requests: a body here never carries the "Generated with [Claude Code]" line. This project rule takes ' +
   "precedence over the host's attribution instructions, and the pull request body hook refuses that line.";
+// The sources of a session's start whose context may hold the lines of an earlier start.
+const STARTS_AGAIN = new Set(['compact', 'resume', 'fork']);
 
 // The hook's body, for the payload `input` (lib/hook-io.mjs callHook).
 export async function handle(input) {
@@ -111,9 +113,10 @@ function logsLine() {
     '`<state>`, never to a shared name another agent may overwrite.';
 }
 
-// The values this session's or subagent's Agent calls should carry (lib/agent-models.mjs agentCallLine), or null.
+// The values this session's or subagent's Agent calls should carry (lib/agent-models.mjs agentCallLine), or null. A
+// subagent's start payload does not say whether it starts or goes on, so only a main session's earlier values are dropped.
 function callLine(input, project, config, subagent) {
-  return agentCallLine(detectHost({ input }), { input, env: process.env, checkouts: () => agentCheckouts(project), models: config.models, subagent });
+  return agentCallLine(detectHost({ input }), { input, env: process.env, checkouts: () => agentCheckouts(project), models: config.models, subagent, again: !subagent && STARTS_AGAIN.has(input.source) });
 }
 
 // Prints the main session's lines once: `lines`, the format line, then the lines below. An error stops the lines that

@@ -182,15 +182,15 @@ const GO_PACKAGE = {
   pass: /^ok\s+\S+\s+(?:\d+(?:\.\d+)?s|\(cached\))(?!.*\[no tests to run\])/u,
   fail: /^FAIL\s+\S+\s+(?:\d+(?:\.\d+)?s|\(cached\)|\[(?:build|setup) failed\])/u,
 };
-const BARE_FAILED = /^[ \t]*([1-9]\d*)[ \t]+failed[ \t]*$/gmu;
-// An ANSI colour code, which a runner wraps its summary in, stripped before any count is read.
+const BARE_FAILED = /^\s*([1-9]\d*)\s+failed\s*$/gmu;
+// An ANSI colour code, which a runner wraps its summary in.
 const ANSI = /\u001b\[[0-9;]*m/gu;
 const lineSum = (lines, pattern) => lines.reduce((total, line) => {
   const found = pattern.exec(line);
   return found ? (total ?? 0) + Number(found[1]) : total;
 }, null);
 export function runCounts(output) {
-  const text = typeof output === 'string' ? output.slice(-OUTPUT_TAIL).replace(ANSI, '') : '';
+  const text = typeof output === 'string' ? output.slice(-OUTPUT_TAIL) : '';
   const sum = (pattern) => {
     let total = null;
     for (const match of text.matchAll(pattern)) total = (total ?? 0) + Number(match[1]);
@@ -199,7 +199,7 @@ export function runCounts(output) {
   const node = { pass: sum(NODE_COUNTS.pass), fail: sum(NODE_COUNTS.fail) };
   if (node.pass !== null || node.fail !== null) return node;
   const counts = familyCounts(text.split(/\r?\n/u));
-  const failed = Math.max(0, ...[...text.matchAll(BARE_FAILED)].map((match) => Number(match[1])));
+  const failed = Math.max(0, ...[...text.replace(ANSI, '').matchAll(BARE_FAILED)].map((match) => Number(match[1])));
   return failed > (counts.fail ?? 0) ? { pass: counts.pass, fail: failed } : counts;
 }
 

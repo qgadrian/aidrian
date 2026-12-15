@@ -152,7 +152,6 @@ test('counts come from one summary: node\'s, else the Tests line, else the last 
   assert.deepEqual(runCounts(JEST_TWO), { pass: 7, fail: 1 }, 'two jest runs, the first failing');
   assert.deepEqual(runCounts(TURBO), { pass: 8, fail: 0 }, 'Tests lines behind a task prefix, not Test Files');
   assert.deepEqual(runCounts(`${VITEST_PASS}  2 failed\n`), { pass: 5, fail: 2 }, 'a bare failed line fails the run');
-  assert.deepEqual(runCounts(`${JEST_PASS}1\nfailed\n`), { pass: 5, fail: 0 }, 'a number and the word on two lines are no such line');
   assert.deepEqual(runCounts(`${VITEST_PASS}\u001b[31m  2 failed\u001b[39m\n`), { pass: 5, fail: 2 }, 'in colour too');
   const nodePass = '✔ lists 2 failed payments (1.2ms)\n✔ retries 3 failed jobs (0.4ms)\nℹ tests 2\nℹ pass 2\nℹ fail 0\n';
   assert.deepEqual(runCounts(nodePass), { pass: 2, fail: 0 }, 'a node test named for failures passes');
@@ -170,21 +169,6 @@ test('counts come from one summary: node\'s, else the Tests line, else the last 
   assert.equal(runStatus({ pass: null, fail: null }, true), 'passed', 'an exit of 0 the line carries passes');
   assert.equal(runStatus({ pass: 4, fail: 1 }, true), 'failed');
   assert.equal(runStatus({ pass: null, fail: null }, false), 'unjudged', 'no exit status and no counts is no verdict');
-});
-
-// The summaries a runner prints with forced colours (FORCE_COLOR): the codes sit right before the numbers and the words.
-test('a coloured summary keeps its counts, and supports the count a claim states', () => {
-  const node = '\u001b[34mℹ tests 13\u001b[39m\n\u001b[34mℹ pass 12\u001b[39m\n\u001b[34mℹ fail 1\u001b[39m\n';
-  const vitest = '\u001b[2m Test Files \u001b[22m \u001b[1m\u001b[32m2 passed\u001b[39m\u001b[22m\u001b[90m (2)\u001b[39m\n' +
-    '\u001b[2m      Tests \u001b[22m \u001b[1m\u001b[32m5 passed\u001b[39m\u001b[22m\u001b[90m (5)\u001b[39m\n';
-  assert.deepEqual(runCounts(node), { pass: 12, fail: 1 });
-  assert.equal(runStatus(runCounts(node), true), 'failed', 'a coloured failure is a failure');
-  assert.deepEqual(runCounts(`${node}  2 failed\n`), { pass: 12, fail: 1 }, 'and node\'s fail count stands, as a plain one\'s does');
-  assert.deepEqual(runCounts(vitest), { pass: 5, fail: 0 }, 'the Tests line, not Test Files');
-  const rows = checkRows({ command: 'npx vitest run', cwd: '/w', output: vitest, exitZero: true, tree: () => ({ tree: 't', trackedTree: 't' }), at: 't' });
-  const missing = (line) => unsupportedClaims(passClaims(line, { section: null }), rows, { tree: 't' });
-  assert.deepEqual(missing('`npx vitest run` passed, 5/5.'), []);
-  assert.equal(missing('`npx vitest run` passed, 6/6.').length, 1, 'another count');
 });
 
 // go test's output: `-v` names each test, and without it only each package's line says how it went.

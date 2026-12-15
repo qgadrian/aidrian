@@ -2722,8 +2722,8 @@ pass, as a `-v` run whose tests were all skipped counts none; go lines that coun
 counts to a later family, and with none, the run counts 0 passes; any other line with "N passed" or
 "N failed", as pytest's and Playwright's; rspec's and mix's "12 examples, 0 failures". A family that names passes and
 no failure counts 0 failures. Unless node's runner counted, whose fail count stands, a line that is only "N failed"
-above 0, as Playwright's own `1 failed` line, makes the run failed; a test named
-"lists 2 failed payments" never does. The counts read the last 64 KB of the output, colours stripped. When Claude Code keeps a stdout too
+above 0, colours stripped, as Playwright's own `1 failed` line, makes the run failed; a test named
+"lists 2 failed payments" never does. The counts read the last 64 KB of the output. When Claude Code keeps a stdout too
 long for the payload in a file (`persistedOutputPath`), and sends only its head, the counts read the last 64 KB of that
 file, then the stderr. The file is read only when it is a regular file by `lstat`, never a symlink or a FIFO, in a
 `tool-results` folder whose real path is under the real path of Claude Code's projects folder (`CLAUDE_CONFIG_DIR`, else

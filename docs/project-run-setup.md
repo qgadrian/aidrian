@@ -349,8 +349,9 @@ runner of its organization or enterprise, so labels no runner of the repository 
 prints a `note runners` line for them, and a start says nothing. A `note runners` line also says when the forge does
 not show the runners to this user, since GitHub shows them only to a user who administers the repository, or could not
 answer now, on the first read or the second; such a start goes on. The preflight fetches nothing, so it prints that note,
-and checks no runner, when the local copy of the default branch is not at the forge's head: run `git fetch origin`,
-and `git remote set-head origin -a` in case the default branch changed, then the preflight again. A halt on an offline runner is not recorded in the run: start again, with no `resume`.
+and checks no runner, when the local copy of the default branch is not at the forge's head: run the two git
+commands it prints, which fetch that branch and point `origin/HEAD` at it, then the preflight again. A halt on an offline
+runner is not recorded in the run: start again, with no `resume`.
 
 What this check does not catch: an organization's or enterprise's runner that is offline; a repository runner that is
 offline while a runner outside the repository's list serves the same labels, which halts the run until the stale

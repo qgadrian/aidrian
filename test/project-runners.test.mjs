@@ -313,6 +313,10 @@ test('preflight blocks when no runner can serve a required job, naming the label
   assert.ok(line?.startsWith('blocker runners: no online runner for self-hosted,light, which "Check" in ci.yml asks for'), blocked.out.join('\n'));
   assert.match(line, /remove an offline runner the repository no longer uses \(setup: \S+#ci-runners\)$/u);
   assert.equal(blocked.exitCode, 1);
+  // The forge's branch may move on between the reads: the checks are those of the commit whose workflow files are read.
+  fx.serveConfig({ ...fx.committed, github: { ...fx.committed.github, requiredChecks: ['lint'] } });
+  assert.ok(fx.cmd(['preflight']).out.includes(line), 'the pinned commit\'s checks');
+  fx.serveConfig(fx.committed);
   fx.forge.runners = () => ([runner('box-1', 'online')]);
   const passed = fx.cmd(['preflight']).out;
   assert.ok(passed.includes('ok runners'), passed.join('\n'));
@@ -332,7 +336,7 @@ test('preflight blocks when no runner can serve a required job, naming the label
   fx.forge.branchHead = () => 'f'.repeat(40);
   const behind = fx.cmd(['preflight']).out;
   assert.ok(behind.includes('ok runners'), behind.join('\n'));
-  assert.match(behind.find((each) => each.startsWith('note runners:')) ?? '', /the local copy of main is not at the head the forge has, .* run `git fetch origin` and `git remote set-head origin -a`/u);
+  assert.match(behind.find((each) => each.startsWith('note runners:')) ?? '', /the local copy of main is not at the head the forge has, .* run `git fetch origin \+refs\/heads\/main:refs\/remotes\/origin\/main` and `git remote set-head origin -a`/u);
 });
 
 test('preflight asks after no runner for a required job GitHub hosts, nor for one of a release-only workflow', (t) => {
@@ -348,6 +352,7 @@ test('preflight asks after no runner for a required job GitHub hosts, nor for on
 
 test('a start halts with the setup pointer when the runner stays offline on a second read, starts nothing, and starts when it comes back', (t) => {
   const fx = runFixture(t, withCi());
+  fx.serveConfig({ ...fx.committed, github: { ...fx.committed.github, requiredChecks: ['lint'] } });
   fx.forge.runners = () => ([runner('box-1', 'offline')]);
   const waits = [];
   const halted = fx.cmd(['start', 'launch', 'ENG-1'], { pause: (ms) => waits.push(ms) });

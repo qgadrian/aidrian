@@ -176,7 +176,7 @@ export function preflightCommand({ project, config, run = null, env = process.en
 // is `head` (forgeHead), as a note, or null when they are: a start fetches that head first, and this check fetches nothing.
 function behindNote(head, tip) {
   if (head.problem) return `${head.problem}, so the runners were not checked against its current workflow files; every start checks them`;
-  return head.sha === tip ? null : `the local copy of ${head.main} is not at the head the forge has, so the runners were not checked; run \`git fetch origin\` and \`git remote set-head origin -a\`, then run the preflight again`;
+  return head.sha === tip ? null : `the local copy of ${head.main} is not at the head the forge has, so the runners were not checked; run \`git fetch origin +refs/heads/${head.main}:refs/remotes/origin/${head.main}\` and \`git remote set-head origin -a\`, then run the preflight again`;
 }
 
 // Why a commit in a clone made as an attempt's would fail, the start gate's own probe (project-start.mjs commitProblem),

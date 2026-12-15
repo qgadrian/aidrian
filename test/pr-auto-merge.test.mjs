@@ -62,7 +62,7 @@ const BASE_TIP = 'b'.repeat(40);
 // default branch, or a function standing in for `repository`; `user` is the login, or a function standing in for
 // `viewer`; `comments` holds the pull request's lists, `issues` (conversationComments), `reviews`, and `pulls` (reviewComments),
 // each a list or a function standing in for the call. `restFiles` is the paged file list `changeFiles` gives, or a
-// function standing in for it (by default a 404); `pullHead` is the head `pull` gives, or a function standing in for it.
+// function standing in for it (by default a 404); `pullHead` is the head `pull` gives beside the view's base, or a function standing in for it.
 // A `files` value that is a list of names is a folder: `contents` lists it. `modes` maps a path from the top of the
 // repository to its git mode at the head, over every file `files` holds there and every changed file of the view, each a
 // regular file unless named; `tree` reads a folder of that tree by its SHA, the head itself for the root, or is a function
@@ -140,7 +140,7 @@ function fakeForge({ files = { 'acme/notes@main:.aidrian/config.json': configTex
     },
     pull: (repo, n, { host } = {}) => {
       calls.push(['pull', repo, n, host]);
-      return typeof pullHead === 'function' ? pullHead() : { head: { sha: pullHead } };
+      return typeof pullHead === 'function' ? pullHead() : { head: { sha: pullHead }, base: { ref: described.baseRefName, sha: described.baseRefOid } };
     },
     conversationComments: list('conversationComments', 'issues'),
     reviews: list('reviews', 'reviews'),
@@ -1207,7 +1207,7 @@ test('past gh pr view`s 100 files, the paged list is read whole at the head the 
   assert.equal(run(t, r, ['7'], { view: { changedFiles: 1 }, restFiles: () => assert.fail('no list read') }).code, 0, 'a whole view reads no list');
 });
 
-test('a paged file list that is short, fails, holds a malformed entry, or was read after the head moved is off (paths)', (t) => {
+test('a paged file list that is short, fails, holds a malformed entry, or was read after the head or the base moved is off (paths)', (t) => {
   const r = repo(t);
   r.record((state) => finished(state));
   const off = (options) => {
@@ -1231,10 +1231,11 @@ test('a paged file list that is short, fails, holds a malformed entry, or was re
   assert.equal(off({ restFiles: restEntries([...NAMES.slice(1), 'src/extra.js']) }), 'the paged file list leaves out "src/file-000.js", which the view lists');
   assert.equal(off({ restFiles: restEntries(), pullHead: OLD }), 'the head moved from abcdef1 to 1234567 while gh listed its files');
   assert.equal(off({ restFiles: restEntries(), pullHead: () => ({}) }), 'the head moved from abcdef1 to none while gh listed its files');
+  assert.equal(off({ restFiles: restEntries(), pullHead: () => ({ head: { sha: HEAD }, base: { ref: 'release', sha: BASE_TIP } }) }), 'its base moved from main at bbbbbbb to release at bbbbbbb while gh listed its files');
   const headFailed = () => {
     throw Object.assign(new Error('Command failed: gh api'), { stderr: 'gh: Not Found (HTTP 404)\n' });
   };
-  assert.equal(off({ restFiles: restEntries(), pullHead: headFailed }), 'could not read the head of #7 again with gh (gh: Not Found (HTTP 404))');
+  assert.equal(off({ restFiles: restEntries(), pullHead: headFailed }), 'could not read the head and base of #7 again with gh (gh: Not Found (HTTP 404))');
 });
 
 test('a pull request whose files or reviews gh does not describe exits 3', (t) => {
@@ -1937,7 +1938,7 @@ function waived(t, r, { config = waiverConfig(), card = HEAD, run = undefined, u
   forge.reviewTrail = (repoName, n, { host, paths } = {}) => {
     calls.push(['reviewTrail', repoName, n, host, paths]);
     return {
-      viewer: 'adrian', head, base: 'main', author: 'adrian', draft: false, mergeQueue: false, reviewDecision: '', latestReviews: [],
+      viewer: 'adrian', head, base: 'main', baseOid: BASE_TIP, author: 'adrian', draft: false, mergeQueue: false, reviewDecision: '', latestReviews: [],
       checks: { head, rows: [{ name: 'e2e', state: 'SUCCESS' }], complete: true }, files: [{ path: 'src/app.js', changeType: 'MODIFIED' }], filesTotal: 1, filesComplete: true,
       reviews: [], reviewsComplete: true, comments: card === null ? [] : [botCard(card)], commentsComplete: true,
       closingIssues: live.closingIssues, closingIssuesComplete: true, title: closing?.title ?? 'feat: export', body: closing?.body ?? '',

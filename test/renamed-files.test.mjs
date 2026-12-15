@@ -21,14 +21,18 @@ const FAILED = () => {
 // A test whose repository never changes after its first judge, so each git fact of it is read once for all of them.
 const judging = (name, body) => test(name, (t) => withGitFacts(() => body(t)));
 
+// The base the view and the trail give, as GitHub's REST pull request does: its branch, and the commit GitHub compares from.
+const BASE = { ref: 'main', sha: 'b'.repeat(40) };
+const PULL = () => ({ head: { sha: HEAD }, base: BASE });
+
 // What GitHub's REST files route gives for `from` renamed to `to`.
 const renamed = (from, to) => ({ filename: to, status: 'renamed', previous_filename: from });
 
 // The answers of the gate and of the merge guard, for a session no Human attends, on a pull request that renames each
 // [old path, new path] of `renames`, under the team's `config` on GitHub: { gate, guard, calls }, `gate` the --json object
-// and `guard` the deny reason or null. `rest` stands in for the paged file list, `head` for the head read after it, and
+// and `guard` the deny reason or null. `rest` stands in for the paged file list, `head` and `base` for the ones read after it, and
 // `always` names the docs the start hook loads. `clock` is the guard's, which each forge call moves on by `tick`.
-function judge(t, r, renames, { text = r.text, rest = renames.map(([from, to]) => renamed(from, to)), head = HEAD, always = [], clock = null, tick = 0 } = {}) {
+function judge(t, r, renames, { text = r.text, rest = renames.map(([from, to]) => renamed(from, to)), head = HEAD, base = BASE, always = [], clock = null, tick = 0 } = {}) {
   const files = renames.map(([, to]) => ({ path: to, changeType: 'RENAMED' }));
   const index = JSON.stringify({ dir: 'docs', always: always.map((doc) => doc.replace('docs/', '')), docs: {} });
   const knowledge = always.length ? [{ name: 'rules.json', type: 'blob', text: index }] : null;
@@ -51,7 +55,7 @@ function judge(t, r, renames, { text = r.text, rest = renames.map(([from, to]) =
     change: seam('change', () => ({ ...change(), files, changedFiles: files.length })),
     contents: seam('contents', listing),
     changeFiles: seam('changeFiles', () => (typeof rest === 'function' ? rest() : rest)),
-    pull: seam('pull', () => (typeof head === 'function' ? head() : { head: { sha: head } })),
+    pull: seam('pull', () => ({ head: { sha: head }, base })),
     reviewTrail: seam('reviewTrail', () => trail),
   });
   const out = [];
@@ -106,12 +110,12 @@ judging('a file renamed out of, or into, a guarded, policy, or start-document pa
   bothRefuse(judge(t, r, [['docs/new.json', '.aidrian.json']], open), pointer, 'a file renamed to the pointer file');
 });
 
-judging('a rename whose old path cannot be told, or whose two lists or heads disagree, keeps the merge off in the gate and the guard alike', (t) => {
+judging('a rename whose old path cannot be told, or whose two lists, heads, or bases disagree, keeps the merge off in the gate and the guard alike', (t) => {
   const r = repo(t);
   r.record(forged());
   // Each case by the one read both make; three of them through the gate and the guard.
-  const view = { repo: 'acme/notes', host: 'github.com', number: 7, head: HEAD, files: [{ path: 'src/b.js', changeType: 'RENAMED' }], changedFiles: 1 };
-  const read = (rest, head = () => ({ head: { sha: HEAD } })) => wholeFiles({ changeFiles: typeof rest === 'function' ? rest : () => rest, pull: head }, view);
+  const view = { repo: 'acme/notes', host: 'github.com', number: 7, head: HEAD, base: BASE.ref, baseOid: BASE.sha, files: [{ path: 'src/b.js', changeType: 'RENAMED' }], changedFiles: 1 };
+  const read = (rest, head = PULL) => wholeFiles({ changeFiles: typeof rest === 'function' ? rest : () => rest, pull: head }, view);
   const none = 'gh lists "src/b.js" as renamed, and gives no path it was renamed from';
   for (const previous of [undefined, null, '', 5, 'src/b.js']) assert.equal(read([renamed(previous, 'src/b.js')]), none, `previous_filename ${JSON.stringify(previous)}`);
   assert.equal(read([{ filename: 'src/b.js', status: 'added' }]), 'the paged file list and the view disagree on whether "src/b.js" is renamed', 'added in one list');
@@ -119,16 +123,25 @@ judging('a rename whose old path cannot be told, or whose two lists or heads dis
   assert.equal(read([renamed('src/a.js', 'src/b.js'), { filename: 'AGENTS.md', status: 'modified' }]), 'gh listed 2 of its 1 changed files, and GitHub lists at most 3000', 'a file more');
   assert.equal(read([]), 'gh listed 0 of its 1 changed files, and GitHub lists at most 3000', 'a file less');
   assert.equal(read(FAILED), 'could not read the 1 changed files of #7 with gh (gh: Bad Gateway (HTTP 502))', 'a failed list');
-  assert.equal(read([renamed('src/a.js', 'src/b.js')], FAILED), 'could not read the head of #7 again with gh (gh: Bad Gateway (HTTP 502))', 'a failed head read');
+  assert.equal(read([renamed('src/a.js', 'src/b.js')], FAILED), 'could not read the head and base of #7 again with gh (gh: Bad Gateway (HTTP 502))', 'a failed head read');
+  // The same head over another base is another comparison, whose rename may have another source (GitHub's list names neither).
+  const based = (base) => read([renamed('src/a.js', 'src/b.js')], () => ({ head: { sha: HEAD }, base }));
+  const moved = (to) => `its base moved from main at bbbbbbb to ${to} while gh listed its files`;
+  assert.equal(typeof based(BASE), 'object');
+  assert.equal(based({ ...BASE, sha: 'c'.repeat(40) }), moved('main at ccccccc'), 'another base commit');
+  assert.equal(based({ ...BASE, ref: 'release' }), moved('release at bbbbbbb'), 'another base branch at the same commit');
+  assert.equal(based(undefined), moved('none at none'), 'no base');
+  assert.equal(wholeFiles({ changeFiles: () => [renamed('src/a.js', 'src/b.js')], pull: () => ({ head: { sha: HEAD }, base: { ref: 'main', sha: null } }) }, { ...view, baseOid: null }), 'its base moved from main at none to main at none while gh listed its files', 'a view that gave no base commit');
   const pair = [['src/a.js', 'src/b.js']];
   // Under every lift too: what is hidden may be a path no lift covers.
   const open = { text: JSON.stringify(configOf({ github: { ...CHECKS, autoMerge: { ...LIFTED, includePolicyFiles: true } } })) };
   bothRefuse(judge(t, r, pair, { ...open, rest: [renamed(undefined, 'src/b.js')] }), none, 'no old path, under both lifts');
   bothRefuse(judge(t, r, pair, { rest: [{ filename: 'src/b.js', status: 'added' }] }), 'the paged file list and the view disagree on whether "src/b.js" is renamed', 'two lists that disagree');
   bothRefuse(judge(t, r, pair, { head: OLD }), 'the head moved from abcdef1 to 1234567 while gh listed its files', 'a push between the reads');
+  bothRefuse(judge(t, r, pair, { base: { ref: 'release', sha: 'c'.repeat(40) } }), moved('release at ccccccc'), 'a retarget between the reads');
   // A view that gives a file as no rename, where the paged list, read since the view is short, gives one.
   const short = { ...view, files: [{ path: 'src/b.js', changeType: 'ADDED' }], changedFiles: 2 };
-  const longer = { changeFiles: () => [renamed('AGENTS.md', 'src/b.js'), { filename: 'src/c.js', status: 'modified' }], pull: () => ({ head: { sha: HEAD } }) };
+  const longer = { changeFiles: () => [renamed('AGENTS.md', 'src/b.js'), { filename: 'src/c.js', status: 'modified' }], pull: PULL };
   assert.equal(wholeFiles(longer, short), 'the paged file list and the view disagree on whether "src/b.js" is renamed');
 });
 
@@ -151,18 +164,23 @@ judging('the old path is read only when a rename is listed, and the guard reads 
   const late = judge(t, r, [['src/a.js', 'src/b.js']], { clock: { now: 0 }, tick: 2100 });
   assert.deepEqual(late.calls.guard, ['reviewTrail', 'changeFiles']);
   assert.deepEqual(late.options.map(({ timeoutMs }) => timeoutMs), [3000, 1900]);
-  assert.match(late.guard ?? '', /but could not read the head of #7 again with gh \(no time left in the hook to read pull\)/u);
+  assert.match(late.guard ?? '', /but could not read the head and base of #7 again with gh \(no time left in the hook to read pull\)/u);
 });
 
-judging('a rename asks the sign-off of the flow either path belongs to, and of a flow whose test it moves away, and of no other', (t) => {
+judging('a rename asks the sign-off of the flow either path belongs to, and of a flow whose test it moves away, and product feedback for either path, and no other', (t) => {
   const search = { files: ['src/search/**'], tests: ['test/search/**'], invariants: [{ id: 's1', text: 'a search never writes' }] };
-  const r = repo(t, configOf({ review: { flows: { payments: PAYMENTS, search } } }));
+  const r = repo(t, configOf({ review: { flows: { payments: PAYMENTS, search }, productFeedback: { auto: true, files: ['web/**'] } } }));
   r.record(forged());
   const signoff = (flow, why) => `flow ${flow} needs the Human's sign-off on head abcdef1 (${why}), and this machine's sign-off store holds none for that head: only \`aidrian pr signoff\` in a session the Human attends records one`;
-  bothAllow(judge(t, r, [['src/a.js', 'src/b.js']]), 'a rename outside every flow');
+  bothAllow(judge(t, r, [['src/a.js', 'src/b.js']]), 'a rename outside every flow and the product surface');
   bothRefuse(judge(t, r, [['src/pay/charge.js', 'src/b.js']]), signoff('payments', 'it changes a file of the flow'), 'out of the flow', 'trust');
   bothRefuse(judge(t, r, [['src/a.js', 'src/pay/charge.js']]), signoff('payments', 'it changes a file of the flow'), 'into the flow', 'trust');
   bothRefuse(judge(t, r, [['test/search/a.test.js', 'notes/a.js']]), signoff('search', 'it deletes a test of the flow'), 'a test of the flow moved away', 'trust');
+  const owed = 'product feedback is owed on #7 (';
+  for (const [from, to] of [['web/a.js', 'src/b.js'], ['src/a.js', 'web/b.js']]) {
+    const { gate, guard } = judge(t, r, [[from, to]]);
+    assert.deepEqual([gate.reason, gate.why?.startsWith(owed), guard?.includes(`but ${owed}`)], ['feedback', true, true], `${from} to ${to}`);
+  }
   // Unread, a rename still stands for every flow.
   const floor = (trail) => [...flowsFloor({ files: trail.files, complete: true, configs: [configOf({ review: { flows: { payments: PAYMENTS, search } } })] }).flows].sort();
   const trail = trailOf(r.text, { files: [{ path: 'src/b.js', changeType: 'RENAMED' }] });
@@ -174,8 +192,8 @@ judging('a rename asks the sign-off of the flow either path belongs to, and of a
 });
 
 test('the project-folder rule, and a project run`s init, judge both paths of a rename', () => {
-  const pr = { repo: 'acme/notes', host: 'github.com', number: 7, head: HEAD, changedFiles: 1 };
-  const read = (from, to) => wholeFiles({ changeFiles: () => [renamed(from, to)], pull: () => ({ head: { sha: HEAD } }) }, { ...pr, files: [{ path: to, changeType: 'RENAMED' }] });
+  const pr = { repo: 'acme/notes', host: 'github.com', number: 7, head: HEAD, base: BASE.ref, baseOid: BASE.sha, changedFiles: 1 };
+  const read = (from, to) => wholeFiles({ changeFiles: () => [renamed(from, to)], pull: PULL }, { ...pr, files: [{ path: to, changeType: 'RENAMED' }] });
   assert.deepEqual(read('apps/web/a.js', 'apps/web/b.js').files, [{ path: 'apps/web/a.js', changeType: 'DELETED' }, { path: 'apps/web/b.js', changeType: 'ADDED' }]);
   const outside = (file) => `it changes ${JSON.stringify(file)}, outside this project's folder, which its review does not cover`;
   assert.equal(pathsProblem(read('apps/web/a.js', 'apps/web/b.js'), 'apps/web/'), null);

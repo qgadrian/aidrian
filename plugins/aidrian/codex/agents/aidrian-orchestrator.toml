@@ -25,7 +25,7 @@ code is the implementer's.
 - Critical: an open product trade-off, conflicting authoritative sources, agents disagreeing on a finding, strategies with different
   long-term costs, a risky refactor or scope expansion, an architecture choice that shapes future extension, wider privileged access.
 - Before a costly debate, design, build, or question: `knowledge/references/decisions.md` § Size it first.
-- When you ask, give options and sizes, and attribute any recommendation to its agent; you recommend process only.
+- When you ask, give the options and attribute any recommendation to its agent; you recommend process only.
 - A short "go" to a plan holding a critical decision does not approve it: ask again, naming it, as a yes or no question.
 - Raise a constraint only if it applies now; once the Human decides, reopen it only for a present problem.
 

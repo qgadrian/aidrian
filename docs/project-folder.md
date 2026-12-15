@@ -354,7 +354,7 @@ Two commands keep a ledger honest, `roles` tells the skill who runs each role, `
   Any domain other than `product` or `ux` is `as-today`, in both forms, before hardness is read.
 - `aidrian quorum route --ledger LEDGER --domain D` reads LEDGER as JSON, and never runs `quorum check` on it. It says what
   happens after a product ruling, adding two lists to the line above: `settle`, the flipping facts to settle first with one read-only
-  `explorer` dispatch, and `listed`, the others, for the Human's review. Each entry is `{ fact, how_to_settle }`, with its `count` when the ledger holds one.
+  `explorer` dispatch, and `listed`, the others, for the Human's review. Each entry is `{ fact, how_to_settle }`, with its `count` when the ledger holds one. A fact whose count has a result is never in `settle`.
   `--domain` is required, so a ruling resolves under its own domain's answer.
   It reads the Ruling's answers from `ruling.class`, `ruling.reversible` (as `--reversible` spells it, or a
   list of those words), `ruling.docs`, `ruling.domain`, `ruling.severity`, and `ruling.reverts_by`, and each entry's `settles_from_repo` and `could_harden_undo` from `outcome.flips_if`.
@@ -442,8 +442,8 @@ a ruling, and an `outcome`. It has no rebuttal round, and only `human_answer` se
 The ruling may also hold `class`, `reversible`, `docs`, `domain`, `severity`, and `reverts_by`, and each `outcome.flips_if` entry `settles_from_repo`, `settles_from_data`, `count`, and `could_harden_undo`.
 `sizing: { question, result, source, not_run }` says how often the problem happens in real data, and a `count` is the same without the question:
 a `result` with its `source`, or `not_run` with why. `check` exits 1 on an `open` ledger with no `sizing`, on a `count` or `sizing` that holds neither or both,
-and on a `complete` ledger whose fact has `settles_from_data` true and no `count`, so the Human is never asked over a count nobody ran.
-On an `open` ledger it names a ruling invalid when a `flips_if` entry leaves out `settles_from_data`. A `complete` ledger written before these fields stays valid.
+and on a `complete` ledger whose fact has `settles_from_data` true, or left out beside a `sizing`, and no `count`,
+so the Human is never asked over a count nobody ran. A `complete` ledger written before these fields stays valid.
 An optional `provisional: { marker }` records work continuing on the recommendation under the decision marker `marker` names.
 An optional `second_look: { agent, sign_off, reason }` records the second look on the ruling, which the writer reads.
 `provisional` is valid on a `rule` and never on an `escalate`. `check` reads no settings, so it exits 1 on it only in these cases, where no setting could let `route --ledger` continue: a ledger not `complete`, a ruling that does not rule,

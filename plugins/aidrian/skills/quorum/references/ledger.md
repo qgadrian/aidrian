@@ -286,8 +286,8 @@ The fields marked optional are absent on a ledger written before them, which sta
     - `outcome.flips_if[].fact`: the unknown.
     - `outcome.flips_if[].how_to_settle`: the cheapest way to find out.
     - `outcome.flips_if[].settles_from_repo`: optional. `true` when reading the repository could settle the fact.
-    - `outcome.flips_if[].settles_from_data`: optional on a complete ledger. `true` when a read-only count of data the product already holds could settle the fact. On an open ledger, a ruling that leaves it out is invalid.
-    - `outcome.flips_if[].count`: the count's answer. `quorum check` exits 1 on a complete ledger with `settles_from_data` `true` and no count.
+    - `outcome.flips_if[].settles_from_data`: optional. `true` when a read-only count of data the product already holds could settle the fact. Left out, it reads as `true` on a ledger with `sizing`.
+    - `outcome.flips_if[].count`: the count's answer. `quorum check` exits 1 on a complete ledger whose fact reads as `true` there and has no count.
       - `outcome.flips_if[].count.result`: as `sizing.result`.
       - `outcome.flips_if[].count.source`: as `sizing.source`.
       - `outcome.flips_if[].count.not_run`: as `sizing.not_run`.

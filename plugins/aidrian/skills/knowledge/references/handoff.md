@@ -28,8 +28,8 @@ Add a field only when your role emits it or the dispatch asks for it. Use these 
   each with its result as the tool returned it, or `not finished` for one stopped or still running.
 - `compliance` (developers: `not_bypassed` or `hook_failed`; `product-manager`, `architect`: each rule and whether it holds).
 - `defer_reason`: `non_goals_collision`, `confirmed_missing_authority`, `human_only`, or `user_chose`, on a finding deferred to a new issue.
-- `decision_options` (when the Human must choose): `id`, `summary`, `tradeoffs`, `recommended` (advisory), and `size` (files or lines, an estimate),
-  with the decision's `class`, `reversible`, and `docs`, and `sizing`: the `question` a count should answer, with its `result` and `source`, or `not_run` with why.
+- `decision_options` (when the Human must choose): `id`, `summary`, `tradeoffs`, `recommended` (advisory), with the decision's `class`, `reversible`, and `docs`;
+  `size`, an estimate, only when you read the code to make it; and, when a count could change the pick, `sizing`: its `question`, with `result` and `source`, or `not_run` with why.
   `knowledge/references/decisions.md` is the rule for it and for the next field.
 - `decided_provisional` (a specialist whose brief carries `authority: decide`): `decision`, `options_considered`, `reason`, `class`,
   `reversible` (the four answers, by the names `aidrian decisions resolve --vocab` gives), `docs` (each written rule it touches), `severity` (the harm if it is wrong),

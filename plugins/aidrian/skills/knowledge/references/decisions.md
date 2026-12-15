@@ -36,14 +36,16 @@ A count of minutes can settle what a debate, a design, and a build would otherwi
   Say which result would change the pick before reading the result.
 - **Who runs it.** The coordinator dispatches the agent the project names for reading its real data, by the `knowledge` skill's agent rule.
   With none, use what the session may already read, such as analytics, logs, or support tickets.
-  The project's own permission rules hold: read-only, aggregate numbers, no personal data. Report a refused read; never reach the data another way.
+  The project's access rules and the person's own both hold: read-only, aggregate numbers, no personal data.
+  Ask first for a read either says to ask for, or leave it `Not counted`. Report a refused read; never reach the data another way.
 - **What it decides.** Drop the work, or take the smallest option that covers the people the number shows.
   A new or little-used path has few cases because few people use it yet: say so, and do not read it as rare.
-- **Severe classes.** A finding on security, money, lost data, or another person's data is never dropped or downgraded for being rare.
-- **Say it.** Give the number, its window, and its source beside each option's size; with none, `Not counted: <why>`.
-  Call an estimate an estimate, and never invent a number.
+- **Severe classes.** Work, an option, or a finding on security, money, lost data, or another person's data
+  is never dropped or downgraded for being rare, a count of zero included.
+- **Say it.** A question that needed a count gives the number, its window, and its source, or `Not counted: <why>`.
+  It gives an option's size only when an agent supplied one, marked as an estimate, and otherwise says no size was made. Never invent a number.
 - **An open fact a count can settle is work, not a risk.** When a handoff, a ruling's `flips_if`, or a brief names one, run the count
-  before the Human is asked and before any build. A decision made without it, the Human's included, is not locked against it:
+  before the Human is asked and before any build. A decision made without it, the Human's included, stays open on it:
   take a result that would change the pick back to whoever decided.
 
 ## The order
@@ -64,8 +66,7 @@ In the `product` and `ux` domains, [Hard product calls](#hard-product-calls) cha
 
 ## Under ask
 
-Return `decision_options` with an advisory recommendation. The Human chooses, from a question that gives each option's size
-and the count, or `Not counted: <why>`.
+Return `decision_options` with an advisory recommendation. The Human chooses, from a question that says what [Size it first](#size-it-first) asks.
 
 ## Under decide
 

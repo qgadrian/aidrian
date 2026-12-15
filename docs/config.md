@@ -1556,7 +1556,7 @@ Three commands read the group, so the skill text never parses this file:
 - `aidrian quorum roles plan` and `aidrian quorum roles decide` read the whole group, `maxObjections` included,
   and print that mode's roles, judge, and caps as one JSON line, which the coordinator follows. The decide caps are `3N + 2 + C` for each position count N
   from 2 to 4, where C counts the first N positions whose runner is Codex: 9, 12, and 16 with the defaults.
-  `aidrian quorum roles product` reads it too; a product run makes at most 10 dispatches, plus 6 per loop: 22 with the defaults.
+  `aidrian quorum roles product` reads it too; a product run makes at most 10 dispatches, plus 6 per loop: 22 with the defaults, and up to 2 counts of real data outside that cap.
 - `aidrian quorum route` reads `quorum.product.autoStart`, `approval`, and `maxAutoRuns` from the base branch:
   [Automatic product quorums](#automatic-product-quorums).
 
@@ -1662,8 +1662,9 @@ so the pull request's Decisions section and the `decision-review` skill both sho
 
 Before turning `autoStart` on:
 
-- **Cost.** One run makes at most 22 dispatches with the default `maxLoops`, plus one read-only `explorer` dispatch for the settle step.
-  At the default `maxAutoRuns` an unsupervised session can spend 69 dispatches this way.
+- **Cost.** One run makes at most 22 dispatches with the default `maxLoops`, plus up to 2 read-only counts of real data
+  and one read-only `explorer` dispatch for the settle step.
+  At the default `maxAutoRuns` an unsupervised session can spend 75 dispatches this way.
 - **Unreviewed choices.** `review-later` with auto-merge can ship a choice no person reviewed: the work continues on the recommendation,
   and the pull request can merge before the batch review reaches it.
 - **Different winners.** Winners have varied between runs: three blind runs on one question chose two different winners.

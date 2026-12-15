@@ -24,22 +24,18 @@ function countGap(count) {
 
 // The counts a product ledger owes, as lines that stop the check. An open ledger says how often the problem happens before
 // anyone argues it, and a complete one, the state in which the Human is asked, has run or explained the count of each
-// flipping fact that real data could settle. A ledger written before these fields has neither, and once complete stays valid.
+// flipping fact that real data could settle: one that does not say counts as one, as its brief tells the judge, on a ledger
+// with `sizing`. A ledger written before these fields has neither, and once complete stays valid.
 function countProblems({ status, sizing, outcome }) {
   const problems = [];
   const sized = sizing === undefined && status !== 'open' ? null : countGap(sizing);
   if (sized) problems.push(`sizing ${sized}: before the debate, count how often this happens and to whom, or say why not`);
   for (const [at, { fact, settles_from_data: countable, count }] of (outcome?.flips_if ?? []).entries()) {
-    const gap = count !== undefined || (countable === true && status === 'complete') ? countGap(count) : null;
-    if (gap) problems.push(`outcome.flips_if[${at}].count ${gap}: real data could settle "${shown(fact)}", so run the count, or say why not, before the Human is asked`);
+    const gap = count !== undefined || (status === 'complete' && (countable ?? sizing !== undefined)) ? countGap(count) : null;
+    if (gap) problems.push(`outcome.flips_if[${at}].count ${gap}: count "${shown(fact)}" in real data, or say why not, before the Human is asked`);
   }
   return problems;
 }
-
-// The flipping facts of an open ledger's ruling that do not say whether real data could settle them, as lines that send it back.
-const uncountedFlips = ({ outcome }) => (outcome?.flips_if ?? []).flatMap(({ settles_from_data: countable }, at) => (countable === undefined
-  ? [`ruling: invalid: outcome.flips_if[${at}] does not say in settles_from_data whether a count of real data could settle it`]
-  : []));
 
 // Why a product ledger does not fit, as lines that stop the check: the decide id rules on its positions, cases, and
 // ruling; at most three positions; griller points U1 to E5, each once, by the id's letter, against a position; a draft
@@ -115,7 +111,6 @@ export function checkProductLedger(ledger, ctx) {
   const personas = [...ledger.persona_docs, ...(ledger.witness ? [ledger.witness.persona] : [])].map((doc) => path.normalize(doc));
   const { ruling } = ledger;
   if (ruling?.decision === 'rule' && ledger.outcome === null && !complete) problems.push('ruling: invalid: a rule has no outcome');
-  if (!complete) problems.push(...uncountedFlips(ledger));
   if (personas.length && ruling?.decision === 'rule') {
     const won = ledger.cases.find(({ position }) => position === ruling.winner);
     const held = passing(won?.citations ?? [], `case ${ruling.winner}`, ctx, [], []);

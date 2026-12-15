@@ -1157,7 +1157,8 @@ test('how often a problem happens is counted before it is argued, by one rule th
   const rule = flat(RULE_FILE);
   const section = rule.slice(rule.indexOf('## Size it first'), rule.indexOf('## The order'));
   for (const words of ['A small fix or an obvious defect needs no count', 'read-only, aggregate numbers, no personal data', 'Report a refused read; never reach the data another way',
-    'is never dropped or downgraded for being rare', 'never invent a number', 'before the Human is asked and before any build']) assert.ok(section.includes(words), words);
+    'Work, an option, or a finding on security, money, lost data, or another person\'s data is never dropped or downgraded for being rare, a count of zero included',
+    'access rules and the person\'s own both hold', 'Never invent a number', 'before the Human is asked and before any build']) assert.ok(section.includes(words), words);
   const pointer = /`knowledge\/references\/decisions\.md` § Size it first/;
   for (const file of ['agents-src/coordination/orchestrator.md', 'agents-src/product-design/product-manager.md', 'agents-src/planning/architect.md',
     'skills/quorum/modes/product.md', 'skills/orchestration/references/review-rules.md', 'skills/session-handoff/references/brief-reread.md']) {

@@ -63,15 +63,17 @@ test('product ledger: a flipping fact real data could settle is counted, or expl
   const asked = (entry, over = {}) => d.check(productLedger({ outcome: { conditions: [], flips_if: [{ fact: 'almost never', how_to_settle: 'count visits', ...entry }], disputes: [] }, ...over }));
   const unrun = await asked({ settles_from_data: true });
   assert.equal(unrun.status, 1);
-  assert.match(unrun.stderr, /outcome\.flips_if\[0\]\.count holds neither a result nor why it was not run: real data could settle "almost never"/u);
+  assert.match(unrun.stderr, /outcome\.flips_if\[0\]\.count holds neither a result nor why it was not run: count "almost never" in real data/u);
   for (const count of [{ result: '3 of 90', source: 'orders, one month' }, { not_run: 'the read was refused' }]) assert.equal((await asked({ settles_from_data: true, count })).status, 0, JSON.stringify(count));
   assert.equal((await asked({ settles_from_data: true, count: { result: '3 of 90' } })).status, 1, 'a number names its source');
   assert.equal((await asked({ settles_from_data: false })).status, 0, 'only a real user could settle it');
-  // While the run is open the ruling may wait for its count, but it says whether one is owed.
-  const open = await asked({ settles_from_data: true }, { status: 'open' });
+  // A fact that does not say reads as countable, and the ruling is not sent back for it: a count or a reason is enough.
+  assert.equal((await asked({}, { sizing: SIZED })).status, 1);
+  assert.equal((await asked({ count: { not_run: 'only a real user could say' } }, { sizing: SIZED })).status, 0);
+  assert.equal((await asked({})).status, 0, 'written before these fields');
+  const open = await asked({}, { status: 'open' });
   assert.equal(open.status, 0, open.stderr);
-  assert.doesNotMatch(open.stdout, /settles_from_data/u);
-  assert.match((await asked({}, { status: 'open' })).stdout, /ruling: invalid: outcome\.flips_if\[0\] does not say in settles_from_data/u);
+  assert.doesNotMatch(open.stdout, /ruling: invalid/u);
 });
 
 test('product ledger: a new field off its shape stops the check, and a decide ledger admits none of them', async (t) => {
@@ -633,7 +635,7 @@ test('the docs state what automatic product quorums cost and what they can ship'
   for (const line of [
     '`autoStart` alone decides nothing while `decisions` resolves to `ask`',
     'a team commits `decide-reversible` for a small, clear decision to be the agent\'s alone',
-    'at most 22 dispatches with the default `maxLoops`, plus one read-only `explorer` dispatch for the settle step',
+    'at most 22 dispatches with the default `maxLoops`, plus up to 2 read-only counts of real data and one read-only `explorer` dispatch for the settle step',
     '`review-later` with auto-merge can ship a choice no person reviewed',
     'Winners have varied between runs',
   ]) assert.ok(config.includes(line), line);

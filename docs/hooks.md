@@ -2710,8 +2710,8 @@ for a failed call too and sends no exit status, is judged by its counts alone: p
 fail count of 0, failed with a fail count above 0, and `unjudged` when it printed no count. A counts-only verdict reads
 the runner's summary, not the command's exit, so a script that runs the tests and then fails a later step reads as
 passed there: an accepted limit until a host sends an exit status.
-The counts come from one family of summary lines, summed over every line of it and never added to another family's,
-since a script or a monorepo tool prints one summary a runner: the first of node's runner summary (`ℹ pass 12`,
+The counts come from one family of summary lines, read with colour codes stripped, summed over every line of it
+and never added to another family's, since a script or a monorepo tool prints one summary a runner: the first of node's runner summary (`ℹ pass 12`,
 `# fail 0`); `Tests` lines, as vitest and jest print them, also behind a task prefix such as turbo's `web:test: `;
 cargo's `test result:` lines, one a test binary and the doc-tests; `go test -v`'s `--- PASS: TestX` and
 `--- FAIL: TestX` lines, one a top-level test, subtests left out, with at least one failure a package that failed, so a
@@ -2722,7 +2722,7 @@ pass, as a `-v` run whose tests were all skipped counts none; go lines that coun
 counts to a later family, and with none, the run counts 0 passes; any other line with "N passed" or
 "N failed", as pytest's and Playwright's; rspec's and mix's "12 examples, 0 failures". A family that names passes and
 no failure counts 0 failures. Unless node's runner counted, whose fail count stands, a line that is only "N failed"
-above 0, colours stripped, as Playwright's own `1 failed` line, makes the run failed; a test named
+above 0, as Playwright's own `1 failed` line, makes the run failed; a test named
 "lists 2 failed payments" never does. The counts read the last 64 KB of the output. When Claude Code keeps a stdout too
 long for the payload in a file (`persistedOutputPath`), and sends only its head, the counts read the last 64 KB of that
 file, then the stderr. The file is read only when it is a regular file by `lstat`, never a symlink or a FIFO, in a

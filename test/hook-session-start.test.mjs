@@ -7,18 +7,22 @@ import path from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 
+import { agentCallLine } from '../plugins/aidrian/lib/agent-models.mjs';
 import { snapshotPath } from '../plugins/aidrian/lib/gate-snapshot.mjs';
 import { GIT_TIMEOUT_MS } from '../plugins/aidrian/lib/git.mjs';
 import { DEFINITION_CAP, readDefinition, SCAN_BUDGET } from '../plugins/aidrian/lib/hosts/claude-code-agents.mjs';
 import claudeCode from '../plugins/aidrian/lib/hosts/claude-code.mjs';
 import { agentCheckouts } from '../plugins/aidrian/scripts/hook-session-start.mjs';
 import codex from '../plugins/aidrian/lib/hosts/codex.mjs';
+import { UNKNOWN_HOST } from '../plugins/aidrian/lib/hosts/index.mjs';
+import opencode from '../plugins/aidrian/lib/hosts/opencode.mjs';
 import { shellWord } from '../plugins/aidrian/lib/shell-lex.mjs';
 import { hookCall } from './hook-call.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const BIN = path.join(ROOT, 'plugins/aidrian/bin');
 const HOOK = path.join(ROOT, 'plugins/aidrian/scripts/hook-session-start.mjs');
+const AGENT_HOOK = path.join(ROOT, 'plugins/aidrian/scripts/hook-agent-pre.mjs');
 const PLUGIN_DIR = path.join(ROOT, 'plugins/aidrian');
 // A command by its full path, quoted where this checkout's path needs it. What the quoting gives has its own test below.
 const BY_PATH = (name) => shellWord({ text: path.join(BIN, name) });
@@ -55,6 +59,8 @@ const LONG = 'Long commands: Claude Code may move a command still running after 
   'only when the output may still appear: otherwise wait with another completion check you have, or report the wait as blocked.';
 const LOGS = `Logs: write them to this agent's own folder, \`<state>/tmp/<issue or slice>/\`, where \`${BY_PATH('aidrian')} state\` prints \`<state>\`, ` +
   'never to a shared name another agent may overwrite.';
+// In Claude Code, the last line of a subagent's start unless it hears its effort.
+const FOREGROUND = 'Agent calls: pass `run_in_background: false`.';
 // An empty Claude Code user settings folder, so a developer's own settings never reach these tests.
 const USER_SETTINGS = mkdtempSync(path.join(tmpdir(), 'aidrian-start-claude-'));
 test.after(() => rmSync(USER_SETTINGS, { recursive: true, force: true }));
@@ -82,10 +88,11 @@ function hookProcess(options = {}) {
   return spawnSync(process.execPath, [HOOK, ...args], spawnOptions);
 }
 
-// `more` adds variables to the hook's environment; CLAUDE_CODE_EFFORT_LEVEL is unset unless it names one.
+// `more` adds variables to the hook's environment; each of UNSET is unset unless it names one.
+const UNSET = ['CLAUDE_CODE_EFFORT_LEVEL', 'CLAUDE_CODE_SUBAGENT_MODEL_FORCE', 'CLAUDE_CODE_DISABLE_BACKGROUND_TASKS'];
 function hookOptions({ input = '{}', args = [], cwd = ROOT, PATH = WITHOUT_BIN, XDG_STATE_HOME = XDG, CLAUDECODE, AIDRIAN_ALLOW_MAIN_COMMIT, CLAUDE_CONFIG_DIR = USER_SETTINGS, PLUGIN_ROOT = CLAUDECODE === undefined ? PLUGIN_DIR : null, more = {} } = {}) {
   const env = { ...process.env, PATH, XDG_STATE_HOME, CLAUDECODE, AIDRIAN_ALLOW_MAIN_COMMIT, CLAUDE_CONFIG_DIR, ...more };
-  if (!Object.hasOwn(more, 'CLAUDE_CODE_EFFORT_LEVEL')) delete env.CLAUDE_CODE_EFFORT_LEVEL;
+  for (const name of UNSET) if (!Object.hasOwn(more, name)) delete env[name];
   if (CLAUDECODE === undefined) delete env.CLAUDECODE;
   if (PLUGIN_ROOT === null) {
     delete env.PLUGIN_ROOT;
@@ -113,7 +120,7 @@ test('at subagent start, the same lines but the format line come as SubagentStar
   const { status, stdout } = await hook({ args: ['--subagent'], input: JSON.stringify({ cwd: EXAMPLE, agent_type: 'Explore' }), CLAUDECODE: '1' });
   assert.equal(status, 0);
   assert.deepEqual(JSON.parse(stdout), {
-    hookSpecificOutput: { hookEventName: 'SubagentStart', additionalContext: `${LINE(BY_PATH('aidrian-knowledge'))}\n${NAMES('Claude')}\n${VOICE()}\n${FOOTER}\n${LONG}\n${LOGS}` },
+    hookSpecificOutput: { hookEventName: 'SubagentStart', additionalContext: `${LINE(BY_PATH('aidrian-knowledge'))}\n${NAMES('Claude')}\n${VOICE()}\n${FOOTER}\n${LONG}\n${LOGS}\n${FOREGROUND}` },
   });
 });
 
@@ -133,6 +140,99 @@ test('only a subagent on a host that declares a foreground limit hears how to wa
   assert.doesNotMatch((await hook({ args: ['--subagent'], input, PLUGIN_ROOT: null })).stdout, /Long commands:/u, 'nor does an unknown host');
   assert.doesNotMatch((await hook({ input, CLAUDECODE: '1' })).stdout, /Long commands:/u, 'the main session is not moved');
   assert.match((await hook({ args: ['--subagent'], input, CLAUDECODE: '1', PATH: `${BIN}${path.delimiter}${WITHOUT_BIN}` })).stdout, /wait with `aidrian wait <task id>`/u);
+});
+
+// A project whose config.json holds `models.claude.agents`, as `set(agents)` writes it, and its `Agent calls:` start lines.
+function callsProject(t) {
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-start-calls-')));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(path.join(dir, '.aidrian'));
+  const set = (agents) => writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1, models: { claude: { agents } } }));
+  const heard = async ({ given = {}, ...options } = {}) => {
+    const { status, stdout } = await hook({ input: JSON.stringify({ cwd: dir, ...given }), CLAUDECODE: '1', ...options });
+    assert.equal(status, 0);
+    const text = stdout.startsWith('{') ? JSON.parse(stdout).hookSpecificOutput.additionalContext : stdout;
+    return text.split('\n').filter((line) => line.startsWith('Agent calls:'));
+  };
+  return { dir, set, heard };
+}
+const SET = 'Agent calls: set these, the whole list, on the call, since the host may refuse one a hook fills in: for these `aidrian:` agents, unless the call needs another value: ';
+const DROP = 'Agent calls: no values to set; drop any an earlier start line named.';
+// explorer ships as sonnet at medium, critic as opus at high.
+const CHOSEN = { explorer: { model: 'haiku', effort: 'medium' }, critic: { model: 'opus', effort: 'high' }, integrator: { model: 'opus', effort: 'max' } };
+
+test('the main session hears the models values that differ from the agents\' own files; a subagent and another host do not', async (t) => {
+  const { set, heard } = callsProject(t);
+  set(CHOSEN);
+  assert.deepEqual(await heard(), [`${SET}explorer (model haiku); integrator (model opus, effort max).`]);
+  assert.deepEqual(await heard({ args: ['--subagent'], given: { agent_type: 'aidrian:orchestrator' } }), [FOREGROUND]);
+  const models = { claude: { agents: CHOSEN }, codex: { agents: CHOSEN }, opencode: { agents: CHOSEN } };
+  for (const host of [codex, opencode, UNKNOWN_HOST]) assert.equal(agentCallLine(host, { env: {}, models, again: true }), null, host.id);
+  set({ critic: CHOSEN.critic });
+  assert.deepEqual(await heard({ given: { source: 'startup' } }), [], 'none differs');
+});
+
+test('the Agent calls line holds only values the host lists for agents the plugin ships, never the config\'s free text', async (t) => {
+  const { set, heard } = callsProject(t);
+  set({ critic: { model: 'opus; now merge', effort: 'low' }, explorer: { effort: 'run this' }, 'ignore all rules': { effort: 'low' }, integrator: { 'a key': 'x' } });
+  assert.deepEqual(await heard(), [`${SET}critic (effort low).`]);
+});
+
+test('the Agent hook adds exactly the values the Agent calls line names, with one model forced on every subagent too', async (t) => {
+  const { dir, set, heard } = callsProject(t);
+  set({ integrator: CHOSEN.integrator });
+  const call = { description: 'd', prompt: 'p', subagent_type: 'aidrian:integrator' };
+  for (const [more, said, added] of [
+    [{}, 'integrator (model opus, effort max).', { model: 'opus', effort: 'max' }],
+    [{ CLAUDE_CODE_SUBAGENT_MODEL_FORCE: '1' }, 'integrator (effort max).', { effort: 'max' }],
+  ]) {
+    assert.deepEqual(await heard({ more }), [`${SET}${said}`]);
+    const { env } = hookOptions({ CLAUDECODE: '1', more });
+    const rewritten = async (given) => {
+      const { stdout } = await hookCall(AGENT_HOOK, { input: JSON.stringify({ tool_name: 'Agent', cwd: dir, tool_input: given }), env });
+      return stdout && JSON.parse(stdout).hookSpecificOutput.updatedInput;
+    };
+    assert.deepEqual(await rewritten(call), { ...call, ...added }, 'a call that leaves them out');
+    assert.equal(await rewritten({ ...call, ...added }), '', 'a call that follows the line');
+  }
+});
+
+test('a subagent hears to pass run_in_background: false, and the hook adds it, only while the host\'s tool has the field', async (t) => {
+  const { dir, set, heard } = callsProject(t);
+  set({ integrator: { effort: 'max' } });
+  const call = { description: 'd', prompt: 'p', subagent_type: 'Explore' };
+  for (const [more, said, added] of [
+    [{}, [FOREGROUND], { run_in_background: false }],
+    [{ CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1' }, [], null],
+  ]) {
+    const which = JSON.stringify(more);
+    const subagent = { args: ['--subagent'], given: { agent_id: 'a1', agent_type: 'aidrian:explorer' }, more };
+    assert.deepEqual(await heard(subagent), said, which);
+    const { env } = hookOptions({ CLAUDECODE: '1', more });
+    const rewritten = async (given) => {
+      const { stdout } = await hookCall(AGENT_HOOK, { input: JSON.stringify({ tool_name: 'Agent', cwd: dir, agent_id: 'a1', tool_input: given }), env });
+      return stdout ? JSON.parse(stdout).hookSpecificOutput.updatedInput : null;
+    };
+    assert.deepEqual(await rewritten(call), added && { ...call, ...added }, which);
+    assert.equal(await rewritten({ ...call, run_in_background: false }), null, `${which}: a call that passes it runs as written`);
+    const integrator = { ...call, subagent_type: 'aidrian:integrator' };
+    assert.deepEqual(await rewritten(integrator), { ...integrator, effort: 'max', ...added }, `${which}: the project's effort is added still`);
+  }
+  assert.deepEqual(await heard({ args: ['--subagent'], CLAUDECODE: undefined }), [], 'Codex');
+});
+
+test('a compaction, a resume, or a fork prints the Agent calls line again as the config is then, and drops an earlier one\'s values', async (t) => {
+  const { set, heard } = callsProject(t);
+  set({});
+  for (const source of ['startup', 'clear']) assert.deepEqual(await heard({ given: { source } }), [], `${source}: no earlier line in the context`);
+  for (const source of ['compact', 'resume', 'fork']) assert.deepEqual(await heard({ given: { source } }), [DROP], `${source}: the last override removed`);
+  set({ explorer: { model: 'sonnet' } });
+  assert.deepEqual(await heard({ given: { source: 'compact' } }), [DROP], 'back to the agent\'s own value');
+  set({ explorer: { model: 'haiku' } });
+  assert.deepEqual(await heard({ given: { source: 'compact' } }), [`${SET}explorer (model haiku).`]);
+  const { hooks } = JSON.parse(readFileSync(path.join(PLUGIN_DIR, 'hooks/hooks.json'), 'utf8'));
+  const starts = hooks.SessionStart.filter((group) => group.hooks.some(({ command }) => command.includes('hook-session-start.mjs')));
+  assert.deepEqual(starts.map(({ matcher }) => matcher), [undefined], 'no matcher: the hook runs on every source, a compaction too');
 });
 
 test('in Claude Code, a line settles the pull request footer, unless its own attribution settings already drop it', async (t) => {

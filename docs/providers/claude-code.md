@@ -87,9 +87,23 @@ real hook, not with a live plugin install.
 
 ## Models and effort
 
-A hook adds the project's `models.claude` choice to each Agent tool call, from the next call on.
-[config.md](../config.md#models) has the keys.
+A hook adds the project's `models.claude` choice to each Agent tool call that leaves it out.
+[config.md](../config.md#models) has the keys. It adds no value the agent's own file already sets.
 
+Auto mode refuses a call a hook changed after its review, "a hook changed this call's input after auto mode reviewed
+it", and the session sends it again with the values. So the main session's [start line](../hooks.md#start-lines)
+`Agent calls:` names the values that differ from the agent's file, and the hook is the fallback. In local transcripts of
+the three weeks to 2026-12-15, auto mode refused 150 calls the hook had changed, 144 of a main session and 6 of a
+subagent, and none of over 280 that a main session sent with both a model and an effort.
+A subagent does not hear the model and effort values: the hook still fills them in, so auto mode may ask for its call twice.
+
+- A changed model or effort reaches the sessions started after the change. An open one keeps passing what its start line
+  named, which the hook takes for the call's own choice, until it compacts or is resumed: the host then runs the start
+  hook again, which prints the whole list from the config as it is, or, with no value left to set, a line that says to
+  drop the earlier ones.
+- Neither the line nor the hook names a `model` while `CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1`, under which a call cannot
+  pass one.
+- Not verified: the line in a live session.
 - The Agent tool takes only the four `claude` model names in config.md, never a full model id or `inherit`.
 - A model or effort the dispatching agent passes for one call still wins.
 - Another hook in the project that rewrites Agent calls may override the choice.
@@ -118,6 +132,15 @@ the call's `run_in_background` says. So the Agent hook's rewrite to `run_in_back
 records as applied, does not move a subagent's dispatch to the foreground there, and its dispatch row stays
 `async_launched`. Only `CLAUDE_CODE_FORK_SUBAGENT=0` in the session's environment turns the mode off, which also removes
 the `fork` agent type. A child's `.meta.json` `launchedWithDefaults` says the call named no model, not that it named no flag.
+
+So that the rewrite changes no call auto mode reviewed, every subagent's start text says to pass the flag itself. One
+without the Agent tool hears that too: the hook reads no tool list. Where the host drops the field, passing it does no
+harm: in transcripts of interactive auto-mode sessions on 2.1.32x to 2.1.34x, about 1,400 calls that set it went
+through, ten of them with `false`, and the 5 refused as changed by a hook each had a model and an effort added too. No
+subagent's call with `false` is among them.
+With `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1` the Agent tool has no such field
+([environment variables](https://code.claude.com/docs/en/env-vars)), so the hook adds none and no line asks for it.
+The adapter answers both as `capabilities.foregroundFlag`.
 
 What the [background check](../hooks.md#background-check) guarded against does not happen on this host. A background
 agent's report reaches the subagent that started it after that subagent ended its turn: Claude Code starts it again

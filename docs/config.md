@@ -1315,6 +1315,7 @@ A team can choose others in `config.json`, and one developer in the git-ignored 
 
 `.aidrian.local.json` wins over `config.json`, and `config.json` wins over the agent file, one value at a time:
 set `model`, `effort`, or both, and the other keeps the value from below.
+A value equal to the agent file's changes nothing.
 `aidrian check` names an unknown host, agent, or key, and a value the host does not take.
 
 | Host | `model` | `effort` |
@@ -1323,8 +1324,9 @@ set `model`, `effort`, or both, and the other keeps the value from below.
 | `codex` | a Codex model name, such as `gpt-5.5` | `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `ultra`, or `persistent` |
 | `opencode` | any non-empty string, accepted and read by nothing yet: no agent of this plugin runs on [OpenCode](providers/opencode.md#limits) | the same |
 
-How each host applies the choice, and its limits: [Claude Code](providers/claude-code.md#models-and-effort),
-[Codex](providers/codex.md#models-and-effort).
+How each host applies the choice, and its limits: [Claude Code](providers/claude-code.md#models-and-effort), where a
+change reaches the sessions started after it, and [Codex](providers/codex.md#models-and-effort), where it reaches none
+until the roles are installed again.
 
 Neither host lets a project change the model or effort of a plugin skill, so `models` has no `skills` key, and `aidrian check` refuses one.
 Claude Code reads a skill's `model` and `effort` only from its own `SKILL.md`, and Codex skills have neither.

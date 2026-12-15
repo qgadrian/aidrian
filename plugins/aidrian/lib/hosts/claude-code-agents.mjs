@@ -1,11 +1,10 @@
-// The effort a Claude Code subagent runs at, as its start can tell it, for the `Agent-Effort:` hint the SubagentStart hook
+// What a Claude Code agent's definition says: the values config.json overrides (agentOverrides), and the effort a subagent
+// runs at, as its start can tell it, for the `Agent-Effort:` hint the SubagentStart hook
 // gives it (scripts/hook-session-start.mjs effortLine). The hint only saves a commit's first try: the attribution rule
 // (lib/rules/attribution.mjs) reads the effort from the subagent's own transcript at commit time, and stays the authority.
 
 import { closeSync, constants, fstatSync, lstatSync, openSync, opendirSync, readSync, statSync } from 'node:fs';
 import path from 'node:path';
-
-import { agentCall } from '../agent-models.mjs';
 
 // This plugin's generated Claude Code agents (scripts/build.mjs), and the project folder the host reads agents from.
 const PLUGIN_AGENTS = path.resolve(import.meta.dirname, '../../agents');
@@ -128,12 +127,23 @@ function listed(folder) {
   return names.filter((name) => name.endsWith('.md')).sort();
 }
 
+// The model and effort the project's config.json `models` gives this plugin's agent `name`, each only when it differs from
+// the one in the agent's own file: the rest already applies, so a call needs none of it. A file it cannot read differs.
+// No model while CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1, under which a call passes none. The Agent hook and the start line
+// both read it, so the hook adds nothing to a main session's call that the line left out.
+export function agentOverrides(models, name, env = {}) {
+  const chosen = Object.hasOwn(models.claude.agents, name) ? Object.entries(models.claude.agents[name]) : [];
+  const text = chosen.length ? definitionOf(`${PREFIX}${name}`, []) ?? '' : '';
+  const forced = env.CLAUDE_CODE_SUBAGENT_MODEL_FORCE === '1';
+  return Object.fromEntries(chosen.filter(([field, value]) => !(forced && field === 'model') && frontmatterValue(text, field) !== value));
+}
+
 // The effort the subagent of the SubagentStart payload `input` runs at, one of `efforts`, or null, the first of:
 //   1. the level the payload carries (`effort.level`);
 //   2. `override`, the level the host's environment sets for every agent (CLAUDE_CODE_EFFORT_LEVEL); `auto` or `unset`
 //      there leaves the effort to the launcher, and then no hint names one;
 //   3. the effort the project's config.json `models` gives this plugin's agent, as the Agent tool's PreToolUse hook adds
-//      it to the dispatch (agent-models.mjs agentCall);
+//      it to the dispatch (agentOverrides);
 //   4. its definition's `effort:` frontmatter, from this plugin's agents or the first of `folders` there is.
 // A dispatch that sets its own effort may still differ, which the commit check names.
 export function subagentEffort({ input, folders = [], efforts, models, override = null }) {
@@ -142,7 +152,7 @@ export function subagentEffort({ input, folders = [], efforts, models, override 
   if (AUTOMATIC.has(override)) return null;
   if (efforts.includes(override)) return override;
   const type = typeof input?.agent_type === 'string' ? input.agent_type : '';
-  const configured = type && models ? agentCall({ subagent_type: type }, models)?.effort : undefined;
+  const configured = type.startsWith(PREFIX) && models ? agentOverrides(models, type.slice(PREFIX.length)).effort : undefined;
   if (efforts.includes(configured)) return configured;
   const text = type ? definitionOf(type, folders) : null;
   const declared = text === null ? null : frontmatterValue(text, 'effort');

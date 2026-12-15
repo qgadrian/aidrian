@@ -1834,12 +1834,14 @@ test('closes: a list longer than the gate reads is off; a cut commit list is off
   assert.match(down.err.join('\n'), /could not read the review trail of #7 with gh \(HTTP 502\)/u);
   assert.match(closing(t, { trail: { title: null } }).why, /the forge gave no title or body for #7/u);
   // What the forge did give is judged after it: the title or the body, whichever is there, and the links of a list cut short.
-  const partly = (trail) => closingProblems({ pull: () => ({ head: { sha: HEAD }, commits: 0 }), changeCommits: () => [] }, { repo: 'acme/notes', host: 'github.com', number: 7, head: HEAD }, TEAM_KEYS, () => ({ head: HEAD, title: 'see TAX-12', body: 'Fixes ENG-9', closingIssues: [], closingIssuesComplete: true, ...trail }))
-    .map((why) => /no title or body|names "TAX-12"|says "Fixes ENG-9"|gave only part|notes#8/u.exec(why)?.[0]);
+  const partly = (trail, commits = []) => closingProblems({ pull: () => ({ head: { sha: HEAD }, commits: commits.length && 300 }), changeCommits: () => commits }, { repo: 'acme/notes', host: 'github.com', number: 7, head: HEAD }, TEAM_KEYS, () => ({ head: HEAD, title: 'see TAX-12', body: 'Fixes ENG-9', closingIssues: [], closingIssuesComplete: true, ...trail }))
+    .map((why) => /listed 2 of its 300|with no message|no title or body|names "TAX-12"|says "Fixes ENG-9"|gave only part|notes#8/u.exec(why)?.[0]);
   assert.deepEqual(partly({ title: undefined }), ['no title or body', 'says "Fixes ENG-9"']);
   assert.deepEqual(partly({ body: undefined }), ['no title or body', 'names "TAX-12"']);
   assert.deepEqual(partly({ body: null, closingIssues: [{ number: 8, repo: 'acme/notes' }], closingIssuesComplete: false }), ['names "TAX-12"', 'gave only part', 'notes#8']);
   assert.deepEqual(partly({ title: '', body: '', closingIssues: null }), ['gave only part']);
+  // A commit with no message is named beside a list cut short.
+  assert.deepEqual(partly({ title: '', body: '' }, [{}, { commit: { message: 'Fixes ENG-9' } }]), ['listed 2 of its 300', 'with no message', 'says "Fixes ENG-9"']);
 });
 
 test('closes: an issue the forge links to close at the merge, by hand in the sidebar included, other than the run\'s own, or a cut list of them, is off (closes) (#448)', (t) => {
@@ -2129,6 +2131,11 @@ test('a waived round cap still meets the closing-word check, first, and an owed 
   // With another issue closed too, closes comes first, as it comes before merge trust on any merge.
   const both = waived(t, r, { unattended: true, closing: { context, body: 'Fixes OTHER-9' } });
   assert.deepEqual([both.code, both.result.reason, both.result.flow], [1, 'closes', undefined]);
+  // A record that names no flows for the head owes the same, and is listed after closes as well.
+  r.record((state) => (capped()(state), delete state.signoffable));
+  const untold = waived(t, r, { unattended: true, closing: { context, body: 'Fixes OTHER-9' } });
+  assert.equal(untold.result.reason, 'closes');
+  assert.match(untold.result.others.find(({ reason }) => reason === 'trust')?.why ?? '', /^the record names no flows the Human signs off on this head/u);
 });
 
 test('auto-merge reads the session\'s mark once, and the waiver\'s run budget comes from that read', (t) => {
@@ -2217,6 +2224,10 @@ test('a refusal that only a further forge read could settle is never listed as k
   const config = (waiver) => ({ files: { 'acme/notes@main:.aidrian/config.json': waiverConfig(waiver) } });
   assert.deepEqual(others(capped(), config({ allow: true })), []);
   assert.deepEqual(others(capped(), config({ allow: false })), ['the review of head abcdef1 is `round_limit`']);
+  // Once the first line says it, with the team's refusal, it is not said again.
+  r.record(capped());
+  const cap = json(run(t, r, ['7', '--json'], config({ allow: false })));
+  assert.deepEqual([/^the review of head abcdef1 is `round_limit`, and no judge's verdict .* the team does not allow it/u.test(cap.why), cap.others], [true, []]);
   // What stopped it there may keep any verdict from standing: each flow, pass, and finding that does is listed.
   const held = capped(HEAD, {}, { flows: ['pay'], unsigned: ['search'], unrun: ['agent:ux'], counted: 2, items: ['R1-1', 'R1-3'].map((id) => ({ id, severity: 'high', stage: 'local' })) });
   assert.deepEqual(others(held, config({ allow: true })).map((why) => why.replace(/^the review of head abcdef1 is `round_limit`, and no judge's verdict lets it merge: (\w+ \S+) .*$/u, '$1')), ['flow pay', 'flow search', 'pass agent:ux', 'finding R1-1', 'finding R1-3']);

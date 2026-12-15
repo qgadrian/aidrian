@@ -225,7 +225,8 @@ export const signoffOwed = (args) => owedSignoffs(args)?.why ?? null;
 // store cannot be read, and none when the record names no flows for that head.
 export function owedSignoffs({ state, head, trail, policies, prefix, repo, pr, signoffs = null }) {
   if (!isObject(state?.signoffable) || typeof state.signoffable.head !== 'string' || !sameCommit(state.signoffable.head, head)) {
-    return { why: 'the record names no flows the Human signs off on this head, so whether a sign-off is owed cannot be told', whys: [], unsigned: [] };
+    const why = 'the record names no flows the Human signs off on this head, so whether a sign-off is owed cannot be told';
+    return { why, whys: [why], unsigned: [] };
   }
   const floor = flowsFloor({ files: Array.isArray(trail?.files) ? trail.files : [], complete: trail?.filesComplete === true, configs: [policies.policy, policies.basePolicy], prefix, policyFiles: policies.policyFiles });
   const human = Array.isArray(state.outcome?.cap?.human) ? state.outcome.cap.human.filter((flow) => typeof flow === 'string') : [];

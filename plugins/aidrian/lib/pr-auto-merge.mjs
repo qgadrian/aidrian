@@ -1255,14 +1255,14 @@ export function closingProblems(forge, pr, context, takeTrail) {
   }
   // A refusal of the commit list waits for the trail's head check below: a push between the reads changes the list, and
   // is a moved head the stop retries on, never `closes` for the head before it.
-  let listed = null;
+  const problems = [];
   const messages = [];
-  if (!Array.isArray(commits) || commits.length !== pull.commits) listed = `gh listed ${Array.isArray(commits) ? commits.length : 'none'} of its ${pull.commits} commits, and GitHub lists at most 250, so a closing word may hide in one it did not list`;
+  if (!Array.isArray(commits) || commits.length !== pull.commits) problems.push(`gh listed ${Array.isArray(commits) ? commits.length : 'none'} of its ${pull.commits} commits, and GitHub lists at most 250, so a closing word may hide in one it did not list`);
   for (const commit of Array.isArray(commits) ? commits : []) {
     const message = commit?.commit?.message;
-    if (typeof message !== 'string') listed ??= `gh returned a commit of #${number} with no message`;
-    else messages.push({ where: `commit ${String(commit.sha ?? '').slice(0, 7) || 'with no SHA'}`, text: message });
+    if (typeof message === 'string') messages.push({ where: `commit ${String(commit.sha ?? '').slice(0, 7) || 'with no SHA'}`, text: message });
   }
+  if (Array.isArray(commits) && messages.length < commits.length) problems.push(`gh returned a commit of #${number} with no message`);
   let trail;
   try {
     trail = takeTrail();
@@ -1274,7 +1274,7 @@ export function closingProblems(forge, pr, context, takeTrail) {
   }
   // What the forge did give is judged too, after the refusal for what it did not.
   const given = [{ where: 'its title', text: trail.title, title: true }, { where: 'its body', text: trail.body === null ? '' : trail.body }].filter(({ text }) => typeof text === 'string');
-  const problems = [listed ?? [], given.length === 2 ? [] : `the forge gave no title or body for #${number}`].flat();
+  if (given.length < 2) problems.push(`the forge gave no title or body for #${number}`);
   const texts = [...given, ...messages];
   return [...problems, ...closingTextsProblems(texts, context, pr), ...forgeClosingProblems(trail, context, pr)];
 }

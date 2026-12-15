@@ -2914,9 +2914,9 @@ not ended prints `resumed <issue> attempt <n>: a session of it, <id>, runs again
 ended, so it was left alone`, and no `released` line. For two minutes after `wait` itself stopped a session that ran on
 after its issue settled, the host may not list that stop yet, so one it still lists as at work prints the
 `note sessions:` line instead. So does an attempt of a parked issue when not every session of its chain could be looked
-up, such as while the continuation store, or a start record in it, cannot be read: the driver merges the pull requests of parked issues alone, so
-an attempt of any other issue prints no such note. None of the four ends a `wait`, and a `resumed` line changes no
-record: each prints once, after the lines that did, when it returns, or with the refusal of a `wait` that could no longer
+up, such as while the continuation store, a start record in it, or a row of the host's listing cannot be read: the
+driver merges the pull requests of parked issues alone, so an attempt of any other issue prints no such note. None of
+the four ends a `wait`, and a `resumed` line changes no record: each prints once, after the lines that did, when it returns, or with the refusal of a `wait` that could no longer
 read the run, and `wait` still prints `idle`. Within one `wait`, a `not released` or `resumed` line of an earlier pass stays only while the latest
 pass that could read its attempt repeats it, so a session that runs no more, stopped by a later pass or by hand, is not
 named. A pass that printed a `note sessions:` line keeps the line of each attempt it could not read: every one when the

@@ -357,9 +357,10 @@ export function resultAuthorProblem({ found, store, key, session, mark, now = Da
   if (!start) return `no start of the issue ${key} held a session, so no session may record its result`;
   if (!isSession(session)) return 'this host tells the command no session id, so the run cannot tell whether this session works the issue';
   const { chain, complete } = issueChain(store, start, { now });
-  if (!chain.some((member) => isMember(member, session))) return `only the session the run started for the issue ${key}, ${start.child ?? start.id}, or a continuation of it, records its result`;
+  // First: a session no read record names may still be a continuation.
   const unread = unreadChain({ chain, complete }, session);
   if (unread) return `${unread}, and only that one records the issue's result`;
+  if (!chain.some((member) => isMember(member, session))) return `only the session the run started for the issue ${key}, ${start.child ?? start.id}, or a continuation of it, records its result`;
   if (!newest({ chain, complete }, session)) return `this session handed the issue's work on to a continuation, which records the issue's result: only the newest session of the issue's chain records it`;
   if (mark && (mark.project !== found.init.run || mark.issue !== key)) return `this session's unattended mark names ${mark.issue ? `the issue ${mark.issue} of the run ${mark.project}` : 'no issue of a project run'}, not the issue ${key} of the run ${found.init.run}`;
   return null;

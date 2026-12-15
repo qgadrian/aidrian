@@ -784,6 +784,17 @@ test('a result is refused to a session whose start record cannot be read, as a f
   assert.equal(fx.run().states.get('ENG-1').state, 'running');
 });
 
+test('a continuation whose link to the issue\'s session cannot be read is refused its result as a failed read, not as a stranger', (t) => {
+  const fx = started(t);
+  chainOn(fx);
+  markUnattended(NEXT.session, { root: fx.dir, env: fx.env, tags: { project: 'launch', issue: 'ENG-1' } });
+  writeFileSync(path.join(fx.store.dir, `started-${CHILD}.json`), '{"sha');
+  const { exitCode, err } = fx.result({ status: 'failed', stop: 'x' }, NEXT.session);
+  assert.equal(exitCode, 1);
+  assert.match(err[0], /the start records of the issue's sessions could not all be read/u);
+  assert.equal(fx.run().states.get('ENG-1').state, 'running');
+});
+
 test('result text loses format and tag characters by category, and every mention marker, however doubled or prefixed', () => {
   const tags = String.fromCodePoint(0xe0041, 0xe0042, 0xe007f);
   assert.equal(cleanText(`hide${tags}me`, 99), 'hideme');

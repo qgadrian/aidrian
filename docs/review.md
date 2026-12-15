@@ -580,9 +580,11 @@ themselves, so no carry builds on another. Auto-merge reads a head that stands o
 with an overrule of its own: the review is `received`, and the ruling alone neither stops the merge nor
 lets it through. The sign-offs [merge trust](#merge-trust) asks for stay exact to the head.
 
-A [clean merge from the base branch](#rounds) carries no finished review while the record holds any overrule or
-acceptance: the step reviews the merge head, reusing each pass's result the merge did not touch, and judges the rulings
-there. An overrule carries to it by the rule above, and an acceptance does not, so its invariant waits for a new one.
+A [clean merge from the base branch](#rounds) carries no finished review while the record holds an overrule, the
+Human's or a judge's, of any head: the step reviews the merge head, reusing each pass's result the merge did not touch,
+and the overrule counts there only by the rule above. A record that holds acceptances and no overrule carries its
+finished review as before, so nobody accepts again. With both, the overrule stops the carry, and an acceptance holds for
+its own head only, so its invariant waits for a new one on the merge head.
 
 A machine that adopts the [posted copy](#the-posted-copy) of a private pull request carries the same rulings. `covered` is
 posted whole or not at all, and a copy that is not private holds neither field: no machine builds on it.
@@ -1126,7 +1128,7 @@ nothing. A flow's required checks are read for that commit too.
 merge commit; its first parent is the head of the last `received` outcome; its other parent is an ancestor of the
 base branch tip; and git's own merge of the two parents (`git merge-tree --write-tree`) has no conflict and gives the
 merge commit's tree exactly. A clean merge dispatches no reviewer and opens no round, unless the record holds an
-overrule or an acceptance ([A ruling on a later head](#a-ruling-on-a-later-head)), or a pass holds a finding that
+overrule ([A ruling on a later head](#a-ruling-on-a-later-head)), or a pass holds a finding that
 blocks once the body is read again. That is a `fix_now` finding the body no longer names, which a residual line accepted
 ([Findings one by one](#findings-one-by-one)), or one a write after the outcome opened without judging it again:
 an attest whose security twin ended a body acceptance, or a pass attested with a finding that blocks.

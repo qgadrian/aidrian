@@ -32,6 +32,6 @@ test('an overrule carries across a clean merge, on a machine that holds the post
   r.git('merge', '-q', '--no-edit', 'main');
   const merged = await r.step({ exec: holds });
   assert.deepEqual([merged.status, merged.carried_from, merged.round], ['received', undefined, 1], 'every result is reused, so no round opens');
-  assert.ok(merged.plan.reasons.includes('the record holds a ruling on an invariant: the merge from main carries no review'), JSON.stringify(merged.plan.reasons));
+  assert.ok(merged.plan.reasons.includes('the record holds an overrule of an invariant: the merge from main carries no review'), JSON.stringify(merged.plan.reasons));
   assert.deepEqual(readLocalState(r.project, 7).disputes.items, [{ ...at, carried_from: first.head }]);
 });

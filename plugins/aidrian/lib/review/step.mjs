@@ -283,10 +283,11 @@ export async function prepareStep(s) {
   // count refuses nothing either. An index entry that no pass lists, which the same call opens again, raises no count:
   // it stays open on a carried head until the omission check of a reviewed step closes it as `not_reported`.
   let reopened = null;
-  // Nor does a review carry whose record holds an overrule or an acceptance, the Human's or a judge's: it may have stood
-  // on one, so the passes' results are reused as on any other head, and each ruling is judged again (evidence.mjs).
-  if (baseMerge?.clean && [...(state.overrulings ?? []), ...(state.acceptances ?? [])].length) {
-    reopened = `the record holds a ruling on an invariant: the merge from ${info.baseRefName} carries no review`;
+  // Nor does a review carry whose record holds an overrule, the Human's or a judge's: it may have stood on one, and a
+  // verdict recorded since may be one nobody ruled on. The passes' results are reused as on any other head, and each
+  // overrule is judged again (evidence.mjs). An acceptance alone stops nothing: the review carries with it.
+  if (baseMerge?.clean && state.overrulings?.length) {
+    reopened = `the record holds an overrule of an invariant: the merge from ${info.baseRefName} carries no review`;
     baseMerge = null;
   }
   if (baseMerge?.clean) {

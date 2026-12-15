@@ -336,7 +336,12 @@ test('preflight blocks when no runner can serve a required job, naming the label
   fx.forge.branchHead = () => 'f'.repeat(40);
   const behind = fx.cmd(['preflight']).out;
   assert.ok(behind.includes('ok runners'), behind.join('\n'));
-  assert.match(behind.find((each) => each.startsWith('note runners:')) ?? '', /the local copy of main is not at the head the forge has, .* run `git fetch origin \+refs\/heads\/main:refs\/remotes\/origin\/main` and `git remote set-head origin -a`/u);
+  assert.match(behind.find((each) => each.startsWith('note runners:')) ?? '', /the local copy of main is not at the head the forge has, .* run `git fetch origin '\+refs\/heads\/main:refs\/remotes\/origin\/main'` and `git remote set-head origin -a`/u);
+  // Git lets a branch name hold shell syntax, and a person pastes this command.
+  const served = fx.forge.repository;
+  fx.forge.repository = (...args) => ({ ...served(...args), default_branch: 'a$(id)\'b' });
+  const named = fx.cmd(['preflight']).out.find((each) => each.startsWith('note runners:')) ?? '';
+  assert.ok(named.includes("`git fetch origin '+refs/heads/a$(id)'\\''b:refs/remotes/origin/a$(id)'\\''b'`"), named);
 });
 
 test('preflight asks after no runner for a required job GitHub hosts, nor for one of a release-only workflow', (t) => {

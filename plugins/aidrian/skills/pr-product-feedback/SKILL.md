@@ -110,6 +110,6 @@ lists, with what it `needs`.
 
 ## The re-check run
 
-Re-check the fixes alone, and walk nothing else. Read
+Any other run: re-check the fixes alone, and walk nothing else. Read
 [references/recheck-run.md](references/recheck-run.md) before the first re-check: which items to take, how to re-check
 each, and how the comment changes.

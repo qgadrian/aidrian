@@ -748,12 +748,11 @@ function* checksProblems({ github: policy, state }, working, where) {
 
 const cleanup = (team) => `${team.deleteBranch ? 'delete' : 'keep'} the branch, ${team.deleteWorktree ? 'delete' : 'keep'} the worktree`;
 
-// The gate's verdict, as `aidrian pr auto-merge --check` prints it: the JSON object, or its line. A pass says the check
+// The gate's verdict, as the plain answer of `aidrian pr auto-merge --check` opens: its line. A pass says the check
 // merges nothing, a verdict that reads no merge state, so it never reads as GitHub's own auto-merge turned on.
 const waivedNote = (result) => (result.waived ? ' on a judge\'s verdict at the round cap' : '');
 const allowedLead = (result) => `auto-merge allowed for #${result.pr} at ${result.head.slice(0, 7)}${waivedNote(result)}`;
-function verdictLine({ result }, asJson) {
-  if (asJson) return JSON.stringify(result);
+function verdictLine(result) {
   if (result.effective) return `${allowedLead(result)}, this check merges nothing: ${result.strategy ?? 'no strategy set'}, ${cleanup(result)}`;
   // A trust refusal names its reason and which half is missing: the bot's verdict, or a sign-off.
   return result.reason === 'trust' ? `auto-merge off for #${result.pr} (trust: ${result.trust}): ${result.why}` : `auto-merge off for #${result.pr}: ${result.why}`;
@@ -763,10 +762,15 @@ function detailLines({ others, guardedPathsLetThrough: lifted }) {
   const lines = others ? [`other refusals known so far, which may not be all: ${others.length || 'none'}`, ...others.map(({ reason, why }) => `- ${reason}: ${why}`)] : [];
   return lifted ? [...lines, `guarded paths the config let through (github.autoMerge.includeGuardedPaths): ${lifted.map((each) => JSON.stringify(each)).join(', ')}`] : lines;
 }
-const printVerdict = (verdict, asJson, out) => {
-  out.log(verdictLine(verdict, asJson));
-  for (const line of asJson ? [] : detailLines(verdict.result)) out.log(line);
-  for (const line of verdict.localErrors) out.error(line);
+// `text` with each line break and control character escaped as JSON escapes one, so a quoted path reads back as it was.
+// The Stop hook takes a verdict from any line of the output (transcript.mjs gateVerdicts), and a sentence may carry text
+// of the review record or the forge, such as a flow's name.
+const onOneLine = (text) => text.replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, (each) => `\\u${each.codePointAt(0).toString(16).padStart(4, '0')}`);
+// Every line of the plain answer for `result`, `first` before the details, each one physical line.
+export const verdictLines = (result, first = verdictLine(result)) => [first, ...detailLines(result)].map(onOneLine);
+const printVerdict = ({ result, localErrors }, asJson, out) => {
+  for (const line of asJson ? [JSON.stringify(result)] : verdictLines(result)) out.log(line);
+  for (const line of localErrors) out.error(onOneLine(line));
 };
 
 // `aidrian pr auto-merge --check`, the gate alone: whether a session may merge the pull request unasked. Exit 0 on, 1 off,
@@ -828,7 +832,7 @@ export function runAutoMergeCommand(argv, project, options = {}) {
   if (check) return runAutoMerge(argv, project, options);
   const out = options.out ?? console;
   const fail = (message) => {
-    out.error(`aidrian pr auto-merge: ${message}`);
+    out.error(onOneLine(`aidrian pr auto-merge: ${message}`));
     return 3;
   };
   const forge = options.forge ?? forgeFor(project.root);
@@ -850,8 +854,9 @@ export function runAutoMergeCommand(argv, project, options = {}) {
   }
   const merge = mergeState(status);
   const command = mergeCommand(result, host);
-  out.log(asJson ? JSON.stringify({ ...result, merge, ...(merge === 'none' ? { command } : {}) }) : `${allowedLead(result)}, ${mergeLine(merge, status, result, host, command)}`);
-  for (const line of asJson ? [] : detailLines(result)) out.log(line);
+  const lines = asJson ? [JSON.stringify({ ...result, merge, ...(merge === 'none' ? { command } : {}) })]
+    : verdictLines(result, `${allowedLead(result)}, ${mergeLine(merge, status, result, host, command)}`);
+  for (const line of lines) out.log(line);
   return { merged: 0, queued: 0, requested: 0, closed: 1, none: 4 }[merge];
 }
 
@@ -910,7 +915,7 @@ function otherRefusals(given, checks) {
 // (merge-review.mjs heldElsewhere), or the gate refuses it as the guard refuses its merge.
 export function gateVerdict(argv, project, { forge = forgeFor(project.root), session = sessionIdentity(process.env).session, home, held = () => holdOf(session, home ? { home } : {}), unattended = () => held() !== null, mark = markOnce(session, home ? { home } : {}), run = () => (mark().unreadable ? null : runOf(mark().mark)), runHost = detectHost(), runIssue = () => closingContextOf(mark(), home ? { home } : {}), source = () => driverSource(session, home ? { home } : {}), out = console } = {}) {
   const fail = (message) => {
-    out.error(`aidrian pr auto-merge: ${message}`);
+    out.error(onOneLine(`aidrian pr auto-merge: ${message}`));
     return { code: 3 };
   };
   const { target, unknown } = parseArgs(argv);
@@ -1184,7 +1189,8 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
     // A pull request of another repository than the session's is judged by none of this checkout's files.
     ...(stray ? [] : [
       ['checks', () => ['team', 'checks'].includes(reason) && [...checksProblems(policy, loadConfig(project), `${pr.repo} ${main}`)]],
-      // More files than the count is refused with no further read; fewer are read whole first (wholeFiles).
+      // Too many files, or more than the count, is refused with no further read; fewer than the count are read whole first.
+      ['paths', () => tooManyFiles(pr.changedFiles)],
       ['paths', () => (prefix === null || pr.files.length > pr.changedFiles ? pathsProblem(pr, prefix) : null)],
       ['paths', () => refused.map((each) => each.why)],
       ['local', () => {
@@ -1265,9 +1271,10 @@ export function closingProblems(forge, pr, context, takeTrail) {
   if (typeof trail?.head !== 'string' || trail.head.toLowerCase() !== head.toLowerCase()) {
     throw new Error(`the head of #${number} moved from ${head.slice(0, 7)} to ${String(trail?.head ?? 'none').slice(0, 7)} while the gate read its title, body, and the issues it closes`);
   }
-  const given = typeof trail.title === 'string' && (trail.body === null || typeof trail.body === 'string');
-  const problems = [listed ?? [], given ? [] : `the forge gave no title or body for #${number}`].flat();
-  const texts = [...(given ? [{ where: 'its title', text: trail.title, title: true }, { where: 'its body', text: trail.body ?? '' }] : []), ...messages];
+  // What the forge did give is judged too, after the refusal for what it did not.
+  const given = [{ where: 'its title', text: trail.title, title: true }, { where: 'its body', text: trail.body === null ? '' : trail.body }].filter(({ text }) => typeof text === 'string');
+  const problems = [listed ?? [], given.length === 2 ? [] : `the forge gave no title or body for #${number}`].flat();
+  const texts = [...given, ...messages];
   return [...problems, ...closingTextsProblems(texts, context, pr), ...forgeClosingProblems(trail, context, pr)];
 }
 

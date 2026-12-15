@@ -8,7 +8,7 @@ import test from 'node:test';
 
 import { commands } from '../plugins/aidrian/lib/pr.mjs';
 import { computeVerdict } from '../plugins/aidrian/lib/pr-checks.mjs';
-import { headPolicyProblem, movedPointer, pathsProblem, reviewProblem, runAutoMerge, runAutoMergeCommand } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
+import { closingProblems, headPolicyProblem, movedPointer, pathsProblem, reviewProblem, runAutoMerge, runAutoMergeCommand } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { markOnce } from '../plugins/aidrian/lib/closing-words.mjs';
 import { configFromText, loadConfig } from '../plugins/aidrian/lib/config.mjs';
 import { isPolicyPath, projectAt } from '../plugins/aidrian/lib/project.mjs';
@@ -1833,6 +1833,13 @@ test('closes: a list longer than the gate reads is off; a cut commit list is off
   assert.equal(down.code, 3);
   assert.match(down.err.join('\n'), /could not read the review trail of #7 with gh \(HTTP 502\)/u);
   assert.match(closing(t, { trail: { title: null } }).why, /the forge gave no title or body for #7/u);
+  // What the forge did give is judged after it: the title or the body, whichever is there, and the links of a list cut short.
+  const partly = (trail) => closingProblems({ pull: () => ({ head: { sha: HEAD }, commits: 0 }), changeCommits: () => [] }, { repo: 'acme/notes', host: 'github.com', number: 7, head: HEAD }, TEAM_KEYS, () => ({ head: HEAD, title: 'see TAX-12', body: 'Fixes ENG-9', closingIssues: [], closingIssuesComplete: true, ...trail }))
+    .map((why) => /no title or body|names "TAX-12"|says "Fixes ENG-9"|gave only part|notes#8/u.exec(why)?.[0]);
+  assert.deepEqual(partly({ title: undefined }), ['no title or body', 'says "Fixes ENG-9"']);
+  assert.deepEqual(partly({ body: undefined }), ['no title or body', 'names "TAX-12"']);
+  assert.deepEqual(partly({ body: null, closingIssues: [{ number: 8, repo: 'acme/notes' }], closingIssuesComplete: false }), ['names "TAX-12"', 'gave only part', 'notes#8']);
+  assert.deepEqual(partly({ title: '', body: '', closingIssues: null }), ['gave only part']);
 });
 
 test('closes: an issue the forge links to close at the merge, by hand in the sidebar included, other than the run\'s own, or a cut list of them, is off (closes) (#448)', (t) => {
@@ -2228,7 +2235,8 @@ test('a refusal that only a further forge read could settle is never listed as k
   // A `none_needed` review is judged by the whole file list, which a team refusal never read.
   const team = { files: { 'acme/notes@main:.aidrian/config.json': configText({ ...TEAM, allow: false }) }, why: 'the team does not allow it (github.autoMerge.allow on acme/notes main)', view: modified('docs/a.md') };
   assert.deepEqual(others((state) => noneNeeded(state), team), []);
-  assert.deepEqual(others((state) => finished(state, OLD), team), ['the last review covered 1234567, not head abcdef1']);
+  // More files than any read can judge is known from the count alone.
+  assert.deepEqual(others((state) => finished(state, OLD), { ...team, view: { ...team.view, changedFiles: 301 } }).map((why) => why.slice(0, 24)), ['it changes 301 files, mo', 'the last review covered ']);
   // What the record alone refuses needs no file list.
   assert.deepEqual(others((state) => noneNeeded(state, OLD), team), ['the last review covered 1234567, not head abcdef1']);
   const owing = (head) => (state) => (noneNeeded(state, head), state.pending.push({ kind: 'request', head: HEAD, at: CAP_AT, by: 'the Human' }));

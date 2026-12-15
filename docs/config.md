@@ -450,12 +450,13 @@ each with its `reason` and `why`. They come from what the gate read before it st
 no further read of GitHub. A check that refuses several things gives each its own line:
 
 - `team` and `checks`: each fault of the team's config, of this checkout's, or of the base.
-- `paths`: each changed file the check refuses, and a count that does not match.
+- `paths`: each changed file the check refuses, a count that does not match, and one past 300 files.
 - `outsider` and `review`: each outside commenter, and each reviewer whose changes are still requested.
 - The review record: how many review entries it still owes, its outcome, and each accepted residual that waits for the Human.
   Its outcome names each file a `none_needed` review does not cover, and each flow, pass, or finding that keeps a judge's verdict from lifting the round cap.
 - `closes` and `trust`: each other issue the merge would close, and, in a session no Human attends, each flow whose sign-off is still owed.
 
+Each of these lines stays one line: a line break or control character in a name is printed escaped, such as `\u000a`.
 The list may be incomplete, as its heading says and `othersComplete`, always `false`, says in the JSON: a check the gate
 did not reach, such as `outsider` or `closes`, may refuse too, and one that needs a read the gate did not make, such as a
 review at the round cap that a judge's verdict may lift, or a second changed file that is no regular file at the head, is left out. Nothing in the list changes the verdict or the exit code.

@@ -129,13 +129,13 @@ const ownedText = (own) => (typeof own === 'string' ? `its own issue ${own}` : '
 // `aidrian pr auto-merge` (pr-auto-merge.mjs closingProblems) and the merge guard (merge-review.mjs mergeClosesProblem).
 export const forgeClosingProblem = (trail, context, pr) => forgeClosingProblems(trail, context, pr).next().value ?? null;
 
-// Each of those: a list given only in part, else every such issue.
+// Each of those: a list given only in part, then every such issue it does hold.
 export function* forgeClosingProblems(trail, { own }, pr) {
   const owned = ownedText(own);
   if (trail?.closingIssuesComplete !== true || !Array.isArray(trail.closingIssues)) {
-    return yield `the forge gave only part of the issues it links to the pull request to close at the merge, so its merge may close an issue other than ${owned}`;
+    yield `the forge gave only part of the issues it links to the pull request to close at the merge, so its merge may close an issue other than ${owned}`;
   }
-  const others = trail.closingIssues.filter((issue) => !(Number.isSafeInteger(issue?.number) && typeof issue.repo === 'string'
+  const others = (Array.isArray(trail?.closingIssues) ? trail.closingIssues : []).filter((issue) => !(Number.isSafeInteger(issue?.number) && typeof issue.repo === 'string'
     && namesOwnIssue({ number: issue.number, repo: issue.repo.toLowerCase(), host: null }, own, pr)));
   for (const other of others) yield `the forge links issue ${other?.repo ?? 'of no repository'}#${other?.number ?? '?'} to the pull request to close at the merge, which may be by hand in its sidebar, so its merge would close an issue other than ${owned}`;
 }

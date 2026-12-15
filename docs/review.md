@@ -2129,6 +2129,8 @@ A pass's list still holds each of its findings in full; a re-recorded list and a
   No lock spans the read and the write, so a write landing between them is still lost; that window is one write, not a
   step. Two writes that mint one id for different findings keep the first entry the writer holds. Of two results of one
   pass recorded in the same millisecond, the writer keeps its own and the other is lost.
+  A write that lands between a command's two opening reads of the file is lost the same way, except for `--overrule` and
+  `--last`, which refuse.
 
 ### The posted copy
 

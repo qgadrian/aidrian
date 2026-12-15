@@ -179,6 +179,8 @@ export function readRecord(file, { repo, number }) {
   if (!Array.isArray(value.items)) throw new Error(`${file}: items is not a list`);
   const problem = value.items.map(itemProblem).find(Boolean);
   if (problem) throw new Error(`${file}: ${problem}`);
+  // No earlier format to migrate: `handed` and every `via: 'hand-over'` first ship as this list, whose writer clears the
+  // re-checks an earlier hand-over gave. A record written before it has neither, and any other shape is a broken file.
   value.handed = Array.isArray(value.handed) ? value.handed.filter((each) => isObject(each?.receipt)) : [];
   return value;
 }

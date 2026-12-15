@@ -141,10 +141,10 @@ test('a hand-over drops no owed item and lowers no kind, and one the record list
   fx.hand({ none_found: true });
   const why = 'the record cannot be written (it holds 200 hand-overs, the most it takes, so a person records the feedback of #12, in a session they attend)';
   assert.deepEqual([fx.takeIn(), fx.record(), fx.receipt()], [[`feedback ENG-1 refused: ${why}`], full, { taken: false, why }]);
-  // A `handed` that is no list, here or in another pull request's record, reads as none.
+  // A broken `handed`, or none as in a record from before it, here or in another pull request's record, reads as none.
   const other = recordPath(fx.state, 'acme/widgets', 13);
   mkdirSync(path.dirname(other), { recursive: true });
-  for (const handed of [kept.handed[0], null, [null]]) {
+  for (const handed of ['broken', undefined, [null]]) {
     for (const [file, pr] of [[fx.file, 12], [other, 13]]) writeFileSync(file, JSON.stringify({ ...kept, pr, handed }));
     fx.hand({ none_found: true });
     assert.deepEqual(fx.takeIn(), ['feedback ENG-1 #12 recorded 2 items at aaaaaaa, decided by product-manager']);

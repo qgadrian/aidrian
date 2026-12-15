@@ -1174,7 +1174,7 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
       ...(reviewed && !liftable ? [reviewed] : []), owedProblem(state) ?? [],
       ...(liftable ? [...capCauses(state, pr.head)].map((cause) => noVerdict(outcome[0], cause)) : outcome),
       // A body no check read cannot say which findings it still names: one that rests on that is left out.
-      ...bodyProblems(state, pr.head, accepted ?? (() => true)),
+      ...bodyProblems(state, pr.head, accepted ?? (() => true)), ...waiverProblems(state, pr.head, accepted ?? (() => false)),
     ].flat();
   };
   const others = effective ? null : otherRefusals([why, ...(reason === 'review' ? [reviewed] : [])], [

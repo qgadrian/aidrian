@@ -294,7 +294,11 @@ export function flowState(invariants, verdicts, check, overruled = new Set(), ap
   return { signed: open.length === 0 && unverified.length === 0, open, unverified, disputed };
 }
 
-// The verdicts in a file an agent pass recorded: [{ flow, invariant, verdict, evidence }]; throws on a bad file.
+// `value` when it is a string that holds text, else null.
+export const textOf = (value) => (typeof value === 'string' && value.trim() !== '' ? value : null);
+
+// The verdicts in a file an agent pass recorded: [{ flow, invariant, verdict, evidence, reason }]; throws on a bad file,
+// and on a violated verdict with no reason, while the reviewer that gave it can still be asked for one.
 export function parseVerdicts(text) {
   let raw;
   try {
@@ -303,11 +307,12 @@ export function parseVerdicts(text) {
     throw new Error('--verdicts must be a JSON file');
   }
   const list = Array.isArray(raw) ? raw : raw?.verdicts;
-  if (!Array.isArray(list)) throw new Error('--verdicts must hold a list of { flow, invariant, verdict, evidence }');
+  if (!Array.isArray(list)) throw new Error('--verdicts must hold a list of { flow, invariant, verdict, evidence, reason }');
   for (const [i, verdict] of list.entries()) {
     const ok = isObject(verdict) && typeof verdict.flow === 'string' && typeof verdict.invariant === 'string' &&
       ['holds', 'violated', 'not_affected', 'cannot_verify'].includes(verdict.verdict) && typeof verdict.evidence === 'string';
-    if (!ok) throw new Error(`--verdicts[${i}] must be { flow, invariant, verdict: holds|violated|not_affected|cannot_verify, evidence }`);
+    if (!ok) throw new Error(`--verdicts[${i}] must be { flow, invariant, verdict: holds|violated|not_affected|cannot_verify, evidence, reason }`);
+    if (verdict.verdict === 'violated' && textOf(verdict.reason) === null) throw new Error(`--verdicts[${i}] is violated with no reason, so nothing was recorded: have the reviewer say in \`reason\` what breaks the rule, then record the pass again`);
   }
   return list;
 }

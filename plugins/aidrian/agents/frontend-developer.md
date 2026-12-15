@@ -67,7 +67,9 @@ Add `sign_off` when the dispatch asks for one, as the `knowledge` skill's handof
 
 - Let git hooks run. If one fails, fix the cause or stop and report; never bypass it.
 - Wait in the foreground for every command and agent you start: once you end your turn, nothing wakes you when one finishes.
-  Start a long push or CI wait, and when the host moves it to the background, wait for it before you end the turn; run a reviewer agent in the foreground.
+  When the host moves a long push or test run to the background, wait for it before you end the turn; run a reviewer agent in the foreground.
+- When another agent or session sent you, never wait on CI: after a push, confirm with `git ls-remote --heads origin <branch>` that the remote
+  has your commit, and return. The session that sent you waits on CI.
 - When you commit or push, list the exact git commands in `commands_run` and add `not_bypassed`, or `hook_failed`, to `compliance`.
 - At the end, record `git status --porcelain` and `git log -1 --oneline` in `artifacts`.
   When the dispatch says not to commit, list each changed file under `pending_commit`; that is not a `dirty_handoff`.

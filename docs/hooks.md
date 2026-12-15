@@ -2229,7 +2229,7 @@ A peer teammate is never a child: a message wakes it. A payload without `backgro
 A host may move a subagent's foreground command to the background once it ran for a while, whatever timeout the call asks
 for. Such a host declares it in its adapter (`capabilities.foregroundLimit` and `capabilities.waitCall`), and every subagent
 on it that starts inside a project folder gets one `Long commands:` [start line](#start-lines): the limit, that a long
-push or CI wait is expected to land there, and how to wait for it. Outside one it gets none, as it gets no other start
+push or test run is expected to land there, and how to wait for it. Outside one it gets none, as it gets no other start
 line. The line says "may", since a host can move the commands of one kind of subagent only. The agent sources and skills
 name no number, but for the project run's loop, which a test holds to the adapter's. Claude Code is the one host that
 declares it ([Long commands](providers/claude-code.md#long-commands)).

@@ -707,7 +707,8 @@ review. Four settings together give that, with no rule pasted into a session:
 Every agent pass, a visual reviewer's included, records with `--findings-file` rather than counts, so for an agent pass
 the [disposition table](../plugins/aidrian/lib/finding-disposition.json), not the reviewer's count, decides what blocks
 and what closes. The reviewer is read-only and writes no file: it returns the findings in the `findings` array of its
-final JSON, and the session that dispatched it writes that array to the file `record` names, then runs `record`:
+final JSON, and the session that dispatched it writes that array to the file `record` names, then runs `record`.
+Its brief has it read the code at the head commit, never in the working tree, which may hold uncommitted edits. A finding:
 
 ```json
 [{ "title": "Label clipped at 360px", "file": "src/app/x.tsx", "line": 4, "severity": "medium", "likelihood": "routine", "affects": "users", "state": "open" }]

@@ -336,6 +336,10 @@ export function sessionIssue(env = process.env) {
   }
 }
 
+// Which text an agent pass reviews: the head's, since the checkout may hold a fix nobody committed yet. `./` reads a path
+// from the current folder, so it also fits a project below the repository root.
+export const pinnedBrief = (head) => `Read the code at commit ${head}, \`git show ${head}:./<path>\`, never in the working tree, which may hold uncommitted edits.`;
+
 // One agent pass's entry in a `dispatch` result: who runs it, on what, and the command that records it.
 export function dispatchFor(s, pass, stage) {
   const { root, n, head, map, isVisual } = s;
@@ -343,6 +347,7 @@ export function dispatchFor(s, pass, stage) {
   const file = findingsFile(s.project, n, pass.id, s.repo, sessionIssue(s.env ?? process.env));
   const prefix = showPrefix(root);
   const briefs = [
+    pinnedBrief(head),
     prefix ? belowRootBrief(prefix) : null,
     input.checklist ? 'Review the diff against the checklist, `checklist` in the input, its `path` and `text`, as well as for bugs.' : null,
     input.flows.some((flow) => (flow.invariants ?? []).some((invariant) => invariant.source)) ? 'Judge each invariant against its `source`, the section of the project doc it cites; `text` is only the question.' : null,

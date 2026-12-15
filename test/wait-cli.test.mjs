@@ -233,7 +233,7 @@ test('a host with no way to read a task is refused, and the command runs through
 test('what a subagent is told of a long command takes every number from its host\'s adapter', () => {
   const host = { name: 'Fake Host', capabilities: { foregroundLimit: 90, waitCall: { seconds: 60, toolTimeout: 75 } } };
   assert.equal(longCommandLine(host), 'Long commands: Fake Host may move a command still running after 90 seconds to the background, whatever timeout the call asks for; ' +
-    'expect it for a long push or CI wait. Then wait for it in calls of at most 60 seconds each, with a tool timeout of 75 seconds, until it ends.');
+    'expect it for a long push or test run. Then wait for it in calls of at most 60 seconds each, with a tool timeout of 75 seconds, until it ends.');
   // By its bare name or its path, as one shell word: test/hook-session-start.test.mjs holds which, and how it is quoted.
   const aidrian = binCommand('aidrian');
   const line = longCommandLine(claudeCode);

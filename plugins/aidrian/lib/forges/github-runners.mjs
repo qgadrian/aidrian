@@ -178,8 +178,10 @@ function jobLabels(children, own, at) {
 function hasMatrix(children, own, at) {
   if (at === -1) return false;
   const inline = children[at].body.replace(/^strategy\s*:\s*/u, '');
-  if (inline) return flowItems((flowValue(inline, children.slice(at + 1)) ?? '').slice(1, -1)).some((item) => /^matrix\s*:/u.test(bareKey(item)));
-  const level = children[at + 1]?.indent;
+  const below = children[at + 1];
+  const opened = inline || (below?.indent > own && below.body.startsWith('{') ? below.body : '');
+  if (opened) return flowItems((flowValue(opened, children.slice(at + (inline ? 1 : 2))) ?? '').slice(1, -1)).some((item) => /^matrix\s*:/u.test(bareKey(item)));
+  const level = below?.indent;
   for (const row of children.slice(at + 1)) {
     if (row.indent <= own) return false;
     if (row.indent === level && /^matrix\s*:/u.test(row.body)) return true;

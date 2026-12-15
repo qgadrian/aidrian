@@ -217,7 +217,7 @@ export function guardedFeedback(state, { env }) {
 // registries the names both reads list, mcpServers the servers both reads define alike, `reviewer` the forge's github.reviewer
 // when both reads name the same, else null, `includeGuardedPaths` github.autoMerge.includeGuardedPaths as a switch, and
 // `includePolicyFiles` github.autoMerge.includePolicyFiles as a switch that is on only while `includeGuardedPaths` is,
-// `requiredChecks` the forge's github.requiredChecks strings alone, which the runner check reads (project-runners.mjs), or
+// `requiredChecks` the local read's github.requiredChecks strings, of the commit whose workflow files the runner check reads (project-runners.mjs), or
 // { problem }: with `transient` when the forge could not answer now, and with issueHours when it answered and
 // withdrew projectRun.allow. A forge read that fails refuses. With `tip`, the local half is read at that commit, the
 // base the start pinned, and never at the base ref, which may move after the pin.
@@ -251,8 +251,8 @@ export function teamPolicy(project, repository, forge, { tip = null } = {}) {
     reviewer: sameReviewer(local.config.github?.reviewer, policies.policy.github?.reviewer),
     includeGuardedPaths: guardedPaths,
     includePolicyFiles: guardedPaths && local.config.github?.autoMerge?.includePolicyFiles === true && policies.policy.github?.autoMerge?.includePolicyFiles === true,
-    // The forge's copy alone: the checks a merge waits on, whose runners the runner check asks after.
-    requiredChecks: Array.isArray(policies.policy.github?.requiredChecks) ? policies.policy.github.requiredChecks.filter((each) => typeof each === 'string') : [],
+    // Of the commit `tip` names, the forge's head at a start, so the checks and the workflow files are one commit's.
+    requiredChecks: Array.isArray(local.config.github?.requiredChecks) ? local.config.github.requiredChecks.filter((each) => typeof each === 'string') : [],
   };
 }
 

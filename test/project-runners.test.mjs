@@ -179,6 +179,11 @@ test('workflowJobs reads a quoted key as the same key unquoted, and says which j
   flow:
     runs-on: self-hosted
     strategy: { fail-fast: false, matrix: { node: [22] } }
+  flowBelow:
+    runs-on: self-hosted
+    strategy:
+      { fail-fast: false,
+        matrix: { node: [22] } }
   expression:
     runs-on: self-hosted
     strategy:
@@ -193,7 +198,7 @@ test('workflowJobs reads a quoted key as the same key unquoted, and says which j
   assert.deepEqual([jobs.build.name, jobs.build.labels, jobs.build.onChange], ['Other', ['self-hosted', 'light'], true]);
   assert.equal(requiredJob(jobs.build, ['build']), false, 'its check is named Other');
   assert.deepEqual(jobs.quotedLabels.labels, ['self-hosted', 'gpu']);
-  assert.deepEqual(Object.values(jobs).map((job) => [job.id, job.matrix]), [['build', false], ['quotedLabels', true], ['flow', true], ['expression', true], ['none', false]]);
+  assert.deepEqual(Object.values(jobs).map((job) => [job.id, job.matrix]), [['build', false], ['quotedLabels', true], ['flow', true], ['flowBelow', true], ['expression', true], ['none', false]]);
 });
 
 // A repository whose base tip holds `workflows` in the CI folder, and its tip.
@@ -327,7 +332,7 @@ test('preflight blocks when no runner can serve a required job, naming the label
   fx.forge.branchHead = () => 'f'.repeat(40);
   const behind = fx.cmd(['preflight']).out;
   assert.ok(behind.includes('ok runners'), behind.join('\n'));
-  assert.match(behind.find((each) => each.startsWith('note runners:')) ?? '', /the local copy of main is not at the head the forge has, .* run `git fetch origin`/u);
+  assert.match(behind.find((each) => each.startsWith('note runners:')) ?? '', /the local copy of main is not at the head the forge has, .* run `git fetch origin` and `git remote set-head origin -a`/u);
 });
 
 test('preflight asks after no runner for a required job GitHub hosts, nor for one of a release-only workflow', (t) => {

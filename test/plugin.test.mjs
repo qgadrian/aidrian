@@ -14,6 +14,7 @@ import { pluginTags } from '../plugins/aidrian/lib/knowledge.mjs';
 import { choiceDecisions } from '../plugins/aidrian/lib/pr-product-feedback.mjs';
 import { runAutoMerge } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { projectAt } from '../plugins/aidrian/lib/project.mjs';
+import { MAX_QUOTE } from '../plugins/aidrian/lib/quorum/plan-schema.mjs';
 import { bannedPatterns } from '../scripts/banned-terms.mjs';
 import { CLAUDE_AGENTS, GROUPS, readAgents } from '../scripts/build.mjs';
 
@@ -1170,7 +1171,8 @@ test('a product debate keeps every count it ran, and Shape cites a line that alr
   const mode = flat('plugins/aidrian/skills/quorum/modes/product.md');
   assert.match(mode, /Write its line now, as `<the count>` says: the Shape brief quotes it, and round 4 copies it unchanged into `## Count`/);
   assert.doesNotMatch(mode.slice(mode.indexOf('## Shape '), mode.indexOf('## Grill ')), /<the `## Count` line>/);
-  assert.match(mode, /Cite it as a `plan` citation of `#Count`, quoting at most 150 characters of it, word for word/, 'well under the 200 UTF-16 units the citation check takes');
+  const most = Number(/Cite it as a `plan` citation of `#Count`, quoting at most (\d+) characters of it, word for word/.exec(mode)?.[1]);
+  assert.ok(most > 0 && '😀'.repeat(most).length <= MAX_QUOTE, 'a quote that long passes the citation check, whatever its characters');
   assert.match(mode, /Add each to the ledger's `counts` too, an entry with its `question` and the `result` and `source`, or `not_run`/);
   assert.match(mode, /Its `## Count` holds `<the count>` and only what this Shape left out, never the earlier one's/);
 });

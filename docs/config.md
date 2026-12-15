@@ -498,8 +498,9 @@ ask its driver, in the driver's own session, to merge them, and the `project-aut
   on the request, or those of them the Human named. The driver names that list before it merges, and it never grows. Each is
   checked by its recorded URL: open, from the issue's recorded branch, and in the run's repository.
 - An issue keeps its pull request while `aidrian project wait` shows any sign that its session still runs, or cannot read
-  the host's sessions. A session that resumed after its attempt ended can go unlisted. What holds then is the head the
-  check read: the gate judges it, and the merge names it, so a push stops the merge.
+  the host's sessions. A session that resumed after its attempt ended is such a sign: `wait` prints a `resumed` line for
+  it. A wait with none of them means the host lists no live background session for the issue's attempts. The merge also
+  names the head the gate judged, so a push stops it.
 - It covers no review, sign-off, or check, no file the team's config holds back, no draft, and no other repository.
 - Where the team's auto-merge is off, or anything else refuses, the driver reports the reason and the one command the
   Human runs.
@@ -2904,16 +2905,19 @@ the host once which sessions of the attempts with a `gone` row it still holds (`
 stops each one with the project start's `stop`, printing `released <issue> attempt <n>` once every session of the
 attempt the host held ended and stopped, `not released <issue> attempt <n>: a session of it, <id>, stayed with the host
 after its work ended and could not be stopped; <how>` when a stop failed, and `note sessions: <host name>: <reason>`
-when the host cannot say now which sessions it holds, or whether one it holds ended. A stop that worked on one session
-of a chain whose other held session works again prints nothing that pass. None of the three ends a `wait`: each prints once, after
-the lines that did, when it returns, or with the refusal of a `wait` that could no longer read the run, and `wait` still
-prints `idle`. Within one `wait`, a `not released` line of an earlier pass stays only while the latest pass that could
-read its attempt repeats it, so a session that runs no more, stopped by a later pass or by hand, is not named. A pass
-that printed a `note sessions:` line keeps the line of each attempt it could not read and prints none of: every one when
-the host cannot say which sessions it holds, else one with a held session it cannot say ended. A `released` line of any
-pass stays, and a `note sessions:` line is the latest pass's alone.
+when the host cannot say now which sessions it holds, or whether one it holds ended. A held session the host lists as
+not ended prints `resumed <issue> attempt <n>: a session of it, <id>, runs again or waits on a response after its work
+ended, so it was left alone`, and no `released` line. For two minutes after `wait` itself stopped a session that ran on
+after its issue settled, the host may not list that stop yet, so one it still lists as at work prints the
+`note sessions:` line instead. None of the four ends a `wait`, and a `resumed` line changes no record: each prints once,
+after the lines that did, when it returns, or with the refusal of a `wait` that could no longer read the run, and `wait`
+still prints `idle`. Within one `wait`, a `not released` or `resumed` line of an earlier pass stays only while the latest
+pass that could read its attempt repeats it, so a session that runs no more, stopped by a later pass or by hand, is not
+named. A pass that printed a `note sessions:` line keeps the line of each attempt it could not read: every one when the
+host cannot say which sessions it holds, else one with a held session it cannot say ended. A `released` line of any pass
+stays, and a `note sessions:` line is the latest pass's alone.
 Only a session the host lists as ended is released: one that works or waits on a response again is left alone, as while
-a person's turn runs in a session they attached to, and its attempt prints no `released` line meanwhile. That holds
+a person's turn runs in a session they attached to, and its attempt prints the `resumed` line meanwhile. That holds
 only for the turn, and, as Claude Code has no conditional stop, only for a turn the host already listed when that session
 was read, right before its own stop: once the turn ends, the next pass of `wait` stops the session, as it stops a
 session that runs on after its issue settled. A session whose attempt has no `gone` row yet is the linger rule's alone.

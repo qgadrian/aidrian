@@ -33,9 +33,8 @@ From the run's main checkout, between two passes of the loop:
 3. Before any merge, tell the Human which pull requests are on the list and which are left. The list never grows.
 4. Run `aidrian project wait <run> --max-wait 0`, and follow its lines as [loop.md](loop.md) step 3 says. Merge only for an
    issue with no sign that its session still runs: the wait exits 0, prints no `note sessions:` line, and prints no `running`,
-   `lingering`, `not released`, or `could not be stopped` line for that issue. Leave every other one, and say why.
-   No sign is no proof: the wait prints nothing for a session that resumed after its attempt ended. What holds then is
-   `<head>`: the gate judges it and the merge names it, so a push stops the merge.
+   `lingering`, `resumed`, `not released`, or `could not be stopped` line for that issue. Leave every other one, name it,
+   and say why. A wait with none of them means the host lists no live background session for the issue's attempts.
 5. For each one kept, one at a time, run `aidrian pr auto-merge <url> --check --json`. Only when it exits 0 and its
    `head` is `<head>`, follow the `pr-auto-merge` skill's step 3 with that URL, and pass `<head>` to `--match-head-commit`:
    when the merge steps read another head, stop this one. A refusal of one never stops the next.

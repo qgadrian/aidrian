@@ -259,6 +259,13 @@ test('quorum route --ledger: a ledger that lost human_answer routes to human, an
   assert.deepEqual(pickRoute(unanswered), ['quorum', false], 'null is the field saying no one has answered yet');
 });
 
+test('quorum route --ledger: a listed fact carries its count, so the batch review reads the number', async (t) => {
+  const repo = routeRepo(t, productConfig({ autoStart: true, approval: 'review-later' }));
+  const count = { result: '3 of 90', source: 'orders, one month' };
+  const out = await ledgerRoute(t, repo, routeLedger([{ ...flip('common', false, false), settles_from_data: true, count }, flip('wanted', false, false)]));
+  assert.deepEqual(out.listed, [{ fact: 'common', how_to_settle: 'check common', count }, { fact: 'wanted', how_to_settle: 'check wanted' }]);
+});
+
 test('quorum route --ledger: a flips_if entry missing either boolean waits, and no entry shape reads as false', async (t) => {
   const repo = routeRepo(t, productConfig({ autoStart: true, approval: 'review-later' }));
   for (const [name, entry] of [

@@ -125,7 +125,7 @@ function markerGap(ledger, status) {
 export function routeAfterRuling({ autoStart, approval }, ledger, answer, domain, markerStatus = null) {
   const flips = isObject(ledger) && isObject(ledger.outcome) ? ledger.outcome.flips_if : null;
   const entries = Array.isArray(flips) ? flips.filter(isObject) : [];
-  const shown = ({ fact, how_to_settle }) => ({ fact, how_to_settle });
+  const shown = ({ fact, how_to_settle, count }) => ({ fact, how_to_settle, ...(count === undefined ? {} : { count }) });
   const waits = (route, reason, settle = [], listed = entries) => ({ route, wait: true, reason, settle: settle.map(shown), listed: listed.map(shown) });
   const human = (reason) => waits('human', reason);
   if (!ROUTED_DOMAINS.includes(domain)) return waits('as-today', otherDomain(domain, answer !== null));

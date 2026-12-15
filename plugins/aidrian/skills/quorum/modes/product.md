@@ -42,7 +42,8 @@ no `-` left at the end; use `question` when nothing is left. The ledger is
 `<state>/quorum/product/<name>-<plan-hash>.json`, so the two modes never reuse each other's. The core's rule to write
 the question file before round 1 does not apply: round 4 writes it.
 A `plan` citation anchors on a heading of the question file. Its first line is `# <the question>`. It has `## Context`, the
-Human's text word for word, and `## Options`, with one `### A: <label>` per option, holding its description and a
+Human's text word for word, `## Size`, with the count, its window, and its source, or why it was not run,
+and `## Options`, with one `### A: <label>` per option, holding its description and a
 `Rule changed:` line. Never overwrite it.
 
 When the core finds no reusable ledger for an input question file:
@@ -62,6 +63,7 @@ answer (`null` again when deferred), and runs `quorum check`.
 ## Filling a brief
 
 When the project is not the working directory, a brief's first line is `Project root: <path>`.
+`<the count>` is the ledger's `sizing`: its question with the result and source, or why it was not run.
 An input over 2 KB, such as the trace or the cases, may be the path of its exact copy in `<state>`, never a summary.
 `against` and `winner` always name a position's id, `A` to `C`.
 The product owner has no shell: for the Evidence block's `route` and `search`, it reads `.aidrian/knowledge/*.json`.
@@ -74,15 +76,18 @@ The product owner has no shell: for the Evidence block's `route` and `search`, i
 2. **Prepare.** The product owner, with the Prepare brief. With `open: false`, the written rules settle the question, or
    it is not a product decision: write the answer to a file, and run `aidrian quorum premise <file>`. Exit 0: stop before any
    ledger, and report the answer with its citations. Exit 1: send it back once, on the retry; still 1, stop with `blocked`.
+   **Size it.** With `open: true`, run the `count` it names, as `knowledge/references/decisions.md` § Size it first says, before anyone argues.
+   With `count` `null`, its `why_no_count` is the `not_run`. This count, and the one in round 8, are outside the cap.
 3. **Interview.** Pick the end user: each row of `aidrian-knowledge index` whose tags hold `personas`, inside the repository, other than `product-access` and any
    with an `aidrian lint personas` problem, is a candidate, and the one the decision changes most is the pick. It answers the
    product owner's questions. With no candidate, skip this round and round 7, on every pass: `witness` is `null`, and the report warns that no end user took part. Never invent one.
 4. **Shape.** The product owner, with the Shape brief, proposes 2 or 3 options, each with its case. Fewer than 2: stop before
-   any ledger, and report that there is no choice to make. Write the question file as § Files says, and show the Human the
-   path. It never changes from here: a later change is a condition on the ruling.
+   any ledger, and report that there is no choice to make, with the count.
+   Write the question file as § Files says, and show the Human the path. It never changes from here: a later change is a condition on the ruling.
 5. **Open the ledger.** Write every field `references/ledger.md` § Product-mode fields lists, `status: open`, and run
    `quorum check`. `trigger` is `the Human asked`, or, on a run the route started, `the route, with resolve's <authority>`.
    `persona_docs` lists every such row, other than `product-access`, from the repository root, whether or not it lints clean.
+   `sizing` holds the count's `question`, with `result` and `source`, or `not_run`; `quorum check` refuses an open ledger without it.
    A `premise: invalid` line goes back to the product owner once, on
    the retry; still invalid, stop with `blocked`. A retry that answers `open: false` follows round 2's exit.
 6. **Grill.** The two grillers in parallel, each without the other's answer. Number UX's points `U1` to `U5` and the
@@ -96,11 +101,14 @@ The product owner has no shell: for the Evidence block's `route` and `search`, i
    Missing again, or with the retry spent, stop with `blocked`, unless a loop was spent: then write the escalate. Invalid again, or with the retry spent, write
    `{decision: escalate, winner: null, change_or_reason: <the line it printed, then the last decision and winner>, citations: <the premise's citations, since an invalid ruling's may not pass>, tested: [], inferences: []}`
    and `outcome: null`, and run `quorum check`.
+   **Count.** Once it is valid, run one count for every `flips_if` fact with `settles_from_data` true, by the same section, and write each `count`.
+   A result that meets the fact changes the pick: send the Ruling brief again with it, on a dispatch left, and otherwise write the escalate, naming the number.
+   `quorum check` refuses a `complete` ledger with such a fact and no `count`.
    **Loop.** The Ruling can return `loop` while loops remain. Add it to `loops`, then:
    - `interview`: ask the end user the new question; add the answer to `witness.interview`, up to its limit; then round 7. With no witness, a `loop` of `interview` counts as a missing ruling.
    - `grill`: round 6 with the reason, new points taking the next free ids, and with none free the griller's first ones stand; then round 7.
    - `shape`: no option survives. The Shape brief with the reason;
-     a new question file and ledger, carrying `trace`, `premise`, `witness`, `loops`, and `trigger`; then round 6.
+     a new question file and ledger, carrying `trace`, `premise`, `witness`, `loops`, and `trigger`, with the same `sizing` and `## Size`; then round 6.
    Then rule again. With no loop left, rule on what exists, and put what stays open in `outcome.flips_if`, or escalate.
 9. **Ask the Human.** First write `status: complete` with `human_answer: null`, and run `quorum check`, so a session that
    ends here leaves a deferred ledger.
@@ -122,6 +130,7 @@ Each position is an option named by its label, with its citations in the descrip
 with the one reason that decides it; on an escalation with no leaning, say that no option is recommended.
 Say which written rule would change, from the option's `Rule changed:` line, which persona played the end user and what it said,
 marked as simulated, or, with `witness` `null`, that no end user took part, and each fact that would flip the ruling and how to settle it.
+Give each option's size, and the number from `sizing` and from each `count`, or that it was not counted and why.
 Report `resolve`'s `authority` and `reason` beside the question, or `ask` and why it did not answer.
 The answer goes into `human_answer`, word for word. Deferred, it stays `null`, the report's Open questions carries the
 question, and nothing is decided.
@@ -134,7 +143,7 @@ After the core's Ledger item, which also names each role's agent and the questio
 2. **End user (simulated)**: the interview's main answers, the walkthrough, and what only a real user could confirm.
 3. **Recommendation**: the winner, or `escalated`; whether it moved from the draft; its conditions;
    and the Human's answer, `provisional` with its marker, or `deferred`.
-4. **What would flip it**: each fact and how to settle it.
+4. **What would flip it**: each fact, its count, and how to settle it; and the number in `sizing`.
 5. **Disputes left**: each topic and its owner.
 6. **Options**: each label, its case, and each backed point against it.
 7. **Next**: on an approved option, the written rule to change, from its `Rule changed:` line, and the skill that writes it,
@@ -158,8 +167,10 @@ A premise the question states may be wrong: test it against the trace.
 When open, write at most 3 questions for the end user about what they do, need, and fear today, in their words.
 Describe a concrete situation and ask what they would do and fear in it: a persona holds no past events to recall. Propose no solution, and name no product rule.
 Cite with `doc`, `adr`, `code`, or `absence`: no question file exists yet.
+When open, also name in "count" the cheapest read-only count of the product's real data that shows how often this happens, to whom, and for how long,
+and the result that would make a costly option not worth building; or null, with "why_no_count", when no number could change the pick.
 <evidence>
-Return one JSON object, in the handoff's artifacts: {"open", "premise": {"summary", "citations"}, "questions": ["<question>"]}.
+Return one JSON object, in the handoff's artifacts: {"open", "premise": {"summary", "citations"}, "questions": ["<question>"], "count", "why_no_count"}.
 Change no file.
 ```
 
@@ -177,6 +188,8 @@ Return one JSON object, in the handoff's artifacts: {"answers": [{"question", "a
 ```text
 Role: product owner shaping a decision. The trace: <the tracer's answer>. Question: <the Human's text>.
 The end user's interview, simulated: <each question and answer, or none>.
+The count: <the count>. When it is a result, one option is the smallest change that covers the people it shows, and an option it makes pointless is left out;
+with fewer than 2 left, return those. Cite it as a `plan` citation of `#Size`, quoting the line the coordinator wrote: <the `## Size` line>.
 <On a loop: why the earlier options failed: the reason.> The docs not settling the point does not block you here: the Human approves.
 Propose 2 or 3 options that differ in what a user gets, and the strongest case for each, in at most 200 words, from the
 product's docs, decision records, code, and data committed to the repository. A persona's answer is not evidence.
@@ -226,6 +239,7 @@ Return one JSON object, in the handoff's artifacts: {"walkthrough": "<your answe
 Role: product owner recommending one option to the Human. Never split the difference, and never merge options.
 The docs not settling the point does not block you here: recommend on the evidence and the product's stated goals, and the Human approves.
 Question: <plan>. Ledger: <ledger>. The trace: <`trace`>. Your draft: <`draft`>.
+The count: <the count>. Weigh each option's cost against the people it shows; with none, say the reach is unknown, and never argue it as common or rare.
 This run may give a ruling no second chance. Open every file a case or point cites: a quote that exists may still not support the claim.
 To rule on: <each case and each backed point, with its id and citations>.
 Cases with no passing citation: <each `case X: no citation passes` line, or none>. Such a position cannot win.
@@ -239,9 +253,10 @@ Verdicts: `tested`, one entry per citation of each entry you rule on, each index
 {"of": the position or point id, "citation", "supports": true|false, "reason"}.
 `inferences`, one entry per `inference:` line: {"statement", "holds": true|false, "reason", "citations"}.
 On a rule, also return `outcome`: "conditions", changes the winner needs, each a sentence; "flips_if":
-[{"fact", "how_to_settle", "settles_from_repo", "could_harden_undo"}],
+[{"fact", "how_to_settle", "settles_from_repo", "settles_from_data", "could_harden_undo"}],
 each unknown that would change the winner, with what only a real user could confirm,
-`settles_from_repo` true when reading the repository could settle it, and `could_harden_undo` true when it could make the decision harder to undo;
+`settles_from_repo` true when reading the repository could settle it, `settles_from_data` true when a read-only count of data the product already holds could,
+and `could_harden_undo` true when it could make the decision harder to undo;
 a value you cannot answer is true; "disputes": [{"topic", "owner"}], smaller disagreements and who settles each.
 <evidence>
 Return one JSON object, in the handoff's artifacts:

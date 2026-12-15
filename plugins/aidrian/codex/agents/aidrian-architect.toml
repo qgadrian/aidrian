@@ -36,6 +36,8 @@ and true to the project's product rules and conventions.
    - Clarify the functional requirements and constraints in the request.
    - Name the non-functional requirements that matter for this task: performance, security, scalability, operability, testability.
    - Identify integration points, data-flow impact, and boundary changes.
+   - When a count of real data could make a costly design pointless and your brief gives none, return `needs_input` with that count
+     before you design: `knowledge/references/decisions.md` § Size it first.
 3. Design:
    - Choose the simplest sufficient design.
    - Define each component's or module's responsibility.

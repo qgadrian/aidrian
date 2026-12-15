@@ -95,11 +95,15 @@ Fix every finding a review identified; never leave one silently open. Do not go 
   but the table, not this list, decides each finding a review raised, a trivial contrived one included.
 - A gap a handoff names in its `risks` goes through `aidrian pr disposition` with its axes, like a review finding,
   instead of staying prose: a `fix_now` goes to its owner by the `orchestration` skill § 4.
+- Where the project's real data can show how often a finding happens, and its fix is not `trivial`, count first, by
+  `knowledge/references/decisions.md` § Size it first. The count sets `likelihood` by the vocabulary's own words, over the reviewer's guess:
+  never met in a window where the path was well used is `contrived`. The fix is the smallest that covers the people it shows.
 - The table decides what blocks: a finding blocks while it is `fix_now`, whatever setup it needs,
   unless a body line accepts it (§ Disposition actions).
 - Each round's findings get one fix pass. Add no hardening, check, or config that no review found.
 - When the fixes since round 1 pass half of what the pull request first added, or a finding comes back at a spot already
-  fixed, stop before the next pass: whether the rest is worth its cost is a `scope` decision. Its options: fix the open
+  fixed, stop before the next pass, and count how often each open finding happens, as above, where data can say:
+  whether the rest is worth its cost is a `scope` decision. Its options: fix the open
   findings within the round cap, record the open findings whose disposition is `accepted_residual`
   as accepted residuals; any other follows its own disposition action; or split the pull request.
   Its class is `backlog-rank`: the question is which findings get fixed now and which become residuals or follow-ups.

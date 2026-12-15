@@ -6,7 +6,7 @@ import test from 'node:test';
 
 import { commands, inferenceProblems, routeAfterRuling, routeFor } from '../plugins/aidrian/lib/quorum.mjs';
 import { isDecisionId, parseDecisions } from '../plugins/aidrian/lib/decisions.mjs';
-import { cli, temp, write, cite, PASSING, stand, tested, decision, decideLedger, decideProject, productLedger, OPEN_DECISIONS, routeRepo, productConfig, pickRoute, flip, ruled, ROUTE_DECIDE, routeLedger, ledgerRoute } from './quorum-fixture.mjs';
+import { cli, temp, write, cite, PASSING, stand, tested, decision, decideLedger, decideProject, productLedger, OPEN_DECISIONS, routeRepo, productConfig, pickRoute, flip, ruled, SIZED, ROUTE_DECIDE, routeLedger, ledgerRoute } from './quorum-fixture.mjs';
 
 // A whole product ledger that `quorum check` reads, with every optional field a product ruling may leave behind.
 const MARKED = { provisional: { marker: 'keep-one-ledger' } };
@@ -38,6 +38,42 @@ test('product ledger: with none of the optional fields it passes, carrying all o
   assert.equal((await d.check(carrying({ ruling: { ...full.ruling, reversible: ['no', 'no', 'no', 'no'] } }))).status, 0, 'reversible as a list, as route reads it');
 });
 
+test('product ledger: an open one says how often the problem happens, and one written before the field stays valid', async (t) => {
+  const d = decideProject(t);
+  const open = (over) => d.check(productLedger({ status: 'open', ruling: null, outcome: null, ...over }));
+  assert.equal((await open({})).status, 0);
+  assert.equal((await open({ sizing: { question: 'q', not_run: 'the project names no data source' } })).status, 0);
+  for (const [sizing, message] of [
+    [undefined, /sizing holds neither a result nor why it was not run/u],
+    [{ question: 'q' }, /sizing holds neither/u],
+    [{ question: 'q', not_run: '  ' }, /sizing holds neither/u],
+    [{ question: 'q', result: '3 of 90' }, /sizing holds a result with no source/u],
+    [{ ...SIZED, not_run: 'refused' }, /sizing holds both/u],
+    [{ result: '3 of 90', source: 's' }, /\$\.sizing\.question is missing/u],
+  ]) {
+    const result = await open({ sizing });
+    assert.equal(result.status, 1, JSON.stringify(sizing));
+    assert.match(result.stderr, message);
+  }
+  assert.equal((await d.check(productLedger())).status, 0, 'complete, with no sizing');
+});
+
+test('product ledger: a flipping fact real data could settle is counted, or explained, before the Human is asked', async (t) => {
+  const d = decideProject(t);
+  const asked = (entry, over = {}) => d.check(productLedger({ outcome: { conditions: [], flips_if: [{ fact: 'almost never', how_to_settle: 'count visits', ...entry }], disputes: [] }, ...over }));
+  const unrun = await asked({ settles_from_data: true });
+  assert.equal(unrun.status, 1);
+  assert.match(unrun.stderr, /outcome\.flips_if\[0\]\.count holds neither a result nor why it was not run: real data could settle "almost never"/u);
+  for (const count of [{ result: '3 of 90', source: 'orders, one month' }, { not_run: 'the read was refused' }]) assert.equal((await asked({ settles_from_data: true, count })).status, 0, JSON.stringify(count));
+  assert.equal((await asked({ settles_from_data: true, count: { result: '3 of 90' } })).status, 1, 'a number names its source');
+  assert.equal((await asked({ settles_from_data: false })).status, 0, 'only a real user could settle it');
+  // While the run is open the ruling may wait for its count, but it says whether one is owed.
+  const open = await asked({ settles_from_data: true }, { status: 'open' });
+  assert.equal(open.status, 0, open.stderr);
+  assert.doesNotMatch(open.stdout, /settles_from_data/u);
+  assert.match((await asked({}, { status: 'open' })).stdout, /ruling: invalid: outcome\.flips_if\[0\] does not say in settles_from_data/u);
+});
+
 test('product ledger: a new field off its shape stops the check, and a decide ledger admits none of them', async (t) => {
   const d = decideProject(t);
   const full = carrying();
@@ -55,6 +91,8 @@ test('product ledger: a new field off its shape stops the check, and a decide le
     [inRuling({ unknown: 'x' }), /\$\.ruling\.unknown is not a known field/u],
     [inFlip({ settles_from_repo: 'false' }), /settles_from_repo must be boolean/u],
     [inFlip({ could_harden_undo: null }), /could_harden_undo must be boolean/u],
+    [inFlip({ settles_from_data: 'yes' }), /settles_from_data must be boolean/u],
+    [inFlip({ count: { result: 24 } }), /count\.result must be string/u],
     [{ provisional: 'keep-one-ledger' }, /\$\.provisional must be object/u],
     [{ provisional: null }, /\$\.provisional must be object/u],
     [{ provisional: {} }, /\$\.provisional\.marker is missing/u],

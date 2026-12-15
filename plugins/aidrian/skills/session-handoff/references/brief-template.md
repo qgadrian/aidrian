@@ -28,7 +28,7 @@ Advice from <writer>, not a spec: check each claim against the docs and code bef
 - <what runs, one item each agent or job> | Output: <where it lands> | Then: <what to do with it>, or the line None.
 
 ## Decisions locked (do not relitigate)
-- <decision>: <one-line reason, and who decided>
+- <decision>: <one-line reason, who decided, and any count it was made without>
 
 ## Done
 - <item and its evidence: a commit, a passing command>

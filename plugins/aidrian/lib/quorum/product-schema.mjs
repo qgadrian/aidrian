@@ -25,6 +25,10 @@ const PRODUCT_RULING = Object.freeze({
   },
 });
 
+// A count of the product's real data: its `result` with the `source` and window it came from, or `not_run`, why there is none
+// (countGap in product-check.mjs). `sizing` adds the `question` it answers.
+const COUNT_FIELDS = Object.freeze({ result: { type: 'string' }, source: { type: 'string' }, not_run: { type: 'string' } });
+
 // The product ledger: a decide ledger with no rebuttal round, plus the premise check, the end user's interview and walkthrough, and what
 // the ruling leaves behind. Its ruling is a recommendation: only `human_answer` settles it, and `provisional` records work
 // continuing on it until then. See modes/product.md.
@@ -46,6 +50,7 @@ export const PRODUCT_LEDGER_SCHEMA = Object.freeze({
       required: ['summary', 'citations'],
       properties: { summary: { type: 'string' }, citations: CITATIONS },
     },
+    sizing: { type: 'object', additionalProperties: false, required: ['question'], properties: { question: { type: 'string' }, ...COUNT_FIELDS } },
     trace: { type: 'string' },
     persona_docs: { type: 'array', items: { type: 'string' } },
     positions: DECIDE_LEDGER_SCHEMA.properties.positions,
@@ -100,7 +105,7 @@ export const PRODUCT_LEDGER_SCHEMA = Object.freeze({
         conditions: { type: 'array', items: { type: 'string' } },
         flips_if: {
           type: 'array',
-          items: { type: 'object', additionalProperties: false, required: ['fact', 'how_to_settle'], properties: { fact: { type: 'string' }, how_to_settle: { type: 'string' }, settles_from_repo: { type: 'boolean' }, could_harden_undo: { type: 'boolean' } } },
+          items: { type: 'object', additionalProperties: false, required: ['fact', 'how_to_settle'], properties: { fact: { type: 'string' }, how_to_settle: { type: 'string' }, settles_from_repo: { type: 'boolean' }, settles_from_data: { type: 'boolean' }, count: { type: 'object', additionalProperties: false, required: [], properties: COUNT_FIELDS }, could_harden_undo: { type: 'boolean' } } },
         },
         disputes: {
           type: 'array',

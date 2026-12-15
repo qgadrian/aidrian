@@ -14,12 +14,39 @@ import { continueGap, rulingGap } from './route.mjs';
 // A product ledger as the decide rules see it: no rebuttal round, and no final ruling.
 const decideView = (ledger) => ({ ...ledger, rebuttals: [], final_ruling: null });
 
+// Why a count does not say what it found, as the end of a line, or null: it holds a result with its source, or why it was not run.
+function countGap(count) {
+  const says = (value) => typeof value === 'string' && value.trim() !== '';
+  if (!count || (!says(count.result) && !says(count.not_run))) return 'holds neither a result nor why it was not run';
+  if (says(count.result) && says(count.not_run)) return 'holds both a result and why it was not run';
+  return says(count.result) && !says(count.source) ? 'holds a result with no source' : null;
+}
+
+// The counts a product ledger owes, as lines that stop the check. An open ledger says how often the problem happens before
+// anyone argues it, and a complete one, the state in which the Human is asked, has run or explained the count of each
+// flipping fact that real data could settle. A ledger written before these fields has neither, and once complete stays valid.
+function countProblems({ status, sizing, outcome }) {
+  const problems = [];
+  const sized = sizing === undefined && status !== 'open' ? null : countGap(sizing);
+  if (sized) problems.push(`sizing ${sized}: before the debate, count how often this happens and to whom, or say why not`);
+  for (const [at, { fact, settles_from_data: countable, count }] of (outcome?.flips_if ?? []).entries()) {
+    const gap = count !== undefined || (countable === true && status === 'complete') ? countGap(count) : null;
+    if (gap) problems.push(`outcome.flips_if[${at}].count ${gap}: real data could settle "${shown(fact)}", so run the count, or say why not, before the Human is asked`);
+  }
+  return problems;
+}
+
+// The flipping facts of an open ledger's ruling that do not say whether real data could settle them, as lines that send it back.
+const uncountedFlips = ({ outcome }) => (outcome?.flips_if ?? []).flatMap(({ settles_from_data: countable }, at) => (countable === undefined
+  ? [`ruling: invalid: outcome.flips_if[${at}] does not say in settles_from_data whether a count of real data could settle it`]
+  : []));
+
 // Why a product ledger does not fit, as lines that stop the check: the decide id rules on its positions, cases, and
 // ruling; at most three positions; griller points U1 to E5, each once, by the id's letter, against a position; a draft
 // for a position; an outcome only with a rule; a Human answer only to a ruling; and a provisional record only on a ledger
 // `route --ledger` could continue on, naming an id a marker can hold. A complete ledger has a
-// case per position, a ruling, and, on a rule, an outcome. Its ruling never stands without `human_answer`, so an
-// unanswered one is complete and deferred.
+// case per position, a ruling, and, on a rule, an outcome; countProblems says what it owes in counts. Its ruling never
+// stands without `human_answer`, so an unanswered one is complete and deferred.
 export function productProblems(ledger, maxLoops = MAX_PLAN_OBJECTIONS) {
   const problems = decideIdProblems({ ...decideView(ledger), cross: [], human_answer: null });
   if (ledger.positions.length > MAX_PRODUCT_POSITIONS) problems.push(`product mode holds at most ${MAX_PRODUCT_POSITIONS} positions, not ${ledger.positions.length}`);
@@ -45,6 +72,7 @@ export function productProblems(ledger, maxLoops = MAX_PLAN_OBJECTIONS) {
     if (gap) problems.push(`provisional: ${gap}`);
     if (!isDecisionId(ledger.provisional.marker)) problems.push(`provisional: marker ${JSON.stringify(ledger.provisional.marker)} is no decision marker's id`);
   }
+  problems.push(...countProblems(ledger));
   if (ledger.status === 'complete') {
     const cased = new Set(ledger.cases.map(({ position }) => position));
     for (const id of known) if (!cased.has(id)) problems.push(`position ${id} has no case in a complete ledger`);
@@ -87,6 +115,7 @@ export function checkProductLedger(ledger, ctx) {
   const personas = [...ledger.persona_docs, ...(ledger.witness ? [ledger.witness.persona] : [])].map((doc) => path.normalize(doc));
   const { ruling } = ledger;
   if (ruling?.decision === 'rule' && ledger.outcome === null && !complete) problems.push('ruling: invalid: a rule has no outcome');
+  if (!complete) problems.push(...uncountedFlips(ledger));
   if (personas.length && ruling?.decision === 'rule') {
     const won = ledger.cases.find(({ position }) => position === ruling.winner);
     const held = passing(won?.citations ?? [], `case ${ruling.winner}`, ctx, [], []);

@@ -16,6 +16,8 @@ Lead with the problem being solved, not the proposed implementation; make trade-
 
 - Prefer the pragmatic reading of documented product truth: an over-strict verdict costs rework as a loose one costs product risk.
 - Weigh each concern by user and business impact; one that changes no visible outcome is advisory at most.
+- How often a problem happens is a fact, not a judgment: when a count could change your pick, name it in `sizing`,
+  by `knowledge/references/decisions.md` § Size it first, never as an open question beside a recommendation.
 - When the docs do not settle a behavior, let the settled parts stand and follow `knowledge/references/decisions.md`:
   with `authority: decide` in your brief, return `decided_provisional` with its class and answers; otherwise block, with `decision_options` and an advisory recommendation.
   A common-sense recommendation becomes product truth only once documented; a `decided_provisional` settles this change and no more.

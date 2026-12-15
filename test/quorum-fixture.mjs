@@ -199,9 +199,11 @@ export function decideProject(t) {
   write(p.state, 'quorum/questions/keep-one-ledger-abc1234.md', QUESTION);
   return { ...p, question, check: (value, against = question, { asProcess = false } = {}) => p.check(value, { against, asProcess }) };
 }
+// What an open product ledger owes before the debate: how often the problem happens.
+export const SIZED = { question: 'how often', result: '3 of 90 in a month', source: 'a read-only count' };
 export const productLedger = (over = {}) => {
   const { positions, cases, ruling: first, human_answer, status, plan, plan_hash, same_model, same_model_reason, trigger } = decideLedger({ cases: [stand('A', [PASSING.adr]), stand('B', [PASSING.code])], cross: [], ruling: decision({ tested: tested({ A: 1, B: 1 }, ['B']) }) });
-  return { mode: 'product', status, plan, plan_hash, same_model, same_model_reason, trigger, premise: { summary: 'open', citations: [PASSING.adr] }, trace: 't', persona_docs: [], draft: null, loops: [], positions, witness: null, cases, cross: [], ruling: first, outcome: { conditions: [], flips_if: [{ fact: 'f', how_to_settle: 'ask' }], disputes: [] }, human_answer, ...over };
+  return { mode: 'product', status, plan, plan_hash, same_model, same_model_reason, trigger, premise: { summary: 'open', citations: [PASSING.adr] }, trace: 't', persona_docs: [], draft: null, loops: [], positions, witness: null, cases, cross: [], ruling: first, outcome: { conditions: [], flips_if: [{ fact: 'f', how_to_settle: 'ask' }], disputes: [] }, human_answer, ...(over.status === 'open' ? { sizing: SIZED } : {}), ...over };
 };
 
 // `aidrian quorum route`. `route --ledger` reads a ledger as JSON, so `routeLedger` holds only what it reads, and none of them

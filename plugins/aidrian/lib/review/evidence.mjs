@@ -2,7 +2,7 @@
 // overrulings, and acceptances, and the approvals outside the tool. lib/review/step.mjs builds these for its step.
 
 import { changedFiles, diffLines, isAncestor } from './diff.mjs';
-import { citationProblem, flowState } from './flows.mjs';
+import { citationProblem, flowState, textOf } from './flows.mjs';
 import { approvalsSwitch, hasApprovers, isJudgeRuling, readApprovals, settleSwitch } from './approvals.mjs';
 import { contentFlows } from './content.mjs';
 import { touchedCitations } from './cited.mjs';
@@ -89,5 +89,10 @@ export function evidenceOf(s) {
     .filter((verdict) => verdict.invariant === invariant && ['holds', 'not_affected'].includes(verdict.verdict))
     .map((verdict) => ({ reviewer: verdict.reviewer, verdict: verdict.verdict, problem: citationProblem(verdict.evidence, { root, head, captures: capturesOf(verdict.at ?? head) }) }))
     .filter((each) => each.problem !== null);
-  return { verdictsFor, approvalPath, approvals, flowStatus, outsideClosed, rejectedVerdicts, settle };
+  // The violated verdicts on an invariant, each with the reason and the evidence its reviewer wrote. Either is null when
+  // the record holds none: a command reviewer may leave it out, and an older release did not ask for a reason.
+  const violatedVerdicts = (flowId, invariant) => verdictsFor(flowId)
+    .filter((verdict) => verdict.invariant === invariant && verdict.verdict === 'violated')
+    .map((verdict) => ({ reviewer: verdict.reviewer, reason: textOf(verdict.reason), evidence: textOf(verdict.evidence) }));
+  return { verdictsFor, approvalPath, approvals, flowStatus, outsideClosed, rejectedVerdicts, violatedVerdicts, settle };
 }

@@ -1255,7 +1255,7 @@ test('a step that errs on one repository notes the error on its own record, neve
 async function capOnLocal(t, { payVerdict, item }) {
   const flows = { booking: { files: ['src/booking/**'] }, pay: { files: ['src/pay/**'], require: ['independent-model'] } };
   const r = repo(t, { baseConfig: { version: 1, github: { maxReviewRounds: 2, extraRounds: 'off' }, review: { flows } }, change: (write) => (write('src/booking/a.js', '1\n'), write('src/pay/a.js', '1\n')) });
-  const verdicts = (pay) => async () => ({ status: 'done', findings: [], verdicts: [{ flow: 'booking', invariant: 'unspecified', verdict: 'holds', evidence: 'src/booking/a.js:1' }, { flow: 'pay', invariant: 'unspecified', verdict: pay, evidence: 'src/pay/a.js:1' }], dropped: [] });
+  const verdicts = (pay) => async () => ({ status: 'done', findings: [], verdicts: [{ flow: 'booking', invariant: 'unspecified', verdict: 'holds', evidence: 'src/booking/a.js:1' }, { flow: 'pay', invariant: 'unspecified', verdict: pay, evidence: 'src/pay/a.js:1', reason: 'A refund can pass the charge.' }], dropped: [] });
   const one = await r.step({ exec: verdicts('holds') });
   recordPass(r.project, { pr: 7, repo: 'o/r', pass: one.dispatch[0].pass, head: one.head, reviewer: 'code-reviewer', findings: 1, fixed: 0, verdictsText: holdsAll(one.dispatch[0], 'src/booking/a.js:1') });
   assert.equal((await r.step({ exec: verdicts('holds') })).status, 'fix_required');
@@ -1272,14 +1272,21 @@ const localItem = (severity) => ({ title: 'A name shadows the import', file: 'sr
 
 test('the cap`s cause holds every flow left unheld, not only the judged stage`s: an independent-only violation refuses on the head and the next', async (t) => {
   const { r, capped, verdicts } = await capOnLocal(t, { payVerdict: 'violated', item: localItem('low') });
-  assert.deepEqual(capped.flows ?? [], [], 'the local stage answers for booking alone');
+  // The local stage answers for booking alone, so it stops on its finding; the violation the final stage recorded first
+  // is in the result all the same, with its reason and its evidence.
+  assert.deepEqual(capped.flows, [{ flow: 'pay', violated: ['unspecified'], unverified: [], next: [
+    { invariant: 'unspecified', state: 'violated', verdicts: [{ reviewer: 'codex-local', reason: 'A refund can pass the charge.', evidence: 'src/pay/a.js:1' }], commands: [], notes: ['fix the code'] },
+  ] }]);
   const cause = readLocalState(r.project, 7).outcome.cap;
+  assert.equal(readLocalState(r.project, 7).rounds.at(-1).open, 1, 'the round still counts the stopping stage alone, as the rounds before it do');
   assert.deepEqual([cause.flows, cause.items.map((each) => [each.severity, each.stage]), cause.unrun], [['pay'], [['low', 'local']], []]);
   assert.match(capProblem(readLocalState(r.project, 7), capped.head) ?? '', /flow pay has an invariant violated, unverified, or unsigned/u);
   // A fix pushed past the cap: the round's whole cause, kept on it, is read again.
   r.write('src/booking/a.js', '3\n');
+  r.write('src/pay/a.js', '2\n');
   const pushed = r.commit();
-  assert.equal((await r.step({ exec: verdicts('violated') })).status, 'round_limit');
+  const unreviewed = await r.step({ exec: verdicts('violated') });
+  assert.deepEqual([unreviewed.status, unreviewed.flows, unreviewed.cap.reviewed, unreviewed.cap.unsigned], ['round_limit', undefined, capped.head, ['pay']], 'the old verdict does not count on the pushed head: the cap names the flow and the head it was reviewed at');
   const after = readLocalState(r.project, 7);
   assert.deepEqual([after.outcome.cap.head, after.outcome.cap.reviewed, after.outcome.cap.unsigned], [pushed, capped.head, ['pay']]);
   assert.match(capProblem(after, pushed) ?? '', /flow pay has an invariant violated/u);
@@ -1288,6 +1295,7 @@ test('the cap`s cause holds every flow left unheld, not only the judged stage`s:
 
 test('a verdict may stand on a real two-stage cap whose last round left one listed medium local finding', async (t) => {
   const { r, capped } = await capOnLocal(t, { payVerdict: 'holds', item: localItem('medium') });
+  assert.deepEqual(capped.flows, [], 'no violated verdict on record, so no flow is added');
   const state = readLocalState(r.project, 7);
   assert.deepEqual([state.outcome.cap.flows, state.outcome.cap.unrun, state.outcome.cap.itemized], [[], [], true]);
   assert.equal(capProblem(state, capped.head), null);

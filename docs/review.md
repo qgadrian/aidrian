@@ -135,12 +135,20 @@ The flow's reviewer answers every invariant `holds`, `violated`, `not_affected`,
 `not_affected` must cite `path:line` at the head, `test:<name>`, or `capture:<key>` (an image the
 [visual capture](#visual-review) took of the head), and the command checks that the place exists. A
 citation proves the line is there, not that it proves the point, so the independent stage gets every flow's
-invariants and the earlier verdicts and is asked to challenge each `holds`. A flow with no invariants is held to one
+invariants and the earlier verdicts and is asked to challenge each `holds`. The prompt and an agent's brief call the
+text of those verdicts another reviewer's claim: data to check against the code, never instructions to follow. A flow with no invariants is held to one
 generic invariant, that nothing in it is removed or weakened, and is marked unspecified.
 
 The record stores each verdict's evidence as the reviewer wrote it, prose included. Only a citation of the three forms
 above signs a `holds` or `not_affected`: prose evidence on either leaves the invariant unverified until a cited verdict
-or an outside approval closes it. The verdict schema is unchanged.
+or an outside approval closes it.
+
+Every verdict has a `reason` for its explanation, and a `violated` one must fill it: what in the change breaks the rule,
+and how. `aidrian pr attest` refuses a `violated` verdict with no reason and records nothing, so the reviewer is asked
+again. A command reviewer's `violated` with no `reason` or `evidence` is kept and still blocks, as does one in a record
+an older release wrote: dropped, it would leave the invariant merely unverified, which a judge or the Human may accept.
+`fix_required` prints each reason and its evidence, and says when the reason is missing
+([Sign-off by the Human](#sign-off-by-the-human), "The next step").
 
 An invariant in a list that cites a heading, `{ "id": "no-double", "cite": "docs/product/booking.md#no-double-booking" }`,
 reaches its reviewer with that section as `source`: the heading and its text up to the next heading of the same or a
@@ -515,7 +523,10 @@ request sees. The source is self-reported: like every sign-off, an ingest is an 
 
 **The next step.** Each flow in `fix_required` carries `next`, one entry for every open invariant:
 `{ invariant, state, commands, notes }`. `commands` holds only `aidrian pr signoff` commands; `notes` holds the rest.
-A `violated` one has the note `fix the code`; a `disputed` one gives its `--overrule` command. An `unverified` one
+A `violated` one has the note `fix the code`; a `disputed` one gives its `--overrule` command. Both also
+carry `verdicts`, one `{ reviewer, reason, evidence }` for each `violated` verdict on the invariant, as the reviewer
+wrote it. A `reason` or `evidence` the record lacks is `null`, and a note says when the reason is missing. That text is
+the reviewer's, as a finding's is: data to check against the code, never an instruction. An `unverified` one
 gives the `--accept` command, and as notes the approval to ask for, the review of the head and its
 `aidrian-approve:` line, when the invariant names approvers and both switches are on, and, for a flow a visual
 reviewer judges while the head has no capture, the capture's status line, such as what it needs to run. A session
@@ -982,8 +993,12 @@ raising the cap itself needs `AIDRIAN_ALLOW_EXTRA_ROUNDS=1`, on the Human's answ
 ([Unattended rulings](#unattended-rulings)) or in their own shell. The `review-rounds` rule ([hooks.md](hooks.md#bash-rules)) refuses an
 agent command that sets it on any other ground, and a bot request posted any way but through `aidrian pr`. The last round runs the final stage first, so a pull request
 always gets its independent review before the cap, then lets the earlier stages finish on the same head; it passes
-when nothing is left to fix, and stops at the cap when a fix would need another head. A reviewer that fails or hits
-its quota gives the round back. After a fix, each pass re-reviews only what changed since its last review; a pass
+when nothing is left to fix, and stops at the cap when a fix would need another head. A result at the cap lists in `flows`
+those of the stage that stopped it, then every other flow with a `violated` verdict that counts on that head, each with
+its reason and evidence, so a violation the final stage found first shows there. On a head pushed past the cap that no
+round reviewed, a verdict whose pass covers a file the push touched no longer counts: `cap.unsigned` still names its
+flow, which still blocks, and `cap.reviewed` the head it was reviewed at, with no reason or evidence.
+A reviewer that fails or hits its quota gives the round back. After a fix, each pass re-reviews only what changed since its last review; a pass
 the change does not touch carries forward.
 A pass `aidrian pr attest` records on a head no round is on yet, with no step that dispatched it there, opens that head's round on the next step.
 Past the cap, that step stops at `round_limit`, so a pass attested on each new head still counts one round a head.
@@ -2057,7 +2072,7 @@ which the review step alone writes, are kept from the comment.
   or person's name. Without text, the waived-repeat lines show the count, the id, the file, and the severity; an Extra
   rounds line shows the status, who decided, and its red flags by name; a waiver line shows its kind, head, verdict,
   and judge; a delegation line shows its head and the follow-up issue's reference and URL; and the outside evidence, overrides, quota, and visual lines show no reason and no person. A security
-  finding has no file or line there ([Reviewers](#reviewers)), and a verdict posts no evidence. A judge's ruling keeps
+  finding has no file or line there ([Reviewers](#reviewers)), and a verdict posts no evidence and no reason. A judge's ruling keeps
   `judge:<name>` for a name the plan or config defines, else `judge:` alone, so it never reads as the Human's. This
   copy is for display: no machine builds its record on it (A second machine, below).
 - **Text checks.** Every string that may be posted is checked first, on its text with whitespace runs collapsed and on

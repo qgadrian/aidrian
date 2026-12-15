@@ -16,7 +16,7 @@ import { stateDir } from '../project.mjs';
 import { resolvePublish } from '../config-local.mjs';
 import { fileAt, isAncestor } from './diff.mjs';
 import { blocks, isFindingId, listedTo, recordedFindings } from './findings.mjs';
-import { baseMergedBrief, belowRootBrief, flowBaseBrief, ID_BRIEF, remergeBrief, VERDICT_MEANING } from './reviewers.mjs';
+import { baseMergedBrief, belowRootBrief, earlierVerdictsBrief, flowBaseBrief, ID_BRIEF, remergeBrief, VERDICT_MEANING } from './reviewers.mjs';
 import { contextFindings, idCopy, recordSettled, residualTexts } from './settled.mjs';
 import { patternsOf, textChecker } from './publish.mjs';
 import * as quota from './quota.mjs';
@@ -339,6 +339,7 @@ export function dispatchFor(s, pass, stage) {
     input.checklist ? 'Review the diff against the checklist, `checklist` in the input, its `path` and `text`, as well as for bugs.' : null,
     input.flows.some((flow) => (flow.invariants ?? []).some((invariant) => invariant.source)) ? 'Judge each invariant against its `source`, the section of the project doc it cites; `text` is only the question.' : null,
     input.flows.length ? VERDICT_MEANING : null,
+    earlierVerdictsBrief(input),
     input.flowBase ? flowBaseBrief(input) : null,
     input.remerge ? remergeBrief(input) : null,
     input.baseMerged ? baseMergedBrief(input) : null,

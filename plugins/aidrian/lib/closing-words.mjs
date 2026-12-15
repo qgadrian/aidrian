@@ -149,11 +149,10 @@ export function markedProject(root) {
   return project && resolvedPath(project.root) === resolvedPath(root) ? project : null;
 }
 
-// The run `run` of the project at the main checkout `root` (markedProject), as readRun reads it in a state folder the
-// project's runs may be kept in, or null. The run must be that checkout's: its init row names it as `main`, which
-// project-run.mjs initRun has written since the first run, so a run of the same id started elsewhere is not taken.
-export function runAt(root, run, { home } = {}) {
-  const project = markedProject(root);
+// The run `run` of `project`, the one at the main checkout a mark names (markedProject), as readRun reads it in a state
+// folder the project's runs may be kept in, or null. The run must be that checkout's: its init row names it as `main`,
+// which project-run.mjs initRun has written since the first run, so a run of the same id started elsewhere is not taken.
+export function runIn(project, run, { home } = {}) {
   if (!project || typeof run !== 'string' || !RUN_ID.test(run)) return null;
   for (const state of stateFolders(project, loadConfig(project).config, { lazy: true, ...(home ? { home } : {}) })) {
     const found = readRun(state, run);
@@ -163,10 +162,10 @@ export function runAt(root, run, { home } = {}) {
 }
 
 // The run the unattended mark `mark` of an issue session names, as readRun reads it, or null: from the ledger its attempt
-// lies beside when the sandbox denies the session the main checkout (attempt-clone.mjs confinedRun), else runAt's.
+// lies beside when the sandbox denies the session the main checkout (attempt-clone.mjs confinedRun), else runIn's.
 function runOfMark(mark, options) {
   const place = confinedRun(mark);
-  if (!place) return runAt(mark.root, mark.project, options);
+  if (!place) return runIn(markedProject(mark.root), mark.project, options);
   const found = readRun(place.state, place.run);
   return found.problem ? null : found;
 }
@@ -231,7 +230,7 @@ export function mergeClosingContext(mark, home, headRef) {
   if (mark?.pending || mark?.root === null) return { own: null, prefixes: null };
   if (mark?.issue !== undefined || mark?.project !== undefined) {
     const own = typeof mark.issue === 'string' && ISSUE_KEY.test(mark.issue) ? mark.issue : null;
-    const found = own ? runAt(home?.root ?? mark.root, mark.project) : null;
+    const found = own ? runIn(home ?? markedProject(mark.root), mark.project) : null;
     return { own, prefixes: found ? prefixesOf(found, own) : null };
   }
   if (!home || typeof headRef !== 'string' || headRef === '') return undefined;

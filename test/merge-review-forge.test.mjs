@@ -1,21 +1,17 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { anchorClones } from '../plugins/aidrian/lib/attempt-clone.mjs';
-import { runClosingContext } from '../plugins/aidrian/lib/closing-words.mjs';
 import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
 import { logPath } from '../plugins/aidrian/lib/dispatch-log.mjs';
 import { prEnvDenial, signoffWriteDenial } from '../plugins/aidrian/lib/handoff-guard.mjs';
 import { sandboxSettings } from '../plugins/aidrian/lib/hosts/claude-code-sandbox.mjs';
 import codex from '../plugins/aidrian/lib/hosts/codex.mjs';
 import { runAutoMerge } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
-import { projectAt, stateDir } from '../plugins/aidrian/lib/project.mjs';
 import { activeRuns, appendToRun, initRun } from '../plugins/aidrian/lib/project-run.mjs';
 import { currentDriver, driverHold, drivesRun, endedIn, runDriver } from '../plugins/aidrian/lib/project-run-guard.mjs';
 import { stateWorkFolders } from '../plugins/aidrian/lib/project-start.mjs';
@@ -24,9 +20,10 @@ import { driverSource } from '../plugins/aidrian/lib/review/from-projects.mjs';
 import { botProblem, flowsFloor, NO_BOT, readHumanSignoffs, recordHumanSignoff, signoffFile, signoffFolder, signoffFolders, unsignedFlows } from '../plugins/aidrian/lib/review/merge-trust.mjs';
 import { recordSignoff } from '../plugins/aidrian/lib/review/run.mjs';
 import { emptyState, readLocalState, RECORD_LIST_CAP, recordFile, recordNames, recordProblem, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
-import { check as checkAt, checkMcp as checkMcpAt, endpointOf, heldElsewhere, MERGE_MUTATIONS, pinnedFor, trailView, unattendedProblem } from '../plugins/aidrian/lib/rules/github/merge-review.mjs';
-import { markDriver, markFolder, markUnattended, readUnattendedMark } from '../plugins/aidrian/lib/unattended-mark.mjs';
+import { check as checkAt, checkMcp as checkMcpAt, endpointOf, MERGE_MUTATIONS, pinnedFor, trailView, unattendedProblem } from '../plugins/aidrian/lib/rules/github/merge-review.mjs';
+import { markDriver, markFolder, markUnattended } from '../plugins/aidrian/lib/unattended-mark.mjs';
 import { check as signoffCheck, SUBAGENT_REASON, UNATTENDED_REASON } from '../plugins/aidrian/lib/rules/review-signoff.mjs';
+import { BOT, card, CHECKS, cliForge, configOf, forged, HEAD, OLD, PAYMENTS, repo, TEAM, trailOf, treeOf } from './merge-trust-fixture.mjs';
 import { DRIVER, ISSUES, OTHER, recordIssue, runFixture, STARTED } from './project-start-fixture.mjs';
 
 import { hookCall } from './hook-call.mjs';
@@ -46,32 +43,6 @@ const checkMcp = (toolInput, options) => checkMcpAt(toolInput, frozenAtCall(opti
 // and `aidrian pr auto-merge` confirm the team's policy and the review bot's verdict on the forge, and read the Human's
 // flow sign-offs from the sign-off store, which no such session writes. Attended merges are unchanged.
 
-const HEAD = 'abcdef1234567890abcdef1234567890abcdef12';
-const OLD = '1234567890abcdef1234567890abcdef12345678';
-const BOT = 'chatgpt-codex-connector';
-const TEAM = { allow: true, strategy: 'squash', deleteBranch: true, deleteWorktree: false };
-const CHECKS = { requiredChecks: ['e2e'], conditionalChecks: [], ignoreCancelledChecks: [] };
-const PAYMENTS = { files: ['src/pay/**'], signoff: 'human', invariants: [{ id: 'p1', text: 'a payment is never charged twice' }] };
-const configOf = (extra = {}) => ({ version: 1, state: { dir: '../state' }, github: { ...CHECKS, autoMerge: TEAM }, ...extra });
-
-// The bot's status card, as the forge's reviewTrail gives a comment: by the bot, every edit the bot's.
-const card = (sha = HEAD, { unresolved = false, any = unresolved, ...extra } = {}) => ({
-  id: 9, login: BOT, bot: true, association: 'NONE', at: '2026-11-18T10:00:00Z', editors: [BOT], editsComplete: true,
-  body: `<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 ${JSON.stringify({ code_review: { commit_sha: sha, has_any_findings: any, has_unresolved_findings: unresolved, status: 'completed' } })} -->`,
-  ...extra,
-});
-// The forge's review trail of #7 at HEAD, by default one the policy and the bot both pass: the gh user's own pull
-// request, its checks passed, the bot's card on the head, and both branches' config `text` from the forge.
-const trailOf = (text, over = {}) => ({
-  viewer: 'adrian', url: 'https://github.com/acme/notes/pull/7', head: HEAD, base: 'main', baseOid: 'b'.repeat(40), author: 'adrian', draft: false, mergeQueue: false, reviewDecision: '', latestReviews: [],
-  checks: { head: HEAD, rows: [{ name: 'e2e', state: 'SUCCESS' }], complete: true },
-  files: [{ path: 'src/app.js', changeType: 'MODIFIED' }], filesTotal: 1, filesComplete: true,
-  reviews: [], reviewsComplete: true, comments: [card()], commentsComplete: true,
-  branches: { default: { name: 'main', pointer: null, config: text, knowledge: null }, base: { name: 'main', pointer: null, config: text } },
-  headRef: 'feat/eng-1-export', title: 'feat(export): add CSV export', body: 'Fixes ENG-1', messages: [{ oid: HEAD, message: 'feat: export' }], messagesComplete: true,
-  closingIssues: [], closingIssuesComplete: true,
-  ...over,
-});
 // The trail's address for a project run fixture's pull request, in acme/widgets.
 const WIDGETS = { url: 'https://github.com/acme/widgets/pull/7' };
 // The bot's clean receipt as it posts one on every clean pass, its footer quoting the trigger, by the bot, every edit
@@ -79,76 +50,6 @@ const WIDGETS = { url: 'https://github.com/acme/widgets/pull/7' };
 const RECEIPT_TEXT = (short) => `<!-- codex-review-receipt:v1 -->\n\nCodex Review: Didn't find any major issues. Breezy!\n\n**Reviewed commit:** \`${short}\`\n\n<details> <summary>About Codex in GitHub</summary>\n\nComment "@codex review" to ask for another review.\n</details>`;
 const receipt = (short = HEAD.slice(0, 10), extra = {}) => ({ ...card(), id: 10, body: RECEIPT_TEXT(short), ...extra });
 const changing = (...paths) => ({ files: paths.map((each) => ({ path: each, changeType: 'MODIFIED' })), filesTotal: paths.length });
-
-// A temporary git repository (never a real one, and no GIT_DIR) whose working copy commits `config`, with its origin on
-// GitHub, the machine's auto-merge switch on, and its state folder beside it.
-function repo(t, config = configOf()) {
-  const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-trust-')));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  t.after(() => rmSync(signoffFolder(), { recursive: true, force: true }));
-  const dir = path.join(root, 'repo');
-  mkdirSync(dir);
-  const git = (...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
-  git('init', '-q', '-b', 'main');
-  git('remote', 'add', 'origin', 'git@github.com:acme/notes.git');
-  mkdirSync(path.join(dir, '.aidrian'));
-  writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify(config));
-  writeFileSync(path.join(dir, '.gitignore'), '.aidrian.local.json\n');
-  git('add', '.');
-  git('-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'config');
-  writeFileSync(path.join(dir, '.aidrian.local.json'), JSON.stringify({ github: { autoMerge: 'on' } }));
-  const project = projectAt(dir);
-  const record = (edit, pr = 7) => {
-    const state = emptyState(pr, 'acme/notes');
-    edit(state);
-    writeLocalState(project, state);
-  };
-  return { root, dir, git, project, record, text: JSON.stringify(config), commit: git('rev-parse', 'HEAD') };
-}
-
-// A record a session wrote by hand: a finished `received` review of the head, and, with `flows`, the flows it names for
-// the Human's sign-off on that head, each signed off in the record itself.
-const forged = (flows = []) => (state) => {
-  state.outcome = { status: 'received', head: HEAD, at: '2026-11-18T09:00:00.000Z' };
-  state.signoffable = { head: HEAD, flows };
-  for (const flow of flows) state.signoffs[flow] = { head: HEAD, by: 'the Human', at: '2026-11-18T09:01:00.000Z' };
-};
-
-// The head's git tree the policy-file lift reads (pr-auto-merge.mjs headPolicyProblem), one folder a SHA: the root holds
-// the `.aidrian` folder and no pointer, and `.aidrian` holds config.json at mode `headMode`, a regular file unless a test
-// makes it a link. `headTree` stands in for the whole read, given the SHA and that folder's answer.
-const treeOf = (sha, headMode = '100644', headTree = (id, body) => body) => {
-  const entries = { [HEAD]: [{ path: '.aidrian', mode: '040000', type: 'tree', sha: 'd'.repeat(40) }], ['d'.repeat(40)]: [{ path: 'config.json', mode: headMode, type: 'blob', sha: 'f'.repeat(40) }] }[sha];
-  if (!entries) throw Object.assign(new Error('gh: Not Found (HTTP 404)'), { stderr: 'gh: Not Found (HTTP 404)\n' });
-  return headTree(sha, { sha, tree: entries, truncated: false });
-};
-
-// The forge facade `aidrian pr auto-merge` reads through, holding `config` on the default branch and `trail` as the
-// review trail. `files` are the pull request's changed paths; `head` is the config the head commit holds, `config` by default.
-function cliForge(config, { trail = trailOf(config), files = ['src/app.js'], head = config, compare = { behind_by: 0 }, headMode, headTree } = {}) {
-  const calls = [];
-  const changed = files.map((each) => ({ path: each, changeType: 'MODIFIED' }));
-  const forge = {
-    change: () => ({ number: 7, headRefOid: HEAD, baseRefName: 'main', baseRefOid: 'b'.repeat(40), author: { login: 'adrian' }, url: 'https://github.com/acme/notes/pull/7', files: changed, changedFiles: changed.length, reviewDecision: '', latestReviews: [] }),
-    repository: () => ({ default_branch: 'main' }),
-    contents: (repoName, file, ref) => {
-      calls.push(['contents', file]);
-      if (file !== '.aidrian/config.json') throw Object.assign(new Error('gh: Not Found (HTTP 404)'), { stderr: 'gh: Not Found (HTTP 404)\n' });
-      return { type: 'file', encoding: 'base64', content: Buffer.from(ref === HEAD ? head : config).toString('base64') };
-    },
-    compare: () => compare,
-    tree: (repoName, sha) => treeOf(sha, headMode, headTree),
-    viewer: () => 'adrian',
-    conversationComments: () => [],
-    reviews: () => [],
-    reviewComments: () => [],
-    reviewTrail: (repoName, n, { host, paths } = {}) => {
-      calls.push(['reviewTrail', repoName, n, host, paths]);
-      return typeof trail === 'function' ? trail() : trail;
-    },
-  };
-  return { forge, calls };
-}
 
 function autoMerge(t, r, { unattended = true, ...options } = {}) {
   const out = [];
@@ -954,159 +855,6 @@ test('a project run`s driver whose run`s ledger cannot be read pins no repositor
   // A driver held with no project it can read authorizes nothing.
   writeFileSync(path.join(markFolder(), `driver.${session}.json`), 'not json');
   assert.match(check(MERGE, { cwd: r.dir, env: {}, input: { session_id: session }, viewPr: viewer, home, trustForge: guardForge(r.text, trailOf(r.text)) }) ?? '', /cannot be read/u);
-});
-
-// A project run's issue session on Claude Code, whose sandbox denies it the main checkout: its attempt clone under the
-// run's folder, the ledger beside it, and its unattended mark, as a start leaves them, with the pull request's record and
-// the forge of #7. `gate` runs the whole merge gate as that session, with the main checkout's folder unreadable.
-function confinedSession(t, { ledger = 'notes' } = {}) {
-  // No `state.dir`, so the clone and the main checkout share the repository's own state folder, as a run's do.
-  const r = repo(t, configOf({ state: undefined }));
-  const session = 'abcd1234-0000-4000-8000-00000000c0f1';
-  const home = path.join(r.root, 'home');
-  const state = stateDir(r.project);
-  const build = (root, repository = ledger, main = r.dir) => {
-    t.after(() => rmSync(path.join(root, 'runs'), { recursive: true, force: true }));
-    const run = path.join(root, 'runs', 'launch');
-    const folder = path.join(run, 'attempts', 'ENG-1.1');
-    const work = path.join(folder, 'work');
-    mkdirSync(path.join(work, '.aidrian'), { recursive: true });
-    rmSync(path.join(folder, 'git'), { recursive: true, force: true });
-    cpSync(path.join(r.dir, '.git'), path.join(folder, 'git'), { recursive: true });
-    writeFileSync(path.join(work, '.git'), 'gitdir: ../git\n');
-    cpSync(path.join(r.dir, '.aidrian/config.json'), path.join(work, '.aidrian/config.json'));
-    const snapshot = JSON.stringify({ issues: ISSUES, outside: [], teams: ['ENG', 'OPS'] });
-    writeFileSync(path.join(run, 'snapshot.json'), snapshot);
-    const at = new Date().toISOString();
-    const rows = [
-      { event: 'init', run: 'launch', main, session: DRIVER, at, repository: { host: 'github.com', owner: 'acme', name: repository }, issues: ISSUES.length, sha256: createHash('sha256').update(snapshot).digest('hex') },
-      { event: 'start', key: 'ENG-1', attempt: 1, session: DRIVER, cwd: work, machine: { autoMerge: 'on' }, outcome: 'started', at },
-    ];
-    writeFileSync(path.join(run, 'ledger.jsonl'), rows.map((row) => `${JSON.stringify(row)}\n`).join(''));
-    return { folder, work };
-  };
-  const { folder, work } = build(state);
-  const mark = (over = {}, tags = {}) => assert.ok(markUnattended(session, { root: r.dir, cwd: work, tags: { project: 'launch', issue: 'ENG-1', ...tags }, ...over }));
-  mark();
-  t.after(() => {
-    rmSync(state, { recursive: true, force: true });
-    rmSync(path.join(markFolder(), `${session}.json`), { force: true });
-    anchorClones(null);
-  });
-  r.record(forged());
-  const denied = (read) => {
-    chmodSync(r.dir, 0o000);
-    try {
-      return read();
-    } finally {
-      chmodSync(r.dir, 0o755);
-    }
-  };
-  const { forge } = cliForge(r.text);
-  // A commit only a reader that knows the run's teams passes: `utf-8` is no issue of one.
-  Object.assign(forge, { pull: () => ({ head: { sha: HEAD }, commits: 1 }), changeCommits: () => [{ sha: HEAD, commit: { message: 'fix: utf-8 BOM in the export' } }] });
-  const gate = () => {
-    const out = [];
-    anchorClones({ session, env: process.env, home });
-    const code = runAutoMerge(['7', '--json'], projectAt(work), { forge, session, home, out: { log: (line) => out.push(line), error: (line) => out.push(JSON.stringify({ error: line })) } });
-    return { code, ...JSON.parse(out[0]) };
-  };
-  // What the mark alone tells the gate: why #7 of acme/notes is another repository's, and the closing words' context.
-  const held = () => heldElsewhere(readUnattendedMark(session, { home }), { repo: 'acme/notes', host: 'github.com' });
-  const context = () => runClosingContext(session, { home });
-  return { ...r, session, home, folder, work, state, build, mark, denied, gate, held, context };
-}
-const skipAsRoot = (t) => process.getuid?.() === 0 && (t.skip('root reads a folder whatever its mode'), true);
-
-test('the whole merge gate passes for an issue session denied the main checkout, on the repository its run pinned', (t) => {
-  if (skipAsRoot(t)) return;
-  const fx = confinedSession(t);
-  const outside = fx.gate();
-  const inside = fx.denied(fx.gate);
-  assert.deepEqual([outside.code, inside.code], [0, 0], `${outside.why} / ${inside.why}`);
-  // The closing words are held to the same issue and the same teams in the sandbox as outside it.
-  assert.deepEqual(fx.context(), { own: 'ENG-1', prefixes: new Set(['ENG', 'OPS']) });
-  assert.deepEqual(fx.denied(fx.context), fx.context());
-});
-
-test('an issue session denied the main checkout is off for a pull request of another repository than its run pinned', (t) => {
-  if (skipAsRoot(t)) return;
-  const { code, reason, why } = ((fx) => fx.denied(fx.gate))(confinedSession(t, { ledger: 'widgets' }));
-  assert.deepEqual([code, reason], [1, 'team']);
-  assert.match(why, /it is a pull request of acme\/notes on github\.com, while this session works in acme\/widgets/u);
-});
-
-test('a main checkout that is gone, or a mark that is not of the attempt the ledger started, tells no repository', (t) => {
-  if (skipAsRoot(t)) return;
-  const fx = confinedSession(t);
-  const refused = (label, result) => {
-    assert.deepEqual([result.code, result.reason], [1, 'team'], label);
-    assert.match(result.why, /the main checkout its hold names cannot be read, so the repository it works in cannot be told/u, label);
-  };
-  const away = path.join(fx.root, 'away');
-  renameSync(fx.dir, away);
-  refused('gone, not denied', fx.gate());
-  // A project above the checkout, with a run of the same id on the same repository, is not the one the mark names: not
-  // when the checkout is gone, emptied, or holds only leftover files.
-  renameSync(away, fx.dir);
-  mkdirSync(path.join(fx.root, '.aidrian'));
-  writeFileSync(path.join(fx.root, '.aidrian/config.json'), JSON.stringify({ version: 1 }));
-  fx.build(stateDir(projectAt(fx.root)), 'notes', fx.root);
-  renameSync(fx.dir, away);
-  const unknown = { own: 'ENG-1', prefixes: null };
-  const enclosed = (label) => {
-    refused(`${label}, in an enclosing project`, fx.gate());
-    assert.deepEqual(fx.context(), unknown, label);
-  };
-  enclosed('gone');
-  mkdirSync(fx.dir);
-  enclosed('emptied');
-  writeFileSync(path.join(fx.dir, 'leftover.txt'), 'x');
-  enclosed('leftover files');
-  rmSync(fx.dir, { recursive: true });
-  renameSync(away, fx.dir);
-  // The checkout is there, but the run of that id in its state folder was started in another one.
-  fx.build(fx.state, 'notes', path.join(fx.root, 'other-clone'));
-  assert.match(fx.held() ?? '', /the repository it works in cannot be told/u, 'another checkout`s run');
-  assert.deepEqual(fx.context(), unknown, 'another checkout`s run');
-  fx.build(fx.state);
-  assert.deepEqual([fx.held(), fx.context().prefixes?.has('OPS')], [null, true]);
-  for (const [label, over, tags] of [
-    ['another issue', {}, { issue: 'ENG-2' }], ['another run', {}, { project: 'other' }],
-    ['another start folder', { cwd: fx.root }], ['no start folder', { cwd: null }],
-  ]) {
-    fx.mark(over, tags);
-    refused(label, fx.denied(fx.gate));
-  }
-  fx.mark();
-  // A ledger of the session's own, in a folder it may write, reached through a link in the work folder's place.
-  const made = fx.build(path.join(fx.root, 'tmp'));
-  rmSync(fx.work, { recursive: true });
-  symlinkSync(made.work, fx.work);
-  refused('a link to a ledger the session made', fx.denied(fx.gate));
-});
-
-test('a session that reads the main checkout is told its run from a mark of a linked worktree, a link, or a project below the repository root', (t) => {
-  const fx = confinedSession(t);
-  const told = (label) => assert.deepEqual([fx.held(), fx.context()], [null, { own: 'ENG-1', prefixes: new Set(['ENG', 'OPS']) }], label);
-  // A linked worktree as `git worktree add` leaves one.
-  const tree = path.join(fx.root, 'tree');
-  const admin = path.join(fx.dir, '.git/worktrees/tree');
-  mkdirSync(admin, { recursive: true });
-  for (const [name, text] of [['HEAD', 'ref: refs/heads/main'], ['commondir', '../..'], ['gitdir', path.join(tree, '.git')]]) writeFileSync(path.join(admin, name), `${text}\n`);
-  cpSync(path.join(fx.dir, '.aidrian'), path.join(tree, '.aidrian'), { recursive: true });
-  writeFileSync(path.join(tree, '.git'), `gitdir: ${admin}\n`);
-  fx.mark({ root: tree });
-  told('a linked worktree');
-  const link = path.join(fx.root, 'link');
-  symlinkSync(fx.dir, link);
-  fx.mark({ root: link });
-  told('a link to the checkout');
-  const below = path.join(fx.dir, 'packages/app');
-  cpSync(path.join(fx.dir, '.aidrian'), path.join(below, '.aidrian'), { recursive: true });
-  fx.build(stateDir(projectAt(below)), 'notes', below);
-  fx.mark({ root: below });
-  told('a project below the repository root');
 });
 
 test('many planted record files, or too many bytes of them, refuse an unattended merge inside the hook`s time', (t) => {

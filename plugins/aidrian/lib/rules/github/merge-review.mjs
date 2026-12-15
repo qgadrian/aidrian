@@ -82,7 +82,7 @@ import { branchPolicies, changesRequested, headPolicyProblem, includesGuardedPat
 import { computeVerdict } from '../../pr-checks.mjs';
 import { feedbackHold } from '../../pr-product-feedback.mjs';
 import { findProject } from '../../project.mjs';
-import { closingTextsProblem, forgeClosingProblem, markedProject, mergeClosingContext, runAt } from '../../closing-words.mjs';
+import { closingTextsProblem, forgeClosingProblem, markedProject, mergeClosingContext, runIn } from '../../closing-words.mjs';
 import { pinnedRepository, readRun } from '../../project-run.mjs';
 import { mergeHint, pullUrl, repoSelector, STRATEGY_FLAG } from '../../remotes.mjs';
 import { remoteRepos, repoName } from '../../review-gate.mjs';
@@ -825,7 +825,7 @@ function takeWaived(memo) {
 const FULL_SHA = /^[0-9a-f]{40}$/iu;
 
 // The repository a session no Human attends merges in, { host, owner, name }, or null: the one its project run pinned at
-// init, read from the run's ledger, which no such session writes, when its mark names a run (closing-words.mjs runAt);
+// init, read from the run's ledger, which no such session writes, when its mark names a run (closing-words.mjs runIn);
 // else the one the origin of the main checkout `home` gives. A driver's hold (run-driver.mjs driverHold, `driving`) is pinned by its run's ledger in
 // the state folder its driver mark names, never by the origin, which may have changed since the run began: a hold whose
 // run or ledger cannot be read pins nothing.
@@ -836,7 +836,7 @@ export function pinnedFor(home, mark) {
     return found.problem ? null : found.init.repository;
   }
   if (!mark?.project) return pinnedRepository(home);
-  return runAt(home.root, mark.project)?.init.repository ?? null;
+  return runIn(home, mark.project)?.init.repository ?? null;
 }
 
 // Why a session no Human attends, held by `hold` (its unattended mark, or the one its driver mark stands for), may not

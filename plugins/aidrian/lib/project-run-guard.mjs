@@ -18,6 +18,7 @@ import { projectRuleReason } from './agent-gates.mjs';
 import { attemptOf, systemReal } from './attempt-clone.mjs';
 import { bashCall, opaqueTexts } from './config-guard.mjs';
 import { loadConfig } from './config.mjs';
+import { DROP_FILE } from './drop-file.mjs';
 import { BACKGROUND_HOPS, baseBranchConfig } from './handoff-continue.mjs';
 import { PROJECT_SUB, PROJECT_SUBCOMMANDS, PROJECT_WORD, stateFolders } from './handoff-guard.mjs';
 import { openStore, readStarted, readStartedDated, SESSION_ID } from './handoff-markers.mjs';
@@ -29,10 +30,6 @@ import { activeRuns, attemptBranches, attendedProblem, ISSUE_KEY, issueBranch, r
 import { aidrianArgs, walkCommands } from './shell-lex.mjs';
 import { driverAfter, droveRun, endedIn, runDriver } from './run-driver.mjs';
 import { marksNaming, readUnattendedMark } from './unattended-mark.mjs';
-
-// The file a confined session hands its result over in, in its drop folder: project-result.mjs's DROP_FILE, which
-// imports this module, so it is spelled again here; test/project-result.test.mjs holds the two equal.
-export const DROP_FILE = 'result.json';
 
 const DAY = 24 * 60 * 60 * 1000;
 // How far back a start record of an issue's chain is read: the window of a chain floor.

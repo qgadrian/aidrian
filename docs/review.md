@@ -1197,7 +1197,7 @@ cost under `status_drift` and exits 1. Off, the default, both routes stay as the
 [Product feedback](config.md#product-feedback) is no stage of the plan: its walk needs the session's browser tool and a
 running app, and it returns feedback, never a verdict. In a project that turns it on, the flows that open a draft,
 `pr-review-loop`, `orchestration`, and `autopilot`, run `aidrian pr product-feedback status` once after the draft opens and
-before the first bot round, and the `pr-product-feedback` skill when it says `not_run`. After that run, or when `status`
+before the first bot round, and the `pr-product-feedback` skill when it says `not_run` or `stale_read`. After that run, or when `status`
 says `unanswered` because an earlier run left items unanswered, the flow answers each unanswered item with the command
 `status` prints, each defect `fix-now` and each minor `defer` with a reason or a question to the Human, and routes the
 `fix-now` items, so its fixes go through these rounds like any other change. Any other owed reason waits for the

@@ -536,7 +536,7 @@ test('review.productFeedback.auto and files: off and null by default, each check
   const none = '.aidrian/config.json: "review.productFeedback.auto" is true, and neither review.productFeedback.files nor review.visual.targets says which files are user-facing';
   assert.deepEqual([DEFAULTS.review.productFeedback.auto, DEFAULTS.review.productFeedback.files], [false, null]);
   assert.deepEqual(at({ auto: true, files: ['src/**', 're:^app/'] }).errors, []);
-  assert.deepEqual(at({ auto: true, files: ['src/**'] }).config.review.productFeedback, { auto: true, files: ['src/**'], maxPersonas: 2, allWidths: null });
+  assert.deepEqual(at({ auto: true, files: ['src/**'] }).config.review.productFeedback, { auto: true, files: ['src/**'], maxPersonas: 2, allWidths: null, decidedBy: 'human' });
   assert.deepEqual(at({ auto: false }).errors, []);
   assert.deepEqual(at({ auto: true }).errors, [none]);
   assert.equal(at({ auto: true }).config.review.productFeedback.auto, true, 'it stays true, so status reads it as clear');
@@ -548,6 +548,18 @@ test('review.productFeedback.auto and files: off and null by default, each check
   }
   assert.match(at({ files: ['re:('] }).errors[0], /"review\.productFeedback\.files" has re:\(/u);
   assert.deepEqual(at({ files: null }).errors, []);
+});
+
+test('review.productFeedback.decidedBy: the Human by default, product-manager by opt-in, and nothing else', (t) => {
+  const at = (productFeedback) => loadConfig(project(t, { version: 1, review: { productFeedback } }));
+  assert.equal(DEFAULTS.review.productFeedback.decidedBy, 'human');
+  assert.deepEqual(at({ decidedBy: 'product-manager' }).errors, []);
+  assert.equal(at({ decidedBy: 'product-manager' }).config.review.productFeedback.decidedBy, 'product-manager');
+  for (const decidedBy of ['ai', 'Human', true, null]) {
+    const bad = at({ decidedBy });
+    assert.deepEqual(bad.errors, ['.aidrian/config.json: "review.productFeedback.decidedBy" must be "human" or "product-manager"'], String(decidedBy));
+    assert.equal(bad.config.review.productFeedback.decidedBy, 'human', 'a bad value keeps the Human');
+  }
 });
 
 test('.aidrian.local.json review.productFeedback may set only auto', (t) => {

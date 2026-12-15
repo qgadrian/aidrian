@@ -2,7 +2,7 @@
 
 The steps a flow runs when it opens a draft or marks one ready: `pr-review-loop`, `orchestration`, `autopilot`, and
 `pr-merge-when-green`. `<n>` is the pull request's number. With product feedback off, the default, `status` exits 0, says
-why, and nothing else runs. `status --json` gives `state`, `reason`, and `owed`: each owed item's id, title, kind, state,
+why, and nothing else runs. `status --json` gives `state`, `reason`, and `owed`: each owed item's id, title, kind, source, state,
 the command that answers it, and what that command's placeholder takes: a choice's `decisions`, each with the value it
 `needs`, and a fix's re-check `outcomes`.
 
@@ -16,22 +16,24 @@ aidrian pr product-feedback status <n> --json   # 0 clear, 2 owed, 3 error
 ```
 
 - Exit 0: go on.
-- Exit 2 with `reason` `not_run`: run the `pr-product-feedback` skill on `<n>`, then answer what it found, as below.
+- Exit 2 with `reason` `not_run` or `stale_read`: run the `pr-product-feedback` skill on `<n>`, then answer what it found, as below.
 - Exit 2 with `reason` `unanswered`: an earlier run left items unanswered. Do not go on: answer them, as below.
 - Exit 2 with any other `reason`: go on. Nothing is re-checked here, mid-round: the ready step owns the re-check.
 - Exit 3: report its line and go on. The ready step leaves the draft.
 
-In a project run's issue session, the step is the Human's, and the session writes no feedback:
-on exit 2, for any reason, run nothing of the `pr-product-feedback` skill, no walk, diff, product-manager read, record,
-answer, re-check, or post. Keep the line for the report, and go on with the review rounds.
-On exit 3, report the line and go on. This step never ends the issue `environment` or `failed`.
-The other commands exit 3 there, and say so: never work around that.
+In a project run's issue session, follow § In a project run's issue session instead, here and before `gh pr ready`.
 
 After the skill runs, run `status <n> --json` again; on `unanswered`, use the output already in hand. Answer each
 `unanswered` item with the command it prints in `owed`:
 each `defect` with `fix-now`, and each `minor` with `defer` and a `--reason`, or as a question to the Human.
 A `choice` is the Human's, as § Before `gh pr ready` says. Then route each `fix-now` item to its owner as any other
 finding, by the `orchestration` skill's § 4, and push the fix with the next round.
+
+When `status --json` gives `decided_by` `product-manager`, the team lets the product manager settle what is the Human's
+otherwise (`review.productFeedback.decidedBy`): ask the Human nothing. Dispatch `product-manager` with each `unanswered`
+item's id, title, and kind, asking for its verdict judged against the project's definition docs: a defect `fix-now`, a
+minor item `defer` with a reason, and a choice the decision it recommends, with the value that decision `needs`.
+Record each verdict with the item's command and `--by product-manager`, never `--by human`, then route the fixes as above.
 
 `pr-review-loop` run as a step of another skill leaves this to its caller.
 
@@ -41,18 +43,82 @@ finding, by the `orchestration` skill's § 4, and push the fix with the next rou
 2. Exit 2 with `reason` `not_rechecked`, so only fixes not re-checked are owed: run the `pr-product-feedback` skill on
    `<n>` with no `--full`. That is its re-check run: it walks only the fixed items and records each as confirmed or
    reopened. Then run `status` again, and mark it ready only on exit 0.
-3. Any other non-zero exit, or reopened after the re-check: leave the draft. Report what is owed, each item by its
+3. Exit 2 with `reason` `stale_read`: the read a project run's session handed over is of an earlier diff. Run the skill
+   on `<n>` and answer what it found, as § After the draft opens says, then `status` again.
+4. Any other non-zero exit, or reopened after the re-check: leave the draft. Report what is owed, each item by its
    title with its command and what its `decisions` or `outcomes` list, the same end as an open product choice.
 
-A product choice is the Human's. In a run with the Human present, ask as the `pr-product-feedback` skill's step 5 says.
+A product choice is the Human's, unless `decided_by` is `product-manager`, as § After the draft opens says. In a run with the Human present, ask as the `pr-product-feedback` skill's step 5 says.
 In an unattended run, ask nothing: the draft stays a draft, and the report lists each question with its command and
 each decision with the value it `needs`, as a decision for the Human. When `reason` is `opted_out`, say in the report that this machine opted out.
 
-In a project run's issue session, mark it ready only on exit 0, and run no re-check. On exit 2, for any reason, leave
-the draft, and record the result `pr_open` with the stop "product feedback is owed on #<n>, which an issue session does
-not run: the Human runs pr-product-feedback on it, then marks it ready". The report lists it under Decisions for the
-Human: run the `pr-product-feedback` skill on `<n>` in a session they attend, then `gh pr ready <n>`. The pull request
-body gets one plain line, through `pr-write`: "Product feedback: owed, for the Human, before this leaves draft", with
-no local path or state folder. On exit 3, leave the draft and report the line, as step 3 says.
+In a project run's issue session, mark it ready only on exit 0, by § In a project run's issue session.
 
 A hook holds marking ready while `status` says owed. Never work around it: answer the item, or leave the draft.
+
+## In a project run's issue session
+
+A project run's issue session runs the product-manager read alone and hands what it found to the run's gate, which
+records it outside the session's sandbox. The session never writes the record, walks personas, posts, or answers with
+`--by human`. `<n>` is the pull request's number. In such a session, this section replaces the two above. Ask the Human nothing.
+
+`status --json` gives `decided_by`: `product-manager` when the team lets the product manager settle items
+(`review.productFeedback.decidedBy`), else `human`. Only then does the gate keep a verdict or a re-check.
+
+### Once the draft is open
+
+Run `aidrian pr product-feedback status <n> --json` once, before the first bot round.
+
+- Exit 0: go on.
+- Exit 2 with `reason` `not_run` or `stale_read`: hand over the read, as below.
+- Exit 2 with any other `reason`: keep the line for the report, and go on.
+- Exit 3: report the line and go on.
+
+This step never ends the issue `environment` or `failed`.
+
+#### Hand over the read
+
+1. `aidrian pr product-feedback diff <n>` writes the diff in the attempt's drop folder and prints its path, `<diff>`
+   below. Its first line says what it is of; the diff follows. Leave the file as it is, and give `record` that path as
+   printed: it refuses an edited, renamed, or copied file, and any other spelling of the path.
+2. Dispatch `product-manager` on `<diff>` with the `pr-product-feedback` skill's step 2 brief, with no persona report, and give
+   each item a kind as that step says: `choice`, `minor`, or `defect`. With `decided_by` `product-manager`, the brief
+   also says: "For each item, give your verdict, judged against the project's definition docs: a defect `fix-now`; a
+   minor item `defer`, with a reason; a choice the decision you recommend, with what it needs: `issue` or `duplicate`
+   with an issue key or URL, `drop` with a reason, `documented` with a doc and section, or `fix-now` or `defer`."
+   With a fix already pushed for an item whose `source` is `product-manager` and `decision` is `fix-now` in `items <n> --json`,
+   one an earlier read confirmed included, since each read replaces every re-check of the one before,
+   the brief also lists its id and title, and says: "For each of these, say whether the fix holds in this diff,
+   `confirmed` or `reopened`, and do not list it again as a gap." No `persona` item: its fix is the Human's to re-check.
+3. Write `<state>/tmp/<issue key>-product-feedback-items.json`, a JSON list of
+   `{ "source": "product-manager", "title": "<title>", "kind": "<kind>", "verdict": { "decision": "<decision>", "reason": "<why>" } }`,
+   with `issue`, `url`, or `doc` in the verdict when its decision needs one, and no verdict when the opt-in is off.
+   With re-checks, the file is `{ "items": [<as above>], "rechecks": [{ "id": "<id>", "outcome": "<outcome>" }] }`.
+   Run `aidrian pr product-feedback record <n> --diff <diff> --items <that file>`.
+   With no item, only after the read ran: the same with `--none-found --read-by product-manager`, and `--items` only for re-checks.
+
+`record` hands the read over in the drop folder, then waits up to two minutes while the run's gate takes it in.
+Exit 0: the gate recorded it. Exit 3 because the head moved or the base branch changed: start again from step 1, once.
+Exit 3 because the hand-over would be too large: shorten its reasons and titles, and run `record` again.
+Any other exit 3: report the line and go on; never write the record any other way.
+The gate keeps each item's title and kind, and with the opt-in each verdict, as the product manager's.
+Then run `status <n> --json` again, and route each `not_rechecked` item, a defect's `fix-now`, to its owner as any
+other finding, by the `orchestration` skill's § 4, and push the fix with the next round.
+
+### Before marking it ready
+
+1. Run `status <n> --json`. Exit 0: mark it ready.
+2. Exit 2 with `reason` `stale_read` or `not_run`; or `not_rechecked` with `decided_by` `product-manager`, an owed item whose
+   `source` is `product-manager`, and its fix pushed: hand over the read again, as § Hand over the read says, with the
+   re-checks. Then run `status` again, and mark it ready only on exit 0.
+   A read, its verdicts, and its re-checks count only for the head and the base branch they were handed over for. After
+   any later push, a merge of the base included, run this section again, from step 1, before the ready mark or the merge.
+3. Any other exit 2, a `persona` fix still owed included, or a fix reopened: leave the draft, and record the result `pr_open` with the stop
+   "product feedback is owed on #<n>, which an issue session cannot answer: the Human runs pr-product-feedback on it, then marks it ready".
+   The report lists it under Decisions for the Human: run the `pr-product-feedback` skill on `<n>` in a session they
+   attend, then `gh pr ready <n>`. The pull request body gets one plain line, through `pr-write`:
+   "Product feedback: owed, for the Human, before this leaves draft", with no local path or state folder.
+4. Exit 3: leave the draft and report the line.
+
+`answer`, `recheck`, and `post` exit 3 in an issue session, and say so: never work around that.
+A hook holds marking ready while `status` says owed.

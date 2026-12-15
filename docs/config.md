@@ -56,7 +56,7 @@ In a group such as `github`, set only the keys you change; the others keep their
     "autoMerge": { "allow": false, "default": "off", "strategy": null, "deleteBranch": false, "deleteWorktree": false, "includeGuardedPaths": false, "includePolicyFiles": false, "unreviewedPaths": [], "fromProjects": [] },
     "unattendedWaiver": { "allow": false }
   },
-  "review": { "engine": null, "record": "comment", "rules": [], "ignore": ["<lockfiles, snapshots, generated, vendored, minified>"], "nonBehaviour": ["<Markdown, LICENSE, NOTICE, raster images, fonts>"], "flows": {}, "planCommand": null, "reviewers": {}, "approvals": { "allow": false }, "fixSmallGaps": false, "productFeedback": { "auto": false, "files": null, "maxPersonas": 2, "allWidths": null } },
+  "review": { "engine": null, "record": "comment", "rules": [], "ignore": ["<lockfiles, snapshots, generated, vendored, minified>"], "nonBehaviour": ["<Markdown, LICENSE, NOTICE, raster images, fonts>"], "flows": {}, "planCommand": null, "reviewers": {}, "approvals": { "allow": false }, "fixSmallGaps": false, "productFeedback": { "auto": false, "files": null, "maxPersonas": 2, "allWidths": null, "decidedBy": "human" } },
   "docs": { "wrapLimit": 155 },
   "testing": { "fullSuite": ["npm test", "npm run test"], "changedCommand": null, "pushFirstMinutes": 0 },
   "terms": { "file": null },
@@ -183,6 +183,7 @@ In a group such as `github`, set only the keys you change; the others keep their
 | `review.productFeedback.allWidths` | `null`, the default, or `{ "files": [...] }`: when a pull request changes a listed file, the persona walk does each in-scope browser task once per width of `review.visual.viewports`. Read from the working copy, as `maxPersonas` is. It multiplies the walks by the widths: [Walking every width](#walking-every-width). |
 | `review.productFeedback.auto` | `true` makes a pull request that changes a user-facing file owe [product feedback](#product-feedback). `false`, the default. Read from the default branch and the base, never the working copy: it is on when either says true. With neither list below, it is an error here, and `status` reads it as clear. |
 | `review.productFeedback.files` | The globs, or `re:` patterns, of the user-facing files. `null`, the default, uses `review.visual.targets[].files`. Read from the default branch and the base, as their union. |
+| `review.productFeedback.decidedBy` | Who settles a product feedback item only the Human settles otherwise: `"human"`, the default, or `"product-manager"`, a `product-manager` agent's verdict. Read from the default branch and the base: it is `"product-manager"` only when both say so. Any other value is a config error: [Who decides](#who-decides). |
 | `review.productFeedback` in `.aidrian.local.json` | This machine's choice: `{ "auto": true }` or `{ "auto": false }`, and no other key. Read only from the main checkout's file. It wins over the branches both ways: [Product feedback](#product-feedback). |
 | `terms.file` | The [terms file](#terms) of banned terms and their replacements, relative to the project root; `null` turns the rule off. |
 | `docs.wrapLimit` | The longest line, in characters, allowed in a Markdown file an agent writes; `0` turns the check off. |
@@ -788,7 +789,7 @@ run it after a draft opens and check it before marking ready ([review.md](review
 their own shell before the session, lifts that hold.
 
 ```json
-"review": { "productFeedback": { "auto": false, "files": null, "maxPersonas": 2, "allWidths": null } }
+"review": { "productFeedback": { "auto": false, "files": null, "maxPersonas": 2, "allWidths": null, "decidedBy": "human" } }
 ```
 
 and, in `.aidrian.local.json`:
@@ -823,11 +824,38 @@ call or a CLI, has no width and is walked once. `aidrian pr resolve` decides it 
 - The cost: the walk count is personas x tasks x widths. With the default 2 personas, 3 tasks each, and 3 widths, that is
   18 walks in place of 6. `maxPersonas` still caps the personas.
 
+### Who decides
+
+`decidedBy` says who settles what only the Human settles otherwise: a product choice, and any decision on a minor item or
+a defect other than `defer` or `fix-now`. `"human"`, the default, keeps them the Human's. `"product-manager"` lets the run
+settle them with no person, from a `product-manager` agent's verdict judged against the project's definition docs:
+
+```json
+"review": { "productFeedback": { "auto": true, "files": ["src/**"], "decidedBy": "product-manager" } }
+```
+
+- `status` reads it from GitHub, at the default branch and at the base, as it reads `auto`: it is on only when both
+  say `"product-manager"`, so a branch can never turn it on. A working copy's value, and `.aidrian.local.json`, count for nothing.
+- A verdict is recorded with `--by product-manager`, never `--by human`: `answer <PR> <item> <decision> --by product-manager`,
+  which the [answer rule](hooks.md#bash-rules) leaves alone, since it holds `--by human` alone.
+  The verdicts: a `defect` takes `fix-now`, then its re-check, or `defer` with a reason; a `minor` item takes `defer` with
+  a reason; a `choice` takes the agent's recommendation, with what that decision needs, such as `--reason` or `--issue`.
+  Any other decision on a defect, such as `drop`, `duplicate`, `documented`, or `issue`, stays the Human's:
+  `answer` refuses it with `--by product-manager`, the run's gate keeps none from a hand-over, and `status` counts none.
+- With it on, `status` counts a `--by product-manager` answer as it counts the Human's, and the command it gives a
+  choice, in its text, its `--json` `owed`, and the ready hold's deny, ends `--by product-manager`. An item a persona
+  verdict holds still takes the Human's own `decided` first. With it off, a `--by product-manager` answer
+  counts as a session's: a `defer` on a minor item or a `fix-now` on a defect, never a choice.
+- `record`, carrying a persona item onto a new report, reads it from GitHub too, when the item's decision is a
+  `--by product-manager` one: such an item is open for the carry only where `status` would owe it.
+- `--by human` stays the Human's own word, held by the answer rule; nothing the product manager or a session writes is one.
+- A project run's issue session settles through the run's gate ([In an issue session](#in-an-issue-session)).
+
 ### The commands
 
 ```sh
 aidrian pr product-feedback status <PR> [--json]
-aidrian pr product-feedback record <PR> [--report <file>] [--items <file>] [--none-found --read-by product-manager]
+aidrian pr product-feedback record <PR> [--report <file>] [--items <file>] [--none-found --read-by product-manager] [--diff <file>]
 aidrian pr product-feedback answer <PR> <item> <decision> [--by <who>] [--reason <text>] [--issue <key>] [--url <url>] [--doc <path#section>]
 aidrian pr product-feedback recheck <PR> <item> confirmed|reopened [--note <text>]
 aidrian pr product-feedback post <PR> --body-file <file>
@@ -837,8 +865,10 @@ aidrian pr product-feedback diff <PR>
 
 `<PR>` is what `aidrian pr resolve` takes, held to the checkout's remotes the same way. `status` exits 0, clear, with a reason;
 2, owed, with what is owed; and 3 on an error. Each other command exits 0, or 3 with the record untouched.
-`items` lists every item of the record and where it stands, whatever `auto` says, with `recorded: false` when there is no record;
-`--json` gives `head`, gh's head now; `recorded_head`, the head the record was written at, which the comment names; `limited`; and each
+`items` lists every item of the record and where it stands, whatever `auto` says, with `recorded: false` when there is no record.
+An item stands as `status` counts it: once the record holds one, `items` reads [`decidedBy`](#who-decides) from GitHub too, and exits 3 when it cannot.
+`--json` gives `head`, gh's head now; `recorded_head`, the head the record was written at, which the comment names; `stale_read`,
+whether `status` owes the read again, as its `stale_read` row says; `limited`; and each
 item's id, title, kind, source, `audit_key`, `found_at` head, `state`, decision, re-check with its own head, and the command that answers it.
 No command joins the values it takes with `|`, which a shell runs as a pipeline.
 A choice's command holds the placeholder `<decision>`, and its `decisions` lists the final decisions it takes, each with the value it
@@ -880,8 +910,9 @@ that fails, exits 3 with nothing written, so the feedback stays owed.
 | `nothing_open` | 0 | The record holds nothing owed. |
 | `state_dir` | 2 | The working copy's `state.dir` differs from the default branch's, and the record is read from it. |
 | `not_run` | 2 | No record, one whose `repo`, `pr`, or `version` does not match, or an empty one with no report and no read named. An unparsable one exits 3. |
-| `unanswered` | 2 | An item has no answer that counts. `owed` lists each item's id, title, and the command that answers it, with its `decisions` and `outcomes`. |
-| `not_rechecked` | 2 | What is left is a fix-now with no re-check confirmed at a different head. |
+| `stale_read` | 2 | The last read is one a project run's issue session handed over, and the pull request's head or base branch is another now. Its `why` says to run `diff` and `record` again ([In an issue session](#in-an-issue-session)). |
+| `unanswered` | 2 | An item has no answer that counts. `owed` lists each item's id, title, kind, source, and the command that answers it, with its `decisions` and `outcomes`. |
+| `not_rechecked` | 2 | What is left is a fix-now with no re-check confirmed at a different head, or none that the last hand-over gave, when an issue session hands them over. |
 
 `status` takes `auto`, `files`, and `review.visual.targets` only from GitHub, at the default branch and at the base, with the
 project's folder as its prefix: `auto` is on when either says true, and the file lists are the union of what each branch gives,
@@ -910,8 +941,10 @@ machine opted out. Two limits follow, for `status` and the ready hold alike:
 
 ### In an issue session
 
-In a [project run](#project-run)'s issue session, product feedback is the Human's step, never the session's.
-The session writes none of it: its sandbox grants no write to `<state>/product-feedback/`, `<state>/audits/`,
+In a [project run](#project-run)'s issue session, the session runs the product-manager read, and the run's gate records it.
+The persona walk and the post are the Human's. Answers and re-checks are the Human's too, unless the team lets the
+product manager decide ([Who decides](#who-decides)): then the gate records the product manager's verdicts.
+The session writes no record: its sandbox grants no write to `<state>/product-feedback/`, `<state>/audits/`,
 `<state root>/feedback-folders/`, or the state folder itself.
 On Claude Code its sandbox also denies writes to those three folders, to sandboxed commands and the file tools,
 even where the grant of a temporary folder, such as `/tmp`, holds a state root placed inside it.
@@ -921,21 +954,95 @@ Codex's start takes no deny list, so there a state root inside a temporary folde
 It starts once `exclude_slash_tmp` or `exclude_tmpdir_env_var` is set true under `[sandbox_workspace_write]`, or the state root moves out
 ([Codex's project start](providers/codex.md#project-start)).
 A record holds what the ready hold and the post rule trust, such as an answer's `by` and `limited`, so a session that could write it could forge them.
-After the draft opens, the session runs only `status <PR> --json`.
+After the draft opens, the session runs `status <PR> --json`.
 There `status` reads no git ref, which the session could have rewritten:
 GitHub's config at the default branch and the base decides, as for the ready hold.
-On exit 2, for any reason, it runs nothing of the `pr-product-feedback` skill, keeps the line for its report, and goes on with the review rounds.
+On `not_run` or `stale_read`, the session hands over its product-manager read, by the `pr-product-feedback` skill's `references/in-a-flow.md` § In a project run's issue session:
+
+- `diff <PR>` writes one file in the attempt's drop folder instead of beside the record, and prints its path.
+  It reads the pull request once, and the diff is git's own, in the attempt's clone, of the base and head commits that read names,
+  from their merge base, by the command above, never the forge's. So a branch that moves meanwhile changes nothing in it.
+  A commit the clone lacks is fetched, and a shallow clone, as a shallow main checkout gives, is refused, both as above. A diff that fails writes nothing and exits 3.
+  Its first line is JSON, `{ "repository", "pr", "head", "base", "merge_base" }`, what the diff is of; the diff follows. `merge_base` is for
+  the record alone: nothing compares it. Its name holds the head and the SHA-256 of the
+  whole file, `product-feedback-<head>-<hash>.patch`, so no later or overlapping `diff` call changes what was read.
+- `record <PR> --diff <file> --items <file>`, or `--diff <file> --none-found --read-by product-manager`, writes no record and makes no forge call.
+  `--diff` names the file that was read, by the path `diff` printed and no other spelling of it: a regular file, not a link, directly in
+  this attempt's drop folder, whose name matches the head its first line says and the hash of its contents. That catches a mixed-up or edited file; a session that forges both is
+  past what it can tell. Outside an issue session, `record` refuses `--diff`.
+  It writes the hand-over, `product-feedback.json`, in the attempt's drop folder: the run, the issue, the attempt, the time,
+  the number, the repository, head, and base branch of that diff's first line, each item's source, title, kind, and verdict, and the re-checks of fixes, `{ "items", "rechecks" }`.
+  Every hand-over is a read of the whole diff: it lists what it found, or says it found nothing, and either may carry re-checks.
+  It writes only the fields the gate keeps, by the gate's own check, and nothing at all when they come to more than the 64 KiB the gate reads.
+  It exits 3 with no such diff, when that diff is of another number, or when `<PR>` is a URL of another repository than that diff's.
+  A persona item or `--report` exits 3: the walk is the Human's.
+  It then waits up to two minutes while the gate takes it in, and reads the gate's receipt, `product-feedback-taken.json`:
+  exit 0 when the gate recorded it, else exit 3 with the gate's reason, or with the line that it has not taken it in yet, or
+  that the hand-over is gone with no receipt of it. The receipt names its hand-over by a hash, `hand_over`, so an older one answers nothing,
+  and neither does one with a field missing.
+- The driver's [`wait`](#project-run) takes each running issue's hand-over in, outside the sandbox (`lib/project-feedback.mjs`),
+  and prints `feedback <issue> #<n> recorded <count> items at <head>, decided by <who>`, or `feedback <issue> refused: <why>`.
+  It reads the hand-over as untrusted, with no link followed, and keeps only the number, each item's title and kind,
+  each verdict's decision and the text that decision needs, and each re-check's item id and outcome:
+  any other field, such as an answer's `by` or `limited`, is dropped.
+  The hand-over must name the issue's running attempt and the run's pinned repository, and the head and base branch its read is of must be the forge's now:
+  one the branch moved past, or from before the pull request was retargeted, is refused, so no read, verdict, or re-check counts for a revision nobody read, and the session starts again from `diff`.
+  The forge decides the rest: the pull request must be open, in the pinned repository, and from the issue's branch, not
+  from another repository; the record takes its head and `limited` from the forge, as `record` does, and the gate reads
+  `decidedBy` from GitHub's config at the default branch and the base, as `status` does.
+  A forge that cannot answer now, or a record another process holds, leaves the hand-over for the next `wait`.
+  A config GitHub gives that cannot be read, such as a `decidedBy` of another value, refuses it, with the config's error.
+- The gate writes its receipt before it removes the hand-over, so a session that finds the hand-over gone finds the receipt.
+  A receipt it cannot write, as on a full disk or with a folder at its path, leaves the hand-over, with one `feedback <issue> kept: ...` line per attempt.
+  The record lists each hand-over it took in, `handed`: the line and the receipt, written with the feedback in one write, under the record's
+  lock. So one that comes again, whatever came after it, only gets its receipt, and is never recorded again over what the Human decided since.
+  The list never drops one, and an attended `record` keeps it. At 200, the gate refuses any more for that pull request, and its line names
+  the way out: a person records the feedback, in a session they attend. A `handed` that is no list reads as none.
+  A drop folder it cannot write, or a hand-over it cannot remove, such as a folder at its path, refuses it with a
+  `feedback <issue> refused: ...` line; the driver's `wait` goes on and exits 0. A whole receipt of the
+  hand-over beside it says the gate ended that one, so the gate leaves it; anything else at that path ends nothing.
+  A drop folder the session made unwritable is refused once per attempt: a marker in the run's own folder,
+  `feedback-refused/<issue>.<attempt>`, records the line, so a refusal that repeats on later passes ends no `wait`.
+  Accepted residual: a newer hand-over written between the gate's reads and its removal is removed unread, and its session
+  exits 3 with no receipt of it.
+- The record merges as `record`'s does: every earlier item stays, a product-manager item the read left out included,
+  and no item lowers its kind, so a hand-over drops no owed item.
+- With `decidedBy` `"human"`, the gate keeps no verdict and no re-check: the record holds the items alone, each owed.
+- With `decidedBy` `"product-manager"`, each verdict becomes its item's answer, `by: "product-manager"` and
+  `via: "hand-over"`, when the item's table takes it, and never over an answer the Human gave. A re-check counts only
+  for a `fix-now` of a product-manager item, never a persona item's, which the Human re-checks in a session they attend,
+  and a confirmation only at a head other than the one the item was found at.
+  The attended `recheck` keeps its own rule: confirmed at a different head.
+  `status` counts an answer or a re-check with `via: "hand-over"` only while `decidedBy` says `"product-manager"`.
+- All a hand-over gave counts only while the head and base branch of the last one are the pull request's: the read itself, one that found nothing
+  included, each verdict, and each re-check. After a push, a merge of the base included, or a new base branch, `status` gives `stale_read`,
+  and the ready hold, `items`, and the merge checks follow it. A new read handed over for what is there now clears it with no person: the earlier verdicts
+  count again, except on an item the new read lists, which takes the new verdict or none. A hand-over clears every re-check
+  an earlier one gave, even at the same head, so each read gives every fix's re-check again, and one that leaves it out, or
+  lists the item again, owes it: `not_rechecked`.
+  The base branch's commit is not compared. Accepted residual: the base branch moves the merge base forward, along the head's own history, when it takes in
+  commits the head has too, as when a pull request this one is stacked on lands with a merge commit. The diff then drops what that brought in, and may show
+  as a change where the head undoes one of those commits, which the read's diff did not show. The head's content is the same.
+  A base branch that gains only commits of its own changes no diff, and a rewritten one may change any of it. A run's
+  preflight and every start ask for a forge rule that holds the default branch to pull requests
+  ([`branch-protection`](project-run-setup.md#forge-rules)), which keeps the signed-in user from rewriting it. Accepted residual: where the team
+  set `projectRun.forgeProtectionAccepted`, or the pull request is based on another branch, a rewritten base branch makes no read stale.
+  An attended `record` replaces the handed-over read and keeps its own rules, as the Human's answers do: there only the hand-over's own verdicts go stale.
+- No answer of the Human's, `by: "human"`, is ever written from a hand-over.
+
+So with `auto` on, a pull request whose read found nothing leaves draft and may merge with no person, and with
+`decidedBy` `"product-manager"`, so does one whose items the product manager settled and whose fixes it confirmed.
+On any other exit 2, the session keeps the line for its report and goes on with the review rounds.
 On exit 3 it reports the line and goes on; this step never ends the issue `environment` or `failed`.
-`diff`, `record`, `answer`, `recheck`, and `post` exit 3 there, before any write, note, or forge call, with this line:
-"a project run's issue session does not run product feedback; the Human runs the pr-product-feedback skill on #<n> in a session they attend".
+`answer`, `recheck`, and `post` exit 3 there, before any write, note, or forge call, with this line:
+"a project run's issue session does not answer, re-check, or post product feedback; the Human runs the pr-product-feedback skill on #<n> in a session they attend".
 `status` and `items` still run.
 The start's marker in the session's environment, `AIDRIAN_ATTEMPT_ENV`, names the session; it is only the message, and the sandbox is the control.
 While feedback is owed, the pull request stays a draft, and the session records `pr_open` with the stop
-"product feedback is owed on #<n>, which an issue session does not run: the Human runs pr-product-feedback on it, then marks it ready".
+"product feedback is owed on #<n>, which an issue session cannot answer: the Human runs pr-product-feedback on it, then marks it ready".
 Its report lists that under Decisions for the Human, with that command, and the pull request body gets one plain line:
 "Product feedback: owed, for the Human, before this leaves draft".
-With `auto` on, every user-facing pull request of a project run stops at a draft for the Human.
-The [ready hold](hooks.md#ready-hold) holds that draft there, and the forge merges no draft.
+The [ready hold](hooks.md#ready-hold) holds an owed draft there, and the forge merges no draft.
 The merge hold itself sits at both merge points, so at every merge the harness sees that no Human asks for:
 the [auto-merge gate](#auto-merge)'s `feedback` row for every merge it judges, and the [merge guard](hooks.md#merge-guard)
 before a merge in a session no Human attends, by `gh pr merge` or the GitHub MCP merge.
@@ -2433,6 +2540,8 @@ key that git fails, naming git's error. The clone takes no template (`--template
 result over in its attempt's `drop` folder, and `wait` records it as a `result` row with `via: "drop"`, or ends the
 attempt `bad_result`, as it does at once for a pull request the forge says it does not have; a result the forge cannot
 confirm yet waits for the next `wait`, until `issueHours`, when its sessions are stopped and it ends `bad_result`.
+Before the results, each `wait` takes in a product feedback hand-over the session left in the same folder, while its
+issue runs, and prints a `feedback <issue> ...` line ([In an issue session](#in-an-issue-session)).
 `wait --max-wait S` counts S from the start of the command, its setup and reads included, as best effort.
 After its first read, which always runs, it starts no read that the slowest read so far and 2 seconds would not fit in the time left.
 It then prints the last read's lines, such as `running ISSUE`, and the driver runs it again.

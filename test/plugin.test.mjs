@@ -1719,15 +1719,15 @@ test('each flow runs product feedback after its draft opens, and status and its 
   const flow = skill('pr-product-feedback/references/in-a-flow.md');
   const drafted = between(flow, '## After the draft opens', '## Before');
   assert.match(drafted, /before the first bot round/u);
-  // Only a pull request nothing has read runs the skill here: a re-check mid-round would walk fixes not yet pushed.
-  assert.match(drafted, /Exit 2 with `reason` `not_run`: run the `pr-product-feedback` skill on `<n>`/u);
+  // Only a pull request whose diff nothing has read runs the skill here: a re-check mid-round would walk fixes not yet pushed.
+  assert.match(drafted, /Exit 2 with `reason` `not_run` or `stale_read`: run the `pr-product-feedback` skill on `<n>`/u);
   assert.match(drafted, /Exit 2 with any other `reason`: go on\. Nothing is re-checked here, mid-round: the ready step owns the re-check\./u);
   assert.doesNotMatch(drafted, /Exit 2: run/u);
   // A pull request an earlier run left unanswered is answered here, not skipped to the ready step.
   const unanswered = drafted.search(/Exit 2 with `reason` `unanswered`: [^\n]*Do not go on: answer them, as below\./u);
   assert.ok(unanswered !== -1 && unanswered < drafted.indexOf('Exit 2 with any other `reason`'), 'unanswered is answered, before the go-on line');
   assert.match(drafted, /on `unanswered`, use the output already in hand\. Answer each\s+`unanswered` item with the command it prints in `owed`/u);
-  assert.match(between(skill('pr-review-loop/SKILL.md'), '## 0. Preflight', '## 1. Run'), /only on `not_run`: step 7's ready step owns the re-check/u);
+  assert.match(between(skill('pr-review-loop/SKILL.md'), '## 0. Preflight', '## 1. Run'), /only on `not_run` or `stale_read`: step 7's ready step re-checks/u);
   // What the skill found is answered by the flow, with the commands status prints, before the fix-now items are routed.
   const answers = ['After the skill runs, run `status <n> --json` again', 'with the command it prints in `owed`', 'each `defect` with `fix-now`',
     'each `minor` with `defer` and a `--reason`, or as a question to the Human', 'Then route each `fix-now` item to its owner'].map((part) => drafted.indexOf(part));
@@ -1818,7 +1818,7 @@ test('pr-product-feedback walks before the product read, posts only through its 
   assert.match(skill, /list each question with its command and each decision with what it needs, for the Human to run in their own shell\./u);
   assert.ok(skill.replace(/\s+/gu, ' ').includes('with its `command` from `items --json` and each value its `decisions` or `outcomes` lists, with what it `needs`.'), 'the reply relays what each placeholder takes');
   // A later run re-checks the fixes alone; --full runs everything.
-  assert.match(skill, /with `recorded` false, or with `--full`, do the full run; else the re-check run/u);
+  assert.match(skill, /with `recorded` false, `stale_read` true, or `--full`, do the full run; else the re-check run/u);
   assert.match(skill, /re-check the fixes alone, and walk nothing else\. Read \[references\/recheck-run\.md\]\(references\/recheck-run\.md\) before the first re-check/u);
   assert.match(recheck, /aidrian pr product-feedback recheck '<pr>' <id> confirmed/u);
   // The re-check comment keeps the earlier body, and changes only what changed; with no body, nothing new is posted.

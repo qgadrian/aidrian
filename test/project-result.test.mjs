@@ -25,7 +25,7 @@ import { detectHost } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { LINGER_GRACE, releaseAttempts } from '../plugins/aidrian/lib/project-linger.mjs';
 import { appendToRun, HOST_DENIED_MERGE, readRun, runFolder, summaryText } from '../plugins/aidrian/lib/project-run.mjs';
 import { CAUSE_CHECKS, ENVIRONMENT_CAUSES, NO_TRUST_RECORD, recheckHalt } from '../plugins/aidrian/lib/project-recheck.mjs';
-import { DROP_FILE as GUARD_DROP_FILE, resultHoldReason, spentAttempts } from '../plugins/aidrian/lib/project-run-guard.mjs';
+import { resultHoldReason, spentAttempts } from '../plugins/aidrian/lib/project-run-guard.mjs';
 import { markUnattended } from '../plugins/aidrian/lib/unattended-mark.mjs';
 import { decidedFixture, DRIVER, ISSUES, keptFiles, OTHER, runFixture, STARTED } from './project-start-fixture.mjs';
 
@@ -91,10 +91,6 @@ test('a start row with no drop folder takes no result: every start is confined, 
   assert.match(refused.err[0], /the start of ENG-1 names no drop folder to hand the result over to, and every start of a project run is confined/u);
   assert.equal(fx.rows().filter((row) => row.event === 'result').length, 0, 'nothing recorded in the ledger');
   assert.ok(!existsSync(path.join(runFolder(fx.state, 'launch'), 'results', 'ENG-1.json')), 'no results file');
-});
-
-test('the stop hook spells the drop file as the result module does', () => {
-  assert.equal(GUARD_DROP_FILE, DROP_FILE);
 });
 
 test('a result that parks the issue records the head the forge shows its branch at, which a later run resumes from; one that opens it again records none', (t) => {

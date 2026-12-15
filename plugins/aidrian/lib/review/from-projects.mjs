@@ -196,16 +196,18 @@ const listsSource = (each, source) => (typeof each === 'string' && each.startsWi
 // project runs of `from.source` merge in it, or null: B on another host than A, A missing from
 // `github.autoMerge.fromProjects` on the default branch or on the base `base` (null: the default branch), by name or by
 // its hash (projectHash), or a `state.dir` on the default branch, which moves B's records out of the folder the route reads.
-export function fromProjectsProblem({ main, policy, basePolicy }, base, from) {
+export const fromProjectsProblem = (policies, base, from) => fromProjectsProblems(policies, base, from).next().value ?? null;
+
+// Each of those refusals, in that order.
+export function* fromProjectsProblems({ main, policy, basePolicy }, base, from) {
   const { source, repo, host } = from;
-  if (host !== source.host) return `it is a pull request of ${host}, and this project run's repository ${source.repo} is on ${source.host}: a merge from another project stays on its run's host`;
+  if (host !== source.host) yield `it is a pull request of ${host}, and this project run's repository ${source.repo} is on ${source.host}: a merge from another project stays on its run's host`;
   const lists = (config) => (Array.isArray(config?.github?.autoMerge?.fromProjects) ? config.github.autoMerge.fromProjects : []);
   const missing = [...new Set([[main, policy], [base ?? main, basePolicy]].filter(([, config]) => !lists(config).some((each) => listsSource(each, source))).map(([name]) => name))];
   if (missing.length) {
-    return `${repo} does not list ${source.repo} in github.autoMerge.fromProjects on ${missing.join(' and ')}, by name or as ${projectHash(source.host, source.repo)}, so this project run of ${source.repo} may not merge in it; only that list, on ${repo}'s own branches, grants it`;
+    yield `${repo} does not list ${source.repo} in github.autoMerge.fromProjects on ${missing.join(' and ')}, by name or as ${projectHash(source.host, source.repo)}, so this project run of ${source.repo} may not merge in it; only that list, on ${repo}'s own branches, grants it`;
   }
-  if (policy?.state?.dir) return `${repo} sets state.dir on ${main}, so this machine's review record of it is not in the state folder its name gives, and a merge from another project reads it nowhere else`;
-  return null;
+  if (policy?.state?.dir) yield `${repo} sets state.dir on ${main}, so this machine's review record of it is not in the state folder its name gives, and a merge from another project reads it nowhere else`;
 }
 
 // The git blob id of `text`, as a tree entry names the file that holds it.

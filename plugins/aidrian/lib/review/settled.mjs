@@ -253,7 +253,10 @@ const listedFixed = (fixed, each) => (isFindingId(each.ruled_id)
 // the residual limit or an author the step reads as outside. Without them, as a judge's verdict at the round cap reads it,
 // an ended waiver holds until a listing. `accepts` runs only for such a finding, so a caller may read the body lazily,
 // and its throw goes to the caller.
-export function heldWaiver(state, { head = null, accepts = null } = {}) {
+export const heldWaiver = (state, options) => heldWaivers(state, options).next().value ?? null;
+
+// Every waiver heldWaiver may give, in its order, one a finding.
+export function* heldWaivers(state, { head = null, accepts = null } = {}) {
   const fixed = fixedListings(state);
   const current = currentIds(state);
   const index = isObject(state?.index) ? state.index : {};
@@ -280,7 +283,12 @@ export function heldWaiver(state, { head = null, accepts = null } = {}) {
     return candidates;
   };
   const dropped = (each) => reweighed.some((other) => sameWaiver(other, each, current)) && !accepts(each, raised());
-  return everyEntry(state).find((each) => waiverAboveLow(each) && !(each.ended && listedFixed(fixed, each)) && !dropped(each)) ?? null;
+  const given = [];
+  for (const each of everyEntry(state)) {
+    if (!waiverAboveLow(each) || (each.ended && listedFixed(fixed, each)) || given.some((other) => sameWaiver(other, each, current)) || dropped(each)) continue;
+    given.push(each);
+    yield each;
+  }
 }
 
 // Whether the pull request body `body` still accepts the waiver `entry` under `section` (decisions.mjs residualItems),

@@ -1414,7 +1414,7 @@ export function createGithubForge({ cwd, run = runGh, mediaType = null, timeoutM
     // It may take UPLOAD_TIMEOUT_MS.
     uploadImages: (repo, files) => gh(['image', '--repo', repo, ...files], { timeoutMs: UPLOAD_TIMEOUT_MS }),
     // What an auto-merge stop reads and does (lib/project-stops.mjs), and what the closing-word check reads
-    // (lib/pr-auto-merge.mjs closingProblem).
+    // (lib/pr-auto-merge.mjs closingProblems).
     // Where pull request `ref` of `repo` stands for a merge: `ref` is its number or its head branch, and `repo` may name
     // its host, `host/owner/name`. GitHub's view with MERGE_STATE_FIELDS: `mergeable` is MERGEABLE, CONFLICTING, or
     // UNKNOWN, and `mergeStateStatus` is BEHIND, DIRTY, BLOCKED, CLEAN, UNSTABLE, HAS_HOOKS, DRAFT, or UNKNOWN.

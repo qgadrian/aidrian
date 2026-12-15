@@ -48,7 +48,7 @@
 //      A sign-off the Human owes on the head, found before any verdict is read, stops as merge trust does: reason
 //      `trust`, `trust: "signoff"`, naming the flow and the class of the decision. The closing-word check holds a
 //      waived merge too, and comes first.
-//      A `none_needed` outcome on exactly that head counts only by pr-auto-merge-docs.mjs noneNeededProblem: its plan
+//      A `none_needed` outcome on exactly that head counts only by pr-auto-merge-docs.mjs noneNeededProblems: its plan
 //      reasons are exactly "only files that cannot change behaviour", at depth `none`; `github.autoMerge.unreviewedPaths` is a non-empty
 //      list with no error on both the default branch and the base, and names every changed file on each, as the whole path
 //      from the project root; and every file of the paths check's whole list is added, modified, or deleted, sorts as `review.nonBehaviour`
@@ -63,7 +63,7 @@
 //      forge at exactly the head, name no issue but that one after a closing word, and the title no other key of a team
 //      the run knows; and the issues the forge links to close at the merge, by hand in the sidebar included, are that
 //      one alone and all of them. The title, the body, and those issues come from one review trail, read after the
-//      commits, which merge trust then reads too (closingProblem). A mark it cannot read names no issue, so any
+//      commits, which merge trust then reads too (closingProblems). A mark it cannot read names no issue, so any
 //      counts. Computed from the final review verdict, after every check before it.
 //   8. trust, only for a session no Human attends (its unattended mark): the record is this machine's word, which a
 //      project run's confined session can write, so the merge also rests on what no such session writes
@@ -103,21 +103,21 @@ import { configFromText, loadConfig, resolveAutoMerge, stateDirProblem, strictCo
 import { forgeFor, isTrustedCommenter } from './forges/index.mjs';
 import { knownPrefix, withGitFacts } from './git.mjs';
 import { indexedAlways } from './knowledge.mjs';
-import { entryKind, FILE_MODES, noneNeededProblem, planProblem, RELEASE_SCRIPT, startLoadProblem, startUnreadable, treeLookup } from './pr-auto-merge-docs.mjs';
+import { entryKind, FILE_MODES, noneNeededProblems, planProblem, RELEASE_SCRIPT, startLoadProblem, startUnreadable, treeLookup } from './pr-auto-merge-docs.mjs';
 import { configPathIn, foldPath, isGuardedPath, isPluginRepository, isPolicyPath, knowledgeIn, strictConfigPathIn, mayFollowTeamDefault, PLUGIN_REPOSITORY_PATHS, trailPaths } from './project.mjs';
 import { hostOf } from './remotes.mjs';
 import { feedbackOwed } from './pr-product-feedback.mjs';
 import { prNumber, repoName } from './review-gate.mjs';
-import { bodyAccepted, bodyAcceptedHeld, flagged, isFindingId } from './review/findings.mjs';
+import { bodyAccepted, flagged, heldForHuman, isFindingId } from './review/findings.mjs';
 import { detectHost, sessionIdentity } from './hosts/index.mjs';
-import { driverSource, fromProject, fromProjectsProblem, githubSpelling, isPluginTarget, noForeignRecord, policyLinkProblem } from './review/from-projects.mjs';
+import { driverSource, fromProject, fromProjectsProblems, githubSpelling, isPluginTarget, noForeignRecord, policyLinkProblem } from './review/from-projects.mjs';
 import { baseMovedProblem, botProblem, KNOWN_CHANGES, mergeQueueProblem, readHumanSignoffs, signoffVerdict, trustVerdict } from './review/merge-trust.mjs';
-import { closingContextOf, closingTextsProblem, forgeClosingProblem, markOnce } from './closing-words.mjs';
+import { closingContextOf, closingTextsProblems, forgeClosingProblems, markOnce } from './closing-words.mjs';
 import { driverHold } from './run-driver.mjs';
 import { readUnattendedMark } from './unattended-mark.mjs';
-import { bodyAccepts, heldWaiver, raisedOf } from './review/settled.mjs';
+import { bodyAccepts, heldWaivers, raisedOf } from './review/settled.mjs';
 import { owed } from './review/state.mjs';
-import { waiverKind } from './review/waiver.mjs';
+import { capCauses, waiverKind } from './review/waiver.mjs';
 import { runOf, waivedReview } from './review/waiver-stand.mjs';
 import { heldElsewhere, markProjects, recordFor, scoped } from './rules/github/merge-review.mjs';
 
@@ -334,7 +334,7 @@ export function trailDocs(trail, configFile, prefix = '') {
 }
 
 // What the `none_needed` route of the review check reads from the two branches' configs (pr-auto-merge-docs.mjs
-// noneNeededProblem): each branch's `github.autoMerge.unreviewedPaths`, the default branch first and the base once, and
+// noneNeededProblems): each branch's `github.autoMerge.unreviewedPaths`, the default branch first and the base once, and
 // the errors either config has under that key, each naming its branch.
 export function unreviewedLists({ main, policy, basePolicy, policyErrors, baseErrors }, { repo, base }) {
   const branches = [[main, policy, policyErrors], ...(base === main ? [] : [[base, basePolicy, baseErrors]])];
@@ -621,10 +621,10 @@ export function pathsProblem({ files, changedFiles }, prefix = '', { includeGuar
   return readLine || null;
 }
 
-// Who keeps auto-merge off by commenting: the login of the first comment or review whose author is no member of the
-// repository and not the default branch's review bot, or null. Reads the three lists from GitHub, every page; a failure
+// Who keeps auto-merge off by commenting: the login of each comment or review whose author is no member of the
+// repository and not the default branch's review bot. Reads the three lists from GitHub, every page; a failure
 // throws, naming the list's route.
-export function outsiderOn(forge, { repo, host, number }, reviewer) {
+export function outsidersOn(forge, { repo, host, number }, reviewer) {
   const lists = [
     [`repos/${repo}/issues/${number}/comments`, () => forge.conversationComments(repo, number, { host })],
     [`repos/${repo}/pulls/${number}/reviews`, () => forge.reviews(repo, number, { host })],
@@ -638,8 +638,7 @@ export function outsiderOn(forge, { repo, host, number }, reviewer) {
     }
   });
   const isBot = (login) => typeof reviewer === 'string' && typeof login === 'string' && login.toLowerCase() === reviewer.toLowerCase();
-  const outsider = entries.find((entry) => !isTrustedCommenter(entry) && !isBot(entry?.user?.login));
-  return outsider ? outsider.user?.login ?? 'a deleted account' : null;
+  return entries.filter((entry) => !isTrustedCommenter(entry) && !isBot(entry?.user?.login)).map((entry) => entry.user?.login ?? 'a deleted account');
 }
 
 // settled.mjs bodyAccepts over the body of the pull request `pr` ({ repo, host, number, head }), read through the forge at
@@ -657,14 +656,17 @@ function bodyAt(forge, { repo, host, number, head }, section) {
 }
 
 // Who requested changes, as a string, or null: the review decision, then anyone's latest review.
-export function changesRequested({ reviewDecision, latestReviews }) {
-  const reviewer = latestReviews.find((review) => review?.state === 'CHANGES_REQUESTED');
-  if (reviewer) return `${reviewer.author?.login ?? 'a reviewer'} requested changes`;
-  return reviewDecision === 'CHANGES_REQUESTED' ? 'its review decision is changes requested' : null;
+export const changesRequested = (pr) => requestedChanges(pr)[0] ?? null;
+
+// A sentence for each reviewer who requested changes, or the review decision's when the latest reviews name none.
+function requestedChanges({ reviewDecision, latestReviews }) {
+  const reviewers = latestReviews.filter((review) => review?.state === 'CHANGES_REQUESTED');
+  if (reviewers.length) return reviewers.map((review) => `${review.author?.login ?? 'a reviewer'} requested changes`);
+  return reviewDecision === 'CHANGES_REQUESTED' ? ['its review decision is changes requested'] : [];
 }
 
 // Why the review keeps auto-merge off, or null when the record holds a `received` review of exactly `head` and nothing is
-// owed, or a `none_needed` one that pr-auto-merge-docs.mjs noneNeededProblem lets stand, by `unreviewed`: { files, prefix,
+// owed, or a `none_needed` one that pr-auto-merge-docs.mjs noneNeededProblems lets stand, by `unreviewed`: { files, prefix,
 // review, errors, lists, listErrors }.
 // A finding above low that an accepted residual waived is the author's word on a reviewer's finding, so the merge waits
 // for the Human, whatever the review's outcome, and after the waiver ends, until a listing holds the finding as fixed, or,
@@ -672,21 +674,31 @@ export function changesRequested({ reviewDecision, latestReviews }) {
 // pass of `head` re-weighed it (settled.mjs heldWaiver). `accepts` may throw, and its throw goes to the caller. A fix_now
 // finding a residual line of the body accepted holds it as bodyProblem says.
 export function reviewProblem(state, head, unreviewed = {}, { accepts = null } = {}) {
-  if (!state) return 'this machine holds no review record for it: run `aidrian pr review`';
-  const owing = owed(state);
-  if (owing.length) return `${owing.length} review ${owing.length === 1 ? 'entry is' : 'entries are'} still owed`;
+  if (!state) return NO_RECORD;
+  return owedProblem(state) ?? outcomeProblems(state, head, unreviewed).next().value ?? bodyProblem(state, head, accepts) ?? waiverProblems(state, head, accepts).next().value ?? null;
+}
+
+const NO_RECORD = 'this machine holds no review record for it: run `aidrian pr review`';
+// The review entries `state` still owes, counted, or null.
+function owedProblem(state) {
+  const { length } = owed(state);
+  return length ? `${length} review ${length === 1 ? 'entry is' : 'entries are'} still owed` : null;
+}
+// Why the outcome of `state` is no review of `head` that may stand: one sentence, or one for each thing noneNeededProblems
+// gives of a `none_needed` one.
+function* outcomeProblems(state, head, unreviewed) {
   const outcome = state.outcome ?? null;
-  if (outcome === null) return 'its review record holds no finished review';
-  if (outcome.head !== head) return `the last review covered ${String(outcome.head).slice(0, 7)}, not head ${head.slice(0, 7)}`;
+  if (outcome === null) return yield 'its review record holds no finished review';
+  if (outcome.head !== head) return yield `the last review covered ${String(outcome.head).slice(0, 7)}, not head ${head.slice(0, 7)}`;
   const status = `the review of head ${head.slice(0, 7)} is \`${outcome.status}\``;
-  if (outcome.status === 'none_needed') {
-    const why = noneNeededProblem(outcome, unreviewed);
-    if (why) return `${status}, and ${why}, so the merge waits for the Human`;
-  } else if (outcome.status !== 'received') return status;
-  const body = bodyProblem(state, head, accepts);
-  if (body) return body;
-  const waived = heldWaiver(state, { head, accepts });
-  if (!waived) return null;
+  if (outcome.status === 'none_needed') for (const why of noneNeededProblems(outcome, unreviewed)) yield `${status}, and ${why}, so the merge waits for the Human`;
+  else if (outcome.status !== 'received') yield status;
+}
+// Why each waiver heldWaivers gives waits for the Human.
+function* waiverProblems(state, head, accepts) {
+  for (const waived of heldWaivers(state, { head, accepts })) yield waiverLine(waived);
+}
+function waiverLine(waived) {
   // A record without the residual's text names the finding by its id.
   const finding = [waived.ruled_id, waived.id].find(isFindingId);
   const named = typeof waived.residual === 'string'
@@ -701,27 +713,36 @@ export function reviewProblem(state, head, unreviewed = {}, { accepts = null } =
 // still names it, since a body edited after the step has that finding block again, which only the next step records.
 // `accepts` may throw, and its throw goes to the caller.
 export function bodyProblem(state, head, accepts = null) {
-  const accepted = bodyAcceptedHeld(state);
+  return bodyProblems(state, head, accepts).next().value ?? null;
+}
+
+// Each of those findings, the ones that wait for the Human first.
+function* bodyProblems(state, head, accepts) {
   const name = (finding) => (isFindingId(finding.id) ? `finding ${finding.id}` : 'a finding with no id');
-  if (accepted) return `a residual line of the body accepted ${name(accepted)}, a fix_now finding of ${accepted.severity} severity${flagged(accepted.security) ? ' marked security' : ''}, so the merge waits for the Human`;
-  const held = bodyAccepted(state);
-  const raised = held.length ? raisedOf(state) : [];
-  const unnamed = held.find((each) => typeof accepts !== 'function' || !accepts(each, raised));
-  if (!unnamed) return null;
-  return typeof accepts === 'function'
-    ? `the body at head ${head.slice(0, 7)} no longer names ${name(unnamed)}, which a residual line of it accepted: run \`aidrian pr review\` again`
-    : `${name(unnamed)} stands on a residual line of the body, which this check did not read`;
+  for (const accepted of bodyAccepted(state).filter(heldForHuman)) yield `a residual line of the body accepted ${name(accepted)}, a fix_now finding of ${accepted.severity} severity${flagged(accepted.security) ? ' marked security' : ''}, so the merge waits for the Human`;
+  const low = bodyAccepted(state).filter((finding) => !heldForHuman(finding));
+  const raised = low.length ? raisedOf(state) : [];
+  for (const each of low) {
+    if (typeof accepts !== 'function') yield `${name(each)} stands on a residual line of the body, which this check did not read`;
+    else if (!accepts(each, raised)) yield `the body at head ${head.slice(0, 7)} no longer names ${name(each)}, which a residual line of it accepted: run \`aidrian pr review\` again`;
+  }
 }
 
 // Why the check policy keeps auto-merge off, or null. `config` is the default branch's config, `working` is loadConfig's
 // answer for the checkout `aidrian pr checks` and the review record read, and `where` names the default branch in the message.
-export function checksProblem({ github: policy, state }, working, where) {
-  if (!policy.requiredChecks.length) return `the default branch names no required checks (github.requiredChecks on ${where}), so a check that has not registered would read as passed`;
-  if (!working.current || working.errors.length) return `the working copy's config cannot be read, and aidrian pr checks reads it${working.errors.length ? `: ${JSON.stringify(working.errors[0])}` : ''}`;
+export const checksProblem = (policy, working, where) => checksProblems(policy, working, where).next().value ?? null;
+
+// Each of those: an error of the working copy's config has its own, and its lists are compared only when it can be read.
+function* checksProblems({ github: policy, state }, working, where) {
+  if (!policy.requiredChecks.length) yield `the default branch names no required checks (github.requiredChecks on ${where}), so a check that has not registered would read as passed`;
+  for (const error of working.errors) yield `the working copy's config cannot be read, and aidrian pr checks reads it: ${JSON.stringify(error)}`;
+  if (working.errors.length) return;
+  if (!working.current) return yield 'the working copy\'s config cannot be read, and aidrian pr checks reads it';
   const same = (a, b) => new Set(a).size === new Set(b).size && a.every((each) => b.includes(each));
   const differing = CHECK_LISTS.filter((key) => !same(policy[key], working.config.github[key]));
-  if (differing.length) return `the working copy's ${differing.map((key) => `github.${key}`).join(' and ')} differ from ${where}, and aidrian pr checks reads the working copy`;
-  return stateDirProblem(working.config, { state }, where);
+  if (differing.length) yield `the working copy's ${differing.map((key) => `github.${key}`).join(' and ')} differ from ${where}, and aidrian pr checks reads the working copy`;
+  const moved = stateDirProblem(working.config, { state }, where);
+  if (moved) yield moved;
 }
 
 const cleanup = (team) => `${team.deleteBranch ? 'delete' : 'keep'} the branch, ${team.deleteWorktree ? 'delete' : 'keep'} the worktree`;
@@ -848,16 +869,16 @@ export function mergeSwitch(machine, team, from) {
   return followsDefault && !mayFollowTeamDefault(machine) ? 'off' : machine.localAutoMerge;
 }
 
-// The reasons the gate stops on before it judges this machine's review record.
-const BEFORE_RECORD = new Set(['team', 'checks', 'paths', 'local', 'author', 'outsider']);
-// Those it stops on before, or over, the machine's switch.
+// The reasons the gate stops on before, or over, the machine's switch.
 const BEFORE_LOCAL = new Set(['team', 'checks', 'paths']);
+const noVerdict = (problem, cause) => `${problem}, and no judge's verdict lets it merge: ${cause}`;
+const outsiderLine = (login) => `${login} commented, and is no member of the repository`;
 
-// What refuses beside `first`, the sentence the verdict gives, as [{ reason, why }], each sentence once, from `checks`,
+// What refuses beside `given`, the sentences the verdict gives, as [{ reason, why }], each sentence once, from `checks`,
 // [reason, check] pairs in the gate's order. A check gives a sentence, a list of them, or null, and reads no forge. One that
 // throws cannot tell and is left out: what it would say never changes the verdict. They read each git fact once.
-function otherRefusals(first, checks) {
-  const said = new Set([first]);
+function otherRefusals(given, checks) {
+  const said = new Set(given);
   return withGitFacts(() => checks.flatMap(([reason, check]) => {
     let found;
     try {
@@ -962,7 +983,8 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
   let why = { team: allowLine, local: localLine }[reason] ?? null;
   // The other repository's team must list this run's repository, on both branches, before anything else counts.
   // Its files that supply that list are regular files on both branches: the forge's file read follows a link.
-  const foreign = from ? fromProjectsProblem(policies, pr.base, from) ?? policyLinkProblem(headTree(forge, pr), policies, pr.base, pr.repo) : stray;
+  const unlisted = from ? [...fromProjectsProblems(policies, pr.base, from)] : [];
+  const foreign = from ? unlisted[0] ?? policyLinkProblem(headTree(forge, pr), policies, pr.base, pr.repo) : stray;
   if (foreign) [effective, reason, why] = [false, 'team', foreign];
   // The pull request with every changed file, once the paths check has read the whole list: the review check sorts it.
   let listed = pr;
@@ -975,14 +997,19 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
   // Why the review record refuses, null when it does not and undefined until it is judged, and each owed sign-off's sentence.
   let reviewed;
   let owedLines = null;
+  // What settled.mjs bodyAccepts says over the body at the head, once a check read it; each outsider, and each other issue
+  // the merge would close, once read.
+  let accepted = null;
+  let outsiders = [];
+  let closings = [];
   // This machine's review record of the pull request, why it refuses, given the two reads that may take, the head's tree
   // and the body, and what its sign-offs are judged by.
   const recordOf = () => {
     const records = from?.records ?? project;
     return scoped(recordFor(records, pr.number, pr.repo), records, pr.repo);
   };
-  const recordRefusal = (state, tree, accepts) => from?.problem ?? (from && !state ? noForeignRecord(pr.number, from) : null)
-    ?? reviewProblem(state, pr.head, { files: listed.files, prefix, review: policy.review, errors: policies.policyErrors, ...unreviewedLists(policies, pr), startDocs: loaded, tree, pluginRepository }, { accepts });
+  const foreignRecord = (state) => from?.problem ?? (from && !state ? noForeignRecord(pr.number, from) : null);
+  const unreviewed = (tree) => ({ files: listed.files, prefix, review: policy.review, errors: policies.policyErrors, ...unreviewedLists(policies, pr), startDocs: loaded, tree, pluginRepository });
   const signoffArgs = (state = recordOf()) => ({
     head: pr.head, files: listed.files, complete: true, configs: [policy, policies.basePolicy], prefix, policyFiles, state, signoffs: readHumanSignoffs({ repo: pr.repo, pr: pr.number }),
   });
@@ -1009,24 +1036,23 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
     if (pr.author.toLowerCase() !== user.toLowerCase()) {
       [effective, reason, why] = [false, 'author', `it is ${pr.author}'s pull request, not ${user}'s`];
     } else {
-      let outsider;
       try {
-        outsider = outsiderOn(forge, pr, policy.github.reviewer);
+        outsiders = outsidersOn(forge, pr, policy.github.reviewer);
       } catch (error) {
         return fail(error.message);
       }
+      const [outsider] = outsiders;
       const state = recordOf();
       const changes = changesRequested(pr);
       // The body at the head, read once and only for a waiver above low the head's review re-weighed, or a fix_now finding
       // a residual line accepted: the gate holds only the waivers it still lists, and passes only what the body still names.
-      let accepted = null;
       const accepts = (entry, raised) => {
         accepted ??= bodyAt(forge, pr, policy.github.pullRequest?.residuals?.section);
         return accepted(entry, raised);
       };
       let problem;
       try {
-        if (!changes) reviewed = recordRefusal(state, headTree(forge, pr), accepts);
+        if (!changes) reviewed = foreignRecord(state) ?? reviewProblem(state, pr.head, unreviewed(headTree(forge, pr)), { accepts });
         problem = changes ?? reviewed;
       } catch (error) {
         return fail(error.message);
@@ -1062,7 +1088,7 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
           const unsigned = stand.unsigned ?? [];
           owedLines = stand.whys;
           signoff = { flow: unsigned[0] ?? null, signoffClass: signoffClassOf(policy, unsigned) };
-        } else problem = `${problem}, and no judge's verdict lets it merge: ${stand.why}`;
+        } else problem = noVerdict(problem, stand.why);
       }
       // Product feedback, for every merge this gate judges, on the pull request as it viewed it, with the files the paths
       // check judged, so a rename counts by its two paths (pr-product-feedback.mjs
@@ -1082,12 +1108,13 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
       let closing = null;
       if (context !== undefined && unattended()) {
         try {
-          closing = closingProblem(forge, pr, context, freshTrail);
+          closings = closingProblems(forge, pr, context, freshTrail);
+          closing = closings[0] ?? null;
         } catch (error) {
           return fail(error.message);
         }
       }
-      if (outsider) [effective, reason, why] = [false, 'outsider', `${outsider} commented, and is no member of the repository`];
+      if (outsider) [effective, reason, why] = [false, 'outsider', outsiderLine(outsider)];
       else if (problem) [effective, reason, why] = [false, 'review', problem];
       else if (feedback) [effective, reason, why] = [false, 'feedback', feedback];
       // Before merge trust, as for any merge: a pull request that would close another issue stops on that first.
@@ -1126,33 +1153,49 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
     asked = true;
     throw new Error('not read');
   };
-  const changes = changesRequested(pr);
-  const others = effective ? null : otherRefusals(why, [
+  // Every refusal of the review record, or none once the gate let it stand.
+  const recordProblems = () => {
+    if (reviewed === null || waived) return [];
+    const state = recordOf();
+    if (!state || foreignRecord(state)) return [foreignRecord(state) ?? NO_RECORD];
+    const { status, head } = state.outcome ?? {};
+    // A judge's verdict may lift a review at the round cap, unless what stopped it there keeps one from standing.
+    const liftable = !from && status === 'round_limit' && head === pr.head && !refusingBranches(policies, pr.base, 'unattendedWaiver').length;
+    // Past its plan, a `none_needed` review is judged by the whole file list, and its files by the head's tree.
+    const unjudged = status === 'none_needed' && loaded === null && head === pr.head && !planProblem(state.outcome);
+    const outcome = [];
+    if (!unjudged) {
+      for (const problem of outcomeProblems(state, pr.head, unreviewed(unread))) {
+        if (asked) break;
+        outcome.push(problem);
+      }
+    }
+    return [
+      ...(reviewed && !liftable ? [reviewed] : []), owedProblem(state) ?? [],
+      ...(liftable ? [...capCauses(state, pr.head)].map((cause) => noVerdict(outcome[0], cause)) : outcome),
+      // A body no check read cannot say which findings it still names: one that rests on that is left out.
+      ...bodyProblems(state, pr.head, accepted ?? (() => true)),
+    ].flat();
+  };
+  const others = effective ? null : otherRefusals([why, ...(reason === 'review' ? [reviewed] : [])], [
+    ['team', () => unlisted],
     ['team', () => (refusing.length ? allowLine : null)],
     // A pull request of another repository than the session's is judged by none of this checkout's files.
     ...(stray ? [] : [
-      ['checks', () => reason === 'team' && checksProblem(policy, loadConfig(project), `${pr.repo} ${main}`)],
-      ['paths', () => (prefix === null ? pathsProblem(pr, prefix) : refused.map((each) => each.why))],
+      ['checks', () => ['team', 'checks'].includes(reason) && [...checksProblems(policy, loadConfig(project), `${pr.repo} ${main}`)]],
+      // More files than the count is refused with no further read; fewer are read whole first (wholeFiles).
+      ['paths', () => (prefix === null || pr.files.length > pr.changedFiles ? pathsProblem(pr, prefix) : null)],
+      ['paths', () => refused.map((each) => each.why)],
       ['local', () => {
         if (!BEFORE_LOCAL.has(reason)) return null;
         const open = { ...team, allow: true };
         return resolveAutoMerge({ autoMerge: open }, mergeSwitch(machine, open, from)).effective ? null : localLine;
       }],
-      ['review', () => changes],
-      ['review', () => {
-        // Judged already, unless the gate stopped before it, or on the changes a reviewer requested; an outsider's comment
-        // refuses before what was judged. A judge's verdict may still lift a review at the round cap, and past its plan a
-        // `none_needed` one is judged by the whole file list.
-        if (!BEFORE_RECORD.has(reason) && why !== changes) return null;
-        const state = recordOf();
-        if (!from && waiverKind(state, pr.head) === 'round_cap' && !refusingBranches(policies, pr.base, 'unattendedWaiver').length) return null;
-        if (reviewed !== undefined) return reviewed;
-        const { status, head } = state?.outcome ?? {};
-        if (status === 'none_needed' && loaded === null && !owed(state).length && head === pr.head && !planProblem(state.outcome)) return null;
-        const problem = recordRefusal(state, unread, unread);
-        return asked ? null : problem;
-      }],
-      ['team', () => (trail && unattended() ? baseMovedProblem(trail, pr.base) ?? mergeQueueProblem(trail, pr.base) : null)],
+      ['outsider', () => outsiders.map(outsiderLine)],
+      ['review', () => requestedChanges(pr)],
+      ['review', recordProblems],
+      ['closes', () => closings],
+      ['team', () => (trail && unattended() ? [baseMovedProblem(trail, pr.base) ?? [], mergeQueueProblem(trail, pr.base) ?? []].flat() : null)],
       ['trust', () => (trail && unattended() ? botProblem(trail, pr.head, policy.github.reviewer) : null)],
       ['trust', () => owedLines ?? (loaded !== null && unattended() ? signoffVerdict(signoffArgs())?.whys : null)],
     ]),
@@ -1178,7 +1221,7 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
 // --- The closing words of a project run's issue session (reason `closes`, lib/closing-words.mjs) ---
 
 // Why the title, body, or a commit of the pull request `pr` ({ repo, host, number, head }) would close, or its title link,
-// an issue other than the run's own, by `context` { own, prefixes } (closing-words.mjs runClosingContext), or null. First
+// an issue other than the run's own, by `context` { own, prefixes } (closing-words.mjs runClosingContext), one sentence each. First
 // the commits, from the forge's list for the pull request at exactly `head`, which must be all of them: GitHub lists at
 // most 250, and a commit's message is fixed by its SHA. Then one snapshot, the review trail `takeTrail` reads afresh
 // after them, gives the title, the body, and the issues the forge itself links to close at the merge, a sidebar link
@@ -1186,7 +1229,7 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
 // commits were read is seen, and merge trust reads that same snapshot after it. Throws, naming the read, when gh fails
 // or the head moved during the read: the caller exits 3, and the stop's command waits for a settled head rather than
 // refuse on a race.
-export function closingProblem(forge, pr, context, takeTrail) {
+export function closingProblems(forge, pr, context, takeTrail) {
   const { repo, host, number, head } = pr;
   let pull;
   let commits;
@@ -1196,7 +1239,7 @@ export function closingProblem(forge, pr, context, takeTrail) {
     throw new Error(`could not read the commit count of #${number} with gh (${ghError(error)})`);
   }
   if (pull?.head?.sha !== head) throw new Error(`the head of #${number} moved from ${head.slice(0, 7)} to ${String(pull?.head?.sha ?? 'none').slice(0, 7)} while the gate read its commits`);
-  if (!Number.isInteger(pull.commits)) return `gh returned no commit count for #${number}`;
+  if (!Number.isInteger(pull.commits)) return [`gh returned no commit count for #${number}`];
   try {
     commits = forge.changeCommits(repo, number, { host });
   } catch (error) {
@@ -1207,13 +1250,10 @@ export function closingProblem(forge, pr, context, takeTrail) {
   let listed = null;
   const messages = [];
   if (!Array.isArray(commits) || commits.length !== pull.commits) listed = `gh listed ${Array.isArray(commits) ? commits.length : 'none'} of its ${pull.commits} commits, and GitHub lists at most 250, so a closing word may hide in one it did not list`;
-  for (const commit of listed ? [] : commits) {
+  for (const commit of Array.isArray(commits) ? commits : []) {
     const message = commit?.commit?.message;
-    if (typeof message !== 'string') {
-      listed = `gh returned a commit of #${number} with no message`;
-      break;
-    }
-    messages.push({ where: `commit ${String(commit.sha ?? '').slice(0, 7) || 'with no SHA'}`, text: message });
+    if (typeof message !== 'string') listed ??= `gh returned a commit of #${number} with no message`;
+    else messages.push({ where: `commit ${String(commit.sha ?? '').slice(0, 7) || 'with no SHA'}`, text: message });
   }
   let trail;
   try {
@@ -1224,10 +1264,10 @@ export function closingProblem(forge, pr, context, takeTrail) {
   if (typeof trail?.head !== 'string' || trail.head.toLowerCase() !== head.toLowerCase()) {
     throw new Error(`the head of #${number} moved from ${head.slice(0, 7)} to ${String(trail?.head ?? 'none').slice(0, 7)} while the gate read its title, body, and the issues it closes`);
   }
-  if (listed) return listed;
-  if (typeof trail.title !== 'string' || (trail.body !== null && typeof trail.body !== 'string')) return `the forge gave no title or body for #${number}`;
-  const texts = [{ where: 'its title', text: trail.title, title: true }, { where: 'its body', text: trail.body ?? '' }, ...messages];
-  return closingTextsProblem(texts, context, pr) ?? forgeClosingProblem(trail, context, pr);
+  const given = typeof trail.title === 'string' && (trail.body === null || typeof trail.body === 'string');
+  const problems = [listed ?? [], given ? [] : `the forge gave no title or body for #${number}`].flat();
+  const texts = [...(given ? [{ where: 'its title', text: trail.title, title: true }, { where: 'its body', text: trail.body ?? '' }] : []), ...messages];
+  return [...problems, ...closingTextsProblems(texts, context, pr), ...forgeClosingProblems(trail, context, pr)];
 }
 
 // The class of the decision the missing sign-offs of `flows` are for the Human (`aidrian project stop-action` names it):

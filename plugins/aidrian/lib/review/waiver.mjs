@@ -185,32 +185,32 @@ export function judgeProblem({ project, config, state, entry }) {
 export function capProblem(state, head) {
   if (heldWaiver(state)) return 'an accepted residual waived a finding above low severity, and only the Human lets that merge';
   if (bodyAcceptedHeld(state)) return 'a residual line of the body accepted a fix_now finding above low severity or marked security, and only the Human lets that merge';
+  return capCauses(state, head).next().value ?? null;
+}
+
+// capProblem's refusals past those of an accepted residual, each in its order: every flow, pass, and finding of the cap
+// that keeps a verdict from standing has its own. A record that cannot tell what stopped the review gives that alone.
+export function* capCauses(state, head) {
   const cause = state?.outcome?.cap;
   if (!isObject(cause) || typeof cause.head !== 'string' || !sameCommit(cause.head, head)) {
-    return 'the record keeps no cause of the round cap on this head, as a record from an older plugin, so what stopped the review cannot be told';
+    return yield 'the record keeps no cause of the round cap on this head, as a record from an older plugin, so what stopped the review cannot be told';
   }
-  if (cause.past_cap === true) return 'a step past the cap judged this head by attested results alone, before its flow checks: it needs a review round, the Human\'s extra round, before any waiver';
-  if (cause.reconstructed === true) return 'the cause of the round cap was rebuilt from an older plugin\'s record, which keeps no flow check or review bot result of that round: it needs a review round, the Human\'s extra round, before any waiver';
-  if (cause.bot === true) return 'the review bot reached its own round limit, and a verdict never stands in for the bot';
+  if (cause.past_cap === true) return yield 'a step past the cap judged this head by attested results alone, before its flow checks: it needs a review round, the Human\'s extra round, before any waiver';
+  if (cause.reconstructed === true) return yield 'the cause of the round cap was rebuilt from an older plugin\'s record, which keeps no flow check or review bot result of that round: it needs a review round, the Human\'s extra round, before any waiver';
+  if (cause.bot === true) yield 'the review bot reached its own round limit, and a verdict never stands in for the bot';
   const listOf = (value) => (Array.isArray(value) ? value : null);
-  const flows = [...(listOf(cause.flows) ?? []), ...(listOf(cause.unsigned) ?? [])];
-  if (listOf(cause.unsigned) === null) return 'the round the record kept for the cap names no flows it left unsigned, so whether one was cannot be told';
-  if (flows.length) return `flow ${shown(flows[0], FLOW_NAME, 'with no readable name')} has an invariant violated, unverified, or unsigned, which a fix or the Human settles, never a verdict`;
-  if (listOf(cause.tests_removed)?.length) return `the change deletes a test of flow ${shown(cause.tests_removed[0], FLOW_NAME, 'with no readable name')}, which only the Human accepts`;
-  if (cause.checks_failing !== 0) return 'a check the flows require fails on this head';
-  if (listOf(cause.unrun) === null || cause.unrun.length) return `pass ${shown(cause.unrun?.[0], PASS_NAME, 'of this machine')} never reviewed this head`;
-  if (cause.itemized !== true || !Number.isInteger(cause.counted)) return `${Number.isInteger(cause.counted) ? `${cause.counted} open findings are` : 'the open findings are'} counted, not each listed with its severity`;
+  if (listOf(cause.unsigned) === null) yield 'the round the record kept for the cap names no flows it left unsigned, so whether one was cannot be told';
+  for (const flow of [...(listOf(cause.flows) ?? []), ...(listOf(cause.unsigned) ?? [])]) yield `flow ${shown(flow, FLOW_NAME, 'with no readable name')} has an invariant violated, unverified, or unsigned, which a fix or the Human settles, never a verdict`;
+  for (const flow of listOf(cause.tests_removed) ?? []) yield `the change deletes a test of flow ${shown(flow, FLOW_NAME, 'with no readable name')}, which only the Human accepts`;
+  if (cause.checks_failing !== 0) yield 'a check the flows require fails on this head';
+  for (const pass of listOf(cause.unrun) ?? [undefined]) yield `pass ${shown(pass, PASS_NAME, 'of this machine')} never reviewed this head`;
+  if (cause.itemized !== true || !Number.isInteger(cause.counted)) yield `${Number.isInteger(cause.counted) ? `${cause.counted} open findings are` : 'the open findings are'} counted, not each listed with its severity`;
   const stageOf = (pass) => state.planNote?.passes?.[pass]?.stage ?? state.dispatched?.[pass]?.stage ?? null;
-  for (const item of listOf(cause.items) ?? []) {
-    const problem = itemProblem(isObject(item) ? item : {}, stageOf);
-    if (problem) return problem;
+  const indexed = Object.values(isObject(state?.index) ? state.index : {}).filter((entry) => isObject(entry) && entry.state === 'open');
+  for (const item of [...(listOf(cause.items) ?? []).map((each) => (isObject(each) ? each : {})), ...indexed]) {
+    const problem = itemProblem(item, stageOf);
+    if (problem) yield problem;
   }
-  for (const entry of Object.values(isObject(state?.index) ? state.index : {})) {
-    if (!isObject(entry) || entry.state !== 'open') continue;
-    const problem = itemProblem(entry, stageOf);
-    if (problem) return problem;
-  }
-  return null;
 }
 
 // Why a sign-off of the Human's that a merge of `head` owes keeps a verdict from standing, or null. A verdict never

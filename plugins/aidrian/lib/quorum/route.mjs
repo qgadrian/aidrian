@@ -8,6 +8,7 @@ import { loadTable as severityTable } from '../finding-disposition.mjs';
 import { isObject } from '../fs.mjs';
 import { committedConfigFile } from '../project.mjs';
 import { shown } from './citations.mjs';
+import { saysText } from './ledger.mjs';
 
 // The deciding agent's five answers on how hard a call is, in the order docs/config.md gives them.
 const HARDNESS_QUESTIONS = 5;
@@ -120,12 +121,12 @@ function markerGap(ledger, status) {
 // whatever the settings, and so does a ledger the Human answered, one not complete, a ruling outside `domain`, or a provisional
 // ledger whose marker, in `markerStatus`, is no longer unconfirmed: `wait` stays true there, so no caller goes on with the
 // recommendation. Under review-later and resolve's decide, a fact that could make the decision
-// harder to undo waits; one the repository can settle waits in `settle` for its one read-only dispatch; and every other
+// harder to undo waits; one the repository can settle, with no count that has, waits in `settle` for its one read-only dispatch; and every other
 // is `listed`, for the batch review, as work continues. Anywhere else the Human sees all of them in `listed` before deciding.
 export function routeAfterRuling({ autoStart, approval }, ledger, answer, domain, markerStatus = null) {
   const flips = isObject(ledger) && isObject(ledger.outcome) ? ledger.outcome.flips_if : null;
   const entries = Array.isArray(flips) ? flips.filter(isObject) : [];
-  const shown = ({ fact, how_to_settle }) => ({ fact, how_to_settle });
+  const shown = ({ fact, how_to_settle, count }) => ({ fact, how_to_settle, ...(count === undefined ? {} : { count }) });
   const waits = (route, reason, settle = [], listed = entries) => ({ route, wait: true, reason, settle: settle.map(shown), listed: listed.map(shown) });
   const human = (reason) => waits('human', reason);
   if (!ROUTED_DOMAINS.includes(domain)) return waits('as-today', otherDomain(domain, answer !== null));
@@ -143,8 +144,9 @@ export function routeAfterRuling({ autoStart, approval }, ledger, answer, domain
   if (approval !== 'review-later') return waits('quorum', 'approval is first, so the Human approves');
   const held = continueGap(ledger);
   if (held) return human(held);
-  const settle = entries.filter((entry) => entry.settles_from_repo);
-  const listed = entries.filter((entry) => !entry.settles_from_repo);
+  const unsettled = (entry) => entry.settles_from_repo && !saysText(entry.count?.result);
+  const settle = entries.filter(unsettled);
+  const listed = entries.filter((entry) => !unsettled(entry));
   if (settle.length) return waits('quorum', 'settle the facts in `settle` from the repository first: a result that keeps the winner is recorded and work continues, and any other waits for the Human', settle, listed);
   return { route: 'quorum', wait: false, reason: 'review-later with resolve\'s decide: work continues on the recommendation, recorded as provisional', settle: [], listed: listed.map(shown) };
 }

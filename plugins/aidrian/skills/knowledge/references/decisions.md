@@ -25,10 +25,34 @@ Every agent and skill that handles one points here and restates none of it.
   with no person looking at it; those two opt-ins are the acceptance, so a yes on that question does not ask, and the `reason` it prints says so.
   Floor classes, the escalate lists, and the other three questions still ask.
 
+## Size it first
+
+How often a problem happens, and to whom, is a fact to look up, not a judgment to argue.
+A count of minutes can settle what a debate, a design, and a build would otherwise rest on.
+
+- **When.** Before a debate, a design, or a build of more than about 100 lines, and before the Human picks between options of different size.
+  A small fix or an obvious defect needs no count.
+- **What.** The cheapest count that shows how often it happens, to how many, and for how long, and who the fix itself would newly affect.
+  Say which result would change the pick before reading the result.
+- **Who runs it.** The coordinator dispatches the agent the project names for reading its real data, by the `knowledge` skill's agent rule.
+  With none, use what the session may already read, such as analytics, logs, or support tickets.
+  The project's access rules and the person's own both hold: read-only, aggregate numbers, no personal data.
+  Ask first for a read either says to ask for, or leave it `Not counted`. Report a refused read; never reach the data another way.
+- **What it decides.** Drop the work, or take the smallest option that covers the people the number shows.
+  A new or little-used path has few cases because few people use it yet: say so, and do not read it as rare.
+- **Severe classes.** Work, an option, or a finding on security, money, lost data, or another person's data
+  is never dropped or downgraded for being rare, a count of zero included.
+- **Say it.** A question that needed a count gives the number, its window, and its source, or `Not counted: <why>`.
+  It gives an option's size only when an agent supplied one, marked as an estimate, and otherwise says no size was made. Never invent a number.
+- **An open fact a count can settle is work, not a risk.** When a handoff, a ruling's `flips_if`, or a brief names one, run the count
+  before the Human is asked and before any build. A decision made without it, the Human's included, stays open on it:
+  take a result that would change the pick back to whoever decided.
+
 ## The order
 
 1. The specialist, with no `authority` line, returns `decision_options` with the class, answers, and docs.
-2. The dispatcher runs the command on them. A missing class, answer, or `docs` field, or a command that fails, means `ask`; `docs: []` states it touches none.
+2. The dispatcher runs any count the options still need ([Size it first](#size-it-first)), then the command on them.
+   A missing class, answer, or `docs` field, or a command that fails, means `ask`; `docs: []` states it touches none.
 3. Under `ask`, relay the options to the Human, attributed. Under `decide`, send them back to the same specialist with `authority: decide`;
    when the host cannot reach it, dispatch a fresh one with `authority: decide` and the options.
 4. The specialist returns `decided_provisional`. When its class, answers, or docs differ from what was resolved, run the command again on what it returned.
@@ -42,7 +66,7 @@ In the `product` and `ux` domains, [Hard product calls](#hard-product-calls) cha
 
 ## Under ask
 
-Return `decision_options` with an advisory recommendation. The Human chooses.
+Return `decision_options` with an advisory recommendation. The Human chooses, from a question that says what [Size it first](#size-it-first) asks.
 
 ## Under decide
 
@@ -174,7 +198,7 @@ Run `aidrian quorum check <ledger> --plan <question>` before `route --ledger`, w
 aidrian quorum route --ledger <ledger> --domain <the ruling's domain>
 ```
 
-It prints `{ route, wait, reason, resolve, settle, listed }`.
+It prints `{ route, wait, reason, resolve, settle, listed }`; an entry of `settle` or `listed` carries its `count` when the ledger holds one.
 A class `--vocab` gives a `domain` resolves in that domain, whatever the ruling's own says:
 `resolve` judges the class, and the route only holds the ruling to the domain named.
 

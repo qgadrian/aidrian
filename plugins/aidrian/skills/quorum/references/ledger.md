@@ -217,6 +217,12 @@ The fields marked optional are absent on a ledger written before them, which sta
 - `same_model`: `true` exactly when two positions share a runner.
 - `same_model_reason`: which positions share one and why, or `null`.
 - `trigger`: what started the run: `the Human asked`, or, on a run the route started, `the route, with resolve's <authority>`. The route after a ruling, `aidrian quorum provisional`, and `quorum check` on a provisional ledger read it, and only `the route, with resolve's decide` continues. With no `provisional`, any value stays valid under `quorum check`.
+- `sizing`: how often the problem happens, counted before the debate, as `knowledge/references/decisions.md` § Size it first says. `quorum check` exits 1 on an open ledger, or one with `counts`, without it; a complete one written before it stays valid.
+  - `sizing.question`: what was counted.
+  - `sizing.result`: optional. The numbers and their window, aggregate only. Never beside `not_run`.
+  - `sizing.source`: optional. Where the result came from; required with it.
+  - `sizing.not_run`: optional. Why there is no result, such as no source, a refused read, or no number that could change the pick.
+- `counts`: optional. Each count the ruling round ran, with the fields of `sizing`. An entry stays when a later ruling drops the fact it settled, and it holds what an escalation's count found.
 - `trace`: what the tracer found, word for word, for the report and the grillers.
 - `persona_docs`: every row of `aidrian-knowledge index` whose tags hold `personas`, inside the repository, other than `product-access`, from the repository root, whichever one took part. A winner resting only on these is invalid.
 - `premise`: why the decision is open.
@@ -281,6 +287,11 @@ The fields marked optional are absent on a ledger written before them, which sta
     - `outcome.flips_if[].fact`: the unknown.
     - `outcome.flips_if[].how_to_settle`: the cheapest way to find out.
     - `outcome.flips_if[].settles_from_repo`: optional. `true` when reading the repository could settle the fact.
+    - `outcome.flips_if[].settles_from_data`: optional. `true` when a read-only count of data the product already holds could settle the fact. Left out, it reads as `true` on a ledger with `sizing`.
+    - `outcome.flips_if[].count`: the count's answer. `quorum check` exits 1 on a complete ledger whose fact reads as `true` there and has no count.
+      - `outcome.flips_if[].count.result`: as `sizing.result`.
+      - `outcome.flips_if[].count.source`: as `sizing.source`.
+      - `outcome.flips_if[].count.not_run`: as `sizing.not_run`.
     - `outcome.flips_if[].could_harden_undo`: optional. `true` when the fact could make the decision harder to undo.
   - `outcome.disputes`: smaller disagreements.
     - `outcome.disputes[].topic`: the disagreement.

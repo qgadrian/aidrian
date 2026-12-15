@@ -9,5 +9,8 @@ and fix it until each item holds:
 - each conditional step names its condition and its exact command for every branch;
 - each resume command carries every flag that is not stored on disk;
 - open risks and questions from agents' results are under Open risks and questions, whole or by exact path and field;
+- no fact a count should settle (`knowledge/references/decisions.md` § Size it first) is left as a risk or under a locked decision:
+  run the count now, or make it a Next steps item ahead of the work it could change, with why it was not run,
+  and list the decision it could change under Open risks and questions, as open on that count;
 - each commit step names the paths to stage and what stays out;
 - lines are one sentence each and within the project's line limit.

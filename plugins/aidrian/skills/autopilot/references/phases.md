@@ -29,7 +29,7 @@ With `autoStart` off, `as-today` keeps `unattended` as ever, on a hard call too.
 With `autoStart` on, only the small, clear row follows `unattended`, as § Who decides says of `ask`.
 
 - Count this session's automatic runs, for the route. A hard call past `quorum.product.maxAutoRuns` is parked with no quorum.
-- `quorum` runs the `quorum` skill's product mode in this session. One run can spend 22 dispatches.
+- `quorum` runs the `quorum` skill's product mode in this session. One run can spend 24 dispatches.
 - When the route waits, the ledger stays deferred, the question goes in the report with the recommendation and the simulated-user caveat,
   or that no end user took part,
   and independent work continues.

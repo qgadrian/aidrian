@@ -42,7 +42,7 @@ no `-` left at the end; use `question` when nothing is left. The ledger is
 `<state>/quorum/product/<name>-<plan-hash>.json`, so the two modes never reuse each other's. The core's rule to write
 the question file before round 1 does not apply: round 4 writes it.
 A `plan` citation anchors on a heading of the question file. Its first line is `# <the question>`. It has `## Context`, the
-Human's text word for word, `## Count`, with the count, its window, and its source, or why it was not run,
+Human's text word for word, `## Count`, with the count, its window, and its source, or why it was not run, then each option it left out and why,
 and `## Options`, with one `### A: <label>` per option, holding its description and a
 `Rule changed:` line. Never overwrite it.
 
@@ -133,7 +133,8 @@ Each position is an option named by its label, with its citations in the descrip
 with the one reason that decides it; on an escalation with no leaning, say that no option is recommended.
 Say which written rule would change, from the option's `Rule changed:` line, which persona played the end user and what it said,
 marked as simulated, or, with `witness` `null`, that no end user took part, and each fact that would flip the ruling and how to settle it.
-Give `sizing`, each `count`, and the options' sizes as `knowledge/references/decisions.md` § Size it first says.
+Give `sizing`, each `count`, and the options' sizes as `knowledge/references/decisions.md` § Size it first says,
+and name each option the count left out, and why, from the question file's `## Count`.
 Report `resolve`'s `authority` and `reason` beside the question, or `ask` and why it did not answer.
 The answer goes into `human_answer`, word for word. Deferred, it stays `null`, the report's Open questions carries the
 question, and nothing is decided.
@@ -148,7 +149,7 @@ After the core's Ledger item, which also names each role's agent and the questio
    and the Human's answer, `provisional` with its marker, or `deferred`.
 4. **What would flip it**: each fact, its count, and how to settle it; and the number in `sizing`.
 5. **Disputes left**: each topic and its owner.
-6. **Options**: each label, its case, and each backed point against it.
+6. **Options**: each label, its case, and each backed point against it; and each option the count left out, and why.
 7. **Next**: on an approved option, the written rule to change, from its `Rule changed:` line, and the skill that writes it,
    `knowledge-update` or `adr-writer`. On a deferred one, `quorum product <question file>` asks again while its citations hold, and otherwise reruns.
    On a provisional one, the same line resumes that continue path while the route lets work continue, and otherwise follows § After a ruling.

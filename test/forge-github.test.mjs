@@ -24,7 +24,7 @@ const FACADE = [
   'conversationComments', 'comment', 'issue', 'postComment', 'editComment', 'deleteComment', 'reactions',
   'pull', 'mergeStatus', 'diff', 'nodeChange', 'changeEdits', 'reviewTrail', 'changeFiles', 'reviews', 'reviewComments', 'changeEvidence', 'reviewsWithComments', 'reviewThreads',
   'postReview', 'reviewComment', 'deleteReviewComment', 'findingThreads', 'replyToReviewComment', 'resolveThread', 'unresolveThread',
-  'commit', 'checkRuns', 'compare', 'compareUrl', 'deployments', 'deploymentStatuses', 'uploadImages',
+  'commit', 'checkRuns', 'compare', 'compareFiles', 'compareUrl', 'deployments', 'deploymentStatuses', 'uploadImages',
   'mergeState', 'rerunFailedChecks', 'branchAllowsForce', 'updateBranch', 'changeCommits', 'changeEnds', 'workflowRun',
   'reviewerSeen', 'ciWorkflows', 'runners', 'refProtection', 'workflowSecrets',
 ];
@@ -787,7 +787,7 @@ test('branchHead reads the commit a branch points to on its host, and gives null
 
 test('aidrian pr auto-merge`s calls: --hostname on every REST call, the contents route encoded, and every page of the lists', () => {
   const H = ['--hostname', 'ghe.acme.io'];
-  const { forge, args } = recorded((call) => (call.includes('--slurp') ? '[[{"id":1}],[{"id":2}]]' : '{"login":"me","default_branch":"main"}'));
+  const { forge, args } = recorded((call) => (call.includes('--slurp') ? '[[{"id":1}],[{"id":2}]]' : '{"login":"me","default_branch":"main","files":[{"id":3}]}'));
   forge.change('7', 'number,headRefOid,baseRefName,author,url,files,changedFiles,reviewDecision,latestReviews');
   forge.change(null, 'number,headRefOid,baseRefName,author,url,files,changedFiles,reviewDecision,latestReviews');
   assert.equal(forge.repository('acme/notes', { host: 'ghe.acme.io' }).default_branch, 'main');
@@ -797,6 +797,7 @@ test('aidrian pr auto-merge`s calls: --hostname on every REST call, the contents
   for (const read of [forge.conversationComments, forge.reviews, forge.reviewComments]) assert.deepEqual(read('acme/notes', 7, { host: 'ghe.acme.io' }), [{ id: 1 }, { id: 2 }]);
   assert.deepEqual(forge.changeFiles('acme/notes', 7, { host: 'ghe.acme.io' }), [{ id: 1 }, { id: 2 }], 'every page of the file list, joined');
   assert.equal(forge.pull('acme/notes', 7, { host: 'ghe.acme.io' }).login, 'me');
+  assert.deepEqual(forge.compareFiles('acme/notes', 'c1', 'c2', { host: 'ghe.acme.io' }), [{ id: 3 }], 'the comparison`s file list alone');
   forge.tree('acme/notes', 'abcdef1234567890abcdef1234567890abcdef12', { host: 'ghe.acme.io' });
   assert.deepEqual(args(), [
     ['pr', 'view', '7', '--json', 'number,headRefOid,baseRefName,author,url,files,changedFiles,reviewDecision,latestReviews'],
@@ -808,9 +809,11 @@ test('aidrian pr auto-merge`s calls: --hostname on every REST call, the contents
     ['api', ...H, 'repos/acme/notes/issues/7/comments', '--paginate', '--slurp'],
     ['api', ...H, 'repos/acme/notes/pulls/7/reviews', '--paginate', '--slurp'],
     ['api', ...H, 'repos/acme/notes/pulls/7/comments', '--paginate', '--slurp'],
-    // Past gh pr view's 100 files: the whole list, 100 a page, then the head again.
+    // Past the 300 files of a comparison: the whole list, 100 a page, then the head again.
     ['api', ...H, 'repos/acme/notes/pulls/7/files?per_page=100', '--paginate', '--slurp'],
     ['api', ...H, 'repos/acme/notes/pulls/7'],
+    // With a rename, or past gh pr view's 100 files: every file is on the first page, so one commit a page.
+    ['api', ...H, 'repos/acme/notes/compare/c1...c2?per_page=1'],
     // The docs-only route: one folder of the head's tree at a time, never recursive.
     ['api', ...H, 'repos/acme/notes/git/trees/abcdef1234567890abcdef1234567890abcdef12'],
   ]);

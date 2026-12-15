@@ -526,7 +526,7 @@ test('a merge from another project waits for the Human on a none_needed review t
   // A rename is judged by both its paths there too.
   const renamed = guard(listed, {
     trail: trailOf(listed.text, { files: [{ path: 'docs/guide.md', changeType: 'RENAMED' }] }),
-    forge: { changeFiles: () => [{ filename: 'docs/guide.md', status: 'renamed', previous_filename: 'notes/old.md' }], pull: () => ({ head: { sha: HEAD }, base: { ref: 'main', sha: 'b'.repeat(40) } }) },
+    forge: { compareFiles: () => [{ filename: 'docs/guide.md', status: 'renamed', previous_filename: 'notes/old.md' }] },
   });
   assert.match(renamed ?? '', /it changes "notes\/old\.md", which github\.autoMerge\.unreviewedPaths on acme\/notes main does not list/u);
 });

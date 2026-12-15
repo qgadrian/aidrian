@@ -303,12 +303,7 @@ export async function runStages(s) {
         open: open.map(([pass, result]) => ({ pass: pass.id, reviewer: pass.reviewer, head: result.head, open: result.open, findings: result.list ?? null, ...(result.floor === true ? { floor: true } : {}), ...(result.bot?.holds_finding ? { holds_finding: true } : {}), ...(result.dropped?.length ? { dropped: result.dropped } : {}) })),
         // One entry per mistake when slices and the cross pass report the same one.
         ...(stage.passes.some((pass) => pass.role) ? { findings_merged: dedupe(open.map(([pass, result]) => [pass.id, result.list ?? []])) } : {}),
-        flows: unsigned.map(([flow, status]) => ({
-          flow: flow.id, violated: status.open, unverified: status.unverified,
-          // Reviewers disagree: the Human decides, and the invariant then passes on the evidence.
-          ...(status.disputed.some((id) => status.open.includes(id)) ? { disputed: status.disputed.filter((id) => status.open.includes(id)), overrule: status.disputed.filter((id) => status.open.includes(id)).map((id) => overruleCommand(s, flow, id)) } : {}),
-          next: nextSteps(s, flow, status),
-        })),
+        flows: unsigned.map(([flow, status]) => flowEntry(s, flow, status)),
       });
     }
     // A stage the Human chose to review in place of an out-of-quota reviewer waits for their sign-off before the next.
@@ -332,6 +327,27 @@ export async function runStages(s) {
   const human = plan.flows.filter((flow) => flow.signoff === 'human' && !keptSignoffs.has(flow.id));
   if (human.length) return finish('human_required', { flows: human.map((flow) => flow.id), command: human.map((flow) => `aidrian pr signoff ${n} --flow ${flow.id} --head ${head}${repoArg}`) });
   return finish('received', {});
+}
+
+// One flow left unsigned on this head, as a result's `flows` lists it.
+function flowEntry(s, flow, status) {
+  const disputed = status.disputed.filter((id) => status.open.includes(id));
+  return {
+    flow: flow.id, violated: status.open, unverified: status.unverified,
+    // Reviewers disagree: the Human decides, and the invariant then passes on the evidence.
+    ...(disputed.length ? { disputed, overrule: disputed.map((id) => overruleCommand(s, flow, id)) } : {}),
+    next: nextSteps(s, flow, status),
+  };
+}
+
+// The flows a result at the round cap lists: `listed`, those of the stage that stopped it, then every other flow of the
+// plan with a violated verdict on record. The last round runs the final stage first, so that stage may have found a
+// violation an earlier stage's stop would leave out, and no later round would show it. Undefined when there is none to add.
+export function capFlows(s, listed = []) {
+  const held = new Set(listed.map((entry) => entry.flow));
+  const others = s.plan.flows.filter((flow) => !held.has(flow.id)).map((flow) => [flow, s.flowStatus(flow)]);
+  const added = others.filter(([, status]) => status.open.length).map(([flow, status]) => flowEntry(s, flow, status));
+  return added.length ? [...listed, ...added] : undefined;
 }
 
 // The Human's way out of a dispute on this head.

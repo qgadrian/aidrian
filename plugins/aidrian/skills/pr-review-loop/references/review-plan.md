@@ -192,7 +192,8 @@ Never cite an engine post, a finding's, the review summary, or the product feedb
 - `stuck`: a reviewer failed 3 times on this head. `too_large`: the change is past what one review covers, or its
   visual capture is past 200 images; `reason` names the routes.
 - `round_limit`: the round cap, `github.maxReviewRounds` as the base branch commits it. Its last round always runs
-  the final stage. `extension` says why no extra round: `off`, the ceiling, the judge, or the Human. A red flag
+  the final stage. `flows` is as in `fix_required`, and holds every violated verdict on record, whichever stage gave it.
+  `extension` says why no extra round: `off`, the ceiling, the judge, or the Human. A red flag
   never stops it alone: it goes to the judge. With `unreviewed_head: true`, the head is a fix no round reviewed: say so when reporting
   the stop, so the Human does not merge it as reviewed. With `question` and `options`, report the open findings, then ask
   the Human that question with AskUserQuestion, the options word for word, the "Approve" one first: it is the one

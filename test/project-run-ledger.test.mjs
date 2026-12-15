@@ -545,10 +545,35 @@ test('summary.md names a merge the host denied once, with each pull request it d
   const { text } = writeSummary(state, 'launch');
   assert.equal(text.match(/permission check denied/gu).length, 1, 'the cause once');
   assert.match(text, /\n## Merges the host denied\n\nThe host's own permission check denied the merge of each pull request below, as its session recorded it\. Each waits for the Human's merge \(setup: [^\s]+#auto-merge-and-ci\)\.\n\n- ENG-1: pull request #12\n- ENG-4: pull request #14\n\n## Skipped\n/u);
-  assert.doesNotMatch(text, /#15/u, 'a pr_open with another stop is told apart');
+  assert.doesNotMatch(text.slice(text.indexOf('## Merges the host denied')), /\b15\b/u, 'a pr_open with another stop is told apart');
   // An issue whose latest result carries the cause but that is no longer parked is listed no more.
   recordIssue(state, 'launch', { key: 'ENG-4', state: 'done' });
   assert.doesNotMatch(writeSummary(state, 'launch').text, /#14/u);
+});
+
+test('summary.md names the pull request each parked issue`s latest result recorded, by its URL in the pinned repository, as unchecked', (t) => {
+  const { state, input, init } = setup(t);
+  assert.equal(init('launch', input(SNAPSHOT)).exitCode, 0);
+  const settle = (key, more) => {
+    appendToRun(state, 'launch', () => ({ rows: [{ event: 'result', key, attempt: 1, ...more, at: new Date().toISOString() }] }));
+    recordIssue(state, 'launch', { key, state: 'parked', decision: 'pr-open' });
+  };
+  const section = () => writeSummary(state, 'launch').text.match(/\n## Recorded pull requests\n\n([^]*?)\n\n## /u)?.[1] ?? null;
+  assert.equal(section(), null, 'no result, no section');
+  // A parked result was never checked against the forge, so it stands with no head.
+  settle('ENG-1', { status: 'pr_open', pr: 12, head: 'a'.repeat(40), stop: 'text of the session' });
+  settle('ENG-4', { status: 'parked', pr: 14, head: null });
+  const branch = SNAPSHOT.issues.find((issue) => issue.key === 'ENG-4').branch;
+  const note = 'As each issue\'s session recorded it, not checked: it may be closed, merged, or not the issue\'s own.';
+  const row = (key, pr, from) => `- ${key}: https://github.com/acme/widgets/pull/${pr} from \`${from}\``;
+  assert.equal(section(), [note, '', row('ENG-1', 12, 'feat/eng-1-export'), row('ENG-4', 14, branch)].join('\n'));
+  // One found closed, one of another status, a number of a wrong shape, and an issue no longer parked are left out.
+  for (const bad of [{ status: 'pr_open', pr: 12, head: null }, { status: 'blocked', pr: 12 }, ...[null, 0, 1.5, 1e9 + 1, '12', '12) text'].map((pr) => ({ status: 'parked', pr }))]) {
+    settle('ENG-1', bad);
+    assert.equal(section(), [note, '', row('ENG-4', 14, branch)].join('\n'), JSON.stringify(bad));
+  }
+  recordIssue(state, 'launch', { key: 'ENG-4', state: 'done' });
+  assert.equal(section(), null);
 });
 
 test('projectRun: its keys and defaults, as docs/config.md shows them', () => {

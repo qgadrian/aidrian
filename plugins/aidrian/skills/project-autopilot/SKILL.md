@@ -49,7 +49,8 @@ Read [references/loop.md](references/loop.md) once turn 1 ends, and follow it: n
   The one exception, `--custody` after a refusal that names the host's continuation, is loop.md § Continued.
 - Exit 75 with a `retry:` line may pass: the loop tries again. Any other refusal stops the loop the same way, with the
   refusal as the cause. Never work around one.
-- When nothing runs and `next` says `done`, `aidrian project end <run>` records the run's end.
+- When nothing runs and `next` says `done`, `aidrian project end <run>` records the run's end. Merges the Human asked
+  for come before it (hard rule 1).
 - Never run an issue's work in this session or a subagent: an issue's session does it, in its own clone.
 
 ## Tracker writes

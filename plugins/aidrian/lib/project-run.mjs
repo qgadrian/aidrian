@@ -1064,8 +1064,9 @@ function statusNotes(plan) {
 }
 
 // The text of summary.md for run `run` as `found` (readRun) holds it: the repository and driver, then each issue's
-// status in plan order, the parked decisions, the merges the host denied, when there are any, and the skipped issues. It
-// holds keys, branches, statuses, decision ids, and pull request numbers alone.
+// status in plan order, the parked decisions, the recorded pull requests and the merges the host denied, when there are
+// any, and the skipped issues. It holds keys, branches, statuses, decision ids, and pull request numbers, or their URLs in
+// the run's pinned repository, alone.
 export function summaryText(run, found) {
   const plan = planRun(found.snapshot, found.states);
   const notes = statusNotes(plan);
@@ -1095,12 +1096,37 @@ export function summaryText(run, found) {
     '',
     ...orNone(plan.parked.map(({ key, decision }) => `- ${key}: ${decisionNote(decision)}`)),
     '',
+    ...recordedPullLines(found),
     ...deniedMergeLines(found),
     '## Skipped',
     '',
     ...orNone(plan.skipped.map(({ key, skipped_blocked_by: by }) => `- ${key}: blocked by ${by.join(', ')}`)),
     '',
   ].join('\n');
+}
+
+// The largest pull request number a result may name (project-result.mjs validateResult).
+export const PULL_CAP = 1e9;
+
+// The section of summary.md for the pull request each parked issue's latest result names, `pr_open` or `parked`, or none:
+// its URL in the repository the run pinned, and the issue's branch, from the ledger alone. The issue's session wrote the
+// number, and a `parked` one was never checked against the forge, so a row is a claim a reader checks by its URL
+// (the project-autopilot skill's references/merge-request.md). One the result's own check found closed (a null `head`
+// on a `pr_open`, project-result.mjs droppedPullProblem) is left out.
+function recordedPullLines(found) {
+  const { host, owner, name } = found.init.repository;
+  const rows = found.snapshot.issues.map(({ key }) => found.rows.findLast((row) => row.event === 'result' && row.key === key))
+    .filter((row) => ['pr_open', 'parked'].includes(row?.status) && Number.isInteger(row.pr) && row.pr > 0 && row.pr <= PULL_CAP
+      && !(row.status === 'pr_open' && row.head === null) && found.states.get(row.key)?.state === 'parked');
+  if (!rows.length) return [];
+  return [
+    '## Recorded pull requests',
+    '',
+    'As each issue\'s session recorded it, not checked: it may be closed, merged, or not the issue\'s own.',
+    '',
+    ...rows.map(({ key, pr }) => `- ${key}: https://${host}/${owner}/${name}/pull/${pr} from \`${issueBranch(found, key)}\``),
+    '',
+  ];
 }
 
 // The cause a `pr_open` result may carry (project-result.mjs validateResult): the host's own permission check denied the

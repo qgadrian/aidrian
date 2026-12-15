@@ -147,6 +147,7 @@ id with a line that says `which the host continued as <id>`.
 ## Finish
 
 After `done`: `aidrian project report <run> --json` once more, writing what it owes, then `aidrian project summary <run>`.
+When the Human asked for the run's merges, finish [merge-request.md](merge-request.md) first: no merge follows the end.
 Then `aidrian project end <run>`, which records the run's end and releases this session's hold; it refuses while an
 issue still runs, or a session runs on after its issue settled, so run it only after `wait` printed `idle`. Its
 `released`, `not released`, and `note sessions:` lines are read as step 3 reads them: the run ends all the same. Then

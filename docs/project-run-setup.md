@@ -511,8 +511,9 @@ of the open pull request its result named ([Project run](config.md#project-run))
 push gives a plain first attempt. An issue the old run left on an open pull request that a person merged after that
 run ended is not resumed: `init` prints a `landed:` line for it, counts it done, and the driver's first report moves it
 to done in the tracker and takes the decision label off.
-The Human may also ask the driver, in its own session, to merge the pull requests the run left open: it merges those
-[auto-merge allows](config.md#when-the-human-asks-a-runs-driver), and hands over the command for the rest.
+Before the run ends, the Human may also ask the driver, in its own session, to merge the pull requests the run recorded: it
+merges those [auto-merge allows](config.md#when-the-human-asks-a-runs-driver), and hands over the command for the rest.
+After the run ended, it merges none and hands over one command for each.
 Any other started issue is a blocker.
 A first attempt of any other issue cuts its branch from the base tip, so one whose branch is already on the forge parks
 as unreconciled at its start, with the branch and its pull request left as they are.

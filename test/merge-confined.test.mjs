@@ -17,13 +17,13 @@ import { DRIVER, ISSUES } from './project-start-fixture.mjs';
 // A project run's issue session on Claude Code, whose sandbox denies it the main checkout: its attempt clone under the
 // run's folder, the ledger beside it, and its unattended mark, as a start leaves them, with the pull request's record and
 // the forge of #7. `gate` runs the whole merge gate as that session, with the main checkout's folder unreadable.
-function confinedSession(t, { ledger = 'notes' } = {}) {
+function confinedSession(t) {
   // No `state.dir`, so the clone and the main checkout share the repository's own state folder, as a run's do.
   const r = repo(t, configOf({ state: undefined }));
   const session = 'abcd1234-0000-4000-8000-00000000c0f1';
   const home = path.join(r.root, 'home');
   const state = stateDir(r.project);
-  const build = (root, repository = ledger, main = r.dir) => {
+  const build = (root, repository = 'notes', main = r.dir) => {
     t.after(() => rmSync(path.join(root, 'runs'), { recursive: true, force: true }));
     const run = path.join(root, 'runs', 'launch');
     const folder = path.join(run, 'attempts', 'ENG-1.1');
@@ -76,7 +76,7 @@ function confinedSession(t, { ledger = 'notes' } = {}) {
 }
 const skipAsRoot = (t) => process.getuid?.() === 0 && (t.skip('root reads a folder whatever its mode'), true);
 
-test('the whole merge gate passes for an issue session denied the main checkout, on the repository its run pinned', (t) => {
+test('the whole merge gate passes for an issue session denied the main checkout, on the repository its run pinned and no other', (t) => {
   if (skipAsRoot(t)) return;
   const fx = confinedSession(t);
   const outside = fx.gate();
@@ -85,11 +85,9 @@ test('the whole merge gate passes for an issue session denied the main checkout,
   // The closing words are held to the same issue and the same teams in the sandbox as outside it.
   const known = { own: 'ENG-1', prefixes: new Set(['ENG', 'OPS']) };
   assert.deepEqual([fx.context(), fx.denied(fx.context)], [known, known]);
-});
-
-test('an issue session denied the main checkout is off for a pull request of another repository than its run pinned', (t) => {
-  if (skipAsRoot(t)) return;
-  const { code, reason, why } = ((fx) => fx.denied(fx.gate))(confinedSession(t, { ledger: 'widgets' }));
+  // The same session, once its run pinned another repository than the pull request's.
+  fx.build(fx.state, 'widgets');
+  const { code, reason, why } = fx.denied(fx.gate);
   assert.deepEqual([code, reason], [1, 'team']);
   assert.match(why, /it is a pull request of acme\/notes on github\.com, while this session works in acme\/widgets/u);
 });
@@ -134,7 +132,7 @@ test('a main checkout that is gone, or a mark that is not of the attempt the led
     ['another start folder', { cwd: fx.root }], ['no start folder', { cwd: null }],
   ]) {
     fx.mark(over, tags);
-    assert.match(fx.denied(fx.held) ?? '', /the main checkout its hold names cannot be read/u, label);
+    refused(label, fx.denied(fx.gate));
   }
   fx.mark();
   // A ledger of the session's own, in a folder it may write, reached through a link in the work folder's place.

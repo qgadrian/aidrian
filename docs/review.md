@@ -562,16 +562,17 @@ the flow covers asks nobody again. An `--accept` never carries. The overrule car
 
 When the step records a dispute, it saves on its `disputes.items[]` entry what a ruling on it rests on: `answers`, the
 ids of the results that answer `violated`, and `covered`, the files the flow covers on that head. Each result gets a
-random id, `recording`, when a reviewer's answer is recorded: a reused result keeps it, and an answer recorded again gets
-a new one. `covered` is `null` when the review ran under a `planCommand`, which may add files to any flow, or
-judged a merge's own changes alone. The ruling keeps both. One with no `covered` list or no `answers`, as on a result an
-older release recorded, carries nothing, and neither does one past a change that cannot be read. `--overrule` refuses when
-a `violated` verdict changed or was recorded again since the dispute, even in the same words: run the review again, then
-settle what it prints.
+random id, `recording`, when a reviewer's answer is recorded: a reused result keeps it, an answer recorded again gets
+a new one, and the step gives one to a result an older release recorded, before it lists the dispute. `covered` is `null` when the review ran under a `planCommand`, which may add files to any flow, or
+judged a merge's own changes alone. The ruling keeps both. One with no `covered` list or no `answers`, as an
+older release wrote, carries nothing, and neither does one past a change that cannot be read. `--overrule` refuses when
+a `violated` verdict it would answer was recorded again since the dispute, even in the same words: run the review again,
+then settle what it prints.
 
-A carried overrule counts only while the `violated` verdicts on the new head are the recordings it answered. One more, or
-one a reviewer records again, on the ruled head or the new one, even in the same words, is a verdict nobody
-ruled on: the invariant is disputed again and the step prints its `--overrule` command. While a carried overrule stands,
+An overrule counts, on its own head and on one it carries to, only while the `violated` verdicts counted there are the
+recordings it answered. One more, or one a reviewer records again at any time, even in the same words, is a verdict nobody
+ruled on: the invariant is disputed again at the next step, which prints its `--overrule` command. An overrule an older
+release wrote, with no `answers`, counts on its own head alone, whatever is recorded there. While a carried overrule stands,
 `--overrule` on the new head is refused, the judge's too: nothing is left to settle.
 A pass with a file list, as an agent's on the flow, keeps its verdict
 past a push that touches none of those files; the independent model and a pass over the whole change run again on every

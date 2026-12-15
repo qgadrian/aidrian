@@ -478,6 +478,8 @@ function privateCopy(value, checker, counter) {
     // the machine that builds on the copy knows it lacks it (fillWithheld) and runs the slice again. So are the two
     // lists a ruling rests on: from part of one, it would carry over a verdict or a file left out.
     if (REPORT_KEYS.has(key) && Array.isArray(each) && Array.isArray(kept) && kept.length < each.length) kept = undefined;
+    // Only a list of result ids: a digest of the verdicts would confirm a guess at a reason this copy withholds.
+    if (key === 'answers' && !Array.isArray(each)) kept = undefined;
     if (kept === undefined) counter.n += 1;
     else out[key] = kept;
   }

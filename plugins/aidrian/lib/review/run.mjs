@@ -38,7 +38,7 @@ import { withGitFacts, withoutGitFacts } from '../git.mjs';
 import { sessionIdentity } from '../hosts/index.mjs';
 import { repoFlag, repoName } from '../remotes.mjs';
 import { isAncestor } from './diff.mjs';
-import { blocks, isFindingId } from './findings.mjs';
+import { blocks, isFindingId, recordingId } from './findings.mjs';
 import { isPrivate, residualRows } from './publish.mjs';
 import { mergeDeletes, removedPosts } from './delete.mjs';
 import { engineLists, postInline } from './inline.mjs';
@@ -392,6 +392,7 @@ function finish(s, status, extra, flows = extra.flows) {
   // Slice results of packings this head no longer makes count for nothing again: they leave the record. A pass of
   // this plan always stays.
   prunePasses(state, plan.slices, new Set(plan.stages.flatMap((stage) => stage.passes.map((pass) => pass.id))));
+  for (const result of Object.values(state.passes)) result.recording ??= recordingId();
   // The disputes the Human may settle on this head: `aidrian pr signoff --overrule` refuses any other invariant.
   // `carried_from` is the head of the ruling that carried here and settles one (lib/review/evidence.mjs).
   state.disputes = { head, items: plan.flows.flatMap(disputesOf) };

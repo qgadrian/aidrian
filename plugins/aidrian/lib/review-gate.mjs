@@ -22,6 +22,7 @@ import { readUnattendedMark } from './unattended-mark.mjs';
 import { unfencedLines } from './markdown-sections.mjs';
 import { recordsFolder, stateDir } from './project.mjs';
 import { givenRepo, originRepo, remoteRepos, repoName } from './remotes.mjs';
+import { sameRecordings } from './review/flows.mjs';
 import { HUMAN } from './review/quota.mjs';
 import { heldMessage, legacyFor, otherRecordMessage, otherRecordRepo, readLocalState, recordFolders, readRecord as readReviewRecord, repoKey, sameCommit, SUMMARY_MARKER, visualReviewed } from './review/state.mjs';
 import { FINDING_MARKER } from './review/inline.mjs';
@@ -344,8 +345,8 @@ export function lastSignoff(state, { pr, repo, head }) {
   }
   const [flow] = pending;
   const listOf = (value) => (Array.isArray(value) ? value : []);
-  const overruled = (invariant) => listOf(state.overrulings).some((each) => each?.flow === flow && each?.invariant === invariant && sameCommit(each?.head, asked.head));
-  const disputed = sameCommit(state.disputes?.head, asked.head) ? listOf(state.disputes.items).filter((each) => each?.flow === flow && !each.carried_from && !overruled(each.invariant)).map((each) => each.invariant) : [];
+  const overruled = ({ invariant, answers }) => listOf(state.overrulings).some((each) => each?.flow === flow && each?.invariant === invariant && sameCommit(each?.head, asked.head) && (!each.answers || sameRecordings(each.answers, answers)));
+  const disputed = sameCommit(state.disputes?.head, asked.head) ? listOf(state.disputes.items).filter((each) => each?.flow === flow && !each.carried_from && !overruled(each)).map((each) => each.invariant) : [];
   if (disputed.length) throw new Error(`flow ${flow} has a disputed invariant on ${h7} of ${repo}#${pr}: ${disputed.join(', ')}. --last never overrules: the Human settles it first with aidrian pr signoff ${pr} --flow ${flow} --overrule <invariant> --head ${asked.head} --reason "<why>"`);
   const outside = sameCommit(state.outside?.head, asked.head) ? [...listOf(state.outside.approvals), ...listOf(state.outside.acceptances)] : [];
   const closed = (invariant) =>

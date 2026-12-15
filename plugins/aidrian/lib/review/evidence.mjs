@@ -91,27 +91,24 @@ export function evidenceOf(s) {
   // A machine that leaves its switch unset follows the team's `solo`, read from the pull request's base on the forge.
   const settle = settleSwitch(review, project, () => viewSolo(project, s.info, { forge }));
   const stands = (each) => !isJudgeRuling(each) || (settle.on && each.flow !== HARNESS_FLOW);
-  // The invariants overruled on this head: a violated verdict another reviewer disputes with evidence.
-  const ruledOn = (flowId) => (state.overrulings ?? []).filter((each) => each.flow === flowId && sameCommit(each.head, head) && stands(each)).map((each) => each.invariant);
-  // A ruling of an earlier head that carries here (carriedRulingsOf) answers the violated verdicts it was made on, and no
-  // other: one more, one less, or one recorded again since was never ruled on, so the invariant is open again.
+  // The overrules that count on this head, its own and those that carry here (carriedRulingsOf): a violated verdict another
+  // reviewer disputes with evidence. Each answers the violated verdicts it was made on, and no other: with one more, one
+  // less, or one recorded again since, nobody ruled on these, so the invariant is open again. Only one of this head with
+  // no `answers`, as an older release wrote, counts by its head alone.
   const violatedNow = (flowId, invariant) => violatedIn(passes.map(resultFor), flowId, invariant);
-  const carriedOn = (flowId) => carriedRulings.filter((each) => each.flow === flowId && stands(each) && sameRecordings(each.answers, violatedNow(flowId, each.invariant)));
-  const overruledOn = (flowId) => new Set([...ruledOn(flowId), ...carriedOn(flowId).map((each) => each.invariant)]);
+  const ownHead = (each) => sameCommit(each.head, head);
+  const rulingsOn = (flowId) => [...carriedRulings, ...(state.overrulings ?? []).filter(ownHead)]
+    .filter((each) => each.flow === flowId && stands(each) && ((ownHead(each) && !each.answers) || sameRecordings(each.answers, violatedNow(flowId, each.invariant))));
+  const overruledOn = (flowId) => new Set(rulingsOn(flowId).map((each) => each.invariant));
   // The disputes of a flow on this head. One a carried ruling settles names its head. Any other holds what a ruling on it
   // rests on: `answers`, the ids of the results that answer violated, and `covered`, the files the flow covers, null where this
   // plan cannot tell: a plan command may add files to any flow, and a merge's own changes are not the whole change.
-  // With a result on record that does not count here, or one with no id, the entry holds neither.
   const disputesOf = (flow) => {
-    const ruled = ruledOn(flow.id);
-    const carried = carriedOn(flow.id);
+    const rulings = rulingsOn(flow.id);
     const covered = review.planCommand || s.scope || !flow.files?.length ? null : flow.files;
     return flowStatus(flow).disputed.map((invariant) => {
-      const entry = { flow: flow.id, invariant };
-      const from = ruled.includes(invariant) ? null : carried.findLast((each) => each.invariant === invariant)?.head;
-      if (from) return { ...entry, carried_from: from };
-      const answers = violatedNow(flow.id, invariant);
-      return sameRecordings(answers, violatedIn(passes.map(({ id }) => state.passes[id]), flow.id, invariant)) ? { ...entry, answers, covered } : entry;
+      const ruling = rulings.findLast((each) => each.invariant === invariant);
+      return { flow: flow.id, invariant, ...(ruling && !ownHead(ruling) ? { carried_from: ruling.head } : { answers: violatedNow(flow.id, invariant), covered }) };
     });
   };
   // Evidence outside the tool (lib/review/approvals.mjs): a named approver's review of this head, read once per step,

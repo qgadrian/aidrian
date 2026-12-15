@@ -6,7 +6,7 @@ import { overruleRefusal } from './approvals.mjs';
 import { isObject } from '../fs.mjs';
 import { withGitFacts, withoutGitFacts } from '../git.mjs';
 import { notedPlan, parseFindings, recordFindings } from './findings.mjs';
-import { parseVerdicts, sameRecordings, violatedIn } from './flows.mjs';
+import { parseVerdicts } from './flows.mjs';
 import { closingRange, readReading } from './dispatch.mjs';
 import { recordHumanSignoff } from './signoff-store.mjs';
 import { gitPaths } from './publish.mjs';
@@ -151,11 +151,12 @@ export function recordOverrule(project, { pr, repo, flow, invariant, head, by, r
   const dispute = disputes.find((each) => each.flow === flow && each.invariant === invariant);
   if (!dispute) throw new Error(overruleRefusal({ pr, repo, flow, invariant, head, invariants: state.invariants }));
   if (dispute.carried_from) throw new Error(`the ruling on invariant ${invariant} of flow ${flow} already stands on ${head.slice(0, 7)} of ${repo}#${pr}: it carried from ${String(dispute.carried_from).slice(0, 7)}, so nothing is left to settle. If a reviewer answered since, run \`aidrian pr review ${pr}\` again first`);
-  // The ruling rests on what the step saw when it recorded the dispute (evidence.mjs disputesOf), and keeps both.
+  // The ruling rests on what the step saw when it recorded the dispute (evidence.mjs disputesOf), and keeps both. A verdict
+  // replaced later than this check leaves it counting for nothing at the next step (evidence.mjs rulingsOn).
   const { answers, covered } = dispute;
-  const onRecord = (notedPlan(state) ?? []).map(({ id }) => state.passes[id]);
-  if (answers && !sameRecordings(answers, violatedIn(onRecord, flow, invariant))) throw new Error(`a violated verdict on invariant ${invariant} of flow ${flow} was recorded again or changed since the review of ${head.slice(0, 7)} of ${repo}#${pr} listed the dispute: run \`aidrian pr review ${pr}\` again, then settle what it prints`);
-  const entry = { flow, invariant, head, by, reason: reason.trim().slice(0, 300), at: new Date().toISOString(), ...(answers && covered ? { answers, covered } : {}) };
+  const recordings = new Set(Object.values(state.passes).map((result) => result?.recording));
+  if (answers?.some((id) => !recordings.has(id))) throw new Error(`a violated verdict on invariant ${invariant} of flow ${flow} was recorded again since the review of ${head.slice(0, 7)} of ${repo}#${pr} listed the dispute: run \`aidrian pr review ${pr}\` again, then settle what it prints`);
+  const entry = { flow, invariant, head, by, reason: reason.trim().slice(0, 300), at: new Date().toISOString(), ...(answers ? { answers, covered } : {}) };
   state.overrulings = [...(state.overrulings ?? []).filter((each) => !(each.flow === flow && each.invariant === invariant && sameCommit(each.head, head))), entry];
   state.overrides = [...state.overrides, `${by} overruled the violated verdict on ${flow}/${invariant} at ${head.slice(0, 7)}: ${entry.reason}`];
   if (!dryRun) writeLocalState(project, state, { repo });

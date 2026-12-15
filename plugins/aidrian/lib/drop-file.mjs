@@ -32,13 +32,17 @@ export function plainFolderProblem(dir) {
 
 // Writes `value`, the checked result of an issue's session, to `result.json` in its attempt's drop folder `drop`, or to
 // the file `name` there, such as a product feedback hand-over (feedback-handover.mjs), owner-only, through a temporary
-// file: null, or why it could not, with the temporary file removed, so a caller may try again.
+// file: null, or why it could not, with the temporary file removed, so a caller may try again. One readDrop would refuse
+// as over RESULT_CAP is never written.
 export function writeDrop(drop, value, name = DROP_FILE) {
   const folder = plainFolderProblem(drop);
   if (folder) return folder;
+  const text = `${JSON.stringify(value, null, 2)}\n`;
+  const bytes = Buffer.byteLength(text);
+  if (bytes > RESULT_CAP) return `${name} would be ${bytes} bytes, over the ${RESULT_CAP} the run's gate reads, so nothing was written: give it shorter text`;
   const temporary = path.join(drop, `.${name}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`);
   try {
-    writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600, flag: 'wx' });
+    writeFileSync(temporary, text, { mode: 0o600, flag: 'wx' });
     renameSync(temporary, path.join(drop, name));
     return null;
   } catch (error) {

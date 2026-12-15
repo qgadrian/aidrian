@@ -29,8 +29,8 @@ read it when this run is a step of such a flow.
 - `--full`: the full run, even when the pull request has a record.
 
 `<state>` is the folder `aidrian state` prints. Run `aidrian pr product-feedback items '<pr>' --json`. Exit 3 from `items`
-or `diff` ends the run with its line, with no fallback to a raw gh call. Then, with `recorded` false, or with `--full`,
-do the full run; else the re-check run.
+or `diff` ends the run with its line, with no fallback to a raw gh call. Then, with `recorded` false, `stale_read` true, or
+`--full`, do the full run; else the re-check run.
 
 ## The full run
 
@@ -110,6 +110,6 @@ lists, with what it `needs`.
 
 ## The re-check run
 
-A record, and no `--full`: re-check the fixes alone, and walk nothing else. Read
+Re-check the fixes alone, and walk nothing else. Read
 [references/recheck-run.md](references/recheck-run.md) before the first re-check: which items to take, how to re-check
 each, and how the comment changes.

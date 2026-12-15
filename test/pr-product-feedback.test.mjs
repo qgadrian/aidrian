@@ -7,7 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { auditNudge, DECISION_NEEDS, decisionProblem, DECISIONS, readTriage, recordDecision, today } from '../plugins/aidrian/lib/audits.mjs';
-import { checkHandOver, FEEDBACK_DIFF, FEEDBACK_DIFF_OF, FEEDBACK_DROP, FEEDBACK_RECEIPT, handOverId } from '../plugins/aidrian/lib/feedback-handover.mjs';
+import { checkHandOver, FEEDBACK_DROP, FEEDBACK_RECEIPT, handOverId } from '../plugins/aidrian/lib/feedback-handover.mjs';
 import { heldFolders, itemState } from '../plugins/aidrian/lib/feedback-record.mjs';
 import { createGithubForge } from '../plugins/aidrian/lib/forges/github.mjs';
 import { accessTerms, deriveKind, HANDOVER_WAIT, HUMAN_ACTIONS, issueRefusal, neutralized, recordHandedRead, refusalContext, refusedKind, runProductFeedback } from '../plugins/aidrian/lib/pr-product-feedback.mjs';
@@ -1489,7 +1489,7 @@ test('items lists every item and where it stands, whatever auto says, and no rec
   const r = repo(t, { config: configText({ auto: false }) });
   const none = run(t, r, ['items', '7', '--json']);
   assert.equal(none.code, 0, none.err.join('\n'));
-  assert.deepEqual(JSON.parse(none.out.join('\n')), { pr: 7, repo: 'acme/notes', head: HEAD, recorded: false, recorded_head: null, limited: null, report: null, comment_id: null, items: [] });
+  assert.deepEqual(JSON.parse(none.out.join('\n')), { pr: 7, repo: 'acme/notes', head: HEAD, recorded: false, recorded_head: null, stale_read: false, limited: null, report: null, comment_id: null, items: [] });
   recorded(t, r, [finding('F1', 'Something is broken'), finding('F2', 'A rule to decide', { owner: 'product-manager' })],
     { extra: [{ source: 'product-manager', title: 'The guest is told nothing', kind: 'minor' }] });
   assert.equal(run(t, r, ['answer', '7', 'PF1', 'fix-now']).code, 0);
@@ -1638,17 +1638,18 @@ test('refusalContext: the one context the post and the review engine check text 
 
 // The run's gate's write of a hand-over (recordHandedRead), as lib/project-feedback.mjs makes it with the forge's head and
 // limited, into `r`'s state folder.
-function handed(r, value, { decidedBy = 'human', head = HEAD } = {}) {
-  const { handOver, problem } = checkHandOver({ run: 'launch', key: 'ENG-1', attempt: 1, pr: 7, repository: 'github.com/acme/notes', head, ...value });
+function handed(r, value, { decidedBy = 'human', head = HEAD, base = 'main' } = {}) {
+  const at = new Date().toISOString();
+  const { handOver, problem } = checkHandOver({ run: 'launch', key: 'ENG-1', attempt: 1, pr: 7, repository: 'github.com/acme/notes', head, base, at, ...value });
   assert.equal(problem, undefined);
-  return recordHandedRead({ state: r.state, root: stateRoot(), pr: { repo: 'acme/notes', number: 7, head }, limited: false, handOver, decidedBy, at: new Date().toISOString() });
+  return recordHandedRead({ state: r.state, root: stateRoot(), pr: { repo: 'acme/notes', number: 7, head, base }, limited: false, handOver, id: handOverId(handOver), decidedBy, at });
 }
 const DECIDING = { [MAIN_FILE]: configText({ ...ON, decidedBy: 'product-manager' }) };
 const ISSUE = { env: { [ATTEMPT_ENV]: 'launch/ENG-1.1/0123456789abcdef' } };
-const issueHold = (r, options) => {
+const issueHold = (r, options, mark = { issue: 'ENG-1', root: null, cwd: r.dir }) => {
   const fake = fakeGh(options);
   const forge = (cwd, more) => createGithubForge({ ...more, cwd, run: (args) => fake.gh(args) });
-  return readyCheck('gh pr ready 7', { cwd: r.dir, env: {}, now: () => 0, forge, unattendedMark: () => ({ issue: 'ENG-1', root: null, cwd: r.dir }) });
+  return readyCheck('gh pr ready 7', { cwd: r.dir, env: {}, now: () => 0, forge, unattendedMark: () => mark });
 };
 
 test('with product feedback on and the Human deciding, an issue session\'s pull request leaves draft with no person when the read found nothing', (t) => {
@@ -1657,6 +1658,24 @@ test('with product feedback on and the Human deciding, an issue session\'s pull 
   const clear = status(t, r, {}, ISSUE);
   assert.deepEqual([clear.code, clear.json.reason, clear.json.decided_by], [0, 'nothing_open', 'human'], clear.err.join('\n'));
   assert.equal(issueHold(r), null, 'the ready hold lets it leave draft');
+  // A push, or another base branch, after that read owes a new one, whose way out the status and the hold name.
+  const pushed = { view: { headRefOid: LATER } };
+  for (const options of [pushed, { ...ON_RELEASE, files: { [MAIN_FILE]: configText(), [BASE_FILE]: configText() } }]) {
+    const stale = status(t, r, options, ISSUE);
+    assert.deepEqual([stale.code, stale.json.reason, stale.json.owed], [2, 'stale_read', []]);
+    assert.match(stale.json.why, /^the product-manager read is of aaaaaaa against main, and #7 is at (?:bbbbbbb against main|aaaaaaa against release) now, so run diff and record again$/u);
+    assert.match(issueHold(r, options) ?? '', /First hand the product-manager read over to the run's gate/u);
+    assert.match(issueHold(r, options, null) ?? '', /now, so run diff and record again\. Run the `pr-product-feedback` skill on it\./u, 'in a session the Human attends');
+    assert.equal(JSON.parse(run(t, r, ['items', '7', '--json'], options).out.join('\n')).stale_read, true);
+  }
+  // A new read of that head clears it with no person; so does one an attended session records, which a later push leaves as it is.
+  const kept = readFileSync(r.file, 'utf8');
+  handed(r, { none_found: true }, { head: LATER });
+  assert.deepEqual([status(t, r, pushed, ISSUE).json.reason, issueHold(r, pushed)], ['nothing_open', null]);
+  writeFileSync(r.file, kept);
+  assert.equal(run(t, r, NONE_FOUND, pushed).code, 0);
+  for (const head of [LATER, 'd'.repeat(40)]) assert.equal(status(t, r, { view: { headRefOid: head } }).json.reason, 'nothing_open', head);
+  assert.deepEqual(recordOf(r).handed, JSON.parse(kept).handed, 'the gate still finds its hand-over recorded');
   // A read that found items keeps each owed, whatever verdict the hand-over carried.
   handed(r, { items: [{ source: 'product-manager', title: 'The list loses its filter', kind: 'minor', verdict: { decision: 'defer', reason: 'later' } }] });
   const owed = status(t, r, {}, ISSUE);
@@ -1667,7 +1686,8 @@ test('with product feedback on and the Human deciding, an issue session\'s pull 
 test('with decidedBy product-manager on GitHub, the product manager\'s verdicts settle every item, and a branch cannot turn it on', (t) => {
   const r = repo(t);
   const pm = (title, kind, verdict) => ({ source: 'product-manager', title, kind, verdict });
-  handed(r, { items: [pm('Which time zone the export uses', 'choice', { decision: 'issue', issue: 'ENG-9' }), pm('The list loses its filter', 'defect', { decision: 'fix-now' }), pm('The empty state could say more', 'minor', { decision: 'defer', reason: 'polish' })] }, { decidedBy: 'product-manager' });
+  const read = { items: [pm('Which time zone the export uses', 'choice', { decision: 'issue', issue: 'ENG-9' }), pm('The list loses its filter', 'defect', { decision: 'fix-now' }), pm('The empty state could say more', 'minor', { decision: 'defer', reason: 'polish' })] };
+  handed(r, read, { decidedBy: 'product-manager' });
   const fixes = status(t, r, { files: DECIDING }, ISSUE);
   assert.deepEqual([fixes.code, fixes.json.reason, fixes.json.decided_by, fixes.json.owed.map(({ id, source }) => [id, source])], [2, 'not_rechecked', 'product-manager', [['PF2', 'product-manager']]]);
   // `items` stands each item where `status` does, by the same team's choice, so the re-check run finds the fix.
@@ -1677,19 +1697,22 @@ test('with decidedBy product-manager on GitHub, the product manager\'s verdicts 
   // The same record under a team that keeps the Human deciding, or whose base branch alone opts in: every item owed.
   const human = status(t, r, {}, ISSUE);
   assert.deepEqual([human.code, human.json.reason, human.json.owed.length], [2, 'unanswered', 3]);
+  handed(r, read, { decidedBy: 'product-manager', base: 'release' });
   const baseOnly = status(t, r, { ...ON_RELEASE, files: { [MAIN_FILE]: configText(), [BASE_FILE]: configText({ ...ON, decidedBy: 'product-manager' }) } }, ISSUE);
   assert.deepEqual([baseOnly.json.decided_by, baseOnly.json.owed.length], ['human', 3]);
-  // The fix confirmed at a later head: nothing is owed, and the ready hold lets the draft go.
-  handed(r, { items: [], rechecks: [{ id: 'PF2', outcome: 'confirmed' }] }, { decidedBy: 'product-manager', head: LATER });
-  const done = status(t, r, { files: DECIDING, view: { headRefOid: LATER } }, ISSUE);
+  handed(r, read, { decidedBy: 'product-manager' });
+  // After a push, a new read that confirms the fix settles it with no person, its earlier verdicts included.
+  const at = (head) => ({ files: DECIDING, view: { headRefOid: head } });
+  assert.equal(status(t, r, at(LATER), ISSUE).json.reason, 'stale_read');
+  handed(r, { none_found: true, rechecks: [{ id: 'PF2', outcome: 'confirmed' }] }, { decidedBy: 'product-manager', head: LATER });
+  const done = status(t, r, at(LATER), ISSUE);
   assert.deepEqual([done.code, done.json.reason], [0, 'nothing_open'], done.err.join('\n'));
-  assert.equal(issueHold(r, { files: DECIDING, view: { headRefOid: LATER } }), null);
-  // A push after that owes another re-check, in status, the hold, and items alike: the gate's counts for its head alone.
-  const pushed = { files: DECIDING, view: { headRefOid: 'd'.repeat(40) } };
-  const moved = status(t, r, pushed, ISSUE).json;
-  assert.deepEqual([moved.reason, moved.owed.map(({ id }) => id)], ['not_rechecked', ['PF2']]);
-  assert.match(issueHold(r, pushed) ?? '', /First hand a re-check of each product-manager fix over/u);
-  assert.deepEqual(stands(pushed).map(([state]) => state), ['answered', 'not_rechecked', 'answered']);
+  assert.equal(issueHold(r, at(LATER)), null);
+  // A push after that owes it all again, in status, the hold, and items alike: verdicts and confirmations too.
+  const pushed = at('d'.repeat(40));
+  assert.equal(status(t, r, pushed, ISSUE).json.reason, 'stale_read');
+  assert.match(issueHold(r, pushed) ?? '', /First hand the product-manager read over/u);
+  assert.deepEqual(stands(pushed).map(([state]) => state), ['unanswered', 'unanswered', 'unanswered']);
   assert.doesNotMatch(readFileSync(r.file, 'utf8'), /"by": "human"/u, 'no verdict is ever the Human\'s');
 });
 
@@ -1736,17 +1759,6 @@ test('the product manager settles a defect only with fix-now or a defer with a r
   assert.deepEqual([state('drop', { reason: 'x' }), state('documented', { doc: 'docs/a.md#b' }), state('defer'), state('defer', { reason: 'later' }), state('fix-now')], ['unanswered', 'unanswered', 'unanswered', 'answered', 'not_rechecked']);
 });
 
-test('a hand-over of re-checks alone names no read: with no earlier record, status still owes the read', (t) => {
-  const r = repo(t);
-  handed(r, { items: [], rechecks: [{ id: 'PF1', outcome: 'confirmed' }] }, { decidedBy: 'product-manager' });
-  assert.equal(recordOf(r).read_by, null);
-  for (const options of [{}, { files: DECIDING }]) assert.deepEqual([status(t, r, options).code, status(t, r, options).json.reason], [2, 'not_run']);
-  // A read that listed items, or found none, names itself, and a later re-check keeps that word.
-  handed(r, { none_found: true });
-  handed(r, { items: [], rechecks: [{ id: 'PF1', outcome: 'confirmed' }] }, { decidedBy: 'product-manager' });
-  assert.equal(recordOf(r).read_by, 'product-manager');
-});
-
 test('record carries a persona item the product manager settled as status reads it: open only where the Human decides', (t) => {
   const settled = (t2, files) => {
     const r = repo(t2);
@@ -1783,50 +1795,64 @@ test('in an issue session, record hands the read over in the drop folder, writes
   const r = attemptRepo(t);
   const items = itemsFile(r, [{ source: 'product-manager', title: 'The list loses its filter', kind: 'defect', verdict: { decision: 'fix-now' }, by: 'human' }]);
   let handedOver = null;
-  // The gate, as the driver's wait runs it: it reads the hand-over, takes it away, and writes its receipt.
-  const gate = () => {
+  // The gate, as the driver's wait runs it: it reads the hand-over, writes its receipt, and takes the hand-over away.
+  const taking = (answer) => () => {
     const file = path.join(r.drop, FEEDBACK_DROP);
     if (!existsSync(file)) return;
     handedOver = JSON.parse(readFileSync(file, 'utf8'));
+    writeFileSync(path.join(r.drop, FEEDBACK_RECEIPT), JSON.stringify({ hand_over: handOverId(handedOver), ...answer }));
     rmSync(file);
-    writeFileSync(path.join(r.drop, FEEDBACK_RECEIPT), JSON.stringify({ taken: true, hand_over: handOverId(handedOver) }));
   };
-  // No diff read in this attempt: nothing says which head the read is of, so nothing is handed over.
-  const unread = run(t, r, ['record', '7', '--items', items], {}, { ...ISSUE, pause: gate, clock: () => 0 });
-  assert.deepEqual([unread.code, unread.err, handedOver], [3, ['aidrian pr product-feedback: this attempt\'s last diff is not of #7, so nothing says what was read: run aidrian pr product-feedback diff 7, and read that diff first'], null]);
-  assert.equal(run(t, r, ['diff', '7'], {}, { ...ISSUE, gh: diffGh() }).code, 0);
+  const TAKEN = { taken: true, pr: 7, head: HEAD, base: 'main', items: 1, decided_by: 'human' };
+  const gate = taking(TAKEN);
+  const read = run(t, r, ['diff', '7'], {}, { ...ISSUE, gh: diffGh() });
+  assert.equal(read.code, 0, read.err.join('\n'));
+  const [diff] = read.out;
+  // No diff named, or a file no diff of this attempt wrote: nothing says what was read, so nothing is handed over.
+  const outside = path.join(r.top, 'state/tmp/diff.patch');
+  writeFileSync(outside, readFileSync(diff));
+  for (const [named, why] of [[[], /^aidrian pr product-feedback: --diff names the diff that was read: run aidrian pr product-feedback diff 7/u], [['--diff', outside], /is no diff of #7 in this attempt's drop folder/u], [['--diff', path.join(r.drop, 'none.patch')], /is no diff of #7/u]]) {
+    const unread = run(t, r, ['record', '7', '--items', items, ...named], {}, { ...ISSUE, pause: gate, clock: () => 0 });
+    assert.deepEqual([unread.code, handedOver], [3, null]);
+    assert.match(unread.err[0], why);
+  }
   // Another repository's URL, or another number, names another pull request than the one read.
-  for (const [pr, why] of [['https://github.com/other/notes/pull/7', /github\.com\/other\/notes is not the repository/u], ['https://example.com/acme/notes/pull/7', /example\.com\/acme\/notes is not the repository/u], ['8', /last diff is not of #8/u]]) {
-    const other = run(t, r, ['record', pr, '--items', items], {}, { ...ISSUE, pause: gate, clock: () => 0 });
+  for (const [pr, why] of [['https://github.com/other/notes/pull/7', /github\.com\/other\/notes is not the repository/u], ['https://example.com/acme/notes/pull/7', /example\.com\/acme\/notes is not the repository/u], ['8', /is no diff of #8/u]]) {
+    const other = run(t, r, ['record', pr, '--items', items, '--diff', diff], {}, { ...ISSUE, pause: gate, clock: () => 0 });
     assert.equal(other.code, 3, pr);
     assert.match(other.err[0], why);
     assert.equal(existsSync(path.join(r.drop, FEEDBACK_DROP)), false, pr);
   }
   assert.equal(handedOver, null);
-  // The branch moves after the diff: the hand-over still names the head that was read.
-  const taken = run(t, r, ['record', URL7, '--items', items], { view: { headRefOid: LATER } }, { ...ISSUE, pause: gate, clock: () => 0 });
+  // The branch moves after the diff, and a later diff reads it: the hand-over still names what was read.
+  assert.equal(run(t, r, ['diff', '7'], {}, { ...ISSUE, gh: diffGh({ headRefOid: LATER }) }).code, 0);
+  const taken = run(t, r, ['record', URL7, '--items', items, '--diff', diff], { view: { headRefOid: LATER } }, { ...ISSUE, pause: gate, clock: () => 0 });
   assert.equal(taken.code, 0, taken.err.join('\n'));
   assert.match(taken.out.join('\n'), /the run's gate recorded the product-manager read of #7/u);
-  assert.deepEqual([handedOver.run, handedOver.key, handedOver.attempt, handedOver.pr, handedOver.repository, handedOver.head], ['launch', 'ENG-1', 1, 7, 'github.com/acme/notes', HEAD]);
+  // Just what the gate keeps, so the items file's own `by` is gone.
+  const verdict = { decision: 'fix-now', reason: null, issue: null, url: null, doc: null };
+  assert.deepEqual({ ...handedOver, at: null }, {
+    run: 'launch', key: 'ENG-1', attempt: 1, pr: 7, repository: 'github.com/acme/notes', head: HEAD, base: 'main', at: null,
+    items: [{ source: 'product-manager', title: 'The list loses its filter', kind: 'defect', verdict }], rechecks: [], none_found: false,
+  });
   assert.deepEqual([taken.calls, taken.writes], [[], []], 'no forge call');
   assert.equal(existsSync(path.join(r.dir, 'state', 'product-feedback')), false, 'no record written');
-  // A gate that refuses, and one that never comes.
-  const refusing = () => {
-    const id = handOverId(JSON.parse(readFileSync(path.join(r.drop, FEEDBACK_DROP), 'utf8')));
-    rmSync(path.join(r.drop, FEEDBACK_DROP));
-    writeFileSync(path.join(r.drop, FEEDBACK_RECEIPT), JSON.stringify({ hand_over: id, taken: false, why: 'pull request #7 is not from the issue\'s branch' }));
-  };
-  const refused = run(t, r, NONE_FOUND, {}, { ...ISSUE, pause: refusing, clock: () => 0 });
+  // More than the gate reads is refused before anything is written, its size in bytes as written.
+  const long = Array.from({ length: 50 }, (_, index) => ({ source: 'product-manager', title: `${index} ${'語'.repeat(190)}`, kind: 'minor', verdict: { decision: 'defer', reason: '語'.repeat(300) } }));
+  const large = run(t, r, ['record', '7', '--items', itemsFile(r, long, 'long.json'), '--diff', diff], {}, { ...ISSUE, pause: gate, clock: () => 0 });
+  assert.equal(large.code, 3);
+  assert.match(large.err[0], /product-feedback\.json would be \d+ bytes, over the 65536 the run's gate reads, so nothing was written/u);
+  assert.equal(existsSync(path.join(r.drop, FEEDBACK_DROP)), false);
+  // A gate that refuses, one that leaves another hand-over's receipt or one that is not whole, and one that never comes.
+  const none = (pause, clock = () => 0) => run(t, r, [...NONE_FOUND, '--diff', diff], {}, { ...ISSUE, pause, clock });
+  const refused = none(taking({ taken: false, why: 'pull request #7 is not from the issue\'s branch' }));
   assert.deepEqual([refused.code, refused.err[0]], [3, 'aidrian pr product-feedback: the run\'s gate refused the read: pull request #7 is not from the issue\'s branch']);
-  // A receipt of another hand-over answers nothing.
-  const older = () => {
-    rmSync(path.join(r.drop, FEEDBACK_DROP));
-    writeFileSync(path.join(r.drop, FEEDBACK_RECEIPT), JSON.stringify({ taken: true, hand_over: handOverId(handedOver) }));
-  };
-  const unanswered = run(t, r, NONE_FOUND, {}, { ...ISSUE, pause: older, clock: () => 0 });
-  assert.deepEqual([unanswered.code, /left no receipt of it/u.test(unanswered.err[0])], [3, true], unanswered.err[0]);
+  for (const answer of [{ ...TAKEN, hand_over: handOverId(handedOver) }, { taken: true }, { taken: false }]) {
+    const unanswered = none(taking(answer));
+    assert.deepEqual([unanswered.code, /left no receipt of it/u.test(unanswered.err[0])], [3, true], unanswered.err[0]);
+  }
   let now = 0;
-  const late = run(t, r, NONE_FOUND, {}, { ...ISSUE, pause: (ms) => { now += ms; }, clock: () => now });
+  const late = none((ms) => { now += ms; }, () => now);
   assert.equal(late.code, 3);
   assert.match(late.err[0], /has not taken it in within 120 seconds/u);
   assert.ok(now >= HANDOVER_WAIT);
@@ -1840,27 +1866,40 @@ test('in an issue session, record hands the read over in the drop folder, writes
   }
 });
 
-test('in an issue session, diff writes the diff in the drop folder, never beside the record', (t) => {
+test('in an issue session, diff writes one file in the drop folder, what it is of and then the diff, never beside the record', (t) => {
   const r = attemptRepo(t);
-  const result = run(t, r, ['diff', '7'], {}, { ...ISSUE, gh: diffGh() });
+  const patches = () => readdirSync(r.drop).sort();
+  const read = (gh) => run(t, r, ['diff', '7'], {}, { ...ISSUE, gh });
+  const whole = (view, text) => `${JSON.stringify({ repository: 'github.com/acme/notes', pr: 7, head: HEAD, base: 'main', ...view })}\n${text}`;
+  const result = read(diffGh());
   assert.equal(result.code, 0, result.err.join('\n'));
-  assert.equal(result.out[0], path.join(r.drop, FEEDBACK_DIFF));
-  assert.equal(readFileSync(path.join(r.drop, FEEDBACK_DIFF), 'utf8'), DIFF_TEXT);
-  assert.deepEqual(JSON.parse(readFileSync(path.join(r.drop, FEEDBACK_DIFF_OF), 'utf8')), { repository: 'github.com/acme/notes', pr: 7, head: HEAD });
+  const [file] = result.out;
+  assert.equal(path.dirname(file), r.drop);
+  assert.match(path.basename(file), new RegExp(`^product-feedback-${HEAD}-[0-9a-f]{12}\\.patch$`, 'u'));
+  assert.equal(readFileSync(file, 'utf8'), whole({}, DIFF_TEXT));
+  assert.deepEqual(patches(), [path.basename(file)], 'one file alone');
   assert.equal(existsSync(path.join(r.dir, 'state', 'product-feedback')), false);
-  const noted = () => JSON.parse(readFileSync(path.join(r.drop, FEEDBACK_DIFF_OF), 'utf8')).head;
-  // The branch moves while the forge gives the diff: neither file changes, and the line says to run it again.
-  const [older, newer] = [fakeGh(), fakeGh({ view: { headRefOid: LATER } })];
-  let read = false;
-  const moving = run(t, r, ['diff', '7'], {}, { ...ISSUE, gh: (args) => {
-    if (args[0] === 'pr' && args[1] === 'diff') {
-      read = true;
-      return 'the diff of the later head';
-    }
-    return (read ? newer : older).gh(args);
-  } });
-  assert.deepEqual([moving.code, moving.err], [3, ['aidrian pr product-feedback: the branch moved from aaaaaaa to bbbbbbb while its diff was read: run diff again']]);
-  assert.deepEqual([readFileSync(path.join(r.drop, FEEDBACK_DIFF), 'utf8'), noted()], [DIFF_TEXT, HEAD]);
+  // The same head against another base branch is another diff, in a file of its own: what was read stays.
+  const [retargeted] = read(diffGh({ baseRefName: 'release' })).out;
+  assert.notEqual(retargeted, file);
+  assert.deepEqual([readFileSync(retargeted, 'utf8'), readFileSync(file, 'utf8')], [whole({ base: 'release' }, DIFF_TEXT), whole({}, DIFF_TEXT)]);
+  // The branch, or its base, moves while the forge gives the diff: nothing is written, and the line says to run it again.
+  const before = patches();
+  const moving = (from, to, diff = () => DIFF_TEXT) => {
+    let read = false;
+    return (args) => {
+      if (args[0] === 'pr' && args[1] === 'diff') {
+        read = true;
+        return diff();
+      }
+      return fakeGh({ view: read ? to : from }).gh(args);
+    };
+  };
+  for (const [to, where] of [[{ headRefOid: LATER }, 'bbbbbbb against main'], [{ baseRefName: 'release' }, 'aaaaaaa against release']]) {
+    const moved = read(moving({}, to));
+    assert.deepEqual([moved.code, moved.err], [3, [`aidrian pr product-feedback: the pull request moved from aaaaaaa against main to ${where} while its diff was read: run diff again`]]);
+  }
+  assert.deepEqual(patches(), before);
   // A diff too large for the forge comes from git, and what it is of is the head git compared, not the one gh gave first.
   // The clone keeps its git folder beside it, as the run's start makes it, since no git call of the plugin runs in another.
   const git = (...args) => execFileSync('git', args, { cwd: r.dir, encoding: 'utf8', input: '' }).trim();
@@ -1868,16 +1907,10 @@ test('in an issue session, diff writes the diff in the drop folder, never beside
   const tree = git('mktree');
   const base = git('commit-tree', '-m', 'base', tree);
   const head = git('commit-tree', '-p', base, '-m', 'next', tree);
-  const large = run(t, r, ['diff', '7'], {}, { ...ISSUE, gh: (args) => {
-    if (args[0] === 'pr' && args[1] === 'diff') throw Object.assign(new Error('gh failed'), { stderr: 'PullRequest.diff too_large\n' });
-    if (args[0] === 'pr' && args.includes('baseRefOid,headRefOid')) return JSON.stringify({ baseRefOid: base, headRefOid: head });
-    return fakeGh().gh(args);
-  } });
+  const gh = moving({}, { headRefOid: head }, () => {
+    throw Object.assign(new Error('gh failed'), { stderr: 'PullRequest.diff too_large\n' });
+  });
+  const large = read((args) => (args[0] === 'pr' && args.includes('baseRefOid,headRefOid') ? JSON.stringify({ baseRefOid: base, headRefOid: head }) : gh(args)));
   assert.equal(large.code, 0, large.err.join('\n'));
-  assert.equal(noted(), head);
-  // A diff that cannot be written leaves no note, so record refuses instead of naming an earlier diff's head.
-  rmSync(path.join(r.drop, FEEDBACK_DIFF));
-  mkdirSync(path.join(r.drop, FEEDBACK_DIFF));
-  assert.equal(run(t, r, ['diff', '7'], {}, { ...ISSUE, gh: diffGh() }).code, 3);
-  assert.equal(existsSync(path.join(r.drop, FEEDBACK_DIFF_OF)), false);
+  assert.equal(readFileSync(large.out[0], 'utf8'), whole({ head }, ''));
 });

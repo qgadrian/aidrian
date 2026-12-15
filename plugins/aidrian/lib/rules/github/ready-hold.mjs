@@ -204,7 +204,7 @@ export const issueStop = (pr) => `product feedback is owed on #${pr}, which an i
 function owedReason(result, strict = false) {
   if (strict) return issueReason(result);
   const { pr, reason, why, owed, decided_by: decidedBy } = result;
-  const what = reason === 'not_run'
+  const what = NO_READ.includes(reason)
     ? `${why}. Run the \`pr-product-feedback\` skill on it`
     : `${why}: ${owed.map(owedLine).join('; ')}`;
   const ask = 'ask with AskUserQuestion, or with no Human present report the question and leave the draft.';
@@ -218,19 +218,21 @@ function owedReason(result, strict = false) {
     `Then run \`aidrian pr product-feedback status ${pr}\` until it exits 0, and mark it ready after that; until then it stays a draft.`;
 }
 
+// The reasons of `status` a read answers: none was taken, or the one handed over is of an earlier diff.
+const NO_READ = ['not_run', 'stale_read'];
 // The command status gives an item a persona verdict holds (pr-product-feedback.mjs answerFor).
 const HELD_COMMAND = / decided --by human /u;
 const IN_A_FLOW = 'the `pr-product-feedback` skill\'s `references/in-a-flow.md` § In a project run\'s issue session';
 
 // The deny in a project run's issue session. What the session still owes the run's gate comes first: the
-// product-manager read on not_run, and, where the team lets the product manager decide, a re-check of each
+// product-manager read on not_run or stale_read, and, where the team lets the product manager decide, a re-check of each
 // product-manager fix on not_rechecked, each handed over. Anything else is the Human's, a persona fix included, which the
 // gate takes no re-check of, so the deny names the stop the run records.
 function issueReason({ pr, reason, why, owed, decided_by: decidedBy }) {
   const lead = `Blocked: this marks pull request #${pr} ready, and its product feedback is still owed: ${why}.`;
   const stop = `leave the draft, and record the result pr_open with the stop "${issueStop(pr)}".`;
   let handOver = null;
-  if (reason === 'not_run') handOver = 'hand the product-manager read over to the run\'s gate';
+  if (NO_READ.includes(reason)) handOver = 'hand the product-manager read over to the run\'s gate';
   else if (reason === 'not_rechecked' && decidedBy === 'product-manager' && owed.some((each) => each.source === 'product-manager')) handOver = 'hand a re-check of each product-manager fix over to the run\'s gate';
   if (!handOver) return `${lead} What is left is the Human's, which a project run's issue session cannot answer: ${stop}`;
   return `${lead} First ${handOver}, as ${IN_A_FLOW} says, then run \`aidrian pr product-feedback status ${pr}\`, ` +

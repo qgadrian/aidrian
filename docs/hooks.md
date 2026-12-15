@@ -986,7 +986,7 @@ A pull request opened as no draft, or marked ready by a form this hook cannot re
 the [auto-merge gate](config.md#auto-merge)'s `feedback` row, for every merge it judges, and the [merge guard](#merge-guard),
 for a merge in a session no Human attends, run the same check.
 The deny of an owed pull request first names what the session still hands the run's gate, never the skill: the
-product-manager read on `not_run`, and a re-check of each product-manager fix on `not_rechecked` where `decidedBy` says
+product-manager read on `not_run` or `stale_read`, and a re-check of each product-manager fix on `not_rechecked` where `decidedBy` says
 `"product-manager"`; a persona fix alone is the Human's to re-check.
 For anything else, and for what stays owed after a hand-over, it names the stop the run records,
 `pr_open` with "product feedback is owed on #<n>, which an issue session cannot answer: …": that is the Human's

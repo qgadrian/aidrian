@@ -29,7 +29,8 @@
 // (project-feedback.mjs, recordHandedRead). `status` and `items` still run. The marker is only the message: the
 // session's sandbox, which grants no feedback folder, is the control.
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
@@ -37,9 +38,9 @@ import { parseArgs } from 'node:util';
 import { attemptOf, systemReal } from './attempt-clone.mjs';
 import { DECISION_NEEDS, decisionProblem, FINAL, readTriage, recordDecision, reportName, sidecarName, sidecarProblems, today, TRIAGE_FILE } from './audits.mjs';
 import { commandConfig, DEFAULTS, loadConfig, stateDirProblem, strictConfigFromText } from './config.mjs';
-import { AUDIT_KEY, cleanTitle, decisionFields, decisionOf, HANDED, heldFor, itemState, openDecisions, KINDS, noteFeedbackFolder, PERSONA, PRODUCT_MANAGER, readRecord, RECORD_VERSION, recordPath } from './feedback-record.mjs';
+import { AUDIT_KEY, cleanTitle, decisionFields, decisionOf, HANDED, handedStands, heldFor, itemState, openDecisions, KINDS, noteFeedbackFolder, PERSONA, PRODUCT_MANAGER, readRecord, RECORD_VERSION, recordPath } from './feedback-record.mjs';
 import { readDrop, writeDrop } from './drop-file.mjs';
-import { checkHandOver, FEEDBACK_DIFF, FEEDBACK_DIFF_OF, FEEDBACK_DROP, FEEDBACK_RECEIPT, handOverId } from './feedback-handover.mjs';
+import { checkHandOver, FEEDBACK_DROP, FEEDBACK_RECEIPT, handOverId, receiptOf } from './feedback-handover.mjs';
 import { forgeFor } from './forges/index.mjs';
 import { isDirectory, isFile, isObject, isWithin, pauseSync } from './fs.mjs';
 import { runGit } from './git.mjs';
@@ -59,7 +60,7 @@ const ITEM_ID = /^PF([1-9]\d*)$/u;
 const RECHECKS = ['confirmed', 'reopened'];
 const USAGE = [
   'usage: aidrian pr product-feedback status PR [--json]',
-  '       aidrian pr product-feedback record PR [--report FILE] [--items FILE] [--none-found --read-by product-manager]',
+  '       aidrian pr product-feedback record PR [--report FILE] [--items FILE] [--none-found --read-by product-manager] [--diff FILE]',
   '       aidrian pr product-feedback answer PR ITEM DECISION [--by WHO] [--reason T] [--issue K] [--url U] [--doc D]',
   '       aidrian pr product-feedback recheck PR ITEM confirmed|reopened [--note T]',
   '       aidrian pr product-feedback post PR --body-file FILE',
@@ -327,14 +328,20 @@ export function feedbackStatus(value, project, { forge, remotes = () => checkout
   const record = readRecord(recordPath(state, pr.repo, pr.number), pr);
   // An empty record counts only when a run stands behind it: a report, or a read that named itself.
   if (!record || (!record.items.length && !record.report && record.read_by !== PRODUCT_MANAGER)) return say(2, 'owed', 'not_run', notRun(pr.number));
+  const handed = handedStands(record, pr);
+  if (record.read_via === HANDED && !handed) return say(2, 'owed', 'stale_read', staleRead(record, pr));
   const triage = record.items.some((item) => item.source === PERSONA) ? readTriage(path.join(state, 'audits')) : null;
-  const owed = record.items.map((item) => ({ item, entry: decisionOf(item, triage) })).map((each) => ({ ...each, state: itemState(each.item, each.entry, { decidedBy, head: pr.head }) })).filter((each) => each.state !== 'answered')
+  const owed = record.items.map((item) => ({ item, entry: decisionOf(item, triage) })).map((each) => ({ ...each, state: itemState(each.item, each.entry, { decidedBy, handed }) })).filter((each) => each.state !== 'answered')
     .map((each) => ({ id: each.item.id, title: each.item.title, kind: each.item.kind, source: each.item.source, state: each.state, ...answerFor(pr.number, each.item, each.state, each.entry, decidedBy) }));
   if (!owed.length) return clear('nothing_open');
   const reason = owed.some((each) => each.state === 'unanswered') ? 'unanswered' : 'not_rechecked';
   const count = `${owed.length} item${owed.length === 1 ? '' : 's'}`;
   return say(2, 'owed', reason, reason === 'unanswered' ? `${count} still owed an answer or a re-check` : `${count} waiting for a re-check of the fix`, owed);
 }
+
+// Why a handed-over read no longer counts (handedStands), with the way out: a new read, which a project run's issue session
+// hands over, and any other session takes by the pr-product-feedback skill.
+const staleRead = ({ handed }, { number, head, base }) => `the product-manager read is of ${handed?.receipt?.head?.slice(0, 7)} against ${handed?.receipt?.base}, and #${number} is at ${head.slice(0, 7)} against ${base} now, so run diff and record again`;
 
 // Why product feedback keeps a merge off, or null: the one check both merge points make, `aidrian pr auto-merge`
 // (pr-auto-merge.mjs, reason `feedback`) for every merge it judges, and the merge guard (rules/github/merge-review.mjs)
@@ -493,7 +500,7 @@ function mergeItems(earlier, inputs, sidecar, pr, triage, at, decider = () => 'h
     const carried = new Set(value.carried_forward.map((key) => (key.includes('#') ? key : `${value.supersedes}#${key}`)));
     const open = (item) => {
       const entry = decisionOf(item, triage);
-      return itemState(item, entry, { decidedBy: entry?.by === PRODUCT_MANAGER ? decider() : 'human', head: pr.head }) !== 'answered';
+      return itemState(item, entry, { decidedBy: entry?.by === PRODUCT_MANAGER ? decider() : 'human' }) !== 'answered';
     };
     const candidates = items.filter((item) => item.source === PERSONA && carried.has(item.audit_key) && open(item));
     const taken = new Set();
@@ -547,8 +554,10 @@ function ownFolder(project) {
 // `record`: writes the record of this run, under its lock. A run names itself: a report, items, or a read that found
 // nothing. A decision is copied before the record is written, so a failure between them leaves a record that a second
 // run copies again. A carry onto a persona item a product manager settled reads the team's decidedBy from GitHub
-// (teamDecider), so the item is open for it only where `status` would owe it.
+// (teamDecider), so the item is open for it only where `status` would owe it. The read recorded is this session's own, so
+// `read_via` goes; `handed` stays, for the gate's retry and the verdicts it gave.
 function record({ argv: [value], values, project, forge, remotes, now }) {
+  if (values.diff !== undefined) throw new Error('--diff goes with a project run\'s issue session, whose read the run\'s gate records');
   const inputs = readInputs(values.items);
   const noneFound = values['none-found'] === true;
   const ran = Boolean(values.report) || inputs.persona.length > 0 || inputs.manager.length > 0;
@@ -574,7 +583,7 @@ function record({ argv: [value], values, project, forge, remotes, now }) {
       recordDecision(audits, [{ report, id }], entry);
     }
     const next = {
-      version: RECORD_VERSION, pr: pr.number, repo: pr.repo, head: pr.head, limited, report: sidecar?.report ?? earlier?.report ?? null, read_by: noneFound ? PRODUCT_MANAGER : earlier?.read_by ?? null, comment_id: earlier?.comment_id ?? null, recorded_at: at, items,
+      version: RECORD_VERSION, pr: pr.number, repo: pr.repo, head: pr.head, limited, report: sidecar?.report ?? earlier?.report ?? null, read_by: noneFound ? PRODUCT_MANAGER : earlier?.read_by ?? null, comment_id: earlier?.comment_id ?? null, recorded_at: at, items, ...(earlier?.handed ? { handed: earlier.handed } : {}),
     };
     writeRecord(file, next);
     return next;
@@ -584,16 +593,17 @@ function record({ argv: [value], values, project, forge, remotes, now }) {
 }
 
 // Writes the record of a project run's issue session's product-manager read, as the run's gate takes it in outside the
-// session's sandbox (project-feedback.mjs ingestFeedback): `pr` is { repo, number, head } and `limited` as the gate read
+// session's sandbox (project-feedback.mjs ingestFeedback): `pr` is { repo, number, head, base } and `limited` as the gate read
 // them from the forge, and `handOver` the checked hand-over (feedback-handover.mjs checkHandOver). It merges as `record`
 // does (mergeItems): every earlier item stays, a product-manager item the read left out included, and none lowers its kind.
 // With `decidedBy` `product-manager`, the team's opt-in as the gate read it from GitHub, each item's verdict becomes its
 // answer, `by: product-manager` and `via: hand-over`, unless the Human answered it already, and each re-check of a
 // fix-now, at a head other than the one the item was found at, becomes its re-check. With the opt-in off, no verdict
-// or re-check is kept: the record holds the items alone. The record names the product manager's read (`read_by`) only
-// for a hand-over that found nothing or listed items. `root` is the state root a moved state folder is noted under.
+// or re-check is kept: the record holds the items alone. The same write keeps the hand-over's `id` (handOverId), in the
+// receipt and the line the gate gives for it (`handed`), so a retry finds it recorded. `root` is the state root a moved
+// state folder is noted under.
 // Returns the record written; throws as `record` does.
-export function recordHandedRead({ state, root, pr, limited, handOver, decidedBy, at }) {
+export function recordHandedRead({ state, root, pr, limited, handOver, id, decidedBy, at }) {
   noteFeedbackFolder(state, root);
   const file = recordPath(state, pr.repo, pr.number);
   mkdirSync(path.dirname(file), { recursive: true });
@@ -602,10 +612,12 @@ export function recordHandedRead({ state, root, pr, limited, handOver, decidedBy
     const inputs = { persona: [], manager: handOver.items.map(({ title, kind }) => ({ title, kind })) };
     const items = mergeItems(earlier?.items ?? [], inputs, null, pr, null, at).items;
     if (decidedBy === PRODUCT_MANAGER) applyVerdicts(items, handOver, pr, at);
-    // The read names itself only when it ran: a hand-over of re-checks alone keeps the earlier record's word.
-    const readBy = handOver.noneFound || handOver.items.length ? PRODUCT_MANAGER : earlier?.read_by ?? null;
+    const handed = {
+      line: `feedback ${handOver.key} #${pr.number} recorded ${items.length} item${items.length === 1 ? '' : 's'} at ${pr.head.slice(0, 7)}, decided by ${decidedBy}`,
+      receipt: { taken: true, pr: pr.number, head: pr.head, base: pr.base, items: items.length, decided_by: decidedBy, hand_over: id },
+    };
     const next = {
-      version: RECORD_VERSION, pr: pr.number, repo: pr.repo, head: pr.head, limited, report: earlier?.report ?? null, read_by: readBy, comment_id: earlier?.comment_id ?? null, recorded_at: at, items,
+      version: RECORD_VERSION, pr: pr.number, repo: pr.repo, head: pr.head, limited, report: earlier?.report ?? null, read_by: PRODUCT_MANAGER, read_via: HANDED, comment_id: earlier?.comment_id ?? null, recorded_at: at, items, handed,
     };
     writeRecord(file, next);
     return next;
@@ -613,14 +625,16 @@ export function recordHandedRead({ state, root, pr, limited, handOver, decidedBy
 }
 
 // The product manager's verdicts and re-checks of a hand-over, on the merged `items`, in place (recordHandedRead). A
-// verdict the item's table refuses (tableProblem), or one on an item the Human answered, is left out; so is a re-check
-// of an item with no fix-now, or a confirmation at the head the item was found at.
+// verdict the item's table refuses (tableProblem), or one on an item the Human answered, is left out; a gap found again
+// takes nothing from the verdict an earlier hand-over gave it. Left out too is a re-check of an item with no fix-now, or a
+// confirmation at the head the item was found at.
 function applyVerdicts(items, handOver, pr, at) {
   for (const { title, verdict } of handOver.items) {
     const item = items.find((each) => each.source === PRODUCT_MANAGER && each.title === title);
-    if (!verdict || !item || item.answer?.by === 'human') continue;
+    if (!item || item.answer?.by === 'human') continue;
     const entry = { ...verdict, by: PRODUCT_MANAGER, via: HANDED, date: at.slice(0, 10), at };
-    if (!tableProblem(item, entry)) item.answer = entry;
+    if (verdict && !tableProblem(item, entry)) item.answer = entry;
+    else if (item.answer?.via === HANDED) item.answer = null;
   }
   for (const { id, outcome } of handOver.rechecks) {
     const item = items.find((each) => each.id === id && each.source === PRODUCT_MANAGER);
@@ -659,21 +673,26 @@ function handedItems(file) {
   return { items, rechecks: Array.isArray(value) ? [] : value?.rechecks ?? [] };
 }
 
-// What the read of the pull request `target` (parseTarget) is of, { repository, head }: what `diff` wrote beside the diff
-// in the drop folder `drop`. Throws when no diff of it was written there. A URL must name the diff's repository, and the
-// gate holds that repository to the run's own.
-function diffRead(drop, { host, owner, name, number }) {
-  const { value: read } = readDrop(drop, FEEDBACK_DIFF_OF);
-  const again = `run aidrian pr product-feedback diff ${number}, and read that diff first`;
-  if (!isObject(read) || read.pr !== number) throw new Error(`this attempt's last diff is not of #${number}, so nothing says what was read: ${again}`);
+// What the read of the pull request `target` (parseTarget) is of, { repository, head, base }: the first line of `file`, the
+// diff `diff` wrote in the drop folder `drop` (sessionDiff). Throws for any other file, or a diff of another number. A URL
+// must name the diff's repository, and the gate holds all three to the run's repository and the forge's view.
+function diffRead(drop, file, { host, owner, name, number }) {
+  const again = `run aidrian pr product-feedback diff ${number}, read the file it names, and give that to --diff`;
+  if (!file) throw new Error(`--diff names the diff that was read: ${again}`);
+  let of = null;
+  try {
+    if (systemReal(path.dirname(path.resolve(file))) === systemReal(drop)) of = JSON.parse(readFileSync(file, 'utf8').split('\n', 1)[0]);
+  } catch {}
+  if (!isObject(of) || of.pr !== number) throw new Error(`--diff ${file} is no diff of #${number} in this attempt's drop folder: ${again}`);
   const named = `${host}/${owner}/${name}`.toLowerCase();
-  if (host && read.repository !== named) throw new Error(`${named} is not the repository this attempt's last diff is of, so name the run's own pull request by its number`);
-  return { repository: read.repository, head: read.head };
+  if (host && of.repository !== named) throw new Error(`${named} is not the repository that diff is of, so name the run's own pull request by its number`);
+  return { repository: of.repository, head: of.head, base: of.base };
 }
 
 // `record` in a project run's issue session: hands the product-manager read over to the run's gate, as data in the
-// attempt's drop folder, with the repository and the head it is of (diffRead), and waits for the gate's receipt of it. It
-// writes no record, makes no forge call, and takes no persona walk. `pause` and `clock` are the wait's seams.
+// attempt's drop folder, with what it is of (diffRead), and waits for the gate's receipt of it. It hands over just what
+// the gate keeps (checkHandOver), and nothing when that is over what the gate reads (writeDrop). It writes
+// no record, makes no forge call, and takes no persona walk. `pause` and `clock` are the wait's seams.
 function handOver({ argv: [value], values, project, now, pause, clock }) {
   if (values.report) throw new Error(WALK_IS_HUMAN);
   const read = handedItems(values.items);
@@ -683,20 +702,21 @@ function handOver({ argv: [value], values, project, now, pause, clock }) {
   const target = parseTarget(value);
   if (target.refusal) throw new Error(target.refusal);
   const at = sessionAttempt(project);
-  const given = { run: at.run, key: at.key, attempt: at.attempt, pr: target.number, ...diffRead(at.drop, target), items: read.items, rechecks: read.rechecks, none_found: noneFound, at: now().toISOString() };
-  const { problem } = checkHandOver(given);
+  const { handOver: given, problem } = checkHandOver({
+    run: at.run, key: at.key, attempt: at.attempt, pr: target.number, ...diffRead(at.drop, values.diff, target), at: now().toISOString(), items: read.items, rechecks: read.rechecks, none_found: noneFound,
+  });
   if (problem) throw new Error(problem);
-  rmSync(path.join(at.drop, FEEDBACK_RECEIPT), { force: true });
   const written = writeDrop(at.drop, given, FEEDBACK_DROP);
   if (written) throw new Error(written);
   const until = clock() + HANDOVER_WAIT;
-  while (existsSync(path.join(at.drop, FEEDBACK_DROP)) && clock() < until) pause(HANDOVER_STEP);
-  if (existsSync(path.join(at.drop, FEEDBACK_DROP))) {
-    throw new Error(`handed over, and the run's gate has not taken it in within ${HANDOVER_WAIT / 1000} seconds: run status before the ready step`);
-  }
-  const receipt = readDrop(at.drop, FEEDBACK_RECEIPT).value;
-  if (receipt?.hand_over !== handOverId(given)) throw new Error('the hand-over is gone, and the run\'s gate left no receipt of it: run status before the ready step');
-  if (receipt.taken !== true) throw new Error(`the run's gate refused the read: ${cleanTitle(typeof receipt.why === 'string' ? receipt.why : 'it gave no reason')}`);
+  const receiptNow = () => receiptOf(readDrop(at.drop, FEEDBACK_RECEIPT).value, handOverId(given));
+  const waiting = () => existsSync(path.join(at.drop, FEEDBACK_DROP));
+  while (!receiptNow() && waiting() && clock() < until) pause(HANDOVER_STEP);
+  const left = waiting();
+  const receipt = receiptNow();
+  if (!receipt && left) throw new Error(`handed over, and the run's gate has not taken it in within ${HANDOVER_WAIT / 1000} seconds: run status before the ready step`);
+  if (!receipt) throw new Error('the hand-over is gone, and the run\'s gate left no receipt of it: run status before the ready step');
+  if (!receipt.taken) throw new Error(`the run's gate refused the read: ${cleanTitle(receipt.why)}`);
   console.log(`the run's gate recorded the product-manager read of #${target.number}: run status to read what is owed`);
   return 0;
 }
@@ -906,15 +926,17 @@ function post({ argv: [value], values, project, forge, remotes, env, access }) {
 // demand: which run it is, what to re-check, and what the comment says. `head` is gh's head now, and `recorded_head` the
 // head the record was written at, which the comment names. No record prints `recorded: false`, exit 0. Once it holds an
 // item, each stands as `status` counts it, by the team's decidedBy on GitHub (teamDecider): one it cannot read exits 3.
+// `stale_read` says the record's read is one `status` owes again (staleRead).
 function items({ argv: [value], values, project, forge, remotes }) {
   const pr = pullRequest(value, { forge, remotes });
   const state = stateDir(project, { config: commandConfig(project, { exitCode: 3 }) });
   const found = readRecord(recordPath(state, pr.repo, pr.number), pr);
   const triage = found?.items.some((item) => item.source === PERSONA) ? readTriage(path.join(state, 'audits')) : null;
   const decidedBy = found?.items.length ? teamDecider(forge, pr, ownFolder(project)) : 'human';
+  const handed = handedStands(found, pr);
   const listed = (found?.items ?? []).map((item) => {
     const entry = decisionOf(item, triage);
-    const where = itemState(item, entry, { decidedBy, head: pr.head });
+    const where = itemState(item, entry, { decidedBy, handed });
     return {
       id: item.id, title: item.title, kind: item.kind, source: item.source, audit_key: item.audit_key ?? null, owner: item.owner ?? null, found_at: item.head ?? null, state: where,
       decision: entry?.decision ?? null, by: entry?.decision ? entry.by ?? null : null, rechecked: item.rechecked ?? null,
@@ -922,7 +944,7 @@ function items({ argv: [value], values, project, forge, remotes }) {
     };
   });
   const result = {
-    pr: pr.number, repo: pr.repo, head: pr.head, recorded: Boolean(found), recorded_head: found?.head ?? null, limited: found ? found.limited ?? null : null,
+    pr: pr.number, repo: pr.repo, head: pr.head, recorded: Boolean(found), recorded_head: found?.head ?? null, stale_read: found?.read_via === HANDED && !handed, limited: found ? found.limited ?? null : null,
     report: found?.report ?? null, comment_id: found?.comment_id ?? null, items: listed,
   };
   if (values.json) console.log(JSON.stringify(result));
@@ -935,34 +957,30 @@ function items({ argv: [value], values, project, forge, remotes }) {
 // path, alone, on stdout. The diff is data an agent reads; nothing here runs it. gh reads it from the repository the pull
 // request is in; when gh refuses it as too large, pr-diff.mjs diffs its two commits in this checkout instead, and a
 // line on stderr says so.
-// In a project run's issue session, it writes the diff in the attempt's drop folder instead, as FEEDBACK_DIFF, and then
-// what it is of, as FEEDBACK_DIFF_OF, for `record` to hand over (diffRead): the head git compared for a local diff, else
-// the head gh gives both before and after the forge's diff (headOfDiff). The earlier FEEDBACK_DIFF_OF goes before the
-// diff is written, so a write that fails leaves a diff `record` refuses, never one under another diff's head.
+// In a project run's issue session, it writes the diff in the attempt's drop folder instead, after what it is of (sessionDiff).
 function diff({ argv: [value], project, forge, remotes, env }) {
   const issue = inIssueSession(env) ? sessionAttempt(project) : null;
-  const pr = pullRequest(value, { forge, remotes });
-  const file = issue ? path.join(issue.drop, FEEDBACK_DIFF) : feedbackDiffFile(project, pr);
+  const view = () => pullRequest(value, { forge, remotes });
+  const pr = view();
+  const beside = issue ? null : feedbackDiffFile(project, pr);
   const { text, local } = pullRequestDiff({ forge, pr, root: project.root });
   if (typeof text !== 'string') throw new Error(`gh returned no diff for #${pr.number}`);
-  const head = issue ? headOfDiff(pr, local, () => pullRequest(value, { forge, remotes })) : null;
-  if (issue) rmSync(path.join(issue.drop, FEEDBACK_DIFF_OF), { force: true });
-  writeAtomic(file, text);
-  const unwritten = issue ? writeDrop(issue.drop, { repository: `${pr.host}/${pr.repo}`.toLowerCase(), pr: pr.number, head }, FEEDBACK_DIFF_OF) : null;
-  if (unwritten) throw new Error(unwritten);
-  console.log(file);
+  const written = issue ? sessionDiff(issue.drop, pr, { text, head: local?.head ?? pr.head, after: view() }) : { file: beside, text };
+  writeAtomic(written.file, written.text);
+  console.log(written.file);
   if (local) console.error(localNote(pr, local));
   return 0;
 }
 
-// The head the diff of `pr` is of: the one git compared (`local`, pullRequestDiff), else `pr`'s, once `again()`, the pull
-// request read after the forge's diff, still has it. Throws when the branch moved. Accepted residual: a branch that moves
-// and moves back between the two reads is not seen.
-function headOfDiff(pr, local, again) {
-  if (local) return local.head;
-  const { head } = again();
-  if (head !== pr.head) throw new Error(`the branch moved from ${pr.head.slice(0, 7)} to ${head.slice(0, 7)} while its diff was read: run diff again`);
-  return head;
+// The one file an issue session's `diff` writes, { file, text }: a first line of JSON, { repository, pr, head, base }, which
+// `record` hands over (diffRead), then the diff. Its name holds the head and a hash of the whole, so no other `diff` call
+// changes what was read. `head` is the one git compared, or gh gave before the forge's diff, and `after`, the pull request
+// read after it, must still have it, and the same base branch. Accepted residual: a branch that moves and moves back
+// between the two reads is not seen.
+function sessionDiff(drop, pr, { text, head, after }) {
+  if (after.head !== head || after.base !== pr.base) throw new Error(`the pull request moved from ${head.slice(0, 7)} against ${pr.base} to ${after.head.slice(0, 7)} against ${after.base} while its diff was read: run diff again`);
+  const whole = `${JSON.stringify({ repository: `${pr.host}/${pr.repo}`.toLowerCase(), pr: pr.number, head, base: pr.base })}\n${text}`;
+  return { file: path.join(drop, `product-feedback-${head}-${createHash('sha256').update(whole).digest('hex').slice(0, 12)}.patch`), text: whole };
 }
 
 // Where `diff` writes outside an issue session: beside the record, under the state folder.
@@ -984,7 +1002,7 @@ const inIssueSession = (env) => typeof env?.[ATTEMPT_ENV] === 'string' && env[AT
 const TEXT = { type: 'string' };
 const ACTIONS = {
   status: { options: { json: { type: 'boolean' } }, operands: 1, run: status },
-  record: { options: { report: TEXT, items: TEXT, 'none-found': { type: 'boolean' }, 'read-by': TEXT }, operands: 1, run: record },
+  record: { options: { report: TEXT, items: TEXT, 'none-found': { type: 'boolean' }, 'read-by': TEXT, diff: TEXT }, operands: 1, run: record },
   answer: { options: { by: TEXT, reason: TEXT, issue: TEXT, url: TEXT, doc: TEXT }, operands: 3, run: answer },
   recheck: { options: { note: TEXT }, operands: 3, run: recheck },
   post: { options: { 'body-file': TEXT }, operands: 1, run: post },

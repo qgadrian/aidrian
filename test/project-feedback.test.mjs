@@ -10,7 +10,7 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, wr
 import path from 'node:path';
 import test from 'node:test';
 
-import { itemState, recordPath } from '../plugins/aidrian/lib/feedback-record.mjs';
+import { handedStands, itemState, recordPath } from '../plugins/aidrian/lib/feedback-record.mjs';
 import { FEEDBACK_DROP, FEEDBACK_RECEIPT } from '../plugins/aidrian/lib/feedback-handover.mjs';
 import { ingestFeedback } from '../plugins/aidrian/lib/project-feedback.mjs';
 import { recordIssue, runFixture } from './project-start-fixture.mjs';
@@ -32,11 +32,10 @@ function started(t, { view = {}, association = 'MEMBER', decidedBy } = {}) {
   };
   if (decidedBy) fx.serveConfig({ ...fx.committed, review: { productFeedback: { auto: true, files: ['src/**'], decidedBy } } });
   const { drop, attempt } = fx.rows().findLast((row) => row.event === 'start' && row.key === 'ENG-1');
-  // As the session's `record` hands over: the gate's earlier receipt goes first.
+  // As the session's `record` hands over. The gate's earlier receipt stays, and ends nothing.
   let given = 0;
   const hand = (value) => {
-    rmSync(path.join(drop, FEEDBACK_RECEIPT), { force: true });
-    writeFileSync(path.join(drop, FEEDBACK_DROP), JSON.stringify({ run: 'launch', key: 'ENG-1', attempt, pr: 12, repository: 'github.com/acme/widgets', head: HEAD, at: (given += 1), ...value }));
+    writeFileSync(path.join(drop, FEEDBACK_DROP), JSON.stringify({ run: 'launch', key: 'ENG-1', attempt, pr: 12, repository: 'github.com/acme/widgets', head: HEAD, base: 'main', at: new Date((given += 1)).toISOString(), ...value }));
   };
   const takeIn = () => ingestFeedback({ project: fx.project, state: fx.state, run: 'launch', found: fx.run(), forge: fx.forge, env: fx.env, now: Date.now() });
   const file = recordPath(fx.state, 'acme/widgets', 12);
@@ -76,12 +75,13 @@ test('with the opt-in off, the gate records the titles and kinds alone: no sessi
   ]);
   assert.equal(record.head, HEAD);
   assert.equal(record.read_by, 'product-manager');
-  assert.doesNotMatch(readFileSync(fx.file, 'utf8'), /"human"/u, 'nothing names the Human');
+  // Only the gate's own receipt does, for who decides.
+  assert.doesNotMatch(JSON.stringify({ ...record, handed: null }), /"human"/u, 'nothing names the Human');
   for (const decidedBy of ['human', 'product-manager']) {
     assert.deepEqual(record.items.map((item) => itemState(item, item.answer, { decidedBy })), ['unanswered', 'unanswered', 'unanswered'], decidedBy);
   }
   assert.equal(existsSync(path.join(fx.drop, FEEDBACK_DROP)), false, 'the hand-over is taken');
-  assert.deepEqual(fx.receipt(), { taken: true, pr: 12, head: HEAD, items: 3, decided_by: 'human' });
+  assert.deepEqual(fx.receipt(), { taken: true, pr: 12, head: HEAD, base: 'main', items: 3, decided_by: 'human' });
 });
 
 test('the gate takes limited from the forge, never from the hand-over', (t) => {
@@ -117,15 +117,16 @@ test('with the opt-in on GitHub, each verdict is the product manager\'s, never t
   ]);
   // A confirmation at the head the item was found at is no re-check.
   assert.equal(items[1].rechecked, null);
-  assert.deepEqual(items.map((item) => itemState(item, item.answer, { decidedBy: 'product-manager' })), ['answered', 'not_rechecked', 'answered']);
+  assert.deepEqual(items.map((item) => itemState(item, item.answer, { decidedBy: 'product-manager', handed: true })), ['answered', 'not_rechecked', 'answered']);
   assert.deepEqual(items.map((item) => itemState(item, item.answer)), ['unanswered', 'unanswered', 'unanswered'], 'a hand-over\'s answer counts for nothing once the opt-in is off');
   // The Human answered the choice since: a later verdict leaves it.
   const record = fx.record();
   record.items[0].answer = { decision: 'drop', by: 'human', reason: 'not ours', issue: null, url: null, doc: null, date: '2026-12-01', at: '2026-12-01T00:00:00.000Z' };
   writeFileSync(fx.file, JSON.stringify(record));
-  fx.hand({ items: [pm('Export names no time zone', 'choice', { verdict: { decision: 'defer', reason: 'later' } })] });
+  fx.hand({ items: [pm('Export names no time zone', 'choice', { verdict: { decision: 'defer', reason: 'later' } }), pm('The file name could carry the date', 'minor')] });
   fx.takeIn();
   assert.deepEqual([fx.record().items[0].answer.by, fx.record().items[0].answer.decision], ['human', 'drop']);
+  assert.equal(fx.record().items[2].answer, null, 'a gap found again with no verdict takes none from the earlier hand-over');
 });
 
 test('with the opt-in, a re-check at a new head confirms a fix, and the pull request owes nothing', (t) => {
@@ -135,18 +136,20 @@ test('with the opt-in, a re-check at a new head confirms a fix, and the pull req
   const later = 'd'.repeat(40);
   const own = fx.forge.change;
   fx.forge.change = (ref, fields, options) => ({ ...own(ref, fields, options), headRefOid: later });
-  // A confirmation made on the earlier head, before the push, confirms nothing at the new one.
+  // A confirmation made on the earlier head, before the push, confirms nothing at the new one. A re-check comes with a
+  // whole read of the diff, one that found nothing new here.
   const rechecks = [{ id: 'PF1', outcome: 'confirmed' }];
-  fx.hand({ items: [], rechecks });
+  fx.hand({ none_found: true, rechecks });
   assert.deepEqual(fx.takeIn(), ['feedback ENG-1 refused: the head moved: the read is of aaaaaaa, and the forge shows #12 at ddddddd now, so run diff and read it again']);
   assert.equal(fx.record().items[0].rechecked, null);
-  fx.hand({ items: [], rechecks, head: later });
+  fx.hand({ none_found: true, rechecks, head: later });
   fx.takeIn();
   const [item] = fx.record().items;
   assert.deepEqual(item.rechecked, { status: 'confirmed', head: later, date: item.rechecked.date, by: 'product-manager', via: 'hand-over' });
-  assert.equal(itemState(item, item.answer, { decidedBy: 'product-manager', head: later }), 'answered');
-  // It counts for that head alone: not after a push, nor for a reader that names no head.
-  for (const head of ['e'.repeat(40), HEAD, undefined]) assert.equal(itemState(item, item.answer, { decidedBy: 'product-manager', head }), 'not_rechecked', head);
+  assert.equal(itemState(item, item.answer, { decidedBy: 'product-manager', handed: true }), 'answered');
+  // All of it counts for that head and base alone: not after a push, nor on another base branch.
+  assert.deepEqual([{ head: later, base: 'main' }, { head: 'e'.repeat(40), base: 'main' }, { head: later, base: 'release' }].map((pr) => handedStands(fx.record(), pr)), [true, false, false]);
+  assert.equal(itemState(item, item.answer, { decidedBy: 'product-manager' }), 'unanswered');
   assert.equal(itemState(item, item.answer), 'unanswered');
 });
 
@@ -160,6 +163,11 @@ test('the gate refuses a hand-over of another pull request, attempt, or shape, a
     [{ url: 'https://github.com/other/widgets/pull/12' }, {}, /is not in github\.com\/acme\/widgets/u],
     [{ headRefOid: 'c'.repeat(40) }, {}, /the head moved: the read is of aaaaaaa, and the forge shows #12 at ccccccc now/u],
     [{ headRefOid: 'c'.repeat(40) }, { items: undefined, none_found: true }, /the head moved/u],
+    // Retargeted since the read: the same head shows another diff.
+    [{ baseRefName: 'release' }, {}, /the base branch changed: the read is against main, and the forge shows #12 against release now/u],
+    [{}, { base: undefined }, /names no base branch its read is of/u],
+    [{}, { at: undefined }, /names no time/u],
+    [{}, { items: [], rechecks: [{ id: 'PF1', outcome: 'confirmed' }] }, /a read lists what it found, or says none_found/u],
     // Another repository's pull request may share the number and the head, as a fork's does.
     [{}, { repository: 'github.com/other/widgets' }, /the read is of a pull request of another repository than the run's, github\.com\/acme\/widgets/u],
     [{}, { repository: undefined }, /names no repository its read is of/u],
@@ -211,11 +219,14 @@ test('a receipt that cannot be written keeps the hand-over, says so once, and a 
   view.headRefOid = 'd'.repeat(40);
   const before = fx.forge.calls.length;
   assert.deepEqual(fx.takeIn(), [], 'the folder still stands, said once per attempt');
+  // A receipt of this hand-over that is not whole ends nothing either: the gate writes its own over it.
   rmSync(receipt, { recursive: true });
+  const { hand_over: id } = fx.record().handed.receipt;
+  writeFileSync(receipt, JSON.stringify({ taken: true, hand_over: id }));
   assert.deepEqual(fx.takeIn(), ['feedback ENG-1 #12 recorded 1 item at aaaaaaa, decided by product-manager']);
   assert.deepEqual(fx.record(), record, 'nothing is recorded again');
   assert.equal(fx.forge.calls.length, before, 'no forge read');
-  assert.deepEqual(fx.receipt(), { taken: true, pr: 12, head: HEAD, items: 1, decided_by: 'product-manager' });
+  assert.deepEqual(fx.receipt(), { taken: true, pr: 12, head: HEAD, base: 'main', items: 1, decided_by: 'product-manager' });
   assert.equal(existsSync(path.join(fx.drop, FEEDBACK_DROP)), false);
 });
 

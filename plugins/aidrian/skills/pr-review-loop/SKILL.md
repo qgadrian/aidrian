@@ -18,7 +18,7 @@ and `product_sensitive` docs when a comment touches what users see, money, or da
   Follow it whole: its § A ready pull request says when one stops after step 3's triage.
 - The Human asks for a bot review: run `aidrian pr request <n>` at once (`references/review-plan.md`).
 - Alone on a draft, before step 1: the `pr-product-feedback` skill's `references/in-a-flow.md` § After the draft opens.
-  It runs that skill only on `not_run`: step 7's ready step owns the re-check.
+  It runs that skill only on `not_run` or `stale_read`: step 7's ready step re-checks.
 
 ## 1. Run the review plan
 

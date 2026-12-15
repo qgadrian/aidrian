@@ -1,5 +1,5 @@
-// What a Claude Code agent's definition says: the values config.json overrides (agentOverrides), what the start line names
-// for the caller's Agent calls (agentCallValues), and the effort a subagent runs at, as its start can tell it, for the `Agent-Effort:` hint the SubagentStart hook
+// What a Claude Code agent's definition says: the values config.json overrides (agentOverrides), and the effort a subagent
+// runs at, as its start can tell it, for the `Agent-Effort:` hint the SubagentStart hook
 // gives it (scripts/hook-session-start.mjs effortLine). The hint only saves a commit's first try: the attribution rule
 // (lib/rules/attribution.mjs) reads the effort from the subagent's own transcript at commit time, and stays the authority.
 
@@ -127,82 +127,15 @@ function listed(folder) {
   return names.filter((name) => name.endsWith('.md')).sort();
 }
 
-// Whether the Agent tool takes `field` under the environment `env`: a call passes no `model` while one is forced on every
-// subagent, and no `run_in_background` with background tasks off. The Agent hook and the start line both ask it, so the
-// hook adds nothing the line left out for that reason.
-export const agentCallTakes = (field, env) => !(
-  (field === 'model' && env.CLAUDE_CODE_SUBAGENT_MODEL_FORCE === '1')
-  || (field === 'run_in_background' && env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS === '1'));
-
-// The model and effort the project's config.json `models` gives this plugin's agent `name`, each only when a call takes it
-// (agentCallTakes) and it differs from the one in the agent's own file: the rest already applies, so a call needs none of
-// it. A file it cannot read differs.
-export function agentOverrides(models, name, env) {
+// The model and effort the project's config.json `models` gives this plugin's agent `name`, each only when it differs from
+// the one in the agent's own file: the rest already applies, so a call needs none of it. A file it cannot read differs.
+// No model while CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1, under which a call passes none. The Agent hook and the start line
+// both read it, so the hook adds nothing to a main session's call that the line left out.
+export function agentOverrides(models, name, env = {}) {
   const chosen = Object.hasOwn(models.claude.agents, name) ? Object.entries(models.claude.agents[name]) : [];
   const text = chosen.length ? definitionOf(`${PREFIX}${name}`, []) ?? '' : '';
-  return Object.fromEntries(chosen.filter(([field, value]) => agentCallTakes(field, env) && frontmatterValue(text, field) !== value));
-}
-
-// Built-in agents with no Agent tool, which no file defines. 625 runs of Explore, claude-code-guide, and web-fetch in
-// local transcripts made no Agent call; Plan, of which none was seen, is documented with Explore's tools.
-const NO_DISPATCH = new Set(['Explore', 'Plan', 'claude-code-guide', 'web-fetch']);
-
-// The names in the tool list `key` of the frontmatter `block`, each without its specifier: `Agent(worker)` names the whole
-// tool, in `disallowedTools` too (code.claude.com/docs/en/sub-agents, Available tools). The list is on the key's line or
-// a YAML list below it; an empty set is no list, while `[]` is one. Read once, left to right: a YAML quote opens only at
-// an entry's start, a comment runs to the line's end, a parenthesis inside another nests, and an entry ends at a comma or
-// a blank outside every parenthesis, or at its line's end, so one left open takes no later line.
-function toolNames(block, key) {
-  const lines = block.split(/\r?\n/u);
-  const at = lines.findIndex((line) => line.startsWith(`${key}:`));
-  if (at < 0) return new Set();
-  const next = lines.findIndex((line, index) => index > at && /^[^\s#-]/u.test(line));
-  const text = lines.slice(at, next < 0 ? undefined : next).join('\n').slice(key.length + 1);
-  const names = new Set();
-  let [name, depth, quote] = ['', 0, null];
-  for (let i = 0; i < text.length; i += 1) {
-    const char = text[i];
-    if (quote === '"' && char === '\\') i += 1;
-    else if (quote === '\'' && char === quote && text[i + 1] === quote) i += 1;
-    else if (char === quote) quote = null;
-    else if (!quote && !depth && name === '' && (char === '"' || char === '\'')) quote = char;
-    else if (!quote && char === '#' && /^\s?$/u.test(text[i - 1] ?? '')) while (i + 1 < text.length && text[i + 1] !== '\n') i += 1;
-    else if (char === '(') depth += 1;
-    else if (char === ')') depth = Math.max(0, depth - 1);
-    else if ((char === '\n' && !quote) || (!depth && /[\s,[\]]/u.test(char))) {
-      names.add(char === '[' ? char : name);
-      [name, depth] = ['', 0];
-    } else if (!depth) name += char;
-  }
-  names.add(name).delete('');
-  return names;
-}
-
-// Whether an agent of the type `type` has the Agent tool, or its older name Task, as its definition's `tools` and
-// `disallowedTools` say. The main session, and an agent no file here defines, count as having it.
-function canDispatch(type, folders) {
-  if (!type) return true;
-  const text = definitionOf(type, type.startsWith(PREFIX) ? [] : folders());
-  if (text === null) return !NO_DISPATCH.has(type);
-  const block = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u.exec(text)?.[1] ?? '';
-  const holdsAgent = (names) => names.has('Agent') || names.has('Task');
-  const tools = toolNames(block, 'tools');
-  return !holdsAgent(toolNames(block, 'disallowedTools')) && (tools.size === 0 || holdsAgent(tools));
-}
-
-// What the Agent hook would add to the calls of the session or subagent that starts with the payload `input`, of the fields
-// its Agent tool takes (docs/providers/claude-code.md#models-and-effort): { agents, foreground }, `agents` as
-// [name, { model, effort }] and `foreground` whether a subagent's calls take `run_in_background: false`; null when the
-// caller has no Agent tool, or the hook adds nothing and no earlier line may have named values (`again`). `folders()` gives
-// a project agent's folders, asked only for one.
-// `run_in_background` only with fork mode off (CLAUDE_CODE_FORK_SUBAGENT=0): with it on, the host drops the field from the
-// call, so the hook's rewrite of it is no change.
-export function agentCallValues({ input, env, folders, models, subagent, again = false }) {
-  const foreground = subagent && env.CLAUDE_CODE_FORK_SUBAGENT === '0' && agentCallTakes('run_in_background', env);
-  const agents = Object.keys(models.claude.agents).map((name) => [name, agentOverrides(models, name, env)])
-    .filter(([, values]) => Object.keys(values).length);
-  const type = typeof input?.agent_type === 'string' ? input.agent_type : '';
-  return (foreground || agents.length || again) && canDispatch(type, folders) ? { agents, foreground } : null;
+  const forced = env.CLAUDE_CODE_SUBAGENT_MODEL_FORCE === '1';
+  return Object.fromEntries(chosen.filter(([field, value]) => !(forced && field === 'model') && frontmatterValue(text, field) !== value));
 }
 
 // The effort the subagent of the SubagentStart payload `input` runs at, one of `efforts`, or null, the first of:
@@ -219,7 +152,7 @@ export function subagentEffort({ input, folders = [], efforts, models, override 
   if (AUTOMATIC.has(override)) return null;
   if (efforts.includes(override)) return override;
   const type = typeof input?.agent_type === 'string' ? input.agent_type : '';
-  const configured = type.startsWith(PREFIX) && models ? agentOverrides(models, type.slice(PREFIX.length), {}).effort : undefined;
+  const configured = type.startsWith(PREFIX) && models ? agentOverrides(models, type.slice(PREFIX.length)).effort : undefined;
   if (efforts.includes(configured)) return configured;
   const text = type ? definitionOf(type, folders) : null;
   const declared = text === null ? null : frontmatterValue(text, 'effort');

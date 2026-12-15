@@ -89,31 +89,21 @@ real hook, not with a live plugin install.
 
 A hook adds the project's `models.claude` choice to each Agent tool call that leaves it out.
 [config.md](../config.md#models) has the keys. It adds no value the agent's own file already sets.
-A changed model or effort reaches the sessions and subagents that start after the change. An open one keeps passing what
-its start line, below, named, which the hook takes for the call's own choice. A main session does so until it compacts
-or is resumed: the host then runs the start hook again, which prints the whole list from the config as it is, or, with no
-value left to set, a line that says to drop the earlier ones. A subagent does so until it ends, since its start payload
-does not say whether it starts or goes on.
 
 Auto mode refuses a call a hook changed after its review, "a hook changed this call's input after auto mode reviewed
-it", and the session sends it again with the values. So the [start line](../hooks.md#start-lines) `Agent calls:` names
-the values that differ from the agent's file, for the main session and for a subagent with the Agent tool, and the hook
-is the fallback. In local transcripts of the three weeks to 2026-12-15, auto mode refused 150 calls the hook had
-changed, and none of over 280 that a main session sent with both a model and an effort.
+it", and the session sends it again with the values. So the main session's [start line](../hooks.md#start-lines)
+`Agent calls:` names the values that differ from the agent's file, and the hook is the fallback. In local transcripts of
+the three weeks to 2026-12-15, auto mode refused 150 calls the hook had changed, 144 of a main session and 6 of a
+subagent, and none of over 280 that a main session sent with both a model and an effort.
+A subagent hears no such line: the hook still fills in its call, so auto mode may ask for it twice.
 
-- The line and the hook name only what the Agent tool takes: `model` and `effort`
-  ([its input](https://code.claude.com/docs/en/agent-sdk/typescript)), and no `model` while
-  `CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1`, under which a call cannot pass one.
-- Neither sets `run_in_background: false` with `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`, which removes the field. The line
-  asks a subagent for it only with `CLAUDE_CODE_FORK_SUBAGENT=0`. With fork mode on, the host drops the field: each of
-  the 150 refusals quotes the changed call, and none of them holds it, whatever the call or the hook had set.
-  So there the hook's rewrite of it alone changes no reviewed call.
-- A subagent has the Agent tool unless its definition's `tools` or `disallowedTools` leaves it out, an `Agent(<type>)`
-  entry in the second included, or it is a built-in one such as Explore. One at the host's
-  nesting limit, which no payload tells, gets a line it cannot use.
-- Not verified: the line in a live session, a session with fork mode off, and `claude -p`, where a subagent's call may
-  still keep `run_in_background` with fork mode on, so the hook's rewrite may meet a refusal there.
-
+- A changed model or effort reaches the sessions started after the change. An open one keeps passing what its start line
+  named, which the hook takes for the call's own choice, until it compacts or is resumed: the host then runs the start
+  hook again, which prints the whole list from the config as it is, or, with no value left to set, a line that says to
+  drop the earlier ones.
+- Neither the line nor the hook names a `model` while `CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1`, under which a call cannot
+  pass one.
+- Not verified: the line in a live session.
 - The Agent tool takes only the four `claude` model names in config.md, never a full model id or `inherit`.
 - A model or effort the dispatching agent passes for one call still wins.
 - Another hook in the project that rewrites Agent calls may override the choice.

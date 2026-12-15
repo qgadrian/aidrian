@@ -3,10 +3,10 @@
 // plain, one-decision questions), in Claude Code a line that settles the pull request footer its attribution instructions
 // ask for (footerLine), a line when another copy of the plugin's `aidrian` comes first on PATH (commandsLine), for a
 // subagent on a host that moves a long foreground command to the background, how long one may run and how to wait for it
-// (lib/wait-advice.mjs longCommandLine), for every subagent, where its logs go (logsLine), on a host that declares them,
-// the values the Agent hook would add to its Agent calls (lib/agent-models.mjs agentCallLine), which the main session
-// hears too, and, while config.json `attribution.commit` lists effort, the `Agent-Effort:` trailer its commits carry (effortLine), and, for
-// the main session only, a format line for chat replies, a handoff line while config.json `session.handoff.mode` is
+// (lib/wait-advice.mjs longCommandLine), for every subagent, where its logs go (logsLine), and, while config.json `attribution.commit` lists effort, the `Agent-Effort:`
+// trailer its commits carry (effortLine), and, for
+// the main session only, a format line for chat replies, on a host that declares them, the values the Agent hook would add
+// to its Agent calls (lib/agent-models.mjs agentCallLine), a handoff line while config.json `session.handoff.mode` is
 // "auto" (handoffLine), at most one `Handoff terminal:` line while this machine runs the background handoff route
 // (lib/shell-init.mjs terminalLine): first, when a shell startup file holds a block of the shell function that lets the
 // terminal follow a handoff that differs from the current one; else, for an attended session that function did not
@@ -97,7 +97,7 @@ export async function handle(input) {
   const lines = `${line}\n${names}\n${voiceLine(human)}${footer ? `\n${footer}` : ''}${commands ? `\n${commands}` : ''}${tokenLine ? `\n${tokenLine}` : ''}`;
 
   if (subagent) {
-    const additionalContext = [lines, longCommandLine(detectHost({ input })), logsLine(), callLine(input, project, config, true), effortLine(input, project, config)].filter(Boolean).join('\n');
+    const additionalContext = [lines, longCommandLine(detectHost({ input })), logsLine(), effortLine(input, project, config)].filter(Boolean).join('\n');
     print(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SubagentStart', additionalContext } }));
   } else {
     await mainSessionOutput(input, project, { lines, config, buckets });
@@ -113,12 +113,6 @@ function logsLine() {
     '`<state>`, never to a shared name another agent may overwrite.';
 }
 
-// The values this session's or subagent's Agent calls should carry (lib/agent-models.mjs agentCallLine), or null. A
-// subagent's start payload does not say whether it starts or goes on, so only a main session's earlier values are dropped.
-function callLine(input, project, config, subagent) {
-  return agentCallLine(detectHost({ input }), { input, env: process.env, checkouts: () => agentCheckouts(project), models: config.models, subagent, again: !subagent && STARTS_AGAIN.has(input.source) });
-}
-
 // Prints the main session's lines once: `lines`, the format line, then the lines below. An error stops the lines that
 // follow it, and those before it still print, as when each printed on its own. After a clear that delivers a
 // continuation, they print as one JSON object, with the banner.
@@ -126,11 +120,11 @@ async function mainSessionOutput(input, project, { lines, config, buckets }) {
   const out = [`${lines}\n${FORMAT}`];
   let delivery = null;
   try {
-    const calls = callLine(input, project, config, false);
+    const host = detectHost({ input });
+    const calls = agentCallLine(host, { env: process.env, models: config.models, again: STARTS_AGAIN.has(input.source) });
     if (calls) out.push(calls);
     const handoff = handoffLine(config);
     if (handoff) out.push(handoff);
-    const host = detectHost({ input });
     const terminal = terminalLine({ host, background: project.localHandoffBackground, handoff: config.session.handoff, env: process.env, human: JSON.stringify(config.names.human) });
     if (typeof terminal === 'string') out.push(terminal);
     const floor = versionFloorProblem(config);

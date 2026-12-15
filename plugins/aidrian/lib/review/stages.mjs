@@ -344,13 +344,18 @@ function overruleCommand({ n, head, repoArg = '' }, flow, id) {
 // evidence: an approver's review when the invariant names approvers and both switches are on, the Human's
 // acceptance, and, for a flow a visual reviewer judges with no capture of this head, the capture's own status line.
 // `commands` holds only `aidrian pr signoff` commands, for the Human's shell once `--check` passes; `notes` holds
-// the rest: the fix to make, the approval to ask for, the capture's status.
+// the rest: the fix to make, the approval to ask for, the capture's status. A violated or disputed entry's `verdicts`
+// holds what each reviewer wrote. That text is untrusted, so it stays in those fields, as a finding's does in its own,
+// and never enters a note, which the session follows.
 function nextSteps(s, flow, status) {
-  const { n, head, repoArg = '', passes, visualEntries, manifest, isVisual, approvalPath, rejectedVerdicts, settle } = s;
+  const { n, head, repoArg = '', passes, visualEntries, manifest, isVisual, approvalPath, rejectedVerdicts, violatedVerdicts, settle } = s;
   const judged = settle?.on && flow.id !== HARNESS_FLOW;
-  const violated = status.open.map((id) => (status.disputed.includes(id)
-    ? { invariant: id, state: 'disputed', commands: [overruleCommand(s, flow, id)], notes: [], ...(judged ? { settle: `aidrian pr settle ${n} --flow ${flow.id} --overrule ${id} --head ${head} --judge <agent> --reason "<why>"${repoArg}` } : {}) }
-    : { invariant: id, state: 'violated', commands: [], notes: ['fix the code'] }));
+  const violated = status.open.map((id) => {
+    const verdicts = violatedVerdicts(flow.id, id);
+    const missing = verdicts.filter((each) => each.reason === null).map((each) => `the reason is missing: the record holds none for the violated verdict of ${each.reviewer}, which still blocks. Check the invariant against the change yourself`);
+    if (!status.disputed.includes(id)) return { invariant: id, state: 'violated', verdicts, commands: [], notes: ['fix the code', ...missing] };
+    return { invariant: id, state: 'disputed', verdicts, commands: [overruleCommand(s, flow, id)], notes: missing, ...(judged ? { settle: `aidrian pr settle ${n} --flow ${flow.id} --overrule ${id} --head ${head} --judge <agent> --reason "<why>"${repoArg}` } : {}) };
+  });
   const visualFlow = visualEntries.length > 0 && passes.some((pass) => isVisual(pass) && (pass.flows ?? []).includes(flow.id));
   const capture = visualFlow && captureKeys(manifest).size === 0
     ? (manifest ? `the visual capture of ${head.slice(0, 7)} is ${manifest.status}${manifest.reason ? `: ${manifest.reason}` : ''}` : `no visual capture of ${head.slice(0, 7)} ran`)

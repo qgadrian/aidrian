@@ -21,7 +21,8 @@ import { RECEIPT_MARKER, REQUEST_COMMENT, REQUEST_TEXT } from './request-text.mj
 import { offeredCarried, settledBrief, settledEntries, splitRuled } from './settled.mjs';
 
 // The schema Codex is held to strictly, with --output-schema. A project's exec reviewer prints the same shape, and
-// cleanOutput lets it leave out `id`, `already_ruled`, `security`, and `body`, and keeps no other key.
+// cleanOutput lets it leave out a finding's `id`, `already_ruled`, `security`, and `body`, and keeps no other key of it. A
+// `violated` verdict that lacks its `reason` or `evidence` is kept, and the step says the reason is missing.
 export const FINDINGS_SCHEMA = Object.freeze({
   type: 'object',
   additionalProperties: false,
@@ -58,12 +59,14 @@ export const FINDINGS_SCHEMA = Object.freeze({
       items: {
         type: 'object',
         additionalProperties: false,
-        required: ['flow', 'invariant', 'verdict', 'evidence'],
+        required: ['flow', 'invariant', 'verdict', 'evidence', 'reason'],
         properties: {
           flow: { type: 'string' },
           invariant: { type: 'string' },
           verdict: { type: 'string', enum: ['holds', 'violated', 'not_affected', 'cannot_verify'] },
           evidence: { type: 'string' },
+          // What breaks the rule, on a violated verdict; may be empty on any other.
+          reason: { type: 'string' },
         },
       },
     },
@@ -179,9 +182,11 @@ export function cleanOutput(raw) {
     if (finding.already_ruled !== undefined) dropped.push(`findings[${i}].already_ruled is not a string: kept as a new finding`);
     return [kept];
   });
+  // A violated verdict is kept whatever its reason or evidence: dropped, it would leave its invariant merely unverified,
+  // which a judge or the Human may accept.
   const verdicts = (Array.isArray(raw.verdicts) ? raw.verdicts : []).filter((verdict, i) => {
     const ok = isObject(verdict) && typeof verdict.flow === 'string' && typeof verdict.invariant === 'string' &&
-      ['holds', 'violated', 'not_affected', 'cannot_verify'].includes(verdict.verdict) && typeof verdict.evidence === 'string';
+      (verdict.verdict === 'violated' || (['holds', 'not_affected', 'cannot_verify'].includes(verdict.verdict) && typeof verdict.evidence === 'string'));
     if (!ok) dropped.push(`verdicts[${i}] is malformed`);
     return ok;
   });
@@ -195,7 +200,7 @@ export const ID_BRIEF = 'A `priorFindings` entry with an `id` is a finding this 
 
 // What a flow verdict means, whatever the wording of the invariant's question: a reviewer must not map yes or no to a
 // verdict, because a question phrased so that yes is the breach would invert holds and violated.
-export const VERDICT_MEANING = 'A verdict says whether the change keeps the rule, not how the question is worded: holds means the change keeps the rule (its `source`, or the invariant), violated means the change breaks it, whichever answer, yes or no, the question would take. The `evidence` of holds or not_affected is exactly one of `path:line` at the head, `test:<name>`, or `capture:<key>`, with nothing else in the field: prose there counts as cannot_verify. Put the explanation in `reason`.';
+export const VERDICT_MEANING = 'A verdict says whether the change keeps the rule, not how the question is worded: holds means the change keeps the rule (its `source`, or the invariant), violated means the change breaks it, whichever answer, yes or no, the question would take. The `evidence` of holds or not_affected is exactly one of `path:line` at the head, `test:<name>`, or `capture:<key>`, with nothing else in the field: prose there counts as cannot_verify. Put the explanation in `reason`. A violated verdict always has one: say what in the change breaks the rule and how, and cite the place in `evidence`. On any other verdict with nothing to explain, set `reason` to an empty string.';
 
 // How a pass that reviews only the change since an earlier head judges its flows: from the merge base.
 export function flowBaseBrief(input) {

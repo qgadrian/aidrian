@@ -794,7 +794,7 @@ test('the Human accepts an unverified invariant on outside evidence for one head
   recordPass(r.project, { pr: 7, repo: 'o/r', pass: first.dispatch[0].pass, head: first.head, reviewer: 'code-reviewer', findings: 0, fixed: 0, verdictsText: JSON.stringify([
     { flow: 'look', invariant: 'matches-design', verdict: 'cannot_verify', evidence: 'no app runs' },
     { flow: 'look', invariant: 'keeps-copy', verdict: 'holds', evidence: 'src/ui/a.js:1' },
-    { flow: 'pay', invariant: 'cap', verdict: 'violated', evidence: 'src/ui/a.js:1' },
+    { flow: 'pay', invariant: 'cap', verdict: 'violated', evidence: 'src/ui/a.js:1', reason: 'A refund can pass the charge.' },
   ]) });
   const blocked = await r.step({ exec: clean });
   assert.deepEqual(blocked.flows.map((flow) => [flow.flow, flow.violated, flow.unverified]), [['look', [], ['matches-design']], ['pay', ['cap'], []]]);
@@ -877,7 +877,7 @@ test('a reviewer citing an ingested capture closes an unverified invariant on th
   assert.equal(pass.agent, 'designer');
   assert.equal(pass.visual.status, 'unavailable', 'the tool did not capture the head');
   assert.deepEqual(pass.visual.captures.map((capture) => [capture.key, capture.ingested, capture.source?.origin]), [[key, true, 'e2e-runner run 12']]);
-  const cite = (evidence, verdict = 'holds') => recordPass(r.project, { pr: 7, repo: 'o/r', pass: pass.pass, head, reviewer: 'designer', findingsText: '[]', verdictsText: JSON.stringify([{ flow: 'look', invariant: 'matches-design', verdict, evidence }]) });
+  const cite = (evidence, verdict = 'holds') => recordPass(r.project, { pr: 7, repo: 'o/r', pass: pass.pass, head, reviewer: 'designer', findingsText: '[]', verdictsText: JSON.stringify([{ flow: 'look', invariant: 'matches-design', verdict, evidence, reason: 'as the capture shows' }]) });
   cite('capture:nope');
   assert.deepEqual((await r.step({ exec: clean })).flows.map((flow) => [flow.flow, flow.unverified]), [['look', ['matches-design']]], 'a key never ingested is no evidence');
   cite(`capture:${elsewhere}`);
@@ -1079,13 +1079,13 @@ test('fix_required names the next step of every open invariant: the fix, the app
   const first = await r.step({ exec: clean, captureSpawn });
   assert.equal(first.dispatch[0].agent, 'designer');
   recordPass(r.project, { pr: 7, repo: 'o/r', pass: first.dispatch[0].pass, head: first.head, reviewer: 'designer', findingsText: '[]', verdictsText: JSON.stringify([
-    { flow: 'ui', invariant: 'no-crash', verdict: 'violated', evidence: 'src/components/Button.tsx:1' },
+    { flow: 'ui', invariant: 'no-crash', verdict: 'violated', evidence: 'src/components/Button.tsx:1', reason: 'The button throws with no label.' },
     { flow: 'ui', invariant: 'fit', verdict: 'cannot_verify', evidence: 'no capture of the head' },
   ]) });
   const blocked = await r.step({ exec: clean, captureSpawn });
   assert.equal(blocked.status, 'fix_required');
   assert.deepEqual(blocked.flows[0].next, [
-    { invariant: 'no-crash', state: 'violated', commands: [], notes: ['fix the code'] },
+    { invariant: 'no-crash', state: 'violated', verdicts: [{ reviewer: 'designer', reason: 'The button throws with no label.', evidence: 'src/components/Button.tsx:1' }], commands: [], notes: ['fix the code'] },
     unverifiedNext('ui', 'fit', first.head, [
       `ask for an approving review of ${first.head} by amy-designer or bo-design, whose body holds the line: aidrian-approve: ui/fit`,
       `the visual capture of ${first.head.slice(0, 7)} is unavailable: playwright is not installed: run npm i -D playwright`,

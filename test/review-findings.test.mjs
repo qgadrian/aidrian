@@ -168,6 +168,14 @@ test('FINDINGS_SCHEMA requires already_ruled on every finding', () => {
   assert.ok(item.required.includes('already_ruled'));
 });
 
+test('a verdict has a reason, and the prompt asks for one with violated', () => {
+  const item = FINDINGS_SCHEMA.properties.verdicts.items;
+  assert.deepEqual(item.properties.reason, { type: 'string' });
+  assert.ok(item.required.includes('reason'));
+  const prompt = reviewPrompt({ base: 'b', head: 'h', files: null, flows: [{ id: 'f', invariants: [{ id: 'i', text: 'Does it hold?' }] }], priorFindings: [] });
+  assert.match(prompt, /Put the explanation in `reason`\. A violated verdict always has one: say what in the change breaks the rule/u);
+});
+
 test('settledEntries: accepted prior findings that no longer block, with file and severity, then acceptedResiduals by text', () => {
   const input = {
     priorFindings: [

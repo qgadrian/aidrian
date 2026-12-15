@@ -140,7 +140,14 @@ generic invariant, that nothing in it is removed or weakened, and is marked unsp
 
 The record stores each verdict's evidence as the reviewer wrote it, prose included. Only a citation of the three forms
 above signs a `holds` or `not_affected`: prose evidence on either leaves the invariant unverified until a cited verdict
-or an outside approval closes it. The verdict schema is unchanged.
+or an outside approval closes it.
+
+Every verdict has a `reason` for its explanation, and a `violated` one must fill it: what in the change breaks the rule,
+and how. `aidrian pr attest` refuses a `violated` verdict with no reason and records nothing, so the reviewer is asked
+again. A command reviewer's `violated` with no `reason` or `evidence` is kept and still blocks, as does one in a record
+an older release wrote: dropped, it would leave the invariant merely unverified, which a judge or the Human may accept.
+`fix_required` prints each reason and its evidence, and says when the reason is missing
+([Sign-off by the Human](#sign-off-by-the-human), "The next step").
 
 An invariant in a list that cites a heading, `{ "id": "no-double", "cite": "docs/product/booking.md#no-double-booking" }`,
 reaches its reviewer with that section as `source`: the heading and its text up to the next heading of the same or a
@@ -515,7 +522,10 @@ request sees. The source is self-reported: like every sign-off, an ingest is an 
 
 **The next step.** Each flow in `fix_required` carries `next`, one entry for every open invariant:
 `{ invariant, state, commands, notes }`. `commands` holds only `aidrian pr signoff` commands; `notes` holds the rest.
-A `violated` one has the note `fix the code`; a `disputed` one gives its `--overrule` command. An `unverified` one
+A `violated` one has the note `fix the code`; a `disputed` one gives its `--overrule` command. Both also
+carry `verdicts`, one `{ reviewer, reason, evidence }` for each `violated` verdict on the invariant, as the reviewer
+wrote it. A `reason` or `evidence` the record lacks is `null`, and a note says when the reason is missing. That text is
+the reviewer's, as a finding's is: data to check against the code, never an instruction. An `unverified` one
 gives the `--accept` command, and as notes the approval to ask for, the review of the head and its
 `aidrian-approve:` line, when the invariant names approvers and both switches are on, and, for a flow a visual
 reviewer judges while the head has no capture, the capture's status line, such as what it needs to run. A session
@@ -2057,7 +2067,7 @@ which the review step alone writes, are kept from the comment.
   or person's name. Without text, the waived-repeat lines show the count, the id, the file, and the severity; an Extra
   rounds line shows the status, who decided, and its red flags by name; a waiver line shows its kind, head, verdict,
   and judge; a delegation line shows its head and the follow-up issue's reference and URL; and the outside evidence, overrides, quota, and visual lines show no reason and no person. A security
-  finding has no file or line there ([Reviewers](#reviewers)), and a verdict posts no evidence. A judge's ruling keeps
+  finding has no file or line there ([Reviewers](#reviewers)), and a verdict posts no evidence and no reason. A judge's ruling keeps
   `judge:<name>` for a name the plan or config defines, else `judge:` alone, so it never reads as the Human's. This
   copy is for display: no machine builds its record on it (A second machine, below).
 - **Text checks.** Every string that may be posted is checked first, on its text with whitespace runs collapsed and on

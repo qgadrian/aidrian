@@ -463,10 +463,8 @@ export async function runSignoff(args, project, config = null, { forge, by: rule
     const other = otherRecordRepo(record.state, repo);
     if (other) throw new Error(otherRecordMessage(pr, other, repo, '--last reads'));
     const { flow, head } = lastSignoff(record.state, { pr, repo, head: current });
-    // The choice reads the record once, and recordSignoff reads it again and re-runs the long form's refusals before it
-    // writes. A record written between the two reads is checked by those refusals, not by lastSignoff's: deciding and
-    // writing on one read belongs with run.mjs, which #124 changes.
-    recordSignoff(project, { pr, repo, flow, head, storeHead: current, by, remote, reading, dryRun });
+    // recordSignoff reads the record again: one written between the two reads takes the same refusals before any write.
+    recordSignoff(project, { pr, repo, flow, head, storeHead: current, by, remote, reading, dryRun, check: (state) => lastSignoff(state, { pr, repo, head: current }) });
     return done(`${by}'s sign-off of flow ${flow} on ${head.slice(0, 7)}`, `recorded ${by}'s sign-off of flow ${flow} on ${head.slice(0, 7)}. Run \`aidrian pr review\` again.`);
   }
   const held = await holdToNamedBase(project, config, repo, namedBase(project, pr, repo, forge));

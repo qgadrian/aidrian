@@ -502,7 +502,7 @@ export function readLocalState(project, pr, repo) {
 const writtenFile = (project, pr, repo) => readFile(file(project, pr, repo), pr);
 
 // The record file each state a reader returned was read beside, or its writer last wrote (writeState): the file that
-// write reads again (writtenFile), as { revision, updatedAt, rounds, extensions } with the first round alone, or null
+// write reads again (writtenFile), as { revision, updatedAt, rounds, extensions, recordings } with the first round and each pass's id alone, or null
 // when there was none. Kept beside the state, never in it, so a write tells another command's write since then from its
 // own read (takeRecorded) by the same file it compares, whatever revision a posted copy or an old-name record gave the
 // state, and a step's running mark, which lowers the state's revision after it writes (step.mjs), stays its own.
@@ -511,7 +511,7 @@ function noteRead(state, record) {
   if (!isObject(state)) return state;
   const first = Array.isArray(record?.rounds) && isObject(record.rounds[0]) ? [structuredClone(record.rounds[0])] : [];
   const extensions = Array.isArray(record?.extensions) ? structuredClone(record.extensions) : [];
-  readFrom.set(state, record ? { revision: record.revision ?? 0, updatedAt: record.updatedAt ?? null, rounds: first, extensions } : null);
+  readFrom.set(state, record ? { revision: record.revision ?? 0, updatedAt: record.updatedAt ?? null, rounds: first, extensions, recordings: Object.fromEntries(Object.entries(state.passes ?? {}).map(([id, pass]) => [id, pass?.recording])) } : null);
   return state;
 }
 
@@ -639,7 +639,7 @@ function mergeSince(state, disk, removed, read, step) {
   state.pending = mergePending(disk.pending, state.pending);
   // Accepted residual: a pass is taken by its recorded time, so one an attest stamped before another command's write
   // the step then read, and saved after that read, is not taken, and the step's save can overwrite it.
-  const taken = keepRecorded(state, disk, gate.since, { lineage: true });
+  const taken = keepRecorded(state, disk, gate.since, { lineage: true, read: read?.recordings });
   if (changed) {
     state.extensions = structuredClone(Array.isArray(disk.extensions) ? disk.extensions : []);
     taken.push('extensions');

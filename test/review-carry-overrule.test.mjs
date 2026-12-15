@@ -42,7 +42,9 @@ test('an overrule carries over a push that touches nothing the flow covers, and 
   hashed.disputes.items[0].answers = 'e'.repeat(64);
   assert.equal(answersFor(hashed, hashed.disputes.items[0], true), false, 'a digest an earlier build saved answers nothing');
   overrule(first.head, 'Tester', { dryRun: true });
-  // An attest that lands between the command's read and its write, with the same words.
+  // An attest that lands between the command's read and its write, with the same words, in the very millisecond of the
+  // recording it replaces.
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse(hashed.passes[violator.pass].at) });
   let landed = false;
   const landing = Object.assign(new String('the caller locks'), { toString: () => {
     if (!landed) attest(violator);
@@ -50,6 +52,7 @@ test('an overrule carries over a push that touches nothing the flow covers, and 
     return 'the caller locks';
   } });
   assert.throws(() => overrule(first.head, 'Tester', { reason: landing }), stale, 'judged on the merged record');
+  t.mock.timers.reset();
   assert.equal(readLocalState(r.project, 7).overrulings, undefined, 'nothing is written');
   assert.throws(() => overrule(first.head, 'judge:critic'), stale, 'the same words recorded again need a fresh dispute');
   await r.step({ exec: engine('holds') });

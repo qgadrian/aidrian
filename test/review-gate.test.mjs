@@ -1,7 +1,8 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test, { after } from 'node:test';
@@ -11,6 +12,7 @@ import { awaitReview, runAwaitReview } from '../plugins/aidrian/lib/pr-await-rev
 import { projectAt, stateDir } from '../plugins/aidrian/lib/project.mjs';
 import { asksForReview, gateReview, lastSignoff, markerFor, OVERRIDE, readRecord, runSignoff, writeRecord } from '../plugins/aidrian/lib/review-gate.mjs';
 import { findingsTable, postedCopy } from '../plugins/aidrian/lib/review/publish.mjs';
+import { readHumanSignoffs } from '../plugins/aidrian/lib/review/signoff-store.mjs';
 import { emptyState, heldMessage, readLocalState, SUMMARY_MARKER, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 import { check } from '../plugins/aidrian/lib/rules/github/review-request.mjs';
 
@@ -351,6 +353,49 @@ test('the MCP hook holds the gate for the comment tools of a GitHub MCP server a
   }
   reviewed(project, 5);
   for (const [tool, number] of calls) assert.equal(hook(tool, { owner: 'acme', repo: 'notes', ...number, body: '@codex review' }).status, 0, tool);
+});
+
+test('aidrian pr signoff --last stores nothing when a verdict its ruling answered is recorded again between its two reads', async (t) => {
+  const { project, head } = repo(t, { version: 1, review: { record: 'local' } });
+  const recordFile = path.join(stateDir(project), 'reviews', 'pr-7-review-acme--notes.json');
+  const ruling = { flow: 'booking', invariant: 'cap', head, answers: ['a'.repeat(16)] };
+  const pass = (recording) => ({ a: { head, recording, verdicts: [{ flow: 'booking', invariant: 'cap', verdict: 'violated' }] } });
+  const seed = {
+    ...emptyState(7, 'acme/notes'), outcome: { status: 'human_required', head, at: 'x' }, signoffable: { head, flows: ['booking'] },
+    disputes: { head, items: [ruling] }, overrulings: [ruling], passes: pass('a'.repeat(16)),
+  };
+  writeLocalState(project, seed);
+  const { openSync: open } = fs;
+  const opening = (as) => {
+    fs.openSync = as;
+    syncBuiltinESMExports();
+  };
+  t.after(() => opening(open));
+  t.mock.method(console, 'log', () => {});
+  const { config } = loadConfig(project);
+  const forge = { change: () => ({ url: 'https://github.com/acme/notes/pull/7', headRefOid: head }) };
+  const last = (...args) => runSignoff(['7', '--last', '--repo', 'acme/notes', ...args], project, config, { forge });
+  // `land` runs just before read number `at` of the record file.
+  let reads = 0;
+  const landing = (at, land) => {
+    reads = 0;
+    opening((file, ...rest) => {
+      if (file === recordFile && (reads += 1) === at) land();
+      return open(file, ...rest);
+    });
+  };
+  landing(0);
+  assert.equal(await last('--check'), 0);
+  const each = reads / 2;
+  assert.ok(Number.isInteger(each) && each > 0, `the command reads the record twice: ${reads}`);
+  for (const args of [['--check'], []]) {
+    writeFileSync(recordFile, JSON.stringify(seed));
+    landing(each + 1, () => writeFileSync(recordFile, JSON.stringify({ ...seed, passes: pass('b'.repeat(16)) })));
+    await assert.rejects(last(...args), /flow booking has a disputed invariant/u);
+    assert.ok(reads > each, 'the second read saw it');
+    assert.equal(readHumanSignoffs({ repo: 'acme/notes', pr: 7 }).flows.booking, undefined);
+    assert.deepEqual(readLocalState(project, 7).signoffs, {});
+  }
 });
 
 test('aidrian pr signoff --last signs off the one flow the last review left waiting, and refuses the rest', async (t) => {

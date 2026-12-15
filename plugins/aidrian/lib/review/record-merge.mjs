@@ -144,21 +144,24 @@ function keepLatest(base, other, key, keys) {
 
 // The ids of the passes `other` recorded after `since`, the time of the write `base` was read from: each `base` lacks,
 // and each `base` holds recorded earlier, by their `at` (findings.mjs recordResult). A pass in the record `base` was read
-// from, which `base` dropped on purpose, is not one; nor is one with no `at`.
-function recordedPasses(base, other, since) {
+// from, which `base` dropped on purpose, is not one; nor is one with no `at`. Of two recorded at one time, the one in
+// `other` is later where `base` still holds the one it was read with (`read`, the `recording` ids by pass).
+function recordedPasses(base, other, since, read) {
   const ours = isObject(base?.passes) ? base.passes : {};
   return Object.entries(isObject(other?.passes) ? other.passes : {}).filter(([id, pass]) => {
     if (!isObject(pass) || typeof pass.at !== 'string') return false;
-    return isObject(ours[id]) ? pass.at > String(ours[id].at ?? '') : pass.at > String(since ?? '');
+    if (!isObject(ours[id])) return pass.at > String(since ?? '');
+    const { at, recording } = ours[id];
+    return pass.at > String(at ?? '') || (isObject(read) && pass.at === at && pass.recording !== recording && recording === read[id]);
   }).map(([id]) => id);
 }
 
 // Those passes (recordedPasses), from `other` into `base`; returns their ids. With `lineage`, the caller has told the
 // two copies of one review already, as a record read with no round yet and the write that opened its first.
-export function keepRecorded(base, other, since, { lineage = false } = {}) {
+export function keepRecorded(base, other, since, { lineage = false, read = null } = {}) {
   if (!isObject(base) || !isObject(other) || (!lineage && !sameReview(base, other))) return [];
   if (!isObject(base.passes)) base.passes = {};
-  const taken = recordedPasses(base, other, since);
+  const taken = recordedPasses(base, other, since, read);
   for (const id of taken) base.passes[id] = structuredClone(other.passes[id]);
   return taken;
 }

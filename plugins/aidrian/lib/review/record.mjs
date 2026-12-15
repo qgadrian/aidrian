@@ -98,7 +98,8 @@ function writePass(project, { pr, repo, pass, head, reviewer, findings, fixed, a
 // above 0, its own pass or another whose count a security twin raised (findings.mjs holdUnacceptable), notes the outcome
 // as `incomplete` on the head it covered, so both wait until the next step judges that head again.
 // Known limit: two attests at once after a finished review can write a stale `received` back over this, as a write
-// takes in another's passes, not its outcome (state.mjs takeRecorded).
+// takes in another's passes, not its outcome (state.mjs takeRecorded); nor does a sign-off's `check` (recordSignoff) judge
+// an attest that lands between it and that write.
 function reopenOutcome(state) {
   const outcome = isObject(state.outcome) ? state.outcome : null;
   if (!outcome || !FINISHED.has(outcome.status) || typeof outcome.head !== 'string') return;
@@ -117,10 +118,11 @@ function reopenOutcome(state) {
 // and a store it cannot write keeps the record unwritten as well. Only a session the Human attends can write the store.
 // The flow is one the last review on that head left to the Human (`signoffable`), or one in `floor`, the flows a merge
 // no Human asks for needs on that head by what the forge alone gives (merge-trust.mjs flowsFloor), so every sign-off such
-// a merge asks for can be given.
+// a merge asks for can be given. `check(state)`, when given, throws on a record the sign-off may not be written to.
 // With `dryRun`, every refusal runs and nothing is written: `aidrian pr signoff --check`.
-export function recordSignoff(project, { pr, repo, flow, head, storeHead = null, floor = [], by, remote = null, reading = undefined, dryRun = false }) {
+export function recordSignoff(project, { pr, repo, flow, head, storeHead = null, floor = [], by, remote = null, reading = undefined, dryRun = false, check = null }) {
   const state = current(project, pr, repo, remote, reading);
+  check?.(state);
   const asked = state.signoffable;
   const onHead = Boolean(asked) && sameCommit(asked.head, head);
   const floored = floor.includes(flow);

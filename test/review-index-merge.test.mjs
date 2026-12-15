@@ -201,6 +201,20 @@ test('a pass both writers hold: the one recorded last counts, and an open findin
   assert.equal(second.step.passes[PASS].open, 1);
 });
 
+test('a pass two writes recorded at one time: the file`s replaces the one this write read, never one it recorded or changed itself', () => {
+  const read = { ...stepping().step, passes: { [PASS]: { head: HEAD, at: AT, recording: 'read', open: 0 } } };
+  const merged = (ours, theirs) => {
+    const [state, disk] = [structuredClone(read), { ...structuredClone(read), revision: read.revision + 1 }];
+    Object.assign(state.passes[PASS], ours);
+    Object.assign(disk.passes[PASS], theirs);
+    const taken = takeRecorded(state, disk, { read: { ...snapshot(read), recordings: { [PASS]: 'read' } } });
+    return [taken, state.passes[PASS].recording, state.passes[PASS].open];
+  };
+  assert.deepEqual(merged({}, { recording: 'theirs', open: 1 }), [[PASS], 'theirs', 1]);
+  assert.deepEqual(merged({ recording: 'ours' }, { recording: 'theirs', open: 1 }), [[], 'ours', 0], 'this write recorded its own');
+  assert.deepEqual(merged({ open: 2 }, {}), [[], 'read', 2], 'nobody recorded it again');
+});
+
 // The local record a write's state was read from, as the readers note it (state.mjs noteRead): its revision, write time,
 // first round, and extension checks.
 const snapshot = (record) => ({ revision: record.revision, updatedAt: record.updatedAt, rounds: record.rounds.slice(0, 1), extensions: structuredClone(record.extensions ?? []) });

@@ -2721,9 +2721,11 @@ one a package, where a package whose tests were all filtered out (`[no tests to 
 pass, as a `-v` run whose tests were all skipped counts none; go lines that count nothing, `-v` or not, leave the
 counts to a later family, and with none, the run counts 0 passes; any other line with "N passed" or
 "N failed", as pytest's and Playwright's; rspec's and mix's "12 examples, 0 failures". A family that names passes and
-no failure counts 0 failures. Unless node's runner counted, whose fail count stands, a line that is only "N failed"
-above 0, as Playwright's own `1 failed` line, makes the run failed; a test named
-"lists 2 failed payments" never does. The counts read the last 64 KB of the output. When Claude Code keeps a stdout too
+no failure counts 0 failures. Whichever family counts, a failure that any runner's own summary line states makes the run
+failed, so one runner's clean summary hides no other's failure: a line of only "N failed" above 0, as Playwright's, alone
+or with pytest's other counts and time; a `Tests` line; cargo's `test result: FAILED`; go's `FAIL  <package>` line; and
+rspec's and mix's "12 examples, 2 failures". A test named "lists 2 failed payments", or a log line such as
+"worker: 3 failed", never does. The counts read the last 64 KB of the output. When Claude Code keeps a stdout too
 long for the payload in a file (`persistedOutputPath`), and sends only its head, the counts read the last 64 KB of that
 file, then the stderr. The file is read only when it is a regular file by `lstat`, never a symlink or a FIFO, in a
 `tool-results` folder whose real path is under the real path of Claude Code's projects folder (`CLAUDE_CONFIG_DIR`, else
@@ -2748,7 +2750,11 @@ Two checks read it:
   so a run with no count supports no stated one. An id of digits
   alone, as about one abbreviated id in 27 is, names a commit only after "at" or "commit", and only when git knows that
   commit; otherwise it is a number, such as "at 1234567 ms", and is not the commit the clause names. A clause that
-  names a commit git cannot read is not judged. A number after a word, as in "Node 22", is no count.
+  names a commit git cannot read is not judged. A pass count is "12/12", "12 passed", or "pass 12", or, in a clause with
+  none of these, a number right before "tests", as in "all 12 tests succeeded" or "passed (12 tests)"; "28 test files" is
+  none, nor is a number in a clause that also speaks of tests skipped, ignored, pending, todo, added, removed, or changed.
+  A number after a word, as in "Node 22", is no count. An accepted residual: a rarer wording, such as "twelve tests" or
+  "1,094 tests", states no count the check reads.
   Either of the row's trees may match, so a run made beside an untracked scratch file
   still proves the commit that leaves it out; the tracked files' tree alone does not count while an untracked code or
   test file sat beside the run, which it may have loaded and the commit lacks, and the deny names that file.

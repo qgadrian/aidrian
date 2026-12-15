@@ -165,9 +165,9 @@ export function testRuns(command, cwd, testing = {}) {
 //    `FAIL  <package>  0.01s` lines, one a package;
 // 5. any other line with "N passed" or "N failed", as pytest's `=== 12 passed in 0.5s ===` and Playwright's own lines;
 // 6. rspec's and mix's `12 examples, 0 failures`.
-// A family that names passes and no failure counts 0 failures. Unless node's runner counted, whose fail count stands, a
-// line that is only "N failed" above 0, as Playwright's standalone `  1 failed` line, makes the fail count
-// at least N. A test's name, such as `✔ lists 2 failed payments`, is never such a line.
+// A family that names passes and no failure counts 0 failures. Whichever family counts, the failures any runner's own
+// summary line states (statedFailures) are the least the fail count can be, so one runner's clean summary hides no
+// other's failure. A test's name, such as `✔ lists 2 failed payments`, or a log line is never such a line.
 const NODE_COUNTS = { pass: /^\s*(?:ℹ|#)\s*pass\s+(\d+)\s*$/gmu, fail: /^\s*(?:ℹ|#)\s*fail\s+(\d+)\s*$/gmu };
 const TASK_PREFIX = String.raw`(?:[\w@./-]+:\s*)*`;
 const TESTS_LINE = new RegExp(String.raw`^\s*${TASK_PREFIX}Tests:?\s+\d`, 'u');
@@ -182,7 +182,14 @@ const GO_PACKAGE = {
   pass: /^ok\s+\S+\s+(?:\d+(?:\.\d+)?s|\(cached\))(?!.*\[no tests to run\])/u,
   fail: /^FAIL\s+\S+\s+(?:\d+(?:\.\d+)?s|\(cached\)|\[(?:build|setup) failed\])/u,
 };
-const BARE_FAILED = /^\s*([1-9]\d*)\s+failed\s*$/gmu;
+// The whole-line shapes in which a runner states failures: a line of only "N failed", as Playwright's, with pytest's
+// other counts, time, and `===`; a `Tests` line; cargo's; and rspec's and mix's. Go's are GO_PACKAGE.fail.
+const FAILURE_LINES = [
+  /^[\s=]*([1-9]\d*)\s+failed(?:,\s+\d+\s+\w+)*(?:\s+in\s+\d.*)?[\s=]*$/u,
+  new RegExp(String.raw`^\s*${TASK_PREFIX}Tests:?\s+(?=\d).*?\b([1-9]\d*)\s+failed\s*(?:[|,(]|$)`, 'u'),
+  /^\s*test result:\s+FAILED\..*?\b([1-9]\d*)\s+failed;/u,
+  /^\s*(?:\d+\s+\w+,\s+)*\d+\s+(?:examples?|tests?),\s+([1-9]\d*)\s+failures?\b/u,
+];
 // An ANSI colour code, which a runner wraps its summary in.
 const ANSI = /\u001b\[[0-9;]*m/gu;
 const lineSum = (lines, pattern) => lines.reduce((total, line) => {
@@ -197,11 +204,17 @@ export function runCounts(output) {
     return total;
   };
   const node = { pass: sum(NODE_COUNTS.pass), fail: sum(NODE_COUNTS.fail) };
-  if (node.pass !== null || node.fail !== null) return node;
-  const counts = familyCounts(text.split(/\r?\n/u));
-  const failed = Math.max(0, ...[...text.matchAll(BARE_FAILED)].map((match) => Number(match[1])));
+  const lines = text.split(/\r?\n/u);
+  const counts = node.pass !== null || node.fail !== null ? node : familyCounts(lines);
+  const failed = statedFailures(lines);
   return failed > (counts.fail ?? 0) ? { pass: counts.pass, fail: failed } : counts;
 }
+
+// The most failures one shape of summary line states over all of `lines`, 0 with none.
+const statedFailures = (lines) => Math.max(
+  lines.filter((line) => GO_PACKAGE.fail.test(line)).length,
+  ...FAILURE_LINES.map((pattern) => lineSum(lines, pattern) ?? 0),
+);
 
 // The counts of the first family of summary lines in `lines` (runCounts, families 2 to 6).
 function familyCounts(lines) {
@@ -534,6 +547,13 @@ const COMMIT_ID = /\b(?:(?=[0-9]*[a-f])[0-9a-f]{7,40}|(?<=\b(?:[Aa]t|[Cc]ommit)\
 // The pass counts a clause states: "4071/4071", "12 pass", "pass 12", "12 tests passed". A number after a word, as in
 // "Node 22 pass", is a name, not a count, but after "all" or "only".
 const PASS_COUNT = /(?<!\b(?!all\b|only\b)[A-Za-z]+\s)\b(\d+)\s*\/\s*\d+\b|(?<!\b(?!all\b|only\b)[A-Za-z]+\s)\b(\d+)\s+(?:tests?\s+)?pass(?:es|ed|ing)?\b|\bpass(?:es|ed)?\s*:?\s+(\d+)\b/giu;
+// The count a clause with no PASS_COUNT states by its tests: "all 12 tests succeeded", "passed (12 tests)". The number
+// stands right before "tests", so "28 test files" and "12 s" are none, and after no word but these, so "Node 22 tests"
+// is none. A clause that also speaks of other tests, as "passed, 3 tests skipped", gives none: which number passed is unsaid.
+// SHORTCUT: rarer wordings, such as "twelve tests", "1,094 tests", or "12 specs", state no count here; the claim then
+// passes on a run with no count, as one that states none does.
+const TEST_COUNT = /(?<![#.,/\w-])(?<!\b(?!(?:all|of|only|ran|with)\b)[A-Za-z]+\s)(\d+)\s+(?:tests\b|test\b(?!\s+[a-z]))/giu;
+const OTHER_TESTS = /\b(?:skipped|ignored|pending|todo|added|removed|changed)\b/iu;
 
 // The claims of a passing test run in the `## <section>` section of `body`, or in the whole of it when `section` is null,
 // outside fenced code: one a clause of a list item, paragraph, or table row (units), its wrapped lines joined, split at `;`
@@ -570,7 +590,8 @@ function textClaims(body, { section, testing, ownOnly, suites, own }) {
       });
       const bare = clause.replace(/`[^`\n]*`/gu, ' ');
       for (const suite of suites) if (new RegExp(`(?:^|[\\s(])${escape(suite)}(?=$|[\\s:,.)])`, 'u').test(bare)) keys.push(capped(suite));
-      const counts = [...clause.matchAll(PASS_COUNT)].map((match) => Number(match[1] ?? match[2] ?? match[3]));
+      const passes = [...clause.matchAll(PASS_COUNT)].map((match) => Number(match[1] ?? match[2] ?? match[3]));
+      const counts = passes.length || OTHER_TESTS.test(bare) ? passes : [...bare.matchAll(TEST_COUNT)].map((match) => Number(match[1]));
       const commits = [...clause.matchAll(COMMIT_ID)].map((match) => match[0]);
       for (const key of new Set(keys)) claims.push({ clause: clause.trim(), key, counts, commits });
     }

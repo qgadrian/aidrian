@@ -197,7 +197,7 @@ Return one JSON object, in the handoff's artifacts: {"answers": [{"question", "a
 Role: product owner shaping a decision. The trace: <the tracer's answer>. Question: <the Human's text>.
 The end user's interview, simulated: <each question and answer, or none>.
 The count: <the count>. When it is a result, one option is the smallest change that covers the people it shows, and an option it makes pointless goes in "left_out";
-with fewer than 2 left, return those. Cite it as a `plan` citation of `#Count`, quoting at most 200 characters of it, word for word.
+with fewer than 2 left, return those. Cite it as a `plan` citation of `#Count`, quoting at most 150 characters of it, word for word.
 <On a loop: why the earlier options failed: the reason.> The docs not settling the point does not block you here: the Human approves.
 Propose 2 or 3 options that differ in what a user gets, and the strongest case for each, in at most 200 words, from the
 product's docs, decision records, code, and data committed to the repository. A persona's answer is not evidence.

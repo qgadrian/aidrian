@@ -1170,7 +1170,7 @@ test('a product debate keeps every count it ran, and Shape cites a line that alr
   const mode = flat('plugins/aidrian/skills/quorum/modes/product.md');
   assert.match(mode, /Write its line now, as `<the count>` says: the Shape brief quotes it, and round 4 copies it unchanged into `## Count`/);
   assert.doesNotMatch(mode.slice(mode.indexOf('## Shape '), mode.indexOf('## Grill ')), /<the `## Count` line>/);
-  assert.match(mode, /Cite it as a `plan` citation of `#Count`, quoting at most 200 characters of it, word for word/, 'the citation check refuses a longer quote');
+  assert.match(mode, /Cite it as a `plan` citation of `#Count`, quoting at most 150 characters of it, word for word/, 'well under the 200 UTF-16 units the citation check takes');
   assert.match(mode, /Add each to the ledger's `counts` too, an entry with its `question` and the `result` and `source`, or `not_run`/);
   assert.match(mode, /Its `## Count` holds `<the count>` and only what this Shape left out, never the earlier one's/);
 });

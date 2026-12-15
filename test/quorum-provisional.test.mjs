@@ -84,6 +84,9 @@ test('product ledger: each count run at the ruling stays beside the first one, o
     const kept = await d.check(productLedger({ sizing: SIZED, counts, ...(over.ruling ? over : { outcome: { conditions: [], flips_if: [], disputes: [] } }) }));
     assert.equal(kept.status, 0, kept.stderr);
   }
+  const unsized = await d.check(productLedger({ counts }));
+  assert.equal(unsized.status, 1, 'no ledger written before these fields holds counts');
+  assert.match(unsized.stderr, /sizing holds neither/u);
   for (const [entry, message] of [[{ question: 'q' }, /counts\[0\] holds neither a result nor why it was not run/u], [{ question: 'q', result: '2' }, /counts\[0\] holds a result with no source/u], [{ result: '2', source: 's' }, /counts\[0\]\.question is missing/u]]) {
     const bad = await d.check(productLedger({ sizing: SIZED, counts: [entry] }));
     assert.equal(bad.status, 1, JSON.stringify(entry));

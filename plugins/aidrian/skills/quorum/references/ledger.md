@@ -217,7 +217,7 @@ The fields marked optional are absent on a ledger written before them, which sta
 - `same_model`: `true` exactly when two positions share a runner.
 - `same_model_reason`: which positions share one and why, or `null`.
 - `trigger`: what started the run: `the Human asked`, or, on a run the route started, `the route, with resolve's <authority>`. The route after a ruling, `aidrian quorum provisional`, and `quorum check` on a provisional ledger read it, and only `the route, with resolve's decide` continues. With no `provisional`, any value stays valid under `quorum check`.
-- `sizing`: how often the problem happens, counted before the debate, as `knowledge/references/decisions.md` § Size it first says. `quorum check` exits 1 on an open ledger without it; a complete one written before it stays valid.
+- `sizing`: how often the problem happens, counted before the debate, as `knowledge/references/decisions.md` § Size it first says. `quorum check` exits 1 on an open ledger, or one with `counts`, without it; a complete one written before it stays valid.
   - `sizing.question`: what was counted.
   - `sizing.result`: optional. The numbers and their window, aggregate only. Never beside `not_run`.
   - `sizing.source`: optional. Where the result came from; required with it.

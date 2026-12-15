@@ -24,10 +24,11 @@ function countGap(count) {
 // The counts a product ledger owes, as lines that stop the check. An open ledger says how often the problem happens before
 // anyone argues it, and a complete one, the state in which the Human is asked, has run or explained the count of each
 // flipping fact that real data could settle: one that does not say counts as one, as its brief tells the judge, on a ledger
-// with `sizing`. A ledger written before these fields has neither, and once complete stays valid.
+// with `sizing`. A ledger written before these fields has none of them, and once complete stays valid; one with `counts` owes a `sizing`.
 function countProblems({ status, sizing, counts, outcome }) {
   const problems = [];
-  const sized = sizing === undefined && status !== 'open' ? null : countGap(sizing);
+  const older = status !== 'open' && sizing === undefined && counts === undefined;
+  const sized = older ? null : countGap(sizing);
   if (sized) problems.push(`sizing ${sized}: before the debate, count how often this happens and to whom, or say why not`);
   for (const [at, count] of (counts ?? []).entries()) {
     const gap = countGap(count);

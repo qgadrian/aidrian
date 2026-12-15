@@ -79,11 +79,12 @@ const skipAsRoot = (t) => process.getuid?.() === 0 && (t.skip('root reads a fold
 test('the whole merge gate passes for an issue session denied the main checkout, on the repository its run pinned', (t) => {
   if (skipAsRoot(t)) return;
   const fx = confinedSession(t);
-  const { code, why } = fx.denied(fx.gate);
-  assert.equal(code, 0, why);
+  const outside = fx.gate();
+  const inside = fx.denied(fx.gate);
+  assert.deepEqual([outside.code, inside.code], [0, 0], `readable: ${outside.why} / denied: ${inside.why}`);
   // The closing words are held to the same issue and the same teams in the sandbox as outside it.
-  assert.deepEqual(fx.context(), { own: 'ENG-1', prefixes: new Set(['ENG', 'OPS']) });
-  assert.deepEqual(fx.denied(fx.context), fx.context());
+  const known = { own: 'ENG-1', prefixes: new Set(['ENG', 'OPS']) };
+  assert.deepEqual([fx.context(), fx.denied(fx.context)], [known, known]);
 });
 
 test('an issue session denied the main checkout is off for a pull request of another repository than its run pinned', (t) => {
@@ -133,7 +134,7 @@ test('a main checkout that is gone, or a mark that is not of the attempt the led
     ['another start folder', { cwd: fx.root }], ['no start folder', { cwd: null }],
   ]) {
     fx.mark(over, tags);
-    refused(label, fx.denied(fx.gate));
+    assert.match(fx.denied(fx.held) ?? '', /the main checkout its hold names cannot be read/u, label);
   }
   fx.mark();
   // A ledger of the session's own, in a folder it may write, reached through a link in the work folder's place.

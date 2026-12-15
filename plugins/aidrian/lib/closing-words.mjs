@@ -13,6 +13,7 @@
 
 import { readdirSync } from 'node:fs';
 
+import { confinedRun } from './attempt-clone.mjs';
 import { loadConfig } from './config.mjs';
 import { stateFolders } from './handoff-guard.mjs';
 import { findProject } from './project.mjs';
@@ -151,6 +152,15 @@ function runAt(root, run, { home } = {}) {
   return null;
 }
 
+// The run the unattended mark `mark` of an issue session names, as readRun reads it, or null: from the ledger its attempt
+// lies beside when the sandbox denies the session the main checkout (attempt-clone.mjs confinedRun), else runAt's.
+function runOfMark(mark, options) {
+  const place = confinedRun(mark);
+  if (!place) return runAt(mark.root, mark.project, options);
+  const found = readRun(place.state, place.run);
+  return found.problem ? null : found;
+}
+
 // The issue a project run started `session` for, as its unattended mark names it: the key when it is a string the run's
 // issue keys match; null when the mark is pending or cannot be read, or its tags are of a wrong shape, so every closing
 // reference counts as another issue's; undefined when the mark names no run, which holds no session to the check.
@@ -184,7 +194,8 @@ export function markOnce(session, options = {}) {
 }
 
 // What the closing-word check holds `session` to, from one read of its unattended mark: { own, prefixes } (see
-// closingTextsProblem), or undefined when the mark names no run's issue. A run it cannot read leaves `prefixes` null.
+// closingTextsProblem), or undefined when the mark names no run's issue. A session the sandbox denies the main checkout
+// gets the same answer as outside it (runOfMark). A run it cannot read leaves `prefixes` null.
 export function runClosingContext(session, options = {}) {
   return closingContextOf(markOnce(session, options)(), options);
 }
@@ -197,7 +208,7 @@ export function closingContextOf(read, options = {}) {
   if (mark.pending || mark.root === null) return { own: null, prefixes: null };
   if (mark.issue === undefined && mark.project === undefined) return undefined;
   const own = typeof mark.issue === 'string' && ISSUE_KEY.test(mark.issue) ? mark.issue : null;
-  const found = own ? runAt(mark.root, mark.project, options) : null;
+  const found = own ? runOfMark(mark, options) : null;
   return { own, prefixes: found ? prefixesOf(found, own) : null };
 }
 

@@ -73,6 +73,7 @@
 import { closeSync, constants, fstatSync, openSync, readFileSync, readSync } from 'node:fs';
 import path from 'node:path';
 
+import { confinedRun } from '../../attempt-clone.mjs';
 import { loadConfig, resolveAutoMerge } from '../../config.mjs';
 import { forgeFor, isTrustedCommenter, repoIdentity } from '../../forges/index.mjs';
 import { knownPrefix } from '../../git.mjs';
@@ -848,13 +849,16 @@ export function pinnedFor(home, mark) {
 // it works in, read as this guard reads it (markProjects, pinnedFor), is another, or cannot be told. `aidrian pr auto-merge`
 // asks it, so an issue session, a driver that handed its run over, or a hold of another main checkout is refused there
 // as the merge guard refuses its merge, rather than judged under another checkout's switch and records. Null for no hold.
+// An issue session whose sandbox denies it the main checkout takes the repository its run pinned from the ledger its
+// attempt lies beside (attempt-clone.mjs confinedRun); a checkout that is gone, or any other it cannot read, refuses.
 export function heldElsewhere(hold, pr) {
   if (hold === null || hold === undefined) return null;
-  const places = markProjects(hold);
-  if (!places) return 'no Human attends this session, and the main checkout its hold names cannot be read, so the repository it works in cannot be told';
+  const confined = confinedRun(hold);
+  const places = confined ? null : markProjects(hold);
+  if (!confined && !places) return 'no Human attends this session, and the main checkout its hold names cannot be read, so the repository it works in cannot be told';
   let pinned = null;
   try {
-    pinned = pinnedFor(places.home, hold);
+    pinned = confined ? readRun(confined.state, confined.run).init?.repository ?? null : pinnedFor(places.home, hold);
   } catch {}
   const works = pinned && typeof pinned.owner === 'string' && typeof pinned.name === 'string' ? repoName(`${pinned.owner}/${pinned.name}`) : null;
   if (works === null || typeof pinned.host !== 'string') return 'no Human attends this session, and the repository it works in cannot be told: no project run of its hold pinned one, and the main checkout\'s origin names none';

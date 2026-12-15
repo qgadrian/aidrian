@@ -2129,7 +2129,7 @@ test('auto-merge reads the session\'s mark once, and the waiver\'s run budget co
 });
 
 // ---- what else refuses, and what the config let through (issue #783)
-const MORE = 'other refusals known so far, maybe not all of them, since not every check was read: ';
+const MORE = 'other refusals known so far, which may not be all: ';
 const guardedWhy = (file) => `it changes ${JSON.stringify(file)}, which instructs AI sessions, or decides CI's verdict or auto-merge`;
 const modified = (...files) => ({ files: files.map((each) => ({ path: each, changeType: 'MODIFIED' })), changedFiles: files.length });
 const NO_RECORD = 'this machine holds no review record for it: run `aidrian pr review`';
@@ -2167,7 +2167,7 @@ test('a refusal keeps its first line, and lists every other one known with no fu
   assert.match(checks.why, /^the default branch names no required checks/u);
   assert.deepEqual([checks.reason, rest], ['checks', [{ reason: 'paths', why: guardedWhy('SKILL.md') }, { reason: 'local', why: NOT_OPTED_IN }, { reason: 'review', why: NO_RECORD }]]);
 
-  // Nothing else known: the answer still says that not every check was read.
+  // Nothing else known: the answer still says that there may be more.
   const on = repo(t);
   on.record((state) => finished(state));
   assert.deepEqual(run(t, on, ['7'], { user: 'bob' }).out, ['auto-merge off for #7: it is adrian\'s pull request, not bob\'s', `${MORE}none`]);

@@ -718,7 +718,7 @@ function verdictLine({ result }, asJson) {
 }
 // The plain answer's lines after its first: what else refuses, and the guarded paths the config let through.
 function detailLines({ others, guardedPathsLetThrough: lifted }) {
-  const lines = others ? [`other refusals known so far, maybe not all of them, since not every check was read: ${others.length || 'none'}`, ...others.map(({ reason, why }) => `- ${reason}: ${why}`)] : [];
+  const lines = others ? [`other refusals known so far, which may not be all: ${others.length || 'none'}`, ...others.map(({ reason, why }) => `- ${reason}: ${why}`)] : [];
   return lifted ? [...lines, `guarded paths the config let through (github.autoMerge.includeGuardedPaths): ${lifted.map((each) => JSON.stringify(each)).join(', ')}`] : lines;
 }
 const printVerdict = (verdict, asJson, out) => {

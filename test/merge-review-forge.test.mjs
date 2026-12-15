@@ -151,7 +151,7 @@ test('attended merges are unchanged: auto-merge reads no trail and needs no bot,
   t.mock.method(console, 'log', (line) => out.push(line));
   runAutoMerge(['7'], r.project, { forge: cliForge(r.text, { trail: noBot(r) }).forge, unattended: () => true });
   t.mock.restoreAll();
-  assert.deepEqual(out, [`auto-merge off for #7 (trust: bot): ${NO_BOT}`], 'the plain line names the reason and the half');
+  assert.deepEqual(out, [`auto-merge off for #7 (trust: bot): ${NO_BOT}`, 'other refusals known so far, which may not be all: none'], 'the plain line names the reason and the half');
   const calls = [];
   assert.equal(merge(r, MERGE, { mark: null, trail: noBot(r), calls }), null);
   assert.equal(merge(r, 'gh pr merge 7 --auto', { mark: null }), null, '--auto stays the attended session`s to run');

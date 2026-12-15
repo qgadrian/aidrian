@@ -286,7 +286,8 @@ a head no review ran on, since such a sign-off would count for nothing. A sign-o
 of its own, answers `holds` or `not_affected` with valid evidence, the flow in `fix_required` lists the invariant under `disputed`, with an `overrule` command:
 `aidrian pr signoff <PR> --flow <id> --overrule <invariant> --head <sha> --reason "<why>"`. The Human runs it in their
 own shell, and the invariant then passes on that head on the other reviewer's evidence, never on the Human's word
-alone. The ruling holds for that head only and is listed with the overrides in the review summary. The command
+alone. The ruling is listed with the overrides in the review summary, and [carries](#a-ruling-on-a-later-head) to a later
+head only past a push that touches nothing of the flow. The command
 refuses an invariant that is not disputed on that head, and a ruling with no reason. On an invariant the last review of
 that head lists as `unverified`, the refusal names the two routes that close it on evidence outside the tool: where
 the base branch sets `review.visual`, the `aidrian pr ingest` command, for a reviewer to cite the image; or the
@@ -415,8 +416,10 @@ or `--overrule <invariant> --reason "<why>"` in place of the accept. Each flow's
 
 The team switch is read from the base branch; this machine's is `"unattendedSignoff": "on"` in `.aidrian.local.json`,
 which only the main session sets, or, unset there, the team's [`solo`](config.md#solo), read at the pull request's base
-on GitHub. A ruling takes the same refusals as the matching sign-off, holds for one head, and
-shows in the summary as `judge:<agent>`. It never clears an undisputed violated invariant, signs a whole flow or stage,
+on GitHub. A ruling takes the same refusals as the matching sign-off, and
+shows in the summary as `judge:<agent>`. Its `--accept` holds for one head. Its `--overrule` carries to a later head by
+the same rule as the Human's ([A ruling on a later head](#a-ruling-on-a-later-head)), and counts there only while both
+switches are on, read again on every step. It never clears an undisputed violated invariant, signs a whole flow or stage,
 or touches `harness-config`, so a `signoff: "human"` flow and a change to the review's own config still ask the Human.
 Like the [unattended waiver](config.md#unattended-waiver), a ruling is the session's word, not proof.
 
@@ -543,6 +546,33 @@ A sign-off holds on a later head when the signed head is its ancestor and the ch
 flow, through the same selection the plan uses: its globs, `added` patterns, `content`, the plan command, its tests,
 and its invariants docs. A push that touches nothing of the flow does not ask the Human again; a rebase does. A
 deleted flow test is still accepted only for the exact head.
+
+#### A ruling on a later head
+
+An `--overrule`, the Human's or a judge's, carries to a later head by the same selection, so a push that touches nothing
+the flow covers asks nobody again. An `--accept` never carries. The overrule carries when all of these hold:
+
+- the ruled head, recorded by its full SHA as the printed command gives it, is an ancestor of the new one: a rebase asks again;
+- the change since selects nothing of the flow, and touches none of the files the flow covered on the ruled head, such as
+  one an `added` pattern selected;
+- the change since leaves how the project is reviewed alone: `config.json`, the files the review commands name, and every
+  doc a flow cites, so no flow's definition and no invariant changed;
+- the base branch did not change how the project is reviewed either, from where the ruled head forked to its tip.
+
+A flow whose covered files cannot be told, such as one only the plan command names, and a change that cannot be read
+carry nothing.
+
+A carried overrule answers only the `violated` verdicts given by the ruled head. Once a reviewer runs again on the new
+head and answers `violated`, that is a new verdict nobody ruled on, even with the same words: the invariant is disputed
+again and the step prints its `--overrule` command. A pass with a file list, as an agent's on the flow, keeps its verdict
+past a push that touches none of those files; the independent model and a pass over the whole change run again on every
+push. As on the ruled head, the invariant passes only on another reviewer's valid evidence, never on the ruling alone.
+
+The record keeps the ruling on the head it was made on, and `disputes.items[]` of the new head names that head in
+`carried_from`, which the summary comment shows under **Carried review**. Each head is judged against the rulings
+themselves, so no carry builds on another. Auto-merge reads a head that stands on a carried overrule as it reads one
+with an overrule of its own: the review is `received`, and the ruling alone neither stops the merge nor
+lets it through. The sign-offs [merge trust](#merge-trust) asks for stay exact to the head.
 
 ## Visual review
 

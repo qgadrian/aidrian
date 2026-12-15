@@ -798,7 +798,7 @@ function allowlisted(state, post, counter) {
     botRequest: (value) => object(value, { head: sha, at: date }),
     remerge: (value) => object(value, { head: sha, from: sha }),
     signoffable: (value) => object(value, { head: sha, flows: list(flowName) }),
-    disputes: (value) => object(value, { head: sha, items: list(pairEntry({})) }),
+    disputes: (value) => object(value, { head: sha, items: list(pairEntry({ carried_from: sha })) }),
     invariants: (value) => object(value, { head: sha, items: list(pairEntry({ state: word() })) }),
     captured: keyed(list(capture), (key) => SHA.test(key)),
     captures: keyed(check((value) => typeof value === 'string' && URL.test(value)), (key) => SHA256.test(key)),

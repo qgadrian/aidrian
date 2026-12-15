@@ -357,7 +357,7 @@ function mergePosted(s) {
 
 // `flows` is the list the result prints, when it holds more than the round keeps (capReached).
 function finish(s, status, extra, flows = extra.flows) {
-  const { forge, repo, n, head, base, onPr, summary, state, plan, passes, resultFor, fallbacks, keptSignoffs, maxRounds, flowStatus, outsideClosed, approvalPath, approvals } = s;
+  const { forge, repo, n, head, base, onPr, summary, state, plan, passes, resultFor, fallbacks, keptSignoffs, maxRounds, flowStatus, disputesOf, outsideClosed, approvalPath, approvals } = s;
   mergePosted(s);
   answerRequests(s);
   noteFindings(s, extra);
@@ -393,7 +393,8 @@ function finish(s, status, extra, flows = extra.flows) {
   // this plan always stays.
   prunePasses(state, plan.slices, new Set(plan.stages.flatMap((stage) => stage.passes.map((pass) => pass.id))));
   // The disputes the Human may settle on this head: `aidrian pr signoff --overrule` refuses any other invariant.
-  state.disputes = { head, items: plan.flows.flatMap((flow) => flowStatus(flow).disputed.map((invariant) => ({ flow: flow.id, invariant }))) };
+  // `carried_from` is the head of the ruling that carried here and settles one (lib/review/evidence.mjs).
+  state.disputes = { head, items: plan.flows.flatMap(disputesOf) };
   // The approvals that closed an invariant, kept for the summary, and the path's state when an invariant names
   // approvers: which switch is off, or why the approvals could not be read.
   state.outside = { head, ...outsideClosed() };

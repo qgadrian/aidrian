@@ -11,9 +11,7 @@ import { closingRange, readReading } from './dispatch.mjs';
 import { recordHumanSignoff } from './signoff-store.mjs';
 import { gitPaths } from './publish.mjs';
 import * as quota from './quota.mjs';
-import { FINISHED, heldMessage, noteOutcome, otherRecordMessage, otherRecordRepo, readRecord, sameCommit, writeLocalState } from './state.mjs';
-
-const SHA_FULL = /^[0-9a-f]{40}$/iu;
+import { FINISHED, heldMessage, noteOutcome, otherRecordMessage, otherRecordRepo, readRecord, sameCommit, SHA_FULL, writeLocalState } from './state.mjs';
 
 // The record to change, as readRecord gives it: the newer of this machine's and the one in the pull request's
 // comments (`remote`, as remoteState read them), so a write never builds on a stale copy. A held comment newer than
@@ -143,7 +141,8 @@ export function recordSignoff(project, { pr, repo, flow, head, storeHead = null,
 
 // `aidrian pr signoff <PR> --flow <id> --overrule <invariant> --head <sha> --reason <text>`: the Human settles a
 // dispute on one head, where one reviewer answered violated and another answered holds or not_affected with evidence.
-// The invariant then passes on that evidence. An audit entry, not proof, listed with the overrides in the summary.
+// The invariant then passes on that evidence, there and on a later head the ruling carries to (evidence.mjs
+// carriedRulingsOf). An audit entry, not proof, listed with the overrides in the summary.
 export function recordOverrule(project, { pr, repo, flow, invariant, head, by, reason, remote = null, reading = undefined, dryRun = false }) {
   const state = current(project, pr, repo, remote, reading);
   if (!String(reason ?? '').trim()) throw new Error('--overrule needs --reason: say why the violated verdict is wrong');

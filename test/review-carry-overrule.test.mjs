@@ -1,0 +1,56 @@
+import '../scripts/test-state.mjs';
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { reviewProblem } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
+import { lastSignoff } from '../plugins/aidrian/lib/review-gate.mjs';
+import { postedCopy } from '../plugins/aidrian/lib/review/publish.mjs';
+import { recordOverrule, recordPass } from '../plugins/aidrian/lib/review/run.mjs';
+import { readLocalState } from '../plugins/aidrian/lib/review/state.mjs';
+import { holdsAll, repo, summaryOf } from './review-run-fixture.mjs';
+
+const AGENTS = ['agent:code-reviewer', 'agent:security-engineer'];
+const answer = (verdict) => ({ flow: 'booking', invariant: 'unspecified', verdict, evidence: 'src/booking/a.js:1', reason: 'it saves with no lock' });
+// The independent model, which reads the whole change again after any push, answering `verdict`.
+const engine = (verdict) => async () => ({ status: 'done', findings: [], verdicts: [answer(verdict)], dropped: [] });
+
+test('an overrule carries over a push that touches nothing the flow covers, and a new violated verdict asks again', async (t) => {
+  const flows = { booking: { files: ['src/booking/**'], require: AGENTS } };
+  const r = repo(t, { baseConfig: { version: 1, github: { maxReviewRounds: 5 }, review: { flows } }, change: (write) => write('src/booking/a.js', '1\n') });
+  const first = await r.step({ exec: engine('holds') });
+  for (const pass of first.dispatch) {
+    const verdictsText = pass.agent === 'security-engineer' ? JSON.stringify([answer('violated')]) : holdsAll(pass, 'src/booking/a.js:1');
+    recordPass(r.project, { pr: 7, repo: 'o/r', pass: pass.pass, head: first.head, reviewer: pass.agent, findings: 0, fixed: 0, verdictsText });
+  }
+  const disputed = await r.step({ exec: engine('holds') });
+  assert.deepEqual([disputed.status, disputed.flows?.[0].disputed], ['fix_required', ['unspecified']]);
+  recordOverrule(r.project, { pr: 7, repo: 'o/r', flow: 'booking', invariant: 'unspecified', head: first.head, by: 'Tester', reason: 'the lock is taken by the caller' });
+
+  r.write('src/app.js', 'export const app = 2;\n');
+  const pushed = r.commit();
+  const carried = await r.step({ exec: engine('holds') });
+  assert.equal(carried.status, 'received', JSON.stringify(carried));
+  const state = readLocalState(r.project, 7);
+  assert.deepEqual(state.disputes, { head: pushed, items: [{ flow: 'booking', invariant: 'unspecified', carried_from: first.head }] });
+  assert.deepEqual(state.overrulings.map((each) => each.head), [first.head], 'the ruling itself stays on the head it was made on');
+  assert.ok(summaryOf(r).includes(`- the overrule of booking/unspecified on \`${first.head.slice(0, 7)}\` carries to head \`${pushed.slice(0, 7)}\`: the change since touches nothing the flow covers`), summaryOf(r));
+  assert.equal(reviewProblem(state, pushed), null, 'auto-merge reads the finished review, as it does with a ruling on its own head');
+
+  r.write('src/app.js', 'export const app = 3;\n');
+  const again = r.commit();
+  const open = await r.step({ exec: engine('violated') });
+  assert.deepEqual([open.status, open.flows?.[0].disputed], ['fix_required', ['unspecified']], 'nobody ruled on the new verdict');
+  assert.deepEqual(open.flows[0].overrule, [`aidrian pr signoff 7 --flow booking --overrule unspecified --head ${again} --reason "<why>"`]);
+  assert.deepEqual(readLocalState(r.project, 7).disputes.items, [{ flow: 'booking', invariant: 'unspecified' }]);
+});
+
+test('--last takes a dispute a carried ruling settles, and the posted record keeps where it came from', () => {
+  const [from, head] = ['a'.repeat(40), 'b'.repeat(40)];
+  const item = { flow: 'booking', invariant: 'unspecified' };
+  const state = (items) => ({ signoffable: { head, flows: ['booking'] }, outcome: { status: 'human_required', head }, disputes: { head, items } });
+  assert.throws(() => lastSignoff(state([item]), { pr: 7, repo: 'o/r', head }), /has a disputed invariant/u);
+  assert.deepEqual(lastSignoff(state([{ ...item, carried_from: from }]), { pr: 7, repo: 'o/r', head }), { flow: 'booking', head });
+  const note = { version: 1, revision: 1, pr: 7, repo: 'o/r', planNote: { head, passes: {}, pairs: [item] } };
+  const { copy } = postedCopy({ ...note, ...state([{ ...item, carried_from: from }]) }, { reading: { visibility: 'PUBLIC', inside: true }, names: [] });
+  assert.deepEqual(copy.disputes, { head, items: [{ ...item, carried_from: from }] });
+});

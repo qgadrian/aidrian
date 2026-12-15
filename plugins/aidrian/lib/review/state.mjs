@@ -85,6 +85,8 @@ export function ingestNote(reason) {
 export const sameCommit = (a, b) => typeof a === 'string' && typeof b === 'string' && (a === b || (Math.min(a.length, b.length) >= 7 && (a.startsWith(b) || b.startsWith(a))));
 // A commit SHA as a command takes it: 7 to 40 hex.
 export const SHA_REF = /^[0-9a-f]{7,40}$/iu;
+// A commit's full name, the one form that names a single commit in any checkout.
+export const SHA_FULL = /^[0-9a-f]{40}$/iu;
 
 // `outcome` is the review step's last return, { status, head, at, reason?, reasons?, depth?, carried_from?, carried_base? }, which the
 // merge guard reads (lib/rules/github/merge-review.mjs). `reasons` and `depth`, on a `none_needed` alone, are its plan's, which
@@ -1162,15 +1164,24 @@ export function delegationLines(copy) {
 
 export const CARRIED_HEADING = '**Carried review:**';
 
-// The outcome a clean merge from the base branch carried (`outcome.carried_from`, lib/review/run.mjs): a blank line, the
-// heading, and one line naming the merge head, the base commit it merged in, and the reviewed head whose review it took;
-// nothing while the outcome carries none. No reviewer ran on the merge head, so the line says so.
+// What carried to the outcome's head: a blank line, the heading, and one line for each; nothing while nothing did.
+// The outcome a clean merge from the base branch carried (`outcome.carried_from`, lib/review/run.mjs) names the merge
+// head, the base commit it merged in, and the reviewed head whose review it took; no reviewer ran on the merge head, so
+// the line says so. A ruling of an earlier head that settles a dispute on this one (`disputes.items[].carried_from`)
+// names the head it was made on.
 export function carriedLines(state) {
   const outcome = isObject(state?.outcome) ? state.outcome : null;
-  if (typeof outcome?.carried_from !== 'string') return [];
   const short = (sha) => clip(String(sha).slice(0, 7));
-  const merged = typeof outcome.carried_base === 'string' ? ` merges \`${short(outcome.carried_base)}\` from the base branch and` : ' is a clean merge from the base branch that';
-  return ['', CARRIED_HEADING, `- head \`${short(outcome.head)}\`${merged} carries the review of \`${short(outcome.carried_from)}\`: no reviewer ran on it`];
+  const lines = [];
+  if (typeof outcome?.carried_from === 'string') {
+    const merged = typeof outcome.carried_base === 'string' ? ` merges \`${short(outcome.carried_base)}\` from the base branch and` : ' is a clean merge from the base branch that';
+    lines.push(`- head \`${short(outcome.head)}\`${merged} carries the review of \`${short(outcome.carried_from)}\`: no reviewer ran on it`);
+  }
+  const disputes = sameCommit(state?.disputes?.head, outcome?.head) && Array.isArray(state.disputes.items) ? state.disputes.items : [];
+  for (const each of disputes) {
+    if (typeof each?.carried_from === 'string') lines.push(`- the overrule of ${clip(each.flow)}/${clip(each.invariant)} on \`${short(each.carried_from)}\` carries to head \`${short(outcome.head)}\`: the change since touches nothing the flow covers`);
+  }
+  return lines.length ? ['', CARRIED_HEADING, ...lines] : [];
 }
 
 // A summary comment's text with `state` in place of the record it carried. It keeps only the lines the step's plan

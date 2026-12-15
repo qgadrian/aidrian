@@ -33,8 +33,9 @@ const sameDecision = (entry, kept) => DECISION_FIELDS.every((field) => (entry?.[
 export const HANDED = 'hand-over';
 
 // A re-check confirmed at another head than the one the item was found at. It reads no ancestry. A hand-over's counts
-// only with `manager`, the team's product-manager opt-in.
-const confirmedElsewhere = ({ rechecked, head }, manager) => rechecked?.status === 'confirmed' && (rechecked.via !== HANDED || manager) && typeof rechecked.head === 'string' && rechecked.head !== head;
+// only with `manager`, the team's product-manager opt-in, and only at `judged`, the head being judged: a push after it
+// owes another.
+const confirmedElsewhere = ({ rechecked, head }, manager, judged) => rechecked?.status === 'confirmed' && (rechecked.via !== HANDED || (manager && rechecked.head === judged)) && typeof rechecked.head === 'string' && rechecked.head !== head;
 
 // The verdict that holds this item's decision back, or null: audits `held`, and also one whose settle is no answer the
 // Human gave on this item. A settle with no time, or none that can be read, still holds. On an item `record` adopted with
@@ -66,8 +67,9 @@ export function openDecisions(item, entry) {
 // a `by: product-manager` decision counts as the Human's would, but where a held verdict waits for the Human's own word;
 // with anything else, it counts as a session's. On a defect, the product manager's verdict counts only as fix-now or a
 // defer with a reason: any other decision on a defect stays the Human's. A decision or re-check a hand-over wrote
-// (HANDED) counts only with `product-manager`, so with the opt-in off no session data answers an item.
-export function itemState(item, entry, { decidedBy = 'human' } = {}) {
+// (HANDED) counts only with `product-manager`, so with the opt-in off no session data answers an item. `head` is the pull
+// request's head being judged, which a hand-over's confirmation must be of; with none given, no such confirmation counts.
+export function itemState(item, entry, { decidedBy = 'human', head = null } = {}) {
   const decision = entry?.decision;
   if (!FINAL.includes(decision)) return 'unanswered';
   if (isObject(item.unasked_decision) && sameDecision(entry, item.unasked_decision)) return 'unanswered';
@@ -82,7 +84,7 @@ export function itemState(item, entry, { decidedBy = 'human' } = {}) {
   if (item.kind === 'choice' ? !human : decision !== 'fix-now' && !human) return 'unanswered';
   const reasonedDefer = decision === 'defer' && Boolean(entry.reason?.trim());
   if (item.kind === 'defect' && entry.by === PRODUCT_MANAGER && decision !== 'fix-now' && !reasonedDefer) return 'unanswered';
-  return decision === 'fix-now' && !confirmedElsewhere(item, manager) ? 'not_rechecked' : 'answered';
+  return decision === 'fix-now' && !confirmedElsewhere(item, manager, head) ? 'not_rechecked' : 'answered';
 }
 
 // The decision entry of an item: for a persona item from triage.json, and for a product-manager item its answer.

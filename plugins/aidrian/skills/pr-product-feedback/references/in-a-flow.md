@@ -76,7 +76,8 @@ This step never ends the issue `environment` or `failed`.
 
 #### Hand over the read
 
-1. `aidrian pr product-feedback diff <n>` writes the diff in the attempt's drop folder and prints its path.
+1. `aidrian pr product-feedback diff <n>` writes the diff in the attempt's drop folder and prints its path. When it says
+   the branch moved while the diff was read, run it again, once.
 2. Dispatch `product-manager` with the `pr-product-feedback` skill's step 2 brief, with no persona report, and give
    each item a kind as that step says: `choice`, `minor`, or `defect`. With `decided_by` `product-manager`, the brief
    also says: "For each item, give your verdict, judged against the project's definition docs: a defect `fix-now`; a
@@ -103,6 +104,8 @@ other finding, by the `orchestration` skill's § 4, and push the fix with the ne
    and dispatch `product-manager` with the new diff and each such item's id and title, asking whether the fix holds
    at this head: `confirmed` or `reopened`. Write `{ "items": [], "rechecks": [{ "id": "<id>", "outcome": "<outcome>" }] }`
    to the items file, run `record <n> --items <that file>`, then `status` again, and mark it ready only on exit 0.
+   A re-check counts for the head it read alone: after any later push, a merge of the base included, run this section
+   again, from step 1, before the ready mark or the merge.
 3. Any other exit 2, a `persona` fix still owed included, or a fix reopened: leave the draft, and record the result `pr_open` with the stop
    "product feedback is owed on #<n>, which an issue session cannot answer: the Human runs pr-product-feedback on it, then marks it ready".
    The report lists it under Decisions for the Human: run the `pr-product-feedback` skill on `<n>` in a session they

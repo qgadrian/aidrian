@@ -910,7 +910,7 @@ that fails, exits 3 with nothing written, so the feedback stays owed.
 | `state_dir` | 2 | The working copy's `state.dir` differs from the default branch's, and the record is read from it. |
 | `not_run` | 2 | No record, one whose `repo`, `pr`, or `version` does not match, or an empty one with no report and no read named. An unparsable one exits 3. |
 | `unanswered` | 2 | An item has no answer that counts. `owed` lists each item's id, title, kind, source, and the command that answers it, with its `decisions` and `outcomes`. |
-| `not_rechecked` | 2 | What is left is a fix-now with no re-check confirmed at a different head. |
+| `not_rechecked` | 2 | What is left is a fix-now with no re-check confirmed at a different head, or whose handed-over one is not of the head now ([In an issue session](#in-an-issue-session)). |
 
 `status` takes `auto`, `files`, and `review.visual.targets` only from GitHub, at the default branch and at the base, with the
 project's folder as its prefix: `auto` is on when either says true, and the file lists are the union of what each branch gives,
@@ -959,19 +959,24 @@ On `not_run`, the session hands over its product-manager read, by the `pr-produc
 
 - `diff <PR>` writes the diff in the attempt's drop folder, `product-feedback-diff.patch`, instead of beside the record,
   and beside it `product-feedback-diff.json`: the repository, the number, and the head that diff is of.
+  That head is the one git compared when the diff is local, else the one gh gives both before and after the forge's diff: when the two differ,
+  `diff` exits 3 and says to run it again. The earlier `product-feedback-diff.json` is removed before the diff is written, so a
+  write that fails leaves none, and `record` refuses. Accepted residuals: a branch that moves and moves back between the two
+  reads is not seen, and two `diff` calls that overlap in one attempt may leave one's diff beside the other's head.
 - `record <PR> --items <file>`, or `--none-found --read-by product-manager`, writes no record and makes no forge call.
   It writes the hand-over, `product-feedback.json`, in the attempt's drop folder: the run, the issue, the attempt,
-  the number, the head the last `diff` was of, each item's source, title, kind, and verdict, and the re-checks of fixes, `{ "items", "rechecks" }`.
-  It exits 3 when this attempt's last `diff` was not of that number, or when `<PR>` is a URL of another repository.
+  the number, the repository and head the last `diff` was of, each item's source, title, kind, and verdict, and the re-checks of fixes, `{ "items", "rechecks" }`.
+  It exits 3 when this attempt's last `diff` was not of that number, or when `<PR>` is a URL of another repository than that diff's.
   A persona item or `--report` exits 3: the walk is the Human's.
   It then waits up to two minutes while the gate takes it in, and reads the gate's receipt, `product-feedback-taken.json`:
-  exit 0 when the gate recorded it, else exit 3 with the gate's reason, or with the line that it has not taken it in yet.
+  exit 0 when the gate recorded it, else exit 3 with the gate's reason, or with the line that it has not taken it in yet, or
+  that the hand-over is gone with no receipt of it. The receipt names its hand-over by a hash, `hand_over`, so an older one answers nothing.
 - The driver's [`wait`](#project-run) takes each running issue's hand-over in, outside the sandbox (`lib/project-feedback.mjs`),
   and prints `feedback <issue> #<n> recorded <count> items at <head>, decided by <who>`, or `feedback <issue> refused: <why>`.
   It reads the hand-over as untrusted, with no link followed, and keeps only the number, each item's title and kind,
   each verdict's decision and the text that decision needs, and each re-check's item id and outcome:
   any other field, such as an answer's `by` or `limited`, is dropped.
-  The hand-over must name the issue's running attempt, and the head its read is of must be the forge's head now: one the
+  The hand-over must name the issue's running attempt and the run's pinned repository, and the head its read is of must be the forge's head now: one the
   branch moved past is refused, so no read, verdict, or re-check counts for a revision nobody read, and the session starts again from `diff`.
   The forge decides the rest: the pull request must be open, in the pinned repository, and from the issue's branch, not
   from another repository; the record takes its head and `limited` from the forge, as `record` does, and the gate reads
@@ -979,23 +984,26 @@ On `not_run`, the session hands over its product-manager read, by the `pr-produc
   A forge that cannot answer now, or a record another process holds, leaves the hand-over for the next `wait`.
   A config GitHub gives that cannot be read, such as a `decidedBy` of another value, refuses it, with the config's error.
 - The gate writes its receipt before it removes the hand-over, so a session that finds the hand-over gone finds the receipt.
-  A receipt it cannot write, as on a full disk, leaves the hand-over, with one `feedback <issue> kept: ...` line per attempt:
-  the next `wait` takes it in again, to the same record.
+  A receipt it cannot write, as on a full disk or with a folder at its path, leaves the hand-over, with one `feedback <issue> kept: ...` line per attempt.
+  The gate notes each hand-over it recorded in the run's own folder, `feedback-refused/<issue>.<attempt>.recorded`, so the next `wait`
+  only delivers that one's receipt, and never records it again over what the Human decided since.
   A drop folder it cannot write, or a hand-over it cannot remove, such as a folder at its path, refuses it with a
-  `feedback <issue> refused: ...` line; the driver's `wait` goes on and exits 0. A receipt beside a hand-over says the
-  gate ended that one, since `record` removes the receipt before it hands over, so the gate leaves it.
+  `feedback <issue> refused: ...` line; the driver's `wait` goes on and exits 0. A receipt that names the
+  hand-over beside it says the gate ended that one, so the gate leaves it; anything else at that path ends nothing.
   A drop folder the session made unwritable is refused once per attempt: a marker in the run's own folder,
   `feedback-refused/<issue>.<attempt>`, records the line, so a refusal that repeats on later passes ends no `wait`.
-  Accepted residuals: a newer hand-over written between the gate's reads and its removal is removed unread, its session
-  taking the older receipt as its own; and a newer hand-over that lands beside an older receipt, not through `record`,
-  which removes the receipt first, is skipped, so a session that waits on it times out and exits 3.
+  Accepted residuals: a newer hand-over written between the gate's reads and its removal is removed unread, and its session
+  exits 3 with no receipt of it; and a hand-over the gate recorded but could not note, such as when it stopped in between, is
+  recorded again by the next `wait` when its receipt is missing too.
 - The record merges as `record`'s does: every earlier item stays, a product-manager item the read left out included,
   and no item lowers its kind, so a hand-over drops no owed item.
 - With `decidedBy` `"human"`, the gate keeps no verdict and no re-check: the record holds the items alone, each owed.
 - With `decidedBy` `"product-manager"`, each verdict becomes its item's answer, `by: "product-manager"` and
   `via: "hand-over"`, when the item's table takes it, and never over an answer the Human gave. A re-check counts only
   for a `fix-now` of a product-manager item, never a persona item's, which the Human re-checks in a session they attend,
-  and a confirmation only at a head other than the one the item was found at. As after the attended `recheck`, a later push leaves it confirmed.
+  and a confirmation only at a head other than the one the item was found at.
+  A handed-over confirmation counts only while its head is the pull request's head, so a later push, a merge of the base included, owes another
+  re-check. The attended `recheck` keeps its own rule: confirmed at a different head.
   `status` counts an answer or a re-check with `via: "hand-over"` only while `decidedBy` says `"product-manager"`.
 - The record names the product manager's read, `read_by: "product-manager"`, only for a hand-over that found nothing or
   listed items: one of re-checks alone, onto no earlier record, leaves `status` at `not_run`.

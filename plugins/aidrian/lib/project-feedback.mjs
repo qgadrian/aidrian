@@ -6,10 +6,10 @@
 // What the gate trusts, and from where:
 //   - From the hand-over: the pull request's number, and each product-manager item's title and kind; and, only where the
 //     team lets the product manager decide, each item's verdict and each re-check of a fix. checkHandOver keeps nothing
-//     else but the head the read is of, so a session's `by` or `limited` is dropped before any read.
-//     That head is only compared: a read, verdict, or re-check of another head than the forge's now is refused, so none
-//     counts for a revision nobody read. A later push leaves a confirmed fix confirmed, as it does after the attended
-//     `recheck` (feedback-record.mjs confirmedElsewhere).
+//     else but the repository and the head the read is of, so a session's `by` or `limited` is dropped before any read.
+//     Those two are only compared: a read, verdict, or re-check of another repository than the run's, or of another head
+//     than the forge's now, is refused, so none counts for a revision nobody read. A confirmed re-check counts at that head
+//     alone, so a later push owes another (feedback-record.mjs confirmedElsewhere).
 //   - From the forge: that the pull request is the issue's own, open, in the pinned repository, from the issue's branch,
 //     and not from another repository; its head; whether it comes from outside the team (`limited`), by the reads and rule
 //     of `aidrian pr resolve` (pr-resolve.mjs fromOutside); and review.productFeedback.decidedBy, from GitHub's config at
@@ -22,18 +22,19 @@
 // a receipt in the drop folder for the session and one line for the driver. A config GitHub gives that cannot be read,
 // such as an unknown decidedBy, refuses it: no later read mends it until a branch changes.
 // The receipt is written before the hand-over is removed, and a receipt that cannot be written leaves the hand-over, so a
-// session that finds its hand-over gone finds the receipt. The next read takes such a hand-over in again, which writes
-// the same items, verdicts, and re-checks; it is said once per attempt, as a closed folder is.
+// session that finds its hand-over gone finds the receipt. What was recorded is noted in the run's own folder first
+// (noteRecorded), so the next read delivers the receipt of a hand-over it recorded and never records it again, over what
+// the Human decided since. A receipt that cannot be written is said once per attempt, as a closed folder is.
 // A drop folder the gate cannot write or remove the hand-over from refuses it, and never fails the driver's `wait`; a
-// receipt beside a hand-over says the gate ended that hand-over, since the session's `record` removes the receipt before
-// it hands over, so the gate leaves it. A drop folder the session made unwritable is refused once per attempt
-// (firstNotice), so a refusal that repeats on every pass ends no `wait` on its own.
+// receipt that names the hand-over beside it (handOverId) says the gate ended that one, so the gate leaves it. Anything
+// else at the receipt's path, such as a folder or an older hand-over's receipt, ends nothing. A drop folder the session
+// made unwritable is refused once per attempt (firstNotice), so a refusal that repeats on every pass ends no `wait` on its own.
 
-import { accessSync, constants, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { accessSync, constants, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { readDrop, writeDrop } from './drop-file.mjs';
-import { checkHandOver, FEEDBACK_DROP, FEEDBACK_RECEIPT } from './feedback-handover.mjs';
+import { checkHandOver, FEEDBACK_DROP, FEEDBACK_RECEIPT, handOverId } from './feedback-handover.mjs';
 import { changeNotFound } from './forges/index.mjs';
 import { LOCKED } from './jsonl.mjs';
 import { notFound } from './pr-auto-merge.mjs';
@@ -57,17 +58,21 @@ export function ingestFeedback({ project, state, run, found, forge, env, now }) 
     const start = latestStart(found, key);
     if (typeof start?.drop !== 'string') continue;
     const read = readDrop(start.drop, FEEDBACK_DROP);
-    if (read.missing || existsSync(path.join(start.drop, FEEDBACK_RECEIPT))) continue;
+    if (read.missing) continue;
+    const id = handOverId(read.problem ?? read.value);
+    if (readDrop(start.drop, FEEDBACK_RECEIPT).value?.hand_over === id) continue;
     const closed = closedFolder(start.drop);
     if (closed) {
       if (firstNotice(state, run, key, start.attempt)) lines.push(`feedback ${key} refused: ${closed}`);
       continue;
     }
-    const taken = takeIn({ project, state, run, key, start, read, branch: issueBranch(found, key), repository: found.init.repository, forge, env, now });
+    const noted = recordedNote(state, run, key, start.attempt);
+    const taken = noted?.hand_over === id ? noted : takeIn({ project, state, run, key, start, read, branch: issueBranch(found, key), repository: found.init.repository, forge, env, now });
     if (taken.retry) continue;
-    const { unwritten, unremoved } = endHandOver(start.drop, taken.receipt);
+    if (taken !== noted && taken.receipt.taken) noteRecorded(state, run, key, start.attempt, { hand_over: id, ...taken });
+    const { unwritten, unremoved } = endHandOver(start.drop, { ...taken.receipt, hand_over: id });
     if (unwritten) {
-      if (firstNotice(state, run, key, start.attempt)) lines.push(`feedback ${key} kept: ${unwritten}, so its receipt is not written and the next wait takes the hand-over in again`);
+      if (firstNotice(state, run, key, start.attempt)) lines.push(`feedback ${key} kept: ${unwritten}, so the next wait tries its receipt again`);
     } else if (!unremoved) lines.push(taken.line);
     else if (taken.receipt.taken) lines.push(`feedback ${key} refused: ${unremoved}, though the record of #${taken.receipt.pr} holds its read`);
     else lines.push(`${taken.line}; ${unremoved}`);
@@ -91,13 +96,36 @@ function closedFolder(drop) {
 // later pass, and a line there would end each driver's `wait` at once. A marker that cannot be written prints nothing,
 // for the same reason.
 function firstNotice(state, run, key, attempt) {
-  const folder = path.join(runFolder(state, run), 'feedback-refused');
   try {
-    mkdirSync(folder, { recursive: true, mode: 0o700 });
-    writeFileSync(path.join(folder, `${key}.${attempt}`), '', { flag: 'wx', mode: 0o600 });
+    writeFileSync(marker(state, run, `${key}.${attempt}`), '', { flag: 'wx', mode: 0o600 });
     return true;
   } catch {
     return false;
+  }
+}
+
+// The marker `name` of the run's own folder, its folder made first.
+function marker(state, run, name) {
+  const folder = path.join(runFolder(state, run), 'feedback-refused');
+  mkdirSync(folder, { recursive: true, mode: 0o700 });
+  return path.join(folder, name);
+}
+
+// The last hand-over of attempt `attempt` of issue `key` the gate recorded, { hand_over, line, receipt }, beside the
+// notice's marker: noted once it is recorded, before its receipt is tried. recordedNote gives it, or null. Accepted
+// residual: one that cannot be noted, or a gate that stops between the record and the note, is recorded again by the
+// next read when its receipt is missing too.
+const RECORDED = (key, attempt) => `${key}.${attempt}.recorded`;
+function noteRecorded(state, run, key, attempt, note) {
+  try {
+    writeFileSync(marker(state, run, RECORDED(key, attempt)), JSON.stringify(note), { mode: 0o600 });
+  } catch {}
+}
+function recordedNote(state, run, key, attempt) {
+  try {
+    return JSON.parse(readFileSync(marker(state, run, RECORDED(key, attempt)), 'utf8'));
+  } catch {
+    return null;
   }
 }
 
@@ -141,6 +169,8 @@ function takeIn({ project, state, run, key, start, read, branch, repository, for
   const { handOver, problem } = checkHandOver(read.value);
   if (problem) return refuse(problem);
   if (handOver.run !== run || handOver.key !== key || handOver.attempt !== start.attempt) return refuse('the hand-over names another run, issue, or attempt');
+  const pinned = `${repository.host}/${repository.owner}/${repository.name}`.toLowerCase();
+  if (handOver.repository !== pinned) return refuse(`the read is of a pull request of another repository than the run's, ${pinned}`);
   const pull = ownPull({ forge, repository, branch, number: handOver.pr });
   if (pull.retry || pull.problem) return pull.retry ? pull : refuse(pull.problem);
   if (handOver.head !== pull.pr.head) return refuse(`the head moved: the read is of ${handOver.head.slice(0, 7)}, and the forge shows #${handOver.pr} at ${pull.pr.head.slice(0, 7)} now, so run diff and read it again`);

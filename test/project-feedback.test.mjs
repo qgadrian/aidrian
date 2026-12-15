@@ -33,14 +33,20 @@ function started(t, { view = {}, association = 'MEMBER', decidedBy } = {}) {
   if (decidedBy) fx.serveConfig({ ...fx.committed, review: { productFeedback: { auto: true, files: ['src/**'], decidedBy } } });
   const { drop, attempt } = fx.rows().findLast((row) => row.event === 'start' && row.key === 'ENG-1');
   // As the session's `record` hands over: the gate's earlier receipt goes first.
+  let given = 0;
   const hand = (value) => {
     rmSync(path.join(drop, FEEDBACK_RECEIPT), { force: true });
-    writeFileSync(path.join(drop, FEEDBACK_DROP), JSON.stringify({ run: 'launch', key: 'ENG-1', attempt, pr: 12, head: HEAD, ...value }));
+    writeFileSync(path.join(drop, FEEDBACK_DROP), JSON.stringify({ run: 'launch', key: 'ENG-1', attempt, pr: 12, repository: 'github.com/acme/widgets', head: HEAD, at: (given += 1), ...value }));
   };
   const takeIn = () => ingestFeedback({ project: fx.project, state: fx.state, run: 'launch', found: fx.run(), forge: fx.forge, env: fx.env, now: Date.now() });
   const file = recordPath(fx.state, 'acme/widgets', 12);
   const record = () => JSON.parse(readFileSync(file, 'utf8'));
-  const receipt = () => JSON.parse(readFileSync(path.join(drop, FEEDBACK_RECEIPT), 'utf8'));
+  // The gate's receipt, apart from the hash that ties it to its hand-over.
+  const receipt = () => {
+    const { hand_over: id, ...rest } = JSON.parse(readFileSync(path.join(drop, FEEDBACK_RECEIPT), 'utf8'));
+    assert.match(id, /^[0-9a-f]{64}$/u);
+    return rest;
+  };
   return { ...fx, drop, attempt, hand, takeIn, file, record, receipt };
 }
 
@@ -138,7 +144,9 @@ test('with the opt-in, a re-check at a new head confirms a fix, and the pull req
   fx.takeIn();
   const [item] = fx.record().items;
   assert.deepEqual(item.rechecked, { status: 'confirmed', head: later, date: item.rechecked.date, by: 'product-manager', via: 'hand-over' });
-  assert.equal(itemState(item, item.answer, { decidedBy: 'product-manager' }), 'answered');
+  assert.equal(itemState(item, item.answer, { decidedBy: 'product-manager', head: later }), 'answered');
+  // It counts for that head alone: not after a push, nor for a reader that names no head.
+  for (const head of ['e'.repeat(40), HEAD, undefined]) assert.equal(itemState(item, item.answer, { decidedBy: 'product-manager', head }), 'not_rechecked', head);
   assert.equal(itemState(item, item.answer), 'unanswered');
 });
 
@@ -152,6 +160,9 @@ test('the gate refuses a hand-over of another pull request, attempt, or shape, a
     [{ url: 'https://github.com/other/widgets/pull/12' }, {}, /is not in github\.com\/acme\/widgets/u],
     [{ headRefOid: 'c'.repeat(40) }, {}, /the head moved: the read is of aaaaaaa, and the forge shows #12 at ccccccc now/u],
     [{ headRefOid: 'c'.repeat(40) }, { items: undefined, none_found: true }, /the head moved/u],
+    // Another repository's pull request may share the number and the head, as a fork's does.
+    [{}, { repository: 'github.com/other/widgets' }, /the read is of a pull request of another repository than the run's, github\.com\/acme\/widgets/u],
+    [{}, { repository: undefined }, /names no repository its read is of/u],
     [{}, { head: undefined }, /names no head commit its read is of/u],
     [{}, { attempt: 9 }, /names another run, issue, or attempt/u],
     [{}, { items: [{ audit_key: 'walk.md#F1' }] }, /an item is \{ source: "product-manager"/u],
@@ -181,30 +192,30 @@ test('a forge that cannot answer now leaves the hand-over for the next wait', (t
   assert.equal(existsSync(fx.file), false);
 });
 
-test('a receipt that cannot be written keeps the hand-over, says so once, and the next read takes it in again to the same record', (t) => {
-  const fx = started(t, { decidedBy: 'product-manager' });
-  const own = fx.forge.pull;
+test('a receipt that cannot be written keeps the hand-over, says so once, and a later read delivers the receipt alone', (t) => {
+  const view = {};
+  const fx = started(t, { view, decidedBy: 'product-manager' });
   const receipt = path.join(fx.drop, FEEDBACK_RECEIPT);
-  // A folder lands at the receipt's path while the gate reads the forge, so the rename fails after the record is written.
-  fx.forge.pull = (...args) => {
-    mkdirSync(receipt);
-    return own(...args);
-  };
+  // A folder at the receipt's path is no receipt: the gate takes the hand-over in, and the receipt's rename fails.
   fx.hand({ items: [pm('The export button hides', 'defect', { verdict: { decision: 'fix-now' } })] });
+  mkdirSync(receipt);
   const [line, ...more] = fx.takeIn();
-  assert.match(line, /^feedback ENG-1 kept: the drop folder .* cannot be written \([A-Z]+\), so its receipt is not written and the next wait takes the hand-over in again$/u);
+  assert.match(line, /^feedback ENG-1 kept: the drop folder .* cannot be written \([A-Z]+\), so the next wait tries its receipt again$/u);
   assert.deepEqual(more, []);
   assert.equal(existsSync(path.join(fx.drop, FEEDBACK_DROP)), true, 'the session still sees its hand-over waiting, never a refusal');
   assert.deepEqual(readdirSync(fx.drop).filter((name) => name.endsWith('.tmp')), [], 'no temporary file is left behind');
-  const items = () => fx.record().items.map(({ answer, ...item }) => [item, answer.decision, answer.by]);
-  const first = items();
+  // The Human reopens the fix in an attended session, and the branch moves, before the receipt can be written.
+  const record = fx.record();
+  record.items[0].rechecked = { status: 'reopened', head: 'd'.repeat(40), date: '2026-12-01' };
+  writeFileSync(fx.file, JSON.stringify(record));
+  view.headRefOid = 'd'.repeat(40);
+  const before = fx.forge.calls.length;
+  assert.deepEqual(fx.takeIn(), [], 'the folder still stands, said once per attempt');
   rmSync(receipt, { recursive: true });
-  assert.deepEqual(fx.takeIn(), [], 'said once per attempt');
-  rmSync(receipt, { recursive: true });
-  fx.forge.pull = own;
   assert.deepEqual(fx.takeIn(), ['feedback ENG-1 #12 recorded 1 item at aaaaaaa, decided by product-manager']);
-  assert.deepEqual(items(), first);
-  assert.equal(fx.receipt().taken, true);
+  assert.deepEqual(fx.record(), record, 'nothing is recorded again');
+  assert.equal(fx.forge.calls.length, before, 'no forge read');
+  assert.deepEqual(fx.receipt(), { taken: true, pr: 12, head: HEAD, items: 1, decided_by: 'product-manager' });
   assert.equal(existsSync(path.join(fx.drop, FEEDBACK_DROP)), false);
 });
 
@@ -225,7 +236,7 @@ test('a folder at the hand-over\'s path is refused, with its receipt, and the dr
   assert.deepEqual(fx.takeIn(), [refused]);
   // The receipt is written before the removal, so it stands although the removal failed.
   assert.deepEqual(fx.receipt(), { taken: false, why: 'the drop\'s product-feedback.json is not a regular file' });
-  assert.deepEqual(fx.takeIn(), [], 'a receipt beside a hand-over: the gate ended it, and leaves it');
+  assert.deepEqual(fx.takeIn(), [], 'its receipt beside a hand-over: the gate ended it, and leaves it');
   // In the driver's wait, beside a result the session handed over: wait exits 0 and takes the result in.
   rmSync(path.join(fx.drop, FEEDBACK_RECEIPT));
   writeFileSync(path.join(fx.drop, 'result.json'), JSON.stringify({ run: 'launch', key: 'ENG-1', attempt: fx.attempt, status: 'failed', pr: null, decisions: [], stop: 'x' }));

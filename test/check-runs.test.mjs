@@ -632,6 +632,7 @@ test('a number right before the word tests is a count the claim states, and no o
   assert.deepEqual(countsOf('`npx jest -t "12 tests"` passed.'), [[]], 'a number in the command is none');
   assert.deepEqual(countsOf('`npm test` passed (12 tests), including `changed.test.mjs`.'), [[12]], 'a file name in code speaks of no other tests');
   assert.deepEqual(countsOf('`npm test` passed (`12 tests`), including `changed.test.mjs`.'), [[12]], 'nor beside a count in code');
+  assert.deepEqual(countsOf('`npm test` passed (`3 tests skipped`).'), [[]], 'code that states a number of tests says what they are');
   assert.deepEqual(countsOf('`aidrian test changed` passed (12 tests).'), [[12]], 'nor is a word of the command about other tests');
   const run = { command: 'npm test', status: 'passed', pass: null, fail: null, tree: 't', trackedTree: 't' };
   for (const said of ['`npm test`: all 12 tests succeeded', '`npm test` passed (12 tests)', '`npm test` passed (`12 tests`)']) {

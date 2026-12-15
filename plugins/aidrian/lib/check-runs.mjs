@@ -536,7 +536,7 @@ const COMMIT_ID = /\b(?:(?=[0-9]*[a-f])[0-9a-f]{7,40}|(?<=\b(?:[Aa]t|[Cc]ommit)\
 const PASS_COUNT = /(?<!\b(?!all\b|only\b)[A-Za-z]+\s)\b(\d+)\s*\/\s*\d+\b|(?<!\b(?!all\b|only\b)[A-Za-z]+\s)\b(\d+)\s+(?:tests?\s+)?pass(?:es|ed|ing)?\b|\bpass(?:es|ed)?\s*:?\s+(\d+)\b/giu;
 // The count a clause with no PASS_COUNT states by its tests: "all 12 tests succeeded", "passed (12 tests)". The number
 // stands right before "tests", so "28 test files" and "12 s" are none, and after no word but these, so "Node 22 tests"
-// is none. A clause whose prose, code left out, also speaks of other tests, as "passed, 3 tests skipped", gives none: which number passed is unsaid.
+// is none. A clause that also speaks of other tests, as "passed, 3 tests skipped", gives none: which number passed is unsaid.
 // SHORTCUT: rarer wordings, such as "twelve tests", "1,094 tests", or "12 specs", state no count here; the claim then
 // passes on a run with no count, as one that states none does.
 const TEST_COUNT = /(?<![#.,/\w-])(?<!\b(?!(?:all|of|only|ran|with)\b)[A-Za-z]+\s)(\d+)\s+(?:tests\b|test\b(?!\s+[a-z]))/giu;
@@ -571,18 +571,19 @@ function textClaims(body, { section, testing, ownOnly, suites, own }) {
       const clause = ownOnly ? ownClause(written, own) : written;
       if (!PASS_WORD.test(clause) || FAIL_WORD.test(clause) || CI_WORD.test(clause)) continue;
       const keys = [];
-      // The clause without the code spans that name a command, whose numbers are no count: "(`12 tests`)" stays.
+      // The clause with no code but a span that states a number of tests, as "(`12 tests`)" does: a command's number and a
+      // file's name say nothing of the count.
       const around = clause.replace(/`([^`\n]+)`/gu, (span, code) => {
         const [segment] = lexPipeline(code).segments.filter((each) => !CHANGES_DIRECTORY.has(readInvocation(each).program));
         const invocation = segment ? readInvocation(segment) : null;
-        if (!invocation || !isTestRun(invocation, testing)) return span;
+        if (!invocation || !isTestRun(invocation, testing)) return code.search(TEST_COUNT) < 0 ? ' ' : span;
         keys.push(commandKey(invocation));
         return ' ';
       });
       const bare = clause.replace(/`[^`\n]*`/gu, ' ');
       for (const suite of suites) if (new RegExp(`(?:^|[\\s(])${escape(suite)}(?=$|[\\s:,.)])`, 'u').test(bare)) keys.push(capped(suite));
       const passes = [...clause.matchAll(PASS_COUNT)].map((match) => Number(match[1] ?? match[2] ?? match[3]));
-      const counts = passes.length || OTHER_TESTS.test(bare) ? passes : [...around.matchAll(TEST_COUNT)].map((match) => Number(match[1]));
+      const counts = passes.length || OTHER_TESTS.test(around) ? passes : [...around.matchAll(TEST_COUNT)].map((match) => Number(match[1]));
       const commits = [...clause.matchAll(COMMIT_ID)].map((match) => match[0]);
       for (const key of new Set(keys)) claims.push({ clause: clause.trim(), key, counts, commits });
     }

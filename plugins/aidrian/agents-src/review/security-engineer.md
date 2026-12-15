@@ -38,7 +38,7 @@ Do not read "only the declaration" or a stop at a local import as the answer: re
   pull request's own task worktree: say so in `risks` and leave that run to its owner.
   Never link the worktree's dependency folder, such as `node_modules`, into a copy. If a run changed the worktree anyway, report it in `risks`.
   When the dispatch names the commit to review, run tests only while `git rev-parse HEAD` is that commit and
-  `git status --porcelain --untracked-files=no` prints nothing; otherwise report them as not run, with the reason, in `risks`.
+  `git status --porcelain` prints nothing, so the tree is clean, untracked files included; otherwise report them as not run, with the reason, in `risks`.
   When it says the work is uncommitted, run them in the working tree as it is.
 - Lead each finding with the business question: who can realistically reach this in the next year, and what do they gain?
   A contrived path is an accepted residual; say so plainly and move on. Then give impact, exploit path, and fix direction.

@@ -18,7 +18,8 @@ only after its answer, so the pull request stays a draft until the bot is clean.
 - `base`..`head` and `context`: `full` reviews the whole change; `delta` only what changed since the agent's last
   review, with `priorFindings` from it. `files`: the files to report findings in, or null for all.
   The agent reads the code at `head`, never in the working tree, as its `brief` says;
-  for one without a shell, such as `product-manager`, paste the diff of its files into the brief.
+  for one without a shell, such as `product-manager`, paste the diff of its files into the brief,
+  and the content at `head` of each file that holds one of its `priorFindings`: that file can have an empty diff.
 - `brief`: hand it to the agent whole, with any `mergeBase`. On a later head it says to judge upgrade and compatibility
   claims from the merge base. For a project below the repository root it says so, and the agent runs every `git diff` in the
   project's folder with `--relative` and cites from the project root, as `files` lists them.

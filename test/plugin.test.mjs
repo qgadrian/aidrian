@@ -1687,7 +1687,7 @@ test('every agent that pushes, and the orchestration skill, says to wait in the 
 test('a review of a commit reads that commit, and a review before the commit says it reads uncommitted work', () => {
   // A reviewer once ran against a fixer's uncommitted edits. The engine's own brief: test/review-run-posts.test.mjs.
   const read = (rel) => readFileSync(path.join(PLUGIN, rel), 'utf8').replace(/\s+/g, ' ');
-  assert.match(read('skills/pr-review-loop/references/review-plan.md'), /The agent reads the code at `head`, never in the working tree/);
+  assert.match(read('skills/pr-review-loop/references/review-plan.md'), /The agent reads the code at `head`, never in the working tree, as its `brief` says; for one without a shell, such as `product-manager`, paste the diff of its files into the brief, and the content at `head` of each file that holds one of its `priorFindings`: that file can have an empty diff\./);
   assert.match(read('skills/pr-review-fix/steps/fix-loop.md'), /it reads the code at that commit, `git show <sha>:<path>`, never in the working tree/);
   assert.match(read('skills/specialist-review/references/lenses.md'), /This review covers uncommitted work: .*read each file in the working tree, not at Head\./);
   assert.match(read('skills/issue-implement/steps/phases-1-4-implement.md'), /Each reviewer's brief says that this work is uncommitted, so it reads and tests the working tree, not a commit\./);
@@ -1699,7 +1699,7 @@ test('each reviewer that runs tests checks it is on the named commit first, and 
   assert.match(field[0], /A case only read, such as a test nobody ran, is reported as read, not run\./);
   for (const name of ['code-reviewer', 'security-engineer', 'critic']) {
     const text = read(`agents-src/review/${name}.md`);
-    assert.match(text, /When the dispatch names the commit to review, run tests only while `git rev-parse HEAD` is that commit and `git status --porcelain --untracked-files=no` prints nothing; otherwise report them as not run/, name);
+    assert.match(text, /When the dispatch names the commit to review, run tests only while `git rev-parse HEAD` is that commit and `git status --porcelain` prints nothing, so the tree is clean, untracked files included; otherwise report them as not run/, name);
     assert.match(text, /When it says the work is uncommitted, run them in the working tree as it is\./, name);
     assert.ok(field[1].includes(`\`${name}\``), `commands_run asks ${name}`);
     assert.match(text, /`commands_run`/, name);

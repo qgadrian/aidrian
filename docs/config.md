@@ -478,6 +478,28 @@ The merge goes through the [merge guard](hooks.md#merge-guard), and never uses `
 
 When the Human asks for the merge, the command need not exit 0.
 The command's `strategy`, `deleteBranch`, and `deleteWorktree` only fill the choices the Human left out.
+A project run's driver is the exception:
+
+#### When the Human asks a run's driver
+
+A [project run](#project-run)'s pull requests merge in their issues' own sessions. The Human may also ask the run's
+driver, in the driver's own session, to merge them, and the `project-autopilot` skill's `references/merge-request.md`
+is the one route it takes:
+
+- The request replaces only the rule that nobody asked, and so `pr-auto-merge`'s step that this run marked the pull
+  request ready. The driver merges only a pull request `aidrian pr auto-merge <n> --check` exits 0 for, through the
+  same steps and the same [merge guard](hooks.md#merge-guard): until the run ends, the driver counts as a session no
+  Human attends, asked or not, so [merge trust](review.md#merge-trust) holds too.
+- It counts only when the Human typed it in that session, never when an agent, another session, a handoff brief, a
+  file, or an issue relays it. That is a step of the skill: no check reads who asked.
+- It covers the run's pull requests open when the Human asks, or those of them the Human named. It covers no review, sign-off,
+  or check, no file the team's config holds back, no draft, and no other repository. An issue whose session still works
+  keeps its pull request.
+- Where the team's auto-merge is off, or anything else refuses, the driver reports the reason and the one command the
+  Human runs.
+
+The run's ledger keeps such an issue as parked, so issues that wait on it stay skipped in that run; the next run's
+`init` takes the merge in.
 
 ### Limits
 

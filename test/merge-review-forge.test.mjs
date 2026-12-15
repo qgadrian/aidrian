@@ -11,7 +11,7 @@ import { logPath } from '../plugins/aidrian/lib/dispatch-log.mjs';
 import { prEnvDenial, signoffWriteDenial } from '../plugins/aidrian/lib/handoff-guard.mjs';
 import { sandboxSettings } from '../plugins/aidrian/lib/hosts/claude-code-sandbox.mjs';
 import codex from '../plugins/aidrian/lib/hosts/codex.mjs';
-import { runAutoMerge } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
+import { gateVerdict, runAutoMerge } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { activeRuns, appendToRun, initRun } from '../plugins/aidrian/lib/project-run.mjs';
 import { currentDriver, driverHold, drivesRun, endedIn, runDriver } from '../plugins/aidrian/lib/project-run-guard.mjs';
@@ -1068,7 +1068,7 @@ test('an in-process sign-off is refused to a session with an unattended mark or 
 // for, of a project run's issue's pull request, closes or links no other issue of a team the run knows, whatever its
 // title, body, and commits say on the forge then, and whatever subject and body the merge itself gives.
 function closingRun(t, { teams } = {}) {
-  const fx = runFixture(t, { local: { handoff: { background: 'on' }, github: { autoMerge: 'on' } }, init: teams === undefined });
+  const fx = runFixture(t, { local: { handoff: { background: 'on' }, github: { autoMerge: 'on' } }, config: { github: { ...CHECKS, autoMerge: TEAM } }, init: teams === undefined });
   if (teams !== undefined) {
     // The driver's snapshot names every team of the tracker workspace.
     const file = path.join(fx.dir, 'snapshot.json.input');
@@ -1080,7 +1080,7 @@ function closingRun(t, { teams } = {}) {
   const record = emptyState(7, 'acme/widgets');
   record.outcome = { status: 'received', head: HEAD, at: '2026-11-18T09:00:00.000Z' };
   writeLocalState(fx.project, record);
-  const text = JSON.stringify({ ...fx.committed, github: { ...CHECKS, autoMerge: TEAM } });
+  const text = JSON.stringify(fx.committed);
   const run = (command, { mark = { root: fx.dir, project: 'launch', issue: 'ENG-1' }, over = {} } = {}) =>
     check(command, { cwd: fx.dir, env: {}, input: { session_id: 'issue-1' }, viewPr: viewer, unattendedMark: () => mark, trustForge: guardForge(text, trailOf(text, { ...WIDGETS, ...over })) });
   const mcpRun = (toolInput, { mark = { root: fx.dir, project: 'launch', issue: 'ENG-1' }, over = {} } = {}) =>
@@ -1133,6 +1133,29 @@ test('the merge guard holds the run\'s driver, whose mark names no issue, to the
   assert.equal(run(WIDGETS_MERGE, { mark: driver }), null);
   assert.match(run(WIDGETS_MERGE, { mark: driver, over: { body: 'Fixes ENG-1 and ENG-4' } }) ?? '', /"Fixes ENG-4", so its merge would close an issue other than its own issue ENG-1/u);
   assert.equal(run(WIDGETS_MERGE, { mark: driver, over: { headRef: 'feat/not-a-run-issue', body: 'Fixes ENG-4' } }), null, 'a pull request of no run issue is not held');
+  // The route a driver the Human told to merge takes (project-autopilot's references/merge-request.md): its real hold, which
+  // stands until the run ends, stops no pull request of its run the gate allows, and the gate and the guard still refuse
+  // one with no review of the head, no pass of the review bot, or a file auto-merge never merges.
+  const hold = driverHold(DRIVER, { env: fx.env, home: fx.home });
+  assert.equal(hold?.driving, 'launch');
+  const gate = (over = {}, files = ['src/app.js']) => {
+    const text = JSON.stringify(fx.committed);
+    const { forge } = cliForge(text, { trail: trailOf(text, { ...WIDGETS, ...over }), files });
+    const view = { ...forge.change(), url: WIDGETS.url };
+    const { code, result } = gateVerdict(['7', '--check'], fx.project, { forge: { ...forge, change: () => view }, session: DRIVER, home: fx.home, held: () => hold });
+    return [code, result.reason];
+  };
+  assert.deepEqual([gate(), run(WIDGETS_MERGE, { mark: hold })], [[0, null], null], 'a clean pull request of its run merges');
+  assert.deepEqual(gate({ comments: [] }), [1, 'trust']);
+  assert.match(run(WIDGETS_MERGE, { mark: hold, over: { comments: [] } }) ?? '', /^Blocked: no Human attends this session/u);
+  assert.match(run(WIDGETS_MERGE, { mark: hold, over: { checks: { head: HEAD, rows: [{ name: 'e2e', state: 'FAILURE' }], complete: true } } }) ?? '', /its checks on head abcdef1 are failing/u);
+  assert.deepEqual(gate({}, ['.aidrian/config.json']), [1, 'paths']);
+  const record = emptyState(7, 'acme/widgets');
+  record.outcome = { status: 'received', head: OLD, at: '2026-11-18T09:00:00.000Z' };
+  writeLocalState(fx.project, record);
+  assert.deepEqual(gate(), [1, 'review'], 'a review of an earlier head');
+  record.outcome.head = HEAD;
+  writeLocalState(fx.project, record);
   // A mark whose tags name an issue it cannot read names none: any reference refuses.
   assert.match(run(WIDGETS_MERGE, { mark: { root: fx.dir, project: null, issue: null } }) ?? '', /mark names none it can read/u);
   const attended = check(`gh pr merge 7 -t 'Closes ENG-2' --match-head-commit ${HEAD}`, { cwd: fx.dir, env: {}, input: {}, viewPr: viewer, unattendedMark: () => null, trustForge: () => assert.fail('an attended merge asks the forge nothing') });

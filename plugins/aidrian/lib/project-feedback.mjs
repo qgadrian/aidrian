@@ -21,9 +21,9 @@
 // a receipt in the drop folder for the session and one line for the driver. A config GitHub gives that cannot be read,
 // such as an unknown decidedBy, refuses it: no later read mends it until a branch changes.
 // The receipt is written before the hand-over is removed, and a receipt that cannot be written leaves the hand-over, so a
-// session that finds its hand-over gone finds the receipt. The record names the last hand-over it holds, with its line and
-// receipt, in the same write as the feedback (`handed`), so the next read delivers that receipt and never records it again,
-// over what the Human decided since. A receipt that cannot be written is said once per attempt, as a closed folder is.
+// session that finds its hand-over gone finds the receipt. The record lists each hand-over it holds, with its line and
+// receipt, in the same write as the feedback (`handed`), so one that comes again, whatever came after it, only gets that
+// receipt and is never recorded over what the Human decided since. A receipt that cannot be written is said once per attempt, as a closed folder is.
 // A drop folder the gate cannot write or remove the hand-over from refuses it, and never fails the driver's `wait`; a
 // whole receipt of the hand-over beside it (receiptOf) says the gate ended that one, so the gate leaves it. Anything
 // else at the receipt's path, such as a folder or an older hand-over's receipt, ends nothing, and the gate writes over
@@ -34,7 +34,7 @@ import path from 'node:path';
 
 import { readDrop, writeDrop } from './drop-file.mjs';
 import { checkHandOver, FEEDBACK_DROP, FEEDBACK_RECEIPT, handOverId, receiptOf } from './feedback-handover.mjs';
-import { listRecords } from './feedback-record.mjs';
+import { appliedHandOver, listRecords } from './feedback-record.mjs';
 import { changeNotFound } from './forges/index.mjs';
 import { LOCKED } from './jsonl.mjs';
 import { notFound } from './pr-auto-merge.mjs';
@@ -66,7 +66,7 @@ export function ingestFeedback({ project, state, run, found, forge, env, now }) 
       if (firstNotice(state, run, key, start.attempt)) lines.push(`feedback ${key} refused: ${closed}`);
       continue;
     }
-    const taken = listRecords(state).find(({ handed }) => handed?.receipt?.hand_over === id)?.handed
+    const taken = listRecords(state).map((record) => appliedHandOver(record, id)).find(Boolean)
       ?? takeIn({ project, state, run, key, start, read, id, branch: issueBranch(found, key), repository: found.init.repository, forge, env, now });
     if (taken.retry) continue;
     const { unwritten, unremoved } = endHandOver(start.drop, { ...taken.receipt, hand_over: id });
@@ -157,7 +157,7 @@ function takeIn({ project, state, run, key, start, read, id, branch, repository,
   if (decider.retry) return decider;
   if (decider.problem) return refuse(decider.problem);
   try {
-    return recordHandedRead({ state, root: stateRoot(env), pr: pull.pr, limited: pull.limited, handOver, id, decidedBy: decider.decidedBy, at: new Date(now).toISOString() }).handed;
+    return recordHandedRead({ state, root: stateRoot(env), pr: pull.pr, limited: pull.limited, handOver, id, decidedBy: decider.decidedBy, at: new Date(now).toISOString() });
   } catch (error) {
     if (error?.code === LOCKED) return { retry: true };
     return refuse(`the record cannot be written (${firstLine(error)})`);

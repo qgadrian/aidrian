@@ -10,7 +10,7 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, wr
 import path from 'node:path';
 import test from 'node:test';
 
-import { handedStands, itemState, recordPath } from '../plugins/aidrian/lib/feedback-record.mjs';
+import { HANDED_KEPT, handedHead, itemState, recordPath } from '../plugins/aidrian/lib/feedback-record.mjs';
 import { FEEDBACK_DROP, FEEDBACK_RECEIPT } from '../plugins/aidrian/lib/feedback-handover.mjs';
 import { ingestFeedback } from '../plugins/aidrian/lib/project-feedback.mjs';
 import { recordIssue, runFixture } from './project-start-fixture.mjs';
@@ -93,8 +93,9 @@ test('the gate takes limited from the forge, never from the hand-over', (t) => {
   }
 });
 
-test('a hand-over drops no owed item and lowers no kind', (t) => {
-  const fx = started(t, { decidedBy: 'product-manager' });
+test('a hand-over drops no owed item and lowers no kind, and one the record lists is never applied again', (t) => {
+  const view = {};
+  const fx = started(t, { view, decidedBy: 'product-manager' });
   fx.hand({ items: [pm('Export names no time zone', 'choice'), pm('The export button hides', 'defect')] });
   fx.takeIn();
   // A later read that finds nothing, or the same gap as a lower kind, leaves both owed at their kinds.
@@ -103,6 +104,43 @@ test('a hand-over drops no owed item and lowers no kind', (t) => {
   fx.hand({ items: [pm('The export button hides', 'minor')] });
   fx.takeIn();
   assert.deepEqual(fx.record().items.map(({ title, kind, answer }) => [title, kind, answer]), [['Export names no time zone', 'choice', null], ['The export button hides', 'defect', null]]);
+  // A payload that comes again, whatever came after it, gets its own receipt, and nothing over what the Human did since.
+  const drop = path.join(fx.drop, FEEDBACK_DROP);
+  const fixing = () => fx.hand({ items: [pm('The export button hides', 'defect', { verdict: { decision: 'fix-now' } })] });
+  const cleared = () => {
+    const record = fx.record();
+    assert.equal(record.items[1].answer.decision, 'fix-now');
+    record.items[1].answer = null;
+    writeFileSync(fx.file, JSON.stringify(record));
+    return record;
+  };
+  fixing();
+  const payload = readFileSync(drop, 'utf8');
+  const taken = fx.takeIn();
+  fx.hand({ none_found: true });
+  fx.takeIn();
+  let kept = cleared();
+  writeFileSync(drop, payload);
+  view.headRefOid = 'c'.repeat(40);
+  assert.deepEqual([fx.takeIn(), fx.record(), existsSync(drop)], [taken, kept, false], 'even after a push');
+  delete view.headRefOid;
+  // Another gate takes the same one in while this one reads the forge: the record's lock finds it listed.
+  fixing();
+  const own = fx.forge.pull;
+  fx.forge.pull = (...args) => {
+    fx.forge.pull = own;
+    fx.takeIn();
+    kept = cleared();
+    return own(...args);
+  };
+  fx.takeIn();
+  assert.deepEqual(fx.record(), kept);
+  // The list is bounded, the oldest dropped.
+  writeFileSync(fx.file, JSON.stringify({ ...kept, handed: Array.from({ length: HANDED_KEPT }, (_, index) => ({ line: `${index}`, receipt: { hand_over: `${index}` } })) }));
+  fx.hand({ none_found: true });
+  fx.takeIn();
+  const { handed } = fx.record();
+  assert.deepEqual([handed.length, handed[0].line, handed.at(-1).receipt.head], [HANDED_KEPT, '1', HEAD]);
 });
 
 test('with the opt-in on GitHub, each verdict is the product manager\'s, never the Human\'s, and never over the Human\'s answer', (t) => {
@@ -117,7 +155,7 @@ test('with the opt-in on GitHub, each verdict is the product manager\'s, never t
   ]);
   // A confirmation at the head the item was found at is no re-check.
   assert.equal(items[1].rechecked, null);
-  assert.deepEqual(items.map((item) => itemState(item, item.answer, { decidedBy: 'product-manager', handed: true })), ['answered', 'not_rechecked', 'answered']);
+  assert.deepEqual(items.map((item) => itemState(item, item.answer, { decidedBy: 'product-manager', handed: HEAD })), ['answered', 'not_rechecked', 'answered']);
   assert.deepEqual(items.map((item) => itemState(item, item.answer)), ['unanswered', 'unanswered', 'unanswered'], 'a hand-over\'s answer counts for nothing once the opt-in is off');
   // The Human answered the choice since: a later verdict leaves it.
   const record = fx.record();
@@ -146,9 +184,10 @@ test('with the opt-in, a re-check at a new head confirms a fix, and the pull req
   fx.takeIn();
   const [item] = fx.record().items;
   assert.deepEqual(item.rechecked, { status: 'confirmed', head: later, date: item.rechecked.date, by: 'product-manager', via: 'hand-over' });
-  assert.equal(itemState(item, item.answer, { decidedBy: 'product-manager', handed: true }), 'answered');
+  assert.equal(itemState(item, item.answer, { decidedBy: 'product-manager', handed: later }), 'answered');
   // All of it counts for that head and base alone: not after a push, nor on another base branch.
-  assert.deepEqual([{ head: later, base: 'main' }, { head: 'e'.repeat(40), base: 'main' }, { head: later, base: 'release' }].map((pr) => handedStands(fx.record(), pr)), [true, false, false]);
+  assert.deepEqual([{ head: later, base: 'main' }, { head: 'e'.repeat(40), base: 'main' }, { head: later, base: 'release' }].map((pr) => handedHead(fx.record(), pr)), [later, null, null]);
+  assert.equal(itemState(item, item.answer, { decidedBy: 'product-manager', handed: 'e'.repeat(40) }), 'not_rechecked', 'a confirmation is of its own head');
   assert.equal(itemState(item, item.answer, { decidedBy: 'product-manager' }), 'unanswered');
   assert.equal(itemState(item, item.answer), 'unanswered');
 });
@@ -221,7 +260,7 @@ test('a receipt that cannot be written keeps the hand-over, says so once, and a 
   assert.deepEqual(fx.takeIn(), [], 'the folder still stands, said once per attempt');
   // A receipt of this hand-over that is not whole ends nothing either: the gate writes its own over it.
   rmSync(receipt, { recursive: true });
-  const { hand_over: id } = fx.record().handed.receipt;
+  const { hand_over: id } = fx.record().handed.at(-1).receipt;
   writeFileSync(receipt, JSON.stringify({ taken: true, hand_over: id }));
   assert.deepEqual(fx.takeIn(), ['feedback ENG-1 #12 recorded 1 item at aaaaaaa, decided by product-manager']);
   assert.deepEqual(fx.record(), record, 'nothing is recorded again');

@@ -79,14 +79,15 @@ This step never ends the issue `environment` or `failed`.
 #### Hand over the read
 
 1. `aidrian pr product-feedback diff <n>` writes the diff in the attempt's drop folder and prints its path, `<diff>`
-   below. Its first line says what it is of; the diff follows. When it says the pull request moved while the diff was
-   read, run it again, once.
+   below. Its first line says what it is of; the diff follows. Leave the file as it is: `record` refuses an edited,
+   renamed, or copied one.
 2. Dispatch `product-manager` on `<diff>` with the `pr-product-feedback` skill's step 2 brief, with no persona report, and give
    each item a kind as that step says: `choice`, `minor`, or `defect`. With `decided_by` `product-manager`, the brief
    also says: "For each item, give your verdict, judged against the project's definition docs: a defect `fix-now`; a
    minor item `defer`, with a reason; a choice the decision you recommend, with what it needs: `issue` or `duplicate`
    with an issue key or URL, `drop` with a reason, `documented` with a doc and section, or `fix-now` or `defer`."
    With a fix already pushed for an item whose `source` is `product-manager` and `decision` is `fix-now` in `items <n> --json`,
+   one an earlier read confirmed included, since a confirmation counts only for the head it was given for,
    the brief also lists its id and title, and says: "For each of these, say whether the fix holds in this diff,
    `confirmed` or `reopened`, and do not list it again as a gap." No `persona` item: its fix is the Human's to re-check.
 3. Write `<state>/tmp/<issue key>-product-feedback-items.json`, a JSON list of

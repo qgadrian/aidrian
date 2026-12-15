@@ -912,7 +912,7 @@ that fails, exits 3 with nothing written, so the feedback stays owed.
 | `not_run` | 2 | No record, one whose `repo`, `pr`, or `version` does not match, or an empty one with no report and no read named. An unparsable one exits 3. |
 | `stale_read` | 2 | The last read is one a project run's issue session handed over, and the pull request's head or base branch is another now. Its `why` says to run `diff` and `record` again ([In an issue session](#in-an-issue-session)). |
 | `unanswered` | 2 | An item has no answer that counts. `owed` lists each item's id, title, kind, source, and the command that answers it, with its `decisions` and `outcomes`. |
-| `not_rechecked` | 2 | What is left is a fix-now with no re-check confirmed at a different head. |
+| `not_rechecked` | 2 | What is left is a fix-now with no re-check confirmed at a different head, or, when an issue session handed it over, at this one. |
 
 `status` takes `auto`, `files`, and `review.visual.targets` only from GitHub, at the default branch and at the base, with the
 project's folder as its prefix: `auto` is on when either says true, and the file lists are the union of what each branch gives,
@@ -960,13 +960,16 @@ GitHub's config at the default branch and the base decides, as for the ready hol
 On `not_run` or `stale_read`, the session hands over its product-manager read, by the `pr-product-feedback` skill's `references/in-a-flow.md` § In a project run's issue session:
 
 - `diff <PR>` writes one file in the attempt's drop folder instead of beside the record, and prints its path.
-  Its first line is JSON, `{ "repository", "pr", "head", "base" }`, what the diff is of; the diff follows. Its name holds the head and a
-  hash of the whole file, `product-feedback-<head>-<hash>.patch`, so no later or overlapping `diff` call changes what was read.
-  That head is the one git compared when the diff is local, else the one gh gave. `diff` reads the pull request again after the diff:
-  when the head or the base branch is another by then, it writes nothing, exits 3, and says to run it again.
-  Accepted residual: a branch that moves and moves back between the two reads is not seen.
+  It reads the pull request once, and the diff is git's own, in the attempt's clone, of the base and head commits that read names,
+  from their merge base, by the command above, never the forge's. So a branch that moves meanwhile changes nothing in it.
+  A commit the clone lacks is fetched, and a shallow clone, as a shallow main checkout gives, is refused, both as above. A diff that fails writes nothing and exits 3.
+  Its first line is JSON, `{ "repository", "pr", "head", "base", "merge_base" }`, what the diff is of; the diff follows. `merge_base` is for
+  the record alone: nothing compares it. Its name holds the head and the SHA-256 of the
+  whole file, `product-feedback-<head>-<hash>.patch`, so no later or overlapping `diff` call changes what was read.
 - `record <PR> --diff <file> --items <file>`, or `--diff <file> --none-found --read-by product-manager`, writes no record and makes no forge call.
-  `--diff` names the file that was read, in this attempt's drop folder. Outside an issue session, `record` refuses `--diff`.
+  `--diff` names the file that was read: a regular file, not a link, directly in this attempt's drop folder, whose name matches
+  the head its first line says and the hash of its contents. That catches a mixed-up or edited file; a session that forges both is
+  past what it can tell. Outside an issue session, `record` refuses `--diff`.
   It writes the hand-over, `product-feedback.json`, in the attempt's drop folder: the run, the issue, the attempt, the time,
   the number, the repository, head, and base branch of that diff's first line, each item's source, title, kind, and verdict, and the re-checks of fixes, `{ "items", "rechecks" }`.
   Every hand-over is a read of the whole diff: it lists what it found, or says it found nothing, and either may carry re-checks.
@@ -991,8 +994,9 @@ On `not_run` or `stale_read`, the session hands over its product-manager read, b
   A config GitHub gives that cannot be read, such as a `decidedBy` of another value, refuses it, with the config's error.
 - The gate writes its receipt before it removes the hand-over, so a session that finds the hand-over gone finds the receipt.
   A receipt it cannot write, as on a full disk or with a folder at its path, leaves the hand-over, with one `feedback <issue> kept: ...` line per attempt.
-  The record keeps the last hand-over it took in, `handed`: the line and the receipt, written with the feedback in one write. So the next
-  `wait` only delivers that receipt, and never records the hand-over again over what the Human decided since.
+  The record lists each hand-over it took in, `handed`: the line and the receipt, written with the feedback in one write, under the record's
+  lock. So one that comes again, whatever came after it, only gets its receipt, and is never recorded again over what the Human decided since.
+  The list holds the last 200, the oldest dropped, and an attended `record` keeps it.
   A drop folder it cannot write, or a hand-over it cannot remove, such as a folder at its path, refuses it with a
   `feedback <issue> refused: ...` line; the driver's `wait` goes on and exits 0. A whole receipt of the
   hand-over beside it says the gate ended that one, so the gate leaves it; anything else at that path ends nothing.
@@ -1012,7 +1016,12 @@ On `not_run` or `stale_read`, the session hands over its product-manager read, b
 - All a hand-over gave counts only while the head and base branch of the last one are the pull request's: the read itself, one that found nothing
   included, each verdict, and each re-check. After a push, a merge of the base included, or a new base branch, `status` gives `stale_read`,
   and the ready hold, `items`, and the merge checks follow it. A new read handed over for what is there now clears it with no person: the earlier verdicts
-  and re-checks count again, except on an item the new read lists, which takes the new verdict or none.
+  count again, except on an item the new read lists, which takes the new verdict or none. A confirmation counts only at the head it was
+  handed over for, so each new read gives every fix's re-check again, and one that leaves it out, or lists the item again, owes it: `not_rechecked`.
+  The base branch's commit is not compared: `main` moving on does not change the pull request's diff, and only a rewritten base branch can.
+  A run's preflight and every start ask for a forge rule that holds the default branch to pull requests
+  ([`branch-protection`](project-run-setup.md#forge-rules)), which keeps the signed-in user from rewriting it. Accepted residual: where the team
+  set `projectRun.forgeProtectionAccepted`, or the pull request is based on another branch, a rewritten base branch makes no read stale.
   An attended `record` replaces the handed-over read and keeps its own rules, as the Human's answers do: there only the hand-over's own verdicts go stale.
 - No answer of the Human's, `by: "human"`, is ever written from a hand-over.
 

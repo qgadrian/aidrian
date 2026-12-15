@@ -229,8 +229,8 @@ function capReached(s, extra) {
   const { state, head, policy, n, repo, info, planHistory, extensionLog, repoArg = '', opts } = s;
   noteFindings(s, extra);
   const cause = capCause(s, extra);
-  // The result prints every violated verdict on record. The round keeps the stopping stage's alone, as every round before
-  // it does, so the check at the cap compares like with like.
+  // The result prints every violated verdict that counts on this head. The round keeps the stopping stage's alone,
+  // as every round before it does, so the check at the cap compares like with like.
   const flows = capFlows(s, extra.flows);
   // A head that only caught up with the base since the last round (step.mjs `catchUp`): the cap carries to it as it
   // stood, with the last round's cause, and no extra-round check runs: one still waiting for its judge or the Human is

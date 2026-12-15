@@ -994,9 +994,11 @@ raising the cap itself needs `AIDRIAN_ALLOW_EXTRA_ROUNDS=1`, on the Human's answ
 agent command that sets it on any other ground, and a bot request posted any way but through `aidrian pr`. The last round runs the final stage first, so a pull request
 always gets its independent review before the cap, then lets the earlier stages finish on the same head; it passes
 when nothing is left to fix, and stops at the cap when a fix would need another head. A result at the cap lists in `flows`
-those of the stage that stopped it, then every other flow with a `violated` verdict on record, each with its reason and
-evidence, so a violation the final stage found first is never left out. A reviewer that fails or hits
-its quota gives the round back. After a fix, each pass re-reviews only what changed since its last review; a pass
+those of the stage that stopped it, then every other flow with a `violated` verdict that counts on that head, each with
+its reason and evidence, so a violation the final stage found first shows there. On a head pushed past the cap that no
+round reviewed, a verdict whose pass covers a file the push touched no longer counts: `cap.unsigned` still names its
+flow, which still blocks, and `cap.reviewed` the head it was reviewed at, with no reason or evidence.
+A reviewer that fails or hits its quota gives the round back. After a fix, each pass re-reviews only what changed since its last review; a pass
 the change does not touch carries forward.
 A pass `aidrian pr attest` records on a head no round is on yet, with no step that dispatched it there, opens that head's round on the next step.
 Past the cap, that step stops at `round_limit`, so a pass attested on each new head still counts one round a head.

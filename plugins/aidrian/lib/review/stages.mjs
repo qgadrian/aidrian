@@ -341,8 +341,12 @@ function flowEntry(s, flow, status) {
 }
 
 // The flows a result at the round cap lists: `listed`, those of the stage that stopped it, then every other flow of the
-// plan with a violated verdict on record. The last round runs the final stage first, so that stage may have found a
-// violation an earlier stage's stop would leave out, and no later round would show it. Undefined when there is none to add.
+// plan with a violated verdict that counts on this head. The last round runs the final stage first, so that stage may have
+// found a violation an earlier stage's stop would leave out, and no later round would show it. Undefined when there is
+// none to add.
+// SHORTCUT: on a head pushed past the cap that no round reviewed, a verdict whose files the push touched does not count,
+// so its reason is not shown. It is enough that the cause still names the flow in `unsigned`, with the head it was
+// reviewed at, and still blocks; showing the reason needs the verdicts kept on the round's cause (run.mjs capCause).
 export function capFlows(s, listed = []) {
   const held = new Set(listed.map((entry) => entry.flow));
   const others = s.plan.flows.filter((flow) => !held.has(flow.id)).map((flow) => [flow, s.flowStatus(flow)]);

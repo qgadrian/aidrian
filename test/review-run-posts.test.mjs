@@ -1283,8 +1283,10 @@ test('the cap`s cause holds every flow left unheld, not only the judged stage`s:
   assert.match(capProblem(readLocalState(r.project, 7), capped.head) ?? '', /flow pay has an invariant violated, unverified, or unsigned/u);
   // A fix pushed past the cap: the round's whole cause, kept on it, is read again.
   r.write('src/booking/a.js', '3\n');
+  r.write('src/pay/a.js', '2\n');
   const pushed = r.commit();
-  assert.equal((await r.step({ exec: verdicts('violated') })).status, 'round_limit');
+  const unreviewed = await r.step({ exec: verdicts('violated') });
+  assert.deepEqual([unreviewed.status, unreviewed.flows, unreviewed.cap.reviewed, unreviewed.cap.unsigned], ['round_limit', undefined, capped.head, ['pay']], 'the old verdict does not count on the pushed head: the cap names the flow and the head it was reviewed at');
   const after = readLocalState(r.project, 7);
   assert.deepEqual([after.outcome.cap.head, after.outcome.cap.reviewed, after.outcome.cap.unsigned], [pushed, capped.head, ['pay']]);
   assert.match(capProblem(after, pushed) ?? '', /flow pay has an invariant violated/u);

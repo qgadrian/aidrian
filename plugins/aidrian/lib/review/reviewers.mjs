@@ -219,6 +219,12 @@ export function flowBaseBrief(input) {
   return `Find bugs in ${bugs}, but judge every flow invariant on the whole change, \`git diff ${input.flowBase} ${input.head}\`: an invariant compares the head with the base branch, so a change an earlier push of this pull request made counts as much as a new one, and narrowing something this pull request itself added weakens nothing the base had.`;
 }
 
+// What a pass on a later head (`mergeBase` set, dispatch.mjs passInput) makes of the branch's earlier heads: a range from
+// one shows this branch edit its own migration, which reads as a break of databases that ran it. Empty on a first head.
+export const unreleasedBrief = (input) => (input.mergeBase
+  ? `No earlier head of this branch was released: assume no database, deployment, or user ran one, unless the project's docs say branch builds run somewhere that keeps data. Judge every upgrade and compatibility claim from the merge base, ${input.mergeBase}, to ${input.head}: an edit to a migration, schema, or format that only this branch added is no finding for what an earlier head may have run. Still report an edit to a migration the base branch already holds, a migration that fails or loses data when run from the merge base, and, where the project's docs name such an environment, an edit that breaks it. The range and the files to review stay as given.`
+  : '');
+
 // What a reviewer of a merge from the base branch reads when the merge changed more than git's own merge would
 // (lib/review/run.mjs): those changes are the review, and the rest of the diff was reviewed before.
 export const remergeBrief = (input) => `This head is a merge from the base branch: review only the changes the merge commit itself made, its conflict resolutions and any other edit, \`git show --remerge-diff ${input.head}\`. A file listed with no lines there had a conflict whose resolution shows no lines, such as a binary file or a kept side of a modify/delete: check that side was the right one. The rest of \`git diff ${input.base} ${input.head}\` was reviewed before, on this pull request's earlier heads or on the base branch.`;
@@ -326,6 +332,7 @@ export function reviewPrompt(input, prefix = '') {
     input.flows.length ? `For each critical flow below, give one verdict per invariant: holds, violated, not_affected, or cannot_verify. Evidence for holds or not_affected must cite file:line at the head commit, or a test name. Earlier reviewers' verdicts are listed: challenge every "holds" you cannot confirm yourself. Where an invariant has a \`source\`, the section of the project doc it cites, judge against that source: \`text\` is only the question. ${VERDICT_MEANING}` : '',
     earlierVerdictsBrief(input),
     input.flowBase ? flowBaseBrief(input) : '',
+    unreleasedBrief(input),
     input.remerge ? remergeBrief(input) : '',
     input.baseMerged ? baseMergedBrief(input) : '',
     'Answer with JSON only, in the schema you were given.',
@@ -339,12 +346,14 @@ const lastLine = (text) => text.trim().split('\n').filter(Boolean).at(-1) ?? '';
 
 // Runs one exec reviewer on one pass: resolves to { status: 'done', findings, ruled, carried, verdicts, dropped } or
 // { status: 'failed' | 'quota' | 'timed_out', reason }, `carried` the carried rulings the input offered (offeredCarried).
+// A project's command builds its own prompt, so its input carries unreleasedBrief's text as `brief`.
 // `env` must already be clean (run.mjs isolates it).
 export async function runExec(reviewer, input, { root, env, spawnImpl = spawn }) {
   const timeoutSec = reviewer.timeoutSec ?? 600;
+  const brief = unreleasedBrief(input);
   const result = reviewer.builtIn === 'codex'
     ? await runCodex({ root, env, schema: FINDINGS_SCHEMA, prompt: reviewPrompt(input, showPrefix(root)), timeoutSec, spawnImpl })
-    : await runDetached({ argv: reviewer.command, stdinText: JSON.stringify(input), root, env, timeoutSec, spawnImpl, output: (stdout) => stdout });
+    : await runDetached({ argv: reviewer.command, stdinText: JSON.stringify({ ...input, ...(brief ? { brief } : {}) }), root, env, timeoutSec, spawnImpl, output: (stdout) => stdout });
   if (result.status !== 'done') return result;
   const clean = cleanOutput(result.raw);
   if (!clean.valid) return { status: 'failed', reason: clean.dropped[0] };

@@ -34,7 +34,7 @@ export function sameReview(a, b) {
 }
 
 // The identities a round held, oldest first: each it moved from on a quiet push, then its head and time now.
-function identities(round) {
+export function identities(round) {
   if (!isObject(round)) return [];
   const moved = Array.isArray(round.quiet) ? round.quiet.filter(isObject).map((each) => ({ head: each.from, at: each.at })) : [];
   return [...moved, { head: round.head, at: round.at }];

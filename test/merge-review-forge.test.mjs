@@ -8,10 +8,11 @@ import test from 'node:test';
 
 import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
 import { logPath } from '../plugins/aidrian/lib/dispatch-log.mjs';
+import { withGitFacts } from '../plugins/aidrian/lib/git.mjs';
 import { prEnvDenial, signoffWriteDenial } from '../plugins/aidrian/lib/handoff-guard.mjs';
 import { sandboxSettings } from '../plugins/aidrian/lib/hosts/claude-code-sandbox.mjs';
 import codex from '../plugins/aidrian/lib/hosts/codex.mjs';
-import { runAutoMerge } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
+import { gateVerdict, runAutoMerge } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { activeRuns, appendToRun, initRun } from '../plugins/aidrian/lib/project-run.mjs';
 import { currentDriver, driverHold, drivesRun, endedIn, runDriver } from '../plugins/aidrian/lib/project-run-guard.mjs';
 import { stateWorkFolders } from '../plugins/aidrian/lib/project-start.mjs';
@@ -972,7 +973,7 @@ test('an in-process sign-off is refused to a session with an unattended mark or 
 // for, of a project run's issue's pull request, closes or links no other issue of a team the run knows, whatever its
 // title, body, and commits say on the forge then, and whatever subject and body the merge itself gives.
 function closingRun(t, { teams } = {}) {
-  const fx = runFixture(t, { local: { handoff: { background: 'on' }, github: { autoMerge: 'on' } }, init: teams === undefined });
+  const fx = runFixture(t, { local: { handoff: { background: 'on' }, github: { autoMerge: 'on' } }, config: { github: { ...CHECKS, autoMerge: TEAM } }, init: teams === undefined });
   if (teams !== undefined) {
     // The driver's snapshot names every team of the tracker workspace.
     const file = path.join(fx.dir, 'snapshot.json.input');
@@ -984,7 +985,7 @@ function closingRun(t, { teams } = {}) {
   const record = emptyState(7, 'acme/widgets');
   record.outcome = { status: 'received', head: HEAD, at: '2026-11-18T09:00:00.000Z' };
   writeLocalState(fx.project, record);
-  const text = JSON.stringify({ ...fx.committed, github: { ...CHECKS, autoMerge: TEAM } });
+  const text = JSON.stringify(fx.committed);
   const run = (command, { mark = { root: fx.dir, project: 'launch', issue: 'ENG-1' }, over = {} } = {}) =>
     check(command, { cwd: fx.dir, env: {}, input: { session_id: 'issue-1' }, viewPr: viewer, unattendedMark: () => mark, trustForge: guardForge(text, trailOf(text, { ...WIDGETS, ...over })) });
   const mcpRun = (toolInput, { mark = { root: fx.dir, project: 'launch', issue: 'ENG-1' }, over = {} } = {}) =>
@@ -1033,8 +1034,22 @@ test('a run whose issue is a forge issue merges when the forge links that issue 
 
 test('the merge guard holds the run\'s driver, whose mark names no issue, to the issue whose branch the pull request is from; an attended merge reads none of it', (t) => {
   const { fx, run } = closingRun(t);
-  const driver = { root: fx.dir, cwd: null };
-  assert.equal(run(WIDGETS_MERGE, { mark: driver }), null);
+  // Its real hold, which stands until the run ends, asked to merge by the Human or not.
+  const driver = driverHold(DRIVER, { env: fx.env, home: fx.home });
+  assert.equal(driver?.driving, 'launch');
+  const gate = (over = {}) => {
+    const text = JSON.stringify(fx.committed);
+    const { forge } = cliForge(text, { trail: trailOf(text, { ...WIDGETS, ...over }) });
+    const view = { ...forge.change(), url: WIDGETS.url };
+    const { code, result } = gateVerdict(['7', '--check'], fx.project, { forge: { ...forge, change: () => view }, session: DRIVER, home: fx.home, held: () => driver });
+    return [code, result.reason];
+  };
+  // The route of project-autopilot's references/merge-request.md: the gate and the guard let a clean pull request of its
+  // run through, and the gate still asks the review bot's pass. Nothing changes the repository between these three.
+  withGitFacts(() => {
+    assert.deepEqual([gate(), run(WIDGETS_MERGE, { mark: driver })], [[0, null], null], 'a clean pull request of its run merges');
+    assert.deepEqual(gate({ comments: [] }), [1, 'trust']);
+  });
   assert.match(run(WIDGETS_MERGE, { mark: driver, over: { body: 'Fixes ENG-1 and ENG-4' } }) ?? '', /"Fixes ENG-4", so its merge would close an issue other than its own issue ENG-1/u);
   assert.equal(run(WIDGETS_MERGE, { mark: driver, over: { headRef: 'feat/not-a-run-issue', body: 'Fixes ENG-4' } }), null, 'a pull request of no run issue is not held');
   // A mark whose tags name an issue it cannot read names none: any reference refuses.

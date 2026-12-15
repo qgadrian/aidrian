@@ -1,14 +1,16 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { PassThrough } from 'node:stream';
 import test from 'node:test';
 
 import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
 import { projectAt, stateDir } from '../plugins/aidrian/lib/project.mjs';
 import { blocksOf, citationProblem, flowState, invariantsOf, parseVerdicts, sectionOf } from '../plugins/aidrian/lib/review/flows.mjs';
-import { cleanOutput, resolveEngine, runExec } from '../plugins/aidrian/lib/review/reviewers.mjs';
+import { cleanOutput, resolveEngine, reviewPrompt, runExec, unreleasedBrief } from '../plugins/aidrian/lib/review/reviewers.mjs';
 import { harnessSignoff } from '../plugins/aidrian/lib/review/step.mjs';
 import { EXIT, recordAccept, recordOverrule, recordPass, recordSignoff, remoteState, reviewInForce } from '../plugins/aidrian/lib/review/run.mjs';
 import { runAutoMerge } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
@@ -172,6 +174,7 @@ test('a quiet push with open findings re-reviews the delta; a test that lost a l
   r.commit();
   const second = await r.step({ exec: seen.exec });
   assert.deepEqual([second.status, second.round, seen.inputs.map((input) => input.context)], ['received', 1, ['full', 'delta']], 'only a reviewer says a finding is fixed');
+  assert.deepEqual(seen.inputs.map((input) => input.mergeBase), [undefined, seen.inputs[0].base], 'a later pass, though the push kept its round');
   r.write('test/app.test.js', 'test("app", () => {\n  assert.equal(app, 2);\n});\n');
   r.commit();
   const third = await r.step({ exec: seen.exec });
@@ -353,6 +356,31 @@ test('a flow adds a local agent pass that must cite evidence for every invariant
   } });
   assert.equal(done.status, 'received');
   assert.equal(ran, 1);
+});
+
+test('a later pass is told no earlier head of the branch was released, and to judge upgrades from the merge base; its range stays the delta', async (t) => {
+  const flows = { booking: { files: ['src/booking/**'], invariants: 'docs/flows/booking.md', require: ['agent:product-manager'] } };
+  const r = repo(t, { baseConfig: { version: 1, review: { flows } }, change: (write) => write('src/booking/book.js', 'export const book = 1;\n') });
+  const base = r.git('merge-base', 'main', 'HEAD');
+  const inputs = [];
+  const exec = async (_reviewer, input) => (inputs.push(input), { ...(await clean()), verdicts: JSON.parse(holdsAll(input, 'src/booking/book.js:1')) });
+  const attest = (pass, findings) => recordPass(r.project, { pr: 7, repo: 'o/r', pass: pass.pass, head: pass.head, reviewer: 'product-manager', findings, fixed: 0, verdictsText: holdsAll(pass, 'src/booking/book.js:1') });
+  const [agent] = (await r.step({ exec })).dispatch;
+  assert.deepEqual([agent.mergeBase, /earlier head/u.test(agent.brief)], [undefined, false], 'the first head has no earlier one');
+  attest(agent, 1);
+
+  r.write('src/booking/book.js', 'export const book = 2;\n');
+  r.commit();
+  const second = await r.step({ exec });
+  const again = second.dispatch.find((each) => each.pass === agent.pass);
+  assert.deepEqual([again.base, again.context, again.files, again.mergeBase], [agent.head, 'delta', agent.files, base]);
+  assert.ok(again.brief.includes(unreleasedBrief({ mergeBase: base, head: second.head })), again.brief);
+
+  // The command's stage runs for the first time here, and every pass on record is on this head: the rounds alone say
+  // that the review saw an earlier one.
+  attest(again, 0);
+  assert.equal((await r.step({ exec })).status, 'received');
+  assert.deepEqual(inputs.map((input) => [input.base, input.context, input.mergeBase]), [[base, 'full', base]]);
 });
 
 test('a later round reviews the delta for bugs, but judges flow invariants from the merge base', async (t) => {
@@ -689,6 +717,41 @@ test('runExec: a project reviewer reads its input on stdin and prints findings; 
   assert.equal((await runExec(script("console.error('You hit your usage limit');process.exit(1)"), {}, { root: dir, env: process.env })).status, 'quota');
   assert.equal((await runExec({ ...script('setTimeout(()=>{}, 10000)'), timeoutSec: 1 }, {}, { root: dir, env: process.env })).status, 'timed_out');
   assert.equal(cleanOutput({ verdicts: [] }).valid, false);
+});
+
+test('the brief on earlier heads keeps real migration findings alive, and reaches Codex and a project command on a later pass only', async (t) => {
+  const input = { base: 'b1', head: 'h1', files: ['a.js'], flows: [], mergeBase: 'm0' };
+  const brief = unreleasedBrief(input);
+  assert.match(brief, /assume no database, deployment, or user ran one, unless the project's docs say branch builds run somewhere that keeps data/u);
+  assert.match(brief, /every upgrade and compatibility claim from the merge base, m0, to h1/u);
+  assert.match(brief, /Still report an edit to a migration the base branch already holds, a migration that fails or loses data when run from the merge base, and, where the project's docs name such an environment, an edit that breaks it/u);
+  assert.equal(unreleasedBrief({ ...input, mergeBase: undefined }), '');
+
+  const prose = (each) => reviewPrompt(each).split('Input (JSON):')[0];
+  assert.ok(prose(input).includes(brief));
+  assert.match(prose(input), /Review the diff from b1 to h1/u, 'the range does not change');
+  assert.doesNotMatch(prose({ ...input, mergeBase: undefined }), /earlier head/u);
+
+  const dir = mkdtempSync(path.join(tmpdir(), 'aidrian-exec-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const read = async (each) => {
+    let stdin = '';
+    const spawnImpl = () => {
+      const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), kill: () => {}, unref: () => {} });
+      child.stdin.on('data', (chunk) => (stdin += chunk));
+      child.stdin.on('end', () => {
+        child.stdout.end(JSON.stringify({ findings: [], verdicts: [] }));
+        child.stderr.end();
+        setImmediate(() => child.emit('close', 0));
+      });
+      return child;
+    };
+    assert.equal((await runExec({ name: 'mine', kind: 'exec', command: ['mine'], timeoutSec: 5 }, each, { root: dir, env: {}, spawnImpl })).status, 'done');
+    return JSON.parse(stdin);
+  };
+  assert.deepEqual(await read(input), { ...input, brief });
+  const { mergeBase: _mergeBase, ...earlier } = input;
+  assert.deepEqual(await read(earlier), earlier);
 });
 
 test('sectionOf: a heading or a shell comment inside a fenced block is code, not a heading', () => {

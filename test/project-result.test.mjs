@@ -15,7 +15,7 @@ import { hostname, tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { noteStarted } from '../plugins/aidrian/lib/handoff-markers.mjs';
+import { noteStarted, readStarted } from '../plugins/aidrian/lib/handoff-markers.mjs';
 import { cleanText, mergeRelease, RESULT_CAP, validateResult, WAIT_MARGIN, waitRun } from '../plugins/aidrian/lib/project-run-gate.mjs';
 import { DROP_FILE, ingestDrops } from '../plugins/aidrian/lib/project-result.mjs';
 import { rereadResult } from '../plugins/aidrian/lib/project-report.mjs';
@@ -397,10 +397,12 @@ const stops = (fx) => fx.claude.calls.filter((call) => call.args[0] === 'stop').
 // The release `wait` and `end` run on each read (project-linger.mjs releaseAttempts), alone, on the run `fx` as its
 // ledger holds it: a wait's own reads of git and the forge prove nothing more about it.
 const release = (fx, spawn) => releaseRead(fx, spawn).lines;
-function releaseRead(fx, spawn = fx.claude.run) {
+function releaseRead(fx, spawn = fx.claude.run, { store = fx.store, found = fx.run() } = {}) {
   const host = detectHost({ env: fx.as(DRIVER) });
-  return releaseAttempts({ found: fx.run(), store: fx.store, cap: host.capabilities.projectStart, host, env: fx.as(DRIVER), spawn, now: Date.now() });
+  return releaseAttempts({ found, store, cap: host.capabilities.projectStart, host, env: fx.as(DRIVER), spawn, now: Date.now() });
 }
+// The line of a session `id` of the settled attempt `attempt` that the host lists as not ended again.
+const resumedLine = (id, attempt = 'ENG-1 attempt 1') => `resumed ${attempt}: a session of it, ${id}, runs again or waits on a response after its work ended, so it was left alone`;
 
 // The second session of ENG-1's chain: a continuation of the session the run started, with the start record its
 // handoff wrote, which the fixture's host lists working while it lists the first one ended.
@@ -439,12 +441,12 @@ test('a chain whose second session cannot be stopped is named by that session, o
   settled.claude.held.add(NEXT.session);
   assert.deepEqual(settled.cmd(['wait', 'launch', '--max-wait', '0'], { now: past }).out, ['lingered ENG-1 attempt 1 ended', 'released ENG-1 attempt 1', 'idle']);
   assert.deepEqual(stops(settled), [STARTED[0].id, NEXT.id]);
-  // One member done and held, the other working again: the done one is stopped, and no `released` line says the host
-  // let the attempt go while it still holds a session of it.
+  // One member done and held, the other working again: the done one is stopped, and the line names the other, with no
+  // `released` line while the host still holds a session of the attempt.
   settled.claude.states[CHILD] = 'done';
   settled.claude.states[NEXT.session] = 'working';
   settled.claude.held.add(CHILD);
-  assert.deepEqual(release(settled), []);
+  assert.deepEqual(release(settled), [resumedLine(NEXT.id)]);
   assert.deepEqual(stops(settled), [STARTED[0].id, NEXT.id, STARTED[0].id]);
   settled.claude.states[NEXT.session] = 'done';
   settled.claude.held.add(NEXT.session);
@@ -459,7 +461,7 @@ test('a chain whose second session cannot be stopped is named by that session, o
     if (args[0] === 'stop' && args[1] === STARTED[0].id) settled.claude.states[NEXT.session] = 'working';
     return settled.claude.run(command, args, options);
   };
-  assert.deepEqual(releaseRead(settled, turning), { lines: [], unread: [] }, 'a working member was read, so its attempt is not unread');
+  assert.deepEqual(releaseRead(settled, turning), { lines: [resumedLine(NEXT.id)], unread: [] }, 'a working member was read, so its attempt is not unread');
   assert.deepEqual(stops(settled).slice(4), [STARTED[0].id], 'a session whose turn began before its own read is not stopped');
   // One that did not stop, and another the host cannot say ended: the attempt's own new line stands for it, with the note.
   settled.claude.states[NEXT.session] = 'done';
@@ -472,6 +474,48 @@ test('a chain whose second session cannot be stopped is named by that session, o
   };
   const mixed = releaseRead(settled, half);
   assert.deepEqual([mixed.lines.map((line) => line.slice(0, 26)), mixed.unread], [['not released ENG-1 attempt', 'note sessions: Claude Code'], []]);
+});
+
+// The driver merges the pull requests of parked issues alone (project-autopilot's references/merge-request.md).
+test('an attempt of a parked issue whose sessions cannot all be looked up is noted, never silent; one of another issue repeats no note', (t) => {
+  const fx = started(t);
+  chainOn(fx);
+  markUnattended(NEXT.session, { root: fx.dir, env: fx.env, tags: { project: 'launch', issue: 'ENG-1' } });
+  assert.equal(fx.result({ status: 'blocked', stop: 'no token' }, NEXT.session).exitCode, 0);
+  fx.claude.states[NEXT.session] = 'done';
+  assert.deepEqual(fx.cmd(['wait', 'launch', '--max-wait', '0']).out, ['result ENG-1 blocked -> parked blocked', 'idle'], 'every session looked up, and none held');
+  // The continuation runs again, and the store that names it cannot be read: the chain ends at the first session.
+  fx.claude.states[NEXT.session] = 'working';
+  const store = { ...fx.store, refused: 'the folder is loose' };
+  const unseen = { lines: ['note sessions: Claude Code: not every session of a parked issue\'s attempt could be looked up, so it may still hold one'], unread: ['ENG-1 attempt 1'] };
+  assert.deepEqual(releaseRead(fx, undefined, { store }), unseen);
+  assert.deepEqual(releaseRead(fx), { lines: [resumedLine(NEXT.id)], unread: [] }, 'read again, it is named');
+  // The record that links the two is there and gives none: cut short, no file of ours, or of another shape.
+  const record = path.join(fx.store.dir, `started-${CHILD}.json`);
+  const whole = readFileSync(record, 'utf8');
+  for (const [why, damage] of [
+    ['cut short', () => writeFileSync(record, whole.slice(0, 20))],
+    ['of another shape', () => writeFileSync(record, '{}\n')],
+    ['a folder', () => { rmSync(record); mkdirSync(record); }],
+  ]) {
+    damage();
+    assert.deepEqual(releaseRead(fx), unseen, why);
+    assert.equal(readStarted(fx.store, CHILD), null, `${why}: every other reader still reads none`);
+  }
+  // With no record there, the chain is whole: the session started none.
+  rmSync(record, { recursive: true });
+  assert.deepEqual(releaseRead(fx), { lines: [], unread: [] }, 'absent');
+  writeFileSync(record, whole);
+  assert.deepEqual(releaseRead(fx), { lines: [resumedLine(NEXT.id)], unread: [] }, 'whole again');
+  // A member whose id the host's listing cannot be asked for.
+  const unnamed = fx.run();
+  for (const row of unnamed.rows) if (row.event === 'start') Object.assign(row, { id: 'x', child: null });
+  assert.deepEqual(releaseRead(fx, undefined, { found: unnamed }), unseen);
+  // The same attempt, its issue not parked: the route merges nothing of it, so each wait stays silent.
+  const merged = fx.run();
+  merged.states.set('ENG-1', { ...merged.states.get('ENG-1'), state: 'merged' });
+  assert.deepEqual(releaseRead(fx, undefined, { found: merged, store }), { lines: [], unread: [] });
+  assert.deepEqual(stops(fx), [], 'nothing is stopped');
 });
 
 test('the release lines one wait prints: a not released line stays only while the latest pass that could read its attempt repeats it', () => {
@@ -493,6 +537,10 @@ test('the release lines one wait prints: a not released line stays only while th
   assert.deepEqual(passes([stuck('a'), other], blind([], 'ENG-1 attempt 10')), [other, note], 'only the attempt that was unreadable: the other one\'s stop was confirmed');
   assert.deepEqual(passes([stuck('a'), other], blind([], 'ENG-1 attempt 1')), [stuck('a'), note], 'attempt 1 is not attempt 10');
   assert.deepEqual(passes([stuck('a'), other], blind([stuck('b')])), [stuck('b'), note], 'one line for each attempt');
+  const again = resumedLine('a');
+  assert.deepEqual(passes([again], [again]), [again]);
+  assert.deepEqual([passes([again], []), passes([again], ['released ENG-1 attempt 1'])], [[], ['released ENG-1 attempt 1']], 'a session that runs no more is not named as running');
+  assert.deepEqual(passes([again], blind([], 'ENG-1 attempt 1')), [again, note], 'a pass that could not read its attempt keeps it');
 });
 
 // One run through the release of sessions the host still holds (project-linger.mjs releaseAttempts): a session the host
@@ -596,9 +644,17 @@ test('wait records an issue whose sessions all ended with no result, and stops e
   stopped.length = 0;
   assert.deepEqual(release(fx, failing), [], 'nothing is released twice');
   // One the host lists as working again, as after a person typed into it, is never stopped.
+  // The wait says so, ends no sooner, and writes no row.
   fx.claude.states[CHILD] = 'working';
-  assert.deepEqual(release(fx, failing), []);
+  const rows = fx.rows().length;
+  const resuming = fx.cmd(['wait', 'launch', '--max-wait', '0'], { spawn: failing });
+  assert.deepEqual([resuming.exitCode, resuming.out, fx.rows().length], [0, [resumedLine(STARTED[0].id), 'idle'], rows]);
   assert.deepEqual(stopped, [], 'a working session is not released');
+  fx.claude.states[CHILD] = 'blocked';
+  assert.deepEqual(release(fx, failing), [resumedLine(STARTED[0].id)], 'nor is one that waits on a response');
+  // Done and let go by the host, it prints nothing.
+  fx.claude.states[CHILD] = 'done';
+  assert.deepEqual(releaseRead(fx, failing), { lines: [], unread: [] }, 'a done session prints nothing');
   // One it holds but cannot say ended, its full listing down, is left alone with a note, and released once it can say.
   fx.claude.states[CHILD] = 'done';
   fx.claude.held.add(CHILD);
@@ -715,6 +771,28 @@ test('an issue session that handed off is neither held at its stop nor allowed t
   assert.match(fx.result({ status: 'failed', stop: 'x' }, CHILD).err[0], /this session handed the issue's work on to a continuation, which records the issue's result/u);
   assert.equal(fx.run().states.get('ENG-1').state, 'running');
   assert.deepEqual(fx.recorded({ status: 'failed', stop: 'x' }, CONT).out, ['result ENG-1 failed -> open']);
+});
+
+test('a result is refused to a session whose start record cannot be read, as a failed read and never as a handoff', (t) => {
+  const fx = started(t);
+  mkdirSync(fx.store.dir, { recursive: true, mode: 0o700 });
+  writeFileSync(path.join(fx.store.dir, `started-${CHILD}.json`), '{"sha');
+  const { exitCode, err } = fx.result({ status: 'failed', stop: 'x' });
+  assert.equal(exitCode, 1);
+  assert.match(err[0], /the start records of the issue's sessions could not all be read, so whether this session is the newest of the issue's chain cannot be told, and only that one records the issue's result/u);
+  assert.doesNotMatch(err.join('\n'), /handed the issue's work on|continuation/u);
+  assert.equal(fx.run().states.get('ENG-1').state, 'running');
+});
+
+test('a continuation whose link to the issue\'s session cannot be read is refused its result as a failed read, not as a stranger', (t) => {
+  const fx = started(t);
+  chainOn(fx);
+  markUnattended(NEXT.session, { root: fx.dir, env: fx.env, tags: { project: 'launch', issue: 'ENG-1' } });
+  writeFileSync(path.join(fx.store.dir, `started-${CHILD}.json`), '{"sha');
+  const { exitCode, err } = fx.result({ status: 'failed', stop: 'x' }, NEXT.session);
+  assert.equal(exitCode, 1);
+  assert.match(err[0], /the start records of the issue's sessions could not all be read/u);
+  assert.equal(fx.run().states.get('ENG-1').state, 'running');
 });
 
 test('result text loses format and tag characters by category, and every mention marker, however doubled or prefixed', () => {

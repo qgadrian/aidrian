@@ -79,13 +79,21 @@ At the start of every session and subagent, the hook prints:
   `includeCoAuthoredBy` is `false`. `{ "attribution": { "pr": "" } }` in `.claude/settings.json` settles it for a project;
 - one `Commands:` line when the first `aidrian` on the PATH is another copy of the plugin, such as an installed
   release while a branch is tried: it names this copy's `aidrian` by its path, so the session runs the code it loaded.
-  The knowledge line, the `Lessons` reminder, the `Long commands:` line, and the
+  The knowledge line, the `Lessons` reminder, the `Long commands:` and `Logs:` lines, and the
   [background check](#background-check)'s message name a command by its bare name only when that runs this copy's, and
   by its path otherwise, as one shell word, in single quotes when it holds a character a shell reads specially;
 - in a subagent, on a host that may move a long foreground command to the background, one `Long commands:` line
   ([Waiting for a long command](#waiting-for-a-long-command));
+- in a subagent, one `Logs:` line: write logs to the agent's own folder, `<state>/tmp/<issue or slice>/`, never to a
+  shared name another agent may overwrite, as the orchestration skill's briefs say;
+- in a subagent, in Claude Code unless its background tasks are turned off, the line
+  ``Agent calls: pass `run_in_background: false`.`` ([Background agents](providers/claude-code.md#background-agents));
 - in the main session only, one `Format:` line: headers, quotes, and a few emoji in chat replies, never in commits,
   pull requests, docs, or code, which a subagent's report feeds, so a subagent does not get it;
+- in the main session only, in Claude Code, one `Agent calls:` line that names the [`models`](config.md#models) values
+  that differ from the agents' own files, so the session passes them on the call: the host's auto mode refuses a call a
+  hook changed after its review ([Models and effort](providers/claude-code.md#models-and-effort)). With no such value a
+  fresh start prints nothing, and a session that compacted, was resumed, or is a fork hears to drop the earlier ones;
 - in the main session only, while [`session.handoff.mode`](handoff.md#the-reminder) is `"auto"`, one `Handoff:` line:
   the session never asks the Human whether to hand off or keep going; it judges by itself and runs the
   `session-handoff` skill when a handoff is worth it. `"ask"` and `"off"` print nothing;
@@ -184,7 +192,7 @@ A session that reaches a known server the key leaves out hears it at the start.
 | Automatic lessons from the stop hook and the blocking rules | `"lessons": { "auto": false }` |
 | A Bash rule, once | Its override variable, set by a person: [Overrides](#overrides) |
 
-The knowledge, names, lessons, and `Long commands:` start lines and the [announce check](#announced-work) have no switch; they act only inside a project folder.
+The knowledge, names, lessons, `Long commands:`, `Logs:`, and `Agent calls:` start lines and the [announce check](#announced-work) have no switch; they act only inside a project folder.
 The [review-loop check](#review-loop-check) has no switch of its own: it follows `github.reviewLoop`.
 The [merge hand-back check](#merge-hand-back-check) has no switch: it acts only on a refusal the gate printed in the turn.
 The main-checkout start lines follow the commit guard, so they are off with it.
@@ -2206,8 +2214,8 @@ with no shell, which cannot wait in the foreground, answered them by handing bac
 
 The send-back alone did not hold: subagents still ended their turn with a background agent running. So the Agent hook
 also rewrites the dispatch before it runs: a call a subagent makes, one whose payload has `agent_id`, runs with
-`run_in_background: false` unless it already sets that. A call that leaves the flag out is rewritten too: Claude Code
-launches a subagent's dispatch in the background by default. The subagent then gets the child's report as the call's result, and
+`run_in_background: false` unless it already sets that, or the host's tool has no such field now.
+A call that leaves the flag out is rewritten too: Claude Code launches a subagent's dispatch in the background by default. The subagent then gets the child's report as the call's result, and
 several dispatches in one turn still run side by side. The main session's background dispatches run as written, since a
 background agent's report wakes it. A background shell is left as it is, for a server the subagent polls; the stop hook
 still checks it. A host whose agent tool reaches no hook, such as Codex, is not rewritten. Claude Code applies the rewrite
@@ -2227,7 +2235,7 @@ A peer teammate is never a child: a message wakes it. A payload without `backgro
 A host may move a subagent's foreground command to the background once it ran for a while, whatever timeout the call asks
 for. Such a host declares it in its adapter (`capabilities.foregroundLimit` and `capabilities.waitCall`), and every subagent
 on it that starts inside a project folder gets one `Long commands:` [start line](#start-lines): the limit, that a long
-push or CI wait is expected to land there, and how to wait for it. Outside one it gets none, as it gets no other start
+push or test run is expected to land there, and how to wait for it. Outside one it gets none, as it gets no other start
 line. The line says "may", since a host can move the commands of one kind of subagent only. The agent sources and skills
 name no number, but for the project run's loop, which a test holds to the adapter's. Claude Code is the one host that
 declares it ([Long commands](providers/claude-code.md#long-commands)).
@@ -2728,6 +2736,8 @@ file, then the stderr. The file is read only when it is a regular file by `lstat
 `.claude` under `HOME`, then `projects`), so a symlinked config folder still counts and a folder linked from elsewhere does not.
 It is opened without following a symlink and without taking a terminal, and its descriptor must show a regular file.
 Any other path, or a file it cannot read, leaves the head.
+An accepted residual: with two runners in one call, the summary that counts can hide the other's failure, so a run judged
+by its counts alone, as every run on Codex is, can read as passed though the second runner failed.
 The record keeps its newest rows within 64 KB.
 
 Two checks read it:
@@ -2742,7 +2752,9 @@ Two checks read it:
   and one under "Commit" reads as "commit" and the cell. A clause that names a test command,
   in backticks or, for a `testing.fullSuite` command, as plain words, and says it passed (a pass word, a check mark, or
   "N/N"), needs a row of that command that passed with more than 0 passes, at the tree of HEAD in the folder gh runs in,
-  or of the commit the clause names, such as "at 056c3c2", and with each pass count the clause states. An id of digits
+  or of the commit the clause names, such as "at 056c3c2", and with each pass count the clause states,
+  so a run with no count supports no stated one. The check reads forms such as 12/12 and "12 passed"; another wording,
+  such as "all 12 tests succeeded", states no count it reads. An id of digits
   alone, as about one abbreviated id in 27 is, names a commit only after "at" or "commit", and only when git knows that
   commit; otherwise it is a number, such as "at 1234567 ms", and is not the commit the clause names. A clause that
   names a commit git cannot read is not judged. A number after a word, as in "Node 22", is no count.
@@ -2764,7 +2776,8 @@ Two checks read it:
   recorded passes as such, and the full id of its commit: the one the claim names when the run matches its tree, else
   the one among HEAD's last 100 that holds its files, or that none was found or git could not list them; with no run,
   what leaves no row. For a run that can support a pass claim, at a commit found, one instruction follows: cite one
-  finished run, with its command as written in the call that ran it, its counts, and its commit. For one whose
+  finished run, with its command as written in the call that ran it, its counts, and its commit; for a run with no pass
+  count, cite it with none. For one whose
   commit was not found, it says to commit the files it ran on and cite that commit, or run it at the commit cited. For
   one whose folder is unknown, it says so in place of the commit, and to run it again with a literal absolute path. For
   any other, as a failed or unjudged one, one of zero passes, or none, it says to report that outcome or get a passing
@@ -2793,6 +2806,14 @@ Two checks read it:
   set on hiding.
   It sends the subagent back once, on the first stop of its turn, to quote the output a finished run returned or to
   call the run "not finished".
+
+A run that passed but showed no count the record can read has null counts, and supports a claim that states none, never
+one that states a count: a count in a pull request body once came from a log two agents wrote to. Such a run is one whose
+output went to a file (`npm test > test.log 2>&1`), one of two test runs in one call, or one whose runner prints a summary
+the record reads no count from, such as mocha's "12 passing" or unittest's "Ran 12 tests". Both checks' refusals then say to
+run it again as the only test run of its call, with the summary visible in the call's output, or, when that summary holds
+no count the record can read, to say it passed and leave the count out. A run that keeps a log shows its summary by printing
+the log's end in the same call: `npm test > <log> 2>&1 && tail -n 20 <log>`.
 
 `aidrian test changed` with nothing to run prints a summary of 0 tests, so its row shows no test passed and supports no claim.
 

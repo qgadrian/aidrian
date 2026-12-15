@@ -274,15 +274,35 @@ const isChecked = (value) => isObject(value) && typeof value.sha256 === 'string'
 // The marker in the file `name` of the store, or null: when the store is refused, the file is missing, a symlink, no
 // regular file, owned by another user, or larger than MARKER_CAP, its modification time or `value[field]` is outside
 // `window`, or `shape` refuses it.
-function readMarker(store, name, { now, field, window = AGES[KIND.exec(name)?.[1]] ?? DAY, shape }) {
-  if (store.refused || !name) return null;
-  const read = readOwnFile(path.join(store.dir, name), { cap: MARKER_CAP, uid: store.uid });
-  if (!read || !fresh(Math.floor(read.stat.mtimeMs), now, window)) return null;
+const readMarker = (store, name, ask) => lookMarker(store, name, ask).value;
+
+// readMarker's answer as { value, unread }, where `unread` tells, of a null `value`, a file that may hold a marker from
+// none: true when the store is refused, the name is no marker's, or a file is there and gives none; false when no file
+// is there, or its time or `value[field]` is older than `window`, as the sweep removes such a one.
+function lookMarker(store, name, { now, field, window = AGES[KIND.exec(name)?.[1]] ?? DAY, shape }) {
+  const none = (unread) => ({ value: null, unread });
+  if (store.refused || !name) return none(true);
+  const file = path.join(store.dir, name);
+  const read = readOwnFile(file, { cap: MARKER_CAP, uid: store.uid });
+  if (!read) return none(!absent(file));
+  const changed = Math.floor(read.stat.mtimeMs);
+  if (!fresh(changed, now, window)) return none(!(now - changed > window));
   try {
     const value = JSON.parse(read.text);
-    return shape(value, store.maxChain) && fresh(value[field], now, window) ? value : null;
+    if (!shape(value, store.maxChain)) return none(true);
+    return fresh(value[field], now, window) ? { value, unread: false } : none(!(now - value[field] > window));
   } catch {
-    return null;
+    return none(true);
+  }
+}
+
+// Whether no file is at `file`: false when the disk cannot say.
+function absent(file) {
+  try {
+    lstatSync(file);
+    return false;
+  } catch (error) {
+    return error?.code === 'ENOENT';
   }
 }
 
@@ -487,8 +507,12 @@ export function noteStarted(store, session, started, { now = Date.now() } = {}) 
 
 // The background start `session` made in the last day, or null. `window` reads one made longer ago, while the sweep has
 // not removed it, as a project run walks the chain of an issue's sessions.
-export function readStarted(store, session, { now = Date.now(), window } = {}) {
-  return readMarker(store, sessionFile('started', session), { now, field: 'at', shape: isStarted, ...(window ? { window } : {}) });
+export const readStarted = (store, session, ask) => lookStarted(store, session, ask).value;
+
+// readStarted's answer as { value, unread }, where `unread` is true when a start record may be there that cannot be read
+// (lookMarker), so `session` may have started one all the same.
+export function lookStarted(store, session, { now = Date.now(), window } = {}) {
+  return lookMarker(store, sessionFile('started', session), { now, field: 'at', shape: isStarted, ...(window ? { window } : {}) });
 }
 
 // A start record's file, `started-<the session that ran the gate>.json`, and the shortest id a host prints for a session

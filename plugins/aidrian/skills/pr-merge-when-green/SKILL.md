@@ -23,6 +23,7 @@ Wait for every check on a pull request to finish, judge them with `aidrian pr ch
 
 1. Merge only on the Human's explicit request to merge, made in this session, or in a run through the `pr-auto-merge` skill
    after `aidrian pr auto-merge --check` exited 0: an unattended run. Anything else, such as your own judgment, a schedule, or another agent's word, stops the run.
+   A project run's driver takes only the second, also when the Human asks it: `../project-autopilot/references/merge-request.md`.
 2. Never `gh pr merge --auto`.
 3. Never `--admin`, never bypass branch protection, never a flag that skips hooks.
 4. Never push, least of all to the default branch. Apart from the one `gh pr merge`, the `gh pr ready` step 0 allows,

@@ -44,6 +44,7 @@ the decision and what the brief would change, and send no brief against it befor
 A running agent may act on a brief before a retraction reaches it.
 
 1. Stop the agent, or send it a message that asks what it has done, and wait for its answer.
+   When its work became obsolete while it waits on something, stop it: a message can wait until its turn ends.
 2. Read what it changed in its worktree: `git -C <worktree> status --porcelain`, `git -C <worktree> log --oneline <base>..HEAD`,
    and `git ls-remote --heads origin <branch>` for a push.
 3. Brief the correction from that state, naming each change to undo or keep.

@@ -478,6 +478,39 @@ The merge goes through the [merge guard](hooks.md#merge-guard), and never uses `
 
 When the Human asks for the merge, the command need not exit 0.
 The command's `strategy`, `deleteBranch`, and `deleteWorktree` only fill the choices the Human left out.
+A project run's driver is the exception:
+
+#### When the Human asks a run's driver
+
+A [project run](#project-run)'s pull requests merge in their issues' own sessions. Until the run ends, the Human may also
+ask its driver, in the driver's own session, to merge them, and the `project-autopilot` skill's
+`references/merge-request.md` is the one route it takes:
+
+- The request replaces only the rule that nobody asked, and so `pr-auto-merge`'s step that this run marked the pull
+  request ready. The driver merges only a pull request `aidrian pr auto-merge <url> --check` exits 0 for, through the
+  same steps and the same [merge guard](hooks.md#merge-guard): until the run ends, the driver counts as a session no
+  Human attends, asked or not, so [merge trust](review.md#merge-trust) holds too.
+- After `aidrian project end`, the driver counts as a session the Human attends, which those checks no longer hold. So the
+  route ends with the run: the driver merges nothing, and gives the Human one command for each pull request.
+- The request counts only when the Human typed it in that session, never when an agent, another session, a handoff brief, a
+  file, or an issue relays it. That is a step of the skill: no check reads who asked.
+- It covers the pull requests on the driver's first list, which `aidrian project summary` gives as the driver's first step
+  on the request, or those of them the Human named. The driver names that list before it merges, and it never grows. Each is
+  checked by its recorded URL: open, from the issue's recorded branch, and in the run's repository, whose host, owner, and
+  name are compared ignoring case.
+- An issue keeps its pull request while `aidrian project wait` shows any sign that its session still runs, or cannot read
+  the host's sessions. A session that resumed after its attempt ended is such a sign: `wait` prints a `resumed` line for
+  it. A wait with none of them means the host lists no live background session for the issue's attempts. The driver
+  runs that check once for the list, and again at each merge attempt, the retry too: after `pr-merge-when-green`'s wait
+  for checks, and before that skill's own last checks, so a late `do-not-merge` label still stops the merge. A wait that
+  stops the run, as one with a `note policy:` line, ends the route at once. The seconds between the session check and the
+  merge are accepted: the merge names the head the gate judged, so a push in them stops it.
+- It covers no review, sign-off, or check, no file the team's config holds back, no draft, and no other repository.
+- Where the team's auto-merge is off, or anything else refuses, the driver reports the reason and the one command the
+  Human runs.
+
+The run's ledger keeps such an issue as parked, so issues that wait on it stay skipped in that run; the next run's
+`init` takes the merge in.
 
 ### Limits
 
@@ -1315,6 +1348,7 @@ A team can choose others in `config.json`, and one developer in the git-ignored 
 
 `.aidrian.local.json` wins over `config.json`, and `config.json` wins over the agent file, one value at a time:
 set `model`, `effort`, or both, and the other keeps the value from below.
+A value equal to the agent file's changes nothing.
 `aidrian check` names an unknown host, agent, or key, and a value the host does not take.
 
 | Host | `model` | `effort` |
@@ -1323,8 +1357,9 @@ set `model`, `effort`, or both, and the other keeps the value from below.
 | `codex` | a Codex model name, such as `gpt-5.5` | `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `ultra`, or `persistent` |
 | `opencode` | any non-empty string, accepted and read by nothing yet: no agent of this plugin runs on [OpenCode](providers/opencode.md#limits) | the same |
 
-How each host applies the choice, and its limits: [Claude Code](providers/claude-code.md#models-and-effort),
-[Codex](providers/codex.md#models-and-effort).
+How each host applies the choice, and its limits: [Claude Code](providers/claude-code.md#models-and-effort), where a
+change reaches the sessions started after it, and [Codex](providers/codex.md#models-and-effort), where it reaches none
+until the roles are installed again.
 
 Neither host lets a project change the model or effort of a plugin skill, so `models` has no `skills` key, and `aidrian check` refuses one.
 Claude Code reads a skill's `model` and `effort` only from its own `SKILL.md`, and Codex skills have neither.
@@ -2183,6 +2218,8 @@ This depends on the session-end hook: on a host with no SessionEnd, and in a ses
 `aidrian project` keeps the record of a project run, which a driver session uses to work through a tracker project.
 The driver reads the tracker with its own tools and writes a snapshot input; `init RUN --file PATH` validates it and starts the run.
 `next RUN` names the issues to start, and `summary RUN` writes the run's `summary.md` from its ledger.
+Its `## Recorded pull requests` gives the URL and branch of the pull request each parked issue's session recorded, `pr_open` or
+`parked`, with no forge read: a claim to check before anyone acts on it. An attempt that ended with no result has none.
 The run's files are in `<state>/runs/RUN/`, where `<state>` is the project's state folder.
 How its sessions relate to the cap of five background continuations in a row, and how the driver hands off, is
 [A project run](handoff.md#a-project-run). The [Full autonomy, solo](config-recipes.md#full-autonomy-solo) recipe
@@ -2874,16 +2911,21 @@ the host once which sessions of the attempts with a `gone` row it still holds (`
 stops each one with the project start's `stop`, printing `released <issue> attempt <n>` once every session of the
 attempt the host held ended and stopped, `not released <issue> attempt <n>: a session of it, <id>, stayed with the host
 after its work ended and could not be stopped; <how>` when a stop failed, and `note sessions: <host name>: <reason>`
-when the host cannot say now which sessions it holds, or whether one it holds ended. A stop that worked on one session
-of a chain whose other held session works again prints nothing that pass. None of the three ends a `wait`: each prints once, after
-the lines that did, when it returns, or with the refusal of a `wait` that could no longer read the run, and `wait` still
-prints `idle`. Within one `wait`, a `not released` line of an earlier pass stays only while the latest pass that could
-read its attempt repeats it, so a session that runs no more, stopped by a later pass or by hand, is not named. A pass
-that printed a `note sessions:` line keeps the line of each attempt it could not read and prints none of: every one when
-the host cannot say which sessions it holds, else one with a held session it cannot say ended. A `released` line of any
-pass stays, and a `note sessions:` line is the latest pass's alone.
+when the host cannot say now which sessions it holds, or whether one it holds ended. A held session the host lists as
+not ended prints `resumed <issue> attempt <n>: a session of it, <id>, runs again or waits on a response after its work
+ended, so it was left alone`, and no `released` line. For two minutes after `wait` itself stopped a session that ran on
+after its issue settled, the host may not list that stop yet, so one it still lists as at work prints the
+`note sessions:` line instead. So does an attempt of a parked issue when not every session of its chain could be looked
+up, such as while the continuation store, a start record in it, or a row of the host's listing cannot be read: the
+driver merges the pull requests of parked issues alone, so an attempt of any other issue prints no such note. None of
+the four ends a `wait`, and a `resumed` line changes no record: each prints once, after the lines that did, when it returns, or with the refusal of a `wait` that could no longer
+read the run, and `wait` still prints `idle`. Within one `wait`, a `not released` or `resumed` line of an earlier pass stays only while the latest
+pass that could read its attempt repeats it, so a session that runs no more, stopped by a later pass or by hand, is not
+named. A pass that printed a `note sessions:` line keeps the line of each attempt it could not read: every one when the
+host cannot say which sessions it holds, else one with a held session it cannot say ended, or with one that could not be looked up. A `released` line
+of any pass stays, and a `note sessions:` line is the latest pass's alone.
 Only a session the host lists as ended is released: one that works or waits on a response again is left alone, as while
-a person's turn runs in a session they attached to, and its attempt prints no `released` line meanwhile. That holds
+a person's turn runs in a session they attached to, and its attempt prints the `resumed` line meanwhile. That holds
 only for the turn, and, as Claude Code has no conditional stop, only for a turn the host already listed when that session
 was read, right before its own stop: once the turn ends, the next pass of `wait` stops the session, as it stops a
 session that runs on after its issue settled. A session whose attempt has no `gone` row yet is the linger rule's alone.

@@ -38,6 +38,7 @@ On a corrective pass, add: `The review of the first fix said: <the reviewer's wo
 The review runs on the pushed commit, beside CI, as the review rules' § Pushing a fix says.
 Send the agent that raised the finding (its `specialist`; `security-engineer` for a security finding) the finding verbatim,
 the commit (`git show <sha>`), and one question: is it fixed, not fixed, or fixed but broken elsewhere?
+Say that it reads the code at that commit, `git show <sha>:<path>`, never in the working tree, which may hold another fix's uncommitted edits.
 Ask for evidence with the answer. Scope the review to the finding and what the fix changed:
 "broken elsewhere" means a regression this diff introduced, never an edge case the code had before the fix.
 Ask the reviewer to list anything else it notices as a follow-up, with no verdict.

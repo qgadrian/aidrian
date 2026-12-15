@@ -12,6 +12,7 @@ import { parse } from 'smol-toml';
 
 import { agentCall, codexRole } from '../plugins/aidrian/lib/agent-models.mjs';
 import { CODEX_AGENTS, PREFIX } from '../scripts/build.mjs';
+import { hookCall } from './hook-call.mjs';
 
 const PLUGIN = path.resolve(import.meta.dirname, '../plugins/aidrian');
 const HOOK = path.join(PLUGIN, 'scripts/hook-agent-pre.mjs');
@@ -40,6 +41,20 @@ test('agentCall adds the chosen model and effort to a call to this plugin\'s age
     assert.equal(agentCall({ ...CALL, subagent_type: type }, MODELS), null, String(type));
   }
   assert.equal(agentCall(undefined, MODELS), null);
+});
+
+// The value of `field` in the plugin's own file of the agent `name`.
+const shipped = (name, field) => new RegExp(`^${field}: (\\w+)$`, 'mu').exec(readFileSync(path.join(PLUGIN, 'agents', `${name}.md`), 'utf8'))[1];
+
+test('a configured value equal to the one in the agent\'s own file is not added, and one that differs still is', async (t) => {
+  const own = { model: shipped('explorer', 'model'), effort: shipped('explorer', 'effort') };
+  const modelsOf = (explorer) => ({ claude: { agents: { explorer } } });
+  assert.equal(agentCall(CALL, modelsOf(own)), null, 'both equal: the call runs as written');
+  assert.deepEqual(agentCall(CALL, modelsOf({ ...own, effort: 'max' })), { ...CALL, effort: 'max' }, 'only the one that differs');
+  assert.equal(agentCall({ ...CALL, effort: 'max' }, modelsOf({ ...own, effort: 'max' })), null, 'a call with that one alone needs nothing more');
+  const hook = async (explorer) => (await hookCall(HOOK, { input: JSON.stringify({ tool_name: 'Agent', cwd: tempProject(t, { version: 1, models: modelsOf(explorer) }), tool_input: CALL }), env: process.env })).stdout;
+  assert.equal(await hook(own), '', 'the hook prints no rewrite');
+  assert.deepEqual(JSON.parse(await hook({ ...own, effort: 'max' })).hookSpecificOutput.updatedInput, { ...CALL, effort: 'max' });
 });
 
 test('codexRole sets model and model_reasoning_effort in a generated role, and changes nothing without a choice', () => {

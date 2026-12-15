@@ -7,7 +7,7 @@ import { homedir, userInfo } from 'node:os';
 import path from 'node:path';
 
 import { attachLine, findLine, findSessions, heldSessions, listBackground, nameMatcher, readAsked, sessionEnded, sessionFinished, startBackground, startChoice, startFolder, startProject, stopBackground, stopLine, stopOwnBackground } from './claude-code-background.mjs';
-import { PROJECT_AGENTS, subagentEffort } from './claude-code-agents.mjs';
+import { agentOverrides, PROJECT_AGENTS, subagentEffort } from './claude-code-agents.mjs';
 import { configDir, MODEL_CHOICES } from './claude-code-config.mjs';
 import { mergePermission } from './claude-code-merge.mjs';
 import { pushPermission } from './claude-code-push.mjs';
@@ -338,6 +338,14 @@ export default {
     // (lib/dispatch-rows.mjs dispatchRow), so a waiver's judge can be confirmed in the dispatch log
     // (lib/review/waiver-stand.mjs judgeHostProblem).
     judgeDispatch: true,
+    // What the Agent hook would add to a main session's calls, as [name, { model, effort }], for the start line that names
+    // it: auto mode refuses a call a hook changed after its review. docs/providers/claude-code.md#models-and-effort.
+    agentCallValues: ({ env, models }) => Object.keys(models.claude.agents).map((name) => [name, agentOverrides(models, name, env)])
+      .filter(([, values]) => Object.keys(values).length),
+    // Whether the Agent tool takes `run_in_background`: not with background tasks off, which removes the field. While fork
+    // mode is on an interactive host drops the field from the call, and passing it does no harm
+    // (docs/providers/claude-code.md#background-agents).
+    foregroundFlag: ({ env }) => env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS !== '1',
     // A background agent's report reaches the subagent that started it even after that subagent ended its turn: the host
     // starts it again with the report (SubagentStart fires, and the report arrives as a message), and tells the subagent's
     // own dispatcher it stopped only once it stops with no live background child. Seen on 2.1.3xx in each of the four

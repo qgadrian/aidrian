@@ -44,11 +44,11 @@ test('foregroundDispatch runs a subagent\'s dispatch with no run_in_background i
 });
 
 test('the Agent hook runs a subagent\'s background dispatch in the foreground, with the project\'s model kept', (t) => {
-  const project = tempProject(t, { version: 1, models: { claude: { agents: { critic: { model: 'opus' } } } } });
+  const project = tempProject(t, { version: 1, models: { claude: { agents: { critic: { model: 'sonnet' } } } } });
   const moved = run({ hook_event_name: 'PreToolUse', tool_name: 'Agent', cwd: project, tool_input: CALL, ...SUBAGENT });
   assert.deepEqual([moved.status, moved.stderr], [0, '']);
   assert.deepEqual(JSON.parse(moved.stdout), {
-    hookSpecificOutput: { hookEventName: 'PreToolUse', updatedInput: { ...CALL, model: 'opus', run_in_background: false } },
+    hookSpecificOutput: { hookEventName: 'PreToolUse', updatedInput: { ...CALL, model: 'sonnet', run_in_background: false } },
   });
 
   const other = run({ hook_event_name: 'PreToolUse', tool_name: 'Agent', cwd: project, tool_input: { ...CALL, subagent_type: 'Explore' }, ...SUBAGENT });

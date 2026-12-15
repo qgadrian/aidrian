@@ -763,7 +763,8 @@ review. Four settings together give that, with no rule pasted into a session:
 Every agent pass, a visual reviewer's included, records with `--findings-file` rather than counts, so for an agent pass
 the [disposition table](../plugins/aidrian/lib/finding-disposition.json), not the reviewer's count, decides what blocks
 and what closes. The reviewer is read-only and writes no file: it returns the findings in the `findings` array of its
-final JSON, and the session that dispatched it writes that array to the file `record` names, then runs `record`:
+final JSON, and the session that dispatched it writes that array to the file `record` names, then runs `record`.
+Its brief has it read the code at the head commit, never in the working tree, which may hold uncommitted edits. A finding:
 
 ```json
 [{ "title": "Label clipped at 360px", "file": "src/app/x.tsx", "line": 4, "severity": "medium", "likelihood": "routine", "affects": "users", "state": "open" }]
@@ -881,7 +882,8 @@ A project adds its own in `review.reviewers`:
 
 - `exec`: the command reads the pass as JSON on stdin (`base`, `head`, `files`, `flows`, `priorFindings`,
   `acceptedResiduals`, and, when they apply, `flowBase`, the merge base a delta pass judges its flows from, `remerge`,
-  the merge head whose own changes are the review, and `baseMerged`, the merge base, the earlier head as `from`, that
+  the merge head whose own changes are the review, `mergeBase` and `brief`, on a later pass the merge base and the text
+  every reviewer gets there ([Earlier heads of the branch](#earlier-heads-of-the-branch)), and `baseMerged`, the merge base, the earlier head as `from`, that
   head's merge base as `earlierBase`, the merges, and `rolledBack`, of a delta whose range merged the base branch, as
   [Rounds](#rounds) says; there `base` is the merge base, so `git --literal-pathspecs diff <base> <head> -- <file>` over `files` is the pull
   request's own change, except for each file in `rolledBack`, which the pull request took back to the base's text: read
@@ -1223,6 +1225,23 @@ range's whole change, as a push's: a merge that brings code opens a round, one t
 The limit: the plan reads the merge-base diff, so a file whose conflict a merge resolved exactly to the base's text is
 missing from it. A delta pass still reads that resolution, but in a split review the file gets no slice, and its path
 selects no flow.
+
+### Earlier heads of the branch
+
+A pass on a head after the first one reviewed, by a command or an agent, is told that no earlier head of the branch was
+released: no database, deployment, or user ran one. It judges upgrade and compatibility claims from the merge base,
+`mergeBase` in its input, so it raises no finding because a push edited a migration the branch itself added. The range
+and the files it reads stay the same. It still reports an edit to a migration the base branch already holds, and a
+migration that fails or loses data when run from the merge base.
+
+A project whose preview or staging databases run branch builds and keep their data says so in one plain sentence, such as
+"Preview databases run each pushed commit of a branch and keep their data between pushes." There is no config key. Write it
+in a doc its review already reads: the `github.reviewGate.checklist` file when the review gate is on, which goes into
+every reviewer's input from the base branch, else the instruction files the reviewers load, such as `AGENTS.md` for Codex
+and `CLAUDE.md` for Claude Code. The reviewer then also reports an edit that breaks such a database.
+A project that runs branch builds and does not say so can miss that finding.
+
+The review bot gets none of this text: its request is fixed.
 
 ### Late rounds
 

@@ -625,14 +625,14 @@ test('a number right before the word tests is a count the claim states, and no o
     assert.deepEqual(countsOf(`\`npm test\` ${said}.`), [[12]], said);
   }
   for (const said of ['passed in 12 s', 'passed on Node 22', 'passed at v1.12 tests', 'passed, 28 test files', 'passed on shard 2 tests', 'passed for #790 tests', 'passed, 3 tests skipped',
-    'passed, 2 tests were added', 'passed']) {
+    'passed (`3 tests skipped`)', 'passed (3 tests `skipped`)', 'passed, 2 tests were added', 'passed']) {
     assert.deepEqual(countsOf(`\`npm test\` ${said}.`), [[]], said);
   }
   assert.deepEqual(countsOf('`npm test` passed 40/40, 3 tests in a new file.'), [[40]], 'a pass count is the one stated');
   assert.deepEqual(countsOf('`npx jest -t "12 tests"` passed.'), [[]], 'a number in the command is none');
-  assert.deepEqual(countsOf('`npm test` passed (12 tests), including `changed.test.mjs`.'), [[12]], 'a file name in code speaks of no other tests');
-  assert.deepEqual(countsOf('`npm test` passed (`12 tests`), including `changed.test.mjs`.'), [[12]], 'nor beside a count in code');
-  assert.deepEqual(countsOf('`npm test` passed (`3 tests skipped`).'), [[]], 'code that states a number of tests says what they are');
+  for (const file of ['changed.test.mjs', '12 tests-added.test.mjs', '3 tests.test.mjs']) {
+    for (const said of ['12 tests', '`12 tests`']) assert.deepEqual(countsOf(`\`npm test\` passed (${said}), including \`${file}\`.`), [[12]], `${said}, ${file}`);
+  }
   assert.deepEqual(countsOf('`aidrian test changed` passed (12 tests).'), [[12]], 'nor is a word of the command about other tests');
   const run = { command: 'npm test', status: 'passed', pass: null, fail: null, tree: 't', trackedTree: 't' };
   for (const said of ['`npm test`: all 12 tests succeeded', '`npm test` passed (12 tests)', '`npm test` passed (`12 tests`)']) {

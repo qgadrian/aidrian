@@ -535,12 +535,12 @@ const COMMIT_ID = /\b(?:(?=[0-9]*[a-f])[0-9a-f]{7,40}|(?<=\b(?:[Aa]t|[Cc]ommit)\
 // "Node 22 pass", is a name, not a count, but after "all" or "only".
 const PASS_COUNT = /(?<!\b(?!all\b|only\b)[A-Za-z]+\s)\b(\d+)\s*\/\s*\d+\b|(?<!\b(?!all\b|only\b)[A-Za-z]+\s)\b(\d+)\s+(?:tests?\s+)?pass(?:es|ed|ing)?\b|\bpass(?:es|ed)?\s*:?\s+(\d+)\b/giu;
 // The count a clause with no PASS_COUNT states by its tests: "all 12 tests succeeded", "passed (12 tests)". The number
-// stands right before "tests", so "28 test files" and "12 s" are none, and after no word but these, so "Node 22 tests"
-// is none. A clause that also speaks of other tests, as "passed, 3 tests skipped", gives none: which number passed is unsaid.
-// SHORTCUT: rarer wordings, such as "twelve tests", "1,094 tests", or "12 specs", state no count here; the claim then
-// passes on a run with no count, as one that states none does.
-const TEST_COUNT = /(?<![#.,/\w-])(?<!\b(?!(?:all|of|only|ran|with)\b)[A-Za-z]+\s)(\d+)\s+(?:tests\b|test\b(?!\s+[a-z]))/giu;
-const OTHER_TESTS = /\b(?:skipped|ignored|pending|todo|added|removed|changed)\b/iu;
+// stands right before "tests", after no word but these, so "28 test files" and "Node 22 tests" are none. Nor are "3 tests
+// skipped", "2 tests were added", and the file name `3 tests.test.mjs`.
+// SHORTCUT: rarer wordings, such as "twelve tests" or "1,094 tests", state no count here, so the claim passes on a run
+// with no count; and a qualifier further off is not read, so "12 tests, 3 skipped" states 12.
+const TEST_COUNT = new RegExp(String.raw`(?<![#.,/\w-])(?<!\b(?!(?:all|of|only|ran|with)\b)[A-Za-z]+\s)(\d+)\s+(?:tests|test(?!\s+[a-z]))(?![\w/-]|\.\w)` +
+  String.raw`(?!\s+(?:(?:is|are|was|were)\s+)?(?:skipped|ignored|pending|todo|added|removed|changed)\b)`, 'giu');
 
 // The claims of a passing test run in the `## <section>` section of `body`, or in the whole of it when `section` is null,
 // outside fenced code: one a clause of a list item, paragraph, or table row (units), its wrapped lines joined, split at `;`
@@ -571,19 +571,18 @@ function textClaims(body, { section, testing, ownOnly, suites, own }) {
       const clause = ownOnly ? ownClause(written, own) : written;
       if (!PASS_WORD.test(clause) || FAIL_WORD.test(clause) || CI_WORD.test(clause)) continue;
       const keys = [];
-      // The clause with no code but a span that states a number of tests, as "(`12 tests`)" does: a command's number and a
-      // file's name say nothing of the count.
+      // The clause without its commands, whose numbers are no count; any other code reads as prose.
       const around = clause.replace(/`([^`\n]+)`/gu, (span, code) => {
         const [segment] = lexPipeline(code).segments.filter((each) => !CHANGES_DIRECTORY.has(readInvocation(each).program));
         const invocation = segment ? readInvocation(segment) : null;
-        if (!invocation || !isTestRun(invocation, testing)) return code.search(TEST_COUNT) < 0 ? ' ' : span;
+        if (!invocation || !isTestRun(invocation, testing)) return span;
         keys.push(commandKey(invocation));
         return ' ';
-      });
+      }).replaceAll('`', '');
       const bare = clause.replace(/`[^`\n]*`/gu, ' ');
       for (const suite of suites) if (new RegExp(`(?:^|[\\s(])${escape(suite)}(?=$|[\\s:,.)])`, 'u').test(bare)) keys.push(capped(suite));
       const passes = [...clause.matchAll(PASS_COUNT)].map((match) => Number(match[1] ?? match[2] ?? match[3]));
-      const counts = passes.length || OTHER_TESTS.test(around) ? passes : [...around.matchAll(TEST_COUNT)].map((match) => Number(match[1]));
+      const counts = passes.length ? passes : [...around.matchAll(TEST_COUNT)].map((match) => Number(match[1]));
       const commits = [...clause.matchAll(COMMIT_ID)].map((match) => match[0]);
       for (const key of new Set(keys)) claims.push({ clause: clause.trim(), key, counts, commits });
     }

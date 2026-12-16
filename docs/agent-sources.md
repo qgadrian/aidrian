@@ -52,7 +52,7 @@ An optional `"*"` entry holds defaults for every agent:
 
 ```json
 {
-  "*": { "model": "sonnet", "effort": "medium", "disallowedTools": ["Workflow", "AskUserQuestion", "..."] },
+  "*": { "model": "sonnet", "effort": "medium", "disallowedTools": ["NotebookEdit", "CronCreate", "..."] },
   "explorer": { "color": "yellow", "disallowedTools": ["Write", "Edit", "NotebookEdit", "Bash", "Agent"] }
 }
 ```
@@ -91,18 +91,31 @@ a `read-only` agent that can still use `Write`, `Edit`, or `NotebookEdit`, or a 
 
 ## Claude Code tools
 
-A plugin agent gets every built-in tool its `disallowedTools` does not name, and every tool's definition goes with every
-request it makes, cached or not. So `providers/claude.json` takes away the tools agents do not use:
+A plugin agent gets every built-in tool its `disallowedTools` does not name, apart from those Claude Code withholds from
+subagents, and every tool's definition goes with every request it makes, cached or not. So `providers/claude.json`
+takes away the tools a dispatched agent would otherwise get and never uses:
 
-- The `"*"` entry's `disallowedTools` lists the built-ins no plugin agent called in 16,278 recorded subagent runs:
-  `Workflow`, `ScheduleWakeup`, `AskUserQuestion`, `NotebookEdit`, `EnterPlanMode`, `ExitPlanMode`, `CronCreate`,
-  `CronDelete`, `CronList`, `RemoteTrigger`, `PushNotification`, and `SendUserFile`. Every agent carries them.
+- The `"*"` entry's `disallowedTools` lists `NotebookEdit`, `CronCreate`, `CronDelete`, `CronList`, `RemoteTrigger`,
+  `PushNotification`, and `SendUserFile`. No plugin agent called them in 16,278 recorded subagent runs, and a foreground
+  subagent gets them otherwise. Every agent carries them.
 - An agent whose instructions never tell it to dispatch another agent also denies `Agent`, the largest built-in, about
-  5.5K tokens. Review and specialist agents such as `code-reviewer`, `security-engineer`, and `critic` do. Agents that
-  coordinate or dispatch keep it, and so does `architect`, whose instructions send it to `explorer`.
+  5.5K tokens. Claude Code keeps `Agent` for a foreground subagent below its spawn-depth limit, so this is the part a
+  dispatched agent saves for sure. Review and specialist agents such as `code-reviewer`, `security-engineer`, and
+  `critic` deny it. Agents that coordinate or dispatch keep it, and so does `architect`, whose instructions send it to
+  `explorer`.
 
-Measured on one-line agent requests, with `claude -p --max-turns 1 --output-format json` and the same tool servers:
-all tools, 48,984 tokens of context a request; without the unused built-ins, 46,409; and without `Agent` too, 40,949.
+The default never lists a tool Claude Code already withholds from every subagent it spawns: `AskUserQuestion`,
+`EnterPlanMode`, `ExitPlanMode`, `ScheduleWakeup`, and `Workflow`
+([Claude Code's subagent docs](https://code.claude.com/docs/en/sub-agents#available-tools)). Denying them saves a
+dispatched agent nothing, and it breaks an agent run as the main thread, such as `claude --agent aidrian:orchestrator`,
+which asks the Human through `AskUserQuestion`. A background subagent keeps a shorter fixed list still, without `Agent`
+or the tools of the default, so for it this list changes nothing.
+
+The measurements behind this are main-thread turns, not dispatched subagents: one-line agent requests run with
+`claude -p --max-turns 1 --output-format json` and the same tool servers. With all tools the context of a request was
+48,984 tokens; without twelve unused built-ins it was 46,409, and without `Agent` too, 40,949. Five of those twelve are
+the subagent-filtered tools above, so the 2.6K drop overstates what the default saves a dispatched agent; that part is
+not measured on its own. The `Agent` drop, about 5.5K, holds for a foreground subagent too.
 
 Two things never go in, and a test in `test/build.test.mjs` fails on either:
 
@@ -110,7 +123,7 @@ Two things never go in, and a test in `test/build.test.mjs` fails on either:
   not name, and agents use tracker, error, and database servers whose names differ per user.
 - `ToolSearch` on the deny list. Deferred MCP tools load through it; without it they load in full, about 600K tokens a
   request in the same setup. `Skill`, `LSP`, `SendMessage`, `TaskStop`, `Monitor`, `WebFetch`, and `WebSearch` stay
-  too: agents call them.
+  too: agents call them. So do the main-thread tools above.
 
 Codex has no per-role tool list (a role keeps the spawning session's tools), and the OpenCode build writes only hook
 routes, so neither has this.

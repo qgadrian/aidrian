@@ -5,7 +5,7 @@ description: Product compliance gate. Checks a request, plan, or change against 
 model: opus
 effort: high
 color: purple
-disallowedTools: [Write, Edit, NotebookEdit, Bash, Workflow, ScheduleWakeup, AskUserQuestion, EnterPlanMode, ExitPlanMode, CronCreate, CronDelete, CronList, RemoteTrigger, PushNotification, SendUserFile]
+disallowedTools: [Write, Edit, NotebookEdit, Bash, CronCreate, CronDelete, CronList, RemoteTrigger, PushNotification, SendUserFile]
 skills: [aidrian:knowledge]
 ---
 

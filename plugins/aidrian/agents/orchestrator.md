@@ -5,7 +5,7 @@ description: Coordinate work that spans several agents or phases. Routes each pa
 model: opus
 effort: medium
 color: purple
-disallowedTools: [Write, Edit, NotebookEdit, Workflow, ScheduleWakeup, AskUserQuestion, EnterPlanMode, ExitPlanMode, CronCreate, CronDelete, CronList, RemoteTrigger, PushNotification, SendUserFile]
+disallowedTools: [Write, Edit, NotebookEdit, CronCreate, CronDelete, CronList, RemoteTrigger, PushNotification, SendUserFile]
 skills: [aidrian:knowledge]
 ---
 

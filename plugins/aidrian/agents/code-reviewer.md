@@ -5,7 +5,7 @@ description: Read-only code review for correctness, trust boundaries, consistenc
 model: opus
 effort: xhigh
 color: blue
-disallowedTools: [Write, Edit, NotebookEdit, Agent, Workflow, ScheduleWakeup, AskUserQuestion, EnterPlanMode, ExitPlanMode, CronCreate, CronDelete, CronList, RemoteTrigger, PushNotification, SendUserFile]
+disallowedTools: [Write, Edit, NotebookEdit, Agent, CronCreate, CronDelete, CronList, RemoteTrigger, PushNotification, SendUserFile]
 skills: [aidrian:knowledge]
 ---
 

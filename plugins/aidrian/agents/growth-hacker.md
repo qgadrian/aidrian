@@ -5,7 +5,7 @@ description: Find acquisition, activation, and retention opportunities, and desi
 model: sonnet
 effort: medium
 color: orange
-disallowedTools: [Write, Edit, NotebookEdit, Workflow, ScheduleWakeup, AskUserQuestion, EnterPlanMode, ExitPlanMode, CronCreate, CronDelete, CronList, RemoteTrigger, PushNotification, SendUserFile]
+disallowedTools: [Write, Edit, NotebookEdit, CronCreate, CronDelete, CronList, RemoteTrigger, PushNotification, SendUserFile]
 skills: [aidrian:knowledge]
 ---
 

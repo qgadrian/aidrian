@@ -1,5 +1,5 @@
 {
-  "*": { "model": "sonnet", "effort": "medium", "disallowedTools": ["Workflow", "ScheduleWakeup", "AskUserQuestion", "NotebookEdit", "EnterPlanMode", "ExitPlanMode", "CronCreate", "CronDelete", "CronList", "RemoteTrigger", "PushNotification", "SendUserFile"] },
+  "*": { "model": "sonnet", "effort": "medium", "disallowedTools": ["NotebookEdit", "CronCreate", "CronDelete", "CronList", "RemoteTrigger", "PushNotification", "SendUserFile"] },
   "agent-issue-writer": { "color": "purple", "disallowedTools": ["Write", "Edit", "NotebookEdit", "Agent"] },
   "ai-citation-strategist": { "effort": "low", "color": "orange", "disallowedTools": ["Write", "Edit", "NotebookEdit", "Bash"] },
   "architect": { "model": "fable", "effort": "high", "color": "purple" },

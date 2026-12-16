@@ -5,7 +5,7 @@ description: Diagnose and fix UX in the product's main flows, such as task succe
 model: sonnet
 effort: high
 color: green
-disallowedTools: [Agent, Workflow, ScheduleWakeup, AskUserQuestion, NotebookEdit, EnterPlanMode, ExitPlanMode, CronCreate, CronDelete, CronList, RemoteTrigger, PushNotification, SendUserFile]
+disallowedTools: [Agent, NotebookEdit, CronCreate, CronDelete, CronList, RemoteTrigger, PushNotification, SendUserFile]
 skills: [aidrian:knowledge]
 ---
 

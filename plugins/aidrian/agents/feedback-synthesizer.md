@@ -5,7 +5,7 @@ description: Turn support tickets, reviews, and product signals into ranked, evi
 model: sonnet
 effort: medium
 color: orange
-disallowedTools: [Write, Edit, NotebookEdit, Agent, Workflow, ScheduleWakeup, AskUserQuestion, EnterPlanMode, ExitPlanMode, CronCreate, CronDelete, CronList, RemoteTrigger, PushNotification, SendUserFile]
+disallowedTools: [Write, Edit, NotebookEdit, Agent, CronCreate, CronDelete, CronList, RemoteTrigger, PushNotification, SendUserFile]
 skills: [aidrian:knowledge]
 ---
 

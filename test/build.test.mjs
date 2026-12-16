@@ -205,12 +205,18 @@ test('settings merge one field at a time: "*" defaults, then the access shortcut
 
 // The built-in tools every plugin agent keeps: deferred MCP tools load through ToolSearch (without it, about 600K tokens
 // of MCP definitions load in full), skills through Skill, and the rest are tools agents call (docs/agent-sources.md).
-const KEPT_TOOLS = ['ToolSearch', 'Skill', 'LSP', 'SendMessage', 'TaskStop', 'Monitor', 'WebFetch', 'WebSearch'];
+// The main-thread tools stay too: Claude Code already withholds them from a dispatched subagent, so denying them saves
+// nothing there, and an agent run as the main thread, such as `claude --agent aidrian:orchestrator`, needs them.
+const KEPT_TOOLS = ['ToolSearch', 'Skill', 'LSP', 'SendMessage', 'TaskStop', 'Monitor', 'WebFetch', 'WebSearch', 'AskUserQuestion', 'EnterPlanMode', 'ExitPlanMode'];
+// Claude Code withholds these from every subagent it spawns (docs/agent-sources.md#claude-code-tools): a default that
+// denies one saves a dispatched agent nothing.
+const SUBAGENT_FILTERED = ['AskUserQuestion', 'EnterPlanMode', 'ExitPlanMode', 'ScheduleWakeup', 'Workflow'];
 const claudeFrontmatter = (text) => parse(text.split('\n---\n')[0].replace(/^---\n/u, ''));
 
-test('every Claude Code agent disallows the default list and keeps ToolSearch, Skill, and the tools agents use, with no tools allowlist', () => {
+test('every Claude Code agent disallows the default list and keeps ToolSearch, Skill, the main-thread tools, and the tools agents use, with no tools allowlist', () => {
   const { defaults } = readProviders().claude;
   assert.ok(defaults.disallowedTools.length > 0, 'providers/claude.json "*" names a default disallow list');
+  for (const tool of SUBAGENT_FILTERED) assert.ok(!defaults.disallowedTools.includes(tool), `the default does not deny ${tool}, which no subagent gets anyway`);
   for (const [file, text] of renderAgents('claude')) {
     const fields = claudeFrontmatter(text);
     assert.equal(fields.tools, undefined, `${file}: no tools allowlist: it would drop every MCP tool the agent does not name`);

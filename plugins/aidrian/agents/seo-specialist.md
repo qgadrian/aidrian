@@ -5,7 +5,7 @@ description: Find high-intent search opportunities and recommend content and sit
 model: sonnet
 effort: medium
 color: orange
-disallowedTools: [Write, Edit, NotebookEdit, Bash, Workflow, ScheduleWakeup, AskUserQuestion, EnterPlanMode, ExitPlanMode, CronCreate, CronDelete, CronList, RemoteTrigger, PushNotification, SendUserFile]
+disallowedTools: [Write, Edit, NotebookEdit, Bash, CronCreate, CronDelete, CronList, RemoteTrigger, PushNotification, SendUserFile]
 skills: [aidrian:knowledge]
 ---
 

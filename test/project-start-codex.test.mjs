@@ -29,7 +29,7 @@ import { recordedMachine } from '../plugins/aidrian/lib/project-run-gate.mjs';
 import { projectCommandDenial } from '../plugins/aidrian/lib/project-run-guard.mjs';
 import { appendToRun, runsFolder } from '../plugins/aidrian/lib/project-run.mjs';
 import { markFolder, markPending, markUnattended, noteBeacon, PENDING_AGE, readBeacon, readUnattendedMark } from '../plugins/aidrian/lib/unattended-mark.mjs';
-import { DRIVER, keptFiles, runFixture } from './project-start-fixture.mjs';
+import { DRIVER, keptFiles, ORIGIN, runFixture } from './project-start-fixture.mjs';
 
 const HOOK = path.resolve(import.meta.dirname, '../plugins/aidrian/scripts/hook-agent-gates.mjs');
 const HOOKS_JSON = path.resolve(import.meta.dirname, '../plugins/aidrian/hooks/hooks.json');
@@ -967,6 +967,102 @@ test('an attempt\'s switches are its start row\'s, lowered by each valid later m
   assert.deepEqual(attemptSwitches(start, malformed), recorded, 'a malformed row, or one of another issue or attempt, is ignored');
   assert.deepEqual(attemptSwitches(start, [row({ autoMerge: 'off' }), row({ autoMerge: 'on' }), ...malformed]), { ...recorded, autoMerge: 'off' }, 'the lowest valid value stands, whatever follows it');
   assert.equal(attemptSwitches({ ...start, machine: { unattendedWaiver: 'on' } }, [row({ autoMerge: 'on' })]), null, 'no later row makes up a start row that records no auto-merge');
+});
+
+// The fixture of a confined attempt of ENG-1 started with every machine switch on: `local(more)` merges `more` into the
+// main checkout's local file, `inside()` reads the clone as its own session does once the sandbox denies it the main
+// checkout, and `machineRows()` lists the run's `machine` rows.
+function switchedRun(t) {
+  const fx = codexRun(t);
+  const localFile = path.join(fx.dir, '.aidrian.local.json');
+  const local = (more) => writeFileSync(localFile, JSON.stringify({ ...JSON.parse(readFileSync(localFile, 'utf8')), ...more }));
+  local({ github: { autoMerge: { enabled: true }, unattendedWaiver: { enabled: true } }, unattendedSignoff: 'on', reviewApprovals: 'on' });
+  const started = fx.cmd(['start', 'launch', 'ENG-1'], { wait: fx.ready() });
+  assert.equal(started.exitCode, 0, [...started.out, ...started.err].join('\n'));
+  const work = path.join(fx.attempt(), 'work');
+  t.after(() => anchorClones(null));
+  const inside = () => {
+    anchorClones({ session: THREAD, env: fx.env, home: fx.home });
+    chmodSync(fx.dir, 0o000);
+    try {
+      return projectAt(work);
+    } finally {
+      chmodSync(fx.dir, 0o755);
+    }
+  };
+  const machineRows = () => fx.rows().filter((row) => row.event === 'machine').map(({ key, attempt, machine }) => ({ key, attempt, machine }));
+  return { ...fx, local, work, inside, machineRows };
+}
+
+const ALL_ON = Object.freeze({ autoMerge: 'on', unattendedWaiver: 'on', unattendedSignoff: 'on', reviewApprovals: 'on' });
+
+// A session may run on after its issue settled, as wait's grace for a lingering session allows, or from a start whose
+// outcome stayed uncertain while orphan cleanup retries: the driver's wait lowers the switches of every attempt whose start
+// recorded them, whatever the issue's state or the start's outcome, so a fresh review step there reads the revocation.
+test('the driver\'s wait lowers the switches of a session that runs on after its issue settled, or whose start stayed uncertain', (t) => {
+  if (process.getuid?.() === 0) {
+    t.skip('root reads a folder whatever its mode');
+    return;
+  }
+  const fx = switchedRun(t);
+  const signoff = () => settleSwitch({ unattendedSignoff: { allow: true } }, fx.inside()).on;
+  const approvals = () => approvalsSwitch({ approvals: { allow: true } }, fx.inside()).on;
+  // The issue settles on the session's result while the session runs on.
+  const file = path.join(fx.root, 'result.json');
+  writeFileSync(file, JSON.stringify({ status: 'parked', pr: null, decisions: [{ question: 'Which export format?', options: ['CSV', 'JSON'], recommended: 0, class: 'product' }], stop: null }));
+  assert.equal(projectCommand(['result', 'launch', 'ENG-1', '--file', file], { cwd: fx.work, env: { ...fx.env, CODEX_THREAD_ID: THREAD }, home: fx.home, forge: fx.forge }).exitCode, 0);
+  assert.deepEqual(fx.cmd(['wait', 'launch', '--max-wait', '0']).out, ['result ENG-1 parked -> parked decision-1', 'lingering ENG-1 attempt 1']);
+  assert.equal(fx.run().states.get('ENG-1').state, 'parked');
+  assert.equal(signoff(), true, 'on as the start recorded it');
+  fx.local({ unattendedSignoff: 'off' });
+  fx.cmd(['wait', 'launch', '--max-wait', '0']);
+  assert.deepEqual(fx.machineRows(), [{ key: 'ENG-1', attempt: 1, machine: { ...ALL_ON, unattendedSignoff: 'off' } }], 'the settled issue\'s attempt is lowered');
+  assert.equal(signoff(), false, 'a fresh review step in the lingering session reads the sign-off off');
+  fx.cmd(['wait', 'launch', '--max-wait', '0']);
+  assert.equal(fx.machineRows().length, 1, 'one row a change, though the attempt no longer runs');
+  // The start's outcome stayed uncertain: its session may run until orphan cleanup stops it, and still reads the row.
+  const ledger = path.join(runsFolder(fx.state), 'launch', 'ledger.jsonl');
+  const rows = readFileSync(ledger, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
+  const uncertain = ({ id, child, ...row }) => ({ ...row, outcome: 'uncertain', stopped: false });
+  writeFileSync(ledger, `${rows.map((row) => JSON.stringify(row.event === 'start' && row.outcome === 'started' ? uncertain(row) : row)).join('\n')}\n`);
+  assert.equal(approvals(), true, 'on as the start recorded it');
+  fx.local({ reviewApprovals: 'off' });
+  fx.cmd(['wait', 'launch', '--max-wait', '0']);
+  assert.deepEqual(fx.machineRows().at(-1), { key: 'ENG-1', attempt: 1, machine: { ...ALL_ON, unattendedSignoff: 'off', reviewApprovals: 'off' } }, 'the uncertain start\'s attempt is lowered');
+  assert.equal(approvals(), false, 'a fresh review step there reads approvals off');
+  assert.equal(signoff(), false, 'and keeps the earlier revocation');
+});
+
+// Two checkouts may share an absolute state.dir, so `wait` may be asked from one that is not the run's main checkout: the
+// switches are read from the checkout the run's init row pins, never the one `wait` runs in, and a main checkout that
+// cannot be read revokes nothing.
+test('the driver\'s wait reads the switches from the run\'s main checkout, never another checkout that shares its state folder', (t) => {
+  if (process.getuid?.() === 0) {
+    t.skip('root reads a folder whatever its mode');
+    return;
+  }
+  const fx = switchedRun(t);
+  const other = path.join(fx.root, 'other');
+  for (const args of [['clone', '-q', fx.dir, other], ['-C', other, 'remote', 'set-url', 'origin', ORIGIN]]) assert.equal(spawnSync('git', args, { stdio: 'ignore' }).status, 0, args.join(' '));
+  const off = { github: { autoMerge: { enabled: false }, unattendedWaiver: { enabled: false } }, unattendedSignoff: 'off', reviewApprovals: 'off' };
+  writeFileSync(path.join(other, '.aidrian.local.json'), JSON.stringify({ handoff: { background: 'on' }, ...off }));
+  fx.local({ reviewApprovals: 'off' });
+  const waited = fx.cmd(['wait', 'launch', '--max-wait', '0'], { cwd: other });
+  assert.equal(waited.exitCode, 0, waited.err.join('\n'));
+  assert.deepEqual(fx.machineRows(), [{ key: 'ENG-1', attempt: 1, machine: { ...ALL_ON, reviewApprovals: 'off' } }], 'the main checkout\'s revocation alone');
+  const inside = fx.inside();
+  assert.deepEqual([inside.localAutoMerge, inside.localUnattendedWaiver, inside.localUnattendedSignoff, inside.localReviewApprovals], ['on', 'on', 'on', 'off']);
+  // The main checkout turns the rest off, but this process cannot read it while the wait runs: nothing is written.
+  fx.local(off);
+  chmodSync(fx.dir, 0o000);
+  try {
+    fx.cmd(['wait', 'launch', '--max-wait', '0'], { cwd: other });
+  } finally {
+    chmodSync(fx.dir, 0o755);
+  }
+  assert.equal(fx.machineRows().length, 1, 'a main checkout that cannot be read revokes nothing');
+  fx.cmd(['wait', 'launch', '--max-wait', '0'], { cwd: other });
+  assert.deepEqual(fx.machineRows().at(-1), { key: 'ENG-1', attempt: 1, machine: { autoMerge: 'off', unattendedWaiver: 'off', unattendedSignoff: 'off', reviewApprovals: 'off' } }, 'read again once it can be');
 });
 
 // The gate records each switch as the main checkout reads it: unset only where git tracks no local file, else off.

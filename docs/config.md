@@ -2679,9 +2679,16 @@ names the run, the issue, the main checkout, and the clone as the folder its sta
 reads every switch off there. The session cannot write the ledger, so it cannot turn a switch on for itself.
 A refusal there names the main checkout's file as the start row recorded it, never the clone's own.
 A switch turned off in the main checkout after the start reaches the session through the driver: each read of
-`aidrian project wait` compares the switches each running attempt holds with the main checkout's as the start would
+`aidrian project wait` compares the switches each attempt of the run holds with the main checkout's as the start would
 record them now, read once a `wait` call, and, for any it reads lower, writes a `machine` row for that issue and attempt under the ledger's lock, with each
 switch the lower of the two (`on` above `unset` above `off`). It prints nothing for it, so no wait ends on it.
+Every attempt whose latest start row recorded switches counts, whatever its issue's state or that start's outcome:
+a session may run on after its issue settled, through the grace `wait` gives a lingering session or a stop that failed,
+or from a start left `uncertain` or `unheld` until orphan cleanup stops it. An attempt gets a row only when it lowers a
+switch, so one that ended gets at most one a change. The main checkout is the folder the run's init row pins, never the
+checkout `wait` runs in, which may be another one that shares an absolute `state.dir`; when that folder cannot be read,
+as one gone, one this process may not list, or one no project is rooted at, `wait` writes no row and says nothing,
+and the next read tries again. A local file there with an error reads off, as the start would record it.
 The session's next command or review step reads the start row lowered by every later valid `machine` row of its issue
 and attempt: a row only lowers, so a switch turned back on, a value that is no switch value, and a row of another
 shape, issue, or attempt change nothing. So a confined attempt sees a revocation within one `wait` call of the change

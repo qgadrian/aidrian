@@ -67,7 +67,7 @@ import { maskSecrets } from './clean-text.mjs';
 import { pauseSync, resolvedPath } from './fs.mjs';
 import { changeNotFound, forgeDomains, forgeFor, forgeTokenVars } from './forges/index.mjs';
 import { gateGit, knownPrefix } from './git.mjs';
-import { configPathIn, DEFAULT_CONFIG, foldPath, isGuardedPath, isPolicyPath, knowledgeIn, mayFollowTeamDefault, projectId, spellingRule, stateRoot, trailPaths } from './project.mjs';
+import { configPathIn, DEFAULT_CONFIG, findProject, foldPath, isGuardedPath, isPolicyPath, knowledgeIn, mayFollowTeamDefault, projectId, spellingRule, stateRoot, trailPaths } from './project.mjs';
 import { botProblem, NO_BOT, readHumanSignoffs, signoffProblem } from './review/merge-trust.mjs';
 import { HARNESS_FLOW } from './review/plan.mjs';
 import { baseBranchConfig } from './handoff-continue.mjs';
@@ -1296,10 +1296,10 @@ export function waitRun({ project, config, run, maxWait = WAIT_DEFAULT, env = pr
   }
   markCustodian(session, opened.found, run, state, env);
   const before = new Map(opened.found.states);
-  // This machine's switches as the main checkout reads them now, once a wait and only when a running attempt records
-  // switches, for revokeSwitches.
+  // This machine's switches as the run's main checkout reads them now (mainMachine), once a wait and only when an attempt
+  // records switches, for revokeSwitches: null when that checkout cannot be read, which revokes nothing.
   let current;
-  const machineNow = () => (current ??= recordedMachine(project));
+  const machineNow = () => (current === undefined ? (current = mainMachine(opened.found.init)) : current);
   const until = origin + Math.min(Math.max(0, maxWait), WAIT_CEILING) * 1000;
   // The slowest read so far, in ms, and the answer of the last read, which a read that would not fit returns.
   let slowest = 0;
@@ -1369,12 +1369,12 @@ function settlePolicy(project, team) {
 // The hours `policy` (settlePolicy) holds the session of the start row `start` to.
 const hoursOf = (policy, start) => (typeof policy.hoursOf === 'function' ? policy.hoursOf(start) : policy.issueHours);
 
-// One read of `wait` by the driver `session`: the switches a running attempt may no longer hold (revokeSwitches),
+// One read of `wait` by the driver `session`: the switches an attempt may no longer hold (revokeSwitches),
 // orphans, handed-over product feedback (project-feedback.mjs), handed-over results, ended sessions, a pause that lifts, then
 // sessions that run on after their issue settled, the stop of each the host still holds after its `gone` row
 // (project-linger.mjs), and the sweep of ended attempts' folders: { lines, lingering, release }, with releaseAttempts'
 // answer in `release`, null when it asked no host.
-function waitPass({ project, state, run, store, cap, host, env, home, spawn, policy, forge, session, now, machineNow = () => recordedMachine(project) }) {
+function waitPass({ project, state, run, store, cap, host, env, home, spawn, policy, forge, session, now, machineNow }) {
   revokeSwitches({ state, run, machineNow, now });
   const lines = settleOrphans({ state, run, store, cap, env, spawn, now });
   const dropped = readRun(state, run);
@@ -1392,26 +1392,53 @@ function waitPass({ project, state, run, store, cap, host, env, home, spawn, pol
   return { lines, lingering: lingered.lingering, release };
 }
 
-// Lowers the machine switches a running attempt's confined session reads (attempt-clone.mjs attemptSwitches) to those
-// the main checkout reads now, `machineNow()` (recordedMachine): for each running issue whose latest start recorded
-// switches, and whose switches as its start row and later `machine` rows hold them stand higher than the main checkout's
-// for any switch, one `machine` row { event, key, attempt, machine, at }, each switch the lower of the two, written
-// under the ledger's lock and read again there. A switch turned back on writes nothing: no row raises one. Nothing is
-// printed, so no wait ends on it; a ledger another process holds writes nothing, and the next pass tries again. The
-// session reads the row at its next command, since it may read the ledger but not the main checkout.
+// Lowers the machine switches an attempt's confined session reads (attempt-clone.mjs attemptSwitches) to those the run's
+// main checkout reads now, `machineNow()` (mainMachine): for each attempt of the run whose latest start row recorded
+// switches, whatever its issue's state or the start's outcome, since a session may run on after its issue settled, or
+// from a start left `pending`, `uncertain`, or `unheld` until settleOrphans stops it; and whose switches, as that row and
+// the later `machine` rows of its issue and attempt hold them, stand higher than the main checkout's for any switch: one
+// `machine` row { event, key, attempt, machine, at }, each switch the lower of the two, written under the ledger's lock
+// and read again there. The latest start row is the one the clone reads (attempt-clone.mjs confinedStart), whatever its
+// outcome. A row is written only when it lowers a switch and no row raises one, so an attempt, running or ended, gets at
+// most one row a change, and a switch turned back on writes nothing. A main checkout that cannot be read writes nothing.
+// Nothing is printed, so no wait ends on it; a ledger another process holds writes nothing, and the next pass tries
+// again. The session reads the row at its next command, since it may read the ledger but not the main checkout.
 function revokeSwitches({ state, run, machineNow, now }) {
-  const rowsOf = (found) => planRun(found.snapshot, found.states, { maxParallel: SERIAL }).running.flatMap((key) => {
-    const start = latestStart(found, key);
-    if (!start || startsOf(found, key).at(-1) !== start) return [];
-    const held = attemptSwitches(start, found.rows.slice(found.rows.lastIndexOf(start) + 1));
-    if (!held || RECORDED_SWITCHES.every((name) => held[name] === 'off')) return [];
-    const main = machineNow();
-    const machine = Object.fromEntries(RECORDED_SWITCHES.map((name) => [name, lowerSwitch(held[name], main?.[name])]));
-    return RECORDED_SWITCHES.some((name) => machine[name] !== held[name]) ? [{ event: 'machine', key, attempt: start.attempt, machine, at: iso(now) }] : [];
-  });
+  const rowsOf = (found) => {
+    const latest = new Map();
+    found.rows.forEach((row, index) => {
+      if (row?.event === 'start' && typeof row.key === 'string' && Number.isInteger(row.attempt)) latest.set(`${row.key}#${row.attempt}`, index);
+    });
+    return [...latest.values()].flatMap((index) => {
+      const start = found.rows[index];
+      const held = attemptSwitches(start, found.rows.slice(index + 1));
+      if (!held || RECORDED_SWITCHES.every((name) => held[name] === 'off')) return [];
+      const main = machineNow();
+      if (!main) return [];
+      const machine = Object.fromEntries(RECORDED_SWITCHES.map((name) => [name, lowerSwitch(held[name], main[name])]));
+      return RECORDED_SWITCHES.some((name) => machine[name] !== held[name]) ? [{ event: 'machine', key: start.key, attempt: start.attempt, machine, at: iso(now) }] : [];
+    });
+  };
   const seen = readRun(state, run);
   if (seen.problem || !safely(() => rowsOf(seen))?.length) return;
   safely(() => appendToRun(state, run, (fresh) => ({ rows: rowsOf(fresh) })));
+}
+
+// This machine's switches as the run's main checkout reads them now (recordedMachine), from the folder the run's init
+// row pins, `init.main`, never from the project `wait` was asked from: another checkout may share an absolute state.dir,
+// and its local file is not the one the start recorded. Null when that folder cannot be read: not an absolute path, gone,
+// one this process may not list, or one no project is rooted at, so a read that fails revokes nothing. A local file there
+// with an error reads off, as the start would record it then.
+export function mainMachine(init) {
+  const main = init?.event === 'init' && typeof init.main === 'string' && path.isAbsolute(init.main) ? init.main : null;
+  if (main === null) return null;
+  try {
+    readdirSync(main);
+    const project = findProject(main);
+    return project && project.root === main ? recordedMachine(project) : null;
+  } catch {
+    return null;
+  }
 }
 
 // The issues of run `run` whose session ended with no result, ran past `policy.issueHours`, or met a usage or rate

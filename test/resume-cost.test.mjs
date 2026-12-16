@@ -165,6 +165,13 @@ test('a name a replacement was given passes before the replacement has a transcr
   assert.equal(ask(send('reviewer')), null);
 });
 
+test('a copy of a meta file whose name holds no agent id never makes a name look given twice', () => {
+  const teammate = { agentType: 'reviewer', name: 'reviewer', customAgentType: 'aidrian:security-engineer' };
+  agent([reply(NOW - 40 * MINUTE, 400_000)], { id: 'areviewer-1111111111111111', meta: teammate });
+  writeFileSync(path.join(subagents(), 'agent-areviewer-1111111111111111.bak.meta.json'), JSON.stringify(teammate));
+  assert.match(ask(send('reviewer')).reason, /idle 40 minutes with 400K/u);
+});
+
 test('the same send within the retry window passes, at its end too, and one later is refused again', () => {
   handedBack(12 * MINUTE);
   assert.ok(ask(send(ID)));

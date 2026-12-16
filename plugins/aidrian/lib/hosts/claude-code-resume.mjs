@@ -94,9 +94,11 @@ function targetOf(folder, to) {
     return null;
   }
   const prefix = `agent-a${to}-`;
-  const named = names.filter((name) => name.startsWith(prefix) && name.endsWith(META)
+  // Only a file whose name holds an agent id counts, so a copy such as a `.bak` meta never makes a name look given twice.
+  const idOf = (name) => name.slice('agent-'.length, -META.length);
+  const named = names.filter((name) => name.startsWith(prefix) && name.endsWith(META) && ID.test(idOf(name))
     && readSmallJson(path.join(folder, name))?.name === to);
-  return named.length === 1 ? agentAt(folder, named[0].slice('agent-'.length, -META.length)) : null;
+  return named.length === 1 ? agentAt(folder, idOf(named[0])) : null;
 }
 
 // The agent `id` of `folder` when its transcript is a file.

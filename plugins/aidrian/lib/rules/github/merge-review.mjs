@@ -100,7 +100,7 @@ import { driverHold } from '../../run-driver.mjs';
 import { readUnattendedMark } from '../../unattended-mark.mjs';
 import { transcriptAnswers, waitingRoute } from '../review-extend.mjs';
 import { severalRemotes } from '../review-signoff.mjs';
-import { commandPath, fillRepo, invocationRepo, readWords, switchValue } from './review-request.mjs';
+import { commandPath, invocationRepo, readWords, switchValue } from './review-request.mjs';
 
 // How long the head lookup may take, inside the hook's 5 s, as pr-body's open pull request lookup.
 const VIEW_TIMEOUT_MS = 3000;
@@ -166,14 +166,15 @@ function readGh(args, environment, env, cwd) {
     const method = given?.dynamic ? 'PUT' : literal(given)?.toUpperCase() ?? (fields.length || flags.some((flag) => flag.name === '--input') ? 'POST' : 'GET');
     if (!match || !['PUT', 'POST'].includes(method)) return mayMergeRest(args, words, flags, route, method, given, digits !== null) ? { ...UNSURE } : null;
     // A number or repository part the rule cannot read (`$PR`, `${PR}`) is a merge it cannot check: refused. So is one
-    // whose endpoint holds a placeholder gh fills that fillRepo does not (strayPlaceholder), such as a `{branch}`, which
-    // may name another repository, or a whole other path.
+    // whose endpoint holds a placeholder gh fills (PLACEHOLDER), a leading `repos/{owner}/{repo}` included: gh fills it
+    // from GH_REPO or the checkout's remote verbatim, unchecked as a GitHub name, and a GH_REPO the shell exported
+    // earlier is not one the guard can read, so the merge may be another repository's, or a `..`, `?`, `#`, or escape
+    // in the value may make it another path.
     const variable = /[$`]/u;
-    if (variable.test(match[2]) || variable.test(match[1]) || !/^\d+$/u.test(match[2]) || !/^[^/]+\/[^/]+$/u.test(match[1]) || strayPlaceholder(words[1].text)) return { pr: null, head: null, target: null, repo: null, unreadable: true, api: true };
+    if (variable.test(match[2]) || variable.test(match[1]) || !/^\d+$/u.test(match[2]) || !/^[^/]+\/[^/]+$/u.test(match[1]) || PLACEHOLDER.test(words[1].text)) return { pr: null, head: null, target: null, repo: null, unreadable: true, api: true };
     const sha = fields.map((flag) => literal(flag.value)).find((text) => text?.startsWith('sha='))?.slice('sha='.length) ?? null;
-    const repo = fillRepo(match[1], invocationRepo(environment, env));
     // `api`: a session no Human attends merges only through `gh pr merge` (unattendedProblem), so none takes this form.
-    return { pr: Number(match[2]), head: sha && SHA.test(sha) ? sha : null, target: null, repo, text: apiMergeText(fields, flags), api: true };
+    return { pr: Number(match[2]), head: sha && SHA.test(sha) ? sha : null, target: null, repo: match[1], text: apiMergeText(fields, flags), api: true };
   }
   if (command[0] !== 'pr' || command[1] !== 'merge') return null;
   const { words, flags } = readWords(args, new Set(MERGE_VALUES));
@@ -228,7 +229,7 @@ function restPath(text) {
 // HEAD, or one the shell fills in, or a word the shell fills in may reshape the call (reshapes). Its path may reach a
 // merge when such a word may, when the endpoint is missing or built by the shell, or when it names a `merge` or `merges`
 // segment (a pull request's merge, or a branch merged into another), a dot segment, an escape, or a placeholder gh fills
-// in after the guard reads it (strayPlaceholder). An endpoint the shell builds only of whole digit segments (`digits`,
+// in after the guard reads it (PLACEHOLDER), anywhere in the endpoint. An endpoint the shell builds only of whole digit segments (`digits`,
 // digitSegments) reaches no further than its literal parts: a `graphql` segment among them may too, since an empty digit
 // segment may leave `//graphql`, which gh sends to GraphQL.
 function mayMergeRest(args, words, flags, route, method, given, digits = false) {
@@ -236,24 +237,19 @@ function mayMergeRest(args, words, flags, route, method, given, digits = false) 
   const writes = reshaped || Boolean(given?.dynamic) || !['GET', 'HEAD'].includes(method);
   const endpoint = words[1];
   const reaches = reshaped || !endpoint || (endpoint.dynamic && !digits) || /(?:^|\/)merges?(?:\/|$)|(?:^|\/)\.\.?(?:\/|$)|[%\\]/iu.test(route) ||
-    (digits && /(?:^|\/)graphql(?:\/|$)/iu.test(route)) || strayPlaceholder(endpoint.text);
+    (digits && /(?:^|\/)graphql(?:\/|$)/iu.test(route)) || PLACEHOLDER.test(endpoint.text);
   return writes && reaches;
 }
 
-// What gh's api command fills in an endpoint after the guard reads it, as gh's own pattern (fillPlaceholders in
-// pkg/cmd/api/api.go): `{owner}`, `{repo}`, and `{branch}`, or `:owner`, `:repo`, and `:branch`, from GH_REPO or the
-// checkout's remote and branch. gh leaves any other `{name}` as written.
-const PLACEHOLDER = /:(?:owner|repo|branch)\b|\{[a-z]+\}/u;
-
-// Whether a `gh api` endpoint `text`, before its query or fragment, holds a placeholder gh fills that the guard cannot
-// bound: any but `{owner}` and `{repo}` as the two segments after a leading `repos/`, which fillRepo reads, each one
-// segment of one repository's name. A branch may hold slashes and any segment, so `repos/OWNER/REPO/pulls/37/{branch}`
-// is the merge for a branch named `merge`; so is an owner or repository name anywhere else, or in an absolute URL.
-function strayPlaceholder(text) {
-  const before = text.trim().replace(/[?#].*$/su, '');
-  if (/:\/\//u.test(before)) return PLACEHOLDER.test(before);
-  return PLACEHOLDER.test(before.replace(/^\/*repos\/\{owner\}\/\{repo\}(?=\/|$)/u, 'repos/o/r'));
-}
+// What gh's api command fills in an endpoint after the guard reads it (fillPlaceholders in pkg/cmd/api/api.go):
+// `{owner}`, `{repo}`, and `{branch}`, or `:owner`, `:repo`, and `:branch` before a character that is no letter, digit,
+// or `_`, from GH_REPO or the checkout's remote and branch, verbatim. gh's pattern, `:(owner|repo|branch)\b|\{[a-z]+\}`,
+// meets any other lower-case `{name}` too, and sends it as written, so that is no placeholder. A branch may hold slashes
+// and any segment, so `repos/OWNER/REPO/pulls/37/{branch}` is the merge for a branch named `merge`. gh checks no owner
+// or repository it fills as a GitHub name, so a `..`, `?`, `#`, or escape in one changes the path, as GH_REPO `o/r?`
+// sends `repos/{owner}/{repo}/pulls/5/merge` to `repos/o/r`, and a GH_REPO the shell exported earlier is not one the
+// guard can read. The guard reads no endpoint that holds one.
+const PLACEHOLDER = /:(?:owner|repo|branch)\b|\{(?:owner|repo|branch)\}/u;
 
 // `${NAME//[^0-9]/}` or `${NAME//[!0-9]/}` as a whole path segment: a `/` before it, and a `/` or the word's end after.
 const DIGIT_SEGMENT = /(?<=\/)\$\{[A-Za-z_][A-Za-z0-9_]*\/\/\[[!^]0-9\]\/\}(?=\/|$)/gu;
@@ -267,7 +263,7 @@ const DIGIT_SEGMENT = /(?<=\/)\$\{[A-Za-z_][A-Za-z0-9_]*\/\/\[[!^]0-9\]\/\}(?=\/
 // unread. The filter must be intact: a quote or backslash anywhere in the word, as in `${CID//["^"0-9]/}` or
 // `${CID//[\^0-9]/}`, which the lexer reads without its quotes but bash and zsh read with a literal `^`, so the filter
 // strips other characters, keeps the word from this form. So does any placeholder gh fills in after the guard reads the
-// path (PLACEHOLDER), `{owner}` and `{repo}` included: such an endpoint names its owner and repository written out.
+// path (PLACEHOLDER), as in every endpoint of a call that may write: the owner and repository are written out.
 function digitSegments(token) {
   if (!token?.dynamic || token.splits || token.expands || token.substituted) return null;
   if (sourceOf(token) !== `"${token.text}"` || /["'\\]/u.test(token.text) || PLACEHOLDER.test(token.text)) return null;
@@ -996,7 +992,7 @@ export function unattendedProblem({ project, home = project, merge, mark, forge 
   if (merge.api) {
     const what = merge.unsure ? 'is a `gh api` call that may merge a pull request, as a word the shell fills in, its method, or its path may make it' : 'merges through `gh api`';
     // A call that only writes elsewhere, such as a reply to a review comment by a variable id, has a form that passes.
-    const other = merge.unsure ? '. A call that does not merge passes with every word written out, or with a number in its path kept a variable only as a whole segment `${NAME//[^0-9]/}` in a double-quoted endpoint, which the shell fills with digits alone, as `gh api "repos/OWNER/REPO/pulls/<n>/comments/${ID//[^0-9]/}/replies" -f body=...` (docs/hooks.md, Merge guard). To merge' : '';
+    const other = merge.unsure ? '. A call that does not merge passes with every word written out, its owner and repository included, never gh\'s `{owner}`, `{repo}`, or `{branch}`, which gh fills unchecked, or with a number in its path kept a variable only as a whole segment `${NAME//[^0-9]/}` in a double-quoted endpoint, which the shell fills with digits alone, as `gh api "repos/OWNER/REPO/pulls/<n>/comments/${ID//[^0-9]/}/replies" -f body=...` (docs/hooks.md, Merge guard). To merge' : '';
     return deny(`it ${what}, and a session no Human attends merges only through \`gh pr merge\`, which sends the head it names to the host and repository it names${other}: ${how()}, every word written out`);
   }
   if (merge.auto) return deny(`\`--auto\` leaves the merge to GitHub once the checks pass, at whatever head the branch has then, and this command gives it, or holds a word the shell fills in that may be it: ${how()}, every other word written out, once every check passed`);

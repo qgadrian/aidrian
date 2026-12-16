@@ -52,7 +52,9 @@ This skill posts nothing on the pull request. The comment a reader looks at ther
 finding text, so the summaries stay in the manifest and in this report. With `review.record` `"local"`, nothing is posted.
 
 When the manifest holds a `comment_id`, an earlier release of this skill posted that comment. Delete it once, so the pull
-request carries one summary: `gh api -X DELETE repos/{owner}/{repo}/issues/comments/<id>`. Then set `comment_id` to `null`.
+request carries one summary: `gh api -X DELETE repos/OWNER/REPO/issues/comments/<id>`, the owner and repository written
+out, since the merge guard refuses gh's `{owner}` or `{repo}` in a writing path to a session no Human attends.
+Then set `comment_id` to `null`.
 A failed delete leaves the comment: say so, and keep the id.
 
 Write the round's report for chat:

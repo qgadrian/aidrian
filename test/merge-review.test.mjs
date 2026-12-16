@@ -387,11 +387,12 @@ test('gh api merges are read: a PUT or POST to pulls/<n>/merge', (t) => {
   for (const command of [
     'gh api -X PUT repos/acme/notes/pulls/5/merge',
     'gh api --method=put /repos/Acme/Notes/pulls/5/merge -f merge_method=squash',
-    'gh api repos/{owner}/{repo}/pulls/5/merge -f merge_method=squash',
     `gh api -X PUT repos/acme/notes/pulls/5/merge -f sha=${HEAD}`,
   ]) assert.match(r.run(command) ?? '', /pull request #5 at abcdef1/u, command);
   assert.equal(r.run('gh api repos/acme/notes/pulls/5/merge'), null, 'a GET reads whether it merged');
   assert.equal(r.run('gh api -X PUT repos/other/repo/pulls/5/merge'), null, 'another repository');
+  // gh fills `{owner}` and `{repo}` unchecked: such a merge path names no repository the guard can read.
+  assert.match(r.run('gh api repos/{owner}/{repo}/pulls/5/merge -f merge_method=squash') ?? '', /could not read which one/u);
   const read = (command) => readMerge(readInvocation(lexCommand(command)[0]), {});
   assert.deepEqual(read(`gh api -X PUT repos/acme/notes/pulls/5/merge -f sha=${HEAD}`), { pr: 5, head: HEAD, target: null, repo: 'acme/notes', text: { subject: null, body: null, unreadable: false }, hosts: ['github.com'], api: true });
   // The merge commit's own subject and body, for the closing-word check; a field from a file or a variable is unreadable.
@@ -887,13 +888,17 @@ test('every request records the pull request`s own repository, and attest resolv
   assert.equal(answerOwed(r.project, 5, 'request', { head: r.commit, by: 't', repo: 'UPSTREAM/notes' }), 1);
 });
 
-test('gh api placeholders are filled one part at a time', (t) => {
+test('a gh api merge path with a placeholder is refused, whatever GH_REPO says', (t) => {
   const r = repo(t);
-  // origin is acme/notes; GH_REPO fills only the placeholder part.
+  // gh fills `{owner}` and `{repo}` from GH_REPO or the remote verbatim, unchecked as GitHub names: a GH_REPO the shell
+  // exported earlier is not one the guard can read, and a `..`, `?`, `#`, or escape in one changes the path.
   r.record(5, (state) => outcome(state, 'running'));
   const run = (command) => check(command, { cwd: r.dir, env: {}, input: {}, viewPr: r.viewer() });
-  assert.match(run('GH_REPO=other/notes gh api -X PUT repos/acme/{repo}/pulls/5/merge') ?? '', /is `running`/u, 'acme/notes, not other/notes');
-  assert.equal(run('GH_REPO=other/notes gh api -X PUT repos/{owner}/{repo}/pulls/5/merge'), null, 'other/notes: another repository');
+  for (const command of [
+    'GH_REPO=other/notes gh api -X PUT repos/acme/{repo}/pulls/5/merge',
+    'GH_REPO=other/notes gh api -X PUT repos/{owner}/{repo}/pulls/5/merge',
+    'gh api -X PUT repos/{owner}/{repo}/pulls/5/merge',
+  ]) assert.match(run(command) ?? '', /Blocked: this merges a pull request, and the merge guard could not read which one/u, command);
 });
 
 // Another machine's record of #5 at revision 12, in the summary comment, as await-review reads it.

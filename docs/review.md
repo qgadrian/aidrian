@@ -426,9 +426,10 @@ machine's switches, `unattendedSignoff` and `reviewApprovals` among them, from i
 run's `machine.json`, which the driver's `aidrian project wait` rewrites from the main checkout's file, read afresh, on
 each read: a step there sees a switch turned off, even during a wait, from the driver's next wait read on. The driver
 keeps the switches alive only while it runs `aidrian project wait`: a driver gone or idle for more than 30 minutes, or
-one that cannot rewrite the file, drops every switch there to off, which parks the merge for the Human. A wait that can
-neither rewrite nor remove that file stops with exit 1 ([Project run](config.md#project-run)). A step that already finished keeps its outcome: a switch turned off stops the
-rulings and approvals of the steps after it, and the merge guard takes the last step's outcome as recorded.
+one that cannot rewrite the file, drops every switch there to off, which parks the merge for the Human. A revocation
+the driver cannot publish stops the run's live sessions: a start or wait that can neither rewrite nor remove that file
+stops each, halts the run, and exits 1 ([Project run](config.md#project-run)). A step that already finished keeps its
+outcome: a switch turned off stops the rulings and approvals of the steps after it, and the merge guard takes the last step's outcome as recorded.
 It never clears an undisputed violated invariant, signs a whole flow or stage,
 or touches `harness-config`, so a `signoff: "human"` flow and a change to the review's own config still ask the Human.
 Like the [unattended waiver](config.md#unattended-waiver), a ruling is the session's word, not proof.

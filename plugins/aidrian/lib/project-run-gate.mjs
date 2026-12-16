@@ -324,6 +324,62 @@ export function writeMachineFile({ state, run, machine, now = Date.now(), io = M
   }
 }
 
+// Stops every session of run `run` that may still read a machine file the driver could neither replace nor remove
+// (writeMachineFile `kept`, whose `problem` is `problem`), so none uses a switch the machine turned off until the file
+// is too old: for each start row that held or may hold a session, unless its own start stopped it or a `gone` or
+// `orphan` row records it ended, the sessions the host lists in its folder under its name (`cap.find`, as
+// settleOrphans asks), each stopped unless the host lists it ended. Each attempt with a session that ran, or whose
+// sessions the host cannot list, gets a `halt` row of kind 'machine', once for each cause after the run's latest `resume`, so the run waits
+// on a person, and the next wait records how its issue ended, as after any halt. Returns { stopped, stuck, halted }:
+// `KEY attempt N <id>` for each session stopped, the same, or `KEY attempt N (the host cannot list its sessions)`, for
+// each that could not be, and whether a halt row stands for every such attempt.
+function stopMachineReaders({ state, run, cap, env, spawn, problem, now }) {
+  const found = readRun(state, run);
+  if (found.problem) return { stopped: [], stuck: [`every session of the run, whose ledger cannot be read (${found.problem})`], halted: false };
+  const attemptOf = (row) => `${row.key}#${row.attempt}`;
+  const done = new Set(found.rows.filter((row) => row.event === 'gone' || row.event === 'orphan').map(attemptOf));
+  const live = startRows(found).filter((row) => row.outcome !== 'void' && row.stopped !== true && !done.has(attemptOf(row)));
+  const stopped = [];
+  const stuck = [];
+  const halts = [];
+  for (const row of live) {
+    const name = `${row.key} attempt ${row.attempt}`;
+    const sessions = typeof cap.find === 'function' ? safely(() => cap.find({ cwd: row.cwd, name: row.name, env, run: spawn })) : null;
+    let what;
+    if (!Array.isArray(sessions)) {
+      stuck.push(`${name} (the host cannot list its sessions)`);
+      what = 'whose sessions the host cannot list, may still run';
+    } else {
+      const running = sessions.filter((each) => safely(() => cap.ended({ id: each.id, session: each.session, env, run: spawn })) !== true);
+      if (running.length === 0) continue;
+      const kept = running.filter((each) => safely(() => cap.stop({ id: each.id, env, run: spawn })) !== true);
+      stopped.push(...running.filter((each) => !kept.includes(each)).map((each) => `${name} ${each.id}`));
+      stuck.push(...kept.map((each) => `${name} ${each.id}`));
+      what = kept.length ? `has ${kept.length} session(s) that could not be stopped` : 'was stopped';
+    }
+    halts.push({ event: 'halt', kind: 'machine', cause: cleanText(`${name}, which could still read a switch this machine turned off, ${what}, since the run's machine file could be neither rewritten nor removed: ${problem}`, CAPS.stop), key: row.key, attempt: row.attempt, at: iso(now) });
+  }
+  if (halts.length === 0) return { stopped, stuck, halted: true };
+  const written = safely(() => appendToRun(state, run, (fresh) => {
+    const since = fresh.rows.findLastIndex((row) => row.event === 'resume');
+    const said = (row) => `${attemptOf(row)} ${row.cause}`;
+    const standing = new Set(fresh.rows.slice(since + 1).filter((row) => row.event === 'halt' && row.kind === 'machine').map(said));
+    return { rows: halts.filter((row) => !standing.has(said(row))) };
+  }));
+  return { stopped, stuck, halted: Boolean(written && !written.problem) };
+}
+
+// The text a driver's command prints after stopMachineReaders: the sessions stopped, those that could not be, and
+// whether the run is halted, so the Human knows what still runs.
+function machineStopText({ stopped, stuck, halted }) {
+  const parts = [];
+  if (stopped.length) parts.push(`stopped ${stopped.join(', ')}`);
+  if (stuck.length) parts.push(`could not stop ${stuck.join(', ')}; stop each with the host's own command`);
+  if (!stopped.length && !stuck.length) parts.push('no session of the run runs');
+  else parts.push(halted ? 'the run is halted until a person resumes it' : 'the halt could not be recorded in the ledger');
+  return parts.join('; ');
+}
+
 // Why `project` may not start a session for the run on this machine, or null: its `handoff.background` switch is off,
 // and `solo` does not turn an unset one on.
 function machineProblem(project, policy) {
@@ -1029,9 +1085,12 @@ function launchStart(context, place) {
   // that cannot be written starts no session, since a file an earlier start left could hold switches the machine turned off.
   const machine = mainMachine(context.found.init.main);
   const unwritten = writeMachineFile({ state, run, machine, now: context.now, ...(context.machineIo ? { io: context.machineIo } : {}) });
+  // A file that can be neither replaced nor removed may still say on for a switch the machine turned off to the run's
+  // other sessions, so the start stops each of them and halts the run as a wait does (stopMachineReaders).
   if (unwritten) {
     safely(() => rmSync(folder, { recursive: true, force: true }));
-    return noted({ exitCode: 1, out: place.orphans, err: [`aidrian project start: the run's machine file, which tells a confined session this machine's switches, cannot be written: ${unwritten.problem}; no session starts until it can`] });
+    const readers = unwritten.kept ? `; ${machineStopText(stopMachineReaders({ state, run, cap, env, spawn, problem: unwritten.problem, now: context.now }))}` : '';
+    return noted({ exitCode: 1, out: place.orphans, err: [`aidrian project start: the run's machine file, which tells a confined session this machine's switches, cannot be written: ${unwritten.problem}; no session starts until it can${readers}`] });
   }
   // Whether the team's switch reaches this machine's loopback on this host and platform, as the host declares it: one
   // that keeps its commands off the loopback all the same, as Claude Code on Linux, keeps the proof's listener.
@@ -1317,7 +1376,8 @@ const settles = (line, key) => !line.startsWith('feedback ') && line.includes(` 
 // which always runs, wait starts no read the slowest read so far and WAIT_MARGIN would not fit in the time left, and
 // returns the last read's lines, `running KEY` among them; one read slower than every earlier one can still overrun.
 // `pause` is a test's stand-in for the wait between reads, and `machineIo` for the machine file's writes (writeMachineFile).
-// A machine file that can be neither written nor removed stops the wait, with exit 1 and the file's problem.
+// A machine file that can be neither written nor removed stops every session of the run that could read it, halts the
+// run (stopMachineReaders), and stops the wait, with exit 1, the file's problem, and the sessions stopped and not.
 export function waitRun({ project, config, run, maxWait = WAIT_DEFAULT, env = process.env, home, now = Date.now(), forge = null, spawn, pause = pauseSync, clock = Date.now, started = null, machineIo = null }) {
   // `now` dates the first read exactly, so a pause it writes ends where its own `now` says; `clock` moves later reads
   // on, so a deadline is never measured against another clock. Read here, before any setup, so the setup counts.
@@ -1358,9 +1418,13 @@ export function waitRun({ project, config, run, maxWait = WAIT_DEFAULT, env = pr
     const at = pass === 0 ? now : began;
     // Each read first writes the switches the run's main checkout holds now, read afresh, which lower a confined
     // session's own. A file that can be neither replaced nor removed may still say on for a switch the machine turned
-    // off, so the wait stops there for the Human; one that was removed reads every switch off, and the wait goes on.
+    // off, so the wait stops every session of the run that could read it (stopMachineReaders), halts the run, and stops
+    // there for the Human; one that was removed reads every switch off, and the wait goes on.
     const unwritten = writeMachineFile({ state, run, machine: mainMachine(opened.found.init.main), now: at, ...(machineIo ? { io: machineIo } : {}) });
-    if (unwritten?.kept) return { ...refuse(`the run's machine file, which tells a confined session this machine's switches, cannot be written: ${unwritten.problem}, so a session may still read a switch this machine turned off; fix the file or its folder, then wait again`), out: released };
+    if (unwritten?.kept) {
+      const readers = stopMachineReaders({ state, run, cap, env, spawn, problem: unwritten.problem, now: at });
+      return { ...refuse(`the run's machine file, which tells a confined session this machine's switches, cannot be written: ${unwritten.problem}, so a session could still read a switch this machine turned off; ${machineStopText(readers)}; fix the file or its folder, then wait again`), out: released };
+    }
     const { lines, lingering, release } = waitPass({ project, state, run, store, cap, host, env, home, spawn, policy, forge: facade, session, now: at });
     if (release) released = mergeRelease(released, release);
     const found = readRun(state, run);

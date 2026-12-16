@@ -132,6 +132,8 @@ export const repeatStands = (finding, { round, table = loadTable(), securityPass
 // to the security reviewer (`securityPass`): a high, critical, or security finding blocks whatever its axes. An accepted
 // finding is recorded `accepted` with the disposition and its `accepted_by`; every other is returned as it came, and blocks.
 export function execReading(finding, { round, table = loadTable(), securityPass = false } = {}) {
+  // Accepted residual: a late low already marked security, or on a security pass, is accepted here before its mark is
+  // read, as on main. Whether it should stay open is issue #808.
   const late = lateRoundResidual({ severity: finding.severity, source: 'bot', round }, table);
   if (late) return { ...finding, disposition: late.disposition, state: 'accepted', accepted_by: LATE_ACCEPTED };
   if (securityPass || !waivable(finding)) return finding;

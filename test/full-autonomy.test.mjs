@@ -178,6 +178,7 @@ test('a pointer file that does not parse or names no usable folder, on either br
     ['a folder outside the project', JSON.stringify({ dir: '../elsewhere' }), /^\.aidrian\.json: "dir" must be a relative folder inside the project/u],
     ['no folder', JSON.stringify({}), /^\.aidrian\.json: "dir" must be a relative folder inside the project/u],
     ['a folder with no config.json', JSON.stringify({ dir: 'team' }), /^\.aidrian\.json: it names team, which holds no config\.json/u],
+    ['an unknown key', JSON.stringify({ dir: '.aidrian', dri: 'team' }), /^\.aidrian\.json: unknown key "dri"$/u],
   ]) {
     for (const branch of ['main', 'release']) {
       const forge = fakeForge(both, { files: { [branch]: { '.aidrian.json': text } } });

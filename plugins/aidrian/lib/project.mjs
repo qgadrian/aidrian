@@ -393,6 +393,9 @@ export function strictConfigPathIn(read) {
   } catch (error) {
     throw new Error(`${OVERRIDE}: invalid JSON (${error.message})`);
   }
+  // Only `dir` belongs in the pointer, as a checkout's own read holds it (folderDir): any other key is an error here.
+  const unknown = isObject(raw) ? Object.keys(raw).find((key) => key !== 'dir') : undefined;
+  if (unknown !== undefined) throw new Error(`${OVERRIDE}: unknown key ${JSON.stringify(unknown)}`);
   const dir = isObject(raw) ? joinedInside('', raw.dir) : null;
   if (!dir) throw new Error(`${OVERRIDE}: "dir" must be a relative folder inside the project`);
   const file = `${dir}/config.json`;

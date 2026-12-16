@@ -143,7 +143,8 @@ export function preflightCommand({ project, config, run = null, env = process.en
   const asks = [];
   const tracker = trackerLines(base, policy, read.problem ? (fallback.mcpServers ?? {}) : policy.mcpServers);
   lines.push(...tracker.lines);
-  check('auto-merge', autoMergeProblem({ project, repository, facade }));
+  const merge = autoMergeRead({ project, repository, facade });
+  check('auto-merge', merge.problem);
   lines.push(...mergeNotes({ main, env }));
   const route = base.config?.session?.handoff?.continue;
   check('handoff', base.why ? `the base branch's config.json cannot be read (${base.why})` : route === 'background' ? null
@@ -169,8 +170,9 @@ export function preflightCommand({ project, config, run = null, env = process.en
   if (typeof cap?.limitContinue !== 'function') lines.push('ask usage-limit: confirm this host carries on by itself after a usage limit, since a limit stops the driver too');
   // Where the team sets projectRun.fullAuto: what it changes, and everything that still waits on a person.
   lines.push(...fullAutoLines({ base, policy: read, projectKey: projectId(project), env }));
-  // Where full autonomy is on, the team's on the forge and this machine's: one line, since no floor reads it yet.
-  if (repository) lines.push(...fullAutonomyLines({ project, forge: facade, repo: `${repository.owner}/${repository.name}`, host: repository.host }));
+  // Where full autonomy is on, the team's on the forge and this machine's: one line, since no floor reads it yet. It
+  // takes the auto-merge check's read of the default branch, and reads no more: a failed read shows no line.
+  if (merge.policies) lines.push(...fullAutonomyLines({ project, policies: merge.policies }));
   const blocked = lines.some((line) => line.startsWith('blocker ') || line.startsWith('retry '));
   return { exitCode: blocked ? 1 : 0, out: lines, err: blocked ? ['aidrian project preflight: fix each blocker line, wait out each retry line, then run it again'] : [] };
 }
@@ -298,17 +300,26 @@ function trackerLines(base, policy, mcpServers) {
   return { lines, adapter };
 }
 
-// Why an issue's pull request could not merge with no one there, or null: the default branch on the forge allows
-// auto-merge, this machine's switch lets it, and it lists required checks, since a merge with none waits on no CI.
-function autoMergeProblem({ project, repository, facade }) {
-  if (!repository) return 'the repository is unknown, so the forge\'s config cannot be read';
+// The auto-merge check's read of the team's config: { problem, policies }, `problem` autoMergeProblem's answer, or why
+// the forge could not be read, and `policies` branchPolicies' answer for the default branch, which the full autonomy
+// note takes as it is, or null when the read failed.
+function autoMergeRead({ project, repository, facade }) {
+  if (!repository) return { problem: 'the repository is unknown, so the forge\'s config cannot be read', policies: null };
   const prefix = knownPrefix(project.root);
   let policies;
   try {
     policies = branchPolicies(facade, { repo: `${repository.owner}/${repository.name}`, host: repository.host, base: null }, prefix ?? '');
   } catch (error) {
-    return `the forge's copy of the default branch's config.json cannot be read (${String(error.message).split('\n')[0]})`;
+    return { problem: `the forge's copy of the default branch's config.json cannot be read (${String(error.message).split('\n')[0]})`, policies: null };
   }
+  // Read at the top of the repository when git cannot say where the project is: the check stands, but no other reader
+  // takes that read as the project's.
+  return { problem: autoMergeProblem(project, policies), policies: prefix === null ? null : policies };
+}
+
+// Why an issue's pull request could not merge with no one there, or null: the default branch on the forge allows
+// auto-merge, this machine's switch lets it, and it lists required checks, since a merge with none waits on no CI.
+function autoMergeProblem(project, policies) {
   const github = policies.policy.github ?? {};
   // As `aidrian pr auto-merge` reads it: the machine's own word, or the team's default where a tracked file cannot say.
   let local = project.localAutoMerge;

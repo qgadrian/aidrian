@@ -15,6 +15,7 @@ import { commands } from '../plugins/aidrian/lib/check.mjs';
 import { configFromText, DEFAULTS } from '../plugins/aidrian/lib/config.mjs';
 import { machineSwitchWriteDenial } from '../plugins/aidrian/lib/config-guard.mjs';
 import { fullAutonomyLines, resolveFullAutonomy } from '../plugins/aidrian/lib/full-autonomy.mjs';
+import { branchPolicies } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { findProject, projectAt } from '../plugins/aidrian/lib/project.mjs';
 
 const REPO = 'acme/notes';
@@ -53,8 +54,9 @@ const notFound = () => {
 };
 
 // The forge as GitHub answers for REPO alone: `branches` maps a branch to the config.json it commits, and the default
-// branch is `main`. `down` makes every call fail, as an unreachable forge does. Every call is counted.
-function fakeForge(branches, { down = false } = {}) {
+// branch is `main`. `files` maps a branch to more files it commits, each path to its text, such as a pointer file.
+// `down` makes every call fail, as an unreachable forge does. Every call is counted.
+function fakeForge(branches, { down = false, files = {} } = {}) {
   const calls = [];
   const fail = () => {
     throw Object.assign(new Error('gh: could not connect'), { stderr: 'error connecting to api.github.com' });
@@ -72,6 +74,7 @@ function fakeForge(branches, { down = false } = {}) {
       if (down) fail();
       if (name !== REPO) notFound();
       const branch = ref.replace(/^refs\/heads\//u, '');
+      if (Object.hasOwn(files[branch] ?? {}, file)) return { type: 'file', encoding: 'base64', content: Buffer.from(files[branch][file]).toString('base64') };
       if (file === '.aidrian/config.json' && Object.hasOwn(branches, branch)) return encode(branches[branch]);
       return notFound();
     },
@@ -163,6 +166,48 @@ test('a failed forge read turns it off as unread, and a working copy that alone 
   assert.equal(resolveFullAutonomy({ project: r.project(), forge: fakeForge(team({ allow: true })) }).on, true);
   execFileSync('git', ['-C', r.dir, 'remote', 'set-url', 'origin', '/srv/git/notes']);
   assert.equal(resolveFullAutonomy({ project: r.project(), forge: fakeForge(team({ allow: true })) }).reason, 'unread');
+});
+
+test('a pointer file that does not parse or names no usable folder, on either branch, turns it off as unread', (t) => {
+  const project = repo(t, { local: ON }).project();
+  // The default folder's config.json allows it on both branches: only the pointer beside it differs.
+  const both = { main: { version: 1, ...ALLOW }, release: { version: 1, ...ALLOW } };
+  assert.equal(resolve(project, fakeForge(both), { base: 'release' }).on, true, 'no pointer reads the default folder');
+  for (const [name, text, why] of [
+    ['invalid JSON', '{ "dir": ', /^\.aidrian\.json: invalid JSON \(/u],
+    ['a folder outside the project', JSON.stringify({ dir: '../elsewhere' }), /^\.aidrian\.json: "dir" must be a relative folder inside the project/u],
+    ['no folder', JSON.stringify({}), /^\.aidrian\.json: "dir" must be a relative folder inside the project/u],
+    ['a folder with no config.json', JSON.stringify({ dir: 'team' }), /^\.aidrian\.json: it names team, which holds no config\.json/u],
+  ]) {
+    for (const branch of ['main', 'release']) {
+      const forge = fakeForge(both, { files: { [branch]: { '.aidrian.json': text } } });
+      const got = resolve(project, forge, { base: 'release' });
+      assert.deepEqual([got.on, got.reason], [false, 'unread'], `${name} on ${branch}: ${got.why}`);
+      const said = got.why.match(/^the team's autonomy\.full could not be read \((.*), on (\w+)\)$/u);
+      assert.ok(said, got.why);
+      assert.match(said[1], why, `${name} on ${branch}`);
+      assert.equal(said[2], branch, `${name}: it names the branch`);
+    }
+  }
+  // A pointer that names a folder holding a config.json is read as it says.
+  const named = { main: { 'team/config.json': JSON.stringify({ version: 1, ...ALLOW }), '.aidrian.json': JSON.stringify({ dir: 'team' }) } };
+  assert.equal(resolve(project, fakeForge({}, { files: named })).on, true, 'a valid pointer');
+  assert.equal(resolve(project, fakeForge({ main: { version: 1 } }, { files: named })).on, true, 'the folder it names, never the default one');
+});
+
+test('a caller\'s read serves it with no forge read, and a read with no kept texts is unread', (t) => {
+  const project = repo(t, { local: ON }).project();
+  const forge = fakeForge(team({ allow: true }));
+  const policies = branchPolicies(forge, { repo: REPO, host: 'github.com', base: null }, '');
+  const before = forge.calls.length;
+  const lines = fullAutonomyLines({ project, policies, forge: fakeForge({}, { down: true }) });
+  assert.match(lines[0] ?? '', /^note full-autonomy: full autonomy is on: /u);
+  assert.equal(forge.calls.length, before, 'no read more');
+  assert.equal(resolveFullAutonomy({ project, policies: { ...policies, texts: undefined } }).reason, 'unread');
+  // The pointer is held to the strict rules on the caller's read too.
+  const broken = branchPolicies(fakeForge(team({ allow: true }), { files: { main: { '.aidrian.json': '{' } } }), { repo: REPO, host: 'github.com', base: null }, '');
+  assert.equal(broken.policy.autonomy.full.allow, true, 'the permissive read falls back to the default folder');
+  assert.equal(resolveFullAutonomy({ project, policies: broken }).reason, 'unread');
 });
 
 test('an unset machine follows solo only when the default branch\'s local ref commits it too', (t) => {

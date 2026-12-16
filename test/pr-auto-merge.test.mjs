@@ -1023,7 +1023,7 @@ test('includeGuardedPaths true on the default branch and the base lets a guarded
   const ceiling = (more) => JSON.stringify({ ...JSON.parse(configText(policies)), ...more, github: { ...JSON.parse(configText(policies)).github, ...more.github } });
   // One through the gate; the rest through headPolicyProblem on the same stand-in forge, which reads no git.
   const raised = run(t, r, ['7'], headed(ceiling({ autonomy: { full: { allow: true } } })));
-  assert.deepEqual([raised.code, raised.out[0]], [1, 'auto-merge off for #7: its config at head abcdef1 changes autonomy.full.allow from acme/notes main, which includePolicyFiles never lets a pull request change by itself']);
+  assert.deepEqual([raised.code, raised.out[0]], [1, 'auto-merge off for #7: its config at head abcdef1 changes autonomy.full.allow from acme/notes feat/stack, which includePolicyFiles never lets a pull request change by itself']);
   const held = (head, main = configText(policies), base = main) => headPolicyProblem(fakeForge({ files: { [`acme/notes@${HEAD}:.aidrian/config.json`]: head } }).forge,
     { repo: 'acme/notes', head: HEAD, base: 'feat/stack', baseOid: BASE_TIP },
     { policy: configFromText(main, 'config.json', []), basePolicy: configFromText(base, 'config.json', []), policyFiles: ['.aidrian/config.json'], configFile: '.aidrian/config.json', main: 'main' },
@@ -1036,13 +1036,22 @@ test('includeGuardedPaths true on the default branch and the base lets a guarded
     ['github.unattendedWaiver.allow', { github: { unattendedWaiver: { allow: true } } }],
     ['review.unattendedSignoff.allow', { review: { unattendedSignoff: { allow: true } } }],
   ]) {
-    assert.equal(held(ceiling(more)), `its config at head abcdef1 changes ${key} from acme/notes main, which includePolicyFiles never lets a pull request change by itself`, JSON.stringify(more));
+    assert.equal(held(ceiling(more)), `its config at head abcdef1 changes ${key} from acme/notes feat/stack, which includePolicyFiles never lets a pull request change by itself`, JSON.stringify(more));
   }
-  assert.match(held(ceiling({ solo: true, autonomy: { full: { allow: true } } })), /changes solo and autonomy\.full\.allow from/u, 'every key it changes');
-  // Raising the base to the default branch's value raises it too: a reader needs both branches to allow a key.
+  assert.match(held(ceiling({ solo: true, autonomy: { full: { allow: true } } })), /changes solo and autonomy\.full\.allow from acme\/notes feat\/stack,/u, 'every key it changes');
+  // A ceiling key is read against the base, the branch the merge writes; the check lists against the default branch.
+  assert.equal(held(ceiling({ solo: true, github: { requiredChecks: [] } })), 'its config at head abcdef1 changes github.requiredChecks from acme/notes main, and solo from acme/notes feat/stack, which includePolicyFiles never lets a pull request change by itself', 'each change names its branch');
   const soloMain = ceiling({ solo: true });
-  assert.match(held(soloMain, soloMain, configText(policies)) ?? '', /its config at head abcdef1 changes solo from acme\/notes main/u, 'the base raised to the default branch');
+  const unchanged = configText(policies);
+  const withVisual = (text) => JSON.stringify({ ...JSON.parse(text), review: { visual: { platform: 'web', targets: [{ files: ['src/**'], routes: ['/'] }], viewports: [390] } } });
+  // Raising the base to the default branch's value is a change from the base: a reader needs both branches to allow a key.
+  assert.equal(held(soloMain, soloMain, unchanged), 'its config at head abcdef1 changes solo from acme/notes feat/stack, which includePolicyFiles never lets a pull request change by itself', 'the base raised to the default branch');
+  assert.equal(held(unchanged, soloMain, soloMain), 'its config at head abcdef1 changes solo from acme/notes feat/stack, which includePolicyFiles never lets a pull request change by itself', 'a lowering');
   assert.equal(held(soloMain, soloMain, soloMain), null, 'kept as both branches hold it');
+  // Branches that already differ on a ceiling key: an unrelated change to the base, which keeps the base's value, passes.
+  assert.equal(held(withVisual(unchanged), soloMain, unchanged), null, 'the default branch solo, the base not, an unrelated edit');
+  assert.equal(held(withVisual(soloMain), unchanged, soloMain), null, 'the base solo, the default branch not, an unrelated edit');
+  assert.match(held(unchanged, unchanged, soloMain) ?? '', /changes solo from acme\/notes feat\/stack,/u, 'a lowering of the base to the default branch\'s value');
   const visual = JSON.stringify({ ...JSON.parse(configText(policies)), review: { visual: { platform: 'web', targets: [{ files: ['src/**'], routes: ['/'] }], viewports: [390] } } });
   assert.deepEqual(reasonOf(t, r, headed(visual)), [0, null], 'a head that changes only review.visual');
   assert.match(run(t, r, ['7'], headed('{ not json')).out[0], /its config at head abcdef1 cannot be read whole/u, 'a head config that does not parse');

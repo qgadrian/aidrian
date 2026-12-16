@@ -240,7 +240,11 @@ test('resume --custody under fullAuto, on one run: the hook waives only its word
   assert.equal(fx.halted(), true, 'no halt lifted');
   assert.equal(fx.custodyRows().length, 1, 'no custody moved');
   // The preflight prints what fullAuto changes and what still waits on a person.
+  const read = fx.forge.calls.length;
   const preflight = fx.cmd(['preflight', 'launch']).out;
+  // The note takes the auto-merge check's read of the team's config: the pointer file is read twice, by the policy
+  // check and the auto-merge check, and never a third time for the note.
+  assert.equal(fx.forge.calls.slice(read).filter(([kind, , file]) => kind === 'contents' && file === '.aidrian.json').length, 2, 'one read of the team\'s config for the note and the auto-merge check');
   assert.deepEqual(preflight.filter((line) => line.startsWith('note full-autonomy:')), ['note full-autonomy: full autonomy is on: the team allows it (autonomy.full.allow on main), and this machine\'s autonomy.full is on in .aidrian.local.json; no floor reads it in this release, so each one that waits on the Human still does']);
   const notes = preflight.filter((line) => /^note (?:full-auto|human):/u.test(line));
   assert.match(notes[0], /^note full-auto: projectRun\.fullAuto lets the session the host continued the driver as take the run's custody .*takes no decision, merges nothing more, signs nothing off, and lifts no halt$/u);

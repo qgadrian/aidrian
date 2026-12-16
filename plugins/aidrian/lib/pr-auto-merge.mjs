@@ -395,7 +395,8 @@ export const includesPolicyFiles = (policies) => includesGuardedPaths(policies)
 //     default branch's does (`policies.configFile`), parses with no error, and keeps the default branch's
 //     github.requiredChecks, conditionalChecks, and ignoreCancelledChecks as sets, its state.dir, and each key that sets
 //     how far a session may go without the Human (CEILING_KEYS): solo, autonomy.full.allow, github.reviewer,
-//     github.unattendedWaiver.allow, and review.unattendedSignoff.allow, each as both the default branch and the base hold it.
+//     github.unattendedWaiver.allow, and review.unattendedSignoff.allow, each as the base holds it, even where the default
+//     branch holds another value.
 // The checks row compares only the checkout the gate runs in, which may be the unchanged base, so without this a pull
 // request could drop the checks or move the review record that judge the merge after its own. Read only while the lift
 // counts (includesPolicyFiles) and a changed file in `files` ({ path }, from the top of the repository) is a policy file
@@ -435,12 +436,15 @@ export function headPolicyProblem(forge, pr, policies, files, prefix = '') {
   const same = (a, b) => new Set(a).size === new Set(b).size && a.every((each) => b.includes(each));
   const differing = CHECK_LISTS.filter((key) => !same(policy[key], config.github[key])).map((key) => `github.${key}`);
   if (state.dir !== config.state.dir) differing.push('state.dir');
-  // A ceiling key must match both branches: a reader needs both to allow it, so raising the base alone to the default
-  // branch's value would turn it on.
-  const held = (read) => [policies.policy, policies.basePolicy ?? policies.policy].every((each) => JSON.stringify(read(each)) === JSON.stringify(read(config)));
-  differing.push(...CEILING_KEYS.filter(([, read]) => !held(read)).map(([key]) => key));
-  if (!differing.length) return null;
-  return `its config at head ${at} changes ${differing.join(' and ')} from ${pr.repo} ${policies.main}, which includePolicyFiles never lets a pull request change by itself`;
+  // A ceiling key is changed when the head differs from the base, the branch the merge writes: the default branch may
+  // already hold another value, and raising the base to the default branch's value is still a change from the base.
+  const base = policies.basePolicy ?? policies.policy;
+  const raised = CEILING_KEYS.filter(([, read]) => JSON.stringify(read(base)) !== JSON.stringify(read(config))).map(([key]) => key);
+  const branch = pr.base ?? policies.main;
+  const changes = branch === policies.main ? [[[...differing, ...raised], branch]] : [[differing, policies.main], [raised, branch]];
+  const said = changes.filter(([keys]) => keys.length).map(([keys, name]) => `${keys.join(' and ')} from ${pr.repo} ${name}`);
+  if (!said.length) return null;
+  return `its config at head ${at} changes ${said.join(', and ')}, which includePolicyFiles never lets a pull request change by itself`;
 }
 
 // The changed file of `files` ({ path }, from the top of the repository) that is the pointer file of the project folder

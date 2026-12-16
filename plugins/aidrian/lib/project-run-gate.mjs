@@ -60,7 +60,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
-import { RECORDED_SWITCHES } from './attempt-clone.mjs';
+import { attemptSwitches, lowerSwitch, RECORDED_SWITCHES } from './attempt-clone.mjs';
 import { baseBranchTip, machineSwitch } from './config.mjs';
 import { DEFAULTS } from './config-defaults.mjs';
 import { maskSecrets } from './clean-text.mjs';
@@ -1296,6 +1296,10 @@ export function waitRun({ project, config, run, maxWait = WAIT_DEFAULT, env = pr
   }
   markCustodian(session, opened.found, run, state, env);
   const before = new Map(opened.found.states);
+  // This machine's switches as the main checkout reads them now, once a wait and only when a running attempt records
+  // switches, for revokeSwitches.
+  let current;
+  const machineNow = () => (current ??= recordedMachine(project));
   const until = origin + Math.min(Math.max(0, maxWait), WAIT_CEILING) * 1000;
   // The slowest read so far, in ms, and the answer of the last read, which a read that would not fit returns.
   let slowest = 0;
@@ -1306,7 +1310,7 @@ export function waitRun({ project, config, run, maxWait = WAIT_DEFAULT, env = pr
     const began = time();
     if (last && until - began < slowest + WAIT_MARGIN) return last;
     const at = pass === 0 ? now : began;
-    const { lines, lingering, release } = waitPass({ project, state, run, store, cap, host, env, home, spawn, policy, forge: facade, session, now: at });
+    const { lines, lingering, release } = waitPass({ project, state, run, store, cap, host, env, home, spawn, policy, forge: facade, session, now: at, machineNow });
     if (release) released = mergeRelease(released, release);
     const found = readRun(state, run);
     if (found.problem) return { ...refuse(found.problem), out: released };
@@ -1365,12 +1369,13 @@ function settlePolicy(project, team) {
 // The hours `policy` (settlePolicy) holds the session of the start row `start` to.
 const hoursOf = (policy, start) => (typeof policy.hoursOf === 'function' ? policy.hoursOf(start) : policy.issueHours);
 
-// One read of `wait` by the driver `session`: orphans, handed-over product feedback (project-feedback.mjs), handed-over
-// results, ended sessions, a pause that lifts, then
+// One read of `wait` by the driver `session`: the switches a running attempt may no longer hold (revokeSwitches),
+// orphans, handed-over product feedback (project-feedback.mjs), handed-over results, ended sessions, a pause that lifts, then
 // sessions that run on after their issue settled, the stop of each the host still holds after its `gone` row
 // (project-linger.mjs), and the sweep of ended attempts' folders: { lines, lingering, release }, with releaseAttempts'
 // answer in `release`, null when it asked no host.
-function waitPass({ project, state, run, store, cap, host, env, home, spawn, policy, forge, session, now }) {
+function waitPass({ project, state, run, store, cap, host, env, home, spawn, policy, forge, session, now, machineNow = () => recordedMachine(project) }) {
+  revokeSwitches({ state, run, machineNow, now });
   const lines = settleOrphans({ state, run, store, cap, env, spawn, now });
   const dropped = readRun(state, run);
   if (!dropped.problem) lines.push(...ingestFeedback({ project, state, run, found: dropped, forge, env, now }), ...ingestDrops({ state, run, found: dropped, forge, now }));
@@ -1385,6 +1390,28 @@ function waitPass({ project, state, run, store, cap, host, env, home, spawn, pol
   const release = releaseAttempts({ found: after, store, cap, host, env, spawn, now });
   lines.push(...sweepAttempts({ state, run, found: after, cap, env, home, spawn, forge }));
   return { lines, lingering: lingered.lingering, release };
+}
+
+// Lowers the machine switches a running attempt's confined session reads (attempt-clone.mjs attemptSwitches) to those
+// the main checkout reads now, `machineNow()` (recordedMachine): for each running issue whose latest start recorded
+// switches, and whose switches as its start row and later `machine` rows hold them stand higher than the main checkout's
+// for any switch, one `machine` row { event, key, attempt, machine, at }, each switch the lower of the two, written
+// under the ledger's lock and read again there. A switch turned back on writes nothing: no row raises one. Nothing is
+// printed, so no wait ends on it; a ledger another process holds writes nothing, and the next pass tries again. The
+// session reads the row at its next command, since it may read the ledger but not the main checkout.
+function revokeSwitches({ state, run, machineNow, now }) {
+  const rowsOf = (found) => planRun(found.snapshot, found.states, { maxParallel: SERIAL }).running.flatMap((key) => {
+    const start = latestStart(found, key);
+    if (!start || startsOf(found, key).at(-1) !== start) return [];
+    const held = attemptSwitches(start, found.rows.slice(found.rows.lastIndexOf(start) + 1));
+    if (!held || RECORDED_SWITCHES.every((name) => held[name] === 'off')) return [];
+    const main = machineNow();
+    const machine = Object.fromEntries(RECORDED_SWITCHES.map((name) => [name, lowerSwitch(held[name], main?.[name])]));
+    return RECORDED_SWITCHES.some((name) => machine[name] !== held[name]) ? [{ event: 'machine', key, attempt: start.attempt, machine, at: iso(now) }] : [];
+  });
+  const seen = readRun(state, run);
+  if (seen.problem || !safely(() => rowsOf(seen))?.length) return;
+  safely(() => appendToRun(state, run, (fresh) => ({ rows: rowsOf(fresh) })));
 }
 
 // The issues of run `run` whose session ended with no result, ran past `policy.issueHours`, or met a usage or rate

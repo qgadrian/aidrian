@@ -592,7 +592,8 @@ The team value is read from GitHub, never from the working copy, so a pull reque
 The machine switch reads off when git tracks the local file or the file has any error, even with `enabled: true`,
 read from a task worktree too: there the main checkout's file gets every check, whatever the worktree's own copy holds.
 A project run's confined issue session, which its sandbox denies the main checkout, reads the switch its start row
-recorded from that file ([Project run](#project-run)), so a machine that opts in there needs no other step.
+recorded from that file ([Project run](#project-run)), so a machine that opts in there needs no other step; one turned
+off later reaches it through the driver's next `aidrian project wait`.
 A subagent may not write it ([the config guard](hooks.md#agent-gates)).
 `aidrian check` warns when the machine switch is on and the team's is not.
 Set [`requires.aidrian`](#plugin-version) to the release that ships the key: an older plugin rejects it.
@@ -2677,6 +2678,15 @@ It holds only while the main checkout is denied to the reading process and the s
 names the run, the issue, the main checkout, and the clone as the folder its start began in; every other reader still
 reads every switch off there. The session cannot write the ledger, so it cannot turn a switch on for itself.
 A refusal there names the main checkout's file as the start row recorded it, never the clone's own.
+A switch turned off in the main checkout after the start reaches the session through the driver: each read of
+`aidrian project wait` compares the switches each running attempt holds with the main checkout's as the start would
+record them now, read once a `wait` call, and, for any it reads lower, writes a `machine` row for that issue and attempt under the ledger's lock, with each
+switch the lower of the two (`on` above `unset` above `off`). It prints nothing for it, so no wait ends on it.
+The session's next command or review step reads the start row lowered by every later valid `machine` row of its issue
+and attempt: a row only lowers, so a switch turned back on, a value that is no switch value, and a row of another
+shape, issue, or attempt change nothing. So a confined attempt sees a revocation within one `wait` call of the change
+in the driver's loop, at most its `--max-wait` and one read later. While no driver runs `wait`, the switches stay as
+last recorded: to revoke at once, stop the issue's session in its host.
 The merge guard, a hook outside the sandbox, still reads the main checkout's own switch at the merge,
 so a switch turned off after the start stops the merge.
 Under those same checks, `aidrian pr auto-merge` takes the repository the session works in, and the issue and team keys

@@ -1,7 +1,7 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -19,7 +19,9 @@ import { budgetProblem, judgeProblem, offerWaiver, readGate, runOf, WAIVED_MERGE
 import { atCap, offerLand, runExtend } from '../plugins/aidrian/lib/review/extension.mjs';
 import { postedCopy } from '../plugins/aidrian/lib/review/publish.mjs';
 import { logPath } from '../plugins/aidrian/lib/dispatch-log.mjs';
-import { appendToRun } from '../plugins/aidrian/lib/project-run.mjs';
+import { appendToRun, runsFolder } from '../plugins/aidrian/lib/project-run.mjs';
+import { anchorClones } from '../plugins/aidrian/lib/attempt-clone.mjs';
+import { markUnattended, readUnattendedMark } from '../plugins/aidrian/lib/unattended-mark.mjs';
 import { runFixture } from './project-start-fixture.mjs';
 import { check, checkMcp, UNREAD_REASON } from '../plugins/aidrian/lib/rules/github/merge-review.mjs';
 
@@ -78,6 +80,8 @@ function repo(t, { config = {}, local = null } = {}) {
 }
 
 const ON = { github: { unattendedWaiver: { enabled: true } } };
+// Where an attempt clone reads this machine's switches, as its refusals and next steps name it (project.mjs switchFile).
+const SWITCH_FILE = '.aidrian.local.json of the main checkout';
 const encode = (value) => ({ type: 'file', encoding: 'base64', content: Buffer.from(JSON.stringify(value)).toString('base64') });
 
 // The review bot's status card on `sha`, as the forge's review trail gives a comment: the default reviewer's, every edit
@@ -245,7 +249,7 @@ test('a local file git tracks reads the waiver switch "off" with the tracked-fil
 // `change` replaces the head read, which runs between the record's read and its write. The base read before it names
 // this checkout's own branch, or `base` when given: its config holds the same state.dir.
 // `visibility` is what the forge reads the repository as; the pull request comes from inside the team.
-function waive(t, r, args, { head = HEAD, change = null, issue = [], record = 'comment', base = r.git('branch', '--show-current'), visibility = 'PRIVATE' } = {}) {
+function waive(t, r, args, { head = HEAD, change = null, issue = [], record = 'comment', base = r.git('branch', '--show-current'), visibility = 'PRIVATE', switchFile = null } = {}) {
   const log = t.mock.method(console, 'log', () => {});
   const headRead = change ?? ((ref, fields) => (assert.equal(fields, 'number,headRefOid,url'), { number: Number(ref), headRefOid: head, url: URL }));
   const forge = {
@@ -257,7 +261,8 @@ function waive(t, r, args, { head = HEAD, change = null, issue = [], record = 'c
     editComment: (_repo, id, body) => (issue.find((comment) => comment.id === id).body = body),
     viewer: () => 'someone',
   };
-  const project = r.project();
+  // `switchFile`: where the project reads this machine's switches, as an attempt clone names its main checkout's file.
+  const project = switchFile ? { ...r.project(), switchFile } : r.project();
   const config = { ...loadConfig(project).config, review: { ...loadConfig(project).config.review, record } };
   return runWaive(['5', ...args], project, config, { forge, repo: 'acme/notes', env: {} }).finally(() => log.mock.restore()).then((code) => ({ code, out: JSON.parse(log.mock.calls.at(-1).arguments[0]), issue }));
 }
@@ -265,9 +270,10 @@ function waive(t, r, args, { head = HEAD, change = null, issue = [], record = 'c
 test('aidrian pr waive records a round_cap verdict on the current head, visible in the summary comment', async (t) => {
   const r = repo(t, { local: ON });
   r.record(5, roundLimit);
-  const { code, out, issue } = await waive(t, r, ['--verdict', 'waive', '--reason', 'the three open findings are style nits']);
+  const { code, out, issue } = await waive(t, r, ['--verdict', 'waive', '--reason', 'the three open findings are style nits'], { switchFile: SWITCH_FILE });
   assert.equal(code, 0);
   assert.equal(out.status, 'recorded');
+  assert.ok(out.next.endsWith(`the switch is on in ${SWITCH_FILE}`), 'the switch named is the one the project reads, as an attempt clone names its main checkout\'s');
   assert.deepEqual({ ...out.waiver, at: null }, { head: HEAD, kind: 'round_cap', verdict: 'waive', reason: 'the three open findings are style nits', judge: 'unknown', at: null });
   assert.match(out.next, new RegExp(`gh pr merge https://github\\.com/acme/notes/pull/5 ${STRATEGY} --match-head-commit ${HEAD}\``, 'u'));
   assert.equal(readLocalState(r.project(), 5).waivers.length, 1);
@@ -1093,6 +1099,72 @@ test('a project run counts the pull requests it merged on a verdict: at WAIVED_M
   assert.deepEqual([runOf(null), runOf({ root: '/x' }), runOf({ root: '/x', project: 'launch', issue: 'WID-1' }), runOf({ root: '/x', project: null, issue: null })], [undefined, undefined, 'launch', null]);
 });
 
+// A project run's confined issue session, whose sandbox denies it the main checkout, reads its run's ledger beside its
+// attempt (attempt-clone.mjs confinedRun), both for the repository the run pinned and for the budget of waived merges:
+// a repository-relative state.dir, read in the clone, names a folder beside the clone that holds no ledger.
+test('the waiver gate of a confined issue session reads its run\'s ledger beside its attempt, under a relative state.dir', async (t) => {
+  if (process.getuid?.() === 0) {
+    t.skip('root reads a folder whatever its mode');
+    return;
+  }
+  // The team's committed state.dir is relative: in the main checkout it names the run's state folder.
+  const fx = runFixture(t, { config: { state: { dir: '../state' } } });
+  assert.equal(path.resolve(fx.dir, '../state'), fx.state);
+  const session = '0199a7f1-0000-7000-8000-00000000c0de';
+  const { owner, name } = fx.run().init.repository;
+  const repoOf = `${owner}/${name}`;
+  // The attempt's clone, as the start gate makes it, its git folder beside it, whose working copy lets the waiver run.
+  const attempt = path.join(runsFolder(fx.state), 'launch', 'attempts', 'ENG-1.1');
+  const work = path.join(attempt, 'work');
+  mkdirSync(attempt, { recursive: true });
+  execFileSync('git', ['clone', '-q', '--separate-git-dir', path.join(attempt, 'git'), fx.bare, work], { stdio: 'pipe', env: fx.env });
+  const team = { ...JSON.parse(readFileSync(path.join(work, '.aidrian/config.json'), 'utf8')), github: { unattendedWaiver: { allow: true } } };
+  writeFileSync(path.join(work, '.aidrian/config.json'), JSON.stringify(team));
+  const machine = { autoMerge: 'on', unattendedWaiver: 'on', unattendedSignoff: 'on', reviewApprovals: 'on' };
+  appendToRun(fx.state, 'launch', () => ({ rows: [{ event: 'start', key: 'ENG-1', attempt: 1, cwd: work, machine, at: new Date().toISOString() }] }));
+  markUnattended(session, { root: fx.dir, cwd: work, env: fx.env, tags: { project: 'launch', issue: 'ENG-1' } });
+  anchorClones({ session, env: fx.env, home: fx.home });
+  t.after(() => anchorClones(null));
+  const denied = async (read) => {
+    chmodSync(fx.dir, 0o000);
+    try {
+      return await read();
+    } finally {
+      chmodSync(fx.dir, 0o755);
+    }
+  };
+  const inside = await denied(() => projectAt(work));
+  assert.equal(inside.localUnattendedWaiver, 'on', 'the switch its start row recorded');
+  await denied(() => {
+    const state = emptyState(5, repoOf);
+    roundLimit(state);
+    writeLocalState(inside, state);
+  });
+  const forge = gateForge({ main: team }, { view: { url: `https://github.com/${repoOf}/pull/5` } });
+  const mark = () => readUnattendedMark(session, { env: fx.env, home: fx.home });
+  const gateIn = (seams) => denied(async () => {
+    const out = [];
+    t.mock.method(console, 'log', (line) => out.push(line));
+    t.mock.method(console, 'error', (line) => out.push(line));
+    try {
+      const code = await runWaive(['5', '--gate', '--json'], inside, loadConfig(inside).config, { forge, gate: { run: () => 'launch', runHost: CONFIRMS, ...seams } });
+      return { code, result: JSON.parse(out.at(-1)) };
+    } finally {
+      t.mock.restoreAll();
+    }
+  });
+  const on = await gateIn({ mark });
+  assert.deepEqual([on.code, on.result.may, on.result.why], [0, true, null], 'the pinned repository and the budget are read from the ledger beside the attempt');
+  // Its budget too: at WAIVED_MERGES waived merges in that ledger, the gate refuses.
+  appendToRun(fx.state, 'launch', () => ({ rows: [1, 2, 3].map((pr) => ({ event: 'waived', pr, head: HEAD, at: new Date().toISOString() })) }));
+  const spent = await gateIn({ mark });
+  assert.equal(spent.code, 1);
+  assert.match(spent.result.why, /project run launch merged 3 pull requests on a judge's verdict already/u);
+  // A mark that names no confined attempt reads the clone's own state folders, which hold no ledger: refused, as before.
+  const unconfined = await gateIn({ mark: () => null });
+  assert.match(unconfined.result.why, /the ledger of this session's project run cannot be read/u);
+});
+
 test('aidrian pr waive --judge keeps the judge\'s agent id and the session, and refuses one this session\'s dispatch log does not show', async (t) => {
   const r = repo(t, { local: ON });
   r.record(5, roundLimit);
@@ -1153,11 +1225,11 @@ function landForge(r, { policy = ALLOW, branches = {}, comments = [], visibility
 }
 
 // `aidrian pr extend 5 ...` as the CLI runs it, in the judge's session, on a host that confirms the judge.
-async function extend(t, r, args, { forge = landForge(r), runHost = CONFIRMS } = {}) {
+async function extend(t, r, args, { forge = landForge(r), runHost = CONFIRMS, switchFile = null } = {}) {
   const out = [];
   t.mock.method(console, 'log', (line) => out.push(line));
   try {
-    const project = r.project();
+    const project = switchFile ? { ...r.project(), switchFile } : r.project();
     const code = await runExtend(['5', ...args], project, loadConfig(project).config, { forge, repo: 'acme/notes', env: { CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: JUDGE.session }, gate: { run: () => undefined, runHost } });
     return { code, out: JSON.parse(out.at(-1)) };
   } finally {
@@ -1216,8 +1288,9 @@ test('the review step reports the waiver gate at the cap, and offers its judge `
 test('aidrian pr extend --verdict land at the check: stops it, the cap stands, and the waive aidrian pr waive records lets the merge guard merge', async (t) => {
   const r = repo(t, { local: ON });
   r.record(5, atCheck);
-  const { code, out } = await extend(t, r, ['--verdict', 'land', '--reason', 'R2-1 is acceptable_as_is at src/a.js:3', '--head', HEAD, '--judge', JUDGE.judge_id]);
+  const { code, out } = await extend(t, r, ['--verdict', 'land', '--reason', 'R2-1 is acceptable_as_is at src/a.js:3', '--head', HEAD, '--judge', JUDGE.judge_id], { switchFile: SWITCH_FILE });
   assert.equal(code, 0);
+  assert.ok(out.next.includes(`the switch is on in ${SWITCH_FILE}; run no review step`), 'the switch named is the one the project reads');
   assert.deepEqual({ ...out.waiver, at: null }, { head: HEAD, kind: 'round_cap', verdict: 'waive', reason: 'R2-1 is acceptable_as_is at src/a.js:3', judge: 'unknown', ...JUDGE, at: null });
   assert.deepEqual([out.extension.status, out.extension.by], ['stopped', 'judge']);
   assert.match(out.next, new RegExp(`gh pr merge https://github\\.com/acme/notes/pull/5 ${STRATEGY} --match-head-commit ${HEAD}\`[\\s\\S]*run no review step on this head first`, 'u'), 'the merge names the pull request\'s repository and host');

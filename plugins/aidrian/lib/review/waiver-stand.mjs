@@ -54,8 +54,9 @@ export function judgeHostProblem({ host, config }) {
 // Whether a judge may be dispatched for `head`, or would see its verdict stand: { may: true } or
 // { why, kind?, unsigned?, whys? }, `kind` "signoff" when a sign-off of the Human's is owed, with `unsigned` the flows it
 // is for and `whys` the sentence of each. `policies` are branchPolicies' answer, read from the forge;
-// `trail()` gives the forge's review trail of the pull request; `host` the host this command runs under.
-export function waiverMayRun({ project, config, state, pr, head, policies, repo, host, base, prefix, trail, run, runHost = detectHost() }) {
+// `trail()` gives the forge's review trail of the pull request; `host` the host this command runs under; `mark` the
+// session's unattended mark, through which a confined issue session reads its run's ledger (waiver.mjs runLedger).
+export function waiverMayRun({ project, config, state, pr, head, policies, repo, host, base, prefix, trail, run, mark = null, runHost = detectHost() }) {
   if (waiverKind(state, head) !== 'round_cap') return { why: state ? notWaivable(state, head, pr) : `this machine holds no review record for #${pr}` };
   const gate = waiverGate({ project, policies, repo, host, base, prefix });
   if (!gate.on) return { why: gate.why ?? 'the unattended waiver is off' };
@@ -73,7 +74,7 @@ export function waiverMayRun({ project, config, state, pr, head, policies, repo,
   const owes = owedSignoffs({ state, head, trail: trail(), policies, prefix, repo, pr });
   // A sign-off the Human owes is merge trust's `signoff` half, so a caller can report it as merge trust does.
   if (owes) return { why: owes.why, kind: 'signoff', unsigned: owes.unsigned, whys: owes.whys };
-  const budget = budgetProblem({ project, config, run, pr });
+  const budget = budgetProblem({ project, config, run, pr, mark });
   if (budget) return { why: budget };
   return { may: true };
 }
@@ -94,13 +95,14 @@ const GATE_FIELDS = 'number,headRefOid,baseRefName,url';
 // Whether a judge may be dispatched for the pull request's current head: { code, may, why, head, repo, base } with code
 // 0 when one may, 1 when not, or { code: 3, error } when the pull request, its trail, or its policies cannot be read.
 // The one gate of `aidrian pr waive --gate`, the review step's `waiver` at the cap (offerWaiver), and `aidrian pr extend
-// --verdict land`. `forge` is the test seam, `session` the session the host gives the command, `run()` the project run
-// its unattended mark names (runOf), and `runHost` the host. `record(repo)` gives the review record the gate weighs,
+// --verdict land`. `forge` is the test seam, `session` the session the host gives the command, `mark()` its unattended
+// mark, `run()` the project run that mark names (runOf), and `runHost` the host. A confined issue session reads its run's
+// ledger beside its attempt through that mark (waiver.mjs runLedger). `record(repo)` gives the review record the gate weighs,
 // this machine's file by default; the gate weighs it as the record's next write would hold it: named for `repo` as the
 // writer names it (state.mjs ownedBy), a record that names another refusing, with the reviews another record owes for
 // `repo` merged in by the writer's own merge (adoptedCopy), and that repository's part kept (scoped).
 // `repo`, when given, is the repository the pull request is read in, and must be the one the forge's view names.
-export function readGate({ pr, repo: given = null }, project, { forge = forgeFor(project.root), session = sessionIdentity(process.env).session, home, run = () => runOf(readUnattendedMark(session, home ? { home } : {})), config = null, runHost = detectHost(), record = null } = {}) {
+export function readGate({ pr, repo: given = null }, project, { forge = forgeFor(project.root), session = sessionIdentity(process.env).session, home, mark = () => readUnattendedMark(session, home ? { home } : {}), run = () => runOf(mark()), config = null, runHost = detectHost(), record = null } = {}) {
   let view;
   try {
     view = given ? forge.change(String(pr), GATE_FIELDS, { repo: given }) : forge.change(String(pr), GATE_FIELDS);
@@ -116,9 +118,17 @@ export function readGate({ pr, repo: given = null }, project, { forge = forgeFor
   if (given && repoName(given) !== repo) return out(false, `the forge read #${pr} in ${repo}, not ${repoName(given) ?? 'the repository named'}`);
   const working = config ?? loadConfig(project).config;
   const runId = run();
+  let held = null;
+  if (typeof runId === 'string') {
+    try {
+      held = mark();
+    } catch {
+      held = null;
+    }
+  }
   // A session of a project run works in the repository its run pinned, and nowhere else.
   if (typeof runId === 'string') {
-    const found = runLedger({ project, config: working, run: runId });
+    const found = runLedger({ project, config: working, run: runId, mark: held });
     const pinned = found ? repoName(`${found.init.repository.owner}/${found.init.repository.name}`) : null;
     if (pinned !== repo) return out(false, pinned ? `the pull request is in ${repo}, and this session's project run works in ${pinned}` : 'the ledger of this session\'s project run cannot be read, so the repository it works in cannot be told');
   }
@@ -159,7 +169,7 @@ export function readGate({ pr, repo: given = null }, project, { forge = forgeFor
   const state = scoped(adoptedCopy(project, own), project, repo);
   const ruled = (Array.isArray(state?.waivers) ? state.waivers : []).find((entry) => entry?.kind === 'round_cap' && typeof entry.head === 'string' && entry.head.toLowerCase() === head.toLowerCase());
   if (ruled) return out(false, `a judge already gave its verdict on head ${head.slice(0, 7)} (${ruled.verdict === 'waive' ? 'waive' : 'refuse'}): one judge rules per head`);
-  const result = waiverMayRun({ project, config: working, state, pr, head, policies, repo, host, base, prefix, trail: () => wholeTrail(forge, trail, { repo, host, number: pr }), run: runId, runHost });
+  const result = waiverMayRun({ project, config: working, state, pr, head, policies, repo, host, base, prefix, trail: () => wholeTrail(forge, trail, { repo, host, number: pr }), run: runId, mark: held, runHost });
   return out(result.may === true, result.why ?? null);
 }
 

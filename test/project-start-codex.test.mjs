@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { anchorClones } from '../plugins/aidrian/lib/attempt-clone.mjs';
+import { anchorClones, attemptSwitches } from '../plugins/aidrian/lib/attempt-clone.mjs';
 import { resolveAutoMerge } from '../plugins/aidrian/lib/config.mjs';
 import { machineSwitch } from '../plugins/aidrian/lib/config-local.mjs';
 import { approvalsSwitch, settleSwitch } from '../plugins/aidrian/lib/review/approvals.mjs';
@@ -927,6 +927,46 @@ test('a clone denied the main checkout reads the machine switches and feedback o
     assert.match(denied(() => waiver(old)).why, /of the project run's main checkout, as this attempt's start row recorded it/u);
     assert.equal(machineSwitch(old.localUnattendedWaiver, true, old), 'off', 'solo cannot turn a recorded off on');
   }
+  // A switch turned off in the main checkout after the start: the driver's wait records it for the attempt, and the
+  // session's next read takes it, so no waiver, ruling, approval, or merge it gates stands there any more.
+  rewriteStart(fx, { autoMerge: 'on', unattendedWaiver: 'on', unattendedSignoff: 'on', reviewApprovals: 'on', feedbackAuto: false });
+  assert.equal(denied(() => waiver(denied(() => projectAt(work)))).on, true, 'on as the start recorded it');
+  const machineRows = () => fx.rows().filter((row) => row.event === 'machine');
+  writeFileSync(localFile, JSON.stringify({ ...JSON.parse(readFileSync(localFile, 'utf8')), github: { autoMerge: { enabled: false }, unattendedWaiver: { enabled: false } }, unattendedSignoff: 'off', reviewApprovals: 'off' }));
+  assert.deepEqual(fx.cmd(['wait', 'launch', '--max-wait', '0']).out, ['running ENG-1'], 'the revocation ends no wait');
+  assert.deepEqual(machineRows().map(({ key, attempt, machine }) => ({ key, attempt, machine })), [{ key: 'ENG-1', attempt: 1, machine: { autoMerge: 'off', unattendedWaiver: 'off', unattendedSignoff: 'off', reviewApprovals: 'off' } }]);
+  anchorClones({ session: THREAD, env: fx.env, home: fx.home });
+  const revoked = denied(() => projectAt(work));
+  assert.deepEqual([revoked.localAutoMerge, revoked.localUnattendedWaiver, revoked.localUnattendedSignoff, revoked.localReviewApprovals, revoked.localFeedbackAuto], ['off', 'off', 'off', 'off', false]);
+  assert.equal(denied(() => waiver(revoked)).on, false);
+  assert.equal(settleSwitch({ unattendedSignoff: { allow: true } }, revoked).on, false);
+  assert.equal(approvalsSwitch({ approvals: { allow: true } }, revoked).on, false);
+  // Turned back on, nothing is written: no row raises a switch, so the attempt keeps it off.
+  writeFileSync(localFile, JSON.stringify({ ...JSON.parse(readFileSync(localFile, 'utf8')), ...switches }));
+  fx.cmd(['wait', 'launch', '--max-wait', '0']);
+  assert.equal(machineRows().length, 1, 'a wait writes no row once the attempt holds the main checkout\'s switches or lower');
+  appendToRun(fx.state, 'launch', () => ({ rows: [{ event: 'machine', key: 'ENG-1', attempt: 1, machine: { autoMerge: 'on', unattendedWaiver: 'on', unattendedSignoff: 'on', reviewApprovals: 'on' }, at: new Date().toISOString() }] }));
+  anchorClones({ session: THREAD, env: fx.env, home: fx.home });
+  assert.equal(denied(() => projectAt(work)).localAutoMerge, 'off', 'a raising row is ignored');
+});
+
+// A later `machine` row only lowers what the start row recorded; a row of another shape, issue, or attempt, a value no
+// start writes, and a higher value change nothing, so the attempt keeps the lower of its start and every valid row.
+test('an attempt\'s switches are its start row\'s, lowered by each valid later machine row, never raised', () => {
+  const start = { event: 'start', key: 'ENG-1', attempt: 2, machine: { autoMerge: 'on', unattendedWaiver: 'unset', unattendedSignoff: 'on', reviewApprovals: 'off', feedbackAuto: false } };
+  const row = (machine, more = {}) => ({ event: 'machine', key: 'ENG-1', attempt: 2, machine, ...more });
+  const recorded = { autoMerge: 'on', unattendedWaiver: 'unset', unattendedSignoff: 'on', reviewApprovals: 'off', feedbackAuto: false };
+  assert.deepEqual(attemptSwitches(start), recorded);
+  assert.deepEqual(attemptSwitches(start, [row({ autoMerge: 'off', unattendedSignoff: 'unset' })]), { ...recorded, autoMerge: 'off', unattendedSignoff: 'unset' }, 'on to off, and on to unset, which follows the team as the main checkout does');
+  assert.deepEqual(attemptSwitches(start, [row({ unattendedWaiver: 'off' })]), { ...recorded, unattendedWaiver: 'off' }, 'unset to off');
+  assert.deepEqual(attemptSwitches(start, [row({ autoMerge: 'on', unattendedWaiver: 'on', unattendedSignoff: 'on', reviewApprovals: 'on' })]), recorded, 'a raising row changes nothing');
+  const malformed = [
+    row('off'), row(null), row(['off']), row({ autoMerge: 'no', unattendedSignoff: false, reviewApprovals: { enabled: false } }),
+    row({ autoMerge: 'off' }, { key: 'ENG-4' }), row({ autoMerge: 'off' }, { attempt: 1 }), row({ autoMerge: 'off' }, { event: 'start' }), null, 'machine',
+  ];
+  assert.deepEqual(attemptSwitches(start, malformed), recorded, 'a malformed row, or one of another issue or attempt, is ignored');
+  assert.deepEqual(attemptSwitches(start, [row({ autoMerge: 'off' }), row({ autoMerge: 'on' }), ...malformed]), { ...recorded, autoMerge: 'off' }, 'the lowest valid value stands, whatever follows it');
+  assert.equal(attemptSwitches({ ...start, machine: { unattendedWaiver: 'on' } }, [row({ autoMerge: 'on' })]), null, 'no later row makes up a start row that records no auto-merge');
 });
 
 // The gate records each switch as the main checkout reads it: unset only where git tracks no local file, else off.

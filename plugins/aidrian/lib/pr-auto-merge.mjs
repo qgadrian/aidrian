@@ -1090,7 +1090,7 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
         let stand;
         try {
           stand = waivedReview({
-            project, config: loadConfig(project).config, state, pr: pr.number, head: pr.head, policies, repo: pr.repo, host: pr.host, base: pr.base, prefix, trail: () => wholeTrail(forge, readTrail(), pr), run: run(), runHost,
+            project, config: loadConfig(project).config, state, pr: pr.number, head: pr.head, policies, repo: pr.repo, host: pr.host, base: pr.base, prefix, trail: () => wholeTrail(forge, readTrail(), pr), run: run(), mark: mark().unreadable ? null : mark().mark, runHost,
           });
         } catch (error) {
           return fail(`could not read the review trail of #${pr.number} with gh (${ghError(error)})`);

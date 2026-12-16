@@ -208,6 +208,8 @@ reads that transcript in `lib/hosts/claude-code-resume.mjs`, from what transcrip
 - A subagent's transcript is `<session folder>/subagents/agent-<id>.jsonl`, beside the session's `transcript_path`, which a
   subagent's hook payload carries too. Its `.meta.json` gives `agentType`, and for a named agent `name` and
   `customAgentType`, the agent it was spawned as; a named agent's id is `a<name>-<16 hex digits>`.
+  A name may be given again, as to a replacement, and an older agent's transcript can change after the newer one starts,
+  so the rule maps a name only when one agent has it.
 - An agent that handed back ends on a reply with no tool call, or on the result of its hand-back tool, marked `toolEndsTurn`.
   Over 600 recent transcripts, that read matched the meta's `finished` for every one the host marked finished.
 - The last reply with `usage` gives the time of the last request and its context.

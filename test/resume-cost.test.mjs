@@ -3,12 +3,12 @@
 // goes through. Small fake transcripts in a temporary folder, and an injected clock.
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test, { after, beforeEach } from 'node:test';
 
-import { CACHE_LIFE_MS, LARGE_CONTEXT, RETRY_WINDOW_MS, resumeRefusal } from '../plugins/aidrian/lib/hosts/claude-code-resume.mjs';
+import { CACHE_LIFE_MS, LARGE_CONTEXT, RETRY_WINDOW_MS, claimMark, nextMark, resumeRefusal } from '../plugins/aidrian/lib/hosts/claude-code-resume.mjs';
 import { hookCall } from './hook-call.mjs';
 
 const ROOT = mkdtempSync(path.join(tmpdir(), 'aidrian-resume-'));
@@ -107,6 +107,12 @@ test('a transcript it cannot read passes: missing, not JSON, with no request, a 
   mkdirSync(path.join(subagents(), `agent-${ID}.jsonl`));
   assert.equal(ask(send(ID)), null, 'a folder');
   rmSync(path.join(subagents(), `agent-${ID}.jsonl`), { recursive: true });
+  // A hand-back followed by a row still being written, or cut: the agent may be at work again.
+  handedBack(30 * MINUTE);
+  appendFileSync(path.join(subagents(), `agent-${ID}.jsonl`), '{"type":"user","timestamp":"2026-12-16T11:59:59.000Z","message":{"role":"user","con');
+  assert.equal(ask(send(ID)), null, 'a partial last row');
+  appendFileSync(path.join(subagents(), `agent-${ID}.jsonl`), '\n\n');
+  assert.equal(ask(send(ID)), null, 'a partial row, then blank lines');
   handedBack(30 * MINUTE);
   assert.equal(ask({ ...send(ID), transcript_path: undefined }), null, 'no transcript path');
   assert.equal(ask({ ...send(ID), transcript_path: 'relative.jsonl' }), null, 'a relative transcript path');
@@ -120,15 +126,9 @@ test('a target that is no subagent of this session passes: another session, main
   assert.equal(ask({ ...send(ID), session_id: 'another-session' }), null);
 });
 
-test('a name maps to the newest subagent whose meta gives that name, and its type is the agent it was spawned as', () => {
-  const older = 'areviewer-1111111111111111';
-  const newer = 'areviewer-2222222222222222';
+test('a name maps to the one subagent whose meta gives that name, and its type is the agent it was spawned as', () => {
   const teammate = { agentType: 'reviewer', name: 'reviewer', customAgentType: 'aidrian:security-engineer' };
-  agent([reply(NOW - 40 * MINUTE, 400_000)], { id: older, meta: teammate });
-  agent([reply(NOW - 20 * MINUTE, 150_000)], { id: newer, meta: teammate });
-  // The newer is the one written last, whatever the machine's clock says.
-  utimesSync(path.join(subagents(), `agent-${older}.jsonl`), new Date(NOW - 40 * MINUTE), new Date(NOW - 40 * MINUTE));
-  utimesSync(path.join(subagents(), `agent-${newer}.jsonl`), new Date(NOW - 20 * MINUTE), new Date(NOW - 20 * MINUTE));
+  agent([reply(NOW - 20 * MINUTE, 150_000)], { id: 'areviewer-2222222222222222', meta: teammate });
   const refusal = ask(send('reviewer'));
   assert.match(refusal.reason, /^aidrian: resume-cost: aidrian:security-engineer \(agent areviewer-2222222222222222\) has been idle 20 minutes with 150K/u);
   // A file whose name starts like it but whose meta gives another name is not it.
@@ -138,6 +138,21 @@ test('a name maps to the newest subagent whose meta gives that name, and its typ
   agent([reply(NOW - 20 * MINUTE, 150_000)], { id: 'a9999999999999999', meta: null });
   assert.match(ask(send('a9999999999999999')).reason, /^aidrian: resume-cost: Agent a9999999999999999 has been idle/u);
   assert.match(ask(send('a9999999999999999'), NOW + RETRY_WINDOW_MS + 1).reason, /dispatch a fresh agent of its type/u);
+});
+
+test('a name two subagents were given passes, even when the older one was written last', () => {
+  const teammate = { agentType: 'reviewer', name: 'reviewer', customAgentType: 'aidrian:security-engineer' };
+  const older = 'areviewer-1111111111111111';
+  const newer = 'areviewer-2222222222222222';
+  agent([reply(NOW - 40 * MINUTE, 400_000)], { id: older, meta: teammate });
+  agent([reply(NOW - 2 * MINUTE, 150_000, toolUse('Bash'))], { id: newer, meta: teammate });
+  // The older agent appended a row after its replacement started: its transcript is the one changed last.
+  utimesSync(path.join(subagents(), `agent-${newer}.jsonl`), new Date(NOW - 20 * MINUTE), new Date(NOW - 20 * MINUTE));
+  utimesSync(path.join(subagents(), `agent-${older}.jsonl`), new Date(NOW - MINUTE), new Date(NOW - MINUTE));
+  assert.equal(ask(send('reviewer')), null);
+  // By its id, each is still read.
+  assert.match(ask(send(older)).reason, /idle 40 minutes with 400K/u);
+  assert.equal(ask(send(newer)), null, 'the newer is at work');
 });
 
 test('the same send within the retry window passes, at its end too, and one later is refused again', () => {
@@ -151,6 +166,28 @@ test('the same send within the retry window passes, at its end too, and one late
   // A refusal of one agent lets no other through.
   handedBack(12 * MINUTE, 215_000, { id: 'a0000000000000001' });
   assert.ok(ask(send('a0000000000000001'), again + MINUTE));
+});
+
+test('two sends at once to one agent: one claims the refusal and the other passes, at the first refusal and at renewal', () => {
+  const base = path.join(marks, `aidrian-resume-refused-${SESSION}-${ID}`);
+  // Both read the marks before either claims one.
+  const first = [nextMark(base, NOW), nextMark(base, NOW)];
+  assert.deepEqual(first, [`${base}-0`, `${base}-0`]);
+  assert.deepEqual(first.map((mark) => claimMark(mark, NOW)), [true, false]);
+  assert.equal(nextMark(base, NOW + MINUTE), null, 'within the window');
+  const later = NOW + RETRY_WINDOW_MS + 1;
+  const renewal = [nextMark(base, later), nextMark(base, later)];
+  assert.deepEqual(renewal, [`${base}-1`, `${base}-1`]);
+  assert.deepEqual(renewal.map((mark) => claimMark(mark, later)), [true, false]);
+  assert.equal(nextMark(base, later + MINUTE), null, 'the renewal starts a new window');
+});
+
+test('a mark with no time yet is a claim being written, so the send passes', () => {
+  handedBack(12 * MINUTE);
+  mkdirSync(marks, { recursive: true, mode: 0o700 });
+  writeFileSync(path.join(marks, `aidrian-resume-refused-${SESSION}-${ID}-0`), '', { mode: 0o600 });
+  assert.equal(ask(send(ID)), null);
+  assert.equal(ask(send(ID), NOW + RETRY_WINDOW_MS + 1), null, 'and stays so: it is never rewritten');
 });
 
 test('a refusal it cannot remember is never made, so a send is refused at most once', () => {

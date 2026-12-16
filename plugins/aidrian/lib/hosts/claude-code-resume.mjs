@@ -5,9 +5,10 @@
 // needs the history keeps it. The agent gate hook asks it before every tool call (capabilities.resumeCost).
 //
 // The target is read from the session's own subagent transcripts, `<transcript folder>/<session id>/subagents/`: SendMessage's
-// `to` is an agent id, the transcript `agent-<id>.jsonl`, or a name, the newest `agent-a<name>-<hex>` whose `.meta.json`
-// gives that `name`. Anything else, such as `main`, another session's agent, or a `name [ref]`, passes, as does a target
-// still running, idle within the cache's life, below the size, or a transcript the rule cannot read.
+// `to` is an agent id, the transcript `agent-<id>.jsonl`, or a name, the one `agent-a<name>-<hex>` whose `.meta.json`
+// gives that `name`. Anything else, such as `main`, another session's agent, a `name [ref]`, or a name more than one agent
+// of the session was given, passes, as does a target still running, idle within the cache's life, below the size, or a
+// transcript the rule cannot read, or whose last line is not a whole row.
 
 import { readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
@@ -25,32 +26,51 @@ export const LARGE_CONTEXT = 100_000;
 export const RETRY_WINDOW_MS = 10 * 60 * 1000;
 // The end of a transcript read for its last request: in 200 large transcripts, the last 256 KiB always held one.
 export const TAIL_BYTES = 512 * 1024;
+// The most refusals of one agent's resume a session marks: past them, every send passes.
+const MAX_MARKS = 1000;
 
 const ID = /^[\w-]+$/u;
 const META = '.meta.json';
 
 // The refusal of the SendMessage call in `input`, as { reason, match }, or null when it passes. `now` is the clock, in
 // milliseconds; `dir` the folder of the refusal marks, the hooks' counts folder (lib/project.mjs hookCountsFolder). A
-// refusal is returned only once its mark is written, so a send the rule cannot remember is never refused twice; without
-// `dir`, nothing is refused. Never throws.
+// refusal is returned only once this call created its mark (claimMark), so a send the rule cannot remember is never
+// refused twice, and of two sends at once, one is refused at most; without `dir`, nothing is refused. Never throws.
 export function resumeRefusal(input, { now = Date.now(), dir } = {}) {
   try {
     if (typeof dir !== 'string' || input?.tool_name !== 'SendMessage' || !isObject(input.tool_input) || typeof input.tool_input.message !== 'string') return null;
     const folder = subagentsFolder(input);
     const target = folder ? targetOf(folder, input.tool_input.to) : null;
-    const last = target ? lastRequest(tailObjects(target.file, TAIL_BYTES) ?? []) : null;
+    const last = target ? lastRequest(tailObjects(target.file, TAIL_BYTES, { wholeEnd: true }) ?? []) : null;
     if (!last || last.running || !Number.isFinite(last.at)) return null;
     const idle = now - last.at;
     if (idle <= CACHE_LIFE_MS || last.context < LARGE_CONTEXT) return null;
-    const mark = path.join(dir, `aidrian-resume-refused-${input.session_id}-${target.id}`);
-    const refused = Number.parseInt(readOwnText(mark, 32) ?? '', 10);
-    if (Number.isInteger(refused) && now - refused >= 0 && now - refused <= RETRY_WINDOW_MS) return null;
-    if (!writeOwnText(mark, `${now}\n`)) return null;
+    const mark = nextMark(path.join(dir, `aidrian-resume-refused-${input.session_id}-${target.id}`), now);
+    if (mark === null || !claimMark(mark, now)) return null;
     return { reason: refusalText(target, idle, last.context), match: `resume of idle agent ${target.id}` };
   } catch {
     return null;
   }
 }
+
+// The mark a refusal at `now` of the agent `base` names would claim, or null when the send passes. Each refusal has a
+// mark of its own, `<base>-<n>`, created once and never rewritten: the first is `-0`, and a refusal past the retry window
+// of mark n claims n + 1. So two sends that read the same marks claim the same name, and only one creates it. A mark
+// with no time is another send's claim not yet written, or one it never finished: the send passes.
+export function nextMark(base, now) {
+  for (let n = 0; n < MAX_MARKS; n += 1) {
+    const mark = `${base}-${n}`;
+    const text = readOwnText(mark, 32);
+    if (text === null) return mark;
+    const refused = Number.parseInt(text, 10);
+    if (!Number.isInteger(refused)) return null;
+    if (now - refused >= 0 && now - refused <= RETRY_WINDOW_MS) return null;
+  }
+  return null;
+}
+
+// Claims `mark` for a refusal at `now`: whether this call created it (O_EXCL), so of two claims of one mark, one wins.
+export const claimMark = (mark, now) => writeOwnText(mark, `${now}\n`, { exclusive: true });
 
 // The folder of the session's subagent transcripts, beside its own transcript, or null.
 function subagentsFolder({ transcript_path: main, session_id: session }) {
@@ -58,7 +78,10 @@ function subagentsFolder({ transcript_path: main, session_id: session }) {
   return path.join(path.dirname(main), session, 'subagents');
 }
 
-// The subagent `to` names in `folder`, as { id, file, type }, or null: by its agent id first, then by its name.
+// The subagent `to` names in `folder`, as { id, file, type }, or null: by its agent id first, then by its name, when one
+// agent alone has it. A name given again, as to a replacement, passes: an older agent's transcript may change after the
+// newer one starts, so its change time does not tell which agent a send means, and a file's birth time is not kept on
+// every disk.
 function targetOf(folder, to) {
   if (typeof to !== 'string' || !ID.test(to)) return null;
   const byId = agentAt(folder, to);
@@ -70,10 +93,10 @@ function targetOf(folder, to) {
     return null;
   }
   const prefix = `agent-a${to}-`;
-  return names.filter((name) => name.startsWith(prefix) && name.endsWith(META))
+  const named = names.filter((name) => name.startsWith(prefix) && name.endsWith(META))
     .map((name) => agentAt(folder, name.slice('agent-'.length, -META.length), to))
-    .filter(Boolean)
-    .sort((a, b) => b.changed - a.changed)[0] ?? null;
+    .filter(Boolean);
+  return named.length === 1 ? named[0] : null;
 }
 
 // The agent `id` of `folder` when its transcript is a file, and, when `name` is given, its meta gives that name.
@@ -86,7 +109,7 @@ function agentAt(folder, id, name) {
     const stat = statSync(file);
     if (!stat.isFile()) return null;
     const type = [meta.customAgentType, meta.agentType].find((each) => typeof each === 'string' && each !== '') ?? null;
-    return { id, file, type, changed: stat.mtimeMs };
+    return { id, file, type };
   } catch {
     return null;
   }

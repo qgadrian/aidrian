@@ -1,8 +1,8 @@
 # Briefs
 
 What a brief from the `orchestrator` holds beyond its slice, and how to correct one an agent is working on.
-Read it before the first brief, before you retract or replace a brief, and before several
-pull requests land on the default branch.
+Read it before the first brief, before you retract or replace a brief, before you send new work to an agent that
+handed back, and before several pull requests land on the default branch.
 
 ## The handoff file
 
@@ -50,6 +50,15 @@ A running agent may act on a brief before a retraction reaches it.
 3. Brief the correction from that state, naming each change to undo or keep.
 
 Never send a retraction and go on as if it landed.
+
+## Resume or fresh dispatch
+
+A message to an agent that handed back resumes it with its whole history. Once it has sat idle 5 minutes, its prompt
+cache has expired: the resume writes that whole context to the cache again, often 200K tokens, and every later request
+carries it, about 3 times what a fresh agent's requests carry. So for new work, such as a follow-up, a fix round, or
+another review, dispatch a fresh agent of the same type, with its previous report and the new request as its brief.
+Resume it only when the work needs history that report leaves out. On Claude Code a hook refuses such a resume once,
+with the numbers; the same message sent again within 10 minutes goes through.
 
 ## Pushes and logs
 

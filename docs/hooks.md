@@ -20,7 +20,7 @@ any block wins, and two different rewrites refuse the call.
 OpenCode's bridge reads every answer through it, with a byte bound on each script's output, past which an exit 2 still
 refuses with no text of the hook's ([OpenCode](providers/opencode.md#hooks)).
 The Bash rules, the main-checkout rule, the review-disposition rule, the terms rule, the GitHub MCP hook, the agent gates, the config guard,
-the tracker write guard, and the question names check also record each block: see [Recorded blocks](#recorded-blocks).
+the tracker write guard, the question names check, and the resume-cost rule also record each block: see [Recorded blocks](#recorded-blocks).
 
 | When | What runs | Host | Blocks |
 | --- | --- | --- | --- |
@@ -37,6 +37,7 @@ the tracker write guard, and the question names check also record each block: se
 | Before a GitHub MCP call that marks a draft ready | The [ready hold](#ready-hold), in a project that runs product feedback, then the [ready checks hold](#ready-checks) | Claude Code, Codex ([not live](#where-the-ready-hold-is-verified)) | yes |
 | Before any MCP tool call | The [tracker write guard](config.md#tracker), when the project turns it on, on a tool in `tracker.writeTools`; and, whatever the working copy says, the [project run rule](config.md#project-run): a run session's tracker writes by its marks, and a tracker's merge or ready tool for every session | Claude Code, Codex ([not live](#where-the-tracker-guard-is-verified)) | yes |
 | After any MCP tool call | The tracker write guard's record of the connected workspace, on a tool in `tracker.readTools`, and its note of a [tool neither list names](config.md#how-a-write-is-judged); and, whatever the working copy says, where the base branch allows project runs, the record of each issue's text a tracker's issue read answers, the only text a [project run](config.md#project-run) keeps, swept after a day | Claude Code, Codex ([not live](#where-the-tracker-guard-is-verified)); OpenCode by fixture only ([provider page](providers/opencode.md#hooks)) | no |
+| Before a `SendMessage` call | The [resume-cost rule](#resume-cost): a message that would resume a subagent of this session that handed back, idle past its prompt cache's life with a large context, is refused once, with a fresh dispatch as the cheaper way | Claude Code (by fixtures shaped on 2.1.341 transcripts; not run live) | once per agent in 10 minutes |
 | Before an Agent tool call | The project's [model and effort](config.md#models) for that agent, and a subagent's background dispatch moved to the [foreground](#background-check) | Claude Code | no |
 | After a Markdown write | The [line-length check](#markdown-line-length) | Claude Code; OpenCode by fixture only, its feedback appended to the call's result ([provider page](providers/opencode.md#hook-context-in-a-tool-result)) | feedback |
 | Before compaction | A checklist of what the summary must keep | Claude Code, Codex | no |
@@ -616,7 +617,7 @@ The product feedback answer rule has limits it accepts, so a reader does not tak
 ## Recorded blocks
 
 Every block by a Bash rule, the main-checkout rule, the review-disposition rule, an [agent gate](#agent-gates), the config guard,
-the [tracker write guard](config.md#tracker), or the question names check is recorded twice,
+the [tracker write guard](config.md#tracker), the question names check, or the [resume-cost rule](#resume-cost) is recorded twice,
 in `plugins/aidrian/lib/hook-deny.mjs`, after the hook writes its reason and before it exits 2.
 Neither record waits on a lock, so a block stays well inside the host's 5-second hook timeout:
 
@@ -631,7 +632,7 @@ Neither record waits on a lock, so a block stays well inside the host's 5-second
 The rules are named in the rows and lessons as `git-hook-bypass`, `git-amend`, `dependency-link`, `process-kill` (both the kill and the listing rule),
 `shell-init-install`, `grep-exit-chain`, `pr-body`, `public-text`, `review-gate` (the Bash rule and the MCP hook), `review-rounds` (the Bash rule and the MCP hook), `review-signoff`,
 `decisions-set`, `project-init`, `review-extend`, `review-delegate`, `review-fallback`, `merge-review` (the Bash rule and the MCP hook), `main-checkout`, `review-disposition`, `terms`, `agent-gates`,
-`config-guard`, `tracker-guard`, `ask-names`, and `ask-scope`.
+`config-guard`, `tracker-guard`, `ask-names`, `ask-scope`, and `resume-cost`.
 The hooks load the recorder only when they block, so a call they let run costs no more than before.
 When the recorder fails, the call is still blocked.
 One refusal is not recorded when it happens: the tracker write guard's [first refusal](config.md#how-a-write-is-judged) of a write with no read yet,
@@ -2270,6 +2271,40 @@ link, and only its end. Its limits:
   counts: a running command can print one. So an agent also stops waiting once the host says the task ended.
 - A test run the host moved to the background still leaves no row on the [check-run record](#check-runs), so a report
   cannot claim it passed, whatever the wait printed.
+
+## Resume cost
+
+A message to a subagent that already handed back resumes it with its whole history. Once its prompt cache has expired,
+5 minutes after its last request, that whole context is written to the cache again, and every later request carries it.
+Over every recorded plugin subagent run in one machine's Claude Code transcripts, 34% of all cache writes (721M of
+2,123M tokens) were such rewrites after a gap, 411M of them right after a hand-back. A resume after a gap rewrote a
+median 215K tokens, where a fresh agent's first request is a median 45K, and a resumed stretch of 6 to 25 requests
+carried about 3 times the context per request of a fresh agent's first stretch, such as 274K against 86K for
+`code-reviewer`.
+
+So before a coordinator resumes an agent that sat idle, it weighs a fresh dispatch: an agent of the same type, with the
+previous report and the new request as its brief. Resume only when the work needs the history the report leaves out.
+
+On Claude Code, the agent gate hook, which runs before every tool call, refuses a `SendMessage` once when all of these hold:
+
+- Its `to` names a subagent of this session: its agent id, the transcript `<session folder>/subagents/agent-<id>.jsonl`
+  beside the session's own transcript, or its name, the newest such agent whose `.meta.json` gives that `name`.
+- That agent handed back: its transcript ends on a reply with no tool call, or on the result of the tool that ends its turn.
+- Its last request is more than 5 minutes old, and that request's context, input plus cache read plus cache write,
+  is 100K tokens or more.
+
+The refusal names the agent's type and id, its idle minutes, its context in K tokens, what the resume costs, and the
+fresh dispatch. The same send to the same agent within 10 minutes of the refusal goes through, so a coordinator that
+needs the history keeps it; one later is refused again. The hook keeps each refusal's time in the hooks' counts folder
+of the state root, and refuses nothing it cannot record there, so a send is never refused twice in a row.
+
+Anything else passes: an agent still at work, as during a long tool call; `main`, another session's agent, or a name with
+a ref; a protocol answer, such as a shutdown response; and a transcript the hook cannot read. It reads only the last
+512 KiB of the transcript. The thresholds are constants in
+[`lib/hosts/claude-code-resume.mjs`](../plugins/aidrian/lib/hosts/claude-code-resume.mjs), the adapter's
+`capabilities.resumeCost`; a host without it gains no rule. The rule runs in the hook every tool call already starts,
+so it costs no process of its own. It takes the cache's life as 5 minutes, even for the rare request that wrote to the
+1-hour cache.
 
 ## Announced work
 

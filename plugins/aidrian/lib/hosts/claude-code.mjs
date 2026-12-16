@@ -15,6 +15,7 @@ import { attended, END_SIGNAL, hasClient, hostProcess, isWrappedHost, PROGRAM } 
 import modelPrices from './claude-code-prices.mjs';
 import { continuedIn, transcriptRoot } from './claude-code-continuation.mjs';
 import { transcriptLimit } from './claude-code-limit.mjs';
+import { resumeRefusal } from './claude-code-resume.mjs';
 import { accessProblem, cloneProblem, confineDomains, confineReads, forgetEnvFiles, limitContinueProblem, localBindingRisk, loopbackReach, nestedProtected, PLACEHOLDERS, PROTECTED_PATHS, sessionEnvFile, sessionNote, writeEnvFile } from './claude-code-sandbox.mjs';
 import { FOREGROUND, findTask, readTask } from './claude-code-tasks.mjs';
 import { trustProblem } from './claude-code-trust.mjs';
@@ -318,6 +319,10 @@ export default {
     // Reads Claude Code's transcripts (lib/transcript.mjs): cost, names reminder, session length, and attribution's model.
     // Also opts it into the review-rounds rule's reading of the Human's answers and typed grants of review rounds.
     transcripts: true,
+    // The refusal, once, of a SendMessage that would resume a large subagent idle past its prompt cache's life, as
+    // { reason, match }, or null (hosts/claude-code-resume.mjs); `dir` keeps the refusals. The agent gate hook asks it
+    // before every tool call.
+    resumeCost: ({ input, now, dir }) => resumeRefusal(input, { now, dir }),
     // The tool calls that end a resume in its transcripts, a file edit or a dispatch: lib/resume-tokens.mjs measures what
     // a session resumed from a brief read before the first of them (docs/handoff.md#the-cost-model).
     workTools: ['Edit', 'Write', 'NotebookEdit', 'Agent', 'Task'],

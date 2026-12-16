@@ -83,6 +83,7 @@ the review stands, and the next run spawns a new agent.
 Send the refresh message from `references/lenses.md` to the stored `agent_id` with the host's message tool
 (`SendMessage` in Claude Code), and wait for the agent's reply.
 When the host says no agent has that id, delete the entry, note `warm reuse failed`, and go to 3a.
+When a hook refuses the send because the agent sat idle with a large context, do the same: a fresh agent costs less.
 On a reply, set the entry's `head_sha` and `last_used_at`.
 
 ### 4. Render

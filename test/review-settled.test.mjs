@@ -1307,6 +1307,29 @@ test('a late low the late-round rule accepted stays accepted, and keeps auto-mer
   assert.match(reviewProblem(repeat, HEAD) ?? '', /finding R5-1, a low finding marked security/u, 'a repeat ruled on it holds as well');
 });
 
+test('a clean security pass that only carries a ruling marks nothing: an unrelated late residual still auto-merges', () => {
+  const N = loadTable().lateRoundFrom;
+  const HEAD = 'a'.repeat(40);
+  const paths = { tracked: () => true, lines: () => 40 };
+  const build = (carriedOver = {}) => {
+    const state = { ...emptyState(7, 'o/r'), rounds: Array.from({ length: N }, () => ({ head: HEAD })), outcome: { status: 'received', head: HEAD } };
+    const read = execReading({ file: 'src/a.js', line: 3, title: 'Retry delay is fixed', body: 'b', severity: 'low' }, { round: N });
+    const ruling = { title: 'Retry delay never grows', file: 'src/a.js', line: 4, severity: 'low', already_ruled: 'Retry delay is fixed', from: 'prior', settled_severity: 'low', accepted_by: 'late-round' };
+    recordFindings(state, 'engine:codex-local', { head: HEAD, list: [read], ruled: [ruling], open: 0 }, { mint: true, paths });
+    // The security pass reports nothing; its record only carries the ruling it was offered.
+    const carried = { ...ruling, carried: true, ...carriedOver };
+    recordFindings(state, 'engine:codex-local:security', { head: HEAD, list: [], carried: [carried], open: 0 }, { mint: true, paths, securityPass: true });
+    return state;
+  };
+  const clean = build();
+  assert.equal(clean.passes['engine:codex-local:security'].carried[0].security, undefined, 'the pass-derived mark goes on no automatic copy');
+  assert.equal(clean.passes['engine:codex-local'].list[0].security, undefined, 'nor, through a twin, on the original');
+  assert.equal(reviewProblem(clean, HEAD), null, 'so the record still auto-merges');
+  const marked = build({ security: true });
+  assert.equal(marked.passes['engine:codex-local:security'].carried[0].security, true, 'a genuine mark on a carried ruling stays');
+  assert.match(reviewProblem(marked, HEAD) ?? '', /a low finding marked security, as a residual, so the merge waits for the Human/u, 'and holds');
+});
+
 test('a finding the table accepted on its reviewer\'s axes is a residual row, and keeps auto-merge waiting for the Human above low', () => {
   const HEAD = 'a'.repeat(40);
   const accepted = { id: 'R1-1', mint: '00000001', title: 'Cache key collides', file: 'a.js', line: 4, severity: 'medium', likelihood: 'contrived', affects: 'users', state: 'accepted', disposition: 'accepted_residual', accepted_by: 'table' };

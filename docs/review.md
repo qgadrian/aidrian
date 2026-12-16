@@ -1006,8 +1006,10 @@ A project adds its own in `review.reviewers`:
 
 **The security key.** A finding is a security finding when it is `critical` or `high`, when its reviewer set
 `security` (Codex's schema requires the key, a project's exec reviewer and `--findings-file` may leave it out, and any
-value but `false` counts as true), or when the head's plan requires `agent:security-engineer` and the pass is in its
-`local` or `independent` stage. The engine stores that mark on the finding, and a finding that keeps its id keeps it.
+value but `false` counts as true), or when the head's plan requires `agent:security-engineer`, the pass is in its
+`local` or `independent` stage, and the pass reports the finding, in its list or as a ruling. A carried ruling, which the
+step copies into a pass that did not report it, keeps only the mark it had. The engine stores that mark on the finding,
+and a finding that keeps its id keeps it.
 The mark covers a twin: a finding at the same place (the same file and lines within 3), under the same title words
 where the record at hand holds both titles, or sharing its id, an alias, or the id a ruling names, whichever was recorded
 first. So a second

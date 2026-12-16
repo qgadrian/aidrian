@@ -1006,8 +1006,10 @@ A project adds its own in `review.reviewers`:
 
 **The security key.** A finding is a security finding when it is `critical` or `high`, when its reviewer set
 `security` (Codex's schema requires the key, a project's exec reviewer and `--findings-file` may leave it out, and any
-value but `false` counts as true), or when the head's plan requires `agent:security-engineer` and the pass is in its
-`local` or `independent` stage. The engine stores that mark on the finding, and a finding that keeps its id keeps it.
+value but `false` counts as true), or when the head's plan requires `agent:security-engineer`, the pass is in its
+`local` or `independent` stage, and the pass reports the finding, in its list or as a ruling. A carried ruling, which the
+step copies into a pass that did not report it, keeps only the mark it had. The engine stores that mark on the finding,
+and a finding that keeps its id keeps it.
 The mark covers a twin: a finding at the same place (the same file and lines within 3), under the same title words
 where the record at hand holds both titles, or sharing its id, an alias, or the id a ruling names, whichever was recorded
 first. So a second
@@ -1261,6 +1263,9 @@ The step records an exec reviewer's late low findings that way itself: each is `
 `accepted_by: "late-round"`, blocks nothing, and is listed in `residuals` (`pass`, `title`, `file`, `line`, `severity`) on every result for a head its pass counts for,
 which the session writes into the body's Accepted residuals. It stays listed, once, under the title the record accepted,
 when a later head's reviewer returns it as already ruled or the pass only carries the ruling.
+A late low marked security, by its reviewer, by a pass the plan holds to the security reviewer, or by a twin since, is
+accepted all the same, so the review passes on it, but it holds auto-merge for the Human while a pass record holds it or
+a ruling on it, and no judge's waiver at the round cap stands for it ([config.md](config.md#when-it-is-on)).
 A row goes when the body's line lands before any ruling on it; once a pass holds a ruling on it the row stays,
 so a session skips it. A printed `accepted_by` adds nothing.
 A row is one per title and file, and `pass` is the first pass holding it. A carried row stays on later heads, because a
@@ -1293,9 +1298,9 @@ The table rules this way only on a finding of `medium` severity or lower that is
 the body follows ([Findings one by one](#findings-one-by-one)). A high, critical, or security finding blocks whatever
 axes it carries. A security-marked exec finding, or one on a pass the plan holds to the security reviewer, is never
 ruled as a repeat by this step, rated or not, nor accepted by the table: it blocks. Only the late-round rule takes a late
-low whatever its security mark, as on main. A security mark a twin brings later makes an accepted finding block again on the write that brings it:
+low whatever its security mark, and such a low holds auto-merge for the Human instead ([Late rounds](#late-rounds)). A security mark a twin brings later makes an accepted finding block again on the write that brings it:
 the pass's `open` count follows, its index entry opens, and `residuals` lists it no more. A late low the late-round
-rule accepted is not rechecked this way, as on main. A finding without both axes keeps the rules above: a late
+rule accepted is not reopened this way: its mark holds auto-merge for the Human instead ([Late rounds](#late-rounds)). A finding without both axes keeps the rules above: a late
 low is a residual, and everything else blocks. The late-round rule comes first, so a late low is `accepted_by:
 "late-round"` whatever its axes. A reviewer's printed `state`, `disposition`, or `accepted_by` is never read.
 

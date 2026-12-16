@@ -377,17 +377,19 @@ export function bodyAccepted(state) {
 export const bodyAcceptedHeld = (state) => bodyAccepted(state).find(heldForHuman) ?? null;
 export const heldForHuman = (finding) => severityOf(finding.severity) !== 'low' || !bodyAcceptable(finding);
 
-// Every finding above low that the table accepted on its reviewer's own axes (TABLE_ACCEPTED), once each, by the id it
-// holds or names: a pass's listing, and a repeat a pass ruled on one or carries the ruling of, by its own severity or the
-// one it settled at, a word the table does not know counting as above. An ended entry aside. The review passes on them,
-// and `aidrian pr auto-merge` and a judge's waiver at the round cap wait for the Human while one stands, as they would
-// for a finding above low still open at the cap.
-export function tableAcceptedHeld(state) {
+// Every finding the review step accepted that only the Human may let merge, once each, by the id it holds or names: one
+// above low that the table accepted on its reviewer's own axes (TABLE_ACCEPTED), by its own severity or the one it
+// settled at, a word the table does not know counting as above; and a late low the late-round rule accepted
+// (LATE_ACCEPTED) that is marked security, by its reviewer, a security pass, or a twin since (recordFindings, tieTwins).
+// Each as a pass's listing, or a repeat a pass ruled on one or carries the ruling of. An ended entry aside. The review
+// passes on them, and `aidrian pr auto-merge` and a judge's waiver at the round cap wait for the Human while one stands.
+export function stepAcceptedHeld(state) {
   const seen = new Set();
   const above = (word) => word !== undefined && word !== null && severityOf(word) !== 'low';
   return Object.values(isObject(state?.passes) ? state.passes : {}).filter(isObject)
     .flatMap((result) => GROUPS.flatMap((key) => listOf(result[key])))
-    .filter((finding) => isObject(finding) && finding.accepted_by === TABLE_ACCEPTED && finding.ended !== true && (above(finding.severity) || above(finding.settled_severity)))
+    .filter((finding) => isObject(finding) && finding.ended !== true && ((finding.accepted_by === TABLE_ACCEPTED && (above(finding.severity) || above(finding.settled_severity)))
+      || (finding.accepted_by === LATE_ACCEPTED && flagged(finding.security))))
     .filter((finding) => {
       const key = [finding.ruled_id, finding.id].find(isFindingId) ?? placeKey({ title: finding.already_ruled ?? finding.title, file: finding.file });
       if (seen.has(key)) return false;
@@ -577,8 +579,8 @@ function closeOmitted(state, plan, { head, complete, range }) {
 //     to no pass whose pass left the plan, so the first pass to claim it keeps it. Each id once. Else it takes a new id
 //     when `mint` allows it, else is stored without one. An id or a mark a reviewer printed is never read.
 //   - is a security finding (R5) when it is critical or high, its reviewer flagged it, `securityPass` says the head's
-//     plan requires the security reviewer and the pass is in its local or independent stage, or the finding or entry it
-//     takes its id from had the mark.
+//     plan requires the security reviewer and the pass is in its local or independent stage, for a finding the pass
+//     reports (its list or its rulings, never a carried ruling), or the finding or entry it takes its id from had the mark.
 //   - keeps its `file` only as a path of at most MAX_PATH characters that `paths.tracked` says git tracks at the reviewed
 //     head, and its `line` only as a positive integer at most `paths.lines` of that file (H3). Otherwise neither is
 //     recorded, and the result's `dropped` notes name the finding's id, never the value. With no `paths`, the check
@@ -685,7 +687,7 @@ function recordResult(state, passId, result, { mint = false, securityPass = fals
   const taken = new Set();
   const dropped = [];
   const fresh = () => mintId(state);
-  const one = (raw) => {
+  const one = (raw, group) => {
     const { id, mint: mark, aliases, ruled_id: _named, security, returned_id: returned, ...finding } = raw;
     const kept = isFindingId(id) && isMint(mark) && held.get(id)?.mint === mark ? held.get(id) : null;
     // A ruling carries a prior ruling's id, and a finding a prior finding's: a ruling never takes the id of the finding
@@ -701,7 +703,9 @@ function recordResult(state, passId, result, { mint = false, securityPass = fals
       ?? null;
     if (match) taken.add(match.id);
     const identity = match ? { id: match.id, mint: match.mint, ...(Array.isArray(match.aliases) && match.aliases.length ? { aliases: match.aliases.filter(isFindingId) } : {}) } : mint ? fresh() : null;
-    const marked = flagged(security) || match?.security === true || securitySeverity(finding.severity) || securityPass;
+    // A security pass marks what it reports, its list and its rulings, never a carried ruling: that is a copy of an
+    // earlier ruling the step offered it, which keeps only its own mark.
+    const marked = flagged(security) || match?.security === true || securitySeverity(finding.severity) || (securityPass && group !== 'carried');
     const out = { ...(identity ?? {}), ...finding, ...(marked ? { security: true } : {}) };
     const name = identity?.id ?? 'a finding with no id';
     if (asked && !named && idLike(returned)) dropped.push(`${name}: its returned id is not an open finding its input listed, so it was read as no id`);
@@ -715,7 +719,7 @@ function recordResult(state, passId, result, { mint = false, securityPass = fals
     delete out.line;
     return { ...out, ...(file !== null ? { file } : {}), ...(line !== null ? { line } : {}) };
   };
-  const groups = Object.fromEntries(GROUPS.filter((key) => Array.isArray(result[key])).map((key) => [key, result[key].filter(isObject).map(one)]));
+  const groups = Object.fromEntries(GROUPS.filter((key) => Array.isArray(result[key])).map((key) => [key, result[key].filter(isObject).map((raw) => one(raw, key))]));
   // `at` is when the result was recorded, which a write that merges another's copy of the pass compares (state.mjs
   // writeState), and `recording` a random id that tells it from any other, the same words recorded again included
   // (flows.mjs violatedRecordings): a result read again (`kept`) keeps its own.

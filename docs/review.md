@@ -422,8 +422,8 @@ shows in the summary as `judge:<agent>`. Its `--accept` holds for one head. Its 
 the same rule as the Human's ([A ruling on a later head](#a-ruling-on-a-later-head)). Either counts only while both
 switches are on, read again on every step, so a [clean merge from the base branch](#rounds) carries no finished review of
 a record that holds one. A project run's confined issue session, which its sandbox denies the main checkout, reads this
-machine's switches, `unattendedSignoff` and `reviewApprovals` among them, from its attempt's start row, lowered by each
-`machine` row the driver's `aidrian project wait` writes once the run's main checkout, the one its init row pins, turns
+machine's switches, `unattendedSignoff` and `reviewApprovals` among them, from its attempt's first start row, lowered by
+each later start row of that attempt and each `machine` row the driver's `aidrian project wait` writes once the run's main checkout, the one its init row pins, turns
 one off: a step there sees the revocation within one `wait` call of the change, also in a session that runs on after
 its issue settled or whose start stayed uncertain, and while no driver waits, the switches stay as last recorded
 ([Project run](config.md#project-run)). A step that already finished keeps its outcome: a switch turned off stops the

@@ -2682,16 +2682,21 @@ A switch turned off in the main checkout after the start reaches the session thr
 `aidrian project wait` compares the switches each attempt of the run holds with the main checkout's as the start would
 record them now, read once a `wait` call, and, for any it reads lower, writes a `machine` row for that issue and attempt under the ledger's lock, with each
 switch the lower of the two (`on` above `unset` above `off`). It prints nothing for it, so no wait ends on it.
-Every attempt whose latest start row recorded switches counts, whatever its issue's state or that start's outcome:
+Every attempt with a start row counts, whatever its issue's state or that start's outcome:
 a session may run on after its issue settled, through the grace `wait` gives a lingering session or a stop that failed,
 or from a start left `uncertain` or `unheld` until orphan cleanup stops it. An attempt gets a row only when it lowers a
-switch, so one that ended gets at most one a change. The main checkout is the folder the run's init row pins, never the
+switch, so one that ended gets at most one a change. The attempts whose session may still run, any whose latest start
+row is not `void` and that no `gone` or `orphan` row records ended, get their rows first, each in its own append, and
+the ended ones after them in one: a ledger near its 8 MiB cap that refuses the ended ones still takes each
+live revocation that fits. The main checkout is the folder the run's init row pins, never the
 checkout `wait` runs in, which may be another one that shares an absolute `state.dir`; when that folder cannot be read,
 as one gone, one this process may not list, or one no project is rooted at, `wait` writes no row and says nothing,
 and the next read tries again. A local file there with an error reads off, as the start would record it.
-The session's next command or review step reads the start row lowered by every later valid `machine` row of its issue
-and attempt: a row only lowers, so a switch turned back on, a value that is no switch value, and a row of another
-shape, issue, or attempt change nothing. So a confined attempt sees a revocation within one `wait` call of the change
+The session's next command or review step reads its attempt's first start row, lowered by every later valid start or
+`machine` row of its issue and attempt: one launch is one issue and attempt, whose start writes a row ahead and then a
+settling row that copies the switches the start read, so a revocation `wait` wrote between the two stands, and no
+`wait` writes it again. A row only lowers, so a switch turned back on, a value that is no switch value, and a row of
+another shape, issue, or attempt change nothing. So a confined attempt sees a revocation within one `wait` call of the change
 in the driver's loop, at most its `--max-wait` and one read later. While no driver runs `wait`, the switches stay as
 last recorded: to revoke at once, stop the issue's session in its host.
 The merge guard, a hook outside the sandbox, still reads the main checkout's own switch at the merge,

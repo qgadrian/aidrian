@@ -15,7 +15,7 @@ import { AXES_BRIEF, botCommentsBrief, botCommentsOf, cleanOutput, FINDINGS_SCHE
 import { isCleanReceipt, RECEIPT_MARKER, REQUEST_COMMENT, requestCommentBody } from '../plugins/aidrian/lib/pr-await-review.mjs';
 import { REQUEST_TEXT } from '../plugins/aidrian/lib/review/request-text.mjs';
 import { settledEntries } from '../plugins/aidrian/lib/review/settled.mjs';
-import { lateResiduals, stderrTail } from '../plugins/aidrian/lib/review/run.mjs';
+import { stderrTail } from '../plugins/aidrian/lib/review/run.mjs';
 
 const finding = (over) => ({ title: 'Button text overflows at 360px', file: 'src/app/x.tsx', line: 4, severity: 'high', likelihood: 'routine', affects: 'users', state: 'open', ...over });
 
@@ -390,8 +390,6 @@ test('execReading: the table rules on an exec finding of medium severity or lowe
     ['a medium with no axes', bare],
     ['a medium with likelihood but no affects', halfRated],
     ['an early low the table drops unless cited', { ...medium, severity: 'low', affects: 'internal' }],
-    ['a late low marked security', { ...bare, severity: 'low', security: true }, { round: N }],
-    ['a late low on a security pass', { ...bare, severity: 'low' }, { round: N, securityPass: true }],
   ]) {
     const out = execReading(finding, { round: 2, table, ...more });
     assert.deepEqual(out, finding, `${label}: returned as it came`);
@@ -401,6 +399,9 @@ test('execReading: the table rules on an exec finding of medium severity or lowe
   for (const low of [{ ...bare, severity: 'low' }, { ...medium, severity: 'low', likelihood: 'routine', cost: 'trivial' }]) {
     const late = execReading(low, { round: N, table });
     assert.deepEqual([late.state, late.accepted_by, blocks(late)], ['accepted', 'late-round', false], 'a late low is the late-round rule\'s, with or without axes');
+  }
+  for (const [label, finding, more] of [['marked security', { ...bare, severity: 'low', security: true }, {}], ['on a security pass', { ...bare, severity: 'low' }, { securityPass: true }]]) {
+    assert.equal(execReading(finding, { round: N, table, ...more }).accepted_by, 'late-round', `a late low ${label} is the late-round rule's, as on main`);
   }
   assert.equal(blocks({ ...accepted, security: true }), true, 'a table acceptance a security twin marks since blocks again');
   assert.equal(blocks({ ...accepted, severity: 'high' }), true);
@@ -422,18 +423,6 @@ test('recordFindings: a finding the table accepted that a security twin marks bl
   recordFindings(state, 'agent:security-engineer', { head: 'h', list: [exec({ title: 'Cache key collides', severity: 'high', state: 'open', disposition: 'fix_now' })], open: 1 }, { mint: true, paths: places() });
   const codex = state.passes['engine:codex-local'];
   assert.deepEqual([codex.list[0].security, codex.open, state.index[codex.list[0].id].state], [true, 1, 'open'], 'the twin\'s mark ends the acceptance');
-});
-
-test('recordFindings: a late-round residual that a security twin marks blocks again, in its count, its index entry, and its residual row', () => {
-  const N = loadTable().lateRoundFrom;
-  const state = recordWith(N);
-  const read = execReading(exec({ title: 'Token in a debug line', severity: 'low' }), { round: N });
-  const first = recordFindings(state, 'engine:codex-local', { head: 'h', list: [read], open: [read].filter(blocks).length }, { mint: true, paths: places() });
-  assert.deepEqual([read.accepted_by, first.open, lateResiduals([{ id: 'engine:codex-local' }], () => state.passes['engine:codex-local']).length], ['late-round', 0, 1]);
-  recordFindings(state, 'agent:security-engineer', { head: 'h', list: [exec({ title: 'Token in a debug line', severity: 'high', state: 'open', disposition: 'fix_now' })], open: 1 }, { mint: true, paths: places() });
-  const codex = state.passes['engine:codex-local'];
-  assert.deepEqual([codex.list[0].security, codex.open, state.index[codex.list[0].id].state], [true, 1, 'open'], 'the twin\'s mark ends the acceptance');
-  assert.deepEqual(lateResiduals([{ id: 'engine:codex-local' }], () => codex), [], 'and it is no residual row');
 });
 
 test('recordFindings: every finding gets an id from the one counter, with a mint mark, and two passes of a round share no id', () => {

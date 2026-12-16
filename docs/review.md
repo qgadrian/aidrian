@@ -1292,12 +1292,12 @@ The table rules this way only on a finding of `medium` severity or lower that is
 `high`, no `security` flag, and on no pass the head's plan holds to the security reviewer, the rule a residual line of
 the body follows ([Findings one by one](#findings-one-by-one)). A high, critical, or security finding blocks whatever
 axes it carries. A security-marked exec finding, or one on a pass the plan holds to the security reviewer, is never
-ruled as a repeat or turned into a residual by this step, by the table or by the late-round rule, rated or not: it
-blocks. A security mark a twin brings later makes an accepted finding block again on the write that brings it:
-the pass's `open` count follows, its index entry opens, and `residuals` lists it no more. The same holds for a late low
-the late-round rule accepted. A finding without both axes keeps the rules above: a late
-low is a residual, and everything else blocks. After the security check, the late-round rule comes first, so a late
-low is `accepted_by: "late-round"` whatever its axes. A reviewer's printed `state`, `disposition`, or `accepted_by` is never read.
+ruled as a repeat by this step, rated or not, nor accepted by the table: it blocks. Only the late-round rule takes a late
+low whatever its security mark, as on main. A security mark a twin brings later makes an accepted finding block again on the write that brings it:
+the pass's `open` count follows, its index entry opens, and `residuals` lists it no more. A late low the late-round
+rule accepted is not rechecked this way, as on main. A finding without both axes keeps the rules above: a late
+low is a residual, and everything else blocks. The late-round rule comes first, so a late low is `accepted_by:
+"late-round"` whatever its axes. A reviewer's printed `state`, `disposition`, or `accepted_by` is never read.
 
 A repeat that carries `likelihood` and `affects` counts as ruled, whatever settled finding it names, only when its own
 current rating would let the step accept it in this round, by the same guardrail and on the same pass. A repeat now rated

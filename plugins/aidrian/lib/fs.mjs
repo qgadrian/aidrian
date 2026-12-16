@@ -267,19 +267,26 @@ function readTail(file, bytes, uid) {
 export const tailText = (file, bytes, uid) => readTail(file, bytes, uid)?.text ?? null;
 
 // The JSON objects of the last `bytes` of the regular file `file`, one a whole line, in order, read without following a
-// link: a line cut at the start of the read, or that is no JSON object, is left out. null when it cannot be read.
-export function tailObjects(file, bytes) {
+// link: a line cut at the start of the read, or that is no JSON object, is left out. null when it cannot be read, and,
+// with `wholeEnd`, when any line after the cut one that is not blank is no JSON object, such as a row still being written
+// or one cut short.
+export function tailObjects(file, bytes, { wholeEnd = false } = {}) {
   const tail = readTail(file, bytes);
   if (tail === null) return null;
   const text = tail.start > 0 ? tail.text.slice(tail.text.indexOf('\n') + 1) : tail.text;
-  return text.split('\n').flatMap((line) => {
-    try {
-      const value = JSON.parse(line);
-      return isObject(value) ? [value] : [];
-    } catch {
-      return [];
-    }
-  });
+  const objects = text.split('\n').filter((line) => line.trim() !== '').map(objectOf);
+  if (wholeEnd && objects.includes(null)) return null;
+  return objects.filter(Boolean);
+}
+
+// The JSON object `line` holds, or null.
+function objectOf(line) {
+  try {
+    const value = JSON.parse(line);
+    return isObject(value) ? value : null;
+  } catch {
+    return null;
+  }
 }
 
 export function isObject(value) {

@@ -200,6 +200,20 @@ first on PATH, the start line and the message name the command by its full path,
 a rule of its own. A subagent whose `aidrian wait` cannot run there can be sent back at each stop while its shell runs, up
 to the [background check](../hooks.md#background-check)'s limit.
 
+## Resuming an idle subagent
+
+`SendMessage` to a subagent that handed back resumes it from its transcript. The [resume-cost rule](../hooks.md#resume-cost)
+reads that transcript in `lib/hosts/claude-code-resume.mjs`, from what transcripts of 2.1.341 show; it was not run live:
+
+- A subagent's transcript is `<session folder>/subagents/agent-<id>.jsonl`, beside the session's `transcript_path`, which a
+  subagent's hook payload carries too. Its `.meta.json` gives `agentType`, and for a named agent `name` and
+  `customAgentType`, the agent it was spawned as; a named agent's id is `a<name>-<16 hex digits>`.
+  A name may be given again, as to a replacement, and an older agent's transcript can change after the newer one starts,
+  so the rule maps a name only when one agent has it.
+- An agent that handed back ends on a reply with no tool call, or on the result of its hand-back tool, marked `toolEndsTurn`.
+  Over 600 recent transcripts, that read matched the meta's `finished` for every one the host marked finished.
+- The last reply with `usage` gives the time of the last request and its context.
+
 ## Shell commands of the Monitor tool
 
 The Monitor tool runs its `command` in a shell, in the background, under Bash's permission rules, and a subagent may

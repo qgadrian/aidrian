@@ -46,6 +46,8 @@
 // cloneConfigProblem).
 // Anything else this hook cannot read lets the call run, except a subagent's call in a session that started with gates:
 // an error there keeps the subagent to reading, as an unreadable snapshot does.
+// Last, for a call the gates and guards let run, the host's resume-cost rule (capabilities.resumeCost, docs/hooks.md#resume-cost)
+// refuses once a message that would resume a large subagent idle past its prompt cache's life.
 
 import path from 'node:path';
 
@@ -58,8 +60,8 @@ import { GUARD_BUDGET_MS, guardBudget, PastDeadline, withinDeadline } from '../l
 import { readGateSnapshot } from '../lib/gate-snapshot.mjs';
 import { baseReader, continueStoreWriteDenial, handoffContinueDenial, handoffEnvDenial, hostServiceDenial, hostSessionStartDenial, mainCheckoutWriteDenial, prEnvDenial, projectRunWriteDenial, remoteChangeDenial, sessionFoldersWriteDenial, startedUnattended, stateFolders, stateFoldersWriteDenial } from '../lib/handoff-guard.mjs';
 import { block, HookExit, isMain, runHook } from '../lib/hook-io.mjs';
-import { humanPrompts } from '../lib/hosts/index.mjs';
-import { findProject, openProject } from '../lib/project.mjs';
+import { detectHost, humanPrompts } from '../lib/hosts/index.mjs';
+import { findProject, hookCountsFolder, openProject } from '../lib/project.mjs';
 import { confineDenial, sandboxEscapeDenial } from '../lib/confine-guard.mjs';
 import { drivesRun, ownAttemptFolder, projectCommandDenial, projectRunActive } from '../lib/project-run-guard.mjs';
 import { transcriptWriteDenial } from '../lib/transcript-guard.mjs';
@@ -87,6 +89,18 @@ export async function handle(input, { start = 0 } = {}) {
     const denial = readOnlyDenial(input, 'the agent gate hook failed', why, DEFAULTS, 'that the agent gate hook failed on this call');
     if (denial) await block(input, 'agent-gates', denial.reason, { match: denial.match });
   }
+  await resumeCost(input);
+}
+
+// The host's resume-cost rule (docs/hooks.md#resume-cost), after the gates and guards let the call run: a message that
+// would resume a large subagent idle past its prompt cache's life is refused once. Here, in the hook every tool call
+// already starts, it costs no process of its own. A host without the rule, or one that fails, lets the call run.
+async function resumeCost(input) {
+  let refusal = null;
+  try {
+    refusal = detectHost({ input }).capabilities.resumeCost?.({ input, now: Date.now(), dir: hookCountsFolder(process.env) }) ?? null;
+  } catch {}
+  if (refusal) await block(input, 'resume-cost', refusal.reason, { match: refusal.match });
 }
 
 if (isMain(import.meta.url)) await runHook(handle);

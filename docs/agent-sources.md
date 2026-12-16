@@ -52,7 +52,7 @@ An optional `"*"` entry holds defaults for every agent:
 
 ```json
 {
-  "*": { "model": "sonnet", "effort": "medium", "disallowedTools": ["NotebookEdit", "CronCreate", "..."] },
+  "*": { "model": "sonnet", "effort": "medium", "disallowedTools": ["CronCreate", "CronDelete", "..."] },
   "explorer": { "color": "yellow", "disallowedTools": ["Write", "Edit", "NotebookEdit", "Bash", "Agent"] }
 }
 ```
@@ -95,9 +95,10 @@ A plugin agent gets every built-in tool its `disallowedTools` does not name, apa
 subagents, and every tool's definition goes with every request it makes, cached or not. So `providers/claude.json`
 takes away the tools a dispatched agent would otherwise get and never uses:
 
-- The `"*"` entry's `disallowedTools` lists `NotebookEdit`, `CronCreate`, `CronDelete`, `CronList`, `RemoteTrigger`,
+- The `"*"` entry's `disallowedTools` lists `CronCreate`, `CronDelete`, `CronList`, `RemoteTrigger`,
   `PushNotification`, and `SendUserFile`. No plugin agent called them in 16,278 recorded subagent runs, and a foreground
-  subagent gets them otherwise. Every agent carries them.
+  subagent gets them otherwise. Every agent carries them. `NotebookEdit` stays: Claude Code edits a notebook only
+  through it, so a write agent in a project with notebooks needs it, and a read-only agent denies it anyway.
 - An agent whose instructions never tell it to dispatch another agent also denies `Agent`, the largest built-in, about
   5.5K tokens. Claude Code keeps `Agent` for a foreground subagent below its spawn-depth limit, so this is the part a
   dispatched agent saves for sure. Review and specialist agents such as `code-reviewer`, `security-engineer`, and

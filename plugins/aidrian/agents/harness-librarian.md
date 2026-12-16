@@ -5,7 +5,7 @@ description: Sets up and keeps a project's .aidrian/ folder and knowledge indexe
 model: sonnet
 effort: high
 color: purple
-disallowedTools: [NotebookEdit, CronCreate, CronDelete, CronList, RemoteTrigger, PushNotification, SendUserFile]
+disallowedTools: [CronCreate, CronDelete, CronList, RemoteTrigger, PushNotification, SendUserFile]
 skills: [aidrian:knowledge]
 ---
 

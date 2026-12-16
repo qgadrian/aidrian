@@ -426,7 +426,8 @@ machine's switches, `unattendedSignoff` and `reviewApprovals` among them, from t
 current launch, lowered by each later start row of that launch and each `machine` row the driver's `aidrian project
 wait` writes once the run's main checkout, the one its init row pins, turns one off: one locked read of the ledger at the
 start of each wait read, before its other rows, live and resumed sessions first, a successor's `driver` row in the same
-locked write after them and before the ended attempts' rows, and written only once every live revocation is,
+locked write after them and before the ended attempts' rows, once the orphan starts a read settles are settled, and written only once every
+live revocation is, with no row after it when it is not,
 a session the host cannot say of, or was not asked of, counted as live, the host asked only when a switch needs
 revoking, a pending start's settling room kept free, and a row that does not fit under the ledger's cap
 skipped for a later read while later rows that fit are written. A step there sees the revocation within one `wait` call of the change,

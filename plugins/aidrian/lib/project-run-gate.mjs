@@ -1296,11 +1296,15 @@ export function waitRun({ project, config, run, maxWait = WAIT_DEFAULT, env = pr
   const machineNow = () => (current === undefined ? (current = mainMachine(opened.found.init)) : current);
   // A successor writes its `driver` row in its revocations' append, under one take of the lock, after the revocations of
   // the sessions that may still run and before those of the ended ones; a lock another process holds throws, so custody
-  // is never taken without them. Once that append wrote the row, the first read writes no revocation again.
+  // is never taken without them. Once that append wrote the row, the first read writes no revocation again. Before it,
+  // the successor settles the orphan starts a read settles (settleOrphans), so a launch written ahead that aged out with
+  // no session the host lists frees the settling room it kept, which could leave a live revocation, and so custody, no
+  // room; their lines open the first read's.
   const successor = held.role === 'successor';
+  const orphaned = successor ? settleOrphans({ state, run, store, cap, env, spawn, now }) : [];
   if (successor) {
     const moved = revokeFirst({ state, run, store, host, env, spawn, now, machineNow, custody: custodyRows(held, session, now) });
-    if (moved.problem) return refuse(moved.problem);
+    if (moved.problem) return { ...refuse(moved.problem), out: orphaned };
   }
   markCustodian(session, opened.found, run, state, env);
   const before = new Map(opened.found.states);
@@ -1315,6 +1319,7 @@ export function waitRun({ project, config, run, maxWait = WAIT_DEFAULT, env = pr
     if (last && until - began < slowest + WAIT_MARGIN) return last;
     const at = pass === 0 ? now : began;
     const { lines, lingering, release } = waitPass({ project, state, run, store, cap, host, env, home, spawn, policy, forge: facade, session, now: at, machineNow, revoked: successor && pass === 0 });
+    if (pass === 0) lines.unshift(...orphaned);
     if (release) released = mergeRelease(released, release);
     const found = readRun(state, run);
     if (found.problem) return { ...refuse(found.problem), out: released };
@@ -1425,7 +1430,8 @@ export function revokeFirst({ state, run, store, host, env, spawn, now, machineN
 // since it may read the ledger but not the main checkout.
 // `custody`, a successor's `driver` row (custodyRows), goes in the same append, between the two groups: written only
 // when every revocation before it was and it fits, the settling allowance not counted against it, as its own append never
-// counted it; the ended attempts' rows after it take what room is left. With `custody`, the answer is appendToRun's, or
+// counted it; the ended attempts' rows after it take what room is left once it is written, and none is written when it
+// is not (appendToRun), so they never spend the room custody waits on. With `custody`, the answer is appendToRun's, or
 // { problem } when a custody row was not written, the revocations of the sessions that may still run written as far as
 // they fit; a ledger another process holds throws (jsonl.mjs LOCKED), so no custody is ever taken without them.
 export function revokeSwitches({ state, run, machineNow, now, running = [], scanned = [], custody = [], append = appendToRun }) {

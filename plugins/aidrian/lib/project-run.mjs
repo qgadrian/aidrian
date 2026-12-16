@@ -798,7 +798,7 @@ export function latestHalt(found) {
 // keep free for rows a later append must write, is refused, so no row the readers cannot read is ever written; with
 // `fit: true` in what `build` returns, it appends instead, in order, each row of `rows` that still fits, skipping one that
 // does not, and returns the rows it appended; a row `strict` names is written only when every row before it was, and
-// the `reserve` does not hold it back. The run's folder must
+// the `reserve` does not hold it back, and once one is skipped no later row is written. The run's folder must
 // hold snapshot.json before the lock is taken, so a missing run gets no folder or lock file. Throws jsonl.mjs's LOCKED when another holds the lock
 // past `waitMs`, jsonl.mjs's wait by default. With `lock: false` it reads and appends with no lock, for a row no other
 // writer's rows depend on, so it never meets a ledger another process holds.
@@ -820,10 +820,14 @@ export function appendToRun(state, run, build, { waitMs, lock = true } = {}) {
     if (built.fit === true) {
       const strict = new Set(built.strict ?? []);
       let skipped = false;
+      // Once a strict row is skipped, no later row is written, so none spends the room it needs.
+      let stopped = false;
       rows = rows.filter((row) => {
+        if (stopped) return false;
         const size = bytes(row);
         if (strict.has(row) ? skipped || size > room : size > room - reserve) {
           skipped = true;
+          stopped = strict.has(row);
           return false;
         }
         room -= size;

@@ -1267,6 +1267,57 @@ test('near the ledger\'s cap, a successor\'s wait writes its driver row before a
   assert.deepEqual(fx.machineRows(), [], 'the ended attempt\'s revocation waits for a later read');
 });
 
+// Once the driver row is skipped, no later row of its append is written: an ended attempt's revocation never spends the
+// room custody waits on, so the successor takes custody once no live session needs a revocation.
+test('near the ledger\'s cap, a successor\'s wait refused custody writes no ended session\'s revocation after it', (t) => {
+  const fx = revocationRun(t);
+  const handed = successorRun(fx);
+  const long = `ENG-${'9'.repeat(300)}`;
+  appendToRun(fx.state, 'launch', () => ({ rows: [fx.gone('ENG-1'), fx.copy(long)] }));
+  const driver = fx.lineOf(handed.driver);
+  assert.ok(fx.lineOf({ event: 'machine', key: long, attempt: 1, machine: fx.off, at: at(fx.now) }) > driver + 10, 'the live revocation does not fit');
+  assert.ok(fx.revocation < driver, 'the ended one would');
+  fx.fill(driver + 10);
+  const refused = handed.wait();
+  assert.equal(refused.exitCode, 1);
+  assert.match(refused.err[0], /takes no custody/u);
+  assert.deepEqual(fx.machineRows(), [], 'no row after the driver row it skipped');
+  assert.equal(fx.left(), driver + 10);
+  // The switches on again on the main checkout: no live session needs a revocation, and the room is still there.
+  fx.local({ github: { autoMerge: { enabled: true }, unattendedWaiver: { enabled: true } }, unattendedSignoff: 'on', reviewApprovals: 'on' });
+  const taken = handed.wait();
+  assert.equal(taken.exitCode, 0, taken.err.join('\n'));
+  assert.deepEqual(fx.rows().filter((row) => row.event === 'driver').map((row) => row.session), [handed.driver.session]);
+});
+
+// A launch written ahead keeps its settling room free until it is settled: near the cap, a successor first settles one
+// that aged out with no session the host lists, as a wait read does, so that room holds back neither a live session's
+// revocation nor custody.
+test('near the ledger\'s cap, a successor\'s wait settles an aged-out launch written ahead, then revokes and takes custody', (t) => {
+  const fx = revocationRun(t);
+  const handed = successorRun(fx);
+  const ahead = fx.rows().find((row) => row.event === 'start' && row.pending === true);
+  const when = at(fx.now - PENDING_AGE - 60_000);
+  const pending = { ...ahead, key: 'ENG-2', cwd: path.join(fx.root, 'ENG-2'), at: when };
+  appendToRun(fx.state, 'launch', () => ({ rows: [pending, { event: 'issue', key: 'ENG-2', state: 'running', at: when }] }));
+  // The settling room writeAhead kept (project-run-gate.mjs settlingBytes), and the rows that settle the launch instead.
+  const base = Object.fromEntries(Object.entries(pending).filter(([name]) => !['pending', 'startLoaded', 'policyFiles'].includes(name)));
+  const id = 'x'.repeat(64);
+  const reserve = [
+    { ...base, outcome: 'uncertain', stopped: false, proof: true, id, child: id },
+    { event: 'issue', key: 'ENG-2', state: 'open', at: when },
+    { event: 'halt', kind: 'sandbox', cause: 'x'.repeat(CAPS.stop * 4), key: 'ENG-2', attempt: 1, at: when },
+  ].reduce((sum, row) => sum + fx.lineOf(row), 0);
+  const orphan = fx.lineOf({ at: at(fx.now), event: 'orphan', key: 'ENG-2', attempt: 1, action: 'none' }) + fx.lineOf({ at: at(fx.now), event: 'issue', key: 'ENG-2', state: 'open' });
+  assert.ok(reserve > orphan + fx.lineOf(handed.driver) + 1, 'settled, the launch leaves room for the driver row');
+  // With the reserve held, ENG-1's revocation does not fit.
+  fx.fill(reserve + fx.revocation);
+  const waited = handed.wait();
+  assert.equal(waited.exitCode, 0, waited.err.join('\n'));
+  assert.equal(waited.out[0], 'orphan ENG-2 attempt 1 none listed');
+  assert.deepEqual(fx.rows().filter((row) => ['orphan', 'machine', 'driver'].includes(row.event)).map((row) => [row.event, row.key ?? row.session]), [['orphan', 'ENG-2'], ['machine', 'ENG-1'], ['driver', handed.driver.session], ['machine', 'ENG-2']], 'the settled launch\'s revocation last, with the ended ones');
+});
+
 // A successor takes custody in its revocations' append, under one take of the lock: a ledger another process holds
 // writes neither, so no driver row ever stands without the live sessions' revocations, and the retry writes both.
 test('a successor\'s custody and its live revocations take the ledger\'s lock once: held, neither is written', (t) => {

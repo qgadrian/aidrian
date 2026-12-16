@@ -169,7 +169,9 @@ function readGh(args, environment, env, cwd) {
     // whose endpoint holds a placeholder gh fills (PLACEHOLDER), a leading `repos/{owner}/{repo}` included: gh fills it
     // from GH_REPO or the checkout's remote verbatim, unchecked as a GitHub name, and a GH_REPO the shell exported
     // earlier is not one the guard can read, so the merge may be another repository's, or a `..`, `?`, `#`, or escape
-    // in the value may make it another path.
+    // in the value may make it another path. Here, unlike mayMergeRest, one in the query or fragment refuses too: on the
+    // merge route itself the query is request input GitHub may read, such as the merge's parameters, so a value gh
+    // fills there unchecked is not provably harmless.
     const variable = /[$`]/u;
     if (variable.test(match[2]) || variable.test(match[1]) || !/^\d+$/u.test(match[2]) || !/^[^/]+\/[^/]+$/u.test(match[1]) || PLACEHOLDER.test(words[1].text)) return { pr: null, head: null, target: null, repo: null, unreadable: true, api: true };
     const sha = fields.map((flag) => literal(flag.value)).find((text) => text?.startsWith('sha='))?.slice('sha='.length) ?? null;
@@ -229,7 +231,8 @@ function restPath(text) {
 // HEAD, or one the shell fills in, or a word the shell fills in may reshape the call (reshapes). Its path may reach a
 // merge when such a word may, when the endpoint is missing or built by the shell, or when it names a `merge` or `merges`
 // segment (a pull request's merge, or a branch merged into another), a dot segment, an escape, or a placeholder gh fills
-// in after the guard reads it (PLACEHOLDER), anywhere in the endpoint. An endpoint the shell builds only of whole digit segments (`digits`,
+// in after the guard reads it (PLACEHOLDER), in the endpoint's path (pathPart): one only in its query or fragment, after
+// the first `?` or `#` written in it, cannot move the path, whatever gh fills. An endpoint the shell builds only of whole digit segments (`digits`,
 // digitSegments) reaches no further than its literal parts: a `graphql` segment among them may too, since an empty digit
 // segment may leave `//graphql`, which gh sends to GraphQL.
 function mayMergeRest(args, words, flags, route, method, given, digits = false) {
@@ -237,9 +240,15 @@ function mayMergeRest(args, words, flags, route, method, given, digits = false) 
   const writes = reshaped || Boolean(given?.dynamic) || !['GET', 'HEAD'].includes(method);
   const endpoint = words[1];
   const reaches = reshaped || !endpoint || (endpoint.dynamic && !digits) || /(?:^|\/)merges?(?:\/|$)|(?:^|\/)\.\.?(?:\/|$)|[%\\]/iu.test(route) ||
-    (digits && /(?:^|\/)graphql(?:\/|$)/iu.test(route)) || PLACEHOLDER.test(endpoint.text);
+    (digits && /(?:^|\/)graphql(?:\/|$)/iu.test(route)) || PLACEHOLDER.test(pathPart(endpoint.text));
   return writes && reaches;
 }
+
+// The path part of a `gh api` endpoint's text as gh receives it: the text before the first `?` or `#` in it. The caller
+// gives a word whose every `?` and `#` is written, not filled in by the shell: one the shell builds is read only in the
+// digit form (digitSegments), whose expansions hold digits alone. gh fills a placeholder after it, but URL parsing splits
+// the path at that first `?` or `#`, so whatever gh fills there stays in the query or fragment.
+const pathPart = (text) => text.split(/[?#]/u)[0];
 
 // What gh's api command fills in an endpoint after the guard reads it (fillPlaceholders in pkg/cmd/api/api.go):
 // `{owner}`, `{repo}`, and `{branch}`, or `:owner`, `:repo`, and `:branch` before a character that is no letter, digit,
@@ -248,7 +257,7 @@ function mayMergeRest(args, words, flags, route, method, given, digits = false) 
 // and any segment, so `repos/OWNER/REPO/pulls/37/{branch}` is the merge for a branch named `merge`. gh checks no owner
 // or repository it fills as a GitHub name, so a `..`, `?`, `#`, or escape in one changes the path, as GH_REPO `o/r?`
 // sends `repos/{owner}/{repo}/pulls/5/merge` to `repos/o/r`, and a GH_REPO the shell exported earlier is not one the
-// guard can read. The guard reads no endpoint that holds one.
+// guard can read. The guard reads no endpoint whose path holds one (pathPart), and no merge path that holds one anywhere.
 const PLACEHOLDER = /:(?:owner|repo|branch)\b|\{(?:owner|repo|branch)\}/u;
 
 // `${NAME//[^0-9]/}` or `${NAME//[!0-9]/}` as a whole path segment: a `/` before it, and a `/` or the word's end after.
@@ -263,13 +272,16 @@ const DIGIT_SEGMENT = /(?<=\/)\$\{[A-Za-z_][A-Za-z0-9_]*\/\/\[[!^]0-9\]\/\}(?=\/
 // unread. The filter must be intact: a quote or backslash anywhere in the word, as in `${CID//["^"0-9]/}` or
 // `${CID//[\^0-9]/}`, which the lexer reads without its quotes but bash and zsh read with a literal `^`, so the filter
 // strips other characters, keeps the word from this form. So does any placeholder gh fills in after the guard reads the
-// path (PLACEHOLDER), as in every endpoint of a call that may write: the owner and repository are written out.
+// path (PLACEHOLDER), as in the path of every endpoint of a call that may write: the owner and repository are written out.
+// One only after the first `?` or `#` (pathPart) stays: the split reads the word as written, its digit segments `$0`,
+// and none of them can make a `?` or `#`.
 function digitSegments(token) {
   if (!token?.dynamic || token.splits || token.expands || token.substituted) return null;
-  if (sourceOf(token) !== `"${token.text}"` || /["'\\]/u.test(token.text) || PLACEHOLDER.test(token.text)) return null;
+  if (sourceOf(token) !== `"${token.text}"` || /["'\\]/u.test(token.text)) return null;
   const rest = token.text.replace(DIGIT_SEGMENT, '');
   if (rest === token.text || /[$`]/u.test(rest)) return null;
-  return token.text.replace(DIGIT_SEGMENT, () => '$0');
+  const written = token.text.replace(DIGIT_SEGMENT, () => '$0');
+  return PLACEHOLDER.test(pathPart(written)) ? null : written;
 }
 
 // Whether a word the shell fills in may change how gh reads a `gh api` call's words: one that splits or globs into

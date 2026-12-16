@@ -898,6 +898,8 @@ test('a gh api merge path with a placeholder is refused, whatever GH_REPO says',
     'GH_REPO=other/notes gh api -X PUT repos/acme/{repo}/pulls/5/merge',
     'GH_REPO=other/notes gh api -X PUT repos/{owner}/{repo}/pulls/5/merge',
     'gh api -X PUT repos/{owner}/{repo}/pulls/5/merge',
+    // On the merge route the query is request input GitHub may read, so one there is refused too.
+    'gh api -X PUT "repos/acme/notes/pulls/5/merge?x={branch}"',
   ]) assert.match(run(command) ?? '', /Blocked: this merges a pull request, and the merge guard could not read which one/u, command);
 });
 

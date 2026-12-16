@@ -399,7 +399,8 @@ test('a gh placeholder in a writing gh api endpoint is unread, the leading repos
   // gh fills `{branch}` or `:branch` after the guard reads the path, and a branch may hold slashes and any segment: one
   // named `merge` makes `pulls/37/{branch}` the merge. gh fills `{owner}` and `{repo}` from GH_REPO or the remote
   // verbatim, unchecked as GitHub names, so a `..`, `?`, `#`, or escape there changes the path, and a GH_REPO the shell
-  // exported earlier is not one the guard sees: a writing call holds no placeholder anywhere in its endpoint.
+  // exported earlier is not one the guard sees: a writing call holds no placeholder in its endpoint's path, before the
+  // first `?` or `#` written in it.
   for (const command of [
     'gh api -X PUT repos/OWNER/REPO/pulls/37/{branch} -f sha=x',
     'gh api repos/OWNER/REPO/pulls/37/:branch -f sha=x',
@@ -412,19 +413,33 @@ test('a gh placeholder in a writing gh api endpoint is unread, the leading repos
     'gh api repos/{owner}/{repo}/pulls/37/comments/5/replies -f body=x',
     'gh api /repos/{owner}/{repo}/issues/7/comments -f body=x',
     'gh api -X DELETE repos/{owner}/{repo}/issues/comments/5',
-    'gh api "repos/OWNER/REPO/issues/7/comments?x={branch}" -f body=x',
+    'gh api "repos/OWNER/REPO/issues/{branch}?x=1" -f body=x',
+    'gh api "repos/OWNER/REPO/issues/7/{branch}#x" -f body=x',
     'gh api repos/OWNER/{repo}/issues/7/comments -f body=x',
     `gh api "repos/{owner}/{repo}/pulls/37/comments/${digits('CID')}/replies" -f body=x`,
     `gh api "repos/:owner/:repo/pulls/37/comments/${digits('CID')}/replies" -f body=x`,
     `gh api "repos/OWNER/REPO/pulls/37/comments/${digits('CID')}/{branch}" -f body=x`,
     `gh api "repos/OWNER/REPO/pulls/37/comments/${digits('CID')}/:branch" -f body=x`,
-    `gh api "repos/OWNER/REPO/pulls/37/comments/${digits('CID')}/replies?b={branch}" -f body=x`,
+    `gh api "repos/OWNER/REPO/pulls/37/comments/${digits('CID')}/{branch}?b=1" -f body=x`,
   ]) {
     assert.equal(read(command)?.unsure, true, command);
     assert.equal(read(command, { GH_REPO: 'acme/widgets' })?.unsure, true, `${command} with GH_REPO`);
     // The refusal names the form that passes, the owner and repository written out.
     assert.match(deny(command), /its owner and repository included, never gh's `\{owner\}`, `\{repo\}`, or `\{branch\}`, which gh fills unchecked/u, command);
     assert.match(deny(command), /`gh api "repos\/OWNER\/REPO\/pulls\/<n>\/comments\//u, command);
+  }
+  // One only after the first `?` or `#` written in the endpoint stays in the query or fragment, whatever gh fills: it
+  // cannot move the path, so a writing call that reaches no merge passes, the digit form included.
+  for (const command of [
+    'gh api "repos/OWNER/REPO/issues/7/comments?x={branch}" -f body=x',
+    'gh api "repos/OWNER/REPO/issues/7/comments#{branch}" -f body=x',
+    'gh api -X PUT "repos/OWNER/REPO/pulls/37/comments/5/replies?x=:owner&y={repo}"',
+    'gh api "https://api.github.com/repos/OWNER/REPO/issues/7/comments?x={branch}" -f body=x',
+    `gh api "repos/OWNER/REPO/pulls/37/comments/${digits('CID')}/replies?b={branch}" -f body=x`,
+    `gh api "repos/OWNER/REPO/pulls/37/comments/${digits('CID')}/replies#{branch}" -f body=x`,
+  ]) {
+    assert.equal(read(command), null, command);
+    assert.equal(read(command, { GH_REPO: 'o/r?' }), null, `${command} with GH_REPO`);
   }
   // A read writes nothing, a placeholder included.
   for (const command of [
@@ -441,7 +456,9 @@ test('a gh placeholder in a writing gh api endpoint is unread, the leading repos
     `gh api -X PUT repos/{owner}/{branch}/pulls/7/merge -f sha=${HEAD}`,
     `gh api -X PUT {branch}/repos/OWNER/REPO/pulls/7/merge -f sha=${HEAD}`,
     `gh api -X PUT repos/:owner/:repo/pulls/7/merge -f sha=${HEAD}`,
-    `gh api -X PUT repos/OWNER/REPO/pulls/7/merge?x={owner} -f sha=${HEAD}`,
+    `gh api -X PUT "repos/OWNER/REPO/pulls/7/merge?x={owner}" -f sha=${HEAD}`,
+    `gh api -X PUT "repos/OWNER/REPO/pulls/7/merge?x={branch}" -f sha=${HEAD}`,
+    `gh api -X PUT "repos/OWNER/REPO/pulls/7/merge#{branch}" -f sha=${HEAD}`,
   ]) {
     for (const env of [{}, { GH_REPO: 'acme/widgets' }]) {
       const merge = read(command, env);

@@ -707,9 +707,11 @@ command names no head or no pull request and a record may apply, and stopped aft
 deadline the unattended waiver's paragraph below states. A merge whose head it then
 cannot read is refused with a reason that says to pass `gh pr merge <PR> <the team's strategy flag, such as --squash> --match-head-commit <sha>`; so is one whose
 pull request number it cannot read, such as `gh pr merge "$PR"`, or a `gh api` merge path whose number or repository
-part is a variable, a whole `${NAME//[^0-9]/}` segment included, or whose endpoint holds a placeholder gh fills in,
-a leading `repos/{owner}/{repo}` included: gh fills it from GH_REPO or the checkout's remote, and a GH_REPO the shell
-exported earlier, which the guard cannot see, makes `repos/{owner}/{repo}/pulls/5/merge` another repository's #5; a method it cannot read, `-X "$M"`, counts as a merge.
+part is a variable, a whole `${NAME//[^0-9]/}` segment included, or whose endpoint holds a placeholder gh fills in
+anywhere, a leading `repos/{owner}/{repo}` and its query included: gh fills it from GH_REPO or the checkout's remote, and a GH_REPO the shell
+exported earlier, which the guard cannot see, makes `repos/{owner}/{repo}/pulls/5/merge` another repository's #5.
+On the merge route itself the query is request input GitHub may read, such as the merge's parameters, so a value gh
+fills there unchecked is not provably harmless, as it is on any other route below. A method it cannot read, `-X "$M"`, counts as a merge.
 The review record is one file a repository and number ([review.md](review.md#answering-in-the-session)), and a record
 written before then may still hold owed entries of another repository's #5, each naming that repository: a merge of it
 counts them, though it never reads the rest of that record. A merge whose target is named, as `-R`,
@@ -844,7 +846,10 @@ with a query or fragment after `/merge`), fields, or `--input`, and every `gh ap
 turn into one: a word that splits or globs into several, one the shell builds in an option's name, or one among two or
 more positional words may set the method, the endpoint, or a field, so such a call refuses when it may write and its
 path may reach a merge, which an endpoint the shell builds, a `merge` or `merges` segment, a dot segment, an escape, or a
-placeholder gh fills in after the guard reads the path may, anywhere in the endpoint, its query included. gh fills
+placeholder gh fills in after the guard reads the path may, in the endpoint's path: before the first `?` or `#` written
+in it. One only after that, in the query or fragment, cannot move the path whatever gh fills, so
+`gh api "repos/OWNER/REPO/issues/7/comments?x={branch}" -f body=...` passes; a merge path refuses one anywhere, its
+query included, as above. gh fills
 `{owner}`, `{repo}`, and `{branch}`, or `:owner`, `:repo`, and `:branch` before a character that is no letter, digit,
 or `_`, from GH_REPO, the checkout's remote, and its branch, as written. A branch may hold slashes and any segment, so
 `gh api -X PUT repos/OWNER/REPO/pulls/37/{branch}` is the merge for a branch named `merge`, and gh checks no owner or
@@ -854,7 +859,7 @@ braced name, such as `{draft}`, as written, so that is no placeholder. A GET or 
 A variable in the path may hold anything: `CID='../../merge?x='` makes
 `gh api repos/OWNER/REPO/pulls/37/comments/$CID/replies -f body=...` a POST to the pull request's merge, `/replies` its
 query, so such a call refuses whatever its method. One form of a path the shell builds is read: an endpoint that is
-one double-quoted string, `"…"`, with no other quote, no backslash, and no placeholder gh fills,
+one double-quoted string, `"…"`, with no other quote, no backslash, and no placeholder gh fills before its first `?` or `#`,
 whose only expansions are the intact filter `${NAME//[^0-9]/}` or `${NAME//[!0-9]/}`, NAME a variable name,
 each a whole segment, after a `/` and before a `/` or the word's end, as in
 `gh api "repos/OWNER/REPO/pulls/37/comments/${CID//[^0-9]/}/replies" -f body=...`. bash and

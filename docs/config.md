@@ -2685,17 +2685,20 @@ switch the lower of the two (`on` above `unset` above `off`). It prints nothing 
 Every attempt with a start row counts, whatever its issue's state or that start's outcome:
 a session may run on after its issue settled, through the grace `wait` gives a lingering session or a stop that failed,
 or from a start left `uncertain` or `unheld` until orphan cleanup stops it. An attempt gets a row only when it lowers a
-switch, so one that ended gets at most one a change. The attempts whose session may still run, any whose latest start
-row is not `void` and that no `gone` or `orphan` row records ended, get their rows first, each in its own append, and
-the ended ones after them in one: a ledger near its 8 MiB cap that refuses the ended ones still takes each
-live revocation that fits. The main checkout is the folder the run's init row pins, never the
+switch, so one that ended gets at most one a change. Each attempt's row is its own append, so a ledger near its 8 MiB
+cap that refuses one still takes each other row that fits. The attempts whose session may still run as the ledger
+tells, any whose latest start row is not `void` and that no `gone` or `orphan` row records ended, go first, but only
+as an order: a session may run again after its `gone` row, so no attempt's row waits on another's. The main checkout is the folder the run's init row pins, never the
 checkout `wait` runs in, which may be another one that shares an absolute `state.dir`; when that folder cannot be read,
 as one gone, one this process may not list, or one no project is rooted at, `wait` writes no row and says nothing,
 and the next read tries again. A local file there with an error reads off, as the start would record it.
-The session's next command or review step reads its attempt's first start row, lowered by every later valid start or
-`machine` row of its issue and attempt: one launch is one issue and attempt, whose start writes a row ahead and then a
+The session's next command or review step reads the first start row of its attempt's current launch, lowered by every
+later valid start or `machine` row of its issue and attempt. A launch's start writes a row ahead (`pending`) and then a
 settling row that copies the switches the start read, so a revocation `wait` wrote between the two stands, and no
-`wait` writes it again. A row only lowers, so a switch turned back on, a value that is no switch value, and a row of
+`wait` writes it again. A launch given back (`void`) gives its attempt number to the next launch, which writes its own
+row ahead: the current launch begins at the latest such row, or, in a ledger written before rows were written ahead,
+at the first start row after the latest `void` one, so no row of a launch given back counts for a later one, and an
+attempt whose latest launch was given back reads every switch off. A row only lowers, so a switch turned back on, a value that is no switch value, and a row of
 another shape, issue, or attempt change nothing. So a confined attempt sees a revocation within one `wait` call of the change
 in the driver's loop, at most its `--max-wait` and one read later. While no driver runs `wait`, the switches stay as
 last recorded: to revoke at once, stop the issue's session in its host.

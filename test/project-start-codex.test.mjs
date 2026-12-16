@@ -950,10 +950,10 @@ test('a clone denied the main checkout reads the machine switches and feedback o
   assert.equal(denied(() => projectAt(work)).localAutoMerge, 'off', 'a raising row is ignored');
 });
 
-// One launch is one issue and attempt: its first start row is the base, and each later start or `machine` row of that
-// issue and attempt only lowers it; a row of another shape, issue, or attempt, a value no start writes, and a higher
-// value change nothing, so the attempt keeps the lower of its first start row and every valid later row.
-test('an attempt\'s switches fold from its first start row, lowered by each later start or machine row, never raised', () => {
+// A launch's first start row, the one written ahead, is the base, and each later start or `machine` row of that issue
+// and attempt only lowers it; a row of another shape, issue, or attempt, a value no start writes, and a higher value
+// change nothing, so the attempt keeps the lower of its launch's first start row and every valid later row.
+test('an attempt\'s switches fold from its launch\'s first start row, lowered by each later start or machine row, never raised', () => {
   const start = { event: 'start', key: 'ENG-1', attempt: 2, outcome: 'uncertain', pending: true, machine: { autoMerge: 'on', unattendedWaiver: 'unset', unattendedSignoff: 'on', reviewApprovals: 'off', feedbackAuto: false } };
   const row = (machine, more = {}) => ({ event: 'machine', key: 'ENG-1', attempt: 2, machine, ...more });
   const fold = (...later) => attemptSwitches([start, ...later], 'ENG-1', 2);
@@ -975,6 +975,9 @@ test('an attempt\'s switches fold from its first start row, lowered by each late
   assert.deepEqual(attemptSwitches([row({ autoMerge: 'off' }), start], 'ENG-1', 2), recorded, 'a row before the first start row is no part of the launch');
   assert.equal(attemptSwitches([{ ...start, machine: { unattendedWaiver: 'on' } }, settled, row({ autoMerge: 'on' })], 'ENG-1', 2), null, 'no later row makes up a first start row that records no auto-merge');
   assert.equal(attemptSwitches([start], 'ENG-1', 1), null, 'another attempt has no start row here');
+  // A ledger written before rows were written ahead: a launch begins at the first start row after one given back.
+  const legacy = { event: 'start', key: 'ENG-1', attempt: 2, outcome: 'started', machine: { ...recorded, feedbackAuto: true } };
+  assert.deepEqual(attemptSwitches([{ ...legacy, outcome: 'void', machine: { ...recorded, autoMerge: 'off' } }, row({ unattendedWaiver: 'off' }), legacy, row({ unattendedSignoff: 'unset' })], 'ENG-1', 2), { ...recorded, unattendedSignoff: 'unset', feedbackAuto: true });
 });
 
 // The fixture of a confined attempt of ENG-1 started with every machine switch on: `local(more)` merges `more` into the
@@ -1097,26 +1100,65 @@ test('a revocation written between a start\'s write-ahead row and its settling r
   assert.equal(fx.machineRows().length, 1, 'the wait reads the attempt as revoked already, and writes nothing');
 });
 
-// Near the ledger's cap, the revocation of an attempt whose session may still run is written on its own, before the
-// ended attempts' rows, so a batch the cap refuses never takes it down with it.
-test('a live attempt\'s revocation is written first, so a ledger near its cap that refuses the ended ones keeps it', (t) => {
+// Near the ledger's cap, each attempt's revocation is its own append. A `gone` row records an attempt ended, but its
+// session may run again after it (project-linger.mjs releaseAttempts leaves such a session alone), so no attempt's row
+// waits on another's: one batch of the ended attempts' rows, refused whole, would lose that session's revocation.
+test('each attempt\'s revocation is its own append, so near the cap a session resumed after its gone row still gets one', (t) => {
   const fx = switchedRun(t);
   const ledger = path.join(runsFolder(fx.state), 'launch', 'ledger.jsonl');
   const started = fx.rows().findLast((row) => row.event === 'start');
-  // An ended attempt of another issue, its start given back, recorded with every switch on.
-  appendToRun(fx.state, 'launch', () => ({ rows: [{ ...started, key: 'ENG-2', outcome: 'void', id: undefined, child: undefined, cwd: path.join(fx.root, 'gone') }] }));
   const now = Date.now();
+  // Two attempts of other issues that settled, each recorded with every switch on and a `gone` row: the first one's
+  // session resumed after it, which the ledger cannot tell.
+  const ended = (key) => [{ ...started, key, cwd: path.join(fx.root, key) }, { event: 'gone', key, attempt: 1, how: 'ended', at: at(now) }];
+  appendToRun(fx.state, 'launch', () => ({ rows: [...ended('ENG-2'), ...ended('ENG-4')] }));
   const off = { autoMerge: 'off', unattendedWaiver: 'off', unattendedSignoff: 'off', reviewApprovals: 'off' };
   const lineOf = (value) => Buffer.byteLength(`${JSON.stringify(value)}\n`);
-  const revocation = lineOf({ event: 'machine', key: 'ENG-1', attempt: 1, machine: off, at: new Date(now).toISOString() }) + 1;
-  // Room for the live attempt's row and half of another: one batch of both would be refused whole.
-  const pad = (bytes) => ({ event: 'note', at: new Date(now).toISOString(), pad: 'x'.repeat(bytes) });
-  const room = revocation + Math.floor(revocation / 2);
+  const revocation = lineOf({ event: 'machine', key: 'ENG-1', attempt: 1, machine: off, at: at(now) });
+  // Room for two rows and half of a third: the live attempt's, then the resumed one's, each on its own.
+  const pad = (bytes) => ({ event: 'note', at: at(now), pad: 'x'.repeat(bytes) });
+  const room = 2 * revocation + Math.floor(revocation / 2);
   appendToRun(fx.state, 'launch', () => ({ rows: [pad(LEDGER_CAP - statSync(ledger).size - room - lineOf(pad(0)))] }));
   assert.equal(LEDGER_CAP - statSync(ledger).size, room);
   revokeSwitches({ state: fx.state, run: 'launch', machineNow: () => off, now });
-  assert.deepEqual(fx.machineRows(), [{ key: 'ENG-1', attempt: 1, machine: off }], 'the live attempt alone, as the cap allows');
-  assert.equal(LEDGER_CAP - statSync(ledger).size, room - revocation + 1);
+  assert.deepEqual(fx.machineRows(), [{ key: 'ENG-1', attempt: 1, machine: off }, { key: 'ENG-2', attempt: 1, machine: off }], 'the live attempt first, then the resumed one, as the cap allows');
+  assert.equal(LEDGER_CAP - statSync(ledger).size, room - 2 * revocation);
+});
+
+// A launch given back (`void`) gives its attempt number to the next launch, which writes its own rows under it: the
+// clone and the wait fold the current launch alone, from its own write-ahead row, so the retry keeps its own switches
+// and feedback opt-out, a revocation of the launch given back does not carry over, and one written between the retry's
+// write-ahead and settling rows stands.
+test('a retry under an attempt number given back reads its own launch\'s switches, and its own revocations alone', (t) => {
+  if (process.getuid?.() === 0) {
+    t.skip('root reads a folder whatever its mode');
+    return;
+  }
+  const fx = switchedRun(t);
+  const ledger = path.join(runsFolder(fx.state), 'launch', 'ledger.jsonl');
+  const rows = readFileSync(ledger, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
+  const ahead = rows.findIndex((row) => row.event === 'start' && row.pending === true);
+  const settling = rows.findIndex((row) => row.event === 'start' && row.outcome === 'started');
+  const revoke = (machine) => ({ event: 'machine', key: 'ENG-1', attempt: 1, machine: { ...ALL_ON, ...machine }, at: rows[ahead].at });
+  // The launch given back: written ahead with feedback on, revoked, given back, and revoked once more after it.
+  const given = [
+    { ...rows[ahead], machine: { ...ALL_ON, feedbackAuto: true } },
+    revoke({ autoMerge: 'off' }),
+    { ...rows[settling], outcome: 'void', id: undefined, child: undefined, machine: { ...ALL_ON, feedbackAuto: true } },
+    revoke({ unattendedSignoff: 'off' }),
+  ];
+  // The retry under the same number: the machine's feedback opt-out, and a revocation between its two rows.
+  const retry = { ...ALL_ON, feedbackAuto: false };
+  const lines = [...rows.slice(0, ahead), ...given, { ...rows[ahead], machine: retry }, ...rows.slice(ahead + 1, settling), revoke({ reviewApprovals: 'off' }), { ...rows[settling], machine: retry }, ...rows.slice(settling + 1)];
+  writeFileSync(ledger, `${lines.map((row) => JSON.stringify(row)).join('\n')}\n`);
+  const inside = fx.inside();
+  assert.deepEqual([inside.localAutoMerge, inside.localUnattendedWaiver, inside.localUnattendedSignoff, inside.localReviewApprovals, inside.localFeedbackAuto], ['on', 'on', 'on', 'off', false]);
+  assert.deepEqual(attemptSwitches(lines.slice(0, ahead + given.length), 'ENG-1', 1), null, 'no launch is current once one is given back');
+  // The wait folds the same launch: it lowers the retry's auto-merge, which the launch given back's revocation does not.
+  fx.local({ github: { autoMerge: { enabled: false }, unattendedWaiver: { enabled: true } } });
+  fx.cmd(['wait', 'launch', '--max-wait', '0']);
+  assert.deepEqual(fx.machineRows().at(-1), { key: 'ENG-1', attempt: 1, machine: { ...ALL_ON, autoMerge: 'off', reviewApprovals: 'off' } });
+  assert.equal(fx.inside().localAutoMerge, 'off');
 });
 
 // The gate records each switch as the main checkout reads it: unset only where git tracks no local file, else off.

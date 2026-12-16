@@ -20,10 +20,10 @@
 // git would read another config; lib/git.mjs runGit asks it before every git call of the plugin in a clone
 // (cloneGitProblem), and so does every other git call of the plugin there (lib/config-committed.mjs).
 // A confined session's sandbox denies it the main checkout, so from inside it the link cannot be read and the clone reads
-// every switch off. Its session's machine switches (RECORDED_SWITCHES) come from the attempt's first start row then: the
-// switches the driver read in the main checkout when it started the attempt, outside the sandbox (project-run-gate.mjs
-// recordedMachine), each lowered by every later start or `machine` row of that attempt, as the driver's wait writes one
-// once the main checkout reads a switch lower (attemptSwitches), which the clone carries as `machine` (confinedMachine) only while this process is denied the main
+// every switch off. Its session's machine switches (RECORDED_SWITCHES) come from the first start row of the attempt's
+// current launch then: the switches the driver read in the main checkout when it started the attempt, outside the
+// sandbox (project-run-gate.mjs recordedMachine), each lowered by every later start or `machine` row of that launch, as
+// the driver's wait writes one once the main checkout reads a switch lower (attemptSwitches), which the clone carries as `machine` (confinedMachine) only while this process is denied the main
 // checkout and the session's own mark, which the gate filed, names the run, the issue, that main checkout, and this very work folder as the one it started in. A
 // hook, which runs outside the sandbox, reads the link and the main checkout's own file as before. What else such a
 // session's own command would look up from that checkout, the run its issue belongs to, it takes from the same ledger
@@ -155,23 +155,32 @@ const SWITCH_RANK = Object.freeze({ off: 0, unset: 1, on: 2 });
 export const lowerSwitch = (one, other) => [one, other].map((value) => (SWITCH_VALUES.includes(value) ? value : 'off')).reduce((low, value) => (SWITCH_RANK[value] < SWITCH_RANK[low] ? value : low));
 
 // The machine switches the session of issue `key`'s attempt `attempt` reads, from the ledger rows `rows`: { autoMerge,
-// unattendedWaiver, unattendedSignoff, reviewApprovals, feedbackAuto? }, or null when the attempt's first start row
-// records no valid `autoMerge`. One launch is one issue and attempt, whose start writes a row ahead and a settling row
-// that copies the snapshot the start read, so a revocation written between them would be undone by reading the last
-// one. The first start row is the base: each switch its value, "off" where it lacks one, as an older start row does, or
-// holds any other value, and `feedbackAuto` its own. Then each later row of the same issue and attempt that carries a
-// `machine`, a settling or later start row and each `machine` row the driver's `aidrian project wait` writes once the
-// main checkout reads a switch lower than the attempt holds (project-run-gate.mjs revokeSwitches), lowers it to that
-// row's value. A later row only lowers: a higher value, a value that is no switch value, and a row of another shape,
-// issue, or attempt change nothing, so no row turns a switch on that the first start row did not.
+// unattendedWaiver, unattendedSignoff, reviewApprovals, feedbackAuto? }, or null when its launch's first start row
+// records no valid `autoMerge`, or no launch of that attempt is current. A launch writes its start row ahead
+// (`pending`), then a settling row that copies the snapshot the start read, so a revocation written between them would
+// be undone by reading the last one; and a launch given back (`void`) gives its attempt number to the next, which writes
+// its own rows under it. So the fold reads the current launch alone: its base is the latest write-ahead row of that
+// issue and attempt, or, in a ledger written before rows were written ahead, the first start row after the latest
+// `void` one; a `void` row ends the launch, and leaves none current until the next start row. Rows of a launch given
+// back never count for a later one. The base gives each switch its value, "off" where it lacks one, as an older start
+// row does, or holds any other value, and `feedbackAuto` its own. Then each later row of the same issue and attempt
+// that carries a `machine`, the settling start row and each `machine` row the driver's `aidrian project wait` writes
+// once the main checkout reads a switch lower than the attempt holds (project-run-gate.mjs revokeSwitches), lowers it to
+// that row's value. A later row only lowers: a higher value, a value that is no switch value, and a row of another
+// shape, issue, or attempt change nothing, so no row turns a switch on that the base did not.
 export function attemptSwitches(rows, key, attempt) {
   const own = (row) => row?.key === key && row.attempt === attempt && (row.event === 'start' || row.event === 'machine');
   const list = Array.isArray(rows) ? rows : [];
-  const first = list.findIndex((row) => own(row) && row.event === 'start');
-  const recorded = first === -1 ? null : list[first].machine;
+  let base = -1;
+  list.forEach((row, index) => {
+    if (!own(row) || row.event !== 'start') return;
+    if (row.outcome === 'void') base = -1;
+    else if (row.pending === true || base === -1) base = index;
+  });
+  const recorded = base === -1 ? null : list[base].machine;
   if (!recorded || typeof recorded !== 'object' || Array.isArray(recorded) || !SWITCH_VALUES.includes(recorded.autoMerge)) return null;
   const switches = Object.fromEntries(RECORDED_SWITCHES.map((name) => [name, SWITCH_VALUES.includes(recorded[name]) ? recorded[name] : 'off']));
-  for (const row of list.slice(first + 1)) {
+  for (const row of list.slice(base + 1)) {
     const given = own(row) ? row.machine : null;
     if (!given || typeof given !== 'object' || Array.isArray(given)) continue;
     for (const name of RECORDED_SWITCHES) if (SWITCH_VALUES.includes(given[name])) switches[name] = lowerSwitch(switches[name], given[name]);
@@ -179,7 +188,7 @@ export function attemptSwitches(rows, key, attempt) {
   return { ...switches, ...(typeof recorded.feedbackAuto === 'boolean' ? { feedbackAuto: recorded.feedbackAuto } : {}) };
 }
 
-// The machine facts of the attempt `at` (attemptSwitches), folded from its first start row, for the anchored session,
+// The machine facts of the attempt `at` (attemptSwitches), folded from its current launch's first start row, for the anchored session,
 // when the sandbox denies it the main checkout and a start row of that attempt names this work folder (confinedStart),
 // or null.
 function confinedMachine(at, rows, init) {

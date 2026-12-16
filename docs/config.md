@@ -2686,9 +2686,13 @@ Every attempt with a start row counts, whatever its issue's state or that start'
 a session may run on after its issue settled, through the grace `wait` gives a lingering session or a stop that failed,
 or from a start left `uncertain` or `unheld` until orphan cleanup stops it. An attempt gets a row only when it lowers a
 switch, so one that ended gets at most one a change. The revocations come first in each read, before any other row
-it writes, such as a result, a `gone` row, or a pause lifted, so none of those takes their room; a session that takes
-custody of the run as the driver's successor writes them before its `driver` row too, and its first read writes none
-again. Each read takes the ledger's lock once for them and reads the ledger once under it, however many attempts the
+it writes, such as a result, a `gone` row, or a pause lifted, so none of those takes their room. A session that takes
+custody of the run as the driver's successor writes its `driver` row in that same append, under one take of the lock:
+first the revocations of the sessions that may still run, then the `driver` row, then the ended attempts' rows, best
+effort. The `driver` row is written only when every revocation before it was and it fits, the settling room kept for a pending start not
+counted against it; otherwise `wait` refuses with the cap's message and takes no custody, the revocations that fit
+written. A ledger another process holds writes neither, so custody is never taken without them, and `wait` exits 75 to
+be tried again. Once custody is taken, its first read writes no revocation again. Each read takes the ledger's lock once for them and reads the ledger once under it, however many attempts the
 run has, and writes them in one append. Live and resumed sessions go first, as the ledger and the host read before that
 append: any attempt whose latest start row is not `void` and that no `gone` or `orphan` row records ended, any after its
 `gone` row with a session the host still holds, or cannot say of, whatever its issue's state, and any whose `gone` row

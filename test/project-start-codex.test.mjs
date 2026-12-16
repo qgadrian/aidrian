@@ -1208,10 +1208,9 @@ test('a wait read with no switch to revoke asks the host nothing', (t) => {
   assert.deepEqual([asked, fx.machineRows().length], [1, 1], 'revoked already: nothing to write, and nothing asked');
 });
 
-// A successor's wait takes custody with a `driver` row: near the cap, it writes the revocations first, so that row never
-// takes the room a live session's revocation needs, and is refused itself when no room is left for it.
-test('near the ledger\'s cap, a successor\'s wait writes the live session\'s revocation before its driver row', (t) => {
-  const fx = revocationRun(t);
+// The run of revocationRun handed over to the continuation CONT, which takes custody with its first wait: { driver, wait },
+// with `driver` the `driver` row that wait writes, and `wait()` that wait, which reads once.
+function successorRun(fx) {
   const CONT = 'abcd1234-0000-4000-8000-00000000a0c1';
   const brief = path.join(fx.state, 'handoffs', '2026-11-17-launch.md');
   mkdirSync(path.dirname(brief), { recursive: true, mode: 0o700 });
@@ -1220,13 +1219,71 @@ test('near the ledger\'s cap, a successor\'s wait writes the live session\'s rev
   assert.equal(fx.cmd(['handoff', 'launch', brief]).exitCode, 0);
   noteStarted(fx.store, DRIVER, { sha256, slug: 'launch', brief, chain: 1, id: 'abcd1234', session: CONT, name: null, cwd: fx.dir });
   fx.local({ github: { autoMerge: { enabled: false }, unattendedWaiver: { enabled: false } }, unattendedSignoff: 'off', reviewApprovals: 'off' });
-  const driver = fx.lineOf({ event: 'driver', session: CONT, from: DRIVER, sha256, at: at(fx.now) });
-  fx.fill(Math.max(fx.revocation, driver) + 10);
-  const waited = fx.cmd(['wait', 'launch', '--max-wait', '0'], { env: { ...fx.env, CODEX_THREAD_ID: CONT } });
+  const driver = { event: 'driver', session: CONT, from: DRIVER, sha256, at: at(fx.now) };
+  const wait = () => fx.cmd(['wait', 'launch', '--max-wait', '0'], { env: { ...fx.env, CODEX_THREAD_ID: CONT } });
+  return { driver, wait };
+}
+
+// A successor's wait takes custody with a `driver` row: near the cap, it writes the revocations first, so that row never
+// takes the room a live session's revocation needs, and is refused itself when no room is left for it.
+test('near the ledger\'s cap, a successor\'s wait writes the live session\'s revocation before its driver row', (t) => {
+  const fx = revocationRun(t);
+  const handed = successorRun(fx);
+  fx.fill(Math.max(fx.revocation, fx.lineOf(handed.driver)) + 10);
+  const waited = handed.wait();
   assert.deepEqual(fx.machineRows().map((row) => row.key), ['ENG-1'], 'the live session\'s revocation');
   assert.equal(waited.exitCode, 1);
   assert.match(waited.err[0], /would pass \d+ bytes/u, 'the driver row, which no longer fits, is refused');
   assert.ok(!fx.rows().some((row) => row.event === 'driver'));
+});
+
+// Custody waits on every live session's revocation, not on the room left: a live attempt whose revocation does not fit
+// leaves no driver row, even where that row alone would still fit.
+test('near the ledger\'s cap, a successor\'s wait takes no custody while a live session\'s revocation does not fit', (t) => {
+  const fx = revocationRun(t);
+  const handed = successorRun(fx);
+  const long = `ENG-${'9'.repeat(300)}`;
+  appendToRun(fx.state, 'launch', () => ({ rows: [fx.copy(long)] }));
+  const driver = fx.lineOf(handed.driver);
+  assert.ok(fx.lineOf({ event: 'machine', key: long, attempt: 1, machine: fx.off, at: at(fx.now) }) > driver + 10);
+  fx.fill(fx.revocation + driver + 10);
+  const waited = handed.wait();
+  assert.deepEqual(fx.machineRows().map((row) => row.key), ['ENG-1'], 'the live revocation that fits');
+  assert.equal(waited.exitCode, 1);
+  assert.match(waited.err[0], /would pass \d+ bytes.*takes no custody/u);
+  assert.ok(!fx.rows().some((row) => row.event === 'driver'), 'no driver row while the long attempt keeps its switches');
+});
+
+// An ended attempt's revocation is best effort: near the cap, the successor's driver row goes before it, so an ended
+// session never holds custody back.
+test('near the ledger\'s cap, a successor\'s wait writes its driver row before an ended session\'s revocation', (t) => {
+  const fx = revocationRun(t);
+  const handed = successorRun(fx);
+  appendToRun(fx.state, 'launch', () => ({ rows: [fx.gone('ENG-1')] }));
+  fx.fill(fx.lineOf(handed.driver) + 10);
+  const waited = handed.wait();
+  assert.equal(waited.exitCode, 0, waited.err.join('\n'));
+  assert.deepEqual(fx.rows().filter((row) => row.event === 'driver').map((row) => row.session), [handed.driver.session]);
+  assert.deepEqual(fx.machineRows(), [], 'the ended attempt\'s revocation waits for a later read');
+});
+
+// A successor takes custody in its revocations' append, under one take of the lock: a ledger another process holds
+// writes neither, so no driver row ever stands without the live sessions' revocations, and the retry writes both.
+test('a successor\'s custody and its live revocations take the ledger\'s lock once: held, neither is written', (t) => {
+  const fx = revocationRun(t);
+  const driver = { event: 'driver', session: 'abcd1234-0000-4000-8000-00000000a0c1', from: DRIVER, sha256: 'a'.repeat(64), at: at(fx.now) };
+  let takes = 0;
+  const lockedOnce = (...args) => {
+    takes += 1;
+    if (takes === 1) throw Object.assign(new Error('the lock stays held'), { code: LOCKED });
+    return appendToRun(...args);
+  };
+  const custody = () => revokeFirst({ state: fx.state, run: 'launch', store: fx.store, host: heldHost(() => ({ held: [] })), env: fx.env, now: fx.now, machineNow: () => fx.off, custody: [driver], append: lockedOnce });
+  const before = fx.rows().length;
+  assert.throws(custody, { code: LOCKED });
+  assert.deepEqual([takes, fx.rows().length], [1, before], 'one take of the lock, and no row');
+  assert.equal(custody().problem, undefined);
+  assert.deepEqual(fx.rows().slice(before).map((row) => row.event), ['machine', 'driver'], 'the retry: the revocation, then the driver row');
 });
 
 // A launch writes its row ahead (`pending`) with room kept for its settling rows (project-run-gate.mjs settlingBytes),

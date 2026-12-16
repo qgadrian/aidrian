@@ -90,7 +90,7 @@ import { decisionStoreFolder, decisionStoreFolders, readRecordedDecision } from 
 import { DECISION_SCOPE, recordedDecision, writeDecisionFile } from './project-decision.mjs';
 import { fenceFor, writeIssueFile } from './project-issue-text.mjs';
 import { keptLines, keptPrompt } from './project-kept.mjs';
-import { appendToRun, attendedProblem, haltOf, issueBranch, planRun, readCapped, readRun, recordedHead, runFolder, runPlace, runsFolder, RUN_ID, SERIAL } from './project-run.mjs';
+import { appendToRun, attendedProblem, haltOf, issueBranch, LEDGER_CAP, planRun, readCapped, readRun, recordedHead, runFolder, runPlace, runsFolder, RUN_ID, SERIAL } from './project-run.mjs';
 import { custody, custodyWaiverProblem, driverOf, endedIn, hostContinued, ISSUE_ATTEMPTS, latestStart, resultAuthorProblem, resumerProblem, runStore, spentAttempts, startRows, startsOf, timeOf, ATTEMPT_CEILING } from './project-run-guard.mjs';
 import { accessProblem, feedbackHeld, guardedFolders, haltAnswer, hostStartProblem, indexLinkProblem, linkTripwire, placeHolders, prepareAttempt, runLog, runLogFile, stateWorkFolders, sweepAttempts, unverifiedNote, writeShellVars } from './project-start.mjs';
 import { ancestorProblem, commitFiles, commitGitlinks, isGuarded, namedFiles, pushProblem, repositoryProblem, trustProblem } from './project-trust.mjs';
@@ -1294,12 +1294,12 @@ export function waitRun({ project, config, run, maxWait = WAIT_DEFAULT, env = pr
   // records switches, for revokeSwitches: null when that checkout cannot be read, which revokes nothing.
   let current;
   const machineNow = () => (current === undefined ? (current = mainMachine(opened.found.init)) : current);
-  // A successor writes its revocations before its `driver` row, so that row never takes the room one needs, and its first
-  // read writes none again.
+  // A successor writes its `driver` row in its revocations' append, under one take of the lock, after the revocations of
+  // the sessions that may still run and before those of the ended ones; a lock another process holds throws, so custody
+  // is never taken without them. Once that append wrote the row, the first read writes no revocation again.
   const successor = held.role === 'successor';
   if (successor) {
-    revokeFirst({ state, run, store, host, env, spawn, now, machineNow });
-    const moved = appendToRun(state, run, () => ({ rows: custodyRows(held, session, now) }));
+    const moved = revokeFirst({ state, run, store, host, env, spawn, now, machineNow, custody: custodyRows(held, session, now) });
     if (moved.problem) return refuse(moved.problem);
   }
   markCustodian(session, opened.found, run, state, env);
@@ -1374,8 +1374,8 @@ function settlePolicy(project, team) {
 const hoursOf = (policy, start) => (typeof policy.hoursOf === 'function' ? policy.hoursOf(start) : policy.issueHours);
 
 // One read of `wait` by the driver `session`: first the switches an attempt may no longer hold (revokeFirst), unless
-// `revoked` says this read's revocations were written already, so no other row of the pass takes the room a revocation
-// needs; then orphans, handed-over product feedback (project-feedback.mjs), handed-over results, ended sessions, a pause
+// `revoked` says this read's revocations were written already, in the append that wrote a successor's `driver` row, so
+// no other row of the pass takes the room a revocation needs; then orphans, handed-over product feedback (project-feedback.mjs), handed-over results, ended sessions, a pause
 // that lifts, sessions that run on after their issue settled, the stop of each the host still holds after its `gone` row
 // (project-linger.mjs), and the sweep of ended attempts' folders: { lines, lingering, release }, with releaseAttempts'
 // answer in `release`, null when it asked no host.
@@ -1397,16 +1397,17 @@ function waitPass({ project, state, run, store, cap, host, env, home, spawn, pol
   return { lines, lingering: lingered.lingering, release };
 }
 
-// A wait read's revocations (revokeSwitches), written before any other row of the read: the ledger read once with no
-// lock, and only when that read holds an attempt whose switches stand higher than `machineNow()`, the host's read of
-// which attempts a `gone` row records ended but whose session may still run (project-linger.mjs mayRunAttempts), so a
-// read with nothing to revoke asks the host nothing. Every attempt with a `gone` row in that read is `scanned`; one whose
-// `gone` row only the locked read holds, or a read that skipped the host, ranks with the live ones.
-export function revokeFirst({ state, run, store, host, env, spawn, now, machineNow }) {
+// A wait read's revocations (revokeSwitches), written before any other row of the read, with a successor's `custody`
+// rows: the ledger read once with no lock, and only when that read holds an attempt whose switches stand higher than
+// `machineNow()`, the host's read of which attempts a `gone` row records ended but whose session may still run
+// (project-linger.mjs mayRunAttempts), so a read with nothing to revoke asks the host nothing. Every attempt with a
+// `gone` row in that read is `scanned`; one whose `gone` row only the locked read holds, or a read that skipped the host,
+// ranks with the live ones. Returns what revokeSwitches returns.
+export function revokeFirst({ state, run, store, host, env, spawn, now, machineNow, custody = [], append = appendToRun }) {
   const found = readRun(state, run);
   const asked = !found.problem && revocations(found, machineNow, now).length > 0;
   const running = asked ? mayRunAttempts({ found, store, host, env, spawn, now }) : [];
-  revokeSwitches({ state, run, machineNow, now, running, scanned: asked ? goneAttempts(found) : [] });
+  return revokeSwitches({ state, run, machineNow, now, running, scanned: asked ? goneAttempts(found) : [], custody, append });
 }
 
 // Lowers the machine switches an attempt's confined session reads (attempt-clone.mjs attemptSwitches) to those the run's
@@ -1422,17 +1423,26 @@ export function revokeFirst({ state, run, store, host, env, spawn, now, machineN
 // cannot be read writes nothing. Nothing is printed, so no wait ends on it; a ledger another process holds writes
 // nothing, after one wait for its lock, and the next pass tries again. The session reads the row at its next command,
 // since it may read the ledger but not the main checkout.
-export function revokeSwitches({ state, run, machineNow, now, running = [], scanned = [], append = appendToRun }) {
+// `custody`, a successor's `driver` row (custodyRows), goes in the same append, between the two groups: written only
+// when every revocation before it was and it fits, the settling allowance not counted against it, as its own append never
+// counted it; the ended attempts' rows after it take what room is left. With `custody`, the answer is appendToRun's, or
+// { problem } when a custody row was not written, the revocations of the sessions that may still run written as far as
+// they fit; a ledger another process holds throws (jsonl.mjs LOCKED), so no custody is ever taken without them.
+export function revokeSwitches({ state, run, machineNow, now, running = [], scanned = [], custody = [], append = appendToRun }) {
   const resumed = new Set(running);
   const read = new Set(scanned);
-  safely(() => append(state, run, (found) => {
+  const write = () => append(state, run, (found) => {
     const live = liveAttempts(found);
     const gone = goneAttempts(found);
     const first = [];
     const last = [];
     for (const { id, row } of revocations(found, machineNow, now)) (live.has(id) || resumed.has(id) || (gone.has(id) && !read.has(id)) ? first : last).push(row);
-    return { rows: [...first, ...last], reserve: settlingReserve(found), fit: true };
-  }));
+    return { rows: [...first, ...custody, ...last], reserve: settlingReserve(found), fit: true, strict: custody };
+  });
+  if (custody.length === 0) return safely(write);
+  const written = write();
+  if (written.problem || custody.every((row) => written.rows.includes(row))) return written;
+  return { problem: `the ledger of run ${run} would pass ${LEDGER_CAP} bytes, the most a run reads, before every revocation of a session that may still run and this session's driver row fit, so it takes no custody` };
 }
 
 // The `machine` rows the run `found` needs, as { id, row } in ledger order: for each attempt with a start row, whatever

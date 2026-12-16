@@ -998,6 +998,71 @@ test('a clone denied the main checkout reads the machine switches and feedback o
   }
 });
 
+// A machine file the driver can neither replace nor remove may still say on for a switch the machine turned off. The
+// start or wait that meets it writes a machine halt before it stops any session (project-run-gate.mjs
+// stopMachineReaders), and from that row on the clone reads every switch off, whether its session stopped or not, until a
+// person resumes the run.
+test('a clone denied the main checkout reads every switch off once the driver halts the run over a machine file it cannot refresh', (t) => {
+  if (process.getuid?.() === 0) {
+    t.skip('root reads a folder whatever its mode');
+    return;
+  }
+  const fx = codexRun(t, { projectRun: { allow: true, unverifiedHosts: true, maxParallel: 2 } });
+  const localFile = path.join(fx.dir, '.aidrian.local.json');
+  const local = JSON.parse(readFileSync(localFile, 'utf8'));
+  const waiverOn = (enabled) => writeFileSync(localFile, JSON.stringify({ ...local, github: { autoMerge: { enabled: true }, unattendedWaiver: { enabled } }, unattendedSignoff: 'on', reviewApprovals: 'on' }));
+  waiverOn(true);
+  assert.equal(fx.cmd(['start', 'launch', 'ENG-1'], { wait: fx.ready() }).exitCode, 0);
+  const file = machineFileOf(fx);
+  const ALL_ON = { autoMerge: 'on', unattendedWaiver: 'on', unattendedSignoff: 'on', reviewApprovals: 'on' };
+  t.after(() => anchorClones(null));
+  // The switches the issue's session reads in the clone `work`, as the sandbox denies it the main checkout.
+  const read = (work) => {
+    anchorClones({ session: THREAD, env: fx.env, home: fx.home });
+    chmodSync(fx.dir, 0o000);
+    try {
+      const project = projectAt(work);
+      return [project.localAutoMerge, project.localUnattendedWaiver, project.localUnattendedSignoff, project.localReviewApprovals];
+    } finally {
+      chmodSync(fx.dir, 0o755);
+    }
+  };
+  const stuck = { write: (at) => `${at} cannot be written (EROFS)`, remove: () => {
+    throw Object.assign(new Error('read-only'), { code: 'EACCES' });
+  } };
+  // The process table lists the session, but past the listing's own read of its start time it cannot be read for one
+  // pid, so the host can say neither whether the session ended nor stop it.
+  let listed = false;
+  const unstoppable = (program, args, options) => {
+    const own = args.includes('-p') && !listed;
+    listed = args.includes('-A');
+    return own ? { error: new Error('ps failed') } : runCommand(program, args, options);
+  };
+  const resume = () => appendToRun(fx.state, 'launch', () => ({ rows: [{ event: 'resume', session: 'person', at: new Date().toISOString() }] }));
+  const work = path.join(fx.attempt(), 'work');
+  // Each path meets the session it cannot stop first; then the wait stops it, and the start after finds none running,
+  // which halts the run all the same.
+  const cases = [
+    { label: 'a wait whose session cannot be stopped', args: ['wait', 'launch', '--max-wait', '0'], spawn: unstoppable, outcome: 'could not stop ENG-1 attempt 1 ' },
+    { label: 'a start whose session cannot be stopped', args: ['start', 'launch', 'ENG-4'], spawn: unstoppable, outcome: 'could not stop ENG-1 attempt 1 ' },
+    { label: 'a wait that stops the session', args: ['wait', 'launch', '--max-wait', '0'], outcome: 'stopped ENG-1 attempt 1 ' },
+    { label: 'a start with no session running', args: ['start', 'launch', 'ENG-4'], outcome: 'no session of the run runs' },
+  ];
+  for (const { label, args, spawn, outcome } of cases) {
+    waiverOn(true);
+    writeFileSync(file, JSON.stringify({ run: 'launch', at: new Date().toISOString(), ...ALL_ON }));
+    assert.deepEqual(read(work), ['on', 'on', 'on', 'on'], `${label}: the row and the file say on`);
+    // The machine turns the waiver off right before the refresh that fails.
+    waiverOn(false);
+    const result = fx.cmd(args, { machineIo: stuck, ...(spawn ? { spawn } : {}) });
+    assert.equal(result.exitCode, 1, label);
+    assert.ok(result.err.join('\n').includes(`every switch reads off in the run's attempt clones, and the run is halted until a person resumes it; ${outcome}`), `${label}: ${result.err.join('\n')}`);
+    assert.equal(JSON.parse(readFileSync(file, 'utf8')).unattendedWaiver, 'on', `${label}: the stale file still says on`);
+    assert.deepEqual(read(work), ['off', 'off', 'off', 'off'], `${label}: the halt turns every switch off`);
+    resume();
+  }
+});
+
 // The gate records each switch as the main checkout reads it: unset only where git tracks no local file, else off.
 test('a start row records every switch the issue session reads, an unset one off for a tracked local file', () => {
   const main = { localAutoMerge: 'unset', localUnattendedWaiver: 'on', localUnattendedSignoff: 'unset', localReviewApprovals: 'off', localHandoffBackground: 'on', localFeedbackAuto: undefined };

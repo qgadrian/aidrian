@@ -608,8 +608,8 @@ read from a task worktree too: there the main checkout's file gets every check, 
 A project run's confined issue session, which its sandbox denies the main checkout, reads the switch its start row
 recorded from that file, lowered by the run's `machine.json`, which the driver's `aidrian project wait` rewrites from
 that file, read afresh, on each read ([Project run](#project-run)): a machine that opts in there needs no other step, and
-one that turns it off, even during a wait, stops the session's waiver from the driver's next wait read on, or stops the
-session itself when the driver cannot publish it.
+one that turns it off, even during a wait, stops the session's waiver from the driver's next wait read on; when the
+driver cannot publish it, a halt turns every switch off in the run's clones and their sessions are stopped.
 A driver gone or idle for more than 30 minutes drops it to off there, which parks the merge for the Human.
 A subagent may not write it ([the config guard](hooks.md#agent-gates)).
 `aidrian check` warns when the machine switch is on and the team's is not.
@@ -2766,12 +2766,15 @@ missing, unreadable, linked, malformed, or oversize file, or one that names anot
 missing or unknown value in it reads that switch off.
 A file the driver cannot write is removed, so it reads every switch off. A start that cannot write it starts no
 session, and exits 1. A file the driver can neither write nor remove may still say `on` for a switch the machine turned
-off until it is 30 minutes old, so a revocation the driver cannot publish stops the run's live sessions: that start, or
-a wait, stops every session the host lists of each attempt that no `gone` or `orphan` row records ended, unless the host
-lists it ended, writes a `halt` row of kind `machine` for each such attempt, and exits 1 with a line naming the file, the
-error, each session stopped, and each it could not stop, which the host's own command stops. The halt waits on a person,
-as any halt does: fix the file or its folder, then wait again, which records how each stopped issue ended, and
-resume the run.
+off until it is 30 minutes old, so that start, or a wait, revokes the switches in the ledger instead: before it stops
+anything it writes one `halt` row of kind `machine` for the whole run, unless one already stands since the run's latest
+`resume`, and from that row on every attempt clone of the run reads every switch off, whatever the file says and whether
+or not its session stops. Then it stops every session the host lists of each attempt of the run, a `gone` or `orphan`
+row notwithstanding, since a host can keep a finished session that runs again, unless the host lists it ended, and exits
+1 with a line naming the file, the error, each session stopped, and each it could not stop, which the host's own command
+stops. A ledger the halt cannot be written to revokes nothing: the line says authorization could not be revoked, and
+to stop every session of the run by hand. The halt waits on a person, as any halt does: fix the file or its folder,
+then wait again, which records how each stopped issue ended, and resume the run.
 The start row records the main checkout's `review.productFeedback.auto` as `machine.feedbackAuto` when it sets one, which those commands read the same way.
 It holds only while the main checkout is denied to the reading process and the session's own mark
 names the run, the issue, the main checkout, and the clone as the folder its start began in; every other reader still

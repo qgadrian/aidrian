@@ -23,8 +23,9 @@
 // every switch off. Its session's machine switches (RECORDED_SWITCHES) come from the start row then: the switches the
 // driver read in the main checkout when it started the attempt, outside the sandbox (project-run-gate.mjs
 // recordedMachine), each lowered by the run's machine file, which the driver's `aidrian project wait` rewrites from the
-// main checkout on each read (liveMachine) and which reads every switch off once older than MACHINE_FRESH, which the clone carries as `machine` (confinedMachine) only while this process
-// is denied the main checkout and the session's own mark, which the gate filed, names the run, the issue, that main
+// main checkout on each read (liveMachine) and which reads every switch off once older than MACHINE_FRESH or while a
+// machine halt stands in the ledger (machineRevoked), which the clone carries as `machine` (confinedMachine) only while
+// this process is denied the main checkout and the session's own mark, which the gate filed, names the run, the issue, that main
 // checkout, and this very work folder as the one it started in. A
 // hook, which runs outside the sandbox, reads the link and the main checkout's own file as before. What else such a
 // session's own command would look up from that checkout, the run its issue belongs to, it takes from the same ledger
@@ -189,6 +190,17 @@ export function liveMachine(at, now = Date.now()) {
   }
 }
 
+// Whether the run's ledger rows `rows` hold a `halt` row of kind 'machine' that no later `resume` row lifted, as
+// project-run.mjs latestHalt takes a halt to stand. The driver writes one when it can neither replace nor remove the run's
+// machine file (project-run-gate.mjs stopMachineReaders), before it stops any session: the file may still say on for a
+// switch the machine turned off, so from that row on it counts for nothing. The ledger is no file a confined session can
+// write (liveMachine), so it cannot lift the halt.
+export function machineRevoked(rows) {
+  const list = Array.isArray(rows) ? rows : [];
+  const since = list.findLastIndex((row) => row?.event === 'resume');
+  return list.slice(since + 1).some((row) => row?.event === 'halt' && row.kind === 'machine');
+}
+
 // The lower of the switch `key` in the start row `recorded` and in the driver's file `live` (liveMachine): "on" only
 // when both say "on", "unset" when neither is lower; a value either lacks or holds wrong reads "off".
 function lowerSwitch(key, recorded, live) {
@@ -203,7 +215,8 @@ function lowerSwitch(key, recorded, live) {
 // file that sets none and that git tracks not, which may follow a team default of "on" or `solo`, lowered by the
 // driver's file of the main checkout's switches now (liveMachine), so one the machine turned off after the start reads
 // off within one wait read. A switch the row or the file lacks, as an older start row does, or holds any other value
-// for, reads "off", and so does every switch when the file is missing, unreadable, or stale (liveMachine).
+// for, reads "off", and so does every switch when the file is missing, unreadable, or stale (liveMachine), or while a
+// machine halt stands in the run's ledger (machineRevoked).
 function confinedMachine(at, rows, init) {
   const { session, env, home, now } = anchorOf();
   if (typeof session !== 'string' || typeof readers?.readMark !== 'function') return null;
@@ -215,7 +228,8 @@ function confinedMachine(at, rows, init) {
   }
   const recorded = confinedStart(at, rows, init, mark)?.machine;
   if (!recorded || typeof recorded !== 'object' || !SWITCH_VALUES.includes(recorded.autoMerge)) return null;
-  const live = liveMachine(at, typeof now === 'number' ? now : Date.now());
+  const readAt = typeof now === 'number' ? now : Date.now();
+  const live = machineRevoked(rows) ? null : liveMachine(at, readAt);
   const switches = Object.fromEntries(RECORDED_SWITCHES.map((key) => [key, lowerSwitch(key, recorded, live)]));
   return { ...switches, ...(typeof recorded.feedbackAuto === 'boolean' ? { feedbackAuto: recorded.feedbackAuto } : {}) };
 }

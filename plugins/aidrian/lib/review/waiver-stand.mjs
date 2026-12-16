@@ -192,7 +192,7 @@ export function asLanded(state) {
 // `seams` readGate's.
 export function offerWaiver(result, project, config, seams = {}) {
   const local = project.localUnattendedWaiver;
-  const notIn = `this machine has not opted in (github.unattendedWaiver in ${project.paths.local})`;
+  const notIn = `this machine has not opted in (github.unattendedWaiver in ${project.switchFile ?? project.paths.local})`;
   if (local !== 'on' && local !== 'unset') return { may: false, why: notIn };
   if (local === 'unset' && !localRefSolo(project)) return { may: false, why: notIn };
   let gate;

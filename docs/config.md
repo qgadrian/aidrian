@@ -591,6 +591,8 @@ follows the team's [`solo`](#solo):
 The team value is read from GitHub, never from the working copy, so a pull request cannot turn it on.
 The machine switch reads off when git tracks the local file or the file has any error, even with `enabled: true`,
 read from a task worktree too: there the main checkout's file gets every check, whatever the worktree's own copy holds.
+A project run's confined issue session, which its sandbox denies the main checkout, reads the switch its start row
+recorded from that file ([Project run](#project-run)), so a machine that opts in there needs no other step.
 A subagent may not write it ([the config guard](hooks.md#agent-gates)).
 `aidrian check` warns when the machine switch is on and the team's is not.
 Set [`requires.aidrian`](#plugin-version) to the release that ships the key: an older plugin rejects it.
@@ -2661,14 +2663,21 @@ For the issue's own session, whose unattended mark names the run and the issue, 
 main checkout, named in the ledger's init row, as its own: the machine's switches and decisions come from that
 checkout's `.aidrian.local.json`, never the clone's. Any other reader, and a clone whose link cannot be read or whose
 state folder the project does not name, reads every switch off. A confined session's sandbox denies it the main
-checkout, so its own commands, such as `aidrian pr auto-merge` and `stop-action`, cannot read that link: for them the
-auto-merge switch is the one the start row records as `machine.autoMerge`, which the driver reads in the main checkout
-as `aidrian pr auto-merge` reads it there, `unset` only for a local file git does not track, which then follows a team
-default of `"on"`.
+checkout, so its own commands, such as `aidrian pr auto-merge`, `stop-action`, `aidrian pr waive`, and the review
+step, cannot read that link: for them each machine switch the session reads is the one the start row records under
+`machine`, as the driver reads it in the main checkout: `autoMerge` ([`github.autoMerge`](#auto-merge)),
+`unattendedWaiver` ([`github.unattendedWaiver`](#unattended-waiver)), `unattendedSignoff`, and `reviewApprovals`.
+Each is `on`, `off`, or `unset`, and `unset` only for a local file git does not track, which then follows a team
+default of `"on"` or the team's [`solo`](#solo), read from the base branch as anywhere; a tracked file records `off`.
+`handoff.background` is not recorded and reads off there, since a confined issue session starts no continuation
+([handoff](handoff.md#the-background-route)). A start row from an older plugin, which records only `autoMerge`, and
+any other value, read the missing switch off.
 The start row records the main checkout's `review.productFeedback.auto` as `machine.feedbackAuto` when it sets one, which those commands read the same way.
 It holds only while the main checkout is denied to the reading process and the session's own mark
-names the run, the issue, the main checkout, and the clone as the folder its start began in; every other switch still
-reads off there. The merge guard, a hook outside the sandbox, still reads the main checkout's own switch at the merge,
+names the run, the issue, the main checkout, and the clone as the folder its start began in; every other reader still
+reads every switch off there. The session cannot write the ledger, so it cannot turn a switch on for itself.
+A refusal there names the main checkout's file as the start row recorded it, never the clone's own.
+The merge guard, a hook outside the sandbox, still reads the main checkout's own switch at the merge,
 so a switch turned off after the start stops the merge.
 Under those same checks, `aidrian pr auto-merge` takes the repository the session works in, and the issue and team keys
 its closing words are held to, from the run's ledger beside the clone, which the session cannot write, so its answer is

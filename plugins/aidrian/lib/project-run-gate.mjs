@@ -60,6 +60,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
+import { RECORDED_SWITCHES } from './attempt-clone.mjs';
 import { baseBranchTip, machineSwitch } from './config.mjs';
 import { DEFAULTS } from './config-defaults.mjs';
 import { maskSecrets } from './clean-text.mjs';
@@ -269,6 +270,18 @@ function bothAlike(one, other) {
   const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
   if (!isObject(one) || !isObject(other)) return {};
   return Object.fromEntries(Object.entries(one).filter(([name, server]) => Object.hasOwn(other, name) && JSON.stringify(server) === JSON.stringify(other[name])));
+}
+
+// The machine switches a start row records for the attempt's session (attempt-clone.mjs confinedMachine), as `project`,
+// the main checkout, reads them: { autoMerge, unattendedWaiver, unattendedSignoff, reviewApprovals, feedbackAuto? }, each
+// switch from the project's `local<Switch>` field. An unset switch is "unset" only when git tracks no local file there
+// (mayFollowTeamDefault, asked once, and only for an unset one), else "off", as the main checkout's own reads take it.
+export function recordedMachine(project) {
+  let follow;
+  const recorded = (value) => (value === 'unset' && !(follow ??= mayFollowTeamDefault(project)) ? 'off' : value);
+  const machine = Object.fromEntries(RECORDED_SWITCHES.map((key) => [key, recorded(project[`local${key[0].toUpperCase()}${key.slice(1)}`])]));
+  const feedbackAuto = project.localFeedbackAuto;
+  return { ...machine, ...(typeof feedbackAuto === 'boolean' ? { feedbackAuto } : {}) };
 }
 
 // Why `project` may not start a session for the run on this machine, or null: its `handoff.background` switch is off,
@@ -1013,12 +1026,13 @@ function launchStart(context, place) {
   // offered, and the commit, which a later offer reads (project-kept.mjs keptCandidate). A recorded decision that stood
   // is in the row for the audit alone: nothing reads it back.
   const overlaid = overlay ? { overlay, policyFiles: (policyFiles ?? []).filter((each) => typeof each === 'string').slice(0, 20), ...(startLoaded ? { startLoaded } : {}), ...(indexFiles?.length ? { indexFiles } : {}) } : {};
-  // `machine`: this machine's auto-merge switch as the main checkout reads it, which a confined session, denied that
-  // checkout, reads in its place (attempt-clone.mjs confinedMachine): "unset" only for an untracked local file. With it,
-  // the machine's own review.productFeedback.auto when it sets one, so the feedback check there honours its opt-out.
-  const local = context.project.localAutoMerge;
-  const feedbackAuto = context.project.localFeedbackAuto;
-  const machine = { autoMerge: local === 'unset' && !mayFollowTeamDefault(context.project) ? 'off' : local, ...(typeof feedbackAuto === 'boolean' ? { feedbackAuto } : {}) };
+  // `machine`: this machine's switches the issue's session reads, as the main checkout reads them, which a confined
+  // session, denied that checkout, reads in their place (attempt-clone.mjs confinedMachine): auto-merge, the unattended
+  // waiver, the unattended sign-off, and review approvals, each "unset" only for an untracked local file, so an unset one
+  // there may follow the team's default or `solo` as it does in the main checkout. `handoff.background` is not recorded:
+  // a confined session starts no continuation (handoff.md). With them, the machine's own review.productFeedback.auto
+  // when it sets one, so the feedback check there honours its opt-out.
+  const machine = recordedMachine(context.project);
   const base = { event: 'start', key, attempt, session, name, cwd, branch, issueHours: policy.issueHours, machine, ...(drop ? { drop } : {}), ...(pushUrl ? { pushUrl } : {}), ...(head ? { head } : {}), ...(kept?.took ? { took: kept.took } : {}), ...overlaid, ...(decision?.sha256 ? { decision: decision.sha256 } : {}) };
   let proof = null;
   // Why the write-ahead row was refused under the ledger's lock, when the order or the cap moved since the start read it.

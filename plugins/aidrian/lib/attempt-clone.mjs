@@ -20,10 +20,10 @@
 // git would read another config; lib/git.mjs runGit asks it before every git call of the plugin in a clone
 // (cloneGitProblem), and so does every other git call of the plugin there (lib/config-committed.mjs).
 // A confined session's sandbox denies it the main checkout, so from inside it the link cannot be read and the clone reads
-// every switch off. Its auto-merge switch alone comes from the start row then: the switch the driver read in the main
-// checkout when it started the attempt, outside the sandbox (project-run-gate.mjs launchStart), which the clone carries
-// as `machine` (confinedMachine) only while this process is denied the main checkout and the session's own mark, which
-// the gate filed, names the run, the issue, that main checkout, and this very work folder as the one it started in. A
+// every switch off. Its session's machine switches (RECORDED_SWITCHES) come from the start row then: the switches the
+// driver read in the main checkout when it started the attempt, outside the sandbox (project-run-gate.mjs
+// recordedMachine), which the clone carries as `machine` (confinedMachine) only while this process is denied the main
+// checkout and the session's own mark, which the gate filed, names the run, the issue, that main checkout, and this very work folder as the one it started in. A
 // hook, which runs outside the sandbox, reads the link and the main checkout's own file as before. What else such a
 // session's own command would look up from that checkout, the run its issue belongs to, it takes from the same ledger
 // under the same checks (confinedRun).
@@ -141,9 +141,17 @@ function linkOf(at) {
   return { ...at, unlinked: true, ...(machine ? { machine } : {}) };
 }
 
-// The machine facts the start row of the attempt `at` recorded, { autoMerge, feedbackAuto? }, for the anchored session,
-// when the sandbox denies it the main checkout (confinedStart), or null. `autoMerge` is "on", "off", or "unset" for a
-// local file that sets none and that git tracks not, which may follow a team default of "on".
+// The machine switches a start row records for the issue's session, as the main checkout reads them: what its own
+// commands and review step read there. `handoff.background` is none of them, since a confined session starts no
+// continuation (handoff.md), so it reads off in the clone.
+export const RECORDED_SWITCHES = Object.freeze(['autoMerge', 'unattendedWaiver', 'unattendedSignoff', 'reviewApprovals']);
+const SWITCH_VALUES = Object.freeze(['on', 'off', 'unset']);
+
+// The machine facts the start row of the attempt `at` recorded, { autoMerge, unattendedWaiver, unattendedSignoff,
+// reviewApprovals, feedbackAuto? }, for the anchored session, when the sandbox denies it the main checkout
+// (confinedStart), or null when the row records no valid `autoMerge`. Each switch is "on", "off", or "unset" for a local
+// file that sets none and that git tracks not, which may follow a team default of "on" or `solo`; a switch the row
+// lacks, as an older start row does, or holds any other value for, reads "off".
 function confinedMachine(at, rows, init) {
   const { session, env, home } = anchorOf();
   if (typeof session !== 'string' || typeof readers?.readMark !== 'function') return null;
@@ -153,9 +161,10 @@ function confinedMachine(at, rows, init) {
   } catch {
     return null;
   }
-  const { autoMerge, feedbackAuto } = confinedStart(at, rows, init, mark)?.machine ?? {};
-  if (!['on', 'off', 'unset'].includes(autoMerge)) return null;
-  return { autoMerge, ...(typeof feedbackAuto === 'boolean' ? { feedbackAuto } : {}) };
+  const recorded = confinedStart(at, rows, init, mark)?.machine;
+  if (!recorded || typeof recorded !== 'object' || !SWITCH_VALUES.includes(recorded.autoMerge)) return null;
+  const switches = Object.fromEntries(RECORDED_SWITCHES.map((key) => [key, SWITCH_VALUES.includes(recorded[key]) ? recorded[key] : 'off']));
+  return { ...switches, ...(typeof recorded.feedbackAuto === 'boolean' ? { feedbackAuto: recorded.feedbackAuto } : {}) };
 }
 
 // The start row of the attempt `at` for the session whose unattended mark is `mark`, when the sandbox denies this

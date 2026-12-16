@@ -393,7 +393,7 @@ export function budgetedForge(make, deadline, now = Date.now) {
 // is taken as it is, and then nothing is read from the forge here.
 export function waiverGate({ project, forge, repo, host, base, prefix, localSolo = null, memo = null, policies = null }) {
   const local = project.localUnattendedWaiver;
-  const notIn = { on: false, reason: 'local', refusing: [], why: `this machine has not opted in (github.unattendedWaiver in ${project.paths.local})` };
+  const notIn = { on: false, reason: 'local', refusing: [], why: `this machine has not opted in (github.unattendedWaiver in ${project.switchFile ?? project.paths.local})` };
   if (local !== 'on' && local !== 'unset') return notIn;
   if (!repo || !host || !base || prefix === null) return { on: false, reason: 'unread', refusing: [], why: 'the pull request\'s repository, host, base, or the project\'s folder could not be read' };
   if (!policies) {
@@ -589,7 +589,7 @@ export async function runWaive(args, project, config, deps = {}) {
   const opts = parseWaive(args);
   if (opts.gate) return (await import('./waiver-stand.mjs')).runWaiveGate(opts, project, { config, ...(deps.forge ? { forge: deps.forge } : {}), ...(deps.gate ?? {}) });
   const machine = project.localUnattendedWaiver;
-  const switchOff = () => new Error(`this machine's github.unattendedWaiver is not on in ${project.paths.local}, so the merge guard would not take a waive verdict; --verdict refuse is still recorded`);
+  const switchOff = () => new Error(`this machine's github.unattendedWaiver is not on in ${project.switchFile ?? project.paths.local}, so the merge guard would not take a waive verdict; --verdict refuse is still recorded`);
   if (opts.verdict === 'waive' && machine !== 'on' && machine !== 'unset') throw switchOff();
   const forge = deps.forge ?? forgeFor(project.root);
   const repo = deps.repo ?? forgeRepo(opts.pr, forge);

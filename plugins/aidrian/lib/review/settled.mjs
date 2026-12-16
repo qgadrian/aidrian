@@ -3,14 +3,13 @@
 // lib/review/dispatch.mjs), the prompt states the rule (settledBrief), runExec holds each answer to it (splitRuled) and
 // hands back the carried rulings it was offered (offeredCarried), and the summary comment lists what was waived (ruledLines). settledMatch in findings.mjs is the one test all of them apply.
 // A residual on its own is the author's word and waives only a low repeat; one that names a finding a reviewer raised on
-// the record (anchoredResiduals), at PRIOR_CAP or lower, and that the table lets stand on its reviewer's axes when it
-// carries them, settles up to that finding's severity, in that finding's file.
+// the record (anchoredResiduals), at PRIOR_CAP or lower, settles up to that finding's severity, in that finding's file.
 // docs/review.md#reviewers describes it.
 
 import { isObject } from '../fs.mjs';
 import { residualItems } from '../decisions.mjs';
 import { LIST_ITEM } from '../markdown-sections.mjs';
-import { ACCEPTABLE_DISPOSITIONS, axesAllow, blocks, BODY_ACCEPTED, bodyAcceptable, FINDING_STATES, isFindingId, noHigher, PRIOR_CAP, ratingOf, RESIDUAL_CAP, settledMatch, severityOf } from './findings.mjs';
+import { ACCEPTABLE_DISPOSITIONS, blocks, BODY_ACCEPTED, bodyAcceptable, FINDING_STATES, isFindingId, noHigher, PRIOR_CAP, RESIDUAL_CAP, settledMatch, severityOf } from './findings.mjs';
 // A call-time cycle (state.mjs imports ruledLines): neither module reads the other's bindings while it loads.
 import { clip } from './state.mjs';
 
@@ -118,7 +117,7 @@ export function settledBrief(settled) {
 // whichever name the reviewer copied, and keeps the residual's text as `residual`. A value that names nothing settled,
 // or fails the file or severity test, cannot wave a finding through: it stays new, noted. So does one `stands` refuses on
 // its own current rating (findings.mjs repeatStands, which the review step passes): a repeat rated so the table says to
-// fix it, or marked security, is judged as the new finding it is. A ruling keeps the repeat's rating (ratingOf).
+// fix it, or marked security, is judged as the new finding it is.
 export function splitRuled(findings, settled, stands = () => true) {
   const out = { findings: [], ruled: [], notes: [] };
   for (const { already_ruled: raw, ...finding } of findings) {
@@ -134,7 +133,7 @@ export function splitRuled(findings, settled, stands = () => true) {
       const from = capped && !entry.residual ? 'prior' : 'residual';
       out.ruled.push({
         // The reviewer's security flag stays with the repeat, so recordFindings marks it whatever settled it.
-        title, file, line, severity, ...ratingOf(finding), ...(security === true ? { security: true } : {}), already_ruled: entry.raised ?? entry.title, from,
+        title, file, line, severity, ...(security === true ? { security: true } : {}), already_ruled: entry.raised ?? entry.title, from,
         ...(capped ? { settled_severity: entry.severity } : {}), ...(entry.settled_by ? { settled_by: entry.settled_by } : {}), ...(entry.accepted_by ? { accepted_by: entry.accepted_by } : {}), ...(entry.residual ? { residual: entry.residual } : {}),
       });
       continue;
@@ -359,9 +358,7 @@ function endedContext(state, anchored) {
 // entry of its title and file, as a listing does, so its severity governs: an earlier round's more severe entry raises no
 // cap on the line, whether the less severe finding sits on the line already or only as a ruling.
 // A raised finding above PRIOR_CAP anchors nothing:
-// the author's word never waives a repeat of it past RESIDUAL_CAP. Nor does one that carries its reviewer's own
-// likelihood and affects unless the disposition table, read at the record's round, closes it on them (findings.mjs
-// axesAllow): a finding the table says to fix is fixed, whatever the body says. One without them anchors as before. Only a finding with a `state` can end it, fixed or
+// the author's word never waives a repeat of it past RESIDUAL_CAP. Only a finding with a `state` can end it, fixed or
 // blocking, and only while it is listed: a reviewer cannot print one (cleanOutput keeps no such key), and the state the
 // late-round rule sets is accepted, which neither is fixed nor blocks, so a reviewer's finding is the anchor, never a
 // reopening of itself. A line's file scope reads every raised finding first (namedBy); only then does a finding above
@@ -374,8 +371,7 @@ function anchoredResiduals(state, listed, residuals) {
   const findings = listed.map(({ finding }) => finding);
   const ended = new Set(findings.filter((finding) => FINDING_STATES.includes(finding.state) && (finding.state === 'fixed' || blocks(finding))).map(where));
   const raised = raisedOf(state, listed);
-  const round = Array.isArray(state?.rounds) ? state.rounds.length : undefined;
-  const anchors = (each) => noHigher(each.severity, PRIOR_CAP) && !ended.has(where(each)) && axesAllow(each, round);
+  const anchors = (each) => noHigher(each.severity, PRIOR_CAP) && !ended.has(where(each));
   return residuals.flatMap((text) => namedBy(text, raised).filter(anchors).map(({ title, file, line, severity }) => ({
     title: trim(title), file: trim(file), ...(line ? { line } : {}), severity: severityOf(severity), state: 'accepted', already_ruled: trim(title), carried: true, residual: text,
   })));
@@ -393,7 +389,7 @@ export function raisedOf(state, listed = listedOf(state)) {
   const present = new Set(findings.map(where));
   const kept = Object.values(state?.passes ?? {}).flatMap(rulingsOf)
     .filter((each) => isObject(each) && (trim(each.residual) || each.from === 'prior'))
-    .map((each) => ({ title: each.already_ruled, file: each.file, line: each.line, severity: severityOf(each.settled_severity) ?? each.severity, ...ratingOf(each) }))
+    .map(({ already_ruled: title, file, line, severity, settled_severity: cap }) => ({ title, file, line, severity: severityOf(cap) ?? severity }))
     .filter((each) => !present.has(where(each)));
   const shadowed = new Set([...present, ...kept.map(where)]);
   const rounds = (Array.isArray(state?.rounds) ? state.rounds : []).flatMap((round) => (Array.isArray(round?.findings) ? round.findings : []))

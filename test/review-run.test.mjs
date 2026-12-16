@@ -303,13 +303,21 @@ test('from round N, an exec reviewer\'s low finding is an accepted residual the 
   assert.deepEqual([pass.open, pass.findings, pass.list[0].state, pass.list[0].disposition], [0, 1, 'accepted', 'accepted_residual']);
 });
 
-test('a late-round residual records the disposition the table gives it', async (t) => {
+test('a late-round residual records the disposition the table gives it, and so does a medium the table accepts on its reviewer\'s axes', async (t) => {
   const table = { ...loadTable(), lateRoundFrom: 1, lateRound: { severities: ['low'], disposition: 'acceptable_as_is' } };
-  const r = repo(t, { change: (write) => write('src/app.js', 'export const app = 2;\n') });
-  const result = await r.step({ exec: async () => found({ ...finding, severity: 'low' }), dispositionTable: table });
-  assert.deepEqual([result.status, result.residuals?.length], ['received', 1]);
-  const [kept] = readLocalState(r.project, 7).passes['engine:codex-local'].list;
+  const r = repo(t, { change: (write) => write('src/app.js', `export const app = 2;\n${'// pad\n'.repeat(20)}`) });
+  const contrived = { ...finding, title: 'cache key collides', severity: 'medium', likelihood: 'contrived', affects: 'users', cost: 'bounded' };
+  // The table never accepts a security-marked finding; the late-round rule takes a late low whatever its mark, as on main.
+  const flaggedLow = { ...finding, line: 15, title: 'token logged at debug level', severity: 'low', security: true };
+  const flaggedMedium = { ...contrived, line: 15, title: 'session id in a log line', security: true };
+  const result = await r.step({ exec: async () => found({ ...finding, severity: 'low' }, contrived, flaggedLow, flaggedMedium), dispositionTable: table });
+  assert.deepEqual([result.status, result.open?.[0]?.open, result.residuals?.length], ['fix_required', 1, 3]);
+  const pass = readLocalState(r.project, 7).passes['engine:codex-local'];
+  const [kept, axes, low, medium] = pass.list;
   assert.deepEqual([kept.disposition, kept.state, kept.accepted_by], ['acceptable_as_is', 'accepted', 'late-round']);
+  assert.deepEqual([axes.disposition, axes.state, axes.accepted_by, axes.likelihood, axes.affects, axes.cost], ['accepted_residual', 'accepted', 'table', 'contrived', 'users', 'bounded']);
+  assert.deepEqual([low.state, low.accepted_by, low.security], ['accepted', 'late-round', true], 'a security-marked late low: accepted, as on main');
+  assert.deepEqual([medium.state ?? null, medium.accepted_by ?? null, pass.open], [null, null, 1], 'a security-marked contrived medium blocks whatever its axes');
 });
 
 test('a finding a project exec reviewer prints is judged by the table, never by the state, disposition, or acceptance it prints', async (t) => {

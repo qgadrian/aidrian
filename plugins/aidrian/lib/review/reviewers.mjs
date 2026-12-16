@@ -13,6 +13,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
+import { loadTable } from '../finding-disposition.mjs';
 import { isObject } from '../fs.mjs';
 import { showPrefix } from '../git.mjs';
 import { REVIEW_SUMMARY_CARD_MARKER } from './bot-card.mjs';
@@ -20,9 +21,15 @@ import { flagged } from './findings.mjs';
 import { RECEIPT_MARKER, REQUEST_COMMENT, REQUEST_TEXT } from './request-text.mjs';
 import { offeredCarried, settledBrief, settledEntries, splitRuled } from './settled.mjs';
 
+// The disposition table's words for the three axes a reviewer rates a finding on besides its severity, each the table's
+// own list (finding-disposition.json), so the schema, cleanOutput, and the prompt can never drift from what it decides.
+const TABLE = loadTable();
+export const AXES = Object.freeze({ likelihood: TABLE.likelihoods, affects: TABLE.affects, cost: TABLE.costs });
+
 // The schema Codex is held to strictly, with --output-schema. A project's exec reviewer prints the same shape, and
-// cleanOutput lets it leave out a finding's `id`, `already_ruled`, `security`, and `body`, and keeps no other key of it. A
-// `violated` verdict that lacks its `reason` or `evidence` is kept, and the step says the reason is missing.
+// cleanOutput lets it leave out a finding's `id`, `already_ruled`, `security`, `body`, `likelihood`, `affects`, and
+// `cost`, and keeps no other key of it. A `violated` verdict that lacks its `reason` or `evidence` is kept, and the step
+// says the reason is missing.
 export const FINDINGS_SCHEMA = Object.freeze({
   type: 'object',
   additionalProperties: false,
@@ -36,7 +43,7 @@ export const FINDINGS_SCHEMA = Object.freeze({
       items: {
         type: 'object',
         additionalProperties: false,
-        required: ['id', 'file', 'line', 'title', 'body', 'severity', 'already_ruled', 'security'],
+        required: ['id', 'file', 'line', 'title', 'body', 'severity', 'likelihood', 'affects', 'cost', 'already_ruled', 'security'],
         properties: {
           // Empty for a new finding, else the `id` of the priorFindings entry it reports again: the engine checks it
           // (findings.mjs recordFindings), so a reworded repeat keeps its id.
@@ -46,6 +53,11 @@ export const FINDINGS_SCHEMA = Object.freeze({
           title: { type: 'string' },
           body: { type: 'string' },
           severity: { type: 'string', enum: ['critical', 'high', 'medium', 'low'] },
+          // The reviewer's own rating of the worst realistic case (AXES_BRIEF), which the review step hands the
+          // disposition table (findings.mjs execReading).
+          likelihood: { type: 'string', enum: [...AXES.likelihood] },
+          affects: { type: 'string', enum: [...AXES.affects] },
+          cost: { type: 'string', enum: [...AXES.cost] },
           // Empty for a new finding, else the settled entry it repeats, verbatim (settledEntries).
           already_ruled: { type: 'string' },
           // Whether the finding is a security problem: a security finding's text and place stay off a pull request
@@ -176,7 +188,15 @@ export function cleanOutput(raw) {
     // A string recordFindings refuses is noted only when it reads like an id (findings.mjs idLike).
     if (finding.id !== undefined && typeof finding.id !== 'string') dropped.push(`findings[${i}].id is not a string: read as no id`);
     const returned = typeof finding.id === 'string' && finding.id !== '' ? { returned_id: finding.id } : {};
-    const kept = { file: finding.file, line: finding.line, title, ...(typeof finding.body === 'string' ? { body: finding.body } : {}), severity: finding.severity, ...(flagged(finding.security) ? { security: true } : {}), ...returned };
+    // An axis keeps only a word of the table's: any other value is left out and noted, never the finding, which then
+    // takes the path of a finding with no axes.
+    const axes = Object.fromEntries(Object.entries(AXES).flatMap(([key, words]) => {
+      if (finding[key] === undefined || finding[key] === null) return [];
+      if (words.includes(finding[key])) return [[key, finding[key]]];
+      dropped.push(`findings[${i}].${key} is not a word of the disposition table: left out`);
+      return [];
+    }));
+    const kept = { file: finding.file, line: finding.line, title, ...(typeof finding.body === 'string' ? { body: finding.body } : {}), severity: finding.severity, ...axes, ...(flagged(finding.security) ? { security: true } : {}), ...returned };
     if (typeof finding.already_ruled === 'string') return [{ ...kept, already_ruled: finding.already_ruled }];
     // A bad `already_ruled` never loses the finding: it is read as a new one.
     if (finding.already_ruled !== undefined) dropped.push(`findings[${i}].already_ruled is not a string: kept as a new finding`);
@@ -193,6 +213,11 @@ export function cleanOutput(raw) {
   const strings = (list) => (Array.isArray(list) ? list.filter((each) => typeof each === 'string').slice(0, 50) : []);
   return { findings, verdicts, contracts: strings(raw.contracts), cross_notes: strings(raw.cross_notes), dropped, valid: true };
 }
+
+// How a model reviewer rates a finding besides its severity: the three axes the disposition table reads, each word with
+// the table's own definition, so the prompt says what the table means by it.
+const defined = (words) => words.map((word) => `${word} (${TABLE.definitions[word]})`).join('; ');
+export const AXES_BRIEF = `Rate every finding on three more axes besides \`severity\`, for the worst realistic case. \`likelihood\`: ${defined(AXES.likelihood)}. \`affects\`, the audience hit worst: ${defined(AXES.affects)}. \`cost\` of the fix: ${defined(AXES.cost)}. Rate honestly: never lower a rating to let a finding pass, or raise one to make it block.`;
 
 // How a reviewer names a finding it reports again: by the id of its priorFindings entry, so the review keeps one id for
 // one problem, however the reviewer words it the second time.
@@ -326,6 +351,7 @@ export function reviewPrompt(input, prefix = '') {
     'Look for correctness bugs, regressions, edge cases, security, data consistency, error handling, and missing tests.',
     'When you find a mistake, search the whole change for every copy and list each in that finding. Finish the whole review before answering.',
     'Set `security` to true on a finding that is a security problem, such as a leak, an injection, or a broken access check, and to false on every other finding.',
+    AXES_BRIEF,
     ID_BRIEF,
     settledBrief(settledEntries(input)),
     input.checklist ? 'Also review the change against the project\'s checklist, `checklist` in the input, its `path` and `text`.' : '',
@@ -347,8 +373,9 @@ const lastLine = (text) => text.trim().split('\n').filter(Boolean).at(-1) ?? '';
 // Runs one exec reviewer on one pass: resolves to { status: 'done', findings, ruled, carried, verdicts, dropped } or
 // { status: 'failed' | 'quota' | 'timed_out', reason }, `carried` the carried rulings the input offered (offeredCarried).
 // A project's command builds its own prompt, so its input carries unreleasedBrief's text as `brief`.
-// `env` must already be clean (run.mjs isolates it).
-export async function runExec(reviewer, input, { root, env, spawnImpl = spawn }) {
+// `env` must already be clean (run.mjs isolates it). `stands` says whether a repeat of a settled finding may count as
+// ruled on its own rating (splitRuled); the review step passes findings.mjs repeatStands for its round and pass.
+export async function runExec(reviewer, input, { root, env, spawnImpl = spawn, stands }) {
   const timeoutSec = reviewer.timeoutSec ?? 600;
   const brief = unreleasedBrief(input);
   const result = reviewer.builtIn === 'codex'
@@ -357,7 +384,7 @@ export async function runExec(reviewer, input, { root, env, spawnImpl = spawn })
   if (result.status !== 'done') return result;
   const clean = cleanOutput(result.raw);
   if (!clean.valid) return { status: 'failed', reason: clean.dropped[0] };
-  const split = splitRuled(clean.findings, settledEntries(input));
+  const split = splitRuled(clean.findings, settledEntries(input), stands);
   return { status: 'done', findings: split.findings, ruled: split.ruled, carried: offeredCarried(input), verdicts: clean.verdicts, contracts: clean.contracts, cross_notes: clean.cross_notes, dropped: [...clean.dropped, ...split.notes] };
 }
 

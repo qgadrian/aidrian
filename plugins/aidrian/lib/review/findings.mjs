@@ -8,7 +8,7 @@
 import { randomBytes } from 'node:crypto';
 
 import { isObject } from '../fs.mjs';
-import { decideDisposition, loadTable } from '../finding-disposition.mjs';
+import { decideDisposition, lateRoundResidual, loadTable } from '../finding-disposition.mjs';
 
 export const FINDING_STATES = Object.freeze(['open', 'fixed', 'accepted']);
 // The dispositions an accepted finding may close with. fix_now never closes until it is fixed, unless a residual line of
@@ -83,20 +83,74 @@ export function settledMatch(finding, value, settled) {
 // drops the line. A findings file or a reviewer's output never gives it.
 export const BODY_ACCEPTED = 'residual';
 
+// The `accepted_by` of an exec reviewer's finding the step accepted: from review round `lateRoundFrom`, a low one
+// (LATE_ACCEPTED), and, in any round, one the disposition table accepts on the reviewer's own axes (TABLE_ACCEPTED,
+// execReading). Only the step sets either: it strips the key from a reviewer's output first.
+export const LATE_ACCEPTED = 'late-round';
+export const TABLE_ACCEPTED = 'table';
+
+// Whether an acceptance short of a fix may close a finding: of a severity the table knows at PRIOR_CAP at most, and no
+// security finding, by its mark or by a critical or high severity.
+export const waivable = (finding) => isObject(finding) && severityOf(finding.severity) !== null && noHigher(finding.severity, PRIOR_CAP)
+  && !securitySeverity(finding.severity) && !flagged(finding.security);
+
 // Whether a finding is one a body's residual line may accept: recorded as accepted by its reviewer, rated fix_now by the
-// table, of a severity the table knows at PRIOR_CAP at most, and no security finding, by its mark or by a critical or
-// high severity. A finding with no axes yet (needs_axis) is classified first; a high, critical, or security one is fixed.
-export const bodyAcceptable = (finding) => isObject(finding) && finding.state === 'accepted' && finding.disposition === 'fix_now'
-  && severityOf(finding.severity) !== null && noHigher(finding.severity, PRIOR_CAP) && !securitySeverity(finding.severity) && !flagged(finding.security);
+// table, and waivable. A finding with no axes yet (needs_axis) is classified first; a high, critical, or security one is fixed.
+export const bodyAcceptable = (finding) => isObject(finding) && finding.state === 'accepted' && finding.disposition === 'fix_now' && waivable(finding);
+
+// The dispositions of the table that close an exec reviewer's finding on its own axes with no fix. drop_unless_cited is
+// not one: it is a low finding's, which blocks until the late-round rule takes it, as one with no axes does.
+const TABLE_ACCEPTS = new Set(['accepted_residual', 'acceptable_as_is']);
+
+// The disposition the table gives a finding on its reviewer's own likelihood, affects, and cost, read as a bot finding of
+// review round `round` when that is a round number, or null when the finding lacks likelihood or affects.
+export function tableReading(finding, round, table = loadTable()) {
+  if (!isObject(finding) || typeof finding.likelihood !== 'string' || typeof finding.affects !== 'string') return null;
+  const { severity, likelihood, affects, cost } = finding;
+  return decideDisposition({ severity, likelihood, affects, cost, source: 'bot', ...(Number.isInteger(round) && round >= 1 ? { round } : {}) }, table).disposition;
+}
+
+// Whether the table lets a finding stand without a fix on its reviewer's own axes: yes for one without them, which keeps
+// the rules it had before reviewers rated them, else only when tableReading closes it (repeatStands).
+export const axesAllow = (finding, round, table = loadTable()) => {
+  const disposition = tableReading(finding, round, table);
+  return disposition === null || TABLE_ACCEPTS.has(disposition);
+};
+
+// Whether an exec reviewer's repeat of a settled finding may count as ruled (settled.mjs splitRuled), on its own current
+// rating. Never one marked security or on a pass the plan holds to the security reviewer (`securityPass`), rated or not.
+// Else yes for one without likelihood and affects, which keeps the rules it had before reviewers rated findings, and
+// for a rated one only when the step would accept it afresh at review round `round` (execReading): waivable and closed
+// by the table on its axes. A repeat that fails stays a new finding, which then blocks.
+export const repeatStands = (finding, { round, table = loadTable(), securityPass = false } = {}) => !securityPass && !flagged(finding.security)
+  && (tableReading(finding, round, table) === null || (waivable(finding) && axesAllow(finding, round, table)));
+
+// One exec reviewer's finding as the review step records it at review round `round` (stages.mjs), from a copy with no
+// state, disposition, or accepted_by of the reviewer's. A low one from round `lateRoundFrom` is accepted by the
+// late-round rule, with or without axes, whatever its security mark, as on main. Any other is accepted by the table on its reviewer's own axes when it carries
+// likelihood and affects, the table closes it (TABLE_ACCEPTS), and it is waivable and on no pass the head's plan holds
+// to the security reviewer (`securityPass`): a high, critical, or security finding blocks whatever its axes. An accepted
+// finding is recorded `accepted` with the disposition and its `accepted_by`; every other is returned as it came, and blocks.
+export function execReading(finding, { round, table = loadTable(), securityPass = false } = {}) {
+  // Accepted residual: a late low already marked security, or on a security pass, is accepted here before its mark is
+  // read, as on main. Whether it should stay open is issue #808.
+  const late = lateRoundResidual({ severity: finding.severity, source: 'bot', round }, table);
+  if (late) return { ...finding, disposition: late.disposition, state: 'accepted', accepted_by: LATE_ACCEPTED };
+  if (securityPass || !waivable(finding)) return finding;
+  const disposition = tableReading(finding, round, table);
+  return TABLE_ACCEPTS.has(disposition) ? { ...finding, disposition, state: 'accepted', accepted_by: TABLE_ACCEPTED } : finding;
+}
 
 // Whether one classified finding still blocks its pass: open and not acceptable as-is, or accepted with a disposition
-// that cannot be accepted, unless the step found a residual line of the body that accepts it (BODY_ACCEPTED). One that
-// repeats a settled finding never does: `already_ruled` survives parseFindings only when it names an entry of the
-// settled list and the finding's own disposition can be accepted (ruling).
+// that cannot be accepted, unless the step found a residual line of the body that accepts it (BODY_ACCEPTED). One the
+// table accepted on its reviewer's axes (TABLE_ACCEPTED) blocks again once it is no longer waivable, such as one a
+// security twin marked since. One that repeats a settled finding never does: `already_ruled` survives parseFindings
+// only when it names an entry of the settled list and the finding's own disposition can be accepted (ruling).
 export function blocks(finding) {
   if (typeof finding.already_ruled === 'string' && finding.already_ruled.trim() !== '') return false;
   if (finding.state === 'fixed') return false;
   if (finding.accepted_by === BODY_ACCEPTED && bodyAcceptable(finding)) return false;
+  if (finding.accepted_by === TABLE_ACCEPTED && !waivable(finding)) return true;
   if (!ACCEPTABLE.has(finding.disposition)) return true;
   return finding.state === 'open' && finding.disposition !== 'acceptable_as_is';
 }
@@ -323,6 +377,25 @@ export function bodyAccepted(state) {
 export const bodyAcceptedHeld = (state) => bodyAccepted(state).find(heldForHuman) ?? null;
 export const heldForHuman = (finding) => severityOf(finding.severity) !== 'low' || !bodyAcceptable(finding);
 
+// Every finding above low that the table accepted on its reviewer's own axes (TABLE_ACCEPTED), once each, by the id it
+// holds or names: a pass's listing, and a repeat a pass ruled on one or carries the ruling of, by its own severity or the
+// one it settled at, a word the table does not know counting as above. An ended entry aside. The review passes on them,
+// and `aidrian pr auto-merge` and a judge's waiver at the round cap wait for the Human while one stands, as they would
+// for a finding above low still open at the cap.
+export function tableAcceptedHeld(state) {
+  const seen = new Set();
+  const above = (word) => word !== undefined && word !== null && severityOf(word) !== 'low';
+  return Object.values(isObject(state?.passes) ? state.passes : {}).filter(isObject)
+    .flatMap((result) => GROUPS.flatMap((key) => listOf(result[key])))
+    .filter((finding) => isObject(finding) && finding.accepted_by === TABLE_ACCEPTED && finding.ended !== true && (above(finding.severity) || above(finding.settled_severity)))
+    .filter((finding) => {
+      const key = [finding.ruled_id, finding.id].find(isFindingId) ?? placeKey({ title: finding.already_ruled ?? finding.title, file: finding.file });
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+}
+
 // Stores the security mark on every finding `state` holds that is marked, critical or high, or a twin of one, in every
 // list that holds it and in the index (K1). The mark only widens. Every write of the record runs it (state.mjs
 // writeLocalState, through recordFindings), so a twin this machine ties, after it adopts another machine's copy too,
@@ -542,13 +615,18 @@ export function normalizeFindings(state) {
 // keeps auto-merge and a judge's waiver held on every write outside a step, until the next step's acceptByBody takes it
 // off and the outcome is computed again. The count stays raised after the mark comes off, so a clean merge from the base
 // branch after such a write carries no `received` review (step.mjs): a pass with `open` above 0 refuses the carry.
+// So does a finding the table accepted (TABLE_ACCEPTED) that is no longer waivable, on any result that lists it: it
+// blocks again, and its mark stays. A late-round acceptance is not rechecked, as on main.
 function holdUnacceptable(state) {
-  const ended = (finding) => isObject(finding) && finding.accepted_by === BODY_ACCEPTED && !bodyAcceptable(finding);
+  const bodyEnded = (finding) => isObject(finding) && finding.accepted_by === BODY_ACCEPTED && !bodyAcceptable(finding);
+  const tableEnded = (finding) => isObject(finding) && finding.accepted_by === TABLE_ACCEPTED && !waivable(finding);
   for (const result of Object.values(isObject(state.passes) ? state.passes : {})) {
-    if (isObject(result) && result.itemized === true && listOf(result.list).some(ended)) result.open = result.list.filter(isObject).filter(blocks).length;
+    if (!isObject(result)) continue;
+    const list = listOf(result.list);
+    if ((result.itemized === true && list.some(bodyEnded)) || list.some(tableEnded)) result.open = list.filter(isObject).filter(blocks).length;
   }
   for (const entry of Object.values(indexOf(state))) {
-    if (ended(entry) && entry.state === 'accepted') entry.state = 'open';
+    if ((bodyEnded(entry) || tableEnded(entry)) && entry.state === 'accepted') entry.state = 'open';
   }
 }
 

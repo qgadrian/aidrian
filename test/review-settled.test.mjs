@@ -13,9 +13,10 @@ import { passInput } from '../plugins/aidrian/lib/review/dispatch.mjs';
 import { reviewPrompt, runExec } from '../plugins/aidrian/lib/review/reviewers.mjs';
 import { lateResiduals, recordPass, reviewStep } from '../plugins/aidrian/lib/review/run.mjs';
 import { reviewProblem } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
+import { capProblem } from '../plugins/aidrian/lib/review/waiver.mjs';
 import { bodyAccepts, contextFindings, heldWaiver as heldWaiverOf, MAX_RESIDUAL_CHARS, MAX_RESIDUALS, MAX_SETTLED, namedBy, offeredCarried, recordSettled, residualTexts, RULED_HEADING, ruledLines, settledBrief, settledEntries, splitRuled, withEndedWaivers } from '../plugins/aidrian/lib/review/settled.mjs';
 import { emptyState, readLocalState, summaryBody, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
-import { freshId, recordFindings } from '../plugins/aidrian/lib/review/findings.mjs';
+import { freshId, recordFindings, repeatStands } from '../plugins/aidrian/lib/review/findings.mjs';
 import { postedCopy } from '../plugins/aidrian/lib/review/publish.mjs';
 
 const body = (items, section = 'Accepted residuals') => `## Summary\n\nWhy.\n\n## ${section}\n\n${items.map((item) => `- ${item}`).join('\n')}\n\n## Tests\n\n- npm test\n`;
@@ -366,6 +367,9 @@ test('the review step: codex-local reads the body\'s residuals, its waived repea
   const printed = [
     { file: 'src/a.js', line: 1, title: 'Retry loop unbounded', body: 'b', severity: 'low', already_ruled: 'The retry loop has no cap' },
     { file: 'src/a.js', line: 2, title: 'Retry loop unbounded, worse', body: 'b', severity: 'medium', already_ruled: 'The retry loop has no cap' },
+    { file: 'src/a.js', line: 3, title: 'Retry loop unbounded, rated', body: 'b', severity: 'low', likelihood: 'routine', affects: 'users', cost: 'bounded', already_ruled: 'The retry loop has no cap' },
+    // A repeat marked security is never ruled, rated or not.
+    { file: 'src/a.js', line: 1, title: 'Retry loop logs the token', body: 'b', severity: 'low', security: true, already_ruled: 'The retry loop has no cap' },
   ];
   writeFileSync(script, `process.stdin.resume();process.stdin.on('end',()=>console.log(JSON.stringify({findings:${JSON.stringify(printed)},verdicts:[],contracts:[],cross_notes:[]})))`);
   const inputs = [];
@@ -378,9 +382,10 @@ test('the review step: codex-local reads the body\'s residuals, its waived repea
   assert.equal(result.status, 'fix_required', 'the medium repeat of a residual stays a new, blocking finding');
   assert.deepEqual(inputs[0].acceptedResiduals, ['The retry loop has no cap']);
   const record = readLocalState(r.project, 7).passes['engine:codex-local'];
-  assert.deepEqual([record.findings, record.open], [2, 1], 'the waived repeat counts among the findings, never as open');
-  assert.deepEqual(record.list.map((each) => each.title), ['Retry loop unbounded, worse']);
-  assert.deepEqual(record.ruled.map(bare), [{ title: 'Retry loop unbounded', file: 'src/a.js', line: 1, severity: 'low', already_ruled: 'The retry loop has no cap', from: 'residual' }]);
+  assert.deepEqual([record.findings, record.open], [4, 3], 'the waived repeat counts among the findings, never as open');
+  assert.deepEqual(record.list.map((each) => each.title), ['Retry loop unbounded, worse', 'Retry loop unbounded, rated', 'Retry loop logs the token'], 'a repeat the table says to fix on its own rating, or marked security, stays new');
+  assert.ok(record.dropped.some((note) => /Retry loop unbounded, rated" names a settled finding, but its own rating does not let it stand/u.test(note)));
+  assert.deepEqual(record.ruled.map(bare), [{ title: 'Retry loop unbounded', file: 'src/a.js', line: 1, severity: 'low', already_ruled: 'The retry loop has no cap', from: 'residual' }], 'an unrated security repeat is not ruled');
   assert.ok(record.dropped.some((note) => /Retry loop unbounded, worse" names an accepted residual, which settles only a low finding/u.test(note)));
   const summary = r.comments.at(-1).body;
   assert.ok(summary.includes(RULED_HEADING) && summary.includes('1 waived as already ruled') && summary.includes('`Retry loop unbounded` (`src/a.js`'), 'the summary comment names the waived count and title');
@@ -1253,6 +1258,38 @@ test('any ruling on a prior finding governs over a round entry, in ruled or carr
   assert.deepEqual(severities({ ruled: [{ ...ruling, settled_severity: undefined }] }), ['low'], 'with no cap on record, the ruling\'s own severity');
   assert.deepEqual(severities({ ruled: [{ ...ruling, from: 'residual' }] }), ['medium'], 'a ruling on a residual with no text is no anchor');
   assert.deepEqual(severities({ ruled: [null, 'x'], carried: 'x' }), ['medium'], 'malformed entries read as nothing');
+});
+
+test('a repeat that carries its reviewer\'s axes counts as ruled only when its own rating would let the step accept it now', () => {
+  const prior = [{ title: 'Cache key collides', file: 'a.js', severity: 'medium', accepted_by: 'table' }];
+  const repeat = (over) => ({ title: 'Cache key collision', file: 'a.js', line: 4, severity: 'medium', likelihood: 'contrived', affects: 'users', cost: 'bounded', already_ruled: 'Cache key collides', ...over });
+  const stands = (more = {}) => (finding) => repeatStands(finding, { round: 2, ...more });
+  const ruled = splitRuled([repeat()], prior, stands());
+  assert.deepEqual([ruled.findings, ruled.ruled.map((each) => each.accepted_by)], [[], ['table']], 'still contrived: ruled');
+  for (const [label, over, more] of [['now routine for users', { likelihood: 'routine' }], ['now marked security', { security: true }], ['on a security pass', {}, { securityPass: true }]]) {
+    const split = splitRuled([repeat(over)], prior, stands(more));
+    assert.deepEqual([split.ruled, split.findings.map((each) => each.title)], [[], ['Cache key collision']], `${label}: a new finding`);
+    assert.match(split.notes[0], /names a settled finding, but its own rating does not let it stand: kept as a new finding/u, label);
+  }
+  const { likelihood: _l, affects: _a, cost: _c, ...unrated } = repeat();
+  assert.equal(splitRuled([unrated], prior, stands()).ruled.length, 1, 'a repeat with no axes keeps main\'s rules');
+  assert.equal(splitRuled([unrated], prior, stands({ securityPass: true })).ruled.length, 0, 'but not on a security pass');
+  assert.equal(splitRuled([{ ...unrated, security: true }], prior, stands()).ruled.length, 0, 'nor marked security');
+});
+
+test('a finding the table accepted on its reviewer\'s axes is a residual row, and keeps auto-merge waiting for the Human above low', () => {
+  const HEAD = 'a'.repeat(40);
+  const accepted = { id: 'R1-1', mint: '00000001', title: 'Cache key collides', file: 'a.js', line: 4, severity: 'medium', likelihood: 'contrived', affects: 'users', state: 'accepted', disposition: 'accepted_residual', accepted_by: 'table' };
+  const record = (list, more = {}) => ({ ...emptyState(7, 'o/r'), passes: { 'engine:codex-local': { head: HEAD, list, ...more } }, outcome: { status: 'received', head: HEAD } });
+  assert.deepEqual(lateResiduals([{ id: 'p' }], () => ({ list: [accepted] })), [{ pass: 'p', id: 'R1-1', title: 'Cache key collides', file: 'a.js', line: 4, severity: 'medium' }]);
+  assert.deepEqual(lateResiduals([{ id: 'p' }], () => ({ list: [{ ...accepted, security: true }] })), [], 'one that blocks again is no row');
+  assert.deepEqual(lateResiduals([{ id: 'p' }], () => ({ list: [{ ...accepted, disposition: 'acceptable_as_is' }] })), [], 'acceptable as-is needs no line');
+  assert.match(reviewProblem(record([accepted]), HEAD) ?? '', /the disposition table accepted finding R1-1 as a residual on its reviewer's axes, above low severity, so the merge waits for the Human/u);
+  const repeat = { title: 'Collision on the cache key', file: 'a.js', line: 5, severity: 'medium', already_ruled: 'Cache key collides', from: 'prior', settled_severity: 'medium', accepted_by: 'table', ruled_id: 'R1-1' };
+  assert.match(reviewProblem(record([], { ruled: [repeat] }), HEAD) ?? '', /finding R1-1/u, 'a repeat ruled on it holds as well');
+  assert.equal(reviewProblem(record([], { carried: [{ ...repeat, ended: true }] }), HEAD), null, 'an ended entry holds nothing');
+  assert.equal(reviewProblem(record([{ ...accepted, severity: 'low' }]), HEAD), null, 'a low one lets it through');
+  assert.match(capProblem(record([accepted]), HEAD) ?? '', /the disposition table accepted a finding above low severity on its reviewer's axes, and only the Human lets that merge/u, 'no judge\'s waiver at the round cap stands');
 });
 
 test('a late-round residual two arrays or two passes hold is one row per title and file, named for the first pass holding it', () => {

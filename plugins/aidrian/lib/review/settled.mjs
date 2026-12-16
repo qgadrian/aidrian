@@ -115,11 +115,18 @@ export function settledBrief(settled) {
 // as `settled_severity`, the cap a carried ruling keeps (recordSettled), the pass that accepted it as `settled_by` when
 // known, and the entry's `accepted_by`, never one on the finding: a printed value reaches no record. A ruling on a residual that names a raised finding has `from` residual, repeats that finding's title
 // whichever name the reviewer copied, and keeps the residual's text as `residual`. A value that names nothing settled,
-// or fails the file or severity test, cannot wave a finding through: it stays new, noted.
-export function splitRuled(findings, settled) {
+// or fails the file or severity test, cannot wave a finding through: it stays new, noted. So does one `stands` refuses on
+// its own current rating (findings.mjs repeatStands, which the review step passes): a repeat rated so the table says to
+// fix it, or marked security, is judged as the new finding it is.
+export function splitRuled(findings, settled, stands = () => true) {
   const out = { findings: [], ruled: [], notes: [] };
   for (const { already_ruled: raw, ...finding } of findings) {
     const { entry, note } = settledMatch(finding, raw, settled);
+    if (entry && !stands(finding)) {
+      out.notes.push(`finding "${finding.title}" names a settled finding, but its own rating does not let it stand: kept as a new finding`);
+      out.findings.push(finding);
+      continue;
+    }
     if (entry) {
       const { title, file, line, severity, security } = finding;
       const capped = 'file' in entry;

@@ -132,7 +132,8 @@ crosses them.
 Fix, commit, push, and run the step again. The next round reviews only what changed, and carries forward every pass
 the change does not touch. A push that touches only comments, docs, or tests keeps its round, and the passes it touches
 still re-review it, in delta context; a quiet push changes only the round count. `residuals` on any result lists the
-late-round low findings the step accepted, which go into the body's Accepted residuals.
+findings the step accepted, late-round low ones and those the disposition table accepted on the reviewer's own axes,
+which go into the body's Accepted residuals.
 
 ## `timed_out`
 

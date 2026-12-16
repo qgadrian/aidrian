@@ -38,7 +38,7 @@ import { withGitFacts, withoutGitFacts } from '../git.mjs';
 import { sessionIdentity } from '../hosts/index.mjs';
 import { repoFlag, repoName } from '../remotes.mjs';
 import { isAncestor } from './diff.mjs';
-import { blocks, isFindingId, recordingId } from './findings.mjs';
+import { blocks, isFindingId, LATE_ACCEPTED, recordingId, TABLE_ACCEPTED } from './findings.mjs';
 import { isPrivate, residualRows } from './publish.mjs';
 import { mergeDeletes, removedPosts } from './delete.mjs';
 import { engineLists, postInline } from './inline.mjs';
@@ -314,16 +314,20 @@ function answerRequests({ project, root, repo, n, state, passes, map, resultFor 
   for (const result of answers) answerPending(state, 'request', { head: result.head, by: result.reviewer, repo, isAncestor: (a, b) => isAncestor(root, a, b) });
 }
 
-// The late-round residuals of the passes that count for this head, for the body's Accepted residuals, each finding once,
-// by its id, or by its title and file where it has none. A repeat the reviewer returned as already ruled, or a ruling the
-// pass carries, has left `list`: it keeps the record's `accepted_by` (lib/review/settled.mjs), and is named by the title
-// and at the severity the record accepted. finish passes the rows through the text decision (publish.mjs residualRows).
+// The residuals the step accepted on the passes that count for this head, for the body's Accepted residuals, each
+// finding once, by its id, or by its title and file where it has none: the late-round ones, and those the table accepted
+// on the reviewer's own axes (findings.mjs execReading), except a table one that blocks again, such as one a security
+// twin marked since, or that the table rates acceptable_as_is, which needs no line. A repeat the reviewer returned as already ruled, or a ruling the pass carries,
+// has left `list`: it keeps the record's `accepted_by` (lib/review/settled.mjs), and is named by the title and at the
+// severity the record accepted. finish passes the rows through the text decision (publish.mjs residualRows).
+const residualRow = (finding) => finding?.accepted_by === LATE_ACCEPTED
+  || (finding?.accepted_by === TABLE_ACCEPTED && finding.disposition !== 'acceptable_as_is' && !blocks(finding));
 export function lateResiduals(passes, resultFor) {
   const seen = new Set();
   return passes.flatMap((pass) => {
     const result = resultFor(pass);
     return ['list', 'ruled', 'carried'].flatMap((key) => (Array.isArray(result?.[key]) ? result[key] : []))
-      .filter((finding) => finding?.accepted_by === 'late-round')
+      .filter(residualRow)
       // A ruling names the finding it repeats, so its row and that finding's are one.
       .map(({ id, ruled_id: named, title, file, line, severity, already_ruled: ruled, settled_severity: cap }) => ({ pass: pass.id, ...([named, id].some(isFindingId) ? { id: [named, id].find(isFindingId) } : {}), title: ruled ?? title, file, line, severity: cap ?? severity }));
   }).filter((row) => {

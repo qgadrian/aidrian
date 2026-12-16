@@ -133,7 +133,7 @@ function fixture(t, { team = teamOf() } = {}) {
 
 // The merge guard's check of `command` by the driver, from A's main checkout, on a clock that stands at the call; with
 // `tool`, of that merge tool call instead.
-function guard(fx, { command = MERGE, tool = null, trail = trailOf(fx.text), source = fx.source, mark = { root: fx.a.dir }, calls = [], tree = treeOf({ config: fx.text }) } = {}) {
+function guard(fx, { command = MERGE, tool = null, trail = trailOf(fx.text), source = fx.source, mark = { root: fx.a.dir }, calls = [], tree = treeOf({ config: fx.text }), forge: more = {} } = {}) {
   const at = Date.now();
   const forge = () => ({
     repository: () => ({ default_branch: 'main' }),
@@ -142,6 +142,7 @@ function guard(fx, { command = MERGE, tool = null, trail = trailOf(fx.text), sou
       throw notFound();
     },
     reviewTrail: (repo, n, options) => (calls.push(['reviewTrail', repo, n, options?.host]), trail),
+    ...more,
   });
   const options = { cwd: fx.a.dir, input: { session_id: 'driver-1' }, viewPr: () => ({ number: 7, headRefOid: HEAD }), unattendedMark: () => mark, trustForge: forge, source, startedAt: at, now: () => at };
   return tool ? checkMcp(tool, options) : checkAt(command, { ...options, env: {} });
@@ -522,6 +523,12 @@ test('a merge from another project waits for the Human on a none_needed review t
   // With the list on both branches, the same record stands.
   const listed = fixture(t, { team: teamOf({ unreviewedPaths: ['docs/**'] }) });
   assert.equal(guard(listed, { trail: trailOf(listed.text, { files: [{ path: 'docs/guide.md', changeType: 'MODIFIED' }] }) }), null);
+  // A rename is judged by both its paths there too.
+  const renamed = guard(listed, {
+    trail: trailOf(listed.text, { files: [{ path: 'docs/guide.md', changeType: 'RENAMED' }] }),
+    forge: { compareFiles: () => [{ filename: 'docs/guide.md', status: 'renamed', previous_filename: 'notes/old.md' }], pull: () => ({ head: { sha: HEAD }, base: { ref: 'main', sha: 'b'.repeat(40) } }) },
+  });
+  assert.match(renamed ?? '', /it changes "notes\/old\.md", which github\.autoMerge\.unreviewedPaths on acme\/notes main does not list/u);
 });
 
 test('a merge from another project refuses when both of that repository`s state folders hold a record of the pull request', (t) => {

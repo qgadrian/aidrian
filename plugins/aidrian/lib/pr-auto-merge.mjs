@@ -14,15 +14,16 @@
 //      make its verdict the default branch's policy, and a branch cannot relax the lists that judge its own merge. The
 //      review record is read from `state.dir`, so a branch cannot point it at a record of its own. A working copy config
 //      that cannot be read, or has errors, is off too.
-//   3. paths: gh lists every changed file with its change type, none is a rename, whose old path gh does not give, and
-//      none is one that instructs an AI session or runs in CI (GUARDED_PATHS, every host's instruction files among
-//      them), or a knowledge doc the start hook loads into every session, or a file of the knowledge folder that names
+//   3. paths: gh lists every changed file with its change type, a rename counts as a deletion of its old path and an
+//      addition of its new one, and none is one that instructs an AI session or runs in CI (GUARDED_PATHS, every host's
+//      instruction files among them), or a knowledge doc the start hook loads into every session, or a file of the knowledge folder that names
 //      them, as the default branch commits its indexes (startDocs), which must be readable, unless both branches commit
 //      `github.autoMerge.includeGuardedPaths` true, which lifts those refusals alone, never for a policy
 //      file (POLICY_PATHS). None, with the key on or off, is one of the files the gate reads its policy from,
 //      including a folder the pointer file names (branchPolicies' policyFiles), unless both branches also commit
 //      `github.autoMerge.includePolicyFiles` true, which lifts those two refusals too (includesPolicyFiles). `gh pr view` lists at most 100 files,
-//      so a longer pull request's list is read whole from the forge's paged list (wholeFiles), at the head the view gave.
+//      and gives no old path of a rename, so a longer list, or one that holds a rename, is read whole from the forge's
+//      full list (wholeFiles), at the head and the base commit the view gave. One of more than 300 files is off.
 //   4. local: the main checkout's local file turns it on (project.localAutoMerge), or sets nothing under the default
 //      branch's `github.autoMerge.default` "on".
 //   5. author: the pull request is the gh user's own.
@@ -74,8 +75,8 @@
 // and reviews; `gh api repos/<repo>` for the default branch; each branch's folder override and config.json through the
 // contents API, at `refs/heads/<branch>` (once when the base is the default branch); and, only when the team, the checks,
 // the paths, and the machine all allow it, `gh api user` for the login, then the pull request's three comment lists.
-// When the view lists fewer files than it counts, and the team and the checks allow it, the paged file list and then the
-// pull request's head again, before the login. Then, with a whole list, the default branch's knowledge folder beside its
+// When the view lists fewer files than it counts, or a rename, and the team and the checks allow it, the full file list
+// (wholeFiles) and the pull request's head and base again after it, before the login. Then, with a whole list, the default branch's knowledge folder beside its
 // config.json and each `.json` index in it (startDocs). Last, once, the review trail: for a judge's verdict at the round
 // cap under the unattended waiver, and for a session no Human attends when every other check allows it.
 // The `none_needed` route of the review check reads the head's tree too, one folder at a time, after every other check
@@ -90,7 +91,7 @@
 // is `security` or `product` (signoffClassOf).
 // When the reason is local and the local file has errors, they go to stderr.
 // Exit 0 on, 1 off, 3 error (an argument, a gh read, or a pull request gh describes only in part); exit 0 merges nothing.
-// A failed read of the full file list, or of the head after it, is off (paths): the paths check names it.
+// A failed read of the full file list, or of the head and base after it, is off (paths): the paths check names it.
 
 import path from 'node:path';
 
@@ -106,7 +107,7 @@ import { prNumber, repoName } from './review-gate.mjs';
 import { bodyAccepted, bodyAcceptedHeld, flagged, isFindingId } from './review/findings.mjs';
 import { detectHost, sessionIdentity } from './hosts/index.mjs';
 import { driverSource, fromProject, fromProjectsProblem, githubSpelling, isPluginTarget, noForeignRecord, policyLinkProblem } from './review/from-projects.mjs';
-import { baseMovedProblem, mergeQueueProblem, readHumanSignoffs, trustVerdict } from './review/merge-trust.mjs';
+import { baseMovedProblem, KNOWN_CHANGES, mergeQueueProblem, readHumanSignoffs, trustVerdict } from './review/merge-trust.mjs';
 import { closingContextOf, closingTextsProblem, forgeClosingProblem, markOnce } from './closing-words.mjs';
 import { driverHold } from './run-driver.mjs';
 import { readUnattendedMark } from './unattended-mark.mjs';
@@ -157,7 +158,8 @@ export function readView(view) {
   if (!Array.isArray(files) || files.some((file) => typeof file?.path !== 'string') || !Number.isInteger(changedFiles) || typeof reviewDecision !== 'string' || !Array.isArray(latestReviews)) {
     return 'gh returned no file list, changed-file count, review decision, or latest reviews for the pull request';
   }
-  // The base's tip by its SHA, or null: only the policy-file lift reads it, and refuses without one (headPolicyProblem).
+  // The base commit GitHub keeps for the pull request, or null, for the policy-file lift (headPolicyProblem) and the full
+  // file list (wholeFiles), which refuse without one.
   const baseOid = typeof baseRefOid === 'string' && SHA.test(baseRefOid) ? baseRefOid : null;
   return { number, head, base, baseOid, author, repo, host, files: files.map(({ path, changeType }) => ({ path, changeType })), changedFiles, reviewDecision, latestReviews };
 }
@@ -474,42 +476,91 @@ const REST_CHANGE_TYPES = Object.freeze({
   added: 'ADDED', removed: 'DELETED', modified: 'MODIFIED', renamed: 'RENAMED', copied: 'COPIED', changed: 'CHANGED', unchanged: 'MODIFIED',
 });
 
-// The pull request with every changed file, or a string saying why its list is not whole. `gh pr view` lists at most 100
-// files of `changedFiles`; past that, the forge's paged list gives up to 3000. That list names no commit, so the head is
-// read again after it, and a head other than the view's means a file may come from a newer push: refused. A failed call,
-// an entry with no path or no known status, a path listed twice, a count other than `changedFiles`, or a list that leaves
-// out a file the view gave is refused too. A view that lists as many files as it counts, or more, is returned as it is.
+const isRename = (file) => file.changeType === 'RENAMED';
+
+// The most files GitHub lists for a comparison of two commits.
+const COMPARED_FILES = 300;
+
+// Why no list of a pull request of `changedFiles` files can be judged, or null.
+export const tooManyFiles = (changedFiles) => (changedFiles > COMPARED_FILES
+  ? `it changes ${changedFiles} files, more than the ${COMPARED_FILES} GitHub lists between two commits, so no read can tie the whole list to the commits judged, and the Human merges it` : null);
+
+// The pull request with every changed file, as each path rule judges it, or a string saying why its list is not whole.
+// `gh pr view` lists at most 100 files of `changedFiles`, and no old path of a rename. Up to COMPARED_FILES, GitHub's
+// comparison of the view's own two commits gives the rest, each rename with its `previous_filename`. `baseOid`, the base
+// commit GitHub keeps for the pull request, is the one its file list compares from, and two commits name one comparison,
+// so no push or retarget changes the answer. Past COMPARED_FILES, only the pull request's paged list is left, which names
+// no commit, so it is refused unread (tooManyFiles).
+// A list at fixed commits does not say the pull request is still of them, so after it the head, the base
+// branch, and the base commit are read again, in one read, and any other than the view's is refused: a push, or a
+// retarget, whose policy and files were not the ones judged. The base branch's own advance moves none of the three.
+// A rename is returned as a deletion of the old path and an addition of the new one, and `changedFiles` counts both, so
+// no rule knows a rename. A failed call, an entry with no path or no known status, a rename with no old path, a path
+// listed twice, a count other than `changedFiles`, or a list that leaves out a file the view gave, or disagrees on
+// whether one is a rename, is refused too.
+// Otherwise a view that lists as many files as it counts, or more, and no rename, is returned as it is, with nothing read.
 export function wholeFiles(forge, pr) {
-  const { repo, host, number, head, changedFiles } = pr;
-  if (pr.files.length >= changedFiles) return pr;
+  const { repo, host, number, head, base, baseOid, changedFiles } = pr;
+  const many = tooManyFiles(changedFiles);
+  if (many) return many;
+  if (pr.files.length >= changedFiles && !pr.files.some(isRename)) return pr;
+  if (!(SHA.test(baseOid ?? '') && SHA.test(head))) return `gh gives no full base and head commit of #${number} to compare, so its changed files cannot be listed`;
   let entries;
   try {
-    entries = forge.changeFiles(repo, number, { host });
+    entries = forge.compareFiles(repo, baseOid, head, { host });
   } catch (error) {
     return `could not read the ${changedFiles} changed files of #${number} with gh (${ghError(error)})`;
   }
   if (!Array.isArray(entries)) return `gh returned no list of the changed files of #${number}`;
   const files = [];
   for (const [index, entry] of entries.entries()) {
-    const { filename: path, status } = entry ?? {};
+    const { filename: path, status, previous_filename: from } = entry ?? {};
     if (typeof path !== 'string' || path === '' || typeof status !== 'string' || !Object.hasOwn(REST_CHANGE_TYPES, status)) {
       return `gh listed changed file ${index + 1} of #${number} with no path or no known status (${JSON.stringify(status ?? null)})`;
     }
-    files.push({ path, changeType: REST_CHANGE_TYPES[status] });
+    const file = { path, changeType: REST_CHANGE_TYPES[status], from };
+    if (isRename(file) && (typeof from !== 'string' || from === '' || from === path)) return `gh lists ${JSON.stringify(path)} as renamed, and gives no path it was renamed from`;
+    files.push(file);
   }
-  const paths = new Set(files.map(({ path }) => path));
+  const paths = new Map(files.map((file) => [file.path, file]));
   if (paths.size !== files.length) return `gh listed a changed file of #${number} twice`;
-  if (files.length !== changedFiles) return `gh listed ${files.length} of its ${changedFiles} changed files, and GitHub lists at most 3000`;
+  if (files.length !== changedFiles) return `gh listed ${files.length} of its ${changedFiles} changed files, and GitHub lists at most ${COMPARED_FILES}`;
   const missing = pr.files.find(({ path }) => !paths.has(path));
-  if (missing) return `the paged file list leaves out ${JSON.stringify(missing.path)}, which the view lists`;
+  if (missing) return `the full file list leaves out ${JSON.stringify(missing.path)}, which the view lists`;
+  const unlike = pr.files.find((file) => isRename(file) !== isRename(paths.get(file.path)));
+  if (unlike) return `the full file list and the view disagree on whether ${JSON.stringify(unlike.path)} is renamed`;
   let now;
   try {
-    now = forge.pull(repo, number, { host })?.head?.sha;
+    now = forge.pull(repo, number, { host });
   } catch (error) {
-    return `could not read the head of #${number} again with gh (${ghError(error)})`;
+    return `could not read the head and base of #${number} again with gh (${ghError(error)})`;
   }
-  if (now !== head) return `the head moved from ${head.slice(0, 7)} to ${String(now ?? 'none').slice(0, 7)} while gh listed its files`;
-  return { ...pr, files };
+  const short = (sha) => String(sha ?? 'none').slice(0, 7);
+  if (now?.head?.sha !== head) return `the head moved from ${short(head)} to ${short(now?.head?.sha)} while gh listed its files`;
+  if (now.base?.ref !== base || now.base.sha !== baseOid) {
+    return `its base moved from ${base ?? 'none'} at ${short(baseOid)} to ${now.base?.ref ?? 'none'} at ${short(now.base?.sha)} while gh listed its files`;
+  }
+  const judged = files.flatMap((file) => {
+    const { path, changeType, from } = file;
+    return isRename(file) ? [{ path: from, changeType: 'DELETED' }, { path, changeType: 'ADDED' }] : [{ path, changeType }];
+  });
+  return { ...pr, files: judged, changedFiles: judged.length };
+}
+
+// The review trail `trail` of pull request `number` of `repo` on `host`, with its renames judged as wholeFiles judges
+// them, for the merge guard and a judge's verdict, whose file list is the trail's. Only a whole list that holds a rename
+// is read again. When that read cannot say, or the trail lists another number of files than it counts, the files stay as
+// they are and `filesProblem` says why, which every reader refuses on. Each trail is read once, so every check of one merge judges the same list.
+const wholeTrails = new WeakMap();
+export function wholeTrail(forge, trail, { repo, host, number }) {
+  const { head, base, baseOid, files, filesTotal: changedFiles } = trail ?? {};
+  if (trail && (trail.filesComplete !== true || files?.length !== changedFiles)) return { ...trail, filesProblem: `gh listed ${files?.length ?? 'none'} of its ${changedFiles ?? 'uncounted'} changed files` };
+  if (typeof head !== 'string' || !Array.isArray(files) || !files.some(isRename)) return trail;
+  if (!wholeTrails.has(trail)) {
+    const whole = wholeFiles(forge, { repo, host, number, head, base, baseOid, files, changedFiles });
+    wholeTrails.set(trail, typeof whole === 'string' ? { ...trail, filesProblem: whole } : { ...trail, files: whole.files, filesTotal: whole.changedFiles });
+  }
+  return wholeTrails.get(trail);
 }
 
 // The plugin repository's release workflow, from its root, whose release job holds the write token: a guarded path as
@@ -517,8 +568,8 @@ export function wholeFiles(forge, pr) {
 const PLUGIN_RELEASE_WORKFLOW = /^\.github\/workflows\/release\.yml$/iu;
 
 // Why the changed files keep auto-merge off, or null. A path is the branch's text, so it is quoted: it cannot break the line.
-// A list shorter than the count hides files, and a rename, or a file
-// with no change type, may hide the path it replaced, so those are off too.
+// A list shorter than the count hides files, and a rename wholeFiles did not split, or a file
+// with no change type or an unknown one, may hide the path it replaced, so those are off too.
 // A project below the root reviews only its own folder, so a file outside it has had no review, and its own folder's files
 // are guarded by their path from the project root. `policyFiles` are the paths branchPolicies read, the files the gate
 // reads its policy from, including a folder the pointer file names: a change to one, by its fold (foldPath), is off with the key on
@@ -534,7 +585,7 @@ const PLUGIN_RELEASE_WORKFLOW = /^\.github\/workflows\/release\.yml$/iu;
 export function pathsProblem({ files, changedFiles }, prefix = '', { includeGuardedPaths = false, includePolicyFiles = false, policyFiles = [], startDocs = { docs: [], folder: null }, pluginRepository = false, holdRelease = false } = {}) {
   if (prefix === null) return 'git could not give the project\'s folder in the repository';
   if (files.length !== changedFiles) return `gh listed ${files.length} of its ${changedFiles} changed files`;
-  const hidden = files.find(({ changeType }) => changeType === 'RENAMED' || !changeType);
+  const hidden = files.find(({ changeType }) => !KNOWN_CHANGES.has(changeType));
   if (hidden) return `gh lists ${JSON.stringify(hidden.path)} as ${hidden.changeType || 'no change type'}, which may hide the path it replaced`;
   const outside = files.find(({ path }) => !path.startsWith(prefix));
   if (outside) return `it changes ${JSON.stringify(outside.path)}, outside this project's folder, which its review does not cover`;
@@ -940,7 +991,7 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
         let stand;
         try {
           stand = waivedReview({
-            project, config: loadConfig(project).config, state, pr: pr.number, head: pr.head, policies, repo: pr.repo, host: pr.host, base: pr.base, prefix, trail: readTrail, run: run(), runHost,
+            project, config: loadConfig(project).config, state, pr: pr.number, head: pr.head, policies, repo: pr.repo, host: pr.host, base: pr.base, prefix, trail: () => wholeTrail(forge, readTrail(), pr), run: run(), runHost,
           });
         } catch (error) {
           return fail(`could not read the review trail of #${pr.number} with gh (${ghError(error)})`);
@@ -962,12 +1013,13 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
           signoff = { flow: unsigned[0] ?? null, signoffClass: signoffClassOf(policy, unsigned) };
         } else problem = `${problem}, and no judge's verdict lets it merge: ${stand.why}`;
       }
-      // Product feedback, for every merge this gate judges, on the pull request as it viewed it (pr-product-feedback.mjs
+      // Product feedback, for every merge this gate judges, on the pull request as it viewed it, with the files the paths
+      // check judged, so a rename counts by its two paths (pr-product-feedback.mjs
       // feedbackOwed). A read that fails is an error a project run retries, not owed feedback it parks.
       let feedback = null;
       if (!outsider && !problem && !owedSignoff) {
         try {
-          feedback = feedbackOwed(forge, project, { number: pr.number, repo: pr.repo, host: pr.host, view, main, ...(from ? { at: { state: from.records.recordsAt.state, prefix } } : {}) });
+          feedback = feedbackOwed(forge, project, { number: pr.number, repo: pr.repo, host: pr.host, view: { ...view, files: listed.files, changedFiles: listed.changedFiles }, main, ...(from ? { at: { state: from.records.recordsAt.state, prefix } } : {}) });
         } catch (error) {
           return fail(`could not read the product feedback of #${pr.number} (${ghError(error)}); the merge stays off until it can`);
         }

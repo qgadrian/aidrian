@@ -30,7 +30,7 @@ import { forgeFor } from '../forges/index.mjs';
 import { knownPrefix } from '../git.mjs';
 import { detectHost, sessionIdentity } from '../hosts/index.mjs';
 // A cycle (pr-auto-merge.mjs imports this file), benign while neither uses the other's exports as it loads.
-import { branchPolicies, trailPaths, trailPolicies } from '../pr-auto-merge.mjs';
+import { branchPolicies, trailPaths, trailPolicies, wholeTrail } from '../pr-auto-merge.mjs';
 import { hostOf, repoName } from '../remotes.mjs';
 import { localRefSolo } from '../solo.mjs';
 import { scoped } from '../rules/github/merge-review.mjs';
@@ -67,6 +67,9 @@ export function waiverMayRun({ project, config, state, pr, head, policies, repo,
   if (bot) return { why: `a verdict never stands in for the review bot, and ${bot}` };
   const cap = capProblem(state, head);
   if (cap) return { why: cap };
+  // A list that cannot be judged is refused itself: the sign-offs it would fall back to may all be there already.
+  const { filesProblem } = trail();
+  if (filesProblem) return { why: filesProblem };
   const owes = owedSignoffs({ state, head, trail: trail(), policies, prefix, repo, pr });
   // A sign-off the Human owes is merge trust's `signoff` half, so a caller can report it as merge trust does.
   if (owes) return { why: owes.why, kind: 'signoff', unsigned: owes.unsigned };
@@ -156,7 +159,7 @@ export function readGate({ pr, repo: given = null }, project, { forge = forgeFor
   const state = scoped(adoptedCopy(project, own), project, repo);
   const ruled = (Array.isArray(state?.waivers) ? state.waivers : []).find((entry) => entry?.kind === 'round_cap' && typeof entry.head === 'string' && entry.head.toLowerCase() === head.toLowerCase());
   if (ruled) return out(false, `a judge already gave its verdict on head ${head.slice(0, 7)} (${ruled.verdict === 'waive' ? 'waive' : 'refuse'}): one judge rules per head`);
-  const result = waiverMayRun({ project, config: working, state, pr, head, policies, repo, host, base, prefix, trail: () => trail, run: runId, runHost });
+  const result = waiverMayRun({ project, config: working, state, pr, head, policies, repo, host, base, prefix, trail: () => wholeTrail(forge, trail, { repo, host, number: pr }), run: runId, runHost });
   return out(result.may === true, result.why ?? null);
 }
 

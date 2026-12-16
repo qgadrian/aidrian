@@ -85,6 +85,10 @@ const runsCommand = (review) => (typeof review.planCommand === 'string' && revie
 export const policyFilesLifted = (configs) => configs.length > 0
   && configs.every((config) => config?.github?.autoMerge?.includeGuardedPaths === true && config.github.autoMerge.includePolicyFiles === true);
 
+// The change types that name every path a file's change touches: any other, such as a rename, may hide one. A rename is
+// judged only once pr-auto-merge.mjs wholeFiles gave both its paths, as a deletion and an addition.
+export const KNOWN_CHANGES = new Set(['ADDED', 'MODIFIED', 'DELETED', 'CHANGED', 'COPIED']);
+
 // The flows whose Human sign-off a merge of these changed files needs, by what the forge alone gives: { flows, reasons },
 // a Set of flow ids and why each is in it. `files` are { path, changeType } from the top of the repository, `complete`
 // whether they are every changed file, `configs` the default branch's and the base's configs as the forge holds them,
@@ -98,7 +102,7 @@ export const policyFilesLifted = (configs) => configs.length > 0
 // - the built-in harness-config flow when a changed file is a policy file of aidrian, or one the configs were read from,
 //   each by its fold (project.mjs isPolicyPath), unless every config lifts that (policyFilesLifted), or a doc a flow cites, or a command of the
 //   project's may name the files that decide the review;
-// - every one of those flows when the list is not whole, or a change type hides a path (a rename).
+// - every one of those flows when the list is not whole, or a change type hides a path (KNOWN_CHANGES).
 export function flowsFloor({ files, complete = true, configs, prefix = '', policyFiles = [] }) {
   const flows = new Set();
   const reasons = new Map();
@@ -106,7 +110,7 @@ export function flowsFloor({ files, complete = true, configs, prefix = '', polic
     if (!flows.has(id)) reasons.set(id, why);
     flows.add(id);
   };
-  const known = complete && files.every((file) => ['ADDED', 'MODIFIED', 'DELETED', 'CHANGED', 'COPIED'].includes(file.changeType));
+  const known = complete && files.every((file) => KNOWN_CHANGES.has(file.changeType));
   const changed = files.map((file) => ({ ...file, rel: fromRoot(file.path, prefix) }));
   const matches = (globs, rel) => rel !== null && (globs ?? []).map(pathPattern).some((pattern) => pattern.test(rel));
   const lifted = policyFilesLifted(configs);

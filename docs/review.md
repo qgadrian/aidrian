@@ -1583,6 +1583,7 @@ Among them, on exactly that head:
   `security-engineer`;
 - a review round stopped on the head: a cause judged past the cap by attested results alone (`past_cap`) is never waived;
 - the cause was not rebuilt from an older plugin's record (`reconstructed`), which keeps no flow check or bot result;
+- the forge's review trail lists every changed file, at most 100, with each rename's old path read;
 - no sign-off of the Human's is owed on the head;
 - the review bot passed exactly the head on the forge: a verdict never stands in for it;
 - the host confirms the judge's dispatch in the dispatch log, which Codex cannot, and no judge has ruled on the head yet;
@@ -1915,7 +1916,8 @@ cannot tell refuses. The guard and `aidrian pr auto-merge` both hold it.
    - `harness-config` when a changed file is a policy file of aidrian, a file either branch's config was read from, or a
      doc a flow's invariants cite, or one of those commands is set; a policy file or a file a config was read from asks
      none while both branches commit `github.autoMerge.includePolicyFiles` with `includeGuardedPaths`;
-   - every such flow when the list holds a rename or is cut short.
+   - every such flow when the list is cut short, or holds a rename whose old path cannot be told. A rename whose old
+     path is known counts as a deletion of that path and an addition of the new one, in each rule above.
    A sign-off kept from an earlier head ([Sign-off by the Human](#sign-off-by-the-human)) does not count here: the Human
    signs off the head that merges. A sign-off given on another machine is not in this machine's store.
 

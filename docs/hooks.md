@@ -867,7 +867,10 @@ the paths check with `includeGuardedPaths` and the policy files, the gh user's o
 or review in comment and review lists the forge gave whole, no changes requested, not a draft, and every check of exactly the head finished and passed, so gh merges at
 once rather than leave the merge to auto-merge or a merge queue; and a base that requires no merge queue, read in the
 same GraphQL read (`isMergeQueueEnabled`): on one that does, `gh pr merge` asks GitHub to merge later, which it may
-still do after the head moves, so a base that requires one, or one the forge cannot tell, refuses. For a pull request of a [project run](config.md#project-run)'s
+still do after the head moves, so a base that requires one, or one the forge cannot tell, refuses.
+That read gives no old path of a renamed file: only when it lists one, the guard also reads the comparison of the
+head and base commits that read gave, then the head and base again, on the same clock, and judges the rename by both paths, as the [`paths` check](config.md#when-it-is-on)
+does. For a pull request of a [project run](config.md#project-run)'s
 issue, the issue its mark names, or, for any other mark such as the driver's, the issue whose snapshot branch, or a branch any attempt of it recorded, is the
 pull request's head, the merge also keeps [`closes`](config.md#when-it-is-on): its title, body, and every commit
 message, as the same read gives them at merge time, and the merge's own subject and body (`-t`, `-b`), close or name
@@ -2363,7 +2366,7 @@ earlier in the turn, is read there as well.
 - A refusal counts when the gate's line reads `auto-merge off for #<n>: it changes "<path>", …`, or its `--json` object
   has `effective` false, `reason` `"paths"`, and a `why` of that shape: a guarded path, a policy file, a file the gate
   reads its policy from, the release script, a knowledge doc the start hook loads, or a file outside the project's folder.
-  A refusal for a rename, a file count, or any other reason names no path and does not count.
+  A refusal for a rename whose old path cannot be told, a file count, or any other reason names no path and does not count.
 - The gate counts only as a Bash call that runs `aidrian pr auto-merge`, by any path to aidrian. Its verdicts are read
   in order, each for the next gate command that could print it: one given that pull request, or one given none, which
   reads the current branch's. Fewer verdicts than gate commands count, as in `aidrian pr auto-merge && aidrian pr

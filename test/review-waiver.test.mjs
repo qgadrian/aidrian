@@ -11,6 +11,7 @@ import { DEFAULTS, loadConfig, resolveUnattendedWaiver } from '../plugins/aidria
 import { machineSwitchWriteDenial } from '../plugins/aidrian/lib/config-guard.mjs';
 import { commands } from '../plugins/aidrian/lib/pr.mjs';
 import { findProject, projectAt } from '../plugins/aidrian/lib/project.mjs';
+import { recordHumanSignoff, signoffFile } from '../plugins/aidrian/lib/review/merge-trust.mjs';
 import { baseProblem } from '../plugins/aidrian/lib/review/in-force.mjs';
 import { adoptedCopy, emptyState, owed, readLocalState, refreshSummary, stateFromComment, summaryBody, WAIVER_HEADING, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 import { capProblem, guardWaiver, MAX_REASON, parseWaive, runWaive, takeWaivedMerge, verdictNext, WAIVER_DEADLINE_MS, waiverFor, waiverKind } from '../plugins/aidrian/lib/review/waiver.mjs';
@@ -90,9 +91,11 @@ const card = (sha = HEAD) => ({
 // The waiver's forge seam, budgetedForge's `make`: the pull request is on `base` at `head`, the default branch is `main`,
 // and `branches` maps a branch to its config.json. The review trail gives both branches' config.json and, with `bot`,
 // the review bot's card passing `head` (or the commit `bot` names); `rest: true` leaves the base out of it, so the policies are read over REST.
+// `renamed`, [old path, new path], makes the one changed file a rename, whose old path only the comparison gives,
+// `live` the base the pull request has once that was read, and `total` the changed files the trail counts.
 // Every call is counted with the options it was built with, so a test can say none was made, or what each was bounded
 // at. `tick` is how long each call takes on a test clock.
-function teamForge(branches = { main: ALLOW }, { base = 'main', head = HEAD, view = {}, clock = null, tick = 0, bot = true, rest = false, mergeQueue = false } = {}) {
+function teamForge(branches = { main: ALLOW }, { base = 'main', head = HEAD, view = {}, clock = null, tick = 0, bot = true, rest = false, mergeQueue = false, renamed = null, live = base, total = 1 } = {}) {
   const calls = [];
   const options = [];
   const step = () => clock && (clock.now += tick);
@@ -103,10 +106,12 @@ function teamForge(branches = { main: ALLOW }, { base = 'main', head = HEAD, vie
       calls.push(['reviewTrail', name, n, given?.host, given?.paths]);
       step();
       return {
-        head, base, mergeQueue, files: [{ path: 'src/app.js', changeType: 'MODIFIED' }], filesTotal: 1, filesComplete: true, reviews: [], reviewsComplete: true, comments: bot === false ? [] : [card(bot === true ? head : bot)], commentsComplete: true,
+        head, base, baseOid: 'b'.repeat(40), mergeQueue, files: [renamed ? { path: renamed[1], changeType: 'RENAMED' } : { path: 'src/app.js', changeType: 'MODIFIED' }], filesTotal: total, filesComplete: total === 1, reviews: [], reviewsComplete: true, comments: bot === false ? [] : [card(bot === true ? head : bot)], commentsComplete: true,
         branches: { default: { name: 'main', pointer: null, config: text('main'), knowledge: null }, base: rest ? null : { name: base, pointer: null, config: text(base) } },
       };
     },
+    compareFiles: (name, from, to, given) => (calls.push(['compareFiles', name, from, to, given?.host]), step(), [{ filename: renamed[1], status: 'renamed', previous_filename: renamed[0] }]),
+    pull: (name, n, given) => (calls.push(['pull', name, n, given?.host]), step(), { head: { sha: head }, base: { ref: live, sha: 'b'.repeat(40) } }),
     repository: (name, given) => (calls.push(['repository', name, given?.host]), step(), { default_branch: 'main' }),
     contents: (name, file, ref, given) => {
       calls.push(['contents', name, file, ref, given?.host]);
@@ -942,6 +947,38 @@ test('a verdict never lifts a sign-off the Human owes on the head: a flow the re
     r.record(5, (state) => (roundLimit(state), waiver(state), edit(state)));
     const reason = merge(r, command, { forge: teamForge(branches) }) ?? '';
     assert.match(reason, /A judge's verdict cannot stand for this head: (flow payments needs the Human's sign-off on head abcdef1|the record names no flows the Human signs off on this head)/u, name);
+  }
+});
+
+test('a renamed file owes the sign-off of the flow either of its paths is in, and no other, for the guard`s verdict and for the gate', async (t) => {
+  const r = repo(t, { local: ON });
+  const branches = { main: { ...ALLOW, review: { flows: { payments: { files: ['src/pay/**'], signoff: 'human', invariants: [{ id: 'p1', text: 'a payment is never charged twice' }] } } } } };
+  const owed = /flow payments needs the Human's sign-off on head abcdef1 \(it changes a file of the flow\)/u;
+  for (const [renamed, why] of [[['src/a.js', 'src/b.js'], null], [['src/pay/a.js', 'src/b.js'], owed], [['src/a.js', 'src/pay/b.js'], owed]]) {
+    r.record(5, (state) => (roundLimit(state), waiver(state)));
+    const forge = teamForge(branches, { renamed });
+    const denied = merge(r, `gh pr merge 5 --match-head-commit ${HEAD}`, { forge });
+    r.record(5, roundLimit);
+    const asked = await gate(t, r, { forge: gateForge(branches, { renamed }) });
+    const name = renamed.join(' to ');
+    if (why === null) assert.deepEqual([denied, asked.result.why], [null, null], name);
+    else {
+      assert.match(denied ?? '', why, name);
+      assert.match(asked.result.why ?? '', why, name);
+    }
+    assert.deepEqual(forge.calls.slice(2), [['compareFiles', 'acme/notes', 'b'.repeat(40), HEAD, 'github.com'], ['pull', 'acme/notes', 5, 'github.com']], name);
+  }
+  // A retarget while the list was read, and a trail that lists only some of the files, refuse by themselves, with every sign-off an unread rename falls back to on record.
+  for (const flow of ['payments', 'harness-config']) recordHumanSignoff({ repo: 'acme/notes', pr: 5, flow, head: HEAD, by: 'the Human' });
+  t.after(() => rmSync(signoffFile('acme/notes', 5)));
+  const renamed = ['src/pay/a.js', 'src/b.js'];
+  for (const [options, why] of [[{ renamed }, null], [{ renamed, live: 'release' }, /its base moved from main at bbbbbbb to release at bbbbbbb while gh listed its files/u], [{ total: 301 }, /gh listed 1 of its 301 changed files/u]]) {
+    r.record(5, (state) => (roundLimit(state), waiver(state)));
+    const denied = merge(r, `gh pr merge 5 --match-head-commit ${HEAD}`, { forge: teamForge(branches, options) });
+    r.record(5, roundLimit);
+    const { why: refused } = (await gate(t, r, { forge: gateForge(branches, options) })).result;
+    if (why === null) assert.deepEqual([denied, refused], [null, null], 'every sign-off there');
+    else for (const each of [denied, refused]) assert.match(each ?? '', why);
   }
 });
 

@@ -3,7 +3,8 @@
 // A merge is:
 //   - `gh pr merge` (but `--disable-auto`, and `--help` or `-h`, which merge nothing), `--auto` included;
 //   - `gh api repos/<owner>/<name>/pulls/<n>/merge` sent as a PUT or a POST, a query or fragment after it included, and,
-//     for a session no Human attends, a `gh api` call a word the shell fills in may make one (readMerge `unsure`);
+//     for a session no Human attends, a `gh api` call a word the shell fills in may make one (readMerge `unsure`), but
+//     for an endpoint whose only expansions are whole digit segments, read by its literal parts (digitSegments);
 //   - the MCP tool `mcp__github__merge_pull_request`, or a host connector's call that stands for it (scripts/hook-mcp-github.mjs).
 // A GraphQL call through `gh api` that may merge (MERGE_MUTATIONS) names its pull request by a node id no record is keyed
 // by, and a curl call that names a merge URL, GraphQL, or a mutation is no call the rule reads (readCurl), so inside a
@@ -94,12 +95,12 @@ import { bodyAccepts } from '../../review/settled.mjs';
 import { CAPPED, clip, emptyState, FINISHED, openCount, owed, owedElsewhere, pendingOf, readLocalState, recordProblem, recordRepos, recordsOrigin, sameCommit, withRecordMemo } from '../../review/state.mjs';
 // A cycle (waiver.mjs → pr-auto-merge.mjs → this file), benign while neither uses the other's exports as it loads.
 import { budgetedForge, guardWaiver, READ_TIMEOUT_MS, runOf, trailKey, WAIVER_DEADLINE_MS } from '../../review/waiver.mjs';
-import { shellPlain, walkCommands } from '../../shell-lex.mjs';
+import { shellPlain, sourceOf, walkCommands } from '../../shell-lex.mjs';
 import { driverHold } from '../../run-driver.mjs';
 import { readUnattendedMark } from '../../unattended-mark.mjs';
 import { transcriptAnswers, waitingRoute } from '../review-extend.mjs';
 import { severalRemotes } from '../review-signoff.mjs';
-import { commandPath, fillRepo, invocationRepo, readWords, switchValue } from './review-request.mjs';
+import { commandPath, invocationRepo, readWords, switchValue } from './review-request.mjs';
 
 // How long the head lookup may take, inside the hook's 5 s, as pr-body's open pull request lookup.
 const VIEW_TIMEOUT_MS = 3000;
@@ -154,21 +155,29 @@ function readGh(args, environment, env, cwd) {
       if (graphql || !words[1]?.dynamic) return graphql ?? (reshapes(args, words, flags) ? { ...UNSURE } : null);
     }
     // The path gh requests, a variable included: `repos/<repo part>/pulls/<number>/merge`, with no query or fragment,
-    // which GitHub routes without, and no scheme, host, or enterprise `api/v3/` of an absolute URL.
-    const route = restPath(words[1]?.text ?? '');
+    // which GitHub routes without, and no scheme, host, or enterprise `api/v3/` of an absolute URL. An endpoint whose
+    // only expansions are whole digit segments (digitSegments) is read with each as `$0`, a variable number.
+    const digits = digitSegments(words[1]);
+    const route = restPath(digits ?? words[1]?.text ?? '');
     const match = /(?:^|\/)repos\/(.+)\/pulls\/([^/]+)\/merge\/?$/iu.exec(route);
     const fields = flags.filter((flag) => ['-f', '--raw-field', '-F', '--field'].includes(flag.name));
     // A method the rule cannot read (`-X "$M"`) may be PUT: it counts as a merge.
     const given = flags.filter((flag) => flag.name === '-X' || flag.name === '--method').at(-1)?.value;
     const method = given?.dynamic ? 'PUT' : literal(given)?.toUpperCase() ?? (fields.length || flags.some((flag) => flag.name === '--input') ? 'POST' : 'GET');
-    if (!match || !['PUT', 'POST'].includes(method)) return mayMergeRest(args, words, flags, route, method, given) ? { ...UNSURE } : null;
-    // A number or repository part the rule cannot read (`$PR`, `${PR}`) is a merge it cannot check: refused.
+    if (!match || !['PUT', 'POST'].includes(method)) return mayMergeRest(args, words, flags, route, method, given, digits !== null) ? { ...UNSURE } : null;
+    // A number or repository part the rule cannot read (`$PR`, `${PR}`) is a merge it cannot check: refused. So is one
+    // whose endpoint holds a placeholder gh fills (PLACEHOLDER), a leading `repos/{owner}/{repo}` included: gh fills it
+    // from GH_REPO or the checkout's remote verbatim, unchecked as a GitHub name, and a GH_REPO the shell exported
+    // earlier is not one the guard can read, so the merge may be another repository's, or a `..`, `?`, `#`, or escape
+    // in the value may make it another path. Here, unlike mayMergeRest, one in the query refuses too: on the merge route
+    // itself the query is request input GitHub may read, such as the merge's parameters, so a value gh fills there
+    // unchecked is not provably harmless. One only in the fragment, after the first `#` written, stays: a request never
+    // sends its fragment.
     const variable = /[$`]/u;
-    if (variable.test(match[2]) || variable.test(match[1]) || !/^\d+$/u.test(match[2]) || !/^[^/]+\/[^/]+$/u.test(match[1])) return { pr: null, head: null, target: null, repo: null, unreadable: true, api: true };
+    if (variable.test(match[2]) || variable.test(match[1]) || !/^\d+$/u.test(match[2]) || !/^[^/]+\/[^/]+$/u.test(match[1]) || PLACEHOLDER.test(words[1].text.split('#')[0])) return { pr: null, head: null, target: null, repo: null, unreadable: true, api: true };
     const sha = fields.map((flag) => literal(flag.value)).find((text) => text?.startsWith('sha='))?.slice('sha='.length) ?? null;
-    const repo = fillRepo(match[1], invocationRepo(environment, env));
     // `api`: a session no Human attends merges only through `gh pr merge` (unattendedProblem), so none takes this form.
-    return { pr: Number(match[2]), head: sha && SHA.test(sha) ? sha : null, target: null, repo, text: apiMergeText(fields, flags), api: true };
+    return { pr: Number(match[2]), head: sha && SHA.test(sha) ? sha : null, target: null, repo: match[1], text: apiMergeText(fields, flags), api: true };
   }
   if (command[0] !== 'pr' || command[1] !== 'merge') return null;
   const { words, flags } = readWords(args, new Set(MERGE_VALUES));
@@ -222,13 +231,58 @@ function restPath(text) {
 // attends). It may when it may write, and its path may reach a merge. It may write when its method, as read, is not GET or
 // HEAD, or one the shell fills in, or a word the shell fills in may reshape the call (reshapes). Its path may reach a
 // merge when such a word may, when the endpoint is missing or built by the shell, or when it names a `merge` or `merges`
-// segment (a pull request's merge, or a branch merged into another), a dot segment, or an escape.
-function mayMergeRest(args, words, flags, route, method, given) {
+// segment (a pull request's merge, or a branch merged into another), a dot segment, an escape, or a placeholder gh fills
+// in after the guard reads it (PLACEHOLDER), in the endpoint's path (pathPart): one only in its query or fragment, after
+// the first `?` or `#` written in it, cannot move the path, whatever gh fills. An endpoint the shell builds only of whole digit segments (`digits`,
+// digitSegments) reaches no further than its literal parts: a `graphql` segment among them may too, since an empty digit
+// segment may leave `//graphql`, which gh sends to GraphQL.
+function mayMergeRest(args, words, flags, route, method, given, digits = false) {
   const reshaped = reshapes(args, words, flags);
   const writes = reshaped || Boolean(given?.dynamic) || !['GET', 'HEAD'].includes(method);
   const endpoint = words[1];
-  const reaches = reshaped || !endpoint || endpoint.dynamic || /(?:^|\/)merges?(?:\/|$)|(?:^|\/)\.\.?(?:\/|$)|[%\\]/iu.test(route);
+  const reaches = reshaped || !endpoint || (endpoint.dynamic && !digits) || /(?:^|\/)merges?(?:\/|$)|(?:^|\/)\.\.?(?:\/|$)|[%\\]/iu.test(route) ||
+    (digits && /(?:^|\/)graphql(?:\/|$)/iu.test(route)) || PLACEHOLDER.test(pathPart(endpoint.text));
   return writes && reaches;
+}
+
+// The path part of a `gh api` endpoint's text as gh receives it: the text before the first `?` or `#` in it. The caller
+// gives a word whose every `?` and `#` is written, not filled in by the shell: one the shell builds is read only in the
+// digit form (digitSegments), whose expansions hold digits alone. gh fills a placeholder after it, but URL parsing splits
+// the path at that first `?` or `#`, so whatever gh fills there stays in the query or fragment.
+const pathPart = (text) => text.split(/[?#]/u)[0];
+
+// What gh's api command fills in an endpoint after the guard reads it (fillPlaceholders in pkg/cmd/api/api.go):
+// `{owner}`, `{repo}`, and `{branch}`, or `:owner`, `:repo`, and `:branch` before a character that is no letter, digit,
+// or `_`, from GH_REPO or the checkout's remote and branch, verbatim. gh's pattern, `:(owner|repo|branch)\b|\{[a-z]+\}`,
+// meets any other lower-case `{name}` too, and sends it as written, so that is no placeholder. A branch may hold slashes
+// and any segment, so `repos/OWNER/REPO/pulls/37/{branch}` is the merge for a branch named `merge`. gh checks no owner
+// or repository it fills as a GitHub name, so a `..`, `?`, `#`, or escape in one changes the path, as GH_REPO `o/r?`
+// sends `repos/{owner}/{repo}/pulls/5/merge` to `repos/o/r`, and a GH_REPO the shell exported earlier is not one the
+// guard can read. The guard reads no endpoint whose path holds one (pathPart), and no merge path that holds one anywhere.
+const PLACEHOLDER = /:(?:owner|repo|branch)\b|\{(?:owner|repo|branch)\}/u;
+
+// `${NAME//[^0-9]/}` or `${NAME//[!0-9]/}` as a whole path segment: a `/` before it, and a `/` or the word's end after.
+const DIGIT_SEGMENT = /(?<=\/)\$\{[A-Za-z_][A-Za-z0-9_]*\/\/\[[!^]0-9\]\/\}(?=\/|$)/gu;
+
+// The text of a `gh api` endpoint word whose every expansion is a whole digit segment, each written `$0`, or null for any
+// other word. The word is one double-quoted string, as written (sourceOf), so it neither splits nor globs, and so bash
+// and zsh fill each such segment with digits alone, or nothing (zsh joins an array first, then takes out every other
+// character): no `/`, dot, `?`, `#`, escape, or letter, so the path's segments, and whether one is `merge` or `graphql`,
+// are its literal parts'. A variable that may hold anything, such as `$CID` holding `../../merge?x=`, may make
+// `…/comments/$CID/replies` the merge itself, with `/replies` its query, so any other expansion leaves the endpoint
+// unread. The filter must be intact: a quote or backslash anywhere in the word, as in `${CID//["^"0-9]/}` or
+// `${CID//[\^0-9]/}`, which the lexer reads without its quotes but bash and zsh read with a literal `^`, so the filter
+// strips other characters, keeps the word from this form. So does any placeholder gh fills in after the guard reads the
+// path (PLACEHOLDER), as in the path of every endpoint of a call that may write: the owner and repository are written out.
+// One only after the first `?` or `#` (pathPart) stays: the split reads the word as written, its digit segments `$0`,
+// and none of them can make a `?` or `#`.
+function digitSegments(token) {
+  if (!token?.dynamic || token.splits || token.expands || token.substituted) return null;
+  if (sourceOf(token) !== `"${token.text}"` || /["'\\]/u.test(token.text)) return null;
+  const rest = token.text.replace(DIGIT_SEGMENT, '');
+  if (rest === token.text || /[$`]/u.test(rest)) return null;
+  const written = token.text.replace(DIGIT_SEGMENT, () => '$0');
+  return PLACEHOLDER.test(pathPart(written)) ? null : written;
 }
 
 // Whether a word the shell fills in may change how gh reads a `gh api` call's words: one that splits or globs into
@@ -939,7 +993,7 @@ export function policyProblem({ trail, head, policies, base, prefix, docs, home,
 // `aidrian pr auto-merge` decides it (pr-auto-merge.mjs reviewProblem).
 export function unattendedProblem({ project, home = project, merge, mark, forge = null, startedAt, now = Date.now, memo = {}, planted = null, from = null }) {
   const { pr, head } = merge;
-  const deny = (why) => `Blocked: no Human attends this session, and this merges ${pr === null ? 'a pull request' : `pull request #${pr}`}, but ${why}. ` +
+  const deny = (why) => `Blocked: no Human attends this session, and this ${merge.unsure ? 'may merge' : 'merges'} ${pr === null ? 'a pull request' : `pull request #${pr}`}, but ${why}. ` +
     'A merge no Human asks for rests on the forge as well as this machine\'s review record: the team\'s auto-merge policy, the review bot\'s verdict on exactly the head, ' +
     'and the Human\'s sign-off, from the sign-off store, of every flow that asks for one (docs/review.md, Merge trust). Or the Human merges in their own shell.';
   // The one form a session no Human attends merges with, its host and repository written out (`where`) when known.
@@ -950,7 +1004,9 @@ export function unattendedProblem({ project, home = project, merge, mark, forge 
   // shell fills in. `gh pr merge` sends the head it names to the host and repository it names.
   if (merge.api) {
     const what = merge.unsure ? 'is a `gh api` call that may merge a pull request, as a word the shell fills in, its method, or its path may make it' : 'merges through `gh api`';
-    return deny(`it ${what}, and a session no Human attends merges only through \`gh pr merge\`, which sends the head it names to the host and repository it names: ${how()}, every word written out`);
+    // A call that only writes elsewhere, such as a reply to a review comment by a variable id, has a form that passes.
+    const other = merge.unsure ? '. A call that does not merge passes with every word written out, its owner and repository included, never gh\'s `{owner}`, `{repo}`, or `{branch}`, which gh fills unchecked, or with a number in its path kept a variable only as a whole segment `${NAME//[^0-9]/}` in a double-quoted endpoint, which the shell fills with digits alone, as `gh api "repos/OWNER/REPO/pulls/<n>/comments/${ID//[^0-9]/}/replies" -f body=...` (docs/hooks.md, Merge guard). To merge' : '';
+    return deny(`it ${what}, and a session no Human attends merges only through \`gh pr merge\`, which sends the head it names to the host and repository it names${other}: ${how()}, every word written out`);
   }
   if (merge.auto) return deny(`\`--auto\` leaves the merge to GitHub once the checks pass, at whatever head the branch has then, and this command gives it, or holds a word the shell fills in that may be it: ${how()}, every other word written out, once every check passed`);
   if (pr === null || typeof head !== 'string' || !FULL_SHA.test(head)) {

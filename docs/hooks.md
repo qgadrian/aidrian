@@ -707,7 +707,12 @@ command names no head or no pull request and a record may apply, and stopped aft
 deadline the unattended waiver's paragraph below states. A merge whose head it then
 cannot read is refused with a reason that says to pass `gh pr merge <PR> <the team's strategy flag, such as --squash> --match-head-commit <sha>`; so is one whose
 pull request number it cannot read, such as `gh pr merge "$PR"`, or a `gh api` merge path whose number or repository
-part is a variable; a method it cannot read, `-X "$M"`, counts as a merge.
+part is a variable, a whole `${NAME//[^0-9]/}` segment included, or whose endpoint holds a placeholder gh fills in
+anywhere before its fragment, a leading `repos/{owner}/{repo}` and its query included: gh fills it from GH_REPO or the checkout's remote, and a GH_REPO the shell
+exported earlier, which the guard cannot see, makes `repos/{owner}/{repo}/pulls/5/merge` another repository's #5.
+On the merge route itself the query is request input GitHub may read, such as the merge's parameters, so a value gh
+fills there unchecked is not provably harmless, as it is on any other route below. One only in the fragment, after the
+first `#` written, passes: a request never sends its fragment. A method it cannot read, `-X "$M"`, counts as a merge.
 The review record is one file a repository and number ([review.md](review.md#answering-in-the-session)), and a record
 written before then may still hold owed entries of another repository's #5, each naming that repository: a merge of it
 counts them, though it never reads the rest of that record. A merge whose target is named, as `-R`,
@@ -841,9 +846,35 @@ the merge to GitHub. So is every REST merge through `gh api`, whatever its endpo
 with a query or fragment after `/merge`), fields, or `--input`, and every `gh api` call a word the shell fills in may
 turn into one: a word that splits or globs into several, one the shell builds in an option's name, or one among two or
 more positional words may set the method, the endpoint, or a field, so such a call refuses when it may write and its
-path may reach a merge, which an endpoint the shell builds, a `merge` or `merges` segment, a dot segment, or an escape
-may. A GraphQL call with a word that splits or globs refuses too. Such a session merges only through `gh pr merge`, which
-sends the head it names to the host and repository it names. Before any record is parsed, its pull request's record files are checked: more than 8, more than
+path may reach a merge, which an endpoint the shell builds, a `merge` or `merges` segment, a dot segment, an escape, or a
+placeholder gh fills in after the guard reads the path may, in the endpoint's path: before the first `?` or `#` written
+in it. One only after that, in the query or fragment, cannot move the path whatever gh fills, so
+`gh api "repos/OWNER/REPO/issues/7/comments?x={branch}" -f body=...` passes; a merge path refuses one anywhere before
+its fragment, its query included, as above. gh fills
+`{owner}`, `{repo}`, and `{branch}`, or `:owner`, `:repo`, and `:branch` before a character that is no letter, digit,
+or `_`, from GH_REPO, the checkout's remote, and its branch, as written. A branch may hold slashes and any segment, so
+`gh api -X PUT repos/OWNER/REPO/pulls/37/{branch}` is the merge for a branch named `merge`, and gh checks no owner or
+repository it fills as a GitHub name: a `..`, `?`, `#`, or percent escape in one changes the path, as `GH_REPO='o/r?'`
+sends `repos/{owner}/{repo}/pulls/5/merge` to `repos/o/r`. Such a call writes the owner and repository out: `gh api repos/OWNER/REPO/pulls/37/comments/5/replies -f body=...`. gh sends any other
+braced name, such as `{draft}`, as written, so that is no placeholder. A GET or HEAD writes nothing, and may hold any.
+A variable in the path may hold anything: `CID='../../merge?x='` makes
+`gh api repos/OWNER/REPO/pulls/37/comments/$CID/replies -f body=...` a POST to the pull request's merge, `/replies` its
+query, so such a call refuses whatever its method. One form of a path the shell builds is read: an endpoint that is
+one double-quoted string, `"…"`, with no other quote, no backslash, and no placeholder gh fills before its first `?` or `#`,
+whose only expansions are the intact filter `${NAME//[^0-9]/}` or `${NAME//[!0-9]/}`, NAME a variable name,
+each a whole segment, after a `/` and before a `/` or the word's end, as in
+`gh api "repos/OWNER/REPO/pulls/37/comments/${CID//[^0-9]/}/replies" -f body=...`. bash and
+zsh fill such a segment with digits alone, or nothing (zsh joins an array first), so its path's segments are its
+literal parts': the call refuses only when those may reach a merge, as above, or name a `graphql` segment, which an
+empty digit segment may leave as `//graphql`, and its method then does not matter. A merge path whose number or
+repository part is such a segment is a merge the guard cannot read, refused in every session. Unquoted, the word may
+split into an option, and a character of the filter quoted or escaped, as in `${CID//["^"0-9]/}` or `${CID//[\^0-9]/}`,
+matches as written, so the filter keeps what it should strip: neither is read, and the guard checks the word as written,
+not its text without quotes. The refusal names this form, with the owner and repository written out, beside the
+`gh pr merge` to run for a merge.
+A GraphQL call with a word that splits or globs refuses too. Such a session merges only through `gh pr merge`, which
+sends the head it names to the host and repository it names.
+Before any record is parsed, its pull request's record files are checked: more than 8, more than
 8 MiB in all, or one that is a link, a FIFO, a hard link, or over 2 MiB refuses, and so does a records folder past
 20,000 entries, or one the guard cannot list within its time, each folder read one entry at a time. Every other merge such a
 session makes that the checks above let through, with a record or none, the Human's answer, or a waiver, must also:

@@ -27,7 +27,7 @@ import { recordHumanSignoff } from '../plugins/aidrian/lib/review/merge-trust.mj
 import { DROP_FILE } from '../plugins/aidrian/lib/project-result.mjs';
 import { mergeClosingContext } from '../plugins/aidrian/lib/closing-words.mjs';
 import { appendToRun, issueBranch, readRun, runsFolder } from '../plugins/aidrian/lib/project-run.mjs';
-import { MACHINE_FILE } from '../plugins/aidrian/lib/attempt-clone.mjs';
+import { liveMachine, MACHINE_FILE, MACHINE_FRESH } from '../plugins/aidrian/lib/attempt-clone.mjs';
 import { forgeFor } from '../plugins/aidrian/lib/forges/index.mjs';
 import { decisionStoreFolder } from '../plugins/aidrian/lib/project-decision-store.mjs';
 import { projectId } from '../plugins/aidrian/lib/project.mjs';
@@ -2308,6 +2308,13 @@ const machineSwitchesOf = (fx) => {
   return { autoMerge, unattendedSignoff };
 };
 const failedMachineWrite = (file) => `${file} cannot be written (EROFS)`;
+// A writer that throws, as one whose own cleanup failed would, instead of returning its problem.
+const thrownMachineWrite = () => {
+  throw Object.assign(new Error('cleanup failed'), { code: 'ENOTDIR' });
+};
+const stuckRemove = () => {
+  throw Object.assign(new Error('read-only'), { code: 'EACCES' });
+};
 const writeMachineLocal = (fx, more) => writeFileSync(path.join(fx.dir, '.aidrian.local.json'), JSON.stringify({ ...MACHINE_LOCAL, ...more }));
 
 test('a start whose machine file cannot be written starts no session, and one that launches writes the switches as they are then', (t) => {
@@ -2316,6 +2323,13 @@ test('a start whose machine file cannot be written starts no session, and one th
   assert.equal(refused.exitCode, 1);
   assert.match(refused.err.join('\n'), /the run's machine file, which tells a confined session this machine's switches, cannot be written: .*machine\.json cannot be written \(EROFS\); no session starts/u);
   assert.deepEqual(fx.claude.starts(), [], 'no session started');
+  assert.equal(existsSync(attemptFolder(fx.state, 'launch', 'ENG-1', 1)), false, 'its attempt folder is gone');
+  // A writer that throws, and a removal that throws after it, refuse the launch the same way, never past its cleanup.
+  const thrown = fx.cmd(['start', 'launch', 'ENG-1'], { machineIo: { write: thrownMachineWrite, remove: stuckRemove } });
+  assert.equal(thrown.exitCode, 1, thrown.err.join('\n'));
+  assert.match(thrown.err.join('\n'), /machine\.json cannot be written \(ENOTDIR\), nor removed \(EACCES\); no session starts/u);
+  assert.deepEqual(fx.claude.starts(), [], 'still no session');
+  assert.equal(existsSync(attemptFolder(fx.state, 'launch', 'ENG-1', 1)), false, 'nor its attempt folder');
   // The forge is first asked once the command opened the project: the machine turns the sign-off off right then, and
   // the launch records and writes it off.
   let flipped = false;
@@ -2360,13 +2374,19 @@ test('a wait rewrites the machine file afresh on each read, and stops when the f
   assert.equal(existsSync(file), false, 'no file, so every switch reads off');
   // The real file is written again, then one that can be neither replaced nor removed stops the wait for the Human.
   assert.equal(fx.cmd(['wait', 'launch', '--max-wait', '0']).exitCode, 0);
-  const stuck = { write: failedMachineWrite, remove: () => {
-    throw Object.assign(new Error('read-only'), { code: 'EACCES' });
-  } };
-  const stopped = fx.cmd(['wait', 'launch', '--max-wait', '0'], { machineIo: stuck });
+  const stopped = fx.cmd(['wait', 'launch', '--max-wait', '0'], { machineIo: { write: failedMachineWrite, remove: stuckRemove } });
   assert.equal(stopped.exitCode, 1);
   assert.equal(stopped.err.length, 1);
   assert.ok(stopped.err[0].includes(`${file} cannot be written (EROFS), nor removed (EACCES)`), stopped.err[0]);
   assert.match(stopped.err[0], /^aidrian project wait: .*a session may still read a switch this machine turned off/u);
   assert.ok(existsSync(file), 'the stale file is still there, which is why the wait stopped');
+  // A writer that throws stops the wait the same way, with the write's own problem.
+  const thrown = fx.cmd(['wait', 'launch', '--max-wait', '0'], { machineIo: { write: thrownMachineWrite, remove: stuckRemove } });
+  assert.equal(thrown.exitCode, 1);
+  assert.ok(thrown.err[0].includes(`${file} cannot be written (ENOTDIR), nor removed (EACCES)`), thrown.err.join('\n'));
+  // A session reads the stale file's switches only until it is MACHINE_FRESH old: past that, every switch reads off.
+  const writtenAt = Date.parse(JSON.parse(readFileSync(file, 'utf8')).at);
+  const run = { state: fx.state, run: 'launch' };
+  assert.equal(liveMachine(run, writtenAt + MACHINE_FRESH - 60_000)?.run, 'launch', 'within the window');
+  assert.equal(liveMachine(run, writtenAt + MACHINE_FRESH + 60_000), null, 'past it, the file reads as none, so every switch off');
 });

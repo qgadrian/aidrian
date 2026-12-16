@@ -23,7 +23,7 @@
 // every switch off. Its session's machine switches (RECORDED_SWITCHES) come from the start row then: the switches the
 // driver read in the main checkout when it started the attempt, outside the sandbox (project-run-gate.mjs
 // recordedMachine), each lowered by the run's machine file, which the driver's `aidrian project wait` rewrites from the
-// main checkout on each read (liveMachine), which the clone carries as `machine` (confinedMachine) only while this process
+// main checkout on each read (liveMachine) and which reads every switch off once older than MACHINE_FRESH, which the clone carries as `machine` (confinedMachine) only while this process
 // is denied the main checkout and the session's own mark, which the gate filed, names the run, the issue, that main
 // checkout, and this very work folder as the one it started in. A
 // hook, which runs outside the sandbox, reads the link and the main checkout's own file as before. What else such a
@@ -95,8 +95,9 @@ function ledgerRows(file) {
 // (lib/unattended-mark.mjs readUnattendedMark); and `namedStates(main, { env, home })`, the state folders the project at
 // the main checkout `main` names. Null until given: then no clone links.
 let readers = null;
-// The session a clone's link is checked against, { session, env, home }: what anchorClones set, or the session the host
-// names in this process's environment.
+// The session a clone's link is checked against, { session, env, home, now? }: what anchorClones set, or the session the
+// host names in this process's environment. `now`, a test's time in milliseconds, dates the machine file's read
+// (liveMachine); the system clock otherwise.
 let anchor = null;
 // Each root's answer, for the anchor it was read under: a hook asks several times a call.
 const answers = new Map();
@@ -108,8 +109,8 @@ export function anchorReaders(given) {
 }
 
 // Sets the session whose unattended mark anchors every clone link this process reads: a hook passes its payload's
-// session id, and a test its own `env` and `home` (unattended-mark.mjs markFolders). Null goes back to the host's
-// environment.
+// session id, and a test its own `env`, `home` (unattended-mark.mjs markFolders), and `now`. Null goes back to the
+// host's environment.
 export function anchorClones(given) {
   anchor = given ?? null;
   answers.clear();
@@ -156,14 +157,21 @@ const SWITCH_RANK = Object.freeze({ off: 0, unset: 1, on: 2 });
 // run's main checkout holds now (project-run-gate.mjs writeMachineFile), and the most of it read.
 export const MACHINE_FILE = 'machine.json';
 const MACHINE_CAP = 4096;
+// How long the file's `at` holds, in milliseconds, against the reader's clock on the same machine: the driver rewrites it
+// on every read of `aidrian project wait`, about every 30 seconds, so a file older than this is one no driver keeps
+// fresh, as when the driver is gone, idle, or cannot replace it, and it reads every switch off. MACHINE_SKEW is how far
+// ahead of the reader's clock an `at` may be, for a clock step between the write and the read.
+export const MACHINE_FRESH = 30 * 60 * 1000;
+const MACHINE_SKEW = 2 * 60 * 1000;
 
 // The switches the driver last wrote for the attempt `at`'s run, an object of RECORDED_SWITCHES, or null when the file
-// is missing, a link, not a regular file of one link, over MACHINE_CAP, not a JSON object, or names another run.
+// is missing, a link, not a regular file of one link, over MACHINE_CAP, not a JSON object, names another run, or is not
+// fresh at `now`: its `at` missing, no time, more than MACHINE_SKEW ahead, or more than MACHINE_FRESH behind.
 // A confined session cannot write the run's folder: the gate grants its sandbox only the attempt's git, drop, and cache
 // folders (lib/hosts/claude-code-sandbox.mjs), refuses a state work folder in the runs folder (project-start.mjs
 // stateWorkFolders), and the agent gate refuses its file tools there (lib/unattended-write.mjs). So the session cannot
 // raise a switch here, and a copy it writes anywhere else is never read.
-function liveMachine(at) {
+export function liveMachine(at, now = Date.now()) {
   let fd;
   try {
     fd = openSync(path.join(at.state, 'runs', at.run, MACHINE_FILE), constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
@@ -171,7 +179,9 @@ function liveMachine(at) {
     if (!stat.isFile() || stat.nlink !== 1 || stat.size > MACHINE_CAP) return null;
     const buffer = Buffer.alloc(stat.size);
     const value = JSON.parse(buffer.subarray(0, readSync(fd, buffer, 0, stat.size, 0)).toString('utf8'));
-    return value && typeof value === 'object' && !Array.isArray(value) && value.run === at.run ? value : null;
+    if (!value || typeof value !== 'object' || Array.isArray(value) || value.run !== at.run) return null;
+    const written = typeof value.at === 'string' ? Date.parse(value.at) : Number.NaN;
+    return Number.isFinite(written) && written <= now + MACHINE_SKEW && now - written <= MACHINE_FRESH ? value : null;
   } catch {
     return null;
   } finally {
@@ -193,9 +203,9 @@ function lowerSwitch(key, recorded, live) {
 // file that sets none and that git tracks not, which may follow a team default of "on" or `solo`, lowered by the
 // driver's file of the main checkout's switches now (liveMachine), so one the machine turned off after the start reads
 // off within one wait read. A switch the row or the file lacks, as an older start row does, or holds any other value
-// for, reads "off", and so does every switch when the file is missing or unreadable.
+// for, reads "off", and so does every switch when the file is missing, unreadable, or stale (liveMachine).
 function confinedMachine(at, rows, init) {
-  const { session, env, home } = anchorOf();
+  const { session, env, home, now } = anchorOf();
   if (typeof session !== 'string' || typeof readers?.readMark !== 'function') return null;
   let mark;
   try {
@@ -205,7 +215,7 @@ function confinedMachine(at, rows, init) {
   }
   const recorded = confinedStart(at, rows, init, mark)?.machine;
   if (!recorded || typeof recorded !== 'object' || !SWITCH_VALUES.includes(recorded.autoMerge)) return null;
-  const live = liveMachine(at);
+  const live = liveMachine(at, typeof now === 'number' ? now : Date.now());
   const switches = Object.fromEntries(RECORDED_SWITCHES.map((key) => [key, lowerSwitch(key, recorded, live)]));
   return { ...switches, ...(typeof recorded.feedbackAuto === 'boolean' ? { feedbackAuto: recorded.feedbackAuto } : {}) };
 }

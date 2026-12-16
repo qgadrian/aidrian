@@ -164,7 +164,7 @@ $XDG_STATE_HOME/aidrian/projects/<project-id>/
 ├── product-feedback/     one record.json per pull request, at <owner>/<name>/pr-<n>/ (config.md#product-feedback)
 ├── runs/                 project runs, one folder per run (config.md#project-run)
 │   └── <run>/            snapshot.json, ledger.jsonl, summary.md, machine.json (the machine switches the driver's
-│                         wait writes for confined sessions, config.md#project-run), and these folders:
+│                         wait writes for confined sessions, off once 30 minutes old, config.md#project-run), and these folders:
 │       ├── attempts/     one folder per attempt, <issue>.<attempt>/: the clone (work/), its git folder (git/), drop/, and cache/;
 │       │                 the sweep keeps one that may hold work no commit on the forge has, with a `kept` row
 │       ├── results/      each issue's result, as wait took it in

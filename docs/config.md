@@ -609,6 +609,7 @@ A project run's confined issue session, which its sandbox denies the main checko
 recorded from that file, lowered by the run's `machine.json`, which the driver's `aidrian project wait` rewrites from
 that file, read afresh, on each read ([Project run](#project-run)): a machine that opts in there needs no other step, and
 one that turns it off, even during a wait, stops the session's waiver from the driver's next wait read on.
+A driver gone or idle for more than 30 minutes drops it to off there, which parks the merge for the Human.
 A subagent may not write it ([the config guard](hooks.md#agent-gates)).
 `aidrian check` warns when the machine switch is on and the team's is not.
 Set [`requires.aidrian`](#plugin-version) to the release that ships the key: an older plugin rejects it.
@@ -2753,13 +2754,18 @@ four switches there as the main checkout's `.aidrian.local.json` holds them, rea
 launches the session and again on each read of `aidrian project wait`, owner-only, through a temporary file and a rename.
 The session reads a switch `on` only when the start row and the file both say `on`, `unset` when neither says less, and
 `off` otherwise, so a switch the machine turns off after the start, even in the middle of one wait, reads off there from
-the driver's next wait read on; while no driver waits, the switches stay as last written. A
-missing, unreadable, linked, malformed, or oversize file, or one that names another run, reads every switch off, and a
+the driver's next wait read on.
+The driver keeps the switches alive only while it runs `aidrian project wait`: the file's `at`, the time of its last
+write, holds for 30 minutes on the reading machine's clock. A driver gone or idle for more than 30 minutes, or one that
+cannot rewrite the file, drops every switch of a confined attempt to off, which parks its merge for the Human; the
+driver's next wait writes the file afresh and they read as the machine holds them again. A file whose `at` is missing,
+no time, or more than 2 minutes ahead of the reader's clock reads every switch off too, and so does a
+missing, unreadable, linked, malformed, or oversize file, or one that names another run; a
 missing or unknown value in it reads that switch off.
 A file the driver cannot write is removed, so it reads every switch off. A start that cannot write it starts no
 session, and exits 1. A wait that can neither write nor remove it stops, exit 1, with a line naming the file and the
-error, since the file left there may still say `on` for a switch the machine turned off: fix the file or its folder,
-then wait again.
+error, since the file left there may still say `on` for a switch the machine turned off until it is 30 minutes old: fix
+the file or its folder, then wait again.
 The start row records the main checkout's `review.productFeedback.auto` as `machine.feedbackAuto` when it sets one, which those commands read the same way.
 It holds only while the main checkout is denied to the reading process and the session's own mark
 names the run, the issue, the main checkout, and the clone as the folder its start began in; every other reader still

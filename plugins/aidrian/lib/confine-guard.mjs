@@ -29,7 +29,7 @@ const real = systemReal;
 // Whether `file` is `folder` or under it, the file system's root included.
 export const within = (folder, file) => file === folder || file.startsWith(folder.endsWith(path.sep) ? folder : `${folder}${path.sep}`);
 
-// Writes `value` as JSON to `file` through a temporary file beside it: null, or why it could not.
+// Writes `value` as JSON to `file` through a temporary file beside it: null, or why it could not. Never throws.
 export function writeJson(file, value) {
   const temporary = path.join(path.dirname(file), `.${path.basename(file)}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`);
   try {
@@ -37,7 +37,10 @@ export function writeJson(file, value) {
     renameSync(temporary, file);
     return null;
   } catch (error) {
-    rmSync(temporary, { force: true });
+    // A cleanup that fails too, as under a path that is no folder, still returns the write's own problem.
+    try {
+      rmSync(temporary, { force: true });
+    } catch {}
     return `${file} cannot be written (${error.code ?? 'no code'})`;
   }
 }

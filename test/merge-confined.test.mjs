@@ -42,7 +42,7 @@ function confinedSession(t) {
     ];
     writeFileSync(path.join(run, 'ledger.jsonl'), rows.map((row) => `${JSON.stringify(row)}\n`).join(''));
     // The driver's machine file beside the ledger, which lowers the start row's switches (attempt-clone.mjs liveMachine).
-    writeFileSync(path.join(run, MACHINE_FILE), JSON.stringify({ run: 'launch', autoMerge: 'on' }));
+    writeFileSync(path.join(run, MACHINE_FILE), JSON.stringify({ run: 'launch', at, autoMerge: 'on' }));
     return { folder, work };
   };
   const { folder, work } = build(state);

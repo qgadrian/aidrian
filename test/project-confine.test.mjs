@@ -18,7 +18,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { ATTEMPT_KEEP, KEPT_FOLDERS } from '../plugins/aidrian/lib/attempt-clone.mjs';
-import { CONFINE_LOCK, identity, sandboxEscapeDenial } from '../plugins/aidrian/lib/confine-guard.mjs';
+import { CONFINE_LOCK, identity, sandboxEscapeDenial, writeJson } from '../plugins/aidrian/lib/confine-guard.mjs';
 import { readOwnText, readSmallJson, writeOwnText } from '../plugins/aidrian/lib/fs.mjs';
 import { HOOK_COUNTS_AGE, sweepHookCounts } from '../plugins/aidrian/lib/lesson-signals.mjs';
 import { sessionLengthMarker } from '../plugins/aidrian/lib/session-length.mjs';
@@ -1120,4 +1120,17 @@ test('a file-tool read of a folder at a store`s Data volume path that is another
   assert.equal(call('Read', { file_path: path.join(data, 'gone') }), null, 'a file under that other folder');
   // A store whose Data volume path is the store itself, the temporary home folder, is still reached through it.
   if (existsSync(`/System/Volumes/Data${at.keys}`)) assert.match(call('LS', { path: `/System/Volumes/Data${at.keys}` })?.reason ?? '', /hides/u, 'a store by its own Data volume path');
+});
+
+// writeJson returns why a file cannot be written and never throws, even when cleaning up its temporary file fails too,
+// as under a path that is no folder, where both the write and the cleanup fail with ENOTDIR.
+test('writeJson returns its problem, never throws, when its temporary file cannot be cleaned up either', (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'aidrian-write-json-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const plain = path.join(root, 'plain');
+  writeFileSync(plain, 'x');
+  const file = path.join(plain, 'machine.json');
+  assert.equal(writeJson(file, { a: 1 }), `${file} cannot be written (ENOTDIR)`);
+  assert.equal(writeJson(path.join(root, 'ok.json'), { a: 1 }), null);
+  assert.deepEqual(JSON.parse(readFileSync(path.join(root, 'ok.json'), 'utf8')), { a: 1 });
 });

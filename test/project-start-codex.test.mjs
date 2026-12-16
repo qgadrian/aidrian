@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { anchorClones, MACHINE_FILE } from '../plugins/aidrian/lib/attempt-clone.mjs';
+import { anchorClones, MACHINE_FILE, MACHINE_FRESH } from '../plugins/aidrian/lib/attempt-clone.mjs';
 import { resolveAutoMerge } from '../plugins/aidrian/lib/config.mjs';
 import { machineSwitch } from '../plugins/aidrian/lib/config-local.mjs';
 import { approvalsSwitch, settleSwitch } from '../plugins/aidrian/lib/review/approvals.mjs';
@@ -946,6 +946,26 @@ test('a clone denied the main checkout reads the machine switches and feedback o
     return [project.localAutoMerge, project.localUnattendedWaiver, project.localUnattendedSignoff, project.localReviewApprovals];
   };
   assert.deepEqual(read(), ['on', 'on', 'on', 'on'], 'on where the row and the file both say on');
+  // The file holds only while a driver keeps it fresh: dated more than MACHINE_FRESH before the reader's clock, ahead of
+  // it, or not at all, it reads every switch off, and the waiver no longer stands.
+  const readAt = (now) => {
+    anchorClones({ session: THREAD, env: fx.env, home: fx.home, now });
+    try {
+      const project = denied(() => projectAt(work));
+      return [project.localAutoMerge, project.localUnattendedWaiver, project.localUnattendedSignoff, project.localReviewApprovals, denied(() => waiver(project)).on];
+    } finally {
+      anchorClones({ session: THREAD, env: fx.env, home: fx.home });
+    }
+  };
+  const writtenAt = Date.parse(at);
+  assert.deepEqual(readAt(writtenAt + MACHINE_FRESH - 60_000), ['on', 'on', 'on', 'on', true], 'within the window');
+  assert.deepEqual(readAt(writtenAt + MACHINE_FRESH + 60_000), ['off', 'off', 'off', 'off', false], 'stale');
+  const fresh = readFileSync(file, 'utf8');
+  for (const [stamp, label] of [[new Date(writtenAt + 10 * 60_000).toISOString(), 'ahead'], [undefined, 'missing'], ['yesterday', 'no time'], [Date.now(), 'a number']]) {
+    writeFileSync(file, JSON.stringify({ run: 'launch', ...ALL_ON, at: stamp }));
+    assert.deepEqual(readAt(writtenAt), ['off', 'off', 'off', 'off', false], label);
+  }
+  writeFileSync(file, fresh);
   // The machine turns the waiver off after the start: the driver's next wait read rewrites the file, and the session
   // reads it off, its other switches still on.
   const local = JSON.parse(readFileSync(localFile, 'utf8'));
@@ -956,7 +976,7 @@ test('a clone denied the main checkout reads the machine switches and feedback o
   assert.equal(denied(() => waiver(projectAt(work))).on, false, 'the waiver no longer stands');
   // A copy the session could write, in its clone, its drop folder, or its attempt's folder, is never read.
   rewriteStart(fx, ALL_ON, { autoMerge: 'off', unattendedWaiver: 'off', unattendedSignoff: 'off', reviewApprovals: 'off' });
-  const fake = JSON.stringify({ run: 'launch', ...ALL_ON });
+  const fake = JSON.stringify({ run: 'launch', at: new Date().toISOString(), ...ALL_ON });
   for (const folder of [work, path.join(fx.attempt(), 'drop'), fx.attempt(), path.join(runsFolder(fx.state), 'launch', 'attempts')]) writeFileSync(path.join(folder, MACHINE_FILE), fake);
   assert.deepEqual(read(), ['off', 'off', 'off', 'off'], 'a session cannot fake it');
   // A link in the file's place, to a file that says on, reads every switch off.
@@ -969,9 +989,9 @@ test('a clone denied the main checkout reads the machine switches and feedback o
   for (const [text, expected] of [
     ['{"run":"launch",', ['off', 'off', 'off', 'off']],
     ['["on"]', ['off', 'off', 'off', 'off']],
-    [JSON.stringify({ run: 'other', ...ALL_ON }), ['off', 'off', 'off', 'off']],
-    [JSON.stringify({ run: 'launch', ...ALL_ON, pad: 'x'.repeat(5000) }), ['off', 'off', 'off', 'off']],
-    [JSON.stringify({ run: 'launch', autoMerge: 'yes', unattendedWaiver: true, unattendedSignoff: 'on' }), ['off', 'off', 'on', 'off']],
+    [JSON.stringify({ run: 'other', at: new Date().toISOString(), ...ALL_ON }), ['off', 'off', 'off', 'off']],
+    [JSON.stringify({ run: 'launch', at: new Date().toISOString(), ...ALL_ON, pad: 'x'.repeat(5000) }), ['off', 'off', 'off', 'off']],
+    [JSON.stringify({ run: 'launch', at: new Date().toISOString(), autoMerge: 'yes', unattendedWaiver: true, unattendedSignoff: 'on' }), ['off', 'off', 'on', 'off']],
   ]) {
     writeFileSync(file, text);
     assert.deepEqual(read(), expected, text.slice(0, 60));
@@ -992,7 +1012,7 @@ function rewriteStart(fx, machine, live = null) {
   const ledger = path.join(runsFolder(fx.state), 'launch', 'ledger.jsonl');
   const rows = readFileSync(ledger, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
   writeFileSync(ledger, `${rows.map((row) => JSON.stringify(row.event === 'start' ? { ...row, machine } : row)).join('\n')}\n`);
-  if (live) writeFileSync(machineFileOf(fx), JSON.stringify({ run: 'launch', ...live }));
+  if (live) writeFileSync(machineFileOf(fx), JSON.stringify({ run: 'launch', at: new Date().toISOString(), ...live }));
   anchorClones({ session: THREAD, env: fx.env, home: fx.home });
 }
 

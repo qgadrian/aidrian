@@ -302,12 +302,19 @@ const MACHINE_IO = Object.freeze({ write: writeJson, remove: (file) => rmSync(fi
 // its start row's and this file's, so a switch the machine turned off after the start reads off there from the next
 // write on, and a missing file reads all off. Written owner-only through a temporary file in the same folder and a
 // rename, so a reader never sees half a file; one that cannot be written is removed, so no stale switch stays on. The
-// session cannot write this folder (attempt-clone.mjs liveMachine). Null when written, else { problem, kept }: `kept`
-// when the file could be neither replaced nor removed, so the switches an earlier write left may still be read.
+// session cannot write this folder, and reads every switch off once the file's `at` is older than
+// attempt-clone.mjs MACHINE_FRESH (liveMachine). Never throws: a write that throws is one that failed. Null when written,
+// else { problem, kept }: `kept` when the file could be neither replaced nor removed, so the switches an earlier write
+// left may still be read until that file is too old.
 export function writeMachineFile({ state, run, machine, now = Date.now(), io = MACHINE_IO }) {
   const file = path.join(runFolder(state, run), MACHINE_FILE);
   const switches = Object.fromEntries(RECORDED_SWITCHES.map((key) => [key, machine?.[key] ?? 'off']));
-  const problem = io.write(file, { run, at: iso(now), ...switches });
+  let problem;
+  try {
+    problem = io.write(file, { run, at: iso(now), ...switches });
+  } catch (error) {
+    problem = `${file} cannot be written (${error?.code ?? 'no code'})`;
+  }
   if (!problem) return null;
   try {
     io.remove(file);

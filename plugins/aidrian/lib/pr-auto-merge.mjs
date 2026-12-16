@@ -899,7 +899,7 @@ export function runAutoMergeCommand(argv, project, options = {}) {
 // The local file whose switch the gate read, as its refusal names it: for a merge from another project, the project
 // run's main checkout's, by its full path, which must set it on: unset there follows no team default, since the default
 // read is the other repository's, and that team's default never opts in this machine.
-export const localFileOf = (machine, from) => (from ? `${path.join(machine.root, machine.paths.local)}, the project run's main checkout, which a merge from another project needs set on: unset is off` : machine.paths.local);
+export const localFileOf = (machine, from) => (from ? `${path.join(machine.root, machine.paths.local)}, the project run's main checkout, which a merge from another project needs set on: unset is off` : machine.switchFile ?? machine.paths.local);
 
 // The machine's switch a merge no Human asks for resolves under `team`, from the local file of `machine`: its own value,
 // or "off" when it is unset and may not follow the team's default of "on" (a tracked local file), or, for a merge from
@@ -1109,7 +1109,7 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
         let stand;
         try {
           stand = waivedReview({
-            project, config: loadConfig(project).config, state, pr: pr.number, head: pr.head, policies, repo: pr.repo, host: pr.host, base: pr.base, prefix, trail: () => wholeTrail(forge, readTrail(), pr), run: run(), runHost,
+            project, config: loadConfig(project).config, state, pr: pr.number, head: pr.head, policies, repo: pr.repo, host: pr.host, base: pr.base, prefix, trail: () => wholeTrail(forge, readTrail(), pr), run: run(), mark: mark().unreadable ? null : mark().mark, runHost,
           });
         } catch (error) {
           return fail(`could not read the review trail of #${pr.number} with gh (${ghError(error)})`);

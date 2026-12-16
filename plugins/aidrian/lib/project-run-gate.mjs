@@ -60,13 +60,15 @@ import { createHash, randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
+import { MACHINE_FILE, RECORDED_SWITCHES } from './attempt-clone.mjs';
 import { baseBranchTip, machineSwitch } from './config.mjs';
 import { DEFAULTS } from './config-defaults.mjs';
 import { maskSecrets } from './clean-text.mjs';
+import { writeJson } from './confine-guard.mjs';
 import { pauseSync, resolvedPath } from './fs.mjs';
 import { changeNotFound, forgeDomains, forgeFor, forgeTokenVars } from './forges/index.mjs';
 import { gateGit, knownPrefix } from './git.mjs';
-import { configPathIn, DEFAULT_CONFIG, foldPath, isGuardedPath, isPolicyPath, knowledgeIn, mayFollowTeamDefault, projectId, spellingRule, stateRoot, trailPaths } from './project.mjs';
+import { configPathIn, DEFAULT_CONFIG, foldPath, isGuardedPath, isPolicyPath, knowledgeIn, mayFollowTeamDefault, projectAt, projectId, spellingRule, stateRoot, trailPaths } from './project.mjs';
 import { botProblem, NO_BOT, readHumanSignoffs, signoffProblem } from './review/merge-trust.mjs';
 import { HARNESS_FLOW } from './review/plan.mjs';
 import { baseBranchConfig } from './handoff-continue.mjs';
@@ -269,6 +271,37 @@ function bothAlike(one, other) {
   const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
   if (!isObject(one) || !isObject(other)) return {};
   return Object.fromEntries(Object.entries(one).filter(([name, server]) => Object.hasOwn(other, name) && JSON.stringify(server) === JSON.stringify(other[name])));
+}
+
+// The machine switches a start row records for the attempt's session (attempt-clone.mjs confinedMachine), as `project`,
+// the main checkout, reads them: { autoMerge, unattendedWaiver, unattendedSignoff, reviewApprovals, feedbackAuto? }, each
+// switch from the project's `local<Switch>` field. An unset switch is "unset" only when git tracks no local file there
+// (mayFollowTeamDefault, asked once, and only for an unset one), else "off", as the main checkout's own reads take it.
+export function recordedMachine(project) {
+  let follow;
+  const recorded = (value) => (value === 'unset' && !(follow ??= mayFollowTeamDefault(project)) ? 'off' : value);
+  const machine = Object.fromEntries(RECORDED_SWITCHES.map((key) => [key, recorded(project[`local${key[0].toUpperCase()}${key.slice(1)}`])]));
+  const feedbackAuto = project.localFeedbackAuto;
+  return { ...machine, ...(typeof feedbackAuto === 'boolean' ? { feedbackAuto } : {}) };
+}
+
+// Writes the run's machine file, `<state>/runs/<run>/machine.json` (attempt-clone.mjs MACHINE_FILE): { run, at, and
+// each of RECORDED_SWITCHES } as the run's main checkout `main`, the init row's, reads them now (recordedMachine), from
+// `project` when that is its main checkout, else from the project opened there; one that cannot be opened writes every
+// switch off. A confined issue session reads each switch as the lower of its start row's and this file's, so a switch
+// the machine turned off after the start reads off there from the next write on, and a missing file reads all off.
+// Written owner-only through a temporary file in the same folder and a rename, so a reader never sees half a file; one
+// that cannot be written is removed, so no stale switch stays on. The session cannot write this folder
+// (attempt-clone.mjs liveMachine). Null, or why it was not written.
+export function writeMachineFile({ state, run, main, project, now = Date.now() }) {
+  const file = path.join(runFolder(state, run), MACHINE_FILE);
+  const own = resolvedPath(project?.checkouts?.at(-1) ?? project?.root ?? '');
+  const read = own !== null && own === (resolvedPath(main) ?? main) ? project : safely(() => projectAt(main));
+  const machine = read ? safely(() => recordedMachine(read)) : null;
+  const switches = Object.fromEntries(RECORDED_SWITCHES.map((key) => [key, machine?.[key] ?? 'off']));
+  const problem = writeJson(file, { run, at: iso(now), ...switches });
+  if (problem) safely(() => rmSync(file, { force: true }));
+  return problem;
 }
 
 // Why `project` may not start a session for the run on this machine, or null: its `handoff.background` switch is off,
@@ -1013,12 +1046,15 @@ function launchStart(context, place) {
   // offered, and the commit, which a later offer reads (project-kept.mjs keptCandidate). A recorded decision that stood
   // is in the row for the audit alone: nothing reads it back.
   const overlaid = overlay ? { overlay, policyFiles: (policyFiles ?? []).filter((each) => typeof each === 'string').slice(0, 20), ...(startLoaded ? { startLoaded } : {}), ...(indexFiles?.length ? { indexFiles } : {}) } : {};
-  // `machine`: this machine's auto-merge switch as the main checkout reads it, which a confined session, denied that
-  // checkout, reads in its place (attempt-clone.mjs confinedMachine): "unset" only for an untracked local file. With it,
-  // the machine's own review.productFeedback.auto when it sets one, so the feedback check there honours its opt-out.
-  const local = context.project.localAutoMerge;
-  const feedbackAuto = context.project.localFeedbackAuto;
-  const machine = { autoMerge: local === 'unset' && !mayFollowTeamDefault(context.project) ? 'off' : local, ...(typeof feedbackAuto === 'boolean' ? { feedbackAuto } : {}) };
+  // `machine`: this machine's switches the issue's session reads, as the main checkout reads them, which a confined
+  // session, denied that checkout, reads in their place (attempt-clone.mjs confinedMachine): auto-merge, the unattended
+  // waiver, the unattended sign-off, and review approvals, each "unset" only for an untracked local file, so an unset one
+  // there may follow the team's default or `solo` as it does in the main checkout. `handoff.background` is not recorded:
+  // a confined session starts no continuation (handoff.md). With them, the machine's own review.productFeedback.auto
+  // when it sets one, so the feedback check there honours its opt-out. The run's machine file is written with them, before
+  // the session starts, so its first read finds the switches the row records (writeMachineFile).
+  const machine = recordedMachine(context.project);
+  writeMachineFile({ state, run, main: context.found.init.main, project: context.project, now: context.now });
   const base = { event: 'start', key, attempt, session, name, cwd, branch, issueHours: policy.issueHours, machine, ...(drop ? { drop } : {}), ...(pushUrl ? { pushUrl } : {}), ...(head ? { head } : {}), ...(kept?.took ? { took: kept.took } : {}), ...overlaid, ...(decision?.sha256 ? { decision: decision.sha256 } : {}) };
   let proof = null;
   // Why the write-ahead row was refused under the ledger's lock, when the order or the cap moved since the start read it.
@@ -1229,7 +1265,8 @@ function startLines({ result, state, run, key, attempt, session, base: ahead, pr
 // issue that settles in the same pass still gets its `settled` line.
 const settles = (line, key) => !line.startsWith('feedback ') && line.includes(` ${key} `);
 
-// Waits, at most `maxWait` seconds, for an issue of run `run` to settle, as the driver: it settles orphan starts, takes
+// Waits, at most `maxWait` seconds, for an issue of run `run` to settle, as the driver: each read first rewrites the run's
+// machine file from the main checkout's switches (writeMachineFile), then it settles orphan starts, takes
 // in the results confined sessions handed over (lib/project-result.mjs ingestDrops), records an issue whose whole chain
 // of sessions the host lists as ended with no result (`ended no_result`), and stops and records one that ran past
 // projectRun.issueHours (`ended timeout`), less the time the run was paused; it ends a pause early once the host's record
@@ -1292,6 +1329,8 @@ export function waitRun({ project, config, run, maxWait = WAIT_DEFAULT, env = pr
     const began = time();
     if (last && until - began < slowest + WAIT_MARGIN) return last;
     const at = pass === 0 ? now : began;
+    // Each read first writes the switches the run's main checkout holds now, which lower a confined session's own.
+    writeMachineFile({ state, run, main: opened.found.init.main, project, now: at });
     const { lines, lingering, release } = waitPass({ project, state, run, store, cap, host, env, home, spawn, policy, forge: facade, session, now: at });
     if (release) released = mergeRelease(released, release);
     const found = readRun(state, run);

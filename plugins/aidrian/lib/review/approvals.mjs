@@ -27,7 +27,7 @@ export const approveLine = (flow, invariant) => `${APPROVE_KEY}: ${flow}/${invar
 // Whether approvals count here: { on, off }, where `off` names the switch that is off, or is null.
 export function approvalsSwitch(review, project) {
   if (review?.approvals?.allow !== true) return { on: false, off: 'the team does not allow it: review.approvals.allow is not true on the base branch' };
-  if (project?.localReviewApprovals !== 'on') return { on: false, off: `this machine has not turned it on: reviewApprovals is not "on" in ${project?.paths?.local ?? 'the local settings file'}` };
+  if (project?.localReviewApprovals !== 'on') return { on: false, off: `this machine has not turned it on: reviewApprovals is not "on" in ${project?.switchFile ?? project?.paths?.local ?? 'the local settings file'}` };
   return { on: true, off: null };
 }
 
@@ -42,7 +42,7 @@ export const isJudgeRuling = (entry) => String(entry?.by ?? '').startsWith(JUDGE
 export function settleSwitch(review, project, solo = false) {
   if (review?.unattendedSignoff?.allow !== true) return { on: false, off: 'the team does not allow it: review.unattendedSignoff.allow is not true on the base branch' };
   const local = project?.localUnattendedSignoff;
-  if (local === undefined || machineSwitch(local, solo, project) !== 'on') return { on: false, off: `this machine has not turned it on: unattendedSignoff is not "on" in ${project?.paths?.local ?? 'the local settings file'}` };
+  if (local === undefined || machineSwitch(local, solo, project) !== 'on') return { on: false, off: `this machine has not turned it on: unattendedSignoff is not "on" in ${project?.switchFile ?? project?.paths?.local ?? 'the local settings file'}` };
   return { on: true, off: null };
 }
 

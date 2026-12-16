@@ -5,7 +5,7 @@ import { chmodSync, cpSync, mkdirSync, renameSync, rmSync, symlinkSync, writeFil
 import path from 'node:path';
 import test from 'node:test';
 
-import { anchorClones } from '../plugins/aidrian/lib/attempt-clone.mjs';
+import { anchorClones, MACHINE_FILE } from '../plugins/aidrian/lib/attempt-clone.mjs';
 import { runClosingContext } from '../plugins/aidrian/lib/closing-words.mjs';
 import { runAutoMerge } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { projectAt, stateDir } from '../plugins/aidrian/lib/project.mjs';
@@ -41,6 +41,8 @@ function confinedSession(t) {
       { event: 'start', key: 'ENG-1', attempt: 1, session: DRIVER, cwd: work, machine: { autoMerge: 'on' }, outcome: 'started', at },
     ];
     writeFileSync(path.join(run, 'ledger.jsonl'), rows.map((row) => `${JSON.stringify(row)}\n`).join(''));
+    // The driver's machine file beside the ledger, which lowers the start row's switches (attempt-clone.mjs liveMachine).
+    writeFileSync(path.join(run, MACHINE_FILE), JSON.stringify({ run: 'launch', autoMerge: 'on' }));
     return { folder, work };
   };
   const { folder, work } = build(state);

@@ -270,7 +270,8 @@ export function checkoutRoots(cwd, options) {
   if (lines?.length !== 3) return null;
   const [commonDir, gitDir, current] = lines;
   // A project run's attempt clone has the run's main checkout as its own, read from the state side (attempt-clone.mjs);
-  // one whose link cannot be read keeps itself, `unlinked`, and its project reads every machine switch off.
+  // one whose link cannot be read keeps itself, `unlinked`, and its project reads every machine switch off, but those
+  // its start row recorded for a confined session, lowered by the run's machine file (attempt-clone.mjs confinedMachine).
   const clone = current.includes('/runs/') ? attemptClone(current) : null;
   if (clone?.main) return { main: clone.main, current, attempt: clone };
   if (clone) return { main: current, current, attempt: clone, unlinked: true };

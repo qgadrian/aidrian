@@ -14,15 +14,18 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { anchorClones } from '../plugins/aidrian/lib/attempt-clone.mjs';
+import { anchorClones, MACHINE_FILE } from '../plugins/aidrian/lib/attempt-clone.mjs';
 import { resolveAutoMerge } from '../plugins/aidrian/lib/config.mjs';
 import { machineSwitch } from '../plugins/aidrian/lib/config-local.mjs';
+import { approvalsSwitch, settleSwitch } from '../plugins/aidrian/lib/review/approvals.mjs';
+import { waiverGate } from '../plugins/aidrian/lib/review/waiver.mjs';
 import { pauseSync, resolvedPath } from '../plugins/aidrian/lib/fs.mjs';
 import codex from '../plugins/aidrian/lib/hosts/codex.mjs';
 import { BEACON_GRACE, configFlags, FIRST_TOOL_WAIT, findProcesses, firstEvent, firstTool, launchCommand, processEnded, processState, PS_BUFFER, runCommand, SESSION_WAIT, START_CAP, startProject, stopProcess } from '../plugins/aidrian/lib/hosts/codex-exec.mjs';
 import { mayFollowTeamDefault, projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { ATTEMPT_ENV, cacheVars } from '../plugins/aidrian/lib/project-registries.mjs';
 import { projectCommand } from '../plugins/aidrian/lib/project-run-cli.mjs';
+import { recordedMachine } from '../plugins/aidrian/lib/project-run-gate.mjs';
 import { projectCommandDenial } from '../plugins/aidrian/lib/project-run-guard.mjs';
 import { appendToRun, runsFolder } from '../plugins/aidrian/lib/project-run.mjs';
 import { markFolder, markPending, markUnattended, noteBeacon, PENDING_AGE, readBeacon, readUnattendedMark } from '../plugins/aidrian/lib/unattended-mark.mjs';
@@ -832,7 +835,7 @@ test('a clone denied the main checkout reads the auto-merge switch its start rec
   const fx = codexRun(t);
   assert.equal(fx.cmd(['start', 'launch', 'ENG-1'], { wait: fx.ready() }).exitCode, 0);
   const start = fx.rows().findLast((row) => row.event === 'start');
-  assert.deepEqual(start.machine, { autoMerge: 'unset' }, 'the main checkout sets none, and git tracks no local file there');
+  assert.deepEqual(start.machine, { autoMerge: 'unset', unattendedWaiver: 'unset', unattendedSignoff: 'unset', reviewApprovals: 'unset' }, 'the main checkout sets none, and git tracks no local file there');
   const work = path.join(fx.attempt(), 'work');
   const team = { autoMerge: { allow: true, default: 'on' } };
   // The auto-merge gate's read (lib/pr-auto-merge.mjs): the team default followed only where git tracks no local file.
@@ -851,8 +854,23 @@ test('a clone denied the main checkout reads the auto-merge switch its start rec
   };
   const inside = denied(() => projectAt(work));
   assert.equal(inside.localAutoMerge, 'unset');
-  assert.equal(inside.localHandoffBackground, 'off', 'every other switch still reads off');
+  assert.deepEqual([inside.localUnattendedWaiver, inside.localUnattendedSignoff, inside.localReviewApprovals], ['unset', 'unset', 'unset']);
+  assert.equal(inside.localHandoffBackground, 'off', 'a confined session starts no continuation, so its switch reads off');
   assert.equal(denied(() => gate(inside)), true, 'the session agrees with the main checkout');
+  // The team's solo fills an unset waiver and sign-off from the record, as it does in the main checkout.
+  assert.equal(denied(() => machineSwitch(inside.localUnattendedWaiver, true, inside)), 'on');
+  assert.equal(denied(() => settleSwitch({ unattendedSignoff: { allow: true } }, inside, true)).on, true);
+  assert.equal(denied(() => machineSwitch(inside.localUnattendedWaiver, false, inside)), 'unset', 'no solo, no switch');
+  // An unset waiver follows solo though the row records auto-merge "on": the row records "unset" only for an untracked file.
+  // The driver's file lowers each switch: "on" there keeps the row's "unset" unset, never raises it.
+  rewriteStart(fx, { autoMerge: 'on', unattendedWaiver: 'unset' }, { autoMerge: 'on', unattendedWaiver: 'on', unattendedSignoff: 'on', reviewApprovals: 'on' });
+  const set = denied(() => projectAt(work));
+  assert.deepEqual([set.localAutoMerge, set.localUnattendedWaiver, set.localUnattendedSignoff], ['on', 'unset', 'off']);
+  assert.equal(denied(() => machineSwitch(set.localUnattendedWaiver, true, set)), 'on');
+  // A file "unset" lowers the row's "on" to unset, which follows the team default only where git tracks no local file.
+  rewriteStart(fx, { autoMerge: 'on' }, { autoMerge: 'unset' });
+  assert.equal(denied(() => projectAt(work)).localAutoMerge, 'unset');
+  rewriteStart(fx, { autoMerge: 'unset' }, { autoMerge: 'unset', unattendedWaiver: 'unset', unattendedSignoff: 'unset', reviewApprovals: 'unset' });
   // Another session, or the session's mark naming another folder, reads it off.
   anchorClones({ session: DRIVER, env: fx.env, home: fx.home });
   assert.equal(denied(() => gate(projectAt(work))), false, 'another session');
@@ -861,20 +879,23 @@ test('a clone denied the main checkout reads the auto-merge switch its start rec
   assert.equal(denied(() => gate(projectAt(work))), false, 'a mark that names another start folder');
 });
 
-// The machine's own product feedback opt-out is recorded with the auto-merge switch, so the feedback check a confined
-// session's merge makes (pr-product-feedback.mjs feedbackOwed) honours it as the main checkout does.
-test('a clone denied the main checkout reads the product feedback opt-out its start recorded, only as its own session', (t) => {
+// Every machine switch the issue's session reads is recorded with the auto-merge switch, and so is the machine's own
+// product feedback opt-out, so a confined session's waiver, sign-off, approvals, and feedback check (pr-product-feedback.mjs
+// feedbackOwed) honour them as the main checkout does. A start row that records none of them, as an older one, or a value
+// that is not "on", "off", or "unset", reads that switch off.
+test('a clone denied the main checkout reads the machine switches and feedback opt-out its start recorded, only as its own session', (t) => {
   if (process.getuid?.() === 0) {
     t.skip('root reads a folder whatever its mode');
     return;
   }
   const fx = codexRun(t);
   const localFile = path.join(fx.dir, '.aidrian.local.json');
-  writeFileSync(localFile, JSON.stringify({ ...JSON.parse(readFileSync(localFile, 'utf8')), review: { productFeedback: { auto: false } } }));
+  const switches = { github: { autoMerge: { enabled: true }, unattendedWaiver: { enabled: true } }, unattendedSignoff: 'on', reviewApprovals: 'on', review: { productFeedback: { auto: false } } };
+  writeFileSync(localFile, JSON.stringify({ ...JSON.parse(readFileSync(localFile, 'utf8')), ...switches }));
   const started = fx.cmd(['start', 'launch', 'ENG-1'], { wait: fx.ready() });
   assert.equal(started.exitCode, 0, [...started.out, ...started.err].join('\n'));
   const start = fx.rows().findLast((row) => row.event === 'start');
-  assert.equal(start.machine.feedbackAuto, false, 'the main checkout opts out');
+  assert.deepEqual(start.machine, { autoMerge: 'on', unattendedWaiver: 'on', unattendedSignoff: 'on', reviewApprovals: 'on', feedbackAuto: false });
   const work = path.join(fx.attempt(), 'work');
   anchorClones({ session: THREAD, env: fx.env, home: fx.home });
   t.after(() => anchorClones(null));
@@ -886,10 +907,97 @@ test('a clone denied the main checkout reads the product feedback opt-out its st
       chmodSync(fx.dir, 0o755);
     }
   };
-  assert.equal(denied(() => projectAt(work)).localFeedbackAuto, false, 'the session keeps the machine`s opt-out');
+  // The team allows the waiver on both branches, as the forge would answer.
+  const allowed = { github: { unattendedWaiver: { allow: true } }, solo: false };
+  const waiver = (project) => waiverGate({ project, forge: null, repo: 'acme/widgets', host: 'github.com', base: 'main', prefix: '', policies: { main: 'main', policy: allowed, basePolicy: allowed } });
+  const inside = denied(() => projectAt(work));
+  assert.equal(inside.localFeedbackAuto, false, 'the session keeps the machine`s opt-out');
+  assert.deepEqual([inside.localUnattendedWaiver, inside.localUnattendedSignoff, inside.localReviewApprovals, inside.localHandoffBackground], ['on', 'on', 'on', 'off']);
+  assert.equal(denied(() => waiver(inside)).on, true, 'the waiver stands at the cap');
+  assert.equal(settleSwitch({ unattendedSignoff: { allow: true } }, inside).on, true);
+  assert.equal(approvalsSwitch({ approvals: { allow: true } }, inside).on, true);
+  // Another session reads none, and its refusal names the main checkout's file, never the clone's own.
   anchorClones({ session: DRIVER, env: fx.env, home: fx.home });
-  assert.equal(denied(() => projectAt(work)).localFeedbackAuto, undefined, 'another session reads none');
+  const other = denied(() => projectAt(work));
+  assert.equal(other.localFeedbackAuto, undefined, 'another session reads none');
+  assert.match(denied(() => waiver(other)).why, /github\.unattendedWaiver in \.aidrian\.local\.json of the project run's main checkout, which this attempt clone cannot read/u);
+  anchorClones({ session: THREAD, env: fx.env, home: fx.home });
+  // An older start row, which records only auto-merge, and values no start writes, read off.
+  for (const machine of [{ autoMerge: 'on' }, { autoMerge: 'on', unattendedWaiver: 'yes', unattendedSignoff: true, reviewApprovals: { enabled: true } }]) {
+    rewriteStart(fx, machine);
+    const old = denied(() => projectAt(work));
+    assert.deepEqual([old.localAutoMerge, old.localUnattendedWaiver, old.localUnattendedSignoff, old.localReviewApprovals], ['on', 'off', 'off', 'off'], JSON.stringify(machine));
+    assert.equal(denied(() => waiver(old)).on, false);
+    assert.match(denied(() => waiver(old)).why, /of the project run's main checkout, as this attempt's start row recorded it/u);
+    assert.equal(machineSwitch(old.localUnattendedWaiver, true, old), 'off', 'solo cannot turn a recorded off on');
+  }
+
+  // The driver's machine file, written at the start beside the ledger, owner-only, holds what the row holds.
+  const ALL_ON = { autoMerge: 'on', unattendedWaiver: 'on', unattendedSignoff: 'on', reviewApprovals: 'on' };
+  rewriteStart(fx, { ...ALL_ON, feedbackAuto: false });
+  const file = machineFileOf(fx);
+  const { at, ...written } = JSON.parse(readFileSync(file, 'utf8'));
+  assert.deepEqual(written, { run: 'launch', ...ALL_ON });
+  assert.ok(Number.isFinite(Date.parse(at)));
+  assert.equal(statSync(file).mode & 0o777, 0o600);
+  const read = () => {
+    anchorClones({ session: THREAD, env: fx.env, home: fx.home });
+    const project = denied(() => projectAt(work));
+    return [project.localAutoMerge, project.localUnattendedWaiver, project.localUnattendedSignoff, project.localReviewApprovals];
+  };
+  assert.deepEqual(read(), ['on', 'on', 'on', 'on'], 'on where the row and the file both say on');
+  // The machine turns the waiver off after the start: the driver's next wait read rewrites the file, and the session
+  // reads it off, its other switches still on.
+  const local = JSON.parse(readFileSync(localFile, 'utf8'));
+  writeFileSync(localFile, JSON.stringify({ ...local, github: { ...local.github, unattendedWaiver: { enabled: false } } }));
+  assert.equal(fx.cmd(['wait', 'launch', '--max-wait', '0']).exitCode, 0);
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).unattendedWaiver, 'off');
+  assert.deepEqual(read(), ['on', 'off', 'on', 'on'], 'the file says off');
+  assert.equal(denied(() => waiver(projectAt(work))).on, false, 'the waiver no longer stands');
+  // A copy the session could write, in its clone, its drop folder, or its attempt's folder, is never read.
+  rewriteStart(fx, ALL_ON, { autoMerge: 'off', unattendedWaiver: 'off', unattendedSignoff: 'off', reviewApprovals: 'off' });
+  const fake = JSON.stringify({ run: 'launch', ...ALL_ON });
+  for (const folder of [work, path.join(fx.attempt(), 'drop'), fx.attempt(), path.join(runsFolder(fx.state), 'launch', 'attempts')]) writeFileSync(path.join(folder, MACHINE_FILE), fake);
+  assert.deepEqual(read(), ['off', 'off', 'off', 'off'], 'a session cannot fake it');
+  // A link in the file's place, to a file that says on, reads every switch off.
+  rmSync(file);
+  symlinkSync(path.join(fx.attempt(), 'drop', MACHINE_FILE), file);
+  assert.deepEqual(read(), ['off', 'off', 'off', 'off'], 'a link');
+  rmSync(file);
+  // A missing, malformed, oversize, or other run's file reads every switch off; a missing or unknown value, that switch.
+  assert.deepEqual(read(), ['off', 'off', 'off', 'off'], 'missing');
+  for (const [text, expected] of [
+    ['{"run":"launch",', ['off', 'off', 'off', 'off']],
+    ['["on"]', ['off', 'off', 'off', 'off']],
+    [JSON.stringify({ run: 'other', ...ALL_ON }), ['off', 'off', 'off', 'off']],
+    [JSON.stringify({ run: 'launch', ...ALL_ON, pad: 'x'.repeat(5000) }), ['off', 'off', 'off', 'off']],
+    [JSON.stringify({ run: 'launch', autoMerge: 'yes', unattendedWaiver: true, unattendedSignoff: 'on' }), ['off', 'off', 'on', 'off']],
+  ]) {
+    writeFileSync(file, text);
+    assert.deepEqual(read(), expected, text.slice(0, 60));
+  }
 });
+
+// The gate records each switch as the main checkout reads it: unset only where git tracks no local file, else off.
+test('a start row records every switch the issue session reads, an unset one off for a tracked local file', () => {
+  const main = { localAutoMerge: 'unset', localUnattendedWaiver: 'on', localUnattendedSignoff: 'unset', localReviewApprovals: 'off', localHandoffBackground: 'on', localFeedbackAuto: undefined };
+  assert.deepEqual(recordedMachine({ ...main, recordedFollow: true }), { autoMerge: 'unset', unattendedWaiver: 'on', unattendedSignoff: 'unset', reviewApprovals: 'off' });
+  assert.deepEqual(recordedMachine({ ...main, recordedFollow: false, localFeedbackAuto: true }), { autoMerge: 'off', unattendedWaiver: 'on', unattendedSignoff: 'off', reviewApprovals: 'off', feedbackAuto: true });
+});
+
+// Rewrites the machine facts of every start row of the run's ledger, as an older gate or a broken row would leave them,
+// and, given `live`, the switches of the driver's machine file beside it; then drops the clone answers this process kept,
+// so the next read takes the row and the file as they now are.
+function rewriteStart(fx, machine, live = null) {
+  const ledger = path.join(runsFolder(fx.state), 'launch', 'ledger.jsonl');
+  const rows = readFileSync(ledger, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
+  writeFileSync(ledger, `${rows.map((row) => JSON.stringify(row.event === 'start' ? { ...row, machine } : row)).join('\n')}\n`);
+  if (live) writeFileSync(machineFileOf(fx), JSON.stringify({ run: 'launch', ...live }));
+  anchorClones({ session: THREAD, env: fx.env, home: fx.home });
+}
+
+// The run's machine file, which the driver writes beside the ledger (project-run-gate.mjs writeMachineFile).
+const machineFileOf = (fx) => path.join(runsFolder(fx.state), 'launch', MACHINE_FILE);
 
 // Every host's protected host files stay refused in the clone (lib/hosts/index.mjs protectedPaths), so the folder made
 // here is a plain one.

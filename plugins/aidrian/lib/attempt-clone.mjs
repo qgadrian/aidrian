@@ -20,10 +20,12 @@
 // git would read another config; lib/git.mjs runGit asks it before every git call of the plugin in a clone
 // (cloneGitProblem), and so does every other git call of the plugin there (lib/config-committed.mjs).
 // A confined session's sandbox denies it the main checkout, so from inside it the link cannot be read and the clone reads
-// every switch off. Its auto-merge switch alone comes from the start row then: the switch the driver read in the main
-// checkout when it started the attempt, outside the sandbox (project-run-gate.mjs launchStart), which the clone carries
-// as `machine` (confinedMachine) only while this process is denied the main checkout and the session's own mark, which
-// the gate filed, names the run, the issue, that main checkout, and this very work folder as the one it started in. A
+// every switch off. Its session's machine switches (RECORDED_SWITCHES) come from the start row then: the switches the
+// driver read in the main checkout when it started the attempt, outside the sandbox (project-run-gate.mjs
+// recordedMachine), each lowered by the run's machine file, which the driver's `aidrian project wait` rewrites from the
+// main checkout on each read (liveMachine), which the clone carries as `machine` (confinedMachine) only while this process
+// is denied the main checkout and the session's own mark, which the gate filed, names the run, the issue, that main
+// checkout, and this very work folder as the one it started in. A
 // hook, which runs outside the sandbox, reads the link and the main checkout's own file as before. What else such a
 // session's own command would look up from that checkout, the run its issue belongs to, it takes from the same ledger
 // under the same checks (confinedRun).
@@ -141,9 +143,57 @@ function linkOf(at) {
   return { ...at, unlinked: true, ...(machine ? { machine } : {}) };
 }
 
-// The machine facts the start row of the attempt `at` recorded, { autoMerge, feedbackAuto? }, for the anchored session,
-// when the sandbox denies it the main checkout (confinedStart), or null. `autoMerge` is "on", "off", or "unset" for a
-// local file that sets none and that git tracks not, which may follow a team default of "on".
+// The machine switches a start row records for the issue's session, as the main checkout reads them: what its own
+// commands and review step read there. `handoff.background` is none of them, since a confined session starts no
+// continuation (handoff.md), so it reads off in the clone. Nor is `autonomy.full`: only the driver's preflight, in the
+// main checkout, reads it (full-autonomy.mjs).
+export const RECORDED_SWITCHES = Object.freeze(['autoMerge', 'unattendedWaiver', 'unattendedSignoff', 'reviewApprovals']);
+const SWITCH_VALUES = Object.freeze(['on', 'off', 'unset']);
+// Each switch value by how much it lets through: "unset" may follow a team default or `solo`, "on" always holds.
+const SWITCH_RANK = Object.freeze({ off: 0, unset: 1, on: 2 });
+
+// The file in the run's folder, beside its ledger, where the driver's `aidrian project wait` writes the switches the
+// run's main checkout holds now (project-run-gate.mjs writeMachineFile), and the most of it read.
+export const MACHINE_FILE = 'machine.json';
+const MACHINE_CAP = 4096;
+
+// The switches the driver last wrote for the attempt `at`'s run, an object of RECORDED_SWITCHES, or null when the file
+// is missing, a link, not a regular file of one link, over MACHINE_CAP, not a JSON object, or names another run.
+// A confined session cannot write the run's folder: the gate grants its sandbox only the attempt's git, drop, and cache
+// folders (lib/hosts/claude-code-sandbox.mjs), refuses a state work folder in the runs folder (project-start.mjs
+// stateWorkFolders), and the agent gate refuses its file tools there (lib/unattended-write.mjs). So the session cannot
+// raise a switch here, and a copy it writes anywhere else is never read.
+function liveMachine(at) {
+  let fd;
+  try {
+    fd = openSync(path.join(at.state, 'runs', at.run, MACHINE_FILE), constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || stat.nlink !== 1 || stat.size > MACHINE_CAP) return null;
+    const buffer = Buffer.alloc(stat.size);
+    const value = JSON.parse(buffer.subarray(0, readSync(fd, buffer, 0, stat.size, 0)).toString('utf8'));
+    return value && typeof value === 'object' && !Array.isArray(value) && value.run === at.run ? value : null;
+  } catch {
+    return null;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+// The lower of the switch `key` in the start row `recorded` and in the driver's file `live` (liveMachine): "on" only
+// when both say "on", "unset" when neither is lower; a value either lacks or holds wrong reads "off".
+function lowerSwitch(key, recorded, live) {
+  const values = [recorded?.[key], live?.[key]];
+  if (!values.every((value) => SWITCH_VALUES.includes(value))) return 'off';
+  return values.reduce((low, value) => (SWITCH_RANK[value] < SWITCH_RANK[low] ? value : low));
+}
+
+// The machine facts the start row of the attempt `at` recorded, { autoMerge, unattendedWaiver, unattendedSignoff,
+// reviewApprovals, feedbackAuto? }, for the anchored session, when the sandbox denies it the main checkout
+// (confinedStart), or null when the row records no valid `autoMerge`. Each switch is "on", "off", or "unset" for a local
+// file that sets none and that git tracks not, which may follow a team default of "on" or `solo`, lowered by the
+// driver's file of the main checkout's switches now (liveMachine), so one the machine turned off after the start reads
+// off within one wait read. A switch the row or the file lacks, as an older start row does, or holds any other value
+// for, reads "off", and so does every switch when the file is missing or unreadable.
 function confinedMachine(at, rows, init) {
   const { session, env, home } = anchorOf();
   if (typeof session !== 'string' || typeof readers?.readMark !== 'function') return null;
@@ -153,9 +203,11 @@ function confinedMachine(at, rows, init) {
   } catch {
     return null;
   }
-  const { autoMerge, feedbackAuto } = confinedStart(at, rows, init, mark)?.machine ?? {};
-  if (!['on', 'off', 'unset'].includes(autoMerge)) return null;
-  return { autoMerge, ...(typeof feedbackAuto === 'boolean' ? { feedbackAuto } : {}) };
+  const recorded = confinedStart(at, rows, init, mark)?.machine;
+  if (!recorded || typeof recorded !== 'object' || !SWITCH_VALUES.includes(recorded.autoMerge)) return null;
+  const live = liveMachine(at);
+  const switches = Object.fromEntries(RECORDED_SWITCHES.map((key) => [key, lowerSwitch(key, recorded, live)]));
+  return { ...switches, ...(typeof recorded.feedbackAuto === 'boolean' ? { feedbackAuto: recorded.feedbackAuto } : {}) };
 }
 
 // The start row of the attempt `at` for the session whose unattended mark is `mark`, when the sandbox denies this

@@ -2762,16 +2762,19 @@ write, holds for 30 minutes on the reading machine's clock. A driver gone or idl
 cannot rewrite the file, drops every switch of a confined attempt to off, which parks its merge for the Human; the
 driver's next wait writes the file afresh and they read as the machine holds them again. A file whose `at` is missing,
 no time, or more than 2 minutes ahead of the reader's clock reads every switch off too, and so does a
-missing, unreadable, linked, malformed, or oversize file, or one that names another run; a
+missing, unreadable, linked, malformed, or oversize file, one that names another run, or one with no valid `seq`; a
 missing or unknown value in it reads that switch off.
+Each write carries a version, `seq`, one past the highest `seq` of the run's machine halts below, so a halt and a file
+are ordered by the ledger, never by a clock; a write that cannot read the ledger fails.
 A file the driver cannot write is removed, so it reads every switch off. A start that cannot write it starts no
 session, and exits 1. A file the driver can neither write nor remove may still say `on` for a switch the machine turned
 off until it is 30 minutes old, so that start, or a wait, revokes the switches in the ledger instead: before it stops
-anything it writes one `halt` row of kind `machine` for the whole run, dated by the driver's clock, unless one already
-stands since the run's latest `resume` and the file is dated no later than it. From that row on every attempt clone of
-the run reads every switch off, whatever the file says and whether or not its session stops, until the driver rewrites
-the file, dated after the latest such halt. A `resume` row lifts no revocation, whether a person's or the driver's own
-recheck of another halt: neither rewrites the file, so the switches stay off until the driver's next wait writes it.
+anything it writes one `halt` row of kind `machine` for the whole run, whose `seq` is that of every file written since
+the halt before it, unless one already stands since the run's latest `resume` and already revokes the file on disk,
+whatever its date. From that row on every attempt clone of the run reads every switch off, whatever the file says,
+whatever its date, and whether or not its session stops, until the driver rewrites the file with a higher `seq`.
+A `resume` row lifts no revocation, whether a person's or the driver's own recheck of another halt: neither rewrites
+the file, so the switches stay off until the driver's next wait writes it.
 Then it stops every session the host lists of each attempt of the run, a `gone` or `orphan` row notwithstanding, since
 a host can keep a finished session that runs again, unless the host lists it ended, and exits 1 with a line naming the
 file, the error, each session stopped, the first ten when there are more, and every session it could not stop, which

@@ -27,7 +27,7 @@ import { recordHumanSignoff } from '../plugins/aidrian/lib/review/merge-trust.mj
 import { DROP_FILE } from '../plugins/aidrian/lib/project-result.mjs';
 import { mergeClosingContext } from '../plugins/aidrian/lib/closing-words.mjs';
 import { appendToRun, issueBranch, readRun, runsFolder } from '../plugins/aidrian/lib/project-run.mjs';
-import { MACHINE_FILE, machineRevoked } from '../plugins/aidrian/lib/attempt-clone.mjs';
+import { MACHINE_FILE, machineRevoked, nextMachineSeq } from '../plugins/aidrian/lib/attempt-clone.mjs';
 import { forgeFor } from '../plugins/aidrian/lib/forges/index.mjs';
 import { decisionStoreFolder } from '../plugins/aidrian/lib/project-decision-store.mjs';
 import { projectId } from '../plugins/aidrian/lib/project.mjs';
@@ -2382,22 +2382,28 @@ test('a start whose machine file cannot be written starts no session, and one th
   assert.deepEqual(machineHalts(fx).map(([key, attempt, cause]) => [key, attempt, MACHINE_HALT.test(cause)]), [[undefined, undefined, true], [undefined, undefined, true]]);
 });
 
-// A machine halt revokes the file until the driver writes it again, dated after the halt: a resume row plays no part.
-test('a machine halt revokes the machine file until a write dated after it, whatever resume follows', () => {
-  const halt = (at) => ({ event: 'halt', kind: 'machine', cause: 'stale', at });
+// A machine halt revokes every file version up to its own until the driver writes the file again, with a higher version:
+// no clock orders them, and a resume row plays no part.
+test('a machine halt revokes the machine file by version, never by date, until a write with a higher version', () => {
+  const halt = (seq, at = '2026-12-01T10:00:00.000Z') => ({ event: 'halt', kind: 'machine', cause: 'stale', at, ...(seq === undefined ? {} : { seq }) });
   const resume = { event: 'resume', session: OTHER, at: '2026-12-01T10:05:00.000Z' };
-  const file = (at) => ({ run: 'launch', at, autoMerge: 'on' });
-  const before = '2026-12-01T09:59:59.999Z';
-  const same = '2026-12-01T10:00:00.000Z';
-  const after = '2026-12-01T10:00:00.001Z';
-  assert.equal(machineRevoked([], file(before)), false, 'no halt');
-  assert.equal(machineRevoked([halt(same)], file(before)), true, 'a file from before the halt');
-  assert.equal(machineRevoked([halt(same), resume], file(before)), true, 'a resume refreshes no file');
-  assert.equal(machineRevoked([halt(same), resume], file(same)), true, 'a file dated with the halt');
-  assert.equal(machineRevoked([halt(same), resume], file(after)), false, 'a file written after the halt');
-  assert.equal(machineRevoked([halt(same), halt('2026-12-01T11:00:00.000Z')], file(after)), true, 'the latest halt counts');
-  assert.equal(machineRevoked([halt('yesterday')], file(after)), true, 'a halt dated with no time');
-  assert.equal(machineRevoked([halt(same)], null), true, 'no file');
+  const file = (seq, at = '2026-12-01T09:00:00.000Z') => ({ run: 'launch', at, autoMerge: 'on', ...(seq === undefined ? {} : { seq }) });
+  assert.equal(nextMachineSeq([]), 1, 'the first write');
+  assert.equal(nextMachineSeq([halt(1), resume, halt(3), { event: 'halt', kind: 'usage', seq: 9 }, halt('7')]), 4, 'one past the highest machine halt');
+  assert.equal(machineRevoked([], file(1)), false, 'no halt');
+  assert.equal(machineRevoked([halt(1)], file(1)), true, 'the file the halt could not replace');
+  assert.equal(machineRevoked([halt(1), resume], file(1)), true, 'a resume refreshes no file');
+  assert.equal(machineRevoked([halt(1), resume], file(2)), false, 'a file written after the halt');
+  assert.equal(machineRevoked([halt(1), halt(2)], file(2)), true, 'a later halt revokes the newer file');
+  // The driver's clock stepped back after the kept file was written: the file is dated after the halt, but its version
+  // is the halt's own.
+  assert.equal(machineRevoked([halt(2, '2026-12-01T10:00:00.000Z')], file(2, '2026-12-01T10:01:00.000Z')), true, 'a file dated after the halt');
+  assert.equal(machineRevoked([halt(1, '2026-12-01T10:00:00.000Z')], file(2, '2026-12-01T09:00:00.000Z')), false, 'a newer write dated before the halt');
+  for (const seq of [undefined, 0, -1, 1.5, '2', Number.MAX_SAFE_INTEGER + 1]) {
+    assert.equal(machineRevoked([], file(seq)), true, `a file whose version is ${String(seq)}`);
+    assert.equal(machineRevoked([halt(seq)], file(9)), true, `a halt whose version is ${String(seq)} revokes every file`);
+  }
+  assert.equal(machineRevoked([halt(1)], null), true, 'no file');
 });
 
 // The stop line names the first ten sessions stopped and counts the rest, but names every session it could not stop,
@@ -2483,4 +2489,14 @@ test('a wait rewrites the machine file afresh on each read, and stops when the f
   assert.equal(fx.cmd(['wait', 'launch', '--max-wait', '0'], { machineIo: { write: failedMachineWrite, remove: stuckRemove } }).exitCode, 1);
   assert.equal(machineHalts(fx).length, 2);
   assert.equal(machineRevoked(fx.rows(), JSON.parse(readFileSync(file, 'utf8'))), true, 'the newer stale file is revoked');
+  const versions = () => fx.rows().filter((row) => row.event === 'halt' && row.kind === 'machine').map((row) => row.seq);
+  assert.deepEqual(versions(), [1, 2], 'each halt carries the version of the files written since the one before it');
+  // A write with the driver's clock an hour ahead, then a clock stepped back: the file, a version past every halt, is
+  // too far ahead for a reader now, but it reads again once the clock catches up, so a halt that cannot replace it
+  // revokes it all the same, though one stands since the latest resume.
+  assert.equal(fx.cmd(['wait', 'launch', '--max-wait', '0'], { now: Date.now() + 3_600_000 }).exitCode, 0);
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).seq, 3, 'the write after the second halt');
+  assert.equal(fx.cmd(['wait', 'launch', '--max-wait', '0'], { machineIo: { write: failedMachineWrite, remove: stuckRemove } }).exitCode, 1);
+  assert.deepEqual(versions(), [1, 2, 3], 'a halt for the newer version, though freshness hides it');
+  assert.equal(machineRevoked(fx.rows(), JSON.parse(readFileSync(file, 'utf8'))), true, 'the future-dated file is revoked');
 });

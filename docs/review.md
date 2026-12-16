@@ -430,7 +430,8 @@ one that cannot rewrite the file, drops every switch there to off, which parks t
 the driver cannot publish goes in the ledger instead: a start or wait that can neither rewrite nor remove that file
 first writes a halt that turns every switch off in the run's clones, then stops their sessions, and exits 1
 ([Project run](config.md#project-run)). The switches stay off until the driver rewrites the file after that halt,
-whatever resume follows. A step that already finished keeps its
+whatever resume follows: each write carries a version one past the ledger's latest such halt, and a file whose version
+is no higher than a halt's reads off whatever its date, so a clock that stepped back lifts nothing. A step that already finished keeps its
 outcome: a switch turned off stops the rulings and approvals of the steps after it, and the merge guard takes the last step's outcome as recorded.
 It never clears an undisputed violated invariant, signs a whole flow or stage,
 or touches `harness-config`, so a `signoff: "human"` flow and a change to the review's own config still ask the Human.

@@ -25,7 +25,7 @@ import { BEACON_GRACE, configFlags, FIRST_TOOL_WAIT, findProcesses, firstEvent, 
 import { mayFollowTeamDefault, projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { ATTEMPT_ENV, cacheVars } from '../plugins/aidrian/lib/project-registries.mjs';
 import { projectCommand } from '../plugins/aidrian/lib/project-run-cli.mjs';
-import { recordedMachine } from '../plugins/aidrian/lib/project-run-gate.mjs';
+import { recordedMachine, writeMachineFile } from '../plugins/aidrian/lib/project-run-gate.mjs';
 import { projectCommandDenial } from '../plugins/aidrian/lib/project-run-guard.mjs';
 import { recheckHalt } from '../plugins/aidrian/lib/project-recheck.mjs';
 import { appendToRun, readRun, runsFolder } from '../plugins/aidrian/lib/project-run.mjs';
@@ -938,7 +938,7 @@ test('a clone denied the main checkout reads the machine switches and feedback o
   rewriteStart(fx, { ...ALL_ON, feedbackAuto: false });
   const file = machineFileOf(fx);
   const { at, ...written } = JSON.parse(readFileSync(file, 'utf8'));
-  assert.deepEqual(written, { run: 'launch', ...ALL_ON });
+  assert.deepEqual(written, { run: 'launch', seq: 1, ...ALL_ON });
   assert.ok(Number.isFinite(Date.parse(at)));
   assert.equal(statSync(file).mode & 0o777, 0o600);
   const read = () => {
@@ -963,8 +963,13 @@ test('a clone denied the main checkout reads the machine switches and feedback o
   assert.deepEqual(readAt(writtenAt + MACHINE_FRESH + 60_000), ['off', 'off', 'off', 'off', false], 'stale');
   const fresh = readFileSync(file, 'utf8');
   for (const [stamp, label] of [[new Date(writtenAt + 10 * 60_000).toISOString(), 'ahead'], [undefined, 'missing'], ['yesterday', 'no time'], [Date.now(), 'a number']]) {
-    writeFileSync(file, JSON.stringify({ run: 'launch', ...ALL_ON, at: stamp }));
+    writeFileSync(file, JSON.stringify({ run: 'launch', seq: 1, ...ALL_ON, at: stamp }));
     assert.deepEqual(readAt(writtenAt), ['off', 'off', 'off', 'off', false], label);
+  }
+  // A fresh file with no valid version reads every switch off too.
+  for (const seq of [undefined, 0, 1.5, '1']) {
+    writeFileSync(file, JSON.stringify({ run: 'launch', at, ...ALL_ON, ...(seq === undefined ? {} : { seq }) }));
+    assert.deepEqual(readAt(writtenAt), ['off', 'off', 'off', 'off', false], `version ${String(seq)}`);
   }
   writeFileSync(file, fresh);
   // The machine turns the waiver off after the start: the driver's next wait read rewrites the file, and the session
@@ -977,7 +982,7 @@ test('a clone denied the main checkout reads the machine switches and feedback o
   assert.equal(denied(() => waiver(projectAt(work))).on, false, 'the waiver no longer stands');
   // A copy the session could write, in its clone, its drop folder, or its attempt's folder, is never read.
   rewriteStart(fx, ALL_ON, { autoMerge: 'off', unattendedWaiver: 'off', unattendedSignoff: 'off', reviewApprovals: 'off' });
-  const fake = JSON.stringify({ run: 'launch', at: new Date().toISOString(), ...ALL_ON });
+  const fake = JSON.stringify({ run: 'launch', at: new Date().toISOString(), seq: 1, ...ALL_ON });
   for (const folder of [work, path.join(fx.attempt(), 'drop'), fx.attempt(), path.join(runsFolder(fx.state), 'launch', 'attempts')]) writeFileSync(path.join(folder, MACHINE_FILE), fake);
   assert.deepEqual(read(), ['off', 'off', 'off', 'off'], 'a session cannot fake it');
   // A link in the file's place, to a file that says on, reads every switch off.
@@ -990,9 +995,9 @@ test('a clone denied the main checkout reads the machine switches and feedback o
   for (const [text, expected] of [
     ['{"run":"launch",', ['off', 'off', 'off', 'off']],
     ['["on"]', ['off', 'off', 'off', 'off']],
-    [JSON.stringify({ run: 'other', at: new Date().toISOString(), ...ALL_ON }), ['off', 'off', 'off', 'off']],
-    [JSON.stringify({ run: 'launch', at: new Date().toISOString(), ...ALL_ON, pad: 'x'.repeat(5000) }), ['off', 'off', 'off', 'off']],
-    [JSON.stringify({ run: 'launch', at: new Date().toISOString(), autoMerge: 'yes', unattendedWaiver: true, unattendedSignoff: 'on' }), ['off', 'off', 'on', 'off']],
+    [JSON.stringify({ run: 'other', at: new Date().toISOString(), seq: 1, ...ALL_ON }), ['off', 'off', 'off', 'off']],
+    [JSON.stringify({ run: 'launch', at: new Date().toISOString(), seq: 1, ...ALL_ON, pad: 'x'.repeat(5000) }), ['off', 'off', 'off', 'off']],
+    [JSON.stringify({ run: 'launch', at: new Date().toISOString(), seq: 1, autoMerge: 'yes', unattendedWaiver: true, unattendedSignoff: 'on' }), ['off', 'off', 'on', 'off']],
   ]) {
     writeFileSync(file, text);
     assert.deepEqual(read(), expected, text.slice(0, 60));
@@ -1040,11 +1045,8 @@ test('a clone denied the main checkout reads every switch off once the driver ha
     return own ? { error: new Error('ps failed') } : runCommand(program, args, options);
   };
   const resume = () => appendToRun(fx.state, 'launch', () => ({ rows: [{ event: 'resume', session: 'person', at: new Date().toISOString() }] }));
-  // The driver's next write that succeeds, dated by the clock, and after the run's latest machine halt.
-  const refresh = () => {
-    const halted = fx.rows().findLast((row) => row.event === 'halt' && row.kind === 'machine');
-    writeFileSync(file, JSON.stringify({ run: 'launch', at: new Date(Math.max(Date.now(), halted ? Date.parse(halted.at) + 1 : 0)).toISOString(), ...ALL_ON }));
-  };
+  // The driver's next write that succeeds, which carries a version past the run's latest machine halt.
+  const refresh = () => assert.equal(writeMachineFile({ state: fx.state, run: 'launch', machine: ALL_ON }), null);
   const work = path.join(fx.attempt(), 'work');
   // Each path meets the session it cannot stop first; then the wait stops it, and the start after finds none running,
   // which halts the run all the same.
@@ -1065,6 +1067,11 @@ test('a clone denied the main checkout reads every switch off once the driver ha
     assert.ok(result.err.join('\n').includes(`every switch reads off in the run's attempt clones, and the run is halted until a person resumes it; ${outcome}`), `${label}: ${result.err.join('\n')}`);
     assert.equal(JSON.parse(readFileSync(file, 'utf8')).unattendedWaiver, 'on', `${label}: the stale file still says on`);
     assert.deepEqual(read(work), ['off', 'off', 'off', 'off'], `${label}: the halt turns every switch off`);
+    // The driver's clock stepped back after it wrote the file it now cannot replace: the file is dated after the halt,
+    // but no write followed the halt, so it stays revoked.
+    const halted = fx.rows().findLast((row) => row.event === 'halt' && row.kind === 'machine');
+    writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), at: new Date(Date.parse(halted.at) + 60_000).toISOString() }));
+    assert.deepEqual(read(work), ['off', 'off', 'off', 'off'], `${label}: a file dated after the halt, from before it`);
     resume();
     assert.deepEqual(read(work), ['off', 'off', 'off', 'off'], `${label}: a person's resume, with the stale file still there, turns none on`);
   }
@@ -1075,9 +1082,10 @@ test('a clone denied the main checkout reads every switch off once the driver ha
   assert.equal(lifted.lifted, true, lifted.lines.join('\n'));
   assert.equal(fx.rows().at(-1).via, 'recheck');
   assert.deepEqual(read(work), ['off', 'off', 'off', 'off'], 'the recheck\'s resume turns none on');
-  // The driver's next write, dated after the halt, reads by the file again.
+  // The driver's next write, a version past the halt, reads by the file again.
   refresh();
   assert.deepEqual(read(work), ['on', 'on', 'on', 'on'], 'a file rewritten after the halt');
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).seq, fx.rows().findLast((row) => row.event === 'halt' && row.kind === 'machine').seq + 1);
 });
 
 // The gate records each switch as the main checkout reads it: unset only where git tracks no local file, else off.
@@ -1094,7 +1102,7 @@ function rewriteStart(fx, machine, live = null) {
   const ledger = path.join(runsFolder(fx.state), 'launch', 'ledger.jsonl');
   const rows = readFileSync(ledger, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
   writeFileSync(ledger, `${rows.map((row) => JSON.stringify(row.event === 'start' ? { ...row, machine } : row)).join('\n')}\n`);
-  if (live) writeFileSync(machineFileOf(fx), JSON.stringify({ run: 'launch', at: new Date().toISOString(), ...live }));
+  if (live) writeFileSync(machineFileOf(fx), JSON.stringify({ run: 'launch', at: new Date().toISOString(), seq: 1, ...live }));
   anchorClones({ session: THREAD, env: fx.env, home: fx.home });
 }
 

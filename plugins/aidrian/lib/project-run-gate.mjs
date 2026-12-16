@@ -60,7 +60,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
-import { liveMachine, MACHINE_FILE, machineRevoked, RECORDED_SWITCHES } from './attempt-clone.mjs';
+import { MACHINE_FILE, machineRevoked, nextMachineSeq, readMachineFile, RECORDED_SWITCHES } from './attempt-clone.mjs';
 import { baseBranchTip, machineSwitch } from './config.mjs';
 import { DEFAULTS } from './config-defaults.mjs';
 import { maskSecrets } from './clean-text.mjs';
@@ -297,13 +297,17 @@ export function mainMachine(main) {
 // How the run's machine file is written and removed; a test's stand-in makes either fail.
 const MACHINE_IO = Object.freeze({ write: writeJson, remove: (file) => rmSync(file, { force: true }) });
 
-// Writes the run's machine file, `<state>/runs/<run>/machine.json` (attempt-clone.mjs MACHINE_FILE): { run, at, and
-// each of RECORDED_SWITCHES } from `machine` (mainMachine). A confined issue session reads each switch as the lower of
-// its start row's and this file's, so a switch the machine turned off after the start reads off there from the next
-// write on, and a missing file reads all off. Written owner-only through a temporary file in the same folder and a
-// rename, so a reader never sees half a file; one that cannot be written is removed, so no stale switch stays on. The
-// session cannot write this folder, and reads every switch off once the file's `at` is older than
-// attempt-clone.mjs MACHINE_FRESH (liveMachine). Never throws: a write that throws is one that failed. Null when written,
+// Writes the run's machine file, `<state>/runs/<run>/machine.json` (attempt-clone.mjs MACHINE_FILE): { run, at, seq, and
+// each of RECORDED_SWITCHES } from `machine` (mainMachine), `seq` one past every machine halt in the run's ledger
+// (attempt-clone.mjs nextMachineSeq), so no halt before this write revokes it; a ledger that cannot be read fails the
+// write. A confined issue session reads each switch as the lower of its start row's and this file's, so a switch the
+// machine turned off after the start reads off there from the next write on, and a missing file reads all off. Written
+// owner-only through a temporary file in the same folder and a rename, so a reader never sees half a file; one that
+// cannot be written is removed, so no stale switch stays on. The driver is its only writer, and needs no lock for it:
+// two of its commands that write at once each write the switches they read, and a halt one appends between the other's
+// ledger read and its rename revokes that file too (nextMachineSeq). The session cannot write this folder, and reads
+// every switch off once the file's `at` is older than attempt-clone.mjs MACHINE_FRESH (liveMachine). Never throws: a
+// write that throws is one that failed. Null when written,
 // else { problem, kept }: `kept` when the file could be neither replaced nor removed, so the switches an earlier write
 // left may still be read until that file is too old.
 export function writeMachineFile({ state, run, machine, now = Date.now(), io = MACHINE_IO }) {
@@ -311,7 +315,8 @@ export function writeMachineFile({ state, run, machine, now = Date.now(), io = M
   const switches = Object.fromEntries(RECORDED_SWITCHES.map((key) => [key, machine?.[key] ?? 'off']));
   let problem;
   try {
-    problem = io.write(file, { run, at: iso(now), ...switches });
+    const found = readRun(state, run);
+    problem = found.problem ? `${file} cannot be written, since the run's ledger cannot be read (${found.problem})` : io.write(file, { run, at: iso(now), seq: nextMachineSeq(found.rows), ...switches });
   } catch (error) {
     problem = `${file} cannot be written (${error?.code ?? 'no code'})`;
   }
@@ -326,22 +331,24 @@ export function writeMachineFile({ state, run, machine, now = Date.now(), io = M
 
 // Revokes the machine switches of every session of run `run` that may still read a machine file the driver could
 // neither replace nor remove (writeMachineFile `kept`, whose `problem` is `problem`), then stops those sessions. First
-// one run-wide `halt` row of kind 'machine', with no issue, unless one already stands since the run's latest `resume`
-// and already revokes the file as it is (attempt-clone.mjs machineRevoked): from that row on, a confined session of the
-// run reads every switch off whatever the file says, whether or not it stops, until a write of the file dated after the
-// halt succeeds, whatever resume comes first, and the run waits on a person, as after any halt. Then, for each start
-// row that may hold a session, a `gone` or `orphan` row or the start's own stop notwithstanding, since a host can keep
+// one run-wide `halt` row of kind 'machine', with no issue, whose `seq` is the version of every file written since
+// the halt before it (attempt-clone.mjs nextMachineSeq), unless one already stands since the run's latest `resume` and
+// already revokes the file on disk, read whatever its age (machineRevoked): a file the driver cannot read gets a new
+// halt. From that row on, a confined session of the run reads every switch off whatever the file says, whether or not
+// it stops, until a write of the file succeeds, which carries a higher `seq`, whatever resume comes first, and the run
+// waits on a person, as after any halt. Then, for each start row that may hold a session, a `gone` or `orphan` row or the start's own stop notwithstanding, since a host can keep
 // a finished session that runs again (project-linger.mjs releaseAttempts), the sessions the host lists in its folder
 // under its name (`cap.find`, as settleOrphans asks), each stopped unless the host lists it ended. Returns { stopped,
 // stuck, revoked }: `KEY attempt N <id>` for each session stopped, the same, or `KEY attempt N (the host cannot list
 // its sessions)`, for each that could not be, and null when the halt stands, else why it could not be written.
 function stopMachineReaders({ state, run, cap, env, spawn, problem, now }) {
-  // Dated no earlier than this process's clock now, so no file written before the halt, by this driver or another, is
-  // dated after it: only a later write, dated by the clock it reads then, lifts it.
-  const halt = { event: 'halt', kind: 'machine', cause: cleanText(`the run's machine file could be neither rewritten nor removed, so every switch reads off in the run's attempt clones and their sessions are stopped: ${problem}`, CAPS.stop), at: iso(Math.max(now, Date.now())) };
+  const halt = { event: 'halt', kind: 'machine', cause: cleanText(`the run's machine file could be neither rewritten nor removed, so every switch reads off in the run's attempt clones and their sessions are stopped: ${problem}`, CAPS.stop), at: iso(now) };
   let written;
   try {
-    written = appendToRun(state, run, (fresh) => ({ rows: machineHaltStands(fresh.rows) && machineRevoked(fresh.rows, liveMachine({ state, run }, now)) ? [] : [halt] }));
+    written = appendToRun(state, run, (fresh) => {
+      const kept = readMachineFile({ state, run });
+      return { rows: kept && machineHaltStands(fresh.rows) && machineRevoked(fresh.rows, kept) ? [] : [{ ...halt, seq: nextMachineSeq(fresh.rows) }] };
+    });
   } catch (error) {
     written = { problem: `the ledger cannot be appended to (${error?.code ?? 'no code'})` };
   }

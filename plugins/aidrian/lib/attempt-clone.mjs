@@ -23,8 +23,8 @@
 // every switch off. Its session's machine switches (RECORDED_SWITCHES) come from the start row then: the switches the
 // driver read in the main checkout when it started the attempt, outside the sandbox (project-run-gate.mjs
 // recordedMachine), each lowered by the run's machine file, which the driver's `aidrian project wait` rewrites from the
-// main checkout on each read (liveMachine) and which reads every switch off once older than MACHINE_FRESH or while it
-// is dated no later than the ledger's latest machine halt (machineRevoked), which the clone carries as `machine`
+// main checkout on each read (liveMachine) and which reads every switch off once older than MACHINE_FRESH or while its
+// version, `seq`, is no higher than a machine halt's in the ledger (machineRevoked), which the clone carries as `machine`
 // (confinedMachine) only while this process is denied the main checkout and the session's own mark, which the gate
 // filed, names the run, the issue, that main checkout, and this very work folder as the one it started in. A hook, which runs outside the sandbox, reads the link and the main checkout's own file as before. What else such a
 // session's own command would look up from that checkout, the run its issue belongs to, it takes from the same ledger
@@ -165,13 +165,21 @@ export const MACHINE_FRESH = 30 * 60 * 1000;
 const MACHINE_SKEW = 2 * 60 * 1000;
 
 // The switches the driver last wrote for the attempt `at`'s run, an object of RECORDED_SWITCHES, or null when the file
-// is missing, a link, not a regular file of one link, over MACHINE_CAP, not a JSON object, names another run, or is not
-// fresh at `now`: its `at` missing, no time, more than MACHINE_SKEW ahead, or more than MACHINE_FRESH behind.
+// is unreadable (readMachineFile) or not fresh at `now`: its `at` missing, no time, more than MACHINE_SKEW ahead, or
+// more than MACHINE_FRESH behind.
 // A confined session cannot write the run's folder: the gate grants its sandbox only the attempt's git, drop, and cache
 // folders (lib/hosts/claude-code-sandbox.mjs), refuses a state work folder in the runs folder (project-start.mjs
 // stateWorkFolders), and the agent gate refuses its file tools there (lib/unattended-write.mjs). So the session cannot
 // raise a switch here, and a copy it writes anywhere else is never read.
 export function liveMachine(at, now = Date.now()) {
+  const value = readMachineFile(at);
+  const written = typeof value?.at === 'string' ? Date.parse(value.at) : Number.NaN;
+  return Number.isFinite(written) && written <= now + MACHINE_SKEW && now - written <= MACHINE_FRESH ? value : null;
+}
+
+// The run's machine file of the attempt `at`, whatever its age, or null when it is missing, a link, not a regular file
+// of one link, over MACHINE_CAP, not a JSON object, or names another run.
+export function readMachineFile(at) {
   let fd;
   try {
     fd = openSync(path.join(at.state, 'runs', at.run, MACHINE_FILE), constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
@@ -179,9 +187,7 @@ export function liveMachine(at, now = Date.now()) {
     if (!stat.isFile() || stat.nlink !== 1 || stat.size > MACHINE_CAP) return null;
     const buffer = Buffer.alloc(stat.size);
     const value = JSON.parse(buffer.subarray(0, readSync(fd, buffer, 0, stat.size, 0)).toString('utf8'));
-    if (!value || typeof value !== 'object' || Array.isArray(value) || value.run !== at.run) return null;
-    const written = typeof value.at === 'string' ? Date.parse(value.at) : Number.NaN;
-    return Number.isFinite(written) && written <= now + MACHINE_SKEW && now - written <= MACHINE_FRESH ? value : null;
+    return value && typeof value === 'object' && !Array.isArray(value) && value.run === at.run ? value : null;
   } catch {
     return null;
   } finally {
@@ -189,20 +195,32 @@ export function liveMachine(at, now = Date.now()) {
   }
 }
 
-// Whether a machine halt in the run's ledger rows `rows` revokes the driver's file `live` (liveMachine): its latest
-// `halt` row of kind 'machine' is dated no earlier than the file's own `at`, or either date does not parse. The driver
+// A machine file's or a machine halt's version, `seq`: a positive safe integer, or null.
+const machineSeq = (value) => (Number.isSafeInteger(value) && value > 0 ? value : null);
+const machineHalts = (rows) => (Array.isArray(rows) ? rows : []).filter((row) => row?.event === 'halt' && row.kind === 'machine');
+
+// The version the driver's next write of the machine file, and its next machine halt, carry, from the run's ledger rows
+// `rows`: one past the highest `seq` of its machine halts, 1 with none. So a halt carries the version of every file
+// written since the halt before it, and a write after the halt one past it. The order is the ledger's, never a clock's:
+// each halt is appended under the ledger's lock from the rows it reads there (project-run-gate.mjs stopMachineReaders),
+// so no two halts share a version. A write reads the ledger without that lock: a halt appended between its read and its
+// rename carries the write's own version, so it revokes that file too until the next write, which reads it.
+export function nextMachineSeq(rows) {
+  return 1 + Math.max(0, ...machineHalts(rows).map((halt) => machineSeq(halt.seq) ?? 0));
+}
+
+// Whether a machine halt in the run's ledger rows `rows` revokes the driver's file `live` (liveMachine): the file holds
+// no valid `seq`, or a `halt` row of kind 'machine' holds a `seq` no lower than the file's, or none valid. The driver
 // writes one when it can neither replace nor remove the run's machine file (project-run-gate.mjs stopMachineReaders),
 // before it stops any session: the file may still say on for a switch the machine turned off, so it counts for nothing
-// until the driver writes it afresh, dated after the halt. A `resume` row lifts no revocation, since a person's resume
-// or the driver's recheck of another halt refreshes no file. The ledger and the file are none a confined session can
-// write (liveMachine), so it can neither lift the halt nor date the file past it. A missing or stale file, `live` null,
-// reads every switch off by itself.
+// until the driver writes it afresh, with a higher `seq` (nextMachineSeq). No clock orders the two, so a file dated
+// after the halt by a clock that stepped back is revoked all the same. A `resume` row lifts no revocation, since a
+// person's resume or the driver's recheck of another halt refreshes no file. The ledger and the file are none a confined
+// session can write (liveMachine), so it can neither lift the halt nor raise the file's version. A missing or stale
+// file, `live` null, reads every switch off by itself.
 export function machineRevoked(rows, live) {
-  const halt = (Array.isArray(rows) ? rows : []).findLast((row) => row?.event === 'halt' && row.kind === 'machine');
-  if (!halt) return false;
-  const halted = typeof halt.at === 'string' ? Date.parse(halt.at) : Number.NaN;
-  const written = typeof live?.at === 'string' ? Date.parse(live.at) : Number.NaN;
-  return !(Number.isFinite(halted) && Number.isFinite(written) && halted < written);
+  const seq = machineSeq(live?.seq);
+  return seq === null || machineHalts(rows).some((halt) => (machineSeq(halt.seq) ?? Number.POSITIVE_INFINITY) >= seq);
 }
 
 // The lower of the switch `key` in the start row `recorded` and in the driver's file `live` (liveMachine): "on" only
@@ -219,8 +237,8 @@ function lowerSwitch(key, recorded, live) {
 // file that sets none and that git tracks not, which may follow a team default of "on" or `solo`, lowered by the
 // driver's file of the main checkout's switches now (liveMachine), so one the machine turned off after the start reads
 // off within one wait read. A switch the row or the file lacks, as an older start row does, or holds any other value
-// for, reads "off", and so does every switch when the file is missing, unreadable, or stale (liveMachine), or dated no
-// later than the run's latest machine halt, whatever resume follows (machineRevoked).
+// for, reads "off", and so does every switch when the file is missing, unreadable, or stale (liveMachine), or its version
+// is no higher than a machine halt's in the run's ledger, whatever resume follows (machineRevoked).
 function confinedMachine(at, rows, init) {
   const { session, env, home, now } = anchorOf();
   if (typeof session !== 'string' || typeof readers?.readMark !== 'function') return null;

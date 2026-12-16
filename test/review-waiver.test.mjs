@@ -1123,7 +1123,7 @@ test('the waiver gate of a confined issue session reads its run\'s ledger beside
   const machine = { autoMerge: 'on', unattendedWaiver: 'on', unattendedSignoff: 'on', reviewApprovals: 'on' };
   appendToRun(fx.state, 'launch', () => ({ rows: [{ event: 'start', key: 'ENG-1', attempt: 1, cwd: work, machine, at: new Date().toISOString() }] }));
   // The driver's machine file beside the ledger, which lowers the row's switches (attempt-clone.mjs liveMachine).
-  writeFileSync(path.join(runsFolder(fx.state), 'launch', MACHINE_FILE), JSON.stringify({ run: 'launch', at: new Date().toISOString(), ...machine }));
+  writeFileSync(path.join(runsFolder(fx.state), 'launch', MACHINE_FILE), JSON.stringify({ run: 'launch', at: new Date().toISOString(), seq: 1, ...machine }));
   markUnattended(session, { root: fx.dir, cwd: work, env: fx.env, tags: { project: 'launch', issue: 'ENG-1' } });
   anchorClones({ session, env: fx.env, home: fx.home });
   t.after(() => anchorClones(null));

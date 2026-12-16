@@ -2765,13 +2765,15 @@ no time, or more than 2 minutes ahead of the reader's clock reads every switch o
 missing, unreadable, linked, malformed, or oversize file, one that names another run, or one with no valid `seq`; a
 missing or unknown value in it reads that switch off.
 Each write carries a version, `seq`, one past the highest `seq` of the run's machine halts below, so a halt and a file
-are ordered by the ledger, never by a clock; a write that cannot read the ledger fails.
+are ordered by the ledger, never by a clock; a write that cannot read the ledger fails. A write reads the ledger
+before it reads the switches, so switches read before a halt never carry a `seq` from after it.
 A file the driver cannot write is removed, so it reads every switch off. A start that cannot write it starts no
 session, and exits 1. A file the driver can neither write nor remove may still say `on` for a switch the machine turned
 off until it is 30 minutes old, so that start, or a wait, revokes the switches in the ledger instead: before it stops
 anything it writes one `halt` row of kind `machine` for the whole run, whose `seq` is that of every file written since
-the halt before it, unless one already stands since the run's latest `resume` and already revokes the file on disk,
-whatever its date. From that row on every attempt clone of the run reads every switch off, whatever the file says,
+the halt before it, even when another machine halt stands already: another command of the driver may be about to
+rename a file whose `seq` it took before this halt, and only this halt revokes that file. Each such start or wait exits
+1 and waits on a person, so the halts do not pile up. From that row on every attempt clone of the run reads every switch off, whatever the file says,
 whatever its date, and whether or not its session stops, until the driver rewrites the file with a higher `seq`.
 A `resume` row lifts no revocation, whether a person's or the driver's own recheck of another halt: neither rewrites
 the file, so the switches stay off until the driver's next wait writes it.

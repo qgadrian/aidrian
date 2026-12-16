@@ -2467,7 +2467,7 @@ test('a wait rewrites the machine file afresh on each read, and stops when the f
   assert.ok(existsSync(file), 'the stale file is still there, which is why the wait stopped');
   assert.deepEqual(machineHalts(fx).map(([key, attempt, cause]) => [key, attempt, MACHINE_HALT.test(cause)]), [[undefined, undefined, true]]);
   // A writer that throws stops the wait the same way, with the write's own problem, and this time the session stops,
-  // after the halt, which stands already and is not written again.
+  // after the halt, which is written again though one stands: every kept failure writes its own, with the next version.
   const order = [];
   const thrown = fx.cmd(['wait', 'launch', '--max-wait', '0'], { machineIo: { write: thrownMachineWrite, remove: stuckRemove }, spawn: haltFirst(fx, order) });
   assert.equal(thrown.exitCode, 1);
@@ -2475,28 +2475,28 @@ test('a wait rewrites the machine file afresh on each read, and stops when the f
   assert.match(thrown.err[0], new RegExp(`; ${REVOKED}; stopped ENG-1 attempt 1 ${STARTED[0].id}; fix the file`, 'u'));
   assert.deepEqual(stopsOf(fx), [STARTED[0].id], 'the session that could read the stale file was stopped, though a gone row named it ended');
   assert.deepEqual(order, [true], 'the halt stood before the stop');
-  assert.equal(machineHalts(fx).length, 1);
+  assert.equal(machineHalts(fx).length, 2, 'a second halt, though the first stands');
   assert.match(fx.cmd(['next', 'launch']).out.join('\n'), /^halted the run's machine file could be neither rewritten nor removed, so every switch reads off /mu, 'next shows the halt');
-  // Once it stopped, a wait that still cannot write the file finds no session to stop, and writes no halt again.
+  // Once it stopped, a wait that still cannot write the file finds no session to stop, and writes a halt all the same.
   const again = fx.cmd(['wait', 'launch', '--max-wait', '0'], { machineIo: { write: failedMachineWrite, remove: stuckRemove } });
   assert.equal(again.exitCode, 1);
   assert.match(again.err[0], new RegExp(`; ${REVOKED}; no session of the run runs; fix the file`, 'u'));
-  assert.equal(machineHalts(fx).length, 1);
+  assert.equal(machineHalts(fx).length, 3);
   // A wait that writes the file again, dated after that halt, lifts its revocation, though the halt stands for the run:
   // a later file that can be neither replaced nor removed halts the run again, which revokes that newer file.
   assert.equal(fx.cmd(['wait', 'launch', '--max-wait', '0']).exitCode, 0);
   assert.equal(machineRevoked(fx.rows(), JSON.parse(readFileSync(file, 'utf8'))), false, 'the rewritten file reads again');
   assert.equal(fx.cmd(['wait', 'launch', '--max-wait', '0'], { machineIo: { write: failedMachineWrite, remove: stuckRemove } }).exitCode, 1);
-  assert.equal(machineHalts(fx).length, 2);
+  assert.equal(machineHalts(fx).length, 4);
   assert.equal(machineRevoked(fx.rows(), JSON.parse(readFileSync(file, 'utf8'))), true, 'the newer stale file is revoked');
   const versions = () => fx.rows().filter((row) => row.event === 'halt' && row.kind === 'machine').map((row) => row.seq);
-  assert.deepEqual(versions(), [1, 2], 'each halt carries the version of the files written since the one before it');
+  assert.deepEqual(versions(), [1, 2, 3, 4], 'each halt carries one past the halt before it, the version of the files written since');
   // A write with the driver's clock an hour ahead, then a clock stepped back: the file, a version past every halt, is
   // too far ahead for a reader now, but it reads again once the clock catches up, so a halt that cannot replace it
-  // revokes it all the same, though one stands since the latest resume.
+  // revokes it all the same.
   assert.equal(fx.cmd(['wait', 'launch', '--max-wait', '0'], { now: Date.now() + 3_600_000 }).exitCode, 0);
-  assert.equal(JSON.parse(readFileSync(file, 'utf8')).seq, 3, 'the write after the second halt');
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).seq, 5, 'the write after the fourth halt');
   assert.equal(fx.cmd(['wait', 'launch', '--max-wait', '0'], { machineIo: { write: failedMachineWrite, remove: stuckRemove } }).exitCode, 1);
-  assert.deepEqual(versions(), [1, 2, 3], 'a halt for the newer version, though freshness hides it');
+  assert.deepEqual(versions(), [1, 2, 3, 4, 5], 'a halt for the newer version, though freshness hides it');
   assert.equal(machineRevoked(fx.rows(), JSON.parse(readFileSync(file, 'utf8'))), true, 'the future-dated file is revoked');
 });

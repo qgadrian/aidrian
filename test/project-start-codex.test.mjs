@@ -16,6 +16,7 @@ import test from 'node:test';
 
 import { anchorClones, MACHINE_FILE, MACHINE_FRESH } from '../plugins/aidrian/lib/attempt-clone.mjs';
 import { resolveAutoMerge } from '../plugins/aidrian/lib/config.mjs';
+import { writeJson } from '../plugins/aidrian/lib/confine-guard.mjs';
 import { machineSwitch } from '../plugins/aidrian/lib/config-local.mjs';
 import { approvalsSwitch, settleSwitch } from '../plugins/aidrian/lib/review/approvals.mjs';
 import { waiverGate } from '../plugins/aidrian/lib/review/waiver.mjs';
@@ -1046,7 +1047,7 @@ test('a clone denied the main checkout reads every switch off once the driver ha
   };
   const resume = () => appendToRun(fx.state, 'launch', () => ({ rows: [{ event: 'resume', session: 'person', at: new Date().toISOString() }] }));
   // The driver's next write that succeeds, which carries a version past the run's latest machine halt.
-  const refresh = () => assert.equal(writeMachineFile({ state: fx.state, run: 'launch', machine: ALL_ON }), null);
+  const refresh = () => assert.equal(writeMachineFile({ state: fx.state, run: 'launch', sample: () => ALL_ON }), null);
   const work = path.join(fx.attempt(), 'work');
   // Each path meets the session it cannot stop first; then the wait stops it, and the start after finds none running,
   // which halts the run all the same.
@@ -1086,6 +1087,74 @@ test('a clone denied the main checkout reads every switch off once the driver ha
   refresh();
   assert.deepEqual(read(work), ['on', 'on', 'on', 'on'], 'a file rewritten after the halt');
   assert.equal(JSON.parse(readFileSync(file, 'utf8')).seq, fx.rows().findLast((row) => row.event === 'halt' && row.kind === 'machine').seq + 1);
+});
+
+// Two commands of the driver at once, with a machine halt and the file it revoked still on disk. A write that read the
+// ledger before another command's halt over a file it could neither replace nor remove is revoked by that halt
+// whenever its rename lands, though a halt stood already; and a write samples the switches only once it read the
+// ledger, so a sample from before a halt never gets a version from after it (project-run-gate.mjs writeMachineFile and
+// stopMachineReaders).
+test('a machine file write that overlaps a halt over a file the driver cannot refresh is revoked by that halt', (t) => {
+  if (process.getuid?.() === 0) {
+    t.skip('root reads a folder whatever its mode');
+    return;
+  }
+  const fx = codexRun(t, { projectRun: { allow: true, unverifiedHosts: true, maxParallel: 2 } });
+  const localFile = path.join(fx.dir, '.aidrian.local.json');
+  const local = JSON.parse(readFileSync(localFile, 'utf8'));
+  const waiverOn = (enabled) => writeFileSync(localFile, JSON.stringify({ ...local, github: { autoMerge: { enabled: true }, unattendedWaiver: { enabled } }, unattendedSignoff: 'on', reviewApprovals: 'on' }));
+  waiverOn(true);
+  assert.equal(fx.cmd(['start', 'launch', 'ENG-1'], { wait: fx.ready() }).exitCode, 0);
+  const file = machineFileOf(fx);
+  const ALL_ON = { autoMerge: 'on', unattendedWaiver: 'on', unattendedSignoff: 'on', reviewApprovals: 'on' };
+  const ALL_OFF = ['off', 'off', 'off', 'off'];
+  t.after(() => anchorClones(null));
+  const work = path.join(fx.attempt(), 'work');
+  // The switches the issue's session reads in its clone, as the sandbox denies it the main checkout.
+  const read = () => {
+    anchorClones({ session: THREAD, env: fx.env, home: fx.home });
+    chmodSync(fx.dir, 0o000);
+    try {
+      const project = projectAt(work);
+      return [project.localAutoMerge, project.localUnattendedWaiver, project.localUnattendedSignoff, project.localReviewApprovals];
+    } finally {
+      chmodSync(fx.dir, 0o755);
+    }
+  };
+  const stuck = { write: (at) => `${at} cannot be written (EROFS)`, remove: () => {
+    throw Object.assign(new Error('read-only'), { code: 'EACCES' });
+  } };
+  const versions = () => fx.rows().filter((row) => row.event === 'halt' && row.kind === 'machine').map((row) => row.seq);
+  const fileSeq = () => JSON.parse(readFileSync(file, 'utf8')).seq;
+  // Another command of the driver, which can neither replace nor remove the file, so it halts the run.
+  const failing = () => assert.equal(fx.cmd(['wait', 'launch', '--max-wait', '0'], { machineIo: stuck }).exitCode, 1);
+  failing();
+  assert.deepEqual([versions(), fileSeq()], [[1], 1], 'halt 1, and the file it revoked still on disk');
+  assert.deepEqual(read(), ALL_OFF);
+  // Writer A took its version and sampled every switch on, then pauses before its rename while the other command fails
+  // and halts: that halt is written though halt 1 stands and revokes the file on disk, so A's file, landing after it,
+  // is revoked too.
+  const paused = { write: (at, value) => {
+    failing();
+    return writeJson(at, value);
+  }, remove: (at) => rmSync(at, { force: true }) };
+  assert.equal(writeMachineFile({ state: fx.state, run: 'launch', sample: () => ALL_ON, io: paused }), null);
+  assert.deepEqual(read(), ALL_OFF, 'A\'s file, renamed after the halt, reads every switch off');
+  assert.deepEqual([versions(), fileSeq()], [[1, 2], 2], 'the overlapping halt carries the version A took before it');
+  // Writer C reads the ledger, and the other command's halt lands while C samples: C's version is from before that
+  // halt, never after it, so the switches it sampled are revoked with it.
+  const overtaken = () => {
+    failing();
+    return ALL_ON;
+  };
+  assert.equal(writeMachineFile({ state: fx.state, run: 'launch', sample: overtaken }), null);
+  assert.deepEqual(read(), ALL_OFF, 'a sample the halt overtook reads every switch off');
+  assert.deepEqual([versions(), fileSeq()], [[1, 2, 3], 3], 'the version C took before it sampled');
+  // A write after the last halt samples the switches as the machine holds them then, and the clone reads by them again.
+  waiverOn(false);
+  assert.equal(fx.cmd(['wait', 'launch', '--max-wait', '0']).exitCode, 0);
+  assert.equal(fileSeq(), 4);
+  assert.deepEqual(read(), ['on', 'off', 'on', 'on'], 'the waiver the machine turned off before that write reads off');
 });
 
 // The gate records each switch as the main checkout reads it: unset only where git tracks no local file, else off.

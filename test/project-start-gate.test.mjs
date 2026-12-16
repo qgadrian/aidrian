@@ -27,6 +27,7 @@ import { recordHumanSignoff } from '../plugins/aidrian/lib/review/merge-trust.mj
 import { DROP_FILE } from '../plugins/aidrian/lib/project-result.mjs';
 import { mergeClosingContext } from '../plugins/aidrian/lib/closing-words.mjs';
 import { appendToRun, issueBranch, readRun, runsFolder } from '../plugins/aidrian/lib/project-run.mjs';
+import { MACHINE_FILE } from '../plugins/aidrian/lib/attempt-clone.mjs';
 import { forgeFor } from '../plugins/aidrian/lib/forges/index.mjs';
 import { decisionStoreFolder } from '../plugins/aidrian/lib/project-decision-store.mjs';
 import { projectId } from '../plugins/aidrian/lib/project.mjs';
@@ -2296,4 +2297,76 @@ test('the sweep keeps the folder of an attempt no longer current while its drop 
   sweepAttempts({ state, run: 'launch', found, cap, env: {}, spawn: null });
   assert.equal(existsSync(attemptFolder(state, 'launch', 'ENG-1', 1)), false, 'removed once no result waits there');
   assert.ok(existsSync(attemptFolder(state, 'launch', 'ENG-1', 2)), 'the current attempt stays');
+});
+
+// The run's machine file (project-run-gate.mjs writeMachineFile), which lowers a confined session's switches
+// (attempt-clone.mjs confinedMachine): each write reads the main checkout's local file afresh, at the launch and on every
+// read of a wait, and a file that cannot be written starts no session, or, kept stale, stops the wait.
+const MACHINE_LOCAL = { handoff: { background: 'on' }, github: { autoMerge: { enabled: true } }, unattendedSignoff: 'on' };
+const machineSwitchesOf = (fx) => {
+  const { autoMerge, unattendedSignoff } = JSON.parse(readFileSync(path.join(runsFolder(fx.state), 'launch', MACHINE_FILE), 'utf8'));
+  return { autoMerge, unattendedSignoff };
+};
+const failedMachineWrite = (file) => `${file} cannot be written (EROFS)`;
+const writeMachineLocal = (fx, more) => writeFileSync(path.join(fx.dir, '.aidrian.local.json'), JSON.stringify({ ...MACHINE_LOCAL, ...more }));
+
+test('a start whose machine file cannot be written starts no session, and one that launches writes the switches as they are then', (t) => {
+  const fx = runFixture(t, { local: MACHINE_LOCAL });
+  const refused = fx.cmd(['start', 'launch', 'ENG-1'], { machineIo: { write: failedMachineWrite, remove: () => {} } });
+  assert.equal(refused.exitCode, 1);
+  assert.match(refused.err.join('\n'), /the run's machine file, which tells a confined session this machine's switches, cannot be written: .*machine\.json cannot be written \(EROFS\); no session starts/u);
+  assert.deepEqual(fx.claude.starts(), [], 'no session started');
+  // The forge is first asked once the command opened the project: the machine turns the sign-off off right then, and
+  // the launch records and writes it off.
+  let flipped = false;
+  const forge = new Proxy(fx.forge, { get: (target, name) => {
+    const value = target[name];
+    if (typeof value !== 'function') return value;
+    return (...args) => {
+      if (!flipped) writeMachineLocal(fx, { unattendedSignoff: 'off' });
+      flipped = true;
+      return value.apply(target, args);
+    };
+  } });
+  const started = fx.cmd(['start', 'launch', 'ENG-1'], { forge });
+  assert.equal(started.exitCode, 0, started.err.join('\n'));
+  const row = fx.rows().findLast((each) => each.event === 'start');
+  assert.deepEqual([row.machine.autoMerge, row.machine.unattendedSignoff], ['on', 'off'], 'the row records the switch off');
+  assert.deepEqual(machineSwitchesOf(fx), { autoMerge: 'on', unattendedSignoff: 'off' }, 'and so does the file');
+});
+
+test('a wait rewrites the machine file afresh on each read, and stops when the file can be neither written nor removed', (t) => {
+  const fx = runFixture(t, { local: MACHINE_LOCAL });
+  assert.equal(fx.cmd(['start', 'launch', 'ENG-1']).exitCode, 0);
+  const file = path.join(runsFolder(fx.state), 'launch', MACHINE_FILE);
+  // One wait, its reads moved on by its own clock: the Human turns both switches off between its first and second read.
+  let clock = Date.now();
+  const seen = [];
+  const waited = fx.cmd(['wait', 'launch', '--max-wait', '540'], {
+    clock: () => clock,
+    pause: (ms) => {
+      seen.push(machineSwitchesOf(fx));
+      if (seen.length === 1) writeMachineLocal(fx, { github: { autoMerge: { enabled: false } }, unattendedSignoff: 'off' });
+      clock += seen.length === 1 ? ms : 3_600_000;
+    },
+  });
+  assert.equal(waited.exitCode, 0, waited.err.join('\n'));
+  assert.equal(seen.length, 2, 'one wait, two reads');
+  assert.deepEqual(seen[0], { autoMerge: 'on', unattendedSignoff: 'on' }, 'the first read wrote what the machine held then');
+  assert.deepEqual(seen[1], { autoMerge: 'off', unattendedSignoff: 'off' }, 'the second read of the same wait wrote them off');
+  // A write that fails but a removal that works leaves no file, which reads every switch off: the wait goes on.
+  const removed = fx.cmd(['wait', 'launch', '--max-wait', '0'], { machineIo: { write: failedMachineWrite, remove: (gone) => rmSync(gone, { force: true }) } });
+  assert.equal(removed.exitCode, 0, removed.err.join('\n'));
+  assert.equal(existsSync(file), false, 'no file, so every switch reads off');
+  // The real file is written again, then one that can be neither replaced nor removed stops the wait for the Human.
+  assert.equal(fx.cmd(['wait', 'launch', '--max-wait', '0']).exitCode, 0);
+  const stuck = { write: failedMachineWrite, remove: () => {
+    throw Object.assign(new Error('read-only'), { code: 'EACCES' });
+  } };
+  const stopped = fx.cmd(['wait', 'launch', '--max-wait', '0'], { machineIo: stuck });
+  assert.equal(stopped.exitCode, 1);
+  assert.equal(stopped.err.length, 1);
+  assert.ok(stopped.err[0].includes(`${file} cannot be written (EROFS), nor removed (EACCES)`), stopped.err[0]);
+  assert.match(stopped.err[0], /^aidrian project wait: .*a session may still read a switch this machine turned off/u);
+  assert.ok(existsSync(file), 'the stale file is still there, which is why the wait stopped');
 });

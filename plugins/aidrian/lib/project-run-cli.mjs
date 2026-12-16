@@ -87,7 +87,8 @@ export const commands = {
 // through, `spawn` and `wait`, the host adapter's stand-ins for its command and its pause, `pause`, wait's pause between
 // reads and a start's before its second read of the CI runners, `clock`, the clock that moves wait's later reads on from `now`, `now`, and `platform`, the operating system a start's host sandbox runs on. Throws what parseArgs and
 // commandConfig throw, which lib/cli.mjs reports. `autoMerge(url)` is stop-action's stand-in for the auto-merge answer,
-// and `exec` the keychain read's execFileSync for start and preflight (lib/project-token.mjs).
+// `exec` the keychain read's execFileSync for start and preflight (lib/project-token.mjs), and `machineIo` start's and
+// wait's stand-in for the run's machine file writes (project-run-gate.mjs writeMachineFile).
 // `confine` returns a promise of the answer (lib/project-confine.mjs runConfine), the others the answer itself.
 // A ledger another process holds locked is a refusal that may pass: exit 75, EX_TEMPFAIL, with a `retry:` line, which
 // the driver's loop tries again after one wait.
@@ -106,7 +107,7 @@ export function projectCommand(args, options = {}) {
 // The exit of a refusal that may pass when tried again: project-run-gate.mjs's.
 export { RETRY_EXIT };
 
-function projectAction(args, { cwd = process.cwd(), env = process.env, home, forge, spawn, wait, pause, clock, now, platform, autoMerge, exec } = {}) {
+function projectAction(args, { cwd = process.cwd(), env = process.env, home, forge, spawn, wait, pause, clock, now, platform, autoMerge, exec, machineIo } = {}) {
   // When the command began, on wait's clock: wait's --max-wait counts from here, the command's own setup included.
   const started = (clock ?? Date.now)();
   const [action, ...rest] = args;
@@ -170,7 +171,7 @@ function projectAction(args, { cwd = process.cwd(), env = process.env, home, for
   // The preflight's checks of a halt's cause, for this run on its pinned repository, which the driver's start of the
   // halted issue runs (project-recheck.mjs).
   const recheck = ({ repository, names }) => recheckLines({ project, config, run, repository, names, env, home, ...(forge ? { forge } : {}), ...(platform ? { platform } : {}), ...(exec ? { exec } : {}) });
-  if (action === 'start') return startIssue({ ...gate, key: second, spawn, wait, recheck, ...(pause ? { pause } : {}), ...(platform ? { platform } : {}), ...(exec ? { exec } : {}) });
+  if (action === 'start') return startIssue({ ...gate, key: second, spawn, wait, recheck, ...(pause ? { pause } : {}), ...(platform ? { platform } : {}), ...(exec ? { exec } : {}), ...(machineIo ? { machineIo } : {}) });
   if (action === 'result') {
     if (!values.file) return fail('project result needs --file');
     return recordResult({ ...gate, key: second, file: path.resolve(cwd, values.file), uncommitted: values.uncommitted === true });
@@ -182,7 +183,7 @@ function projectAction(args, { cwd = process.cwd(), env = process.env, home, for
   if (action === 'wait') {
     const given = values['max-wait'] ?? String(WAIT_DEFAULT);
     if (!/^\d{1,4}$/u.test(given) || Number(given) > WAIT_CEILING) return fail(`project wait takes --max-wait as whole seconds from 0 to ${WAIT_CEILING}`);
-    return waitRun({ ...gate, maxWait: Number(given), spawn, started, ...(pause ? { pause } : {}), ...(clock ? { clock } : {}) });
+    return waitRun({ ...gate, maxWait: Number(given), spawn, started, ...(pause ? { pause } : {}), ...(clock ? { clock } : {}), ...(machineIo ? { machineIo } : {}) });
   }
   const place = runPlace(project, config, { env, home });
   if (place.problem) return refused(action, place.problem);

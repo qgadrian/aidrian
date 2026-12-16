@@ -607,8 +607,8 @@ The machine switch reads off when git tracks the local file or the file has any 
 read from a task worktree too: there the main checkout's file gets every check, whatever the worktree's own copy holds.
 A project run's confined issue session, which its sandbox denies the main checkout, reads the switch its start row
 recorded from that file, lowered by the run's `machine.json`, which the driver's `aidrian project wait` rewrites from
-that file on each read ([Project run](#project-run)): a machine that opts in there needs no other step, and one that
-turns it off stops the session's waiver from the driver's next wait read on.
+that file, read afresh, on each read ([Project run](#project-run)): a machine that opts in there needs no other step, and
+one that turns it off, even during a wait, stops the session's waiver from the driver's next wait read on.
 A subagent may not write it ([the config guard](hooks.md#agent-gates)).
 `aidrian check` warns when the machine switch is on and the team's is not.
 Set [`requires.aidrian`](#plugin-version) to the release that ships the key: an older plugin rejects it.
@@ -2749,12 +2749,17 @@ default of `"on"` or the team's [`solo`](#solo), read from the base branch as an
 `aidrian project preflight`, in the main checkout, reads it. A start row from an older plugin, which records only
 `autoMerge`, and any other value, read the missing switch off.
 Each switch is then lowered by the run's machine file, `<state>/runs/<run>/machine.json`: the driver writes the same
-four switches there as the main checkout reads them, at the start and again on each read of `aidrian project wait`,
-owner-only, through a temporary file and a rename. The session reads a switch `on` only when the start row and the file
-both say `on`, `unset` when neither says less, and `off` otherwise, so a switch the machine turns off after the start
-reads off there from the driver's next wait read on; while no driver waits, the switches stay as last written. A
+four switches there as the main checkout's `.aidrian.local.json` holds them, read afresh for every write, when the start
+launches the session and again on each read of `aidrian project wait`, owner-only, through a temporary file and a rename.
+The session reads a switch `on` only when the start row and the file both say `on`, `unset` when neither says less, and
+`off` otherwise, so a switch the machine turns off after the start, even in the middle of one wait, reads off there from
+the driver's next wait read on; while no driver waits, the switches stay as last written. A
 missing, unreadable, linked, malformed, or oversize file, or one that names another run, reads every switch off, and a
 missing or unknown value in it reads that switch off.
+A file the driver cannot write is removed, so it reads every switch off. A start that cannot write it starts no
+session, and exits 1. A wait that can neither write nor remove it stops, exit 1, with a line naming the file and the
+error, since the file left there may still say `on` for a switch the machine turned off: fix the file or its folder,
+then wait again.
 The start row records the main checkout's `review.productFeedback.auto` as `machine.feedbackAuto` when it sets one, which those commands read the same way.
 It holds only while the main checkout is denied to the reading process and the session's own mark
 names the run, the issue, the main checkout, and the clone as the folder its start began in; every other reader still

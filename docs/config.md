@@ -2685,11 +2685,14 @@ switch the lower of the two (`on` above `unset` above `off`). It prints nothing 
 Every attempt with a start row counts, whatever its issue's state or that start's outcome:
 a session may run on after its issue settled, through the grace `wait` gives a lingering session or a stop that failed,
 or from a start left `uncertain` or `unheld` until orphan cleanup stops it. An attempt gets a row only when it lowers a
-switch, so one that ended gets at most one a change. Each attempt's row is its own append, so a ledger near its 8 MiB
-cap that refuses one still takes each other row that fits. The attempts whose session may still run as the ledger
-tells, any whose latest start row is not `void` and that no `gone` or `orphan` row records ended, go first, but only
-as an order: a session may run again after its `gone` row, so no attempt's row waits on another's. The main checkout is the folder the run's init row pins, never the
-checkout `wait` runs in, which may be another one that shares an absolute `state.dir`; when that folder cannot be read,
+switch, so one that ended gets at most one a change. Each read takes the ledger's lock once and reads the ledger once
+under it, however many attempts the run has, and writes its rows in one append. Live and resumed sessions go first:
+any attempt whose latest start row is not `void` and that no `gone` or `orphan` row records ended, and any the same
+read found still running after its `gone` row, or could not say of; the attempts the ledger and the host both say
+ended go last. Near the ledger's 8 MiB cap it writes the first rows that fit, with the settling room of each start
+written ahead (`pending`) and not settled yet kept free, so a start's settling row always fits; a row that does not
+fit waits for a later read. A ledger another process holds writes nothing that read, after one wait for its lock.
+The main checkout is the folder the run's init row pins, never the checkout `wait` runs in, which may be another one that shares an absolute `state.dir`; when that folder cannot be read,
 as one gone, one this process may not list, or one no project is rooted at, `wait` writes no row and says nothing,
 and the next read tries again. A local file there with an error reads off, as the start would record it.
 The session's next command or review step reads the first start row of its attempt's current launch, lowered by every

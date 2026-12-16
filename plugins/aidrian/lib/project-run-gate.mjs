@@ -1369,13 +1369,12 @@ function settlePolicy(project, team) {
 // The hours `policy` (settlePolicy) holds the session of the start row `start` to.
 const hoursOf = (policy, start) => (typeof policy.hoursOf === 'function' ? policy.hoursOf(start) : policy.issueHours);
 
-// One read of `wait` by the driver `session`: the switches an attempt may no longer hold (revokeSwitches),
-// orphans, handed-over product feedback (project-feedback.mjs), handed-over results, ended sessions, a pause that lifts, then
-// sessions that run on after their issue settled, the stop of each the host still holds after its `gone` row
-// (project-linger.mjs), and the sweep of ended attempts' folders: { lines, lingering, release }, with releaseAttempts'
-// answer in `release`, null when it asked no host.
+// One read of `wait` by the driver `session`: orphans, handed-over product feedback (project-feedback.mjs), handed-over
+// results, ended sessions, a pause that lifts, then sessions that run on after their issue settled, the stop of each the
+// host still holds after its `gone` row (project-linger.mjs), the switches an attempt may no longer hold
+// (revokeSwitches), those the release reads as still running first, and the sweep of ended attempts' folders:
+// { lines, lingering, release }, with releaseAttempts' answer in `release`, null when it asked no host.
 function waitPass({ project, state, run, store, cap, host, env, home, spawn, policy, forge, session, now, machineNow }) {
-  revokeSwitches({ state, run, machineNow, now });
   const lines = settleOrphans({ state, run, store, cap, env, spawn, now });
   const dropped = readRun(state, run);
   if (!dropped.problem) lines.push(...ingestFeedback({ project, state, run, found: dropped, forge, env, now }), ...ingestDrops({ state, run, found: dropped, forge, now }));
@@ -1388,6 +1387,7 @@ function waitPass({ project, state, run, store, cap, host, env, home, spawn, pol
   const after = readRun(state, run);
   if (after.problem) return { lines, lingering: lingered.lingering, release: null };
   const release = releaseAttempts({ found: after, store, cap, host, env, spawn, now });
+  revokeSwitches({ state, run, machineNow, now, running: release.running });
   lines.push(...sweepAttempts({ state, run, found: after, cap, env, home, spawn, forge }));
   return { lines, lingering: lingered.lingering, release };
 }
@@ -1400,15 +1400,20 @@ function waitPass({ project, state, run, store, cap, host, env, home, spawn, pol
 // checkout's for any switch: one `machine` row { event, key, attempt, machine, at }, each switch the lower of the two. A
 // row is written only when it lowers a switch and no row raises one, so an attempt, running or ended, gets at most one
 // row a change; a switch turned back on writes nothing, and neither does a settling start row that copies the snapshot
-// its write-ahead row read, since the fold keeps a revocation between them. Each attempt's row is its own append, read
-// again under the ledger's lock, so a ledger near its cap that refuses one never takes another down with it; the
-// attempts whose session may still run as the ledger alone tells (liveAttempts) go first, as a preference only, since a
-// session the ledger records ended may have resumed (project-linger.mjs). A main checkout that cannot be read writes
-// nothing. Nothing is printed, so no wait ends on it; a ledger another process holds writes nothing, and the next pass
-// tries again. The session reads the row at its next command, since it may read the ledger but not the main checkout.
-export function revokeSwitches({ state, run, machineNow, now }) {
-  // The rows of `found` that lower an attempt's switches, each { id, live, row }, of the attempt `only` when given.
-  const rowsOf = (found, only = null) => {
+// its write-ahead row read, since the fold keeps a revocation between them.
+// One call is one append (`append`, appendToRun): one take of the ledger's lock and one read under it, whatever the
+// number of attempts. The rows go in order of whether the session may still run: first each attempt the ledger leaves
+// live (liveAttempts) or `running` names (project-linger.mjs releaseAttempts: a session that resumed after its `gone`
+// row, or one the host cannot say ended), then each the ledger and the host both say ended. Of those it writes the
+// longest first part that fits under the ledger's cap with the settling allowance of each launch written ahead and not
+// settled yet (settlingReserve) kept free, in one write, so no revocation takes the room a start's settling append needs,
+// and a row that does not fit waits for a later pass. A main checkout that cannot be read writes nothing. Nothing is
+// printed, so no wait ends on it; a ledger another process holds writes nothing, after one wait for its lock, and the
+// next pass tries again. The session reads the row at its next command, since it may read the ledger but not the main
+// checkout.
+export function revokeSwitches({ state, run, machineNow, now, running = [], append = appendToRun }) {
+  const resumed = new Set(running);
+  safely(() => append(state, run, (found) => {
     const live = liveAttempts(found);
     // Each attempt's start and `machine` rows in order, read once, for the fold of each.
     const own = new Map();
@@ -1418,22 +1423,32 @@ export function revokeSwitches({ state, run, machineNow, now }) {
       if (!own.has(id)) own.set(id, []);
       own.get(id).push(row);
     }
-    return [...latestStarts(found)].filter(([id]) => only === null || id === only).flatMap(([id, start]) => {
+    const first = [];
+    const last = [];
+    for (const [id, start] of latestStarts(found)) {
       const held = attemptSwitches(own.get(id), start.key, start.attempt);
-      if (!held || RECORDED_SWITCHES.every((name) => held[name] === 'off')) return [];
+      if (!held || RECORDED_SWITCHES.every((name) => held[name] === 'off')) continue;
       const main = machineNow();
-      if (!main) return [];
+      if (!main) return { rows: [] };
       const machine = Object.fromEntries(RECORDED_SWITCHES.map((name) => [name, lowerSwitch(held[name], main[name])]));
-      if (RECORDED_SWITCHES.every((name) => machine[name] === held[name])) return [];
-      return [{ id, live: live.has(id), row: { event: 'machine', key: start.key, attempt: start.attempt, machine, at: iso(now) } }];
-    });
-  };
-  const seen = readRun(state, run);
-  if (seen.problem) return;
-  const planned = safely(() => rowsOf(seen)) ?? [];
-  for (const { id } of [...planned.filter((each) => each.live), ...planned.filter((each) => !each.live)]) {
-    safely(() => appendToRun(state, run, (fresh) => ({ rows: rowsOf(fresh, id).map((each) => each.row) })));
+      if (RECORDED_SWITCHES.every((name) => machine[name] === held[name])) continue;
+      (live.has(id) || resumed.has(id) ? first : last).push({ event: 'machine', key: start.key, attempt: start.attempt, machine, at: iso(now) });
+    }
+    return { rows: [...first, ...last], reserve: settlingReserve(found), fit: true };
+  }));
+}
+
+// The bytes every launch of the run `found` written ahead (`pending`, writeAhead) and not settled yet may still append:
+// settlingBytes of its write-ahead row, as writeAhead kept free when it wrote that row. A later start row of the same
+// issue and attempt, or an `orphan` row (settleOrphans), settles it.
+function settlingReserve(found) {
+  const ahead = new Map();
+  for (const row of found.rows) {
+    const id = `${row?.key}#${row?.attempt}`;
+    if (row?.event === 'start' && row.pending === true) ahead.set(id, row);
+    else if (row?.event === 'start' || row?.event === 'orphan') ahead.delete(id);
   }
+  return [...ahead.values()].reduce((sum, { at, outcome, pending, ...base }) => sum + settlingBytes(base, at), 0);
 }
 
 // The latest start row of each attempt of the run `found`, by `<key>#<attempt>`, whatever its outcome: the row the clone
@@ -1444,8 +1459,8 @@ function latestStarts(found) {
   return latest;
 }
 
-// The attempts of the run `found`, as `<key>#<attempt>`, whose session may still run, from the ledger alone, for the
-// order revokeSwitches writes in: every one whose latest start row is not `void` and that neither a `gone` row
+// The attempts of the run `found`, as `<key>#<attempt>`, whose session may still run, from the ledger alone, which
+// revokeSwitches writes first: every one whose latest start row is not `void` and that neither a `gone` row
 // (project-linger.mjs) nor an `orphan` row (settleOrphans) records ended. So a running issue's start, a held one that lingers after its issue settled, and one
 // written ahead, `uncertain`, or `unheld` that no cleanup settled yet all count.
 function liveAttempts(found) {

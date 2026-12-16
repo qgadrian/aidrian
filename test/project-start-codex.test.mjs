@@ -21,9 +21,11 @@ import { approvalsSwitch, settleSwitch } from '../plugins/aidrian/lib/review/app
 import { waiverGate } from '../plugins/aidrian/lib/review/waiver.mjs';
 import { pauseSync, resolvedPath } from '../plugins/aidrian/lib/fs.mjs';
 import codex from '../plugins/aidrian/lib/hosts/codex.mjs';
+import { LOCKED } from '../plugins/aidrian/lib/jsonl.mjs';
 import { BEACON_GRACE, configFlags, FIRST_TOOL_WAIT, findProcesses, firstEvent, firstTool, launchCommand, processEnded, processState, PS_BUFFER, runCommand, SESSION_WAIT, START_CAP, startProject, stopProcess } from '../plugins/aidrian/lib/hosts/codex-exec.mjs';
 import { mayFollowTeamDefault, projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { ATTEMPT_ENV, cacheVars } from '../plugins/aidrian/lib/project-registries.mjs';
+import { CAPS } from '../plugins/aidrian/lib/project-result.mjs';
 import { projectCommand } from '../plugins/aidrian/lib/project-run-cli.mjs';
 import { recordedMachine, revokeSwitches } from '../plugins/aidrian/lib/project-run-gate.mjs';
 import { projectCommandDenial } from '../plugins/aidrian/lib/project-run-guard.mjs';
@@ -1100,29 +1102,99 @@ test('a revocation written between a start\'s write-ahead row and its settling r
   assert.equal(fx.machineRows().length, 1, 'the wait reads the attempt as revoked already, and writes nothing');
 });
 
-// Near the ledger's cap, each attempt's revocation is its own append. A `gone` row records an attempt ended, but its
-// session may run again after it (project-linger.mjs releaseAttempts leaves such a session alone), so no attempt's row
-// waits on another's: one batch of the ended attempts' rows, refused whole, would lose that session's revocation.
-test('each attempt\'s revocation is its own append, so near the cap a session resumed after its gone row still gets one', (t) => {
+// The fixture of revokeSwitches near the ledger's cap, on switchedRun's run: `copy(key, more)` is ENG-1's settled start
+// row for another issue, `gone(key)` the row that records its attempt ended, `fill(room)` pads the ledger until `room`
+// bytes are left under its cap, and `revocation` is the size of one attempt's row.
+function revocationRun(t) {
   const fx = switchedRun(t);
   const ledger = path.join(runsFolder(fx.state), 'launch', 'ledger.jsonl');
   const started = fx.rows().findLast((row) => row.event === 'start');
   const now = Date.now();
-  // Two attempts of other issues that settled, each recorded with every switch on and a `gone` row: the first one's
-  // session resumed after it, which the ledger cannot tell.
-  const ended = (key) => [{ ...started, key, cwd: path.join(fx.root, key) }, { event: 'gone', key, attempt: 1, how: 'ended', at: at(now) }];
-  appendToRun(fx.state, 'launch', () => ({ rows: [...ended('ENG-2'), ...ended('ENG-4')] }));
   const off = { autoMerge: 'off', unattendedWaiver: 'off', unattendedSignoff: 'off', reviewApprovals: 'off' };
   const lineOf = (value) => Buffer.byteLength(`${JSON.stringify(value)}\n`);
-  const revocation = lineOf({ event: 'machine', key: 'ENG-1', attempt: 1, machine: off, at: at(now) });
-  // Room for two rows and half of a third: the live attempt's, then the resumed one's, each on its own.
+  const copy = (key, more = {}) => ({ ...started, key, cwd: path.join(fx.root, key), ...more });
+  const gone = (key) => ({ event: 'gone', key, attempt: 1, how: 'ended', at: at(now) });
   const pad = (bytes) => ({ event: 'note', at: at(now), pad: 'x'.repeat(bytes) });
-  const room = 2 * revocation + Math.floor(revocation / 2);
-  appendToRun(fx.state, 'launch', () => ({ rows: [pad(LEDGER_CAP - statSync(ledger).size - room - lineOf(pad(0)))] }));
-  assert.equal(LEDGER_CAP - statSync(ledger).size, room);
-  revokeSwitches({ state: fx.state, run: 'launch', machineNow: () => off, now });
-  assert.deepEqual(fx.machineRows(), [{ key: 'ENG-1', attempt: 1, machine: off }, { key: 'ENG-2', attempt: 1, machine: off }], 'the live attempt first, then the resumed one, as the cap allows');
-  assert.equal(LEDGER_CAP - statSync(ledger).size, room - 2 * revocation);
+  const fill = (room) => {
+    appendToRun(fx.state, 'launch', () => ({ rows: [pad(LEDGER_CAP - statSync(ledger).size - room - lineOf(pad(0)))] }));
+    assert.equal(LEDGER_CAP - statSync(ledger).size, room);
+  };
+  const left = () => LEDGER_CAP - statSync(ledger).size;
+  const revoke = (more = {}) => revokeSwitches({ state: fx.state, run: 'launch', machineNow: () => off, now, ...more });
+  const revocation = lineOf({ event: 'machine', key: 'ENG-1', attempt: 1, machine: off, at: at(now) });
+  return { ...fx, now, off, lineOf, copy, gone, fill, left, revoke, revocation };
+}
+
+// A `gone` row records an attempt ended, but its session may run again after it, which the release reads from the host
+// (project-linger.mjs releaseAttempts `running`): with room for one row, that attempt's revocation goes before those of
+// attempts the ledger and the host both say ended, wherever it sits in the ledger.
+test('near the ledger\'s cap, a session resumed after its gone row gets its revocation before the attempts that ended', (t) => {
+  const fx = revocationRun(t);
+  appendToRun(fx.state, 'launch', () => ({ rows: [fx.gone('ENG-1'), fx.copy('ENG-2'), fx.gone('ENG-2'), fx.copy('ENG-4'), fx.gone('ENG-4')] }));
+  fx.fill(fx.revocation + Math.floor(fx.revocation / 2));
+  fx.revoke({ running: ['ENG-4#1'] });
+  assert.deepEqual(fx.machineRows(), [{ key: 'ENG-4', attempt: 1, machine: fx.off }], 'the resumed attempt, last in the ledger, takes the one row');
+  assert.equal(fx.left(), fx.revocation + Math.floor(fx.revocation / 2) - fx.revocation, 'the ended attempts\' rows wait for a later pass');
+});
+
+// A launch writes its row ahead (`pending`) with room kept for its settling rows (project-run-gate.mjs settlingBytes),
+// and settles once the host started its session: a revocation pass keeps that room free, so the settling append the
+// host's session waits on never fails for the revocations written before it.
+test('revocations near the cap keep a pending launch\'s settling room free, so its settling append still fits', (t) => {
+  const fx = revocationRun(t);
+  const ahead = fx.rows().find((row) => row.event === 'start' && row.pending === true);
+  const pending = { ...ahead, key: 'ENG-2', cwd: path.join(fx.root, 'ENG-2') };
+  appendToRun(fx.state, 'launch', () => ({ rows: [pending, fx.copy('ENG-4'), fx.gone('ENG-4')] }));
+  // The settling rows of the largest kind writeAhead keeps room for: an uncertain start whose proof failed, the issue
+  // open again, and a halt whose cause is at its cap.
+  const base = Object.fromEntries(Object.entries(pending).filter(([name]) => !['pending', 'startLoaded', 'policyFiles'].includes(name)));
+  const when = pending.at;
+  const id = 'x'.repeat(64);
+  const settling = [
+    { ...base, outcome: 'uncertain', stopped: false, proof: true, id, child: id },
+    { event: 'issue', key: 'ENG-2', state: 'open', at: when },
+    { event: 'halt', kind: 'sandbox', cause: 'x'.repeat(CAPS.stop * 4), key: 'ENG-2', attempt: 1, at: when },
+  ];
+  const reserve = settling.reduce((sum, row) => sum + fx.lineOf(row), 0);
+  // Room for the reserve, its line end, and one and a half revocations: ENG-1's alone fits; ENG-2's and ENG-4's wait.
+  fx.fill(reserve + 1 + fx.revocation + Math.floor(fx.revocation / 2));
+  fx.revoke();
+  assert.deepEqual(fx.machineRows().map((row) => row.key), ['ENG-1'], 'the revocations stop short of the reserve');
+  assert.ok(fx.left() > reserve, 'the reserve is still free');
+  assert.deepEqual(appendToRun(fx.state, 'launch', () => ({ rows: settling })).problem, undefined, 'the launch settles');
+});
+
+// One pass of revocations is one append: one take of the ledger's lock, one read under it, and one write, whatever the
+// number of attempts; a lock another process holds costs one wait, never one an attempt.
+test('a revocation pass takes the ledger\'s lock once and reads it once, however many attempts it lowers', (t) => {
+  const fx = revocationRun(t);
+  const keys = Array.from({ length: 200 }, (_, index) => `ENG-${index + 10}`);
+  appendToRun(fx.state, 'launch', () => ({ rows: keys.flatMap((key, index) => (index % 2 ? [fx.copy(key), fx.gone(key)] : [fx.copy(key)])) }));
+  let takes = 0;
+  let reads = 0;
+  const counted = (state, run, build, options) => {
+    takes += 1;
+    return appendToRun(state, run, (found) => {
+      reads += 1;
+      return build(found);
+    }, options);
+  };
+  const before = fx.rows().length;
+  fx.revoke({ append: counted });
+  assert.deepEqual([takes, reads], [1, 1]);
+  const after = fx.rows();
+  assert.equal(after.length, before + 201);
+  assert.ok(after.slice(before).every((row) => row.event === 'machine'), 'the rows land together, in one write');
+  assert.deepEqual(after.slice(before, before + 101).map((row) => row.key), ['ENG-1', ...keys.filter((_, index) => index % 2 === 0)], 'the live attempts first');
+  // A ledger another process holds: one wait for the lock, then nothing, and the next pass tries again.
+  takes = 0;
+  const held = () => {
+    takes += 1;
+    throw Object.assign(new Error('the lock stays held'), { code: LOCKED });
+  };
+  fx.revoke({ append: held });
+  assert.equal(takes, 1);
+  assert.equal(fx.rows().length, before + 201);
 });
 
 // A launch given back (`void`) gives its attempt number to the next launch, which writes its own rows under it: the

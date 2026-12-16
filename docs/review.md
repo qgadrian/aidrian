@@ -424,8 +424,10 @@ switches are on, read again on every step, so a [clean merge from the base branc
 a record that holds one. A project run's confined issue session, which its sandbox denies the main checkout, reads this
 machine's switches, `unattendedSignoff` and `reviewApprovals` among them, from the first start row of its attempt's
 current launch, lowered by each later start row of that launch and each `machine` row the driver's `aidrian project
-wait` writes once the run's main checkout, the one its init row pins, turns one off, a row of its own for each attempt: a step there sees the revocation within one `wait` call of the change, also in a session that runs on after
-its issue settled or whose start stayed uncertain, and while no driver waits, the switches stay as last recorded
+wait` writes once the run's main checkout, the one its init row pins, turns one off: one locked read of the ledger a
+wait read, live and resumed sessions first, a pending start's settling room kept free, and a row that does not fit
+under the ledger's cap left for a later read. A step there sees the revocation within one `wait` call of the change,
+also in a session that runs on after its issue settled or whose start stayed uncertain, and while no driver waits, the switches stay as last recorded
 ([Project run](config.md#project-run)). A step that already finished keeps its outcome: a switch turned off stops the
 rulings and approvals of the steps after it, and the merge guard takes the last step's outcome as recorded.
 It never clears an undisputed violated invariant, signs a whole flow or stage,

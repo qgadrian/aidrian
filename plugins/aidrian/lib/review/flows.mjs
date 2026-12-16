@@ -297,6 +297,21 @@ export function flowState(invariants, verdicts, check, overruled = new Set(), ap
 // `value` when it is a string that holds text, else null.
 export const textOf = (value) => (typeof value === 'string' && value.trim() !== '' ? value : null);
 
+// The sorted `recording` ids (findings.mjs recordResult) of every result on the record `state` that answers violated on one
+// invariant: what a dispute saves as `answers`, its ruling keeps, and every reader compares (answersFor). It reads no plan,
+// so a result that waits to run again counts too: at worst the Human is asked once more.
+export function violatedRecordings(state, flow, invariant) {
+  return Object.values(state.passes ?? {})
+    .filter((result) => Array.isArray(result?.verdicts) && result.verdicts.some((each) => each?.flow === flow && each.invariant === invariant && each.verdict === 'violated'))
+    .map((result) => result.recording ?? null).sort();
+}
+
+// Whether `entry`, a ruling or a dispute, answers the violated verdicts now on record. One with no `answers`, as an older
+// release wrote, counts by its head alone (`own`: it is of the head asked about). A list counts while it names the same
+// recordings. Anything else, such as the empty list of a copy that withheld one, answers nothing.
+export const answersFor = (state, { flow, invariant, answers }, own) => (answers === undefined ? own
+  : Array.isArray(answers) && answers.length > 0 && JSON.stringify(answers) === JSON.stringify(violatedRecordings(state, flow, invariant)));
+
 // The verdicts in a file an agent pass recorded: [{ flow, invariant, verdict, evidence, reason }]; throws on a bad file,
 // and on a violated verdict with no reason, while the reviewer that gave it can still be asked for one.
 export function parseVerdicts(text) {

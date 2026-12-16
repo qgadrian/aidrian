@@ -38,7 +38,7 @@ import { withGitFacts, withoutGitFacts } from '../git.mjs';
 import { sessionIdentity } from '../hosts/index.mjs';
 import { repoFlag, repoName } from '../remotes.mjs';
 import { isAncestor } from './diff.mjs';
-import { blocks, isFindingId } from './findings.mjs';
+import { blocks, isFindingId, recordingId } from './findings.mjs';
 import { isPrivate, residualRows } from './publish.mjs';
 import { mergeDeletes, removedPosts } from './delete.mjs';
 import { engineLists, postInline } from './inline.mjs';
@@ -357,7 +357,7 @@ function mergePosted(s) {
 
 // `flows` is the list the result prints, when it holds more than the round keeps (capReached).
 function finish(s, status, extra, flows = extra.flows) {
-  const { forge, repo, n, head, base, onPr, summary, state, plan, passes, resultFor, fallbacks, keptSignoffs, maxRounds, flowStatus, outsideClosed, approvalPath, approvals } = s;
+  const { forge, repo, n, head, base, onPr, summary, state, plan, passes, resultFor, fallbacks, keptSignoffs, maxRounds, flowStatus, disputesOf, outsideClosed, approvalPath, approvals } = s;
   mergePosted(s);
   answerRequests(s);
   noteFindings(s, extra);
@@ -392,8 +392,10 @@ function finish(s, status, extra, flows = extra.flows) {
   // Slice results of packings this head no longer makes count for nothing again: they leave the record. A pass of
   // this plan always stays.
   prunePasses(state, plan.slices, new Set(plan.stages.flatMap((stage) => stage.passes.map((pass) => pass.id))));
+  for (const result of Object.values(state.passes)) result.recording ??= recordingId();
   // The disputes the Human may settle on this head: `aidrian pr signoff --overrule` refuses any other invariant.
-  state.disputes = { head, items: plan.flows.flatMap((flow) => flowStatus(flow).disputed.map((invariant) => ({ flow: flow.id, invariant }))) };
+  // `carried_from` is the head of the ruling that carried here and settles one (lib/review/evidence.mjs).
+  state.disputes = { head, items: plan.flows.flatMap(disputesOf) };
   // The approvals that closed an invariant, kept for the summary, and the path's state when an invariant names
   // approvers: which switch is off, or why the approvals could not be read.
   state.outside = { head, ...outsideClosed() };

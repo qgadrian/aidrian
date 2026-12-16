@@ -584,6 +584,9 @@ export function freshId(state, oldId) {
   return minted.id;
 }
 
+// The random id of one recording of a result. The review step gives one to a result an older release recorded with none.
+export const recordingId = () => randomBytes(8).toString('hex');
+
 function recordResult(state, passId, result, { mint = false, securityPass = false, paths = null, kept: checked = false, listed = null, plan = null, stage = null, reviewer = null, range = null } = {}) {
   const index = indexOf(state);
   const before = isObject(state.passes?.[passId]) ? state.passes[passId] : null;
@@ -636,8 +639,9 @@ function recordResult(state, passId, result, { mint = false, securityPass = fals
   };
   const groups = Object.fromEntries(GROUPS.filter((key) => Array.isArray(result[key])).map((key) => [key, result[key].filter(isObject).map(one)]));
   // `at` is when the result was recorded, which a write that merges another's copy of the pass compares (state.mjs
-  // writeState): a result read again (`kept`) keeps its own.
-  const stamp = checked ? {} : { at: new Date().toISOString() };
+  // writeState), and `recording` a random id that tells it from any other, the same words recorded again included
+  // (flows.mjs violatedRecordings): a result read again (`kept`) keeps its own.
+  const stamp = checked ? {} : { at: new Date().toISOString(), recording: recordingId() };
   const recorded = { ...result, ...groups, ...(dropped.length ? { dropped: [...(Array.isArray(result.dropped) ? result.dropped : []), ...dropped] } : {}), ...stamp };
   const raised = [...(groups.list ?? []).filter((each) => isFindingId(each.id)), ...raisedBefore];
   for (const ruling of [...(groups.ruled ?? []), ...(groups.carried ?? [])]) {

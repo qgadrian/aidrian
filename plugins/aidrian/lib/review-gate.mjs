@@ -22,8 +22,9 @@ import { readUnattendedMark } from './unattended-mark.mjs';
 import { unfencedLines } from './markdown-sections.mjs';
 import { recordsFolder, stateDir } from './project.mjs';
 import { givenRepo, originRepo, remoteRepos, repoName } from './remotes.mjs';
+import { answersFor } from './review/flows.mjs';
 import { HUMAN } from './review/quota.mjs';
-import { heldMessage, legacyFor, otherRecordMessage, otherRecordRepo, readLocalState, recordFolders, readRecord as readReviewRecord, repoKey, sameCommit, SUMMARY_MARKER, visualReviewed } from './review/state.mjs';
+import { legacyFor, readLocalState, recordFolders, repoKey, sameCommit, SUMMARY_MARKER, visualReviewed } from './review/state.mjs';
 import { FINDING_MARKER } from './review/inline.mjs';
 
 // The markers that start a post the engine itself makes: a finding's (lib/review/inline.mjs), the review summary's, and
@@ -344,8 +345,9 @@ export function lastSignoff(state, { pr, repo, head }) {
   }
   const [flow] = pending;
   const listOf = (value) => (Array.isArray(value) ? value : []);
-  const overruled = (invariant) => listOf(state.overrulings).some((each) => each?.flow === flow && each?.invariant === invariant && sameCommit(each?.head, asked.head));
-  const disputed = sameCommit(state.disputes?.head, asked.head) ? listOf(state.disputes.items).filter((each) => each?.flow === flow && !overruled(each.invariant)).map((each) => each.invariant) : [];
+  // A ruling, of this head or the one it carried from, settles a dispute while it answers the verdicts now on record.
+  const settled = ({ invariant, carried_from: from }) => listOf(state.overrulings).some((each) => each?.flow === flow && each?.invariant === invariant && sameCommit(each?.head, from ?? asked.head) && answersFor(state, each, !from));
+  const disputed = sameCommit(state.disputes?.head, asked.head) ? listOf(state.disputes.items).filter((each) => each?.flow === flow && !settled(each)).map((each) => each.invariant) : [];
   if (disputed.length) throw new Error(`flow ${flow} has a disputed invariant on ${h7} of ${repo}#${pr}: ${disputed.join(', ')}. --last never overrules: the Human settles it first with aidrian pr signoff ${pr} --flow ${flow} --overrule <invariant> --head ${asked.head} --reason "<why>"`);
   const outside = sameCommit(state.outside?.head, asked.head) ? [...listOf(state.outside.approvals), ...listOf(state.outside.acceptances)] : [];
   const closed = (invariant) =>
@@ -456,15 +458,7 @@ export async function runSignoff(args, project, config = null, { forge, by: rule
     if (typeof current !== 'string' || !SHA.test(current)) throw new Error(`could not read the head of ${repo}#${pr} from the forge: give the long form, aidrian pr signoff ${pr} --flow <id> --head <sha>`);
     const remote = remoteState(repo, pr, forge, await holdToNamedBase(project, config, repo, view.baseRefName));
     const reading = remoteReading(repo, pr, forge);
-    const record = readReviewRecord(project, pr, remote ?? [], repo, reading);
-    if (record.held !== undefined) throw new Error(heldMessage(pr, record.held, record.why, record.finding));
-    const other = otherRecordRepo(record.state, repo);
-    if (other) throw new Error(otherRecordMessage(pr, other, repo, '--last reads'));
-    const { flow, head } = lastSignoff(record.state, { pr, repo, head: current });
-    // The choice reads the record once, and recordSignoff reads it again and re-runs the long form's refusals before it
-    // writes. A record written between the two reads is checked by those refusals, not by lastSignoff's: deciding and
-    // writing on one read belongs with run.mjs, which #124 changes.
-    recordSignoff(project, { pr, repo, flow, head, storeHead: current, by, remote, reading, dryRun });
+    const { flow, head } = recordSignoff(project, { pr, repo, storeHead: current, by, remote, reading, dryRun, select: (state) => lastSignoff(state, { pr, repo, head: current }) });
     return done(`${by}'s sign-off of flow ${flow} on ${head.slice(0, 7)}`, `recorded ${by}'s sign-off of flow ${flow} on ${head.slice(0, 7)}. Run \`aidrian pr review\` again.`);
   }
   const held = await holdToNamedBase(project, config, repo, namedBase(project, pr, repo, forge));

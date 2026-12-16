@@ -37,6 +37,9 @@ Do not read "only the declaration" or a stop at a local import as the answer: re
   manager's hooks, so an install runs its code. A mutation, or a test that needs dependencies the worktree lacks, needs the
   pull request's own task worktree: say so in `risks` and leave that run to its owner.
   Never link the worktree's dependency folder, such as `node_modules`, into a copy. If a run changed the worktree anyway, report it in `risks`.
+  When the dispatch names the commit to review, run tests only while `git rev-parse HEAD` is that commit and
+  `git status --porcelain --untracked-files=normal` prints nothing, so the tree is clean, untracked files included; otherwise report them as not run, with the reason, in `risks`.
+  When it says the work is uncommitted, run them in the working tree as it is.
 - Lead each finding with the business question: who can realistically reach this in the next year, and what do they gain?
   A contrived path is an accepted residual; say so plainly and move on. Then give impact, exploit path, and fix direction.
 
@@ -71,7 +74,7 @@ You are read-only, so put the exploit path and other mechanics in your final rep
 With no findings, say so, name the trust boundaries you reviewed, and name any residual risk or unverified area.
 When relevant, add a short threat model of the changed surface.
 
-Return the machine handoff from the `knowledge` skill.
+Return the machine handoff from the `knowledge` skill, with `commands_run` as its handoff reference defines it.
 A finding that cannot be fixed in the current pull request needs a valid `defer_reason` under the project's deferral policy;
 "needs security-engineer oversight" is never one, because you are an agent.
 

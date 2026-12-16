@@ -21,7 +21,7 @@ import { loadConfig } from './config.mjs';
 import { DROP_FILE } from './drop-file.mjs';
 import { BACKGROUND_HOPS, baseBranchConfig } from './handoff-continue.mjs';
 import { PROJECT_SUB, PROJECT_SUBCOMMANDS, PROJECT_WORD, stateFolders } from './handoff-guard.mjs';
-import { openStore, readStarted, readStartedDated, SESSION_ID } from './handoff-markers.mjs';
+import { lookStarted, openStore, readStartedDated, SESSION_ID } from './handoff-markers.mjs';
 import { isWithin, resolvedPath } from './fs.mjs';
 import { indexFilesIn } from './index-edits.mjs';
 import { detectHost, opaqueShellCommand } from './hosts/index.mjs';
@@ -305,14 +305,15 @@ export const latestStart = (found, key) => startsOf(found, key).filter((row) => 
 
 // The sessions of the issue's chain from the start row `start`: { chain, complete }, where `chain` is [{ id, session }],
 // the started session first, then each continuation its start record names, read over FLOOR_WINDOW, at most
-// BACKGROUND_HOPS + 1 sessions; `complete` is false when the last one read has a start record still, so the chain may go
-// on past what was read. A session known only by the id the host printed is looked up by that prefix.
+// BACKGROUND_HOPS + 1 sessions; `complete` is false when the chain may go on past what was read: the last one read has a
+// start record still, or one may be there that cannot be read (startedOf). A session known only by the id the host
+// printed is looked up by that prefix.
 export function issueChain(store, start, { now = Date.now() } = {}) {
   const chain = [{ id: start.id, session: start.child ?? null }];
   if (store.refused) return { chain, complete: false };
   for (let hop = 0; hop <= BACKGROUND_HOPS; hop += 1) {
-    const record = startedOf(store, chain.at(-1), now);
-    if (!record || record.project) return { chain, complete: true };
+    const { value: record, unread } = startedOf(store, chain.at(-1), now);
+    if (!record || record.project) return { chain, complete: !unread };
     if (hop === BACKGROUND_HOPS) return { chain, complete: false };
     chain.push({ id: record.id, session: record.session ?? null });
   }
@@ -320,24 +321,30 @@ export function issueChain(store, start, { now = Date.now() } = {}) {
 }
 
 // The start record of the chain member `member`, by its full id, or by the full id of the one session whose record's
-// name starts with its printed id.
+// name starts with its printed id, as handoff-markers.mjs lookStarted gives it: { value, unread }. It is `unread` too
+// when the store cannot be listed, or several records' names start with that id.
 function startedOf(store, member, now) {
-  if (member.session) return readStarted(store, member.session, { now, window: FLOOR_WINDOW });
-  const own = readStarted(store, member.id, { now, window: FLOOR_WINDOW });
-  if (own) return own;
+  const look = (session) => lookStarted(store, session, { now, window: FLOOR_WINDOW });
+  const own = look(member.session ?? member.id);
+  if (member.session || own.value || own.unread) return own;
   let names;
   try {
     names = readdirSync(store.dir);
-  } catch {
-    return null;
+  } catch (error) {
+    return { value: null, unread: error?.code !== 'ENOENT' };
   }
   const full = names.map((name) => /^started-([\w-]{1,128})\.json$/u.exec(name)?.[1]).filter((id) => id !== undefined && id !== member.id && id.startsWith(member.id));
-  return full.length === 1 ? readStarted(store, full[0], { now, window: FLOOR_WINDOW }) : null;
+  return full.length === 1 ? look(full[0]) : { value: null, unread: full.length > 1 };
 }
 
 // Whether `session` is the newest session of the issue's chain, as issueChain read it: the last one, of a chain read to
 // its end. A session that handed the work on is not.
 const newest = ({ chain, complete }, session) => complete && isMember(chain.at(-1), session);
+
+// Why `session` cannot be told to be the newest of a chain issueChain could not read to its end, or null: the chain was,
+// or it names a later session, so `session` handed the work on.
+const unreadChain = ({ chain, complete }, session) => (complete || chain.slice(0, -1).some((member) => isMember(member, session)) ? null
+  : 'the start records of the issue\'s sessions could not all be read, so whether this session is the newest of the issue\'s chain cannot be told');
 
 // Why `session` may not record the result of issue `key` of the run `found`, or null: the issue is not running, no start
 // held a session for it, `session` is not the newest session of the chain of that start (issueChain), or its unattended
@@ -350,6 +357,9 @@ export function resultAuthorProblem({ found, store, key, session, mark, now = Da
   if (!start) return `no start of the issue ${key} held a session, so no session may record its result`;
   if (!isSession(session)) return 'this host tells the command no session id, so the run cannot tell whether this session works the issue';
   const { chain, complete } = issueChain(store, start, { now });
+  // First: a session no read record names may still be a continuation.
+  const unread = unreadChain({ chain, complete }, session);
+  if (unread) return `${unread}, and only that one records the issue's result`;
   if (!chain.some((member) => isMember(member, session))) return `only the session the run started for the issue ${key}, ${start.child ?? start.id}, or a continuation of it, records its result`;
   if (!newest({ chain, complete }, session)) return `this session handed the issue's work on to a continuation, which records the issue's result: only the newest session of the issue's chain records it`;
   if (mark && (mark.project !== found.init.run || mark.issue !== key)) return `this session's unattended mark names ${mark.issue ? `the issue ${mark.issue} of the run ${mark.project}` : 'no issue of a project run'}, not the issue ${key} of the run ${found.init.run}`;
@@ -367,7 +377,10 @@ export function stopActorProblem({ found, store, key, session, mark, now = Date.
   if (found.states.get(key)?.state !== 'running') return `the issue ${key} is not running in the run ${found.init.run}, so no session acts on its pull request`;
   const start = latestStart(found, key);
   if (!start) return `no start of the issue ${key} held a session, so no session acts on its pull request`;
-  if (!newest(issueChain(store, start, { now }), session)) return `only the newest session of the chain the run started for the issue ${key}, ${start.child ?? start.id}, acts on its pull request`;
+  const read = issueChain(store, start, { now });
+  const unread = unreadChain(read, session);
+  if (unread) return `${unread}, and only that one acts on its pull request`;
+  if (!newest(read, session)) return `only the newest session of the chain the run started for the issue ${key}, ${start.child ?? start.id}, acts on its pull request`;
   if (mark && (mark.project !== found.init.run || mark.issue !== key)) return `this session's unattended mark names ${mark.issue ? `the issue ${mark.issue} of the run ${mark.project}` : 'no issue of a project run'}, not the issue ${key} of the run ${found.init.run}`;
   return null;
 }

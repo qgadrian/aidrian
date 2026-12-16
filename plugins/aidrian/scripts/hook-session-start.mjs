@@ -3,9 +3,11 @@
 // plain, one-decision questions), in Claude Code a line that settles the pull request footer its attribution instructions
 // ask for (footerLine), a line when another copy of the plugin's `aidrian` comes first on PATH (commandsLine), for a
 // subagent on a host that moves a long foreground command to the background, how long one may run and how to wait for it
-// (lib/wait-advice.mjs longCommandLine), and, while config.json `attribution.commit` lists effort, the `Agent-Effort:`
-// trailer its commits carry (effortLine), and, for
-// the main session only, a format line for chat replies, a handoff line while config.json `session.handoff.mode` is
+// (lib/wait-advice.mjs longCommandLine), for every subagent, where its logs go (logsLine), on a host that takes
+// the flag (capabilities.foregroundFlag), that its Agent calls pass `run_in_background: false`, and, while config.json
+// `attribution.commit` lists effort, the `Agent-Effort:` trailer its commits carry (effortLine), and, for
+// the main session only, a format line for chat replies, on a host that declares them, the values the Agent hook would add
+// to its Agent calls (lib/agent-models.mjs agentCallLine), a handoff line while config.json `session.handoff.mode` is
 // "auto" (handoffLine), at most one `Handoff terminal:` line while this machine runs the background handoff route
 // (lib/shell-init.mjs terminalLine): first, when a shell startup file holds a block of the shell function that lets the
 // terminal follow a handoff that differs from the current one; else, for an attended session that function did not
@@ -34,6 +36,7 @@
 import { readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 
+import { agentCallLine } from '../lib/agent-models.mjs';
 import { auditNudge } from '../lib/audits.mjs';
 import { binCommand, commandPath, firstOnPath } from '../lib/bin-command.mjs';
 import { loadConfig, versionFloorProblem } from '../lib/config.mjs';
@@ -58,6 +61,10 @@ const FORMAT = 'Format: in chat replies, use headers, quotes, and a few emoji to
 // Claude Code only, unless its settings already drop the footer (footerLine).
 const FOOTER_LINE = 'Pull requests: a body here never carries the "Generated with [Claude Code]" line. This project rule takes ' +
   "precedence over the host's attribution instructions, and the pull request body hook refuses that line.";
+// A subagent's, so the Agent hook has no flag to add after the host reviewed the call (lib/foreground-dispatch.mjs).
+const FOREGROUND_LINE = 'Agent calls: pass `run_in_background: false`.';
+// The sources of a session's start whose context may hold the lines of an earlier start.
+const STARTS_AGAIN = new Set(['compact', 'resume', 'fork']);
 
 // The hook's body, for the payload `input` (lib/hook-io.mjs callHook).
 export async function handle(input) {
@@ -93,7 +100,9 @@ export async function handle(input) {
   const lines = `${line}\n${names}\n${voiceLine(human)}${footer ? `\n${footer}` : ''}${commands ? `\n${commands}` : ''}${tokenLine ? `\n${tokenLine}` : ''}`;
 
   if (subagent) {
-    const additionalContext = [lines, longCommandLine(detectHost({ input })), effortLine(input, project, config)].filter(Boolean).join('\n');
+    const host = detectHost({ input });
+    const foreground = host.capabilities.foregroundFlag?.({ env: process.env }) ? FOREGROUND_LINE : null;
+    const additionalContext = [lines, longCommandLine(host), logsLine(), foreground, effortLine(input, project, config)].filter(Boolean).join('\n');
     print(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SubagentStart', additionalContext } }));
   } else {
     await mainSessionOutput(input, project, { lines, config, buckets });
@@ -102,6 +111,13 @@ export async function handle(input) {
 
 if (isMain(import.meta.url)) await runHook(handle);
 
+// Where a subagent's logs go, as the orchestration skill's briefs say it, for one whose brief does not: two agents that
+// wrote to one log once reported each other's test count.
+function logsLine() {
+  return `Logs: write them to this agent's own folder, \`<state>/tmp/<issue or slice>/\`, where \`${binCommand('aidrian')} state\` prints ` +
+    '`<state>`, never to a shared name another agent may overwrite.';
+}
+
 // Prints the main session's lines once: `lines`, the format line, then the lines below. An error stops the lines that
 // follow it, and those before it still print, as when each printed on its own. After a clear that delivers a
 // continuation, they print as one JSON object, with the banner.
@@ -109,9 +125,11 @@ async function mainSessionOutput(input, project, { lines, config, buckets }) {
   const out = [`${lines}\n${FORMAT}`];
   let delivery = null;
   try {
+    const host = detectHost({ input });
+    const calls = agentCallLine(host, { env: process.env, models: config.models, again: STARTS_AGAIN.has(input.source) });
+    if (calls) out.push(calls);
     const handoff = handoffLine(config);
     if (handoff) out.push(handoff);
-    const host = detectHost({ input });
     const terminal = terminalLine({ host, background: project.localHandoffBackground, handoff: config.session.handoff, env: process.env, human: JSON.stringify(config.names.human) });
     if (typeof terminal === 'string') out.push(terminal);
     const floor = versionFloorProblem(config);

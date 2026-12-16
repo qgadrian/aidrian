@@ -563,6 +563,7 @@ test('a Tests run deny states the nearest recorded run, and a claim written from
   const twin = git('commit-tree', tree, '-m', 'twin');
   const noCite = 'Report that outcome, or get a passing run.';
   const cite = 'Cite one finished run: its command as written in the call that ran it, its counts, and its commit.';
+  const citeUncounted = 'Cite it with no count: its command as written in the call that ran it, and its commit.';
 
   // [the line, the record, the command as the call wrote it, the counts and the commit the deny must state]
   const spaced = "node --test 'test with space.js'";
@@ -585,10 +586,13 @@ test('a Tests run deny states the nearest recorded run, and a claim written from
     assert.equal(judge(written, runs), null, `a claim written from the facts clears the rule: ${written}`);
   }
 
-  // A run whose record holds no counts supports a pass that states none.
+  // A run whose record holds no counts supports a pass that states none, and no stated count: the deny names both ways on.
   const uncounted = [run({ pass: null, fail: null, tree: firstTree, trackedTree: firstTree })];
-  assert.ok(judge('- `npm test`: pass', uncounted).includes(`passed, no counts; at commit ${first}. ${cite}`));
+  assert.ok(judge('- `npm test`: pass', uncounted).includes(`passed, no counts; at commit ${first}. ${citeUncounted}`));
   assert.equal(judge(`- \`npm test\` at ${first}: pass`, uncounted), null);
+  const stated = judge(`- \`npm test\` at ${first}: 12 pass`, uncounted) ?? '';
+  assert.match(stated, /^Blocked: the `## Tests run` section says `npm test` passed, but no run of it.*Run it again as the only test run of its call, with the runner's summary visible/su);
+  assert.ok(stated.includes(`passed, no counts; at commit ${first}. ${citeUncounted}`), stated);
 
   // A passing run whose commit is not found: how to get one to cite.
   const unfound = judge('- `npm test`: 12 pass', [run({ tree: 'f'.repeat(40), trackedTree: 'e'.repeat(40) })]);

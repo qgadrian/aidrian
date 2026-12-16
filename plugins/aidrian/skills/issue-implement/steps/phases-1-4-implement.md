@@ -67,6 +67,7 @@ For each slice:
      More is an overstep: stop, list the extra commits, and put each one through its skipped review and verification first.
 6. **Review, before the commit.** The slice's diff is `git -C <worktree> diff <slice base>`, the index and the working tree,
    plus the untracked files `git -C <worktree> ls-files --others --exclude-standard` lists.
+   Each reviewer's brief says that this work is uncommitted, so it reads and tests the working tree, not a commit.
    `code-reviewer` reviews it, running the full suite on the plan's last slice and the changed files' tests on the others,
    and in parallel `security-engineer` when the slice crosses a trust boundary or touches auth,
    sessions, tokens, tenancy, payments, webhooks, uploads, redirects, untrusted content, or privileged access.

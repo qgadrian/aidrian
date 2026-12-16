@@ -13,7 +13,7 @@ import path from 'node:path';
 import { cleanText, maskSecrets } from './clean-text.mjs';
 import { readDrop } from './drop-file.mjs';
 import { changeNotFound } from './forges/index.mjs';
-import { appendToRun, HOST_DENIED_MERGE, issueBranch, runFolder, SHA } from './project-run.mjs';
+import { appendToRun, HOST_DENIED_MERGE, issueBranch, PULL_CAP, runFolder, SHA } from './project-run.mjs';
 import { ATTEMPT_CEILING, ISSUE_ATTEMPTS, latestStart, spentAttempts } from './project-run-guard.mjs';
 import { ENVIRONMENT_CAUSES } from './project-recheck.mjs';
 import { defaultBranch } from './pr-auto-merge.mjs';
@@ -71,7 +71,7 @@ export function validateResult(value, { causeless = false } = {}) {
   const problems = [];
   if (!RESULT_STATUSES.includes(value.status)) problems.push(`"status" ${quote(value.status)} is not one of ${RESULT_STATUSES.join(', ')}`);
   const pr = value.pr ?? null;
-  if (pr !== null && (!Number.isInteger(pr) || pr < 1 || pr > 1e9)) problems.push(`"pr" ${quote(value.pr)} is not a pull request number or null`);
+  if (pr !== null && (!Number.isInteger(pr) || pr < 1 || pr > PULL_CAP)) problems.push(`"pr" ${quote(value.pr)} is not a pull request number or null`);
   const given = value.decisions ?? [];
   const decisions = [];
   if (!Array.isArray(given) || given.length > MAX_DECISIONS) problems.push(`"decisions" is not a list of at most ${MAX_DECISIONS}`);

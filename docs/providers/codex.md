@@ -345,7 +345,8 @@ one that hangs is still running, which `aidrian project wait` stops as a lingeri
 So the adapter's `capabilities.backgroundSessions` ([the adapter's fields](adding-a-host.md#the-adapters-fields)) is
 `{ unsupported }` with that reason and nothing else, which `backgroundList` and `backgroundHeld` pass on as
 `byDesign: true`, never as a failure: `aidrian sessions idle` prints nothing for Codex, and `aidrian project wait`
-and `end` stop no settled attempt's session there and print no `released`, `not released`, or `note sessions:` line.
+and `end` stop no settled attempt's session there and print no `released`, `resumed`, `not released`, or
+`note sessions:` line.
 Verified by `node --test` (`test/adapters.test.mjs`, `test/project-start-codex.test.mjs`); no live `codex exec` has run it.
 
 ## Session ids

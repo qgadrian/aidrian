@@ -247,6 +247,22 @@ test('a session that runs on past the grace and cannot be stopped is named with 
   assert.equal(fx.rows().filter((row) => row.event === 'gone').length, 0, 'no gone row for a session that runs on');
 });
 
+// The release's `resumed` line (project-linger.mjs releaseAttempts) against the stop of the same sweep.
+test('a session wait just stopped, whose stop the host does not list yet, is never called resumed until the grace has passed', (t) => {
+  const fx = runFixture(t, parallel(2));
+  assert.equal(fx.cmd(['start', 'launch', 'ENG-1']).exitCode, 0);
+  handOver(fx, 'ENG-1', STARTED[0].session);
+  assert.deepEqual(fx.cmd(['wait', 'launch', '--max-wait', '0']).out, ['result ENG-1 failed -> open', 'lingering ENG-1 attempt 1']);
+  // The stop exits 0, and the listing still shows the session at work.
+  const lagging = (command, args, options) => (args[0] === 'stop' ? { status: 0, stdout: '', stderr: '' } : fx.claude.run(command, args, options));
+  const at = Date.now() + LINGER_GRACE + 60_000;
+  const wait = (now) => fx.cmd(['wait', 'launch', '--max-wait', '0'], { now, spawn: lagging }).out;
+  const note = 'note sessions: Claude Code: it holds a session of a settled attempt and cannot say now whether that session ended, so it was left alone';
+  assert.deepEqual(wait(at), ['lingered ENG-1 attempt 1 stopped', note, 'idle']);
+  assert.deepEqual(wait(at + LINGER_GRACE - 1_000), [note, 'idle']);
+  assert.deepEqual(wait(at + LINGER_GRACE), [`resumed ENG-1 attempt 1: a session of it, ${STARTED[0].id}, runs again or waits on a response after its work ended, so it was left alone`, 'idle'], 'one still at work past it');
+});
+
 test('a could-not-be-stopped line names the session, and falls back to the host\'s own command when the adapter names none it can print', () => {
   const plain = 'a session of it, c0ffee01, could not be stopped; the host\'s own command stops it';
   assert.equal(notStopped({ stopLine: ({ id }) => `\`stop ${id}\` stops it` }, { id: 'c0ffee01' }), 'a session of it, c0ffee01, could not be stopped; `stop c0ffee01` stops it');

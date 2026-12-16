@@ -20,7 +20,7 @@ export function longCommandLine(host) {
   const wait = taskOutput ? `wait with \`${binCommand('aidrian')} wait <task id>\`` : 'wait for it';
   const until = taskOutput ? `${ENDED}. Exit 3 means the task still runs: wait again. Exit 2 means no output was found, and ${OTHER_CHECK}` : 'until it ends';
   return `Long commands: ${host.name} may move a command still running after ${foregroundLimit} seconds to the background, whatever timeout the call asks for; ` +
-    `expect it for a long push or CI wait. Then ${wait}${callWords(host.capabilities)} ${until}.`;
+    `expect it for a long push or test run. Then ${wait}${callWords(host.capabilities)} ${until}.`;
 }
 
 // How to wait for `children`, running background tasks (lib/dispatch-rows.mjs runningChildren), on `host`.

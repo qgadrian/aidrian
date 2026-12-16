@@ -1021,6 +1021,13 @@ test('includeGuardedPaths true on the default branch and the base lets a guarded
   // Each key that sets how far a session may go without the Human is the Human's to change, as the check lists are:
   // merged by itself, such a pull request would raise its own ceiling for every later one.
   const ceiling = (more) => JSON.stringify({ ...JSON.parse(configText(policies)), ...more, github: { ...JSON.parse(configText(policies)).github, ...more.github } });
+  // One through the gate; the rest through headPolicyProblem on the same stand-in forge, which reads no git.
+  const raised = run(t, r, ['7'], headed(ceiling({ autonomy: { full: { allow: true } } })));
+  assert.deepEqual([raised.code, raised.out[0]], [1, 'auto-merge off for #7: its config at head abcdef1 changes autonomy.full.allow from acme/notes main, which includePolicyFiles never lets a pull request change by itself']);
+  const held = (head, main = configText(policies), base = main) => headPolicyProblem(fakeForge({ files: { [`acme/notes@${HEAD}:.aidrian/config.json`]: head } }).forge,
+    { repo: 'acme/notes', head: HEAD, base: 'feat/stack', baseOid: BASE_TIP },
+    { policy: configFromText(main, 'config.json', []), basePolicy: configFromText(base, 'config.json', []), policyFiles: ['.aidrian/config.json'], configFile: '.aidrian/config.json', main: 'main' },
+    [{ path: '.aidrian/config.json' }]);
   for (const [key, more] of [
     ['autonomy.full.allow', { autonomy: { full: { allow: true } } }],
     ['solo', { solo: true }],
@@ -1029,15 +1036,13 @@ test('includeGuardedPaths true on the default branch and the base lets a guarded
     ['github.unattendedWaiver.allow', { github: { unattendedWaiver: { allow: true } } }],
     ['review.unattendedSignoff.allow', { review: { unattendedSignoff: { allow: true } } }],
   ]) {
-    const raised = run(t, r, ['7'], headed(ceiling(more)));
-    assert.deepEqual([raised.code, raised.out[0]], [1, `auto-merge off for #7: its config at head abcdef1 changes ${key} from acme/notes main, which includePolicyFiles never lets a pull request change by itself`], JSON.stringify(more));
+    assert.equal(held(ceiling(more)), `its config at head abcdef1 changes ${key} from acme/notes main, which includePolicyFiles never lets a pull request change by itself`, JSON.stringify(more));
   }
-  assert.match(run(t, r, ['7'], headed(ceiling({ solo: true, autonomy: { full: { allow: true } } }))).out[0], /changes solo and autonomy\.full\.allow from/u, 'every key it changes');
+  assert.match(held(ceiling({ solo: true, autonomy: { full: { allow: true } } })), /changes solo and autonomy\.full\.allow from/u, 'every key it changes');
   // Raising the base to the default branch's value raises it too: a reader needs both branches to allow a key.
   const soloMain = ceiling({ solo: true });
-  const raisedBase = run(t, r, ['7'], onStack({ 'acme/notes@main:.aidrian/config.json': soloMain, 'acme/notes@feat/stack:.aidrian/config.json': configText(policies), [`acme/notes@${HEAD}:.aidrian/config.json`]: soloMain }, '.aidrian/config.json'));
-  assert.match(raisedBase.out[0], /its config at head abcdef1 changes solo from acme\/notes main/u, 'the base raised to the default branch');
-  assert.deepEqual(reasonOf(t, r, onStack({ 'acme/notes@main:.aidrian/config.json': soloMain, 'acme/notes@feat/stack:.aidrian/config.json': soloMain, [`acme/notes@${HEAD}:.aidrian/config.json`]: soloMain }, '.aidrian/config.json')), [0, null], 'kept as both branches hold it');
+  assert.match(held(soloMain, soloMain, configText(policies)) ?? '', /its config at head abcdef1 changes solo from acme\/notes main/u, 'the base raised to the default branch');
+  assert.equal(held(soloMain, soloMain, soloMain), null, 'kept as both branches hold it');
   const visual = JSON.stringify({ ...JSON.parse(configText(policies)), review: { visual: { platform: 'web', targets: [{ files: ['src/**'], routes: ['/'] }], viewports: [390] } } });
   assert.deepEqual(reasonOf(t, r, headed(visual)), [0, null], 'a head that changes only review.visual');
   assert.match(run(t, r, ['7'], headed('{ not json')).out[0], /its config at head abcdef1 cannot be read whole/u, 'a head config that does not parse');

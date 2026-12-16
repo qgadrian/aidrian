@@ -18,7 +18,7 @@ import { CLAIM_AGE, claimStart, MARKER_CAP, noteStarted, readFrom, readStarted }
 import { stubGitSpawn } from '../plugins/aidrian/lib/git.mjs';
 import codex from '../plugins/aidrian/lib/hosts/codex.mjs';
 import { indexFilesOf } from '../plugins/aidrian/lib/index-edits.mjs';
-import { CEILINGS, HOST_FILE_REASON, HOST_FILE_RESIDUAL, INDEX_EDITS_LINE, ISSUE_ATTEMPTS, POLICY_FILES_LINE, PROJECT_PARALLEL, PROJECT_STARTS, PROJECT_STARTS_PER_DAY, policyFilesAt, projectPrompt, reviewedProblem, spellingAt, startDocsAt, startGuards, teamPolicy } from '../plugins/aidrian/lib/project-run-gate.mjs';
+import { CEILINGS, HOST_FILE_REASON, HOST_FILE_RESIDUAL, INDEX_EDITS_LINE, ISSUE_ATTEMPTS, machineStopText, POLICY_FILES_LINE, PROJECT_PARALLEL, PROJECT_STARTS, PROJECT_STARTS_PER_DAY, policyFilesAt, projectPrompt, reviewedProblem, spellingAt, startDocsAt, startGuards, teamPolicy } from '../plugins/aidrian/lib/project-run-gate.mjs';
 import { pushCheckoutProblem } from '../plugins/aidrian/lib/issue-push-checkout.mjs';
 import { stopLine } from '../plugins/aidrian/lib/project-stops.mjs';
 import { startUnreadable } from '../plugins/aidrian/lib/pr-auto-merge-docs.mjs';
@@ -2324,9 +2324,9 @@ const MACHINE_HALT = /^the run's machine file could be neither rewritten nor rem
 const REVOKED = 'every switch reads off in the run\'s attempt clones, and the run is halted until a person resumes it';
 // A person's `resume` row, which lifts the halt (project-run.mjs latestHalt).
 const resumeRun = (fx) => appendToRun(fx.state, 'launch', () => ({ rows: [{ event: 'resume', session: OTHER, at: new Date().toISOString() }] }));
-// The fake host, but recording, at each `claude stop`, whether a machine halt already stands in the ledger.
+// The fake host, but recording, at each `claude stop`, whether a machine halt in the ledger already revokes the file.
 const haltFirst = (fx, seen) => (command, args, options) => {
-  if (args[0] === 'stop') seen.push(machineRevoked(fx.rows()));
+  if (args[0] === 'stop') seen.push(machineRevoked(fx.rows(), JSON.parse(readFileSync(path.join(runsFolder(fx.state), 'launch', MACHINE_FILE), 'utf8'))));
   return fx.claude.run(command, args, options);
 };
 // The fake host, but with every `claude stop` failing, as a supervisor that does not answer.
@@ -2380,6 +2380,33 @@ test('a start whose machine file cannot be written starts no session, and one th
   assert.deepEqual(stopsOf(fx), [STARTED[0].id], 'ENG-1\'s session was stopped');
   assert.deepEqual(seen, [true], 'the halt stood before the stop');
   assert.deepEqual(machineHalts(fx).map(([key, attempt, cause]) => [key, attempt, MACHINE_HALT.test(cause)]), [[undefined, undefined, true], [undefined, undefined, true]]);
+});
+
+// A machine halt revokes the file until the driver writes it again, dated after the halt: a resume row plays no part.
+test('a machine halt revokes the machine file until a write dated after it, whatever resume follows', () => {
+  const halt = (at) => ({ event: 'halt', kind: 'machine', cause: 'stale', at });
+  const resume = { event: 'resume', session: OTHER, at: '2026-12-01T10:05:00.000Z' };
+  const file = (at) => ({ run: 'launch', at, autoMerge: 'on' });
+  const before = '2026-12-01T09:59:59.999Z';
+  const same = '2026-12-01T10:00:00.000Z';
+  const after = '2026-12-01T10:00:00.001Z';
+  assert.equal(machineRevoked([], file(before)), false, 'no halt');
+  assert.equal(machineRevoked([halt(same)], file(before)), true, 'a file from before the halt');
+  assert.equal(machineRevoked([halt(same), resume], file(before)), true, 'a resume refreshes no file');
+  assert.equal(machineRevoked([halt(same), resume], file(same)), true, 'a file dated with the halt');
+  assert.equal(machineRevoked([halt(same), resume], file(after)), false, 'a file written after the halt');
+  assert.equal(machineRevoked([halt(same), halt('2026-12-01T11:00:00.000Z')], file(after)), true, 'the latest halt counts');
+  assert.equal(machineRevoked([halt('yesterday')], file(after)), true, 'a halt dated with no time');
+  assert.equal(machineRevoked([halt(same)], null), true, 'no file');
+});
+
+// The stop line names the first ten sessions stopped and counts the rest, but names every session it could not stop,
+// which the Human stops by hand.
+test('the line after a machine halt names every session it could not stop', () => {
+  const ids = Array.from({ length: 12 }, (_, i) => `ENG-${i + 1} attempt 1 s${i + 1}`);
+  const text = machineStopText({ stopped: ids, stuck: ids, revoked: null });
+  assert.ok(text.includes(`stopped ${ids.slice(0, 10).join(', ')}, and 2 more`), text);
+  assert.ok(text.includes(`could not stop ${ids.join(', ')}; stop each with the host's own command`), text);
 });
 
 test('a wait rewrites the machine file afresh on each read, and stops when the file can be neither written nor removed', (t) => {
@@ -2449,4 +2476,11 @@ test('a wait rewrites the machine file afresh on each read, and stops when the f
   assert.equal(again.exitCode, 1);
   assert.match(again.err[0], new RegExp(`; ${REVOKED}; no session of the run runs; fix the file`, 'u'));
   assert.equal(machineHalts(fx).length, 1);
+  // A wait that writes the file again, dated after that halt, lifts its revocation, though the halt stands for the run:
+  // a later file that can be neither replaced nor removed halts the run again, which revokes that newer file.
+  assert.equal(fx.cmd(['wait', 'launch', '--max-wait', '0']).exitCode, 0);
+  assert.equal(machineRevoked(fx.rows(), JSON.parse(readFileSync(file, 'utf8'))), false, 'the rewritten file reads again');
+  assert.equal(fx.cmd(['wait', 'launch', '--max-wait', '0'], { machineIo: { write: failedMachineWrite, remove: stuckRemove } }).exitCode, 1);
+  assert.equal(machineHalts(fx).length, 2);
+  assert.equal(machineRevoked(fx.rows(), JSON.parse(readFileSync(file, 'utf8'))), true, 'the newer stale file is revoked');
 });

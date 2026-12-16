@@ -2767,12 +2767,15 @@ missing or unknown value in it reads that switch off.
 A file the driver cannot write is removed, so it reads every switch off. A start that cannot write it starts no
 session, and exits 1. A file the driver can neither write nor remove may still say `on` for a switch the machine turned
 off until it is 30 minutes old, so that start, or a wait, revokes the switches in the ledger instead: before it stops
-anything it writes one `halt` row of kind `machine` for the whole run, unless one already stands since the run's latest
-`resume`, and from that row on every attempt clone of the run reads every switch off, whatever the file says and whether
-or not its session stops. Then it stops every session the host lists of each attempt of the run, a `gone` or `orphan`
-row notwithstanding, since a host can keep a finished session that runs again, unless the host lists it ended, and exits
-1 with a line naming the file, the error, each session stopped, and each it could not stop, which the host's own command
-stops. A ledger the halt cannot be written to revokes nothing: the line says authorization could not be revoked, and
+anything it writes one `halt` row of kind `machine` for the whole run, dated by the driver's clock, unless one already
+stands since the run's latest `resume` and the file is dated no later than it. From that row on every attempt clone of
+the run reads every switch off, whatever the file says and whether or not its session stops, until the driver rewrites
+the file, dated after the latest such halt. A `resume` row lifts no revocation, whether a person's or the driver's own
+recheck of another halt: neither rewrites the file, so the switches stay off until the driver's next wait writes it.
+Then it stops every session the host lists of each attempt of the run, a `gone` or `orphan` row notwithstanding, since
+a host can keep a finished session that runs again, unless the host lists it ended, and exits 1 with a line naming the
+file, the error, each session stopped, the first ten when there are more, and every session it could not stop, which
+the host's own command stops. A ledger the halt cannot be written to revokes nothing: the line says authorization could not be revoked, and
 to stop every session of the run by hand. The halt waits on a person, as any halt does: fix the file or its folder,
 then wait again, which records how each stopped issue ended, and resume the run.
 The start row records the main checkout's `review.productFeedback.auto` as `machine.feedbackAuto` when it sets one, which those commands read the same way.

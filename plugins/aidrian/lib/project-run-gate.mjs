@@ -60,7 +60,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
-import { MACHINE_FILE, machineRevoked, RECORDED_SWITCHES } from './attempt-clone.mjs';
+import { liveMachine, MACHINE_FILE, machineRevoked, RECORDED_SWITCHES } from './attempt-clone.mjs';
 import { baseBranchTip, machineSwitch } from './config.mjs';
 import { DEFAULTS } from './config-defaults.mjs';
 import { maskSecrets } from './clean-text.mjs';
@@ -327,18 +327,21 @@ export function writeMachineFile({ state, run, machine, now = Date.now(), io = M
 // Revokes the machine switches of every session of run `run` that may still read a machine file the driver could
 // neither replace nor remove (writeMachineFile `kept`, whose `problem` is `problem`), then stops those sessions. First
 // one run-wide `halt` row of kind 'machine', with no issue, unless one already stands since the run's latest `resume`
-// (attempt-clone.mjs machineRevoked): from that row on, a confined session of the run reads every switch off whatever
-// the file says, whether or not it stops, and the run waits on a person, as after any halt. Then, for each start row
-// that may hold a session, a `gone` or `orphan` row or the start's own stop notwithstanding, since a host can keep a
-// finished session that runs again (project-linger.mjs releaseAttempts), the sessions the host lists in its folder under
-// its name (`cap.find`, as settleOrphans asks), each stopped unless the host lists it ended. Returns { stopped, stuck,
-// revoked }: `KEY attempt N <id>` for each session stopped, the same, or `KEY attempt N (the host cannot list its
-// sessions)`, for each that could not be, and null when the halt stands, else why it could not be written.
+// and already revokes the file as it is (attempt-clone.mjs machineRevoked): from that row on, a confined session of the
+// run reads every switch off whatever the file says, whether or not it stops, until a write of the file dated after the
+// halt succeeds, whatever resume comes first, and the run waits on a person, as after any halt. Then, for each start
+// row that may hold a session, a `gone` or `orphan` row or the start's own stop notwithstanding, since a host can keep
+// a finished session that runs again (project-linger.mjs releaseAttempts), the sessions the host lists in its folder
+// under its name (`cap.find`, as settleOrphans asks), each stopped unless the host lists it ended. Returns { stopped,
+// stuck, revoked }: `KEY attempt N <id>` for each session stopped, the same, or `KEY attempt N (the host cannot list
+// its sessions)`, for each that could not be, and null when the halt stands, else why it could not be written.
 function stopMachineReaders({ state, run, cap, env, spawn, problem, now }) {
-  const halt = { event: 'halt', kind: 'machine', cause: cleanText(`the run's machine file could be neither rewritten nor removed, so every switch reads off in the run's attempt clones and their sessions are stopped: ${problem}`, CAPS.stop), at: iso(now) };
+  // Dated no earlier than this process's clock now, so no file written before the halt, by this driver or another, is
+  // dated after it: only a later write, dated by the clock it reads then, lifts it.
+  const halt = { event: 'halt', kind: 'machine', cause: cleanText(`the run's machine file could be neither rewritten nor removed, so every switch reads off in the run's attempt clones and their sessions are stopped: ${problem}`, CAPS.stop), at: iso(Math.max(now, Date.now())) };
   let written;
   try {
-    written = appendToRun(state, run, (fresh) => ({ rows: machineRevoked(fresh.rows) ? [] : [halt] }));
+    written = appendToRun(state, run, (fresh) => ({ rows: machineHaltStands(fresh.rows) && machineRevoked(fresh.rows, liveMachine({ state, run }, now)) ? [] : [halt] }));
   } catch (error) {
     written = { problem: `the ledger cannot be appended to (${error?.code ?? 'no code'})` };
   }
@@ -362,18 +365,24 @@ function stopMachineReaders({ state, run, cap, env, spawn, problem, now }) {
   return { stopped, stuck, revoked };
 }
 
-// The most sessions machineStopText names in each list; the rest it counts.
+// Whether a machine halt stands in the run's ledger rows `rows`: one no later `resume` row lifted.
+function machineHaltStands(rows) {
+  const since = rows.findLastIndex((row) => row?.event === 'resume');
+  return rows.slice(since + 1).some((row) => row?.event === 'halt' && row.kind === 'machine');
+}
+
+// The most sessions stopped that machineStopText names; the rest it counts. It names every session it could not stop.
 const NAMED_SESSIONS = 10;
 
 // The text a driver's command prints after stopMachineReaders: whether every switch was revoked, the sessions stopped,
-// and those that could not be, so the Human knows what still runs and what to stop by hand.
-function machineStopText({ stopped, stuck, revoked }) {
+// and each that could not be, so the Human knows what still runs and what to stop by hand.
+export function machineStopText({ stopped, stuck, revoked }) {
   const named = (list) => (list.length > NAMED_SESSIONS ? `${list.slice(0, NAMED_SESSIONS).join(', ')}, and ${list.length - NAMED_SESSIONS} more` : list.join(', '));
   const parts = [revoked === null
     ? 'every switch reads off in the run\'s attempt clones, and the run is halted until a person resumes it'
     : `authorization could not be revoked, since the halt that turns every switch off in the run's attempt clones could not be written to the ledger (${revoked}): stop every session of the run by hand`];
   if (stopped.length) parts.push(`stopped ${named(stopped)}`);
-  if (stuck.length) parts.push(`could not stop ${named(stuck)}; stop each with the host's own command`);
+  if (stuck.length) parts.push(`could not stop ${stuck.join(', ')}; stop each with the host's own command`);
   if (!stopped.length && !stuck.length) parts.push('no session of the run runs');
   return parts.join('; ');
 }

@@ -27,7 +27,8 @@ import { ATTEMPT_ENV, cacheVars } from '../plugins/aidrian/lib/project-registrie
 import { projectCommand } from '../plugins/aidrian/lib/project-run-cli.mjs';
 import { recordedMachine } from '../plugins/aidrian/lib/project-run-gate.mjs';
 import { projectCommandDenial } from '../plugins/aidrian/lib/project-run-guard.mjs';
-import { appendToRun, runsFolder } from '../plugins/aidrian/lib/project-run.mjs';
+import { recheckHalt } from '../plugins/aidrian/lib/project-recheck.mjs';
+import { appendToRun, readRun, runsFolder } from '../plugins/aidrian/lib/project-run.mjs';
 import { markFolder, markPending, markUnattended, noteBeacon, PENDING_AGE, readBeacon, readUnattendedMark } from '../plugins/aidrian/lib/unattended-mark.mjs';
 import { DRIVER, keptFiles, runFixture } from './project-start-fixture.mjs';
 
@@ -1000,8 +1001,8 @@ test('a clone denied the main checkout reads the machine switches and feedback o
 
 // A machine file the driver can neither replace nor remove may still say on for a switch the machine turned off. The
 // start or wait that meets it writes a machine halt before it stops any session (project-run-gate.mjs
-// stopMachineReaders), and from that row on the clone reads every switch off, whether its session stopped or not, until a
-// person resumes the run.
+// stopMachineReaders), and from that row on the clone reads every switch off, whether its session stopped or not, until
+// the driver rewrites the file after the halt: a person's resume, or the driver's recheck of another halt, lifts none.
 test('a clone denied the main checkout reads every switch off once the driver halts the run over a machine file it cannot refresh', (t) => {
   if (process.getuid?.() === 0) {
     t.skip('root reads a folder whatever its mode');
@@ -1039,6 +1040,11 @@ test('a clone denied the main checkout reads every switch off once the driver ha
     return own ? { error: new Error('ps failed') } : runCommand(program, args, options);
   };
   const resume = () => appendToRun(fx.state, 'launch', () => ({ rows: [{ event: 'resume', session: 'person', at: new Date().toISOString() }] }));
+  // The driver's next write that succeeds, dated by the clock, and after the run's latest machine halt.
+  const refresh = () => {
+    const halted = fx.rows().findLast((row) => row.event === 'halt' && row.kind === 'machine');
+    writeFileSync(file, JSON.stringify({ run: 'launch', at: new Date(Math.max(Date.now(), halted ? Date.parse(halted.at) + 1 : 0)).toISOString(), ...ALL_ON }));
+  };
   const work = path.join(fx.attempt(), 'work');
   // Each path meets the session it cannot stop first; then the wait stops it, and the start after finds none running,
   // which halts the run all the same.
@@ -1050,8 +1056,8 @@ test('a clone denied the main checkout reads every switch off once the driver ha
   ];
   for (const { label, args, spawn, outcome } of cases) {
     waiverOn(true);
-    writeFileSync(file, JSON.stringify({ run: 'launch', at: new Date().toISOString(), ...ALL_ON }));
-    assert.deepEqual(read(work), ['on', 'on', 'on', 'on'], `${label}: the row and the file say on`);
+    refresh();
+    assert.deepEqual(read(work), ['on', 'on', 'on', 'on'], `${label}: the row and the file, rewritten after any halt, say on`);
     // The machine turns the waiver off right before the refresh that fails.
     waiverOn(false);
     const result = fx.cmd(args, { machineIo: stuck, ...(spawn ? { spawn } : {}) });
@@ -1060,7 +1066,18 @@ test('a clone denied the main checkout reads every switch off once the driver ha
     assert.equal(JSON.parse(readFileSync(file, 'utf8')).unattendedWaiver, 'on', `${label}: the stale file still says on`);
     assert.deepEqual(read(work), ['off', 'off', 'off', 'off'], `${label}: the halt turns every switch off`);
     resume();
+    assert.deepEqual(read(work), ['off', 'off', 'off', 'off'], `${label}: a person's resume, with the stale file still there, turns none on`);
   }
+  // A later environment halt of ENG-1, which the driver's recheck lifts with no person, lifts no machine revocation.
+  assert.equal(fx.cmd(['start', 'launch', 'ENG-4'], { machineIo: stuck }).exitCode, 1, 'the run halts over the file again');
+  appendToRun(fx.state, 'launch', () => ({ rows: [{ event: 'result', key: 'ENG-1', attempt: 1, status: 'environment', cause: 'network', halt: 'ENG-1 attempt 1 found its environment broken: no network', at: new Date().toISOString() }] }));
+  const lifted = recheckHalt({ state: fx.state, run: 'launch', found: readRun(fx.state, 'launch'), session: DRIVER, key: 'ENG-1', recheck: () => ['ok access'] });
+  assert.equal(lifted.lifted, true, lifted.lines.join('\n'));
+  assert.equal(fx.rows().at(-1).via, 'recheck');
+  assert.deepEqual(read(work), ['off', 'off', 'off', 'off'], 'the recheck\'s resume turns none on');
+  // The driver's next write, dated after the halt, reads by the file again.
+  refresh();
+  assert.deepEqual(read(work), ['on', 'on', 'on', 'on'], 'a file rewritten after the halt');
 });
 
 // The gate records each switch as the main checkout reads it: unset only where git tracks no local file, else off.

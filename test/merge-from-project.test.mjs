@@ -458,12 +458,21 @@ test('a gh placeholder in a writing gh api endpoint is unread, the leading repos
     `gh api -X PUT repos/:owner/:repo/pulls/7/merge -f sha=${HEAD}`,
     `gh api -X PUT "repos/OWNER/REPO/pulls/7/merge?x={owner}" -f sha=${HEAD}`,
     `gh api -X PUT "repos/OWNER/REPO/pulls/7/merge?x={branch}" -f sha=${HEAD}`,
-    `gh api -X PUT "repos/OWNER/REPO/pulls/7/merge#{branch}" -f sha=${HEAD}`,
   ]) {
     for (const env of [{}, { GH_REPO: 'acme/widgets' }]) {
       const merge = read(command, env);
       assert.deepEqual([merge?.pr, merge?.unreadable, merge?.api, merge?.unsure], [null, true, true, undefined], command);
     }
+  }
+});
+
+test('a placeholder only in a merge path\'s fragment is read: a request never sends its fragment', () => {
+  const read = (command, env = {}) => readMerge(readInvocation(lexCommand(command)[0]), env);
+  for (const env of [{}, { GH_REPO: 'acme/widgets' }]) {
+    const merge = read(`gh api -X PUT "repos/acme/notes/pulls/7/merge#{branch}" -f sha=${HEAD}`, env);
+    assert.deepEqual([merge?.pr, merge?.repo, merge?.head, merge?.unreadable], [7, 'acme/notes', HEAD, undefined]);
+    const queried = read(`gh api -X PUT "repos/acme/notes/pulls/7/merge?x={branch}#y" -f sha=${HEAD}`, env);
+    assert.deepEqual([queried?.pr, queried?.unreadable], [null, true]);
   }
 });
 

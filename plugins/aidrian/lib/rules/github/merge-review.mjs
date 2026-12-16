@@ -169,11 +169,12 @@ function readGh(args, environment, env, cwd) {
     // whose endpoint holds a placeholder gh fills (PLACEHOLDER), a leading `repos/{owner}/{repo}` included: gh fills it
     // from GH_REPO or the checkout's remote verbatim, unchecked as a GitHub name, and a GH_REPO the shell exported
     // earlier is not one the guard can read, so the merge may be another repository's, or a `..`, `?`, `#`, or escape
-    // in the value may make it another path. Here, unlike mayMergeRest, one in the query or fragment refuses too: on the
-    // merge route itself the query is request input GitHub may read, such as the merge's parameters, so a value gh
-    // fills there unchecked is not provably harmless.
+    // in the value may make it another path. Here, unlike mayMergeRest, one in the query refuses too: on the merge route
+    // itself the query is request input GitHub may read, such as the merge's parameters, so a value gh fills there
+    // unchecked is not provably harmless. One only in the fragment, after the first `#` written, stays: a request never
+    // sends its fragment.
     const variable = /[$`]/u;
-    if (variable.test(match[2]) || variable.test(match[1]) || !/^\d+$/u.test(match[2]) || !/^[^/]+\/[^/]+$/u.test(match[1]) || PLACEHOLDER.test(words[1].text)) return { pr: null, head: null, target: null, repo: null, unreadable: true, api: true };
+    if (variable.test(match[2]) || variable.test(match[1]) || !/^\d+$/u.test(match[2]) || !/^[^/]+\/[^/]+$/u.test(match[1]) || PLACEHOLDER.test(words[1].text.split('#')[0])) return { pr: null, head: null, target: null, repo: null, unreadable: true, api: true };
     const sha = fields.map((flag) => literal(flag.value)).find((text) => text?.startsWith('sha='))?.slice('sha='.length) ?? null;
     // `api`: a session no Human attends merges only through `gh pr merge` (unattendedProblem), so none takes this form.
     return { pr: Number(match[2]), head: sha && SHA.test(sha) ? sha : null, target: null, repo: match[1], text: apiMergeText(fields, flags), api: true };

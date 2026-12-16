@@ -9,7 +9,7 @@
 import { isObject } from '../fs.mjs';
 import { residualItems } from '../decisions.mjs';
 import { LIST_ITEM } from '../markdown-sections.mjs';
-import { ACCEPTABLE_DISPOSITIONS, axesAllow, blocks, BODY_ACCEPTED, bodyAcceptable, FINDING_STATES, isFindingId, noHigher, PRIOR_CAP, RESIDUAL_CAP, settledMatch, severityOf } from './findings.mjs';
+import { ACCEPTABLE_DISPOSITIONS, blocks, BODY_ACCEPTED, bodyAcceptable, FINDING_STATES, isFindingId, noHigher, PRIOR_CAP, RESIDUAL_CAP, settledMatch, severityOf } from './findings.mjs';
 // A call-time cycle (state.mjs imports ruledLines): neither module reads the other's bindings while it loads.
 import { clip } from './state.mjs';
 
@@ -358,10 +358,7 @@ function endedContext(state, anchored) {
 // entry of its title and file, as a listing does, so its severity governs: an earlier round's more severe entry raises no
 // cap on the line, whether the less severe finding sits on the line already or only as a ruling.
 // A raised finding above PRIOR_CAP anchors nothing:
-// the author's word never waives a repeat of it past RESIDUAL_CAP. Nor does a finding a pass still lists that carries
-// its reviewer's likelihood and affects, unless the table, read at the record's round, closes it on them (findings.mjs
-// axesAllow): a listed finding the table says to fix authorizes no waiver. A kept ruling and a round entry carry no
-// rating, so they anchor as before. Only a finding with a `state` can end it, fixed or
+// the author's word never waives a repeat of it past RESIDUAL_CAP. Only a finding with a `state` can end it, fixed or
 // blocking, and only while it is listed: a reviewer cannot print one (cleanOutput keeps no such key), and the state the
 // late-round rule sets is accepted, which neither is fixed nor blocks, so a reviewer's finding is the anchor, never a
 // reopening of itself. A line's file scope reads every raised finding first (namedBy); only then does a finding above
@@ -374,9 +371,7 @@ function anchoredResiduals(state, listed, residuals) {
   const findings = listed.map(({ finding }) => finding);
   const ended = new Set(findings.filter((finding) => FINDING_STATES.includes(finding.state) && (finding.state === 'fixed' || blocks(finding))).map(where));
   const raised = raisedOf(state, listed);
-  const live = new Set(findings);
-  const round = Array.isArray(state?.rounds) ? state.rounds.length : undefined;
-  const anchors = (each) => noHigher(each.severity, PRIOR_CAP) && !ended.has(where(each)) && (!live.has(each) || axesAllow(each, round));
+  const anchors = (each) => noHigher(each.severity, PRIOR_CAP) && !ended.has(where(each));
   return residuals.flatMap((text) => namedBy(text, raised).filter(anchors).map(({ title, file, line, severity }) => ({
     title: trim(title), file: trim(file), ...(line ? { line } : {}), severity: severityOf(severity), state: 'accepted', already_ruled: trim(title), carried: true, residual: text,
   })));

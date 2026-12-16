@@ -938,10 +938,9 @@ A project adds its own in `review.reviewers`:
   pull request's review record, in that finding's file and no more severe than it. A raised finding above `medium` anchors
   nothing: a residual naming it stays capped at `low`, as does anything else. An exec reviewer's finding the table does
   not accept on its own axes ([The reviewer's axes](#the-reviewers-axes)) reaches the record with no state, so the body's
-  line naming it is what settles it. A raised finding a pass still lists that carries its reviewer's `likelihood` and
-  `affects` anchors only when the table, read on them at the record's round, gives `accepted_residual` or
-  `acceptable_as_is`: a listed medium that is routine for users anchors nothing. A kept ruling and a round entry keep no
-  rating, so once the listing is gone they anchor as they did before reviewers rated findings. A pull request from outside (another repository's branch, a base that is a fork, an author
+  line naming it is what settles it. An anchor reads no rating at all, from a listing, a kept ruling, or a round entry:
+  a line can anchor a medium the table says to fix, as it could before reviewers rated findings, and auto-merge still
+  waits for the Human on any waiver above `low` it gives. A pull request from outside (another repository's branch, a base that is a fork, an author
   with no standing here, or an answer that cannot be read) passes no `acceptedResiduals`, so its body's lines waive nothing
   and anchor nothing. While any pass record holds such a waiver above `low`, as `ruled` or `carried`, on any head,
   `aidrian pr auto-merge` refuses, naming the residual, and the merge waits for the Human.
@@ -1295,7 +1294,8 @@ the body follows ([Findings one by one](#findings-one-by-one)). A high, critical
 axes it carries. A security-marked exec finding, or one on a pass the plan holds to the security reviewer, is never
 ruled as a repeat or turned into a residual by this step, by the table or by the late-round rule, rated or not: it
 blocks. A security mark a twin brings later makes an accepted finding block again on the write that brings it:
-the pass's `open` count follows, and its index entry opens. A finding without both axes keeps the rules above: a late
+the pass's `open` count follows, its index entry opens, and `residuals` lists it no more. The same holds for a late low
+the late-round rule accepted. A finding without both axes keeps the rules above: a late
 low is a residual, and everything else blocks. After the security check, the late-round rule comes first, so a late
 low is `accepted_by: "late-round"` whatever its axes. A reviewer's printed `state`, `disposition`, or `accepted_by` is never read.
 
@@ -1304,7 +1304,8 @@ current rating would let the step accept it in this round, by the same guardrail
 so the table says to fix it, now marked `security`, or on a pass the plan holds to the security reviewer stays a new
 finding, named in the pass's `dropped` notes, and blocks. A repeat without them keeps the rules of
 [Reviewers](#reviewers), unless it is marked `security` or on a security pass, where it stays new and blocks too. The
-rating is read only on a live finding: a ruling, a round's entry, and a carried ruling keep none.
+rating is read only on a live finding as the step records it: a ruling, a round's entry, and a carried ruling keep none,
+and an anchored residual reads none.
 
 So a medium that needs a coincidence of rare conditions no longer holds a pull request open until the round cap, while a
 medium that is routine for users still does: that is the table's answer, and the reviewer's own axes, never the

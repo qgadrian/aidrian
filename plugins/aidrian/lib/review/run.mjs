@@ -316,11 +316,11 @@ function answerRequests({ project, root, repo, n, state, passes, map, resultFor 
 
 // The residuals the step accepted on the passes that count for this head, for the body's Accepted residuals, each
 // finding once, by its id, or by its title and file where it has none: the late-round ones, and those the table accepted
-// on the reviewer's own axes (findings.mjs execReading), except one that blocks again or that the table rates
-// acceptable_as_is, which needs no line. A repeat the reviewer returned as already ruled, or a ruling the pass carries,
+// on the reviewer's own axes (findings.mjs execReading), except one that blocks again, such as one a security twin
+// marked since, or that the table rates acceptable_as_is, which needs no line. A repeat the reviewer returned as already ruled, or a ruling the pass carries,
 // has left `list`: it keeps the record's `accepted_by` (lib/review/settled.mjs), and is named by the title and at the
 // severity the record accepted. finish passes the rows through the text decision (publish.mjs residualRows).
-const residualRow = (finding) => finding?.accepted_by === LATE_ACCEPTED
+const residualRow = (finding) => (finding?.accepted_by === LATE_ACCEPTED && !blocks(finding))
   || (finding?.accepted_by === TABLE_ACCEPTED && finding.disposition !== 'acceptable_as_is' && !blocks(finding));
 export function lateResiduals(passes, resultFor) {
   const seen = new Set();

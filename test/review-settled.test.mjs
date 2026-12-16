@@ -566,17 +566,6 @@ test('an anchored residual never settles a repeat in another file, one more seve
   }
 });
 
-test('a listed finding that carries its reviewer\'s axes anchors a residual only when the table lets it stand on them', () => {
-  const anchored = [{ title: RAISED, file: 'a.js', severity: 'medium', residual: RESIDUAL }, { title: RESIDUAL, file: 'a.js', severity: 'medium', residual: RESIDUAL, raised: RAISED }];
-  assert.deepEqual(settledOn({ list: [codexFinding({ likelihood: 'contrived', affects: 'users' })] }), anchored, 'a contrived medium: the table accepts it, so the line anchors it');
-  assert.deepEqual(settledOn({ list: [codexFinding()] }), anchored, 'no axes: as before');
-  for (const [label, axes] of [['routine for users', { likelihood: 'routine', affects: 'users' }], ['trivial to fix', { likelihood: 'contrived', affects: 'users', cost: 'trivial' }], ['a word the table does not know', { likelihood: 'rare', affects: 'users' }]]) {
-    const settled = settledOn({ list: [codexFinding(axes)] });
-    assert.deepEqual(settled, [{ title: RESIDUAL }], `${label}: the table says fix it, so the line anchors nothing`);
-    assert.deepEqual(splitRuled([repeatOf()], settled).ruled, [], `${label}: its medium repeat stays new, and blocks`);
-  }
-});
-
 test('a fix or a blocking listing ends the anchor, on the raised list and on the kept one; the state-less entry never does', () => {
   const kept = [{ title: RAISED, file: 'a.js', line: 2, severity: 'medium', already_ruled: RAISED, from: 'residual', settled_severity: 'medium', residual: RESIDUAL }];
   for (const [label, other] of [

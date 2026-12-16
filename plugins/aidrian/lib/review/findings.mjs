@@ -88,6 +88,7 @@ export const BODY_ACCEPTED = 'residual';
 // execReading). Only the step sets either: it strips the key from a reviewer's output first.
 export const LATE_ACCEPTED = 'late-round';
 export const TABLE_ACCEPTED = 'table';
+const STEP_ACCEPTED = new Set([LATE_ACCEPTED, TABLE_ACCEPTED]);
 
 // Whether an acceptance short of a fix may close a finding: of a severity the table knows at PRIOR_CAP at most, and no
 // security finding, by its mark or by a critical or high severity.
@@ -111,8 +112,7 @@ export function tableReading(finding, round, table = loadTable()) {
 }
 
 // Whether the table lets a finding stand without a fix on its reviewer's own axes: yes for one without them, which keeps
-// the rules it had before reviewers rated them, else only when tableReading closes it (repeatStands, and settled.mjs
-// anchoredResiduals for a finding still listed).
+// the rules it had before reviewers rated them, else only when tableReading closes it (repeatStands).
 export const axesAllow = (finding, round, table = loadTable()) => {
   const disposition = tableReading(finding, round, table);
   return disposition === null || TABLE_ACCEPTS.has(disposition);
@@ -144,14 +144,14 @@ export function execReading(finding, { round, table = loadTable(), securityPass 
 
 // Whether one classified finding still blocks its pass: open and not acceptable as-is, or accepted with a disposition
 // that cannot be accepted, unless the step found a residual line of the body that accepts it (BODY_ACCEPTED). One the
-// table accepted on its reviewer's axes (TABLE_ACCEPTED) blocks again once it is no longer waivable, such as one a
-// security twin marked since. One that repeats a settled finding never does: `already_ruled` survives parseFindings
+// table accepted on its reviewer's axes (TABLE_ACCEPTED), or the late-round rule accepted (LATE_ACCEPTED), blocks again
+// once it is no longer waivable, such as one a security twin marked since (STEP_ACCEPTED). One that repeats a settled finding never does: `already_ruled` survives parseFindings
 // only when it names an entry of the settled list and the finding's own disposition can be accepted (ruling).
 export function blocks(finding) {
   if (typeof finding.already_ruled === 'string' && finding.already_ruled.trim() !== '') return false;
   if (finding.state === 'fixed') return false;
   if (finding.accepted_by === BODY_ACCEPTED && bodyAcceptable(finding)) return false;
-  if (finding.accepted_by === TABLE_ACCEPTED && !waivable(finding)) return true;
+  if (STEP_ACCEPTED.has(finding.accepted_by) && !waivable(finding)) return true;
   if (!ACCEPTABLE.has(finding.disposition)) return true;
   return finding.state === 'open' && finding.disposition !== 'acceptable_as_is';
 }
@@ -616,11 +616,11 @@ export function normalizeFindings(state) {
 // keeps auto-merge and a judge's waiver held on every write outside a step, until the next step's acceptByBody takes it
 // off and the outcome is computed again. The count stays raised after the mark comes off, so a clean merge from the base
 // branch after such a write carries no `received` review (step.mjs): a pass with `open` above 0 refuses the carry.
-// So does a finding the table accepted (TABLE_ACCEPTED) that is no longer waivable, on any result that lists it: it
-// blocks again, and its mark stays.
+// So does a finding the step accepted (STEP_ACCEPTED: the table or the late-round rule) that is no longer waivable, on
+// any result that lists it: it blocks again, and its mark stays.
 function holdUnacceptable(state) {
   const bodyEnded = (finding) => isObject(finding) && finding.accepted_by === BODY_ACCEPTED && !bodyAcceptable(finding);
-  const tableEnded = (finding) => isObject(finding) && finding.accepted_by === TABLE_ACCEPTED && !waivable(finding);
+  const tableEnded = (finding) => isObject(finding) && STEP_ACCEPTED.has(finding.accepted_by) && !waivable(finding);
   for (const result of Object.values(isObject(state.passes) ? state.passes : {})) {
     if (!isObject(result)) continue;
     const list = listOf(result.list);

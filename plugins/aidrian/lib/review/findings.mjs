@@ -377,17 +377,19 @@ export function bodyAccepted(state) {
 export const bodyAcceptedHeld = (state) => bodyAccepted(state).find(heldForHuman) ?? null;
 export const heldForHuman = (finding) => severityOf(finding.severity) !== 'low' || !bodyAcceptable(finding);
 
-// Every finding above low that the table accepted on its reviewer's own axes (TABLE_ACCEPTED), once each, by the id it
-// holds or names: a pass's listing, and a repeat a pass ruled on one or carries the ruling of, by its own severity or the
-// one it settled at, a word the table does not know counting as above. An ended entry aside. The review passes on them,
-// and `aidrian pr auto-merge` and a judge's waiver at the round cap wait for the Human while one stands, as they would
-// for a finding above low still open at the cap.
-export function tableAcceptedHeld(state) {
+// Every finding the review step accepted that only the Human may let merge, once each, by the id it holds or names: one
+// above low that the table accepted on its reviewer's own axes (TABLE_ACCEPTED), by its own severity or the one it
+// settled at, a word the table does not know counting as above; and a late low the late-round rule accepted
+// (LATE_ACCEPTED) that is marked security, by its reviewer, a security pass, or a twin since (recordFindings, tieTwins).
+// Each as a pass's listing, or a repeat a pass ruled on one or carries the ruling of. An ended entry aside. The review
+// passes on them, and `aidrian pr auto-merge` and a judge's waiver at the round cap wait for the Human while one stands.
+export function stepAcceptedHeld(state) {
   const seen = new Set();
   const above = (word) => word !== undefined && word !== null && severityOf(word) !== 'low';
   return Object.values(isObject(state?.passes) ? state.passes : {}).filter(isObject)
     .flatMap((result) => GROUPS.flatMap((key) => listOf(result[key])))
-    .filter((finding) => isObject(finding) && finding.accepted_by === TABLE_ACCEPTED && finding.ended !== true && (above(finding.severity) || above(finding.settled_severity)))
+    .filter((finding) => isObject(finding) && finding.ended !== true && ((finding.accepted_by === TABLE_ACCEPTED && (above(finding.severity) || above(finding.settled_severity)))
+      || (finding.accepted_by === LATE_ACCEPTED && flagged(finding.security))))
     .filter((finding) => {
       const key = [finding.ruled_id, finding.id].find(isFindingId) ?? placeKey({ title: finding.already_ruled ?? finding.title, file: finding.file });
       if (seen.has(key)) return false;

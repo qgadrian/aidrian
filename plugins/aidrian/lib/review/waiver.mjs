@@ -52,7 +52,7 @@ import { mayFollowTeamDefault } from '../project.mjs';
 import { hostOf, mergeHint, pullUrl } from '../remotes.mjs';
 import { forgeRepo, repoName } from '../review-gate.mjs';
 import { localRefSolo, viewSolo } from '../solo.mjs';
-import { bodyAcceptedHeld, isFindingId, noHigher, severityOf, tableAcceptedHeld } from './findings.mjs';
+import { bodyAcceptedHeld, isFindingId, LATE_ACCEPTED, noHigher, severityOf, stepAcceptedHeld } from './findings.mjs';
 import { boundedReads, holdToBase } from './in-force.mjs';
 import { baseMovedProblem, botProblem, flowsFloor, readHumanSignoffs, recordedFlows, signoffProblems, unsignedFlows } from './merge-trust.mjs';
 import { postContext, readReading } from './dispatch.mjs';
@@ -182,11 +182,14 @@ export function judgeProblem({ project, config, state, entry }) {
 // An accepted residual above low on any pass record (settled.mjs heldWaiver) refuses as well, and so does a fix_now
 // finding above low, or marked security since, that a residual line of the body accepted (findings.mjs
 // bodyAcceptedHeld), which no open count shows, and so does a finding above low that the disposition table accepted on its
-// reviewer's own axes (findings.mjs tableAcceptedHeld). The Human's sign-offs are signoffOwed's.
+// reviewer's own axes, or a late low marked security that the late-round rule accepted (findings.mjs stepAcceptedHeld).
+// The Human's sign-offs are signoffOwed's.
 export function capProblem(state, head) {
   if (heldWaiver(state)) return 'an accepted residual waived a finding above low severity, and only the Human lets that merge';
   if (bodyAcceptedHeld(state)) return 'a residual line of the body accepted a fix_now finding above low severity or marked security, and only the Human lets that merge';
-  if (tableAcceptedHeld(state).length) return 'the disposition table accepted a finding above low severity on its reviewer\'s axes, and only the Human lets that merge';
+  const [held] = stepAcceptedHeld(state);
+  if (held?.accepted_by === LATE_ACCEPTED) return 'the late-round rule accepted a low finding marked security, and only the Human lets that merge';
+  if (held) return 'the disposition table accepted a finding above low severity on its reviewer\'s axes, and only the Human lets that merge';
   return capCauses(state, head).next().value ?? null;
 }
 

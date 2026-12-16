@@ -16,7 +16,7 @@ import { reviewProblem } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { capProblem } from '../plugins/aidrian/lib/review/waiver.mjs';
 import { bodyAccepts, contextFindings, heldWaiver as heldWaiverOf, MAX_RESIDUAL_CHARS, MAX_RESIDUALS, MAX_SETTLED, namedBy, offeredCarried, recordSettled, residualTexts, RULED_HEADING, ruledLines, settledBrief, settledEntries, splitRuled, withEndedWaivers } from '../plugins/aidrian/lib/review/settled.mjs';
 import { emptyState, readLocalState, summaryBody, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
-import { freshId, recordFindings, repeatStands } from '../plugins/aidrian/lib/review/findings.mjs';
+import { blocks, execReading, freshId, recordFindings, repeatStands } from '../plugins/aidrian/lib/review/findings.mjs';
 import { postedCopy } from '../plugins/aidrian/lib/review/publish.mjs';
 
 const body = (items, section = 'Accepted residuals') => `## Summary\n\nWhy.\n\n## ${section}\n\n${items.map((item) => `- ${item}`).join('\n')}\n\n## Tests\n\n- npm test\n`;
@@ -1275,6 +1275,36 @@ test('a repeat that carries its reviewer\'s axes counts as ruled only when its o
   assert.equal(splitRuled([unrated], prior, stands()).ruled.length, 1, 'a repeat with no axes keeps main\'s rules');
   assert.equal(splitRuled([unrated], prior, stands({ securityPass: true })).ruled.length, 0, 'but not on a security pass');
   assert.equal(splitRuled([{ ...unrated, security: true }], prior, stands()).ruled.length, 0, 'nor marked security');
+});
+
+test('a late low the late-round rule accepted stays accepted, and keeps auto-merge waiting for the Human once it is marked security', () => {
+  const N = loadTable().lateRoundFrom;
+  const HEAD = 'a'.repeat(40);
+  const paths = { tracked: () => true, lines: () => 40 };
+  const low = { file: 'src/a.js', line: 3, title: 'Token in a debug line', body: 'b', severity: 'low' };
+  const recorded = (finding, { securityPass = false, twin = null } = {}) => {
+    const state = { ...emptyState(7, 'o/r'), rounds: Array.from({ length: N }, () => ({ head: HEAD })), outcome: { status: 'received', head: HEAD } };
+    const read = execReading(finding, { round: N, securityPass });
+    recordFindings(state, 'engine:codex-local', { head: HEAD, list: [read], open: [read].filter(blocks).length }, { mint: true, paths, securityPass });
+    if (twin) recordFindings(state, 'agent:security-engineer', { head: HEAD, list: [twin], open: 0 }, { mint: true, paths });
+    return state;
+  };
+  const held = /the late-round rule accepted finding R\d+-\d+, a low finding marked security, as a residual, so the merge waits for the Human/u;
+  for (const [label, state] of [
+    ['marked by its reviewer', recorded({ ...low, security: true })],
+    ['on a security pass', recorded(low, { securityPass: true })],
+    ['marked since by a twin', recorded(low, { twin: { ...low, severity: 'high', state: 'fixed', disposition: 'fix_now' } })],
+  ]) {
+    const [kept] = state.passes['engine:codex-local'].list;
+    assert.deepEqual([kept.accepted_by, kept.security, state.passes['engine:codex-local'].open], ['late-round', true, 0], `${label}: still accepted, so the review passes`);
+    assert.match(reviewProblem(state, HEAD) ?? '', held, `${label}: auto-merge waits`);
+    assert.equal(capProblem(state, HEAD), 'the late-round rule accepted a low finding marked security, and only the Human lets that merge', `${label}: no judge's waiver stands`);
+  }
+  const plain = recorded(low);
+  assert.deepEqual([plain.passes['engine:codex-local'].list[0].accepted_by, reviewProblem(plain, HEAD)], ['late-round', null], 'a late low with no security mark still auto-merges');
+  const ruling = { title: 'Token logged again', file: 'src/a.js', line: 5, severity: 'low', security: true, already_ruled: 'Token in a debug line', from: 'prior', settled_severity: 'low', accepted_by: 'late-round', ruled_id: 'R5-1' };
+  const repeat = { ...emptyState(7, 'o/r'), passes: { 'engine:codex-local': { head: HEAD, list: [], ruled: [ruling] } }, outcome: { status: 'received', head: HEAD } };
+  assert.match(reviewProblem(repeat, HEAD) ?? '', /finding R5-1, a low finding marked security/u, 'a repeat ruled on it holds as well');
 });
 
 test('a finding the table accepted on its reviewer\'s axes is a residual row, and keeps auto-merge waiting for the Human above low', () => {

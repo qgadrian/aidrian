@@ -5,7 +5,7 @@ description: Classifies a Claude Design bundle and writes its design import, for
 model: sonnet
 effort: medium
 color: yellow
-disallowedTools: [Agent]
+disallowedTools: [Agent, Workflow, ScheduleWakeup, AskUserQuestion, NotebookEdit, EnterPlanMode, ExitPlanMode, CronCreate, CronDelete, CronList, RemoteTrigger, PushNotification, SendUserFile]
 skills: [aidrian:knowledge]
 ---
 

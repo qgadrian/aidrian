@@ -5,6 +5,7 @@ description: Runs and triages end-to-end tests, classifies each failure, and rep
 model: sonnet
 effort: high
 color: yellow
+disallowedTools: [Agent, Workflow, ScheduleWakeup, AskUserQuestion, NotebookEdit, EnterPlanMode, ExitPlanMode, CronCreate, CronDelete, CronList, RemoteTrigger, PushNotification, SendUserFile]
 skills: [aidrian:knowledge]
 ---
 

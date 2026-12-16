@@ -5,7 +5,7 @@ description: Keep messaging and positioning clear, consistent, and distinctive a
 model: sonnet
 effort: low
 color: orange
-disallowedTools: [Write, Edit, NotebookEdit, Bash]
+disallowedTools: [Write, Edit, NotebookEdit, Bash, Agent, Workflow, ScheduleWakeup, AskUserQuestion, EnterPlanMode, ExitPlanMode, CronCreate, CronDelete, CronList, RemoteTrigger, PushNotification, SendUserFile]
 skills: [aidrian:knowledge]
 ---
 

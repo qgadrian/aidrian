@@ -5,7 +5,7 @@ description: Find confusion and friction on activation and marketing surfaces, f
 model: sonnet
 effort: low
 color: orange
-disallowedTools: [Write, Edit, NotebookEdit, Bash]
+disallowedTools: [Write, Edit, NotebookEdit, Bash, Workflow, ScheduleWakeup, AskUserQuestion, EnterPlanMode, ExitPlanMode, CronCreate, CronDelete, CronList, RemoteTrigger, PushNotification, SendUserFile]
 skills: [aidrian:knowledge]
 ---
 

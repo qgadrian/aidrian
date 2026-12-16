@@ -5,7 +5,7 @@ description: Lands ordered slice branches onto a shared task branch and routes t
 model: sonnet
 effort: medium
 color: purple
-disallowedTools: [Write, Edit, NotebookEdit]
+disallowedTools: [Write, Edit, NotebookEdit, Agent, Workflow, ScheduleWakeup, AskUserQuestion, EnterPlanMode, ExitPlanMode, CronCreate, CronDelete, CronList, RemoteTrigger, PushNotification, SendUserFile]
 skills: [aidrian:knowledge]
 ---
 

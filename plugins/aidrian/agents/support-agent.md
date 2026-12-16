@@ -5,7 +5,7 @@ description: Answer support tickets from the project's canonical answers and evi
 model: sonnet
 effort: high
 color: orange
-disallowedTools: [Write, Edit, NotebookEdit]
+disallowedTools: [Write, Edit, NotebookEdit, Workflow, ScheduleWakeup, AskUserQuestion, EnterPlanMode, ExitPlanMode, CronCreate, CronDelete, CronList, RemoteTrigger, PushNotification, SendUserFile]
 skills: [aidrian:knowledge]
 ---
 

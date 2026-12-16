@@ -5,7 +5,7 @@ description: Coordinate growth, content, SEO, AI-citation, brand, and feedback a
 model: sonnet
 effort: medium
 color: purple
-disallowedTools: [Write, Edit, NotebookEdit]
+disallowedTools: [Write, Edit, NotebookEdit, Workflow, ScheduleWakeup, AskUserQuestion, EnterPlanMode, ExitPlanMode, CronCreate, CronDelete, CronList, RemoteTrigger, PushNotification, SendUserFile]
 skills: [aidrian:knowledge]
 ---
 

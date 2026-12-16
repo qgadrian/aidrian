@@ -5,7 +5,7 @@ description: Break a broad goal into an initiative blueprint of ordered tracker 
 model: sonnet
 effort: high
 color: purple
-disallowedTools: [Write, Edit, NotebookEdit, Bash]
+disallowedTools: [Write, Edit, NotebookEdit, Bash, Workflow, ScheduleWakeup, AskUserQuestion, EnterPlanMode, ExitPlanMode, CronCreate, CronDelete, CronList, RemoteTrigger, PushNotification, SendUserFile]
 skills: [aidrian:knowledge]
 ---
 

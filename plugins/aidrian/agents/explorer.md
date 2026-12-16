@@ -5,7 +5,7 @@ description: Read-only codebase exploration of flows, source-of-truth modules, c
 model: sonnet
 effort: medium
 color: yellow
-disallowedTools: [Write, Edit, NotebookEdit, Bash, Agent]
+disallowedTools: [Write, Edit, NotebookEdit, Bash, Agent, Workflow, ScheduleWakeup, AskUserQuestion, EnterPlanMode, ExitPlanMode, CronCreate, CronDelete, CronList, RemoteTrigger, PushNotification, SendUserFile]
 skills: [aidrian:knowledge]
 ---
 

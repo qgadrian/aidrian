@@ -5,7 +5,7 @@ description: Read-only history research on why code changed, from pull requests,
 model: sonnet
 effort: medium
 color: yellow
-disallowedTools: [Write, Edit, NotebookEdit, Agent]
+disallowedTools: [Write, Edit, NotebookEdit, Agent, Workflow, ScheduleWakeup, AskUserQuestion, EnterPlanMode, ExitPlanMode, CronCreate, CronDelete, CronList, RemoteTrigger, PushNotification, SendUserFile]
 skills: [aidrian:knowledge]
 ---
 

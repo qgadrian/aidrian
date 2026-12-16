@@ -5,7 +5,7 @@ description: For harness maintainers. Changes the aidrian-harness repository its
 model: opus
 effort: high
 color: purple
-disallowedTools: [Agent]
+disallowedTools: [Agent, Workflow, ScheduleWakeup, AskUserQuestion, NotebookEdit, EnterPlanMode, ExitPlanMode, CronCreate, CronDelete, CronList, RemoteTrigger, PushNotification, SendUserFile]
 skills: [aidrian:knowledge]
 ---
 

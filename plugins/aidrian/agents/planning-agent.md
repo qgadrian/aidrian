@@ -5,6 +5,7 @@ description: Write or revise a decision-complete local plan before implementatio
 model: fable
 effort: high
 color: purple
+disallowedTools: [Workflow, ScheduleWakeup, AskUserQuestion, NotebookEdit, EnterPlanMode, ExitPlanMode, CronCreate, CronDelete, CronList, RemoteTrigger, PushNotification, SendUserFile]
 skills: [aidrian:knowledge]
 ---
 

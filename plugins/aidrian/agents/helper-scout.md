@@ -5,7 +5,7 @@ description: Read-only, advisory helper discovery. Lists existing project helper
 model: sonnet
 effort: low
 color: blue
-disallowedTools: [Write, Edit, NotebookEdit, Agent]
+disallowedTools: [Write, Edit, NotebookEdit, Agent, Workflow, ScheduleWakeup, AskUserQuestion, EnterPlanMode, ExitPlanMode, CronCreate, CronDelete, CronList, RemoteTrigger, PushNotification, SendUserFile]
 skills: [aidrian:knowledge]
 ---
 

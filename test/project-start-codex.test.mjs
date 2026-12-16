@@ -1126,7 +1126,7 @@ function revocationRun(t) {
 }
 
 // A `gone` row records an attempt ended, but its session may run again after it, which the release reads from the host
-// (project-linger.mjs releaseAttempts `running`): with room for one row, that attempt's revocation goes before those of
+// (project-linger.mjs mayRunAttempts): with room for one row, that attempt's revocation goes before those of
 // attempts the ledger and the host both say ended, wherever it sits in the ledger.
 test('near the ledger\'s cap, a session resumed after its gone row gets its revocation before the attempts that ended', (t) => {
   const fx = revocationRun(t);
@@ -1135,6 +1135,33 @@ test('near the ledger\'s cap, a session resumed after its gone row gets its revo
   fx.revoke({ running: ['ENG-4#1'] });
   assert.deepEqual(fx.machineRows(), [{ key: 'ENG-4', attempt: 1, machine: fx.off }], 'the resumed attempt, last in the ledger, takes the one row');
   assert.equal(fx.left(), fx.revocation + Math.floor(fx.revocation / 2) - fx.revocation, 'the ended attempts\' rows wait for a later pass');
+});
+
+// Near the cap the rows go in their order, each that fits: a row too large for the room left is skipped, and a later,
+// smaller one still written, so one large row never holds back every revocation after it, pass after pass.
+test('near the ledger\'s cap, a revocation too large for the room is skipped and a later smaller one still written', (t) => {
+  const fx = revocationRun(t);
+  const long = `ENG-${'9'.repeat(300)}`;
+  appendToRun(fx.state, 'launch', () => ({ rows: [fx.copy(long), fx.gone(long), fx.copy('E-2'), fx.gone('E-2')] }));
+  const short = fx.lineOf({ event: 'machine', key: 'E-2', attempt: 1, machine: fx.off, at: at(fx.now) });
+  fx.fill(fx.revocation + short + 10);
+  fx.revoke({ running: [`${long}#1`] });
+  assert.deepEqual(fx.machineRows().map((row) => row.key), ['ENG-1', 'E-2'], 'the live attempt, then the ended one past the long row that does not fit');
+  assert.equal(fx.left(), 10);
+});
+
+// A wait read writes its revocations first, with the order read before any row of the read: near the cap, a row the
+// same read writes later, here the `gone` row of a settled start the host lists ended, never takes the room a live
+// session's revocation needs.
+test('near the ledger\'s cap, a wait read writes the live session\'s revocation before the gone row it also writes', (t) => {
+  const fx = revocationRun(t);
+  appendToRun(fx.state, 'launch', () => ({ rows: [fx.copy('ENG-2', { id: 'e'.repeat(36), child: 'e'.repeat(36) })] }));
+  fx.local({ github: { autoMerge: { enabled: false }, unattendedWaiver: { enabled: false } }, unattendedSignoff: 'off', reviewApprovals: 'off' });
+  fx.fill(fx.revocation + 10);
+  fx.cmd(['wait', 'launch', '--max-wait', '0']);
+  assert.deepEqual(fx.machineRows().map((row) => row.key), ['ENG-1'], 'the live session\'s revocation');
+  assert.equal(fx.left(), 10);
+  assert.ok(!fx.rows().some((row) => row.event === 'gone'), 'the gone row, which no longer fits, waits for a later read');
 });
 
 // A launch writes its row ahead (`pending`) with room kept for its settling rows (project-run-gate.mjs settlingBytes),

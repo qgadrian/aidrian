@@ -22,7 +22,7 @@ import { rereadResult } from '../plugins/aidrian/lib/project-report.mjs';
 import { stderrTail } from '../plugins/aidrian/lib/review/base-worktree.mjs';
 import { appendRowsAtOnce } from '../plugins/aidrian/lib/jsonl.mjs';
 import { detectHost } from '../plugins/aidrian/lib/hosts/index.mjs';
-import { LINGER_GRACE, releaseAttempts } from '../plugins/aidrian/lib/project-linger.mjs';
+import { LINGER_GRACE, mayRunAttempts, releaseAttempts } from '../plugins/aidrian/lib/project-linger.mjs';
 import { appendToRun, HOST_DENIED_MERGE, readRun, runFolder, summaryText } from '../plugins/aidrian/lib/project-run.mjs';
 import { CAUSE_CHECKS, ENVIRONMENT_CAUSES, NO_TRUST_RECORD, recheckHalt } from '../plugins/aidrian/lib/project-recheck.mjs';
 import { resultHoldReason, spentAttempts } from '../plugins/aidrian/lib/project-run-guard.mjs';
@@ -461,7 +461,7 @@ test('a chain whose second session cannot be stopped is named by that session, o
     if (args[0] === 'stop' && args[1] === STARTED[0].id) settled.claude.states[NEXT.session] = 'working';
     return settled.claude.run(command, args, options);
   };
-  assert.deepEqual(releaseRead(settled, turning), { lines: [resumedLine(NEXT.id)], unread: [], running: ['ENG-1#1'] }, 'a working member was read, so its attempt is not unread, and may still run');
+  assert.deepEqual(releaseRead(settled, turning), { lines: [resumedLine(NEXT.id)], unread: [] }, 'a working member was read, so its attempt is not unread');
   assert.deepEqual(stops(settled).slice(4), [STARTED[0].id], 'a session whose turn began before its own read is not stopped');
   // One that did not stop, and another the host cannot say ended: the attempt's own new line stands for it, with the note.
   settled.claude.states[NEXT.session] = 'done';
@@ -473,7 +473,7 @@ test('a chain whose second session cannot be stopped is named by that session, o
     return failing(settled)(command, args, options);
   };
   const mixed = releaseRead(settled, half);
-  assert.deepEqual([mixed.lines.map((line) => line.slice(0, 26)), mixed.unread, mixed.running], [['not released ENG-1 attempt', 'note sessions: Claude Code'], [], ['ENG-1#1']]);
+  assert.deepEqual([mixed.lines.map((line) => line.slice(0, 26)), mixed.unread], [['not released ENG-1 attempt', 'note sessions: Claude Code'], []]);
 });
 
 // The driver merges the pull requests of parked issues alone (project-autopilot's references/merge-request.md).
@@ -487,9 +487,9 @@ test('an attempt of a parked issue whose sessions cannot all be looked up is not
   // The continuation runs again, and the store that names it cannot be read: the chain ends at the first session.
   fx.claude.states[NEXT.session] = 'working';
   const store = { ...fx.store, refused: 'the folder is loose' };
-  const unseen = { lines: ['note sessions: Claude Code: not every session of a parked issue\'s attempt could be looked up, so it may still hold one'], unread: ['ENG-1 attempt 1'], running: ['ENG-1#1'] };
+  const unseen = { lines: ['note sessions: Claude Code: not every session of a parked issue\'s attempt could be looked up, so it may still hold one'], unread: ['ENG-1 attempt 1'] };
   assert.deepEqual(releaseRead(fx, undefined, { store }), unseen);
-  assert.deepEqual(releaseRead(fx), { lines: [resumedLine(NEXT.id)], unread: [], running: ['ENG-1#1'] }, 'read again, it is named');
+  assert.deepEqual(releaseRead(fx), { lines: [resumedLine(NEXT.id)], unread: [] }, 'read again, it is named');
   // The record that links the two is there and gives none: cut short, no file of ours, or of another shape.
   const record = path.join(fx.store.dir, `started-${CHILD}.json`);
   const whole = readFileSync(record, 'utf8');
@@ -504,9 +504,9 @@ test('an attempt of a parked issue whose sessions cannot all be looked up is not
   }
   // With no record there, the chain is whole: the session started none.
   rmSync(record, { recursive: true });
-  assert.deepEqual(releaseRead(fx), { lines: [], unread: [], running: [] }, 'absent');
+  assert.deepEqual(releaseRead(fx), { lines: [], unread: [] }, 'absent');
   writeFileSync(record, whole);
-  assert.deepEqual(releaseRead(fx), { lines: [resumedLine(NEXT.id)], unread: [], running: ['ENG-1#1'] }, 'whole again');
+  assert.deepEqual(releaseRead(fx), { lines: [resumedLine(NEXT.id)], unread: [] }, 'whole again');
   // A member whose id the host's listing cannot be asked for.
   const unnamed = fx.run();
   for (const row of unnamed.rows) if (row.event === 'start') Object.assign(row, { id: 'x', child: null });
@@ -514,8 +514,36 @@ test('an attempt of a parked issue whose sessions cannot all be looked up is not
   // The same attempt, its issue not parked: the route merges nothing of it, so each wait stays silent.
   const merged = fx.run();
   merged.states.set('ENG-1', { ...merged.states.get('ENG-1'), state: 'merged' });
-  assert.deepEqual(releaseRead(fx, undefined, { found: merged, store }), { lines: [], unread: [], running: [] });
+  assert.deepEqual(releaseRead(fx, undefined, { found: merged, store }), { lines: [], unread: [] });
   assert.deepEqual(stops(fx), [], 'nothing is stopped');
+});
+
+// The order of a wait's revocations (project-run-gate.mjs revokeSwitches) reads, before the pass writes anything, which
+// ended attempts may still run: a session the host cannot say of may have resumed after its `gone` row, whatever its
+// issue's state, so only the release's note keeps to parked issues.
+test('an ended attempt the host cannot say of ranks with the live ones for its revocation, whatever its issue\'s state', (t) => {
+  const fx = started(t);
+  chainOn(fx);
+  markUnattended(NEXT.session, { root: fx.dir, env: fx.env, tags: { project: 'launch', issue: 'ENG-1' } });
+  assert.equal(fx.result({ status: 'blocked', stop: 'no token' }, NEXT.session).exitCode, 0);
+  fx.claude.states[NEXT.session] = 'done';
+  fx.cmd(['wait', 'launch', '--max-wait', '0']);
+  const mayRun = (found, store = fx.store) => mayRunAttempts({ found, store, host: detectHost({ env: fx.as(DRIVER) }), env: fx.as(DRIVER), spawn: fx.claude.run, now: Date.now() });
+  const merged = (found = fx.run()) => {
+    found.states.set('ENG-1', { ...found.states.get('ENG-1'), state: 'merged' });
+    return found;
+  };
+  assert.ok(fx.run().rows.some((row) => row.event === 'gone' && row.key === 'ENG-1'), 'the attempt is recorded ended');
+  // A member the host's listing cannot be asked for: it answers null.
+  const unnamed = merged();
+  for (const row of unnamed.rows) if (row.event === 'start') Object.assign(row, { id: 'x', child: null });
+  assert.deepEqual(mayRun(unnamed), ['ENG-1#1'], 'a member the host cannot say of');
+  assert.deepEqual(mayRun(merged(), { ...fx.store, refused: 'the folder is loose' }), ['ENG-1#1'], 'a chain that may go on past what was read');
+  fx.claude.states[NEXT.session] = 'working';
+  assert.deepEqual(mayRun(merged()), ['ENG-1#1'], 'a member the host holds');
+  rmSync(path.join(fx.store.dir, `started-${CHILD}.json`), { recursive: true });
+  assert.deepEqual(mayRun(merged()), [], 'a whole chain the host holds no member of');
+  assert.deepEqual(stops(fx), [], 'the read stops nothing');
 });
 
 test('the release lines one wait prints: a not released line stays only while the latest pass that could read its attempt repeats it', () => {
@@ -654,17 +682,17 @@ test('wait records an issue whose sessions all ended with no result, and stops e
   assert.deepEqual(release(fx, failing), [resumedLine(STARTED[0].id)], 'nor is one that waits on a response');
   // Done and let go by the host, it prints nothing.
   fx.claude.states[CHILD] = 'done';
-  assert.deepEqual(releaseRead(fx, failing), { lines: [], unread: [], running: [] }, 'a done session prints nothing, and runs no more');
+  assert.deepEqual(releaseRead(fx, failing), { lines: [], unread: [] }, 'a done session prints nothing');
   // One it holds but cannot say ended, its full listing down, is left alone with a note, and released once it can say.
   fx.claude.states[CHILD] = 'done';
   fx.claude.held.add(CHILD);
   const blind = (command, args, options) => (args[0] === 'agents' && args.includes('--all') ? { status: 1, stdout: '', stderr: 'down' } : failing(command, args, options));
   assert.deepEqual(fx.cmd(['wait', 'launch', '--max-wait', '0'], { spawn: blind }).out, ['note sessions: Claude Code: it holds a session of a settled attempt and cannot say now whether that session ended, so it was left alone', 'idle']);
-  assert.deepEqual([releaseRead(fx, blind).unread, releaseRead(fx, blind).running], [['ENG-1 attempt 1'], ['ENG-1#1']], 'attempt 2 was read: the host holds no session of it');
+  assert.deepEqual(releaseRead(fx, blind).unread, ['ENG-1 attempt 1'], 'attempt 2 was read: the host holds no session of it');
   const unlisted = (command, args, options) => (args[0] === 'agents' && !args.includes('--all') ? { status: 1, stdout: '', stderr: 'down' } : failing(command, args, options));
-  assert.deepEqual([releaseRead(fx, unlisted).unread, releaseRead(fx, unlisted).running], [['ENG-1 attempt 1', 'ENG-1 attempt 2'], ['ENG-1#1', 'ENG-1#2']], 'every one when the host cannot say which it holds');
+  assert.deepEqual(releaseRead(fx, unlisted).unread, ['ENG-1 attempt 1', 'ENG-1 attempt 2'], 'every one when the host cannot say which it holds');
   assert.deepEqual(stopped, [], 'nothing stopped while the host cannot say');
-  assert.deepEqual(releaseRead(fx, failing), { lines: ['released ENG-1 attempt 1'], unread: [], running: [] });
+  assert.deepEqual(releaseRead(fx, failing), { lines: ['released ENG-1 attempt 1'], unread: [] });
   assert.deepEqual(stopped, [STARTED[0].id]);
 });
 

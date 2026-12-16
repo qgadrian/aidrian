@@ -78,7 +78,7 @@ import { workflowPaths } from './issue-push-checkout.mjs';
 import { indexedAlways } from './knowledge.mjs';
 import { branchPolicies, defaultBranch, soloOn } from './pr-auto-merge.mjs';
 import { FILE_MODES, startLoadProblem, startUnreadable } from './pr-auto-merge-docs.mjs';
-import { chainEnded, lingerLine, lingerProblem, notStopped, releaseAttempts, settleLingering, stopChain } from './project-linger.mjs';
+import { chainEnded, lingerLine, lingerProblem, mayRunAttempts, notStopped, releaseAttempts, settleLingering, stopChain } from './project-linger.mjs';
 import { checkedLimit, liftRow, limitEndRows, limitRecorded, pausedTime, pauseOf, pauseRow, recordedPauseRuns } from './project-limit.mjs';
 import { closeVerdict, confineCheck, prepareConfine } from './project-confine.mjs';
 import { ENVIRONMENT_CAUSES, recheckHalt } from './project-recheck.mjs';
@@ -1369,12 +1369,17 @@ function settlePolicy(project, team) {
 // The hours `policy` (settlePolicy) holds the session of the start row `start` to.
 const hoursOf = (policy, start) => (typeof policy.hoursOf === 'function' ? policy.hoursOf(start) : policy.issueHours);
 
-// One read of `wait` by the driver `session`: orphans, handed-over product feedback (project-feedback.mjs), handed-over
-// results, ended sessions, a pause that lifts, then sessions that run on after their issue settled, the stop of each the
-// host still holds after its `gone` row (project-linger.mjs), the switches an attempt may no longer hold
-// (revokeSwitches), those the release reads as still running first, and the sweep of ended attempts' folders:
-// { lines, lingering, release }, with releaseAttempts' answer in `release`, null when it asked no host.
+// One read of `wait` by the driver `session`: first the switches an attempt may no longer hold (revokeSwitches), ordered
+// by the attempts whose session may still run as the ledger and the host read before any row of the pass
+// (project-linger.mjs mayRunAttempts), so no other row of the pass takes the room a revocation needs; then orphans,
+// handed-over product feedback (project-feedback.mjs), handed-over results, ended sessions, a pause that lifts, sessions
+// that run on after their issue settled, the stop of each the host still holds after its `gone` row (project-linger.mjs),
+// and the sweep of ended attempts' folders: { lines, lingering, release }, with releaseAttempts' answer in `release`,
+// null when it asked no host.
 function waitPass({ project, state, run, store, cap, host, env, home, spawn, policy, forge, session, now, machineNow }) {
+  const before = readRun(state, run);
+  const running = before.problem ? [] : mayRunAttempts({ found: before, store, host, env, spawn, now });
+  revokeSwitches({ state, run, machineNow, now, running });
   const lines = settleOrphans({ state, run, store, cap, env, spawn, now });
   const dropped = readRun(state, run);
   if (!dropped.problem) lines.push(...ingestFeedback({ project, state, run, found: dropped, forge, env, now }), ...ingestDrops({ state, run, found: dropped, forge, now }));
@@ -1387,7 +1392,6 @@ function waitPass({ project, state, run, store, cap, host, env, home, spawn, pol
   const after = readRun(state, run);
   if (after.problem) return { lines, lingering: lingered.lingering, release: null };
   const release = releaseAttempts({ found: after, store, cap, host, env, spawn, now });
-  revokeSwitches({ state, run, machineNow, now, running: release.running });
   lines.push(...sweepAttempts({ state, run, found: after, cap, env, home, spawn, forge }));
   return { lines, lingering: lingered.lingering, release };
 }
@@ -1403,11 +1407,11 @@ function waitPass({ project, state, run, store, cap, host, env, home, spawn, pol
 // its write-ahead row read, since the fold keeps a revocation between them.
 // One call is one append (`append`, appendToRun): one take of the ledger's lock and one read under it, whatever the
 // number of attempts. The rows go in order of whether the session may still run: first each attempt the ledger leaves
-// live (liveAttempts) or `running` names (project-linger.mjs releaseAttempts: a session that resumed after its `gone`
-// row, or one the host cannot say ended), then each the ledger and the host both say ended. Of those it writes the
-// longest first part that fits under the ledger's cap with the settling allowance of each launch written ahead and not
-// settled yet (settlingReserve) kept free, in one write, so no revocation takes the room a start's settling append needs,
-// and a row that does not fit waits for a later pass. A main checkout that cannot be read writes nothing. Nothing is
+// live (liveAttempts) or `running` names (project-linger.mjs mayRunAttempts: a session the host still holds after its
+// `gone` row, or one it cannot say of), then each the ledger and the host both say ended. In that order it writes each
+// row that fits under the ledger's cap with the settling allowance of each launch written ahead and not settled yet
+// (settlingReserve) kept free, in one write, so no revocation takes the room a start's settling append needs; a row
+// that does not fit is skipped, a later smaller one still written, and it waits for a later pass. A main checkout that cannot be read writes nothing. Nothing is
 // printed, so no wait ends on it; a ledger another process holds writes nothing, after one wait for its lock, and the
 // next pass tries again. The session reads the row at its next command, since it may read the ledger but not the main
 // checkout.

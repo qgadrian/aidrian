@@ -796,8 +796,8 @@ export function latestHalt(found) {
 // that lock: { rows } appended in order, in one write, or { problem } appending none, which is what it returns. An append
 // that would take the ledger past LEDGER_CAP, the most readRun reads, with `reserve` bytes more that `build` may ask to
 // keep free for rows a later append must write, is refused, so no row the readers cannot read is ever written; with
-// `fit: true` in what `build` returns, it appends instead the longest first part of `rows` that fits, and returns the
-// rows it appended. The run's folder must
+// `fit: true` in what `build` returns, it appends instead, in order, each row of `rows` that still fits, skipping one that
+// does not, and returns the rows it appended. The run's folder must
 // hold snapshot.json before the lock is taken, so a missing run gets no folder or lock file. Throws jsonl.mjs's LOCKED when another holds the lock
 // past `waitMs`, jsonl.mjs's wait by default. With `lock: false` it reads and appends with no lock, for a row no other
 // writer's rows depend on, so it never meets a ledger another process holds.
@@ -816,8 +816,12 @@ export function appendToRun(state, run, build, { waitMs, lock = true } = {}) {
     let room = LEDGER_CAP - size - 1 - (built.reserve ?? 0);
     let rows = built.rows;
     if (built.fit === true) {
-      const end = rows.findIndex((row) => (room -= bytes(row)) < 0);
-      if (end !== -1) rows = rows.slice(0, end);
+      rows = rows.filter((row) => {
+        const size = bytes(row);
+        if (size > room) return false;
+        room -= size;
+        return true;
+      });
     } else if (rows.reduce((sum, row) => sum + bytes(row), 0) > room) return { problem: `the ledger of run ${run} would pass ${LEDGER_CAP} bytes, the most a run reads, so nothing is written` };
     // One write for every row, so a transition's rows land together (an issue's result and its state).
     appendRowsAtOnce(file, rows);

@@ -91,9 +91,7 @@ export function lingeringStarts({ found, store, cap, env, spawn, now }) {
 // then, member by member, whether the host still lists each held one as ended, and at once the project start's `stop`
 // (`cap`) for it, so one that works or waits on a response again, as while a person's turn runs in it, is left alone. A
 // host with no conditional stop leaves the moment between that read and its stop. It writes no row. Returns { lines,
-// unread, running }, where `running` names, as `KEY#N`, each such attempt whose session may still run: one with a member
-// the host lists as not ended, one it could not stop, and each in `unread` (project-run-gate.mjs revokeSwitches writes
-// their revocations with the live attempts'); and `lines` holds, for each attempt with such a member:
+// unread }, where `lines` holds, for each attempt with such a member:
 //   - `not released KEY attempt N: ` and notStopped's text for the first that did not stop; else `released KEY attempt N`
 //     once each held member ended and stopped, so never while one still works, or the host cannot say whether it ended;
 //   - `resumed KEY attempt N: ` and a text for the first the host lists as not ended, beside any `not released` line. It
@@ -113,13 +111,12 @@ export function releaseAttempts({ found, store, cap, host, env, spawn, now }) {
   const attempts = startRows(found).filter((row) => row.outcome === 'started' && gone.has(attemptOf(row)))
     .map((row) => ({ row, ...issueChain(store, row, { now }) }));
   const stopping = (row) => gone.get(attemptOf(row)).how === 'stopped' && now - timeOf(gone.get(attemptOf(row))) < LINGER_GRACE;
-  if (attempts.length === 0) return { lines: [], unread: [], running: [] };
+  if (attempts.length === 0) return { lines: [], unread: [] };
   const read = backgroundHeld(host, { sessions: attempts.flatMap(({ chain }) => chain), env, run: spawn });
-  if (read.problem) return { lines: [`note sessions: ${hostName(host)}: ${read.problem}`], unread: attempts.map(({ row }) => attemptName(row)), running: attempts.map(({ row }) => attemptOf(row)) };
-  if (!read.held) return { lines: [], unread: [], running: [] };
+  if (read.problem) return { lines: [`note sessions: ${hostName(host)}: ${read.problem}`], unread: attempts.map(({ row }) => attemptName(row)) };
+  if (!read.held) return { lines: [], unread: [] };
   const lines = [];
   const unread = [];
-  const running = [];
   let unsure = false;
   let unseen = false;
   let first = 0;
@@ -147,12 +144,35 @@ export function releaseAttempts({ found, store, cap, host, env, spawn, now }) {
     if (stuck.length > 0) lines.push(`not released ${attempt}: ${notStopped(cap, stuck[0], 'stayed with the host after its work ended and ')}`);
     else if (unknown || blind) unread.push(attempt);
     else if (stopped === held.length) lines.push(`released ${attempt}`);
-    if (stuck.length > 0 || working.length > 0 || unknown || blind) running.push(attemptOf(row));
     if (working.length > 0) lines.push(`resumed ${attempt}: ${sessionOfIt(shownId(working[0]))} runs again or waits on a response after its work ended, so it was left alone`);
   }
   if (unsure) lines.push(`note sessions: ${hostName(host)}: ${UNSURE}`);
   if (unseen) lines.push(`note sessions: ${hostName(host)}: ${UNSEEN}`);
-  return { lines, unread, running };
+  return { lines, unread };
+}
+
+// The attempts of the run `found` that a `gone` row records ended and whose session may still run, as `KEY#N`, for the
+// order project-run-gate.mjs revokeSwitches writes in, read before anything of the pass is written: the read
+// releaseAttempts makes of which members of those attempts' chains the host holds, and nothing stopped or written. Each
+// attempt whose issue chain may go on past what was read (issueChain), or with a member the host holds, ended or not,
+// since it may run again until the release stops it, or cannot say of, whatever its issue's state; every one when the
+// host cannot say which it holds. A host that by design holds no such session names none.
+export function mayRunAttempts({ found, store, host, env, spawn, now }) {
+  const gone = new Set(found.rows.filter((row) => row.event === 'gone').map(attemptOf));
+  const attempts = startRows(found).filter((row) => row.outcome === 'started' && gone.has(attemptOf(row)))
+    .map((row) => ({ row, ...issueChain(store, row, { now }) }));
+  if (attempts.length === 0) return [];
+  const read = backgroundHeld(host, { sessions: attempts.flatMap(({ chain }) => chain), env, run: spawn });
+  if (read.problem) return attempts.map(({ row }) => attemptOf(row));
+  if (!read.held) return [];
+  const running = [];
+  let first = 0;
+  for (const { row, chain, complete } of attempts) {
+    const answers = read.held.slice(first, first + chain.length);
+    first += chain.length;
+    if (!complete || answers.some((answer) => answer !== false)) running.push(attemptOf(row));
+  }
+  return running;
 }
 
 // Why a held session of a settled attempt was left alone when the host's listing gave no answer whether it ended.

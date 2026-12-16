@@ -111,14 +111,12 @@ Code withholds them from an ordinary named dispatch with the plugin's agent sett
 ([Claude Code's subagent docs](https://code.claude.com/docs/en/sub-agents#available-tools); `ExitPlanMode` stays for a
 subagent in plan mode, and a conversation fork inherits its parent's tools). So denying them saves such a dispatch
 nothing, and it breaks an agent run as the main thread, such as `claude --agent aidrian:orchestrator`, which asks the
-Human through `AskUserQuestion`. A background subagent gets a fixed list without the default's tools, so for it the
-default changes nothing; the `Agent` rule above still applies to it.
+Human through `AskUserQuestion`.
 
-The measurements behind this are main-thread turns, not dispatched subagents: one-line agent requests run with
-`claude -p --max-turns 1 --output-format json` and the same tool servers. With all tools the context of a request was
-48,984 tokens; without twelve unused built-ins it was 46,409, and without `Agent` too, 40,949. Five of those twelve are
-the tools above that an ordinary dispatch never gets, so the 2.6K drop overstates what the default saves a dispatched
-agent. Neither that part nor the `Agent` drop is measured on a dispatch.
+The figures are main-thread turns, not dispatches: a one-line agent run with `claude -p --max-turns 1
+--output-format json` and the same tool servers. A request carried 48,984 tokens with every tool, 46,409 without twelve
+unused built-ins (the default's six, `NotebookEdit`, and the five tools above), and 40,949 without `Agent` too. What
+the shipped lists save a dispatched agent is not measured.
 
 Two things never go in, and a test in `test/build.test.mjs` fails on either:
 

@@ -7,11 +7,11 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { loadTable } from '../plugins/aidrian/lib/finding-disposition.mjs';
-import { blocks, freshId, listedTo, listing, MAX_COUNTER, parseFindings, recordFindings, rereadAt, settledMatch, twinMatch } from '../plugins/aidrian/lib/review/findings.mjs';
+import { blocks, execReading, freshId, listedTo, listing, MAX_COUNTER, parseFindings, recordFindings, rereadAt, settledMatch, TABLE_ACCEPTED, twinMatch } from '../plugins/aidrian/lib/review/findings.mjs';
 import { gitPaths } from '../plugins/aidrian/lib/review/publish.mjs';
 import { isReviewSummaryCard, REVIEW_SUMMARY_CARD_MARKER } from '../plugins/aidrian/lib/review/bot-card.mjs';
 import { emptyState } from '../plugins/aidrian/lib/review/state.mjs';
-import { botCommentsBrief, botCommentsOf, cleanOutput, FINDINGS_SCHEMA, REQUEST_BRIEF, reviewPrompt, runExec } from '../plugins/aidrian/lib/review/reviewers.mjs';
+import { AXES_BRIEF, botCommentsBrief, botCommentsOf, cleanOutput, FINDINGS_SCHEMA, REQUEST_BRIEF, reviewPrompt, runExec } from '../plugins/aidrian/lib/review/reviewers.mjs';
 import { isCleanReceipt, RECEIPT_MARKER, REQUEST_COMMENT, requestCommentBody } from '../plugins/aidrian/lib/pr-await-review.mjs';
 import { REQUEST_TEXT } from '../plugins/aidrian/lib/review/request-text.mjs';
 import { settledEntries } from '../plugins/aidrian/lib/review/settled.mjs';
@@ -344,12 +344,83 @@ test('cleanOutput: a finding keeps only the schema\'s keys, and a missing body o
   assert.deepEqual(clean.dropped, []);
 });
 
+test('FINDINGS_SCHEMA requires the table\'s likelihood, affects, and cost; cleanOutput keeps a word of the table, and leaves out any other with a note, never the finding', () => {
+  const table = loadTable();
+  const item = FINDINGS_SCHEMA.properties.findings.items;
+  assert.deepEqual([item.properties.likelihood.enum, item.properties.affects.enum, item.properties.cost.enum], [table.likelihoods, table.affects, table.costs], 'the table\'s own words');
+  for (const key of ['likelihood', 'affects', 'cost']) assert.ok(item.required.includes(key), `${key} is required, as Codex holds a schema strictly`);
+  const base = { file: 'a.js', line: 1, title: 't', severity: 'medium' };
+  const clean = cleanOutput({ findings: [
+    { ...base, likelihood: 'contrived', affects: 'internal', cost: 'structural' },
+    { ...base, title: 'u', likelihood: 'often', affects: 'Users', cost: 3 },
+    { ...base, title: 'v' },
+  ], verdicts: [] });
+  assert.deepEqual(clean.findings, [
+    { ...base, likelihood: 'contrived', affects: 'internal', cost: 'structural' },
+    { ...base, title: 'u' },
+    { ...base, title: 'v' },
+  ], 'a project\'s reviewer may leave the axes out');
+  assert.deepEqual(clean.dropped, ['likelihood', 'affects', 'cost'].map((key) => `findings[1].${key} is not a word of the disposition table: left out`));
+});
+
+test('the review prompt defines the three axes in the table\'s own words, and asks for an honest rating of the worst realistic case', () => {
+  const { definitions } = loadTable();
+  const prompt = reviewPrompt({ base: 'b', head: 'h', files: null, flows: [], priorFindings: [] });
+  assert.ok(prompt.includes(AXES_BRIEF));
+  for (const word of ['routine', 'plausible', 'contrived', 'users', 'operators', 'revenue', 'internal', 'trivial', 'bounded', 'structural']) assert.ok(AXES_BRIEF.includes(`${word} (${definitions[word]})`), word);
+  assert.match(AXES_BRIEF, /worst realistic case/u);
+  assert.match(AXES_BRIEF, /Rate honestly/u);
+});
+
+test('execReading: the table rules on an exec finding of medium severity or lower that carries its own axes, and never on a high or security one', () => {
+  const table = loadTable();
+  const N = table.lateRoundFrom;
+  const medium = { file: 'a.js', line: 1, title: 't', severity: 'medium', likelihood: 'contrived', affects: 'users', cost: 'bounded' };
+  const { likelihood: _l, affects: _a, cost: _c, ...bare } = medium;
+  const { affects: _only, ...halfRated } = medium;
+  const accepted = execReading(medium, { round: 2, table });
+  assert.deepEqual([accepted.state, accepted.disposition, accepted.accepted_by, blocks(accepted)], ['accepted', 'accepted_residual', TABLE_ACCEPTED, false], 'a contrived medium is a residual in any round');
+  for (const [label, finding, more] of [
+    ['a routine medium for users', { ...medium, likelihood: 'routine' }],
+    ['a plausible medium for users before the late phase', { ...medium, likelihood: 'plausible' }],
+    ['a contrived high', { ...medium, severity: 'high' }],
+    ['a contrived critical', { ...medium, severity: 'critical' }],
+    ['a contrived medium marked security', { ...medium, security: true }],
+    ['a contrived medium on a pass the plan holds to the security reviewer', medium, { securityPass: true }],
+    ['a medium with no axes', bare],
+    ['a medium with likelihood but no affects', halfRated],
+    ['an early low the table drops unless cited', { ...medium, severity: 'low', affects: 'internal' }],
+  ]) {
+    const out = execReading(finding, { round: 2, table, ...more });
+    assert.deepEqual(out, finding, `${label}: returned as it came`);
+    assert.equal(blocks(out), true, `${label}: blocks`);
+  }
+  assert.equal(execReading({ ...medium, likelihood: 'plausible' }, { round: N, table }).accepted_by, TABLE_ACCEPTED, 'from round N a plausible medium for users is a residual too');
+  for (const low of [{ ...bare, severity: 'low' }, { ...medium, severity: 'low', likelihood: 'routine', cost: 'trivial' }]) {
+    const late = execReading(low, { round: N, table });
+    assert.deepEqual([late.state, late.accepted_by, blocks(late)], ['accepted', 'late-round', false], 'a late low is the late-round rule\'s, with or without axes');
+  }
+  assert.equal(blocks({ ...accepted, security: true }), true, 'a table acceptance a security twin marks since blocks again');
+  assert.equal(blocks({ ...accepted, severity: 'high' }), true);
+});
+
 // ---- Finding identity (lib/review/findings.mjs recordFindings) ----
 
 // Path checks that pass for `files`, each with `lines` lines, as gitPaths(root).at(head) answers them.
 const places = (files = { 'src/a.js': 40, 'src/b.js': 40 }) => ({ tracked: (file) => Object.hasOwn(files, file), lines: (file) => files[file] ?? null });
 const recordWith = (rounds = 1) => ({ ...emptyState(7, 'o/r'), rounds: Array.from({ length: rounds }, () => ({ head: 'a'.repeat(40) })) });
 const exec = (over) => ({ file: 'src/a.js', line: 3, title: 'Null check missing', body: 'b', severity: 'medium', ...over });
+
+test('recordFindings: a finding the table accepted that a security twin marks blocks again, in its count and its index entry', () => {
+  const state = recordWith(2);
+  const contrived = exec({ title: 'Cache key collides', likelihood: 'contrived', affects: 'users', cost: 'bounded' });
+  const read = execReading(contrived, { round: 2 });
+  const first = recordFindings(state, 'engine:codex-local', { head: 'h', list: [read], open: [read].filter(blocks).length }, { mint: true, paths: places() });
+  assert.deepEqual([first.open, state.index[first.list[0].id].state], [0, 'accepted']);
+  recordFindings(state, 'agent:security-engineer', { head: 'h', list: [exec({ title: 'Cache key collides', severity: 'high', state: 'open', disposition: 'fix_now' })], open: 1 }, { mint: true, paths: places() });
+  const codex = state.passes['engine:codex-local'];
+  assert.deepEqual([codex.list[0].security, codex.open, state.index[codex.list[0].id].state], [true, 1, 'open'], 'the twin\'s mark ends the acceptance');
+});
 
 test('recordFindings: every finding gets an id from the one counter, with a mint mark, and two passes of a round share no id', () => {
   const state = recordWith(2);

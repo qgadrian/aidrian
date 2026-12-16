@@ -30,7 +30,7 @@ import { isObject } from '../fs.mjs';
 import { runGit } from '../git.mjs';
 import { NAME } from './config.mjs';
 import { fileAt } from './diff.mjs';
-import { blocks, BODY_ACCEPTED, FINDING_STATES, isClosed, isFindingId, isMint, MAX_PATH, recordedFindings, securitySeverity, severityBadge, severityOf, twinClosure } from './findings.mjs';
+import { blocks, BODY_ACCEPTED, FINDING_STATES, isClosed, isFindingId, isMint, LATE_ACCEPTED, MAX_PATH, recordedFindings, securitySeverity, severityBadge, severityOf, TABLE_ACCEPTED, twinClosure } from './findings.mjs';
 import { DEPTHS, ONLY_NON_BEHAVIOUR } from './plan.mjs';
 
 // The words that report a withholding, whatever matched: never the matched text, its pattern, or the list it is on.
@@ -594,7 +594,7 @@ function allowlisted(state, post, counter) {
       cost: word(new Set(AXES.cost)),
       state: word(STATES),
       disposition: word(DISPOSITIONS),
-      accepted_by: word(new Set(['late-round', BODY_ACCEPTED])),
+      accepted_by: word(new Set([LATE_ACCEPTED, TABLE_ACCEPTED, BODY_ACCEPTED])),
       from: word(new Set(['prior', 'residual'])),
       settled_severity: word(new Set(AXES.severity)),
       pass: passId,
@@ -984,7 +984,7 @@ export function untextedBlocking(state, local = null, only = null) {
 
 // ---- The residual rows of a step's result ----
 
-// The late-round residual rows a step's result lists for the pull request body, through the text decision: a row whose
+// The residual rows a step's result lists for the pull request body (run.mjs lateResiduals), through the text decision: a row whose
 // finding's text it withholds is named by its id and severity alone, with no title, so it anchors nothing. Text is
 // withheld on a pull request from outside the team, for a security finding (securityIds, a row with no id among them)
 // on a repository that is not private, and where the full checks withhold the title. Under `publish.publicSecurity`

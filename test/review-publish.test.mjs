@@ -240,6 +240,15 @@ test('a reworded, unflagged ruling of a security finding is its twin by the id i
   assert.equal(rows.rows[0].text, WITHHELD);
 });
 
+test('the posted copy keeps each accepted_by the step sets, the table\'s among them, and the reviewer\'s axes', () => {
+  const head = 'a'.repeat(40);
+  const accepted = (id, severity, acceptedBy, more = {}) => ({ id, mint: `0000000${id.at(-1)}`, title: 'A finding', severity, state: 'accepted', disposition: 'accepted_residual', accepted_by: acceptedBy, ...more });
+  const state = { ...emptyState(7, 'o/r'), planNote: { head, passes: { 'engine:codex-local': { stage: 'independent', reviewer: 'codex-local', security: false } }, pairs: [] },
+    passes: { 'engine:codex-local': { head, reviewer: 'codex-local', findings: 2, open: 0, list: [accepted('R1-1', 'medium', 'table', { likelihood: 'contrived', affects: 'users', cost: 'bounded' }), accepted('R1-2', 'low', 'late-round')] } } };
+  const { copy } = postedCopy(state, { reading: { visibility: 'PUBLIC', inside: true }, checker: { allows: () => true, failed: false }, names: [] });
+  assert.deepEqual(copy.passes['engine:codex-local'].list.map((each) => [each.accepted_by, each.likelihood ?? null, each.affects ?? null, each.cost ?? null]), [['table', 'contrived', 'users', 'bounded'], ['late-round', null, null, null]]);
+});
+
 test('a line break inside one element starts no body line with a slash command', () => {
   const head = 'a'.repeat(40);
   const state = { ...emptyState(7, 'o/r'), revision: 3, passes: { 'agent:x\n/approve': { head, reviewer: 'x', findings: 0, open: 0 } } };

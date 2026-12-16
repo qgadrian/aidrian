@@ -38,7 +38,9 @@
 //      reads the body through the forge, at the head, once. So does a fix_now finding above low that a residual line of the
 //      body accepted, or one marked security since, while the record holds it accepted (findings.mjs bodyAcceptedHeld). A
 //      low one lets it through only while the body at the head, read the same way, still names it; else the review step
-//      runs again first. Both hold under a judge's waiver at the round cap too (bodyProblem).
+//      runs again first. So does a finding above low the disposition table accepted on its reviewer's own axes, while a
+//      pass record holds it or a ruling on it (findings.mjs tableAcceptedHeld). All hold under a judge's waiver at the
+//      round cap too (bodyProblem, tableProblems).
 //      `round_limit` on exactly the head counts in place of `received` only with a judge's `waive` verdict that stands for
 //      that head under the unattended waiver (lib/review/waiver-stand.mjs waivedReview): the team's
 //      `github.unattendedWaiver.allow` on both branches, read with the policies above, and this machine's switch; every
@@ -108,7 +110,7 @@ import { configPathIn, foldPath, isGuardedPath, isPluginRepository, isPolicyPath
 import { hostOf } from './remotes.mjs';
 import { feedbackOwed } from './pr-product-feedback.mjs';
 import { prNumber, repoName } from './review-gate.mjs';
-import { bodyAccepted, flagged, heldForHuman, isFindingId } from './review/findings.mjs';
+import { bodyAccepted, flagged, heldForHuman, isFindingId, tableAcceptedHeld } from './review/findings.mjs';
 import { detectHost, sessionIdentity } from './hosts/index.mjs';
 import { driverSource, fromProject, fromProjectsProblems, githubSpelling, isPluginTarget, noForeignRecord, policyLinkProblem } from './review/from-projects.mjs';
 import { baseMovedProblem, botProblem, KNOWN_CHANGES, mergeQueueProblem, readHumanSignoffs, signoffVerdict, trustVerdict } from './review/merge-trust.mjs';
@@ -674,10 +676,21 @@ function requestedChanges({ reviewDecision, latestReviews }) {
 // for the Human, whatever the review's outcome, and after the waiver ends, until a listing holds the finding as fixed, or,
 // with `accepts` (settled.mjs bodyAccepts over the pull request's body at `head`), until the body no longer lists it and a
 // pass of `head` re-weighed it (settled.mjs heldWaiver). `accepts` may throw, and its throw goes to the caller. A fix_now
-// finding a residual line of the body accepted holds it as bodyProblem says.
+// finding a residual line of the body accepted holds it as bodyProblem says, and a finding above low the table accepted
+// as tableProblems says.
 export function reviewProblem(state, head, unreviewed = {}, { accepts = null } = {}) {
   if (!state) return NO_RECORD;
-  return owedProblem(state) ?? outcomeProblems(state, head, unreviewed).next().value ?? bodyProblem(state, head, accepts) ?? waiverProblems(state, head, accepts).next().value ?? null;
+  return owedProblem(state) ?? outcomeProblems(state, head, unreviewed).next().value ?? bodyProblem(state, head, accepts) ?? tableProblems(state).next().value ?? waiverProblems(state, head, accepts).next().value ?? null;
+}
+
+// Why each finding above low that the disposition table accepted on its reviewer's own axes waits for the Human
+// (findings.mjs tableAcceptedHeld): the table lets the review pass on it, never the merge, as for a finding above low
+// still open at the round cap.
+function* tableProblems(state) {
+  for (const each of tableAcceptedHeld(state)) {
+    const finding = [each.ruled_id, each.id].find(isFindingId);
+    yield `the disposition table accepted ${finding ? `finding ${finding}` : 'a finding with no id'} as a residual on its reviewer's axes, above low severity, so the merge waits for the Human`;
+  }
 }
 
 const NO_RECORD = 'this machine holds no review record for it: run `aidrian pr review`';
@@ -1080,9 +1093,10 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
           return fail(`could not read the review trail of #${pr.number} with gh (${ghError(error)})`);
         }
         if (stand.waived) {
-          // A waiver lets the cap's open findings through, never a body acceptance it did not weigh (bodyProblem).
+          // A waiver lets the cap's open findings through, never a body acceptance it did not weigh (bodyProblem), nor a
+          // finding above low the table accepted (tableProblems).
           try {
-            problem = bodyProblem(state, pr.head, accepts);
+            problem = bodyProblem(state, pr.head, accepts) ?? tableProblems(state).next().value ?? null;
           } catch (error) {
             return fail(error.message);
           }
@@ -1181,7 +1195,7 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
       ...(reviewed && !liftable ? [reviewed] : []), owedProblem(state) ?? [],
       ...(liftable ? [...capCauses(state, pr.head)].map((cause) => noVerdict(outcome[0], cause)) : outcome),
       // A body no check read cannot say which findings it still names: one that rests on that is left out.
-      ...bodyProblems(state, pr.head, accepted ?? (() => true)), ...waiverProblems(state, pr.head, accepted ?? (() => false)),
+      ...bodyProblems(state, pr.head, accepted ?? (() => true)), ...tableProblems(state), ...waiverProblems(state, pr.head, accepted ?? (() => false)),
     ].flat();
   };
   const others = effective ? null : otherRefusals([why, ...(reason === 'review' ? [reviewed] : [])], [

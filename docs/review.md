@@ -890,8 +890,13 @@ A project adds its own in `review.reviewers`:
   it with `git --literal-pathspecs diff <from> <earlierBase> -- <file>`, the reverse of its own change at `from`;
   `--literal-pathspecs` reads a file name such as `*` or `:(exclude)x` as a name, never a pathspec, and each name is
   passed as one argument, quoted for the shell, as `-- 'name'`, never pasted unquoted)
-  and prints `{ "findings": [{ id, file, line, title, body, severity, already_ruled, security }], "verdicts": [...] }`;
-  a finding keeps only those keys, and `id`, `already_ruled`, and `security` may be left out. `id` is the id of the
+  and prints `{ "findings": [{ id, file, line, title, body, severity, likelihood, affects, cost, already_ruled, security }], "verdicts": [...] }`;
+  a finding keeps only those keys, and `id`, `already_ruled`, `security`, `likelihood`, `affects`, and `cost` may be left out.
+  `likelihood`, `affects`, and `cost` are the reviewer's own rating of the worst realistic case, in the
+  [disposition table](../plugins/aidrian/lib/finding-disposition.json)'s words, which `aidrian pr disposition --vocab`
+  lists, and the step hands them to the table ([The reviewer's axes](#the-reviewers-axes)). A value that is not one of
+  those words is left out and named in the pass's `dropped` notes, never the finding.
+  `codex-local`'s schema requires all three, and its prompt defines each word with the table's own definition. `id` is the id of the
   `priorFindings` entry a finding reports again, reworded or not, and empty for a new finding (Codex's schema requires
   the key); the engine checks it before it counts ([Finding ids](#finding-ids)). A `priorFindings` entry carries an `id`
   only when the finding index lists that open finding to this pass, its own or one handed on to it, and the review
@@ -918,7 +923,7 @@ A project adds its own in `review.reviewers`:
   `settled_severity`, and a second line per pass lists the anchored residuals it holds as standing, on each head, whether
   or not the pass repeated them. Under `review.record: "local"` no summary is posted, so the pull request body's line is
   the only trace on the pull request. One that fails stays a new finding, which blocks unless the
-  [late-round rule](#late-rounds) accepts it, named in the pass's `dropped` notes, which each entry of a `fix_required` result's `open` list repeats.
+  [late-round rule](#late-rounds) or the table on [the reviewer's axes](#the-reviewers-axes) accepts it, named in the pass's `dropped` notes, which each entry of a `fix_required` result's `open` list repeats.
   An accepted entry settles only while no pass lists a finding of that title in that file that is fixed, open, or otherwise blocking.
   A ruling on a prior entry carries to later heads at `settled_severity`:
   the pass record keeps the carried rulings its input offered as `carried`, shaped like `ruled`, whether or not the
@@ -931,10 +936,12 @@ A project adds its own in `review.reviewers`:
   left out and the finding read as it stands.
 - Anchored residuals: a residual settles a repeat up to `medium` only when it names a finding a reviewer raised on this
   pull request's review record, in that finding's file and no more severe than it. A raised finding above `medium` anchors
-  nothing: a residual naming it stays capped at `low`, as does anything else. This takes no step of its own: above low,
-  no documented step makes an exec reviewer's finding accepted on the record, since it reaches the record with no state,
-  `aidrian pr disposition` only classifies, and the `accepted_residual` route ends in the body. The body's line naming the
-  finding is what settles it. A pull request from outside (another repository's branch, a base that is a fork, an author
+  nothing: a residual naming it stays capped at `low`, as does anything else. A raised finding that carries its
+  reviewer's own `likelihood` and `affects` anchors only when the disposition table, read on them as a bot finding of the
+  record's round, gives `accepted_residual` or `acceptable_as_is`: one the table says to fix, such as a medium that is
+  routine for users, anchors nothing, so its repeat blocks until the round cap, whatever the body says. A raised finding
+  without them anchors as before. An exec reviewer's finding the table does not accept reaches the record with no state,
+  so the body's line naming it is what settles it. A pull request from outside (another repository's branch, a base that is a fork, an author
   with no standing here, or an answer that cannot be read) passes no `acceptedResiduals`, so its body's lines waive nothing
   and anchor nothing. While any pass record holds such a waiver above `low`, as `ruled` or `carried`, on any head,
   `aidrian pr auto-merge` refuses, naming the residual, and the merge waits for the Human.
@@ -1251,8 +1258,8 @@ round it arrived in, `round` of `aidrian pr review`, or the bot's own review cou
 `aidrian pr disposition` takes it as `--round` with `--source bot`. From round N, a low finding is `accepted_residual`
 whatever its cost or citation (`lateRound` in the table), and so is a medium, plausible finding for users or operators,
 unless its fix is trivial: a trivial-cost medium is `fix_now` in every round.
-The step records an exec reviewer's late low findings that way itself: each is `accepted`, blocks nothing, and is
-listed in `residuals` (`pass`, `title`, `file`, `line`, `severity`) on every result for a head its pass counts for,
+The step records an exec reviewer's late low findings that way itself: each is `accepted`, with
+`accepted_by: "late-round"`, blocks nothing, and is listed in `residuals` (`pass`, `title`, `file`, `line`, `severity`) on every result for a head its pass counts for,
 which the session writes into the body's Accepted residuals. It stays listed, once, under the title the record accepted,
 when a later head's reviewer returns it as already ruled or the pass only carries the ruling.
 A row goes when the body's line lands before any ruling on it; once a pass holds a ruling on it the row stays,
@@ -1267,6 +1274,37 @@ too. A finding with no likelihood or affects still needs them, except a late low
 without axes. A pass attested on a head whose round no step has opened yet reads the round before; the step that opens
 the round reads its findings again at the new round, so a late residual stops blocking there. A code comment the residual needs is a [quiet push](#rounds), so neither opens a round.
 
+### The reviewer's axes
+
+An exec reviewer may rate each finding on `likelihood`, `affects`, and `cost` besides its severity, and `codex-local`
+always does ([Reviewers](#reviewers)). The step reads a finding that carries both `likelihood` and `affects` as
+`aidrian pr disposition --severity <s> --likelihood <l> --affects <a> --cost <c> --source bot --round <round>` reads it,
+in any round, with `cost` `bounded` when it is left out:
+
+- `accepted_residual`: the finding is recorded `accepted`, with that disposition and `accepted_by: "table"`. It blocks
+  nothing, and `residuals` lists it as it lists a late-round one, so the session writes it into the body's Accepted
+  residuals. A repeat on a later head settles against it as a prior finding does ([Reviewers](#reviewers)).
+- `acceptable_as_is`: recorded the same way, with no row in `residuals`, since it needs no body line. Today's table
+  gives it to no finding that carries both axes.
+- Any other, `fix_now` or `drop_unless_cited`: the finding blocks, as one with no axes does.
+
+The table rules this way only on a finding of `medium` severity or lower that is no security finding: not `critical` or
+`high`, no `security` flag, and on no pass the head's plan holds to the security reviewer, the rule a residual line of
+the body follows ([Findings one by one](#findings-one-by-one)). A high, critical, or security finding blocks whatever
+axes it carries. A security mark a twin brings later makes an accepted finding block again on the write that brings it:
+the pass's `open` count follows, and its index entry opens. A finding without both axes keeps the rules above: a late
+low is a residual, and everything else blocks. The late-round rule comes first, so a late low is `accepted_by:
+"late-round"` whatever its axes. A reviewer's printed `state`, `disposition`, or `accepted_by` is never read.
+
+So a medium that needs a coincidence of rare conditions no longer holds a pull request open until the round cap, while a
+medium that is routine for users still does: that is the table's answer, and the reviewer's own axes, never the
+session's, give it.
+
+Auto-merge stays as strict as at the round cap, and every hold on a residual above `low` stays as it was. While a pass
+record holds a finding above `low` the table accepted, as its listing or as a repeat ruled on it or carried, not ended,
+`aidrian pr auto-merge` refuses and the merge waits for the Human, as it would for that finding open at the cap, and no
+judge's waiver at the round cap stands ([config.md](config.md#when-it-is-on)). A `low` one lets it through.
+
 ### Small gaps
 
 A low finding is fixed in the pull request when its fix is trivial, and when its fix is bounded and it reaches users or
@@ -1274,7 +1312,8 @@ operators at routine or plausible likelihood. Every other low finding is `drop_u
 readers or revenue, needs a contrived setup, or costs a structural change. It is fixed only when it cites a written
 project rule or documented anti-pattern, which `aidrian pr disposition --cites <doc>#<section>` and a manifest finding's
 `cites` record: the table then gives `fix_now`. The late-round rule above is the bound: from round N a low bot
-finding is a residual, cited or not.
+finding is a residual, cited or not. An exec reviewer's low finding the table gives `drop_unless_cited` on its own axes
+still blocks until round N ([The reviewer's axes](#the-reviewers-axes)).
 
 Two routes still keep a small gap out of the pull request: the `pr-review` skill's `pre_existing`, for a failure that also
 happens at the base, and the `issue-implement` skill's new issue, for work found outside the issue's scope.

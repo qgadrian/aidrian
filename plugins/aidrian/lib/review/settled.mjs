@@ -3,13 +3,14 @@
 // lib/review/dispatch.mjs), the prompt states the rule (settledBrief), runExec holds each answer to it (splitRuled) and
 // hands back the carried rulings it was offered (offeredCarried), and the summary comment lists what was waived (ruledLines). settledMatch in findings.mjs is the one test all of them apply.
 // A residual on its own is the author's word and waives only a low repeat; one that names a finding a reviewer raised on
-// the record (anchoredResiduals), at PRIOR_CAP or lower, settles up to that finding's severity, in that finding's file.
+// the record (anchoredResiduals), at PRIOR_CAP or lower, and that the table lets stand on its reviewer's axes when it
+// carries them, settles up to that finding's severity, in that finding's file.
 // docs/review.md#reviewers describes it.
 
 import { isObject } from '../fs.mjs';
 import { residualItems } from '../decisions.mjs';
 import { LIST_ITEM } from '../markdown-sections.mjs';
-import { ACCEPTABLE_DISPOSITIONS, blocks, BODY_ACCEPTED, bodyAcceptable, FINDING_STATES, isFindingId, noHigher, PRIOR_CAP, RESIDUAL_CAP, settledMatch, severityOf } from './findings.mjs';
+import { ACCEPTABLE_DISPOSITIONS, axesAllow, blocks, BODY_ACCEPTED, bodyAcceptable, FINDING_STATES, isFindingId, noHigher, PRIOR_CAP, RESIDUAL_CAP, settledMatch, severityOf } from './findings.mjs';
 // A call-time cycle (state.mjs imports ruledLines): neither module reads the other's bindings while it loads.
 import { clip } from './state.mjs';
 
@@ -351,7 +352,9 @@ function endedContext(state, anchored) {
 // entry of its title and file, as a listing does, so its severity governs: an earlier round's more severe entry raises no
 // cap on the line, whether the less severe finding sits on the line already or only as a ruling.
 // A raised finding above PRIOR_CAP anchors nothing:
-// the author's word never waives a repeat of it past RESIDUAL_CAP. Only a finding with a `state` can end it, fixed or
+// the author's word never waives a repeat of it past RESIDUAL_CAP. Nor does one that carries its reviewer's own
+// likelihood and affects unless the disposition table, read at the record's round, closes it on them (findings.mjs
+// axesAllow): a finding the table says to fix is fixed, whatever the body says. One without them anchors as before. Only a finding with a `state` can end it, fixed or
 // blocking, and only while it is listed: a reviewer cannot print one (cleanOutput keeps no such key), and the state the
 // late-round rule sets is accepted, which neither is fixed nor blocks, so a reviewer's finding is the anchor, never a
 // reopening of itself. A line's file scope reads every raised finding first (namedBy); only then does a finding above
@@ -364,7 +367,8 @@ function anchoredResiduals(state, listed, residuals) {
   const findings = listed.map(({ finding }) => finding);
   const ended = new Set(findings.filter((finding) => FINDING_STATES.includes(finding.state) && (finding.state === 'fixed' || blocks(finding))).map(where));
   const raised = raisedOf(state, listed);
-  const anchors = (each) => noHigher(each.severity, PRIOR_CAP) && !ended.has(where(each));
+  const round = Array.isArray(state?.rounds) ? state.rounds.length : undefined;
+  const anchors = (each) => noHigher(each.severity, PRIOR_CAP) && !ended.has(where(each)) && axesAllow(each, round);
   return residuals.flatMap((text) => namedBy(text, raised).filter(anchors).map(({ title, file, line, severity }) => ({
     title: trim(title), file: trim(file), ...(line ? { line } : {}), severity: severityOf(severity), state: 'accepted', already_ruled: trim(title), carried: true, residual: text,
   })));

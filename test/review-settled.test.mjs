@@ -13,6 +13,7 @@ import { passInput } from '../plugins/aidrian/lib/review/dispatch.mjs';
 import { reviewPrompt, runExec } from '../plugins/aidrian/lib/review/reviewers.mjs';
 import { lateResiduals, recordPass, reviewStep } from '../plugins/aidrian/lib/review/run.mjs';
 import { reviewProblem } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
+import { capProblem } from '../plugins/aidrian/lib/review/waiver.mjs';
 import { bodyAccepts, contextFindings, heldWaiver as heldWaiverOf, MAX_RESIDUAL_CHARS, MAX_RESIDUALS, MAX_SETTLED, namedBy, offeredCarried, recordSettled, residualTexts, RULED_HEADING, ruledLines, settledBrief, settledEntries, splitRuled, withEndedWaivers } from '../plugins/aidrian/lib/review/settled.mjs';
 import { emptyState, readLocalState, summaryBody, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 import { freshId, recordFindings } from '../plugins/aidrian/lib/review/findings.mjs';
@@ -558,6 +559,17 @@ test('an anchored residual never settles a repeat in another file, one more seve
       }
       assert.equal(splitRuled([repeatOf({ severity: 'low', already_ruled: RESIDUAL })], raisedHigh).ruled.length, 1, `${severity}, ${phase}: the bare residual still waives a low repeat`);
     }
+  }
+});
+
+test('a raised finding that carries its reviewer\'s axes anchors a residual only when the table lets it stand on them; one without keeps the anchor', () => {
+  const anchored = [{ title: RAISED, file: 'a.js', severity: 'medium', residual: RESIDUAL }, { title: RESIDUAL, file: 'a.js', severity: 'medium', residual: RESIDUAL, raised: RAISED }];
+  assert.deepEqual(settledOn({ list: [codexFinding({ likelihood: 'contrived', affects: 'users' })] }), anchored, 'a contrived medium: the table accepts it, so the line anchors it');
+  assert.deepEqual(settledOn({ list: [codexFinding()] }), anchored, 'no axes: as before');
+  for (const [label, axes] of [['routine for users', { likelihood: 'routine', affects: 'users' }], ['trivial to fix', { likelihood: 'contrived', affects: 'users', cost: 'trivial' }], ['a word the table does not know', { likelihood: 'rare', affects: 'users' }]]) {
+    const settled = settledOn({ list: [codexFinding(axes)] });
+    assert.deepEqual(settled, [{ title: RESIDUAL }], `${label}: the table says fix it, so the line anchors nothing`);
+    assert.deepEqual(splitRuled([repeatOf()], settled).ruled, [], `${label}: its medium repeat stays new, and blocks`);
   }
 });
 
@@ -1253,6 +1265,21 @@ test('any ruling on a prior finding governs over a round entry, in ruled or carr
   assert.deepEqual(severities({ ruled: [{ ...ruling, settled_severity: undefined }] }), ['low'], 'with no cap on record, the ruling\'s own severity');
   assert.deepEqual(severities({ ruled: [{ ...ruling, from: 'residual' }] }), ['medium'], 'a ruling on a residual with no text is no anchor');
   assert.deepEqual(severities({ ruled: [null, 'x'], carried: 'x' }), ['medium'], 'malformed entries read as nothing');
+});
+
+test('a finding the table accepted on its reviewer\'s axes is a residual row, and keeps auto-merge waiting for the Human above low', () => {
+  const HEAD = 'a'.repeat(40);
+  const accepted = { id: 'R1-1', mint: '00000001', title: 'Cache key collides', file: 'a.js', line: 4, severity: 'medium', likelihood: 'contrived', affects: 'users', state: 'accepted', disposition: 'accepted_residual', accepted_by: 'table' };
+  const record = (list, more = {}) => ({ ...emptyState(7, 'o/r'), passes: { 'engine:codex-local': { head: HEAD, list, ...more } }, outcome: { status: 'received', head: HEAD } });
+  assert.deepEqual(lateResiduals([{ id: 'p' }], () => ({ list: [accepted] })), [{ pass: 'p', id: 'R1-1', title: 'Cache key collides', file: 'a.js', line: 4, severity: 'medium' }]);
+  assert.deepEqual(lateResiduals([{ id: 'p' }], () => ({ list: [{ ...accepted, security: true }] })), [], 'one that blocks again is no row');
+  assert.deepEqual(lateResiduals([{ id: 'p' }], () => ({ list: [{ ...accepted, disposition: 'acceptable_as_is' }] })), [], 'acceptable as-is needs no line');
+  assert.match(reviewProblem(record([accepted]), HEAD) ?? '', /the disposition table accepted finding R1-1 as a residual on its reviewer's axes, above low severity, so the merge waits for the Human/u);
+  const repeat = { title: 'Collision on the cache key', file: 'a.js', line: 5, severity: 'medium', already_ruled: 'Cache key collides', from: 'prior', settled_severity: 'medium', accepted_by: 'table', ruled_id: 'R1-1' };
+  assert.match(reviewProblem(record([], { ruled: [repeat] }), HEAD) ?? '', /finding R1-1/u, 'a repeat ruled on it holds as well');
+  assert.equal(reviewProblem(record([], { carried: [{ ...repeat, ended: true }] }), HEAD), null, 'an ended entry holds nothing');
+  assert.equal(reviewProblem(record([{ ...accepted, severity: 'low' }]), HEAD), null, 'a low one lets it through');
+  assert.match(capProblem(record([accepted]), HEAD) ?? '', /the disposition table accepted a finding above low severity on its reviewer's axes, and only the Human lets that merge/u, 'no judge\'s waiver at the round cap stands');
 });
 
 test('a late-round residual two arrays or two passes hold is one row per title and file, named for the first pass holding it', () => {

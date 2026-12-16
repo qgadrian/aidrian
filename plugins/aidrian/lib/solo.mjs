@@ -17,8 +17,8 @@ export { localRefSolo };
 
 // The repository the origin remote names on its forge: { repo, host }, or null. Read from the repository's own config
 // file alone, with no file it includes, and only when it holds exactly one URL for origin: a global or included config,
-// or a second URL, cannot point it at another repository.
-function originOf(project) {
+// or a second URL, cannot point it at another repository. lib/full-autonomy.mjs reads it too.
+export function originOf(project) {
   const { status, stdout } = runGit(['config', '--local', '--no-includes', '--get-all', 'remote.origin.url'], project.root);
   const urls = status === 0 ? stdout.split('\n').filter((line) => line.trim() !== '') : [];
   const id = urls.length === 1 ? repoIdentity(urls[0].trim()) : null;

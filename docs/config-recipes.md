@@ -82,6 +82,10 @@ No machine switch: [`solo`](config.md#solo) turns on each of the three that full
 waiver, `unattendedSignoff`, and `handoff.background`, on every machine whose local file leaves it unset.
 A local `"off"`, or a local file that git tracks or that has an error, still wins on that machine.
 
+The recipe leaves out [`autonomy.full.allow`](config.md#full-autonomy), the opt-in that lets a recorded agent verdict
+or a filed issue stand in for the Human at each floor, since the release that adds the key changes no floor with it yet.
+With it committed, `solo` turns on its machine switch too, as it does the three above.
+
 What it adds to full autonomy:
 
 - `solo` is read from the default branch on GitHub, and its local ref must say it too, so a working copy or a pull

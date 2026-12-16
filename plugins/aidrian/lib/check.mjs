@@ -72,6 +72,7 @@ function checkoutWarnings(project, config) {
   // A machine opted in under a ceiling the team keeps closed merges nothing: a warning, since the local file is valid.
   if (project.localAutoMerge === 'on' && !config.github.autoMerge.allow) warnings.push('auto-merge is on locally but the team does not allow it');
   if (project.localUnattendedWaiver === 'on' && !config.github.unattendedWaiver.allow) warnings.push('unattended waiver is on locally but the team does not allow it');
+  if (project.localFullAutonomy === 'on' && !config.autonomy.full.allow) warnings.push('full autonomy is on locally but the team does not allow it');
   warnings.push(...policyFilesWarnings(config));
   return warnings;
 }

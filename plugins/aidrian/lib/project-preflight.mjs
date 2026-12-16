@@ -12,7 +12,7 @@
 // naming its source), and whether the host
 // carries on by itself after a usage limit, which stops the driver too. Then the base branch's reviewer bot. Where the team
 // sets projectRun.fullAuto, a `note full-auto:` line and a `note human:` line for each thing that still waits on a person
-// (lib/project-full-auto.mjs). A check whose input a failed one gives is still run where it can be, on what the base branch says alone,
+// (lib/project-full-auto.mjs); where full autonomy is on, a `note full-autonomy:` line (lib/full-autonomy.mjs). A check whose input a failed one gives is still run where it can be, on what the base branch says alone,
 // so one pass names every blocker. Then what the run needs to finish with no one: the tracker's server among the
 // team's projectRun.mcpServers, each tracker server there mapped so the run rule can hold it, auto-merge on with
 // required checks, a handoff route for the driver, and, through the forge, the reviewer bot seen, CI workflows, an
@@ -43,6 +43,7 @@ import { branchPolicies } from './pr-auto-merge.mjs';
 import { isPluginRepository, mayFollowTeamDefault, projectId } from './project.mjs';
 import { recordedDecision, shellQuoted } from './project-decision.mjs';
 import { fullAutoLines } from './project-full-auto.mjs';
+import { fullAutonomyLines } from './full-autonomy.mjs';
 import { holdLines } from './project-forge-holds.mjs';
 import { runnerCheck } from './project-runners.mjs';
 import { readRecordedDecision } from './project-decision-store.mjs';
@@ -168,6 +169,8 @@ export function preflightCommand({ project, config, run = null, env = process.en
   if (typeof cap?.limitContinue !== 'function') lines.push('ask usage-limit: confirm this host carries on by itself after a usage limit, since a limit stops the driver too');
   // Where the team sets projectRun.fullAuto: what it changes, and everything that still waits on a person.
   lines.push(...fullAutoLines({ base, policy: read, projectKey: projectId(project), env }));
+  // Where full autonomy is on, the team's on the forge and this machine's: one line, since no floor reads it yet.
+  if (repository) lines.push(...fullAutonomyLines({ project, forge: facade, repo: `${repository.owner}/${repository.name}`, host: repository.host }));
   const blocked = lines.some((line) => line.startsWith('blocker ') || line.startsWith('retry '));
   return { exitCode: blocked ? 1 : 0, out: lines, err: blocked ? ['aidrian project preflight: fix each blocker line, wait out each retry line, then run it again'] : [] };
 }

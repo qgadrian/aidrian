@@ -67,7 +67,7 @@ const GUARDED_LIB = [
   'agent-gates', 'agent-models', 'attempt-clone', 'attribution', 'audit-import', 'audits', 'banned-terms', 'bin-command', 'bounded-regexp', 'check-runs',
   'child-send-backs', 'clean-text', 'cli', 'closing-words', 'code-words', 'config', 'config-committed', 'config-defaults', 'config-guard',
   'config-local', 'config-merge', 'config-schema', 'config-tracker', 'config-types', 'config-version', 'confine-guard', 'deadline', 'decisions',
-  'delivery-check', 'dispatch-log', 'dispatch-rows', 'drop-file', 'feedback-handover', 'feedback-record', 'finding-disposition', 'foreground-dispatch', 'fs', 'gate-snapshot', 'git',
+  'delivery-check', 'dispatch-log', 'dispatch-rows', 'drop-file', 'feedback-handover', 'feedback-record', 'finding-disposition', 'foreground-dispatch', 'fs', 'full-autonomy', 'gate-snapshot', 'git',
   'git-push', 'glob-links', 'handoff-continue', 'handoff-guard', 'handoff-markers', 'handoff-sections', 'hidden-text', 'hook-deny', 'hook-io', 'hook-result', 'index-edits', 'issue-forge-guard', 'issue-push-checkout',
   'jsonl', 'knowledge', 'knowledge-cli', 'lesson-inbox', 'lesson-signals', 'main-commits', 'markdown-prose', 'markdown-sections', 'markdown-wrap',
   'model-prices', 'names', 'override-guard', 'package-runner', 'personas', 'pr', 'pr-auto-merge', 'pr-auto-merge-docs', 'pr-await-review', 'pr-checks', 'pr-diff', 'pr-product-feedback',
@@ -245,7 +245,7 @@ export function projectAt(start) {
 
 // The project rooted at `root`, whether or not its folder exists yet:
 // { root, dir, paths, sources, checkouts, localModels, localNames, localTelemetry, localAgents, localReview, localDecisions,
-// localAutoMerge, localUnattendedWaiver, localReviewApprovals, localHandoffBackground, localFeedbackAuto,
+// localAutoMerge, localUnattendedWaiver, localReviewApprovals, localHandoffBackground, localFullAutonomy, localFeedbackAuto,
 // localForgeTokenKeychain, top, errors, warnings, unreadable }. `top` is the top folder of the checkout `root` is in, or
 // null outside git.
 // `dir` and every path are POSIX-style and relative to `root`. `sources` lists where knowledge indexes are read from:
@@ -257,7 +257,8 @@ export function projectAt(start) {
 // ceiling still decides (resolveAutoMerge). `localUnattendedWaiver` is its `github.unattendedWaiver`, read the same way,
 // where "unset" is off unless the base branch's `solo` turns it on (config-local.mjs machineSwitch): the team's
 // `github.unattendedWaiver.allow` still decides (resolveUnattendedWaiver). `localUnattendedSignoff` and
-// `localHandoffBackground` follow `solo` the same way when unset.
+// `localHandoffBackground` follow `solo` the same way when unset, and so does `localFullAutonomy`, its `autonomy.full`,
+// under the team's `autonomy.full.allow` (lib/full-autonomy.mjs).
 // `localReviewApprovals` is its `reviewApprovals`, read the same way: "on" or
 // "off", "unset" when no file sets it; the team's `review.approvals.allow` still decides (lib/review/approvals.mjs).
 // `localHandoffBackground` is its `handoff.background`, read the same way; the base branch's session.handoff still
@@ -298,6 +299,7 @@ export function openProject(root, roots, read) {
     localReviewApprovals: local.reviewApprovals,
     localUnattendedSignoff: local.unattendedSignoff,
     localHandoffBackground: local.handoffBackground,
+    localFullAutonomy: local.fullAutonomy,
     localFeedbackAuto: local.feedbackAuto,
     localForgeTokenKeychain: local.forgeTokenKeychain ?? null,
     // The top folder of the checkout `root` is in, as git reports it, from the read the checkouts came from: no git call more.
@@ -432,7 +434,7 @@ export function projectCheckouts(project, read) {
   return repository && [...new Set([...project.checkouts, ...repository])];
 }
 
-const LOCAL_KEYS = ['sources', 'models', 'names', 'telemetry', 'agents', 'review', 'decisions', 'github', 'reviewApprovals', 'unattendedSignoff', 'handoff', 'projectRun'];
+const LOCAL_KEYS = ['sources', 'models', 'names', 'telemetry', 'agents', 'review', 'decisions', 'github', 'reviewApprovals', 'unattendedSignoff', 'handoff', 'projectRun', 'autonomy'];
 
 // `.aidrian.local.json`: { sources, models, names, telemetry, agents, review, decisions, autoMerge, unattendedWaiver, reviewApprovals, feedbackAuto }. A git worktree has no copy of that git-ignored
 // file, so it is read from the main checkout then: from the first of `checkouts` that has it. Each source is a folder with
@@ -479,9 +481,10 @@ function checkedLocal(raw, dir) {
   const reviewApprovals = localReviewApprovals(raw, found);
   const unattendedSignoff = localUnattendedSignoff(raw, found);
   const handoffBackground = localHandoffBackground(raw, found);
+  const fullAutonomy = localFullAutonomy(raw, found);
   const forgeTokenKeychain = localForgeTokenKeychain(raw, found, LOCAL);
   const { errors: problems, warnings: unknown } = splitUnknownKeys(found, LOCAL);
-  return { raw, sources, autoMerge, unattendedWaiver, reviewApprovals, unattendedSignoff, handoffBackground, forgeTokenKeychain, problems, unknown };
+  return { raw, sources, autoMerge, unattendedWaiver, reviewApprovals, unattendedSignoff, handoffBackground, fullAutonomy, forgeTokenKeychain, problems, unknown };
 }
 
 // The main checkout's local file behind a worktree's own copy, through checkedLocal: undefined when there is none, null
@@ -496,8 +499,8 @@ function mainLocal(main, errors, warnings) {
   return file;
 }
 
-const UNSET_SWITCHES = Object.freeze({ autoMerge: 'unset', unattendedWaiver: 'unset', reviewApprovals: 'unset', unattendedSignoff: 'unset', handoffBackground: 'unset' });
-const OFF_SWITCHES = Object.freeze({ autoMerge: 'off', unattendedWaiver: 'off', reviewApprovals: 'off', unattendedSignoff: 'off', handoffBackground: 'off' });
+const UNSET_SWITCHES = Object.freeze({ autoMerge: 'unset', unattendedWaiver: 'unset', reviewApprovals: 'unset', unattendedSignoff: 'unset', handoffBackground: 'unset', fullAutonomy: 'unset' });
+const OFF_SWITCHES = Object.freeze({ autoMerge: 'off', unattendedWaiver: 'off', reviewApprovals: 'off', unattendedSignoff: 'off', handoffBackground: 'off', fullAutonomy: 'off' });
 
 // This machine's switches, from the main checkout's file as checkedLocal read it: each "unset" when there is no file,
 // and "off" when it cannot be read. An error anywhere in the file, a tracked-file one too, reads an unset auto-merge
@@ -507,13 +510,14 @@ const OFF_SWITCHES = Object.freeze({ autoMerge: 'off', unattendedWaiver: 'off', 
 // `tracked` gives git's status for the question whether it tracks the file (readLocal).
 function machineSwitches(file, tracked, errors) {
   if (file === undefined) return UNSET_SWITCHES;
-  if (!file) return { autoMerge: 'off', unattendedWaiver: 'off', reviewApprovals: 'off', unattendedSignoff: 'off', handoffBackground: 'off' };
+  if (!file) return OFF_SWITCHES;
   const problems = [];
   const autoMerge = untrackedSwitch(file.autoMerge, 'github.autoMerge', tracked, problems);
   const unattendedWaiver = untrackedSwitch(file.unattendedWaiver, 'github.unattendedWaiver', tracked, problems);
   const reviewApprovals = untrackedSwitch(file.reviewApprovals, 'reviewApprovals', tracked, problems);
   const unattendedSignoff = untrackedSwitch(file.unattendedSignoff, 'unattendedSignoff', tracked, problems);
   const handoffBackground = untrackedSwitch(file.handoffBackground, 'handoff.background', tracked, problems);
+  const fullAutonomy = untrackedSwitch(file.fullAutonomy, 'autonomy.full', tracked, problems);
   errors.push(...problems);
   const broken = file.problems.length > 0 || problems.length > 0;
   return {
@@ -522,6 +526,7 @@ function machineSwitches(file, tracked, errors) {
     reviewApprovals,
     unattendedSignoff: broken ? 'off' : unattendedSignoff,
     handoffBackground: broken ? 'off' : handoffBackground,
+    fullAutonomy: broken ? 'off' : fullAutonomy,
   };
 }
 
@@ -650,6 +655,20 @@ function localHandoffBackground(raw, errors) {
   const given = isObject(raw.handoff) ? knownFields(raw.handoff, ['background'], 'handoff', LOCAL, errors) : null;
   if (given && ['on', 'off', undefined].includes(given.background)) return given.background ?? 'unset';
   errors.push(`${LOCAL}: "handoff" must be { "background": "on" } or { "background": "off" }`);
+  return 'off';
+}
+
+// The local file's `autonomy.full` as "on", "off", or "unset": whether this machine takes part in full autonomy, when the
+// team's `autonomy.full.allow` is true (lib/full-autonomy.mjs). The shape of the team's key, as `github.unattendedWaiver`
+// takes it: `{ "enabled": true }` or `{ "enabled": false }`. `autonomy` reads that one key, and `full` that one field;
+// any other is an unknown key (knownFields). Any other value is an error and reads "off".
+function localFullAutonomy(raw, errors) {
+  if (!Object.hasOwn(raw, 'autonomy')) return 'unset';
+  const group = isObject(raw.autonomy) ? knownFields(raw.autonomy, ['full'], 'autonomy', LOCAL, errors) : null;
+  if (group && !Object.hasOwn(group, 'full')) return 'unset';
+  const full = isObject(group?.full) ? knownFields(group.full, ['enabled'], 'autonomy.full', LOCAL, errors) : null;
+  if (typeof full?.enabled === 'boolean') return full.enabled ? 'on' : 'off';
+  errors.push(`${LOCAL}: "autonomy.full" must be { "enabled": true } or { "enabled": false }`);
   return 'off';
 }
 

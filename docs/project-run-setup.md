@@ -262,6 +262,8 @@ The host's record of a continuation is read on Claude Code alone, so custody mov
 While it is on, the preflight prints `note full-auto`, then a `note human` line for each thing that still waits on a
 person, and one for each setting that parks more than it must; the driver hands the Human every such line in turn 1.
 Clear what can be cleared before the run, such as a decision a [recorded decision](#recorded-decisions) can answer.
+[Full autonomy](config.md#full-autonomy), `autonomy.full`, is a separate opt-in for floor substitutes: while the team
+and the machine both turn it on, the preflight prints one `note full-autonomy` line, and no floor reads it yet.
 
 An issue that needs a person's input the run cannot record, such as an account or a credential only the Human can
 create, waits for them: block it in the tracker, before `init`, on an open issue outside the project.

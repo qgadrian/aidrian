@@ -89,6 +89,7 @@ const SWITCHES = Object.freeze([
   Object.freeze({ key: 'unattendedWaiver', valueIn: (parsed) => parsed?.github?.unattendedWaiver, name: 'github.unattendedWaiver', why: 'only the main session may let a recorded judge verdict waive the merge guard', patched: /^[+-].*(?:unattendedWaiver|"enabled"\s*:)/mu }),
   Object.freeze({ key: 'reviewApprovals', valueIn: (parsed) => parsed?.reviewApprovals, name: 'reviewApprovals', why: 'only the main session may let a named approver\'s review close a flow invariant, or stop it', patched: /^[+-].*reviewApprovals/mu }),
   Object.freeze({ key: 'unattendedSignoff', valueIn: (parsed) => parsed?.unattendedSignoff, name: 'unattendedSignoff', why: 'only the main session may let a judge\'s ruling close a flow invariant in place of the Human', patched: /^[+-].*unattendedSignoff/mu }),
+  Object.freeze({ key: 'autonomy', valueIn: (parsed) => parsed?.autonomy?.full, name: 'autonomy.full', why: 'only the main session may let a recorded agent verdict or a filed issue stand in for the Human', patched: /^[+-].*(?:autonomy|"full"\s*:|"enabled"\s*:)/mu }),
   Object.freeze({ key: 'background', valueIn: (parsed) => parsed?.handoff?.background, name: 'handoff.background', why: 'only the main session may let a handoff start sessions in the background with no Human', patched: /^[+-].*"background"\s*:/mu }),
   // In a pretty-printed file the value sits on its own line, under a key the patch does not touch.
   Object.freeze({ key: 'productFeedback', valueIn: (parsed) => parsed?.review?.productFeedback, name: 'review.productFeedback', why: 'only the main session may choose whether this machine owes product feedback', patched: /^[+-].*(?:productFeedback|"auto"\s*:)/mu }),
@@ -115,7 +116,7 @@ const EVERY_SWITCH = Object.freeze({ name: 'every machine switch', why: 'only th
 // What an edit of the local file the guard cannot replay may change (unreplayable).
 const UNREPLAYED = Object.freeze({ name: 'a machine switch' });
 
-// Why the subagent call in `input` may not set one of the machine's switches, the auto-merge switch, the unattended waiver, review approvals, the forge token's keychain entry,
+// Why the subagent call in `input` may not set one of the machine's switches, the auto-merge switch, the unattended waiver, review approvals, full autonomy, the forge token's keychain entry,
 // the background handoff, or the product feedback choice, or null: { match, reason }. It targets the project's local file and either changes the
 // switch (changesSwitch) or is a Bash command that writes it: any Bash write, move, remove, truncate, or copy over the
 // file counts as changing every switch, whether or not it names a key, since erasing a local "off" lets the team's
@@ -166,7 +167,10 @@ export function machineSwitchWriteDenial(input, project, { names: { human } }, {
   if (!aimed && !reached && !(erases && !opaque && erasesOtherwise(input, project, plain, globs))) return null;
   const whole = () => (patchErases(input, local) ? EVERY_SWITCH : null);
   const unread = () => (unreplayable(input, targets[0]) ? UNREPLAYED : null);
-  const hit = opaque || isBash ? switches[0] ?? EVERY_SWITCH : switches.find((each) => changesSwitch(input, targets[0], each, local)) ?? whole() ?? unread();
+  // The switches the call names by key first, so a change matched by a shape several share, such as `"enabled":`, is named for its own.
+  const said = JSON.stringify(input.tool_input ?? {});
+  const ordered = [...switches.filter(({ key }) => said.includes(key)), ...switches.filter(({ key }) => !said.includes(key))];
+  const hit = opaque || isBash ? switches[0] ?? EVERY_SWITCH : ordered.find((each) => changesSwitch(input, targets[0], each, local)) ?? whole() ?? unread();
   if (!hit || (!subagent && !unattended())) return null;
   // A session no Human attends is a main session, so the reason names the Human, not the main session.
   const only = (text) => (subagent ? text : `${text.replace(/^only the main session/u, 'only a main session a Human attends')}, and the background handoff route started this one, with no Human`);

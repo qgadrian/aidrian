@@ -1294,9 +1294,10 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   own shell. The block is recorded as `config-guard`. Its known limits, as the command text alone shows: a name built at
   run time, and a copy or move of a file that already holds one.
 - With or without gates, a subagent may not target `.aidrian.local.json` with a Write, Edit, or apply_patch that changes a machine switch,
-  or a Bash command that names `autoMerge`, `unattendedWaiver`, or `reviewApprovals`, whether it names the file, a glob
+  or a Bash command that names `autoMerge`, `unattendedWaiver`, `reviewApprovals`, or `autonomy`, whether it names the file, a glob
   that matches it, such as `.aidrian.local.js*`, or a glob that passes a link to it already on disk, such as `tee out/alias*`:
-  the [auto-merge](config.md#auto-merge), [unattended waiver](config.md#unattended-waiver), and review-approvals switches
+  the [auto-merge](config.md#auto-merge), [unattended waiver](config.md#unattended-waiver), review-approvals, and
+  [full autonomy](config.md#full-autonomy) switches
   are the main session's. An Edit of that file whose old text is not in it as written, or whose result is too large to
   replay, is refused too. A patch that deletes that file, or moves it elsewhere, counts as changing every switch.
   A patch that adds that file is judged as a Write of it. Any other Bash write, move, remove, truncate, or copy over that file counts as changing every

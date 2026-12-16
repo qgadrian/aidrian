@@ -562,7 +562,7 @@ Limits:
   reads their `session.handoff.models` yet. Checked on fixtures with `node --test`; no live start has run with a model.
 - No Human attends the new session, so the [agent gates](hooks.md#agent-gates) hook refuses it the machine's switches
   in `.aidrian.local.json`, as it refuses a subagent: `github.autoMerge`, `github.unattendedWaiver`, `reviewApprovals`,
-  `unattendedSignoff`, `handoff.background`, and `review.productFeedback`. The hook knows such a session by its
+  `unattendedSignoff`, `handoff.background`, `autonomy.full`, and `review.productFeedback`. The hook knows such a session by its
   unattended mark, read on every call before it runs, wherever the call runs: with no project at the call's folder,
   the mark's project is the one guarded, and from another project, the mark's project's store and switches are guarded
   beside that project's. The folder `$XDG_STATE_HOME/aidrian/unattended/` is the user's alone (0700), each mark too

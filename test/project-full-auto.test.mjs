@@ -139,7 +139,7 @@ test('the full-auto lines name the human sign-off flows and drop each setting th
   // With github.autoMerge.includePolicyFiles on, a policy file's pull request merges with no sign-off, but for the check lists.
   assert.match(parking[1], /never merges by itself; the Human merges it$/u, 'off');
   const policy = fullAutoLines({ base, policy: { fullAuto: true, includeGuardedPaths: true, includePolicyFiles: true }, projectKey: 'p', count: () => ({ count: 0 }) });
-  assert.match(policy[1], /merges by itself with no sign-off of the Human, since github\.autoMerge\.includePolicyFiles is on, except one that changes github\.requiredChecks, conditionalChecks, ignoreCancelledChecks, or state\.dir, which the gate's checks row keeps off with the key on or off: the Human merges that one; and the harness-config flow still waits for the Human's sign-off while either branch's review runs a command of the project's \(review\.planCommand, an exec reviewer, or review\.visual login or preview\), or when the policy file is also a doc a flow's invariants cite$/u);
+  assert.match(policy[1], /merges by itself with no sign-off of the Human, since github\.autoMerge\.includePolicyFiles is on, except one that changes github\.requiredChecks, conditionalChecks, ignoreCancelledChecks, state\.dir, or a key that sets how far a session goes without the Human \(solo, autonomy\.full\.allow, github\.reviewer, github\.unattendedWaiver\.allow, review\.unattendedSignoff\.allow\), which the gate keeps off with the key on or off: the Human merges that one; and the harness-config flow still waits for the Human's sign-off while either branch's review runs a command of the project's \(review\.planCommand, an exec reviewer, or review\.visual login or preview\), or when the policy file is also a doc a flow's invariants cite$/u);
 });
 
 test('the floor-class line reads the decision switch and counts this machine\'s grants, printing no grant and writing nothing', (t) => {
@@ -185,7 +185,8 @@ function continued(t, { projectRun = ON, ...options } = {}) {
 
 test('resume --custody under fullAuto, on one run: the hook waives only its words, refusals write no row, custody moves with the halt standing', (t) => {
   // One run for every step, in order, keeps the test's git calls under its budget.
-  const fx = continued(t);
+  // Full autonomy on too, the team's and this machine's, which the preflight names in a line of its own.
+  const fx = continued(t, { local: { handoff: { background: 'on' }, autonomy: { full: { enabled: true } } }, config: { autonomy: { full: { allow: true } } } });
   fx.unattended();
   // The hook's rule waives the attended check for the exact words alone, from the session the host names.
   // Its other refusals, a session the row does not name and every other spelling of the words, are the waiver's and
@@ -239,7 +240,9 @@ test('resume --custody under fullAuto, on one run: the hook waives only its word
   assert.equal(fx.halted(), true, 'no halt lifted');
   assert.equal(fx.custodyRows().length, 1, 'no custody moved');
   // The preflight prints what fullAuto changes and what still waits on a person.
-  const notes = fx.cmd(['preflight', 'launch']).out.filter((line) => /^note (?:full-auto|human):/u.test(line));
+  const preflight = fx.cmd(['preflight', 'launch']).out;
+  assert.deepEqual(preflight.filter((line) => line.startsWith('note full-autonomy:')), ['note full-autonomy: full autonomy is on: the team allows it (autonomy.full.allow on main), and this machine\'s autonomy.full is on in .aidrian.local.json; no floor reads it in this release, so each one that waits on the Human still does']);
+  const notes = preflight.filter((line) => /^note (?:full-auto|human):/u.test(line));
   assert.match(notes[0], /^note full-auto: projectRun\.fullAuto lets the session the host continued the driver as take the run's custody .*takes no decision, merges nothing more, signs nothing off, and lifts no halt$/u);
   assert.equal(notes.length, 9, notes.join('\n'));
   // The host continued NEXT as THIRD: with fullAuto off on the local ref, the hook's rule waives nothing for it.

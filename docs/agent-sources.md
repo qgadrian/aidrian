@@ -99,24 +99,26 @@ takes away the tools a dispatched agent would otherwise get and never uses:
   `PushNotification`, and `SendUserFile`. No plugin agent called them in 16,278 recorded subagent runs, and a foreground
   subagent gets them otherwise. Every agent carries them. `NotebookEdit` stays: Claude Code edits a notebook only
   through it, so a write agent in a project with notebooks needs it, and a read-only agent denies it anyway.
-- An agent whose instructions never tell it to dispatch another agent also denies `Agent`, the largest built-in, about
-  5.5K tokens. Claude Code keeps `Agent` for a foreground subagent below its spawn-depth limit, so this is the part a
-  dispatched agent saves for sure. Review and specialist agents such as `code-reviewer`, `security-engineer`, and
+- An agent whose instructions never tell it to dispatch another agent also denies `Agent`, the largest built-in (about
+  5.5K tokens in the main-thread measurement below). Claude Code gives `Agent` to a subagent, foreground or background,
+  below its spawn-depth limit, so this rule removes it wherever the agent would otherwise have it; the saving on a
+  dispatch is not measured. Review and specialist agents such as `code-reviewer`, `security-engineer`, and
   `critic` deny it. Agents that coordinate or dispatch keep it, and so does `architect`, whose instructions send it to
   `explorer`.
 
-The default never lists a tool Claude Code already withholds from every subagent it spawns: `AskUserQuestion`,
-`EnterPlanMode`, `ExitPlanMode`, `ScheduleWakeup`, and `Workflow`
-([Claude Code's subagent docs](https://code.claude.com/docs/en/sub-agents#available-tools)). Denying them saves a
-dispatched agent nothing, and it breaks an agent run as the main thread, such as `claude --agent aidrian:orchestrator`,
-which asks the Human through `AskUserQuestion`. A background subagent keeps a shorter fixed list still, without `Agent`
-or the tools of the default, so for it this list changes nothing.
+The default never lists `AskUserQuestion`, `EnterPlanMode`, `ExitPlanMode`, `ScheduleWakeup`, or `Workflow`. Claude
+Code withholds them from an ordinary named dispatch with the plugin's agent settings
+([Claude Code's subagent docs](https://code.claude.com/docs/en/sub-agents#available-tools); `ExitPlanMode` stays for a
+subagent in plan mode, and a conversation fork inherits its parent's tools). So denying them saves such a dispatch
+nothing, and it breaks an agent run as the main thread, such as `claude --agent aidrian:orchestrator`, which asks the
+Human through `AskUserQuestion`. A background subagent gets a fixed list without the default's tools, so for it the
+default changes nothing; the `Agent` rule above still applies to it.
 
 The measurements behind this are main-thread turns, not dispatched subagents: one-line agent requests run with
 `claude -p --max-turns 1 --output-format json` and the same tool servers. With all tools the context of a request was
 48,984 tokens; without twelve unused built-ins it was 46,409, and without `Agent` too, 40,949. Five of those twelve are
-the subagent-filtered tools above, so the 2.6K drop overstates what the default saves a dispatched agent; that part is
-not measured on its own. The `Agent` drop, about 5.5K, holds for a foreground subagent too.
+the tools above that an ordinary dispatch never gets, so the 2.6K drop overstates what the default saves a dispatched
+agent. Neither that part nor the `Agent` drop is measured on a dispatch.
 
 Two things never go in, and a test in `test/build.test.mjs` fails on either:
 

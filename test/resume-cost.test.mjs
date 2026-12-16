@@ -113,6 +113,9 @@ test('a transcript it cannot read passes: missing, not JSON, with no request, a 
   assert.equal(ask(send(ID)), null, 'a partial last row');
   appendFileSync(path.join(subagents(), `agent-${ID}.jsonl`), '\n\n');
   assert.equal(ask(send(ID)), null, 'a partial row, then blank lines');
+  // A row cut short, then a whole bookkeeping row: the cut row may have been the agent's new turn.
+  appendFileSync(path.join(subagents(), `agent-${ID}.jsonl`), line({ type: 'attachment', timestamp: new Date(NOW - MINUTE).toISOString() }));
+  assert.equal(ask(send(ID)), null, 'a partial row, then a whole one');
   handedBack(30 * MINUTE);
   assert.equal(ask({ ...send(ID), transcript_path: undefined }), null, 'no transcript path');
   assert.equal(ask({ ...send(ID), transcript_path: 'relative.jsonl' }), null, 'a relative transcript path');
@@ -155,6 +158,13 @@ test('a name two subagents were given passes, even when the older one was writte
   assert.equal(ask(send(newer)), null, 'the newer is at work');
 });
 
+test('a name a replacement was given passes before the replacement has a transcript', () => {
+  const teammate = { agentType: 'reviewer', name: 'reviewer', customAgentType: 'aidrian:security-engineer' };
+  agent([reply(NOW - 40 * MINUTE, 400_000)], { id: 'areviewer-1111111111111111', meta: teammate });
+  writeFileSync(path.join(subagents(), 'agent-areviewer-2222222222222222.meta.json'), JSON.stringify(teammate));
+  assert.equal(ask(send('reviewer')), null);
+});
+
 test('the same send within the retry window passes, at its end too, and one later is refused again', () => {
   handedBack(12 * MINUTE);
   assert.ok(ask(send(ID)));
@@ -180,6 +190,13 @@ test('two sends at once to one agent: one claims the refusal and the other passe
   assert.deepEqual(renewal, [`${base}-1`, `${base}-1`]);
   assert.deepEqual(renewal.map((mark) => claimMark(mark, later)), [true, false]);
   assert.equal(nextMark(base, later + MINUTE), null, 'the renewal starts a new window');
+});
+
+test('a mark later than this send\'s clock was claimed by a send that read the clock after it, so this one passes', () => {
+  handedBack(12 * MINUTE);
+  // The later-started send reads the clock, the marks, and claims mark 0, all before the earlier-started one reads them.
+  assert.ok(ask(send(ID), NOW + 1000));
+  assert.equal(ask(send(ID), NOW), null);
 });
 
 test('a mark with no time yet is a claim being written, so the send passes', () => {

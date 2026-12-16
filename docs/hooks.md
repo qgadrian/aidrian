@@ -2288,9 +2288,10 @@ previous report and the new request as its brief. Resume only when the work need
 On Claude Code, the agent gate hook, which runs before every tool call, refuses a `SendMessage` once when all of these hold:
 
 - Its `to` names a subagent of this session: its agent id, the transcript `<session folder>/subagents/agent-<id>.jsonl`
-  beside the session's own transcript, or its name, when exactly one such agent's `.meta.json` gives that `name`.
-- That agent handed back: its transcript ends on a whole row, a reply with no tool call or the result of the tool that
-  ends its turn.
+  beside the session's own transcript, or its name, when exactly one `.meta.json` there gives that `name`, whether or
+  not that agent's transcript exists yet.
+- That agent handed back: every row its read holds is whole, and the last ends its turn, a reply with no tool call or
+  the result of the tool that ends its turn.
 - Its last request is more than 5 minutes old, and that request's context, input plus cache read plus cache write,
   is 100K tokens or more.
 
@@ -2299,13 +2300,15 @@ fresh dispatch. The same send to the same agent within 10 minutes of the refusal
 needs the history keeps it; one later is refused again. Each refusal claims a mark of its own in the hooks' counts folder
 of the state root, `aidrian-resume-refused-<session>-<agent>-<n>`, created exclusively and never rewritten: the first is
 `-0`, and one past the retry window of mark `n` claims `n + 1`. So of two sends at once, only the one that creates the
-mark is refused, at the first refusal and at each later one; a mark not yet holding its time lets the send through, and
+mark is refused, at the first refusal and at each later one; a mark not yet holding its time, or holding a time later
+than the send's own clock, as one claimed by a send that started after it, lets the send through, and
 the hook refuses nothing it cannot record, so a send is never refused twice in a row.
 
 Anything else passes: an agent still at work, as during a long tool call; `main`, another session's agent, a name with
 a ref, or a name more than one agent of the session was given, since a transcript's change time does not tell which
-one a send means; a protocol answer, such as a shutdown response; a transcript the hook cannot read; and one whose last
-line is not a whole row, as while a row is being written. It reads only the last 512 KiB of the transcript.
+one a send means; a protocol answer, such as a shutdown response; a transcript the hook cannot read; and one with a line
+that is not a whole row, as while a row is being written, even when whole rows follow it. It reads only the last 512 KiB
+of the transcript, and leaves out the first line of that read, which the read cut.
 The thresholds are constants in
 [`lib/hosts/claude-code-resume.mjs`](../plugins/aidrian/lib/hosts/claude-code-resume.mjs), the adapter's
 `capabilities.resumeCost`; a host without it gains no rule. The rule runs in the hook every tool call already starts,

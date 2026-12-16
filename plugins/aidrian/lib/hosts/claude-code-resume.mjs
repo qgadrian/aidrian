@@ -8,7 +8,7 @@
 // `to` is an agent id, the transcript `agent-<id>.jsonl`, or a name, the one `agent-a<name>-<hex>` whose `.meta.json`
 // gives that `name`. Anything else, such as `main`, another session's agent, a `name [ref]`, or a name more than one agent
 // of the session was given, passes, as does a target still running, idle within the cache's life, below the size, or a
-// transcript the rule cannot read, or whose last line is not a whole row.
+// transcript the rule cannot read, or one with a line that is not a whole row.
 
 import { readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
@@ -56,7 +56,8 @@ export function resumeRefusal(input, { now = Date.now(), dir } = {}) {
 // The mark a refusal at `now` of the agent `base` names would claim, or null when the send passes. Each refusal has a
 // mark of its own, `<base>-<n>`, created once and never rewritten: the first is `-0`, and a refusal past the retry window
 // of mark n claims n + 1. So two sends that read the same marks claim the same name, and only one creates it. A mark
-// with no time is another send's claim not yet written, or one it never finished: the send passes.
+// with no time is another send's claim not yet written, or one it never finished, and a mark later than `now` is one a
+// send that read the clock after this one claimed: either way, the send passes.
 export function nextMark(base, now) {
   for (let n = 0; n < MAX_MARKS; n += 1) {
     const mark = `${base}-${n}`;
@@ -64,7 +65,7 @@ export function nextMark(base, now) {
     if (text === null) return mark;
     const refused = Number.parseInt(text, 10);
     if (!Number.isInteger(refused)) return null;
-    if (now - refused >= 0 && now - refused <= RETRY_WINDOW_MS) return null;
+    if (now - refused <= RETRY_WINDOW_MS) return null;
   }
   return null;
 }
@@ -79,9 +80,9 @@ function subagentsFolder({ transcript_path: main, session_id: session }) {
 }
 
 // The subagent `to` names in `folder`, as { id, file, type }, or null: by its agent id first, then by its name, when one
-// agent alone has it. A name given again, as to a replacement, passes: an older agent's transcript may change after the
-// newer one starts, so its change time does not tell which agent a send means, and a file's birth time is not kept on
-// every disk.
+// agent's meta alone gives it, read before its transcript. A name given again, as to a replacement, passes, even before
+// the replacement's transcript exists: an older agent's transcript may change after the newer one starts, so its change
+// time does not tell which agent a send means, and a file's birth time is not kept on every disk.
 function targetOf(folder, to) {
   if (typeof to !== 'string' || !ID.test(to)) return null;
   const byId = agentAt(folder, to);
@@ -93,18 +94,16 @@ function targetOf(folder, to) {
     return null;
   }
   const prefix = `agent-a${to}-`;
-  const named = names.filter((name) => name.startsWith(prefix) && name.endsWith(META))
-    .map((name) => agentAt(folder, name.slice('agent-'.length, -META.length), to))
-    .filter(Boolean);
-  return named.length === 1 ? named[0] : null;
+  const named = names.filter((name) => name.startsWith(prefix) && name.endsWith(META)
+    && readSmallJson(path.join(folder, name))?.name === to);
+  return named.length === 1 ? agentAt(folder, named[0].slice('agent-'.length, -META.length)) : null;
 }
 
-// The agent `id` of `folder` when its transcript is a file, and, when `name` is given, its meta gives that name.
-function agentAt(folder, id, name) {
+// The agent `id` of `folder` when its transcript is a file.
+function agentAt(folder, id) {
   if (!ID.test(id)) return null;
   const file = path.join(folder, `agent-${id}.jsonl`);
   const meta = readSmallJson(path.join(folder, `agent-${id}${META}`)) ?? {};
-  if (name !== undefined && meta.name !== name) return null;
   try {
     const stat = statSync(file);
     if (!stat.isFile()) return null;

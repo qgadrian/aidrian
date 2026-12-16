@@ -1,5 +1,5 @@
 // The closing words of a project run's issue session: what `aidrian pr auto-merge` (reason `closes`, lib/pr-auto-merge.mjs
-// closingProblem) and the merge guard (lib/rules/github/merge-review.mjs unattendedProblem) refuse. A merge closes the
+// closingProblems) and the merge guard (lib/rules/github/merge-review.mjs unattendedProblem) refuse. A merge closes the
 // issues its pull request's title, body, commits, or merge commit name after a closing word, as GitHub and a tracker's
 // forge integration such as Linear's read them, and Linear also links, and may move, an issue whose key the title
 // names. A project run's issue session merges with no Human, so its pull request may name only its own issue: any other
@@ -100,22 +100,23 @@ export function namesOwnIssue(ref, own, pr) {
 // [{ where, text, title }]: a closing word's list in any of them counts, and in a title (`title: true`) every key of a
 // known team does too, with or without a closing word. `context` is { own, prefixes } (runClosingContext), `pr`
 // { repo, host }.
-export function closingTextsProblem(texts, { own, prefixes }, pr) {
+export const closingTextsProblem = (texts, context, pr) => closingTextsProblems(texts, context, pr).next().value ?? null;
+
+// Each of those, in the order of `texts`: every issue each text would close or link.
+export function* closingTextsProblems(texts, { own, prefixes }, pr) {
   const owned = ownedText(own);
   for (const { where, text, title } of texts) {
     const { refs, overflow } = closingRefs(text, prefixes);
-    if (overflow) return `${where} lists more than ${LIST_CAP} references after a closing word, more than the gate reads, so its merge may close an issue other than ${owned}`;
-    const other = refs.find((ref) => !namesOwnIssue(ref, own, pr));
-    if (other) return `${where} says ${JSON.stringify(`${other.word} ${other.text}`.slice(0, 80))}, so its merge would close an issue other than ${owned}`;
+    if (overflow) yield `${where} lists more than ${LIST_CAP} references after a closing word, more than the gate reads, so its merge may close an issue other than ${owned}`;
+    for (const other of refs.filter((ref) => !namesOwnIssue(ref, own, pr))) yield `${where} says ${JSON.stringify(`${other.word} ${other.text}`.slice(0, 80))}, so its merge would close an issue other than ${owned}`;
     if (!title) continue;
     for (const match of String(text).matchAll(KEY_TOKEN)) {
       const key = `${match[1]}-${match[2]}`.toUpperCase();
       if (known(match[1].toUpperCase(), prefixes) && !(typeof own === 'string' && key === own.toUpperCase())) {
-        return `${where} names ${JSON.stringify(key)}, which links that issue to the pull request, and its merge may move it: it may name only ${owned}`;
+        yield `${where} names ${JSON.stringify(key)}, which links that issue to the pull request, and its merge may move it: it may name only ${owned}`;
       }
     }
   }
-  return null;
 }
 
 // How a refusal names the issue a pull request may close: `own`, the run's issue key, or the mark that names none.
@@ -125,16 +126,18 @@ const ownedText = (own) => (typeof own === 'string' ? `its own issue ${own}` : '
 // the review trail's `closingIssues` ([{ number, repo }]), which hold an issue linked by hand in the pull request's
 // sidebar as well as one its text names, and `closingIssuesComplete`. A list the forge gave only in part refuses, as an
 // issue past it may be another. `context` is { own } (runClosingContext), `pr` { repo, host }. Both merge paths ask it:
-// `aidrian pr auto-merge` (pr-auto-merge.mjs closingProblem) and the merge guard (merge-review.mjs mergeClosesProblem).
-export function forgeClosingProblem(trail, { own }, pr) {
+// `aidrian pr auto-merge` (pr-auto-merge.mjs closingProblems) and the merge guard (merge-review.mjs mergeClosesProblem).
+export const forgeClosingProblem = (trail, context, pr) => forgeClosingProblems(trail, context, pr).next().value ?? null;
+
+// Each of those: a list given only in part, then every such issue it does hold.
+export function* forgeClosingProblems(trail, { own }, pr) {
   const owned = ownedText(own);
   if (trail?.closingIssuesComplete !== true || !Array.isArray(trail.closingIssues)) {
-    return `the forge gave only part of the issues it links to the pull request to close at the merge, so its merge may close an issue other than ${owned}`;
+    yield `the forge gave only part of the issues it links to the pull request to close at the merge, so its merge may close an issue other than ${owned}`;
   }
-  const other = trail.closingIssues.find((issue) => !(Number.isSafeInteger(issue?.number) && typeof issue.repo === 'string'
+  const others = (Array.isArray(trail?.closingIssues) ? trail.closingIssues : []).filter((issue) => !(Number.isSafeInteger(issue?.number) && typeof issue.repo === 'string'
     && namesOwnIssue({ number: issue.number, repo: issue.repo.toLowerCase(), host: null }, own, pr)));
-  if (other) return `the forge links issue ${other?.repo ?? 'of no repository'}#${other?.number ?? '?'} to the pull request to close at the merge, which may be by hand in its sidebar, so its merge would close an issue other than ${owned}`;
-  return null;
+  for (const other of others) yield `the forge links issue ${other?.repo ?? 'of no repository'}#${other?.number ?? '?'} to the pull request to close at the merge, which may be by hand in its sidebar, so its merge would close an issue other than ${owned}`;
 }
 
 // The team keys the run `found` (readRun) knows, with the prefix of `own`: a set of upper-cased prefixes, from the

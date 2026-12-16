@@ -190,30 +190,36 @@ function fileProblem(file, prefix, review, lists, loaded, pluginRepository) {
   return unlisted ? `it changes ${named}, which github.autoMerge.unreviewedPaths on ${unlisted[0]} does not list` : null;
 }
 
-// Why a `none_needed` outcome on the head does not stand for a review, or null. `files` is the paths check's whole list
+// noneNeededProblems' first half, from the outcome alone: why its plan is not that of a change that needs no review, or null.
+export function planProblem({ reasons, depth }) {
+  if (!Array.isArray(reasons) || reasons.length !== 1 || reasons[0] !== ONLY_NON_BEHAVIOUR) return `its plan's reasons are not exactly ${JSON.stringify([ONLY_NON_BEHAVIOUR])}`;
+  return depth === 'none' ? null : 'its plan\'s depth is not `none`';
+}
+
+// Why a `none_needed` outcome on the head does not stand for a review, the first the gate's verdict: a config error, a
+// branch with no list, and a changed file each have their own, and the head's tree is read only past them. `files` is the paths check's whole list
 // of changed files from the top of the repository, `prefix` the project's folder in it, `review` the default branch's
 // `review` group, `errors` that config's errors, `lists` each branch's `unreviewedPaths` as [[`<repo> <branch>`, list]],
 // the default branch first and the base once, and `listErrors` the errors either config has under that key. `startDocs`
 // is what the start hook loads (startLoadProblem), and `tree` reads a folder of the head's tree (modeProblem); with
 // either missing, the route is off. `pluginRepository` guards the plugin repository's release script (pathProblem).
-export function noneNeededProblem(outcome, { files = null, prefix = '', review = null, errors = [], lists = null, listErrors = [], startDocs = null, tree = null, pluginRepository = false }) {
-  const { reasons } = outcome;
-  if (!Array.isArray(reasons) || reasons.length !== 1 || reasons[0] !== ONLY_NON_BEHAVIOUR) return `its plan's reasons are not exactly ${JSON.stringify([ONLY_NON_BEHAVIOUR])}`;
-  if (outcome.depth !== 'none') return 'its plan\'s depth is not `none`';
-  if (!Array.isArray(files) || !Array.isArray(review?.ignore) || !Array.isArray(review?.nonBehaviour) || !Array.isArray(lists) || !lists.length) return 'the gate has no file list or no lists to sort it by';
-  if (startDocs === null || typeof tree !== 'function') return 'the gate has not read what the start hook loads, or cannot read the head\'s tree';
+export function* noneNeededProblems(outcome, { files = null, prefix = '', review = null, errors = [], lists = null, listErrors = [], startDocs = null, tree = null, pluginRepository = false }) {
+  const plan = planProblem(outcome);
+  if (plan) return yield plan;
+  if (!Array.isArray(files) || !Array.isArray(review?.ignore) || !Array.isArray(review?.nonBehaviour) || !Array.isArray(lists) || !lists.length) return yield 'the gate has no file list or no lists to sort it by';
+  if (startDocs === null || typeof tree !== 'function') return yield 'the gate has not read what the start hook loads, or cannot read the head\'s tree';
   const unreadable = startUnreadable(startDocs);
-  if (unreadable) return unreadable;
-  if (listErrors.length) return `the team's config cannot say which files may merge with no review (${JSON.stringify(listErrors[0])})`;
-  const empty = lists.find(([, list]) => !Array.isArray(list) || !list.length);
-  if (empty) return `the team lists no github.autoMerge.unreviewedPaths on ${empty[0]}`;
-  const broken = errors.find(unreadableLists);
-  if (broken) return `the default branch's config cannot say which files cannot change behaviour (${JSON.stringify(broken)})`;
-  if (!files.length) return 'nothing was reviewed';
-  const matchers = lists.map(([where, list]) => [where, list.map(wholePath)]);
+  if (unreadable) return yield unreadable;
+  for (const error of listErrors) yield `the team's config cannot say which files may merge with no review (${JSON.stringify(error)})`;
+  const empty = lists.filter(([, list]) => !Array.isArray(list) || !list.length);
+  for (const [where] of empty) yield `the team lists no github.autoMerge.unreviewedPaths on ${where}`;
+  for (const broken of errors.filter(unreadableLists)) yield `the default branch's config cannot say which files cannot change behaviour (${JSON.stringify(broken)})`;
+  if (!files.length) return yield 'nothing was reviewed';
+  const matchers = lists.filter((each) => !empty.includes(each)).map(([where, list]) => [where, list.map(wholePath)]);
   for (const file of files) {
     const problem = fileProblem(file, prefix, review, matchers, startDocs, pluginRepository);
-    if (problem) return problem;
+    if (problem) yield problem;
   }
-  return modeProblem(files, outcome.head, tree);
+  const mode = modeProblem(files, outcome.head, tree);
+  if (mode) yield mode;
 }

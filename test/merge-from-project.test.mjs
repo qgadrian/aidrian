@@ -12,7 +12,7 @@ import { recordPath } from '../plugins/aidrian/lib/feedback-record.mjs';
 import { pathsProblem, runAutoMerge } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { projectAt, repositoryStateDir } from '../plugins/aidrian/lib/project.mjs';
 import { repoName } from '../plugins/aidrian/lib/remotes.mjs';
-import { fromProject, fromProjectsProblem, isPluginTarget, policyLinkProblem, projectHash } from '../plugins/aidrian/lib/review/from-projects.mjs';
+import { fromProject, fromProjectsProblem, fromProjectsProblems, isPluginTarget, policyLinkProblem, projectHash } from '../plugins/aidrian/lib/review/from-projects.mjs';
 import { ONLY_NON_BEHAVIOUR } from '../plugins/aidrian/lib/review/plan.mjs';
 import { mergeQueueProblem, signoffFolder } from '../plugins/aidrian/lib/review/merge-trust.mjs';
 import { emptyState, foreignRecords, recordFile, recordFolders, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
@@ -192,13 +192,14 @@ test('a project run`s driver merges a pull request of another repository whose t
 });
 
 test('a merge from another project is refused when that repository`s team does not list the run`s repository', (t) => {
-  for (const team of [teamOf({ fromProjects: [] }), teamOf({ fromProjects: ['acme/other'] })]) {
+  for (const team of [teamOf({ fromProjects: [] }), { ...teamOf({ fromProjects: ['acme/other'] }), state: { dir: '../elsewhere' } }]) {
     const fx = fixture(t, { team });
     fx.bRecord(fx.received());
     assert.match(guard(fx) ?? '', /^Blocked: no Human attends this session, and this merges pull request #7, but acme\/notes does not list acme\/widgets in github\.autoMerge\.fromProjects on main/u);
     const off = gate(t, fx);
     assert.deepEqual([off.code, off.result.reason], [1, 'team']);
     assert.match(off.result.why, /does not list acme\/widgets in github\.autoMerge\.fromProjects/u);
+    assert.equal(off.result.others.some(({ why }) => why.includes('sets state.dir on main')), 'state' in team, 'its other refusal is listed');
   }
   // A base whose config lists A, while the default branch does not, grants nothing.
   const fx = fixture(t);
@@ -661,4 +662,7 @@ test('a repository lists a project run`s repository by the hash of its lower-cas
   }
   // A base that lists it by hash, while the default branch does not, grants nothing.
   assert.match(fromProjectsProblem(policies([], [hashed]), 'release', from) ?? '', /in github\.autoMerge\.fromProjects on main, by name/u);
+  // Each thing the other repository's config refuses has its own sentence, for the list of what else refuses.
+  const moved = { ...policies([]), policy: { ...teamOf({ fromProjects: [] }), state: { dir: 'state' } } };
+  assert.deepEqual([...fromProjectsProblems(moved, null, { ...from, host: 'ghe.example.com' })].map((why) => /another project stays on|does not list|sets state\.dir/u.exec(why)?.[0]), ['another project stays on', 'does not list', 'sets state.dir']);
 });

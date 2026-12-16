@@ -51,10 +51,10 @@ export function judgeHostProblem({ host, config }) {
   return null;
 }
 
-// Whether a judge may be dispatched for `head`, or would see its verdict stand: { may: true } or { why, kind?, unsigned? },
-// `kind` "signoff" when a sign-off of the Human's is owed, with `unsigned` the flows it is for. `policies` are
-// branchPolicies' answer, read from the forge; `trail()` gives the forge's review trail of the pull request; `host`
-// the host this command runs under.
+// Whether a judge may be dispatched for `head`, or would see its verdict stand: { may: true } or
+// { why, kind?, unsigned?, whys? }, `kind` "signoff" when a sign-off of the Human's is owed, with `unsigned` the flows it
+// is for and `whys` the sentence of each. `policies` are branchPolicies' answer, read from the forge;
+// `trail()` gives the forge's review trail of the pull request; `host` the host this command runs under.
 export function waiverMayRun({ project, config, state, pr, head, policies, repo, host, base, prefix, trail, run, runHost = detectHost() }) {
   if (waiverKind(state, head) !== 'round_cap') return { why: state ? notWaivable(state, head, pr) : `this machine holds no review record for #${pr}` };
   const gate = waiverGate({ project, policies, repo, host, base, prefix });
@@ -72,7 +72,7 @@ export function waiverMayRun({ project, config, state, pr, head, policies, repo,
   if (filesProblem) return { why: filesProblem };
   const owes = owedSignoffs({ state, head, trail: trail(), policies, prefix, repo, pr });
   // A sign-off the Human owes is merge trust's `signoff` half, so a caller can report it as merge trust does.
-  if (owes) return { why: owes.why, kind: 'signoff', unsigned: owes.unsigned };
+  if (owes) return { why: owes.why, kind: 'signoff', unsigned: owes.unsigned, whys: owes.whys };
   const budget = budgetProblem({ project, config, run, pr });
   if (budget) return { why: budget };
   return { may: true };

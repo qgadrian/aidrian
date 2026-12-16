@@ -8,12 +8,13 @@ import test from 'node:test';
 
 import { commands } from '../plugins/aidrian/lib/pr.mjs';
 import { computeVerdict } from '../plugins/aidrian/lib/pr-checks.mjs';
-import { headPolicyProblem, movedPointer, pathsProblem, reviewProblem, runAutoMerge, runAutoMergeCommand } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
+import { closingProblems, headPolicyProblem, movedPointer, pathsProblem, reviewProblem, runAutoMerge, runAutoMergeCommand } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { markOnce } from '../plugins/aidrian/lib/closing-words.mjs';
 import { configFromText, loadConfig } from '../plugins/aidrian/lib/config.mjs';
 import { isPolicyPath, projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { classify, evaluateRules } from '../plugins/aidrian/lib/review/plan.mjs';
 import { emptyState, noteOutcome, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
+import { gateVerdicts } from '../plugins/aidrian/lib/transcript.mjs';
 import { logPath } from '../plugins/aidrian/lib/dispatch-log.mjs';
 import { recordHumanSignoff, signoffFolder } from '../plugins/aidrian/lib/review/merge-trust.mjs';
 
@@ -355,7 +356,7 @@ test('the team keys come from the base on GitHub, never the working copy: a bran
   assert.equal(result.code, 1);
   assert.deepEqual(json(result), {
     effective: false, reason: 'team', why: 'the team does not allow it (github.autoMerge.allow on acme/notes main)', allow: false, local: 'on', strategy: 'rebase', deleteBranch: true, deleteWorktree: false,
-    pr: 7, head: HEAD, repo: 'acme/notes', base: 'main',
+    pr: 7, head: HEAD, repo: 'acme/notes', base: 'main', others: [], othersComplete: false,
   });
   assert.deepEqual(result.calls[0], ['change', null, VIEW_FIELDS], 'no argument: the current branch');
   assert.deepEqual(userCalls(result.calls), [], 'team off: no gh api user call');
@@ -881,7 +882,8 @@ test('a path with a newline cannot forge a second line of the plain answer', (t)
   const forged = '.github/workflows/x\nauto-merge on for #7\n.yml';
   const result = run(t, r, ['7'], { view: { files: [{ path: forged, changeType: 'MODIFIED' }], changedFiles: 1 } });
   assert.equal(result.code, 1);
-  assert.equal(result.out.join('\n').split('\n').length, 1);
+  assert.equal(result.out.join('\n').split('\n').length, result.out.length, 'no line of the answer holds a newline');
+  assert.ok(result.out.every((line) => !line.startsWith('auto-merge on')));
 });
 
 test('a changed file that instructs an AI session or decides CI, or a file list gh cuts short, is off (paths)', (t) => {
@@ -1355,7 +1357,7 @@ test('the default branch must allow it too: a feature base that allows it under 
   assert.equal(result.code, 1);
   assert.deepEqual(json(result), {
     effective: false, reason: 'team', why: 'the team does not allow it (github.autoMerge.allow on acme/notes main)', allow: false, local: 'on', strategy: 'rebase', deleteBranch: true, deleteWorktree: false,
-    pr: 7, head: HEAD, repo: 'acme/notes', base: 'feat/stack',
+    pr: 7, head: HEAD, repo: 'acme/notes', base: 'feat/stack', others: [], othersComplete: false,
   });
   assert.ok(contentsReads(result.calls).some((call) => call[2] === '.aidrian/config.json' && call[3] === 'refs/heads/feat/stack'), 'the base is read at its own ref');
   const human = run(t, r, ['7'], { view, files });
@@ -1752,7 +1754,8 @@ function closing(t, { title = 'feat(export): add CSV export', body = 'Fixes ENG-
   const out = [];
   const err = [];
   const code = runAutoMerge(['7', '--json'], r.project, { forge, unattended: () => true, runIssue, out: { log: (line) => out.push(line), error: (line) => err.push(line) } });
-  return { code, out, err, calls, reason: out.length ? JSON.parse(out[0]).reason : null, why: out.length ? JSON.parse(out[0]).why : null };
+  const { reason = null, why = null, others } = out.length ? JSON.parse(out[0]) : {};
+  return { code, out, err, calls, reason, why, others };
 }
 // Past closes, on to merge trust, which this trail, with no review of the bot's, does not pass.
 const passes = (result, label) => {
@@ -1810,14 +1813,19 @@ test('closes: a title, body, or commit that closes, or a title that names, anoth
     assert.match(result.why, where);
   }
   // A key in the title links that issue, with or without a closing word.
-  const titled = closing(t, { title: 'feat: export, see TAX-12' });
+  const links = [{ number: 8, repo: 'acme/notes' }, { number: 9, repo: 'acme/notes' }];
+  const titled = closing(t, { title: 'feat: export, see TAX-12 and TAX-13', body: 'Fixes ENG-8, ENG-9', trail: { closingIssues: links } });
   assert.deepEqual([titled.reason, /its title names "TAX-12", which links that issue/u.test(titled.why)], ['closes', true]);
+  // Every other issue the merge would close is a refusal of its own, each the forge links included.
+  assert.deepEqual(titled.others.filter(({ reason }) => reason !== 'trust').map(({ reason, why }) => [reason, /"(TAX-\d+|Fixes ENG-\d)"|notes#\d/u.exec(why)?.[0]]), ['"TAX-13"', '"Fixes ENG-8"', '"Fixes ENG-9"', 'notes#8', 'notes#9'].map((each) => ['closes', each]));
 });
 
 test('closes: a list longer than the gate reads is off; a cut commit list is off; a head that moved is an error, not a refusal', (t) => {
   const long = closing(t, { body: `Fixes ${Array(50).fill('ENG-1').join(', ')}, ENG-9` });
   assert.deepEqual([long.reason, /lists more than 50 references after a closing word/u.test(long.why)], ['closes', true]);
-  assert.match(closing(t, { commits: 300 }).why, /gh listed 1 of its 300 commits, and GitHub lists at most 250/u);
+  const cut = closing(t, { commits: 300, body: 'Fixes ENG-9' });
+  assert.match(cut.why, /gh listed 1 of its 300 commits, and GitHub lists at most 250/u);
+  assert.match(cut.others[0].why, /its body says "Fixes ENG-9"/u, 'and what the gate did read is listed');
   const moved = closing(t, { pullHead: OLD });
   assert.equal(moved.code, 3, 'the stop command waits on an error');
   assert.match(moved.err.join('\n'), /the head of #7 moved from abcdef1 to 1234567 while the gate read its commits/u);
@@ -1825,6 +1833,15 @@ test('closes: a list longer than the gate reads is off; a cut commit list is off
   assert.equal(down.code, 3);
   assert.match(down.err.join('\n'), /could not read the review trail of #7 with gh \(HTTP 502\)/u);
   assert.match(closing(t, { trail: { title: null } }).why, /the forge gave no title or body for #7/u);
+  // What the forge did give is judged after it: the title or the body, whichever is there, and the links of a list cut short.
+  const partly = (trail, commits = []) => closingProblems({ pull: () => ({ head: { sha: HEAD }, commits: commits.length && 300 }), changeCommits: () => commits }, { repo: 'acme/notes', host: 'github.com', number: 7, head: HEAD }, TEAM_KEYS, () => ({ head: HEAD, title: 'see TAX-12', body: 'Fixes ENG-9', closingIssues: [], closingIssuesComplete: true, ...trail }))
+    .map((why) => /listed 2 of its 300|with no message|no title or body|names "TAX-12"|says "Fixes ENG-9"|gave only part|notes#8/u.exec(why)?.[0]);
+  assert.deepEqual(partly({ title: undefined }), ['no title or body', 'says "Fixes ENG-9"']);
+  assert.deepEqual(partly({ body: undefined }), ['no title or body', 'names "TAX-12"']);
+  assert.deepEqual(partly({ body: null, closingIssues: [{ number: 8, repo: 'acme/notes' }], closingIssuesComplete: false }), ['names "TAX-12"', 'gave only part', 'notes#8']);
+  assert.deepEqual(partly({ title: '', body: '', closingIssues: null }), ['gave only part']);
+  // A commit with no message is named beside a list cut short.
+  assert.deepEqual(partly({ title: '', body: '' }, [{}, { commit: { message: 'Fixes ENG-9' } }]), ['listed 2 of its 300', 'with no message', 'says "Fixes ENG-9"']);
 });
 
 test('closes: an issue the forge links to close at the merge, by hand in the sidebar included, other than the run\'s own, or a cut list of them, is off (closes) (#448)', (t) => {
@@ -2010,7 +2027,7 @@ test('auto-merge refuses round_limit unless every part of the waiver holds: the 
     ['the bot has not passed the head', { card: null }, (r) => r.record(capped()), /a verdict never stands in for the review bot, and chatgpt-codex-connector\[bot\] has not passed head abcdef1/u],
     ['the bot passed another head', { card: OLD }, (r) => r.record(capped()), /has not passed head abcdef1/u],
     ['a high finding open', {}, (r) => r.record(capped(HEAD, {}, { items: [{ id: 'R1-1', severity: 'high', stage: 'local', reviewer: 'self', pass: 'self:0' }], counted: 1 })), /finding R1-1 is high, above medium/u],
-    ['a violated invariant behind the cap', {}, (r) => r.record(capped(HEAD, {}, { flows: ['payments'] })), /flow payments has an invariant violated, unverified, or unsigned/u],
+    ['a violated invariant behind the cap', {}, (r) => r.record(capped(HEAD, {}, { flows: ['payments', 'search'] })), /flow payments has an invariant violated, unverified, or unsigned/u],
     ['a host that does not confirm a judge', { runHost: { name: 'codex', capabilities: {} } }, (r) => r.record(capped()), /this host \(codex\) does not confirm a judge's dispatch/u],
     ['a refuse after the waive', {}, (r) => r.record((state) => (capped()(state), state.waivers.push({ ...state.waivers[0], verdict: 'refuse', at: '2026-11-03T14:50:00.000Z' }))), /no judge's `waive` verdict stands for head abcdef1/u],
     ['a verdict naming no judge', {}, (r) => r.record(capped(HEAD, { judge_id: undefined, session: undefined })), /the verdict names no judge agent and session/u],
@@ -2024,6 +2041,8 @@ test('auto-merge refuses round_limit unless every part of the waiver holds: the 
     const off = waived(t, r, options);
     assert.deepEqual([off.code, off.result.reason, off.result.waived], [1, 'review', undefined], name);
     assert.match(off.result.why, pattern, name);
+    // A cause of the cap past the one named is listed, and the round cap itself never twice.
+    assert.deepEqual(off.result.others.map(({ why }) => /verdict lets it merge: flow (\w+)/u.exec(why)?.[1]), name === 'a violated invariant behind the cap' ? ['search'] : [], name);
   }
   // This machine's switch off: the verdict counts for nothing, whatever the team says.
   const local = waiverRepo(t, { github: { autoMerge: 'on' } });
@@ -2112,6 +2131,11 @@ test('a waived round cap still meets the closing-word check, first, and an owed 
   // With another issue closed too, closes comes first, as it comes before merge trust on any merge.
   const both = waived(t, r, { unattended: true, closing: { context, body: 'Fixes OTHER-9' } });
   assert.deepEqual([both.code, both.result.reason, both.result.flow], [1, 'closes', undefined]);
+  // A record that names no flows for the head owes the same, and is listed after closes as well.
+  r.record((state) => (capped()(state), delete state.signoffable));
+  const untold = waived(t, r, { unattended: true, closing: { context, body: 'Fixes OTHER-9' } });
+  assert.equal(untold.result.reason, 'closes');
+  assert.match(untold.result.others.find(({ reason }) => reason === 'trust')?.why ?? '', /^the record names no flows the Human signs off on this head/u);
 });
 
 test('auto-merge reads the session\'s mark once, and the waiver\'s run budget comes from that read', (t) => {
@@ -2130,4 +2154,191 @@ test('auto-merge reads the session\'s mark once, and the waiver\'s run budget co
   const read = markOnce('no-such-session', { home });
   assert.deepEqual(read(), { mark: null });
   assert.equal(read(), read(), 'the same read');
+});
+
+// ---- what else refuses, and what the config let through (issue #783)
+const MORE = 'other refusals known so far, which may not be all: ';
+const guardedWhy = (file) => `it changes ${JSON.stringify(file)}, which instructs AI sessions, or decides CI's verdict or auto-merge`;
+const modified = (...files) => ({ files: files.map((each) => ({ path: each, changeType: 'MODIFIED' })), changedFiles: files.length });
+const NO_RECORD = 'this machine holds no review record for it: run `aidrian pr review`';
+const NOT_OPTED_IN = 'this machine has not opted in (github.autoMerge in .aidrian.local.json)';
+
+test('a refusal keeps its first line, and lists every other one known with no further forge read, each refused path among them', (t) => {
+  const r = repo(t, { local: 'off' });
+  const view = { ...modified('AGENTS.md', 'src/app.js', '.github/workflows/ci.yml', 'CLAUDE.md'), latestReviews: ['bob', 'eve'].map((login) => ({ state: 'CHANGES_REQUESTED', author: { login } })) };
+  const plain = run(t, r, ['7'], { view });
+  assert.equal(plain.code, 1);
+  assert.deepEqual(plain.out, [
+    `auto-merge off for #7: ${guardedWhy('AGENTS.md')}`,
+    `${MORE}6`,
+    `- paths: ${guardedWhy('.github/workflows/ci.yml')}`,
+    `- paths: ${guardedWhy('CLAUDE.md')}`,
+    `- local: ${NOT_OPTED_IN}`,
+    '- review: bob requested changes',
+    '- review: eve requested changes',
+    `- review: ${NO_RECORD}`,
+  ]);
+  assert.deepEqual(plain.calls.map(([name]) => name), ['change', 'repository', 'contents', 'contents', 'contents'], 'the reads the first refusal took, and no other');
+  const asJson = json(run(t, r, ['7', '--json'], { view }));
+  assert.deepEqual([asJson.reason, asJson.why, asJson.othersComplete], ['paths', guardedWhy('AGENTS.md'), false]);
+  assert.deepEqual(asJson.others.map(({ reason }) => reason), ['paths', 'paths', 'local', 'review', 'review', 'review']);
+  // Both forms are one verdict, of one path, to the Stop hook's reader.
+  for (const output of [plain.out.join('\n'), JSON.stringify(asJson)]) assert.deepEqual(gateVerdicts(output), [{ pr: 7, path: 'AGENTS.md' }]);
+
+  // With the team off nothing after it was judged, and no list read: what the view and this checkout say is still known, a
+  // rename by its new path alone, and a view that holds more files than it counts, which no read would settle.
+  const off = run(t, r, ['7', '--json'], {
+    files: { 'acme/notes@main:.aidrian/config.json': configText({ ...TEAM, allow: false }, { ...CHECKS, requiredChecks: [] }) },
+    view: { files: [{ path: 'SKILL.md', changeType: 'RENAMED' }, { path: 'b.js', changeType: 'RENAMED' }], changedFiles: 1 },
+  });
+  assert.deepEqual([off.code, json(off).reason, off.calls.some(([name]) => name === 'changeFiles')], [1, 'team', false]);
+  const [none, differ, ...rest] = json(off).others;
+  assert.match(none.why, /^the default branch names no required checks/u);
+  assert.match(differ.why, /^the working copy's github\.requiredChecks differ from acme\/notes main/u);
+  const listing = { reason: 'paths', why: 'gh listed 2 of its 1 changed files' };
+  assert.deepEqual([none.reason, differ.reason, rest], ['checks', 'checks', [listing, { reason: 'paths', why: guardedWhy('SKILL.md') }, { reason: 'local', why: NOT_OPTED_IN }, { reason: 'review', why: NO_RECORD }]]);
+
+  // Nothing else known: the answer still says that there may be more.
+  const on = repo(t);
+  on.record((state) => finished(state));
+  assert.deepEqual(run(t, on, ['7'], { user: 'bob' }).out, ['auto-merge off for #7: it is adrian\'s pull request, not bob\'s', `${MORE}none`]);
+  // A pull request of another repository than the one an unattended session works in is judged by nothing of this checkout.
+  const out = [];
+  const { forge } = fakeForge({ files: { 'acme/other@main:.aidrian/config.json': configText({ ...TEAM, allow: false }) }, view: { ...view, url: 'https://github.com/acme/other/pull/7' } });
+  assert.equal(runAutoMerge(['7', '--json'], r.project, { forge, held: () => ({ root: r.dir }), source: () => null, out: { log: (line) => out.push(line) } }), 1);
+  const stray = JSON.parse(out[0]);
+  assert.match(stray.why, /acme\/notes/u);
+  assert.deepEqual(stray.others, [{ reason: 'team', why: 'the team does not allow it (github.autoMerge.allow on acme/other main)' }]);
+});
+
+test('a refusal that only a further forge read could settle is never listed as known', (t) => {
+  const r = waiverRepo(t);
+  const others = (edit, { why = guardedWhy('AGENTS.md'), ...options } = {}) => {
+    r.record(edit);
+    const result = run(t, r, ['7', '--json'], { view: modified('AGENTS.md'), ...options });
+    assert.equal(json(result).why, why);
+    assert.ok(!result.calls.some(([name]) => ['pull', 'tree', 'viewer'].includes(name)), 'no read for the list');
+    return json(result).others.map((each) => each.why);
+  };
+  // A review at the round cap: a judge's verdict may lift it only where the team allows that.
+  const config = (waiver) => ({ files: { 'acme/notes@main:.aidrian/config.json': waiverConfig(waiver) } });
+  assert.deepEqual(others(capped(), config({ allow: true })), []);
+  assert.deepEqual(others(capped(), config({ allow: false })), ['the review of head abcdef1 is `round_limit`']);
+  // Once the first line says it, with the team's refusal, it is not said again.
+  r.record(capped());
+  const cap = json(run(t, r, ['7', '--json'], config({ allow: false })));
+  assert.deepEqual([/^the review of head abcdef1 is `round_limit`, and no judge's verdict .* the team does not allow it/u.test(cap.why), cap.others], [true, []]);
+  // What stopped it there may keep any verdict from standing: each flow, pass, and finding that does is listed.
+  const held = capped(HEAD, {}, { flows: ['pay'], unsigned: ['search'], unrun: ['agent:ux'], counted: 2, items: ['R1-1', 'R1-3'].map((id) => ({ id, severity: 'high', stage: 'local' })) });
+  assert.deepEqual(others(held, config({ allow: true })).map((why) => why.replace(/^the review of head abcdef1 is `round_limit`, and no judge's verdict lets it merge: (\w+ \S+) .*$/u, '$1')), ['flow pay', 'flow search', 'pass agent:ux', 'finding R1-1', 'finding R1-3']);
+  // A finding a line of the body accepted: only the body at the head says whether it still names a low one. Each above low,
+  // and each an accepted residual waived, waits for the Human whatever the body says.
+  const accepted = (id, severity) => ({ id, title: `The ${id} one`, file: 'src/app.js', severity, likelihood: 'routine', affects: 'operators', cost: 'bounded', disposition: 'fix_now', state: 'accepted', accepted_by: 'residual' });
+  const waiver = (title) => ({ title, file: 'src/app.js', severity: 'medium', settled_severity: 'medium', already_ruled: title, from: 'residual', residual: `${title}: why` });
+  assert.deepEqual(others((state) => {
+    finished(state, OLD);
+    state.passes = { 'agent:ux': { head: OLD, itemized: true, open: 0, list: [accepted('R1-2', 'low'), accepted('R1-4', 'medium'), accepted('R1-5', 'medium')], carried: [waiver('First'), waiver('Second'), { ...waiver('First'), ended: true }] } };
+  }), [
+    'the last review covered 1234567, not head abcdef1',
+    ...['R1-4, a fix_now finding of medium', 'R1-5, a fix_now finding of medium'].map((each) => `a residual line of the body accepted finding ${each} severity, so the merge waits for the Human`),
+    ...['First', 'Second'].map((each) => `the accepted residual "${each}: why" waived a finding above low severity, so the merge waits for the Human`),
+  ]);
+  // A `none_needed` review is judged by the whole file list, which a team refusal never read.
+  const team = { files: { 'acme/notes@main:.aidrian/config.json': configText({ ...TEAM, allow: false }) }, why: 'the team does not allow it (github.autoMerge.allow on acme/notes main)', view: modified('docs/a.md') };
+  assert.deepEqual(others((state) => noneNeeded(state), team), []);
+  // More files than any read can judge is known from the count alone.
+  assert.deepEqual(others((state) => finished(state, OLD), { ...team, view: { ...team.view, changedFiles: 301 } }).map((why) => why.slice(0, 24)), ['it changes 301 files, mo', 'the last review covered ']);
+  // What the record alone refuses needs no file list.
+  assert.deepEqual(others((state) => noneNeeded(state, OLD), team), ['the last review covered 1234567, not head abcdef1']);
+  const owing = (head) => (state) => (noneNeeded(state, head), state.pending.push({ kind: 'request', head: HEAD, at: CAP_AT, by: 'the Human' }));
+  assert.deepEqual(others(owing(HEAD), team), ['1 review entry is still owed']);
+  assert.deepEqual(others(owing(OLD), team), ['1 review entry is still owed', 'the last review covered 1234567, not head abcdef1']);
+  assert.deepEqual(others((state) => noneNeeded(state, HEAD, undefined, 'single'), team), ['the review of head abcdef1 is `none_needed`, and its plan\'s depth is not `none`, so the merge waits for the Human']);
+  // Nor does the list read the head's tree, which says whether each file of such a review is a regular file: it names each
+  // file that review does not cover by its path alone.
+  const switchedOff = repo(t, { local: 'off' });
+  switchedOff.record((state) => noneNeeded(state));
+  const modes = run(t, switchedOff, ['7', '--json'], listed(changing('README.md', 'src/a.js', 'src/b.js')));
+  assert.deepEqual([json(modes).reason, json(modes).others.map(({ why }) => /it changes "([^"]+)"/u.exec(why)?.[1]), modes.calls.some(([name]) => name === 'tree')], ['local', ['src/a.js', 'src/b.js'], false]);
+  // An outsider's comment is named before a review already judged: the list then holds that answer, with no second read.
+  const mallory = { comments: { issues: [{ user: { login: 'mallory' }, author_association: 'NONE' }], reviews: ['mallory', 'trent'].map((login) => ({ user: { login }, author_association: 'NONE' })) } };
+  const trent = 'trent commented, and is no member of the repository';
+  r.record((state) => noneNeeded(state));
+  const judged = run(t, r, ['7', '--json'], listed(changing('README.md'), { ...mallory, modes: { 'README.md': '120000' } }));
+  assert.equal(json(judged).reason, 'outsider');
+  assert.deepEqual(json(judged).others.map((each) => each.why.replace(/^.*(?="README)/u, '')), [trent, '"README.md", a symbolic link at the head, which a server or site builder may follow, so the merge waits for the Human']);
+  assert.equal(judged.calls.filter(([name]) => name === 'tree').length, 1);
+  // One at the round cap stays out: the gate asks no judge's verdict on a pull request an outsider commented on.
+  r.record(capped());
+  assert.deepEqual(json(run(t, r, ['7', '--json'], { ...mallory, ...config({ allow: true }) })).others, [{ reason: 'outsider', why: trent }]);
+});
+
+test('the gate names the guarded paths only the config let through, on a pass and a refusal, and no path it refuses', (t) => {
+  const r = repo(t);
+  r.record((state) => finished(state));
+  const both = branches(LIFTED, LIFTED);
+  const line = (...files) => `guarded paths the config let through (github.autoMerge.includeGuardedPaths): ${files.map((each) => JSON.stringify(each)).join(', ')}`;
+  const changed = ['src/app.js', 'AGENTS.md', '.github/workflows/ci.yml'];
+  const pass = run(t, r, ['7'], onStack(both, ...changed));
+  assert.deepEqual([pass.code, pass.out], [0, ['auto-merge allowed for #7 at abcdef1, this check merges nothing: squash, delete the branch, keep the worktree', line('AGENTS.md', '.github/workflows/ci.yml')]]);
+  const asJson = json(run(t, r, ['7', '--json'], onStack(both, ...changed)));
+  assert.deepEqual([asJson.guardedPathsLetThrough, 'others' in asJson], [['AGENTS.md', '.github/workflows/ci.yml'], false]);
+  assert.deepEqual(runCommand(t, r, ['7'], { ...OPEN, merged: true, state: 'closed', mergedAt: 'now' }, onStack(both, 'AGENTS.md')).out.slice(1), [line('AGENTS.md')], 'and once merged');
+  assert.equal(run(t, r, ['7'], onStack(both, 'src/app.js')).out.length, 1, 'none changed: the one line of before');
+  // A refused policy file is never named as let through, beside a guarded path that is.
+  const refused = json(run(t, r, ['7', '--json'], onStack(both, 'AGENTS.md', '.aidrian/config.json', '.aidrian.json')));
+  assert.deepEqual([refused.others.map(({ why }) => /"([^"]+)"/u.exec(why)?.[1]), refused.guardedPathsLetThrough], [['.aidrian.json'], ['AGENTS.md']]);
+  const unknown = json(run(t, r, ['7', '--json'], onStack(both, 'AGENTS.md', { path: 'CLAUDE.md', changeType: 'SWAPPED' })));
+  assert.deepEqual([unknown.reason, unknown.guardedPathsLetThrough], ['paths', ['AGENTS.md']], 'a guarded path refused for its change type');
+  // A path is named only from a whole list, each rename of it by both paths: one nothing read may hide a refused one.
+  const hidden = { ...onStack(both, { path: 'AGENTS.md', changeType: 'RENAMED' }, 'CLAUDE.md') };
+  const rest = (from) => ({ restFiles: [{ filename: 'AGENTS.md', status: 'renamed', previous_filename: from }, { filename: 'CLAUDE.md', status: 'modified' }] });
+  const through = (options) => {
+    const result = json(run(t, r, ['7', '--json'], { ...hidden, ...options }));
+    return [result.reason, result.guardedPathsLetThrough];
+  };
+  assert.deepEqual(through(rest('docs/a.md')), [null, ['AGENTS.md', 'CLAUDE.md']]);
+  assert.deepEqual(through(rest(undefined)), ['paths', undefined], 'no old path');
+  assert.deepEqual(through({ files: branches(LIFTED, { ...LIFTED, allow: false }) }), ['team', undefined], 'a rename the gate never read');
+  // includePolicyFiles lets one through only once the head's own config passed.
+  const policies = { ...LIFTED, includePolicyFiles: true };
+  const open = { ...branches(policies, policies), [`acme/notes@${HEAD}:.aidrian/config.json`]: configText(policies) };
+  const lifted = (options = {}) => json(run(t, r, ['7', '--json'], { ...onStack(open, 'AGENTS.md', '.aidrian/config.json'), ...options }));
+  const [passed, behind] = [lifted(), lifted({ compare: { behind_by: 1 } })];
+  assert.deepEqual([passed.reason, passed.guardedPathsLetThrough], [null, ['AGENTS.md', '.aidrian/config.json']]);
+  assert.deepEqual([behind.reason, behind.guardedPathsLetThrough], ['paths', ['AGENTS.md']]);
+  // With the lift on, knowledge the gate cannot read refuses nothing, and names no plain file as guarded.
+  const broken = { ...both, 'acme/notes@main:.aidrian/knowledge': ['x.json'], 'acme/notes@main:.aidrian/knowledge/x.json': '{' };
+  assert.deepEqual(json(run(t, r, ['7', '--json'], onStack(broken, 'src/app.js', 'AGENTS.md'))).guardedPathsLetThrough, ['AGENTS.md']);
+});
+
+test('in a session no Human attends, a refusal lists the sign-offs still owed, and what the review trail it read says', (t) => {
+  const r = waiverRepo(t);
+  r.record((state) => finished(state));
+  const flows = { payments: { files: ['src/pay/**'], signoff: 'human', invariants: [{ id: 'p1', text: 'a payment is never charged twice' }] } };
+  const paid = JSON.stringify({ ...JSON.parse(waiverConfig()), review: { flows } });
+  const judged = (options) => waived(t, r, { unattended: true, config: paid, view: modified('src/pay/a.js'), ...options }).result;
+  const owing = (options) => {
+    const { reason, trust, others } = judged(options);
+    return [reason, trust ?? null, others.map((each) => `${each.reason}: ${/flow (payments) needs the Human's sign-off|merge (queue)/u.exec(each.why)?.slice(1).find(Boolean) ?? 'bot'}`)];
+  };
+  assert.deepEqual(owing({ view: modified('src/pay/a.js', 'AGENTS.md') }), ['paths', null, ['trust: payments']], 'no trail read yet');
+  assert.deepEqual(owing({ card: OLD }), ['trust', 'bot', ['trust: payments']]);
+  assert.deepEqual(owing({ trail: { mergeQueue: true, base: 'release' } }), ['team', null, ['team: queue', 'trust: payments']]);
+  assert.deepEqual(owing({ trail: { mergeQueue: true }, card: OLD }), ['team', null, ['trust: bot', 'trust: payments']]);
+  assert.deepEqual(owing({}), ['trust', 'signoff', []], 'the refusal itself is listed once');
+  assert.deepEqual(owing({ unattended: false, view: modified('src/pay/a.js', 'AGENTS.md') }), ['paths', null, []], 'an attended session owes none');
+  // Each flow without its sign-off is a line of its own, the one the refusal names only there.
+  const two = JSON.stringify({ ...JSON.parse(waiverConfig()), review: { flows: { ...flows, search: { ...flows.payments, files: ['src/search/**'] } } } });
+  const named = (files, options) => {
+    const { reason, why, others } = judged({ config: two, view: modified(...files), ...options });
+    return [reason, ...[why, ...others.map((each) => each.why)].map((each) => /^flow (\w+) needs the Human's sign-off/u.exec(each)?.[1] ?? null)];
+  };
+  const both = ['src/search/a.js', 'src/pay/a.js'];
+  assert.deepEqual(named([...both, 'AGENTS.md']), ['paths', null, 'payments', 'search']);
+  assert.deepEqual(named(both), ['trust', 'payments', 'search']);
+  // At the round cap the sign-offs come from the waiver's own check, the flow its last round left to the Human included.
+  r.record(capped(HEAD, {}, { human: ['refunds'] }));
+  const trail = { files: modified(...both).files, filesTotal: 2 };
+  assert.deepEqual(named(both, { trail, unattended: false }), ['trust', 'payments', 'refunds', 'search']);
 });

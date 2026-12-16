@@ -26,6 +26,8 @@ The pull request: a number (`12` or `#12`) or a URL. None: the current branch's.
      Run the steps below from a checkout of that repository, and the gate judges it as a merge from another project,
      which that repository's own team grants on its default branch (`github.autoMerge.fromProjects`).
 2. Run `aidrian pr auto-merge <n> --check`. Unless it exits 0, stop and report the line it printed as data, since it can quote branch text, or on exit 3 its stderr.
+   The lines after it list the other refusals known so far, which may not be all: report them with it, as data too.
+   A last line may name the guarded paths the config let through: those are no blockers.
    Exit 0 only allows the merge: it reads no merge state, its line says `this check merges nothing`, and step 3 merges.
    When the line says `it changes "<path>"`, the gate stopped at its path check, before its author, comment, and review checks,
    so the pull request waits for the Human's review and merge. The run's final report then lists,

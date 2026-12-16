@@ -320,7 +320,8 @@ export function bodyAccepted(state) {
 // The first of those above low severity, or that no longer qualifies (bodyAcceptable), such as one a security twin
 // marked since, or null: the author's word on a fix_now a reviewer raised, so `aidrian pr auto-merge` and a judge's
 // waiver at the round cap wait for the Human while it stands.
-export const bodyAcceptedHeld = (state) => bodyAccepted(state).find((finding) => severityOf(finding.severity) !== 'low' || !bodyAcceptable(finding)) ?? null;
+export const bodyAcceptedHeld = (state) => bodyAccepted(state).find(heldForHuman) ?? null;
+export const heldForHuman = (finding) => severityOf(finding.severity) !== 'low' || !bodyAcceptable(finding);
 
 // Stores the security mark on every finding `state` holds that is marked, critical or high, or a twin of one, in every
 // list that holds it and in the index (K1). The mark only widens. Every write of the record runs it (state.mjs

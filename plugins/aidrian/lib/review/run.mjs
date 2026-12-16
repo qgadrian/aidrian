@@ -38,7 +38,7 @@ import { withGitFacts, withoutGitFacts } from '../git.mjs';
 import { sessionIdentity } from '../hosts/index.mjs';
 import { repoFlag, repoName } from '../remotes.mjs';
 import { isAncestor } from './diff.mjs';
-import { blocks, isFindingId, LATE_ACCEPTED, recordingId, TABLE_ACCEPTED } from './findings.mjs';
+import { blocks, isFindingId, LATE_ACCEPTED, ratingOf, recordingId, TABLE_ACCEPTED } from './findings.mjs';
 import { isPrivate, residualRows } from './publish.mjs';
 import { mergeDeletes, removedPosts } from './delete.mjs';
 import { engineLists, postInline } from './inline.mjs';
@@ -135,13 +135,17 @@ function noteFindings({ state, head }, extra) {
   if (passes.some((each) => each.floor === true)) round.floor = true;
   else delete round.floor;
   round.findings = itemized.length === passes.length
-    ? [...merged.map((each) => ({
-      ...(isFindingId(each.id) ? { id: each.id, mint: each.mint, ...(Array.isArray(each.aliases) && each.aliases.length ? { aliases: each.aliases } : {}) } : {}),
-      title: each.title ?? null, file: each.file ?? null, line: Number.isInteger(each.line) ? each.line : null, severity: each.severity ?? null,
-      ...(each.security === true ? { security: true } : {}), pass: each.sources?.[0] ?? null,
-    })), ...violated].slice(0, 50)
+    ? [...merged.map(roundEntry), ...violated].slice(0, 50)
     : null;
 }
+
+// One open finding as a round keeps it: its id, place, severity, and the reviewer's rating (findings.mjs ratingOf), so
+// a residual line that names it from the round alone is weighed on the same axes as its listing (settled.mjs raisedOf).
+export const roundEntry = (each) => ({
+  ...(isFindingId(each.id) ? { id: each.id, mint: each.mint, ...(Array.isArray(each.aliases) && each.aliases.length ? { aliases: each.aliases } : {}) } : {}),
+  title: each.title ?? null, file: each.file ?? null, line: Number.isInteger(each.line) ? each.line : null, severity: each.severity ?? null, ...ratingOf(each),
+  ...(each.security === true ? { security: true } : {}), pass: each.sources?.[0] ?? null,
+});
 
 // The most open findings a cause keeps one by one.
 const CAUSE_ITEMS = 50;

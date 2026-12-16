@@ -1283,7 +1283,8 @@ in any round, with `cost` `bounded` when it is left out:
 
 - `accepted_residual`: the finding is recorded `accepted`, with that disposition and `accepted_by: "table"`. It blocks
   nothing, and `residuals` lists it as it lists a late-round one, so the session writes it into the body's Accepted
-  residuals. A repeat on a later head settles against it as a prior finding does ([Reviewers](#reviewers)).
+  residuals. A repeat on a later head settles against it as a prior finding does ([Reviewers](#reviewers)), but only
+  on the repeat's own rating: below.
 - `acceptable_as_is`: recorded the same way, with no row in `residuals`, since it needs no body line. Today's table
   gives it to no finding that carries both axes.
 - Any other, `fix_now` or `drop_unless_cited`: the finding blocks, as one with no axes does.
@@ -1295,6 +1296,14 @@ axes it carries. A security mark a twin brings later makes an accepted finding b
 the pass's `open` count follows, and its index entry opens. A finding without both axes keeps the rules above: a late
 low is a residual, and everything else blocks. The late-round rule comes first, so a late low is `accepted_by:
 "late-round"` whatever its axes. A reviewer's printed `state`, `disposition`, or `accepted_by` is never read.
+
+A repeat that carries `likelihood` and `affects` counts as ruled, whatever settled finding it names, only when its own
+current rating would let the step accept it in this round, by the same guardrail and on the same pass. A repeat now rated
+so the table says to fix it, now marked `security`, or on a pass the plan holds to the security reviewer stays a new
+finding, named in the pass's `dropped` notes, and blocks. A repeat without them keeps the rules of
+[Reviewers](#reviewers). The rating travels with the finding wherever the record copies it: its ruling, a round's entry,
+and a kept ruling a residual line may name. So a finding whose rating says to fix it anchors no residual line from a
+round entry or a ruling either, after its listing is gone.
 
 So a medium that needs a coincidence of rare conditions no longer holds a pull request open until the round cap, while a
 medium that is routine for users still does: that is the table's answer, and the reviewer's own axes, never the

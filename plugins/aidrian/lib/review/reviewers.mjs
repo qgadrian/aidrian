@@ -373,8 +373,9 @@ const lastLine = (text) => text.trim().split('\n').filter(Boolean).at(-1) ?? '';
 // Runs one exec reviewer on one pass: resolves to { status: 'done', findings, ruled, carried, verdicts, dropped } or
 // { status: 'failed' | 'quota' | 'timed_out', reason }, `carried` the carried rulings the input offered (offeredCarried).
 // A project's command builds its own prompt, so its input carries unreleasedBrief's text as `brief`.
-// `env` must already be clean (run.mjs isolates it).
-export async function runExec(reviewer, input, { root, env, spawnImpl = spawn }) {
+// `env` must already be clean (run.mjs isolates it). `stands` says whether a repeat of a settled finding may count as
+// ruled on its own rating (splitRuled); the review step passes findings.mjs repeatStands for its round and pass.
+export async function runExec(reviewer, input, { root, env, spawnImpl = spawn, stands }) {
   const timeoutSec = reviewer.timeoutSec ?? 600;
   const brief = unreleasedBrief(input);
   const result = reviewer.builtIn === 'codex'
@@ -383,7 +384,7 @@ export async function runExec(reviewer, input, { root, env, spawnImpl = spawn })
   if (result.status !== 'done') return result;
   const clean = cleanOutput(result.raw);
   if (!clean.valid) return { status: 'failed', reason: clean.dropped[0] };
-  const split = splitRuled(clean.findings, settledEntries(input));
+  const split = splitRuled(clean.findings, settledEntries(input), stands);
   return { status: 'done', findings: split.findings, ruled: split.ruled, carried: offeredCarried(input), verdicts: clean.verdicts, contracts: clean.contracts, cross_notes: clean.cross_notes, dropped: [...clean.dropped, ...split.notes] };
 }
 

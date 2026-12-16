@@ -10,7 +10,7 @@
 import { isObject } from '../fs.mjs';
 import { residualItems } from '../decisions.mjs';
 import { LIST_ITEM } from '../markdown-sections.mjs';
-import { ACCEPTABLE_DISPOSITIONS, axesAllow, blocks, BODY_ACCEPTED, bodyAcceptable, FINDING_STATES, isFindingId, noHigher, PRIOR_CAP, RESIDUAL_CAP, settledMatch, severityOf } from './findings.mjs';
+import { ACCEPTABLE_DISPOSITIONS, axesAllow, blocks, BODY_ACCEPTED, bodyAcceptable, FINDING_STATES, isFindingId, noHigher, PRIOR_CAP, ratingOf, RESIDUAL_CAP, settledMatch, severityOf } from './findings.mjs';
 // A call-time cycle (state.mjs imports ruledLines): neither module reads the other's bindings while it loads.
 import { clip } from './state.mjs';
 
@@ -116,18 +116,25 @@ export function settledBrief(settled) {
 // as `settled_severity`, the cap a carried ruling keeps (recordSettled), the pass that accepted it as `settled_by` when
 // known, and the entry's `accepted_by`, never one on the finding: a printed value reaches no record. A ruling on a residual that names a raised finding has `from` residual, repeats that finding's title
 // whichever name the reviewer copied, and keeps the residual's text as `residual`. A value that names nothing settled,
-// or fails the file or severity test, cannot wave a finding through: it stays new, noted.
-export function splitRuled(findings, settled) {
+// or fails the file or severity test, cannot wave a finding through: it stays new, noted. So does one `stands` refuses on
+// its own current rating (findings.mjs repeatStands, which the review step passes): a repeat rated so the table says to
+// fix it, or marked security, is judged as the new finding it is. A ruling keeps the repeat's rating (ratingOf).
+export function splitRuled(findings, settled, stands = () => true) {
   const out = { findings: [], ruled: [], notes: [] };
   for (const { already_ruled: raw, ...finding } of findings) {
     const { entry, note } = settledMatch(finding, raw, settled);
+    if (entry && !stands(finding)) {
+      out.notes.push(`finding "${finding.title}" names a settled finding, but its own rating does not let it stand: kept as a new finding`);
+      out.findings.push(finding);
+      continue;
+    }
     if (entry) {
       const { title, file, line, severity, security } = finding;
       const capped = 'file' in entry;
       const from = capped && !entry.residual ? 'prior' : 'residual';
       out.ruled.push({
         // The reviewer's security flag stays with the repeat, so recordFindings marks it whatever settled it.
-        title, file, line, severity, ...(security === true ? { security: true } : {}), already_ruled: entry.raised ?? entry.title, from,
+        title, file, line, severity, ...ratingOf(finding), ...(security === true ? { security: true } : {}), already_ruled: entry.raised ?? entry.title, from,
         ...(capped ? { settled_severity: entry.severity } : {}), ...(entry.settled_by ? { settled_by: entry.settled_by } : {}), ...(entry.accepted_by ? { accepted_by: entry.accepted_by } : {}), ...(entry.residual ? { residual: entry.residual } : {}),
       });
       continue;
@@ -386,7 +393,7 @@ export function raisedOf(state, listed = listedOf(state)) {
   const present = new Set(findings.map(where));
   const kept = Object.values(state?.passes ?? {}).flatMap(rulingsOf)
     .filter((each) => isObject(each) && (trim(each.residual) || each.from === 'prior'))
-    .map(({ already_ruled: title, file, line, severity, settled_severity: cap }) => ({ title, file, line, severity: severityOf(cap) ?? severity }))
+    .map((each) => ({ title: each.already_ruled, file: each.file, line: each.line, severity: severityOf(each.settled_severity) ?? each.severity, ...ratingOf(each) }))
     .filter((each) => !present.has(where(each)));
   const shadowed = new Set([...present, ...kept.map(where)]);
   const rounds = (Array.isArray(state?.rounds) ? state.rounds : []).flatMap((round) => (Array.isArray(round?.findings) ? round.findings : []))

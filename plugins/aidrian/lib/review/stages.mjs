@@ -7,7 +7,7 @@ import { ANSWERED, keepsRecordedCap } from '../pr-await-review.mjs';
 import { sameCommit } from './state.mjs';
 import { computeVerdict } from '../pr-checks.mjs';
 import { isClean, resolve } from './diff.mjs';
-import { blocks, execReading, recordFindings, rereadAt } from './findings.mjs';
+import { blocks, execReading, recordFindings, repeatStands, rereadAt } from './findings.mjs';
 import { withEndedWaivers } from './settled.mjs';
 import { CUTTABLE, dedupe } from './split.mjs';
 import { approveLine } from './approvals.mjs';
@@ -207,7 +207,10 @@ export async function runStages(s) {
         const run = (tree) => Promise.all(execs.map((pass) => {
           const reviewer = map[pass.reviewer];
           const started = Date.now();
-          return exec(reviewer, passInput(s, pass, stage), { root: reviewer.builtIn ? root : tree, env: cleanEnv }).then((outcome) => [pass, outcome, Math.round((Date.now() - started) / 1000)]);
+          // A repeat of a settled finding counts as ruled only when its own rating would let the step accept it now.
+          const securityPass = state.planNote?.passes?.[pass.id]?.security === true;
+          const stands = (finding) => repeatStands(finding, { round: state.rounds.length, table: dispositionTable, securityPass });
+          return exec(reviewer, passInput(s, pass, stage), { root: reviewer.builtIn ? root : tree, env: cleanEnv, stands }).then((outcome) => [pass, outcome, Math.round((Date.now() - started) / 1000)]);
         }));
         const outcomes = execs.some((pass) => !map[pass.reviewer].builtIn) ? await inBaseWorktree(root, baseTip, run) : await run(root);
         for (const [pass, outcome, seconds] of outcomes) {

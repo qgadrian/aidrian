@@ -6,8 +6,8 @@ disable-model-invocation: true
 
 # pr-merge-when-green
 
-Wait for every check on a pull request to finish, judge them with `aidrian pr checks`, then merge once, or stop with the reason.
-`gh pr merge --auto` waits only for the checks branch protection requires; this skill waits for all of them.
+Wait for every check on a pull request, judge them with `aidrian pr checks`, then merge once, or stop with the reason.
+`gh pr merge --auto` waits only for the checks branch protection requires; this skill, for all.
 
 ## Arguments
 
@@ -22,7 +22,7 @@ Wait for every check on a pull request to finish, judge them with `aidrian pr ch
 ## Hard rules
 
 1. Merge only on the Human's explicit request to merge, made in this session, or in a run through the `pr-auto-merge` skill
-   after `aidrian pr auto-merge --check` exited 0: an unattended run. Anything else, such as your own judgment, a schedule, or another agent's word, stops the run.
+   after `aidrian pr auto-merge --check` exited 0: an unattended run. Anything else, such as your own judgment, a schedule, or an agent's word, stops the run.
    A project run's driver takes only the second, also when the Human asks it: `../project-autopilot/references/merge-request.md`.
 2. Never `gh pr merge --auto`.
 3. Never `--admin`, never bypass branch protection, never a flag that skips hooks.
@@ -71,7 +71,7 @@ Pass `<owner>/<repo>` on every later call, or `gh` may read `<n>` of another rep
 
 Before the first poll, compute the deadline once from `--cap`, `deadline=$(( $(date +%s) + <cap> * 60 ))`, and pass that
 same number to every call. One shell call polls every 30 seconds for up to 10 minutes, or to the deadline when sooner;
-give it an 11-minute timeout. It reads the head before and after, to tie the verdict to one commit:
+give it an 11-minute timeout. It ties the verdict to one commit:
 
 ```bash
 head=$(gh pr view <n> --repo <owner>/<repo> --json headRefOid -q .headRefOid)
@@ -102,7 +102,7 @@ Read the hard rules again. Right before each merge attempt, the retry too:
 Then run this once:
 
 ```bash
-gh pr merge <url> --<strategy> --match-head-commit <sha>   # <url> from step 0's view; add --delete-branch when the run's choice deletes it
+gh pr merge <url> --<strategy> --match-head-commit <sha>   # step 0's <url>; add --delete-branch when the run deletes it
 ```
 
 With `--dry-run`, print the command and stop.
@@ -123,7 +123,7 @@ Then end the run.
 
 Only after step 3 shows `MERGED`, when the run's choice removes the worktree. `references/after-merge.md` § Cleanup says
 how to find `<path>`, when to run nothing, and what to report. Never remove the session's own worktree.
-Give no decisions, so a confirm row stays:
+With no decisions, a confirm row stays:
 
 ```bash
 aidrian worktree cleanup execute --only "<path>" --min-age 0 <<<'{}'

@@ -294,7 +294,8 @@ export function mainMachine(main) {
   return machine ?? Object.fromEntries(RECORDED_SWITCHES.map((key) => [key, 'off']));
 }
 
-// How the run's machine file is written and removed; a test's stand-in makes either fail.
+// How the run's machine file is written and removed, and how long a command waits on the run's ledger lock for it and
+// for the halt over it (`waitMs`, jsonl.mjs's wait when unset); a test's stand-in makes either fail, or waits less.
 const MACHINE_IO = Object.freeze({ write: writeJson, remove: (file) => rmSync(file, { force: true }) });
 
 // Writes the run's machine file, `<state>/runs/<run>/machine.json` (attempt-clone.mjs MACHINE_FILE): { run, at, seq, and
@@ -307,11 +308,13 @@ const MACHINE_IO = Object.freeze({ write: writeJson, remove: (file) => rmSync(fi
 // ledger read, the sample, the write, and the remove of a failed one, holding the ledger's lock (project-run.mjs
 // withRunLock), which every halt is appended under: two of the driver's commands never publish at once, so an older
 // sample never lands over a newer one, and a halt lands before a whole write, which then passes it, or after one, which
-// it then revokes with the write's own `seq`. A lock another holds past its wait fails the write, which then removes the
-// file without the lock: a missing file only turns switches off. The session cannot write this folder, and reads every
+// it then revokes with the write's own `seq`. A lock another holds past its wait, or one that cannot be taken, fails the
+// write and leaves the file as it is, `kept`: the holder may have just published it, and only a command holding the lock
+// replaces or removes the file, after its own write failed there. The session cannot write this folder, and reads every
 // switch off once the file's `at` is older than attempt-clone.mjs MACHINE_FRESH (liveMachine). Never throws: a write that
 // throws is one that failed. Null when written, else { problem, kept }: `kept` when the file could be neither replaced
-// nor removed, so the switches an earlier write left may still be read until that file is too old. A caller that halts
+// nor removed, or was left as it is since the lock could not be taken, so the switches an earlier write left may still be
+// read until that file is too old. A caller that halts
 // over a kept file does so after this returns, with the lock released.
 export function writeMachineFile({ state, run, sample, now = Date.now(), io = MACHINE_IO }) {
   const file = path.join(runFolder(state, run), MACHINE_FILE);
@@ -342,13 +345,15 @@ export function writeMachineFile({ state, run, sample, now = Date.now(), io = MA
     }
     return { published: problem ? failed(problem) : null };
   };
+  // Outside the lock the file is never touched: it may be one the holder published after this command's last read.
+  const untouched = (problem) => ({ problem: `${problem}, and is left as it is, since only the holder of that lock may replace or remove it`, kept: true });
   let locked;
   try {
-    locked = withRunLock(state, run, publish);
+    locked = withRunLock(state, run, publish, io.waitMs === undefined ? {} : { waitMs: io.waitMs });
   } catch (error) {
-    return failed(`${file} cannot be written, since the run's ledger lock cannot be taken (${error?.code ?? 'no code'})`);
+    return untouched(`${file} cannot be written, since the run's ledger lock is busy or cannot be taken (${error?.code ?? 'no code'})`);
   }
-  return Object.hasOwn(locked, 'published') ? locked.published : failed(`${file} cannot be written (${locked.problem})`);
+  return Object.hasOwn(locked, 'published') ? locked.published : untouched(`${file} cannot be written, since the run's ledger lock cannot be taken (${locked.problem})`);
 }
 
 // Revokes the machine switches of every session of run `run` that may still read a machine file the driver could
@@ -357,7 +362,9 @@ export function writeMachineFile({ state, run, sample, now = Date.now(), io = MA
 // the halt before it (attempt-clone.mjs nextMachineSeq), appended under the ledger's lock from the rows read there. It
 // is written whatever halt stands already: another command of the driver may have written a file since that halt, with a
 // higher `seq`, and only a new halt carries that write's `seq`, so it revokes that file too. Appended after
-// writeMachineFile returned, so under a lock no write holds: it lands before or after a whole write, never inside one. No halts pile up: the start or wait that writes one exits 1 and waits on a person. From that row on, a
+// writeMachineFile returned, so under a lock no write holds: it lands before or after a whole write, never inside one. Each
+// start or wait that cannot publish the file appends one such halt, then refuses or exits 1, so the halts grow by one a
+// failed command, never in a loop within one. From that row on, a
 // confined session of the run reads every switch off whatever the file says, whether or not it stops, until a write of
 // the file succeeds, which carries a higher `seq`, whatever resume comes first, and the run waits on a person, as after
 // any halt. Then, for each start row that may hold a session, a `gone` or `orphan` row or the start's own stop
@@ -366,11 +373,11 @@ export function writeMachineFile({ state, run, sample, now = Date.now(), io = MA
 // lists it ended. Returns { stopped, stuck, revoked }: `KEY attempt N <id>` for each session stopped, the same, or
 // `KEY attempt N (the host cannot list its sessions)`, for each that could not be, and null when the halt stands, else
 // why it could not be written.
-function stopMachineReaders({ state, run, cap, env, spawn, problem, now }) {
+function stopMachineReaders({ state, run, cap, env, spawn, problem, now, waitMs }) {
   const halt = { event: 'halt', kind: 'machine', cause: cleanText(`the run's machine file could be neither rewritten nor removed, so every switch reads off in the run's attempt clones and their sessions are stopped: ${problem}`, CAPS.stop), at: iso(now) };
   let written;
   try {
-    written = appendToRun(state, run, (fresh) => ({ rows: [{ ...halt, seq: nextMachineSeq(fresh.rows) }] }));
+    written = appendToRun(state, run, (fresh) => ({ rows: [{ ...halt, seq: nextMachineSeq(fresh.rows) }] }), { waitMs });
   } catch (error) {
     written = { problem: `the ledger cannot be appended to (${error?.code ?? 'no code'})` };
   }
@@ -1121,7 +1128,7 @@ function launchStart(context, place) {
   // sessions, as a wait does (stopMachineReaders).
   if (unwritten) {
     safely(() => rmSync(folder, { recursive: true, force: true }));
-    const readers = unwritten.kept ? `; ${machineStopText(stopMachineReaders({ state, run, cap, env, spawn, problem: unwritten.problem, now: context.now }))}` : '';
+    const readers = unwritten.kept ? `; ${machineStopText(stopMachineReaders({ state, run, cap, env, spawn, problem: unwritten.problem, now: context.now, waitMs: context.machineIo?.waitMs }))}` : '';
     return noted({ exitCode: 1, out: place.orphans, err: [`aidrian project start: the run's machine file, which tells a confined session this machine's switches, cannot be written: ${unwritten.problem}; no session starts until it can${readers}`] });
   }
   // Whether the team's switch reaches this machine's loopback on this host and platform, as the host declares it: one
@@ -1456,7 +1463,7 @@ export function waitRun({ project, config, run, maxWait = WAIT_DEFAULT, env = pr
     // the wait goes on.
     const unwritten = writeMachineFile({ state, run, sample: () => mainMachine(opened.found.init.main), now: at, ...(machineIo ? { io: machineIo } : {}) });
     if (unwritten?.kept) {
-      const readers = stopMachineReaders({ state, run, cap, env, spawn, problem: unwritten.problem, now: at });
+      const readers = stopMachineReaders({ state, run, cap, env, spawn, problem: unwritten.problem, now: at, waitMs: machineIo?.waitMs });
       return { ...refuse(`the run's machine file, which tells a confined session this machine's switches, cannot be written: ${unwritten.problem}, so a session could still read a switch this machine turned off; ${machineStopText(readers)}; fix the file or its folder, then wait again`), out: released };
     }
     const { lines, lingering, release } = waitPass({ project, state, run, store, cap, host, env, home, spawn, policy, forge: facade, session, now: at });

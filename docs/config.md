@@ -2769,14 +2769,16 @@ are ordered by the ledger, never by a clock; a write that cannot read the ledger
 before it reads the switches, so switches read before a halt never carry a `seq` from after it.
 Writes and halts are serialized under the run's ledger lock: a write holds it from its ledger read through its rename,
 so two commands of the driver never write at once and an older read never lands over a newer one, and a halt lands
-before or after a whole write; a write that cannot take the lock within its usual wait fails.
-A file the driver cannot write is removed, so it reads every switch off. A start that cannot write it starts no
+before or after a whole write. A write that cannot take the lock within its usual wait fails and leaves the file as it
+is, since the command holding the lock may have just written it: it counts as a file the driver can neither write nor
+remove, below. A file the driver cannot write while it holds the lock is removed, so it reads every switch off. A start that cannot write it starts no
 session, and exits 1. A file the driver can neither write nor remove may still say `on` for a switch the machine turned
 off until it is 30 minutes old, so that start, or a wait, revokes the switches in the ledger instead: before it stops
 anything it writes one `halt` row of kind `machine` for the whole run, whose `seq` is that of every file written since
 the halt before it, even when another machine halt stands already: another command of the driver may have written a
-file since that halt, and only this halt revokes that file. Each such start or wait exits
-1 and waits on a person, so the halts do not pile up. From that row on every attempt clone of the run reads every switch off, whatever the file says,
+file since that halt, and only this halt revokes that file. Each start or wait that cannot
+publish the file appends one such halt and then exits 1, so the halts grow by one a failed command, never in a loop
+within one command. From that row on every attempt clone of the run reads every switch off, whatever the file says,
 whatever its date, and whether or not its session stops, until the driver rewrites the file with a higher `seq`.
 A `resume` row lifts no revocation, whether a person's or the driver's own recheck of another halt: neither rewrites
 the file, so the switches stay off until the driver's next wait writes it.

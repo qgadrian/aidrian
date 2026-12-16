@@ -18,7 +18,7 @@ import { mergeQueueProblem, signoffFolder } from '../plugins/aidrian/lib/review/
 import { emptyState, foreignRecords, recordFile, recordFolders, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 import { guardWaiver } from '../plugins/aidrian/lib/review/waiver.mjs';
 import { check as checkAt, checkMcp, judgeMerge, readMerge, unattendedProblem } from '../plugins/aidrian/lib/rules/github/merge-review.mjs';
-import { lexCommand, readInvocation } from '../plugins/aidrian/lib/shell-lex.mjs';
+import { lexCommand, readInvocation, sourceOf } from '../plugins/aidrian/lib/shell-lex.mjs';
 
 // A merge from another project (docs/review.md#a-merge-from-another-project): a project run's driver pinned to
 // acme/widgets (A) merges pull request #7 of acme/notes (B), only when B's own team lists A on the forge, and every
@@ -295,7 +295,7 @@ test('a gh api path the shell fills in passes a session no Human attends only as
   // path is its literal parts', and none of these reaches a merge, whatever the method.
   for (const command of [
     `gh api "repos/OWNER/REPO/pulls/37/comments/${digits('CID')}/replies" -f body='Addressed in abc1234.' --jq .html_url`,
-    `gh api "repos/{owner}/{repo}/pulls/37/comments/\${CID//[!0-9]/}/replies" -f body=x`,
+    `gh api "repos/OWNER/REPO/pulls/37/comments/\${CID//[!0-9]/}/replies" -f body=x`,
     `gh api "repos/OWNER/REPO/pulls/${digits('N')}/comments/${digits('CID')}/replies" -f body=x`,
     `gh api "repos/OWNER/REPO/issues/${digits('N')}/comments" -f body=x`,
     `gh api --method POST "repos/OWNER/REPO/issues/comments/${digits('CID')}/reactions" -f content=+1`,
@@ -348,6 +348,89 @@ test('a gh api path the shell fills in passes a session no Human attends only as
     `gh api "repos/OWNER/REPO/pulls/37/comments/${digits('CID')}/replies" -f query='mutation { mergePullRequest(input: {}) { clientMutationId } }'`,
     'gh api graphql -F query=@missing-query.graphql',
   ]) assert.equal(read(command)?.graphql, true, command);
+});
+
+test('a digit segment passes only as the intact filter, in one double-quoted endpoint with no quote, backslash, or gh placeholder', () => {
+  const read = (command) => readMerge(readInvocation(lexCommand(command)[0]), {});
+  const reply = (segment) => `gh api "repos/OWNER/REPO/pulls/37/comments/${segment}/replies" -f body=x`;
+  // The lexer reads each of these without its quotes or escapes, as `${CID//[^0-9]/}` or `${CID//[!0-9]/}`, but bash and
+  // zsh read the quoted or escaped character literally, so the filter keeps what it should strip, `../../merge?x=` included.
+  for (const segment of [
+    '${CID//["^"0-9]/}',
+    '${CID//[^"0-9"]/}',
+    '${CID//["!"0-9]/}',
+    '${CID//[^0"-"9]/}',
+    '${CID//[^"0"-"9"]/}',
+    '${CID//"["^0-9"]"/}',
+    '${CID//[^0-9"]"/}',
+    '${CID"//"[^0-9]/}',
+    '${CID//[^0-9]"/"}',
+    '${CID//""[^0-9]/}',
+    "${CID//['^'0-9]/}",
+    "${CID//[^'0-9']/}",
+    "${CID//['!'0-9]/}",
+    "${CID//[^0'-'9]/}",
+    "${CID//'['^0-9']'/}",
+    "${CID'//'[^0-9]/}",
+    '${CID//[\\^0-9]/}',
+    '${CID//[\\!0-9]/}',
+    '${CID//[^0\\-9]/}',
+    '${CID//[^\\0-9]/}',
+    '${CID//\\[^0-9\\]/}',
+    '${CID\\/\\/[^0-9]/}',
+    '${CID//[^0-9]\\/}',
+    '\\${CID//[^0-9]/}',
+  ]) assert.equal(read(reply(segment))?.unsure, true, segment);
+  // Quoted only in part, the endpoint is not the one double-quoted string the form names.
+  for (const command of [
+    'gh api repos/OWNER/REPO/pulls/37/comments/"${CID//[^0-9]/}"/replies -f body=x',
+    'gh api "repos/OWNER/REPO/pulls/37/comments/"${CID//[^0-9]/}"/replies" -f body=x',
+    'gh api "repos/OWNER/REPO/pulls/37/comments/""${CID//[^0-9]/}/replies" -f body=x',
+  ]) assert.equal(read(command)?.unsure, true, command);
+  assert.equal(read(reply('${CID//[^0-9]/}')), null, 'the intact filter passes');
+  assert.equal(sourceOf(lexCommand('gh api "a/${X}"')[0][2]), '"a/${X}"', 'the lexer keeps a token\'s source, quotes included');
+});
+
+test('a gh placeholder in a writing gh api path is read only as the leading repos/{owner}/{repo}, for a session no Human attends', () => {
+  const read = (command) => readMerge(readInvocation(lexCommand(command)[0]), {});
+  const digits = (name) => `\${${name}//[^0-9]/}`;
+  // gh fills `{branch}` or `:branch` after the guard reads the path, and a branch may hold slashes and any segment: one
+  // named `merge` makes `pulls/37/{branch}` the merge. An owner or repository name past the leading pair may be `merge` too.
+  for (const command of [
+    'gh api -X PUT repos/OWNER/REPO/pulls/37/{branch} -f sha=x',
+    'gh api repos/OWNER/REPO/pulls/37/:branch -f sha=x',
+    'gh api -X PUT repos/OWNER/REPO/pulls/37/{branch}/replies',
+    'gh api -X PUT repos/{owner}/{repo}/pulls/37/{repo}',
+    'gh api -X PUT repos/:owner/:repo/pulls/37/comments/5/replies',
+    'gh api -X PUT repos/OWNER/REPO/pulls/37/x:owner',
+    'gh api https://{branch}/repos/OWNER/REPO/issues/7/comments -f body=x',
+    'gh api https://api.github.com/repos/{owner}/{repo}/issues/7/comments -f body=x',
+    // In the digit form every placeholder is unread, `{owner}` and `{repo}` included: write them out.
+    `gh api "repos/{owner}/{repo}/pulls/37/comments/${digits('CID')}/replies" -f body=x`,
+    `gh api "repos/:owner/:repo/pulls/37/comments/${digits('CID')}/replies" -f body=x`,
+    `gh api "repos/OWNER/REPO/pulls/37/comments/${digits('CID')}/{branch}" -f body=x`,
+    `gh api "repos/OWNER/REPO/pulls/37/comments/${digits('CID')}/:branch" -f body=x`,
+    `gh api "repos/OWNER/REPO/pulls/37/comments/${digits('CID')}/replies?b={branch}" -f body=x`,
+  ]) assert.equal(read(command)?.unsure, true, command);
+  // The leading pair names one owner and one repository, each one segment; a placeholder past the query sets no path;
+  // a read writes nothing; gh sends any other `{name}` as written.
+  for (const command of [
+    'gh api repos/{owner}/{repo}/pulls/37/comments/5/replies -f body=x',
+    'gh api /repos/{owner}/{repo}/issues/7/comments -f body=x',
+    'gh api "repos/OWNER/REPO/issues/7/comments?x={branch}" -f body=x',
+    'gh api repos/OWNER/REPO/pulls/37/{branch}',
+  ]) assert.equal(read(command), null, command);
+  // A merge path with a placeholder fillRepo does not fill is a merge the guard cannot check, in every session: a
+  // `{branch}` there may name another repository, or another path, as `x/pulls/9/merge#`.
+  for (const command of [
+    `gh api -X PUT repos/{owner}/{branch}/pulls/7/merge -f sha=${HEAD}`,
+    `gh api -X PUT {branch}/repos/OWNER/REPO/pulls/7/merge -f sha=${HEAD}`,
+    `gh api -X PUT repos/:owner/:repo/pulls/7/merge -f sha=${HEAD}`,
+  ]) {
+    const merge = read(command);
+    assert.deepEqual([merge?.pr, merge?.unreadable, merge?.api, merge?.unsure], [null, true, true, undefined], command);
+  }
+  assert.equal(read(`gh api -X PUT repos/{owner}/{repo}/pulls/7/merge -f sha=${HEAD}`)?.pr, 7, 'fillRepo reads the leading pair');
 });
 
 test('a merge names its host and repository in its own words only by a URL, a host-named -R, or a GH_REPO the command itself assigns', () => {

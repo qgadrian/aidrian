@@ -95,7 +95,7 @@ import { bodyAccepts } from '../../review/settled.mjs';
 import { CAPPED, clip, emptyState, FINISHED, openCount, owed, owedElsewhere, pendingOf, readLocalState, recordProblem, recordRepos, recordsOrigin, sameCommit, withRecordMemo } from '../../review/state.mjs';
 // A cycle (waiver.mjs → pr-auto-merge.mjs → this file), benign while neither uses the other's exports as it loads.
 import { budgetedForge, guardWaiver, READ_TIMEOUT_MS, runOf, trailKey, WAIVER_DEADLINE_MS } from '../../review/waiver.mjs';
-import { shellPlain, walkCommands } from '../../shell-lex.mjs';
+import { shellPlain, sourceOf, walkCommands } from '../../shell-lex.mjs';
 import { driverHold } from '../../run-driver.mjs';
 import { readUnattendedMark } from '../../unattended-mark.mjs';
 import { transcriptAnswers, waitingRoute } from '../review-extend.mjs';
@@ -165,9 +165,11 @@ function readGh(args, environment, env, cwd) {
     const given = flags.filter((flag) => flag.name === '-X' || flag.name === '--method').at(-1)?.value;
     const method = given?.dynamic ? 'PUT' : literal(given)?.toUpperCase() ?? (fields.length || flags.some((flag) => flag.name === '--input') ? 'POST' : 'GET');
     if (!match || !['PUT', 'POST'].includes(method)) return mayMergeRest(args, words, flags, route, method, given, digits !== null) ? { ...UNSURE } : null;
-    // A number or repository part the rule cannot read (`$PR`, `${PR}`) is a merge it cannot check: refused.
+    // A number or repository part the rule cannot read (`$PR`, `${PR}`) is a merge it cannot check: refused. So is one
+    // whose endpoint holds a placeholder gh fills that fillRepo does not (strayPlaceholder), such as a `{branch}`, which
+    // may name another repository, or a whole other path.
     const variable = /[$`]/u;
-    if (variable.test(match[2]) || variable.test(match[1]) || !/^\d+$/u.test(match[2]) || !/^[^/]+\/[^/]+$/u.test(match[1])) return { pr: null, head: null, target: null, repo: null, unreadable: true, api: true };
+    if (variable.test(match[2]) || variable.test(match[1]) || !/^\d+$/u.test(match[2]) || !/^[^/]+\/[^/]+$/u.test(match[1]) || strayPlaceholder(words[1].text)) return { pr: null, head: null, target: null, repo: null, unreadable: true, api: true };
     const sha = fields.map((flag) => literal(flag.value)).find((text) => text?.startsWith('sha='))?.slice('sha='.length) ?? null;
     const repo = fillRepo(match[1], invocationRepo(environment, env));
     // `api`: a session no Human attends merges only through `gh pr merge` (unattendedProblem), so none takes this form.
@@ -225,30 +227,50 @@ function restPath(text) {
 // attends). It may when it may write, and its path may reach a merge. It may write when its method, as read, is not GET or
 // HEAD, or one the shell fills in, or a word the shell fills in may reshape the call (reshapes). Its path may reach a
 // merge when such a word may, when the endpoint is missing or built by the shell, or when it names a `merge` or `merges`
-// segment (a pull request's merge, or a branch merged into another), a dot segment, or an escape. An endpoint the shell
-// builds only of whole digit segments (`digits`, digitSegments) reaches no further than its literal parts: a `graphql`
-// segment among them may too, since an empty digit segment may leave `//graphql`, which gh sends to GraphQL.
+// segment (a pull request's merge, or a branch merged into another), a dot segment, an escape, or a placeholder gh fills
+// in after the guard reads it (strayPlaceholder). An endpoint the shell builds only of whole digit segments (`digits`,
+// digitSegments) reaches no further than its literal parts: a `graphql` segment among them may too, since an empty digit
+// segment may leave `//graphql`, which gh sends to GraphQL.
 function mayMergeRest(args, words, flags, route, method, given, digits = false) {
   const reshaped = reshapes(args, words, flags);
   const writes = reshaped || Boolean(given?.dynamic) || !['GET', 'HEAD'].includes(method);
   const endpoint = words[1];
   const reaches = reshaped || !endpoint || (endpoint.dynamic && !digits) || /(?:^|\/)merges?(?:\/|$)|(?:^|\/)\.\.?(?:\/|$)|[%\\]/iu.test(route) ||
-    (digits && /(?:^|\/)graphql(?:\/|$)/iu.test(route));
+    (digits && /(?:^|\/)graphql(?:\/|$)/iu.test(route)) || strayPlaceholder(endpoint.text);
   return writes && reaches;
+}
+
+// What gh's api command fills in an endpoint after the guard reads it, as gh's own pattern (fillPlaceholders in
+// pkg/cmd/api/api.go): `{owner}`, `{repo}`, and `{branch}`, or `:owner`, `:repo`, and `:branch`, from GH_REPO or the
+// checkout's remote and branch. gh leaves any other `{name}` as written.
+const PLACEHOLDER = /:(?:owner|repo|branch)\b|\{[a-z]+\}/u;
+
+// Whether a `gh api` endpoint `text`, before its query or fragment, holds a placeholder gh fills that the guard cannot
+// bound: any but `{owner}` and `{repo}` as the two segments after a leading `repos/`, which fillRepo reads, each one
+// segment of one repository's name. A branch may hold slashes and any segment, so `repos/OWNER/REPO/pulls/37/{branch}`
+// is the merge for a branch named `merge`; so is an owner or repository name anywhere else, or in an absolute URL.
+function strayPlaceholder(text) {
+  const before = text.trim().replace(/[?#].*$/su, '');
+  if (/:\/\//u.test(before)) return PLACEHOLDER.test(before);
+  return PLACEHOLDER.test(before.replace(/^\/*repos\/\{owner\}\/\{repo\}(?=\/|$)/u, 'repos/o/r'));
 }
 
 // `${NAME//[^0-9]/}` or `${NAME//[!0-9]/}` as a whole path segment: a `/` before it, and a `/` or the word's end after.
 const DIGIT_SEGMENT = /(?<=\/)\$\{[A-Za-z_][A-Za-z0-9_]*\/\/\[[!^]0-9\]\/\}(?=\/|$)/gu;
 
 // The text of a `gh api` endpoint word whose every expansion is a whole digit segment, each written `$0`, or null for any
-// other word. The word must neither split nor glob, so it is double-quoted, and so bash and zsh fill each such segment
-// with digits alone, or nothing (zsh joins an array first, then takes out every other character): no `/`, dot, `?`, `#`,
-// escape, or letter, so the path's segments, and whether one is `merge` or `graphql`, are its literal parts'. A variable
-// that may hold anything, such as `$CID` holding `../../merge?x=`, may make `…/comments/$CID/replies` the merge itself,
-// with `/replies` its query, so any other expansion leaves the endpoint unread. A quote or backslash in the pattern,
-// which bash reads as a literal pattern, keeps it from this form as the lexer reports it (lib/shell-lex.mjs).
+// other word. The word is one double-quoted string, as written (sourceOf), so it neither splits nor globs, and so bash
+// and zsh fill each such segment with digits alone, or nothing (zsh joins an array first, then takes out every other
+// character): no `/`, dot, `?`, `#`, escape, or letter, so the path's segments, and whether one is `merge` or `graphql`,
+// are its literal parts'. A variable that may hold anything, such as `$CID` holding `../../merge?x=`, may make
+// `…/comments/$CID/replies` the merge itself, with `/replies` its query, so any other expansion leaves the endpoint
+// unread. The filter must be intact: a quote or backslash anywhere in the word, as in `${CID//["^"0-9]/}` or
+// `${CID//[\^0-9]/}`, which the lexer reads without its quotes but bash and zsh read with a literal `^`, so the filter
+// strips other characters, keeps the word from this form. So does any placeholder gh fills in after the guard reads the
+// path (PLACEHOLDER), `{owner}` and `{repo}` included: such an endpoint names its owner and repository written out.
 function digitSegments(token) {
   if (!token?.dynamic || token.splits || token.expands || token.substituted) return null;
+  if (sourceOf(token) !== `"${token.text}"` || /["'\\]/u.test(token.text) || PLACEHOLDER.test(token.text)) return null;
   const rest = token.text.replace(DIGIT_SEGMENT, '');
   if (rest === token.text || /[$`]/u.test(rest)) return null;
   return token.text.replace(DIGIT_SEGMENT, () => '$0');

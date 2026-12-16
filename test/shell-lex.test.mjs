@@ -2,7 +2,7 @@ import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { aidrianArgs, assignsVariable, changesVariable, commandLines, lexCommand, lexInputs, lexPipeline, lexSteps, lexSubstitutions, quotedScalar, readGit, readInvocation, readShortOptions, walkCommands } from '../plugins/aidrian/lib/shell-lex.mjs';
+import { aidrianArgs, assignsVariable, changesVariable, commandLines, lexCommand, lexInputs, lexPipeline, lexSteps, lexSubstitutions, quotedScalar, readGit, readInvocation, readShortOptions, sourceOf, walkCommands } from '../plugins/aidrian/lib/shell-lex.mjs';
 
 const texts = (line) => lexCommand(line).map((segment) => segment.map((token) => token.text));
 const programOf = (line) => readInvocation(lexCommand(line)[0]).program;
@@ -17,6 +17,15 @@ test('quotes, escapes, and substitutions: text without quotes, and dynamic when 
   ]]);
   assert.deepEqual(lexCommand('echo "$HOME" $(pwd) `id` *.md').flat().map((token) => token.dynamic), [false, true, true, true, true]);
   assert.deepEqual(texts('python3 -c "print(f\\"{x:>9}\\")"'), [['python3', '-c', 'print(f"{x:>9}")']], 'an escaped quote does not close');
+});
+
+test('a word token keeps its source as written, quotes and escapes included, which its text drops', () => {
+  const sources = (line) => lexCommand(line).flat().map(sourceOf);
+  assert.deepEqual(sources(`gh api "a/\${X//["^"0-9]/}" 'b c' d\\ e x"\$y"z $(id) 2>/dev/null`),
+    ['gh', 'api', '"a/${X//["^"0-9]/}"', "'b c'", 'd\\ e', 'x"$y"z', '$(id)', null, '/dev/null']);
+  assert.deepEqual(sources('a "b\nc'), ['a', '"b\nc'], 'an unclosed quote runs to the end');
+  assert.deepEqual(sources('a;b|c # d'), ['a', 'b', 'c']);
+  assert.equal(sourceOf({ text: 'x', dynamic: false }), null, 'a token the lexer did not make has none');
 });
 
 test('quotedScalar takes a quoted expansion for one word, never a list expansion in any spelling, nor an unquoted one', () => {

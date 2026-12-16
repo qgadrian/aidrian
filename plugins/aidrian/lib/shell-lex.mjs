@@ -17,6 +17,12 @@ const CONTINUATION = '\n';
 const EXPANDS = /[*?[]|\{[^{}]*(?:,|\.\.)[^{}]*\}/u;
 // Command substitutions nest no deeper than this in what commandLines returns; a deeper body goes unread.
 export const SUBSTITUTION_DEPTH_LIMIT = 6;
+// Each word token's source, as written in the command line lexSegments read, its quotes and escapes included (sourceOf).
+const SOURCES = new WeakMap();
+
+// The source of a word token as the command line writes it, quotes and backslashes included, such as `"$x"` for the
+// token whose text is `$x`; null for an operator, or a token the lexer did not make, such as a copy.
+export const sourceOf = (token) => SOURCES.get(token) ?? null;
 
 const indexOrLimit = (index, limit) => (index === -1 || index >= limit ? limit : index);
 
@@ -123,8 +129,15 @@ function lexSegments(command) {
   // The newline whose heredoc bodies end the segment: where that segment's span ends.
   let heredocAt = null;
 
+  // Where the character being read sits, and where the current token began: a token's source is the text between its
+  // start and the character that ends it.
+  let cursor = 0;
+  let tokenStart = 0;
   const start = () => {
-    if (!current) current = { text: '', dynamic: false };
+    if (!current) {
+      current = { text: '', dynamic: false };
+      tokenStart = cursor;
+    }
     return current;
   };
   // Tokens a quote or a backslash wrote any of: `'2'>` and `\{x\}>` pass an argument, so their text is never a descriptor.
@@ -134,6 +147,7 @@ function lexSegments(command) {
   const shape = (token, text) => shapes.set(token, (shapes.get(token) ?? '') + text);
   const endToken = () => {
     if (current) {
+      SOURCES.set(current, command.slice(tokenStart, cursor));
       if (EXPANDS.test(shapes.get(current) ?? '')) current.expands = true;
       if (shapes.get(current)?.endsWith(')')) current.closes = true;
       tokens.push(current);
@@ -160,6 +174,7 @@ function lexSegments(command) {
   };
 
   for (let i = 0; i < command.length; i += 1) {
+    cursor = i;
     const ch = command[i];
     if (segmentStart === null && !/[\s;&|]/u.test(ch)) segmentStart = i;
     if (ch === '\n' && pendingHeredocs.length > 0) heredocAt = i;
@@ -345,6 +360,7 @@ function lexSegments(command) {
     if (ch === '$') token.splits = true;
   }
 
+  cursor = command.length;
   endSegment();
   return { segments, separators, substitutions, ends, heredocs, spans };
 }

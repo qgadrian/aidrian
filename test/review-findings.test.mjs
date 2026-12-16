@@ -390,6 +390,8 @@ test('execReading: the table rules on an exec finding of medium severity or lowe
     ['a medium with no axes', bare],
     ['a medium with likelihood but no affects', halfRated],
     ['an early low the table drops unless cited', { ...medium, severity: 'low', affects: 'internal' }],
+    ['a late low marked security', { ...bare, severity: 'low', security: true }, { round: N }],
+    ['a late low on a security pass', { ...bare, severity: 'low' }, { round: N, securityPass: true }],
   ]) {
     const out = execReading(finding, { round: 2, table, ...more });
     assert.deepEqual(out, finding, `${label}: returned as it came`);

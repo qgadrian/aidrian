@@ -111,27 +111,30 @@ export function tableReading(finding, round, table = loadTable()) {
 }
 
 // Whether the table lets a finding stand without a fix on its reviewer's own axes: yes for one without them, which keeps
-// the rules it had before reviewers rated them, else only when tableReading closes it (repeatStands).
+// the rules it had before reviewers rated them, else only when tableReading closes it (repeatStands, and settled.mjs
+// anchoredResiduals for a finding still listed).
 export const axesAllow = (finding, round, table = loadTable()) => {
   const disposition = tableReading(finding, round, table);
   return disposition === null || TABLE_ACCEPTS.has(disposition);
 };
 
 // Whether an exec reviewer's repeat of a settled finding may count as ruled (settled.mjs splitRuled), on its own current
-// rating: yes for one without likelihood and affects, which keeps the rules it had before reviewers rated findings, a
-// security mark and a security pass included; else only when the step would accept
-// it afresh at review round `round` (execReading): waivable, on no pass the plan holds to the security reviewer
-// (`securityPass`), and closed by the table on its axes. A repeat that fails stays a new finding, which then blocks.
-export const repeatStands = (finding, { round, table = loadTable(), securityPass = false } = {}) => tableReading(finding, round, table) === null
-  || (!securityPass && waivable(finding) && axesAllow(finding, round, table));
+// rating. Never one marked security or on a pass the plan holds to the security reviewer (`securityPass`), rated or not.
+// Else yes for one without likelihood and affects, which keeps the rules it had before reviewers rated findings, and
+// for a rated one only when the step would accept it afresh at review round `round` (execReading): waivable and closed
+// by the table on its axes. A repeat that fails stays a new finding, which then blocks.
+export const repeatStands = (finding, { round, table = loadTable(), securityPass = false } = {}) => !securityPass && !flagged(finding.security)
+  && (tableReading(finding, round, table) === null || (waivable(finding) && axesAllow(finding, round, table)));
 
 // One exec reviewer's finding as the review step records it at review round `round` (stages.mjs), from a copy with no
-// state, disposition, or accepted_by of the reviewer's. A low one from round `lateRoundFrom` is accepted by the
-// late-round rule, with or without axes, whatever its security mark, as before reviewers rated findings. Any other is accepted by the table on its reviewer's own axes when it carries
+// state, disposition, or accepted_by of the reviewer's. One marked security, or on a pass the plan holds to the security
+// reviewer (`securityPass`), is returned as it came, before any rule: no rule here accepts it. Else a low one from round
+// `lateRoundFrom` is accepted by the late-round rule, with or without axes. Any other is accepted by the table on its reviewer's own axes when it carries
 // likelihood and affects, the table closes it (TABLE_ACCEPTS), and it is waivable and on no pass the head's plan holds
 // to the security reviewer (`securityPass`): a high, critical, or security finding blocks whatever its axes. An accepted
 // finding is recorded `accepted` with the disposition and its `accepted_by`; every other is returned as it came, and blocks.
 export function execReading(finding, { round, table = loadTable(), securityPass = false } = {}) {
+  if (securityPass || flagged(finding.security)) return finding;
   const late = lateRoundResidual({ severity: finding.severity, source: 'bot', round }, table);
   if (late) return { ...finding, disposition: late.disposition, state: 'accepted', accepted_by: LATE_ACCEPTED };
   if (securityPass || !waivable(finding)) return finding;

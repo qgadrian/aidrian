@@ -1,7 +1,8 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import fs, { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -107,6 +108,43 @@ test('a record shaped like a long split review publishes under GitHub`s comment 
   assert.ok(body.length < LIMIT, `${body.length} characters`);
   assert.equal(records(body), 1);
   assert.deepEqual(stateFromComment(body, 5970), { failures: {}, overrides: [], ...state });
+});
+
+test('a write says the record moved when its file is not the one its state was chosen beside, a posted copy`s included', (t) => {
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-state-')));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(path.join(dir, '.aidrian'));
+  writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1, state: { dir: 'state' } }));
+  const project = projectAt(dir);
+  const target = recordFile(project, 7, 'o/r');
+  const comment = { id: 1, body: summaryBody({ ...emptyState(7, 'o/r'), revision: 12 }, null, 'x'), author_association: 'MEMBER' };
+  const { openSync: open } = fs;
+  const opening = (as) => {
+    fs.openSync = as;
+    syncBuiltinESMExports();
+  };
+  t.after(() => opening(open));
+  // Whether a write says so, when another lands before read number `at` of a file that was not there.
+  const moved = (at = 0) => {
+    rmSync(target, { force: true });
+    let reads = 0;
+    opening((file, ...rest) => {
+      if (file === target && (reads += 1) === at) {
+        mkdirSync(path.dirname(target), { recursive: true });
+        writeFileSync(target, JSON.stringify(emptyState(7, 'o/r')));
+      }
+      return open(file, ...rest);
+    });
+    const { state } = readRecord(project, 7, [comment], 'o/r');
+    const before = reads;
+    let said;
+    writeLocalState(project, state, { repo: 'o/r', decide: (_taken, value) => (said = value) });
+    return [said, before];
+  };
+  const [unmoved, reads] = moved();
+  assert.equal(unmoved, false);
+  assert.ok(reads > 1, `the record is read again after the read that found none: ${reads}`);
+  for (let at = 2; at <= reads + 1; at += 1) assert.equal(moved(at)[0], true, `landed before read ${at}`);
 });
 
 test('a summary comment counts only when its author is an owner, a member, or a collaborator', (t) => {

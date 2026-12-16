@@ -5,6 +5,7 @@
 import { roundCapProblem } from '../pr-await-review.mjs';
 import { isolate } from './env.mjs';
 import { baseCatchUp, baseMergeOf, changedFiles, diffLines, fileAt, isAncestor, mergeBase, mergesBetween, parents, QUIET_TEST_FILES, quietDelta, remergeDiff, resolve } from './diff.mjs';
+import { isJudgeRuling } from './approvals.mjs';
 import { checkReview } from './config.mjs';
 import { invariantsOf } from './flows.mjs';
 import { packageRoots } from './split.mjs';
@@ -30,7 +31,7 @@ import { readManifest, visualMatrix, visualRoutes } from './visual.mjs';
 import { headToReview } from './pushed.mjs';
 import { runPlanCommand, stderrTail } from './base-worktree.mjs';
 import { baseReviewAt, baseReviewMoved, commandFiles, holdToBase, reviewInForce } from './in-force.mjs';
-import { evidenceOf, keptSignoffsOf } from './evidence.mjs';
+import { carriedRulingsOf, evidenceOf, keptSignoffsOf, selectionSince } from './evidence.mjs';
 import { sessionIdentity } from '../hosts/index.mjs';
 import { readUnattendedMark } from '../unattended-mark.mjs';
 
@@ -283,6 +284,13 @@ export async function prepareStep(s) {
   // count refuses nothing either. An index entry that no pass lists, which the same call opens again, raises no count:
   // it stays open on a carried head until the omission check of a reviewed step closes it as `not_reported`.
   let reopened = null;
+  // Nor does a review carry whose record holds an overrule, or an acceptance a judge gave: it may have stood on one, and
+  // a verdict recorded since may be one nobody ruled on, or a judge's switch may be off. The passes' results are reused as
+  // on any other head, and each ruling is judged again (evidence.mjs). The Human's acceptance alone stops nothing.
+  if (baseMerge?.clean && (state.overrulings?.length || state.acceptances?.some(isJudgeRuling))) {
+    reopened = `the record holds an overrule or a judge's acceptance: the merge from ${info.baseRefName} carries no review`;
+    baseMerge = null;
+  }
   if (baseMerge?.clean) {
     const accepted = acceptByBody(state, info.body, config.github.pullRequest?.residuals?.section, { inside: () => fromInside(s) });
     for (const id of accepted) recordFindings(state, id, state.passes[id], { mint: state.floored === true, kept: true, range: closingRange(root, base) });
@@ -521,7 +529,9 @@ export async function prepareStep(s) {
     recordFindings(state, id, state.passes[id], { mint: state.floored === true, kept: true, range: closingRange(root, base) });
   }
 
-  const keptSignoffs = await keptSignoffsOf({ root, head, baseTip, cleanEnv, review, harnessFiles, plan, state });
+  const selectedSince = selectionSince({ root, head, baseTip, cleanEnv, review, harnessFiles });
+  const keptSignoffs = await keptSignoffsOf({ root, head, plan, state, selectedSince });
+  const carriedRulings = await carriedRulingsOf({ project, head, baseTip, review, harnessFiles, plan, state, selectedSince });
 
   // The visual capture: the routes the change touches, and their matrix. A matrix past the limit stops the review here,
   // naming the routes, rather than capture part of it. The capture itself runs once per head, when a visual reviewer
@@ -599,7 +609,7 @@ export async function prepareStep(s) {
     const cause = highestMarker >= MAX_COUNTER ? 'raised by a marker on the pull request' : 'reached by the ids this review minted';
     return settle({ status: 'incomplete', pr: n, repo, head, reason: `the finding id counter of #${n} is at its limit of ${MAX_COUNTER}, ${cause}: the Human decides how the review goes on`, retry_recommended: false });
   }
-  Object.assign(s, { changes, scope, plan, map, resultFor, sameFiles, quietSince, delta, boundFor, fallbacks, keptSignoffs, visual, visualEntries, manifest, isVisual, passes, removedTests, planHistory, extensionLog, maxRounds, grantFloor });
+  Object.assign(s, { changes, scope, plan, map, resultFor, sameFiles, quietSince, delta, boundFor, fallbacks, keptSignoffs, carriedRulings, visual, visualEntries, manifest, isVisual, passes, removedTests, planHistory, extensionLog, maxRounds, grantFloor });
   Object.assign(s, evidenceOf(s));
   return null;
 }

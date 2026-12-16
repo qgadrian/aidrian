@@ -426,7 +426,7 @@ const FIXED_KEYS = new Set([
   'disposition', 'accepted_by', 'settled_severity', 'settled_by', 'ended', 'residual', 'ruled_id', 'aliases', 'mint',
   'already_ruled', 'round', 'pass', 'requested_head', 'index', 'closed_in', 'seen', 'placed', 'current', 'to',
   'thread', 'reviewId', 'commentId', 'fallbackId', 'replyId', 'replied', 'resolved', 'earlier', 'textless', 'resolvedByEngine',
-  'delegations', 'issue',
+  'delegations', 'issue', 'answers', 'covered', 'recording',
 ]);
 // The keys of a finding's thread that name a comment, as the delete's `textless` mark lists them.
 const THREAD_COMMENT_KEYS = new Set(['replyId', 'commentId', 'fallbackId']);
@@ -475,15 +475,18 @@ function privateCopy(value, checker, counter) {
     if (MARKS.has(key)) continue;
     let kept = keyAllowed(key, checker) ? privateCopy(each, checker, counter) : undefined;
     // A slice's report to the cross pass is posted whole or not at all: one with a string withheld is left out, so
-    // the machine that builds on the copy knows it lacks it (fillWithheld) and runs the slice again.
+    // the machine that builds on the copy knows it lacks it (fillWithheld) and runs the slice again. So are the
+    // files a ruling covers: from part of the list, it would carry over a push to a file left out.
     if (REPORT_KEYS.has(key) && Array.isArray(each) && Array.isArray(kept) && kept.length < each.length) kept = undefined;
+    // With an id withheld, or no list, an empty one, which answers nothing: none would read as an older release's ruling.
+    if (key === 'answers' && !(Array.isArray(each) && kept.length === each.length)) kept = [];
     if (kept === undefined) counter.n += 1;
     else out[key] = kept;
   }
   return judgeKept(value, out);
 }
 const MARKS = new Set(['adopted', 'evidenceWithheld', 'notesWithheld']);
-const REPORT_KEYS = new Set(['contracts', 'cross_notes']);
+const REPORT_KEYS = new Set(['contracts', 'cross_notes', 'covered']);
 
 // What marks a ruling as a judge's, not the Human's: the prefix of its `by` (lib/review/approvals.mjs JUDGE_PREFIX,
 // which test/review-publish.test.mjs holds equal). A copy that cannot post the judge's name posts the prefix alone, so
@@ -641,7 +644,10 @@ function allowlisted(state, post, counter) {
     if (typeof value !== 'string' || !value.startsWith(JUDGE_RULING)) return drop();
     return JUDGE.test(value) && names.reviewers.has(JUDGE.exec(value)[1]) ? value : JUDGE_RULING;
   };
-  const acceptance = pairEntry({ head: sha, at: date, by: judgeBy, kind: word(), evidence: check((value) => typeof value === 'string' && URL.test(value)) });
+  // What a ruling rests on (evidence.mjs disputesOf) stays off this copy, uncounted: no machine builds on it, and it would
+  // list files. The empty list answers nothing, as in a private copy.
+  const unposted = { answers: () => [], covered: () => undefined };
+  const acceptance = pairEntry({ ...unposted, head: sha, at: date, by: judgeBy, kind: word(), evidence: check((value) => typeof value === 'string' && URL.test(value)) });
   const keyed = (map, keyOk) => (value) => {
     if (!isObject(value)) return drop();
     const out = {};
@@ -798,7 +804,7 @@ function allowlisted(state, post, counter) {
     botRequest: (value) => object(value, { head: sha, at: date }),
     remerge: (value) => object(value, { head: sha, from: sha }),
     signoffable: (value) => object(value, { head: sha, flows: list(flowName) }),
-    disputes: (value) => object(value, { head: sha, items: list(pairEntry({})) }),
+    disputes: (value) => object(value, { head: sha, items: list(pairEntry({ carried_from: sha, ...unposted })) }),
     invariants: (value) => object(value, { head: sha, items: list(pairEntry({ state: word() })) }),
     captured: keyed(list(capture), (key) => SHA.test(key)),
     captures: keyed(check((value) => typeof value === 'string' && URL.test(value)), (key) => SHA256.test(key)),

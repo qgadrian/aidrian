@@ -2686,12 +2686,15 @@ Every attempt with a start row counts, whatever its issue's state or that start'
 a session may run on after its issue settled, through the grace `wait` gives a lingering session or a stop that failed,
 or from a start left `uncertain` or `unheld` until orphan cleanup stops it. An attempt gets a row only when it lowers a
 switch, so one that ended gets at most one a change. The revocations come first in each read, before any other row
-it writes, such as a result, a `gone` row, or a pause lifted, so none of those takes their room. Each read takes the
-ledger's lock once for them and reads the ledger once under it, however many attempts the run has, and writes them in
-one append. Live and resumed sessions go first, as the ledger and the host read before that append:
-any attempt whose latest start row is not `void` and that no `gone` or `orphan` row records ended, and any after its
-`gone` row with a session the host still holds, or cannot say of, whatever its issue's state; the attempts the ledger
-and the host both say ended go last. Near the ledger's 8 MiB cap it writes, in that order, each row that fits, with the
+it writes, such as a result, a `gone` row, or a pause lifted, so none of those takes their room; a session that takes
+custody of the run as the driver's successor writes them before its `driver` row too, and its first read writes none
+again. Each read takes the ledger's lock once for them and reads the ledger once under it, however many attempts the
+run has, and writes them in one append. Live and resumed sessions go first, as the ledger and the host read before that
+append: any attempt whose latest start row is not `void` and that no `gone` or `orphan` row records ended, any after its
+`gone` row with a session the host still holds, or cannot say of, whatever its issue's state, and any whose `gone` row
+the host was not asked of, as one written after the host's read; the attempts the ledger and the host both say ended
+go last. The host is asked only when the ledger read before that append holds an attempt whose switches stand higher
+than the main checkout's, so a read with nothing to revoke asks it nothing. Near the ledger's 8 MiB cap it writes, in that order, each row that fits, with the
 settling room of each start written ahead (`pending`) and not settled yet kept free, so a start's settling row always
 fits; a row that does not fit is skipped, a later smaller one still written, and it waits for a later read. A ledger another process holds writes nothing that read, after one wait for its lock.
 The main checkout is the folder the run's init row pins, never the checkout `wait` runs in, which may be another one that shares an absolute `state.dir`; when that folder cannot be read,

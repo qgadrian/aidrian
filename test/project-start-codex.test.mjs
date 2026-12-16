@@ -9,6 +9,7 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { appendFileSync, chmodSync, closeSync, existsSync, linkSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -16,6 +17,7 @@ import test from 'node:test';
 
 import { anchorClones, attemptSwitches } from '../plugins/aidrian/lib/attempt-clone.mjs';
 import { resolveAutoMerge } from '../plugins/aidrian/lib/config.mjs';
+import { noteStarted } from '../plugins/aidrian/lib/handoff-markers.mjs';
 import { machineSwitch } from '../plugins/aidrian/lib/config-local.mjs';
 import { approvalsSwitch, settleSwitch } from '../plugins/aidrian/lib/review/approvals.mjs';
 import { waiverGate } from '../plugins/aidrian/lib/review/waiver.mjs';
@@ -27,7 +29,7 @@ import { mayFollowTeamDefault, projectAt } from '../plugins/aidrian/lib/project.
 import { ATTEMPT_ENV, cacheVars } from '../plugins/aidrian/lib/project-registries.mjs';
 import { CAPS } from '../plugins/aidrian/lib/project-result.mjs';
 import { projectCommand } from '../plugins/aidrian/lib/project-run-cli.mjs';
-import { recordedMachine, revokeSwitches } from '../plugins/aidrian/lib/project-run-gate.mjs';
+import { recordedMachine, revokeFirst, revokeSwitches } from '../plugins/aidrian/lib/project-run-gate.mjs';
 import { projectCommandDenial } from '../plugins/aidrian/lib/project-run-guard.mjs';
 import { appendToRun, LEDGER_CAP, runsFolder } from '../plugins/aidrian/lib/project-run.mjs';
 import { markFolder, markPending, markUnattended, noteBeacon, PENDING_AGE, readBeacon, readUnattendedMark } from '../plugins/aidrian/lib/unattended-mark.mjs';
@@ -1120,7 +1122,9 @@ function revocationRun(t) {
     assert.equal(LEDGER_CAP - statSync(ledger).size, room);
   };
   const left = () => LEDGER_CAP - statSync(ledger).size;
-  const revoke = (more = {}) => revokeSwitches({ state: fx.state, run: 'launch', machineNow: () => off, now, ...more });
+  // As a wait read's scan covers them (project-run-gate.mjs revokeFirst): every attempt with a `gone` row now.
+  const scanned = () => fx.rows().filter((row) => row.event === 'gone').map((row) => `${row.key}#${row.attempt}`);
+  const revoke = (more = {}) => revokeSwitches({ state: fx.state, run: 'launch', machineNow: () => off, now, scanned: scanned(), ...more });
   const revocation = lineOf({ event: 'machine', key: 'ENG-1', attempt: 1, machine: off, at: at(now) });
   return { ...fx, now, off, lineOf, copy, gone, fill, left, revoke, revocation };
 }
@@ -1162,6 +1166,67 @@ test('near the ledger\'s cap, a wait read writes the live session\'s revocation 
   assert.deepEqual(fx.machineRows().map((row) => row.key), ['ENG-1'], 'the live session\'s revocation');
   assert.equal(fx.left(), 10);
   assert.ok(!fx.rows().some((row) => row.event === 'gone'), 'the gone row, which no longer fits, waits for a later read');
+});
+
+// A host that answers which members of the ended attempts' chains it holds through `held`, for revokeFirst's read.
+const heldHost = (held) => ({ id: 'fake', name: 'Fake', capabilities: { backgroundSessions: { held } } });
+
+// A wait read asks the host which ended attempts may still run, then takes the ledger's lock: an attempt whose `gone`
+// row lands between the two reads was never asked of, so it ranks with the live ones, not with those the host said ended.
+test('near the ledger\'s cap, an attempt whose gone row lands after the host was asked ranks with the live ones', (t) => {
+  const fx = revocationRun(t);
+  appendToRun(fx.state, 'launch', () => ({ rows: [fx.gone('ENG-1'), fx.copy('E-2')] }));
+  fx.fill(fx.revocation + fx.lineOf(fx.gone('E-2')) + 10);
+  const asked = [];
+  const host = heldHost(({ sessions }) => {
+    asked.push(sessions.length);
+    appendToRun(fx.state, 'launch', () => ({ rows: [fx.gone('E-2')] }));
+    return { held: sessions.map(() => false) };
+  });
+  revokeFirst({ state: fx.state, run: 'launch', store: fx.store, host, env: fx.env, now: fx.now, machineNow: () => fx.off });
+  assert.equal(asked.length, 1, 'the host was asked once, of ENG-1 alone');
+  assert.deepEqual(fx.machineRows().map((row) => row.key), ['E-2'], 'the attempt the host was never asked of takes the one row');
+  assert.ok(fx.left() < fx.revocation, 'ENG-1\'s row, which the host said ended, waits for a later pass');
+});
+
+// A wait read asks the host which ended attempts may still run only when the ledger holds a revocation to write.
+test('a wait read with no switch to revoke asks the host nothing', (t) => {
+  const fx = revocationRun(t);
+  appendToRun(fx.state, 'launch', () => ({ rows: [fx.gone('ENG-1')] }));
+  let asked = 0;
+  const host = heldHost(({ sessions }) => {
+    asked += 1;
+    return { held: sessions.map(() => false) };
+  });
+  const first = (machineNow) => revokeFirst({ state: fx.state, run: 'launch', store: fx.store, host, env: fx.env, now: fx.now, machineNow });
+  first(() => ALL_ON);
+  first(() => null);
+  assert.deepEqual([asked, fx.machineRows().length], [0, 0], 'the main checkout keeps every switch on, or cannot be read');
+  first(() => fx.off);
+  assert.deepEqual([asked, fx.machineRows().map((row) => row.key)], [1, ['ENG-1']], 'a switch turned off asks it once');
+  first(() => fx.off);
+  assert.deepEqual([asked, fx.machineRows().length], [1, 1], 'revoked already: nothing to write, and nothing asked');
+});
+
+// A successor's wait takes custody with a `driver` row: near the cap, it writes the revocations first, so that row never
+// takes the room a live session's revocation needs, and is refused itself when no room is left for it.
+test('near the ledger\'s cap, a successor\'s wait writes the live session\'s revocation before its driver row', (t) => {
+  const fx = revocationRun(t);
+  const CONT = 'abcd1234-0000-4000-8000-00000000a0c1';
+  const brief = path.join(fx.state, 'handoffs', '2026-11-17-launch.md');
+  mkdirSync(path.dirname(brief), { recursive: true, mode: 0o700 });
+  writeFileSync(brief, '# Handoff: the run\n');
+  const sha256 = createHash('sha256').update(readFileSync(brief)).digest('hex');
+  assert.equal(fx.cmd(['handoff', 'launch', brief]).exitCode, 0);
+  noteStarted(fx.store, DRIVER, { sha256, slug: 'launch', brief, chain: 1, id: 'abcd1234', session: CONT, name: null, cwd: fx.dir });
+  fx.local({ github: { autoMerge: { enabled: false }, unattendedWaiver: { enabled: false } }, unattendedSignoff: 'off', reviewApprovals: 'off' });
+  const driver = fx.lineOf({ event: 'driver', session: CONT, from: DRIVER, sha256, at: at(fx.now) });
+  fx.fill(Math.max(fx.revocation, driver) + 10);
+  const waited = fx.cmd(['wait', 'launch', '--max-wait', '0'], { env: { ...fx.env, CODEX_THREAD_ID: CONT } });
+  assert.deepEqual(fx.machineRows().map((row) => row.key), ['ENG-1'], 'the live session\'s revocation');
+  assert.equal(waited.exitCode, 1);
+  assert.match(waited.err[0], /would pass \d+ bytes/u, 'the driver row, which no longer fits, is refused');
+  assert.ok(!fx.rows().some((row) => row.event === 'driver'));
 });
 
 // A launch writes its row ahead (`pending`) with room kept for its settling rows (project-run-gate.mjs settlingBytes),

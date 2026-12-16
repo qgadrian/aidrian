@@ -5,7 +5,7 @@ description: Improve how AI answer engines find and cite the product, with trust
 model: sonnet
 effort: low
 color: orange
-disallowedTools: [Write, Edit, NotebookEdit, Bash]
+disallowedTools: [Write, Edit, NotebookEdit, Bash, CronCreate, CronDelete, CronList, RemoteTrigger, PushNotification, SendUserFile]
 skills: [aidrian:knowledge]
 ---
 

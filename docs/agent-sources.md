@@ -52,7 +52,7 @@ An optional `"*"` entry holds defaults for every agent:
 
 ```json
 {
-  "*": { "model": "sonnet", "effort": "medium" },
+  "*": { "model": "sonnet", "effort": "medium", "disallowedTools": ["CronCreate", "CronDelete", "..."] },
   "explorer": { "color": "yellow", "disallowedTools": ["Write", "Edit", "NotebookEdit", "Bash", "Agent"] }
 }
 ```
@@ -80,12 +80,54 @@ Each field merges on its own, and the most specific value wins:
    Codex has no field for this: a role keeps the sandbox of the session that spawns it.
 3. The agent's own provider entry.
    It replaces the shortcut's value for the same field, so it can add tools to the list, such as `Bash`, or deny others.
+   Claude Code's `disallowedTools` is the one field that keeps the `"*"` default too: the default's tools follow the
+   shortcut's or the entry's list, each once, so an agent's own list never drops one ([Claude Code tools](#claude-code-tools)).
    An agent whose Claude Code entry denies `Bash` needs a Codex add-on with the line
    `You are read-only: do not create or edit files, and run only commands that change nothing.`; a test fails without it.
 4. At run time, the project's `models` config, then `.aidrian.local.json`: [config.md](config.md#models).
 
 The build fails when a Claude Code entry undoes `access`:
 a `read-only` agent that can still use `Write`, `Edit`, or `NotebookEdit`, or a `write` agent that can use neither `Write` nor `Edit`.
+
+## Claude Code tools
+
+A plugin agent gets every built-in tool its `disallowedTools` does not name, apart from those Claude Code withholds from
+subagents, and every tool's definition goes with every request it makes, cached or not. So `providers/claude.json`
+takes away the tools a dispatched agent would otherwise get and never uses:
+
+- The `"*"` entry's `disallowedTools` lists `CronCreate`, `CronDelete`, `CronList`, `RemoteTrigger`,
+  `PushNotification`, and `SendUserFile`. No plugin agent called them in 16,278 recorded subagent runs, and a foreground
+  subagent gets them otherwise. Every agent carries them. `NotebookEdit` stays: Claude Code edits a notebook only
+  through it, so a write agent in a project with notebooks needs it, and a read-only agent denies it anyway.
+- An agent whose instructions never tell it to dispatch another agent also denies `Agent`, the largest built-in (about
+  5.5K tokens in the main-thread measurement below). Claude Code gives `Agent` to a subagent, foreground or background,
+  below its spawn-depth limit, so this rule removes it wherever the agent would otherwise have it; the saving on a
+  dispatch is not measured. Review and specialist agents such as `code-reviewer`, `security-engineer`, and
+  `critic` deny it. Agents that coordinate or dispatch keep it, and so does `architect`, whose instructions send it to
+  `explorer`.
+
+The default never lists `AskUserQuestion`, `EnterPlanMode`, `ExitPlanMode`, `ScheduleWakeup`, or `Workflow`. Claude
+Code withholds them from an ordinary named dispatch with the plugin's agent settings
+([Claude Code's subagent docs](https://code.claude.com/docs/en/sub-agents#available-tools); `ExitPlanMode` stays for a
+subagent in plan mode, and a conversation fork inherits its parent's tools). So denying them saves such a dispatch
+nothing, and it breaks an agent run as the main thread, such as `claude --agent aidrian:orchestrator`, which asks the
+Human through `AskUserQuestion`.
+
+The figures are main-thread turns, not dispatches: a one-line agent run with `claude -p --max-turns 1
+--output-format json` and the same tool servers. A request carried 48,984 tokens with every tool, 46,409 without twelve
+unused built-ins (the default's six, `NotebookEdit`, and the five tools above), and 40,949 without `Agent` too. What
+the shipped lists save a dispatched agent is not measured.
+
+Two things never go in, and a test in `test/build.test.mjs` fails on either:
+
+- A `tools` allowlist. It cuts more, to about 21K tokens in that setup, but it also drops every MCP tool the agent does
+  not name, and agents use tracker, error, and database servers whose names differ per user.
+- `ToolSearch` on the deny list. Deferred MCP tools load through it; without it they load in full, about 600K tokens a
+  request in the same setup. `Skill`, `LSP`, `SendMessage`, `TaskStop`, `Monitor`, `WebFetch`, and `WebSearch` stay
+  too: agents call them. So do the main-thread tools above.
+
+Codex has no per-role tool list (a role keeps the spawning session's tools), and the OpenCode build writes only hook
+routes, so neither has this.
 
 ## Adding a provider
 

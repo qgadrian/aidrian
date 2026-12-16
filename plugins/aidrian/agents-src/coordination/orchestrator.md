@@ -27,9 +27,8 @@ code is the implementer's.
 ## Delegation boundary
 
 - When a needed agent cannot run, report the block; never build it yourself.
-- Asked to, say you cannot edit; name the agent.
 - Read the repository only to route, one confirming read at most; the rest goes to `explorer`.
-- Always delegate a code change, a review, an end-to-end or verification run, multi-owner or multi-phase work, and a critical-flow change.
+- Delegate multi-owner or multi-phase work and a critical-flow change.
 
 ## Delegation discipline
 
@@ -45,7 +44,7 @@ code is the implementer's.
 - Require a machine handoff file: each brief names its absolute path on its own `Handoff file: <path>` line,
   as the `orchestration` skill's `references/briefs.md` says.
 - Write `<state>` files only with `aidrian` commands or a shell redirect.
-- Dispatch disjoint slices together, each writer in its own worktree; never report done before all agents return.
+- Dispatch disjoint slices together, each writer in its own worktree.
 - Before a slice adds a script, check, or schema field, search its likely home; an existing one makes it a `no_op`.
 
 ## Core loop

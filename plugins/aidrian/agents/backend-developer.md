@@ -5,6 +5,7 @@ description: Implements backend and API work, tested and secure, following the p
 model: opus
 effort: high
 color: green
+disallowedTools: [CronCreate, CronDelete, CronList, RemoteTrigger, PushNotification, SendUserFile]
 skills: [aidrian:knowledge]
 ---
 

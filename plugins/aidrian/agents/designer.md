@@ -5,6 +5,7 @@ description: UI presentation specialist for visual consistency, layout, componen
 model: sonnet
 effort: medium
 color: pink
+disallowedTools: [Agent, CronCreate, CronDelete, CronList, RemoteTrigger, PushNotification, SendUserFile]
 skills: [aidrian:knowledge]
 ---
 

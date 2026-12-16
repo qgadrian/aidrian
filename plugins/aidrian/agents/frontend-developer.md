@@ -5,6 +5,7 @@ description: Implements UI behavior in the project's stack. Components, client s
 model: opus
 effort: high
 color: cyan
+disallowedTools: [CronCreate, CronDelete, CronList, RemoteTrigger, PushNotification, SendUserFile]
 skills: [aidrian:knowledge]
 ---
 

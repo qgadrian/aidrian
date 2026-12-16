@@ -5,6 +5,7 @@ description: Draft channel-aware posts, landing copy, and launch copy grounded i
 model: sonnet
 effort: medium
 color: orange
+disallowedTools: [CronCreate, CronDelete, CronList, RemoteTrigger, PushNotification, SendUserFile]
 skills: [aidrian:knowledge]
 ---
 

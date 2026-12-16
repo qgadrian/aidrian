@@ -184,7 +184,7 @@ test('a provider file needs a generator, and every generator needs its provider 
   assert.throws(missing.providers, /providers\/codex\.json is missing/);
 });
 
-test('settings merge one field at a time: "*" defaults, then the access shortcut, then the agent entry', (t) => {
+test('settings merge one field at a time: "*" defaults, then the access shortcut, then the agent entry; the default disallow list stays under any own list', (t) => {
   const reader = source('name: reader\ndescription: Reads.\naccess: read-only');
   const { agents, providers } = scratch(t, {
     sources: { lead: LEAD, reader },
@@ -194,13 +194,37 @@ test('settings merge one field at a time: "*" defaults, then the access shortcut
   const [lead, read] = agents();
   const { claude, codex } = providers();
   assert.deepEqual(agentSettings('claude', lead, claude), { model: 'opus', effort: 'medium', disallowedTools: ['Agent'] });
-  assert.deepEqual(agentSettings('claude', read, claude), { model: 'sonnet', effort: 'medium', disallowedTools: ['Write', 'Edit', 'NotebookEdit', 'Bash'] });
+  assert.deepEqual(agentSettings('claude', read, claude), { model: 'sonnet', effort: 'medium', disallowedTools: ['Write', 'Edit', 'NotebookEdit', 'Bash', 'Agent'] });
   assert.deepEqual(agentSettings('codex', read, codex), { model_reasoning_effort: 'low' });
 
-  // Without an entry, the shortcut wins over the "*" defaults.
-  const bare = scratch(t, { sources: { reader }, claude: { '*': { disallowedTools: ['Agent'] } } });
+  // Without an entry, the shortcut's list comes first, then the default's items it lacks, each once.
+  const bare = scratch(t, { sources: { reader }, claude: { '*': { disallowedTools: ['Agent', 'Edit'] } } });
   const [onlyReader] = bare.agents();
-  assert.deepEqual(agentSettings('claude', onlyReader, bare.providers().claude), { disallowedTools: ['Write', 'Edit', 'NotebookEdit'] });
+  assert.deepEqual(agentSettings('claude', onlyReader, bare.providers().claude), { disallowedTools: ['Write', 'Edit', 'NotebookEdit', 'Agent'] });
+});
+
+// The built-in tools every plugin agent keeps: deferred MCP tools load through ToolSearch (without it, about 600K tokens
+// of MCP definitions load in full), skills through Skill, and the rest are tools agents call (docs/agent-sources.md).
+// The main-thread tools stay too: Claude Code withholds them from an ordinary named dispatch, so denying them saves
+// nothing there, and an agent run as the main thread, such as `claude --agent aidrian:orchestrator`, needs them.
+const KEPT_TOOLS = ['ToolSearch', 'Skill', 'LSP', 'SendMessage', 'TaskStop', 'Monitor', 'WebFetch', 'WebSearch', 'AskUserQuestion', 'EnterPlanMode', 'ExitPlanMode'];
+// The plugin's shared default never denies these: Claude Code withholds them from an ordinary named dispatch
+// (docs/agent-sources.md#claude-code-tools), so denying one there saves nothing.
+const SUBAGENT_FILTERED = ['AskUserQuestion', 'EnterPlanMode', 'ExitPlanMode', 'ScheduleWakeup', 'Workflow'];
+const claudeFrontmatter = (text) => parse(text.split('\n---\n')[0].replace(/^---\n/u, ''));
+
+test('every Claude Code agent disallows the default list and keeps ToolSearch, Skill, the main-thread tools, and the tools agents use, with no tools allowlist', () => {
+  const { defaults } = readProviders().claude;
+  assert.ok(defaults.disallowedTools.length > 0, 'providers/claude.json "*" names a default disallow list');
+  for (const tool of SUBAGENT_FILTERED) assert.ok(!defaults.disallowedTools.includes(tool), `the plugin's shared default does not deny ${tool}`);
+  for (const [file, text] of renderAgents('claude')) {
+    const fields = claudeFrontmatter(text);
+    assert.equal(fields.tools, undefined, `${file}: no tools allowlist: it would drop every MCP tool the agent does not name`);
+    const denied = fields.disallowedTools ?? [];
+    for (const tool of defaults.disallowedTools) assert.ok(denied.includes(tool), `${file}: carries the default ${tool}`);
+    for (const tool of KEPT_TOOLS) assert.ok(!denied.includes(tool), `${file}: keeps ${tool}`);
+    assert.equal(new Set(denied).size, denied.length, `${file}: each tool once`);
+  }
 });
 
 test('a Claude Code entry may not undo its agent\'s access', (t) => {

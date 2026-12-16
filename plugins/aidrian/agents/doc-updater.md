@@ -5,7 +5,7 @@ description: Standalone doc maintenance, such as drift repair. Doc edits a code 
 model: sonnet
 effort: medium
 color: green
-disallowedTools: [Agent]
+disallowedTools: [Agent, CronCreate, CronDelete, CronList, RemoteTrigger, PushNotification, SendUserFile]
 skills: [aidrian:knowledge]
 ---
 

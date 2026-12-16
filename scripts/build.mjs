@@ -8,7 +8,8 @@
 // gets. The group folders are GROUPS. They only sort the sources: names stay unique across groups, and the output is flat.
 // plugins/aidrian/providers/<provider>.json holds what one host decides per agent, such as model, effort, and tools,
 // with an optional "*" entry of defaults. Each field merges on its own, most specific last: the "*" defaults, then the
-// `access` shortcut, then the agent's own entry, which can extend or replace what the shortcut set. A project's `models`
+// `access` shortcut, then the agent's own entry, which can extend or replace what the shortcut set; a field a generator
+// lists in `unionFields`, Claude Code's `disallowedTools`, keeps the "*" default's items too. A project's `models`
 // config applies after all of these, at run time (docs/config.md#models). docs/agent-sources.md describes the layout.
 //
 // Claude Code loads plugins/aidrian/agents/*.md from the plugin. A subfolder there would become part of the agent's name,
@@ -165,9 +166,16 @@ export function readProviders({ providersDir = PROVIDERS, agents = readAgents() 
 }
 
 // One agent's settings for one provider, merged one field at a time: defaults, the access shortcut, the agent's entry.
+// A list field the generator names in `unionFields`, such as Claude Code's `disallowedTools`, is the one exception: the
+// "*" default's items are kept under whatever list the shortcut or the agent's entry sets, after it, each once, so an
+// agent's own list never drops a default.
 export function agentSettings(provider, { file, meta }, { defaults = {}, entries = {} } = {}) {
   const generator = GENERATORS[provider];
   const settings = { ...defaults, ...generator.shortcut[meta.access], ...(Object.hasOwn(entries, meta.name) ? entries[meta.name] : {}) };
+  for (const field of generator.unionFields ?? []) {
+    if (defaults[field] === undefined) continue;
+    settings[field] = [...new Set([...toList(settings[field]), ...toList(defaults[field])])];
+  }
   const problem = generator.accessProblem?.(meta.access, settings);
   if (problem) throw new Error(`providers/${provider}.json: ${meta.name} (agents-src/${file}): ${problem}`);
   return settings;
@@ -276,6 +284,8 @@ const GENERATORS = {
     fields: CLAUDE_FIELDS,
     owned: ['name', 'description', 'skills'],
     shortcut: { 'read-only': { disallowedTools: FILE_TOOLS } },
+    // The "*" default disallow list reaches every agent, whatever its own list (docs/agent-sources.md#claude-code-tools).
+    unionFields: ['disallowedTools'],
     accessProblem: claudeAccessProblem,
     render: renderClaudeAgent,
   },

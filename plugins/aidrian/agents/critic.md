@@ -5,7 +5,7 @@ description: Read-only second look at a change for missing cases, unstated assum
 model: opus
 effort: high
 color: blue
-disallowedTools: [Write, Edit, NotebookEdit]
+disallowedTools: [Write, Edit, NotebookEdit, Agent, CronCreate, CronDelete, CronList, RemoteTrigger, PushNotification, SendUserFile]
 skills: [aidrian:knowledge]
 ---
 

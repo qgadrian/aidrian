@@ -67,6 +67,7 @@ export const SCHEMA = {
   git: GIT_SCHEMA,
   state: { dir: 'textOrNull' },
   solo: 'boolean',
+  autonomy: { full: { allow: 'boolean' } },
   github: {
     requiredSections: 'texts',
     reviewer: 'textOrNull',

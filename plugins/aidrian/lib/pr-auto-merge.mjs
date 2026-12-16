@@ -131,6 +131,16 @@ export const VIEW_FIELDS = 'number,headRefOid,baseRefName,baseRefOid,author,url,
 const SHA = /^[0-9a-f]{40}$/iu;
 // The `github` keys `aidrian pr checks` judges by (pr-checks.mjs computeVerdict).
 const CHECK_LISTS = ['requiredChecks', 'conditionalChecks', 'ignoreCancelledChecks'];
+// The keys that set how far a session may go without the Human, each as a dotted name and its reader: a pull request
+// that changed one and merged by itself would raise its own ceiling for every later one, so headPolicyProblem keeps a
+// change to any of them the Human's, as it does the check lists.
+const CEILING_KEYS = Object.freeze([
+  ['solo', (config) => config.solo],
+  ['autonomy.full.allow', (config) => config.autonomy?.full?.allow],
+  ['github.reviewer', (config) => config.github?.reviewer],
+  ['github.unattendedWaiver.allow', (config) => config.github?.unattendedWaiver?.allow],
+  ['review.unattendedSignoff.allow', (config) => config.review?.unattendedSignoff?.allow],
+]);
 
 // What a failed gh call says: its last non-empty line of stderr, else the first line of the error's message.
 export const ghError = (error) => String(error?.stderr ?? '').split('\n').map((line) => line.trim()).filter(Boolean).at(-1) ??
@@ -383,7 +393,10 @@ export const includesPolicyFiles = (policies) => includesGuardedPaths(policies)
 //   - the head's own config, read from the forge at exactly the head commit `pr.head` as branchConfig reads a branch's,
 //     its pointer by strictConfigPathIn, so a malformed one never falls back to the default folder, sits at the path the
 //     default branch's does (`policies.configFile`), parses with no error, and keeps the default branch's
-//     github.requiredChecks, conditionalChecks, and ignoreCancelledChecks as sets, and its state.dir.
+//     github.requiredChecks, conditionalChecks, and ignoreCancelledChecks as sets, its state.dir, and each key that sets
+//     how far a session may go without the Human (CEILING_KEYS): solo, autonomy.full.allow, github.reviewer,
+//     github.unattendedWaiver.allow, and review.unattendedSignoff.allow, each as the base holds it, even where the default
+//     branch holds another value.
 // The checks row compares only the checkout the gate runs in, which may be the unchanged base, so without this a pull
 // request could drop the checks or move the review record that judge the merge after its own. Read only while the lift
 // counts (includesPolicyFiles) and a changed file in `files` ({ path }, from the top of the repository) is a policy file
@@ -421,11 +434,17 @@ export function headPolicyProblem(forge, pr, policies, files, prefix = '') {
   if (seen.at(-1)?.toLowerCase() !== String(policies.configFile).toLowerCase()) return `its config at head ${at} is ${JSON.stringify(seen.at(-1))}, not ${JSON.stringify(policies.configFile)} where ${pr.repo} ${policies.main} keeps it, which includePolicyFiles never lets a pull request move by itself`;
   const { github: policy, state } = policies.policy;
   const same = (a, b) => new Set(a).size === new Set(b).size && a.every((each) => b.includes(each));
-  const differing = CHECK_LISTS.filter((key) => !same(policy[key], config.github[key]));
+  const differing = CHECK_LISTS.filter((key) => !same(policy[key], config.github[key])).map((key) => `github.${key}`);
   if (state.dir !== config.state.dir) differing.push('state.dir');
-  if (!differing.length) return null;
-  const names = differing.map((key) => (key === 'state.dir' ? key : `github.${key}`)).join(' and ');
-  return `its config at head ${at} changes ${names} from ${pr.repo} ${policies.main}, which includePolicyFiles never lets a pull request change by itself`;
+  // A ceiling key is changed when the head differs from the base, the branch the merge writes: the default branch may
+  // already hold another value, and raising the base to the default branch's value is still a change from the base.
+  const base = policies.basePolicy ?? policies.policy;
+  const raised = CEILING_KEYS.filter(([, read]) => JSON.stringify(read(base)) !== JSON.stringify(read(config))).map(([key]) => key);
+  const branch = pr.base ?? policies.main;
+  const changes = branch === policies.main ? [[[...differing, ...raised], branch]] : [[differing, policies.main], [raised, branch]];
+  const said = changes.filter(([keys]) => keys.length).map(([keys, name]) => `${keys.join(' and ')} from ${pr.repo} ${name}`);
+  if (!said.length) return null;
+  return `its config at head ${at} changes ${said.join(', and ')}, which includePolicyFiles never lets a pull request change by itself`;
 }
 
 // The changed file of `files` ({ path }, from the top of the repository) that is the pointer file of the project folder

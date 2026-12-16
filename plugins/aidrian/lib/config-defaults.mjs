@@ -23,6 +23,10 @@ export const DEFAULTS = deepFreeze({
   // the team's own keys for each (config-local.mjs machineSwitch). Read from the base branch only, never the working copy
   // (lib/solo.mjs).
   solo: false,
+  // The team's half of full autonomy (lib/full-autonomy.mjs): with it true on the default branch and the base, read from
+  // the forge, and this machine's `autonomy.full` on, or unset under `solo`, a recorded agent verdict or filed issue may
+  // stand in for the Human at a floor a later release names. This release reads the switch and changes no floor.
+  autonomy: { full: { allow: false } },
   github: {
     requiredSections: ['Summary', 'Tests run'],
     reviewer: 'chatgpt-codex-connector[bot]',

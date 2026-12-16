@@ -94,8 +94,12 @@ It writes nothing at all when a symlink would take a write outside the project, 
   `handoff`, the machine's [background handoff](handoff.md#the-background-route) choice, reads only `background`,
   `"on"` or `"off"`; another value is an error, and it reads `"off"`. Unset is off, unless the team sets
   [`solo`](config.md#solo).
+  `autonomy`, the machine's [full autonomy](config.md#full-autonomy) choice, reads only `full`, `{ "enabled": true }` or
+  `{ "enabled": false }`; another value is an error, and it reads `"off"`. Unset is off, unless the team sets `solo`.
+  When it is on and config.json `autonomy.full.allow` is false, check prints
+  `warning: full autonomy is on locally but the team does not allow it`, and does not fail.
   When git tracks `.aidrian.local.json`, in any case, a branch could carry it,
-  so `github.autoMerge`, `github.unattendedWaiver`, `reviewApprovals`, and `handoff.background` read `"off"` and check names the
+  so `github.autoMerge`, `github.unattendedWaiver`, `reviewApprovals`, `handoff.background`, and `autonomy.full` read `"off"` and check names the
   error, with the fix `git rm --cached .aidrian.local.json`. So does a checkout where git cannot say whether it tracks the file.
   `review.productFeedback` takes only `auto`, true or false. In the main checkout's file, a tracked copy, or a checkout where git
   cannot say, has its value ignored and the same error: [Product feedback](config.md#product-feedback).

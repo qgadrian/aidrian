@@ -9,10 +9,13 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import { appendFileSync, chmodSync, closeSync, existsSync, linkSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { pathToFileURL } from 'node:url';
+import { Worker } from 'node:worker_threads';
 
 import { anchorClones, MACHINE_FILE, MACHINE_FRESH } from '../plugins/aidrian/lib/attempt-clone.mjs';
 import { resolveAutoMerge } from '../plugins/aidrian/lib/config.mjs';
@@ -1155,6 +1158,101 @@ test('a machine file write that overlaps a halt over a file the driver cannot re
   assert.equal(fx.cmd(['wait', 'launch', '--max-wait', '0']).exitCode, 0);
   assert.equal(fileSeq(), 4);
   assert.deepEqual(read(), ['on', 'off', 'on', 'on'], 'the waiver the machine turned off before that write reads off');
+});
+
+// Another command of the driver, modelled by a worker thread: jsonl.mjs keeps the locks a process holds in that process's
+// module, so a nested call in this thread takes the ledger's lock again at once, as the same command would, while a worker
+// meets it on disk held by a live pid, as another process does. The worker loads the code, then waits on `go`;
+// `go(ms)` lets it run `op` and waits at most `ms` for it to finish, returning whether it did; `result` is what `op`
+// returned. `op` is 'refresh', a write of the machine file that samples the waiver off, or 'halt', a machine halt
+// appended as stopMachineReaders appends one.
+async function otherCommand(state, op) {
+  const lib = (name) => pathToFileURL(path.resolve(import.meta.dirname, '../plugins/aidrian/lib', name)).href;
+  const flags = new Int32Array(new SharedArrayBuffer(8));
+  const code = `const { parentPort, workerData } = require('node:worker_threads');
+(async () => {
+  const { flags, gate, ledger, clone, state, op } = workerData;
+  const { writeMachineFile } = await import(gate);
+  const { appendToRun } = await import(ledger);
+  const { nextMachineSeq } = await import(clone);
+  parentPort.postMessage('ready');
+  Atomics.wait(flags, 0, 0);
+  const result = op === 'refresh'
+    ? writeMachineFile({ state, run: 'launch', sample: () => ({ autoMerge: 'on', unattendedWaiver: 'off', unattendedSignoff: 'on', reviewApprovals: 'on' }) })
+    : appendToRun(state, 'launch', (fresh) => ({ rows: [{ event: 'halt', kind: 'machine', cause: 'another command could not refresh the file', at: new Date().toISOString(), seq: nextMachineSeq(fresh.rows) }] }));
+  Atomics.store(flags, 1, 1);
+  Atomics.notify(flags, 1);
+  parentPort.postMessage({ result });
+})();`;
+  const worker = new Worker(code, { eval: true, workerData: { flags, gate: lib('project-run-gate.mjs'), ledger: lib('project-run.mjs'), clone: lib('attempt-clone.mjs'), state, op } });
+  const [ready] = await once(worker, 'message');
+  assert.equal(ready, 'ready');
+  const result = once(worker, 'message').then(([message]) => message.result);
+  const go = (ms) => {
+    Atomics.store(flags, 0, 1);
+    Atomics.notify(flags, 0);
+    Atomics.wait(flags, 1, 0, ms);
+    return Atomics.load(flags, 1) === 1;
+  };
+  return { go, result };
+}
+
+// The driver's writes of the machine file and its machine halts hold the run's ledger lock (project-run-gate.mjs
+// writeMachineFile, project-run.mjs withRunLock). A second command's refresh tried while a first command renames its
+// file waits for that rename, and then lands its newer sample over it, never under it; a halt tried then lands after
+// the write and revokes it with the write's own version.
+test('a machine file write and another command\'s refresh or machine halt never interleave', async (t) => {
+  if (process.getuid?.() === 0) {
+    t.skip('root reads a folder whatever its mode');
+    return;
+  }
+  const fx = codexRun(t, { projectRun: { allow: true, unverifiedHosts: true, maxParallel: 2 } });
+  const localFile = path.join(fx.dir, '.aidrian.local.json');
+  const local = JSON.parse(readFileSync(localFile, 'utf8'));
+  // The start row records every switch on, so the clone reads each by the machine file.
+  writeFileSync(localFile, JSON.stringify({ ...local, github: { autoMerge: { enabled: true }, unattendedWaiver: { enabled: true } }, unattendedSignoff: 'on', reviewApprovals: 'on' }));
+  assert.equal(fx.cmd(['start', 'launch', 'ENG-1'], { wait: fx.ready() }).exitCode, 0);
+  const file = machineFileOf(fx);
+  const ALL_ON = { autoMerge: 'on', unattendedWaiver: 'on', unattendedSignoff: 'on', reviewApprovals: 'on' };
+  t.after(() => anchorClones(null));
+  const work = path.join(fx.attempt(), 'work');
+  const read = () => {
+    anchorClones({ session: THREAD, env: fx.env, home: fx.home });
+    chmodSync(fx.dir, 0o000);
+    try {
+      const project = projectAt(work);
+      return [project.localAutoMerge, project.localUnattendedWaiver, project.localUnattendedSignoff, project.localReviewApprovals];
+    } finally {
+      chmodSync(fx.dir, 0o755);
+    }
+  };
+  const onDisk = () => JSON.parse(readFileSync(file, 'utf8'));
+  // Writer A samples every switch on; the other command's refresh, which samples the waiver off after A, is tried while
+  // A writes. Before the lock it published first, and A's older sample then landed over it.
+  const refresh = await otherCommand(fx.state, 'refresh');
+  let overlapped = null;
+  const during = { write: (at, value) => {
+    overlapped = refresh.go(300);
+    return writeJson(at, value);
+  }, remove: (at) => rmSync(at, { force: true }) };
+  assert.equal(writeMachineFile({ state: fx.state, run: 'launch', sample: () => ALL_ON, io: during }), null);
+  assert.equal(overlapped, false, 'the refresh waits for A\'s write to finish');
+  assert.equal(await refresh.result, null, 'the refresh then writes');
+  assert.equal(onDisk().unattendedWaiver, 'off', 'the newer sample is the one on disk');
+  assert.deepEqual(read(), ['on', 'off', 'on', 'on'], 'the clone reads the newer sample');
+  // A halt tried while A writes waits for the write, then carries its version, so A's file reads every switch off.
+  const halt = await otherCommand(fx.state, 'halt');
+  overlapped = null;
+  const haltDuring = { write: (at, value) => {
+    overlapped = halt.go(300);
+    return writeJson(at, value);
+  }, remove: (at) => rmSync(at, { force: true }) };
+  assert.equal(writeMachineFile({ state: fx.state, run: 'launch', sample: () => ALL_ON, io: haltDuring }), null);
+  assert.equal(overlapped, false, 'the halt waits for A\'s write to finish');
+  const [row] = (await halt.result).rows;
+  assert.deepEqual([row.event, row.kind, row.seq], ['halt', 'machine', onDisk().seq], 'the halt after the write carries its version');
+  assert.equal(fx.rows().at(-1).seq, row.seq, 'and is the ledger\'s last row');
+  assert.deepEqual(read(), ['off', 'off', 'off', 'off'], 'the halt revokes A\'s file');
 });
 
 // The gate records each switch as the main checkout reads it: unset only where git tracks no local file, else off.

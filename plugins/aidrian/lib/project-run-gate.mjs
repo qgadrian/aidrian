@@ -91,7 +91,7 @@ import { decisionStoreFolder, decisionStoreFolders, readRecordedDecision } from 
 import { DECISION_SCOPE, recordedDecision, writeDecisionFile } from './project-decision.mjs';
 import { fenceFor, writeIssueFile } from './project-issue-text.mjs';
 import { keptLines, keptPrompt } from './project-kept.mjs';
-import { appendToRun, attendedProblem, haltOf, issueBranch, planRun, readCapped, readRun, recordedHead, runFolder, runPlace, runsFolder, RUN_ID, SERIAL } from './project-run.mjs';
+import { appendToRun, attendedProblem, haltOf, issueBranch, planRun, readCapped, readRun, recordedHead, runFolder, runPlace, runsFolder, RUN_ID, SERIAL, withRunLock } from './project-run.mjs';
 import { custody, custodyWaiverProblem, driverOf, endedIn, hostContinued, ISSUE_ATTEMPTS, latestStart, resultAuthorProblem, resumerProblem, runStore, spentAttempts, startRows, startsOf, timeOf, ATTEMPT_CEILING } from './project-run-guard.mjs';
 import { accessProblem, feedbackHeld, guardedFolders, haltAnswer, hostStartProblem, indexLinkProblem, linkTripwire, placeHolders, prepareAttempt, runLog, runLogFile, stateWorkFolders, sweepAttempts, unverifiedNote, writeShellVars } from './project-start.mjs';
 import { ancestorProblem, commitFiles, commitGitlinks, isGuarded, namedFiles, pushProblem, repositoryProblem, trustProblem } from './project-trust.mjs';
@@ -303,48 +303,61 @@ const MACHINE_IO = Object.freeze({ write: writeJson, remove: (file) => rmSync(fi
 // the write. A confined issue session reads each switch as the lower of its start row's and this file's, so a switch the
 // machine turned off after the start reads off there from the next write on, and a missing file reads all off. Written
 // owner-only through a temporary file in the same folder and a rename, so a reader never sees half a file; one that
-// cannot be written is removed, so no stale switch stays on. The driver is its only writer, and needs no lock for it:
-// two of its commands that write at once each write the switches they read, and a halt one appends between the other's
-// ledger read and its rename carries that write's `seq` or a higher one, so it revokes that file too (nextMachineSeq).
-// The session cannot write this folder, and reads every switch off once the file's `at` is older than attempt-clone.mjs
-// MACHINE_FRESH (liveMachine). Never throws: a write that throws is one that failed. Null when written,
-// else { problem, kept }: `kept` when the file could be neither replaced nor removed, so the switches an earlier write
-// left may still be read until that file is too old.
+// cannot be written is removed, so no stale switch stays on. The driver is its only writer, and does all of it, the
+// ledger read, the sample, the write, and the remove of a failed one, holding the ledger's lock (project-run.mjs
+// withRunLock), which every halt is appended under: two of the driver's commands never publish at once, so an older
+// sample never lands over a newer one, and a halt lands before a whole write, which then passes it, or after one, which
+// it then revokes with the write's own `seq`. A lock another holds past its wait fails the write, which then removes the
+// file without the lock: a missing file only turns switches off. The session cannot write this folder, and reads every
+// switch off once the file's `at` is older than attempt-clone.mjs MACHINE_FRESH (liveMachine). Never throws: a write that
+// throws is one that failed. Null when written, else { problem, kept }: `kept` when the file could be neither replaced
+// nor removed, so the switches an earlier write left may still be read until that file is too old. A caller that halts
+// over a kept file does so after this returns, with the lock released.
 export function writeMachineFile({ state, run, sample, now = Date.now(), io = MACHINE_IO }) {
   const file = path.join(runFolder(state, run), MACHINE_FILE);
-  let problem;
-  try {
-    const found = readRun(state, run);
-    if (found.problem) {
-      problem = `${file} cannot be written, since the run's ledger cannot be read (${found.problem})`;
-    } else {
-      // The ledger first, then the switches: a sample taken before a halt must never get a `seq` from after it, or the
-      // file would carry switches the machine held before that halt past it. Sampled after this read, the switches are
-      // at least as new as every halt the `seq` passes.
-      const seq = nextMachineSeq(found.rows);
-      const machine = sample();
-      const switches = Object.fromEntries(RECORDED_SWITCHES.map((key) => [key, machine?.[key] ?? 'off']));
-      problem = io.write(file, { run, at: iso(now), seq, ...switches });
+  const failed = (problem) => {
+    try {
+      io.remove(file);
+      return { problem, kept: false };
+    } catch (error) {
+      return { problem: `${problem}, nor removed (${error?.code ?? 'no code'})`, kept: true };
     }
-  } catch (error) {
-    problem = `${file} cannot be written (${error?.code ?? 'no code'})`;
-  }
-  if (!problem) return null;
+  };
+  const publish = () => {
+    let problem;
+    try {
+      const found = readRun(state, run);
+      if (found.problem) {
+        problem = `${file} cannot be written, since the run's ledger cannot be read (${found.problem})`;
+      } else {
+        // The ledger first, then the switches: a sample taken before a halt must never get a `seq` from after it, or the
+        // file would carry switches the machine held before that halt past it. Under the lock no halt lands in between.
+        const seq = nextMachineSeq(found.rows);
+        const machine = sample();
+        const switches = Object.fromEntries(RECORDED_SWITCHES.map((key) => [key, machine?.[key] ?? 'off']));
+        problem = io.write(file, { run, at: iso(now), seq, ...switches });
+      }
+    } catch (error) {
+      problem = `${file} cannot be written (${error?.code ?? 'no code'})`;
+    }
+    return { published: problem ? failed(problem) : null };
+  };
+  let locked;
   try {
-    io.remove(file);
-    return { problem, kept: false };
+    locked = withRunLock(state, run, publish);
   } catch (error) {
-    return { problem: `${problem}, nor removed (${error?.code ?? 'no code'})`, kept: true };
+    return failed(`${file} cannot be written, since the run's ledger lock cannot be taken (${error?.code ?? 'no code'})`);
   }
+  return Object.hasOwn(locked, 'published') ? locked.published : failed(`${file} cannot be written (${locked.problem})`);
 }
 
 // Revokes the machine switches of every session of run `run` that may still read a machine file the driver could
 // neither replace nor remove (writeMachineFile `kept`, whose `problem` is `problem`), then stops those sessions. First
 // one run-wide `halt` row of kind 'machine', with no issue, whose `seq` is the version of every file written since
 // the halt before it (attempt-clone.mjs nextMachineSeq), appended under the ledger's lock from the rows read there. It
-// is written whatever halt stands already: another command of the driver may have read the ledger, sampled the
-// switches, and still be about to rename its file, and only a new halt carries that write's `seq`, so it revokes that
-// file too. No halts pile up: the start or wait that writes one exits 1 and waits on a person. From that row on, a
+// is written whatever halt stands already: another command of the driver may have written a file since that halt, with a
+// higher `seq`, and only a new halt carries that write's `seq`, so it revokes that file too. Appended after
+// writeMachineFile returned, so under a lock no write holds: it lands before or after a whole write, never inside one. No halts pile up: the start or wait that writes one exits 1 and waits on a person. From that row on, a
 // confined session of the run reads every switch off whatever the file says, whether or not it stops, until a write of
 // the file succeeds, which carries a higher `seq`, whatever resume comes first, and the run waits on a person, as after
 // any halt. Then, for each start row that may hold a session, a `gone` or `orphan` row or the start's own stop

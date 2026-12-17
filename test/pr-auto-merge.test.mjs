@@ -1765,75 +1765,57 @@ test('reviewProblem holds on a waiver whose record holds no text, and names the 
   assert.match(reviewProblem(state, head), /finding R1-1, above low severity and no listing holds it fixed/u, 'a listing of another id, or of none, ends nothing');
 });
 
-// Issue #836: a finding the table accepted above low held the merge for the Human forever, even once a reviewer's
-// attested pass listed it as fixed by its id.
-test('reviewProblem lets an attested listing of a table-accepted finding as fixed, by its id, end the hold above low', () => {
-  const head = 'b'.repeat(40);
-  const accepted = { id: 'R1-1', mint: '00000001', title: 'Cache key collides', file: 'src/a.js', line: 4, severity: 'medium', likelihood: 'contrived', affects: 'users', state: 'accepted', disposition: 'accepted_residual', accepted_by: 'table' };
-  const record = (listed) => ({ ...emptyState(5, 'acme/notes'), outcome: { status: 'received', head, at: '2026-11-11T00:00:00Z' }, passes: {
-    'engine:codex-local': { head, list: [{ ...accepted }] },
-    ...(listed ? { 'agent:code-reviewer': { head, list: listed } } : {}),
-  } });
-  const HELD = "the disposition table accepted finding R1-1 as a residual on its reviewer's axes, above low severity, so the merge waits for the Human";
-  assert.equal(reviewProblem(record(null), head), HELD, 'with no listing, the hold stands');
-  assert.equal(reviewProblem(record([{ id: 'R1-1', file: 'src/a.js', state: 'fixed' }]), head), null, 'a listing of its id as fixed ends the hold');
-  assert.equal(reviewProblem(record([{ id: 'R2-7', aliases: ['R1-1'], file: 'src/a.js', state: 'fixed' }]), head), null, 'so does a listing that holds its id as an alias');
-  assert.equal(reviewProblem(record([{ id: 'R1-9', file: 'src/a.js', state: 'fixed' }, { file: 'src/a.js', state: 'fixed' }]), head), HELD, 'a listing of another id, or of none, ends nothing');
-  assert.equal(reviewProblem(record([{ id: 'R1-9', title: 'Cache key collides', file: 'src/a.js', state: 'fixed' }, { title: 'Cache key collides', file: 'src/a.js', state: 'fixed' }]), head), HELD, 'nor does one of its title under another id, or none');
-  assert.equal(reviewProblem(record([{ id: 'R1-1', file: 'src/a.js', state: 'open' }]), head), HELD, 'nor one of its id that is not fixed');
-  const stale = record(null);
-  stale.passes['agent:code-reviewer'] = { head: 'a'.repeat(40), list: [{ id: 'R1-1', file: 'src/a.js', state: 'fixed' }] };
-  assert.equal(reviewProblem(stale, head), HELD, 'nor one a pass of another head lists, such as an older pass recorded late');
-  assert.equal(stepAcceptedHeld(record([{ id: 'R1-1', file: 'src/a.js', state: 'fixed' }])).length, 1, 'and with no head to judge, nothing ends');
-  const repeat = { title: 'Collision on the cache key', file: 'src/a.js', line: 5, severity: 'medium', already_ruled: 'Cache key collides', from: 'prior', settled_severity: 'medium', accepted_by: 'table', ruled_id: 'R1-1' };
-  const ruled = record([{ id: 'R1-1', file: 'src/a.js', state: 'fixed' }]);
-  ruled.passes['engine:codex-local'].ruled = [{ id: 'R2-1', mint: '00000002', ...repeat }];
-  assert.equal(reviewProblem(ruled, head), null, 'a repeat a pass ruled on it ends with it');
-});
-
-// The same fix through the real recording path: the step records the table's acceptance, then `aidrian pr attest`'s
-// parse and record of a findings file that lists the finding as fixed by its id. The listing keeps that id, so the hold ends.
-test('an attested findings file that lists a table-accepted finding as fixed, by its id and file, keeps the id and ends the hold', () => {
-  const head = 'b'.repeat(40);
+// Issue #836: a finding the table accepted above low held the merge for the Human forever, even once a reviewer fixed it.
+// Through the real path: the step records the table's acceptance, then `aidrian pr attest`'s parse and record of a
+// findings file that lists a fixed finding with `closes` naming it. Only a pass of exactly the judged head counts.
+test('an attested fixed finding that closes a table-accepted one, under its file on the judged head, ends the hold', () => {
+  const [A, B] = ['a'.repeat(40), 'b'.repeat(40)];
   const paths = { tracked: () => true, lines: () => 100 };
   const raw = { title: 'Cache key collides', file: 'src/a.js', line: 4, body: 'b', severity: 'medium', likelihood: 'contrived', affects: 'users', cost: 'bounded' };
   const stepped = () => {
-    const state = { ...emptyState(5, 'acme/notes'), rounds: [{ head }], outcome: { status: 'received', head, at: '2026-11-11T00:00:00Z' } };
-    recordFindings(state, 'engine:codex-local', { head, list: [execReading(raw, { round: 1 })] }, { mint: true, paths });
+    const state = { ...emptyState(5, 'acme/notes'), rounds: [{ head: B }], outcome: { status: 'received', head: B, at: '2026-11-11T00:00:00Z' } };
+    recordFindings(state, 'engine:codex-local', { head: B, list: [execReading(raw, { round: 1 })] }, { mint: true, paths });
     assert.deepEqual([state.index['R1-1']?.state, state.index['R1-1']?.accepted_by], ['accepted', 'table'], 'the step records the table\'s acceptance');
     return state;
   };
-  const attest = (state, listed, at = head) => {
+  const attest = (state, listed, head = B) => {
     const { list } = parseFindings(JSON.stringify(listed), [], { round: 1 });
-    return recordFindings(state, 'agent:code-reviewer', { head: at, list }, { mint: true, paths });
+    return recordFindings(state, 'agent:code-reviewer', { head, list }, { mint: true, paths });
   };
+  const closing = { ...raw, state: 'fixed', closes: 'R1-1' };
   const HELD = "the disposition table accepted finding R1-1 as a residual on its reviewer's axes, above low severity, so the merge waits for the Human";
-  assert.equal(reviewProblem(stepped(), head), HELD, 'with no listing, the hold stands');
+  assert.equal(reviewProblem(stepped(), B), HELD, 'with no listing, the hold stands');
 
   const fixed = stepped();
-  const recorded = attest(fixed, [{ ...raw, id: 'R1-1', state: 'fixed' }]);
-  assert.deepEqual(recorded.list.map((each) => each.id), ['R1-1'], 'the listing keeps the accepted finding\'s id');
-  assert.equal(fixed.index['R1-1'].state, 'fixed');
-  assert.deepEqual([stepAcceptedHeld(fixed, head), reviewProblem(fixed, head)], [[], null], 'so nothing holds');
-  // The same findings file recorded again keeps the id the first recording closed, and the entry stays fixed.
-  const twice = attest(fixed, [{ ...raw, id: 'R1-1', state: 'fixed' }]);
-  assert.deepEqual([twice.list.map((each) => each.id), fixed.index['R1-1'].state], [['R1-1'], 'fixed'], 'a second recording keeps the closed id');
-  assert.deepEqual([stepAcceptedHeld(fixed, head), reviewProblem(fixed, head)], [[], null], 'so the hold stays ended');
+  const recorded = attest(fixed, [closing]);
+  assert.deepEqual([recorded.list[0].closes, recorded.list[0].id === 'R1-1'], ['R1-1', false], 'the listing keeps `closes` as-is, and no id of the finding it closes');
+  assert.deepEqual([stepAcceptedHeld(fixed, B), reviewProblem(fixed, B)], [[], null], 'so nothing holds on the judged head');
+  assert.equal(stepAcceptedHeld(fixed, null).length, 1, 'with no full head to judge, nothing ends');
+  assert.equal(stepAcceptedHeld(fixed, A).length, 1, 'judged at another head, that listing ends nothing');
 
-  // An attest of an older head, recorded after the review of this one, ends nothing: the acceptance stands on this head.
-  const late = stepped();
-  const older = attest(late, [{ ...raw, id: 'R1-1', state: 'fixed' }], 'a'.repeat(40));
-  assert.notEqual(older.list[0].id, 'R1-1', 'a listing on another head than the record\'s takes a new id');
-  assert.equal(late.index['R1-1'].state, 'accepted', 'the acceptance stays');
-  assert.deepEqual([stepAcceptedHeld(late, head).length, reviewProblem(late, head)], [1, HELD], 'and the hold stands');
+  const stale = stepped();
+  attest(stale, [closing], A);
+  assert.deepEqual([stepAcceptedHeld(stale, B).length, reviewProblem(stale, B)], [1, HELD], 'an attest of an older head, recorded late, ends nothing');
 
-  for (const [other, label] of [[{ file: 'src/b.js' }, 'under another file'], [{ state: 'open' }, 'not fixed']]) {
+  const order = stepped();
+  attest(order, [closing]);
+  attest(order, [closing], A);
+  assert.equal(reviewProblem(order, B), HELD, 'a stale attest that replaces the pass\'s record takes the valid listing with it: the hold returns');
+  attest(order, [closing]);
+  assert.equal(reviewProblem(order, B), null, 'until a valid attest on the judged head comes back');
+
+  for (const [other, label] of [[{ file: 'src/b.js' }, 'under another file'], [{ closes: undefined }, 'with no closes'], [{ state: 'open' }, 'open'], [{ closes: 'R1-9' }, 'naming another id'], [{ closes: ' R1-1' }, 'naming no finding id']]) {
     const state = stepped();
-    const again = attest(state, [{ ...raw, id: 'R1-1', state: 'fixed', ...other }]);
-    assert.notEqual(again.list[0].id, 'R1-1', `a listing of its id ${label} takes a new id`);
-    assert.equal(state.index['R1-1'].state, 'accepted', label);
-    assert.equal(reviewProblem(state, head), HELD, `and the hold stands: ${label}`);
+    attest(state, [{ ...closing, ...other }]);
+    assert.equal(reviewProblem(state, B), HELD, `a listing ${label} ends nothing`);
   }
+  const titled = stepped();
+  attest(titled, [{ ...raw, state: 'fixed' }]);
+  assert.equal(reviewProblem(titled, B), HELD, 'nor does a fixed listing of its title alone');
+
+  const twice = stepped();
+  attest(twice, [closing, { ...closing, line: 9 }]);
+  assert.equal(reviewProblem(twice, B), null, 'the same file recorded twice on the judged head still ends it');
 });
 
 // The closing-word refusal (reason `closes`): a project run's issue session, whose unattended mark names its issue,

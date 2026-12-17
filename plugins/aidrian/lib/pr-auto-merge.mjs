@@ -703,9 +703,9 @@ export function reviewProblem(state, head, unreviewed = {}, { accepts = null } =
 }
 
 // Why each finding the review step accepted waits for the Human at `head` (findings.mjs stepAcceptedHeld): one above
-// low the disposition table accepted on its reviewer's own axes, until a pass of `head` lists it as fixed, as for a
-// finding above low still open at the round cap, and a
-// late low marked security, which the late-round rule lets the review pass on, never the merge.
+// low the disposition table accepted on its reviewer's own axes, until a pass of `head` lists a fixed finding that
+// closes it, as for a finding above low still open at the round cap, and a late low marked security, which the
+// late-round rule lets the review pass on, never the merge.
 function* stepProblems(state, head) {
   for (const each of stepAcceptedHeld(state, head)) {
     const id = [each.ruled_id, each.id].find(isFindingId);

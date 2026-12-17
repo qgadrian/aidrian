@@ -814,6 +814,9 @@ A finding may add `"cites"`, the written project rule it breaks, which turns a `
 ([Small gaps](#small-gaps)); the summary comment posts the disposition, not the citation. A finding may add `"security": true` for a security problem; any value but `false` counts as true
 ([Reviewers](#reviewers)). A finding that reports a `priorFindings` entry again sets `id` to that entry's id; the engine
 checks it ([Finding ids](#finding-ids)), and a mint mark in the file is never read.
+A `fixed` finding may add `"closes"`, the id of the finding its fix closes; the pass's listing keeps it as written, and
+the finding keeps an id of its own. On any other state, or as anything but an id, `R<digits>-<digits>`, it is dropped.
+It ends a [table acceptance's hold](#the-reviewers-axes) on auto-merge.
 
 A `fix_now` finding recorded `accepted` stops blocking only while the pull request body accepts it too.
 Every step of `aidrian pr review` reads the body before it reads any result, and marks such a finding `accepted_by: "residual"`
@@ -1356,13 +1359,11 @@ Auto-merge stays as strict as at the round cap, and every hold on a residual abo
 record holds a finding above `low` the table accepted, as its listing or as a repeat ruled on it or carried, not ended,
 `aidrian pr auto-merge` refuses and the merge waits for the Human, as it would for that finding open at the cap, and no
 judge's waiver at the round cap stands ([config.md](config.md#when-it-is-on)). A `low` one lets it through.
-A pass of exactly the head being judged that lists the finding as `fixed`, by its id, the id its ruling names, or an
-alias of either, ends that hold. Only `aidrian pr attest` writes that state, so it takes a pass a reviewer attested, and
-the listing keeps that id only under the finding's own file, on the record's current head, the last round's, at or after
-the head that last held the finding accepted ([finding ids](#finding-ids)). A listing of the same title under another id,
-with no id, under another file, or on another head, such as an older pass recorded late, takes a new id and ends
-nothing, and a pass of an older head ends no hold either. The same pass recording that listing again keeps the id, and
-the finding stays fixed.
+An attest that lists a finding with `"state": "fixed"` and `"closes": "<id>"`, under the held finding's file, on a pass of
+exactly the head being judged, ends that finding's hold; `<id>` is the held finding's id or the id its ruling names, an
+alias read as the id it became. The attest keeps no id of its own for it. A title never ends a hold, nor does a pass of
+another head, such as an older one recorded late. An attest of another head that replaces that pass's record takes the
+listing with it, so the hold returns until an attest of the current head lists it again.
 
 ### Small gaps
 
@@ -2164,10 +2165,7 @@ A pass's list still holds each of its findings in full; a re-recorded list and a
   `priorFindings` carry the entries listed to it, each with its id; every other finding they show, such as one of its
   own last list that closed or was handed to another pass, carries no id.
 - *A returned id.* An `id` a finding returns counts only when it is exactly `R<digits>-<digits>`, names an entry that
-  same pass's input listed, and that entry is still open. A finding listed as `fixed` on the record's current head may also return the id of an entry
-  the disposition table accepted, when that entry names the same file and was last held accepted on that head or an
-  ancestor of it: it closes as fixed and ends that acceptance's hold. The same pass's listing of it recorded again keeps
-  that id, and the entry stays fixed. Any other value is read as no id, kept off the record, and,
+  same pass's input listed, and that entry is still open. Any other value is read as no id, kept off the record, and,
   when it reads like an id, as ` r1-2` or `R1-2x`, named in the pass's `dropped` notes by the finding's own id, never by the value.
   A label of the reviewer's own, such as `missing-qualifier`, gets no note. The finding is kept either way.
   An exec reviewer's `id` that is not a string at all, as `7`, breaks its schema.

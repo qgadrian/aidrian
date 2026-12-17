@@ -823,3 +823,12 @@ test('no id is minted past the digit limit: recordFindings stores the finding wi
   assert.equal(freshId(state, named.id), null);
   assert.equal(state.passes.q.list[0].id, named.id, 'the finding keeps its id');
 });
+
+test('parseFindings keeps `closes` only as a finding id on a fixed finding', () => {
+  const base = { title: 'T', file: 'src/a.js', severity: 'low', likelihood: 'contrived', affects: 'users', cost: 'bounded' };
+  const { list } = parseFindings(JSON.stringify([
+    { ...base, state: 'fixed', closes: 'R1-1' }, { ...base, state: 'open', closes: 'R1-1' }, { ...base, state: 'accepted', closes: 'R1-1' },
+    { ...base, state: 'fixed', closes: 'r1-1' }, { ...base, state: 'fixed', closes: 7 }, { ...base, state: 'fixed', closes: '' },
+  ]));
+  assert.deepEqual(list.map((each) => each.closes), ['R1-1', undefined, undefined, undefined, undefined, undefined]);
+});

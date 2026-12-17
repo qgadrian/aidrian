@@ -17,7 +17,7 @@ import { flowsFloor, recordHumanSignoff, substituteStood } from '../plugins/aidr
 import { postedCopy } from '../plugins/aidrian/lib/review/publish.mjs';
 import { emptyState } from '../plugins/aidrian/lib/review/state.mjs';
 import { harnessSignoff, recordedSubstitute, stepSubstituteOf, SUBSTITUTE_READS } from '../plugins/aidrian/lib/review/step.mjs';
-import { commandWords, FLOW_FIELDS, policySubstitute, POLICY_SUBSTITUTE, policySubstituteFor, stepSubstitute, TARGET_FIELDS, weakensNothing, wordPath } from '../plugins/aidrian/lib/review/weakens-nothing.mjs';
+import { FLOW_FIELDS, policySubstitute, POLICY_SUBSTITUTE, policySubstituteFor, stepSubstitute, TARGET_FIELDS, weakensNothing } from '../plugins/aidrian/lib/review/weakens-nothing.mjs';
 import { check } from '../plugins/aidrian/lib/rules/github/merge-review.mjs';
 import { CHECKS, cliForge, configOf, forged, HEAD, repo, TEAM, trailOf, treeOf } from './merge-trust-fixture.mjs';
 
@@ -75,7 +75,7 @@ test('policySubstitute stands only with full autonomy on, the review bot set, th
   const unlifted = team({ github: { ...team().github, autoMerge: { ...TEAM, includeGuardedPaths: true } } });
   assert.match(decide(appended, { configs: [team(), unlifted] }).problem, /includePolicyFiles/u);
   assert.match(decide(appended, { files: [{ path: '.aidrian.json' }] }).problem, /the pointer file/u);
-  assert.match(decide(appended, { files: [{ path: CONFIG }, { path: 'scripts/login.mjs' }] }).problem, /"scripts\/login\.mjs", which a command of the project's review names/u, 'the login script');
+  assert.match(decide(appended, { files: [{ path: CONFIG }, { path: 'scripts/login.mjs' }] }).problem, /"scripts\/login\.mjs" beside \.aidrian\/config\.json/u, 'the login script');
   assert.match(decide(withTargets(team(), { ...TARGET, base: 'guest' })).problem, /sets "base"/u);
   assert.match(policySubstitute({ autonomy: ON, configs: [team()], change: 'the config at the head cannot be read', files: [{ path: CONFIG }], configFile: CONFIG }).problem, /cannot be read/u);
 });
@@ -105,72 +105,40 @@ test('policySubstituteFor and stepSubstitute read nothing for a pull request tha
   assert.equal(asked, false);
 });
 
-test('command words keep each exec argument whole, resolve dots, and refuse a shell line they cannot read', () => {
-  assert.deepEqual(commandWords({ reviewers: { lint: { command: ['node', 'scripts/my review.mjs', '--config=./lint/rules.json'] } } }).words,
-    ['node', 'scripts/my review.mjs', '--config=./lint/rules.json', './lint/rules.json']);
-  assert.deepEqual(commandWords({ visual: { login: 'node  scripts/login.mjs\tBASE=guest' } }).words, ['node', 'scripts/login.mjs', 'BASE=guest', 'guest']);
-  for (const line of ['node "scripts/my login.mjs"', 'node scripts/my\\ login.mjs', 'node $LOGIN', 'node scripts/*.mjs', 'node $(cat x)', 'node `x`', 'node x > out', 'a; b', 'a && b', 'node x\nnode y', 'node ~/x', 'node {a,b}.mjs']) {
-    assert.equal(typeof commandWords({ planCommand: line }).unreadable, 'string', line);
-  }
-  assert.equal(wordPath('./scripts//login.mjs'), 'scripts/login.mjs');
-  assert.equal(wordPath('scripts/../.aidrian/config.json'), '.aidrian/config.json');
-  assert.equal(wordPath('Scripts/'), 'scripts');
-  assert.equal(wordPath('.'), '', 'the project folder holds every file');
-  assert.equal(wordPath('../x.mjs'), null);
-  assert.equal(wordPath('a/../../x'), null);
-  assert.equal(wordPath('/abs/x.mjs'), null);
-});
+// The config alone: a review command may run or read any file, so any other changed file keeps the Human.
+const ALONE = /beside \.aidrian\/config\.json, and a review command may run or read any file, so only a pull request that changes the config alone stands in for the Human/u;
 
-test('policySubstitute keeps the Human for a review command that runs a shell, a launcher, or inline code', () => {
+test('under a review command, the substitute stands for a pull request that changes the config alone, and never beside another file', () => {
   const appended = withTargets(team(), { files: ['src/cart/**'], routes: ['/cart'] });
   const withReview = (review) => ({ ...team(), review: { ...team().review, ...review } });
-  const files = [{ path: CONFIG }, { path: 'scripts/review.mjs' }];
   const exec = (command) => withReview({ reviewers: { lint: { command } } });
-  const refused = (config, pattern, message) => assert.match(decide(appended, { configs: [config, config], files }).problem ?? '', pattern, message);
-  // A shell's command line is one argument the words cannot read: `scripts/review.mjs` changes inside it.
-  for (const command of [
-    ['sh', '-c', 'node scripts/review.mjs'], ['/bin/bash', '-c', 'node scripts/review.mjs'], ['/usr/local/bin/zsh', '-lc', 'x'], ['dash', 'x'], ['fish', '-c', 'x'], ['bash5', '-c', 'x'], ['C:\\Windows\\cmd.exe', '/c', 'x'],
-    ['timeout', '60', 'ksh', '-c', 'x'], ['env', '-S', 'node scripts/review.mjs'], ['env', 'node', 'x.mjs'], ['xargs', 'node'],
-    ['npm', 'run', 'review'], ['npx', 'review'], ['pnpm', 'review'], ['yarn', 'review'], ['bunx', 'review'], ['make', 'review'], ['awk', '{ system("x") }'],
-  ]) refused(exec(command), /runs "[^"]+", which takes a command line or a script the words do not show, so the files it reads cannot be told/u, JSON.stringify(command));
-  for (const command of [
-    ['node', '-e', 'require("./scripts/review.mjs")'], ['node', '--eval=import("./scripts/review.mjs")'], ['/usr/bin/node22', '-pe', 'x'], ['node', '--print', 'x'], ['deno', 'eval', 'x'],
-    ['python3.12', '-c', 'import x'], ['python', '-Bc', 'x'], ['ruby', '-e', 'load "x"'], ['perl', '-ne', 'x'], ['php', '-r', 'x'], ['osascript', '-e', 'x'],
-    // Code attached to its flag, in the same word: with punctuation, with whitespace, letters alone, and a long flag's.
-    ['python', '-c\'print(open("scripts/review.mjs").read())\''], ['python3', '-cimport scripts.review'], ['python', '-Bcimport scripts.review'],
-    ['python', '-cprint'], ['ruby', '-eload'], ['node', '-pprocess'], ['node', '--eval=x'], ['node', '--print=x'], ['perl', '-Eexit'],
-  ]) refused(exec(command), /runs ".+" with ".+", which takes code the words do not show, so the files it reads cannot be told/u, JSON.stringify(command));
-  // An exec word with a character a shell gives a meaning may be code, whatever its program: the check cannot read it.
-  for (const command of [['tsx', '-e', 'import("./scripts/review.mjs")'], ['tool', '--input=$(cat scripts/review.mjs)'], ['tool', 'scripts/*.mjs'], ['tool', 'a;b'], ['tool', 'line\nnext'], ['tool', 'C:\\x']]) {
-    refused(exec(command), /holds the word ".+", with a character a shell gives a meaning, which may be code, so the files it names cannot be told/u, JSON.stringify(command));
+  // Whatever the command, and whatever file it runs or reads: a module by name, a shell line, a launcher, inline code.
+  const commands = [
+    team(), exec(['node', 'scripts/review.mjs']), exec(['python', '-m', 'tools.review']), exec(['lua', '-l', 'review']), exec(['sh', '-c', 'node scripts/review.mjs']),
+    exec(['npm', 'run', 'review']), exec(['node', '-e', 'require("./scripts/review.mjs")']), withReview({ planCommand: 'node plan.mjs' }), withReview({ visual: { ...VISUAL, preview: 'npm run dev' } }),
+  ];
+  for (const config of commands) {
+    const configs = [config, config];
+    const label = JSON.stringify(config.review.reviewers ?? config.review.planCommand ?? config.review.visual);
+    assert.deepEqual(decide(appended, { configs }).substitute?.targets, [1], `the config alone, ${label}`);
+    // A script, a source file, a doc, a module the command loads by name, a file no command names: each keeps the Human.
+    for (const other of ['scripts/review.mjs', 'src/app.js', 'docs/guide.md', 'README.md', 'tools/review.py', 'review.lua', 'test/app.test.js']) {
+      assert.match(decide(appended, { configs, files: [{ path: CONFIG }, { path: other }] }).problem ?? '', ALONE, `${other}, ${label}`);
+    }
   }
-  // A shell line gets the same refusal, as a launcher in the plan command or inline code in the login.
-  refused(withReview({ planCommand: 'npm run plan' }), /"npm run plan", runs "npm"/u, 'a launcher on a shell line');
-  refused(withReview({ visual: { ...VISUAL, login: 'node -e x' } }), /"node -e x", runs "node" with "-e"/u, 'inline code on a shell line');
-  // A program that runs the file its words name is read as before, a flag another letter starts included.
-  for (const command of [['node', 'scripts/other.mjs'], ['python3', 'tools/review.py', '-e', 'x'], ['node', '--require', './tools/hook.mjs', 'tools/review.mjs'], ['python', '-Wignore', 'tools/review.py'], ['node', '--experimental-vm-modules', 'tools/review.mjs']]) {
-    assert.ok(decide(appended, { configs: [exec(command), exec(command)], files }).substitute, JSON.stringify(command));
-  }
+  // Before the config, after it, or at another case of a path: the whole list counts, by each file's fold.
+  assert.match(decide(appended, { files: [{ path: 'src/app.js' }, { path: CONFIG }] }).problem ?? '', /it changes "src\/app\.js" beside/u);
+  assert.ok(decide(appended, { files: [{ path: '.AIDRIAN/Config.json' }] }).substitute, 'the config by another case is the config');
 });
 
-test('policySubstitute keeps the Human when a review command names a changed file, however it spells it', () => {
-  const appended = withTargets(team(), { files: ['src/cart/**'], routes: ['/cart'] });
-  const withReview = (review) => ({ ...team(), review: { ...team().review, ...review } });
-  const refused = (review, changed, pattern, message) => {
-    const config = withReview(review);
-    assert.match(decide(appended, { configs: [config, config], files: [{ path: CONFIG }, ...changed.map((each) => ({ path: each }))] }).problem ?? '', pattern, message);
-  };
-  refused({ reviewers: { lint: { command: ['node', 'scripts/my review.mjs'] } } }, ['scripts/my review.mjs'], /"scripts\/my review\.mjs", which a command of the project's review names/u, 'an exec argument with a space');
-  refused({ visual: { ...VISUAL, login: 'node scripts/../scripts/login.mjs' } }, ['scripts/login.mjs'], /"scripts\/login\.mjs", which a command/u, 'a path through ..');
-  refused({ visual: { ...VISUAL, login: 'node ./tools//' } }, ['tools/login.mjs'], /"tools\/login\.mjs", which a command/u, 'a folder');
-  refused({ planCommand: 'node plan.mjs --rules=rules/review.json' }, ['rules/review.json'], /"rules\/review\.json", which a command/u, 'a flag value');
-  refused({ visual: { ...VISUAL, login: 'node .' } }, [], /"\.aidrian\/config\.json", which a command of the project's review names as "\."/u, 'the project folder');
-  refused({ visual: { ...VISUAL, login: 'node ../login.mjs' } }, [], /names "\.\.\/login\.mjs", a path outside the project's folder/u, 'outside the folder');
-  refused({ visual: { ...VISUAL, login: 'node "scripts/my login.mjs"' } }, [], /holds a character a shell gives a meaning/u, 'a quoted path');
-  refused({ visual: { ...VISUAL, preview: 'npm run dev -- --config $CONFIG' } }, [], /holds a character a shell gives a meaning/u, 'a variable');
-  // A command that names no changed file still lets the substitute stand.
-  const plain = withReview({ reviewers: { lint: { command: ['node', 'scripts/my review.mjs'] } } });
-  assert.ok(decide(appended, { configs: [plain, plain] }).substitute);
+test('with no review command, nothing changes: no substitute is read, and the floor asks no harness-config sign-off', () => {
+  const plain = configOf({ github: { ...CHECKS, autoMerge: LIFTED, reviewer: 'chatgpt-codex-connector[bot]' }, autonomy: { full: { allow: true } }, review: { flows: { pay: FLOW } } });
+  const policies = { policy: plain, basePolicy: plain, policyFiles: [CONFIG], configFile: CONFIG, main: 'main' };
+  const forge = new Proxy({}, { get: () => () => assert.fail('the forge is read') });
+  const files = [{ path: CONFIG, changeType: 'MODIFIED' }, { path: 'src/app.js', changeType: 'MODIFIED' }];
+  assert.equal(policySubstituteFor({ forge, pr: { repo: 'acme/notes', host: 'github.com', head: HEAD, base: 'main', baseOid: BASE }, policies, project: null, files }), null);
+  assert.equal(stepSubstitute({ autonomy: () => assert.fail('autonomy is read'), committed: plain, wholeChange: () => assert.fail('git is read'), readAt: () => null, base: BASE, head: HEAD, file: CONFIG }), null);
+  assert.deepEqual([...flowsFloor({ files, configs: [plain, plain], policyFiles: [CONFIG] }).flows], [], 'the reviewer signs the config beside other files, as before');
 });
 
 test('merge trust`s floor lifts the harness-config sign-off a command asks for only on a substitute; a cited doc and a human flow still ask', () => {
@@ -222,9 +190,9 @@ test('the review step weighs the pull request`s whole change in the whole reposi
   assert.deepEqual(decided(whole('app/', 'app/.aidrian/config.json')).substitute?.targets, [1], 'a project below the top stands on its own config');
   // A project in app/, whose step lists only its own folder: a sibling project's policy file still counts.
   assert.match(decided(whole('app/', 'app/.aidrian/config.json', 'web/.aidrian/config.json')).problem ?? '', /"web\/\.aidrian\/config\.json", a policy file the check does not compare/u, 'a sibling project');
-  assert.match(decided(whole('app/', 'app/.aidrian/config.json', 'app/scripts/login.mjs')).problem ?? '', /"app\/scripts\/login\.mjs", which a command of the project's review names as "scripts\/login\.mjs"/u, 'a command script, from the top');
+  assert.match(decided(whole('app/', 'app/.aidrian/config.json', 'app/scripts/login.mjs')).problem ?? '', /it changes "app\/scripts\/login\.mjs" beside app\/\.aidrian\/config\.json/u, 'a command script, from the top');
   // A merge from the base the step reviews by its own changes: a script an earlier commit changed still counts.
-  assert.match(decided(whole('', CONFIG, 'scripts/login.mjs')).problem ?? '', /"scripts\/login\.mjs", which a command/u, 'a merge from the base');
+  assert.match(decided(whole('', CONFIG, 'scripts/login.mjs')).problem ?? '', /it changes "scripts\/login\.mjs" beside/u, 'a merge from the base');
   // A whole list git cannot give grants no substitute.
   assert.match(decided(() => { throw new Error('git diff failed'); }).problem ?? '', /whole change could not be read from git \(git diff failed\), so no substitute stands/u);
   assert.match(decided(() => ({ prefix: null, files: [{ path: CONFIG }] })).problem ?? '', /whole change could not be read/u, 'no project folder');
@@ -384,7 +352,8 @@ test('the gate names no substitute when the Human signed harness-config for a ci
   const on = optIn(r, true);
   const waits = gate(t, r, on, { files, trail, head });
   assert.deepEqual([waits.code, waits.result.reason, waits.result.flow], [1, 'trust', 'harness-config']);
-  assert.match(waits.result.why, /a doc a flow's invariants cite/u);
+  // The cited doc is a file beside the config, so the check refuses first, and the Human signs either way.
+  assert.match(waits.result.why, /it changes "docs\/pay\.md" beside \.aidrian\/config\.json/u);
   recordHumanSignoff({ repo: 'acme/notes', pr: 7, flow: 'harness-config', head: HEAD, by: 'the Human' });
   const passed = gate(t, r, on, { files, trail, head });
   assert.equal(passed.code, 0, passed.result.why);
@@ -400,9 +369,15 @@ test('an ordinary pull request under full autonomy still waits for the Human`s h
   assert.equal(held.result.substitutes, undefined);
   assert.doesNotMatch(held.result.why, /full autonomy/u, 'the reason reads as before');
   assert.match(guard(r, r.text, ['src/app.js']) ?? '', /flow harness-config needs the Human's sign-off/u, 'the guard');
+  // An append beside a source file no command names keeps the Human too, in the gate and the guard.
+  const head = JSON.stringify(withTargets(team(), { files: ['src/cart/**'], routes: ['/cart'] }));
+  const withSource = [CONFIG, 'src/app.js'];
+  const sourced = gate(t, r, on, { files: withSource, trail: trailOf(r.text, { files: withSource.map((each) => ({ path: each, changeType: 'MODIFIED' })), filesTotal: 2 }), head });
+  assert.deepEqual([sourced.code, sourced.result.reason, sourced.result.flow, sourced.result.substitutes], [1, 'trust', 'harness-config', undefined], sourced.result.why);
+  assert.match(sourced.result.why, /full autonomy's policy check did not stand in for the Human: it changes "src\/app\.js" beside \.aidrian\/config\.json/u);
+  assert.match(guard(r, head, withSource) ?? '', /flow harness-config needs the Human's sign-off/u, 'the guard');
   // An append beside another project's config keeps the Human too.
   const nested = [CONFIG, 'packages/web/.aidrian/config.json'];
-  const head = JSON.stringify(withTargets(team(), { files: ['src/cart/**'], routes: ['/cart'] }));
   const beside = gate(t, r, on, { files: nested, trail: trailOf(r.text, { files: nested.map((each) => ({ path: each, changeType: 'MODIFIED' })), filesTotal: 2 }), head });
   assert.equal(beside.code, 1);
   assert.equal(beside.result.substitutes, undefined);

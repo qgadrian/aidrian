@@ -3,11 +3,10 @@
 // (merge-trust.mjs runsCommand), even when github.autoMerge.includePolicyFiles lets the reviewer sign it otherwise.
 // With full autonomy on, a mechanical check of the config change stands in: the pull request's config, at its exact
 // head, differs from its base's only by new review.visual.targets entries and new review.flows entries, at least one, each
-// carrying only allow-listed fields; it changes no other policy file and no file a review command names. Deterministic:
+// carrying only allow-listed fields; and the config is the one file the pull request changes. Deterministic:
 // parsed JSON and file lists, no model. The review step (step.mjs) records the substitute it used in the record's `substitutes`; `aidrian pr auto-merge`
 // and the merge guard decide it again from the forge, and the gate's line names it.
 
-import path from 'node:path';
 import { configFromText } from '../config.mjs';
 import { isObject } from '../fs.mjs';
 import { resolveFullAutonomy } from '../full-autonomy.mjs';
@@ -120,118 +119,6 @@ export function weakensNothing(base, head) {
   return { targets, flows };
 }
 
-// The plain characters: a command line made of them alone splits on spaces and tabs into the words a shell runs, with no
-// quote, escape, variable, glob, substitution, redirect, separator, or any other character a shell gives a meaning.
-// Any other line cannot be read, and neither can an exec reviewer's word that holds another character: such a word, as
-// code attached to a flag (`-c'print(1)'`), may be code its program runs, not a path.
-const PLAIN_LINE = /^[A-Za-z0-9_./:=@%+, \t-]*$/u;
-
-// Programs whose words do not tell the files they read, so a command that runs one fails the check, wherever the word
-// stands in it: a shell, which runs a command line given as an argument (`sh -c "node x.mjs"`) or read from a script;
-// env and xargs, which run their operands or their input as a command (`env -S` splits a string into one); a package
-// manager or make, which runs a script line of package.json or a Makefile; and awk and sed, whose program is an argument
-// and may run a command. The check never reads the inner line: refusing it keeps the Human's sign-off.
-export const RUNS_COMMAND_LINES = Object.freeze([
-  'sh', 'bash', 'zsh', 'dash', 'ksh', 'mksh', 'ash', 'csh', 'tcsh', 'fish', 'busybox', 'pwsh', 'powershell', 'cmd', 'nu',
-  'env', 'xargs', 'npm', 'npx', 'pnpm', 'pnpx', 'yarn', 'bun', 'bunx', 'make', 'gmake', 'awk', 'gawk', 'mawk', 'nawk', 'sed',
-]);
-
-// Interpreters that run code given inline, each with the words that take it: a long flag, alone or as `--flag=code`; a
-// short flag, alone, in a cluster such as `-pe`, or with its code attached, as `-cprint` or `-Bcimport x`; or a
-// subcommand, as `deno eval`. Such a command fails the check when one of those words follows the interpreter.
-export const INLINE_CODE = Object.freeze({
-  node: ['-e', '--eval', '-p', '--print'], nodejs: ['-e', '--eval', '-p', '--print'], deno: ['eval'],
-  python: ['-c'], pypy: ['-c'], ruby: ['-e'], perl: ['-e', '-E'], php: ['-r'], lua: ['-e'], luajit: ['-e'], rscript: ['-e'], osascript: ['-e'],
-});
-
-// A word's program name: its base name, in lower case, without `.exe` or a trailing version, so `/usr/bin/python3.12`
-// reads as python and `bash5` as bash.
-const programOf = (word) => path.posix.basename(word.replaceAll('\\', '/')).toLowerCase().replace(/\.exe$/u, '').replace(/[0-9.]+$/u, '');
-
-// Whether `word` gives one of `flags`, as INLINE_CODE spells them. A short flag counts in the run of letters after a
-// word's single `-`, whatever follows it: an interpreter reads the rest of the word as the flag's code, so `-c'x'`,
-// `-cprint`, and `-Bcimport x` all give `-c`. A letter of an operand another flag takes, as `-Xpycache_prefix`, counts
-// too, and keeps the Human: the check fails closed.
-const inlineFlag = (word, flags) => flags.some((flag) => {
-  if (flag.startsWith('--')) return word === flag || word.startsWith(`${flag}=`);
-  if (flag.startsWith('-')) return /^-(?!-)/u.test(word) && /^-[A-Za-z]*/u.exec(word)[0].includes(flag.slice(1));
-  return word === flag;
-});
-
-// Why the words `words` of one command cannot be read for the files it names, or null: a program of RUNS_COMMAND_LINES,
-// or an interpreter of INLINE_CODE followed by a word that gives it code.
-function runsCode(words) {
-  for (const [at, word] of words.entries()) {
-    const program = programOf(word);
-    if (RUNS_COMMAND_LINES.includes(program)) return `runs ${JSON.stringify(word)}, which takes a command line or a script the words do not show`;
-    const flags = Object.hasOwn(INLINE_CODE, program) ? INLINE_CODE[program] : null;
-    const inline = flags && words.slice(at + 1).find((each) => inlineFlag(each, flags));
-    if (inline) return `runs ${JSON.stringify(word)} with ${JSON.stringify(inline)}, which takes code the words do not show`;
-  }
-  return null;
-}
-
-// The words of `review`'s commands that may name a file: { words }, or { unreadable, why }, the first command the check
-// cannot read and why. An exec reviewer's command is an argument list, each element one word as it is, never split
-// again; a shell line (the plan command, the visual login and preview) is split on blanks, and any line PLAIN_LINE
-// refuses cannot be read. A command that runs a shell, a launcher, or inline code (runsCode) cannot be read either, nor
-// can an exec reviewer whose word holds a character PLAIN_LINE refuses. A word holding `=`, as `--config=x` or `VAR=x`,
-// gives its value after the first `=` as a word too. Every word counts, flags and program names included.
-export function commandWords(review) {
-  const reviewers = Object.values(isObject(review?.reviewers) ? review.reviewers : {});
-  const lines = [review?.planCommand, review?.visual?.login, review?.visual?.preview].filter((line) => typeof line === 'string');
-  const unreadable = lines.find((line) => !PLAIN_LINE.test(line));
-  if (unreadable !== undefined) return { unreadable, why: 'holds a character a shell gives a meaning, so the files it names cannot be told' };
-  const commands = [
-    ...lines.map((line) => ({ text: line, words: line.split(/[ \t]+/u).filter((word) => word !== '') })),
-    ...reviewers.filter((each) => Array.isArray(each?.command)).map((each) => {
-      const words = each.command.filter((word) => typeof word === 'string');
-      return { text: words.join(' '), words };
-    }),
-  ];
-  for (const { text, words } of commands) {
-    const why = runsCode(words);
-    if (why) return { unreadable: text, why: `${why}, so the files it reads cannot be told` };
-  }
-  for (const { text, words } of commands) {
-    const odd = words.find((word) => !PLAIN_LINE.test(word));
-    if (odd !== undefined) return { unreadable: text, why: `holds the word ${JSON.stringify(odd)}, with a character a shell gives a meaning, which may be code, so the files it names cannot be told` };
-  }
-  const words = commands.flatMap((command) => command.words);
-  return { words: words.flatMap((word) => (word.includes('=') ? [word, word.slice(word.indexOf('=') + 1)] : [word])).filter((word) => word !== '') };
-}
-
-// Where `word` points from the project's folder: its path with `.` and `..` resolved and no leading `./` or trailing
-// slash, folded as a disk that ignores case reads it; '' for the folder itself, which holds every file; or null for a
-// path that leaves the folder, absolute or climbing above it, which may name any file.
-export function wordPath(word) {
-  if (word.startsWith('/')) return null;
-  const normal = path.posix.normalize(word).replace(/\/+$/u, '');
-  if (normal === '..' || normal.startsWith('../')) return null;
-  return normal === '.' ? '' : foldPath(normal);
-}
-
-// Why a review command of `configs` may name one of the changed files `files` ({ path }, from the top of the repository,
-// read from the project's folder `prefix`), or null: a shell line the check cannot read, a word that leaves the
-// project's folder, or a word that names a changed file or a folder holding one. Fails closed.
-function commandProblem(files, configs, prefix) {
-  for (const config of configs) {
-    const { words, unreadable, why } = commandWords(config?.review);
-    if (unreadable !== undefined) return `a command of the project's review, ${JSON.stringify(unreadable)}, ${why}`;
-    for (const word of words) {
-      const at = wordPath(word);
-      if (at === null) return `a command of the project's review names ${JSON.stringify(word)}, a path outside the project's folder, which may be any changed file`;
-      const hit = files.find(({ path: file }) => {
-        if (!file.startsWith(prefix)) return false;
-        const rel = foldPath(file.slice(prefix.length));
-        return at === '' || rel === at || rel.startsWith(`${at}/`);
-      });
-      if (hit) return `it changes ${JSON.stringify(hit.path)}, which a command of the project's review names as ${JSON.stringify(word)}`;
-    }
-  }
-  return null;
-}
-
 // Whether the changed files `files` ({ path }) hold `configFile`, the config the check compares, by its fold.
 const changesConfig = (files, configFile) => typeof configFile === 'string' && files.some(({ path: file }) => foldPath(file) === foldPath(configFile));
 
@@ -244,9 +131,11 @@ export const substituteApplies = (configs) => policyFilesLifted(configs) && conf
 // them, `change` { base, head }, the two parsed configs the pull request's base commit and head commit hold, or a string
 // saying why they could not be read, `files` the changed files from the top of the repository, `prefix` the project's
 // folder, `configFile` the config `change` compares and `policyFiles` the other paths the gate reads policy from, each
-// from the top of the repository, and `head` and `base` the two commits. It stands only when the pull request changes
-// that config, adds at least one visual target or flow to it, and changes no other policy file (project.mjs
-// isPolicyPath). The substitute is { kind, head, base, targets, flows }.
+// from the top of the repository, and `head` and `base` the two commits. It stands only when that config is the one
+// file the pull request changes, in the whole repository, and it adds at least one visual target or flow to it. A review
+// command may run or read any file, through a shell, a launcher, a module name, or code of its own, and no reading of
+// its words can tell which, so any other changed file keeps the Human's sign-off; the pointer file and another policy
+// file (project.mjs isPolicyPath) are named first. The substitute is { kind, head, base, targets, flows }.
 export function policySubstitute({ autonomy, configs, change, files, prefix = '', configFile, policyFiles = [], head, base }) {
   if (!autonomy?.on) return { problem: `full autonomy is off (${autonomy?.why ?? 'it was not read'})` };
   if (configs.some((config) => typeof config?.github?.reviewer !== 'string' || config.github.reviewer === '')) {
@@ -258,8 +147,8 @@ export function policySubstitute({ autonomy, configs, change, files, prefix = ''
   if (!changesConfig(files, configFile)) return { problem: `it does not change ${JSON.stringify(configFile ?? 'the config')}, so no config change stands in for the Human` };
   const other = files.find(({ path: file }) => isPolicyPath(file, policyFiles) && foldPath(file) !== foldPath(configFile));
   if (other) return { problem: `it changes ${JSON.stringify(other.path)}, a policy file the check does not compare` };
-  const named = commandProblem(files, configs, prefix);
-  if (named) return { problem: named };
+  const beside = files.find(({ path: file }) => foldPath(file) !== foldPath(configFile));
+  if (beside) return { problem: `it changes ${JSON.stringify(beside.path)} beside ${configFile}, and a review command may run or read any file, so only a pull request that changes the config alone stands in for the Human` };
   if (typeof change === 'string') return { problem: change };
   const verdict = weakensNothing(change.base, change.head);
   if (verdict.problem) return { problem: verdict.problem };
@@ -327,8 +216,8 @@ export function policySubstituteFor({ forge, pr, policies, project, files, prefi
 // the merge base and `head` the reviewed head; `file` is the config's path from the project root. `wholeChange()` gives
 // { files, prefix }: every file the pull request changes from `base` to `head` in the whole repository, as { path }
 // from its top, and the project's folder from that top. It is never the step's own list, which leaves out a sibling
-// project's files and, for a merge from the base, the files the pull request changed before it, so the check sees each
-// policy file and command script the pull request changes. A list git cannot give grants no substitute.
+// project's files and, for a merge from the base, the files the pull request changed before it, so the check sees every
+// file the pull request changes beside the config. A list git cannot give grants no substitute.
 export function stepSubstitute({ autonomy, committed, wholeChange, readAt, base, head, file }) {
   if (!substituteApplies([committed])) return null;
   let files;

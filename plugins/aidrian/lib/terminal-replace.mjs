@@ -243,13 +243,14 @@ function ownSession({ replace, request, session, unattended, background, typed, 
 // Whether the Human typed into a session after `at`, as `prompts` (hosts/index.mjs humanPrompts) reads the session's own
 // transcript, each entry's time by its `timeOf`: true when a Human prompt in its tail is dated after `at`, or carries no
 // date it can read; false when none is and the tail reaches back to `at`; null when it cannot tell: no reader, no time,
-// a transcript it cannot read or that moved meanwhile, or a tail that starts after `at`, which may have cut a prompt off.
+// a transcript it cannot read or that moved meanwhile, a tail with a row that is no JSON object, as a last row the host
+// is still writing, which may be the prompt, or a tail that starts after `at`, which may have cut a prompt off.
 export function typedSince(prompts, at) {
   if (!prompts || !Number.isFinite(at)) return null;
   let tail;
   try {
     tail = transcriptTail(prompts.file);
-    if (!tail || prompts.still() !== true) return null;
+    if (!tail || tail.damaged || prompts.still() !== true) return null;
   } catch {
     return null;
   }
@@ -267,14 +268,14 @@ export function typedSince(prompts, at) {
 // request's own (endLine), both its lines or the first alone, and that is dated at or after `at`. So a call whose line
 // runs another command too, which may skip the end and print its line, proves nothing, and neither does another
 // program's line, which cannot carry the token unless it read the request from the store. False when it cannot tell: no
-// reader or token, a transcript it cannot read or that moved meanwhile, or no such call in its tail, so the session
-// stays open.
+// reader or token, a transcript it cannot read or that moved meanwhile, a tail with a row that is no JSON object, as a
+// last row the host is still writing, which may be a later prompt, or no such call in its tail, so the session stays open.
 export function ranLastHop(prompts, at, token, { own = OWN_COMMAND } = {}) {
   if (!prompts || typeof prompts.shellRuns !== 'function' || !Number.isFinite(at) || typeof token !== 'string' || !END_TOKEN.test(token)) return false;
   let runs;
   try {
     const tail = transcriptTail(prompts.file);
-    runs = tail ? prompts.shellRuns(tail.entries) : null;
+    runs = tail && !tail.damaged ? prompts.shellRuns(tail.entries) : null;
     if (!Array.isArray(runs) || prompts.still() !== true) return false;
   } catch {
     return false;
@@ -371,13 +372,15 @@ export async function endHost({ host, pid, shell, own, session, delay, final, en
 // request with this very token is its own and is spent. Any other request it never consumes: a last hop's of a later
 // turn, whose own Stop hook ends the session, or one that names a host process or another session, stays where it
 // was, as does one it cannot read, and it stops nothing. With none, `startedNext()` says whether this session started
-// a successor, or cannot tell, whose gate decides how it ends: then it stops nothing. A successor that publishes after
-// this check and before the host's stop is the residual docs/handoff.md#ending-the-last-hop accepts.
+// a successor, or cannot tell, whose gate decides how it ends: then it stops nothing.
 // First, `typed()` reads the session's own transcript again, as typedSince: a Human prompt since the request, which
-// starts a turn the stop would cut, or a transcript it cannot read, stops nothing and takes nothing.
-export function lastHopCheck({ host, session, token, take, startedNext, typed = () => null, follow = () => null, env = process.env, now = Date.now(), run }) {
+// starts a turn the stop would cut, or a transcript it cannot read, stops nothing and takes nothing. Then, before it
+// takes anything, `stopping()` notes that the stop is under way (handoff-markers.mjs noteStopping), and a note it cannot
+// write stops nothing: a successor's gate that publishes after this check reads that note once it published, and
+// switches the terminal itself (lib/handoff-continue.mjs followStop), so no successor loses its terminal to the stop.
+export function lastHopCheck({ host, session, token, take, startedNext, typed = () => null, stopping = () => true, follow = () => null, env = process.env, now = Date.now(), run }) {
   const replace = replacer(host);
-  if (!replace || typeof token !== 'string' || !END_TOKEN.test(token) || typed() !== false) return false;
+  if (!replace || typeof token !== 'string' || !END_TOKEN.test(token) || typed() !== false || stopping() !== true) return false;
   const successor = (request) => request.last !== true && typeof request.own === 'string' && session.startsWith(request.own);
   const mine = (request) => request.last === true && request.token === token;
   let kept = false;

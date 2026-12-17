@@ -1,20 +1,21 @@
 // The last hop's end (docs/handoff.md#ending-the-last-hop), checks kept apart from test/handoff-end.test.mjs: the
-// program word as written, a request claim the disk refuses, a Human prompt during the helper's wait, and the command
-// run from any folder. Every case runs in process: no host command runs.
+// program word as written, a request claim the disk refuses, a claim it cannot put back, a Human prompt during the
+// helper's wait, a transcript row the host is still writing, a successor that publishes after the helper's last check,
+// and the command run from any folder. Every case runs in process: no host command runs.
 
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
 import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
-import { endOwnSession, lastHopFinal, projectStore } from '../plugins/aidrian/lib/handoff-continue.mjs';
-import { noteFrom, noteLastEnding, openStore, takeEnding } from '../plugins/aidrian/lib/handoff-markers.mjs';
+import { endOwnSession, followStop, lastHopFinal, projectStore } from '../plugins/aidrian/lib/handoff-continue.mjs';
+import { noteEnding, noteFrom, noteLastEnding, openStore, readFollow, takeEnding } from '../plugins/aidrian/lib/handoff-markers.mjs';
 import { HOSTS } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { findProject } from '../plugins/aidrian/lib/project.mjs';
-import { END_LINE, END_SAY, lastHopCheck, ranLastHop } from '../plugins/aidrian/lib/terminal-replace.mjs';
+import { END_LINE, END_SAY, lastHopCheck, ranLastHop, terminalFolder } from '../plugins/aidrian/lib/terminal-replace.mjs';
 import { markUnattended } from '../plugins/aidrian/lib/unattended-mark.mjs';
 import { TEST_HOME } from './fixtures/test-home.mjs';
 
@@ -54,7 +55,7 @@ test('the last hop\'s end counts only from the call\'s first word as written, ne
   assert.equal(counts(`${AIDRIAN} handoff end`), true, 'the bare call, by its absolute path');
 });
 
-test('a request claim the disk refuses holds, as a request that may stand there, and stops nothing', (t) => {
+test('a request claim the disk refuses holds, as a request that may stand there, and stops nothing', { skip: process.getuid?.() === 0 && 'root renames in any folder' }, (t) => {
   const store = openStore(folder(t, 'aidrian-end-claim-'), { maxChain: 3 });
   // No request there: nothing to act on, and nothing held.
   let held = 0;
@@ -129,4 +130,59 @@ test('aidrian handoff end reads the session\'s project from its mark, so it runs
   const answer = endOwnSession({ env: hop.env, cwd: folder(t, 'aidrian-elsewhere-'), home: TEST_HOME });
   assert.match(answer.out[0] ?? '', /^end: once this turn ends \([0-9a-f]{32}\)$/u, answer.out.join('\n'));
   assert.ok(existsSync(path.join(hop.store.dir, `ending-${SESSION}.json`)), 'the request is noted in the session\'s own store');
+});
+
+test('a claim it cannot put back stays under its claimed name, the one copy of that request, and stops nothing', (t) => {
+  const store = openStore(folder(t, 'aidrian-end-restore-'), { maxChain: 3 });
+  assert.ok(noteLastEnding(store, SESSION)?.token);
+  const file = path.join(store.dir, `ending-${SESSION}.json`);
+  const bytes = readFileSync(file, 'utf8');
+  // A later turn's request, which the helper does not act on, goes back by a link the disk refuses, as when it is full.
+  const full = () => { throw Object.assign(new Error('no space left on device'), { code: 'ENOSPC' }); };
+  let held = 0;
+  assert.equal(takeEnding(store, SESSION, { keep: () => true, held: () => { held += 1; }, link: full }), null);
+  assert.equal(held, 1, 'held, so nothing stops');
+  assert.equal(existsSync(file), false, 'the link failed, so nothing is under the request\'s name');
+  const claims = readdirSync(store.dir).filter((name) => name.startsWith(`.ending-${SESSION}.json.`));
+  assert.equal(claims.length, 1, 'the claim is never deleted');
+  assert.equal(readFileSync(path.join(store.dir, claims[0]), 'utf8'), bytes, 'as it was');
+});
+
+test('a transcript whose last row the host is still writing stops nothing, and proves no end', (t) => {
+  const hop = lastHop(t);
+  const at = Date.now();
+  const final = () => lastHopFinal({ root: hop.project.root, host: claudeCode, session: SESSION, token: 'e'.repeat(32), at, env: hop.env, home: TEST_HOME });
+  // A Human prompt the host has written half of: the row cannot be read, so it may be the prompt.
+  appendFileSync(hop.transcript, JSON.stringify(typedPrompt(at + 1000)).slice(0, 60));
+  assert.equal(final(), false, 'a row cut short: it stops nothing');
+  // A damaged row before complete ones counts the same.
+  writeFileSync(hop.transcript, `${lines([{ type: 'user', isSidechain: false, timestamp: new Date(at - 1000).toISOString() }])}{"type":\n${lines([{ type: 'user', isSidechain: false, timestamp: new Date(at + 500).toISOString() }])}`);
+  assert.equal(final(), false, 'a damaged row: it stops nothing');
+  // The end itself: a call that proves it, then a row cut short, proves nothing.
+  const token = 'f'.repeat(32);
+  const file = path.join(folder(t, 'aidrian-end-cut-'), `${SESSION}.jsonl`);
+  const reader = { file, isHuman: () => false, timeOf: (entry) => claudeCode.entryTime(entry), shellRuns: (each) => claudeCode.shellRuns(each), still: () => true };
+  writeFileSync(file, lines(call(`${AIDRIAN} handoff end`, `${END_LINE} (${token})\n${END_SAY}`, at + 1000)));
+  assert.equal(ranLastHop(reader, at, token), true, 'whole rows: it counts');
+  appendFileSync(file, JSON.stringify(typedPrompt(at + 2000)).slice(0, 60));
+  assert.equal(ranLastHop(reader, at, token), false, 'a row cut short after it: it proves nothing');
+});
+
+test('a successor that publishes after the helper\'s last check switches the terminal itself', (t) => {
+  const SUCCESSOR = 'bb0a9173-0000-4000-8000-000000000002';
+  const shell = process.pid;
+  const hop = lastHop(t);
+  const record = path.join(terminalFolder(hop.env), String(shell));
+  // No stop under way: the gate leaves the terminal to the Stop hook, as before.
+  assert.equal(followStop({ store: hop.store, session: SESSION, shell, id: SUCCESSOR, next: SUCCESSOR, env: hop.env }), false);
+  assert.equal(existsSync(record), false);
+  // The helper's last check finds no successor, so it stops the session...
+  assert.equal(lastHopFinal({ root: hop.project.root, host: claudeCode, session: SESSION, token: 'a'.repeat(32), at: Date.now(), env: hop.env, home: TEST_HOME }), true);
+  // ...and the successor's gate publishes its request in the moment before the host's stop, which no Stop hook takes.
+  assert.ok(noteEnding(hop.store, SESSION, { own: SESSION, shell, id: SUCCESSOR, next: SUCCESSOR }));
+  assert.equal(followStop({ store: hop.store, session: SESSION, shell, id: SUCCESSOR, next: SUCCESSOR, env: hop.env }), true);
+  assert.match(readFileSync(record, 'utf8'), new RegExp(`^${SUCCESSOR} \\d+\\n$`, 'u'), 'the shell opens the successor once the stop ends this session');
+  assert.equal(readFollow(hop.store, SUCCESSOR)?.shell, shell, 'and its terminal follows the successor');
+  // A request with no shell has no terminal to switch.
+  assert.equal(followStop({ store: hop.store, session: SESSION, shell: null, id: SUCCESSOR, next: SUCCESSOR, env: hop.env }), false);
 });

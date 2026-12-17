@@ -41,7 +41,7 @@ import { baseBranchTip, commandConfig, committedConfig, handoffModelErrors, load
 import { CONTINUE_ROUTES } from './config-schema.mjs';
 import { foldCase, resolvedPath } from './fs.mjs';
 import { treeOf } from './git.mjs';
-import { arm, cancelArmed, CHAIN_CEILING, chainLimit, chainOwner, checkedSha, clearPending, floorFits, floorProgress, fresh, hasControl, keepBrief, lookStarted, noteEnding, noteFollow, noteFrom, noteLastEnding, openStore, ownerOfStarted, PLAIN_NAME, promote, readContainedBrief, readFollow, readFrom, readStarted, SESSION_ID, SLUG, slugOf, startedInBackground, storePath, sweep, takeEnding, takeReady } from './handoff-markers.mjs';
+import { arm, cancelArmed, CHAIN_CEILING, chainLimit, chainOwner, checkedSha, clearPending, floorFits, floorProgress, fresh, hasControl, keepBrief, lookStarted, noteEnding, noteFollow, noteFrom, noteLastEnding, noteStopping, openStore, ownerOfStarted, PLAIN_NAME, promote, readContainedBrief, readFollow, readFrom, readStarted, SESSION_ID, SLUG, slugOf, startedInBackground, stoppingNow, storePath, sweep, takeEnding, takeReady } from './handoff-markers.mjs';
 import { continueRoutes, detectHost, promptReader, sessionIdentity, trustedTranscript } from './hosts/index.mjs';
 import { branchOf } from './handoff-sections.mjs';
 import { sectionItems } from './markdown-sections.mjs';
@@ -50,7 +50,7 @@ import { pushPreflight } from './push-preflight.mjs';
 import { safely, startHeld } from './session-start-gate.mjs';
 import { drivenRunStart } from './run-driver.mjs';
 import { olderWrap } from './shell-init.mjs';
-import { END_SAY, endLine, lastHopCheck, OPEN_ID, readFollows, replacer, shellPid, terminalOf, typedSince } from './terminal-replace.mjs';
+import { END_SAY, endLine, lastHopCheck, OPEN_ID, readFollows, replacer, shellPid, terminalOf, typedSince, writeNext } from './terminal-replace.mjs';
 import { isAttended, PENDING_AGE, readDriverMark, readUnattendedMark } from './unattended-mark.mjs';
 
 // How old a brief the gate arms may be: it runs in the turn that wrote the brief, and a check and fix round fits.
@@ -533,7 +533,23 @@ function handTerminal({ host, store, session, env, home, run, now, mode, id, nex
   const way = unattended || typedInto ? followed({ host, store, session, env, run, now, next }) : safely(() => terminalOf(host, { env, run }));
   if (way === null) return stays(CANNOT_END);
   if (safely(() => noteEnding(store, session, { ...way, id, next }, { now })) === null) return stays('the continuation store could not record its request to end');
+  followStop({ store, session, shell: way.shell, id, next, env });
   return { ending: way.shell === null ? 'stop' : 'switch', stays: null };
+}
+
+// The gate's side of the last hop's stop (docs/handoff.md#ending-the-last-hop): once the gate of `session` noted its
+// request to end, naming the shell `shell` whose terminal follows it and the new session `id`, whose full id is `next`
+// or null, it reads whether the last hop's helper noted that it stops this session (stoppingNow). Its last check may have
+// read the store before this request was there, so it stops the session without the shell's record: the gate then writes
+// that record and notes that the terminal follows the new session, as the helper does for a request it reads, so the
+// terminal opens the new session once the stop ends this one. A request with no shell has no terminal to switch.
+// Returns whether it wrote the record. Never throws.
+export function followStop({ store, session, shell, id, next = null, env = process.env, clock = Date.now }) {
+  if (shell === null || safely(() => stoppingNow(store, session, { now: clock() })) !== true) return false;
+  const now = clock();
+  if (writeNext({ shell, id, env, now }) === null) return false;
+  safely(() => noteFollow(store, next ?? id, { shell }, { now }));
+  return true;
 }
 
 const CANNOT_END = 'this host cannot end a session from inside it';
@@ -782,9 +798,11 @@ export function endOwnSession({ env = process.env, cwd = process.cwd(), now = Da
 // the Stop hook opened it, and runs lib/terminal-replace.mjs lastHopCheck on it, so a successor that published after the
 // Stop hook still wins, and a later turn's request stays for that turn's Stop hook. It reads the session's own
 // transcript again, as the Stop hook trusts it (trustedTranscript), for a Human prompt typed since the request's time
-// `at` (typedSince), which stops nothing, as does a transcript it cannot read. Each read takes the time from
-// `clock` when it reads, never one taken before the store was opened, so a request written meanwhile is never dated
-// after it. False, so nothing stops, when no host or token is given or the project or its store cannot be opened.
+// `at` (typedSince), which stops nothing, as does a transcript it cannot read. Before it reads the store, it notes there
+// that the stop is under way (noteStopping), so a successor's gate that publishes after its read switches the terminal
+// itself (followStop). Each read takes the time from `clock` when it reads, never one taken before the store was opened,
+// so a request written meanwhile is never dated after it. False, so nothing stops, when no host or token is given, the
+// project or its store cannot be opened, or the note cannot be written.
 // `home` is a test's account home.
 export function lastHopFinal({ root, host, session, token, at, env = process.env, home, clock = Date.now, run }) {
   if (!host || typeof root !== 'string' || !path.isAbsolute(root) || typeof session !== 'string' || !SESSION_ID.test(session)) return false;
@@ -795,6 +813,7 @@ export function lastHopFinal({ root, host, session, token, at, env = process.env
   if (!store || store.refused) return false;
   return lastHopCheck({
     host, session, token, env, run,
+    stopping: () => typeof safely(() => noteStopping(store, session, { now: clock() })) === 'string',
     take: ({ keep, held }) => takeEnding(store, session, { clock, keep, held }),
     startedNext: () => startedNext(store, session, { now: clock() }),
     typed: () => typedSince(promptReader(host, trustedTranscript(host, { session, cwd: root, env, home }), session, { home }), at),

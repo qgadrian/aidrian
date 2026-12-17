@@ -69,8 +69,8 @@ export const OWN_ENDING_WINDOW = STARTED_AGE;
 // How long a record that a terminal follows a background session holds: a hop's session rarely runs longer.
 export const FOLLOW_AGE = 12 * 60 * 60 * 1000;
 // How long each kind of file lives: a read past it ignores the file, and the sweep deletes it.
-const AGES = { armed: DAY, ready: DAY, checked: DAY, tasks: DAY, taken: DAY, started: STARTED_AGE, claim: DAY, from: 30 * DAY, gone: 30 * DAY, continued: 30 * DAY, ending: OWN_ENDING_WINDOW, follow: FOLLOW_AGE, worktree: 30 * DAY };
-const KIND = /^(armed|ready|checked|tasks|taken|started|claim|from|gone|continued|ending|follow|worktree)-/u;
+const AGES = { armed: DAY, ready: DAY, checked: DAY, tasks: DAY, taken: DAY, started: STARTED_AGE, claim: DAY, from: 30 * DAY, gone: 30 * DAY, continued: 30 * DAY, ending: OWN_ENDING_WINDOW, stopping: DAY, follow: FOLLOW_AGE, worktree: 30 * DAY };
+const KIND = /^(armed|ready|checked|tasks|taken|started|claim|from|gone|continued|ending|stopping|follow|worktree)-/u;
 // The highest chain a floor may hold. A floor is never read against session.handoff.maxChain: a floor above the limit of
 // the config that reads it is stricter, never void, so a lower maxChain in a worktree cannot drop it.
 export const CHAIN_CEILING = 10_000;
@@ -85,7 +85,7 @@ const MODE = /^[A-Za-z]{1,32}$/u;
 // The names of the files the store writes, and of its temporary files: the sweep deletes nothing else.
 const SESSION_PART = String.raw`[\w-]{1,128}`;
 const BRIEF_PART = String.raw`\d{4}-\d{2}-\d{2}-[A-Za-z0-9][A-Za-z0-9._-]{0,99}\.md`;
-const STORE_FILE = new RegExp(String.raw`^(?:(?:(?:armed|ready|tasks|started|claim|from|gone|ending|follow)-${SESSION_PART}|checked-${BRIEF_PART}|(?:taken-${SESSION_PART}\.\d+|worktree-${SESSION_PART})\.[0-9a-f]{12})\.json|continued-[0-9a-f]{64}\.md)$`, 'u');
+const STORE_FILE = new RegExp(String.raw`^(?:(?:(?:armed|ready|tasks|started|claim|from|gone|ending|stopping|follow)-${SESSION_PART}|checked-${BRIEF_PART}|(?:taken-${SESSION_PART}\.\d+|worktree-${SESSION_PART})\.[0-9a-f]{12})\.json|continued-[0-9a-f]{64}\.md)$`, 'u');
 // The names of the files whose forgery would arm or deliver a continuation, or grant a session a worktree to write:
 // lib/handoff-guard.mjs refuses a subagent's write of one in any folder it cannot place.
 export const ARMING_FILE = new RegExp(String.raw`^(?:(?:(?:armed|ready|gone|started|claim)-${SESSION_PART}|checked-${BRIEF_PART}|(?:taken-${SESSION_PART}\.\d+|worktree-${SESSION_PART})\.[0-9a-f]{12})\.json|continued-[0-9a-f]{64}\.md)$`, 'u');
@@ -787,8 +787,9 @@ export const ENDING_SKEW = 5 * 1000;
 // link that never replaces a request written there since, one `keep(request)` says is not its own to act on, and one
 // that gives no request for any other reason, as a time further ahead than ENDING_SKEW, so a request it cannot read is
 // never lost; then it calls `held()` and returns null. A claim that fails for any reason but a missing file calls
-// `held()` too, since a request may stand there. `claimed` runs between the claim and the read, for a test to write there.
-export function takeEnding(store, session, { clock = Date.now, keep = () => false, held = () => {}, claimed = () => {} } = {}) {
+// `held()` too, since a request may stand there. `claimed` runs between the claim and the read, for a test to write there,
+// and `link` is the link that puts a claim back, for a test to fail.
+export function takeEnding(store, session, { clock = Date.now, keep = () => false, held = () => {}, claimed = () => {}, link = linkSync } = {}) {
   const name = sessionFile('ending', session);
   if (store.refused || !name) return null;
   const claim = `.${name}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
@@ -818,24 +819,51 @@ export function takeEnding(store, session, { clock = Date.now, keep = () => fals
     }
     return request;
   }
-  putBack(store, claim, name);
+  putBack(store, claim, name, link);
   held();
   return null;
 }
 
 // Moves the claimed file `claim` back to the request's name `name`, by a link that fails when a request was written
-// there since, which then stands, and removes the claim. Never throws.
-function putBack(store, claim, name) {
+// there since, which then stands, and removes the claim. A link that fails for any other reason, as a full disk, leaves
+// the claim under its own name, the one copy of that request, for the sweep after a day. Never throws.
+function putBack(store, claim, name, link) {
   try {
-    linkSync(path.join(store.dir, claim), path.join(store.dir, name));
-  } catch {
-    // A newer request is there, or the disk refuses: the claim goes, and the newer one stands.
+    link(path.join(store.dir, claim), path.join(store.dir, name));
+  } catch (error) {
+    // A newer request is there, and stands: the claim goes. Any other failure keeps the claim.
+    if (error?.code !== 'EEXIST') return;
   }
   try {
     remove(store, claim);
   } catch {
     // Left for the sweep, which removes a temporary file after a day.
   }
+}
+
+// How long the last hop's stop counts as under way once its helper noted it (noteStopping): as long as the shell's
+// record a gate writes then holds (lib/terminal-replace.mjs NEXT_WINDOW), since a later one is spent by then.
+export const STOPPING_WINDOW = 60 * 1000;
+const isStopping = (value) => isObject(value) && Number.isFinite(value.at);
+
+// Records that the helper of the last hop `session` checked last for a successor and is about to stop the session
+// (lib/terminal-replace.mjs lastHopCheck), before that check reads the store, so a successor's gate that publishes
+// after the check reads it (stoppingNow) and switches the terminal itself (docs/handoff.md#ending-the-last-hop).
+// Returns the file, or null when the store is refused or the disk refuses the write.
+export function noteStopping(store, session, { now = Date.now() } = {}) {
+  try {
+    return writeMarker(store, sessionFile('stopping', session), { at: now });
+  } catch {
+    return null;
+  }
+}
+
+// Whether the helper of the last hop `session` noted within STOPPING_WINDOW that it stops the session (noteStopping),
+// or a record there cannot be read, which may be one: a gate that published its request after the helper's last check
+// then writes the shell's record itself. Never throws.
+export function stoppingNow(store, session, { now = Date.now() } = {}) {
+  const look = lookMarker(store, sessionFile('stopping', session), { now, field: 'at', window: STOPPING_WINDOW, shape: isStopping, skew: ENDING_SKEW });
+  return look.value !== null || look.unread;
 }
 
 const isFollow = (value) => isObject(value) && isPid(value.shell) && Number.isFinite(value.at);

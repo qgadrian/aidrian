@@ -1024,8 +1024,9 @@ keeps its conversation: on Claude Code `claude stop <id>` stops it, and `claude 
 The Stop hook runs for the main session alone, as a subagent's stop runs SubagentStop, and it ends the session on this
 request only when the session's own transcript, as the host adapter vouches for it (`ownTranscript`), shows that its
 main session ran `aidrian handoff end` and was told `end: once this turn ends (<token>)`, with the token of the very
-request the hook took, no earlier than the request: a shell command the adapter's `shellRuns` reads that is that
-command alone, whose result is no error, and whose whole output, trimmed, is the command's own: its two lines, or the
+request the hook took, no earlier than the request, in a tail whose every row reads as a JSON object: a row the host is
+still writing, or a damaged one, may be a later prompt, so it proves nothing. The call is a shell command the
+adapter's `shellRuns` reads that is that command alone, whose result is no error, and whose whole output, trimmed, is the command's own: its two lines, or the
 first alone. The token binds the output to the request, and the program binds it to the plugin: the call's first word
 as written, before the lexer peels any wrapper, must be an absolute path whose real path is the `bin/aidrian` of the
 plugin copy the Stop hook itself runs from, both sides resolved through their links. So `/x/env <plugin root>/bin/aidrian
@@ -1057,7 +1058,9 @@ rename is the one it acts on, as whoever wrote it, and one written after it stay
 deletes a request it did not read. It reads the clock only after that rename, so a request a gate wrote the moment
 before it is never dated after the reader's time, and it lets a time up to 5 seconds ahead count, for a clock a little
 ahead. A renamed file it cannot read as a request, as one dated further ahead, goes back under the request's name, by a
-link that never replaces one written there since, and nothing ends on it; only one that lapsed is deleted. A rename
+link that never replaces one written there since, and nothing ends on it; only one that lapsed is deleted. A link the
+disk refuses for another reason, as a full disk, leaves the renamed file where it is, the one copy of that request, for
+the sweep after a day, and nothing ends. A rename
 that fails for any reason but a missing file ends nothing either, since a request may stand there. A successor's request still wins over the last hop's it renamed: the Stop hook
 starts the detached helper with the project's root, and the helper, after its wait and right before it runs the host's
 stop command, opens the project's store again and takes a request under the request's own name. One a successor's gate
@@ -1067,14 +1070,22 @@ request: one with another token, which a later turn noted during the wait by run
 under the request's name as it was, and the helper stops nothing, so that turn's own Stop hook takes it and ends the
 session. A request that names a host process or another session goes back the same way and stops nothing. Before it
 takes anything, the helper reads the session's own transcript again, as the Stop hook trusts it, with the time of the
-request the Stop hook took: a Human prompt typed since, which starts a turn the stop would cut, or a transcript it
-cannot read, stops nothing. When none is there but a start record of a successor is, or one it
+request the Stop hook took: a Human prompt typed since, which starts a turn the stop would cut, a transcript it
+cannot read, or one with a row that reads as no JSON object, as a last row the host is still writing, stops nothing.
+When none is there but a start record of a successor is, or one it
 cannot read, that successor's gate decides how the session ends, and it stops nothing; nor does it when it cannot open
-the project or its store. A successor that publishes in the moment between that check and the host's stop, which
-lists the session and stops it, still loses: the session stops without a terminal switch record, and the successor
-runs on, opened by `claude attach <id>`. That window is the accepted residual: it lasts as long as the host takes to
-list the session and stop it, after a turn that ended with its final report, and closing it would need a lock the
-host's own stop command cannot hold.
+the project or its store. Before it reads the store, the helper notes there, `stopping-<session>.json`, that the stop
+is under way, and a note it cannot write stops nothing. A successor that publishes in the moment between that check
+and the host's stop, which lists the session and stops it, is not left behind: the gate that started it, once it
+noted its request, reads that note, within 60 seconds of it, and when it names a shell whose terminal follows this
+session, writes the shell's record and the `follow-` record itself, as the helper does for a request it reads. So
+whichever reads the store last, the helper's check or the gate, sees the other. The window left is that gate's own
+two writes after it read the note: a stop that ends the session in that moment, before the shell's record is there,
+or stops the gate with it, still leaves the terminal on the stopped session, and the successor runs on, opened by
+`claude attach <id>`. That residual is accepted as low: it lasts two small file writes, after a turn that ended with
+its final report, and it loses the terminal's switch alone, never the work. A gate that reads the note though the
+helper then stops nothing, as after a Human prompt, writes a record that holds 60 seconds and opens the successor only
+if that session's client exits within them; its own Stop hook still ends the session as its request says.
 It prints `end: once this turn ends (<token>)` and a `say:` line, exit 0. It notes nothing, and prints `end: stays` and
 a `reason:` line, exit 0, for a session that:
 

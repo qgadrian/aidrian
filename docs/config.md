@@ -173,7 +173,7 @@ In a group such as `github`, set only the keys you change; the others keep their
 | `github.autoMerge` in `.aidrian.local.json` | This machine's choice, the same key with one field: `{ "enabled": true }` opts in under the team's `allow`, and `{ "enabled": false }` stays out. Unset follows `github.autoMerge.default`, except on a merge from another project, where it is off (see `github.autoMerge.fromProjects`). The older `"on"` and `"off"` still work. |
 | `review.unattendedSignoff.allow` | `true` lets a machine opt in to [unattended rulings](review.md#unattended-rulings): a judge's `aidrian pr settle` closes an unverified or disputed invariant in place of the Human. `false`, the default, keeps it off. Read from the base branch. The machine's switch is `"unattendedSignoff": "on"` in `.aidrian.local.json`; unset follows [`solo`](#solo). |
 | `github.unattendedWaiver.allow` | `true` lets a machine opt in to the [unattended waiver](#unattended-waiver): the merge guard, and any `aidrian pr auto-merge` under these switches, may take a judge's recorded verdict in place of the Human's answer to the merge guard's question, at the round cap, once the review bot passed the head. `false`, the default, keeps it off. It counts only when the repository's default branch and the pull request's base both allow it, read from GitHub, so a branch cannot raise it. With it counting under `github.extraRounds` `"auto"`, a red flag at the cap stops with no question ([A red flag at the cap](#a-red-flag-at-the-cap)). |
-| `github.unattendedWaiver` in `.aidrian.local.json` | This machine's choice, the same shape as `github.autoMerge` there: `{ "enabled": true }` or `{ "enabled": false }`, or the older `"on"` and `"off"`. Unset is off, unless the team runs the project [`solo`](#solo). |
+| `github.unattendedWaiver` in `.aidrian.local.json` | This machine's choice, the same shape as `github.autoMerge` there: `{ "enabled": true }` or `{ "enabled": false }`, or the older `"on"` and `"off"`. Unset is off, unless the team runs the project [`solo`](#solo). A [project run](#project-run)'s confined issue session reads it, with `github.autoMerge`, `unattendedSignoff`, and `reviewApprovals`, from its start row, lowered by the run's `machine.json`, which the driver rewrites on each wait read. |
 | `review.engine` | The project's [review engine](review.md#the-engine); it wins over the machine's. `null` leaves the choice to each machine. In a project run's confined issue session, `codex-local` is not ready, as when Codex is not installed, `auto` takes `self`, a flow that requires `independent-model` is `unsatisfied` unless `--with-bot` adds the bot and an agent answers the flow, and a plan with a `codex-local` pass with no result to reuse is refused ([The engine](review.md#the-engine)). |
 | `review.record` | Where the [review record](review.md#the-record) goes: `"comment"` also writes a summary comment on the pull request; `"local"` keeps it in the state folder only. The record commands read it as the pull request's base branch commits it, not from the working copy; only a command the forge names no base for reads no comment, keeps this machine's record, and publishes nothing. Another machine builds on the comment's copy only on a private repository; on one that is not private it restarts from its own record, with the copy's round count and id counter as floors, so the round cap still holds, or holds and names the machine that wrote the copy while that copy has an open, blocking finding it holds no text for ([A second machine](review.md#the-posted-copy)). |
 | `review.fixSmallGaps` | `true` fixes a [small gap](review.md#small-gaps) the pull request did not bring, one already in the base or outside the issue's scope, in the same pull request when its fix is trivial, instead of reporting it as pre-existing or filing a new issue. `false`, the default, keeps both routes. Read from the working copy. |
@@ -605,6 +605,12 @@ follows the team's [`solo`](#solo):
 The team value is read from GitHub, never from the working copy, so a pull request cannot turn it on.
 The machine switch reads off when git tracks the local file or the file has any error, even with `enabled: true`,
 read from a task worktree too: there the main checkout's file gets every check, whatever the worktree's own copy holds.
+A project run's confined issue session, which its sandbox denies the main checkout, reads the switch its start row
+recorded from that file, lowered by the run's `machine.json`, which the driver's `aidrian project wait` rewrites from
+that file, read afresh, on each read ([Project run](#project-run)): a machine that opts in there needs no other step, and
+one that turns it off, even during a wait, stops the session's waiver from the driver's next wait read on; when the
+driver cannot publish it, a halt turns every switch off in the run's clones and their sessions are stopped.
+A driver gone or idle for more than 30 minutes drops it to off there, which parks the merge for the Human.
 A subagent may not write it ([the config guard](hooks.md#agent-gates)).
 `aidrian check` warns when the machine switch is on and the team's is not.
 Set [`requires.aidrian`](#plugin-version) to the release that ships the key: an older plugin rejects it.
@@ -2472,7 +2478,8 @@ re-checks it again, so one the forge could not answer lifts once the forge answe
 person who fixed the cause. `wait` never
 re-checks a halt. A second halt of the same kind on the same issue after a self-lift is kept with no re-check, so a cause
 the preflight cannot see, such as a missing host tool, costs that issue one more attempt at most. A failed sandbox proof,
-a usage limit past the run's pauses, and any halt row an older plugin wrote wait on a person.
+a usage limit past the run's pauses, a machine file the driver could neither rewrite nor remove, and any halt row an
+older plugin wrote wait on a person.
 When an issue's pull request does not merge, its session runs `aidrian project stop-action RUN ISSUE`, as the
 autopilot skill's phases say. Only the issue's own session runs it: the newest session of the chain of the issue's
 latest start, while the issue runs, whose mark names that run and issue; never the driver. It finds the pull request
@@ -2734,14 +2741,62 @@ For the issue's own session, whose unattended mark names the run and the issue, 
 main checkout, named in the ledger's init row, as its own: the machine's switches and decisions come from that
 checkout's `.aidrian.local.json`, never the clone's. Any other reader, and a clone whose link cannot be read or whose
 state folder the project does not name, reads every switch off. A confined session's sandbox denies it the main
-checkout, so its own commands, such as `aidrian pr auto-merge` and `stop-action`, cannot read that link: for them the
-auto-merge switch is the one the start row records as `machine.autoMerge`, which the driver reads in the main checkout
-as `aidrian pr auto-merge` reads it there, `unset` only for a local file git does not track, which then follows a team
-default of `"on"`.
+checkout, so its own commands, such as `aidrian pr auto-merge`, `stop-action`, `aidrian pr waive`, and the review
+step, cannot read that link: for them each machine switch the session reads is the one the start row records under
+`machine`, as the driver reads it in the main checkout: `autoMerge` ([`github.autoMerge`](#auto-merge)),
+`unattendedWaiver` ([`github.unattendedWaiver`](#unattended-waiver)), `unattendedSignoff`, and `reviewApprovals`.
+Each is `on`, `off`, or `unset`, and `unset` only for a local file git does not track, which then follows a team
+default of `"on"` or the team's [`solo`](#solo), read from the base branch as anywhere; a tracked file records `off`.
+`handoff.background` is not recorded and reads off there, since a confined issue session starts no continuation
+([handoff](handoff.md#the-background-route)). Nor is [`autonomy.full`](#full-autonomy): only the driver's
+`aidrian project preflight`, in the main checkout, reads it. A start row from an older plugin, which records only
+`autoMerge`, and any other value, read the missing switch off.
+Each switch is then lowered by the run's machine file, `<state>/runs/<run>/machine.json`: the driver writes the same
+four switches there as the main checkout's `.aidrian.local.json` holds them, read afresh for every write, when the start
+launches the session and again on each read of `aidrian project wait`, owner-only, through a temporary file and a rename.
+The session reads a switch `on` only when the start row and the file both say `on`, `unset` when neither says less, and
+`off` otherwise, so a switch the machine turns off after the start, even in the middle of one wait, reads off there from
+the driver's next wait read on.
+The driver keeps the switches alive only while it runs `aidrian project wait`: the file's `at`, the time of its last
+write, holds for 30 minutes on the reading machine's clock. A driver gone or idle for more than 30 minutes, or one that
+cannot rewrite the file, drops every switch of a confined attempt to off, which parks its merge for the Human; the
+driver's next wait writes the file afresh and they read as the machine holds them again. A file whose `at` is missing,
+no time, or more than 2 minutes ahead of the reader's clock reads every switch off too, and so does a
+missing, unreadable, linked, malformed, or oversize file, one that names another run, or one with no valid `seq`; a
+missing or unknown value in it reads that switch off.
+Each write carries a version, `seq`, one past the highest `seq` of the run's machine halts below, so a halt and a file
+are ordered by the ledger, never by a clock; a write that cannot read the ledger fails. A write reads the ledger
+before it reads the switches, so switches read before a halt never carry a `seq` from after it.
+Writes and halts are serialized under the run's ledger lock: a write holds it from its ledger read through its rename,
+so two commands of the driver never write at once and an older read never lands over a newer one, and a halt lands
+before or after a whole write. A write that cannot take the lock within its usual wait fails and leaves the file as it
+is, since the command holding the lock may have just written it: it counts as a file the driver can neither write nor
+remove, below. A file the driver cannot write while it holds the lock is removed, so it reads every switch off. A start that cannot write it starts no
+session, and exits 1. A file the driver can neither write nor remove may still say `on` for a switch the machine turned
+off until it is 30 minutes old, so that start, or a wait, revokes the switches in the ledger instead: before it stops
+anything it writes one `halt` row of kind `machine` for the whole run, whose `seq` is that of every file written since
+the halt before it, even when another machine halt stands already: another command of the driver may have written a
+file since that halt, and only this halt revokes that file. Each start or wait that cannot
+publish the file appends one such halt and then exits 1, so the halts grow by one a failed command, never in a loop
+within one command. From that row on every attempt clone of the run reads every switch off, whatever the file says,
+whatever its date, and whether or not its session stops, until the driver rewrites the file with a higher `seq`.
+A `resume` row lifts no revocation, whether a person's or the driver's own recheck of another halt: neither rewrites
+the file, so the switches stay off until the driver's next wait writes it.
+Then it stops every session the host lists of each attempt of the run, a `gone` or `orphan` row notwithstanding, since
+a host can keep a finished session that runs again, unless the host lists it ended, and exits 1 with a line naming the
+file, the error, each session stopped, the first ten when there are more, and every session it could not stop, which
+the host's own command stops. A ledger the halt cannot be written to revokes nothing: the line says authorization could not be revoked, and
+to stop every session of the run by hand. The halt waits on a person, as any halt does: fix the file or its folder,
+then wait again, which records how each stopped issue ended, and resume the run.
 The start row records the main checkout's `review.productFeedback.auto` as `machine.feedbackAuto` when it sets one, which those commands read the same way.
 It holds only while the main checkout is denied to the reading process and the session's own mark
-names the run, the issue, the main checkout, and the clone as the folder its start began in; every other switch still
-reads off there. The merge guard, a hook outside the sandbox, still reads the main checkout's own switch at the merge,
+names the run, the issue, the main checkout, and the clone as the folder its start began in; every other reader still
+reads every switch off there. The session can write neither the ledger nor the machine file: its sandbox grants it only
+its attempt's git, drop, and cache folders and the state work folders, none of which may lie in the runs folder, and the
+agent gate refuses its file tools there. So it cannot turn a switch on for itself, and a copy of the file it writes
+anywhere else is never read.
+A refusal there names the main checkout's file, as the start row recorded it and the machine file lowered it, never the clone's own.
+The merge guard, a hook outside the sandbox, still reads the main checkout's own switch at the merge,
 so a switch turned off after the start stops the merge.
 Under those same checks, `aidrian pr auto-merge` takes the repository the session works in, and the issue and team keys
 its closing words are held to, from the run's ledger beside the clone, which the session cannot write, so its answer is

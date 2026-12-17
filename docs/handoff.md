@@ -702,9 +702,10 @@ branch's `maxChain` of `"unlimited"` lifts it for the driver's chain, where the 
   session takes and pushes them: `start` prints `offered ISSUE attempt N: …`, or `not taken ISSUE attempt N: <why>`
   ([Project run](config.md#project-run)).
   `end` sweeps a last time.
-- **A halt, or a driver that ended, waits for `aidrian project resume <run>`.** A start whose proof failed, and a
-  usage limit past the run's 24 pauses, write a `halt` row, and every later start refuses. The resume runs from the
-  Human's own shell, or from another session a person attends that never drove the run: the hooks and the command
+- **A halt, or a driver that ended, waits for `aidrian project resume <run>`.** A start whose proof failed, a
+  usage limit past the run's 24 pauses, and a machine file the driver can neither rewrite nor remove write a `halt`
+  row, and every later start refuses. The resume runs from the Human's own shell, or from another session a person
+  attends that never drove the run: the hooks and the command
   refuse it to the driver, to any session that drove the run, and to the continuation custody would move to, so the
   driver never runs it. It writes a `resume` row that lifts the halt, unless the session is the one the host continued
   the driver as, or the call takes `--custody`: those take custody only. The driver's own start of the halted issue lifts

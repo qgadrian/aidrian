@@ -60,13 +60,15 @@ import { createHash, randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
+import { MACHINE_FILE, nextMachineSeq, RECORDED_SWITCHES } from './attempt-clone.mjs';
 import { baseBranchTip, machineSwitch } from './config.mjs';
 import { DEFAULTS } from './config-defaults.mjs';
 import { maskSecrets } from './clean-text.mjs';
+import { writeJson } from './confine-guard.mjs';
 import { pauseSync, resolvedPath } from './fs.mjs';
 import { changeNotFound, forgeDomains, forgeFor, forgeTokenVars } from './forges/index.mjs';
 import { gateGit, knownPrefix } from './git.mjs';
-import { configPathIn, DEFAULT_CONFIG, foldPath, isGuardedPath, isPolicyPath, knowledgeIn, mayFollowTeamDefault, projectId, spellingRule, stateRoot, trailPaths } from './project.mjs';
+import { configPathIn, DEFAULT_CONFIG, foldPath, isGuardedPath, isPolicyPath, knowledgeIn, mayFollowTeamDefault, projectAt, projectId, spellingRule, stateRoot, trailPaths } from './project.mjs';
 import { botProblem, NO_BOT, readHumanSignoffs, signoffProblem } from './review/merge-trust.mjs';
 import { HARNESS_FLOW } from './review/plan.mjs';
 import { baseBranchConfig } from './handoff-continue.mjs';
@@ -89,7 +91,7 @@ import { decisionStoreFolder, decisionStoreFolders, readRecordedDecision } from 
 import { DECISION_SCOPE, recordedDecision, writeDecisionFile } from './project-decision.mjs';
 import { fenceFor, writeIssueFile } from './project-issue-text.mjs';
 import { keptLines, keptPrompt } from './project-kept.mjs';
-import { appendToRun, attendedProblem, haltOf, issueBranch, planRun, readCapped, readRun, recordedHead, runFolder, runPlace, runsFolder, RUN_ID, SERIAL } from './project-run.mjs';
+import { appendToRun, attendedProblem, haltOf, issueBranch, planRun, readCapped, readRun, recordedHead, runFolder, runPlace, runsFolder, RUN_ID, SERIAL, withRunLock } from './project-run.mjs';
 import { custody, custodyWaiverProblem, driverOf, endedIn, hostContinued, ISSUE_ATTEMPTS, latestStart, resultAuthorProblem, resumerProblem, runStore, spentAttempts, startRows, startsOf, timeOf, ATTEMPT_CEILING } from './project-run-guard.mjs';
 import { accessProblem, feedbackHeld, guardedFolders, haltAnswer, hostStartProblem, indexLinkProblem, linkTripwire, placeHolders, prepareAttempt, runLog, runLogFile, stateWorkFolders, sweepAttempts, unverifiedNote, writeShellVars } from './project-start.mjs';
 import { ancestorProblem, commitFiles, commitGitlinks, isGuarded, namedFiles, pushProblem, repositoryProblem, trustProblem } from './project-trust.mjs';
@@ -269,6 +271,150 @@ function bothAlike(one, other) {
   const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
   if (!isObject(one) || !isObject(other)) return {};
   return Object.fromEntries(Object.entries(one).filter(([name, server]) => Object.hasOwn(other, name) && JSON.stringify(server) === JSON.stringify(other[name])));
+}
+
+// The machine switches a start row records for the attempt's session (attempt-clone.mjs confinedMachine), as `project`,
+// the main checkout, reads them: { autoMerge, unattendedWaiver, unattendedSignoff, reviewApprovals, feedbackAuto? }, each
+// switch from the project's `local<Switch>` field. An unset switch is "unset" only when git tracks no local file there
+// (mayFollowTeamDefault, asked once, and only for an unset one), else "off", as the main checkout's own reads take it.
+export function recordedMachine(project) {
+  let follow;
+  const recorded = (value) => (value === 'unset' && !(follow ??= mayFollowTeamDefault(project)) ? 'off' : value);
+  const machine = Object.fromEntries(RECORDED_SWITCHES.map((key) => [key, recorded(project[`local${key[0].toUpperCase()}${key.slice(1)}`])]));
+  const feedbackAuto = project.localFeedbackAuto;
+  return { ...machine, ...(typeof feedbackAuto === 'boolean' ? { feedbackAuto } : {}) };
+}
+
+// The machine switches the run's main checkout `main`, the init row's, holds now (recordedMachine), opened afresh on
+// every call, never from a project a command opened earlier: a switch the machine turned off a moment ago reads off.
+// Every switch reads off when the checkout cannot be opened.
+export function mainMachine(main) {
+  const read = safely(() => projectAt(main));
+  const machine = read ? safely(() => recordedMachine(read)) : null;
+  return machine ?? Object.fromEntries(RECORDED_SWITCHES.map((key) => [key, 'off']));
+}
+
+// How the run's machine file is written and removed, and how long a command waits on the run's ledger lock for it and
+// for the halt over it (`waitMs`, jsonl.mjs's wait when unset); a test's stand-in makes either fail, or waits less.
+const MACHINE_IO = Object.freeze({ write: writeJson, remove: (file) => rmSync(file, { force: true }) });
+
+// Writes the run's machine file, `<state>/runs/<run>/machine.json` (attempt-clone.mjs MACHINE_FILE): { run, at, seq, and
+// each of RECORDED_SWITCHES } from what `sample` returns (mainMachine), `seq` one past every machine halt in the run's
+// ledger (attempt-clone.mjs nextMachineSeq), so no halt before this write revokes it; a ledger that cannot be read fails
+// the write. A confined issue session reads each switch as the lower of its start row's and this file's, so a switch the
+// machine turned off after the start reads off there from the next write on, and a missing file reads all off. Written
+// owner-only through a temporary file in the same folder and a rename, so a reader never sees half a file; one that
+// cannot be written is removed, so no stale switch stays on. The driver is its only writer, and does all of it, the
+// ledger read, the sample, the write, and the remove of a failed one, holding the ledger's lock (project-run.mjs
+// withRunLock), which every halt is appended under: two of the driver's commands never publish at once, so an older
+// sample never lands over a newer one, and a halt lands before a whole write, which then passes it, or after one, which
+// it then revokes with the write's own `seq`. A lock another holds past its wait, or one that cannot be taken, fails the
+// write and leaves the file as it is, `kept`: the holder may have just published it, and only a command holding the lock
+// replaces or removes the file, after its own write failed there. The session cannot write this folder, and reads every
+// switch off once the file's `at` is older than attempt-clone.mjs MACHINE_FRESH (liveMachine). Never throws: a write that
+// throws is one that failed. Null when written, else { problem, kept }: `kept` when the file could be neither replaced
+// nor removed, or was left as it is since the lock could not be taken, so the switches an earlier write left may still be
+// read until that file is too old. A caller that halts
+// over a kept file does so after this returns, with the lock released.
+export function writeMachineFile({ state, run, sample, now = Date.now(), io = MACHINE_IO }) {
+  const file = path.join(runFolder(state, run), MACHINE_FILE);
+  const failed = (problem) => {
+    try {
+      io.remove(file);
+      return { problem, kept: false };
+    } catch (error) {
+      return { problem: `${problem}, nor removed (${error?.code ?? 'no code'})`, kept: true };
+    }
+  };
+  const publish = () => {
+    let problem;
+    try {
+      const found = readRun(state, run);
+      if (found.problem) {
+        problem = `${file} cannot be written, since the run's ledger cannot be read (${found.problem})`;
+      } else {
+        // The ledger first, then the switches: a sample taken before a halt must never get a `seq` from after it, or the
+        // file would carry switches the machine held before that halt past it. Under the lock no halt lands in between.
+        const seq = nextMachineSeq(found.rows);
+        const machine = sample();
+        const switches = Object.fromEntries(RECORDED_SWITCHES.map((key) => [key, machine?.[key] ?? 'off']));
+        problem = io.write(file, { run, at: iso(now), seq, ...switches });
+      }
+    } catch (error) {
+      problem = `${file} cannot be written (${error?.code ?? 'no code'})`;
+    }
+    return { published: problem ? failed(problem) : null };
+  };
+  // Outside the lock the file is never touched: it may be one the holder published after this command's last read.
+  const untouched = (problem) => ({ problem: `${problem}, and is left as it is, since only the holder of that lock may replace or remove it`, kept: true });
+  let locked;
+  try {
+    locked = withRunLock(state, run, publish, io.waitMs === undefined ? {} : { waitMs: io.waitMs });
+  } catch (error) {
+    return untouched(`${file} cannot be written, since the run's ledger lock is busy or cannot be taken (${error?.code ?? 'no code'})`);
+  }
+  return Object.hasOwn(locked, 'published') ? locked.published : untouched(`${file} cannot be written, since the run's ledger lock cannot be taken (${locked.problem})`);
+}
+
+// Revokes the machine switches of every session of run `run` that may still read a machine file the driver could
+// neither replace nor remove (writeMachineFile `kept`, whose `problem` is `problem`), then stops those sessions. First
+// one run-wide `halt` row of kind 'machine', with no issue, whose `seq` is the version of every file written since
+// the halt before it (attempt-clone.mjs nextMachineSeq), appended under the ledger's lock from the rows read there. It
+// is written whatever halt stands already: another command of the driver may have written a file since that halt, with a
+// higher `seq`, and only a new halt carries that write's `seq`, so it revokes that file too. Appended after
+// writeMachineFile returned, so under a lock no write holds: it lands before or after a whole write, never inside one. Each
+// start or wait that cannot publish the file appends one such halt, then refuses or exits 1, so the halts grow by one a
+// failed command, never in a loop within one. From that row on, a
+// confined session of the run reads every switch off whatever the file says, whether or not it stops, until a write of
+// the file succeeds, which carries a higher `seq`, whatever resume comes first, and the run waits on a person, as after
+// any halt. Then, for each start row that may hold a session, a `gone` or `orphan` row or the start's own stop
+// notwithstanding, since a host can keep a finished session that runs again (project-linger.mjs releaseAttempts), the
+// sessions the host lists in its folder under its name (`cap.find`, as settleOrphans asks), each stopped unless the host
+// lists it ended. Returns { stopped, stuck, revoked }: `KEY attempt N <id>` for each session stopped, the same, or
+// `KEY attempt N (the host cannot list its sessions)`, for each that could not be, and null when the halt stands, else
+// why it could not be written.
+function stopMachineReaders({ state, run, cap, env, spawn, problem, now, waitMs }) {
+  const halt = { event: 'halt', kind: 'machine', cause: cleanText(`the run's machine file could be neither rewritten nor removed, so every switch reads off in the run's attempt clones and their sessions are stopped: ${problem}`, CAPS.stop), at: iso(now) };
+  let written;
+  try {
+    written = appendToRun(state, run, (fresh) => ({ rows: [{ ...halt, seq: nextMachineSeq(fresh.rows) }] }), { waitMs });
+  } catch (error) {
+    written = { problem: `the ledger cannot be appended to (${error?.code ?? 'no code'})` };
+  }
+  const revoked = written?.problem ?? null;
+  const found = readRun(state, run);
+  if (found.problem) return { stopped: [], stuck: [`every session of the run, whose ledger cannot be read (${found.problem})`], revoked };
+  const stopped = [];
+  const stuck = [];
+  for (const row of startRows(found).filter((each) => each.outcome !== 'void')) {
+    const name = `${row.key} attempt ${row.attempt}`;
+    const sessions = typeof cap.find === 'function' ? safely(() => cap.find({ cwd: row.cwd, name: row.name, env, run: spawn })) : null;
+    if (!Array.isArray(sessions)) {
+      stuck.push(`${name} (the host cannot list its sessions)`);
+      continue;
+    }
+    const running = sessions.filter((each) => safely(() => cap.ended({ id: each.id, session: each.session, env, run: spawn })) !== true);
+    const kept = running.filter((each) => safely(() => cap.stop({ id: each.id, env, run: spawn })) !== true);
+    stopped.push(...running.filter((each) => !kept.includes(each)).map((each) => `${name} ${each.id}`));
+    stuck.push(...kept.map((each) => `${name} ${each.id}`));
+  }
+  return { stopped, stuck, revoked };
+}
+
+// The most sessions stopped that machineStopText names; the rest it counts. It names every session it could not stop.
+const NAMED_SESSIONS = 10;
+
+// The text a driver's command prints after stopMachineReaders: whether every switch was revoked, the sessions stopped,
+// and each that could not be, so the Human knows what still runs and what to stop by hand.
+export function machineStopText({ stopped, stuck, revoked }) {
+  const named = (list) => (list.length > NAMED_SESSIONS ? `${list.slice(0, NAMED_SESSIONS).join(', ')}, and ${list.length - NAMED_SESSIONS} more` : list.join(', '));
+  const parts = [revoked === null
+    ? 'every switch reads off in the run\'s attempt clones, and the run is halted until a person resumes it'
+    : `authorization could not be revoked, since the halt that turns every switch off in the run's attempt clones could not be written to the ledger (${revoked}): stop every session of the run by hand`];
+  if (stopped.length) parts.push(`stopped ${named(stopped)}`);
+  if (stuck.length) parts.push(`could not stop ${stuck.join(', ')}; stop each with the host's own command`);
+  if (!stopped.length && !stuck.length) parts.push('no session of the run runs');
+  return parts.join('; ');
 }
 
 // Why `project` may not start a session for the run on this machine, or null: its `handoff.background` switch is off,
@@ -477,7 +623,8 @@ function settleOrphans({ state, run, store, cap, env, spawn, now }) {
 // Starts the session of issue `key` of run `run` for the session the host names in `env`, and returns { exitCode, out,
 // err }. `forge` is the forge facade the policy is read through; `spawn` and `wait` the host adapter's stand-ins in a
 // test; `home` a test's home folder; `platform` the operating system the host's sandbox runs on, this one's by default;
-// `pause` the pause before a second read of the CI runners (project-runners.mjs), pauseSync by default.
+// `pause` the pause before a second read of the CI runners (project-runners.mjs), pauseSync by default; `machineIo` a
+// test's stand-in for the machine file's writes (writeMachineFile), which, failing, start no session.
 export function startIssue(given) {
   const context = startContext({ env: process.env, now: Date.now(), forge: null, platform: process.platform, ...given });
   if (context.answer) return context.answer;
@@ -965,6 +1112,25 @@ function launchStart(context, place) {
   // `policy`: the one the start read once the base was pinned (startPlace), which the launch takes every value from.
   const { feedbackFolders, folder, attempt, branch, cwd, git, grants, drop, cache, vars, log, main, mainGit, afterLimit, issueFile, decision, pushUrl, claim, head, overlay, baseCopies, indexFiles, policyFiles, startLoaded, resumed, policy, kept } = place;
   const localBinding = policy.localBinding === true;
+  // `machine`: this machine's switches the issue's session reads, as the main checkout reads them now (mainMachine), which
+  // a confined session, denied that checkout, reads in their place (attempt-clone.mjs confinedMachine): auto-merge, the
+  // unattended waiver, the unattended sign-off, and review approvals, each "unset" only for an untracked local file, so an
+  // unset one there may follow the team's default or `solo` as it does in the main checkout. `handoff.background` is not
+  // recorded: a confined session starts no continuation (handoff.md). With them, the machine's own
+  // review.productFeedback.auto when it sets one, so the feedback check there honours its opt-out. The run's machine file
+  // is written with them before anything starts, so the session's first read finds the switches its row records; a file
+  // that cannot be written starts no session, since a file an earlier start left could hold switches the machine turned off.
+  // The row records the very switches the file holds, sampled once the write has read the ledger (writeMachineFile).
+  let machine;
+  const unwritten = writeMachineFile({ state, run, sample: () => (machine = mainMachine(context.found.init.main)), now: context.now, ...(context.machineIo ? { io: context.machineIo } : {}) });
+  // A file that can be neither replaced nor removed may still say on for a switch the machine turned off to the run's
+  // other sessions, so the start halts the run, which turns every switch off in its clones, and stops each of those
+  // sessions, as a wait does (stopMachineReaders).
+  if (unwritten) {
+    safely(() => rmSync(folder, { recursive: true, force: true }));
+    const readers = unwritten.kept ? `; ${machineStopText(stopMachineReaders({ state, run, cap, env, spawn, problem: unwritten.problem, now: context.now, waitMs: context.machineIo?.waitMs }))}` : '';
+    return noted({ exitCode: 1, out: place.orphans, err: [`aidrian project start: the run's machine file, which tells a confined session this machine's switches, cannot be written: ${unwritten.problem}; no session starts until it can${readers}`] });
+  }
   // Whether the team's switch reaches this machine's loopback on this host and platform, as the host declares it: one
   // that keeps its commands off the loopback all the same, as Claude Code on Linux, keeps the proof's listener.
   const loopback = localBinding && safely(() => cap.confineLoopback?.({ env, home, platform: context.platform, localBinding })) === true;
@@ -1013,12 +1179,6 @@ function launchStart(context, place) {
   // offered, and the commit, which a later offer reads (project-kept.mjs keptCandidate). A recorded decision that stood
   // is in the row for the audit alone: nothing reads it back.
   const overlaid = overlay ? { overlay, policyFiles: (policyFiles ?? []).filter((each) => typeof each === 'string').slice(0, 20), ...(startLoaded ? { startLoaded } : {}), ...(indexFiles?.length ? { indexFiles } : {}) } : {};
-  // `machine`: this machine's auto-merge switch as the main checkout reads it, which a confined session, denied that
-  // checkout, reads in its place (attempt-clone.mjs confinedMachine): "unset" only for an untracked local file. With it,
-  // the machine's own review.productFeedback.auto when it sets one, so the feedback check there honours its opt-out.
-  const local = context.project.localAutoMerge;
-  const feedbackAuto = context.project.localFeedbackAuto;
-  const machine = { autoMerge: local === 'unset' && !mayFollowTeamDefault(context.project) ? 'off' : local, ...(typeof feedbackAuto === 'boolean' ? { feedbackAuto } : {}) };
   const base = { event: 'start', key, attempt, session, name, cwd, branch, issueHours: policy.issueHours, machine, ...(drop ? { drop } : {}), ...(pushUrl ? { pushUrl } : {}), ...(head ? { head } : {}), ...(kept?.took ? { took: kept.took } : {}), ...overlaid, ...(decision?.sha256 ? { decision: decision.sha256 } : {}) };
   let proof = null;
   // Why the write-ahead row was refused under the ledger's lock, when the order or the cap moved since the start read it.
@@ -1229,7 +1389,8 @@ function startLines({ result, state, run, key, attempt, session, base: ahead, pr
 // issue that settles in the same pass still gets its `settled` line.
 const settles = (line, key) => !line.startsWith('feedback ') && line.includes(` ${key} `);
 
-// Waits, at most `maxWait` seconds, for an issue of run `run` to settle, as the driver: it settles orphan starts, takes
+// Waits, at most `maxWait` seconds, for an issue of run `run` to settle, as the driver: each read first rewrites the run's
+// machine file from the main checkout's switches (writeMachineFile), then it settles orphan starts, takes
 // in the results confined sessions handed over (lib/project-result.mjs ingestDrops), records an issue whose whole chain
 // of sessions the host lists as ended with no result (`ended no_result`), and stops and records one that ran past
 // projectRun.issueHours (`ended timeout`), less the time the run was paused; it ends a pause early once the host's record
@@ -1253,8 +1414,11 @@ const settles = (line, key) => !line.startsWith('feedback ') && line.includes(` 
 // included, and holds as best effort: after the first read,
 // which always runs, wait starts no read the slowest read so far and WAIT_MARGIN would not fit in the time left, and
 // returns the last read's lines, `running KEY` among them; one read slower than every earlier one can still overrun.
-// `pause` is a test's stand-in for the wait between reads.
-export function waitRun({ project, config, run, maxWait = WAIT_DEFAULT, env = process.env, home, now = Date.now(), forge = null, spawn, pause = pauseSync, clock = Date.now, started = null }) {
+// `pause` is a test's stand-in for the wait between reads, and `machineIo` for the machine file's writes (writeMachineFile).
+// A machine file that can be neither written nor removed halts the run, which turns every switch off in its clones,
+// stops every session of the run that could read it (stopMachineReaders), and stops the wait, with exit 1, the file's
+// problem, whether the halt was written, and the sessions stopped and not.
+export function waitRun({ project, config, run, maxWait = WAIT_DEFAULT, env = process.env, home, now = Date.now(), forge = null, spawn, pause = pauseSync, clock = Date.now, started = null, machineIo = null }) {
   // `now` dates the first read exactly, so a pause it writes ends where its own `now` says; `clock` moves later reads
   // on, so a deadline is never measured against another clock. Read here, before any setup, so the setup counts.
   const entered = clock();
@@ -1292,6 +1456,16 @@ export function waitRun({ project, config, run, maxWait = WAIT_DEFAULT, env = pr
     const began = time();
     if (last && until - began < slowest + WAIT_MARGIN) return last;
     const at = pass === 0 ? now : began;
+    // Each read first writes the switches the run's main checkout holds now, read afresh, which lower a confined
+    // session's own. A file that can be neither replaced nor removed may still say on for a switch the machine turned
+    // off, so the wait halts the run, which turns every switch off in its clones, stops every session of the run that
+    // could read it (stopMachineReaders), and stops there for the Human; one that was removed reads every switch off, and
+    // the wait goes on.
+    const unwritten = writeMachineFile({ state, run, sample: () => mainMachine(opened.found.init.main), now: at, ...(machineIo ? { io: machineIo } : {}) });
+    if (unwritten?.kept) {
+      const readers = stopMachineReaders({ state, run, cap, env, spawn, problem: unwritten.problem, now: at, waitMs: machineIo?.waitMs });
+      return { ...refuse(`the run's machine file, which tells a confined session this machine's switches, cannot be written: ${unwritten.problem}, so a session could still read a switch this machine turned off; ${machineStopText(readers)}; fix the file or its folder, then wait again`), out: released };
+    }
     const { lines, lingering, release } = waitPass({ project, state, run, store, cap, host, env, home, spawn, policy, forge: facade, session, now: at });
     if (release) released = mergeRelease(released, release);
     const found = readRun(state, run);

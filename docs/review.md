@@ -310,7 +310,8 @@ approval must hold the line itself.
 A push drops the approval, as it drops every sign-off. The path is on only with both switches on: the team's
 `review.approvals.allow: true` on the base branch, and this machine's `"reviewApprovals": "on"` in the git-ignored
 `.aidrian.local.json` ([Config](config.md#review-plan)). With either off, `aidrian pr review` ignores approvals and its
-`approvals.off` names the switch. The approvals are read once per step; a read that fails closes nothing, and
+`approvals.off` names the switch; a project run's confined issue session reads this machine's switch as
+[Unattended rulings](#unattended-rulings) says. The approvals are read once per step; a read that fails closes nothing, and
 `approvals.error` says why. The review summary lists each approval apart from the reviewers' verdicts, as
 `approved by @login on <sha7>: <review url>`. An approval never clears a violated invariant: fix the code.
 The approval is as strong as the approver's account: give `approvers` only accounts no agent can use, and keep a
@@ -420,7 +421,19 @@ on GitHub. A ruling takes the same refusals as the matching sign-off, and
 shows in the summary as `judge:<agent>`. Its `--accept` holds for one head. Its `--overrule` carries to a later head by
 the same rule as the Human's ([A ruling on a later head](#a-ruling-on-a-later-head)). Either counts only while both
 switches are on, read again on every step, so a [clean merge from the base branch](#rounds) carries no finished review of
-a record that holds one. It never clears an undisputed violated invariant, signs a whole flow or stage,
+a record that holds one. A project run's confined issue session, which its sandbox denies the main checkout, reads this
+machine's switches, `unattendedSignoff` and `reviewApprovals` among them, from its attempt's start row, lowered by the
+run's `machine.json`, which the driver's `aidrian project wait` rewrites from the main checkout's file, read afresh, on
+each read: a step there sees a switch turned off, even during a wait, from the driver's next wait read on. The driver
+keeps the switches alive only while it runs `aidrian project wait`: a driver gone or idle for more than 30 minutes, or
+one that cannot rewrite the file, drops every switch there to off, which parks the merge for the Human. A revocation
+the driver cannot publish goes in the ledger instead: a start or wait that can neither rewrite nor remove that file
+first writes a halt that turns every switch off in the run's clones, then stops their sessions, and exits 1
+([Project run](config.md#project-run)). The switches stay off until the driver rewrites the file after that halt,
+whatever resume follows: each write carries a version one past the ledger's latest such halt, and a file whose version
+is no higher than a halt's reads off whatever its date, so a clock that stepped back lifts nothing. A step that already finished keeps its
+outcome: a switch turned off stops the rulings and approvals of the steps after it, and the merge guard takes the last step's outcome as recorded.
+It never clears an undisputed violated invariant, signs a whole flow or stage,
 or touches `harness-config`, so a `signoff: "human"` flow and a change to the review's own config still ask the Human.
 Like the [unattended waiver](config.md#unattended-waiver), a ruling is the session's word, not proof.
 

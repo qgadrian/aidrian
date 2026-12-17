@@ -37,6 +37,7 @@
 // `review.record` is "comment" and the post succeeds (`summary_error` says when it did not). For proof, protect the
 // default and base branches with a required review from a second account.
 
+import { confinedRun } from '../attempt-clone.mjs';
 import { loadConfig, machineSwitch, resolveUnattendedWaiver } from '../config.mjs';
 import { readLog } from '../dispatch-log.mjs';
 import { forgeFor } from '../forges/index.mjs';
@@ -254,13 +255,21 @@ export function runOf(mark) {
 }
 
 // The ledger of the project run `run`, readRun's answer from the first state folder of `project` (the main checkout,
-// whose config names its state folders, as the merge guard's pinnedFor reads it) that holds it, or null.
-export function runLedger({ project, config, run }) {
-  return runAt({ project, config, run })?.found ?? null;
+// whose config names its state folders, as the merge guard's pinnedFor reads it) that holds it, or null. `mark` is the
+// unattended mark of the session that asks, when it has one: an issue session whose sandbox denies it the main checkout
+// reads the ledger its attempt lies beside (attempt-clone.mjs confinedRun), never one its clone's own config names,
+// where a repository-relative state.dir would resolve against the clone; a run other than its own gives null there.
+export function runLedger({ project, config, run, mark = null }) {
+  return runAt({ project, config, run, mark })?.found ?? null;
 }
 
 // runLedger's answer with the state folder it was read in: { state, found }, or null.
-function runAt({ project, config, run }) {
+function runAt({ project, config, run, mark = null }) {
+  const confined = mark ? confinedRun(mark) : null;
+  if (confined) {
+    const found = confined.run === run ? readRun(confined.state, run) : null;
+    return found && !found.problem ? { state: confined.state, found } : null;
+  }
   for (const state of stateFolders(project, config, { lazy: true })) {
     const found = readRun(state, run);
     if (!found.problem) return { state, found };
@@ -281,7 +290,7 @@ class OutOfTime extends Error {}
 // ledger cannot be read. The ledger is read through `home`, the main checkout, and its config, or given as `found`. It
 // stops counting at WAIVED_MERGES, and `pastDeadline()` is asked before each record read: past it, the count throws
 // OutOfTime.
-export function waivedMerges({ project, home = project, config, run, pr, pastDeadline = () => false, found = runLedger({ project: home, config, run }) }) {
+export function waivedMerges({ project, home = project, config, run, pr, pastDeadline = () => false, mark = null, found = runLedger({ project: home, config, run, mark }) }) {
   if (!found) return null;
   const { owner, name } = found.init.repository;
   const taken = takenMerges(found);
@@ -298,13 +307,14 @@ export function waivedMerges({ project, home = project, config, run, pr, pastDea
 }
 
 // Why the run's budget keeps a verdict from standing for `pr`, or null. `run` is runOf's answer; `home` and `config`
-// the main checkout and its config, which name the ledger's state folders; `pastDeadline` the hook's clock.
-export function budgetProblem({ project, home = project, config, run, pr, pastDeadline = () => false }) {
+// the main checkout and its config, which name the ledger's state folders; `mark` the asking session's unattended mark
+// (runLedger); `pastDeadline` the hook's clock.
+export function budgetProblem({ project, home = project, config, run, pr, mark = null, pastDeadline = () => false }) {
   if (run === undefined) return null;
   if (run === null) return 'this session\'s unattended mark names a project run that cannot be read, so the run\'s waived merges cannot be counted';
   let spent;
   try {
-    spent = waivedMerges({ project, home, config, run, pr, pastDeadline });
+    spent = waivedMerges({ project, home, config, run, pr, mark, pastDeadline });
   } catch (error) {
     if (error instanceof OutOfTime) return 'the hook ran out of time counting the project run\'s waived merges';
     spent = null;
@@ -393,7 +403,7 @@ export function budgetedForge(make, deadline, now = Date.now) {
 // is taken as it is, and then nothing is read from the forge here.
 export function waiverGate({ project, forge, repo, host, base, prefix, localSolo = null, memo = null, policies = null }) {
   const local = project.localUnattendedWaiver;
-  const notIn = { on: false, reason: 'local', refusing: [], why: `this machine has not opted in (github.unattendedWaiver in ${project.paths.local})` };
+  const notIn = { on: false, reason: 'local', refusing: [], why: `this machine has not opted in (github.unattendedWaiver in ${project.switchFile ?? project.paths.local})` };
   if (local !== 'on' && local !== 'unset') return notIn;
   if (!repo || !host || !base || prefix === null) return { on: false, reason: 'unread', refusing: [], why: 'the pull request\'s repository, host, base, or the project\'s folder could not be read' };
   if (!policies) {
@@ -589,7 +599,7 @@ export async function runWaive(args, project, config, deps = {}) {
   const opts = parseWaive(args);
   if (opts.gate) return (await import('./waiver-stand.mjs')).runWaiveGate(opts, project, { config, ...(deps.forge ? { forge: deps.forge } : {}), ...(deps.gate ?? {}) });
   const machine = project.localUnattendedWaiver;
-  const switchOff = () => new Error(`this machine's github.unattendedWaiver is not on in ${project.paths.local}, so the merge guard would not take a waive verdict; --verdict refuse is still recorded`);
+  const switchOff = () => new Error(`this machine's github.unattendedWaiver is not on in ${project.switchFile ?? project.paths.local}, so the merge guard would not take a waive verdict; --verdict refuse is still recorded`);
   if (opts.verdict === 'waive' && machine !== 'on' && machine !== 'unset') throw switchOff();
   const forge = deps.forge ?? forgeFor(project.root);
   const repo = deps.repo ?? forgeRepo(opts.pr, forge);
@@ -632,7 +642,7 @@ export async function runWaive(args, project, config, deps = {}) {
   sameRevision(project, opts.pr, repo, local);
   writeLocalState(project, state, { repo });
   const summaryError = onPr ? publishState(state, { comments: () => comments, post: (body) => forge.postComment(repo, opts.pr, body), edit: (id, body) => forge.editComment(repo, id, body), viewer: () => forge.viewer() }, `waiver ${opts.verdict}`, postContext({ forge, repo, n: opts.pr, project, configs: [committed, config], env: deps.env ?? process.env })) : null;
-  console.log(JSON.stringify({ status: 'recorded', pr: opts.pr, waiver: entry, next: verdictNext(entry, opts.pr, project.paths.local, repo, typeof viewed?.url === 'string' ? hostOf(viewed.url) : null), ...(summaryError ? { summary_error: summaryError } : {}) }, null, 2));
+  console.log(JSON.stringify({ status: 'recorded', pr: opts.pr, waiver: entry, next: verdictNext(entry, opts.pr, project.switchFile ?? project.paths.local, repo, typeof viewed?.url === 'string' ? hostOf(viewed.url) : null), ...(summaryError ? { summary_error: summaryError } : {}) }, null, 2));
   return 0;
 }
 

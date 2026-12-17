@@ -9,7 +9,7 @@ import { realpathSync } from 'node:fs';
 import { homedir, tmpdir, userInfo } from 'node:os';
 import path from 'node:path';
 
-import { anchorReaders } from './attempt-clone.mjs';
+import { anchorReaders, RECORDED_SWITCHES } from './attempt-clone.mjs';
 import { loadConfig, pluginRepository } from './config.mjs';
 import { localForgeTokenKeychain, splitUnknownKeys } from './config-local.mjs';
 import { foldPath, insidePath, isDirectory, isFile, isObject, isWithin, joinedInside, knownFields, quoteName, readJson } from './fs.mjs';
@@ -304,9 +304,12 @@ export function openProject(root, roots, read) {
     localForgeTokenKeychain: local.forgeTokenKeychain ?? null,
     // The top folder of the checkout `root` is in, as git reports it, from the read the checkouts came from: no git call more.
     top: found?.current ?? null,
-    // A confined attempt's recorded switch: whether git tracked no local file in the main checkout at the start, which
-    // mayFollowTeamDefault answers with, since this process cannot ask git there.
-    ...(found?.attempt?.machine ? { recordedFollow: found.attempt.machine.autoMerge === 'unset' } : {}),
+    // A confined attempt's recorded switches: whether git tracked no local file in the main checkout at the start, which
+    // mayFollowTeamDefault answers with, since this process cannot ask git there. The start row records a switch "unset"
+    // only then (project-run-gate.mjs recordedMachine), and the answer is asked only for an unset switch.
+    ...(found?.attempt?.machine ? { recordedFollow: Object.values(found.attempt.machine).includes('unset') } : {}),
+    // Where this machine's switches are read, as a refusal names it (switchFile).
+    switchFile: switchFileOf(found, checkouts),
     errors,
     warnings,
     unreadable,
@@ -415,12 +418,28 @@ function safeRoots(root, read) {
 
 // The local settings of the checkouts `checkouts` whose roots are `roots`: readLocal's, but for a project run's attempt
 // clone (lib/attempt-clone.mjs), whose session writes its folder, only the run's main checkout's file counts, the
-// clone's own never; and one whose link cannot be read reads every switch off and no decisions, but the auto-merge
-// switch a confined session's start row recorded (attempt-clone.mjs confinedMachine). `read` is readLocal's.
+// clone's own never; and one whose link cannot be read reads every switch off and no decisions, but the machine
+// switches and the product feedback opt-out a confined session's start row recorded, each switch lowered by the run's
+// machine file the driver's wait writes (attempt-clone.mjs confinedMachine). `read` is readLocal's.
 function cloneLocal(roots, checkouts, problems, unreadable, read) {
   if (!roots?.attempt) return readLocal(checkouts, problems, unreadable, read);
-  if (roots.unlinked) return { sources: [], models: undefined, names: undefined, telemetry: undefined, agents: undefined, ...OFF_SWITCHES, ...(roots.attempt.machine ? { autoMerge: roots.attempt.machine.autoMerge, feedbackAuto: roots.attempt.machine.feedbackAuto } : {}) };
+  if (roots.unlinked) {
+    const machine = roots.attempt.machine ?? {};
+    const recorded = Object.fromEntries(RECORDED_SWITCHES.filter((key) => Object.hasOwn(machine, key)).map((key) => [key, machine[key]]));
+    return { sources: [], models: undefined, names: undefined, telemetry: undefined, agents: undefined, ...OFF_SWITCHES, ...recorded, feedbackAuto: machine.feedbackAuto };
+  }
   return readLocal([checkouts.at(-1)], problems, unreadable, read);
+}
+
+// The local file whose switches a project at the checkout `roots` reads, as a refusal names it: the file itself, but in
+// a project run's attempt clone, whose own file counts for nothing, the run's main checkout's, by its full path when the
+// link is read, else as its start row recorded it and the run's machine file lowered it, or as unreadable.
+function switchFileOf(roots, checkouts) {
+  if (!roots?.attempt) return LOCAL;
+  if (!roots.unlinked) return path.join(checkouts.at(-1), LOCAL);
+  return roots.attempt.machine
+    ? `${LOCAL} of the project run's main checkout, as this attempt's start row recorded it, lowered by the run's machine.json from the driver's last wait read`
+    : `${LOCAL} of the project run's main checkout, which this attempt clone cannot read, so every switch reads off`;
 }
 
 function checkoutsOf(root, roots) {

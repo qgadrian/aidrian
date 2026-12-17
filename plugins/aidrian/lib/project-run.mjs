@@ -800,8 +800,8 @@ export function latestHalt(found) {
 // past `waitMs`, jsonl.mjs's wait by default. With `lock: false` it reads and appends with no lock, for a row no other
 // writer's rows depend on, so it never meets a ledger another process holds.
 export function appendToRun(state, run, build, { waitMs, lock = true } = {}) {
-  if (typeof run !== 'string' || !RUN_ID.test(run)) return { problem: `${quote(run)} is not a run id` };
-  if (!entryAt(runFolder(state, run))?.isDirectory() || !entryAt(snapshotFile(state, run))?.isFile()) return { problem: `no run ${run} in ${runsFolder(state)}` };
+  const missing = runProblem(state, run);
+  if (missing) return { problem: missing };
   const file = ledgerFile(state, run);
   const append = () => {
     const found = readRun(state, run);
@@ -815,7 +815,23 @@ export function appendToRun(state, run, build, { waitMs, lock = true } = {}) {
     appendRowsAtOnce(file, built.rows);
     return built;
   };
-  return lock ? withLocks([file], append, waitMs === undefined ? {} : { waitMs }) : append();
+  return lock ? withRunLock(state, run, append, { waitMs }) : append();
+}
+
+// Why `run` names no run in `state` whose ledger may be locked, or null: a run id with a folder holding snapshot.json.
+const runProblem = (state, run) => {
+  if (typeof run !== 'string' || !RUN_ID.test(run)) return `${quote(run)} is not a run id`;
+  return !entryAt(runFolder(state, run))?.isDirectory() || !entryAt(snapshotFile(state, run))?.isFile() ? `no run ${run} in ${runsFolder(state)}` : null;
+};
+
+// Runs `fn` holding the lock of run `run`'s ledger, the one appendToRun takes, and returns what `fn` returns, or
+// { problem } running nothing when `run` is no run in `state` (runProblem), so a missing run gets no folder or lock file.
+// A process that holds the lock already runs `fn` at once (jsonl.mjs withLocks), so `fn` may append with appendToRun.
+// Throws jsonl.mjs's LOCKED when another holds the lock past `waitMs`, jsonl.mjs's wait by default.
+export function withRunLock(state, run, fn, { waitMs } = {}) {
+  const missing = runProblem(state, run);
+  if (missing) return { problem: missing };
+  return withLocks([ledgerFile(state, run)], fn, waitMs === undefined ? {} : { waitMs });
 }
 
 // The runs in `state` other than `except` that are still active, as [{ run }]: a run whose files cannot be read counts,

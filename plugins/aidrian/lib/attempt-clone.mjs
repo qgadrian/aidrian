@@ -20,11 +20,13 @@
 // git would read another config; lib/git.mjs runGit asks it before every git call of the plugin in a clone
 // (cloneGitProblem), and so does every other git call of the plugin there (lib/config-committed.mjs).
 // A confined session's sandbox denies it the main checkout, so from inside it the link cannot be read and the clone reads
-// every switch off. Its auto-merge switch alone comes from the start row then: the switch the driver read in the main
-// checkout when it started the attempt, outside the sandbox (project-run-gate.mjs launchStart), which the clone carries
-// as `machine` (confinedMachine) only while this process is denied the main checkout and the session's own mark, which
-// the gate filed, names the run, the issue, that main checkout, and this very work folder as the one it started in. A
-// hook, which runs outside the sandbox, reads the link and the main checkout's own file as before. What else such a
+// every switch off. Its session's machine switches (RECORDED_SWITCHES) come from the start row then: the switches the
+// driver read in the main checkout when it started the attempt, outside the sandbox (project-run-gate.mjs
+// recordedMachine), each lowered by the run's machine file, which the driver's `aidrian project wait` rewrites from the
+// main checkout on each read (liveMachine) and which reads every switch off once older than MACHINE_FRESH or while its
+// version, `seq`, is no higher than a machine halt's in the ledger (machineRevoked), which the clone carries as `machine`
+// (confinedMachine) only while this process is denied the main checkout and the session's own mark, which the gate
+// filed, names the run, the issue, that main checkout, and this very work folder as the one it started in. A hook, which runs outside the sandbox, reads the link and the main checkout's own file as before. What else such a
 // session's own command would look up from that checkout, the run its issue belongs to, it takes from the same ledger
 // under the same checks (confinedRun).
 
@@ -93,8 +95,9 @@ function ledgerRows(file) {
 // (lib/unattended-mark.mjs readUnattendedMark); and `namedStates(main, { env, home })`, the state folders the project at
 // the main checkout `main` names. Null until given: then no clone links.
 let readers = null;
-// The session a clone's link is checked against, { session, env, home }: what anchorClones set, or the session the host
-// names in this process's environment.
+// The session a clone's link is checked against, { session, env, home, now? }: what anchorClones set, or the session the
+// host names in this process's environment. `now`, a test's time in milliseconds, dates the machine file's read
+// (liveMachine); the system clock otherwise.
 let anchor = null;
 // Each root's answer, for the anchor it was read under: a hook asks several times a call.
 const answers = new Map();
@@ -106,8 +109,8 @@ export function anchorReaders(given) {
 }
 
 // Sets the session whose unattended mark anchors every clone link this process reads: a hook passes its payload's
-// session id, and a test its own `env` and `home` (unattended-mark.mjs markFolders). Null goes back to the host's
-// environment.
+// session id, and a test its own `env`, `home` (unattended-mark.mjs markFolders), and `now`. Null goes back to the
+// host's environment.
 export function anchorClones(given) {
   anchor = given ?? null;
   answers.clear();
@@ -141,11 +144,103 @@ function linkOf(at) {
   return { ...at, unlinked: true, ...(machine ? { machine } : {}) };
 }
 
-// The machine facts the start row of the attempt `at` recorded, { autoMerge, feedbackAuto? }, for the anchored session,
-// when the sandbox denies it the main checkout (confinedStart), or null. `autoMerge` is "on", "off", or "unset" for a
-// local file that sets none and that git tracks not, which may follow a team default of "on".
+// The machine switches a start row records for the issue's session, as the main checkout reads them: what its own
+// commands and review step read there. `handoff.background` is none of them, since a confined session starts no
+// continuation (handoff.md), so it reads off in the clone. Nor is `autonomy.full`: only the driver's preflight, in the
+// main checkout, reads it (full-autonomy.mjs).
+export const RECORDED_SWITCHES = Object.freeze(['autoMerge', 'unattendedWaiver', 'unattendedSignoff', 'reviewApprovals']);
+const SWITCH_VALUES = Object.freeze(['on', 'off', 'unset']);
+// Each switch value by how much it lets through: "unset" may follow a team default or `solo`, "on" always holds.
+const SWITCH_RANK = Object.freeze({ off: 0, unset: 1, on: 2 });
+
+// The file in the run's folder, beside its ledger, where the driver's `aidrian project wait` writes the switches the
+// run's main checkout holds now (project-run-gate.mjs writeMachineFile), and the most of it read.
+export const MACHINE_FILE = 'machine.json';
+const MACHINE_CAP = 4096;
+// How long the file's `at` holds, in milliseconds, against the reader's clock on the same machine: the driver rewrites it
+// on every read of `aidrian project wait`, about every 30 seconds, so a file older than this is one no driver keeps
+// fresh, as when the driver is gone, idle, or cannot replace it, and it reads every switch off. MACHINE_SKEW is how far
+// ahead of the reader's clock an `at` may be, for a clock step between the write and the read.
+export const MACHINE_FRESH = 30 * 60 * 1000;
+const MACHINE_SKEW = 2 * 60 * 1000;
+
+// The switches the driver last wrote for the attempt `at`'s run, an object of RECORDED_SWITCHES, or null when the file
+// is unreadable (readMachineFile) or not fresh at `now`: its `at` missing, no time, more than MACHINE_SKEW ahead, or
+// more than MACHINE_FRESH behind.
+// A confined session cannot write the run's folder: the gate grants its sandbox only the attempt's git, drop, and cache
+// folders (lib/hosts/claude-code-sandbox.mjs), refuses a state work folder in the runs folder (project-start.mjs
+// stateWorkFolders), and the agent gate refuses its file tools there (lib/unattended-write.mjs). So the session cannot
+// raise a switch here, and a copy it writes anywhere else is never read.
+export function liveMachine(at, now = Date.now()) {
+  const value = readMachineFile(at);
+  const written = typeof value?.at === 'string' ? Date.parse(value.at) : Number.NaN;
+  return Number.isFinite(written) && written <= now + MACHINE_SKEW && now - written <= MACHINE_FRESH ? value : null;
+}
+
+// The run's machine file of the attempt `at`, whatever its age, or null when it is missing, a link, not a regular file
+// of one link, over MACHINE_CAP, not a JSON object, or names another run.
+export function readMachineFile(at) {
+  let fd;
+  try {
+    fd = openSync(path.join(at.state, 'runs', at.run, MACHINE_FILE), constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || stat.nlink !== 1 || stat.size > MACHINE_CAP) return null;
+    const buffer = Buffer.alloc(stat.size);
+    const value = JSON.parse(buffer.subarray(0, readSync(fd, buffer, 0, stat.size, 0)).toString('utf8'));
+    return value && typeof value === 'object' && !Array.isArray(value) && value.run === at.run ? value : null;
+  } catch {
+    return null;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+// A machine file's or a machine halt's version, `seq`: a positive safe integer, or null.
+const machineSeq = (value) => (Number.isSafeInteger(value) && value > 0 ? value : null);
+const machineHalts = (rows) => (Array.isArray(rows) ? rows : []).filter((row) => row?.event === 'halt' && row.kind === 'machine');
+
+// The version the driver's next write of the machine file, and its next machine halt, carry, from the run's ledger rows
+// `rows`: one past the highest `seq` of its machine halts, 1 with none. So a halt carries the version of every file
+// written since the halt before it, and a write after the halt one past it. The order is the ledger's, never a clock's:
+// each halt is appended under the ledger's lock from the rows it reads there (project-run-gate.mjs stopMachineReaders),
+// so no two halts share a version. A write reads the ledger without that lock: a halt appended between its read and its
+// rename carries the write's own version, so it revokes that file too until the next write, which reads it.
+export function nextMachineSeq(rows) {
+  return 1 + Math.max(0, ...machineHalts(rows).map((halt) => machineSeq(halt.seq) ?? 0));
+}
+
+// Whether a machine halt in the run's ledger rows `rows` revokes the driver's file `live` (liveMachine): the file holds
+// no valid `seq`, or a `halt` row of kind 'machine' holds a `seq` no lower than the file's, or none valid. The driver
+// writes one when it can neither replace nor remove the run's machine file (project-run-gate.mjs stopMachineReaders),
+// before it stops any session: the file may still say on for a switch the machine turned off, so it counts for nothing
+// until the driver writes it afresh, with a higher `seq` (nextMachineSeq). No clock orders the two, so a file dated
+// after the halt by a clock that stepped back is revoked all the same. A `resume` row lifts no revocation, since a
+// person's resume or the driver's recheck of another halt refreshes no file. The ledger and the file are none a confined
+// session can write (liveMachine), so it can neither lift the halt nor raise the file's version. A missing or stale
+// file, `live` null, reads every switch off by itself.
+export function machineRevoked(rows, live) {
+  const seq = machineSeq(live?.seq);
+  return seq === null || machineHalts(rows).some((halt) => (machineSeq(halt.seq) ?? Number.POSITIVE_INFINITY) >= seq);
+}
+
+// The lower of the switch `key` in the start row `recorded` and in the driver's file `live` (liveMachine): "on" only
+// when both say "on", "unset" when neither is lower; a value either lacks or holds wrong reads "off".
+function lowerSwitch(key, recorded, live) {
+  const values = [recorded?.[key], live?.[key]];
+  if (!values.every((value) => SWITCH_VALUES.includes(value))) return 'off';
+  return values.reduce((low, value) => (SWITCH_RANK[value] < SWITCH_RANK[low] ? value : low));
+}
+
+// The machine facts the start row of the attempt `at` recorded, { autoMerge, unattendedWaiver, unattendedSignoff,
+// reviewApprovals, feedbackAuto? }, for the anchored session, when the sandbox denies it the main checkout
+// (confinedStart), or null when the row records no valid `autoMerge`. Each switch is "on", "off", or "unset" for a local
+// file that sets none and that git tracks not, which may follow a team default of "on" or `solo`, lowered by the
+// driver's file of the main checkout's switches now (liveMachine), so one the machine turned off after the start reads
+// off within one wait read. A switch the row or the file lacks, as an older start row does, or holds any other value
+// for, reads "off", and so does every switch when the file is missing, unreadable, or stale (liveMachine), or its version
+// is no higher than a machine halt's in the run's ledger, whatever resume follows (machineRevoked).
 function confinedMachine(at, rows, init) {
-  const { session, env, home } = anchorOf();
+  const { session, env, home, now } = anchorOf();
   if (typeof session !== 'string' || typeof readers?.readMark !== 'function') return null;
   let mark;
   try {
@@ -153,9 +248,13 @@ function confinedMachine(at, rows, init) {
   } catch {
     return null;
   }
-  const { autoMerge, feedbackAuto } = confinedStart(at, rows, init, mark)?.machine ?? {};
-  if (!['on', 'off', 'unset'].includes(autoMerge)) return null;
-  return { autoMerge, ...(typeof feedbackAuto === 'boolean' ? { feedbackAuto } : {}) };
+  const recorded = confinedStart(at, rows, init, mark)?.machine;
+  if (!recorded || typeof recorded !== 'object' || !SWITCH_VALUES.includes(recorded.autoMerge)) return null;
+  const readAt = typeof now === 'number' ? now : Date.now();
+  const file = liveMachine(at, readAt);
+  const live = file && !machineRevoked(rows, file) ? file : null;
+  const switches = Object.fromEntries(RECORDED_SWITCHES.map((key) => [key, lowerSwitch(key, recorded, live)]));
+  return { ...switches, ...(typeof recorded.feedbackAuto === 'boolean' ? { feedbackAuto: recorded.feedbackAuto } : {}) };
 }
 
 // The start row of the attempt `at` for the session whose unattended mark is `mark`, when the sandbox denies this

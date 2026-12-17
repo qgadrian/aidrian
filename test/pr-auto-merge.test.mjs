@@ -1764,6 +1764,28 @@ test('reviewProblem holds on a waiver whose record holds no text, and names the 
   assert.match(reviewProblem(state, head), /finding R1-1, above low severity and no listing holds it fixed/u, 'a listing of another id, or of none, ends nothing');
 });
 
+// Issue #836: a finding the table accepted above low held the merge for the Human forever, even once a reviewer's
+// attested pass listed it as fixed by its id.
+test('reviewProblem lets an attested listing of a table-accepted finding as fixed, by its id, end the hold above low', () => {
+  const head = 'b'.repeat(40);
+  const accepted = { id: 'R1-1', mint: '00000001', title: 'Cache key collides', file: 'src/a.js', line: 4, severity: 'medium', likelihood: 'contrived', affects: 'users', state: 'accepted', disposition: 'accepted_residual', accepted_by: 'table' };
+  const record = (listed) => ({ ...emptyState(5, 'acme/notes'), outcome: { status: 'received', head, at: '2026-11-11T00:00:00Z' }, passes: {
+    'engine:codex-local': { head, list: [{ ...accepted }] },
+    ...(listed ? { 'agent:code-reviewer': { head, list: listed } } : {}),
+  } });
+  const HELD = "the disposition table accepted finding R1-1 as a residual on its reviewer's axes, above low severity, so the merge waits for the Human";
+  assert.equal(reviewProblem(record(null), head), HELD, 'with no listing, the hold stands');
+  assert.equal(reviewProblem(record([{ id: 'R1-1', file: 'src/a.js', state: 'fixed' }]), head), null, 'a listing of its id as fixed ends the hold');
+  assert.equal(reviewProblem(record([{ id: 'R2-7', aliases: ['R1-1'], file: 'src/a.js', state: 'fixed' }]), head), null, 'so does a listing that holds its id as an alias');
+  assert.equal(reviewProblem(record([{ id: 'R1-9', file: 'src/a.js', state: 'fixed' }, { file: 'src/a.js', state: 'fixed' }]), head), HELD, 'a listing of another id, or of none, ends nothing');
+  assert.equal(reviewProblem(record([{ id: 'R1-9', title: 'Cache key collides', file: 'src/a.js', state: 'fixed' }, { title: 'Cache key collides', file: 'src/a.js', state: 'fixed' }]), head), HELD, 'nor does one of its title under another id, or none');
+  assert.equal(reviewProblem(record([{ id: 'R1-1', file: 'src/a.js', state: 'open' }]), head), HELD, 'nor one of its id that is not fixed');
+  const repeat = { title: 'Collision on the cache key', file: 'src/a.js', line: 5, severity: 'medium', already_ruled: 'Cache key collides', from: 'prior', settled_severity: 'medium', accepted_by: 'table', ruled_id: 'R1-1' };
+  const ruled = record([{ id: 'R1-1', file: 'src/a.js', state: 'fixed' }]);
+  ruled.passes['engine:codex-local'].ruled = [{ id: 'R2-1', mint: '00000002', ...repeat }];
+  assert.equal(reviewProblem(ruled, head), null, 'a repeat a pass ruled on it ends with it');
+});
+
 // The closing-word refusal (reason `closes`): a project run's issue session, whose unattended mark names its issue,
 // merges only a pull request whose title, body, and commits close, and whose title links, no other issue of a team the
 // run knows (lib/closing-words.mjs).

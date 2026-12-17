@@ -9,7 +9,7 @@
 import { isObject } from '../fs.mjs';
 import { residualItems } from '../decisions.mjs';
 import { LIST_ITEM } from '../markdown-sections.mjs';
-import { ACCEPTABLE_DISPOSITIONS, blocks, BODY_ACCEPTED, bodyAcceptable, FINDING_STATES, isFindingId, noHigher, PRIOR_CAP, RESIDUAL_CAP, settledMatch, severityOf } from './findings.mjs';
+import { ACCEPTABLE_DISPOSITIONS, blocks, BODY_ACCEPTED, bodyAcceptable, FINDING_STATES, fixedListings, isFindingId, listedFixed, noHigher, PRIOR_CAP, RESIDUAL_CAP, settledMatch, severityOf, waiverTitle } from './findings.mjs';
 // A call-time cycle (state.mjs imports ruledLines): neither module reads the other's bindings while it loads.
 import { clip } from './state.mjs';
 
@@ -217,8 +217,7 @@ const aboveLow = (word) => severityOf(word) !== 'low';
 const waiverAboveLow = (each) => Boolean(each?.residual) && (aboveLow(each.severity) || ('settled_severity' in each && aboveLow(each.settled_severity)));
 // Every hold keys on the id a ruling names (`ruled_id`, findings.mjs recordFindings), never on a title, so a record
 // that holds no text loosens no hold. A waiver of a record written before ids names its finding by title and file
-// instead, and one with neither names nothing a listing can match: its hold stays.
-const waiverTitle = (each) => trim(each?.already_ruled ?? each?.title);
+// instead, and one with neither names nothing a listing can match: its hold stays (findings.mjs waiverTitle).
 // Every id a finding answers to: its own and its aliases, the ids it held before a fresh one (findings.mjs freshId).
 const idsOf = (finding) => [finding?.id, ...(Array.isArray(finding?.aliases) ? finding.aliases : [])].filter(isFindingId);
 // The current id of each id a finding of `state` held before (an alias), so a hold that names the old id still holds.
@@ -235,17 +234,6 @@ function currentIds(state) {
 const sameWaiver = (a, b, current = (id) => id) => (isFindingId(a.ruled_id) && isFindingId(b.ruled_id)
   ? current(a.ruled_id) === current(b.ruled_id)
   : Boolean(waiverTitle(a)) && waiverTitle(a) === waiverTitle(b) && trim(a.file) === trim(b.file));
-// The findings the passes list as fixed: their ids and aliases, and the title and file of each with a title, for a
-// waiver written before ids. Only `aidrian pr attest` writes that state: the step strips it from an exec reviewer's output.
-function fixedListings(state) {
-  const fixed = Object.values(state?.passes ?? {}).flatMap((result) => (Array.isArray(result?.list) ? result.list : []))
-    .filter((finding) => isObject(finding) && finding.state === 'fixed');
-  return { ids: new Set(fixed.flatMap(idsOf)), places: new Set(fixed.filter((finding) => trim(finding.title)).map(where)) };
-}
-// Whether a listing holds the finding a waiver names as fixed: its id, or, for a waiver with none, its title and file.
-const listedFixed = (fixed, each) => (isFindingId(each.ruled_id)
-  ? fixed.ids.has(each.ruled_id)
-  : Boolean(waiverTitle(each)) && fixed.places.has(where({ title: waiverTitle(each), file: each.file })));
 
 // The waiver above low that holds auto-merge, or null: the first any pass record holds, on any head, ended or standing, but
 // an ended one only until a listing holds its title and file as fixed. With `head` and `accepts`, as the auto-merge gate

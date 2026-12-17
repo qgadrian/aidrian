@@ -1356,6 +1356,9 @@ Auto-merge stays as strict as at the round cap, and every hold on a residual abo
 record holds a finding above `low` the table accepted, as its listing or as a repeat ruled on it or carried, not ended,
 `aidrian pr auto-merge` refuses and the merge waits for the Human, as it would for that finding open at the cap, and no
 judge's waiver at the round cap stands ([config.md](config.md#when-it-is-on)). A `low` one lets it through.
+A pass that lists the finding as `fixed`, by its id, the id its ruling names, or an alias of either, ends that hold.
+Only `aidrian pr attest` writes that state, so it takes a pass a reviewer attested. A listing of the same title under
+another id, or with no id, ends nothing.
 
 ### Small gaps
 

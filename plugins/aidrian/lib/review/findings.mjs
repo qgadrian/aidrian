@@ -377,18 +377,37 @@ export function bodyAccepted(state) {
 export const bodyAcceptedHeld = (state) => bodyAccepted(state).find(heldForHuman) ?? null;
 export const heldForHuman = (finding) => severityOf(finding.severity) !== 'low' || !bodyAcceptable(finding);
 
+// The title a waiver or ruling names its finding by: the ruling's (`already_ruled`), else its own.
+export const waiverTitle = (each) => trimmed(each?.already_ruled ?? each?.title);
+// The ids a listing answers to: its own and its aliases, the ids it held before a fresh one (freshId).
+const listingIds = (finding) => [finding?.id, ...listOf(finding?.aliases)].filter(isFindingId);
+// The findings the passes list as fixed: their ids and aliases, and the title and file of each with a title, for a
+// waiver written before ids. Only `aidrian pr attest` writes that state: the step strips it from an exec reviewer's output.
+export function fixedListings(state) {
+  const fixed = Object.values(isObject(state?.passes) ? state.passes : {}).flatMap((result) => listOf(result?.list))
+    .filter((finding) => isObject(finding) && finding.state === 'fixed');
+  return { ids: new Set(fixed.flatMap(listingIds)), places: new Set(fixed.filter((finding) => trimmed(finding.title)).map(placeKey)) };
+}
+// Whether a listing holds the finding a waiver names as fixed: its id, or, for a waiver with none, its title and file.
+export const listedFixed = (fixed, each) => (isFindingId(each.ruled_id)
+  ? fixed.ids.has(each.ruled_id)
+  : Boolean(waiverTitle(each)) && fixed.places.has(placeKey({ title: waiverTitle(each), file: each.file })));
+
 // Every finding the review step accepted that only the Human may let merge, once each, by the id it holds or names: one
 // above low that the table accepted on its reviewer's own axes (TABLE_ACCEPTED), by its own severity or the one it
 // settled at, a word the table does not know counting as above; and a late low the late-round rule accepted
 // (LATE_ACCEPTED) that is marked security, by its reviewer, a security pass, or a twin since (recordFindings, tieTwins).
-// Each as a pass's listing, or a repeat a pass ruled on one or carries the ruling of. An ended entry aside. The review
-// passes on them, and `aidrian pr auto-merge` and a judge's waiver at the round cap wait for the Human while one stands.
+// Each as a pass's listing, or a repeat a pass ruled on one or carries the ruling of. An ended entry aside, and a table
+// one any pass lists as fixed by an id it holds or names, never by its title: only `aidrian pr attest` writes that state.
+// The review passes on them, and `aidrian pr auto-merge` and a judge's waiver at the round cap wait for the Human while one stands.
 export function stepAcceptedHeld(state) {
   const seen = new Set();
+  const fixed = fixedListings(state);
   const above = (word) => word !== undefined && word !== null && severityOf(word) !== 'low';
+  const fixedById = (finding) => [finding.ruled_id, ...listingIds(finding)].filter(isFindingId).some((id) => listedFixed(fixed, { ruled_id: id }));
   return Object.values(isObject(state?.passes) ? state.passes : {}).filter(isObject)
     .flatMap((result) => GROUPS.flatMap((key) => listOf(result[key])))
-    .filter((finding) => isObject(finding) && finding.ended !== true && ((finding.accepted_by === TABLE_ACCEPTED && (above(finding.severity) || above(finding.settled_severity)))
+    .filter((finding) => isObject(finding) && finding.ended !== true && ((finding.accepted_by === TABLE_ACCEPTED && (above(finding.severity) || above(finding.settled_severity)) && !fixedById(finding))
       || (finding.accepted_by === LATE_ACCEPTED && flagged(finding.security))))
     .filter((finding) => {
       const key = [finding.ruled_id, finding.id].find(isFindingId) ?? placeKey({ title: finding.already_ruled ?? finding.title, file: finding.file });

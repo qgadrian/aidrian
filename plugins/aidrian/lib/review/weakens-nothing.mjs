@@ -120,8 +120,10 @@ export function weakensNothing(base, head) {
   return { targets, flows };
 }
 
-// A command line whose words splitting on spaces and tabs gives as a shell runs them: no quote, escape, variable, glob,
-// substitution, redirect, separator, or any other character a shell gives a meaning. Any other line cannot be read.
+// The plain characters: a command line made of them alone splits on spaces and tabs into the words a shell runs, with no
+// quote, escape, variable, glob, substitution, redirect, separator, or any other character a shell gives a meaning.
+// Any other line cannot be read, and neither can an exec reviewer's word that holds another character: such a word, as
+// code attached to a flag (`-c'print(1)'`), may be code its program runs, not a path.
 const PLAIN_LINE = /^[A-Za-z0-9_./:=@%+, \t-]*$/u;
 
 // Programs whose words do not tell the files they read, so a command that runs one fails the check, wherever the word
@@ -135,8 +137,8 @@ export const RUNS_COMMAND_LINES = Object.freeze([
 ]);
 
 // Interpreters that run code given inline, each with the words that take it: a long flag, alone or as `--flag=code`; a
-// short flag, alone or in a cluster such as `-pe`; or a subcommand, as `deno eval`. Such a command fails the check when
-// one of those words follows the interpreter.
+// short flag, alone, in a cluster such as `-pe`, or with its code attached, as `-cprint` or `-Bcimport x`; or a
+// subcommand, as `deno eval`. Such a command fails the check when one of those words follows the interpreter.
 export const INLINE_CODE = Object.freeze({
   node: ['-e', '--eval', '-p', '--print'], nodejs: ['-e', '--eval', '-p', '--print'], deno: ['eval'],
   python: ['-c'], pypy: ['-c'], ruby: ['-e'], perl: ['-e', '-E'], php: ['-r'], lua: ['-e'], luajit: ['-e'], rscript: ['-e'], osascript: ['-e'],
@@ -146,10 +148,13 @@ export const INLINE_CODE = Object.freeze({
 // reads as python and `bash5` as bash.
 const programOf = (word) => path.posix.basename(word.replaceAll('\\', '/')).toLowerCase().replace(/\.exe$/u, '').replace(/[0-9.]+$/u, '');
 
-// Whether `word` is one of `flags`, as INLINE_CODE spells them.
+// Whether `word` gives one of `flags`, as INLINE_CODE spells them. A short flag counts in the run of letters after a
+// word's single `-`, whatever follows it: an interpreter reads the rest of the word as the flag's code, so `-c'x'`,
+// `-cprint`, and `-Bcimport x` all give `-c`. A letter of an operand another flag takes, as `-Xpycache_prefix`, counts
+// too, and keeps the Human: the check fails closed.
 const inlineFlag = (word, flags) => flags.some((flag) => {
   if (flag.startsWith('--')) return word === flag || word.startsWith(`${flag}=`);
-  if (flag.startsWith('-')) return word === flag || (/^-[A-Za-z]+$/u.test(word) && word.slice(1).includes(flag.slice(1)));
+  if (flag.startsWith('-')) return /^-(?!-)/u.test(word) && /^-[A-Za-z]*/u.exec(word)[0].includes(flag.slice(1));
   return word === flag;
 });
 
@@ -169,9 +174,9 @@ function runsCode(words) {
 // The words of `review`'s commands that may name a file: { words }, or { unreadable, why }, the first command the check
 // cannot read and why. An exec reviewer's command is an argument list, each element one word as it is, never split
 // again; a shell line (the plan command, the visual login and preview) is split on blanks, and any line PLAIN_LINE
-// refuses cannot be read. A command that runs a shell, a launcher, or inline code (runsCode) cannot be read either. A
-// word holding `=`, as `--config=x` or `VAR=x`, gives its value after the first `=` as a word too. Every word counts,
-// flags and program names included.
+// refuses cannot be read. A command that runs a shell, a launcher, or inline code (runsCode) cannot be read either, nor
+// can an exec reviewer whose word holds a character PLAIN_LINE refuses. A word holding `=`, as `--config=x` or `VAR=x`,
+// gives its value after the first `=` as a word too. Every word counts, flags and program names included.
 export function commandWords(review) {
   const reviewers = Object.values(isObject(review?.reviewers) ? review.reviewers : {});
   const lines = [review?.planCommand, review?.visual?.login, review?.visual?.preview].filter((line) => typeof line === 'string');
@@ -187,6 +192,10 @@ export function commandWords(review) {
   for (const { text, words } of commands) {
     const why = runsCode(words);
     if (why) return { unreadable: text, why: `${why}, so the files it reads cannot be told` };
+  }
+  for (const { text, words } of commands) {
+    const odd = words.find((word) => !PLAIN_LINE.test(word));
+    if (odd !== undefined) return { unreadable: text, why: `holds the word ${JSON.stringify(odd)}, with a character a shell gives a meaning, which may be code, so the files it names cannot be told` };
   }
   const words = commands.flatMap((command) => command.words);
   return { words: words.flatMap((word) => (word.includes('=') ? [word, word.slice(word.indexOf('=') + 1)] : [word])).filter((word) => word !== '') };

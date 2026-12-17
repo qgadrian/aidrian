@@ -66,6 +66,22 @@ export function recordedSubstitute({ flows, changes, committed, config, substitu
   return by(substitute) === 'reviewer' && by(null) === 'human' ? substitute.substitute : null;
 }
 
+// The git reads of the review step's policy check: the project's folder from the top of the repository, the config at a
+// commit, and the pull request's whole change in the whole repository (diff.mjs repoChangedPaths), never the step's own
+// scoped list. Named so a test reads which functions prepareStep passes.
+export const SUBSTITUTE_READS = Object.freeze({ prefix: knownPrefix, paths: repoChangedPaths, fileAt });
+
+// Full autonomy's policy check for the review step (weakens-nothing.mjs stepSubstitute), wired to `reads`: from the merge
+// base `base` to the head `head` in the checkout `root`, for `project`'s config under the base's `committed` config.
+// `autonomy` resolves full autonomy. It takes no list of changes: the whole change is read from git by base and head.
+export function stepSubstituteOf({ root, base, head, project, committed, autonomy }, reads = SUBSTITUTE_READS) {
+  return stepSubstitute({
+    autonomy, committed,
+    wholeChange: () => ({ prefix: reads.prefix(root), files: reads.paths(root, base, head) }),
+    readAt: (commit) => reads.fileAt(root, commit, project.paths.config), base, head, file: project.paths.config,
+  });
+}
+
 const HARNESS_INVARIANT = Object.freeze({
   id: 'review-not-weakened',
   text: 'The change does not weaken how this project is reviewed: no flow, rule, required reviewer, ignore pattern, plan command, or invariant is removed or loosened.',
@@ -529,10 +545,9 @@ export async function prepareStep(s) {
   // weighs the pull request's whole change in the whole repository, never `changes`, which leaves out a sibling
   // project's files and, for a merge from the base, what the pull request changed before it. The record keeps the
   // substitute only once harnessSignoff shows it changed who signs (recordedSubstitute).
-  const substitute = stepSubstitute({
+  const substitute = stepSubstituteOf({
+    root, base, head, project, committed,
     autonomy: () => resolveFullAutonomy({ project, forge, repo, host: hostOf(info.url), base: info.baseRefName }),
-    committed, wholeChange: () => ({ prefix: knownPrefix(root), files: repoChangedPaths(root, base, head) }),
-    readAt: (commit) => fileAt(root, commit, project.paths.config), base, head, file: project.paths.config,
   });
   for (const flow of plan.flows) {
     if (flow.id === HARNESS_FLOW) Object.assign(flow, { invariants: [HARNESS_INVARIANT], unspecified: false, signoff: harnessSignoff({ changes, committed, config: project.paths.config, substitute }) });

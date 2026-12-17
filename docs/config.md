@@ -855,9 +855,11 @@ With full autonomy on, `lib/review/weakens-nothing.mjs` stands in for that sign-
 A pull request that leaves the config as it is gets no substitute: the Human signs harness-config as before, and the
 check reads nothing from GitHub for it.
 A review command's words are read without a shell. An `exec` reviewer's command is a list, and each element is one
-word as it is. The plan command and the visual login and preview are command lines, split on blanks, and a line with
-any character a shell gives a meaning, such as a quote, `\`, `$`, a glob, `;`, `|`, `&`, `<`, `>`, `(`, or a newline,
-fails the check, since the files it names cannot be told. Every word counts, and a `--flag=value` or `VAR=value`
+word as it is. The plan command and the visual login and preview are command lines, split on blanks.
+Only plain characters are read: letters, digits, blanks, and `_` `.` `/` `:` `=` `@` `%` `+` `,` `-`.
+A line, or an `exec` word, with any other character, such as a quote, `\`, `$`, a glob, `;`, `|`, `&`, `<`, `>`, `(`,
+or a newline, fails the check, since the files it names cannot be told and the word may be code, as `-c'print(1)'`
+attached to its flag. Every word counts, and a `--flag=value` or `VAR=value`
 word counts its value too. Each word is a path from the project's folder, with `.` and `..` resolved: `.` holds every
 file, and an absolute path or one that climbs out of the folder fails the check.
 A command whose words do not show what it runs fails the check too, wherever the program's word stands in it, read by
@@ -871,7 +873,10 @@ The check never reads the line or the code inside; the Human signs, as before:
   or a Makefile, and `awk`, `gawk`, `mawk`, `nawk`, and `sed`, whose program is an argument;
 - an interpreter given code inline: `node` or `nodejs` with `-e`, `--eval`, `-p`, or `--print`, `deno eval`, `python`
   or `pypy` with `-c`, `ruby`, `lua`, `luajit`, `Rscript`, or `osascript` with `-e`, `perl` with `-e` or `-E`, and `php`
-  with `-r`, a short flag counting in a cluster such as `-pe`, a long one as `--eval=code` too.
+  with `-r`. A long flag counts as `--eval=code` too. A short flag counts anywhere in the letters after a word's single
+  `-`, whatever follows them, since the interpreter reads the rest of the word as its code: `-pe`, `-cprint`, and
+  `-Bcimport scripts.review` all give code. A letter of another flag's operand, as in `-Xpycache_prefix=x`, counts too,
+  and the Human signs.
 
 `lib/review/weakens-nothing.mjs` holds the lists, `RUNS_COMMAND_LINES` and `INLINE_CODE`.
 

@@ -27,9 +27,11 @@ export function changedFiles(root, from, to) {
 // [{ path }] between two commits in the whole repository, each from its top, whatever folder `root` is: the one read
 // here that is not relative to `root`. `--no-relative` holds against a user's diff.relative, so a sibling project's file
 // is listed too, and with renames off a rename is its two paths. The review step's policy check reads it
-// (weakens-nothing.mjs stepSubstitute).
+// (weakens-nothing.mjs stepSubstitute). repoChangedPathsArgs gives its git arguments, which a test reads.
+export const repoChangedPathsArgs = (from, to) => ['diff', '--no-relative', '--name-only', '-z', '--no-renames', '--no-ext-diff', from, to];
+
 export function repoChangedPaths(root, from, to) {
-  return git(root, ['diff', '--no-relative', '--name-only', '-z', '--no-renames', '--no-ext-diff', from, to]).split('\0').filter(Boolean).map((file) => ({ path: file }));
+  return git(root, repoChangedPathsArgs(from, to)).split('\0').filter(Boolean).map((file) => ({ path: file }));
 }
 
 // The file list of one `--numstat -z` and one `--name-status -z` output of the same diff. A record is

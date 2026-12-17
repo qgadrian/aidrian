@@ -1,6 +1,6 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 
@@ -9,12 +9,14 @@ import test from 'node:test';
 // the flow's reviewer signs it where a command of the project's review kept it the Human's.
 
 import { configFromText } from '../plugins/aidrian/lib/config.mjs';
+import { knownPrefix } from '../plugins/aidrian/lib/git.mjs';
 import { runAutoMerge } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { projectAt } from '../plugins/aidrian/lib/project.mjs';
+import { fileAt, repoChangedPaths, repoChangedPathsArgs } from '../plugins/aidrian/lib/review/diff.mjs';
 import { flowsFloor, recordHumanSignoff, substituteStood } from '../plugins/aidrian/lib/review/merge-trust.mjs';
 import { postedCopy } from '../plugins/aidrian/lib/review/publish.mjs';
 import { emptyState } from '../plugins/aidrian/lib/review/state.mjs';
-import { harnessSignoff, recordedSubstitute } from '../plugins/aidrian/lib/review/step.mjs';
+import { harnessSignoff, recordedSubstitute, stepSubstituteOf, SUBSTITUTE_READS } from '../plugins/aidrian/lib/review/step.mjs';
 import { commandWords, FLOW_FIELDS, policySubstitute, POLICY_SUBSTITUTE, policySubstituteFor, stepSubstitute, TARGET_FIELDS, weakensNothing, wordPath } from '../plugins/aidrian/lib/review/weakens-nothing.mjs';
 import { check } from '../plugins/aidrian/lib/rules/github/merge-review.mjs';
 import { CHECKS, cliForge, configOf, forged, HEAD, repo, TEAM, trailOf, treeOf } from './merge-trust-fixture.mjs';
@@ -134,12 +136,19 @@ test('policySubstitute keeps the Human for a review command that runs a shell, a
   for (const command of [
     ['node', '-e', 'require("./scripts/review.mjs")'], ['node', '--eval=import("./scripts/review.mjs")'], ['/usr/bin/node22', '-pe', 'x'], ['node', '--print', 'x'], ['deno', 'eval', 'x'],
     ['python3.12', '-c', 'import x'], ['python', '-Bc', 'x'], ['ruby', '-e', 'load "x"'], ['perl', '-ne', 'x'], ['php', '-r', 'x'], ['osascript', '-e', 'x'],
+    // Code attached to its flag, in the same word: with punctuation, with whitespace, letters alone, and a long flag's.
+    ['python', '-c\'print(open("scripts/review.mjs").read())\''], ['python3', '-cimport scripts.review'], ['python', '-Bcimport scripts.review'],
+    ['python', '-cprint'], ['ruby', '-eload'], ['node', '-pprocess'], ['node', '--eval=x'], ['node', '--print=x'], ['perl', '-Eexit'],
   ]) refused(exec(command), /runs ".+" with ".+", which takes code the words do not show, so the files it reads cannot be told/u, JSON.stringify(command));
+  // An exec word with a character a shell gives a meaning may be code, whatever its program: the check cannot read it.
+  for (const command of [['tsx', '-e', 'import("./scripts/review.mjs")'], ['tool', '--input=$(cat scripts/review.mjs)'], ['tool', 'scripts/*.mjs'], ['tool', 'a;b'], ['tool', 'line\nnext'], ['tool', 'C:\\x']]) {
+    refused(exec(command), /holds the word ".+", with a character a shell gives a meaning, which may be code, so the files it names cannot be told/u, JSON.stringify(command));
+  }
   // A shell line gets the same refusal, as a launcher in the plan command or inline code in the login.
   refused(withReview({ planCommand: 'npm run plan' }), /"npm run plan", runs "npm"/u, 'a launcher on a shell line');
   refused(withReview({ visual: { ...VISUAL, login: 'node -e x' } }), /"node -e x", runs "node" with "-e"/u, 'inline code on a shell line');
-  // A program that runs the file its words name is read as before.
-  for (const command of [['node', 'scripts/other.mjs'], ['python3', 'tools/review.py', '-e', 'x'], ['node', '--require', './tools/hook.mjs', 'tools/review.mjs']]) {
+  // A program that runs the file its words name is read as before, a flag another letter starts included.
+  for (const command of [['node', 'scripts/other.mjs'], ['python3', 'tools/review.py', '-e', 'x'], ['node', '--require', './tools/hook.mjs', 'tools/review.mjs'], ['python', '-Wignore', 'tools/review.py'], ['node', '--experimental-vm-modules', 'tools/review.mjs']]) {
     assert.ok(decide(appended, { configs: [exec(command), exec(command)], files }).substitute, JSON.stringify(command));
   }
 });
@@ -219,6 +228,35 @@ test('the review step weighs the pull request`s whole change in the whole reposi
   // A whole list git cannot give grants no substitute.
   assert.match(decided(() => { throw new Error('git diff failed'); }).problem ?? '', /whole change could not be read from git \(git diff failed\), so no substitute stands/u);
   assert.match(decided(() => ({ prefix: null, files: [{ path: CONFIG }] })).problem ?? '', /whole change could not be read/u, 'no project folder');
+});
+
+test('the review step wires its policy check to git`s whole-repository list by base and head, never its scoped list', () => {
+  // The git read: from the top of the repository whatever the project's folder or the user's diff.relative, by the two commits.
+  const args = repoChangedPathsArgs(BASE, HEAD);
+  assert.ok(args.includes('--no-relative') && !args.includes('--relative'), JSON.stringify(args));
+  assert.deepEqual(args.slice(0, 1).concat(args.slice(-2)), ['diff', BASE, HEAD]);
+  // prepareStep's reads are git's: the whole-repository list and the project's folder from the top.
+  assert.equal(SUBSTITUTE_READS.paths, repoChangedPaths);
+  assert.equal(SUBSTITUTE_READS.prefix, knownPrefix);
+  assert.equal(SUBSTITUTE_READS.fileAt, fileAt);
+  // The wiring asks the whole-repository read for the merge base and the head, and decides on what it gives.
+  const texts = { [BASE]: JSON.stringify(team()), [HEAD]: JSON.stringify(withTargets(team(), { files: ['src/cart/**'], routes: ['/cart'] })) };
+  const calls = [];
+  const reads = (files) => ({
+    prefix: (root) => (calls.push(['prefix', root]), 'app/'),
+    paths: (root, from, to) => (calls.push(['paths', root, from, to]), files.map((each) => ({ path: each }))),
+    fileAt: (root, commit, file) => (calls.push(['fileAt', root, commit, file]), texts[commit] ?? null),
+  });
+  const project = { paths: { config: CONFIG } };
+  const decided = (files) => stepSubstituteOf({ root: '/repo/app', base: BASE, head: HEAD, project, committed: team(), autonomy: () => ON }, reads(files));
+  assert.deepEqual(decided(['app/.aidrian/config.json']).substitute?.targets, [1]);
+  assert.deepEqual(calls.slice(0, 2), [['prefix', '/repo/app'], ['paths', '/repo/app', BASE, HEAD]]);
+  assert.match(decided(['app/.aidrian/config.json', 'web/.aidrian/config.json']).problem ?? '', /"web\/\.aidrian\/config\.json", a policy file the check does not compare/u, 'a sibling project keeps the Human');
+  // prepareStep reaches the check only through stepSubstituteOf, which takes no list of changes.
+  const source = readFileSync(path.join(import.meta.dirname, '../plugins/aidrian/lib/review/step.mjs'), 'utf8');
+  assert.equal(source.match(/\bstepSubstitute\(/gu)?.length, 1, 'stepSubstitute is called once, inside stepSubstituteOf');
+  assert.match(stepSubstituteOf.toString(), /\bstepSubstitute\(/u);
+  assert.match(source, /const substitute = stepSubstituteOf\(\{\n\s+root, base, head, project, committed,\n/u, 'prepareStep wires stepSubstituteOf with its default reads');
 });
 
 // The gate and the merge guard, for a session no Human attends, on a pull request that appends a visual target.

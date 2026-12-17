@@ -13,7 +13,7 @@ import { raiseAsk } from '../plugins/aidrian/lib/review/extension.mjs';
 import { noAskReason } from '../plugins/aidrian/lib/rules/review-extend.mjs';
 import { EXIT as reviewExit } from '../plugins/aidrian/lib/review/run.mjs';
 import { humanShellRuns } from '../plugins/aidrian/lib/hosts/index.mjs';
-import { ASK_ROUTE, check, OVERRIDE_REASON, RAISE_RAN, shellGrantOf } from '../plugins/aidrian/lib/rules/github/review-rounds.mjs';
+import { ASK_ROUTE, check, OVERRIDE_REASON, RAISE_RAN, raiseForm, shellGrantOf } from '../plugins/aidrian/lib/rules/github/review-rounds.mjs';
 
 // The deny of `command`, which must start with the rule's message: what follows it is the miss the rule names.
 const missOf = (command, context) => {
@@ -587,7 +587,7 @@ test('the await-review cap error hands the Human a run only for a wait that requ
   };
   const bot = '`AIDRIAN_ALLOW_EXTRA_ROUNDS=1 aidrian pr await-review 12 --request --max-rounds <N> --repo <owner>/<name>` with `!`';
   assert.ok((await capError(['12', '--request', '--max-rounds', '16'])).includes(`after the Human ran ${bot}`), 'a request names its own pull request');
-  assert.ok((await capError(['012', '--request', '--reviewer', 'bot[bot]', '--max-rounds', '16'])).includes(`after the Human ran ${bot}`), 'the configured reviewer, named');
+  assert.ok((await capError(['012', '--request', '--max-rounds', '16'])).includes(`after the Human ran ${bot}`), 'a zero-padded pull request');
   for (const args of [['12', '--max-rounds', '16'], ['12', '--request', '--reviewer', 'other[bot]', '--max-rounds', '16']]) {
     const text = await capError(args);
     assert.doesNotMatch(text, /--request/u, `${args.join(' ')}: no request it did not make`);
@@ -595,38 +595,101 @@ test('the await-review cap error hands the Human a run only for a wait that requ
   }
 });
 
-// Review round 3: with no run to hand over, the cap error still said an approval or a typed grant lets the agent set the
-// override on this exact command, which the rule refuses for a wait that requests nothing or names another `--reviewer`;
-// and with the reviewer disabled it handed over the bot's raise, which prints `no_reviewer` and so grants nothing.
-test('the await-review cap error offers only a route that works for the command it refused', async () => {
+// The await-review command's run on `args` under `config.github.reviewer` = `reviewer`, with no gh, project, or override:
+// { code, out, err }, its exit code, stdout, and stderr.
+const awaitRun = async (args, reviewer = 'bot[bot]') => {
+  const config = { github: { reviewer, maxReviewRounds: 15, reviewGate: { enabled: false } } };
   const forge = new Proxy({}, { get: () => () => {
     throw new Error('gh must not run');
   } });
-  const capError = async (args, reviewer = 'bot[bot]') => {
-    const config = { github: { reviewer, maxReviewRounds: 15, reviewGate: { enabled: false } } };
-    const errors = [];
-    const error = console.error;
-    console.error = (line) => errors.push(line);
-    try {
-      assert.equal(await awaitReview.runAwaitReview(args, config, null, { forge, env: {} }), 1, args.join(' '));
-    } finally {
-      console.error = error;
-    }
-    return errors.join('\n');
+  const out = [];
+  const err = [];
+  const { log, error } = console;
+  console.log = (line) => out.push(line);
+  console.error = (line) => err.push(line);
+  try {
+    const code = await awaitReview.runAwaitReview(args, config, null, { forge, env: {} });
+    return { code, out: out.join('\n'), err: err.join('\n') };
+  } finally {
+    Object.assign(console, { log, error });
+  }
+};
+const APPROVES = /goes inline on this exact command/u;
+const REPORTS = /stop and report the cap to the Human, who may run this exact command with `AIDRIAN_ALLOW_EXTRA_ROUNDS=1` in their own shell/u;
+
+// Review round 3: with no run to hand over, the cap error still said an approval or a typed grant lets the agent set the
+// override on this exact command, which the rule refuses for a wait that requests nothing or names another `--reviewer`.
+test('the await-review cap error offers only a route that works for the command it refused', async () => {
+  const capError = async (args) => {
+    const run = await awaitRun(args);
+    assert.equal(run.code, 1, args.join(' '));
+    return run.err;
   };
-  const approves = /goes inline on this exact command/u;
-  assert.match(await capError(['12', '--request', '--max-rounds', '16']), approves, 'control: the raise an answer approves');
+  assert.match(await capError(['12', '--request', '--max-rounds', '16']), APPROVES, 'control: the raise an answer approves');
   const refused = {
-    'a wait that requests nothing': [['12', '--max-rounds', '16']],
-    'a wait on another reviewer': [['12', '--request', '--reviewer', 'other[bot]', '--max-rounds', '16']],
-    'a request with the reviewer set to null': [['12', '--request', '--max-rounds', '16'], null],
-    'a request with the reviewer set to none': [['12', '--request', '--max-rounds', '16'], 'none'],
+    'a wait that requests nothing': ['12', '--max-rounds', '16'],
+    'a wait on another reviewer': ['12', '--request', '--reviewer', 'other[bot]', '--max-rounds', '16'],
   };
-  for (const [what, [args, reviewer]] of Object.entries(refused)) {
-    const text = await capError(args, reviewer);
-    assert.doesNotMatch(text, approves, `${what}: no approval the rule refuses`);
+  for (const [what, args] of Object.entries(refused)) {
+    const text = await capError(args);
+    assert.doesNotMatch(text, APPROVES, `${what}: no approval the rule refuses`);
     assert.doesNotMatch(text, /typed `grant up to|after the Human ran/u, `${what}: no grant that cannot approve it`);
-    assert.match(text, /stop and report the cap to the Human, who may run this exact command with `AIDRIAN_ALLOW_EXTRA_ROUNDS=1` in their own shell/u, what);
+    assert.match(text, REPORTS, what);
+  }
+});
+
+// Review round 4: the cap error chose its route by its own reading of the reviewer, so a request the rule refuses, such as
+// one naming the configured `--reviewer` or giving `--head`, was still told an answer lets the agent set the override on
+// it. The route now follows the rule's own grammar (raiseForm) on the command as the agent would write it.
+test('the await-review cap error offers an answer`s route exactly for a request the rule accepts as a raise', async () => {
+  // The rule's grammar on `aidrian pr await-review <args>`: the pull request's digits, then a raise form.
+  const ruleAccepts = (args) => /^\d+$/u.test(args[0]) && raiseForm('await-review', args.slice(1)) !== null;
+  const accepted = [
+    ['12', '--request', '--max-rounds', '16'],
+    ['012', '--request', '--max-rounds', '16'],
+    ['12', '--repo', 'o/r', '--request', '--max-rounds', '16'],
+    ['12', '--request', '--max-rounds', '16', '--repo', 'o/r'],
+  ];
+  const rejected = [
+    ['12', '--request', '--reviewer', 'bot[bot]', '--max-rounds', '16'],
+    ['12', '--request', '--head', 'abc1234', '--max-rounds', '16'],
+    ['12', '--request', '--timeout-sec', '60', '--max-rounds', '16'],
+    ['12', '--request', '--interval-sec', '30', '--max-rounds', '16'],
+    ['--pr', '12', '--request', '--max-rounds', '16'],
+    ['https://github.com/o/r/pull/12', '--request', '--max-rounds', '16'],
+    ['12', '--max-rounds', '16', '--request'],
+  ];
+  for (const args of accepted) {
+    assert.equal(ruleAccepts(args), true, `the rule accepts ${args.join(' ')}`);
+    const { code, err } = await awaitRun(args);
+    assert.equal(code, 1, args.join(' '));
+    assert.match(err, APPROVES, args.join(' '));
+    assert.ok(err.includes('after the Human ran `AIDRIAN_ALLOW_EXTRA_ROUNDS=1 aidrian pr await-review 12 --request --max-rounds <N> --repo <owner>/<name>`'), args.join(' '));
+  }
+  for (const args of rejected) {
+    assert.equal(ruleAccepts(args), false, `the rule refuses ${args.join(' ')}`);
+    const { code, err } = await awaitRun(args);
+    assert.equal(code, 1, args.join(' '));
+    assert.doesNotMatch(err, APPROVES, `${args.join(' ')}: no approval the rule refuses`);
+    assert.doesNotMatch(err, /typed `grant up to|after the Human ran/u, `${args.join(' ')}: no grant that cannot approve it`);
+    assert.match(err, REPORTS, args.join(' '));
+  }
+});
+
+// Review round 4: with the reviewer disabled, the cap error asked the Human to run the command with the override, which
+// then ends as `no_reviewer` without a request: a no-op. A wait with no reviewer reads no cap and ends at once.
+test('with no reviewer, a wait past the cap ends at once as no_reviewer, with no cap error', async () => {
+  const cases = {
+    'the reviewer set to null': [['12', '--request', '--max-rounds', '16'], null],
+    'the reviewer set to none': [['12', '--request', '--max-rounds', '16'], 'none'],
+    '--reviewer none': [['12', '--request', '--reviewer', 'none', '--max-rounds', '16'], 'bot[bot]'],
+    'a wait that requests nothing': [['12', '--max-rounds', '16'], null],
+  };
+  for (const [what, [args, reviewer]] of Object.entries(cases)) {
+    const { code, out, err } = await awaitRun(args, reviewer);
+    assert.equal(code, 0, `${what}: ${err}`);
+    assert.equal(err, '', `${what}: no cap error`);
+    assert.equal(JSON.parse(out).status, 'no_reviewer', what);
   }
 });
 

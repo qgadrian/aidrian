@@ -197,15 +197,15 @@ export const keepsRecordedCap = (env, explicitMaxRounds) => env[ROUNDS_OVERRIDE]
 // Why `maxRounds` may not run, or null: a cap above the project's `cap` without ROUNDS_OVERRIDE in `env`. It judges the
 // command's own flag, so it holds for any reviewer the command waits on; a lower cap always runs. `step` is the command
 // that hit the cap, without its flags (shellGrantForm), for the raise the Human may run, or null for a command that is no
-// raise the Human can approve (lib/rules/github/review-rounds.mjs RAISE_FORMS): a wait that requests nothing, one on
-// another `--reviewer`, or one with no reviewer. That one is handed to the Human as it is, since no answer, typed grant,
-// or run lets an agent set the override on it.
+// raise the Human can approve (lib/rules/github/review-rounds.mjs raiseForm), such as a wait that requests nothing or
+// one with a `--reviewer` or `--head`. That one is handed to the Human as it is, since no answer, typed grant, or run
+// lets an agent set the override on it.
 export function roundCapProblem(maxRounds, cap, env = process.env, step) {
   if (maxRounds <= cap || env[ROUNDS_OVERRIDE] === '1') return null;
   const past = `--max-rounds ${maxRounds} goes past config.json github.maxReviewRounds (${cap}). More review rounds are the Human's decision`;
   if (step === null) {
-    return `${past}, and no answer or typed grant lets an agent set ${ROUNDS_OVERRIDE} on this command, which requests no review ` +
-      `of the configured reviewer: stop and report the cap to the Human, who may run this exact command with \`${ROUNDS_OVERRIDE}=1\` in their own shell.`;
+    return `${past}, and no answer or typed grant lets an agent set ${ROUNDS_OVERRIDE} on this command, whose form ` +
+      `is no raise an answer can approve: stop and report the cap to the Human, who may run this exact command with \`${ROUNDS_OVERRIDE}=1\` in their own shell.`;
   }
   return `${past}: stop and ask them with AskUserQuestion to raise the cap, redesign, or stop, naming the pull request and --max-rounds ${maxRounds}. ` +
     `On "Approve", or on the Human's typed \`${TYPED_GRANT_FORM}\`, or after the Human ran \`${shellGrantForm(step)}\` with \`!\` in this session's prompt, ` +
@@ -669,12 +669,15 @@ export async function runAwaitReview(args, config, project = null, deps = {}) {
     // cap. Grants add to it either way, as in `aidrian pr review`.
     const explicit = args.includes('--max-rounds');
     const baseline = explicit ? opts.maxRounds : cap;
-    // The Human's run that grants this wait's later calls requests the configured reviewer, as the round_limit raise
-    // below does: a wait that requests nothing, or another `--reviewer`, is handed none, so following the error never
-    // posts a request the command did not make, or asks another reviewer; and none with the reviewer disabled, where the
-    // request prints `no_reviewer`, which grants nothing.
-    const step = opts.request && ownReviewer && opts.reviewer !== null ? `aidrian pr await-review ${prNumber(opts.pr) ?? '<PR>'} --request` : null;
-    const capped = roundCapProblem(baseline, cap, env, step);
+    // The routes past the cap the error names, an answer, a typed grant, or the Human's run, exist only for a command the
+    // review-rounds rule accepts as a raise, so the rule's own grammar (raiseForm) decides: `aidrian pr await-review <PR>`
+    // followed by a raise form, as the agent would write it with the override. Any other, such as a wait that requests
+    // nothing or one with `--reviewer`, `--head`, or `--timeout-sec`, gets the cap to report. A wait with no reviewer reads
+    // no cap: it ends at once as `no_reviewer`, so a raise of it would request nothing.
+    const { raiseForm } = await import('./rules/github/review-rounds.mjs');
+    const pr = prNumber(args[0]);
+    const step = pr !== null && raiseForm('await-review', args.slice(1)) ? `aidrian pr await-review ${pr} --request` : null;
+    const capped = opts.reviewer === null ? null : roundCapProblem(baseline, cap, env, step);
     if (capped) throw new Error(capped);
     // The extra rounds still valid on `head`: a decision made on another head is read again on it first.
     let moved = false;

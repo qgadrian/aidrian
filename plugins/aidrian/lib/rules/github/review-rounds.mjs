@@ -99,8 +99,9 @@ const RAISE_FORMS = {
 
 // The raise form `rest`, the argument words after `aidrian pr <sub> <PR>`, is in: RAISE_FORMS' match, or null. It
 // matches the arguments as the command receives them, one word each, so a word that holds a space, such as a quoted
-// `'--max-rounds 16'`, which the command refuses, never reads as two.
-function raiseForm(sub, rest) {
+// `'--max-rounds 16'`, which the command refuses, never reads as two. `aidrian pr await-review` asks it too, so its cap
+// error offers an answer's route only for a command this rule accepts.
+export function raiseForm(sub, rest) {
   if (!Object.hasOwn(RAISE_FORMS, sub) || !rest.every((word) => /^\S+$/u.test(word))) return null;
   return RAISE_FORMS[sub].exec(rest.join(' '));
 }

@@ -326,11 +326,36 @@ test('execute runs git.worktrees.teardown in each worktree before removing it; a
   assert.equal(existsSync(dirs.ff), false);
 });
 
+test('a git-ignored file that appears while the teardown runs keeps the worktree, its file, and its branch, with the teardown result', (t) => {
+  const { repo, git, dirs, heads } = fixture(t);
+  writeFileSync(path.join(repo, '.aidrian/config.json'), JSON.stringify({ version: 1, git: { worktrees: { teardown: 'printf SECRET=1 > .env' } } }));
+  writeFileSync(path.join(repo, '.git/info/exclude'), '.env\n');
+  const stopped = { exit: 0, timed_out: false, output: '' };
+  const teardown = (command, dir) => {
+    writeFileSync(path.join(dir, '.env'), 'SECRET=1');
+    return stopped;
+  };
+  const result = executeCleanup({}, { cwd: repo, heads, now: LATER, teardown });
+  assert.deepEqual(result.removed, []);
+  assert.deepEqual(result.refused, [{ path: dirs.pr, reason: 'changed while its teardown ran: git-ignored files appeared: .env; kept with its branch, run cleanup again', teardown: stopped }]);
+  assert.equal(existsSync(path.join(dirs.pr, '.env')), true, 'the new file stays');
+  assert.equal(git(repo, 'branch', '--list', '--format=%(refname:short)', 'feat/pr'), 'feat/pr', 'the branch stays');
+});
+
+test('a teardown that ignores SIGTERM is still stopped at its timeout', () => {
+  // The one real child process in this file's teardown tests: a mocked spawn cannot show that the kill holds.
+  const started = Date.now();
+  const result = runTeardown("trap '' TERM; echo waiting; sleep 5", tmpdir(), { timeoutMs: 200 });
+  assert.ok(Date.now() - started < 2000, `returned after ${Date.now() - started} ms`);
+  assert.deepEqual([result.exit, result.timed_out], [null, true]);
+});
+
 test('runTeardown runs the command with sh in the worktree, stops it at the timeout, and keeps the end of its output', () => {
   const seen = [];
   const lines = Array.from({ length: 30 }, (_, index) => `line ${index + 1}`).join('\n');
   const spawn = (result) => (command, args, options) => {
     seen.push([command, args, options.cwd, options.timeout]);
+    assert.equal(options.killSignal, 'SIGKILL', 'a timeout kills with a signal the teardown cannot trap');
     return result;
   };
   assert.deepEqual(runTeardown('make stop', '/w/a', { spawn: spawn({ status: 0, stdout: 'stopped\n', stderr: '' }) }), { exit: 0, timed_out: false, output: 'stopped' });

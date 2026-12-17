@@ -102,10 +102,12 @@ const failure = (result) => result.stderr.trim() || result.stdout.trim() || `exi
 const tail = (text) => text.trim().split('\n').slice(-OUTPUT_TAIL_LINES).join('\n');
 
 // Runs config.json `git.worktrees.teardown`, `command`, in the worktree `dir`, as createWorktree runs its bootstrap:
-// `sh -c` with the caller's environment. It stops the command after `timeoutMs`. Returns { exit, timed_out, output }:
-// `exit` is null when the command did not end on its own, `output` the end of its stdout and stderr.
+// `sh -c` with the caller's environment. After `timeoutMs` it kills the shell with SIGKILL, which a teardown cannot trap
+// or ignore, so cleanup always goes on; spawnSync cannot start it in its own process group, so a child the teardown
+// sent to the background may outlive it. Returns { exit, timed_out, output }: `exit` is null when the command did not end
+// on its own, `output` the end of its stdout and stderr.
 export function runTeardown(command, dir, { timeoutMs = TEARDOWN_TIMEOUT_MS, spawn = spawnSync } = {}) {
-  const result = spawn('sh', ['-c', command], { cwd: dir, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: timeoutMs });
+  const result = spawn('sh', ['-c', command], { cwd: dir, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: timeoutMs, killSignal: 'SIGKILL' });
   const timedOut = result.error?.code === 'ETIMEDOUT';
   const output = tail(`${result.stdout ?? ''}${result.stderr ?? ''}${!timedOut && result.error ? result.error.message : ''}`);
   return { exit: result.status ?? null, timed_out: timedOut, output };
@@ -438,6 +440,8 @@ function readDecisions(raw) {
 // Each row about to go first runs the plan's `teardown` in its folder (runTeardown, or the `teardown` runner a test
 // passes), and its result rides on the row as `teardown`. One that fails or times out refuses the row, worktree and branch
 // kept; with `force` the row is removed anyway and its `teardown_error` says the teardown failed. No teardown runs nothing.
+// After a teardown the row is checked again, as above, so a file the teardown or another session wrote meanwhile, such
+// as a git-ignored `.env`, refuses the row instead of going with the worktree.
 // Without `only`, it then removes the drafts of every merged or closed pull request from the state folder's `tmp/`
 // (review/drafts.mjs), reported in `drafts`; an open pull request's, or one whose state cannot be read, are kept.
 export function executeCleanup({ minAgeSec = DAY_SEC, only = null, force = false, decisions = {} } = {}, { cwd = process.cwd(), heads = mergedHeads, now = Date.now(), sweep = sweepDrafts, teardown = runTeardown } = {}) {
@@ -452,6 +456,8 @@ export function executeCleanup({ minAgeSec = DAY_SEC, only = null, force = false
     if (changed) return out.refused.push({ path: row.path, reason: `changed after it was inspected: ${changed}; kept with its branch, run cleanup again` });
     const { torn, problem } = tearDown(plan.teardown, row.path, teardown);
     if (problem && !force) return out.refused.push({ path: row.path, reason: `its teardown ${problem}; kept with its branch. Fix what stops it, or remove with --force`, ...torn });
+    const changedByTeardown = torn.teardown ? changedSinceInspected(row, forced, plan.disposable) : null;
+    if (changedByTeardown) return out.refused.push({ path: row.path, reason: `changed while its teardown ran: ${changedByTeardown}; kept with its branch, run cleanup again`, ...torn });
     const removed = git(main, ['worktree', 'remove', ...(forced ? ['--force'] : []), row.path]);
     if (removed.status !== 0) return out.failed.push({ path: row.path, error: failure(removed), ...torn });
     const entry = { path: row.path, branch: row.branch, branch_deleted: false, ...torn, ...(problem ? { teardown_error: `its teardown ${problem}; removed anyway with --force` } : {}) };

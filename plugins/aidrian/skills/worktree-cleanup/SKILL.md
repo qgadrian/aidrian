@@ -42,7 +42,8 @@ A thin adapter for `aidrian worktree cleanup`. Never remove a worktree or a bran
    A `removed` row with `teardown_error` went with `--force` though its teardown failed: say so, with its `teardown.output`.
    Report `drafts` too: the pull requests whose drafts left the state folder, merged or closed, and any `failed` row verbatim.
 
-Execute sorts the worktrees again before it removes anything, so a row that changed since the plan is judged as it is now.
+Execute sorts the worktrees again before it removes anything, and checks each again after its teardown,
+so a row that changed since the plan is judged as it is now.
 A row whose HEAD moves, or whose clean tree gains changes or ignored files, while execute runs is refused, and its worktree and branch stay.
 A confirmed row with uncommitted changes, or a detached HEAD with commits on no branch, is refused without `--force`.
 The main checkout, the current worktree, and locked worktrees are never touched.

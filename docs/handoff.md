@@ -1018,13 +1018,18 @@ The Stop hook runs for the main session alone, as a subagent's stop runs Subagen
 request only when the session's own transcript, as the host adapter vouches for it (`ownTranscript`), shows that its
 main session ran `aidrian handoff end` and was told `end: once this turn ends`, no earlier than the request: a shell
 command the adapter's `shellRuns` reads, whose words the lexer reads as that command, by any path to aidrian, and whose
-result is no error. A subagent's shell carries the main session's id, so the command alone cannot tell who ran it; a
+result is no error. Its action is read as the command reads it, so `aidrian handoff -- end` counts too.
+A subagent's shell carries the main session's id, so the command alone cannot tell who ran it; a
 request a subagent noted through a path the [agent gates](hooks.md#agent-gates) cannot read, such as a script, ends
 nothing, and neither does one the main session ran through such a path. A host whose adapter has no `shellRuns` ends no
 session this way.
 
 The request is made only where none is: a gate's request noted before it stands, and one the gate notes after it
-replaces it, so a successor that starts meanwhile always takes over the terminal.
+replaces it, so a successor that starts meanwhile always takes over the terminal. The command never removes a request,
+even one that lapsed, since a successor's gate may be writing a fresh one at that moment. The Stop hook takes a request
+by renaming it to a name of its own first, then reads and deletes only what it renamed: a request written before that
+rename is the one it acts on, as whoever wrote it, and one written after it stays for the next stop. So no reader
+deletes a request it did not read.
 It prints `end: once this turn ends` and a `say:` line, exit 0. It notes nothing, and prints `end: stays` and a
 `reason:` line, exit 0, for a session that:
 
@@ -1035,7 +1040,8 @@ It prints `end: once this turn ends` and a `say:` line, exit 0. It notes nothing
 - is a [project run](#a-project-run)'s issue session, which the run itself ends;
 - the background route did not start, by its chain floor;
 - a Human typed into since that start, as its unattended mark and chain floor tell;
-- started the next hop, whose gate already decided how it ends, or holds a request of its gate already.
+- started the next hop, whose gate already decided how it ends, or holds a request to end already, of its gate or
+  one that lapsed: the session ends as that request says, and once a stop has taken it, the command may run again.
 
 An issue a project run's driver started is no next hop: a driver that ends its run as the last hop still ends.
 
@@ -1105,7 +1111,10 @@ A session is listed only when all of these hold:
 - an [unattended mark](#the-background-route) names it, as for [Idle sessions](#idle-sessions), that is no project
   run's: a run stops its own attempts;
 - that mark names this project's main checkout as its root, so a session of another project is never listed;
-- no attended record holds it: a session a Human typed into is never listed.
+- no attended record holds it, and the host reads its transcript and finds no prompt a person typed after its start
+  (`backgroundSessions.typed`): a session a Human typed into is never listed, also when the agent gate hook never
+  recorded it, as for a prompt answered by text alone. A session whose transcript the host cannot read is left out,
+  with a `note` line that names it.
 
 With no `--yes`, each session prints `prune <id> <age> handoff continuation`, then its name in quotes and
 `in <folder>` as an idle line does, and a last line says how many there are and that a person runs
@@ -1115,7 +1124,9 @@ listing failed prints `note <host name>: <reason>`. `--json` prints `{ "prune": 
 session as an idle row with `stopped` and `problem` once `--yes` asked.
 
 Only a person runs `--yes`: the [Bash rule](hooks.md#bash-rules) `sessions-prune` refuses it to every agent call, the
-main session's included, so a session lists, then hands the person `! aidrian sessions prune --yes`.
+main session's included, so a session lists, then hands the person `! aidrian sessions prune --yes`. The rule reads
+the words after `sessions` with the command's own parser, so `--yes` counts before or after `prune` and among other
+options, and a word built by an expansion counts as `--yes`.
 A residual: a Human who attaches to a listed session and types into it between the list and the stop of the same run
 is not seen; its conversation stays on the host.
 

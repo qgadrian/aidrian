@@ -10,11 +10,11 @@
 // only a person runs the stop, as with the `!` prefix.
 
 import path from 'node:path';
-import { parseArgs } from 'node:util';
 
+import { readSessions } from './command-args.mjs';
 import { PLAIN_NAME, SESSION_ID } from './handoff-markers.mjs';
 import { plainLine } from './hidden-text.mjs';
-import { backgroundList, backgroundStop, hostName, HOSTS } from './hosts/index.mjs';
+import { backgroundList, backgroundStop, backgroundTyped, hostName, HOSTS } from './hosts/index.mjs';
 import { projectAt } from './project.mjs';
 import { isAttended, listMarks, markNames } from './unattended-mark.mjs';
 import { usageLines } from './usage.mjs';
@@ -27,14 +27,15 @@ export const commands = {
     usage: USAGE,
     about: 'idle lists the background sessions the harness started that a host still holds while idle, with the line that stops each; prune lists this project\'s finished handoff continuations, and stops them with --yes, which only a person runs',
     run(args) {
-      const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { json: { type: 'boolean' }, yes: { type: 'boolean' } } });
-      const [action] = positionals;
-      if (positionals.length !== 1 || !['idle', 'prune'].includes(action) || (action === 'idle' && values.yes)) {
+      // The parser the Bash rule `sessions-prune` reads a command line with, so both read --yes in the same places.
+      const values = readSessions(args);
+      const { action } = values;
+      if (values.extra.length || !['idle', 'prune'].includes(action) || (action === 'idle' && values.yes)) {
         console.error(usageLines('sessions', USAGE, 'usage: ').join('\n'));
         return 1;
       }
       if (action === 'prune') {
-        const read = pruneSessions({ root: projectAt(process.cwd()).checkouts.at(-1), stop: values.yes === true });
+        const read = pruneSessions({ root: projectAt(process.cwd()).checkouts.at(-1), stop: values.yes });
         console.log(values.json ? JSON.stringify(read) : pruneLines(read).join('\n'));
         return read.prune.some((each) => each.stopped === false) ? 1 : 0;
       }
@@ -48,9 +49,12 @@ export const commands = {
 // The handoff continuations of the project whose main checkout is `root` that a host still holds though they run no
 // more turn, oldest first: { prune: [row], notes }, each row as idleSessions gives one, with `stopped` true or false
 // once `stop` asked the host to stop it, and `problem` when it could not. A session counts only when the host lists it
-// as finished (backgroundList), a plain mark, no project run's, names it and names `root`, and no attended record holds
-// it (isAttended): a session working, waiting on a response, attended, or of another project is never listed, so never
-// stopped. Each stop goes to the host adapter by the id the host listed (backgroundStop), never a process.
+// as finished (backgroundList), a plain mark, no project run's, names it and names `root`, no attended record holds it
+// (isAttended), and the host reads its transcript and finds no prompt a person typed after its start (backgroundTyped):
+// the attended record is written only on a tool call, so a prompt answered by text alone leaves none. A session working,
+// waiting on a response, attended, typed into, or of another project is never listed, so never stopped; nor is one
+// whose transcript the host cannot read, with a note that names it. Each stop goes to the host adapter by the id the
+// host listed (backgroundStop), never a process.
 export function pruneSessions({ root, stop = false, hosts = HOSTS, env = process.env, home, now = Date.now(), run } = {}) {
   const marks = listMarks({ env, home, now });
   const prune = [];
@@ -68,6 +72,11 @@ export function pruneSessions({ root, stop = false, hosts = HOSTS, env = process
       if (!mark || typeof mark.issue === 'string' || typeof mark.project === 'string') continue;
       if (own === null || typeof mark.root !== 'string' || path.resolve(mark.root) !== own) continue;
       if ([row.session, row.id, mark.session].some((id) => isAttended(id, { env, home, now }))) continue;
+      const typed = backgroundTyped(host, { session: row.session, cwd: row.cwd ?? mark.cwd ?? null, env, home });
+      if (typed.typed !== false) {
+        if (typed.typed === undefined) notes.push({ host: name, problem: `it could not tell whether a person typed into ${row.id}, so it is left out`, byDesign: false });
+        continue;
+      }
       prune.push({ row: idleRow({ host, name, row, mark, now }), host });
     }
   }

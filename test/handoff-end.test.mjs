@@ -4,7 +4,7 @@
 
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -191,7 +191,7 @@ test('a successor\'s request to end always wins over the last hop\'s, whichever 
   // The gate notes its request after the command read no start record and before it writes: the command leaves it.
   const late = lastHop(t);
   assert.ok(gate(late.store));
-  assert.deepEqual(late.end().out, ['end: stays', 'reason: its handoff gate already noted how this session ends, and that request stands']);
+  assert.deepEqual(late.end().out, ['end: stays', 'reason: a request to end this session is there already, and this command never replaces one: the session ends as that request says, and once a stop has taken it, this command may run again']);
   assert.equal(takeEnding(late.store, SESSION)?.id, SUCCESSOR, 'the successor\'s request stands');
   // The command writes first: the gate's request replaces it.
   const early = lastHop(t);
@@ -200,12 +200,56 @@ test('a successor\'s request to end always wins over the last hop\'s, whichever 
   const taken = takeEnding(early.store, SESSION);
   assert.equal(taken?.id, SUCCESSOR);
   assert.equal(taken.last, undefined);
-  // A second run of the command keeps its own request, and a lapsed one is replaced.
+  // A second run of the command keeps its own request.
   const twice = lastHop(t);
   assert.equal(noteLastEnding(twice.store, SESSION), 'noted');
   assert.equal(noteLastEnding(twice.store, SESSION), 'noted');
-  assert.ok(gate(twice.store));
-  assert.equal(noteLastEnding(twice.store, SESSION, { now: Date.now() + 2 * 24 * 60 * 60 * 1000 }), 'noted', 'a request past its day lapsed');
+});
+
+test('the command never removes a request it did not write, even one that lapsed', (t) => {
+  const SUCCESSOR = 'bb0a9173-0000-4000-8000-000000000002';
+  const hop = lastHop(t);
+  const file = noteEnding(hop.store, SESSION, { own: SESSION, shell: null, id: SUCCESSOR, next: SUCCESSOR });
+  const before = readFileSync(file, 'utf8');
+  // Read a day and more later, the gate's request has lapsed: the command still leaves it, since a successor may be
+  // writing a fresh one at that moment, and says the session stays.
+  assert.equal(noteLastEnding(hop.store, SESSION, { now: Date.now() + 2 * 24 * 60 * 60 * 1000 }), 'held');
+  assert.equal(readFileSync(file, 'utf8'), before, 'the file is the gate\'s, untouched');
+});
+
+test('the Stop hook acts on the request it claimed, and a request written after its claim stays for the next stop', (t) => {
+  const SUCCESSOR = 'bb0a9173-0000-4000-8000-000000000002';
+  const gate = (store) => noteEnding(store, SESSION, { own: SESSION, shell: null, id: SUCCESSOR, next: SUCCESSOR });
+  // The successor's gate writes while the Stop hook takes the last hop's request: the hook acts on the last hop's alone,
+  // and the successor's request is still there afterwards.
+  const during = lastHop(t);
+  assert.equal(noteLastEnding(during.store, SESSION), 'noted');
+  let wrote = 0;
+  const taken = takeEnding(during.store, SESSION, { claimed: () => {
+    wrote += 1;
+    assert.ok(gate(during.store));
+  } });
+  assert.equal(wrote, 1, 'the gate wrote while the hook took the request');
+  assert.equal(taken?.last, true, 'the hook acts on the request it claimed');
+  assert.equal(takeEnding(during.store, SESSION)?.id, SUCCESSOR, 'the successor\'s request was never erased');
+  // The successor's gate writes before the Stop hook takes it: the hook acts on the successor's, as the successor's.
+  const before = lastHop(t);
+  assert.equal(noteLastEnding(before.store, SESSION), 'noted');
+  assert.ok(gate(before.store));
+  const theirs = takeEnding(before.store, SESSION);
+  assert.equal(theirs?.id, SUCCESSOR);
+  assert.equal(theirs.last, undefined, 'never read as the last hop\'s');
+  assert.equal(takeEnding(before.store, SESSION), null, 'it acts once');
+});
+
+test('a request made with the option separator reaches the stop', async (t) => {
+  for (const command of ['aidrian handoff -- end', 'aidrian handoff end --']) {
+    const hop = lastHop(t);
+    assert.equal(hop.end().out[0], 'end: once this turn ends', command);
+    const { stopped, started } = await stopWith(hop, transcript(hop.dir, { command }));
+    assert.equal(stopped, true, command);
+    assert.deepEqual(started, [{ host: 'claude-code', own: SESSION, session: SESSION, delay: END_DELAY }], command);
+  }
 });
 
 test('a literal end word in another handoff action is no end, while an unreadable one still is', () => {

@@ -1206,6 +1206,10 @@ sessions the supervisor keeps, while `--all` adds the completed ones it no longe
 - `finished` is `state` `done`, `stopped`, or `failed`, whatever its `status`: a session that runs no more turn.
   `stop` runs `claude stop <id>` with the row's short id (`stopBackground`), for
   [`aidrian sessions prune`](../handoff.md#pruning-finished-sessions).
+- `typed` reads the session's whole transcript, the one `continuedIn` reads under the config folder, for an entry
+  [`humanPrompt`](#prompts-the-human-typed) counts, a prompt a person typed after the start (`typedInto` in
+  `lib/hosts/claude-code.mjs`), so prune never lists such a session; a transcript it cannot find or read answers
+  null, and prune leaves the session out.
 - `name`, `cwd`, and `startedAt` pass on as listed, and `backgroundList` cleans them: a `name` or `cwd` that holds a
   hidden character reads as null, and a `startedAt` that is not the listing's number of milliseconds, as every live
   row gave it, reads as null.

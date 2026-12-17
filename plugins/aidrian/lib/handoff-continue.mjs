@@ -733,7 +733,7 @@ export function ownerLines(store, host, id, { now = Date.now() } = {}) {
 const refuseOwner = (reason) => ({ exitCode: 1, out: [], err: [`aidrian handoff owner: ${reason}`] });
 
 const STARTED_NEXT = 'this session started the next one, and its handoff gate already decided how it ends';
-const GATE_NOTED = 'its handoff gate already noted how this session ends, and that request stands';
+const REQUEST_THERE = 'a request to end this session is there already, and this command never replaces one: the session ends as that request says, and once a stop has taken it, this command may run again';
 
 // `aidrian handoff end`: the last hop of a background chain, whose work ended with its final report and no successor,
 // asks to end itself once this turn ends (docs/handoff.md#ending-the-last-hop). It notes a request of its own id and no
@@ -743,7 +743,8 @@ const GATE_NOTED = 'its handoff gate already noted how this session ends, and th
 // floor, that no Human attends (unattendedHere) and whose host does not say a Human attends it, that is no project run's
 // issue session, and that started no successor, whose gate decided already: a project run's start, of an issue a driver
 // started, is no successor. Every other session gets `end: stays` and the reason, exit 0, and nothing is written. The
-// request is made only where none is, so a gate's request noted before it stands, and one noted after it replaces it.
+// request is made only where none is, so a gate's request noted before it stands, and one noted after it replaces it;
+// it never removes a request, even one that lapsed, so it cannot erase one a successor's gate writes meanwhile.
 // The agent gates hook refuses it to a subagent, whose shell carries the main session's id (lib/handoff-guard.mjs
 // handoffContinueDenial). `home` as continueBrief.
 export function endOwnSession({ env = process.env, cwd = process.cwd(), now = Date.now(), home } = {}) {
@@ -765,7 +766,7 @@ export function endOwnSession({ env = process.env, cwd = process.cwd(), now = Da
   const started = safely(() => lookStarted(store, session, { now })) ?? { value: null, unread: true };
   if ((started.value && !started.value.project) || (!started.value && started.unread)) return stays(STARTED_NEXT);
   const noted = safely(() => noteLastEnding(store, session, { now }));
-  if (noted === 'held') return stays(GATE_NOTED);
+  if (noted === 'held') return stays(REQUEST_THERE);
   if (noted !== 'noted') {
     return { exitCode: 1, out: [], err: ['aidrian handoff end: the continuation store could not record the request to end'] };
   }

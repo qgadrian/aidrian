@@ -32,6 +32,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
+import { HANDOFF_OPTIONS } from './command-args.mjs';
 import { commandConfig } from './config.mjs';
 import { projectStore } from './handoff-continue.mjs';
 import { readFrom, stampChecked, verifyKept } from './handoff-markers.mjs';
@@ -58,7 +59,7 @@ export const commands = {
     usage: '(check | snapshot) BRIEF [--prior BRIEF] | continue BRIEF [--route ROUTE] | route [--route ROUTE] | verify COPY SHA256 | owner ID | end',
     about: 'snapshot the brief a refresh supersedes, check the new brief holds the sections a resume needs, carries its identifiers, and wraps its lines, then arm its continuation; route prints the continue route this host runs, and writes nothing; verify holds the copy a background continuation reads to the sha256 its first message names; owner names the background session that owns the work of a handoff chain now; end asks the last background hop of a chain, its work done, to end itself once this turn ends',
     async run(args) {
-      const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { prior: { type: 'string' }, route: { type: 'string' } } });
+      const { values, positionals } = parseArgs({ args, allowPositionals: true, options: HANDOFF_OPTIONS });
       const [action, brief, ...extra] = positionals;
       const usage = () => problem(usageLines('handoff', commands.handoff.usage, 'usage: ').join('\n'));
       if (action === 'verify') {

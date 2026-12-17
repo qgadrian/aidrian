@@ -735,49 +735,57 @@ export function noteEnding(store, session, { hostPid, own, shell, id, next = nul
 }
 
 // Records that `session`, the last hop of a chain, ends itself once its turn ends (`aidrian handoff end`), only when no
-// request of its own is there: the file is made by a link, which fails when one is, so a gate's request noted before it
-// always stands, and a gate's noted after it replaces it, since noteEnding renames over it. A request there that lapsed
-// (OWN_ENDING_WINDOW) is removed and the link tried once more. Returns 'noted', also when its own request from a run
-// before stands, 'held' when a gate's request stands or may, as one that cannot be read may, or null when the store is
-// refused or the disk refuses the write.
+// request of its own is there. The file is made by a link, which fails when one is, so a gate's request noted before it
+// always stands, and a gate's noted after it replaces it, since noteEnding renames over it. It never removes a request,
+// even one that lapsed (OWN_ENDING_WINDOW): a successor's gate may be writing a fresh one at that moment, and the
+// removal would erase it. A request there is left for the Stop hook, which takes whatever stands (takeEnding), and for
+// the sweep. Returns 'noted', also when its own request from a run before stands, 'held' when any other file is there,
+// or null when the store is refused or the disk refuses the write.
 export function noteLastEnding(store, session, { now = Date.now() } = {}) {
   const name = sessionFile('ending', session);
   const value = { shell: null, id: session, next: null, own: session, last: true, at: now };
   if (store.refused || !name || !isEnding(value)) return null;
   const file = path.join(store.dir, name);
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    const temporary = path.join(store.dir, `.${name}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`);
-    try {
-      mkdirSync(store.dir, { recursive: true, mode: 0o700 });
-      writeFileSync(temporary, `${JSON.stringify(value)}\n`, { flag: 'wx', mode: 0o600 });
-      linkSync(temporary, file);
-      return 'noted';
-    } catch (error) {
-      if (error.code !== 'EEXIST') return null;
-    } finally {
-      rmSync(temporary, { force: true });
-    }
-    const there = lookMarker(store, name, { now, field: 'at', window: OWN_ENDING_WINDOW, shape: isEnding });
-    // This command's own request, from a run before, stands as it is.
-    if (there.value?.last === true) return 'noted';
-    if (there.value || there.unread) return 'held';
-    remove(store, name);
+  const temporary = path.join(store.dir, `.${name}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`);
+  try {
+    mkdirSync(store.dir, { recursive: true, mode: 0o700 });
+    writeFileSync(temporary, `${JSON.stringify(value)}\n`, { flag: 'wx', mode: 0o600 });
+    linkSync(temporary, file);
+    return 'noted';
+  } catch (error) {
+    if (error.code !== 'EEXIST') return null;
+  } finally {
+    rmSync(temporary, { force: true });
   }
-  return 'held';
+  // Read only: this command's own request, from a run before, stands as it is.
+  return lookMarker(store, name, { now, field: 'at', window: OWN_ENDING_WINDOW, shape: isEnding }).value?.last === true ? 'noted' : 'held';
 }
 
 // Takes the request of `session` to end itself and deletes it, so it acts once: { shell, id, next, at } with `hostPid` or
-// `own`, and `last` for the last hop's (noteLastEnding), or null. One that names a host process holds ENDING_WINDOW, one that names the session's own id
-// OWN_ENDING_WINDOW. `at` is when the gate noted it, so the Stop hook can tell a later turn's stop
-// (lib/terminal-replace.mjs endAfterTurn). Never throws on a missing or refused store.
-export function takeEnding(store, session, { now = Date.now() } = {}) {
+// `own`, and `last` for the last hop's (noteLastEnding), or null. One that names a host process holds ENDING_WINDOW, one
+// that names the session's own id OWN_ENDING_WINDOW. `at` is when the gate noted it, so the Stop hook can tell a later
+// turn's stop (lib/terminal-replace.mjs endAfterTurn). Never throws on a missing or refused store.
+// It claims the file first, by a rename to a name of its own, and reads and deletes only what it claimed: a request a
+// gate writes after the claim lands under the request's name, which the claim left empty, and stays for the next stop,
+// and one written before it is the one claimed and acted on as the gate's. So no reader ever deletes a request it did
+// not read. `claimed` runs between the claim and the read, for a test to write there.
+export function takeEnding(store, session, { now = Date.now(), claimed = () => {} } = {}) {
   const name = sessionFile('ending', session);
-  const value = readMarker(store, name, { now, field: 'at', window: ENDING_WINDOW, shape: isEnding })
-    ?? readMarker(store, name, { now, field: 'at', window: OWN_ENDING_WINDOW, shape: (each) => isEnding(each) && each.host_pid === undefined });
+  if (store.refused || !name) return null;
+  const claim = `.${name}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
   try {
-    remove(store, name);
+    renameSync(path.join(store.dir, name), path.join(store.dir, claim));
   } catch {
-    // Left for the sweep; a read past its window finds nothing.
+    // None there, or a disk that refuses: nothing to act on.
+    return null;
+  }
+  claimed();
+  const value = readMarker(store, claim, { now, field: 'at', window: ENDING_WINDOW, shape: isEnding })
+    ?? readMarker(store, claim, { now, field: 'at', window: OWN_ENDING_WINDOW, shape: (each) => isEnding(each) && each.host_pid === undefined });
+  try {
+    remove(store, claim);
+  } catch {
+    // Left for the sweep, which removes a temporary file after a day.
   }
   if (!value) return null;
   const way = value.host_pid === undefined ? { own: value.own } : { hostPid: value.host_pid };

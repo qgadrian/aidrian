@@ -43,6 +43,7 @@ import { userInfo } from 'node:os';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
+import { handoffAction } from './command-args.mjs';
 import { FOLLOW_AGE, isPid, readOwnFile } from './handoff-markers.mjs';
 import { HOSTS } from './hosts/index.mjs';
 import { stateRoot } from './project.mjs';
@@ -270,11 +271,13 @@ export function ranLastHop(prompts, at) {
 // The line `aidrian handoff end` prints when it noted the request (lib/handoff-continue.mjs endOwnSession).
 export const END_LINE = 'end: once this turn ends';
 
-// Whether a command of `command` the lexer reads whole is `aidrian handoff end`.
+// Whether a command of `command` the lexer reads whole is `aidrian handoff end`, its action read as the command and the
+// agent gates hook read it (command-args.mjs handoffAction), so `aidrian handoff -- end` counts too. The command printed
+// END_LINE besides, which it does only for that action with no other word.
 function runsEnd(command) {
   return walkCommands(command, null).some(({ invocation }) => {
     const words = aidrianArgs(invocation);
-    return words?.length === 2 && words.every((token) => !token.dynamic) && words[0].text === 'handoff' && words[1].text === 'end';
+    return words?.[0]?.text === 'handoff' && words.every((token) => !token.dynamic) && handoffAction(words.slice(1)) === 'end';
   });
 }
 

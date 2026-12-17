@@ -2,7 +2,7 @@
 // for the GitHub MCP server a plugin installs.
 // docs/providers/adding-a-host.md lists the fields; docs/providers/claude-code.md says what was checked on this host.
 
-import { lstatSync, realpathSync } from 'node:fs';
+import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir, userInfo } from 'node:os';
 import path from 'node:path';
 
@@ -13,7 +13,7 @@ import { mergePermission } from './claude-code-merge.mjs';
 import { pushPermission } from './claude-code-push.mjs';
 import { attended, END_SIGNAL, hasClient, hostProcess, isWrappedHost, PROGRAM } from './claude-code-terminal.mjs';
 import modelPrices from './claude-code-prices.mjs';
-import { continuedIn, transcriptRoot } from './claude-code-continuation.mjs';
+import { continuedIn, transcriptFile, transcriptRoot } from './claude-code-continuation.mjs';
 import { transcriptLimit } from './claude-code-limit.mjs';
 import { resumeRefusal } from './claude-code-resume.mjs';
 import { accessProblem, cloneProblem, confineDomains, confineReads, forgetEnvFiles, limitContinueProblem, localBindingRisk, loopbackReach, nestedProtected, PLACEHOLDERS, PROTECTED_PATHS, sessionEnvFile, sessionNote, writeEnvFile } from './claude-code-sandbox.mjs';
@@ -114,6 +114,30 @@ const humanAnswer = (entry) => entry !== null && typeof entry === 'object' && en
 const humanPrompt = (entry) => entry !== null && typeof entry === 'object' && entry.type === 'user' && entry.isSidechain === false &&
   entry.isMeta !== true && entry.isCompactSummary !== true && entry.entrypoint === 'cli' && entry.origin?.kind === 'human' &&
   entry.turnOrigin === 'human' && Number.isInteger(entry.turnPosition?.promptIndex) && entry.turnPosition.promptIndex >= 2;
+
+// Whether a person typed a prompt into the background session `session` after its start, as its whole transcript shows
+// (humanPrompt): true or false, or null when the transcript cannot be found or read. The transcript is the one
+// continuedIn reads, in the project folder of `cwd`, the folder the session started in, else the only one of its name,
+// under the config folder `env` names. Only lines that name `human` are parsed. For `aidrian sessions prune`, which
+// stops no session a person typed into, whether or not a tool call after the prompt let the agent gate hook record it.
+function typedInto({ session, cwd, env, home }) {
+  const file = transcriptFile({ session, cwd, env, home });
+  if (!file) return null;
+  let text;
+  try {
+    text = readFileSync(file, 'utf8');
+  } catch {
+    return null;
+  }
+  return text.split('\n').some((line) => {
+    if (!line.includes('"human"')) return false;
+    try {
+      return humanPrompt(JSON.parse(line));
+    } catch {
+      return false;
+    }
+  });
+}
 
 // When a transcript entry was written, in epoch milliseconds, from its `timestamp`; NaN when it carries none it can read
 // (lib/terminal-replace.mjs typedSince).
@@ -503,12 +527,14 @@ export default {
     },
     // The background sessions the supervisor holds (hosts/claude-code-background.mjs): `list` and `held` each read the
     // plain `claude agents --json` once, which keeps a session whose turn ended until `claude stop` releases it (read on
-    // 2.1.331); `stopLine` is the project start's, and `stop` runs `claude stop` on a listed id, for `aidrian sessions
-    // prune`. docs/providers/claude-code.md#background-sessions.
+    // 2.1.331); `stopLine` is the project start's, `stop` runs `claude stop` on a listed id, and `typed` reads the
+    // session's transcript for a prompt a person typed (typedInto), both for `aidrian sessions prune`.
+    // docs/providers/claude-code.md#background-sessions.
     backgroundSessions: {
       list: ({ env, run }) => listBackground({ env, run }),
       held: ({ sessions, env, run }) => heldSessions({ sessions, env, run }),
       stop: ({ id, env, run }) => stopBackground({ id, env, run }),
+      typed: ({ session, cwd, env, home }) => typedInto({ session, cwd, env, home }),
       stopLine,
     },
     // How `aidrian project start` starts the session of one issue (lib/project-run-gate.mjs): Claude Code is `confined`,

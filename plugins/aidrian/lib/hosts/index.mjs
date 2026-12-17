@@ -370,6 +370,7 @@ const LATE = 'its adapter answered later than asked about its background session
 const FAILED = 'its adapter failed while it read its background sessions';
 const BAD_LIST = 'its adapter gave background sessions in a shape the harness cannot read';
 const BAD_HELD = 'its adapter answered which background sessions it holds in a shape the harness cannot read';
+const NO_TYPED = 'its adapter could not read whether a person typed into the session';
 
 // The host's call `member` of capabilities.backgroundSessions with `ask`: { answer }, or a wrapper's other shape.
 function askBackground(host, member, ask) {
@@ -430,6 +431,16 @@ export function backgroundList(host, ask) {
 export function backgroundStop(host, ask) {
   const read = askBackground(host, 'stop', ask);
   return 'answer' in read ? { stopped: read.answer === true } : read;
+}
+
+// Whether a person typed into the background session `ask.session`, as `host` reads it, `ask` being { session, cwd, env,
+// home }: { typed } with `typed` a boolean, or a wrapper's other shape, such as { problem } for a host whose adapter
+// declares no `typed`, or one that cannot tell, answering null, so a caller that stops a session stops none it cannot
+// clear.
+export function backgroundTyped(host, ask) {
+  const read = askBackground(host, 'typed', ask);
+  if (!('answer' in read)) return read;
+  return typeof read.answer === 'boolean' ? { typed: read.answer } : { problem: NO_TYPED };
 }
 
 // Which of `ask.sessions`, each { id, session } as a start record names it, `host` still holds: { held: [true | false

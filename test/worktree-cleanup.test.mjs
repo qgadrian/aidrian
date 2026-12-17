@@ -8,6 +8,7 @@ import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import test from 'node:test';
 
+import { alive } from '../plugins/aidrian/lib/project-confine.mjs';
 import { projectAt, stateDir } from '../plugins/aidrian/lib/project.mjs';
 import { sweepDrafts } from '../plugins/aidrian/lib/review/drafts.mjs';
 import { emptyState, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
@@ -533,15 +534,7 @@ test('a timed-out teardown is killed with its whole process group, its foregroun
   const result = await runTeardown(script, tmpdir(), { timeoutMs: 500 });
   const pids = Object.fromEntries([...result.output.matchAll(/^(bg|fg) (\d+)$/gmu)].map(([, name, pid]) => [name, Number(pid)]));
   assert.deepEqual(Object.keys(pids).sort(), ['bg', 'fg'], result.output);
-  const alive = (pid) => {
-    try {
-      process.kill(pid, 0);
-      return true;
-    } catch {
-      return false;
-    }
-  };
-  // A killed process is gone once its new parent reaps it, a moment after the kill.
+  // A killed process stops a moment after the kill; where no parent reaps it, it stays a zombie, which counts as stopped.
   for (let tries = 0; tries < 20 && (alive(pids.fg) || alive(pids.bg)); tries += 1) await new Promise((resolve) => setTimeout(resolve, 50));
   assert.deepEqual([alive(pids.fg), alive(pids.bg)], [false, false], 'no child outlives the timeout');
   assert.ok(Date.now() - started < 2000, `returned after ${Date.now() - started} ms`);

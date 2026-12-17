@@ -1445,8 +1445,10 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   with the target of the link that dangles. `end` asks this first, by the project and state folder the mark names,
   before it loads the config of the command's checkout, which may not load, so a run of the same name in the
   command's own project never stands in for it. The agent gate hook asks the same reads first (`endReleasesMissing`,
-  `lib/run-driver.mjs`), so that ledger, which may name another driver, never refuses this `end` as not the driver's;
-  any other `end` stays the driver's alone. A folder the walk then finds there after all is not missing, nor is
+  `lib/run-driver.mjs`), so that ledger, which may name another driver, never refuses this `end` as not the driver's,
+  but only for a call alone on its line, run as `aidrian` with no variable set or removed for it: a session id, state
+  folder, or `HOME` the line changes, or an earlier command on it, could make the command read another session's
+  ledger and end that run. Any other `end` stays the driver's alone. A folder the walk then finds there after all is not missing, nor is
   one behind a link that resolves once it is read. The release asks for the run's folder again first, and only then
   reads the copy of the mark it checked, which must be the one rewritten, the same file by device, inode, modification
   time, and content, or `end` refuses: a copy in another mark folder never stands in for it, and is never rewritten,

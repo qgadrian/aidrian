@@ -27,6 +27,24 @@ test('the hooked end of a marked run whose folder does not exist runs past a rea
   assert.match(hooked()?.reason ?? '', /`aidrian project end` is the driver's, and this session is not the driver/u);
   rmSync(path.join(otherState, 'runs', 'launch'), { recursive: true });
   assert.equal(hooked(), null, 'the release of the session\'s own mark');
+  assert.equal(hooked('/opt/plugin/bin/aidrian project end launch 2>/dev/null'), null, 'by any path, with a redirect');
+  // The release holds only for the environment the host gave the session: a variable set or removed for the command, or
+  // an earlier command on its line, could make it read another session or store, and end that one's readable run.
+  for (const command of [
+    'CLAUDE_CODE_SESSION_ID=abcd1234-0000-4000-8000-00000000d001 aidrian project end launch',
+    'env CLAUDE_CODE_SESSION_ID=x aidrian project end launch',
+    'X=1 aidrian project end launch',
+    'HOME=/tmp/elsewhere aidrian project end launch',
+    'env -u XDG_STATE_HOME aidrian project end launch',
+    'env -i aidrian project end launch',
+    'sudo aidrian project end launch',
+    'CLAUDE_CODE_SESSION_ID=x; aidrian project end launch',
+    'export CLAUDE_CODE_SESSION_ID=x; aidrian project end launch',
+    'export CLAUDE_CODE_SESSION_ID=x\naidrian project end launch',
+    '. ./session.env && aidrian project end launch',
+    'read CLAUDE_CODE_SESSION_ID <<< x; aidrian project end launch',
+    'node --env-file=session.env /opt/plugin/lib/cli.mjs project end launch',
+  ]) assert.match(hooked(command)?.reason ?? '', /`aidrian project end` is the driver's, and this session is not the driver/u, command);
   // Only `end`: every other subcommand stays the driver's.
   assert.match(hooked('aidrian project wait launch')?.reason ?? '', /is the driver's/u);
   // A session whose unattended mark names an issue is refused the end by the command, and the hook keeps the rule.

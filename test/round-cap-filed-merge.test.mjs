@@ -1,16 +1,22 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
 
 // Full autonomy's stand-in at the round cap (lib/review/round-cap-filed.mjs), read at merge: `aidrian pr auto-merge
 // --check` and the merge guard take the follow-up issue recorded for the capped head only while everything it rests on
 // holds again on the forge. round-cap-filed.test.mjs tests its writer.
 
+import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
+import { logPath } from '../plugins/aidrian/lib/dispatch-log.mjs';
 import { runAutoMerge } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
-import { ROUND_CAP_FILED } from '../plugins/aidrian/lib/review/round-cap-filed.mjs';
+import { projectAt } from '../plugins/aidrian/lib/project.mjs';
+import { filedStands, guardFiled, ROUND_CAP_FILED } from '../plugins/aidrian/lib/review/round-cap-filed.mjs';
+import { emptyState } from '../plugins/aidrian/lib/review/state.mjs';
 import { check as mergeCheck } from '../plugins/aidrian/lib/rules/github/merge-review.mjs';
 import { card, CHECKS, cliForge, HEAD, OLD, repo, TEAM, trailOf } from './merge-trust-fixture.mjs';
-import { capped, COMMENT, ENTRY, finding, IDS, ISSUE, OPEN, optIn, passedTrail, team, URL } from './round-cap-filed-fixture.mjs';
+import { BOT, capped, COMMENT, ENTRY, finding, IDS, ISSUE, OPEN, optIn, passedTrail, team, URL } from './round-cap-filed-fixture.mjs';
 
 // The gate over the fixture's forge, with the follow-up issue and the trail given; `unattended` whether no Human attends.
 function gate(t, project, r, { issue = ISSUE, trail = passedTrail(r), unattended = true, plain = false, text = r.text } = {}) {
@@ -58,6 +64,10 @@ test('the gate takes the recorded stand-in for the capped head under full autono
     const result = gate(t, on, r, over);
     assert.deepEqual(refused(result), [1, 'review', undefined], name);
     assert.match(result.result.why, pattern, name);
+    // An issue or comment that no longer stands is a stale filing: the refusal names the route to a new one. A filing
+    // the bot never passed is not: a new one would not stand either.
+    const stale = name !== 'no pass of the review bot';
+    assert.equal(result.result.why.includes(`file the open findings as one new follow-up issue, run \`aidrian pr file-findings 7 --issue <issue> --head ${HEAD}\``), stale, name);
   }
 });
 
@@ -125,4 +135,95 @@ test('the merge guard lets a merge that names the capped head run on the stand-i
   r.record(capped([...OPEN, finding('R2-3', 'high')], { entry: { ...ENTRY, findings: [...IDS, 'R2-3'] } }));
   optIn(r, true);
   assert.match(guard(r, named, guardForge(r)) ?? '', /cannot stand in for the Human at the round cap: finding R2-3 is marked security/u);
+});
+
+// filedStands in the test's process, over a record of the cap on HEAD with the stand-in recorded, both branches' review
+// bot set, and full autonomy on: `edit` changes the record, `over` the trail, the issue, the comment read, or `accepts`.
+const policies = { policy: { github: { reviewer: BOT } }, basePolicy: { github: { reviewer: BOT } } };
+const TRAIL = trailOf(JSON.stringify(team()), { body: '## Summary\n\nWhy.\n', comments: [card(), COMMENT] });
+function stands({ edit = () => {}, trail = TRAIL, issue = ISSUE, comment = () => null, accepts = null } = {}) {
+  const state = emptyState(7, 'acme/notes');
+  capped(OPEN, { entry: ENTRY })(state);
+  edit(state);
+  const reads = [];
+  const forge = {
+    issue: (name, n) => {
+      if (issue instanceof Error) throw issue;
+      return name === 'acme/notes' && n === 9 ? issue : null;
+    },
+    comment: (...args) => (reads.push(args), comment(...args)),
+  };
+  return { ...filedStands({ state, head: HEAD, autonomy: { on: true }, policies, trail, forge, repo: 'acme/notes', url: URL, pr: 7, host: 'github.com', accepts }), reads };
+}
+
+// A low fix_now finding a residual line of the body accepted, as the review step marks it on its pass's list.
+const ACCEPTED = { id: 'R1-5', title: 'Export button label is not translated', file: 'src/b.js', line: 3, severity: 'low', likelihood: 'routine', affects: 'operators', cost: 'bounded', disposition: 'fix_now', state: 'accepted', accepted_by: 'residual', pass: 'agent:ux' };
+const withAccepted = (state) => (state.passes['agent:ux'] = { head: HEAD, itemized: true, list: [{ ...ACCEPTED }], open: 0 });
+const NAMING = `## Summary\n\nWhy.\n\n## Accepted residuals\n\n- ${ACCEPTED.title}: accepted, out of scope here\n`;
+
+test('the stand-in never lets a low finding through once the residual line of the body that accepted it is gone', () => {
+  // The merge guard reads the body the review trail gives at the head.
+  assert.equal(stands({ edit: withAccepted, trail: { ...TRAIL, body: NAMING } }).problem, undefined);
+  const gone = stands({ edit: withAccepted });
+  assert.match(gone.problem ?? '', /the body at head abcdef1 no longer names finding R1-5/u);
+  assert.equal(gone.refile, undefined, 'a new filing would not let it through');
+  // `aidrian pr auto-merge` gives the body it reads at the head itself.
+  const read = [];
+  const accepts = (entry) => (read.push(entry.id), false);
+  assert.match(stands({ edit: withAccepted, trail: { ...TRAIL, body: NAMING }, accepts }).problem ?? '', /no longer names finding R1-5/u);
+  assert.deepEqual(read, ['R1-5']);
+});
+
+test('the stand-in`s comment past the review trail`s first page of comments is read by its id', () => {
+  // A full first page: the trail gives the bot's card and 99 others, not the stand-in's comment, and says it is not whole.
+  const others = Array.from({ length: 99 }, (_, i) => ({ ...COMMENT, id: 1000 + i, body: 'thanks' }));
+  const trail = { ...TRAIL, comments: [card(), ...others], commentsComplete: false };
+  const rest = { id: COMMENT.id, user: { login: 'adrian' }, body: COMMENT.body };
+  const found = stands({ trail, comment: (name, id) => (name === 'acme/notes' && id === COMMENT.id ? rest : null) });
+  assert.deepEqual(found.substitute, { kind: ROUND_CAP_FILED, head: HEAD, issue: 'acme/notes#9', findings: IDS });
+  assert.deepEqual(found.reads, [['acme/notes', 101, { host: 'github.com', pr: 7 }]], 'read once, held to the pull request');
+  assert.match(stands({ trail, comment: () => ({ ...rest, user: { login: 'mallory' } }) }).problem ?? '', /is not by the gh user/u);
+  assert.match(stands({ trail, comment: () => null }).problem ?? '', /the comment that names the stand-in is not on the pull request/u);
+  assert.deepEqual(stands().reads, [], 'a comment the trail holds is not read again');
+});
+
+test('a stale filing is one a new filing may replace: a closed or unlabelled issue, or a gone comment, never an unread issue or the bot', () => {
+  for (const [name, over] of [
+    ['a closed issue', { issue: { ...ISSUE, state: 'closed' } }],
+    ['an issue without the label', { issue: { ...ISSUE, labels: [] } }],
+    ['a deleted comment', { trail: { ...TRAIL, comments: [card()] } }],
+    ['an edited comment', { trail: { ...TRAIL, comments: [card(), { ...COMMENT, body: 'gone' }] } }],
+  ]) assert.equal(stands(over).refile, true, name);
+  assert.deepEqual([stands({ issue: new Error('HTTP 502') }).refile, stands({ trail: { ...TRAIL, comments: [COMMENT] } }).refile], [undefined, undefined]);
+});
+
+test('a stale filing names the route to a new one in the gate and the merge guard, and leaves the judge`s waiver its start window', (t) => {
+  const r = repo(t, team({ github: { ...CHECKS, autoMerge: TEAM, reviewer: BOT, unattendedWaiver: { allow: true } } }));
+  // Full autonomy and the unattended waiver both on on this machine.
+  writeFileSync(path.join(r.dir, '.aidrian.local.json'), JSON.stringify({ github: { autoMerge: 'on', unattendedWaiver: { enabled: true } }, autonomy: { full: { enabled: true } } }));
+  const on = projectAt(r.dir);
+  const route = `run \`aidrian pr file-findings 7 --issue <issue> --head ${HEAD}\` as its own command`;
+  const closed = { issue: { ...ISSUE, state: 'closed' } };
+  // The gate names it too: the first test's refusals.
+  const state = emptyState(7, 'acme/notes');
+  capped(OPEN, { entry: ENTRY })(state);
+  const filed = guardFiled({ project: on, state, pr: 7, head: HEAD, named: true, forge: () => guardForge(r, closed), startedAt: 0, now: () => 0 });
+  assert.ok(filed.route.includes(`one new open follow-up issue that names pull request #7 and every open finding's id (R2-1, R2-2), ${route}`), filed.route);
+  // The judge's waiver after a stale filing: every forge read takes 700 ms, so the filing's view, trail, and issue end
+  // past the 1.5 s start window; the waiver keeps the start the filing passed, and takes its view and trail.
+  const log = logPath(on, loadConfig(on).config);
+  mkdirSync(path.dirname(log), { recursive: true });
+  writeFileSync(log, `${JSON.stringify({ event: 'dispatch', ts: '2026-11-18T09:10:00.000Z', session_id: 'sess-judge', dispatcher: 'main', agent_id: 'judge-1', agent_type: 'aidrian:code-reviewer' })}\n`);
+  r.record((each) => {
+    capped(OPEN, { entry: ENTRY })(each);
+    // The findings of this machine's own reviewers, as a verdict waives only theirs.
+    each.planNote = { passes: { 'agent:code-reviewer': { stage: 'local' } } };
+    each.waivers = [{ head: HEAD, kind: 'round_cap', verdict: 'waive', reason: 'every open finding is a nit', judge: 'code-reviewer', judge_id: 'judge-1', session: 'sess-judge', at: '2026-11-18T09:15:00.000Z' }];
+  });
+  const clock = { now: 0 };
+  const calls = [];
+  const forge = Object.fromEntries(Object.entries(guardForge(r, closed)).map(([name, fn]) => [name, (...args) => (calls.push(name), clock.now += 700, fn(...args))]));
+  const reason = mergeCheck(`gh pr merge 7 --squash --match-head-commit ${HEAD}`, { cwd: r.dir, env: {}, input: {}, viewPr: () => null, waiverForge: () => forge, startedAt: 0, now: () => clock.now });
+  assert.equal(reason, null, 'the judge`s verdict stands');
+  assert.deepEqual(calls, ['change', 'reviewTrail', 'issue'], 'the waiver reads no view or trail of its own');
 });

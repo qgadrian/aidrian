@@ -62,7 +62,8 @@
 // Under full autonomy, a follow-up issue recorded with `aidrian pr file-findings` (lib/review/round-cap-filed.mjs
 // guardFiled) waives it for `round_limit` on the merge's own head too, before any judge's verdict is read: for a merge
 // that names that head, every open finding medium or lower at its peak and none a security finding, the review bot's
-// pass of exactly the head, and the issue and the stand-in's comment read again on the forge, in the same deadline. A
+// pass of exactly the head, no acceptance held against the body at the head, and the issue and the stand-in's comment
+// read again on the forge, in the same deadline and start check as the waiver, which takes its view and trail. A
 // project run's session writes a `substituted` row to the run's ledger once every other check passed (takeWaived).
 // A session no Human attends (its unattended mark, lib/unattended-mark.mjs, read by the host's session id) may not take
 // the record's word alone, which a project run's confined session can write: a merge the checks above let through, with
@@ -817,7 +818,10 @@ export function judgeMerge({ project, pr = null, head = null, target = null, rep
   const destination = hostGiven === true && hosts.length === 1 && repoName(repo) ? { host: hosts[0], repo: repoName(repo), number: pr } : null;
   // Full autonomy's stand-in at the round cap (review/round-cap-filed.mjs): the open findings filed as one follow-up
   // issue, recorded with `aidrian pr file-findings`, read again on the forge. Never for a merge from another project.
-  const filed = from || !capped ? { allow: false, route: '' } : guardFiled({ project, state, pr, head, named, repo, view, forge: waiverForge, startedAt, now, memo, destination, unattended });
+  // `shared`, this merge's own snapshot: the judge's waiver after it keeps the start check it passed, and takes the view
+  // and review trail it read (waiver.mjs startOpen), so a stand-in that no longer stands never spends the waiver's window.
+  const shared = {};
+  const filed = from || !capped ? { allow: false, route: '' } : guardFiled({ project, state, pr, head, named, repo, view, forge: waiverForge, startedAt, now, memo, destination, unattended, shared });
   if (filed.allow) {
     if (filed.take) {
       memo.take = () => {
@@ -827,7 +831,7 @@ export function judgeMerge({ project, pr = null, head = null, target = null, rep
     }
     return null;
   }
-  const waiver = from ? { allow: false, note: '', route: '' } : guardWaiver({ project, state, pr, head, named, repo, view, forge: waiverForge, startedAt, now, memo, destination, unattended });
+  const waiver = from ? { allow: false, note: '', route: '' } : guardWaiver({ project, state, pr, head, named, repo, view, forge: waiverForge, startedAt, now, memo, destination, unattended, shared });
   const question = `Merge pull request #${pr} at ${sha7} before its review is finished?`;
   // The remotes are read only for the delegation route, which only a capped review whose open findings are all low names.
   const repoArg = delegation.delegable ? repoArgFor(project, repo) : '';

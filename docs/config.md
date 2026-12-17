@@ -870,13 +870,18 @@ nothing, so the merge waits. A subagent never runs it ([Bash rules](hooks.md#bas
 
 `aidrian pr auto-merge --check` and the merge guard take the entry only for a merge that names its head, recorded at or
 after the review's outcome, and only after reading again on GitHub: full autonomy, the bot's pass of the head, the
-findings, the issue and its label, and the comment the entry names, by the gh user. A new head voids it: the review
-runs there. The gate's line says `with round-cap-filed in place of the Human's answer at the round cap`, and `--json`
+findings, the issue and its label, and the comment the entry names, by the gh user, read by its id when the review
+trail's first page of comments does not hold it. No acceptance on record holds the merge either, read against the body
+at the head: a low finding a residual line of the body accepted passes only while the body still names it. A new head
+voids it: the review runs there. The gate's line says `with round-cap-filed in place of the Human's answer at the round cap`, and `--json`
 gives it in `substitutes`. A project run's merge on it writes a `substituted` row to the run's ledger, under its
 lock, as a waived merge writes its `waived` row ([Unattended waiver](#unattended-waiver)); a row the merge guard cannot
 write, a full ledger included, refuses the merge.
 An entry that no longer stands, as when the issue was closed, never closes the judge's route: the gate and the merge
-guard then try a judge's verdict under the unattended waiver, as with no entry.
+guard then try a judge's verdict under the unattended waiver, as with no entry, and the merge guard's verdict keeps the
+start window and the reads the stand-in already took.
+An entry whose issue or comment no longer stands, such as a closed issue or a deleted comment, at a cap the floor may
+still decide, has the gate's refusal and the merge guard's denial name the route to a new filing, as with none.
 A run under `autopilot` asks the gate with `--check` at the cap before any judge, and a filing it records ends its
 review loop as a sign-off does, so the draft goes through the ready step and the `pr-auto-merge` skill.
 With none recorded at a cap the floor may decide, the gate's refusal under full autonomy names the route, file the

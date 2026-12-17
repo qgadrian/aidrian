@@ -823,7 +823,8 @@ that trail and reads it no second time.
 Every one of these calls shares one deadline for the whole command, counted from when the hook's process started:
 none begins once 4 seconds have gone, and each is stopped with SIGKILL after 1 second (3 for the view and the trail), or at the
 deadline if that comes first. The waiver starts reading only when at most 1.5 seconds have gone: it checks that once,
-before its first read, and its later reads are held to the deadline alone. The guard's own head lookup above is not
+before its first read, and its later reads are held to the deadline alone. Full autonomy's stand-in below shares that
+one check with it for a merge. The guard's own head lookup above is not
 held to 1.5 seconds, only to the deadline: once it has passed, the lookup is not made, and a merge that names no head
 is refused and told to name it.
 The hold's git reads, the checkout list included with `state.dir` set or unset, all run at the project root and share the deadline, each stopped after 1 second, and a read asked for once it has passed skips the hold.
@@ -843,14 +844,18 @@ attends, its host and repository too; every open finding of the head is `medium`
 security finding; and, read again on GitHub, full autonomy is on, the review bot passed exactly that head, the issue is
 an open issue of the pull request's repository, not a pull request, filed at or after the review stopped, labelled
 `aidrian-substitute`, and names the pull request and every open finding's id, and the comment the entry names is on the
-pull request by the gh user. Otherwise the denial says why it cannot stand. The guard reads it only when the record
+pull request by the gh user, read by its id when the review trail's first page of comments does not hold it. No
+acceptance on record may hold the merge either, read against the body the review trail gives at the head: a low finding
+a residual line accepted passes only while the body still names it. Otherwise the denial says why it cannot stand. The guard reads it only when the record
 holds an entry for the head and this machine's `autonomy.full` is not off, so with no entry or the switch off it makes
 no call it did not make before; with the switch unset it reads git first, as for the waiver. Its reads, the view, git's
-project folder, the review trail (the waiver's when it read one), and the issue, share the waiver's deadline above.
+project folder, the review trail (the waiver's when it read one), the issue, and the comment when the trail does not
+hold it, share the waiver's deadline above, and its one start check: a judge's verdict tried after a stand-in that no
+longer stands keeps the start the stand-in passed, and takes its view and review trail without reading them again.
 A project run's session writes a `substituted` row to the run's ledger once every other check of the merge passed, as a
-waived merge takes its budget; a row it cannot write refuses the merge. With no entry and `autonomy.full` on in this
-machine's local file, the denial at a cap whose findings qualify names the route: file the issue, run
-`aidrian pr file-findings <PR> --issue <issue> --head <sha>`, and merge naming that head.
+waived merge takes its budget; a row it cannot write refuses the merge. With no entry, or one whose issue or comment no
+longer stands, and `autonomy.full` on in this machine's local file, the denial at a cap whose findings qualify names the
+route: file the issue, run `aidrian pr file-findings <PR> --issue <issue> --head <sha>`, and merge naming that head.
 
 A session no Human attends, one whose [unattended mark](handoff.md#the-background-route) the hook reads by the host's own
 session id, a pending or unreadable mark included, such as a project run's issue session, may not take the record's word

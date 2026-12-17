@@ -45,8 +45,8 @@ A thin adapter for `aidrian worktree cleanup`. Never remove a worktree or a bran
 Execute sorts the worktrees again before it removes anything, and checks each again after its teardown,
 so a row that changed since the plan is judged as it is now.
 A row whose HEAD moves, or whose clean tree gains changes or ignored files, while execute runs is refused, and its worktree and branch stay.
-A row whose teardown added an untracked or ignored file, even in a folder that already held some, is refused even with `--force`;
-only an ignored file inside a `disposable` folder is exempt.
+A row whose teardown added or staged a file, even in a folder that already held some, is refused even with `--force`;
+only an ignored file inside a `disposable` folder is exempt. A row whose files git could not list around its teardown is refused too.
 A confirmed row with uncommitted changes, or a detached HEAD with commits on no branch, is refused without `--force`.
 The main checkout, the current worktree, and locked worktrees are never touched.
 When `aidrian` is not on your PATH, run it from the folder that holds the `aidrian-knowledge` the start hook names.

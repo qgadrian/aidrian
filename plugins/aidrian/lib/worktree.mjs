@@ -34,6 +34,8 @@ export const TEARDOWN_TIMEOUT_MS = 60_000;
 const TEARDOWN_OUTPUT_KEPT = 64 * 1024;
 // How long a teardown's output may still arrive after its shell exited, before its result stops waiting for it.
 const TEARDOWN_DRAIN_MS = 100;
+// The signals that cancel a cleanup from its terminal or its parent; each kills a running teardown's group first.
+const CANCEL_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'];
 const GH_PR_LIMIT = 400;
 // A confirm reason names at most this many ignored files; the row's `ignored` lists them all.
 const IGNORED_SHOWN = 10;
@@ -110,27 +112,46 @@ const tail = (text) => text.trim().split('\n').slice(-OUTPUT_TAIL_LINES).join('\
 // group with SIGKILL, which no process in it can trap or ignore, so the shell, the command it waits on, and any child it
 // sent to the background all stop, and cleanup always goes on. Only a process that left the group, as `setsid` does,
 // outlives the kill, and once the shell exits its result waits at most TEARDOWN_DRAIN_MS more for output, so such a
-// process, holding the pipes open, never turns a shell's exit into a timeout. Resolves { exit, timed_out, output }: `exit`
-// is the shell's exit status, null when the command did not end on its own or never started, `output` the end of its
-// stdout and stderr, and of the error that kept it from starting. It never rejects.
-export function runTeardown(command, dir, { timeoutMs = TEARDOWN_TIMEOUT_MS, spawn: start = spawn, kill = process.kill } = {}) {
+// process, holding the pipes open, never turns a shell's exit into a timeout. Its own group keeps a terminal's Ctrl-C from
+// reaching it, so while it runs, SIGINT, SIGTERM, or SIGHUP to this process, `signals`, kills that group the same way;
+// with no other handler for that signal, it is then raised again, and ends this process as it would have.
+// Resolves { exit, timed_out, output }: `exit` is the shell's exit status, null when the command did not end on its own
+// or never started, `output` the end of its stdout and stderr, and of the error that kept it from starting. It never rejects.
+export function runTeardown(command, dir, { timeoutMs = TEARDOWN_TIMEOUT_MS, spawn: start = spawn, kill = process.kill, signals = process } = {}) {
   return new Promise((resolve) => {
     let output = '';
     let timedOut = false;
     let timer = null;
     let drain = null;
+    let child;
+    const stopGroup = () => {
+      try {
+        kill(-child.pid, 'SIGKILL');
+      } catch {
+        // The group is already gone.
+      }
+    };
+    const release = () => {
+      for (const signal of CANCEL_SIGNALS) signals.off(signal, cancel);
+    };
+    function cancel(signal) {
+      stopGroup();
+      release();
+      if (signals.listenerCount(signal) === 0) kill(signals.pid, signal);
+    }
     const done = (exit, error) => {
       clearTimeout(timer);
       clearTimeout(drain);
+      release();
       resolve({ exit, timed_out: timedOut, output: tail(`${output}${error ? error.message : ''}`) });
     };
-    let child;
     try {
       child = start('sh', ['-c', command], { cwd: dir, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
     } catch (error) {
       // Node throws before it starts anything on an argument it refuses, such as one with a NUL in it.
       return done(null, error);
     }
+    for (const signal of CANCEL_SIGNALS) signals.on(signal, cancel);
     const keep = (chunk) => {
       output = `${output}${chunk}`.slice(-TEARDOWN_OUTPUT_KEPT);
     };
@@ -152,11 +173,7 @@ export function runTeardown(command, dir, { timeoutMs = TEARDOWN_TIMEOUT_MS, spa
     });
     timer = setTimeout(() => {
       timedOut = true;
-      try {
-        kill(-child.pid, 'SIGKILL');
-      } catch {
-        // The group is already gone.
-      }
+      stopGroup();
       // A process outside the group may still hold the pipes open; the result does not wait for it.
       child.stdout.destroy();
       child.stderr.destroy();
@@ -431,8 +448,9 @@ function treeState(dir, folders) {
   return { changes: lines.length - all.length, ignored: all.filter((entry) => !inDisposable(entry)), disposable: all.filter(inDisposable) };
 }
 
-// Every untracked file in `dir`, and every git-ignored file outside the `folders` (config.json `git.worktrees.disposable`),
-// one path each, or null when git status fails: what a teardown must not add. Unlike treeState, which may list a whole
+// Every path git status lists in `dir`, tracked changes, untracked files, and git-ignored files outside the `folders`
+// (config.json `git.worktrees.disposable`), as a Map of path to its status record (see records), or null when git status
+// fails: what a teardown must not add or change, staged or not. Unlike treeState, which may list a whole
 // folder as `?? exports/` or `!! cache/`, it lists each file in it, so a file added inside a folder git already listed
 // is still new. The disposable exemption covers only git-ignored files, as for classify: an untracked file in `build/`
 // counts. Those folders are left out by pathspec, so git lists none of the files in a large `node_modules/`.
@@ -441,18 +459,20 @@ function filesIn(dir, folders) {
   const untracked = git(dir, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignored=no']);
   const ignored = git(dir, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignored=traditional', '--', '.', ...folders.map(glob)]);
   if (untracked.status !== 0 || ignored.status !== 0) return null;
-  return [...entries(untracked.stdout, '??'), ...entries(ignored.stdout, '!!')];
+  return new Map([...records(untracked.stdout), ...records(ignored.stdout)]);
 }
 
-// The paths of `git status --porcelain=v1 -z` output whose status is `code`. A rename or copy entry carries its old
-// path as one more field, which is skipped.
-function entries(stdout, code) {
+// Each entry of `git status --porcelain=v1 -z` output as [path, record]: the record is its two status letters, such as
+// `??`, `!!`, `A `, or ` M`, and for a rename or copy the old path, which git gives as one more field.
+function records(stdout) {
   const fields = stdout.split('\0');
   const out = [];
   for (let index = 0; index < fields.length; index += 1) {
     const field = fields[index];
-    if (field.slice(0, 2) === code) out.push(field.slice(3));
-    if (/^[RC]|^.[RC]/u.test(field)) index += 1;
+    if (!field) continue;
+    const moved = /^[RC]|^.[RC]/u.test(field);
+    out.push([field.slice(3), moved ? `${field.slice(0, 2)} ${fields[index + 1]}` : field.slice(0, 2)]);
+    if (moved) index += 1;
   }
   return out;
 }
@@ -524,9 +544,10 @@ function readDecisions(raw) {
 // Each row about to go first runs the plan's `teardown` in its folder (runTeardown, or the `teardown` runner a test
 // passes), and its result rides on the row as `teardown`. One that fails or times out refuses the row, worktree and branch
 // kept; with `force` the row is removed anyway and its `teardown_error` says the teardown failed. No teardown runs nothing.
-// After a teardown the row is checked again, as above, and, forced or not, against its untracked and ignored files from
-// just before the teardown: a file the teardown or another session wrote meanwhile, such as a git-ignored `.env`, refuses
-// the row instead of going with the worktree, since a delete decision and `force` covered only the inspected worktree.
+// After a teardown the row is checked again, as above, and, forced or not, against every path git status listed just
+// before the teardown: a file the teardown or another session wrote or staged meanwhile, such as a git-ignored `.env`,
+// refuses the row instead of going with the worktree, since a delete decision and `force` covered only the inspected
+// worktree. A row whose files git cannot list just before the teardown is refused without running it.
 // The run is async only for the teardown, so its timeout can kill the teardown's whole process group.
 // Without `only`, it then removes the drafts of every merged or closed pull request from the state folder's `tmp/`
 // (review/drafts.mjs), reported in `drafts`; an open pull request's, or one whose state cannot be read, are kept.
@@ -541,9 +562,10 @@ export async function executeCleanup({ minAgeSec = DAY_SEC, only = null, force =
     const changed = changedSinceInspected(row, forced, plan.disposable);
     if (changed) return out.refused.push({ path: row.path, reason: `changed after it was inspected: ${changed}; kept with its branch, run cleanup again` });
     const before = plan.teardown ? filesIn(row.path, plan.disposable) : null;
+    if (plan.teardown && before === null) return out.refused.push({ path: row.path, reason: 'could not list its files before its teardown: git status failed; kept with its branch, run cleanup again' });
     const { torn, problem } = await tearDown(plan.teardown, row.path, teardown);
     if (problem && !force) return out.refused.push({ path: row.path, reason: `its teardown ${problem}; kept with its branch. Fix what stops it, or remove with --force`, ...torn });
-    const changedByTeardown = before ? changedSinceInspected(row, forced, plan.disposable) ?? filesAdded(before, filesIn(row.path, plan.disposable)) : null;
+    const changedByTeardown = plan.teardown ? changedSinceInspected(row, forced, plan.disposable) ?? filesChanged(before, filesIn(row.path, plan.disposable)) : null;
     if (changedByTeardown) return out.refused.push({ path: row.path, reason: `changed while its teardown ran: ${changedByTeardown}; kept with its branch, run cleanup again`, ...torn });
     const removed = git(main, ['worktree', 'remove', ...(forced ? ['--force'] : []), row.path]);
     if (removed.status !== 0) return out.failed.push({ path: row.path, error: failure(removed), ...torn });
@@ -587,14 +609,17 @@ function changedSinceInspected(row, forced, disposable) {
   return added.length ? `git-ignored files appeared: ${added.slice(0, IGNORED_SHOWN).join(', ')}` : null;
 }
 
-// The files that `after` lists and `before` did not, both filesIn results, or null. A forced removal was decided on the
-// worktree as inspected, so a file a teardown wrote, such as a `.env` or an export, is never deleted with it, even in a
-// folder that already held files. A git status that failed either time counts as a change.
-function filesAdded(before, after) {
+// What `after` lists that `before` did not, both filesIn results, or null: the paths that appeared, and those whose status
+// record changed, as a file staged in the meantime. A forced removal was decided on the worktree as inspected, so a file a
+// teardown wrote or staged, such as a `.env` or an export, is never deleted with it, even in a folder that already held
+// files. A git status that failed either time counts as a change.
+function filesChanged(before, after) {
   if (before === null || after === null) return 'git status failed';
-  const known = new Set(before);
-  const added = after.filter((file) => !known.has(file));
-  return added.length ? `files appeared: ${added.slice(0, IGNORED_SHOWN).join(', ')}` : null;
+  const added = [...after.keys()].filter((file) => !before.has(file));
+  const changed = [...after].filter(([file, record]) => before.has(file) && before.get(file) !== record).map(([file]) => file);
+  const shown = (label, files) => (files.length ? [`${label}: ${files.slice(0, IGNORED_SHOWN).join(', ')}`] : []);
+  const found = [...shown('files appeared', added), ...shown('files changed', changed)];
+  return found.length ? found.join('; ') : null;
 }
 
 // `file` with its symlinks resolved, or as given when it does not exist.

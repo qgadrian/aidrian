@@ -572,12 +572,15 @@ minutes ago lands in `auto` when its merged pull request's head is clean; the wo
 Before execute removes a worktree, it runs config.json `git.worktrees.teardown` in it, such as a command that stops a
 preview server the worktree started, so no process outlives its folder; the plan's `teardown` names the command.
 The teardown runs in its own process group. After 60 seconds execute kills that whole group with SIGKILL, which no process
-in it can trap: the shell, the command it waits on, and anything it started in the background. Only a process that left
+in it can trap: the shell, the command it waits on, and anything it started in the background.
+Interrupting execute, with Ctrl-C, SIGTERM, or SIGHUP, kills that group the same way, then ends execute as the signal would. Only a process that left
 the group, as `setsid` does, outlives the kill; once the shell exits, its exit status stands, even while such a process
 still holds its output open. Execute reports the exit and the end of the output as the row's `teardown`.
-After a teardown, execute checks the worktree again before it removes it, file by file: an untracked or git-ignored file
-that appeared meanwhile, such as a `.env` the teardown or another session wrote, keeps the worktree and its branch, in
-`refused` with the teardown result, even inside a folder that already held untracked or ignored files.
+After a teardown, execute checks the worktree again before it removes it, file by file, against what git status listed
+just before it: an untracked or git-ignored file that appeared meanwhile, such as a `.env` the teardown or another session
+wrote, or a file staged meanwhile, keeps the worktree and its branch, in `refused` with the teardown result, even inside
+a folder that already held untracked or ignored files. A worktree whose files git cannot list, before the teardown or
+after it, is kept the same way, and one it cannot list before runs no teardown.
 The one exception is a git-ignored file inside a `git.worktrees.disposable` folder; an untracked file there still counts.
 That holds with `--force` too, since the delete decision covered the worktree as it was inspected.
 A teardown that exits non-zero, times out, or cannot start keeps the worktree and its branch, in `refused` with the reason;

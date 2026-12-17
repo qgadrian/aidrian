@@ -391,6 +391,52 @@ test('a file a teardown adds inside a folder git already listed whole keeps the 
   assert.deepEqual([result.refused, result.removed.map((row) => row.path)], [[], [dirs.dirty]]);
 });
 
+test('a forced removal keeps a worktree whose teardown staged a new file or restaged one, and the files', async (t) => {
+  const { repo, git, dirs, heads } = fixture(t);
+  writeFileSync(path.join(repo, '.aidrian/config.json'), JSON.stringify({ version: 1, git: { worktrees: { teardown: 'make stop' } } }));
+  const stopped = { exit: 0, timed_out: false, output: '' };
+  const run = (file) => executeCleanup({ only: dirs.dirty, decisions: { [dirs.dirty]: 'delete' }, force: true }, {
+    cwd: repo, heads, now: LATER, teardown: (command, dir) => {
+      writeFileSync(path.join(dir, file), 'staged\n');
+      git(dir, 'add', file);
+      return stopped;
+    },
+  });
+  // A new file the teardown staged is `A `, not `??`; `wip.txt` was `??` before its teardown staged it.
+  for (const [file, reason] of [['staged.txt', 'files appeared: staged.txt'], ['wip.txt', 'files changed: wip.txt']]) {
+    const result = await run(file);
+    assert.deepEqual([result.removed, result.refused], [[], [{ path: dirs.dirty, reason: `changed while its teardown ran: ${reason}; kept with its branch, run cleanup again`, teardown: stopped }]], file);
+    assert.equal(existsSync(path.join(dirs.dirty, file)), true, `${file} stays`);
+  }
+  assert.equal(git(repo, 'branch', '--list', '--format=%(refname:short)', 'feat/dirty'), 'feat/dirty', 'the branch stays');
+});
+
+test('a worktree whose files cannot be listed before or after its teardown is kept; one unlisted before runs no teardown', async (t) => {
+  const { repo, git, dirs, heads } = fixture(t);
+  writeFileSync(path.join(repo, '.aidrian/config.json'), JSON.stringify({ version: 1, git: { worktrees: { teardown: 'make stop' } } }));
+  const index = path.join(repo, '.git/worktrees/dirty/index');
+  const stopped = { exit: 0, timed_out: false, output: '' };
+  const calls = [];
+  const options = { only: dirs.dirty, decisions: { [dirs.dirty]: 'delete' }, force: true };
+  // A forced row skips the clean-tree recheck, so git status fails first in the snapshot taken before the teardown.
+  writeFileSync(index, 'not an index');
+  const before = await executeCleanup(options, { cwd: repo, heads, now: LATER, teardown: (command, dir) => calls.push(dir) && stopped });
+  assert.deepEqual([before.removed, before.refused, calls], [[], [{ path: dirs.dirty, reason: 'could not list its files before its teardown: git status failed; kept with its branch, run cleanup again' }], []]);
+  assert.equal(existsSync(path.join(dirs.dirty, 'wip.txt')), true, 'its work stays');
+
+  rmSync(index);
+  git(dirs.dirty, 'reset', '-q');
+  const after = await executeCleanup(options, {
+    cwd: repo, heads, now: LATER, teardown: () => {
+      writeFileSync(index, 'not an index');
+      return stopped;
+    },
+  });
+  assert.deepEqual([after.removed, after.refused], [[], [{ path: dirs.dirty, reason: 'changed while its teardown ran: git status failed; kept with its branch, run cleanup again', teardown: stopped }]]);
+  assert.equal(existsSync(path.join(dirs.dirty, 'wip.txt')), true, 'its work stays');
+  assert.equal(git(repo, 'branch', '--list', '--format=%(refname:short)', 'feat/dirty'), 'feat/dirty', 'the branch stays');
+});
+
 test('a teardown that throws as it starts fails its own row, and the cleanup goes on to the next', async (t) => {
   const { repo, dirs, heads } = fixture(t);
   writeFileSync(path.join(repo, '.aidrian/config.json'), JSON.stringify({ version: 1, git: { worktrees: { teardown: 'make stop' } } }));
@@ -484,6 +530,49 @@ test('a teardown whose shell exits while an escaped process holds its pipes repo
   assert.deepEqual([children[0].stdout.destroyed, children[0].stderr.destroyed], [true, true], 'the result no longer waits on the pipes');
   const failed = await runTeardown('make stop', '/w/a', { timeoutMs: 5000, spawn: fakeSpawn(seen, { code: 4, escaped: true }), kill: () => {} });
   assert.deepEqual([failed.exit, failed.timed_out], [4, false]);
+});
+
+test('interrupting cleanup kills the running teardown`s process group, then lets the signal end the command as before', async () => {
+  const CANCEL = ['SIGINT', 'SIGTERM', 'SIGHUP'];
+  // A stand-in for `process`: no real signal reaches the test runner.
+  const signals = () => Object.assign(new EventEmitter(), { pid: 999 });
+  const handlers = (emitter) => CANCEL.map((signal) => emitter.listenerCount(signal));
+  for (const signal of CANCEL) {
+    const seen = [];
+    const kills = [];
+    const children = [];
+    const emitter = signals();
+    // The killed shell exits, by signal, a moment after its group is killed.
+    const kill = (pid, name) => {
+      kills.push([pid, name]);
+      if (pid === -4242) setImmediate(() => children[0].emit('exit', null, name));
+    };
+    const running = runTeardown('sleep 100', '/w/a', { timeoutMs: 5000, spawn: fakeSpawn(seen, { children }), kill, signals: emitter });
+    assert.deepEqual(handlers(emitter), [1, 1, 1], 'it listens while the teardown runs');
+    emitter.emit(signal, signal);
+    assert.deepEqual(kills, [[-4242, 'SIGKILL'], [999, signal]], `${signal}: the group dies, then the signal is raised again with no handler left`);
+    assert.deepEqual(handlers(emitter), [0, 0, 0], `${signal}: its handlers are gone before the signal is raised again`);
+    assert.deepEqual(await running, { exit: null, timed_out: false, output: '' });
+  }
+
+  // A handler the command had already set keeps the signal: the teardown's group still dies, and nothing is raised again.
+  const kills = [];
+  const children = [];
+  const emitter = signals();
+  emitter.on('SIGINT', () => {});
+  const kill = (pid, name) => {
+    kills.push([pid, name]);
+    if (pid === -4242) setImmediate(() => children[0].emit('exit', null, name));
+  };
+  const running = runTeardown('sleep 100', '/w/a', { timeoutMs: 5000, spawn: fakeSpawn([], { children }), kill, signals: emitter });
+  emitter.emit('SIGINT', 'SIGINT');
+  assert.deepEqual([kills, handlers(emitter)], [[[-4242, 'SIGKILL']], [1, 0, 0]]);
+  await running;
+
+  // A teardown that ends on its own leaves no handler behind.
+  const ended = signals();
+  await runTeardown('make stop', '/w/a', { spawn: fakeSpawn([], { code: 0 }), kill: () => {}, signals: ended });
+  assert.deepEqual(handlers(ended), [0, 0, 0]);
 });
 
 test('a commit or a change that lands after the rows were sorted keeps the worktree and its branch', async (t) => {

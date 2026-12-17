@@ -1378,6 +1378,83 @@ Read on 2026-11-25 from the [permission modes](https://code.claude.com/docs/en/p
 from `aidrian session snapshot`. It installs beside the plugin, `claude plugin install aidrian-mod@aidrian-harness`.
 [Claude mod](../claude-mod.md) has what it shows, its settings, the status line fallback, and its limits.
 
+## TypeScript language server
+
+`aidrian-typescript-lsp` is an optional plugin of this marketplace, for Claude Code alone: the TypeScript and
+JavaScript language server of `typescript-lsp@claude-plugins-official`, with the same command, arguments, and file
+types, and tsserver's V8 old-generation heap capped at 3072 MB.
+The official plugin passes no `initializationOptions`, so tsserver runs under Node's default heap, about 4.3 GB on
+Node 24, for the whole life of the session; a session that lives for hours and opens files in many task worktrees
+holds about that much, each, and two such sessions pushed a machine into 11 GB of swap.
+
+Its `lspServers` entry adds what the official one leaves out, each field in Claude Code's
+[`lspServers` reference](https://code.claude.com/docs/en/plugins/manifest-reference#lspservers), and passes
+`claude plugin validate` on 2.1.351:
+
+- `initializationOptions.maxTsServerMemory: 3072`: typescript-language-server starts tsserver with
+  `--max-old-space-size=3072`, which limits V8's old-generation heap, not the process: other heap spaces and native
+  memory come on top, so tsserver's RSS can pass 3 GB somewhat.
+  A tsserver whose heap reaches it aborts, killed by `SIGABRT`.
+  typescript-language-server 6.0.1 and later then stops too, and Claude Code starts it again, empty; earlier versions
+  stop only on an exit code, so the server stays up with no tsserver, and no diagnostics, until Claude Code's reload-plugins command or a new session.
+  Either way the memory is freed. 3072 MB is a guess: measure tsserver's RSS for one full program of a large project,
+  `ps -o pid=,rss=,ucomm= -p <pid>`, and lower or raise it from there.
+- `initializationOptions.tsserver.useSyntaxServer: "never"`: one tsserver a session, not a second one for syntax.
+- `restartOnCrash: true` and `maxRestarts: 10`: Claude Code's default is three restarts, and a session of a day may
+  reach the cap more often than that.
+
+Verified: the manifest by `claude plugin validate` on Claude Code 2.1.351, and the cap, the single tsserver, and the
+stop on an abort from typescript-language-server's source, 4.2.0 and the 6.0.1 changelog. A tsserver at the cap and
+its restart have not been seen live.
+
+Install it in three steps:
+
+1. Install the server it runs. typescript-language-server 6.x requires Node.js 22.22.2 or newer
+   ([its 6.0.0 changelog](https://github.com/typescript-language-server/typescript-language-server/blob/master/CHANGELOG.md#600-2026-08-20)),
+   and 6.0.1 or later restarts cleanly after tsserver reaches the cap:
+
+   ```sh
+   npm install -g typescript-language-server@latest typescript
+   ```
+
+2. Turn the official plugin off, with this entry, where the capped one will be on: for the whole machine in
+   `~/.claude/settings.json`, or for one repository in its `.claude/settings.local.json`.
+   A marketplace plugin with no entry at any scope stays off
+   ([Claude Code](https://code.claude.com/docs/en/settings-reference#enabledplugins)).
+   When the organization's [managed settings](#managed-settings) turn it on, no local setting overrides them.
+   A repository whose `.claude/settings.json` turns it on overrides the user-wide `false`, so there also set it `false`
+   in that repository's `.claude/settings.local.json`.
+
+   ```json
+   { "enabledPlugins": { "typescript-lsp@claude-plugins-official": false } }
+   ```
+
+3. Install the capped plugin at the same scope: the first command for the whole machine, the second, run in that
+   repository, for it alone ([install scopes](https://code.claude.com/docs/en/plugins/install#choose-an-install-scope)).
+   A user-scope install with the official plugin off in one repository leaves both on in every other.
+
+   ```sh
+   claude plugin install aidrian-typescript-lsp@aidrian-harness
+   claude plugin install aidrian-typescript-lsp@aidrian-harness --scope local
+   ```
+
+Keep only one TypeScript server on: when two enabled servers claim one file extension, only the first registered
+serves those files ([Claude Code](https://code.claude.com/docs/en/plugins/components#lsp-servers)), so with both on
+the capped one may never run.
+
+When `typescript-language-server` is not on `PATH`, the server does not start and nothing else changes: the `/plugin`
+Errors tab shows `Executable not found in $PATH: "typescript-language-server"`, and Claude Code tries again the next
+time a session edits a TypeScript file. Install it with the first step.
+
+It is a plugin of its own, not part of `aidrian`, because a plugin's language server runs outside the sandbox of a
+[project start](#project-start), and typescript-language-server runs the workspace's own
+`node_modules/typescript`, which a sandboxed session can write. As any other plugin, while it is enabled or installed
+a project start halts, until it is set `false` in the user's settings or the team names it in
+`projectRun.outsideSandbox`.
+
+Codex has no language server setting, so nothing applies there. OpenCode runs its own TypeScript server; its
+[`lsp` config](https://opencode.ai/docs/lsp/) takes `initialization` options for it.
+
 ## Limits
 
 Claude Code enforces each agent's tool limits.

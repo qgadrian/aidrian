@@ -67,6 +67,21 @@ pull requests, a pane, and notifications. It needs the `aidrian` plugin:
 claude plugin install aidrian-mod@aidrian-harness
 ```
 
+Optional: the [TypeScript language server](docs/providers/claude-code.md#typescript-language-server), the official
+one with tsserver's V8 old-generation heap capped at 3072 MB; its RSS can pass that somewhat.
+It runs `typescript-language-server` from `PATH`, 6.0.1 or later to restart cleanly after tsserver hits the cap, and
+6.x needs Node.js 22.22.2 or newer, so install that first. Then turn `typescript-lsp@claude-plugins-official` off,
+since only the first registered TypeScript server serves `.ts` files, and install the capped one at the same scope:
+off in `~/.claude/settings.json` with the install below, or off in one repository's `.claude/settings.local.json`
+with `--scope local` added, run in that repository.
+A repository whose `.claude/settings.json` turns the official plugin on overrides the user-wide `false`,
+so in such a repository also set `"typescript-lsp@claude-plugins-official": false` in its `.claude/settings.local.json`.
+
+```sh
+npm install -g typescript-language-server@latest typescript
+claude plugin install aidrian-typescript-lsp@aidrian-harness
+```
+
 ### Codex
 
 Run these in a terminal:

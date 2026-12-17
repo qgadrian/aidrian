@@ -48,6 +48,8 @@ plugins/aidrian-claude-mod/         the optional Claude mod, aidrian-mod, for Cl
 ├── hooks/                          register.ts, the alerts, and pane.tsx, the band and the /aidrian-mod pane
 ├── lib/                            what they draw from the snapshot, and the one resolver that starts its processes
 └── sounds/, tests/                 the alert sounds, and the tests claude plugin test runs
+plugins/aidrian-typescript-lsp/     the optional TypeScript language server, tsserver capped, for Claude Code alone
+└── .claude-plugin/plugin.json      its manifest, lspServers entry, and version (docs/providers/claude-code.md#typescript-language-server)
 scripts/build.mjs                   generates the flat agents/ and codex/agents from agents-src/ and providers/,
                                     and opencode/routes.generated.json from hooks/hooks.json
 scripts/version.mjs                 checks a branch keeps each plugin's version, and raises and tags each on release

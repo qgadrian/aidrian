@@ -415,6 +415,7 @@ test('the PLUGINS table keeps aidrian on v* tags and its five files, and the tag
   assert.deepEqual(PLUGINS.map(({ name, dir, prefix }) => [name, dir, prefix]), [
     ['aidrian', 'plugins/aidrian', 'v'],
     ['aidrian-mod', 'plugins/aidrian-claude-mod', 'aidrian-mod-v'],
+    ['aidrian-typescript-lsp', 'plugins/aidrian-typescript-lsp', 'aidrian-typescript-lsp-v'],
   ]);
   assert.deepEqual(PLUGINS[0].files.map(([file]) => file), ['plugins/aidrian/.claude-plugin/plugin.json', 'plugins/aidrian/plugin.json', 'plugins/aidrian/package.json', 'package.json', 'package-lock.json']);
   const { dir, git, commit } = withClaudeMod(t);
@@ -465,8 +466,9 @@ test('a marketplace entry counts for the plugin its name matches, and a versione
   const { dir } = withClaudeMod(t);
   const file = path.join(dir, '.claude-plugin/marketplace.json');
   const market = JSON.parse(readFileSync(file, 'utf8'));
-  // The marketplace lists the Claude mod after aidrian, with no version of its own; give its entry one.
-  assert.deepEqual(market.plugins.map(({ name }) => name), ['aidrian', 'aidrian-mod']);
+  // The marketplace lists the Claude mod after aidrian, then the TypeScript server, with no version of their own; give
+  // the mod's entry one.
+  assert.deepEqual(market.plugins.map(({ name }) => name), ['aidrian', 'aidrian-mod', 'aidrian-typescript-lsp']);
   market.plugins[1].version = '0.1.0';
   writeFileSync(file, `${JSON.stringify(market, null, 2)}\n`);
   assert.deepEqual(versionLocations(dir, PLUGINS[1]).map(({ where }) => where), [`${CLAUDE_MOD}: version`, '.claude-plugin/marketplace.json: plugins.1.version']);
@@ -475,7 +477,7 @@ test('a marketplace entry counts for the plugin its name matches, and a versione
   writeFileSync(file, `${JSON.stringify(market, null, 2)}\n`);
   const result = run(dir, '--check');
   assert.equal(result.status, 1);
-  assert.match(result.stderr, /^a marketplace entry sets a version, but its name is no plugin in PLUGINS .*\n {2}\.claude-plugin\/marketplace\.json: plugins\.2 \("stranger"\)\n$/);
+  assert.match(result.stderr, /^a marketplace entry sets a version, but its name is no plugin in PLUGINS .*\n {2}\.claude-plugin\/marketplace\.json: plugins\.3 \("stranger"\)\n$/);
 });
 
 test('release raises each plugin from its own tag, and commit-and-tag makes one commit of version files and a tag each', (t) => {

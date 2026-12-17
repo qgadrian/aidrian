@@ -844,21 +844,26 @@ Under [full autonomy](config.md#the-round-cap-floor), a follow-up issue recorded
 in for the Human's answer at `round_limit` on the merge's own head, nothing owed, before any judge's verdict is read,
 in a session a Human attends or not. It counts only for a merge that names its head, and, for a session no Human
 attends, its host and repository too; every open finding of the head is `medium` or lower at its peak and none a
-security finding; and, read again on GitHub, full autonomy is on, the review bot passed exactly that head, the issue is
-an open issue of the pull request's repository, not a pull request, filed at or after the review stopped, labelled
-`aidrian-substitute`, and names the pull request and every open finding's id, and the comment the entry names is on the
-pull request by the gh user, read by its id when the review trail's first page of comments does not hold it. No
+security finding; and, read again on GitHub, the review trail reads the base the policies were read for, full autonomy
+is on, the review bot passed exactly that head, the Human owes no sign-off on it, recomputed from the changed files and
+both branches' `review.flows`, the issue is an open issue of the pull request's repository, not a pull request, filed
+at or after the review stopped, labelled `aidrian-substitute`, and names the pull request and every open finding's id,
+and the comment the entry names is on the pull request by the gh user, read by its id when the review trail's first
+page of comments does not hold it, and still exactly as the writer posted it. No
 acceptance on record may hold the merge either, read against the body the review trail gives at the head: a low finding
 a residual line accepted passes only while the body still names it. Otherwise the denial says why it cannot stand. The guard reads it only when the record
-holds an entry for the head and this machine's `autonomy.full` is not off, so with no entry or the switch off it makes
-no call it did not make before; with the switch unset it reads git first, as for the waiver. Its reads, the view, git's
+holds an entry for the head and this machine's `autonomy.full` is not off, or holds none at a cap whose findings qualify
+and the switch is on in this machine's local file, so with the switch off it makes no call it did not make before; with
+the switch unset it reads git first, as for the waiver. Its reads, the view, git's
 project folder, the review trail (the waiver's when it read one), the issue, and the comment when the trail does not
 hold it, share the waiver's deadline above, and its one start check: a judge's verdict tried after a stand-in that no
 longer stands keeps the start the stand-in passed, and takes its view and review trail without reading them again.
 A project run's session writes a `substituted` row to the run's ledger once every other check of the merge passed, as a
 waived merge takes its budget; a row it cannot write refuses the merge. With no entry, or one whose issue or comment no
 longer stands, and `autonomy.full` on in this machine's local file, the denial at a cap whose findings qualify names the
-route: file the issue, run `aidrian pr file-findings <PR> --issue <issue> --head <sha>`, and merge naming that head.
+route once the review bot passed the head: file the issue, run `aidrian pr file-findings <PR> --issue <issue> --head <sha>`,
+and merge naming that head. Before the bot's pass it names waiting for it, and on a sign-off the Human owes or a
+retargeted base it names no route, since the command would refuse.
 
 A session no Human attends, one whose [unattended mark](handoff.md#the-background-route) the hook reads by the host's own
 session id, a pending or unreadable mark included, such as a project run's issue session, may not take the record's word

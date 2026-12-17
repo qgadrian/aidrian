@@ -859,6 +859,9 @@ pull request's current head:
   security reviewer's. Every high or critical finding is marked security by its severity alone;
 - no accepted residual above `low`, body acceptance, or table acceptance that only the Human lets merge;
 - full autonomy is on, and the review bot is set on both branches and passed the exact head on GitHub;
+- the Human owes no sign-off on the head: every flow the record names for it, and every `signoff: "human"` flow GitHub's
+  changed files and both branches' `review.flows` select now, is signed off on exactly that head. The stand-in decides
+  the round cap alone, never a sign-off;
 - the issue is an open issue of the pull request's own repository, not a pull request, filed at or after the review
   stopped, and its title or body names the pull request and every open finding's id.
 
@@ -869,11 +872,16 @@ entry in the review record's `substitutes`, with the kind `round-cap-filed`. A l
 nothing, so the merge waits. A subagent never runs it ([Bash rules](hooks.md#bash-rules)).
 
 `aidrian pr auto-merge --check` and the merge guard take the entry only for a merge that names its head, recorded at or
-after the review's outcome, and only after reading again on GitHub: full autonomy, the bot's pass of the head, the
-findings, the issue and its label, and the comment the entry names, by the gh user, read by its id when the review
-trail's first page of comments does not hold it. No acceptance on record holds the merge either, read against the body
-at the head: a low finding a residual line of the body accepted passes only while the body still names it. A new head
-voids it: the review runs there. The gate's line says `with round-cap-filed in place of the Human's answer at the round cap`, and `--json`
+after the review's outcome, and only after reading again on GitHub, in a session the Human attends or not: a review
+trail of the base the policies were read for, so a retargeted pull request never passes under its former base's policy;
+full autonomy; the bot's pass of the head; no sign-off the Human owes on the head, recomputed from the changed files
+and both branches' policies at merge, so a flow the team added after the cap still waits for the Human; the findings;
+the issue and its label; and the comment the entry names, by the gh user, read by its id when the review trail's first
+page of comments does not hold it, still exactly as the writer posted it, so an edit that drops a finding id or the
+statement that they were filed voids it. A comment read that fails refuses the entry, never as a stale filing, and the
+gate then tries a judge's verdict as the merge guard does. No acceptance on record holds the merge either, read against
+the body at the head: a low finding a residual line of the body accepted passes only while the body still names it. A
+new head voids it: the review runs there. The gate's line says `with round-cap-filed in place of the Human's answer at the round cap`, and `--json`
 gives it in `substitutes`. A project run's merge on it writes a `substituted` row to the run's ledger, under its
 lock, as a waived merge writes its `waived` row ([Unattended waiver](#unattended-waiver)); a row the merge guard cannot
 write, a full ledger included, refuses the merge.
@@ -886,8 +894,9 @@ A run under `autopilot` asks the gate with `--check` at the cap before any judge
 review loop as a sign-off does, so the draft goes through the ready step and the `pr-auto-merge` skill.
 With none recorded at a cap the floor may decide, the gate's refusal under full autonomy names the route, file the
 issue and run `aidrian pr file-findings`, and so does the merge guard's denial while this machine's local file turns
-full autonomy on. With full autonomy off, an entry stands for nothing, no refusal names the route, and the cap waits
-for the Human as before.
+full autonomy on, each only once the review bot passed the head: before, it names waiting for the bot's pass, and on a
+sign-off the Human owes or a retargeted base it names no route, since the command would refuse. With full autonomy off,
+an entry stands for nothing, no refusal names the route, and the cap waits for the Human as before.
 
 ## Pull request contract
 

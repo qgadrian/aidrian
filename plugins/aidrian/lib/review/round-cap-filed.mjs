@@ -13,6 +13,8 @@
 //   - full autonomy is on (full-autonomy.mjs resolveFullAutonomy), read from the forge on the default and base branches;
 //   - the review bot (github.reviewer, set on both branches) passed exactly that head on the forge (merge-trust.mjs
 //     botProblem): no stand-in without the bot;
+//   - the Human owes no sign-off on that head, recomputed from the forge's changed files and both branches' policies
+//     (standInProblem, waiver.mjs signoffOwed): the stand-in decides the round cap alone, never a sign-off;
 //   - the issue is an open issue of the pull request's own repository, not a pull request, filed at or after the review
 //     stopped, whose title or body names the pull request and every open finding's id (delegation.mjs followUp).
 // It then labels the pull request and the issue `aidrian-substitute`, posts a comment on the pull request that names the
@@ -21,8 +23,10 @@
 //
 // At merge, `aidrian pr auto-merge --check` (filedStands) and the merge guard (guardFiled) take the entry for the head a
 // merge names, given at or after the outcome, only when everything above holds again on the forge, the issue carries the
-// label, and the comment the entry names is on the pull request, by the gh user the forge reads, saying the same: found
-// in the review trail, or read by its id when the trail's first page of comments does not hold it. No acceptance on
+// label, and the comment the entry names is on the pull request, by the gh user the forge reads, still exactly as the
+// writer posted it: found in the review trail, or read by its id when the trail's first page of comments does not hold
+// it, a read that fails refusing as no stale filing. Both read on the base their policies were read for, attended or
+// not, so a sign-off the team required after the cap, or a retarget, holds the merge. No acceptance on
 // record may hold the merge either, read against the body at the head (pr-auto-merge.mjs acceptanceProblem): a low
 // finding a residual line accepted passes only while the body still names it. An entry whose issue or comment no longer
 // stands, such as a closed issue or a deleted comment, is `refile`: both readers name the route to record a new one. A new
@@ -37,7 +41,7 @@ import { resolveFullAutonomy } from '../full-autonomy.mjs';
 import { knownPrefix, runGit } from '../git.mjs';
 import { sessionIdentity } from '../hosts/index.mjs';
 // A cycle (pr-auto-merge.mjs → merge-review.mjs → this file), benign while neither uses the other's exports as it loads.
-import { acceptanceProblem, branchPolicies, trailPolicies } from '../pr-auto-merge.mjs';
+import { acceptanceProblem, branchPolicies, trailPolicies, wholeTrail } from '../pr-auto-merge.mjs';
 import { appendToRun } from '../project-run.mjs';
 import { mayFollowTeamDefault, trailPaths } from '../project.mjs';
 import { hostOf, mergeHint, pullUrl } from '../remotes.mjs';
@@ -50,7 +54,7 @@ import { baseMovedProblem, botProblem } from './merge-trust.mjs';
 import { bodyAccepts, heldWaiver } from './settled.mjs';
 import { publishState, readLocalState, sameCommit, writeLocalState } from './state.mjs';
 // A cycle as above (waiver.mjs → pr-auto-merge.mjs → merge-review.mjs → this file), benign the same way.
-import { budgetedForge, runAt, startOpen, trailKey, WAIVER_DEADLINE_MS } from './waiver.mjs';
+import { budgetedForge, runAt, signoffOwed, startOpen, trailKey, WAIVER_DEADLINE_MS } from './waiver.mjs';
 
 export const ROUND_CAP_FILED = 'round-cap-filed';
 // The label on the pull request and on its follow-up issue, so every stand-in can be listed (`gh pr list --label`).
@@ -62,6 +66,7 @@ export const commentMarker = (head) => `<!-- aidrian-substitute:${ROUND_CAP_FILE
 
 const SECURITY_REVIEWER = /security-engineer/iu;
 const short = (sha) => String(sha).slice(0, 7);
+const firstLine = (error) => String(error?.message ?? error).split('\n')[0];
 
 // Whether the review of `head` stopped at its round limit on open findings the stand-in may file: { ok: true, ids } or
 // { ok: false, why }. See the file's head for what it reads.
@@ -108,21 +113,51 @@ const noBot = (policies) => ([policies.policy, policies.basePolicy].some((config
   return typeof reviewer !== 'string' || reviewer === '' || reviewer.toLowerCase() === 'none';
 }) ? 'no review bot is set (github.reviewer) on the default branch or the base, and no stand-in counts without one' : null);
 
-// Why the comment the entry names does not stand on the pull request, or null: found among the review trail's comments,
-// or, when the trail gives only its first page of them, read by its id through `forge`, held to pull request `pr` of
-// `repo`. A read that fails throws.
+// Why the stand-in may not be recorded or stand for `head`, whatever its issue says: { problem, bot? }, or null. The
+// review trail reads another base than `base`, the one `policies` were read for (merge-trust.mjs baseMovedProblem); full
+// autonomy is off; the review bot did not pass exactly that head (`bot`, its reason); or a sign-off of the Human's is
+// owed on that head, recomputed now from the trail's changed files and both branches' policies (waiver.mjs
+// signoffOwed), since the stand-in decides the round cap alone and never a sign-off. `signoffs` replaces the sign-off
+// store in tests. A read that fails is a problem too, never a throw.
+export function standInProblem({ state, head, base, autonomy, policies, trail, forge, repo, host, pr, prefix, signoffs = null }) {
+  const moved = baseMovedProblem(trail, base);
+  if (moved) return { problem: moved };
+  if (!autonomy?.on) return { problem: `full autonomy is off (${autonomy?.why ?? 'it was not read'})` };
+  const bot = noBot(policies) ?? botProblem(trail, head, policies.policy.github.reviewer);
+  if (bot) return { problem: `it never stands in for the review bot, and ${bot}`, bot };
+  if (typeof prefix !== 'string') return { problem: 'the project\'s folder in the repository cannot be read, so the flows the Human signs off cannot be told' };
+  let owes;
+  try {
+    const listed = wholeTrail(forge, trail, { repo, host, number: pr });
+    owes = listed.filesProblem ?? signoffOwed({ state, head, trail: listed, policies, prefix, repo, pr, signoffs });
+  } catch (error) {
+    owes = `the changed files or the sign-off store could not be read (${firstLine(error)})`;
+  }
+  return owes ? { problem: `it never stands in for a sign-off the Human owes, and ${owes}` } : null;
+}
+
+// Why the comment the entry names does not stand on the pull request: { problem, unread? }, or null. It is found among
+// the review trail's comments, or, when the trail gives only its first page of them, read by its id through `forge`,
+// held to pull request `pr` of `repo`: a read that fails is `unread`, no stale filing. It stands only while its body is
+// still the one the writer posted for this head, issue, and finding ids (commentBody), line endings aside.
 function commentProblem({ trail, entry, head, forge, repo, host, pr }) {
-  const marker = commentMarker(head);
   let found = (Array.isArray(trail?.comments) ? trail.comments : []).find((comment) => String(comment?.id) === String(entry.comment));
   if (!found && trail?.commentsComplete === false && Number.isSafeInteger(entry.comment)) {
-    const read = forge.comment(repo, entry.comment, { host, pr });
+    let read;
+    try {
+      read = forge.comment(repo, entry.comment, { host, pr });
+    } catch (error) {
+      return { problem: `the comment that names the stand-in could not be read (${firstLine(error)})`, unread: true };
+    }
     found = isObject(read) ? { id: read.id, login: read.user?.login ?? null, body: read.body } : null;
   }
-  if (!found) return 'the comment that names the stand-in is not on the pull request';
+  if (!found) return { problem: 'the comment that names the stand-in is not on the pull request' };
   const viewer = typeof trail.viewer === 'string' ? trail.viewer.toLowerCase() : null;
-  if (!viewer || String(found.login ?? '').toLowerCase() !== viewer) return 'the comment that names the stand-in is not by the gh user';
-  const body = typeof found.body === 'string' ? found.body : '';
-  if (!body.startsWith(marker) || !body.includes(entry.issue)) return 'the comment that names the stand-in no longer names this head and the issue';
+  if (!viewer || String(found.login ?? '').toLowerCase() !== viewer) return { problem: 'the comment that names the stand-in is not by the gh user' };
+  const body = typeof found.body === 'string' ? found.body.replace(/\r\n/gu, '\n').trim() : '';
+  const ids = Array.isArray(entry.findings) && entry.findings.every(isFindingId) ? entry.findings : null;
+  const posted = ids && typeof entry.issue === 'string' ? commentBody({ head, issue: entry.issue, url: typeof entry.url === 'string' ? entry.url : null, ids }) : null;
+  if (body !== posted) return { problem: 'the comment that names the stand-in no longer says what was filed: this head, the issue, and every finding id the entry records' };
   return null;
 }
 
@@ -136,18 +171,21 @@ function trailAccepts(trail, policies) {
   };
 }
 
-// Whether the entry recorded for `head` stands at merge: { substitute } or { problem, refile }. `autonomy` is
-// resolveFullAutonomy's answer, `policies` branchPolicies' (or the trail's), `trail` the forge's review trail, `forge`
-// reads the issue and the comment, `repo`, `url`, `pr`, and `host` are the pull request's, and `accepts` reads the body
-// at `head` (settled.mjs bodyAccepts), the trail's unless given. `refile` is true when the recorded issue or its comment
-// no longer stands and the cap is otherwise one the stand-in may decide, so a new filing may. A read that fails throws.
-export function filedStands({ state, head, autonomy, policies, trail, forge, repo, url, pr, host = null, accepts = null }) {
+// Whether the entry recorded for `head` stands at merge: { substitute } or { problem, refile }. `base` is the base the
+// pull request's view gives, `autonomy` resolveFullAutonomy's answer, `policies` branchPolicies' (or the trail's),
+// `trail` the forge's review trail, `forge` reads the issue, the comment, and a rename's old path, `repo`, `url`, `pr`,
+// and `host` are the pull request's, `prefix` the project's folder in the repository, `accepts` reads the body at `head`
+// (settled.mjs bodyAccepts), the trail's unless given, and `signoffs` replaces the sign-off store in tests. The stand-in
+// decides the round cap alone, so standInProblem's every check holds first, a sign-off the Human owes among them.
+// `refile` is true when the recorded issue or its comment no longer stands and the cap is otherwise one the stand-in may
+// decide, so a new filing may. An issue, comment, or sign-off read that fails is a problem, never `refile`; only a body
+// read `accepts` makes may throw.
+export function filedStands({ state, head, base, autonomy, policies, trail, forge, repo, url, pr, host = null, prefix = null, accepts = null, signoffs = null }) {
   const entry = filedFor(state, head);
   if (!entry) return { problem: `no follow-up issue is recorded for head ${short(head)} (\`aidrian pr file-findings\`)` };
-  if (!autonomy?.on) return { problem: `full autonomy is off (${autonomy?.why ?? 'it was not read'})` };
-  const bot = noBot(policies) ?? botProblem(trail, head, policies.policy.github.reviewer);
-  if (bot) return { problem: `it never stands in for the review bot, and ${bot}` };
   const fileable = fileableAtCap(state, head);
+  const blocked = standInProblem({ state, head, base, autonomy, policies, trail, forge, repo, host, pr, prefix, signoffs });
+  if (blocked) return { problem: blocked.problem };
   if (!fileable.ok) return { problem: fileable.why };
   // The trail's body is of exactly `head`: botProblem refused a trail of any other.
   const held = acceptanceProblem(state, head, accepts ?? trailAccepts(trail, policies));
@@ -169,12 +207,11 @@ export function filedStands({ state, head, autonomy, policies, trail, forge, rep
   try {
     issue = followUp(reading, { pr, issue: issueRef(entry.issue) }, { repo, url, since: state.outcome.at, ids: fileable.ids });
   } catch (error) {
-    const why = String(error?.message ?? error).split('\n')[0];
-    return unread ? { problem: why } : refile(why);
+    return unread ? { problem: firstLine(error) } : refile(firstLine(error));
   }
   if (!issue.labels.includes(SUBSTITUTE_LABEL)) return refile(`issue ${issue.ref} does not carry the ${SUBSTITUTE_LABEL} label`);
   const comment = commentProblem({ trail, entry, head, forge, repo, host: host ?? (typeof url === 'string' ? hostOf(url) : null), pr });
-  if (comment) return refile(comment);
+  if (comment) return comment.unread ? { problem: comment.problem } : refile(comment.problem);
   return { substitute: { kind: ROUND_CAP_FILED, head: entry.head, issue: issue.ref, findings: fileable.ids } };
 }
 
@@ -214,6 +251,9 @@ export async function runFileFindings(args, project, config, deps = {}) {
   if (!autonomy.on) throw new Error(`full autonomy is off (${autonomy.why}): the Human decides at the cap, as the merge guard's denial says`);
   const bot = noBot(policies) ?? botProblem(trail, current, policies.policy.github.reviewer);
   if (bot) throw new Error(`no stand-in counts without the review bot's pass of head ${short(current)}: ${bot}`);
+  // A sign-off the Human owes on the head, which the stand-in never decides: the merge would refuse the filing.
+  const owed = standInProblem({ state, head: current, base: view.baseRefName, autonomy, policies, trail, forge, repo, host, pr, prefix, signoffs: deps.signoffs ?? null });
+  if (owed) throw new Error(`the open findings cannot be filed in place of the Human: ${owed.problem}`);
   const issue = followUp(forge, { pr, issue: opts.issue }, { repo, url: view.url, since: state.outcome?.at ?? null, ids: fileable.ids });
   const number = issueRef(issue.ref).number;
   try {
@@ -252,38 +292,84 @@ export async function runFileFindings(args, project, config, deps = {}) {
 const UNREAD = ' The follow-up issue recorded for this head could not be checked on the forge in time: merge again.';
 
 // What the merge guard makes of the stand-in for a denial at the round cap: { allow, route, take? }. Nothing is read
-// unless the record holds an entry for `head` and this machine's autonomy.full is not off; the forge's reads, the view
-// when the guard's own lacks the base, git's project folder, the review trail (memo's, when the unattended waiver read
-// it), and the issue, all fall in the hook's one deadline (waiver.mjs budgetedForge), and a read that fails refuses.
-// With no entry, or one whose issue or comment no longer stands (filedStands `refile`), a cap the stand-in may file, and
-// autonomy.full on in this machine's local file, `route` names the command. `take`, for a project run's session
-// (`memo.run`), writes the `substituted` row once every other check of the merge passed (merge-review.mjs takeWaived).
-// `forge` is budgetedForge's `make`, the test seam, as for the waiver. `shared` is the merge's own snapshot, which the
-// judge's waiver reads after this (waiver.mjs startOpen, guardWaiver): the one start check, git's solo answer, the view,
-// and the review trail, so a stand-in that read and failed leaves the waiver its window and reads nothing twice.
+// unless the record holds an entry for `head` and this machine's autonomy.full is not off, or holds none at a cap the
+// stand-in may file and autonomy.full is on in this machine's local file; the forge's reads, the view when the guard's
+// own lacks the base, git's project folder, the review trail (memo's, when the unattended waiver read it), and the
+// issue, all fall in the hook's one deadline (waiver.mjs budgetedForge), and a read that fails refuses. With no entry,
+// or one whose issue or comment no longer stands (filedStands `refile`), at such a cap with autonomy.full on in the
+// local file, `route` names the command once what the writer checks before filing holds (standInProblem); before the
+// review bot passed the head, it names waiting for the bot instead, and otherwise nothing. `take`, for a project run's
+// session (`memo.run`), writes the `substituted` row once every other check of the merge passed (merge-review.mjs
+// takeWaived). `forge` is budgetedForge's `make`, the test seam, as for the waiver. `shared` is the merge's own
+// snapshot, which the judge's waiver reads after this (waiver.mjs startOpen, guardWaiver): the one start check, git's
+// solo answer, the view, and the review trail, so a stand-in that read and failed leaves the waiver its window and reads
+// nothing twice.
 export function guardFiled(args) {
   try {
     return readFiled(args);
   } catch {
-    return { allow: false, route: UNREAD };
+    return { allow: false, route: filedFor(args.state, args.head) ? UNREAD : '' };
   }
 }
 
 // The route to record the stand-in, a new one when `again`.
 const fileRoute = ({ pr, head, ids, again = false }) => ` Under full autonomy (docs/config.md#full-autonomy), no answer of the Human is needed: file what the review left open as one ${again ? 'new ' : ''}open follow-up issue that names pull request #${pr} and every open finding's id (${ids.join(', ')}), run \`aidrian pr file-findings ${pr} --issue <issue> --head ${head}\` as its own command, and merge naming that head; it refuses, and records nothing, where full autonomy is off.`;
+// The route before the review bot passed the head: no filing stands without that pass, so the session waits for it.
+export const waitRoute = ({ head, why }) => ` Under full autonomy (docs/config.md#full-autonomy), the open findings may be filed in place of the Human's answer only once the review bot passed this head, and ${why}: wait for the review bot's pass of head ${short(head)}, then ask again.`;
+// The route a cap the stand-in may file gets from standInProblem's answer `blocked`, or none.
+const routeOf = ({ blocked, pr, head, ids }) => (blocked ? (blocked.bot ? waitRoute({ head, why: blocked.bot }) : '') : fileRoute({ pr, head, ids }));
+
+// The forge's reads of the merge for the stand-in, after the one start check: { reads, seen, base, host, home, prefix,
+// trail, policies }, { wrong } when gh found another pull request than the merge names or the trail reads another base,
+// or null when a read did not answer in time. A read that fails throws.
+function readMerge({ project, pr, repo, view, forge, startedAt, now, memo, destination, shared, deadline }) {
+  if (!startOpen(shared, startedAt, now)) return null;
+  const reads = budgetedForge(forge ?? ((options) => forgeFor(project.root, options)), deadline, now);
+  const seen = view?.baseRefName && view?.url ? view : (shared?.view ?? reads.change(String(pr), 'number,headRefOid,baseRefName,url', { repo: destination ? `${destination.host}/${destination.repo}` : repo }));
+  if (shared && seen?.baseRefName && seen?.url) shared.view = seen;
+  const base = typeof seen?.baseRefName === 'string' && seen.baseRefName !== '' ? seen.baseRefName : null;
+  const at = typeof seen?.url === 'string' ? pullUrl(seen.url) : null;
+  const host = at?.host ?? (typeof seen?.url === 'string' ? hostOf(seen.url) : null);
+  const home = typeof seen?.url === 'string' ? repoName(seen.url) : null;
+  if (!base || !host || !home) return null;
+  if (destination && (!at || at.host !== destination.host || `${at.owner}/${at.name}`.toLowerCase() !== destination.repo || at.number !== destination.number)) {
+    return { wrong: `gh found ${seen.url}, not the pull request the merge names` };
+  }
+  const rest = Math.floor(deadline - now());
+  const prefix = rest > 0 ? knownPrefix(project.root, { timeout: Math.min(1000, rest) }) : null;
+  if (prefix === null) return null;
+  const key = trailKey(home, host, pr, prefix);
+  const trail = memo?.trail?.key === key ? memo.trail.value : reads.reviewTrail(home, pr, { host, paths: trailPaths(prefix) });
+  if (memo) memo.trail = { key, value: trail };
+  if (shared) shared.trail = { key, value: trail };
+  const moved = baseMovedProblem(trail, base);
+  if (moved) return { wrong: moved };
+  const policies = trailPolicies(trail, { repo: home, base }, prefix) ?? branchPolicies(reads, { repo: home, host, base }, prefix);
+  return { reads, seen, base, host, home, prefix, trail, policies };
+}
 
 function readFiled({ project, state, pr, head, named = false, repo = null, view = null, forge = null, startedAt, now = Date.now, memo = null, destination = null, unattended = false, shared = null }) {
+  const none = { allow: false, route: '' };
   const local = project.localFullAutonomy;
-  if (local !== 'on' && local !== 'unset') return { allow: false, route: '' };
+  if (local !== 'on' && local !== 'unset') return none;
   const fileable = fileableAtCap(state, head);
   const entry = filedFor(state, head);
-  // Named only where this machine turned full autonomy on itself, so a denial elsewhere reads as before.
-  if (!entry) return { allow: false, route: fileable.ok && local === 'on' ? fileRoute({ pr, head, ids: fileable.ids }) : '' };
+  const deadline = startedAt + WAIVER_DEADLINE_MS;
+  const merge = { project, pr, repo, view, forge, startedAt, now, memo, destination, shared, deadline };
+  // Named only where this machine turned full autonomy on itself, so a denial elsewhere reads as before, and only once
+  // what the writer checks before filing holds: a filing the merge would refuse is never routed to.
+  if (!entry) {
+    if (!fileable.ok || local !== 'on') return none;
+    const read = readMerge(merge);
+    if (!read || read.wrong) return none;
+    const autonomy = resolveFullAutonomy({ project, policies: read.policies, base: read.base });
+    const blocked = standInProblem({ state, head, base: read.base, autonomy, policies: read.policies, trail: read.trail, forge: read.reads, repo: read.home, host: read.host, pr, prefix: read.prefix });
+    return { allow: false, route: routeOf({ blocked, pr, head, ids: fileable.ids }) };
+  }
   const cannot = (why) => ({ allow: false, route: ` The follow-up issue recorded for this head cannot stand in for the Human at the round cap: ${why}.` });
   if (!fileable.ok) return cannot(fileable.why);
   if (!named) return cannot(`it stands only for a merge that names its head: merge with \`${mergeHint({ pr, head })}\``);
   if (unattended && !destination) return cannot(`it stands only for a merge that names its host and repository in its own words: merge with \`${mergeHint({ pr, head })}\``);
-  const deadline = startedAt + WAIVER_DEADLINE_MS;
   let localSolo = null;
   if (local === 'unset') {
     const git = boundedReads(deadline, now);
@@ -295,32 +381,15 @@ function readFiled({ project, state, pr, head, named = false, repo = null, view 
     if (shared) shared.localSolo = localSolo;
     if (!localSolo) return cannot(`full autonomy is off on this machine (autonomy.full in ${project.paths.local} is unset, and the project does not run solo here)`);
   }
-  if (!startOpen(shared, startedAt, now)) return { allow: false, route: UNREAD };
-  const reads = budgetedForge(forge ?? ((options) => forgeFor(project.root, options)), deadline, now);
-  const seen = view?.baseRefName && view?.url ? view : reads.change(String(pr), 'number,headRefOid,baseRefName,url', { repo: destination ? `${destination.host}/${destination.repo}` : repo });
-  if (shared && seen?.baseRefName && seen?.url) shared.view = seen;
-  const base = typeof seen?.baseRefName === 'string' && seen.baseRefName !== '' ? seen.baseRefName : null;
-  const at = typeof seen?.url === 'string' ? pullUrl(seen.url) : null;
-  const host = at?.host ?? (typeof seen?.url === 'string' ? hostOf(seen.url) : null);
-  const home = typeof seen?.url === 'string' ? repoName(seen.url) : null;
-  if (!base || !host || !home) return { allow: false, route: UNREAD };
-  if (destination && (!at || at.host !== destination.host || `${at.owner}/${at.name}`.toLowerCase() !== destination.repo || at.number !== destination.number)) {
-    return cannot(`gh found ${seen.url}, not the pull request the merge names`);
-  }
-  const rest = Math.floor(deadline - now());
-  const prefix = rest > 0 ? knownPrefix(project.root, { timeout: Math.min(1000, rest) }) : null;
-  if (prefix === null) return { allow: false, route: UNREAD };
-  const key = trailKey(home, host, pr, prefix);
-  const trail = memo?.trail?.key === key ? memo.trail.value : reads.reviewTrail(home, pr, { host, paths: trailPaths(prefix) });
-  if (memo) memo.trail = { key, value: trail };
-  if (shared) shared.trail = { key, value: trail };
-  const moved = baseMovedProblem(trail, base);
-  if (moved) return cannot(moved);
-  const policies = trailPolicies(trail, { repo: home, base }, prefix) ?? branchPolicies(reads, { repo: home, host, base }, prefix);
+  const read = readMerge(merge);
+  if (!read) return { allow: false, route: UNREAD };
+  if (read.wrong) return cannot(read.wrong);
+  const { reads, seen, base, host, home, prefix, trail, policies } = read;
   const autonomy = resolveFullAutonomy({ project, policies, base, localSolo });
-  const stands = filedStands({ state, head, autonomy, policies, trail, forge: reads, repo: home, url: seen.url, pr, host });
+  const stands = filedStands({ state, head, base, autonomy, policies, trail, forge: reads, repo: home, url: seen.url, pr, host, prefix });
   if (stands.problem) {
     const denied = cannot(stands.problem);
+    // `refile` comes only once standInProblem held, so a new filing may stand.
     return stands.refile && local === 'on' ? { ...denied, route: `${denied.route}${fileRoute({ pr, head, ids: fileable.ids, again: true })}` } : denied;
   }
   if (!memo || memo.run === undefined) return { allow: true, route: '' };

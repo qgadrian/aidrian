@@ -153,7 +153,7 @@ function stands({ edit = () => {}, trail = TRAIL, issue = ISSUE, comment = () =>
     },
     comment: (...args) => (reads.push(args), comment(...args)),
   };
-  return { ...filedStands({ state, head: HEAD, autonomy: { on: true }, policies, trail, forge, repo: 'acme/notes', url: URL, pr: 7, host: 'github.com', accepts }), reads };
+  return { ...filedStands({ state, head: HEAD, base: 'main', autonomy: { on: true }, policies, trail, forge, repo: 'acme/notes', url: URL, pr: 7, host: 'github.com', prefix: '', accepts, signoffs: { flows: {} } }), reads };
 }
 
 // A low fix_now finding a residual line of the body accepted, as the review step marks it on its pass's list.

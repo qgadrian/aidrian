@@ -144,7 +144,7 @@ In a group such as `github`, set only the keys you change; the others keep their
 | `git.commits.types` | The Conventional Commits types a commit subject may use; at least one. |
 | `state.dir` | The machine-local [state folder](project-folder.md#local-state); `null` is the one under `$XDG_STATE_HOME`. |
 | `solo` | `true` says one person runs the project: each unattended machine switch the local file leaves unset follows the team's keys ([Solo](#solo)). `false`, the default, keeps them to the local file. Read from the base branch on GitHub, never the working copy. |
-| `autonomy.full.allow` | `true` lets a machine opt in to [full autonomy](#full-autonomy), where a recorded check stands in for the Human at each floor that reads it; so far only the [policy-file floor](#the-policy-file-floor) does. `false`, the default, keeps it off. Read from GitHub on the default branch and the pull request's base, never the working copy, and a [ceiling key](#ceiling-keys). |
+| `autonomy.full.allow` | `true` lets a machine opt in to [full autonomy](#full-autonomy), where later releases let a recorded agent verdict or a filed issue stand in for the Human at each floor; this release changes no floor. `false`, the default, keeps it off. Read from GitHub on the default branch and the pull request's base, never the working copy, and a [ceiling key](#ceiling-keys). |
 | `autonomy.full` in `.aidrian.local.json` | This machine's choice: `{ "enabled": true }` or `{ "enabled": false }`. Unset is off, unless the team runs the project [`solo`](#solo). |
 | `github.requiredSections` | The `## ` sections every pull request body must have ([Bash rules](hooks.md#bash-rules)); `[]` checks none. |
 | `github.reviewer` | The login of the Codex review bot that `aidrian pr await-review` waits for. `null` or `"none"`: no bot ([below](#no-review-bot)). The harness asks the bot with an `@codex review` comment, so turn off Automatic reviews in Codex's code review settings, for the repository and in the personal preferences of the account that connected it: with them on, the bot also reviews a pull request when it opens or is marked ready, so a draft head it already reviewed on request gets a second review, which counts as one more round against `github.maxReviewRounds`. |
@@ -167,7 +167,7 @@ In a group such as `github`, set only the keys you change; the others keep their
 | `github.autoMerge.deleteBranch` | `true` deletes the remote head branch with the merge. Read from the default branch. |
 | `github.autoMerge.deleteWorktree` | `true` removes the head branch's worktree after the merge, but never a session's own: [Cleanup](#cleanup-after-the-merge). Read from the default branch. |
 | `github.autoMerge.includeGuardedPaths` | `true` lets a pull request that changes a guarded path (the fixed list under `paths` in [Auto-merge](#auto-merge), and the knowledge docs the start hook loads) pass the `paths` check, but never a policy file: the files the gate reads its policy from, including a folder `.aidrian.json` names, and `.aidrian/config.json` at any depth, `.aidrian.json`, `.aidrian.local.json`, and the `.aidrian` entry itself stay refused. `false`, the default, keeps a guarded path off. It counts only when the repository's default branch and the pull request's base both set it, read from GitHub as `allow` is, never from the checkout. Every other check stays. Read the risk under [Auto-merge](#auto-merge) before setting it. |
-| `github.autoMerge.includePolicyFiles` | `true` lets the policy files through the `paths` check too: `.aidrian/config.json` at any depth, `.aidrian.json`, `.aidrian.local.json`, the `.aidrian` entry itself, and the files the gate reads its policy from, including a folder `.aidrian.json` names. It also lets a [project run](#project-run)'s issue sessions write those files and the instruction files `includeGuardedPaths` covers, read when the run starts as every key of the team policy is. `false`, the default, keeps them refused. It counts only while `includeGuardedPaths` counts, and only when the repository's default branch and the pull request's base both set it, read from GitHub as `allow` is, never from the checkout, so the pull request that sets it is refused as before. With it counting, a policy file's change also needs no sign-off of the Human, even for a merge no Human attends (`trust`). A change to one of the `review` settings the review step compares, `engine`, `rules`, `ignore`, `nonBehaviour`, `flows`, `planCommand`, `reviewers`, `split`, `visual`, `approvals`, or `unattendedSignoff`, still gets the built-in harness-config review pass, as on main, and its reviewer signs it in place of the Human; any other edit of the file follows the review's usual file rules. The sign-off still applies while either branch's review runs a command of the project's, such as `review.planCommand`, an `exec` reviewer, or `review.visual`'s login or preview, unless the pull request changes only the config file and [full autonomy](#the-policy-file-floor)'s check finds the change only adds entries, and when the policy file is also a doc a flow's invariants cite. Every other check stays, and the `checks` row still refuses a change to `github.requiredChecks`, `conditionalChecks`, `ignoreCancelledChecks`, or `state.dir`; the `paths` row refuses a change to those and to each key that sets how far a session goes without the Human, `solo`, `autonomy.full.allow`, `github.reviewer`, `github.unattendedWaiver.allow`, and `review.unattendedSignoff.allow` ([Ceiling keys](#ceiling-keys)). `aidrian check` warns while it is on. Read the risk under [Auto-merge](#auto-merge) before setting it. An older plugin rejects the key as unknown, so set [`requires.aidrian`](#plugin-version) to the release that ships it. |
+| `github.autoMerge.includePolicyFiles` | `true` lets the policy files through the `paths` check too: `.aidrian/config.json` at any depth, `.aidrian.json`, `.aidrian.local.json`, the `.aidrian` entry itself, and the files the gate reads its policy from, including a folder `.aidrian.json` names. It also lets a [project run](#project-run)'s issue sessions write those files and the instruction files `includeGuardedPaths` covers, read when the run starts as every key of the team policy is. `false`, the default, keeps them refused. It counts only while `includeGuardedPaths` counts, and only when the repository's default branch and the pull request's base both set it, read from GitHub as `allow` is, never from the checkout, so the pull request that sets it is refused as before. With it counting, a policy file's change also needs no sign-off of the Human, even for a merge no Human attends (`trust`). A change to one of the `review` settings the review step compares, `engine`, `rules`, `ignore`, `nonBehaviour`, `flows`, `planCommand`, `reviewers`, `split`, `visual`, `approvals`, or `unattendedSignoff`, still gets the built-in harness-config review pass, as on main, and its reviewer signs it in place of the Human; any other edit of the file follows the review's usual file rules. The sign-off still applies while either branch's review runs a command of the project's, such as `review.planCommand`, an `exec` reviewer, or `review.visual`'s login or preview, and when the policy file is also a doc a flow's invariants cite. Every other check stays, and the `checks` row still refuses a change to `github.requiredChecks`, `conditionalChecks`, `ignoreCancelledChecks`, or `state.dir`; the `paths` row refuses a change to those and to each key that sets how far a session goes without the Human, `solo`, `autonomy.full.allow`, `github.reviewer`, `github.unattendedWaiver.allow`, and `review.unattendedSignoff.allow` ([Ceiling keys](#ceiling-keys)). `aidrian check` warns while it is on. Read the risk under [Auto-merge](#auto-merge) before setting it. An older plugin rejects the key as unknown, so set [`requires.aidrian`](#plugin-version) to the release that ships it. |
 | `github.autoMerge.unreviewedPaths` | The files a pull request whose review was `none_needed` may change and still auto-merge, as globs or `re:` entries in the syntax of the review's lists, from the project root. Each entry matches the whole path: `README.md` is the top-level file only, not `prompts/README.md`, and a `re:` entry is anchored at both ends. `[]`, the default, keeps every such pull request for the Human. It counts only when the repository's default branch and the pull request's base both list the file, read from GitHub as `allow` is, never from the checkout, so a branch cannot list its own files. A bad entry, such as a `re:` that does not compile or an empty `re:`, is a config error, and the gate refuses on it. The gate cannot know how a file is read, so list only files that no AI session reads as instructions, through an import, a link, a command, or a plugin, and that no build, docs site, or test reads as code or as an expected result. Common cases that do not qualify: Markdown a docs site parses as MDX, such as Docusaurus, or as pages with script, such as VitePress; a README whose code blocks run as doctests, such as cargo's or pytest's `--doctest-glob`; and an end-to-end test's expected files. A top-level `README.md` that nothing builds or runs is the usual case. The rest of the `review` row under [When it is on](#when-it-is-on) still applies to a listed file. An older plugin rejects the key as unknown, so set [`requires.aidrian`](#plugin-version) to the release that ships it. |
 | `github.autoMerge.fromProjects` | The repositories, each `owner/name` on this repository's host or the hash of one, whose [project runs](#project-run)' drivers may merge a pull request of this repository with no Human: a [merge from another project](review.md#a-merge-from-another-project), such as a run in an app's repository that takes the fixes it needs to the plugin's repository. `[]`, the default, lets none. It counts only when the repository's default branch and the pull request's base both list the run's repository, read from GitHub as `allow` is, from regular files, so no file in the other repository, and no branch of this one, grants it, and a pull request that edits the list is a policy file, which this route never merges. The driver merges with `gh pr merge https://<host>/<owner>/<name>/pull/<n> --squash --match-head-commit <sha>`, with this repository's `strategy` as its flag (`--squash` here), or the same with a host-named `-R`, on a base that requires no merge queue, as [merge trust](review.md#merge-trust) holds every merge no Human attends. Every other condition of auto-merge still holds, against this repository: `allow`, the checks, the paths, the review record, which this repository's own checkout keeps in its default state folder, so the default branch must set no `state.dir`, the author, outsiders, product feedback, and [merge trust](review.md#merge-trust). This repository's `includeGuardedPaths` lift extends to the listed projects' drivers, so they may merge changes to its workflows, hooks, and merge guard: list only projects trusted to change those paths. The plugin's own repository's release script, `scripts/version.mjs`, and its release workflow, `.github/workflows/release.yml`, which reach the release job's write token, stay refused on this route even under that lift. The machine's switch read is the run's main checkout's, since the guard has no way to find this repository's checkout, and it must be set on there: unset is off on this route, so this repository's `default` never opts that machine in. An entry may name a repository by hash, `sha256:` and the 64 lower-case hex digits of the SHA-256 of its lower-cased `host/owner/name`, so a public repository lists a private one without publishing its name: use that form there. `aidrian pr project-hash` prints the entry from a checkout of the listed repository ([A hashed fromProjects entry](#a-hashed-fromprojects-entry)), and a refusal of the route names the hash it looked for. A hash keeps a name from being read off the list, not from being guessed: anyone who guesses the name can hash it and compare. An older plugin rejects the key as unknown, so set [`requires.aidrian`](#plugin-version) to the release that ships it, and to a release that takes the hashed form before listing one. |
 | `github.autoMerge` in `.aidrian.local.json` | This machine's choice, the same key with one field: `{ "enabled": true }` opts in under the team's `allow`, and `{ "enabled": false }` stays out. Unset follows `github.autoMerge.default`, except on a merge from another project, where it is off (see `github.autoMerge.fromProjects`). The older `"on"` and `"off"` still work. |
@@ -403,8 +403,7 @@ The review step decides who signs that flow from the pull request's base alone, 
 An unattended merge also needs the default branch to hold both keys, so with only the base opted in, the merge still asks the Human.
 The harness-config flow still needs the Human while either branch's review runs a command of the project's,
 such as `review.planCommand`, an `exec` reviewer, or `review.visual`'s login or preview, and for a doc a flow's invariants cite,
-the policy file among them when it is one. With [full autonomy](#the-policy-file-floor) on, a pull request that changes only the config
-file, and only adds `review.visual` targets or `review.flows` entries to it, lifts the first of those two.
+the policy file among them when it is one.
 The review, the review bot, the required checks, the team, and the author checks all stay.
 Only a key both branches already hold lifts the sign-off, so the pull request that turns it on is refused and needs the Human.
 A project run still cannot change `github.requiredChecks`, `conditionalChecks`, `ignoreCancelledChecks`, or `state.dir` by itself:
@@ -780,8 +779,8 @@ recipe and `projectRun.allow`.
 Full autonomy is one opt-in, with two switches, for a project that runs with no Human at all.
 With both on, a recorded check stands in for the Human at each floor in the table below that reads it, each
 substitute recorded and decided by code from records, never by a model's word alone.
-So far two floors read it, the [policy file's](#the-policy-file-floor) and the [round cap's](#the-round-cap-floor);
-every other floor waits on the Human as it does with full autonomy off.
+So far one floor reads it, the [round cap's](#the-round-cap-floor); every other floor waits on the Human as it does
+with full autonomy off.
 
 ### Turn on full autonomy
 
@@ -808,8 +807,8 @@ The machine switch reads off when git tracks the local file or the file has any 
 read from a task worktree too, as the main checkout's file. A local `"enabled": false` always wins over `solo`.
 A subagent, and a session the background route started, may not write it ([the config guard](hooks.md#agent-gates)).
 `aidrian check` warns when the machine switch is on and the team's is not.
-While both are on, `aidrian project preflight` prints one `note full-autonomy:` line that says so, and names the floor
-that reads it, from the read of the team's config its auto-merge check makes, with no read of its own.
+While both are on, `aidrian project preflight` prints one `note full-autonomy:` line that says so,
+from the read of the team's config its auto-merge check makes, with no read of its own.
 Set [`requires.aidrian`](#plugin-version) to the release that ships the key: an older plugin rejects it.
 
 `resolveFullAutonomy` in `lib/full-autonomy.mjs` is the one reader: `{ on, reason, why }`, where `reason` names the
@@ -818,58 +817,31 @@ side that keeps it off, `local`, `team`, or `unread`, and is null while it is on
 [`projectRun.fullAuto`](#full-auto) is a separate switch: it lets a project run's continued driver take the run's
 custody with no person. `autonomy.full` is the opt-in for floor substitutes, and sets nothing about custody.
 
-### The floors
+### The floors later releases cover
 
 | Floor | What stands in for the Human |
 | --- | --- |
 | A security finding at the merge gate or the round cap | A `security-engineer` verdict recorded on the head, naming each finding: fixed, or acceptable with a reason. Never for a `critical` finding. |
 | An accepted residual above `low` | A filed follow-up issue linked in the residual line, and a `product-manager` verdict that it contradicts no decision. |
 | The round cap, in this release | The open findings, each `medium` or lower at its peak and none a security finding, filed as one follow-up issue that `aidrian pr file-findings` records, then the merge, with no question ([below](#the-round-cap-floor)). A high, critical, or security finding still waits. |
-| A policy file's pull request, in this release | A mechanical check that the pull request changes only `.aidrian/config.json`, and only adds `review.visual` targets or `review.flows` entries to it ([below](#the-policy-file-floor)). Any other change, and every [ceiling key](#ceiling-keys), still waits. |
+| A policy file's pull request | None: the floor already holds with no Human where it can, and the Human signs where it cannot ([below](#the-policy-file-floor)). |
 | A continuation's start | A background continuation may start the run's sessions while `session.handoff.mode` is `auto`. |
 | The Stop hook's items for the Human | They go to a report for the maintainer session. |
 
-Every row but the policy file's and the round cap's is for a later release.
+The other rows with a substitute, all but the round cap's, are for a later release.
 No substitute ever stands without the review bot: with `github.reviewer` null or `"none"`, every floor waits for the
 Human as it does today. The bot's pass of the exact head being merged is always required.
+Each substitute is kept in the review record's [`substitutes`](review.md#the-record), bound to the head it stood in for.
 
 ### The policy-file floor
 
-Under [`includePolicyFiles`](#auto-merge), the harness-config flow's reviewer signs a change to the review config in
-place of the Human, except while either branch's review runs a command of the project's: `review.planCommand`, an
-`exec` reviewer, or `review.visual`'s login or preview. With such a command set, merge trust asks the Human to sign
-harness-config on every merge no Human attends, since the merge cannot read which files the command names.
-With full autonomy on, `lib/review/weakens-nothing.mjs` stands in for that sign-off when all of these hold:
-
-- the review bot is set on both branches, and passed the exact head as merge trust asks;
-- `includePolicyFiles` with `includeGuardedPaths` counts on both branches;
-- the pull request changes only the config the gate reads its policy from, and no other file in the whole repository:
-  another policy file, a script, a source file, a doc, or anything else keeps the Human's sign-off, since a review
-  command may run or read any file, through a shell, a launcher, a module it loads by name, or code of its own, and no
-  reading of its words can tell which;
-- its config at the head commit and at its base commit, read from GitHub by those SHAs and never from the working copy,
-  each parses with no error, and they differ only in two ways, at least one of them: entries appended after the base's
-  `review.visual.targets`, each with only `files`, `routes`, `routeFrom`, and `locales`; and new `review.flows`
-  entries, each with only `files`, `added`, `tests`, `checks`, `invariants`, `require`, `signoff`, and `content`.
-
-A pull request that leaves the config as it is gets no substitute: the Human signs harness-config as before, and the
-check reads nothing from GitHub for it.
-Any other difference fails the check, and the merge waits for the Human as before: a removed, reordered, or changed
-target or flow, a target's `base` or `variants`, which pick the session the login command signs in, a key the lists
-above do not name, any other key, and every [ceiling key](#ceiling-keys), which the `paths` row refuses first.
-When the config is itself a doc a flow's invariants cite, the Human still signs: a change that only adds entries can
-still change what a cited invariant says.
-`aidrian pr auto-merge --check` and the merge guard decide it from the forge for each merge; its line names the
-substitute, `with policy-weakens-nothing in place of the Human's harness-config sign-off`, and `--json` gives it as
-`substitutes`. The review step decides it from git, between the merge base and the head, over the pull request's whole
-change in the whole repository, never the narrower list it reviews, which leaves out a sibling project's files for a
-project below the repository's top, and for a merge from the base, the files changed before it; when git cannot give
-that list, no substitute stands. It keeps the substitute in the review
-record's `substitutes`, one `{ kind, head, base, targets, flows }` entry: the kind `policy-weakens-nothing`, the two
-commits, the indexes of the targets added, and the ids of the flows added. The line, `--json`, and the record name the
-substitute only when it changed who signs: a command was the one reason harness-config was the Human's. Where the Human
-still signs it, as for a cited config, or the record names the flow for the Human, none of them names it.
-A refusal while full autonomy is on names why the check did not stand in.
+Full autonomy adds nothing here. Under [`includePolicyFiles`](#auto-merge), with no command of the project's review
+set, the harness-config flow's reviewer already signs a change to the review config in place of the Human, even for a
+merge no Human attends. While either branch's review runs a command of the project's, `review.planCommand`, an `exec`
+reviewer, or `review.visual`'s login or preview, the Human signs harness-config, with full autonomy on or off: such a
+command may run or read any file, the changed config among them, and no mechanical check can tell which files it reads,
+so no check can show that a change to the config weakens nothing. The Human also signs while the config is a doc a
+flow's invariants cite ([Auto-merge](#auto-merge)).
 
 ### The round cap floor
 

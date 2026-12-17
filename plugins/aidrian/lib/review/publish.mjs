@@ -428,7 +428,7 @@ const FIXED_KEYS = new Set([
   'disposition', 'accepted_by', 'settled_severity', 'settled_by', 'ended', 'residual', 'ruled_id', 'aliases', 'mint',
   'already_ruled', 'round', 'pass', 'requested_head', 'index', 'closed_in', 'seen', 'placed', 'current', 'to',
   'thread', 'reviewId', 'commentId', 'fallbackId', 'replyId', 'replied', 'resolved', 'earlier', 'textless', 'resolvedByEngine',
-  'delegations', 'issue', 'answers', 'covered', 'recording', 'substitutes', 'targets', 'comment',
+  'delegations', 'issue', 'answers', 'covered', 'recording', 'substitutes', 'comment',
 ]);
 // The keys of a finding's thread that name a comment, as the delete's `textless` mark lists them.
 const THREAD_COMMENT_KEYS = new Set(['replyId', 'commentId', 'fallbackId']);
@@ -806,11 +806,11 @@ function allowlisted(state, post, counter) {
     botRequest: (value) => object(value, { head: sha, at: date }),
     remerge: (value) => object(value, { head: sha, from: sha }),
     signoffable: (value) => object(value, { head: sha, flows: list(flowName) }),
-    // What stood in for the Human on a head: the policy check's kind, and the new flows by their ids (weakens-nothing.mjs);
-    // or the round cap's follow-up issue, the finding ids it files, and the comment that names it (round-cap-filed.mjs).
-    // Who recorded it, and in which session, stay here.
+    // What stood in for the Human on a head under full autonomy (state.mjs emptyState): its kind, and the flows by their
+    // ids; for the round cap's filed issue (round-cap-filed.mjs), the issue, the finding ids it files, and the comment that
+    // names it. Who recorded it, and in which session, stay here.
     substitutes: list((entry) => object(entry, {
-      kind: check((value) => typeof value === 'string' && SUBSTITUTE_KIND.test(value)), head: sha, base: sha, targets: list(int), flows: list(check((value) => typeof value === 'string' && FLOW_ID.test(value))),
+      kind: check((value) => typeof value === 'string' && SUBSTITUTE_KIND.test(value)), head: sha, flows: list(check((value) => typeof value === 'string' && FLOW_ID.test(value))),
       issue: check((value) => typeof value === 'string' && ISSUE_REF.test(value)), url: check((value) => typeof value === 'string' && URL.test(value)), findings: list(check(isFindingId)), comment: int, at: date,
     })),
     disputes: (value) => object(value, { head: sha, items: list(pairEntry({ carried_from: sha, ...unposted })) }),

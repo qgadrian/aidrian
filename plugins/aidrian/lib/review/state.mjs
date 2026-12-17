@@ -102,7 +102,9 @@ export const SHA_FULL = /^[0-9a-f]{40}$/iu;
 // record without it has none. `delegations`, there once `aidrian pr delegate` writes one, lists the Human's answers that
 // left the ship decision at the round limit to the session, each with the follow-up issue it was filed as:
 // { head, kind: 'round_cap', answer: 'delegate', issue: '<owner>/<name>#<n>', url, by, session, at }
-// (lib/review/delegation.mjs). A record without it has none.
+// (lib/review/delegation.mjs). A record without it has none. `substitutes`, there once a floor of full autonomy
+// (lib/full-autonomy.mjs) records one, lists what stood in for the Human, each bound to one head: { kind, head, flows? }
+// and the fields its kind adds. No floor writes one yet; the review step leaves every entry as its writer recorded it.
 export const emptyState = (pr, repo) => ({ version: 1, revision: 0, pr, repo, rounds: [], passes: {}, signoffs: {}, overrides: [], failures: {}, outcome: null, pending: [] });
 
 // The review step's statuses after which nothing is left to review on that head.

@@ -1868,6 +1868,40 @@ test('an attest that replaces the accepting pass, or a closes bound to nothing h
   accept(early);
   assert.equal(early.index['R1-1']?.accepted_by, 'table', 'the new table acceptance is minted as the id named earlier');
   assert.match(reviewProblem(early, B) ?? '', HELD, 'and holds');
+
+  // R2-2: on a record no step floored, the acceptance has no id and no index entry, so the replaced pass carries it.
+  const IDLESS = /a finding with no id as a residual on its reviewer's axes, above low severity/u;
+  for (const [listed, label] of [[[], 'an empty list'], [[{ ...raw, state: 'fixed' }], 'a fixed listing of its title and file']]) {
+    const unfloored = fresh();
+    recordFindings(unfloored, 'engine:codex-local', { head: B, list: [execReading(raw, { round: 1 })] }, { mint: false, paths });
+    assert.equal(unfloored.passes['engine:codex-local'].list[0].id, undefined, 'no id is minted');
+    attest(unfloored, listed, { mint: false });
+    attest(unfloored, listed, { mint: false });
+    assert.match(reviewProblem(unfloored, B) ?? '', IDLESS, `an attest of the accepting pass with ${label}, twice, keeps the hold`);
+    assert.equal(unfloored.passes['engine:codex-local'].carried.length, 1, 'carried once');
+    const pass = unfloored.passes['engine:codex-local'];
+    recordFindings(unfloored, 'engine:codex-local', pass, { mint: true, kept: true, paths });
+    attest(unfloored, []);
+    assert.match(reviewProblem(unfloored, B) ?? '', /finding R1-\d+ as a residual/u, 'once a step mints its id, the index holds it');
+  }
+});
+
+// R5-5: a repeat a pass ruled on a table acceptance is that ruling, in the index too, so closing the ruling ends both,
+// and a repeat of the same ruling keeps its id.
+test('a fixed listing that closes a table-accepted ruling ends its ruled repeats too', () => {
+  const B = 'b'.repeat(40);
+  const paths = { tracked: () => true, lines: () => 100 };
+  const raw = { title: 'Cache key collides', file: 'src/a.js', line: 4, body: 'b', severity: 'medium', likelihood: 'contrived', affects: 'users', cost: 'bounded' };
+  const repeat = { title: 'Cache key still collides', already_ruled: 'Cache key collides', file: 'src/a.js', severity: 'medium', state: 'accepted', accepted_by: 'table', disposition: 'accepted_residual' };
+  const state = { ...emptyState(5, 'acme/notes'), rounds: [{ head: B }], outcome: { status: 'received', head: B, at: '2026-11-11T00:00:00Z' } };
+  recordFindings(state, 'engine:codex-local', { head: B, list: [execReading(raw, { round: 1 })] }, { mint: true, paths });
+  recordFindings(state, 'engine:codex-local', { head: B, list: [], ruled: [repeat] }, { mint: true, paths });
+  recordFindings(state, 'engine:codex-local', { head: B, list: [], ruled: [repeat] }, { mint: true, paths });
+  assert.deepEqual([state.index['R1-2']?.ruled_id, state.index['R1-3']], ['R1-1', undefined], 'the repeat is R1-2, ruled on R1-1, and keeps its id');
+  assert.match(reviewProblem(state, B) ?? '', /finding R1-1 as a residual/u, 'the ruling holds');
+  const { list } = parseFindings(JSON.stringify([{ ...raw, state: 'fixed', closes: 'R1-1' }]), [], { round: 1 });
+  recordFindings(state, 'agent:code-reviewer', { head: B, list }, { mint: true, paths });
+  assert.deepEqual([stepAcceptedHeld(state, B), reviewProblem(state, B)], [[], null], 'a valid close of R1-1 ends the repeat too');
 });
 
 // The closing-word refusal (reason `closes`): a project run's issue session, whose unattended mark names its issue,

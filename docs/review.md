@@ -1362,7 +1362,10 @@ record holds a finding above `low` the table accepted, as its listing or as a re
 `aidrian pr auto-merge` refuses and the merge waits for the Human, as it would for that finding open at the cap, and no
 judge's waiver at the round cap stands ([config.md](config.md#when-it-is-on)). A `low` one lets it through.
 The hold reads from the [finding index](#finding-ids) as well as the pass records: it stands while the finding's entry
-is table-accepted above `low`, in any state. Only a `closes` bound at record time ends it: an attest that lists a
+is table-accepted above `low`, in any state. A repeat ruled on it or carried keeps, in its entry too, the id of the
+ruling it repeats, and holds and ends as that ruling; a repeat of the same ruling keeps its id. On a record no step
+floored, a table acceptance has no id and no entry: a result that replaces its pass without one held of the same title
+and file keeps it as a carried entry until a step mints its id. Only a `closes` bound at record time ends it: an attest that lists a
 finding with `"state": "fixed"` and `"closes": "<id>"`, under the held finding's file, on a pass of exactly the head
 being judged, where `<id>` named a held table acceptance of that file on the record's current head when attest recorded
 it; `<id>` is the held finding's id or the id its ruling names, an alias read as the id it became. The attest keeps no

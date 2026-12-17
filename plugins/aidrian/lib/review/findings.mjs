@@ -385,8 +385,9 @@ export const heldForHuman = (finding) => severityOf(finding.severity) !== 'low' 
 // settled at, a word the table does not know counting as above; and a late low the late-round rule accepted
 // (LATE_ACCEPTED) that is marked security, by its reviewer, a security pass, or a twin since (recordFindings, tieTwins).
 // Each as a pass's listing, or a repeat a pass ruled on one or carries the ruling of, and a table one also as its finding
-// index entry, in any state, so an attest that replaces the accepting pass's record never drops it. An ended entry
-// aside, and a table one that a pass of exactly `head`, the full head being judged, closes (closedAt). The review passes
+// index entry, in any state, so an attest that replaces the accepting pass's record never drops it. A repeat counts as
+// its ruling (`ruled_id`, read through the alias map), in a pass list and in the index alike. An ended entry aside,
+// and a table one that a pass of exactly `head`, the full head being judged, closes (closedAt). The review passes
 // on them, and `aidrian pr auto-merge` and a judge's waiver at the round cap wait for the Human while one stands.
 export function stepAcceptedHeld(state, head = null) {
   const seen = new Set();
@@ -397,7 +398,8 @@ export function stepAcceptedHeld(state, head = null) {
     .filter((finding) => isObject(finding) && finding.ended !== true && ((tableHeld(finding) && !ends(finding))
       || (finding.accepted_by === LATE_ACCEPTED && flagged(finding.security))))
     .filter((finding) => {
-      const key = [finding.ruled_id, finding.id].find(isFindingId) ?? placeKey({ title: finding.already_ruled ?? finding.title, file: finding.file });
+      const id = [finding.ruled_id, finding.id].find(isFindingId);
+      const key = id ? current(id) : placeKey({ title: finding.already_ruled ?? finding.title, file: finding.file });
       if (seen.has(key)) return false;
       seen.add(key);
       return true;
@@ -451,7 +453,8 @@ const FULL_SHA = /^[0-9a-f]{40}$/u;
 export const CLOSED_STATES = Object.freeze(['fixed', 'not_reported']);
 export const isClosed = (entry) => CLOSED_STATES.includes(entry?.state);
 // What an index entry keeps of its finding: the title is its only text. `reviewer`, the recording pass's, stays local.
-const ENTRY_KEYS = ['title', 'file', 'line', 'severity', 'likelihood', 'affects', 'cost', 'cites', 'disposition', 'accepted_by'];
+// A repeat keeps the id of the ruling it repeats (`ruled_id`), so a hold or a close of that ruling reads it as one.
+const ENTRY_KEYS = ['title', 'file', 'line', 'severity', 'likelihood', 'affects', 'cost', 'cites', 'disposition', 'accepted_by', 'ruled_id'];
 
 const indexOf = (state) => {
   if (!isObject(state.index)) state.index = {};
@@ -731,10 +734,11 @@ function recordResult(state, passId, result, { mint = false, securityPass = fals
     const asked = !kept && !ruling && returned !== undefined && returned !== null && returned !== '';
     const named = asked && isFindingId(returned) && listedIds.has(returned) && open(returned) && !taken.has(returned) ? index[returned] : null;
     // A table acceptance above low ends only through a bound `closes` (closedAt): a listing of its title and file never
-    // takes its id, so never closes it.
+    // takes its id, so never closes it. A repeat of the same ruling keeps its prior repeat's id: its entry holds as that
+    // ruling in any state (stepAcceptedHeld).
     const match = kept ?? named
       ?? (ruling ? null : shown.find(unclaimed))
-      ?? prior.find((each) => unclaimed(each) && Boolean(trimmed(each.already_ruled)) === ruling && ![each.accepted_by, index[each.id]?.accepted_by].includes(TABLE_ACCEPTED))
+      ?? prior.find((each) => unclaimed(each) && Boolean(trimmed(each.already_ruled)) === ruling && (![each.accepted_by, index[each.id]?.accepted_by].includes(TABLE_ACCEPTED) || (ruling && trimmed(each.already_ruled) === trimmed(finding.already_ruled))))
       ?? (ruling ? null : orphans.find(unclaimed))
       ?? null;
     if (match) taken.add(match.id);
@@ -768,6 +772,13 @@ function recordResult(state, passId, result, { mint = false, securityPass = fals
     return { ...out, ...(file !== null ? { file } : {}), ...(line !== null ? { line } : {}) };
   };
   const groups = Object.fromEntries(GROUPS.filter((key) => Array.isArray(result[key])).map((key) => [key, result[key].filter(isObject).map((raw) => one(raw, key))]));
+  // A table acceptance above low with no id, as on a record no step floored, has no index entry to hold it: one the
+  // replaced result held, and this one holds by no held finding of its title and file, stays as a carried entry until
+  // a step mints its id (step.mjs holdsIdless).
+  const holding = new Set(Object.values(groups).flat().filter((each) => tableHeld(each) && each.ended !== true).map(placeKey));
+  const idless = checked || !before ? [] : GROUPS.flatMap((key) => listOf(before[key]))
+    .filter((each) => tableHeld(each) && each.ended !== true && !isFindingId(each.id) && !holding.has(placeKey(each)));
+  if (idless.length) groups.carried = [...(groups.carried ?? []), ...idless.map((each) => ({ ...each }))];
   // `at` is when the result was recorded, which a write that merges another's copy of the pass compares (state.mjs
   // writeState), and `recording` a random id that tells it from any other, the same words recorded again included
   // (flows.mjs violatedRecordings): a result read again (`kept`) keeps its own.

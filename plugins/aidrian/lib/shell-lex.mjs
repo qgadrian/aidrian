@@ -489,7 +489,8 @@ function splitStringInvocation(value, depth, rest = []) {
 // built from a variable or a substitution, as in `$TOOL x` or `$(command -v tool) x`, so `program` is no name. It skips the shell words above, a subshell's
 // parentheses, a `!` (which runs the command and inverts its status: `negated`), leading `VAR=value` assignments, and
 // the wrappers above with their options, so `(sudo env FOO=1 command grep -c x f)` reads as grep. `program` is the base
-// name; `args` exclude redirections and their targets; `chdir` is the directory a wrapper moves to, or null.
+// name, and `word` the command word as written, its path included; `args` exclude redirections and their targets;
+// `chdir` is the directory a wrapper moves to, or null.
 // `environment` lists, in order, the changes the assignments and env make to the program's environment: { name, value }
 // sets a variable to a token, { name, value: null } unsets it, and { clear: true, keep } empties the environment
 // (`env -i`) but for the names in `keep`, if any. `uncertain` is whether it read past a word the shell may not run the
@@ -622,7 +623,7 @@ export function readInvocation(segment, depth = 0) {
     peelAssignments();
   }
   const program = usable[index]?.text ?? '';
-  return { program: program.split('/').pop() ?? '', dynamic: usable[index]?.dynamic === true, args: usable.slice(index + 1), negated, uncertain, viaCommand, chdir, environment };
+  return { program: program.split('/').pop() ?? '', word: program, dynamic: usable[index]?.dynamic === true, args: usable.slice(index + 1), negated, uncertain, viaCommand, chdir, environment };
 }
 
 // The builtins that set or export a shell variable named in their arguments.

@@ -79,21 +79,41 @@ export const humanShellRuns = (text, hosts = HOSTS) => hosts.flatMap((host) => h
 export const transcriptFolders = (home, { env = process.env, hosts = HOSTS } = {}) => hosts.flatMap((host) => host.transcriptFolders?.(home, env) ?? []);
 
 // The prompt the Human typed into a session, as the adapter of the host the call runs under (`input`, a hook's
-// payload) reads its transcript: { file, isHuman, timeOf, still }, where `file` is the real path of the session's own
-// transcript, kept where the session cannot write (an adapter's `ownTranscript`), `isHuman(entry)` its `humanPrompt`,
-// `timeOf(entry)` when the entry was written, in epoch milliseconds, by its `entryTime`, NaN when it cannot tell or
-// declares none, and `still()` whether the path names that transcript yet; null when that host has neither
+// payload) reads its transcript: { file, isHuman, timeOf, shellRuns, still }, where `file` is the real path of the
+// session's own transcript, kept where the session cannot write (an adapter's `ownTranscript`), `isHuman(entry)` its
+// `humanPrompt`, `timeOf(entry)` when the entry was written, in epoch milliseconds, by its `entryTime`, NaN when it
+// cannot tell or declares none, `shellRuns(entries)` the shell commands the main session ran, by its `shellRuns`, none
+// for an adapter without one, and `still()` whether the path names that transcript yet; null when that host has neither
 // `humanPrompt` nor `ownTranscript`, or the payload's transcript is not the session's own. Never another host's adapter.
-export function humanPrompts(input, hosts = HOSTS) {
-  const host = detectHost({ input }, hosts);
-  if (typeof host.humanPrompt !== 'function' || typeof host.ownTranscript !== 'function') return null;
-  const file = host.ownTranscript(input?.transcript_path, { session: input?.session_id });
+export const humanPrompts = (input, hosts = HOSTS) => promptReader(detectHost({ input }, hosts), input?.transcript_path, input?.session_id);
+
+// The same reader, by the adapter `host`, of the transcript `transcript` of the session `session`, for a caller that
+// knows its host, as the last hop's helper does (lib/handoff-continue.mjs lastHopFinal). `home` is a test's account home.
+export function promptReader(host, transcript, session, { home } = {}) {
+  if (typeof host?.humanPrompt !== 'function' || typeof host.ownTranscript !== 'function') return null;
+  const file = host.ownTranscript(transcript, { session, home });
   // Checked again after the read: the entries count only while the path still names the session's own transcript.
   const timeOf = (entry) => {
     const time = host.entryTime?.(entry);
     return Number.isFinite(time) ? time : Number.NaN;
   };
-  return file ? { file, isHuman: (entry) => host.humanPrompt(entry) === true, timeOf, still: () => host.ownTranscript(file, { session: input?.session_id }) === file } : null;
+  // The main session's shell commands, for a host that reads them (an adapter's `shellRuns`), else none.
+  const shellRuns = (entries) => (typeof host.shellRuns === 'function' ? host.shellRuns(entries) : []);
+  return file ? { file, isHuman: (entry) => host.humanPrompt(entry) === true, timeOf, shellRuns, still: () => host.ownTranscript(file, { session, home }) === file } : null;
+}
+
+// The real path of the transcript of `ask.session` that `host` keeps where the session cannot write, the one the Stop
+// hook trusts (an adapter's `ownTranscript`), as the adapter finds it from the command's own environment, `ask` being
+// { session, cwd, env, home }: by its `trustedTranscript`; null for an adapter without one, or one that finds none,
+// as for a transcript under a config folder of the session's own (lib/handoff-continue.mjs endOwnSession).
+export function trustedTranscript(host, ask) {
+  if (typeof host?.trustedTranscript !== 'function') return null;
+  try {
+    const file = host.trustedTranscript(ask);
+    return typeof file === 'string' ? file : null;
+  } catch {
+    return null;
+  }
 }
 
 // `raw`, a hook's payload, in the standard names the shared code reads: `tool_name` as mcp__<server>__<tool> for an MCP tool.
@@ -367,6 +387,7 @@ const LATE = 'its adapter answered later than asked about its background session
 const FAILED = 'its adapter failed while it read its background sessions';
 const BAD_LIST = 'its adapter gave background sessions in a shape the harness cannot read';
 const BAD_HELD = 'its adapter answered which background sessions it holds in a shape the harness cannot read';
+const NO_TYPED = 'its adapter could not read whether a person typed into the session';
 
 // The host's call `member` of capabilities.backgroundSessions with `ask`: { answer }, or a wrapper's other shape.
 function askBackground(host, member, ask) {
@@ -396,8 +417,9 @@ export function hostName(host) {
 }
 
 // The background sessions `host` holds, `ask` being { env, run }: { sessions: [{ id, session, name, cwd, startedAt,
-// idle, waiting }] }, with `id` one line of plain text, `session`, `name`, and `cwd` plain text or null, `startedAt` in
-// milliseconds or null, and `idle` and `waiting` booleans; or a wrapper's other shape.
+// idle, waiting, finished }] }, with `id` one line of plain text, `session`, `name`, and `cwd` plain text or null,
+// `startedAt` in milliseconds or null, and `idle`, `waiting`, and `finished` booleans, `finished` true only for a session
+// the host says runs no more turn; or a wrapper's other shape.
 export function backgroundList(host, ask) {
   const read = askBackground(host, 'list', ask);
   if (!('answer' in read)) return read;
@@ -413,11 +435,22 @@ export function backgroundList(host, ask) {
         startedAt: Number.isFinite(row.startedAt) ? row.startedAt : null,
         idle: row.idle === true,
         waiting: row.waiting === true,
+        finished: row.finished === true,
       })),
     };
   } catch {
     return { problem: FAILED };
   }
+}
+
+// Whether a person typed into the background session `ask.session`, as `host` reads it, `ask` being { session, cwd, env,
+// home }: { typed } with `typed` a boolean, or a wrapper's other shape, such as { problem } for a host whose adapter
+// declares no `typed`, or one that cannot tell, answering null, so a caller that lists sessions to stop lists none it
+// cannot clear.
+export function backgroundTyped(host, ask) {
+  const read = askBackground(host, 'typed', ask);
+  if (!('answer' in read)) return read;
+  return typeof read.answer === 'boolean' ? { typed: read.answer } : { problem: NO_TYPED };
 }
 
 // Which of `ask.sessions`, each { id, session } as a start record names it, `host` still holds: { held: [true | false

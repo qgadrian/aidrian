@@ -289,7 +289,8 @@ and that it holds the sections a resume needs ([handoff.md](handoff.md#the-skill
 continuation reads to the sha256 its first message names, and prints the bytes it checked for that session to follow
 ([handoff.md](handoff.md#the-background-route)); `aidrian handoff owner <id>` names the background session that owns
 the work of a handoff chain now, from the id of any earlier one, and writes nothing
-([handoff.md](handoff.md#the-background-route)).
+([handoff.md](handoff.md#the-background-route)); `aidrian handoff end` asks the last background hop of a chain, its work
+done, to end itself once its turn ends ([handoff.md](handoff.md#ending-the-last-hop)).
 `aidrian report` summarizes the [dispatch log](dispatch-log.md).
 
 The `quorum` skill runs in one of three modes, and its ledger records which in `mode`.

@@ -78,8 +78,8 @@ test('a request to end acts once, holds for its window, and refuses a wrong shap
   const store = openStore(folder(t, 'aidrian-store-'), { maxChain: 3 });
   const now = Date.now();
   assert.ok(noteEnding(store, SESSION, { hostPid: 4343, shell: 4242, id: 'abcd1234' }, { now }));
-  assert.equal(takeEnding(store, SESSION, { now: now + ENDING_WINDOW + 1 }), null, 'past its window it is none, and goes');
-  assert.equal(takeEnding(store, SESSION, { now }), null, 'and it is gone');
+  assert.equal(takeEnding(store, SESSION, { clock: () => now + ENDING_WINDOW + 1 }), null, 'past its window it is none, and goes');
+  assert.equal(takeEnding(store, SESSION, { clock: () => now }), null, 'and it is gone');
   noteEnding(store, SESSION, { hostPid: 4343, shell: 4242, id: 'abcd1234' });
   assert.deepEqual(requestOf(store, SESSION), { hostPid: 4343, shell: 4242, id: 'abcd1234', next: null });
   assert.equal(takeEnding(store, SESSION), null, 'taken once');
@@ -367,12 +367,12 @@ test('a request that names a session\'s own id holds as long as the start record
   };
   const own = { own: 'abcd1234', shell: null, id: 'efgh5678', next: NEXT_SESSION };
   noted(BG_SESSION, own);
-  assert.deepEqual(takeEnding(store, BG_SESSION, { now: at + 2 * HOUR }), { ...own, at }, 'two hours later it still acts, with the time it was noted');
-  assert.equal(takeEnding(store, BG_SESSION, { now: at + 2 * HOUR }), null, 'once');
+  assert.deepEqual(takeEnding(store, BG_SESSION, { clock: () => at + 2 * HOUR }), { ...own, at }, 'two hours later it still acts, with the time it was noted');
+  assert.equal(takeEnding(store, BG_SESSION, { clock: () => at + 2 * HOUR }), null, 'once');
   noted(BG_SESSION, own);
-  assert.equal(takeEnding(store, BG_SESSION, { now: at + OWN_ENDING_WINDOW + 1 }), null, 'past 24 hours it is none');
+  assert.equal(takeEnding(store, BG_SESSION, { clock: () => at + OWN_ENDING_WINDOW + 1 }), null, 'past 24 hours it is none');
   noted(SESSION, { hostPid: 4343, shell: 4242, id: 'abcd1234' });
-  assert.equal(takeEnding(store, SESSION, { now: at + ENDING_WINDOW + 1 }), null, 'a host process\'s request is none past 30 minutes');
+  assert.equal(takeEnding(store, SESSION, { clock: () => at + ENDING_WINDOW + 1 }), null, 'a host process\'s request is none past 30 minutes');
   // The sweep keeps a request as long as it can act.
   noted(BG_SESSION, own);
   sweep(store, at + 2 * HOUR);
@@ -413,8 +413,9 @@ test('a background session the Human typed into ends itself once it hands off, u
 // A project whose store holds a background session BG_SESSION that the background route started, with its floor and
 // its mark, and, with `lift`, the record that the Human typed into it, which lifts the mark: unattendedHere no longer
 // holds it. Its request to end, noted an hour ago, as by a turn that then waited on a question. `prompt`, when given, is
-// the time of a Human prompt in the session's transcript, which `prompts` reads as hosts/index.mjs humanPrompts would.
-function typedStop(t, { lift = true, prompt } = {}) {
+// the time of a Human prompt in the session's transcript, which `prompts` reads as hosts/index.mjs humanPrompts would,
+// and `damaged` adds a row that reads as no JSON object after it.
+function typedStop(t, { lift = true, prompt, damaged = false } = {}) {
   const dir = folder(t, 'aidrian-stop-typed-');
   mkdirSync(path.join(dir, '.aidrian'));
   writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1 }));
@@ -426,7 +427,7 @@ function typedStop(t, { lift = true, prompt } = {}) {
   const transcript = path.join(dir, `${BG_SESSION}.jsonl`);
   const entries = [{ type: 'user', human: false, timestamp: new Date(at - 2 * 60 * 1000).toISOString() }];
   if (prompt !== undefined) entries.push({ type: 'user', human: true, timestamp: new Date(prompt).toISOString() });
-  writeFileSync(transcript, `${entries.map((entry) => JSON.stringify(entry)).join('\n')}\n`);
+  writeFileSync(transcript, `${entries.map((entry) => JSON.stringify(entry)).join('\n')}\n${damaged ? '{"type":\n' : ''}`);
   assert.ok(noteFrom(store, BG_SESSION, { slug: 'widget', chain: 1, brief: path.join(dir, '2026-11-24-widget.md'), route: 'background' }));
   assert.ok(markUnattended(BG_SESSION, { root: dir, env }));
   if (lift) assert.equal(liftAttended(BG_SESSION, transcript, { env, home: TEST_HOME, isHuman: () => true }), true);
@@ -464,6 +465,10 @@ test('a Human prompt after the request means a later turn: the Stop hook drops t
   // Its mark holds it, but the transcript shows a later prompt: it ends nothing either.
   const markedLater = typedStop(t, { lift: false, prompt: Date.now() - 10 * 60 * 1000 });
   assert.equal(await markedLater.stop(), false);
+  // A damaged row beside that complete later prompt hides nothing: the prompt still shows a later turn.
+  const damagedLater = typedStop(t, { lift: false, prompt: Date.now() - 10 * 60 * 1000, damaged: true });
+  assert.equal(await damagedLater.stop(), false, 'a damaged row and a complete later prompt');
+  assert.deepEqual(damagedLater.started, [], 'nothing ends');
 });
 
 test('typedSince reads a later Human prompt from the tail of the session\'s own transcript, and says when it cannot tell', (t) => {
@@ -479,6 +484,8 @@ test('typedSince reads a later Human prompt from the tail of the session\'s own 
   const tool = { human: false, timestamp: '2026-11-24T12:00:30Z' };
   assert.equal(typedSince(reader([before, tool]), at), false, 'the prompt of the turn that noted it');
   assert.equal(typedSince(reader([before, tool, after]), at), true, 'a prompt after it');
+  assert.equal(typedSince(reader([before, '{"type":', after]), at), true, 'a prompt after it beside a damaged row');
+  assert.equal(typedSince(reader([before, tool, '{"type":']), at), null, 'a damaged row and no later prompt: it cannot tell');
   assert.equal(typedSince(reader([before, { human: true }]), at), true, 'a prompt with no date counts as after');
   assert.equal(typedSince(reader([before, tool], { still: () => false }), at), null, 'a transcript that moved meanwhile');
   assert.equal(typedSince(reader([before, tool], { timeOf: () => Number.NaN }), at), true, 'a host that dates no entry, as humanPrompts reads one with no entryTime: every Human prompt counts as later');

@@ -6,11 +6,11 @@
 // It is a HOLD predicate: it says a session must be held, never that it may write a run's ledger. A driver's write rights
 // need the ledger's current driver too (project-run-guard.mjs currentDriver).
 
-import { closeSync, constants, fstatSync, openSync, readSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, openSync, readlinkSync, readSync, statSync } from 'node:fs';
 import path from 'node:path';
 
 import { findProject } from './project.mjs';
-import { readDriverMark } from './unattended-mark.mjs';
+import { readDriverMark, readDriverMarkCopy, readUnattendedMark, RUN_TAG } from './unattended-mark.mjs';
 
 // The folder of a state folder that holds the runs, as project-run.mjs runsFolder names it.
 const RUNS = 'runs';
@@ -85,6 +85,8 @@ export function endedIn({ init, rows }) {
 // issue is done or parked still owes the Human's sign-offs. A mark it cannot read whole, a missing state folder, and a
 // ledger it cannot read hold the session, with `run`, `project`, `root`, or `state` null for what is unknown: a caller
 // authorizes nothing on such an answer. `home` is a test's, as in unattended-mark.mjs markFolders.
+// A mark `aidrian project release-mark` released while its run's folder did not exist holds the session still: the release lifts
+// the tracker hold alone (trackerReleased), so the runs folder and the continuation store stay guarded from it.
 export function runDriver(session, { env = process.env, home } = {}) {
   const mark = readDriverMark(session, { env, home });
   if (!mark) return null;
@@ -94,6 +96,70 @@ export function runDriver(session, { env = process.env, home } = {}) {
   const rows = ledgerRows(path.join(mark.state, RUNS, mark.run, 'ledger.jsonl'));
   if (rows !== null && rows[0]?.event === 'init' && endedIn({ init: rows[0], rows: rows.slice(1) })) return null;
   return held;
+}
+
+// The run `run`'s folder in the state folder `state`, `<state>/runs/<run>`, when it does not exist at all: { folder,
+// target }, with `target` the target of the first symbolic link on its path that points at nothing, such as a link into
+// a volume that is not mounted, or null when no link dangles. Null when the folder exists, or when any read fails another
+// way than ENOENT, such as EACCES or EIO, the reads of the walk for the dangling link too: a folder that cannot be read
+// is not a missing one, nor is one whose path changes while it is read: a walk that finds every part there, the folder
+// itself too, as once a volume mounts again between the first read and the walk, finds it there, and a dangling link
+// that resolves once its target is read is no dangling link. `probe`, { stat, lstat,
+// readlink }, is a test's stand-in for those reads.
+export function missingRunFolder(state, run, probe = {}) {
+  if (typeof state !== 'string' || !path.isAbsolute(state) || typeof run !== 'string' || !RUN_TAG.test(run)) return null;
+  const { stat = statSync, lstat = lstatSync, readlink = readlinkSync } = probe;
+  const folder = path.join(state, RUNS, run);
+  try {
+    stat(folder);
+    return null;
+  } catch (error) {
+    if (error?.code !== 'ENOENT') return null;
+  }
+  // The first link on the way that dangles, from the root down; a part that is not there ends the walk.
+  const { root } = path.parse(folder);
+  let at = root;
+  let gone = false;
+  for (const part of folder.slice(root.length).split(path.sep).filter(Boolean)) {
+    at = path.join(at, part);
+    let link;
+    try {
+      link = lstat(at);
+    } catch (error) {
+      if (error?.code !== 'ENOENT') return null;
+      gone = true;
+      break;
+    }
+    if (!link.isSymbolicLink()) continue;
+    try {
+      stat(at);
+      continue;
+    } catch (error) {
+      if (error?.code !== 'ENOENT') return null;
+    }
+    let target;
+    try {
+      target = path.resolve(path.dirname(at), readlink(at));
+    } catch {
+      return null;
+    }
+    // A link reads the same whether its target is there or not: once it resolves after its read, as a volume that mounts
+    // meanwhile, the folder is not missing.
+    try {
+      stat(at);
+      return null;
+    } catch (error) {
+      if (error?.code !== 'ENOENT') return null;
+    }
+    return { folder, target, link: at };
+  }
+  // Every part was there, the folder too: it appeared after the first read, and is not missing.
+  return gone ? { folder, target: null, link: null } : null;
+}
+
+// Why the run `run`'s folder in `state` does not exist, as missingRunFolder found it, for a refusal or a release.
+export function missingWhy({ folder, target, link }) {
+  return target ? `the run's folder ${folder} does not exist: ${link} links to ${target}, which does not exist` : `the run's folder ${folder} does not exist`;
 }
 
 // Whether the ledger rows `rows` of the run `run`, after its init row, record the start record `earlier` as a session
@@ -119,6 +185,53 @@ export function drivenRunStart(session, earlier, options = {}) {
   const rest = rows.slice(1).filter((row) => row !== null && typeof row === 'object');
   if (endedIn({ init, rows: rest }) || driverAfter(init, rest).session !== session) return false;
   return recordsStart(rest, mark.run, earlier);
+}
+
+// Why the session `session` may not act as a project run's driver, from its unattended mark, or null: a pending mark,
+// a mark that names an issue, or one that cannot be read.
+export function markProblem(session, { env = process.env, home } = {}) {
+  let mark;
+  try {
+    mark = readUnattendedMark(session, { env, ...(home ? { home } : {}) });
+  } catch {
+    mark = { root: null };
+  }
+  if (!mark) return null;
+  if (mark.pending) return 'another session\'s gate is starting a session, and until the host lists its id this session cannot be told apart from it; run this again in a few minutes';
+  if (mark.root === null) return 'this session\'s unattended mark cannot be read, so whether it works an issue of a project run cannot be told';
+  if (mark.issue !== undefined) return `this session works the issue ${mark.issue ?? 'its mark names'} of a project run, and an issue's session starts no other; only the run's driver does`;
+  return null;
+}
+
+// The release `aidrian project release-mark RUN` makes for `session` with no ledger: { mark, copy, missing } when the
+// session's own driver mark, the copy readDriverMarkCopy reads, names the run `run` and a state folder where the run's
+// folder does not exist (missingRunFolder), or { problem } saying why nothing is released. The command releases that
+// copy (project-run-gate.mjs releaseMark); `end` names the command when it holds (endRun).
+export function missingRunRelease(session, run, { env = process.env, home, probe } = {}) {
+  let read;
+  try {
+    read = readDriverMarkCopy(session, { env, ...(home ? { home } : {}) });
+  } catch {
+    return { problem: 'this session\'s driver mark cannot be read' };
+  }
+  const { mark, copy } = read ?? {};
+  if (!mark || !copy) return { problem: 'this session holds no driver mark' };
+  if (mark.run !== run) return { problem: `this session's driver mark names the run ${mark.run ?? 'it cannot name'}, not ${run}` };
+  if (!mark.state) return { problem: 'this session\'s driver mark names no state folder' };
+  const missing = missingRunFolder(mark.state, run, probe);
+  if (!missing) return { problem: `the run's folder ${path.join(mark.state, RUNS, run)} is there or cannot be read, so its ledger decides who drives the run; the driver ends it with \`aidrian project end ${run}\`` };
+  return { mark, copy, missing };
+}
+
+// Whether the driver mark of `session` was released by `aidrian project release-mark` while its run's folder did not exist
+// (project-run-gate.mjs releaseMark), and that folder still does not exist (missingRunFolder): the tracker guard then lets the
+// session write the tracker as a session no Human attends outside a run, still refused every merge-named tool
+// (project-report.mjs runWriter). Every other hold of a driver
+// stays (runDriver, drivesRun, driverHold): its ledger and continuation store come back with the folder, and the session
+// is trusted there again. Once the folder is there again, its ledger decides, as for any mark. `probe` is a test's.
+export function trackerReleased(session, { env = process.env, home, probe } = {}) {
+  const mark = readDriverMark(session, { env, home });
+  return mark?.released === true && missingRunFolder(mark.state, mark.run, probe) !== null;
 }
 
 // Whether `session` is held as a project run's driver (runDriver).

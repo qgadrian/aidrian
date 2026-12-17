@@ -417,10 +417,12 @@ const SUB_WORD = PROJECT_SUB;
 // shells that run a script file whose commands it never sees.
 const RUNNERS = new Set(['xargs', 'npx', 'pnpx', 'bunx', 'find', 'parallel', 'watch', 'bash', 'sh', 'zsh', 'dash', 'ksh', 'fish']);
 
+// The length of the longest subcommand: a longer word only holds one.
+const LONGEST_SUB = Math.max(...PROJECT_SUBCOMMANDS.map((sub) => sub.length));
 // Whether plain `words` name `project` and, after it, a subcommand.
 const namesProjectCommand = (words) => {
   const at = words.findIndex((word) => word.toLowerCase() === 'project');
-  return at !== -1 && words.slice(at + 1).some((word) => SUB_WORD.test(word) && word.length <= 'stop-action'.length);
+  return at !== -1 && words.slice(at + 1).some((word) => SUB_WORD.test(word) && word.length <= LONGEST_SUB);
 };
 
 // The `aidrian project` commands a call runs, as [{ sub, rest, folder }], with `sub` null for a subcommand word built
@@ -485,7 +487,8 @@ export function projectCommandDenial(input, { names: { human } }, { unattended =
     if (subagent && !SUBAGENT_MAY.has(sub)) return deny(`runs aidrian project ${sub}`, `\`aidrian project ${sub}\` acts for a project run's driver or issue session, and a subagent runs only \`aidrian project next\``);
     const rule = RULES[sub];
     if (!rule) return deny(`runs aidrian project ${sub}`, `the hooks hold no rule for \`aidrian project ${sub}\` yet, and a project run's subcommand runs only under its rule`);
-    if (rule === readOnly) continue;
+    // A rule that lets every session run the command reads nothing of the project.
+    if (rule === readOnly || rule === anySession) continue;
     if (rest.dynamic) return deny(`runs aidrian project ${sub}`, `\`aidrian project ${sub}\` names its run, issue, file, or project folder with a word built from a variable, which the hooks cannot authorize`);
     const why = authorize({ input, sub, rest, folder, home, rule });
     if (why) return deny(`runs aidrian project ${sub}`, why);
@@ -496,6 +499,11 @@ export function projectCommandDenial(input, { names: { human } }, { unattended =
 // The rule of each subcommand, which says why a session may not run it, or null. A subcommand of SUBCOMMANDS with no rule
 // is refused (projectCommandDenial): a later step that adds one adds its rule here.
 const readOnly = () => null;
+// Any session: the command can only release the driver mark of the session it runs as, for a run whose folder does not
+// exist, and never ends a run or writes a ledger (project-run-gate.mjs releaseMark). The hook reads the payload's session
+// and the command its environment's, which a shell that carries another identity may name: run so, it can only lift that
+// session's tracker hold on a run whose folder is gone, which no ledger could confirm anyway.
+const anySession = () => null;
 const driverOnly = ({ sub, found, store, session }) => {
   const held = custody({ found, store, session, env: process.env });
   return held.problem && `\`aidrian project ${sub}\` is the driver's, and ${held.problem}`;
@@ -529,6 +537,7 @@ const RULES = Object.freeze({
   wait: driverOnly,
   handoff: driverOnly,
   end: driverOnly,
+  'release-mark': anySession,
   // The reports the run owes the tracker, and closing one: the driver's, as the tracker guard holds its writes to them.
   report: driverOnly,
   recorded: driverOnly,

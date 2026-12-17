@@ -252,6 +252,10 @@ whatever the config says, and `background` only when the config says `"backgroun
    the gate could neither hold nor stop, the kept claim stays, so no later run starts a second session beside one that
    may still run. A claim whose content no read can check counts as kept once it is more than 5 seconds old. A
    subagent, and a session the background route started, may not remove a claim.
+   With its claim kept, the hold reads whether the session is being stopped as the last hop of its chain
+   ([Ending the last hop](#ending-the-last-hop)): a note of that stop from the last 60 seconds refuses the start, which
+   prints `continue: none` and names the brief to resume by hand. The claim stays from before the host starts anything
+   until the start record is there, so that stop's last check sees a start under way and stops nothing.
    When the host listed the earlier session as done and the new start then made nothing, the handoff goes on by the
    clear route, as with no earlier start.
    A project run's driver is the one exception: when its last start record names a session of its own run's issues,
@@ -998,6 +1002,122 @@ Limits:
   `claude attach <id>` typed in the shell is the way that follows every hop
   ([provider page](providers/claude-code.md#replacing-the-terminal)).
 
+### Ending the last hop
+
+A hop that hands off ends itself through [Replacing the terminal](#replacing-the-terminal). The last hop of a chain
+hands off to no one: its work ends with its final report. Without a step of its own it stayed open on the host, idle,
+with its language server and MCP servers, and its SessionEnd hooks did not run until a person stopped it.
+So the `session-continue` skill's last step, in a background continuation whose work ends with no new handoff, runs
+the plugin's own command by its absolute path, `<plugin root>/bin/aidrian`, two folders above the skill's own folder:
+
+```sh
+<plugin root>/bin/aidrian handoff end
+```
+
+A bare `aidrian`, or any other path to a program named aidrian, prints the same lines and notes the same request, but
+the Stop hook never counts it, so the session stays open. It runs bare, as its own lone call, from any folder: never
+under `env -C <worktree>` or any other prefix, even when the brief names a worktree. The command reads the session's
+project in the folder its unattended mark says the gate started it in, or the mark's main checkout, and in its own
+folder only when no mark names one.
+
+It notes a request to end, as the gate notes one for a hop that started its successor, naming this session's own id,
+no shell, and a random token it prints, and the [Stop hook](#replacing-the-terminal) ends the session once the turn ends, through the host's
+own stop command (`replaceTerminal.endOwn`), which stops nothing the host does not list as that very session. The host
+keeps its conversation: on Claude Code `claude stop <id>` stops it, and `claude attach <id>` opens it again.
+
+The Stop hook runs for the main session alone, as a subagent's stop runs SubagentStop, and it ends the session on this
+request only when the session's own transcript, as the host adapter vouches for it (`ownTranscript`), shows that its
+main session ran `aidrian handoff end` and was told `end: once this turn ends (<token>)`, with the token of the very
+request the hook took, no earlier than the request, in a tail whose every row reads as a JSON object: a row the host is
+still writing, or a damaged one, may be a later prompt, so it proves nothing. The call is a shell command the
+adapter's `shellRuns` reads that is that command alone, whose result is no error, and whose whole output, trimmed, is the command's own: its two lines, or the
+first alone. The token binds the output to the request, and the program binds it to the plugin: the call's first word
+as written, before the lexer peels any wrapper, must be an absolute path whose real path is the `bin/aidrian` of the
+plugin copy the Stop hook itself runs from, both sides resolved through their links. So `/x/env <plugin root>/bin/aidrian
+handoff end`, whose `/x/env` may be any program, and `env -C <worktree> <plugin root>/bin/aidrian handoff end` never
+count. A bare `aidrian` never counts: it runs whichever copy comes first on the PATH of the
+session's shell, which the transcript does not record and which may be another copy of the plugin, so the hook cannot
+tell which program printed the line. Neither does a relative path, another program named aidrian, or a runner given a
+script, such as `node …/cli.mjs`: each could print the line with a token it read from the project's continuation store.
+A call is alone when the
+lexer reads one command in it, with no pipe, chain, substitution, or shell it cannot read, no variable set or removed
+for it, no wrapper that moves its folder, and no word built by an expansion: a line with another command, as
+`false && aidrian handoff end; echo 'end: once this turn ends'`, may skip the end and print its line, so it proves
+nothing. Its action is read as the command reads it, so `aidrian handoff -- end` counts too.
+A subagent's shell carries the main session's id, so the command alone cannot tell who ran it; a
+request a subagent noted through a path the [agent gates](hooks.md#agent-gates) cannot read, such as a script, ends
+nothing, and neither does one the main session ran through such a path. A host whose adapter has no `shellRuns` ends no
+session this way.
+
+These checks guard against a mistaken acknowledgement, such as another copy of the plugin, a wrapper, or a script that
+prints the line, not against a hostile program running as the same user: such a program can already stop the session
+with the host's own stop command, or read the token from the store, which only that user may read. That residual is
+accepted: no check here could hold a program with the user's own rights.
+
+The request is made only where none is: a gate's request noted before it stands, and one the gate notes after it
+replaces it, so a successor that starts meanwhile always takes over the terminal. The command never removes a request,
+even one that lapsed, since a successor's gate may be writing a fresh one at that moment. The Stop hook takes a request
+by renaming it to a name of its own first, then reads and deletes only what it renamed: a request written before that
+rename is the one it acts on, as whoever wrote it, and one written after it stays for the next stop. So no reader
+deletes a request it did not read. It reads the clock only after that rename, so a request a gate wrote the moment
+before it is never dated after the reader's time, and it lets a time up to 5 seconds ahead count, for a clock a little
+ahead. A renamed file it cannot read as a request, as one dated further ahead, goes back under the request's name, by a
+link that never replaces one written there since, and nothing ends on it; only one that lapsed is deleted. A link the
+disk refuses for another reason, as a full disk, leaves the renamed file where it is, the one copy of that request, for
+the sweep after a day, and nothing ends. A rename
+that fails for any reason but a missing file ends nothing either, since a request may stand there. A successor's request still wins over the last hop's it renamed: the Stop hook
+starts the detached helper with the project's root, and the helper, after its wait and right before it runs the host's
+stop command, opens the project's store again and takes a request under the request's own name. One a successor's gate
+wrote since is acted on as the Stop hook acts on it: the terminal switches to the successor, and the session still
+stops. The helper is started with the token of the request the Stop hook took, and consumes no other last hop's
+request: one with another token, which a later turn noted during the wait by running the command again, goes back
+under the request's name as it was, and the helper stops nothing, so that turn's own Stop hook takes it and ends the
+session. A request that names a host process or another session goes back the same way and stops nothing. Before it
+takes anything, the helper reads the session's own transcript again, as the Stop hook trusts it, with the time of the
+request the Stop hook took: a Human prompt typed since, which starts a turn the stop would cut, a transcript it
+cannot read, or one with a row that reads as no JSON object, as a last row the host is still writing, stops nothing.
+When none is there, it reads whether this session is starting a session or started a successor, and stops nothing
+when it is or did, or when it cannot tell, since that gate decides how the session ends: first the claim of a start
+under way, `claim-<session>.json` as a run's ([the background route](#the-background-route)), which a gate writes before
+the host starts anything and removes only once its start record is there, then a start record of a successor. A claim
+kept after a start whose outcome is unknown does not count: no gate of it writes anything more. A claim whose content
+it cannot read or check counts as a start under way for 10 minutes, even past the 5 seconds after which a gate reads
+it as kept, and as none after that. Nor does it stop
+when it cannot open the project or its store.
+Before it reads the store, the helper notes there, `stopping-<session>.json`, that the stop is under way, and a note
+it cannot write stops nothing; it removes the note when it stops nothing after all. A gate of the session reads that
+note once its claim is kept, before the host starts anything, and a note from the last 60 seconds refuses its start.
+So no successor publishes after the last check: a gate that claimed its start before the helper noted the stop is
+seen by that check, which stops nothing, and one that claimed after reads the note and starts nothing. When both
+happen at once, both yield: the session stays open, nothing starts, and the brief stays for a person to resume. A gate
+can run after the turn that started it ended, as a call the host moved to the background, and this order covers it.
+A start record of a project run's issue is no successor, but a project start under way counts as one, since the stop
+would cut it short; its gate's hold reads the note the same way. A note outlives a stop that failed by at most 60
+seconds, and refuses a start in that time alone.
+It prints `end: once this turn ends (<token>)` and a `say:` line, exit 0. It notes nothing, and prints `end: stays` and
+a `reason:` line, exit 0, for a session that:
+
+- has no session id the host tells the command;
+- runs on a host that cannot end a session from inside it, as Codex and OpenCode, where a background session exits
+  once its turn ends or none is started ([Idle sessions](#idle-sessions));
+- a Human attends, as the host tells it;
+- has no transcript the host keeps where the Stop hook can trust it (the adapter's `trustedTranscript`), as on Claude
+  Code under a `CLAUDE_CONFIG_DIR` of its own or a `HOME` that is not the account's, so the stop could never confirm
+  the command ran;
+- is a [project run](#a-project-run)'s issue session, which the run itself ends;
+- the background route did not start, by its chain floor;
+- a Human typed into since that start, as its unattended mark and chain floor tell;
+- started the next hop, whose gate already decided how it ends, is starting a session right now, by the claim of its
+  start, or holds a request to end already, of its gate or one that lapsed: the session ends as that request says,
+  and once a stop has taken it, the command may run again.
+
+An issue a project run's driver started is no next hop: a driver that ends its run as the last hop still ends.
+
+A request the store cannot record exits 1. A subagent may not run it, and neither a subagent nor a session no Human
+attends may run it with a variable the command line sets, since a session id it chooses would end another session
+([agent gates](hooks.md#agent-gates)). A request it notes acts
+as the gate's does: a Human prompt after it drops it, and it holds 24 hours.
+
 ### Idle sessions
 
 `aidrian sessions idle [--json]` lists the background sessions the harness started that a host still holds while
@@ -1043,6 +1163,41 @@ with its usage for any other argument.
 | --- | --- |
 | Claude Code | The background rows of `claude agents --json` with `status` `idle` and `state` `done` or `blocked` ([provider page](providers/claude-code.md#background-sessions)) |
 | Codex | None, by design: a `codex exec` session exits once its turn ends ([provider page](providers/codex.md#background-sessions)) |
+| OpenCode | None, by design: the harness starts no background session there |
+
+### Pruning finished sessions
+
+`aidrian sessions prune [--json]` lists the handoff continuations of this project that a host still holds though they
+run no more turn, oldest first, each with the host's line that stops it, for a person to run in a terminal or with the
+`!` prefix in a session. It stops nothing, writes no file, and sweeps no mark. On Claude Code the line is
+`` `claude stop <short id>` stops it ``, and the host keeps each conversation, so `claude attach <id>` still opens it.
+
+A session is listed only when all of these hold:
+
+- its host lists it as finished: on Claude Code, `state` `done`, `stopped`, or `failed`. A session at work, or one
+  waiting on a response, is never listed;
+- an [unattended mark](#the-background-route) names it, as for [Idle sessions](#idle-sessions), that is no project
+  run's: a run stops its own attempts;
+- that mark names this project's main checkout as its root, so a session of another project is never listed;
+- no attended record holds it, and the host reads its transcript and finds no prompt a person typed after its start
+  (`backgroundSessions.typed`): a session a Human typed into is never listed, also when the agent gate hook never
+  recorded it, as for a prompt answered by text alone. A session whose transcript cannot show that no one typed, one
+  the host cannot find or read, an empty one, or one with a damaged row or a last row cut short, is left out, with a
+  `note` line that names it.
+
+Each session prints `prune <id> <age> handoff continuation`, then its name in quotes and `in <folder>` as an idle line
+does, then `: <stop line>`, the host's, or `<host name> gave no stop line it is safe to print`. A last line says a
+person runs each stop line and that the command stops nothing. With no session listed, the one line is `none`. A host
+whose listing failed, or a session it left out, prints `note <host name>: <reason>`. `--json` prints
+`{ "prune": [...], "notes": [...] }`, each session as an idle row. It exits 0 whatever it finds, and 1 with its usage
+for any other argument.
+A residual: a Human who attaches to a listed session and types into it after the list is not seen by the line it
+printed; the person who runs the stop line sees the session first with `claude attach`.
+
+| Host | Its stop line |
+| --- | --- |
+| Claude Code | `claude stop <short id>` ([provider page](providers/claude-code.md#background-sessions)) |
+| Codex | None, by design: a `codex exec` session exits once its turn ends |
 | OpenCode | None, by design: the harness starts no background session there |
 
 ## The snapshot
@@ -1480,3 +1635,5 @@ A project that adopts the group sets `requires.aidrian` to the release that ship
   says to read: on the background route the kept copy of the checked bytes. On the background route, what that message
   reserves for the Human still waits for the Human, whatever the brief asks.
   The next brief for the work carries the [chain](#the-chain) the start context names, or 0 after a typed resume.
+  In a background continuation whose work ends with its final report and no new handoff, its last step runs
+  `aidrian handoff end` by the plugin's own absolute path ([Ending the last hop](#ending-the-last-hop)).

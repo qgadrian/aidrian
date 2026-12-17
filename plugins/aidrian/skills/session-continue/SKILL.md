@@ -48,7 +48,7 @@ number it names. When a person typed the resume, the next brief carries `Chain: 
    where they disagree, the docs and code win: say so, and follow them.
 2. **Enter the worktree** named in Current state.
    - Check it is listed in `git worktree list --porcelain`, then work in it: `git -C <worktree> …` or `env -C <worktree> …`
-     in each shell call and pipeline stage, never a `cd`, with redirects and globs given absolute paths, with files edited by absolute path. Never move the whole session there with a host tool: the
+     in each shell call and pipeline stage, never a `cd`, with redirects and globs given absolute paths, with files edited by absolute path; step 5's command alone runs bare. Never move the whole session there with a host tool: the
      host asks a person first, which stops a background session.
    - If it is gone, stop, say so, and offer to create it again for the brief's branch with the `worktree-new` skill. Never fall back to the main checkout.
    - A brief that names no worktree means the work happens where you are.
@@ -70,6 +70,12 @@ number it names. When a person typed the resume, the next brief carries `Chain: 
 4. **Continue at Next steps, step 1.** Keep the Decisions locked, read the Key paths before you edit them,
    and read the Open risks and questions before the step each bears on.
    A brief without Still running or Open risks and questions has nothing of either to take.
+5. **End the last hop.** In a background continuation whose work ends with its final report and no new handoff,
+   run `<plugin root>/bin/aidrian handoff end` as the turn's last command, by that absolute path, where the plugin root
+   is two folders above this skill's folder: the session stops once the turn ends, with its servers, and the host keeps
+   its conversation. Run it bare, as its own lone call, from any folder: no `env -C <worktree>`, no other prefix.
+   A bare `aidrian`, any other path, or any prefix stops nothing. On `end: stays`, its `reason:` line says why
+   the session stays open.
 
 ## Rules
 

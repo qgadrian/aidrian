@@ -103,7 +103,7 @@ import { pushPreflight } from './push-preflight.mjs';
 import { signoffFolder, signoffFolders, storePathProblem } from './review/signoff-store.mjs';
 import { missingRunFolder, missingWhy, recordsStart } from './run-driver.mjs';
 import { safely, startHeld } from './session-start-gate.mjs';
-import { markDriver, markUnattended, PENDING_AGE, readBeacon, readDriverMark, readUnattendedMark, releaseDriverMark } from './unattended-mark.mjs';
+import { markDriver, markUnattended, PENDING_AGE, readBeacon, readDriverMark, readDriverMarkCopy, readUnattendedMark, releaseDriverMark } from './unattended-mark.mjs';
 
 export { cleanText, ISSUE_ATTEMPTS, RESULT_CAP, validateResult };
 export { DECISION_CLASSES, RESULT_STATUSES } from './project-result.mjs';
@@ -1748,11 +1748,9 @@ export function recordHandoff({ project, config, run, brief, env = process.env, 
 // the marked one. `probe` is a test's stand-in for the folder's reads (run-driver.mjs missingRunFolder).
 export function endRun({ project, config, run, env = process.env, home, now = Date.now(), spawn, forge, probe }) {
   const refuse = (why) => ({ exitCode: 1, out: [], err: [`aidrian project end: ${why}`] });
-  const { session } = sessionIdentity(env);
-  const marked = typeof session === 'string' && SESSION_ID.test(session) ? markProblem(session, { env, home }) : null;
-  if (marked) return refuse(marked);
-  const missing = releaseMissing({ session, run, env, home, now, probe });
+  const missing = endMissingRun({ run, env, home, now, probe });
   if (missing) return missing;
+  const { session } = sessionIdentity(env);
   const opened = openRun(project, config, run, { env, home });
   if (opened.problem) return refuse(opened.problem);
   const { state, found, store } = opened;
@@ -1782,6 +1780,17 @@ export function endRun({ project, config, run, env = process.env, home, now = Da
   return { exitCode: 0, out: [...released, ...swept, `end: run ${run} ended, and its driver's hold is released`], err: [] };
 }
 
+// endRun's case that ends nothing, asked with no project or config at all: the session's own mark and the state folder
+// it names are all it reads, so the command (project-run-cli.mjs) asks it before it loads the checkout's config, which
+// may not load. A session whose unattended mark refuses it the end is refused here, as endRun refuses it. An answer, or
+// null when the case does not hold and the run's own ledger decides.
+export function endMissingRun({ run, env = process.env, home, now = Date.now(), probe }) {
+  const { session } = sessionIdentity(env);
+  const marked = typeof session === 'string' && SESSION_ID.test(session) ? markProblem(session, { env, home }) : null;
+  if (marked) return { exitCode: 1, out: [], err: [`aidrian project end: ${marked}`] };
+  return releaseMissing({ session, run, env, home, now, probe });
+}
+
 // Releases the driver mark of `session` for the run `run` when the run's folder, in the state folder that mark names,
 // does not exist (run-driver.mjs missingRunFolder): no `wait` can make the session the run's driver again then, and no
 // ledger can record its end. Only the session's own mark, only for that run, and nothing else: no other session's
@@ -1791,17 +1800,19 @@ export function endRun({ project, config, run, env = process.env, home, now = Da
 // not hold.
 function releaseMissing({ session, run, env, home, now, probe }) {
   if (typeof session !== 'string' || !SESSION_ID.test(session)) return null;
-  let mark;
+  let read;
   try {
-    mark = readDriverMark(session, { env, ...(home ? { home } : {}) });
+    read = readDriverMarkCopy(session, { env, ...(home ? { home } : {}) });
   } catch {
     return null;
   }
-  if (!mark || mark.run !== run || !mark.state) return null;
+  const { mark, copy } = read ?? {};
+  if (!mark || !copy || mark.run !== run || !mark.state) return null;
   const missing = missingRunFolder(mark.state, run, probe);
   if (!missing) return null;
   const why = missingWhy(missing);
-  const released = releaseDriverMark(session, { mark, why, missing: (state, each) => missingRunFolder(state, each, probe) !== null, env, home, now });
+  // The release asks the folder again, at the write, for the copy it checked and for each other copy.
+  const released = releaseDriverMark(session, { mark, copy, why, missing: (state, each) => missingRunFolder(state, each, probe) !== null, env, home, now });
   if (released.problem) return { exitCode: 1, out: [], err: [`aidrian project end: ${why}, and this session's driver mark for the run ${run} was not released: ${released.problem}`] };
   return { exitCode: 0, out: [`end: ${why}; this session's driver mark for the run ${run} is released, and the run's ledger records nothing`], err: [] };
 }

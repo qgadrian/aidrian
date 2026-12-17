@@ -57,7 +57,7 @@ import { belowTopProblem } from './project-start.mjs';
 import { haltOf, initRun, nextLines, pinnedRepository, planRun, readRun, runPlace, writeSummary } from './project-run.mjs';
 import { resumeWords, runStore } from './project-run-guard.mjs';
 import { stopAction } from './project-stops.mjs';
-import { endRun, recordHandoff, recordResult, resumeRun, RETRY_EXIT, runParallel, startIssue, WAIT_CEILING, WAIT_DEFAULT, waitRun } from './project-run-gate.mjs';
+import { endMissingRun, endRun, recordHandoff, recordResult, resumeRun, RETRY_EXIT, runParallel, startIssue, WAIT_CEILING, WAIT_DEFAULT, waitRun } from './project-run-gate.mjs';
 import { usageLines } from './usage.mjs';
 
 const USAGE = 'init RUN --file PATH [--check] [--project DIR] | next RUN [--json] [--project DIR] | summary RUN [--project DIR] | start RUN ISSUE [--project DIR] | ' +
@@ -139,6 +139,12 @@ function projectAction(args, { cwd = process.cwd(), env = process.env, home, for
   const [run, second] = positionals;
   // Inside the session's sandbox, before anything of the project is read: the plan beside its clone names every probe.
   if (action === 'confine') return values.project === undefined ? runConfine({ run, key: second, cwd, env }) : fail('project confine takes no --project: it runs in the clone its session started in');
+  // end's case that ends nothing reads only the session's driver mark and the state folder it names, so it is asked
+  // before the checkout's config loads, which may not (project-run-gate.mjs endMissingRun); a ledger's end still loads it.
+  if (action === 'end') {
+    const missing = endMissingRun({ run, env, home, ...(now === undefined ? {} : { now }), ...(probe ? { probe } : {}) });
+    if (missing) return missing;
+  }
   const project = projectAt(path.resolve(cwd, values.project ?? '.'));
   const config = commandConfig(project);
   if (action === 'init') {

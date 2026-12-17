@@ -102,8 +102,9 @@ export function runDriver(session, { env = process.env, home } = {}) {
 // target }, with `target` the target of the first symbolic link on its path that points at nothing, such as a link into
 // a volume that is not mounted, or null when no link dangles. Null when the folder exists, or when any read fails another
 // way than ENOENT, such as EACCES or EIO, the reads of the walk for the dangling link too: a folder that cannot be read
-// is not a missing one, nor is one whose path changes while it is read. `probe`, { stat, lstat, readlink }, is a test's
-// stand-in for those reads.
+// is not a missing one, nor is one whose path changes while it is read: a walk that finds every part there, the folder
+// itself too, as once a volume mounts again between the first read and the walk, finds it there. `probe`, { stat, lstat,
+// readlink }, is a test's stand-in for those reads.
 export function missingRunFolder(state, run, probe = {}) {
   if (typeof state !== 'string' || !path.isAbsolute(state) || typeof run !== 'string' || !RUN_TAG.test(run)) return null;
   const { stat = statSync, lstat = lstatSync, readlink = readlinkSync } = probe;
@@ -117,14 +118,16 @@ export function missingRunFolder(state, run, probe = {}) {
   // The first link on the way that dangles, from the root down; a part that is not there ends the walk.
   const { root } = path.parse(folder);
   let at = root;
+  let gone = false;
   for (const part of folder.slice(root.length).split(path.sep).filter(Boolean)) {
     at = path.join(at, part);
     let link;
     try {
       link = lstat(at);
     } catch (error) {
-      if (error?.code === 'ENOENT') break;
-      return null;
+      if (error?.code !== 'ENOENT') return null;
+      gone = true;
+      break;
     }
     if (!link.isSymbolicLink()) continue;
     try {
@@ -139,7 +142,8 @@ export function missingRunFolder(state, run, probe = {}) {
       return null;
     }
   }
-  return { folder, target: null, link: null };
+  // Every part was there, the folder too: it appeared after the first read, and is not missing.
+  return gone ? { folder, target: null, link: null } : null;
 }
 
 // Why the run `run`'s folder in `state` does not exist, as missingRunFolder found it, for a refusal or a release.

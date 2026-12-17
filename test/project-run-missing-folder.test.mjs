@@ -4,11 +4,12 @@
 // (lib/run-driver.mjs missingRunFolder, lib/project-run-gate.mjs endRun, lib/project-report.mjs runWriter).
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
+import { CONFIG_ERROR } from '../plugins/aidrian/lib/config.mjs';
 import { baseReader, continueStoreWriteDenial, projectRunWriteDenial } from '../plugins/aidrian/lib/handoff-guard.mjs';
 import { runWriter } from '../plugins/aidrian/lib/project-report.mjs';
 import { driverHold, droveRun, drivesRun, missingRunFolder, trackerReleased } from '../plugins/aidrian/lib/run-driver.mjs';
@@ -28,6 +29,18 @@ const WRITE = ['mcp__linear__save_comment', { issueId: 'ENG-1', body: 'x' }];
 const failing = (code) => () => {
   throw Object.assign(new Error(code), { code });
 };
+const enoent = () => Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+// A stat whose first read finds nothing, after `then()` runs, and whose later reads are the real ones: a volume that
+// mounts again, or a file that changes, between the first read and the next.
+const missedOnce = (then = () => {}) => {
+  let first = true;
+  return (at) => {
+    if (!first) return statSync(at);
+    first = false;
+    then(at);
+    throw enoent();
+  };
+};
 
 test('missingRunFolder finds a run folder that is not there, and the link that dangles on its way', () => {
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-missing-')));
@@ -35,6 +48,8 @@ test('missingRunFolder finds a run folder that is not there, and the link that d
     const state = path.join(root, 'state');
     mkdirSync(path.join(state, 'runs', 'here'), { recursive: true });
     assert.equal(missingRunFolder(state, 'here'), null, 'a folder that is there');
+    // The first read misses the folder, and the walk then finds every part there, the folder too: it is not missing.
+    assert.equal(missingRunFolder(state, 'here', { stat: missedOnce() }), null, 'a folder that appears during the probe');
     assert.deepEqual(missingRunFolder(state, 'gone'), { folder: path.join(state, 'runs', 'gone'), target: null, link: null });
     rmSync(path.join(state, 'runs'), { recursive: true });
     symlinkSync(path.join(root, 'unmounted', 'runs'), path.join(state, 'runs'));
@@ -71,6 +86,13 @@ test('a driver whose run\'s folder does not exist releases its own mark with end
   const markFiles = () => readdirSync(marks).filter((name) => !name.startsWith('.')).sort();
   markDriver(CONT, { run: 'launch', root: fx.dir, state: fx.state, env: fx.env });
   assert.equal(as(DRIVER).role, 'driver', 'the ledger names the driver while its folder is there');
+  // A folder the first read misses and the walk finds is there: no release, and the ledger refuses a session it does
+  // not name the driver.
+  const contMark = bytes(`driver.${CONT}.json`);
+  const appeared = fx.cmd(['end', 'launch'], { session: CONT, probe: { stat: missedOnce() } });
+  assert.equal(appeared.exitCode, 1, appeared.out.join('\n'));
+  assert.doesNotMatch(appeared.err.join('\n'), /released/u);
+  assert.equal(bytes(`driver.${CONT}.json`), contMark, 'a folder that is there releases nothing');
 
   // The runs folder becomes a link into a volume that is not mounted.
   const away = path.join(fx.root, 'runs-away');
@@ -126,6 +148,7 @@ test('a driver whose run\'s folder does not exist releases its own mark with end
   renameSync(away, path.join(fx.state, 'runs'));
   assert.equal(as(DRIVER).role, 'driver');
   assert.equal(trackerReleased(DRIVER, { env: fx.env, home: fx.home }), false, 'the release holds only while the folder is missing');
+  assert.equal(trackerReleased(DRIVER, { env: fx.env, home: fx.home, probe: { stat: missedOnce() } }), false, 'nor when only the first read misses it');
   assert.equal((await hook(DRIVER, WRITE)).status, 2);
   // A ledger that names another driver refuses the end as before, and releases nothing.
   const cont = bytes(`driver.${CONT}.json`);
@@ -225,4 +248,73 @@ test('end releases the copy of the driver mark it checked, and a later copy only
     throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
   } } }).exitCode, 1);
   assert.equal(read(later).released, undefined, 'no copy is released once the checked one changed');
+
+  // The checked copy's mark folder goes away while the run's folder is probed: the end refuses, and the copy in the
+  // later folder never stands in for it.
+  const gone = `${effective}-away`;
+  put(effective, mark);
+  put(later, mark);
+  const vanished = fx.cmd(['end', 'gone'], { session: LOOSE, env, probe: { stat: missedOnce(() => renameSync(effective, gone)) } });
+  renameSync(gone, effective);
+  assert.equal(vanished.exitCode, 1, vanished.out.join('\n'));
+  assert.match(vanished.err.join('\n'), /was not released: the driver mark \S+ is no longer the copy that was checked/u);
+  assert.equal(read(effective).released, undefined);
+  assert.equal(read(later).released, undefined, 'the later copy is not promoted to the checked one');
+
+  // The checked copy is replaced in place by a file of the same bytes, another file: the end refuses.
+  put(effective, mark);
+  put(later, mark);
+  const file = path.join(effective, name);
+  const replace = () => {
+    const before = lstatSync(file).ino;
+    writeFileSync(`${file}.new`, readFileSync(file), { mode: 0o600 });
+    renameSync(`${file}.new`, file);
+    assert.notEqual(lstatSync(file).ino, before, 'the replacement is another file');
+  };
+  const replaced = fx.cmd(['end', 'gone'], { session: LOOSE, env, probe: { stat: missedOnce(replace) } });
+  assert.equal(replaced.exitCode, 1, replaced.out.join('\n'));
+  assert.match(replaced.err.join('\n'), /is no longer the copy that was checked/u);
+  assert.equal(read(effective).released, undefined);
+  assert.equal(read(later).released, undefined);
+
+  // The run's folder appears between the probe and the release: the release asks again, and refuses.
+  put(effective, mark);
+  put(later, mark);
+  const runFolder = path.join(fx.state, 'runs', 'gone');
+  let made = false;
+  const lstat = (at) => {
+    try {
+      return lstatSync(at);
+    } catch (error) {
+      if (at === runFolder && !made) {
+        made = true;
+        mkdirSync(runFolder);
+      }
+      throw error;
+    }
+  };
+  let back;
+  try {
+    back = fx.cmd(['end', 'gone'], { session: LOOSE, env, probe: { lstat } });
+  } finally {
+    rmSync(runFolder, { recursive: true, force: true });
+  }
+  assert.equal(made, true);
+  assert.equal(back.exitCode, 1, back.out.join('\n'));
+  assert.match(back.err.join('\n'), /was not released: the run's folder of the driver mark \S+ is there again/u);
+  assert.equal(read(effective).released, undefined);
+  assert.equal(read(later).released, undefined);
+});
+
+test('end releases a marked run whose folder does not exist even when the checkout\'s config does not load', (t) => {
+  const fx = runFixture(t, { config: { tracker: { provider: 'linear' } } });
+  markDriver(LOOSE, { run: 'gone', root: fx.dir, state: fx.state, env: fx.env });
+  writeFileSync(path.join(fx.dir, '.aidrian', 'config.json'), '{ not json');
+  const ended = fx.cmd(['end', 'gone'], { session: LOOSE });
+  assert.equal(ended.exitCode, 0, ended.err.join('\n'));
+  assert.match(ended.out[0], /^end: the run's folder \S+gone does not exist; this session's driver mark for the run gone is released/u);
+  assert.equal(readDriverMark(LOOSE, { env: fx.env, home: fx.home }).released, true);
+  // A ledger's end still loads the config, and refuses one that does not load.
+  assert.throws(() => fx.cmd(['end', 'launch']), (error) => error.code === CONFIG_ERROR);
+  assert.equal(fx.rows().some((row) => row.event === 'end'), false, 'no end row');
 });

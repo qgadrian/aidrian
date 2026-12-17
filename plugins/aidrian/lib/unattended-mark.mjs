@@ -27,7 +27,7 @@
 // call (noteBeacon): a host adapter that cannot otherwise tell whether the host runs this plugin's hooks for the session
 // it started waits on it (lib/hosts/codex-exec.mjs). It lapses with the pending mark, at PENDING_AGE.
 
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { userInfo } from 'node:os';
 import path from 'node:path';
@@ -150,9 +150,17 @@ export function markDriver(session, { run, root, state, env = process.env, now =
 // { run, root, state } when one is there and reads whole; with `run`, `root`, and `state` null for what cannot be read,
 // which holds the session too; null when none is there. A mark of another user does not hold. `home` is a test's, as in
 // markFolders.
-export function readDriverMark(session, { env = process.env, home } = {}) {
+export function readDriverMark(session, options = {}) {
+  return readDriverMarkCopy(session, options)?.mark ?? null;
+}
+
+// readDriverMark's answer as { mark, copy }, with `copy` the file it read the mark from, { folder, file, dev, ino,
+// mtimeMs, hash }, by the identity of the file it read and the sha256 of its bytes, or null when it read no whole mark.
+// releaseDriverMark rewrites that copy alone. Null when no mark is there.
+export function readDriverMarkCopy(session, { env = process.env, home } = {}) {
   if (typeof session !== 'string' || !SESSION_ID.test(session)) return null;
   const uid = processUid();
+  const unknown = () => ({ mark: { run: null, root: null, state: null }, copy: null });
   for (const folder of markFolders({ env, home })) {
     const file = path.join(folder, `driver.${session}.json`);
     let stat;
@@ -160,67 +168,84 @@ export function readDriverMark(session, { env = process.env, home } = {}) {
       stat = lstatSync(file);
     } catch (error) {
       if (error.code === 'ENOENT' || error.code === 'ENOTDIR') continue;
-      return { run: null, root: null, state: null };
+      return unknown();
     }
     if (Number.isInteger(uid) && stat.uid !== uid) continue;
-    const value = stat.isFile() && stat.size < MARK_CAP ? readJson(file) : null;
+    const read = stat.isFile() && stat.size < MARK_CAP ? readIdentified(file) : null;
+    const value = read?.value;
     const absolute = (each) => typeof each === 'string' && path.isAbsolute(each);
     const fits = isObject(value) && value.role === 'driver' && typeof value.run === 'string' && RUN_TAG.test(value.run) && absolute(value.root);
-    if (!fits) return { run: null, root: null, state: null };
+    if (!fits) return unknown();
     const released = isObject(value.released) ? { released: true } : {};
-    return { run: value.run, root: value.root, state: absolute(value.state) ? value.state : null, ...released };
+    return { mark: { run: value.run, root: value.root, state: absolute(value.state) ? value.state : null, ...released }, copy: { folder, file, ...read.identity } };
   }
   return null;
 }
 
 // Records in the driver mark of `session` that `aidrian project end` released it, `released: { at, why }`: the mark
 // stays, so the session is still one that drove a run (run-driver.mjs droveRun), and keeps every hold of a driver but the
-// tracker's while the run's folder does not exist (run-driver.mjs trackerReleased). `mark`, { run, root, state }, is the
-// mark the caller found missing its run's folder, as readDriverMark read it: the copy readDriverMark reads, the first of
-// markFolders that holds one of this user's, must still name that run, main checkout, and state folder, sit in a folder
-// of this user's that is no symlink, and be rewritten, or nothing counts as released. A copy in a later folder is
-// released too only when it names the same three and `missing(state, run)` says its own run's folder is missing; any
-// other is left as it is. Returns { written }, the files written, or { problem } when the copy readDriverMark reads was
-// not rewritten. Never throws.
-export function releaseDriverMark(session, { mark, why, missing = () => false, env = process.env, home, now = Date.now() } = {}) {
+// tracker's while the run's folder does not exist (run-driver.mjs trackerReleased). `mark`, { run, root, state }, and
+// `copy` are what readDriverMarkCopy read when the caller found the run's folder missing. That copy alone is the one
+// checked: the same file, by device, inode, modification time, and sha256 of its bytes, in a folder of this user's that
+// is no symlink, still naming that run, main checkout, and state folder, with `missing(state, run)` saying, asked again
+// now, that its run's folder is missing; and it is rewritten first, or nothing is released. No other copy ever stands in
+// for it, such as one a later folder holds once the checked copy's folder is gone. Only then is a copy in another mark
+// folder released too, when it names the same three and `missing` says its own run's folder is missing; any other is left
+// as it is. Returns { written }, the files written, or { problem } when the checked copy was not rewritten. Never throws.
+export function releaseDriverMark(session, { mark, copy, why, missing, env = process.env, home, now = Date.now() } = {}) {
   const refuse = (problem) => ({ problem });
   if (typeof session !== 'string' || !SESSION_ID.test(session)) return refuse('the session id cannot name a driver mark');
   if (!isObject(mark) || typeof mark.run !== 'string' || !RUN_TAG.test(mark.run)) return refuse('the driver mark names no run');
-  const uid = processUid();
-  const own = (stat) => !Number.isInteger(uid) || stat.uid === uid;
   const name = `driver.${session}.json`;
+  if (!isObject(copy) || typeof copy.folder !== 'string' || copy.file !== path.join(copy.folder, name) || typeof copy.hash !== 'string') {
+    return refuse('the copy of the driver mark that was checked is not known');
+  }
+  if (typeof missing !== 'function') return refuse('the run\'s folder cannot be asked again');
   const same = (value) => isObject(value) && value.role === 'driver' && value.run === mark.run && value.root === mark.root && value.state === mark.state;
-  const written = [];
-  let first = true;
-  for (const folder of markFolders({ env, home })) {
-    const file = path.join(folder, name);
-    let stat;
+  const gone = (value) => {
     try {
-      stat = lstatSync(file);
-    } catch (error) {
-      if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') continue;
-      if (first) return refuse(`the driver mark ${file} cannot be read`);
-      continue;
-    }
-    // A copy of another user's is skipped, as readDriverMark skips it.
-    if (!own(stat)) continue;
-    const effective = first;
-    first = false;
-    try {
-      const where = lstatSync(folder);
-      const value = stat.isFile() && stat.size < MARK_CAP ? readJson(file) : null;
-      const fits = where.isDirectory() && own(where) && same(value);
-      if (!fits || (!effective && !missing(value.state, value.run))) {
-        if (effective) return refuse(`the driver mark ${file} no longer names the run ${mark.run} in the state folder that was found missing, or sits where it cannot be rewritten`);
-        continue;
-      }
-      written.push(writeMark(folder, name, { ...value, released: { at: now, why: String(why ?? '').slice(0, 1000) } }));
+      return missing(value.state, value.run) === true;
     } catch {
-      if (effective) return refuse(`the driver mark ${file} could not be rewritten`);
-      // A later copy that cannot be rewritten stays as it is.
+      return false;
+    }
+  };
+  const released = (value) => ({ ...value, released: { at: now, why: String(why ?? '').slice(0, 1000) } });
+  const checked = ownCopy(copy.folder, name);
+  const unchanged = checked !== null && ['dev', 'ino', 'mtimeMs', 'hash'].every((key) => checked.identity[key] === copy[key]);
+  if (!unchanged || !same(checked.value)) return refuse(`the driver mark ${copy.file} is no longer the copy that was checked: it was removed, replaced, or changed`);
+  if (!gone(checked.value)) return refuse(`the run's folder of the driver mark ${copy.file} is there again, or cannot be read`);
+  const written = [];
+  try {
+    written.push(writeMark(copy.folder, name, released(checked.value)));
+  } catch {
+    return refuse(`the driver mark ${copy.file} could not be rewritten`);
+  }
+  for (const folder of markFolders({ env, home })) {
+    if (folder === copy.folder) continue;
+    const other = ownCopy(folder, name);
+    if (!other || !same(other.value) || !gone(other.value)) continue;
+    try {
+      written.push(writeMark(folder, name, released(other.value)));
+    } catch {
+      // Another copy that cannot be rewritten stays as it is.
     }
   }
-  return written.length > 0 ? { written } : refuse('no driver mark of this session was found');
+  return { written };
+}
+
+// The mark `name` in `folder`, { value, identity } as readIdentified reads it, when the folder is this user's and no
+// symlink, and the file this user's and a whole mark's size; null otherwise.
+function ownCopy(folder, name) {
+  const uid = processUid();
+  const own = (stat) => !Number.isInteger(uid) || stat.uid === uid;
+  try {
+    const where = lstatSync(folder);
+    const stat = lstatSync(path.join(folder, name));
+    if (!where.isDirectory() || !own(where) || !stat.isFile() || !own(stat) || stat.size >= MARK_CAP) return null;
+    return readIdentified(path.join(folder, name));
+  } catch {
+    return null;
+  }
 }
 
 // Files the pending mark of the gate run by `session`, which is about to start a session in the folder `cwd`, with
@@ -623,6 +648,30 @@ function markOf(value) {
 }
 
 // The JSON value of the regular file `file`, read without following a link, or null.
+// The mark file `file`, read through one descriptor that follows no link: { value, identity }, with `value` its JSON, or
+// null when it does not parse, and `identity`, { dev, ino, mtimeMs, hash }, the file read and the sha256 of its bytes.
+// Null when it is no file or cannot be read.
+function readIdentified(file) {
+  let fd;
+  try {
+    fd = openSync(file, NO_FOLLOW);
+    const stat = fstatSync(fd);
+    if (!stat.isFile()) return null;
+    const bytes = readFileSync(fd);
+    let value = null;
+    try {
+      value = JSON.parse(bytes.toString('utf8'));
+    } catch {
+      // Not a mark: its identity still says which file was read.
+    }
+    return { value, identity: { dev: stat.dev, ino: stat.ino, mtimeMs: stat.mtimeMs, hash: createHash('sha256').update(bytes).digest('hex') } };
+  } catch {
+    return null;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
 function readJson(file) {
   let fd;
   try {

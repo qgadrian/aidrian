@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
+import { lspWarnings } from '../plugins/aidrian/lib/hosts/claude-code-lsp.mjs';
 import { isNativeOnly, isScreenFile } from '../plugins/aidrian/lib/screen-check.mjs';
 import { isIgnored } from '../plugins/aidrian/lib/git.mjs';
 import { cliCall } from './cli-call.mjs';
@@ -352,28 +353,47 @@ function lspCase(t, name = 'claude') {
   return { dir, home, files, plugins, installed, checked };
 }
 
-// Claude Code turns an installed plugin on with no enabledPlugins entry, so an install record counts as enabled for the
-// session's project: a user-scope record everywhere, a project or local one only in the folder it names. A false wins.
-test('check counts a TypeScript language server installed with no setting as enabled, until a setting turns it off', async (t) => {
-  const { dir, files, plugins, installed, checked } = lspCase(t);
+// A marketplace plugin with no enabledPlugins entry at any scope stays off: installing writes its entry, so an install
+// record left behind after the entry is removed enables nothing (code.claude.com/docs/en/settings-reference#enabledplugins).
+test('check takes a TypeScript language server with no setting as off, whatever its install record says', async (t) => {
+  const { dir, plugins, installed, checked } = lspCase(t);
   const record = (scope, projectPath) => [{ scope, installPath: '/plugins/cache/x', version: '1.0.0', ...(projectPath ? { projectPath } : {}) }];
   plugins('project', { 'aidrian-typescript-lsp@aidrian-harness': true });
-  installed({ 'typescript-lsp@claude-plugins-official': record('user') });
-  assert.equal((await checked()).named, files.user, 'the official one installed for the user, the capped one enabled by the project');
-  plugins('user', { 'typescript-lsp@claude-plugins-official': false });
-  assert.equal((await checked()).named, null, 'the user turns the installed official one off');
-  rmSync(files.user);
-  installed({ 'typescript-lsp@claude-plugins-official': record('project', path.join(dir, 'other')) });
-  assert.equal((await checked()).named, null, 'an install for another project');
-  installed({ 'typescript-lsp@claude-plugins-official': record('local', dir) });
-  assert.equal((await checked()).named, files.local, 'an install for this project: the local file turns it off');
-  // The capped one installed with no setting, the official one enabled by the user.
-  rmSync(files.project);
-  plugins('user', { 'typescript-lsp@claude-plugins-official': true });
+  installed({ 'typescript-lsp@claude-plugins-official': [...record('user'), ...record('local', dir)] });
+  assert.equal((await checked()).named, null, 'the official one installed, with no entry');
+  plugins('project', { 'typescript-lsp@claude-plugins-official': true });
   installed({ 'aidrian-typescript-lsp@aidrian-harness': record('user') });
-  assert.equal((await checked()).named, files.user, 'the capped one installed for the user');
-  plugins('project', { 'aidrian-typescript-lsp@aidrian-harness': false });
-  assert.equal((await checked()).named, null, 'the project turns the installed capped one off');
+  assert.equal((await checked()).named, null, 'the capped one installed, with no entry');
+});
+
+// Managed settings rank above the user's, the project's, and the local files, and a value they set is policy: the
+// warning names their file and says no local setting overrides it, instead of naming a file to edit.
+test('the TypeScript language server warning follows managed settings and says when policy sets the official one', (t) => {
+  const { dir, home, files, plugins } = lspCase(t);
+  const managed = { dir: path.join(home, 'managed'), plists: [] };
+  mkdirSync(path.join(managed.dir, 'managed-settings.d'), { recursive: true });
+  const policy = (name, enabledPlugins) => writeFileSync(path.join(managed.dir, name), JSON.stringify({ enabledPlugins }));
+  const warned = () => lspWarnings({ root: dir, env: { CLAUDE_CONFIG_DIR: home }, platform: 'linux', managed });
+  plugins('user', { 'typescript-lsp@claude-plugins-official': true });
+  plugins('project', { 'aidrian-typescript-lsp@aidrian-harness': true });
+  policy('managed-settings.json', { 'typescript-lsp@claude-plugins-official': false });
+  assert.deepEqual(warned(), [], 'policy turns the official one off over the user');
+  policy('managed-settings.json', { 'typescript-lsp@claude-plugins-official': true });
+  plugins('local', { 'typescript-lsp@claude-plugins-official': false });
+  const [forced] = warned();
+  assert.match(forced ?? '', /typescript-lsp@claude-plugins-official is set true by the organization's managed settings (\S+), which no local setting overrides/u);
+  assert.ok(forced.includes(path.join(managed.dir, 'managed-settings.json')), forced);
+  assert.doesNotMatch(forced, /set "typescript-lsp@claude-plugins-official": false in/u, 'no local edit to recommend');
+  policy('managed-settings.d/10-off.json', { 'typescript-lsp@claude-plugins-official': false });
+  assert.deepEqual(warned(), [], 'a later managed file wins over managed-settings.json');
+  rmSync(path.join(managed.dir, 'managed-settings.d/10-off.json'));
+  policy('managed-settings.json', { 'aidrian-typescript-lsp@aidrian-harness': true });
+  rmSync(files.local);
+  rmSync(files.project);
+  const [user] = warned();
+  assert.ok(user?.includes(`set "typescript-lsp@claude-plugins-official": false in the enabledPlugins of ${files.user}`), user);
+  policy('managed-settings.json', { 'aidrian-typescript-lsp@aidrian-harness': false });
+  assert.deepEqual(warned(), [], 'policy turns the capped one off');
 });
 
 // The check prints what settings files hold: only the two exact plugin ids count, and every value it shows has its

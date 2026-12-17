@@ -69,9 +69,11 @@ claude plugin install aidrian-mod@aidrian-harness
 
 Optional: the [TypeScript language server](docs/providers/claude-code.md#typescript-language-server), the official
 one with tsserver's V8 old-generation heap capped at 3072 MB; its RSS can pass that somewhat.
-Turn `typescript-lsp@claude-plugins-official` off when you install it:
+It runs `typescript-language-server` from `PATH`, 6.0.1 or later to restart cleanly after tsserver hits the cap, so
+install that first. Turn `typescript-lsp@claude-plugins-official` off when you install it:
 
 ```sh
+npm install -g typescript-language-server@latest typescript
 claude plugin install aidrian-typescript-lsp@aidrian-harness
 ```
 

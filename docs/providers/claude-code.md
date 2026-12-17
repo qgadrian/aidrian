@@ -1401,14 +1401,20 @@ claude plugin install aidrian-typescript-lsp@aidrian-harness
 { "enabledPlugins": { "typescript-lsp@claude-plugins-official": false } }
 ```
 
-Set it `false` rather than remove the entry: an installed plugin with no entry follows its own default, which is on.
+A marketplace plugin with no entry at any scope stays off, and installing one writes its entry
+([Claude Code](https://code.claude.com/docs/en/settings-reference#enabledplugins)), so removing the official plugin's
+`true` turns it off as well; a `false` also holds over a lower-ranked file that turns it on.
+A project's `.claude/settings.json` ranks above `~/.claude/settings.json`, so to turn off on one machine a plugin the
+project turns on, set it `false` in the project's `.claude/settings.local.json`.
 When two enabled servers claim one file extension, the first registered takes those files and the other is not used
 for them ([Claude Code](https://code.claude.com/docs/en/plugins/components#lsp-servers)), so with both on the capped
-one may never run. `aidrian check` warns when both are enabled, and names the file to set the official one `false` in.
-It matches the two plugin ids exactly, and takes a plugin as enabled by the last of Claude Code's user, project, and
-local settings that names it, or, when none does, by its record in `plugins/installed_plugins.json` of Claude Code's
-config folder: a user-scope install anywhere, then named by the user's settings, and a project or local install of
-this folder, then named by its `.claude/settings.local.json`. The paths it prints have their control characters escaped.
+one may never run. `aidrian check` warns when both are enabled, and names the file to set the official one `false` in;
+when the organization's [managed settings](#managed-settings) turn the official one on, it says so instead, since no
+local setting overrides them. It matches the two plugin ids exactly, and takes a plugin as enabled by its entry in the
+highest-ranked settings that name it: managed, then the project's local files, then its `.claude/settings.json`, then
+the user's. With no entry a plugin is off, whatever `plugins/installed_plugins.json` records.
+A settings file or managed source that cannot be read enables nothing.
+The paths it prints have their control characters escaped.
 
 When `typescript-language-server` is not on `PATH`, the server does not start and nothing else changes: the `/plugin`
 Errors tab shows `Executable not found in $PATH: "typescript-language-server"`, and Claude Code tries again the next

@@ -163,7 +163,7 @@ const COMPONENTS = Object.freeze(['skills', 'agents', 'commands']);
 
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 // The name of the user this process runs as, or null.
-const userName = () => {
+export const userName = () => {
   try {
     return userInfo().username;
   } catch {

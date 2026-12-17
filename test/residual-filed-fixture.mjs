@@ -1,24 +1,32 @@
-// The fixture of the tests of full autonomy's residual stand-in (residual-filed, residual-filed-merge): a review of #7
-// that received its result on HEAD with a medium finding the disposition table accepted on its reviewer's axes, the
-// judge's brief and its dispatch in the dispatch log, its handoff file, the follow-up issue, and the comment.
+// The fixture of the tests of full autonomy's residual stand-in (residual-filed, residual-filed-merge,
+// residual-filed-judge): a review of #7 that received its result on HEAD with a medium finding the disposition table
+// accepted on its reviewer's axes, the base commit's decision records as git would give them, the judge's dispatch and
+// stop in the dispatch log, the verdict file, the follow-up issue, and the comment.
 
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
 import { appendEvent } from '../plugins/aidrian/lib/dispatch-log.mjs';
-import { dispatchRow, outputHashes } from '../plugins/aidrian/lib/dispatch-rows.mjs';
+import { dispatchRow, stopRow } from '../plugins/aidrian/lib/dispatch-rows.mjs';
 import { residualComment, runFileResiduals } from '../plugins/aidrian/lib/review/residual-filed.mjs';
 import { SUBSTITUTE_LABEL } from '../plugins/aidrian/lib/review/round-cap-filed.mjs';
 import { HEAD } from './merge-trust-fixture.mjs';
 import { CONFIRMS, ISSUE_URL, URL } from './round-cap-filed-fixture.mjs';
 
 export const T0 = '2026-11-18T09:00:00.000Z';
+// When the brief is issued, the judge starts, stops, and its dispatch row is written, and the stand-in is filed.
+export const BRIEFED = Date.parse('2026-11-18T09:10:00.000Z');
+export const STARTED = Date.parse('2026-11-18T09:12:00.000Z');
+export const RETURNED = Date.parse('2026-11-18T09:14:00.000Z');
+export const FILED_AT = Date.parse('2026-11-18T09:30:00.000Z');
 export const SESSION = 'sess-1';
 export const ENV = { CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: SESSION };
 export const JUDGE = 'judge-1';
+export const BASE_OID = 'b'.repeat(40);
 export const sha256 = (text) => createHash('sha256').update(text).digest('hex');
+const blobId = (text) => createHash('sha1').update(`blob ${Buffer.byteLength(text)}\0`).update(text).digest('hex');
 
 // A finding the disposition table accepted on its reviewer's own axes.
 export const tableAccepted = (id, severity = 'medium', over = {}) => ({
@@ -35,6 +43,23 @@ export const received = (findings = RESIDUALS, { entry = null } = {}) => (state)
   state.signoffable = { head: HEAD, flows: [] };
   if (entry) state.substitutes = [entry];
 };
+
+// The files of a commit, from the project root: an ADR, a doc with a decision marker no folder names, and code.
+export const FILES = {
+  'docs/adr/0001-money.md': '# Money\n',
+  'docs/product/refunds.md': '<!-- aidrian:decision id=refunds status=confirmed class=pricing domain=product date=2026-01-01 -->\nRefunds take 14 days.\n',
+  'src/a.js': 'export const a = 1;\n',
+};
+// The git reads of residual-filed.mjs gitDecisionReads over `files` at every commit, with `marked` the files git grep
+// finds a marker in: the same at each commit unless `at` gives a commit its own files.
+export function gitReads({ files = FILES, at = {} } = {}) {
+  const of = (rev) => at[rev] ?? files;
+  return {
+    tree: (rev) => Object.entries(of(rev)).map(([file, body]) => ({ path: file, oid: blobId(body) })),
+    marked: (rev) => Object.entries(of(rev)).filter(([, body]) => body.includes('aidrian:decision')).map(([file]) => file),
+    show: (rev, file) => of(rev)[file],
+  };
+}
 
 export const ISSUE = { number: 9, state: 'open', title: 'Residuals of #7', body: 'Filed from #7: R2-1.', url: ISSUE_URL, change: false, created: '2026-11-18T09:20:00Z', labels: [SUBSTITUTE_LABEL] };
 export const COMMENT = { id: 101, login: 'adrian', bot: false, association: 'OWNER', at: '2026-11-18T09:40:00Z', editors: ['adrian'], editsComplete: true, body: residualComment({ head: HEAD, issue: 'acme/notes#9', url: ISSUE_URL, ids: IDS }) };
@@ -60,38 +85,44 @@ export function writerForge(trail, { issue = ISSUE, commentId = 101 } = {}) {
   return { forge, writes };
 }
 
-// `aidrian pr file-residuals 7 ...args` in the test's process: { code, out } with its printed JSON.
-export async function fileResiduals(t, project, args, { trail, issue = ISSUE, host = CONFIRMS, commentId = 101, docs = [{ path: 'docs/adr/0001-money.md', text: '# Money\n' }] } = {}) {
+// `aidrian pr file-residuals 7 ...args` in the test's process at `now`: { code, out, writes } with its printed JSON.
+export async function fileResiduals(t, project, args, { trail, issue = ISSUE, host = CONFIRMS, commentId = 101, reads = gitReads(), now = args.includes('--brief') ? BRIEFED : FILED_AT, env = ENV } = {}) {
   const { forge, writes } = writerForge(trail, { issue, commentId });
   const log = t.mock.method(console, 'log', () => {});
   try {
-    const code = await runFileResiduals(['7', ...args], project, loadConfig(project).config, { forge, repo: 'acme/notes', prefix: '', env: ENV, host, baseDocs: () => docs });
+    const code = await runFileResiduals(['7', ...args], project, loadConfig(project).config, { forge, repo: 'acme/notes', prefix: '', env, host, reads, now: () => now });
     return { code, out: JSON.parse(log.mock.calls.at(-1).arguments[0]), writes };
   } finally {
     log.mock.restore();
   }
 }
 
-// The judge's run, as the hooks log it: a fresh product-manager dispatched with `brief` by SESSION, and its stop after
-// the stop hook wrote its last message, `verdict`, to its handoff file. `prompt` is the prompt the dispatch sent.
-export function judged(project, { brief, handback, verdict, prompt = brief, at = Date.now() - 60_000 }) {
+// The judge's run, as the hooks log it: a fresh product-manager dispatched with `prompt` (the brief unless given) by
+// SESSION's main thread in the foreground, and its stop, through the stop row the hook writes, with `report` its final
+// message. `stops` adds stops before the last, each sent back or not; `input` adds to the dispatch hook's payload.
+export function judged(project, { brief, report, prompt = brief, stops = [], input = {}, started = STARTED, returned = RETURNED }) {
   const { config } = loadConfig(project);
-  mkdirSync(path.dirname(handback), { recursive: true });
-  writeFileSync(handback, `${JSON.stringify(verdict, null, 2)}\n`);
-  appendEvent(project, config, dispatchRow({ session_id: SESSION, tool_name: 'Agent', tool_input: { subagent_type: 'aidrian:product-manager', description: 'Judge the residuals', prompt }, tool_response: { status: 'completed', agentId: JUDGE } }, { env: ENV, now: at }));
-  appendEvent(project, config, { event: 'stop', ts: new Date(at + 1000).toISOString(), session_id: SESSION, agent_id: JUDGE, agent_type: 'aidrian:product-manager', output_sha256: outputHashes([handback]) });
+  for (const [i, sentBack] of stops.entries()) {
+    appendEvent(project, config, stopRow({ session_id: SESSION, agent_id: JUDGE, agent_type: 'aidrian:product-manager', last_assistant_message: 'draft' }, project, { now: started + i + 1, sentBackFor: sentBack ? ['evidence'] : [] }));
+  }
+  appendEvent(project, config, stopRow({ session_id: SESSION, agent_id: JUDGE, agent_type: 'aidrian:product-manager', last_assistant_message: report }, project, { now: returned - 1000 }));
+  appendEvent(project, config, dispatchRow({ session_id: SESSION, tool_name: 'Agent', tool_input: { subagent_type: 'aidrian:product-manager', description: 'Judge the residuals', prompt }, tool_response: { status: 'completed', agentId: JUDGE, totalDurationMs: returned - started }, ...input }, { env: ENV, now: returned }));
 }
 
-// The verdict the brief asks for, accepting every residual it lists, read off the brief's own template.
+// The verdict the brief asks for, accepting every residual it lists, read off the brief's own template, as text.
 export function acceptAll(brief) {
   const template = JSON.parse(brief.split('\n').find((line) => line.startsWith('{"head"')));
-  return { ...template, residuals: template.residuals.map((each) => ({ ...each, verdict: 'accept', reason: 'no decision says otherwise' })) };
+  return JSON.stringify({ ...template, residuals: template.residuals.map((each) => ({ ...each, verdict: 'accept', reason: 'no decision says otherwise' })) }, null, 2);
 }
+export const refuseAll = (brief) => acceptAll(brief).replaceAll('"accept"', '"refuse"');
 
-// The brief printed, the judge run, and the stand-in recorded: { brief, handback, entry }.
-export async function standIn(t, r, project, trail, { verdict = acceptAll, commentId = 101, issue = ISSUE } = {}) {
-  const { out } = await fileResiduals(t, project, ['--brief'], { trail, issue });
-  judged(project, { brief: out.brief, handback: out.handback, verdict: verdict(out.brief) });
-  const filed = await fileResiduals(t, project, ['--issue', '9', '--judge', JUDGE], { trail, commentId, issue });
-  return { brief: out.brief, handback: out.handback, filed, read: () => readFileSync(out.handback, 'utf8') };
+// The brief printed, the judge run returning `report(brief)`, its report written to a verdict file (`given(brief)` when
+// the session hands another text), and the stand-in recorded: { brief, filed, file }.
+export async function standIn(t, r, project, trail, { report = acceptAll, given = report, commentId = 101, issue = ISSUE, reads = gitReads() } = {}) {
+  const { out } = await fileResiduals(t, project, ['--brief'], { trail, issue, reads });
+  judged(project, { brief: out.brief, report: report(out.brief) });
+  const file = path.join(r.root, 'verdict.json');
+  writeFileSync(file, given(out.brief));
+  const filed = await fileResiduals(t, project, ['--issue', '9', '--judge', JUDGE, '--verdict-file', file], { trail, commentId, issue, reads });
+  return { brief: out.brief, folder: out.folder, filed, file };
 }

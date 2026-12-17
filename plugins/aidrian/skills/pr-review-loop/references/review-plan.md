@@ -204,10 +204,11 @@ Never cite an engine post, a finding's, the review summary, or the product feedb
   never stops it alone: it goes to the judge. With `unreviewed_head: true`, the head is a fix no round reviewed: say so when reporting
   the stop, so the Human does not merge it as reviewed.
   Before the cap question, in every loop, run `aidrian pr auto-merge <n> --check`, while the pull request is still a draft too.
+  When its line names `aidrian pr file-residuals`, read § Full autonomy files the residuals first, then ask the gate again.
   When its line, or the merge guard's denial, names `aidrian pr file-findings`, or says
   `wait for the review bot's pass of head`, read § At the cap: full autonomy files the findings first, before any
   judge's waiver: it asks no one, and on the wait it waits for the bot and asks the gate again.
-  When it names neither, the cap question follows. With `question` and `options`, report the open findings, then ask
+  When it names none of them, the cap question follows. With `question` and `options`, report the open findings, then ask
   the Human that question with AskUserQuestion, the options word for word, the "Approve" one first: it is the one
   question at the cap. On "Approve", run `raise` exactly as printed, as one plain command: it allows one more round,
   and the next cap asks again. On the other option, stop.
@@ -310,20 +311,27 @@ Never from a subagent: the `findings-filed` rule refuses it there.
 ## Full autonomy files the residuals
 
 Only when the refusal of `aidrian pr auto-merge` names `aidrian pr file-residuals <n> --brief`: full autonomy is on,
-and every finding that holds the merge is a table acceptance, medium at its peak, none a security finding. At the cap,
-do this before § At the cap: full autonomy files the findings, which then covers the rest. Ask the Human nothing.
+and every finding the review step holds for the Human is a table acceptance, medium at its peak, none a security
+finding. At the cap, do this before § At the cap: full autonomy files the findings, which then covers the rest: the
+gate names `file-findings` only once the residuals stand. Ask the Human nothing.
 Never from a subagent: the `findings-filed` rule refuses it there.
 
-- Run `aidrian pr file-residuals <n> --brief` as its own command. It prints `brief`, `handback`, and `next`.
-- Dispatch one fresh `product-manager` in the foreground with `brief` as its whole prompt, unchanged: never a fork,
-  a resumed agent, or a second judge. One judge per head; its refusal is final there.
+- Run `aidrian pr file-residuals <n> --brief` as its own command. It records the head's one brief and prints `brief`
+  and `next`. A head takes one brief, ever: a second is refused.
+- From this session's main thread, dispatch one fresh `product-manager` in the foreground with `brief` as its whole
+  prompt, unchanged: never a fork, a resumed agent, a subagent's dispatch, or a second judge. Its refusal is final.
+- Write its final report, exactly as it returned it, to a file.
 - File the residuals as one new open follow-up issue in the pull request's own repository, naming the pull request
   and each residual's id.
-- Run `aidrian pr file-residuals <n> --issue <issue> --judge <the judge's agent id>` as its own command. It checks
-  the judge in the dispatch log, its handoff file, the bot's pass, and the issue, labels the pull request and the issue
-  `aidrian-substitute`, and posts a comment that names the stand-in. It refuses, and records nothing, when any of that
-  fails: report its reason, and park the merge as a decision for the Human.
-- Then ask `aidrian pr auto-merge <n> --check` again, and go on as its line says.
+- Run `aidrian pr file-residuals <n> --issue <issue> --judge <the judge's agent id> --verdict-file <that file>` as its
+  own command. It checks the judge in the dispatch log, whose stop recorded the hash of its final report, the base
+  branch's decision records, the bot's pass, and the issue, labels the pull request and the issue `aidrian-substitute`,
+  and posts a comment that names the stand-in. It refuses, and records nothing, when any of that fails: report its
+  reason, and park the merge as a decision for the Human.
+- When the gate says `wait for the review bot's pass of head` instead, run `aidrian pr await-review <n>`, then ask the
+  gate again.
+- Then ask `aidrian pr auto-merge <n> --check` again, and go on as its line says: at the cap, it names
+  `aidrian pr file-findings` next, and § At the cap: full autonomy files the findings follows.
 
 ## At the cap: a judge's waiver
 

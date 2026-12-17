@@ -118,7 +118,7 @@ function replaceString(words, at) {
 // Whether a carrier's words run aidrian with a subcommand the carrier fills in at run time, so the call may be
 // `pr delegate` without naming it: `pr`, or the word after it, missing where the carrier adds its input (`xargs aidrian
 // pr`), not a plain word (`find -exec aidrian pr {}`), or holding xargs's replace string (`xargs -I S aidrian pr S`).
-function fillsSubcommand(program, words) {
+export function fillsSubcommand(program, words) {
   const at = words.findIndex((word) => AIDRIAN_WORD.test(word));
   if (at === -1) return false;
   const replace = program === 'xargs' ? replaceString(words, at) : null;

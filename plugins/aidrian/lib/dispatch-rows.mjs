@@ -5,11 +5,10 @@
 // docs/dispatch-log.md describes every field.
 
 import { createHash } from 'node:crypto';
-import { lstatSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { CHILD_SEND_BACKS } from './child-send-backs.mjs';
-import { checkDelivery } from './delivery-check.mjs';
+import { checkDelivery, finalReport } from './delivery-check.mjs';
 import { stamp } from './dispatch-log.mjs';
 import { fileBytes } from './fs.mjs';
 import { detectHost, sessionIdentity, TASK_ID, wakesOnEnd, wakesOnReport } from './hosts/index.mjs';
@@ -32,6 +31,8 @@ const GENERAL = 'general-purpose';
 // one with an `agent_id`, `general-purpose`, as a `stop` row names it (stopAgent); for the main thread's, the session's
 // --agent, else `main`. A subagent's call never takes the session's --agent, which names the main thread alone.
 const callerAgent = (input, env) => text(input.agent_type) ?? (text(input.agent_id) ? GENERAL : text(sessionIdentity(env).agent) ?? 'main');
+// The `dispatcher` a dispatch row names for a call of the session's main thread, under `env`.
+export const mainDispatcher = (env = process.env) => callerAgent({}, env);
 
 // A brief's mark, its first line when that line is `<!-- aidrian-brief: <mark> -->`, or null: a command that writes a
 // brief names it there, so the log can count a brief's dispatches without holding the brief (review/residual-filed.mjs).
@@ -63,22 +64,10 @@ export function dispatchRow(input, { env = process.env, now = Date.now() } = {})
   };
 }
 
-// The largest handoff file outputHashes reads.
-const OUTPUT_BYTES = 1024 * 1024;
-
-// The sha256 of each handoff file of `files` (checkDelivery `handoffs`) that is a regular file of at most OUTPUT_BYTES as
-// the stop ends, by its path: what the agent, or the stop hook for it, delivered. A link, a folder, or a file it cannot
-// read is left out.
-export function outputHashes(files) {
-  const hashes = {};
-  for (const file of files ?? []) {
-    try {
-      const stat = lstatSync(file);
-      if (stat.isFile() && stat.size <= OUTPUT_BYTES) hashes[file] = createHash('sha256').update(readFileSync(file)).digest('hex');
-    } catch {}
-  }
-  return hashes;
-}
+// The hash of a subagent's final report as the stop row records it (`output_sha256`): its text with CRLF line ends made
+// LF and the ends trimmed, so the copy its dispatcher received, written to a file, hashes alike. Full autonomy's residual
+// stand-in binds its judge's verdict to it (review/residual-filed.mjs).
+export const reportHash = (report) => sha256(String(report).replace(/\r\n/gu, '\n').trim());
 
 // Every file a delivery check found owed: the claimed paths that do not exist, then the brief's handoffs not written.
 export const undelivered = (delivery) => [...delivery.missing, ...(delivery.unwritten ?? [])];
@@ -163,10 +152,13 @@ export const tokensByModel = (perModel) => Object.fromEntries(Object.entries(per
 }]));
 
 // SubagentStop: the subagent's tokens, per model and in total, its cost, API requests and tool calls, the knowledge docs
-// it read with their sizes, its delivery check, the hash of each handoff file of its own its brief names (outputHashes), the count of background tasks it started that still run (`running`, from
+// it read with their sizes, its delivery check, the count of background tasks it started that still run (`running`, from
 // runningChildren), and why the hook sent it back (`sentBackFor`, the causes of dispatch-log.mjs SEND_BACK_CAUSES, which
 // the stop hook decides; none by default), over the requests it made itself (ownRequests). `sent_back` is true exactly
 // when there is a cause. `docReads: false` (config.json `telemetry.docReads`) records `docs_read: null`.
+// `output_sha256` is the hash of its final report (reportHash of delivery-check.mjs finalReport), never the report, and only
+// for a stop that ends its work: not sent back, nothing undelivered or pending, no task of its own still running, and a
+// report with text; null for any other.
 export function stopRow(input, project, {
   now = Date.now(), docReads = true, delivery = checkDelivery(input, project), children = [], sentBackFor = [],
 } = {}) {
@@ -176,6 +168,8 @@ export function stopRow(input, project, {
   const usage = part.perModel;
   const { claims } = delivery;
   const missing = undelivered(delivery);
+  const ended = !sentBackFor.length && !missing.length && !delivery.pending?.length && !children.length;
+  const report = ended ? finalReport(input, { transcript }) : null;
   return {
     event: 'stop',
     ts: stamp(now),
@@ -192,7 +186,7 @@ export function stopRow(input, project, {
     paths: claims,
     running: children.length,
     handoffs_written: (delivery.written ?? []).length,
-    output_sha256: outputHashes(delivery.handoffs),
+    output_sha256: report === null ? null : reportHash(report),
     sent_back: sentBackFor.length > 0,
     sent_back_for: [...sentBackFor],
   };

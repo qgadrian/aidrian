@@ -282,7 +282,7 @@ export async function runFileFindings(args, project, config, deps = {}) {
   // A sign-off the Human owes on the head, which the stand-in never decides: the merge would refuse the filing.
   const owed = standInProblem({ state, head: current, base: view.baseRefName, autonomy, policies, trail, forge, repo, host, pr, prefix, signoffs: deps.signoffs ?? null });
   if (owed) throw new Error(`the open findings cannot be filed in place of the Human: ${owed.problem}`);
-  const cover = residual ? residualStands({ project, config, state, head: current, base: view.baseRefName, autonomy, policies, trail, forge, repo, url: view.url, pr, host, prefix, signoffs: deps.signoffs ?? null, runHost: deps.host }) : { covered: null };
+  const cover = residual ? residualStands({ project, config, state, head: current, base: view.baseRefName, autonomy, policies, trail, forge, repo, url: view.url, pr, host, prefix, signoffs: deps.signoffs ?? null, runHost: deps.host, reads: deps.reads ?? null }) : { covered: null };
   if (cover.problem) throw cannot(`the residuals filed for this head cannot stand in for the Human: ${cover.problem}`);
   const covered = cover.covered ?? null;
   const fileable = fileableAtCap(state, current, { covered });
@@ -452,10 +452,10 @@ function readFiled({ project, state, pr, head, named = false, repo = null, view 
   const late = () => now() > deadline;
   const take = () => {
     if (late()) return 'the hook ran out of time to write the stand-in to the project run\'s ledger';
-    const waitMs = () => Math.max(0, Math.min(1000, Math.floor(deadline - now())));
-    // The residual stand-in's row first: its budget may refuse the merge, which then writes neither.
-    const residualTaken = cover.substitute ? substitutedRow({ home: memo.home ?? project, run: memo.run, pr, head, substitute: cover.substitute, waitMs: waitMs(), limit: RESIDUAL_MERGES }) : null;
-    return residualTaken ?? substitutedRow({ home: memo.home ?? project, run: memo.run, pr, head, substitute: stands.substitute, waitMs: waitMs() });
+    // The residual stand-in's row and the cap's together, in one locked write: the residual budget may refuse the merge,
+    // and a ledger with room for one row only writes neither.
+    const substitutes = [...(cover.substitute ? [{ ...cover.substitute, limit: RESIDUAL_MERGES }] : []), stands.substitute];
+    return substitutedRow({ home: memo.home ?? project, run: memo.run, pr, head, substitutes, waitMs: Math.max(0, Math.min(1000, Math.floor(deadline - now()))) });
   };
   return { allow: true, route: '', take };
 }
@@ -464,7 +464,9 @@ function readFiled({ project, state, pr, head, named = false, repo = null, view 
 // could not, or null. `home` is the run's main checkout, whose config names its state folders. With `limit`, the run's
 // budget of stand-ins of that kind (residual-filed.mjs RESIDUAL_MERGES), the pull requests other than `pr` with such a
 // row are counted under the same lock, and at `limit` the row is refused, so parallel sessions never pass it together.
-export function substitutedRow({ home, run, pr, head, substitute, waitMs = 1000, now = Date.now(), limit = null }) {
+// `substitutes`, in place of `substitute` and `limit`, writes a row for each, each with its own `limit`, in one locked
+// write: all, or none when one is refused or the ledger has no room for all.
+export function substitutedRow({ home, run, pr, head, substitute = null, waitMs = 1000, now = Date.now(), limit = null, substitutes = [{ ...substitute, limit }] }) {
   if (typeof run !== 'string') return 'this session\'s mark names a project run that cannot be read, so the stand-in cannot be written to its ledger';
   let place = null;
   try {
@@ -474,11 +476,12 @@ export function substitutedRow({ home, run, pr, head, substitute, waitMs = 1000,
   let answer;
   try {
     answer = appendToRun(place.state, run, (found) => {
-      if (Number.isInteger(limit)) {
-        const taken = new Set(found.rows.filter((row) => row?.event === 'substituted' && row.kind === substitute.kind && Number.isInteger(row.pr) && row.pr !== pr).map((row) => row.pr));
-        if (taken.size >= limit) return { problem: `project run ${run} merged ${taken.size} pull requests on a ${substitute.kind} stand-in already, its most (${limit}): park the issue for the Human` };
+      for (const each of substitutes) {
+        if (!Number.isInteger(each.limit)) continue;
+        const taken = new Set(found.rows.filter((row) => row?.event === 'substituted' && row.kind === each.kind && Number.isInteger(row.pr) && row.pr !== pr).map((row) => row.pr));
+        if (taken.size >= each.limit) return { problem: `project run ${run} merged ${taken.size} pull requests on a ${each.kind} stand-in already, its most (${each.limit}): park the issue for the Human` };
       }
-      return { rows: [{ event: 'substituted', kind: substitute.kind, pr, head, issue: substitute.issue, findings: substitute.findings, at: new Date(now).toISOString() }] };
+      return { rows: substitutes.map((each) => ({ event: 'substituted', kind: each.kind, pr, head, issue: each.issue, findings: each.findings, at: new Date(now).toISOString() })) };
     }, { waitMs });
   } catch (error) {
     return `the ledger of project run ${run} could not be locked or written to record the stand-in (${String(error?.message ?? error).split('\n')[0]}); try the merge again`;

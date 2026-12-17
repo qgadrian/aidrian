@@ -1937,11 +1937,18 @@ shows, such as a waiver's reason, has `<!--` and `-->` escaped, so no text can c
   by, session, at }`: the follow-up issue as `<owner>/<name>#<n>`, the ids of the findings it files, and the id of the
   pull request comment that names the stand-in ([The round cap floor](config.md#the-round-cap-floor)).
   `aidrian pr file-residuals` appends the residuals', `{ kind: "residual-filed", head, follow_up: { issue, url },
-  findings, residuals, record, brief, handback, handback_sha256, judge, comment, by, session, at }`: `residuals` maps
-  each finding id to the sha256 of its text, `record` and `brief` are sha256 hashes of the record's part and of the
-  judge's brief, and `judge` is the judge's agent id ([The residual floor](config.md#the-residual-floor)).
-  The posted copy also keeps `follow_up`, `residuals`, `record`, and `brief`.
-  The review step leaves every entry as its writer recorded it. Except on a private repository read from inside the
+  findings, residuals, record, brief, verdict, verdict_sha256, judge, dispatcher, comment, by, session, at }`:
+  `residuals` maps each finding id to the sha256 of its text, `record` and `brief` are sha256 hashes of the record's
+  part and of the judge's brief, `verdict` is the judge's final report and `verdict_sha256` its hash as the judge's stop
+  row records it, and `judge` and `dispatcher` are the judge's agent id and the thread that dispatched it
+  ([The residual floor](config.md#the-residual-floor)). The posted copy also keeps `follow_up`, `residuals`, `record`,
+  and `brief`.
+  The review step leaves every entry as its writer recorded it, and a write that read an older copy of the record keeps
+  every entry another write added since.
+- **Residual briefs.** `residualBriefs` lists each judge's brief `aidrian pr file-residuals --brief` issued, `{ head,
+  brief, base, decisions, folder, session, at }`: the brief's sha256, the base commit and the digest of its decision
+  records the judge reads, and the folder they were copied to. A head takes one brief, ever, so its judge's refusal is
+  final even once the dispatch log rotates. It stays on this machine: the posted copy leaves it out. Except on a private repository read from inside the
   team, the posted copy keeps only `kind`, `head`, `flows`, `issue`, `url`, `findings`, `comment`, and `at`, each in
   its shape, and leaves out `by` and `session` ([The posted copy](#the-posted-copy)). A record without the list has none.
   The merge guard and `aidrian pr auto-merge` take a round cap entry only for a merge that names its head, at or after

@@ -7,9 +7,10 @@
 // A pull request body's accepted residuals are set against those markers and the ADR consequences here too (pairResiduals).
 // config.mjs reads this file from every hook, so of the plugin's files it imports only markdown-sections.mjs, which imports nothing.
 
-import { readFileSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 
+import { runGit } from './git.mjs';
 import { fencedIn, fencedLines, headingOf, sectionItems, slug } from './markdown-sections.mjs';
 
 export const VOCAB_PATH = path.join(import.meta.dirname, 'decisions.json');
@@ -149,7 +150,8 @@ const holds = (outer, inner) => outer === '.' || inner === outer || inner.starts
 // file of its folder. An entry `file#section` covers that section, and the file with no section named, which may
 // include it; another section of the file is not covered. Paths compare in any case, so an entry asks alike on a disk
 // that ignores case and on one that does not; two docs that differ only by case both ask, which fails closed.
-function docMatches(listed, doc) {
+// Full autonomy's residual stand-in reads a project's decision records with it too (review/residual-filed.mjs).
+export function docMatches(listed, doc) {
   const entry = docParts(listed);
   const wanted = docParts(doc);
   const entryFile = entry.file.toLowerCase();
@@ -186,6 +188,9 @@ export function escalateDocWarnings(entries, tracked) {
     })
     .map((entry) => `decisions.escalateDocs: "${entry}" matches no tracked path, so it may escalate nothing; check its spelling and case`);
 }
+
+// The folder of the project's ADRs, from its root, that `aidrian decisions residuals` reads unless --adr names another.
+export const ADR_FOLDER = 'docs/adr';
 
 // What a decision on record can be. Only the Human moves it off "unconfirmed"; no time limit does.
 export const DECISION_STATUSES = ['unconfirmed', 'confirmed', 'rejected'];
@@ -622,4 +627,49 @@ export function judgeResiduals(paired, rows) {
     contradictions.push({ residual: pair.residual, contradicts, evidence, place: decision ? `${decision.doc}:${decision.line}` : contradicts });
   }
   return { contradictions, invalid };
+}
+
+// `decisions` with each `escalateDocs` entry also in its resolved spelling, so an entry that names a link covers its
+// target too. An entry is a path from the project root, so it has one reading. `aidrian decisions resolve` and full
+// autonomy's residual stand-in (review/residual-filed.mjs) both read the entries so.
+export function withResolvedEntries(project, decisions) {
+  const root = real(project.root);
+  const resolved = decisions.escalateDocs.map((entry) => {
+    const [file, section] = splitSection(entry);
+    return `${resolvedFromRoot(root, path.join(root, file))}${section}`;
+  });
+  return { ...decisions, escalateDocs: [...new Set([...decisions.escalateDocs, ...resolved])] };
+}
+
+// A doc path as [file, section], with the section's `#` kept, or empty.
+export function splitSection(doc) {
+  const at = doc.indexOf('#');
+  return at === -1 ? [doc, ''] : [doc.slice(0, at), doc.slice(at)];
+}
+
+// `absolute` from `root`, a real path, with every symlink resolved. It starts with `../` when it leaves the project.
+export const resolvedFromRoot = (root, absolute) => path.relative(root, real(absolute)).replaceAll(path.sep, '/') || '.';
+
+
+// `file` with symlinks resolved and, on a disk that ignores case, the disk's own spelling, through the nearest folder
+// that exists when the file itself does not.
+export function real(file) {
+  try {
+    return realpathSync.native(file);
+  } catch {
+    const parent = path.dirname(file);
+    return parent === file ? file : path.join(real(parent), path.basename(file));
+  }
+}
+
+// A whole tree's search, as `aidrian decisions list` reads a branch.
+const GIT_READ = { timeout: 30_000, maxBuffer: 64 * 1024 * 1024 };
+
+// The Markdown files of commit `rev`, or with none the tracked files of the working copy, that mention a decision
+// marker, from the project root `root`, or null when git fails; 1 is git saying there are none. `aidrian decisions`
+// reads a branch with it, and full autonomy's residual stand-in a base branch's and a head's (review/residual-filed.mjs).
+export function markerFilesIn(root, rev) {
+  const listed = runGit(['grep', '-l', '-z', '-F', 'aidrian:decision', ...(rev ? [rev] : []), '--', '*.md'], root, GIT_READ);
+  if (listed.status !== 0 && listed.status !== 1) return null;
+  return listed.stdout.split('\0').filter(Boolean).map((entry) => (rev ? entry.slice(rev.length + 1) : entry));
 }

@@ -1,6 +1,5 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
-import { writeFileSync } from 'node:fs';
 import test from 'node:test';
 
 // Full autonomy's residual stand-in (lib/review/residual-filed.mjs), read at merge: `aidrian pr auto-merge --check` and
@@ -32,7 +31,7 @@ test('the gate lets a table acceptance above low through once the residuals file
   r.record(received([tableAccepted('R2-1', 'high')]));
   assert.ok(!gate(t, optIn(r, true), r).result.why.includes('file-residuals'), 'a high residual: no route');
   r.record(received());
-  const { handback } = await standIn(t, r, on, passedTrail(r, [card()]));
+  await standIn(t, r, on, passedTrail(r, [card()]));
   const passed = gate(t, on, r);
   assert.equal(passed.code, 0, passed.result.why);
   assert.deepEqual(passed.result.substitutes, [{ kind: RESIDUAL_FILED, head: HEAD, issue: 'acme/notes#9', findings: IDS }]);
@@ -50,9 +49,11 @@ test('the gate lets a table acceptance above low through once the residuals file
   // Full autonomy off on this machine: the entry stands for nothing.
   assert.match(gate(t, optIn(r, false), r).result.why, /cannot stand in for the Human: full autonomy is off/u);
   optIn(r, true);
-  // The judge's handoff file edited after its stop.
-  writeFileSync(handback, `${JSON.stringify({ edited: true })}\n`);
-  assert.match(gate(t, on, r).result.why, /the judge's handoff file changed since its stop/u);
+  // The verdict the entry holds edited after it was recorded: it is no longer the judge's own report.
+  const edited = readLocalState(r.project, 7);
+  edited.substitutes[0].verdict = edited.substitutes[0].verdict.replace('no decision says otherwise', 'edited');
+  r.record((state) => Object.assign(state, edited));
+  assert.match(gate(t, on, r).result.why, /the verdict given is not the final report the judge returned/u);
 });
 
 test('a residual the record gains after the stand-in, or a new head, voids it', async (t) => {
@@ -121,7 +122,5 @@ test('the merge guard holds a merge no Human attends to the residual stand-in re
     return guardResidual({ project: on, state: readLocalState(r.project, 7), pr: 7, head: HEAD, forge: make, startedAt: at, now: () => at });
   };
   assert.deepEqual(held(forge([card(), COMMENT])), { allow: true });
-  assert.match(held(forge([card(), COMMENT], { ...ISSUE, state: 'closed' })).why, /residuals filed for head abcdef1 cannot stand in for the Human: issue acme\/notes#9 is closed/u);
-  // No entry: the guard holds nothing new.
-  assert.deepEqual(guardResidual({ project: on, state: { ...readLocalState(r.project, 7), substitutes: [] }, pr: 7, head: HEAD, forge: forge([]), startedAt: Date.now() }), { allow: true });
+  assert.match(held(forge([card(), COMMENT], { ...ISSUE, state: 'closed' })).why, /no residual stand-in stands for head abcdef1: issue acme\/notes#9 is closed/u);
 });

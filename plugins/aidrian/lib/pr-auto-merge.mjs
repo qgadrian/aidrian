@@ -68,9 +68,11 @@
 //      passes once the residuals `aidrian pr file-residuals` recorded for that head stand, read again
 //      (lib/review/residual-filed.mjs residualStands): each medium at its peak and no security finding, the bot's pass
 //      of the head, no decision record or ADR changed, the fresh product-manager judge's acceptance proven from the
-//      dispatch log and its handoff file, the follow-up issue, its label, and the comment. It names them for every
+//      dispatch log and its final report, every other acceptance, the follow-up issue, its label, and the comment. It names them for every
 //      reader after it (`covered`), the round cap's stand-in included, and `substitutes` lists it. With none recorded
-//      and full autonomy on, the refusal names `aidrian pr file-residuals <PR> --brief` (residualRoute).
+//      and full autonomy on, the refusal names `aidrian pr file-residuals <PR> --brief` (residualRoute), only while no
+//      brief was issued for the head and what the writer checks first holds, and waits for the bot while its pass is
+//      pending (residualWait).
 //      A `none_needed` outcome on exactly that head counts only by pr-auto-merge-docs.mjs noneNeededProblems: its plan
 //      reasons are exactly "only files that cannot change behaviour", at depth `none`; `github.autoMerge.unreviewedPaths` is a non-empty
 //      list with no error on both the default branch and the base, and names every changed file on each, as the whole path
@@ -143,10 +145,10 @@ import { readUnattendedMark } from './unattended-mark.mjs';
 import { bodyAccepts, heldWaivers, raisedOf } from './review/settled.mjs';
 import { owed } from './review/state.mjs';
 import { capCauses, waiverKind } from './review/waiver.mjs';
-import { runOf, waivedReview } from './review/waiver-stand.mjs';
+import { judgeHostProblem, runOf, waivedReview } from './review/waiver-stand.mjs';
 import { resolveFullAutonomy } from './full-autonomy.mjs';
 import { fileableAtCap, filedFor, filedStands, standInProblem, waitRoute, waits } from './review/round-cap-filed.mjs';
-import { RESIDUAL_FILED, residualFor, residualRoute, residualsAt, residualStands } from './review/residual-filed.mjs';
+import { briefFor, RESIDUAL_FILED, residualFor, residualRoute, residualsAt, residualStands, residualWait } from './review/residual-filed.mjs';
 import { heldElsewhere, markProjects, recordFor, scoped } from './rules/github/merge-review.mjs';
 
 // The hold of `session`, or null when a Human attends it: its unattended mark, a pending or unreadable one included, or
@@ -1200,22 +1202,41 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
         else {
           const at = standInReads();
           if (at.error) return fail(at.error);
-          const stand = residualStands({ project, state, head: pr.head, base: pr.base, autonomy: at.autonomy, policies: at.policies, trail: at.trail, forge, repo: pr.repo, url: view?.url ?? null, pr: pr.number, host: pr.host, prefix, runHost });
+          const stand = residualStands({ project, state, head: pr.head, base: pr.base, autonomy: at.autonomy, policies: at.policies, trail: at.trail, forge, repo: pr.repo, url: view?.url ?? null, pr: pr.number, host: pr.host, prefix, runHost, accepts: at.accepts });
           if (stand.problem) problem = cannot(stand.problem);
           else {
             [residual, covered] = [stand.substitute, stand.covered];
+            // Read again under the trail's policies, as the stand-in was: a residuals section renamed since is the one honoured.
             try {
-              reviewed = foreignRecord(state) ?? reviewProblem(state, pr.head, unreviewed(headTree(forge, pr)), { accepts, covered });
+              reviewed = foreignRecord(state) ?? reviewProblem(state, pr.head, unreviewed(headTree(forge, pr)), { accepts: at.accepts, covered });
             } catch (error) {
               return fail(error.message);
             }
             problem = reviewed;
           }
         }
-      } else if (!from && !outsider && !changes && problem && !residualFor(state, pr.head) && residualsAt(state, pr.head).ok && autonomyOn()) {
-        // None recorded for residuals the stand-in may take: the refusal names the route, so a run under `autopilot`,
-        // which reads this line, files them instead of parking the merge. The writer checks the rest, and refuses.
-        problem = `${problem}; ${residualRoute(pr.number)}`;
+      } else if (!from && !outsider && !changes && problem && !residualFor(state, pr.head) && !briefFor(state, pr.head) && residualsAt(state, pr.head).ok && autonomyOn()) {
+        // No brief issued for residuals the stand-in may take: the refusal names the route, so a run under `autopilot`,
+        // which reads this line, files them instead of parking the merge, but only once what the writer checks first
+        // holds, under the trail's policies (standInProblem, the host, and no other acceptance held): while the review
+        // bot's pass of the head is pending, it names the wait (residualWait), and a filing the writer would refuse is
+        // never named. A head whose brief was issued takes no second judge, so no route.
+        const at = standInReads();
+        if (at.error) return fail(at.error);
+        const ids = new Set(residualsAt(state, pr.head).residuals.map((each) => each.id));
+        let blocked;
+        let held;
+        try {
+          blocked = standInProblem({ state, head: pr.head, base: pr.base, autonomy: at.autonomy, policies: at.policies, trail: at.trail, forge, repo: pr.repo, host: pr.host, pr: pr.number, prefix });
+          const unconfirmed = judgeHostProblem({ host: runHost, config: loadConfig(project).config });
+          if (unconfirmed && (!blocked || waits(blocked))) blocked = { problem: unconfirmed };
+          held = !blocked || waits(blocked) ? acceptanceProblem(state, pr.head, at.accepts, ids) : null;
+        } catch (error) {
+          return fail(error.message);
+        }
+        if (held) blocked = { problem: held };
+        if (!blocked) problem = `${problem}; ${residualRoute(pr.number)}`;
+        else if (waits(blocked)) problem = `${problem};${residualWait({ head: pr.head, why: blocked.bot.why })}`;
       }
       const recorded = !from && !outsider && !changes && problem && waiverKind(state, pr.head) === 'round_cap' && filedFor(state, pr.head);
       // A recorded filing full autonomy no longer backs: the refusal says so, from what was read already.

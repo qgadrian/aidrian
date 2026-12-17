@@ -7,9 +7,11 @@
 // as a node script that is the plugin's cli.mjs or bin/aidrian, wherever it runs (shell-lex walkCommands): in a
 // substitution, `sh -c`, `eval`, or a heredoc fed to a shell, and a call whose `pr` subcommand the shell builds at run
 // time. A shell fed text the rule cannot read as commands, such as a pipe into `bash`, is refused when that text names
-// the command. A host that sends no `agent_id` for a subagent passes it, as lib/rules/decisions-set.mjs does.
+// the command, and so is a program that runs its words as one, such as `xargs`, `find -exec`, or `npx`, as the delegate
+// rule reads it (review-delegate.mjs). A host that sends no `agent_id` for a subagent passes it, as lib/rules/decisions-set.mjs does.
 
-import { aidrianArgs, walkCommands } from '../shell-lex.mjs';
+import { aidrianArgs, carriedText, walkCommands } from '../shell-lex.mjs';
+import { fillsSubcommand } from './review-delegate.mjs';
 import { findProject } from '../project.mjs';
 
 export const REASON =
@@ -26,6 +28,11 @@ export function check(command, { cwd = process.cwd(), input = {} } = {}) {
   for (const { invocation, unread } of walkCommands(command, null)) {
     if (unread !== undefined && /\bfile-findings\b/u.test(unread)) return REASON;
     if (unread !== undefined && /\bfile-residuals\b/u.test(unread)) return RESIDUAL_REASON;
+    // A program that runs its words as a command (shell-lex carriedText), as `xargs` or `npx`, carrying either command,
+    // or filling in the `pr` subcommand at run time (review-delegate.mjs fillsSubcommand), as the delegate rule reads it.
+    const carried = invocation ? carriedText(invocation) : null;
+    if (carried !== null && /\bfile-residuals\b/u.test(carried)) return RESIDUAL_REASON;
+    if (carried !== null && (/\bfile-findings\b/u.test(carried) || fillsSubcommand(invocation.program, invocation.args.map((token) => token.text)))) return REASON;
     const words = aidrianArgs(invocation);
     if (!words?.length) continue;
     if (words[0].text === 'pr' && (words[1]?.dynamic || words[1]?.text === 'file-findings')) return REASON;

@@ -3,7 +3,7 @@
 // writeAt), or a newer copy on the pull request was built by a writer that never read this machine's record
 // (state.mjs readRecord). Neither may lose what the other holds of the Human: a sign-off, an overrule, an acceptance, a
 // waiver, an extension, a delegation at the round limit, or a stage sign-off is the Human's word, and nothing in the
-// engine takes one back.
+// engine takes one back; nor does it take back a stand-in full autonomy recorded in the Human's place, or a judge's brief.
 // keepHuman adds those; keepWork adds the review's own progress, the passes, rounds, and id counter, for two copies of
 // one record on one machine; keepRecorded adds the passes another command recorded while a writer held the copy it read
 // (state.mjs writeState). Each mutates `base`, so a caller that writes or posts it carries the result.
@@ -53,6 +53,10 @@ export function keepHuman(base, other, { lineage = false, extensions = true } = 
   keepLatest(base, other, 'acceptances', ['flow', 'invariant', 'head']);
   keepEach(base, other, 'waivers', ['head', 'kind', 'at']);
   keepEach(base, other, 'delegations', ['head', 'kind', 'at']);
+  // What stood in for the Human under full autonomy (review/round-cap-filed.mjs, review/residual-filed.mjs), and each
+  // judge's brief issued for a head, which keeps that head to one judge: a writer that read an older copy keeps them.
+  keepEach(base, other, 'substitutes', ['kind', 'head', 'at']);
+  keepEach(base, other, 'residualBriefs', ['head', 'at']);
   // Accepted limit: an extension both copies hold keeps `base`'s decision fields, so one the other copy approved may be
   // asked again. Only two copies a mixed set of plugin versions let grow apart are merged, which is rare, and a second
   // ask costs the Human one answer, never a grant they did not give. A write that takes in another command's write

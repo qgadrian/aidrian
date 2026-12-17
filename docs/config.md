@@ -779,8 +779,8 @@ recipe and `projectRun.allow`.
 Full autonomy is one opt-in, with two switches, for a project that runs with no Human at all.
 With both on, later releases let a recorded agent verdict or a filed issue stand in for the Human at each floor
 in the table below, each substitute recorded and decided by code from records, never by a model's word alone.
-This release adds the switches and how they are read. It changes no floor yet:
-everything that waits on the Human today still does, with full autonomy on or off.
+This release adds the switches, how they are read, and the review record's `substitutes` list a substitute is kept in.
+It changes no floor yet: everything that waits on the Human today still does, with full autonomy on or off.
 
 ### Turn on full autonomy
 
@@ -824,12 +824,23 @@ custody with no person. `autonomy.full` is the opt-in for floor substitutes, and
 | A security finding at the merge gate or the round cap | A `security-engineer` verdict recorded on the head, naming each finding: fixed, or acceptable with a reason. Never for a `critical` finding. |
 | An accepted residual above `low` | A filed follow-up issue linked in the residual line, and a `product-manager` verdict that it contradicts no decision. |
 | The round cap | The open findings filed as one issue, then the merge, as "Merge with the findings filed" does today, with no question. |
-| A policy file's pull request | A mechanical check that the change to `.aidrian/config.json` weakens nothing, such as one that only adds `review.visual` targets or `review.flows` entries. Any other change, and every [ceiling key](#ceiling-keys), still waits. |
+| A policy file's pull request | None: the floor already holds with no Human where it can, and the Human signs where it cannot ([below](#the-policy-file-floor)). |
 | A continuation's start | A background continuation may start the run's sessions while `session.handoff.mode` is `auto`. |
 | The Stop hook's items for the Human | They go to a report for the maintainer session. |
 
 No substitute ever stands without the review bot: with `github.reviewer` null or `"none"`, every floor waits for the
 Human as it does today. The bot's pass of the exact head being merged is always required.
+Each substitute is kept in the review record's [`substitutes`](review.md#the-record), bound to the head it stood in for.
+
+### The policy-file floor
+
+Full autonomy adds nothing here. Under [`includePolicyFiles`](#auto-merge), with no command of the project's review
+set, the harness-config flow's reviewer already signs a change to the review config in place of the Human, even for a
+merge no Human attends. While either branch's review runs a command of the project's, `review.planCommand`, an `exec`
+reviewer, or `review.visual`'s login or preview, the Human signs harness-config, with full autonomy on or off: such a
+command may run or read any file, the changed config among them, and no mechanical check can tell which files it reads,
+so no check can show that a change to the config weakens nothing. The Human also signs while the config is a doc a
+flow's invariants cite ([Auto-merge](#auto-merge)).
 
 ## Pull request contract
 

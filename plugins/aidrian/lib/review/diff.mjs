@@ -1,8 +1,7 @@
 // What a pull request changes, read from git: the files with their line counts, the lines it adds, and the files it
 // removes lines from. Every read is pinned to commits, two or one merge, never to the working tree. Every path is
 // relative to `root`, the project root, which may sit below the repository root: `--relative` and `<commit>:./<file>`
-// ask git for that, so a file outside `root` is not listed, and at the repository root they change nothing. One read,
-// repoChangedPaths, lists the whole repository from its top instead.
+// ask git for that, so a file outside `root` is not listed, and at the repository root they change nothing.
 
 import { runGit, showPrefix } from '../git.mjs';
 
@@ -22,16 +21,6 @@ export function changedFiles(root, from, to) {
   const numstat = git(root, ['diff', '--relative', '--numstat', '-z', '--no-renames', '--no-ext-diff', '--no-textconv', from, to]);
   const names = git(root, ['diff', '--relative', '--name-status', '-z', '--no-renames', '--no-ext-diff', from, to]);
   return fileList(numstat, names);
-}
-
-// [{ path }] between two commits in the whole repository, each from its top, whatever folder `root` is: the one read
-// here that is not relative to `root`. `--no-relative` holds against a user's diff.relative, so a sibling project's file
-// is listed too, and with renames off a rename is its two paths. The review step's policy check reads it
-// (weakens-nothing.mjs stepSubstitute). repoChangedPathsArgs gives its git arguments, which a test reads.
-export const repoChangedPathsArgs = (from, to) => ['diff', '--no-relative', '--name-only', '-z', '--no-renames', '--no-ext-diff', from, to];
-
-export function repoChangedPaths(root, from, to) {
-  return git(root, repoChangedPathsArgs(from, to)).split('\0').filter(Boolean).map((file) => ({ path: file }));
 }
 
 // The file list of one `--numstat -z` and one `--name-status -z` output of the same diff. A record is

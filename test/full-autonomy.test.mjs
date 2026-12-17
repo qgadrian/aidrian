@@ -217,10 +217,10 @@ test('an unset machine follows solo only when the default branch\'s local ref co
   assert.deepEqual([got.on, got.reason], [false, 'local']);
 });
 
-test('the preflight line says full autonomy is on and which floor reads it, and is absent while off', (t) => {
+test('the preflight line says full autonomy is on and that no floor reads it yet, and is absent while off', (t) => {
   const project = repo(t, { local: ON }).project();
   const lines = fullAutonomyLines({ project, forge: fakeForge(team({ allow: true })), repo: REPO, host: 'github.com', prefix: '' });
-  assert.deepEqual(lines, ['note full-autonomy: full autonomy is on: the team allows it (autonomy.full.allow on main), and this machine\'s autonomy.full is on in .aidrian.local.json; the policy-file floor reads it, so a config change that only adds review.visual targets or review.flows entries needs no sign-off of the Human, and every other floor that waits on the Human still does']);
+  assert.deepEqual(lines, ['note full-autonomy: full autonomy is on: the team allows it (autonomy.full.allow on main), and this machine\'s autonomy.full is on in .aidrian.local.json; no floor reads it in this release, so each one that waits on the Human still does']);
   assert.deepEqual(fullAutonomyLines({ project, forge: fakeForge(team({})), repo: REPO, host: 'github.com', prefix: '' }), []);
 });
 

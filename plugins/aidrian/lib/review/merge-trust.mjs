@@ -75,7 +75,7 @@ const fromRoot = (file, prefix) => (file.startsWith(prefix) ? file.slice(prefix.
 
 // Whether a review config runs a command of the project's own that may select a flow or read a file the review is
 // decided by: the plan command, an `exec` reviewer's command, or the visual review's login or preview command.
-export const runsCommand = (review) => (typeof review.planCommand === 'string' && review.planCommand !== '')
+const runsCommand = (review) => (typeof review.planCommand === 'string' && review.planCommand !== '')
   || Object.values(isObject(review.reviewers) ? review.reviewers : {}).some((reviewer) => Array.isArray(reviewer?.command) && reviewer.command.length > 0)
   || (isObject(review.visual) && ['login', 'preview'].some((key) => typeof review.visual[key] === 'string' && review.visual[key] !== ''));
 
@@ -101,11 +101,9 @@ export const KNOWN_CHANGES = new Set(['ADDED', 'MODIFIED', 'DELETED', 'CHANGED',
 // - any flow whose `tests` match a deleted file: the review asks the Human to accept the deletion;
 // - the built-in harness-config flow when a changed file is a policy file of aidrian, or one the configs were read from,
 //   each by its fold (project.mjs isPolicyPath), unless every config lifts that (policyFilesLifted), or a doc a flow cites, or a command of the
-//   project's may name the files that decide the review, which last reason `substitute` lifts: full autonomy's policy
-//   check (weakens-nothing.mjs policySubstitute), whose answer, { substitute } or { problem }, the caller decided;
+//   project's may name the files that decide the review;
 // - every one of those flows when the list is not whole, or a change type hides a path (KNOWN_CHANGES).
-// `substituted` says the substitute stood in for the Human's harness-config sign-off.
-export function flowsFloor({ files, complete = true, configs, prefix = '', policyFiles = [], substitute = null }) {
+export function flowsFloor({ files, complete = true, configs, prefix = '', policyFiles = [] }) {
   const flows = new Set();
   const reasons = new Map();
   const add = (id, why) => {
@@ -116,7 +114,6 @@ export function flowsFloor({ files, complete = true, configs, prefix = '', polic
   const changed = files.map((file) => ({ ...file, rel: fromRoot(file.path, prefix) }));
   const matches = (globs, rel) => rel !== null && (globs ?? []).map(pathPattern).some((pattern) => pattern.test(rel));
   const lifted = policyFilesLifted(configs);
-  let substituted = false;
   for (const config of configs) {
     const review = config?.review ?? {};
     const commanded = runsCommand(review);
@@ -133,12 +130,11 @@ export function flowsFloor({ files, complete = true, configs, prefix = '', polic
     }
     const cited = [...citedDocs(flowsOf).keys()];
     if (!known) add(HARNESS_FLOW, 'the forge did not give every changed file with its path');
-    if (commanded && substitute?.substitute) substituted = true;
-    else if (commanded) add(HARNESS_FLOW, `a command of the project's review may name the files that decide the review${substitute?.problem && substitute.autonomy ? `, and full autonomy's policy check did not stand in for the Human: ${substitute.problem}` : ''}`);
+    if (commanded) add(HARNESS_FLOW, 'a command of the project\'s review may name the files that decide the review');
     if (!lifted && changed.some((file) => isPolicyPath(file.path, policyFiles))) add(HARNESS_FLOW, 'it changes the review config');
     if (changed.some((file) => file.rel !== null && cited.includes(file.rel))) add(HARNESS_FLOW, 'it changes a doc a flow\'s invariants cite');
   }
-  return { flows, reasons, substituted: substituted && !flows.has(HARNESS_FLOW) };
+  return { flows, reasons };
 }
 
 // The flows the record `state` asks the Human to sign off on `head`: the review step's `signoffable` list for that head.
@@ -164,28 +160,18 @@ export function signoffProblems({ flows, reasons = new Map(), signoffs, head }) 
 // the bot's verdict first (`kind` "bot"), then the sign-offs ("signoff", with `flow`, the first flow whose sign-off is
 // missing, `unsigned`, every one, and `whys`, the sentence of each). `trail` is the forge's reviewTrail, `reviewer` and
 // `configs` read from the forge, `files` and `complete` the changed files, `state` the review record, read only for the
-// flows it names, and `substitute` full autonomy's policy check, as flowsFloor takes it. The bot's verdict is asked first
-// and always: no substitute stands without it.
+// flows it names.
 export function trustVerdict({ trail, head, reviewer, ...rest }) {
   const bot = botProblem(trail, head, reviewer);
   return bot ? { kind: 'bot', why: bot } : signoffVerdict({ head, ...rest });
 }
 
 // The sign-off half of trustVerdict, which reads no review trail.
-export function signoffVerdict({ head, files, complete, configs, prefix, policyFiles = [], state, signoffs, substitute = null }) {
-  const floor = flowsFloor({ files, complete, configs, prefix, policyFiles, substitute });
+export function signoffVerdict({ head, files, complete, configs, prefix, policyFiles = [], state, signoffs }) {
+  const floor = flowsFloor({ files, complete, configs, prefix, policyFiles });
   const flows = new Set([...recordedFlows(state, head), ...floor.flows]);
   const whys = signoffProblems({ flows, reasons: floor.reasons, signoffs, head });
   return whys.length ? { kind: 'signoff', why: whys[0], whys, flow: unsignedFlow({ flows, signoffs, head }), unsigned: unsignedFlows({ flows, signoffs, head }) } : null;
-}
-
-// Whether full autonomy's policy check changed the sign-off decision signoffVerdict makes with the same arguments: the
-// floor took harness-config only because a command of the project's review may name the files that decide the review,
-// the substitute lifted that, and the record does not name the flow for the Human's sign-off on `head` itself. Only then
-// does an audit line say the substitute stood in; where the Human still signs harness-config, it did not.
-export function substituteStood({ head, files, complete, configs, prefix, policyFiles = [], state, substitute = null }) {
-  if (!substitute?.substitute) return false;
-  return flowsFloor({ files, complete, configs, prefix, policyFiles, substitute }).substituted && !recordedFlows(state, head).includes(HARNESS_FLOW);
 }
 
 // The flow signoffProblem names: the first of `flows`, sorted, the store holds no sign-off of on `head`, or null when no

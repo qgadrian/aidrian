@@ -236,12 +236,7 @@ The flow's reviewer signs it in place of the Human only when the pull request's 
 `github.autoMerge.includePolicyFiles` with `includeGuardedPaths` ([Auto-merge](config.md#auto-merge)) and merge trust's
 rule asks the Human no sign-off for these files.
 The step reads only the base: an unattended merge also needs the default branch to hold both keys, so with only the base
-opted in, the merge still asks the Human. While a command of the project's review keeps the flow the Human's, full
-autonomy's check lets the reviewer sign it for a pull request that changes only the config file, and only adds
-`review.visual` targets or `review.flows` entries to it, at least one. The check weighs the pull request's whole change
-from the merge base, in the whole repository, not the files this step reviews, and grants nothing when git cannot list
-it. The record keeps that substitute only when it changed who signs: not where the flow is absent or the Human still
-signs it, as for a cited config ([The policy-file floor](config.md#the-policy-file-floor)). A
+opted in, the merge still asks the Human. A
 flow's deleted test stops the review even when the change touches nothing else in the flow.
 
 `aidrian lint review` fails on a flow whose globs match no tracked file, an invariants doc that is missing or has no
@@ -1909,6 +1904,12 @@ shows, such as a waiver's reason, has `<!--` and `-->` escaped, so no text can c
   audit entry, not proof; except on a private repository read from inside the team, the posted copy leaves out `by`
   and `session` ([The posted copy](#the-posted-copy)). A record without the list has none. The
   [merge guard](hooks.md#merge-guard) takes one for a merge that names its head while every open finding stays low.
+- **Substitutes.** `substitutes` lists what stood in for the Human under [full autonomy](config.md#full-autonomy),
+  each `{ kind, head, flows }` with the fields its kind adds, and bound to one head: `kind` is lowercase letters,
+  digits, and dashes, and `flows` names flows by ids the review config accepts. No floor writes one in this release.
+  The review step leaves every entry as its writer recorded it. Except on a private repository read from inside the
+  team, the posted copy keeps only `kind`, `head`, and `flows`, each in that shape ([The posted copy](#the-posted-copy)).
+  A record without the list has none.
 
 ### Merge trust
 
@@ -1988,9 +1989,7 @@ cannot tell refuses. The guard and `aidrian pr auto-merge` both hold it.
    - any flow whose `tests` match a deleted file;
    - `harness-config` when a changed file is a policy file of aidrian, a file either branch's config was read from, or a
      doc a flow's invariants cite, or one of those commands is set; a policy file or a file a config was read from asks
-     none while both branches commit `github.autoMerge.includePolicyFiles` with `includeGuardedPaths`, and a command
-     asks none while full autonomy's check finds a pull request that changes only the config file and only adds entries
-     ([The policy-file floor](config.md#the-policy-file-floor));
+     none while both branches commit `github.autoMerge.includePolicyFiles` with `includeGuardedPaths`;
    - every such flow when the list is cut short, or holds a rename whose old path cannot be told. A rename whose old
      path is known counts as a deletion of that path and an addition of the new one, in each rule above.
    A sign-off kept from an earlier head ([Sign-off by the Human](#sign-off-by-the-human)) does not count here: the Human

@@ -21,6 +21,7 @@ A thin adapter for `aidrian worktree cleanup`. Never remove a worktree or a bran
    - `confirm`: each row's `path` and `reasons`.
    - `skip`: how many, and why when it is not the main checkout or the current worktree.
    - With `gh_available: false`, say that nothing is automatic this run: only GitHub can prove a pull request merged.
+   - A `teardown` command, when set: execute runs it in each worktree before it removes that worktree.
 3. With `--dry-run`, stop here.
 4. Ask once per `confirm` row: Delete, Keep, or Stop. Record `"delete"` or `"keep"` under its exact `path`.
    Stop ends the questions; every row not asked is kept. Never infer a decision from the plan.
@@ -37,10 +38,19 @@ A thin adapter for `aidrian worktree cleanup`. Never remove a worktree or a bran
    A `removed` row with `branch_error` lost its worktree but kept its branch,
    because git found unmerged commits on it or a commit landed on it during the run.
    List those branches so they do not pile up.
+   A `refused` row whose teardown failed or timed out kept its worktree: give its `teardown.output`.
+   A `removed` row with `teardown_error` went with `--force` though its teardown failed: say so, with its `teardown.output`.
    Report `drafts` too: the pull requests whose drafts left the state folder, merged or closed, and any `failed` row verbatim.
 
-Execute sorts the worktrees again before it removes anything, so a row that changed since the plan is judged as it is now.
+Execute sorts the worktrees again before it removes anything, and checks each again after its teardown,
+so a row that changed since the plan is judged as it is now.
 A row whose HEAD moves, or whose clean tree gains changes or ignored files, while execute runs is refused, and its worktree and branch stay.
+A row whose teardown added or staged a file, even in a folder that already held some, is refused even with `--force`;
+only an ignored file inside a `disposable` folder is exempt.
+A row refused before its teardown, as one whose files git cannot list or that holds a nested repository
+(untracked, ignored, or committed as a gitlink) or a folder git lists whole, never ran it: say so, and that it stays until
+the nested repository is moved out of the worktree or deleted. A row refused after its teardown, because its files
+changed or could not be listed again, ran it: give its `teardown` result, since the command already changed local state.
 A confirmed row with uncommitted changes, or a detached HEAD with commits on no branch, is refused without `--force`.
 The main checkout, the current worktree, and locked worktrees are never touched.
 When `aidrian` is not on your PATH, run it from the folder that holds the `aidrian-knowledge` the start hook names.

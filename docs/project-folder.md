@@ -570,6 +570,28 @@ Empty stdin, other JSON, or a value other than `"delete"` or `"keep"` stops it w
 `--only <path>`, on either, sorts that one worktree and lists no other, so a merge step removes exactly its pull request's worktree;
 a path that is not a worktree's folder stops it with nothing removed. `--min-age 0` turns the age guard off, so a worktree made
 minutes ago lands in `auto` when its merged pull request's head is clean; the worktree the session runs in is still skipped.
+Before execute removes a worktree, it runs config.json `git.worktrees.teardown` in it, such as a command that stops a
+preview server the worktree started, so no process outlives its folder; the plan's `teardown` names the command.
+The teardown runs in its own process group. After 60 seconds execute kills that whole group with SIGKILL, which no process
+in it can trap: the shell, the command it waits on, and anything it started in the background.
+Interrupting execute, with Ctrl-C, SIGTERM, or SIGHUP, kills that group the same way, then ends execute as the signal would. Only a process that left
+the group, as `setsid` does, outlives the kill; once the shell exits, its exit status stands, even while such a process
+still holds its output open. Execute reports the exit and the end of the output as the row's `teardown`.
+After a teardown, execute checks the worktree again before it removes it, file by file, against what git status listed
+just before it: an untracked or git-ignored file that appeared meanwhile, such as a `.env` the teardown or another session
+wrote, or a file staged meanwhile, keeps the worktree and its branch, in `refused` with the teardown result, even inside
+a folder that already held untracked or ignored files. A worktree whose files git cannot list, before the teardown or
+after it, is kept the same way, and one it cannot list before runs no teardown.
+So is one where git lists a folder as one entry, as it lists a nested repository (`?? exports/`) even when asked for every file:
+a file added inside it would change no listing. A nested repository committed or staged as a gitlink, an index entry of
+mode 160000 read with `git ls-files --stage`, counts too when its folder holds anything: git status lists none of its
+files, and a forced removal would delete them with the repository's own commits. Such a worktree runs no teardown and
+stays with its branch, even with `--force`, until the nested repository is moved out of the worktree or deleted;
+committing it does not help. One whose teardown creates such a folder is kept with the teardown result.
+The one exception is a git-ignored file inside a `git.worktrees.disposable` folder; an untracked file there still counts.
+That holds with `--force` too, since the delete decision covered the worktree as it was inspected.
+A teardown that exits non-zero, times out, or cannot start keeps the worktree and its branch, in `refused` with the reason;
+with `--force` the worktree goes anyway, and its `removed` row's `teardown_error` says the teardown failed.
 Execute still runs `git worktree prune`, which drops only the records of worktree folders already gone.
 Without `--only`, execute also removes the [state folder drafts](#local-state) of merged and closed pull requests.
 They live in `.worktrees/` at the repository root: editors show them beside the code,

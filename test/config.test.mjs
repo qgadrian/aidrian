@@ -1286,14 +1286,20 @@ test('agents: no gates by default; .aidrian.local.json wins over config.json one
   assert.throws(() => { config.agents.explorer.deny.push('Read'); }, TypeError);
 });
 
-test('worktrees.dir defaults to .worktrees, bootstrap to null, and disposable to package and build folders; a value replaces each', (t) => {
+test('worktrees.dir defaults to .worktrees, bootstrap and teardown to null, and disposable to package and build folders; a value replaces each', (t) => {
   const disposable = ['node_modules', 'dist', 'build', '.next', '.cache', 'coverage', '.turbo'];
-  assert.deepEqual(DEFAULTS.git.worktrees, { dir: '.worktrees', bootstrap: null, disposable });
-  assert.deepEqual(loadConfig(project(t, { version: 1, git: { worktrees: { bootstrap: null } } })).errors, []);
-  const { config } = loadConfig(project(t, { version: 1, git: { worktrees: { dir: '../wt', bootstrap: 'npm ci', disposable: [] } } }));
-  assert.deepEqual(config.git.worktrees, { dir: '../wt', bootstrap: 'npm ci', disposable: [] });
+  assert.deepEqual(DEFAULTS.git.worktrees, { dir: '.worktrees', bootstrap: null, teardown: null, disposable });
+  assert.deepEqual(loadConfig(project(t, { version: 1, git: { worktrees: { bootstrap: null, teardown: null } } })).errors, []);
+  const { config } = loadConfig(project(t, { version: 1, git: { worktrees: { dir: '../wt', bootstrap: 'npm ci', teardown: 'npm run stop', disposable: [] } } }));
+  assert.deepEqual(config.git.worktrees, { dir: '../wt', bootstrap: 'npm ci', teardown: 'npm run stop', disposable: [] });
   assert.deepEqual(loadConfig(project(t, { version: 1, git: { worktrees: { dir: null } } })).errors, [
     '.aidrian/config.json: "git.worktrees.dir" must be a non-empty string',
+  ]);
+  assert.equal(loadConfig(project(t, { version: 1, git: { worktrees: { teardown: ['npm', 'run', 'stop'] } } })).errors.length, 1, 'a teardown is one shell command, as a bootstrap is');
+  // JSON can hold a NUL as \u0000, and no process can take it as an argument.
+  assert.deepEqual(loadConfig(project(t, { version: 1, git: { worktrees: { bootstrap: 'npm\u0000ci', teardown: 'npm run\u0000stop' } } })).errors, [
+    '.aidrian/config.json: "git.worktrees.bootstrap" must be one shell command with no NUL character, or null',
+    '.aidrian/config.json: "git.worktrees.teardown" must be one shell command with no NUL character, or null',
   ]);
   for (const bad of [['packages/web/dist'], ['..'], 'node_modules', [' ']]) {
     const loaded = loadConfig(project(t, { version: 1, git: { worktrees: { disposable: bad } } }));

@@ -150,7 +150,7 @@ test('a driver whose run\'s folder does not exist releases its own mark with rel
   assert.equal(readDriverMark(DRIVER, { env: fx.env, home: fx.home }).released, true);
   assert.deepEqual(markFiles(), files, 'no mark is added or removed');
   assert.equal(bytes(`driver.${CONT}.json`), others, 'another session\'s mark is untouched');
-  assert.equal(as(DRIVER), null, 'the released driver writes as an attended session');
+  assert.equal(as(DRIVER).role, 'unattended', 'the released driver writes as a session no Human attends, outside a run');
   assert.equal((await hook(DRIVER, WRITE)).status, 0, 'and the tracker guard lets its write through');
   assert.equal((await hook(OTHER, WRITE)).status, 0);
   assert.equal(trackerReleased(DRIVER, { env: fx.env, home: fx.home }), true);

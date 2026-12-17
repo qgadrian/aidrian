@@ -3139,8 +3139,9 @@ issues. A driver mark the ledger does not confirm, as a continuation's
 before its first `wait`, is held, and writes nothing: the background route files the driver's mark for a driver's
 continuation as it starts it. When the run's folder does not exist at all, as behind a link into a volume that is not
 mounted, the refusal says so and names `aidrian project release-mark RUN`, which releases that session's own driver
-mark and ends nothing ([hooks.md](hooks.md#agent-gates)); the session then writes the tracker as it would with no driver
-mark, while every other hold of the run's driver stays. For both, every call on the tracker's server is a write unless
+mark and ends nothing ([hooks.md](hooks.md#agent-gates)); the session then writes the tracker as a session no Human
+attends outside a run, still refused a tool a merge verb names on any server, while every other hold of the run's
+driver stays. For both, every call on the tracker's server is a write unless
 its name says it reads, and the tracker's servers include those of `projectRun.mcpServers` whose endpoint an adapter
 names. A server `projectRun.mcpServers` lists that no adapter maps, such as Linear's own server started by `npx`
 under a name of the team's choosing, may be a tracker connection the rule cannot screen: on it, both are refused every

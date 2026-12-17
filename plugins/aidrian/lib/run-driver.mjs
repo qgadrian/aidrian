@@ -225,7 +225,8 @@ export function missingRunRelease(session, run, { env = process.env, home, probe
 
 // Whether the driver mark of `session` was released by `aidrian project release-mark` while its run's folder did not exist
 // (project-run-gate.mjs releaseMark), and that folder still does not exist (missingRunFolder): the tracker guard then lets the
-// session write the tracker as one no driver mark names (project-report.mjs runWriter). Every other hold of a driver
+// session write the tracker as a session no Human attends outside a run, still refused every merge-named tool
+// (project-report.mjs runWriter). Every other hold of a driver
 // stays (runDriver, drivesRun, driverHold): its ledger and continuation store come back with the folder, and the session
 // is trusted there again. Once the folder is there again, its ledger decides, as for any mark. `probe` is a test's.
 export function trackerReleased(session, { env = process.env, home, probe } = {}) {

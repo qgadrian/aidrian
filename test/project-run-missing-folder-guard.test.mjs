@@ -2,7 +2,8 @@
 // the session the command runs as, for a run whose folder does not exist, and never ends a run
 // (lib/project-run-gate.mjs releaseMark). `aidrian project end` stays the driver's alone, whatever the folder of the
 // session's own mark: the hook and the command may read different sessions, so no missing-folder case lets an `end`
-// past the ledger (lib/project-run-guard.mjs projectCommandDenial). Kept apart from
+// past the ledger (lib/project-run-guard.mjs projectCommandDenial). The release lifts the tracker hold alone: the
+// session stays one no Human attends, refused every merge-named tool (lib/project-report.mjs runWriter). Kept apart from
 // test/project-run-missing-folder.test.mjs, whose child-process budget the guard's project reads would pass.
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
@@ -10,9 +11,17 @@ import { mkdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 
+import { baseReader } from '../plugins/aidrian/lib/handoff-guard.mjs';
+import { runWriter } from '../plugins/aidrian/lib/project-report.mjs';
 import { projectCommandDenial } from '../plugins/aidrian/lib/project-run-guard.mjs';
+import { trackerReleased } from '../plugins/aidrian/lib/run-driver.mjs';
 import { markDriver, markUnattended, readDriverMark } from '../plugins/aidrian/lib/unattended-mark.mjs';
+import { hookCall } from './hook-call.mjs';
 import { DRIVER, OTHER, runFixture } from './project-start-fixture.mjs';
+
+const PRE = path.resolve(import.meta.dirname, '../plugins/aidrian/scripts/hook-tracker-pre.mjs');
+// A session whose only mark is a driver mark, which it releases.
+const RELEASED = 'abcd1234-0000-4000-8000-00000000c004';
 
 // A session whose driver mark names a run of the same name, `launch`, in another project's state folder.
 const ELSEWHERE = 'abcd1234-0000-4000-8000-00000000c003';
@@ -70,4 +79,19 @@ test('the hook lets any session release a driver mark, and keeps a marked run\'s
   assert.equal(hooked('aidrian project release-mark launch'), null);
   assert.match(hooked('aidrian project end launch')?.reason ?? '', NOT_DRIVER);
   assert.equal(readDriverMark(ELSEWHERE, { env: fx.env, home: fx.home }).released, undefined, 'the hook releases nothing');
+});
+
+test('a released driver mark lifts the tracker hold alone: a merge-named call on any server stays refused', async (t) => {
+  const fx = runFixture(t, { config: { tracker: { provider: 'linear' } } });
+  const hook = (tool, input) => hookCall(PRE, { input: JSON.stringify({ cwd: fx.dir, session_id: RELEASED, tool_name: tool, tool_input: input }), cwd: fx.dir, env: { ...fx.env, HOME: fx.home } });
+  // A session no Human attends whose only mark is a driver mark of a run whose folder was never made.
+  markDriver(RELEASED, { run: 'gone', root: fx.dir, state: fx.state, env: fx.env });
+  const released = fx.cmd(['release-mark', 'gone'], { session: RELEASED });
+  assert.equal(released.exitCode, 0, released.err.join('\n'));
+  assert.equal(trackerReleased(RELEASED, { env: fx.env, home: fx.home }), true);
+  assert.equal(runWriter({ session: RELEASED, env: fx.env, home: fx.home, base: baseReader(fx.project) })?.role, 'unattended', 'still a session no Human attends');
+  assert.equal((await hook('mcp__linear__save_comment', { issueId: 'ENG-1', body: 'x' })).status, 0, 'its tracker write runs');
+  const merge = await hook('mcp__anything__merge_pr', { pr: 12 });
+  assert.equal(merge.status, 2, 'a merge-named tool on a server no tracker maps is still refused');
+  assert.match(merge.stderr, /merge_pr is named like a tool that merges, and a session no Human attends never calls one, on any server/u);
 });

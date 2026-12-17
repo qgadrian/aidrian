@@ -266,7 +266,8 @@ export function recordedCommand({ project, config, run, key, env = process.env, 
 // branch cannot be read; any other driver mark is `held`, as a
 // continuation before its first `wait` is, with `next`, the step that clears it, when the run's folder does not exist;
 // a driver mark `aidrian project release-mark` released while that folder still does not exist (run-driver.mjs trackerReleased)
-// counts as none here alone; any other marked session is `unattended`. `project` is the project of the
+// is `unattended`, as any other marked session is: the release lifts the run's tracker hold, never the merge and ready
+// rules of a session no Human attends. `project` is the project of the
 // main checkout the mark names, whose base branch the hook reads. `home` is a test's; `base` a baseReader to share.
 export function runWriter({ session, env = process.env, home, base }) {
   if (!isSession(session)) return null;
@@ -301,6 +302,7 @@ export function runWriter({ session, env = process.env, home, base }) {
     const started = policy.problem ? [] : startedWrites({ found: current.found, policy });
     return { role: 'driver', run: current.run, owed: owed.map(({ key, status, label, unlabel, sha256 }) => ({ key, status, label, unlabel, sha256 })), started, project: current.project };
   }
-  return mark ? { role: 'unattended', project: projectOf(mark.root) } : null;
+  if (mark) return { role: 'unattended', project: projectOf(mark.root) };
+  return driving ? { role: 'unattended', project: driving.project } : null;
 }
 

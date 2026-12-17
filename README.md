@@ -74,6 +74,8 @@ It runs `typescript-language-server` from `PATH`, 6.0.1 or later to restart clea
 since only the first registered TypeScript server serves `.ts` files, and install the capped one at the same scope:
 off in `~/.claude/settings.json` with the install below, or off in one repository's `.claude/settings.local.json`
 with `--scope local` added, run in that repository.
+A repository whose `.claude/settings.json` turns the official plugin on overrides the user-wide `false`,
+so in such a repository also set `"typescript-lsp@claude-plugins-official": false` in its `.claude/settings.local.json`.
 
 ```sh
 npm install -g typescript-language-server@latest typescript

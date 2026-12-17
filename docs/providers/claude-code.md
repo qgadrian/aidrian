@@ -1422,6 +1422,8 @@ Install it in three steps:
    A marketplace plugin with no entry at any scope stays off
    ([Claude Code](https://code.claude.com/docs/en/settings-reference#enabledplugins)).
    When the organization's [managed settings](#managed-settings) turn it on, no local setting overrides them.
+   A repository whose `.claude/settings.json` turns it on overrides the user-wide `false`, so there also set it `false`
+   in that repository's `.claude/settings.local.json`.
 
    ```json
    { "enabledPlugins": { "typescript-lsp@claude-plugins-official": false } }

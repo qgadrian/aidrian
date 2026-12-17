@@ -501,7 +501,13 @@ alone or after one `cd <path> &&`, counts as the typed grant `grant up to <N> re
 every rule above: the latest grant of either kind decides, by its place in the transcript, a later answer that does not
 start with "Approve" withdraws it, and it bounds an earlier approving answer. It needs the `--repo`, since the hook
 cannot tell which checkout the Human's shell acted on, and no other variable, flag, chain, pipe, redirection, or
-substitution. Only a run the host recorded as the Human's own counts, never the same text inside a longer message, a
+substitution. Each flag and value is a word of its own, as the command reads its arguments: a quoted `'--max-rounds 16'`,
+which the command refuses, grants nothing. The run must also have run: the output the host recorded for it holds that
+raise's own JSON result, naming the same pull request and repository, with a status it exits 0 with when it ran
+(`dispatch`, `running`, `fix_required`, `received`, or `none_needed` for `aidrian pr review`; `received` or
+`already_present` for `aidrian pr await-review`). A `cd` that failed, a refusal such as the cap's, a run that exited
+nonzero, or a result too large for the host to keep in the transcript grants nothing; the Human runs the raise again, or
+types the grant. Only a run the host recorded as the Human's own counts, never the same text inside a longer message, a
 peer's or teammate's message, a tool result, or a subagent's transcript: on Claude Code, a main-session entry from the
 terminal CLI whose whole content is `<bash-input>…</bash-input>`, followed by the output entry the host wrote for it
 ([Commands the Human ran](providers/claude-code.md#commands-the-human-ran)). A host that records no such run, Codex and
@@ -513,7 +519,8 @@ Each refusal names what missed: the checkout, the command's form, a chain or pre
 cannot read (the host's, none in the hook payload, or a file it cannot read), what the typed grant lacks (a host whose typed prompts
 the rule does not read, a lower count, a later answer that withdrew it, another pull request, a grant that came by another route, or a typed message that reads
 like a grant in another form, with the message to type), what the Human's own run of the raise lacks (another pull request
-or repository, or a form that grants nothing, with the form that does), a grant that bounds an approving answer, or what the
+or repository, a form that grants nothing, or an output with no result of the raise, with the form that does, on the
+subcommand and `--with-bot` or `--request` of the raise it refuses), a grant that bounds an approving answer, or what the
 answers lack (none, none naming
 `<owner>/<name>#<PR>`, none naming `--max-rounds <N>`, the label picked, or a later answer that replaced an approval).
 While a check at the cap waits for the judge or the Human, the refusal names that route first, since it needs no variable:

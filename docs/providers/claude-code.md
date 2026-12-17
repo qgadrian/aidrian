@@ -309,8 +309,14 @@ The adapter's `humanShellRuns` lists the commands the Human ran in the session's
 such a run as a `user` entry with `isSidechain` false (not merely absent), `entrypoint` `cli`, no `origin`,
 `promptSource`, or `toolUseResult`, not a meta entry or a compaction summary, whose whole content is the string
 `<bash-input>COMMAND</bash-input>`; then, once the command ran, an entry of the same marks whose `parentUuid` is that
-entry's `uuid` and whose content starts `<bash-stdout>`. A run counts only with that output entry. Read from local
-transcripts on 2026-12-17, on Claude Code 2.1.316 to 2.1.351, where every run carries all of it: a prompt the Human
+entry's `uuid` and whose whole content is `<bash-stdout>OUT</bash-stdout><bash-stderr>ERR</bash-stderr>`, with `<`, `>`,
+and `&` in the output written as entities. The adapter returns each run with `stdout`, that `OUT` with its entities read
+back. A run that exits nonzero has its whole output recorded under stderr and an empty stdout, so `stdout` is only a
+successful run's; an output too large to keep, which the host saves to a file and replaces with a preview, has another
+shape and counts as no output. A run counts only with that output entry. Read from local transcripts on 2026-12-17: the
+input entry on Claude Code 2.1.316 to 2.1.351, where every run carries all of it, and 341 output entries on 2.1.285 to
+2.1.351, where every `aidrian pr` result of a nonzero exit, such as `extension_check` or `round_limit`, sat under
+stderr. A prompt the Human
 typed carries `origin.kind` `human` and a `promptSource`, a peer session's message `origin.kind` `peer`, and a
 teammate's message a prefix before its text. No host document states the shape, so a shape the adapter does not know
 never counts. The [review-rounds rule](../review.md#unattended-rulings) reads it, for the Human's own run of a raise.

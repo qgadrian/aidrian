@@ -74,7 +74,7 @@ export const noAskReason = (pr, { last = null, next = null, bot = false, several
   const repo = several ? ', where <owner>/<name> is the repository the answer or grant names, one of this checkout\'s remotes, since they name more than one' : '';
   const override = `To allow one more round, put the choice to the Human with an AskUserQuestion that names <owner>/<name>#${pr} and --max-rounds ${next ?? '<N>'}, with a recommended option that starts with "Approve" (${NOTIFY_CLAUSE}); ` +
     `or the Human types \`grant up to <N> review rounds on <owner>/<name>#${pr}\` as a message of its own, ` +
-    `or runs \`AIDRIAN_ALLOW_EXTRA_ROUNDS=1 aidrian pr review ${pr} --max-rounds <N> --repo <owner>/<name>\` with \`!\` in this session's prompt; ` +
+    `or runs \`AIDRIAN_ALLOW_EXTRA_ROUNDS=1 ${rerun} --max-rounds <N> --repo <owner>/<name>\`${withBot} with \`!\` in this session's prompt; ` +
     `on that answer, grant, or run, run exactly \`${raise}\`${withBot}, as one plain command from the pull request's checkout${repo}. An agent sets that variable on no other ground. Otherwise report the cap and the findings left open.`;
   if (!last) {
     return `${LEAD}, and this machine's review record holds no extension check for pull request #${pr}. When another ` +

@@ -391,10 +391,11 @@ What each rule matches:
   why the transcript's answers miss: none after the verdict, none naming `<owner>/<name>#<PR>` or `round <N>`, or the label picked.
   While the check waits for the judge, the deny names the judge's route: run the `dispatch` the review step prints and record
   its verdict with `aidrian pr extend <PR> --verdict`. After a judge's stop, nothing waits for an answer, so the deny names the
-  route to one more round instead: `AIDRIAN_ALLOW_EXTRA_ROUNDS=1 aidrian pr review <PR> --max-rounds <N>`, on the Human's
-  answer, on their typed `grant up to <N> review rounds on <owner>/<name>#<PR>`, or after their own run of
-  `AIDRIAN_ALLOW_EXTRA_ROUNDS=1 aidrian pr review <PR> --max-rounds <N> --repo <owner>/<name>` with `!` in the session's
-  prompt, which grants the same ([review.md](review.md#unattended-rulings)),
+  route to one more round instead: `AIDRIAN_ALLOW_EXTRA_ROUNDS=1 aidrian pr review <PR> --max-rounds <N>`, with `--with-bot`
+  before `--max-rounds` when the step runs the bot, or `aidrian pr await-review <PR> --request` in its place when the bot's
+  check stopped, since each counts its own rounds; on the Human's answer, on their typed
+  `grant up to <N> review rounds on <owner>/<name>#<PR>`, or after their own run of that same raise ending in
+  `--repo <owner>/<name>` with `!` in the session's prompt, which grants the same ([review.md](review.md#unattended-rulings)),
   naming `--repo <owner>/<name>` in a checkout whose remotes name more than one repository, as the review step's printed rerun does.
   An answer the rule cannot read, such as `--human "$X"`, counts as approve; a pull request it cannot read is refused.
 - Round limit delegation: `aidrian pr delegate <PR>`, also as `node …/cli.mjs`, in a substitution, `sh -c`, `eval`, or a

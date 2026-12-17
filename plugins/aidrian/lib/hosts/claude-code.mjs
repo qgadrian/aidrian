@@ -120,19 +120,26 @@ const humanPrompt = (entry) => entry !== null && typeof entry === 'object' && en
 const entryTime = (entry) => (typeof entry?.timestamp === 'string' ? Date.parse(entry.timestamp) : Number.NaN);
 
 // The commands the Human ran in the session's own prompt with `!`, oldest first, from the transcript's `text`:
-// [{ command, at, line }], `line` the entry's line in the file. Claude Code writes such a run as a main-session `user`
-// entry from the terminal CLI (`isSidechain` false, not merely absent; `entrypoint` "cli") whose whole content is the
-// string `<bash-input>COMMAND</bash-input>`, with no `origin`, `promptSource`, `toolUseResult`, meta, or compaction mark,
-// then an entry of the same marks whose `parentUuid` is that entry's `uuid` and whose content starts `<bash-stdout>`: the
-// output the host recorded once it ran. A run counts only with that output entry. Read from local transcripts on
-// 2026-12-17, on Claude Code 2.1.316 to 2.1.351: every such run carries all of it; a typed prompt carries `origin.kind`
+// [{ command, at, line, stdout }], `line` the entry's line in the file and `stdout` what the run printed there. Claude
+// Code writes such a run as a main-session `user` entry from the terminal CLI (`isSidechain` false, not merely absent;
+// `entrypoint` "cli") whose whole content is the string `<bash-input>COMMAND</bash-input>`, with no `origin`,
+// `promptSource`, `toolUseResult`, meta, or compaction mark, then an entry of the same marks whose `parentUuid` is that
+// entry's `uuid` and whose whole content is `<bash-stdout>OUT</bash-stdout><bash-stderr>ERR</bash-stderr>`: the output
+// the host recorded once it ran, with `<`, `>`, and `&` written as entities, so neither part holds a `<`. A run that
+// exits nonzero has its whole output recorded under stderr and an empty stdout, so `stdout` is only ever a successful
+// run's. A run counts only with that output entry, and an output the host saved to a file instead counts as none.
+// Read from local transcripts on 2026-12-17, on Claude Code 2.1.285 to 2.1.351, 341 runs: every such run carries all of
+// it, and every `aidrian pr` result there of a nonzero exit, such as `extension_check` or `round_limit`, sat under
+// stderr; a typed prompt carries `origin.kind`
 // "human" and a `promptSource`, a peer's message `origin.kind` "peer" or a wrapper around its text, and a teammate's a
 // prefix. No host document states the shape, so a shape this reader does not know never counts.
 // docs/providers/claude-code.md#commands-the-human-ran.
 const BASH_INPUT = /^<bash-input>([\s\S]*)<\/bash-input>$/u;
+const BASH_OUTPUT = /^<bash-stdout>([^<]*)<\/bash-stdout><bash-stderr>[^<]*<\/bash-stderr>$/u;
+const unescapeOutput = (text) => text.replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&');
 function humanShellRuns(text) {
   const runs = [];
-  const ran = new Set();
+  const outputs = new Map();
   String(text ?? '').split('\n').forEach((raw, line) => {
     if (!raw.includes('<bash-')) return;
     let entry;
@@ -146,14 +153,15 @@ function humanShellRuns(text) {
     const content = entry.message?.content;
     if (entry.message?.role !== 'user' || typeof content !== 'string') return;
     if (content.startsWith('<bash-stdout>')) {
-      if (typeof entry.parentUuid === 'string') ran.add(entry.parentUuid);
+      const output = BASH_OUTPUT.exec(content);
+      if (output && typeof entry.parentUuid === 'string' && !outputs.has(entry.parentUuid)) outputs.set(entry.parentUuid, unescapeOutput(output[1]));
       return;
     }
     const command = BASH_INPUT.exec(content)?.[1];
     if (command === undefined || /<\/?bash-input>/u.test(command) || typeof entry.uuid !== 'string') return;
     runs.push({ command: command.trim(), at: typeof entry.timestamp === 'string' ? entry.timestamp : null, line, uuid: entry.uuid });
   });
-  return runs.filter((run) => ran.has(run.uuid)).map(({ command, at, line }) => ({ command, at, line }));
+  return runs.filter((run) => outputs.has(run.uuid)).map(({ command, at, line, uuid }) => ({ command, at, line, stdout: outputs.get(uuid) }));
 }
 
 // The real path of `file` when it is the transcript of `session` the host keeps where an unattended session cannot

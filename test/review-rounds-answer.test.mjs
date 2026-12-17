@@ -11,7 +11,9 @@ import { emptyState, writeLocalState } from '../plugins/aidrian/lib/review/state
 import * as awaitReview from '../plugins/aidrian/lib/pr-await-review.mjs';
 import { raiseAsk } from '../plugins/aidrian/lib/review/extension.mjs';
 import { noAskReason } from '../plugins/aidrian/lib/rules/review-extend.mjs';
-import { ASK_ROUTE, check, OVERRIDE_REASON } from '../plugins/aidrian/lib/rules/github/review-rounds.mjs';
+import { EXIT as reviewExit } from '../plugins/aidrian/lib/review/run.mjs';
+import { humanShellRuns } from '../plugins/aidrian/lib/hosts/index.mjs';
+import { ASK_ROUTE, check, OVERRIDE_REASON, RAISE_RAN, shellGrantOf } from '../plugins/aidrian/lib/rules/github/review-rounds.mjs';
 
 // The deny of `command`, which must start with the rule's message: what follows it is the miss the rule names.
 const missOf = (command, context) => {
@@ -417,15 +419,25 @@ test('the Human`s answer to a round_limit question approves its raise, for exact
 // The Human's own run of the raise in the session's prompt. A project run's driver reported it: the Human ran
 // `AIDRIAN_ALLOW_EXTRA_ROUNDS=1 aidrian pr review 37 --with-bot --max-rounds 16 --repo <owner>/<name>` with `!`, which
 // opened round 16, and every later call of that round was refused, since the transcript held no answer or typed grant.
-// `shellRun` is that run as Claude Code 2.1.351 writes it: the input entry, then the output entry that names it.
+// `shellRun` is that run as Claude Code 2.1.351 writes it: the input entry, then the output entry that names it, with
+// `printed`, by default the result the raise prints when it runs and exits 0 (`resultOf`). The host writes `<`, `>`, and
+// `&` in the output as entities, and a run that exits nonzero with its output under stderr and an empty stdout.
+const resultOf = (command, status) => {
+  const [, sub, pr] = /aidrian pr (review|await-review) (\d+)/u.exec(command) ?? [];
+  const repo = /--repo (\S+)/u.exec(command)?.[1];
+  if (!sub || !repo) return { stdout: '' };
+  return { stdout: JSON.stringify({ status: status ?? (sub === 'review' ? 'dispatch' : 'received'), pr: Number(pr), repo, round: 16 }, null, 2) };
+};
+const entities = (text) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 let runIds = 0;
-const shellRun = (command, extra = {}, output = {}) => {
+const shellRun = (command, extra = {}, output = {}, printed = resultOf(command)) => {
   runIds += 1;
   const uuid = `run-${runIds}`;
   const marks = { isSidechain: false, type: 'user', userType: 'external', entrypoint: 'cli', cwd: '/w', sessionId: 's', version: '2.1.351' };
+  const content = `<bash-stdout>${entities(printed.stdout ?? '')}</bash-stdout><bash-stderr>${entities(printed.stderr ?? '')}</bash-stderr>`;
   return [
     { parentUuid: 'p', ...marks, promptId: `q-${runIds}`, message: { role: 'user', content: `<bash-input>${command}</bash-input>` }, uuid, timestamp: '2026-12-17T10:00:00.000Z', ...extra },
-    { parentUuid: uuid, ...marks, promptId: `q-${runIds}`, message: { role: 'user', content: '<bash-stdout>status: dispatch</bash-stdout><bash-stderr></bash-stderr>' }, uuid: `${uuid}-out`, timestamp: '2026-12-17T10:00:05.000Z', turnOrigin: 'human', ...output },
+    { parentUuid: uuid, ...marks, promptId: `q-${runIds}`, message: { role: 'user', content }, uuid: `${uuid}-out`, timestamp: '2026-12-17T10:00:05.000Z', turnOrigin: 'human', ...output },
   ];
 };
 const HUMAN_RAISE = 'AIDRIAN_ALLOW_EXTRA_ROUNDS=1 aidrian pr review 37 --with-bot --max-rounds 16 --repo o/r';
@@ -480,7 +492,7 @@ test('a run grants only as the raise itself, run by the Human in the session`s o
     'gh pr view 37 --repo o/r',
   ];
   for (const command of forms) assert.equal(ranGrants(context, shellRun(command)), false, command);
-  assert.match(missOf(agentRaises(37, 16)[0], withEntries(context, shellRun(forms[0]))), /The Human's own run of the raise on #37 in this session is not in the form that grants later calls: `AIDRIAN_ALLOW_EXTRA_ROUNDS=1 aidrian pr review 37 --max-rounds <N> --repo o\/r`, as one command or after `cd <path> &&`\./u);
+  assert.match(missOf(agentRaises(37, 16)[0], withEntries(context, shellRun(forms[0]))), /The Human's own run of the raise on #37 in this session is not in the form that grants later calls: `AIDRIAN_ALLOW_EXTRA_ROUNDS=1 aidrian pr review 37 --with-bot --max-rounds <N> --repo o\/r`, as one command or after `cd <path> &&`\./u);
   const [input, output] = shellRun(HUMAN_RAISE);
   const wrapped = (content) => [{ ...input, message: { role: 'user', content } }, output];
   const entries = {
@@ -529,5 +541,92 @@ test('every route to a raise names the Human`s own run of it', () => {
   assert.ok(ASK_ROUTE.includes(`Or the Human runs \`${form}\` with \`!\` in this session's prompt, which approves the same.`), ASK_ROUTE);
   assert.ok(awaitReview.roundCapProblem(16, 15, {}).includes(`or after the Human ran \`${form}\` with \`!\` in this session's prompt`));
   assert.match(noAskReason(12, { last: { source: 'plan', round: 4, status: 'stopped', by: 'judge' }, next: 5 }),
-    /or runs `AIDRIAN_ALLOW_EXTRA_ROUNDS=1 aidrian pr review 12 --max-rounds <N> --repo <owner>\/<name>` with `!` in this session's prompt/u);
+    /or runs `AIDRIAN_ALLOW_EXTRA_ROUNDS=1 aidrian pr review 12 --max-rounds <N> --repo <owner>\/<name>` \(with `--with-bot` before `--max-rounds` when the step runs the bot\) with `!` in this session's prompt/u);
+});
+
+// Review round 1 of the pull request that added the run's grant: the bot path's texts handed the Human the plan's raise,
+// `aidrian pr review`, which counts other rounds than `aidrian pr await-review --request`, so the bot stayed capped.
+test('on the bot`s path, every text that hands the Human the raise names the bot`s raise', (t) => {
+  const bot = 'AIDRIAN_ALLOW_EXTRA_ROUNDS=1 aidrian pr await-review 12 --request --max-rounds <N> --repo <owner>/<name>';
+  const denied = noAskReason(12, { last: { source: 'bot', round: 4, status: 'stopped', by: 'judge' }, next: 5, bot: true });
+  assert.ok(denied.includes(`or runs \`${bot}\` with \`!\` in this session's prompt`), denied);
+  assert.doesNotMatch(denied, /aidrian pr review/u, 'no plan raise on the bot`s path');
+  assert.equal(awaitReview.shellGrantForm('aidrian pr await-review 12 --request'), bot);
+  const capped = awaitReview.roundCapProblem(16, 15, {}, 'aidrian pr await-review 12 --request');
+  assert.ok(capped.includes(`or after the Human ran \`${bot}\` with`), capped);
+  assert.ok(awaitReview.roundCapProblem(16, 15, {}, 'aidrian pr review 12 --with-bot').includes('ran `AIDRIAN_ALLOW_EXTRA_ROUNDS=1 aidrian pr review 12 --with-bot --max-rounds <N> --repo <owner>/<name>` with'));
+  // The hook's ask route and its miss, for the bot's raise and for the review step that runs the bot.
+  const context = setup(t, []);
+  const awaitMiss = missOf('AIDRIAN_ALLOW_EXTRA_ROUNDS=1 aidrian pr await-review 37 --request --max-rounds 16', withEntries(context, shellRun('AIDRIAN_ALLOW_EXTRA_ROUNDS=1 aidrian pr await-review 37 --request --max-rounds 16')));
+  assert.ok(awaitMiss.includes('Or the Human runs `AIDRIAN_ALLOW_EXTRA_ROUNDS=1 aidrian pr await-review 37 --request --max-rounds <N> --repo <owner>/<name>` with `!`'), awaitMiss);
+  assert.ok(awaitMiss.includes('not in the form that grants later calls: `AIDRIAN_ALLOW_EXTRA_ROUNDS=1 aidrian pr await-review 37 --request --max-rounds <N> --repo o/r`'), awaitMiss);
+  const withBotMiss = missOf(agentRaises(37, 16)[0], withEntries(context, []));
+  assert.ok(withBotMiss.includes('Or the Human runs `AIDRIAN_ALLOW_EXTRA_ROUNDS=1 aidrian pr review 37 --with-bot --max-rounds <N> --repo <owner>/<name>` with `!`'), withBotMiss);
+});
+
+// Review round 1: the grant read the raise from its words joined by spaces, so one quoted word that holds a space, which
+// the command refuses (`unknown argument: --max-rounds 16`), read as the flag and its value.
+test('a raise whose words differ from the command`s own arguments grants nothing, run by the Human or the agent', (t) => {
+  const context = setup(t, []);
+  const forms = [
+    "AIDRIAN_ALLOW_EXTRA_ROUNDS=1 aidrian pr review 37 --with-bot '--max-rounds 16' --repo o/r",
+    "AIDRIAN_ALLOW_EXTRA_ROUNDS=1 aidrian pr review 37 --with-bot --max-rounds 16 '--repo o/r'",
+    "AIDRIAN_ALLOW_EXTRA_ROUNDS=1 aidrian pr review 37 '--repo o/r' --max-rounds 16",
+    "AIDRIAN_ALLOW_EXTRA_ROUNDS=1 aidrian pr review 37 '--with-bot --max-rounds' 16 --repo o/r",
+    'AIDRIAN_ALLOW_EXTRA_ROUNDS=1 aidrian pr review 37 --with-bot --max-rounds\\ 16 --repo o/r',
+    "AIDRIAN_ALLOW_EXTRA_ROUNDS=1 aidrian pr await-review 37 --request '--max-rounds 16' --repo o/r",
+    "AIDRIAN_ALLOW_EXTRA_ROUNDS=1 aidrian pr await-review 37 '--request --max-rounds' 16 --repo o/r",
+    "AIDRIAN_ALLOW_EXTRA_ROUNDS=1 aidrian pr await-review 37 --request --max-rounds 16 '--repo o/r'",
+    "AIDRIAN_ALLOW_EXTRA_ROUNDS=1 aidrian pr await-review 37 '--repo o/r' --request --max-rounds 16",
+  ];
+  // Each with the output of a raise that ran, so only its words decide. The parser alone, which reads no checkout.
+  const ran = (command) => resultOf(command.replaceAll("'", '').replaceAll('\\', '')).stdout;
+  assert.deepEqual(shellGrantOf(HUMAN_RAISE, resultOf(HUMAN_RAISE).stdout), { count: 16, on: 'o/r#37' }, 'control');
+  for (const command of forms) assert.deepEqual(shellGrantOf(command, ran(command)), { miss: '37' }, command);
+  assert.equal(ranGrants(context, shellRun(forms[0], {}, {}, { stdout: ran(forms[0]) })), false, 'through the hook');
+  // The agent's own raise on a typed grant: the same word, which the command refuses, is no approved raise.
+  withEntries(context, [typed('grant up to 16 review rounds on o/r#37')]);
+  assert.equal(check('AIDRIAN_ALLOW_EXTRA_ROUNDS=1 aidrian pr review 37 --max-rounds 16', context), null, 'control');
+  for (const command of ["AIDRIAN_ALLOW_EXTRA_ROUNDS=1 aidrian pr review 37 '--max-rounds 16'", "AIDRIAN_ALLOW_EXTRA_ROUNDS=1 aidrian pr await-review 37 '--request --max-rounds 16'"]) {
+    assert.match(missOf(command, context), /An answer or a typed grant approves only/u, command);
+  }
+});
+
+// Review round 1: any output entry counted as the run, so a `cd` that failed, which runs no aidrian, granted the rounds.
+test('a run grants only when the output the host recorded holds the raise`s own result for its pull request', (t) => {
+  const context = setup(t, []);
+  const cd = `cd /srv/gone && ${HUMAN_RAISE}`;
+  const bot = 'AIDRIAN_ALLOW_EXTRA_ROUNDS=1 aidrian pr await-review 37 --request --max-rounds 16 --repo o/r';
+  assert.equal(ranGrants(context, shellRun(cd)), true, 'control: a cd and the raise that ran');
+  assert.equal(ranGrants(context, shellRun(bot)), true, 'control: the bot`s raise that ran');
+  const refused = '--max-rounds 16 goes past config.json github.maxReviewRounds (15).';
+  const outputs = {
+    'a cd that failed': [cd, { stdout: '', stderr: '(eval):cd:1: no such file or directory: /srv/gone\n' }],
+    'a refused raise': [HUMAN_RAISE, { stdout: '', stderr: `aidrian pr review: ${refused}\n` }],
+    'a refused bot raise': [bot, { stdout: '', stderr: `aidrian pr await-review: ${refused}\n` }],
+    'a nonzero exit, recorded under stderr': [HUMAN_RAISE, { stdout: '', stderr: resultOf(HUMAN_RAISE, 'extension_check').stdout }],
+    'another pull request`s result': [HUMAN_RAISE, resultOf(HUMAN_RAISE.replace('37', '38'))],
+    'another repository`s result': [HUMAN_RAISE, resultOf(HUMAN_RAISE.replace('o/r', 'x/y'))],
+    'a status the bot`s raise exits 0 with that ran nothing': [bot, resultOf(bot, 'no_reviewer')],
+    'text, not the result': [HUMAN_RAISE, { stdout: 'status: dispatch' }],
+    'a result inside a longer object': [HUMAN_RAISE, { stdout: JSON.stringify({ result: JSON.parse(resultOf(HUMAN_RAISE).stdout) }) }],
+    'no output': [HUMAN_RAISE, { stdout: '' }],
+  };
+  // The host adapter and the parser, which read no checkout, for each; the hook for the failed cd below.
+  const grantOfRun = (entries) => {
+    const [run] = humanShellRuns(entries.map((one) => JSON.stringify(one)).join('\n'));
+    return run ? shellGrantOf(run.command, run.stdout) : null;
+  };
+  for (const [what, [command, printed]] of Object.entries(outputs)) assert.equal(grantOfRun(shellRun(command, {}, {}, printed))?.count, undefined, what);
+  assert.deepEqual(grantOfRun(shellRun(cd, {}, {}, { stdout: `/srv/gone\n${resultOf(HUMAN_RAISE).stdout}` })), { count: 16, on: 'o/r#37' }, 'a line before the result, as a cd through CDPATH prints');
+  const marked = JSON.stringify({ ...JSON.parse(resultOf(HUMAN_RAISE).stdout), reason: 'a <b> & c' }, null, 2);
+  assert.equal(humanShellRuns(shellRun(HUMAN_RAISE, {}, {}, { stdout: marked }).map((one) => JSON.stringify(one)).join('\n'))[0].stdout, marked, 'entities read back');
+  const [input, output] = shellRun(HUMAN_RAISE);
+  const persisted = { ...output, message: { role: 'user', content: '<bash-stdout><persisted-output>\nOutput too large (63.4KB). Full output saved to: /x.txt\n</persisted-output></bash-stdout><bash-stderr></bash-stderr>' } };
+  assert.equal(grantOfRun([input, persisted]), null, 'an output the host saved to a file');
+  assert.match(missOf(agentRaises(37, 16)[0], withEntries(context, shellRun(cd, {}, {}, outputs['a cd that failed'][1]))),
+    /The Human's own run of the raise on #37 in this session printed no result of that raise for `o\/r#37`, as a run that a failed `cd`, a refusal, or a nonzero exit ended does, so it grants nothing: the Human runs `AIDRIAN_ALLOW_EXTRA_ROUNDS=1 aidrian pr review 37 --with-bot --max-rounds <N> --repo o\/r`, as one command or after `cd <path> &&` again\./u);
+  for (const status of RAISE_RAN.review) assert.equal(reviewExit[status], 0, `review ${status} exits 0`);
+  assert.deepEqual(Object.keys(reviewExit).filter((status) => reviewExit[status] === 0).sort(), [...RAISE_RAN.review].sort(), 'every status the review step exits 0 with');
+  for (const status of RAISE_RAN['await-review']) assert.equal(awaitReview.exitCodeFor(status), 0, `await-review ${status} exits 0`);
 });

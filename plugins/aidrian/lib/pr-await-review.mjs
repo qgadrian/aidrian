@@ -184,20 +184,24 @@ export const ROUNDS_OVERRIDE = 'AIDRIAN_ALLOW_EXTRA_ROUNDS';
 export const TYPED_GRANT_FORM = 'grant up to <N> review rounds on <owner>/<name>#<PR>';
 
 // The raise the Human runs in the session's own prompt (`!`), which, besides that one run, approves the same command for
-// every --max-rounds up to <N>, as the typed grant does: a round takes several calls.
-export const SHELL_GRANT_FORM = `${ROUNDS_OVERRIDE}=1 aidrian pr review <PR> --max-rounds <N> --repo <owner>/<name>`;
+// every --max-rounds up to <N>, as the typed grant does: a round takes several calls. `step` is the command that counts
+// the rounds to raise: `aidrian pr review <PR>`, with `--with-bot` when the step runs the bot, or
+// `aidrian pr await-review <PR> --request` for the bot's rounds alone. Each counts its own, so the other raises the wrong cap.
+export const shellGrantForm = (step = 'aidrian pr review <PR>') => `${ROUNDS_OVERRIDE}=1 ${step} --max-rounds <N> --repo <owner>/<name>`;
+export const SHELL_GRANT_FORM = shellGrantForm();
 
 // Whether a run keeps the highest cap an earlier request recorded: only under the Human's override, and only when the
 // run gives no --max-rounds (`explicitMaxRounds`). A raise approved at --max-rounds <N> runs at exactly <N>.
 export const keepsRecordedCap = (env, explicitMaxRounds) => env[ROUNDS_OVERRIDE] === '1' && !explicitMaxRounds;
 
 // Why `maxRounds` may not run, or null: a cap above the project's `cap` without ROUNDS_OVERRIDE in `env`. It judges the
-// command's own flag, so it holds for any reviewer the command waits on; a lower cap always runs.
-export function roundCapProblem(maxRounds, cap, env = process.env) {
+// command's own flag, so it holds for any reviewer the command waits on; a lower cap always runs. `step` is the command
+// that hit the cap, without its flags (shellGrantForm), for the raise the Human may run.
+export function roundCapProblem(maxRounds, cap, env = process.env, step) {
   if (maxRounds <= cap || env[ROUNDS_OVERRIDE] === '1') return null;
   return `--max-rounds ${maxRounds} goes past config.json github.maxReviewRounds (${cap}). More review rounds are the Human's ` +
     `decision: stop and ask them with AskUserQuestion to raise the cap, redesign, or stop, naming the pull request and --max-rounds ${maxRounds}. ` +
-    `On "Approve", or on the Human's typed \`${TYPED_GRANT_FORM}\`, or after the Human ran \`${SHELL_GRANT_FORM}\` with \`!\` in this session's prompt, ` +
+    `On "Approve", or on the Human's typed \`${TYPED_GRANT_FORM}\`, or after the Human ran \`${shellGrantForm(step)}\` with \`!\` in this session's prompt, ` +
     `${ROUNDS_OVERRIDE}=1 goes inline on this exact command; an agent sets it on no other ground.`;
 }
 
@@ -654,7 +658,7 @@ export async function runAwaitReview(args, config, project = null, deps = {}) {
     // cap. Grants add to it either way, as in `aidrian pr review`.
     const explicit = args.includes('--max-rounds');
     const baseline = explicit ? opts.maxRounds : cap;
-    const capped = roundCapProblem(baseline, cap, env);
+    const capped = roundCapProblem(baseline, cap, env, `aidrian pr await-review ${base?.n ?? '<PR>'} --request`);
     if (capped) throw new Error(capped);
     // The extra rounds still valid on `head`: a decision made on another head is read again on it first.
     let moved = false;

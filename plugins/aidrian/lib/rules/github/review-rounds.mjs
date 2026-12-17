@@ -25,8 +25,10 @@
 //   - the Human's own run of the raise in this session's prompt, as a shell line the host ran for them and recorded (`!`
 //     in Claude Code; the host adapter's humanShellRuns, lib/hosts/index.mjs), counted as a typed grant of `<N>` on
 //     `<repo>#<PR>`: exactly `AIDRIAN_ALLOW_EXTRA_ROUNDS=1 aidrian pr review|await-review <PR> <raise form>` naming
-//     `--max-rounds <N>` and `--repo <repo>`, with no other variable, operator, or substitution, optionally after one
-//     `cd <path> &&`. The Human's run opens one round, which takes several calls; this lets the agent's later calls of
+//     `--max-rounds <N>` and `--repo <repo>`, word for word as the command receives its arguments, with no other
+//     variable, operator, or substitution, optionally after one `cd <path> &&`; and only when the output the host recorded
+//     holds that raise's own result for `<repo>#<PR>`, of a run that ran and exited 0 (raiseRan), so a `cd` that failed or
+//     a refusal grants nothing. The Human's run opens one round, which takes several calls; this lets the agent's later calls of
 //     that round run. A host that records no such run never gives one. It is a grant like a typed one in every rule
 //     below: the latest grant of either kind decides, by its line in the transcript.
 //     The grant names `<owner>/<name>#<PR>` and never leans on the session's one open pull request: a hook reads no forge,
@@ -47,7 +49,7 @@ import path from 'node:path';
 
 import { loadConfig } from '../../config.mjs';
 import { detectHost, humanShellRuns } from '../../hosts/index.mjs';
-import { ROUNDS_OVERRIDE, SHELL_GRANT_FORM, TYPED_GRANT_FORM } from '../../pr-await-review.mjs';
+import { ROUNDS_OVERRIDE, shellGrantForm, TYPED_GRANT_FORM } from '../../pr-await-review.mjs';
 import { findProject } from '../../project.mjs';
 import { aidrianArgs, assignsVariable, commandLines, lexCommand, lexPipeline, readInvocation } from '../../shell-lex.mjs';
 import { readLocalState } from '../../review/state.mjs';
@@ -62,8 +64,9 @@ export const OVERRIDE_REASON =
 
 // The ask route, named only where an answer or a typed grant can approve the raise: no check waits at the cap, a
 // checkout with an origin, and a transcript the rule reads. `typed` adds the typed grant, for a host whose typed prompts
-// the rule reads; `several`, for a checkout whose remotes name several repositories, the `--repo` the raise then ends in.
-export function askRoute({ typed = true, several = false } = {}) {
+// the rule reads; `several`, for a checkout whose remotes name several repositories, the `--repo` the raise then ends in;
+// `step`, the command whose rounds the raise counts (handoverOf), for the raise the Human may run.
+export function askRoute({ typed = true, several = false, step } = {}) {
   const repo = several ? ' --repo <owner>/<name>' : '';
   const answer = 'Stop at round_limit, report the findings that keep coming back, and ask the Human with AskUserQuestion ' +
     'whether to continue, naming `<owner>/<name>#<PR>` and `--max-rounds <N>`, with a recommended option that starts with "Approve". ' +
@@ -71,7 +74,7 @@ export function askRoute({ typed = true, several = false } = {}) {
     `or the same on \`aidrian pr await-review <PR> --request\`${several ? ', from the pull request\'s checkout, where `<owner>/<name>` is the repository the question names, one of this checkout\'s remotes' : ''}.`;
   if (!typed) return answer;
   return `${answer} Or the Human types, as a message of its own, \`${TYPED_GRANT_FORM}\`, which approves that command for every \`--max-rounds\` up to <N>. ` +
-    `Or the Human runs \`${SHELL_GRANT_FORM}\` with \`!\` in this session's prompt, which approves the same. ` +
+    `Or the Human runs \`${shellGrantForm(step)}\` with \`!\` in this session's prompt, which approves the same. ` +
     `A later typed \`${TYPED_GRANT_FORM.replace('<N>', '0')}\` withdraws a raise, and a later, lower count bounds an earlier answer.`;
 }
 export const ASK_ROUTE = askRoute();
@@ -93,6 +96,14 @@ const RAISE_FORMS = {
   review: new RegExp(`^${REPO}(?:--with-bot )?--max-rounds (\\d+)(?: --repo (\\S+))?$`, 'u'),
   'await-review': new RegExp(`^${REPO}--request --max-rounds (\\d+)(?: --repo (\\S+))?$`, 'u'),
 };
+
+// The raise form `rest`, the argument words after `aidrian pr <sub> <PR>`, is in: RAISE_FORMS' match, or null. It
+// matches the arguments as the command receives them, one word each, so a word that holds a space, such as a quoted
+// `'--max-rounds 16'`, which the command refuses, never reads as two.
+function raiseForm(sub, rest) {
+  if (!Object.hasOwn(RAISE_FORMS, sub) || !rest.every((word) => /^\S+$/u.test(word))) return null;
+  return RAISE_FORMS[sub].exec(rest.join(' '));
+}
 
 // The pull request number of an `aidrian pr review|await-review <PR>` invocation, or null.
 function raisedPr(invocation) {
@@ -130,7 +141,7 @@ export function raiseMiss(invocation, said, target) {
       `only on a raise that ends in \`--repo <owner>/<name>\`, the one the question or grant names: \`${ROUNDS_OVERRIDE}=1 ${handoverOf(words)} --max-rounds <N> --repo <owner>/<name>\`, as one plain command. ` +
       `Or hand the Human \`${ROUNDS_OVERRIDE}=1 ${handoverOf(words)} --max-rounds <N>\` to run in their own shell (\`!\` in the prompt, or another terminal).`;
   }
-  const form = verb === 'pr' && Object.hasOwn(RAISE_FORMS, sub) && /^\d+$/u.test(pr ?? '') ? RAISE_FORMS[sub].exec(texts.slice(3).join(' ')) : null;
+  const form = verb === 'pr' && /^\d+$/u.test(pr ?? '') ? raiseForm(sub, texts.slice(3)) : null;
   const max = form?.[2];
   const formRepo = form?.[1] ?? form?.[3];
   if (!max) {
@@ -148,7 +159,7 @@ export function raiseMiss(invocation, said, target) {
   const grant = latestGrant(said, named);
   const asked = answerRoute(said.answers, target.repo, pr, max);
   if (asked.approved) return boundMiss(grant, asked.approved, named, max);
-  const typed = typedMiss(said, grant, named, max);
+  const typed = typedMiss(said, grant, named, max, handoverOf(words));
   if (typed === null) return null;
   return [typed, asked.miss].filter(Boolean).join(' ');
 }
@@ -192,10 +203,37 @@ function grantOf(text) {
   return count === undefined ? null : { count: Number(count), on: on.toLowerCase() };
 }
 
-// The grant the Human's own run of `command` in the session's prompt gives (this file's header): { count, on }, with `on`
-// the `<repo>#<PR>` it names in lower case; { miss: <PR> } for a run that sets the override on `aidrian pr review` or
-// `await-review` of that pull request in no form that grants; else null.
-export function shellGrantOf(command) {
+// The statuses each raise prints when it ran and exited 0: every one `aidrian pr review` exits 0 with (review/run.mjs EXIT),
+// and the bot's answer for `aidrian pr await-review --request`, never `no_reviewer`. A refusal, such as the cap's, prints
+// no result, and any other status exits nonzero, which the host records with no stdout (lib/hosts humanShellRuns).
+export const RAISE_RAN = {
+  review: new Set(['dispatch', 'running', 'fix_required', 'received', 'none_needed']),
+  'await-review': new Set(['received', 'already_present']),
+};
+
+// Whether `stdout`, what the Human's run printed, holds the result of `aidrian pr <sub> <pr>` on `repo` that ran: the
+// command's one JSON object, as the whole output or its last block, with that `pr`, that `repo` in any letter case, and
+// a status of RAISE_RAN. A `cd` that failed, a refusal, a nonzero exit, or another pull request's result is none.
+function raiseRan(stdout, sub, pr, repo) {
+  const text = String(stdout ?? '').trim();
+  for (const from of new Set([0, text.lastIndexOf('\n{\n') + 1])) {
+    let result;
+    try {
+      result = JSON.parse(text.slice(from));
+    } catch {
+      continue;
+    }
+    if (result === null || typeof result !== 'object') continue;
+    return String(result.pr) === pr && typeof result.repo === 'string' && result.repo.toLowerCase() === repo.toLowerCase() && RAISE_RAN[sub].has(result.status);
+  }
+  return false;
+}
+
+// The grant the Human's own run of `command` in the session's prompt gives (this file's header), `stdout` what it
+// printed: { count, on }, with `on` the `<repo>#<PR>` it names in lower case; { miss: <PR> } for a run that sets the
+// override on `aidrian pr review` or `await-review` of that pull request in no form that grants, and { miss: <PR>,
+// ran: false } for one in that form whose output holds no result of it (raiseRan); else null.
+export function shellGrantOf(command, stdout = '') {
   if (typeof command !== 'string' || commandLines(command).length !== 1) return null;
   const { segments, separators } = lexPipeline(command);
   if (segments.length < 1 || segments.length > 2 || separators.at(-1) !== null) return null;
@@ -211,9 +249,10 @@ export function shellGrantOf(command) {
   const only = invocation.environment.length === 1 && invocation.environment[0].value?.text === '1' && !invocation.environment[0].value.dynamic;
   const clean = only && plain(segments.at(-1)) && !invocation.dynamic && !invocation.negated && !invocation.uncertain && !invocation.viaCommand &&
     invocation.chdir === null && !words.some((word) => word.dynamic);
-  const form = clean ? RAISE_FORMS[words[1].text].exec(words.slice(3).map((word) => word.text).join(' ')) : null;
+  const form = clean ? raiseForm(words[1].text, words.slice(3).map((word) => word.text)) : null;
   const repo = form ? repoName(form[1] ?? form[3] ?? '') : null;
   if (!form || typeof repo !== 'string' || !/^[^/\s]+\/[^/\s]+$/u.test(repo)) return { miss: pr };
+  if (!raiseRan(stdout, words[1].text, pr, repo)) return { miss: pr, ran: false };
   return { count: Number(form[2]), on: `${repo}#${pr}`.toLowerCase() };
 }
 
@@ -224,7 +263,7 @@ function latestGrant({ typed, ran = [] }, named) {
   const key = named.toLowerCase();
   const grants = [
     ...typed.filter((each) => each.typed).map((each) => ({ ...grantOf(each.text), at: each.at, line: each.line, by: 'typed' })),
-    ...ran.map((each) => ({ ...shellGrantOf(each.command), at: each.at, line: each.line, by: 'shell' })),
+    ...ran.map((each) => ({ ...shellGrantOf(each.command, each.stdout), at: each.at, line: each.line, by: 'shell' })),
   ].filter((each) => each.on === key).sort((a, b) => a.line - b.line);
   const last = grants.at(-1);
   return last ? { count: last.count, at: last.at, by: last.by } : null;
@@ -242,7 +281,8 @@ function withdrawal(answers, named, at) {
 
 // Why the Human's typed prompts and own runs in `said` hold no grant of `--max-rounds <max>` on `named`, given `grant`,
 // its latest (latestGrant): null when they do, a sentence, or '' when none bears on it. It never quotes the Human's words.
-function typedMiss({ answers, typed, ran = [], typedRead }, grant, named, max) {
+// `step` is the command whose rounds the raise counts (handoverOf), for the run the Human may make.
+function typedMiss({ answers, typed, ran = [], typedRead }, grant, named, max, step) {
   if (!typedRead) return 'This host is not one whose typed prompts the rule reads, so a typed grant does not count here; the answer route does.';
   if (grant) {
     const denial = withdrawal(answers, named, grant.at);
@@ -253,10 +293,14 @@ function typedMiss({ answers, typed, ran = [], typedRead }, grant, named, max) {
   const own = typed.filter((entry) => entry.typed);
   const guidance = `The Human types, as a message of its own: \`${TYPED_GRANT_FORM.replace('<owner>/<name>#<PR>', named)}\`.`;
   if (own.some(({ text }) => grantOf(text))) return `A typed grant in this session names another pull request, or no repository, not \`${named}\`. ${guidance}`;
-  const runs = ran.map(({ command }) => shellGrantOf(command)).filter(Boolean);
-  const [, pr] = named.split('#');
-  const shellForm = `\`${SHELL_GRANT_FORM.replace('<PR>', pr).replace('<owner>/<name>', named.split('#')[0])}\`, as one command or after \`cd <path> &&\``;
+  const runs = ran.map(({ command, stdout }) => shellGrantOf(command, stdout)).filter(Boolean);
+  const [repo, pr] = named.split('#');
+  const shellForm = `\`${shellGrantForm(step).replace('<PR>', pr).replace('<owner>/<name>', repo)}\`, as one command or after \`cd <path> &&\``;
   if (runs.some((run) => run.on)) return `The Human's own run of the raise in this session names another pull request or repository, not \`${named}\`. ${guidance}`;
+  if (runs.some((run) => run.miss === pr && run.ran === false)) {
+    return `The Human's own run of the raise on #${pr} in this session printed no result of that raise for \`${named}\`, as a run that a failed \`cd\`, ` +
+      `a refusal, or a nonzero exit ended does, so it grants nothing: the Human runs ${shellForm} again. ${guidance}`;
+  }
   if (runs.some((run) => run.miss === pr)) return `The Human's own run of the raise on #${pr} in this session is not in the form that grants later calls: ${shellForm}. ${guidance}`;
   if (typed.some((entry) => !entry.typed && grantOf(entry.text)?.on === key)) {
     return `A grant on \`${named}\` reached this session by another route than the Human typing it at the prompt (a script, a client that sends prompts as sdk, ` +
@@ -320,7 +364,7 @@ export function check(command, { cwd = process.cwd(), env = process.env, input =
         const target = approvalTarget(project, command, cwd, `${ROUNDS_OVERRIDE}=1\\s+`);
         const miss = raiseMiss(invocation, said, target);
         const asks = said.unread === null && target.miss !== 'origin';
-        const ask = askRoute({ typed: said.typedRead, several: severalRemotes(project) });
+        const ask = askRoute({ typed: said.typedRead, several: severalRemotes(project), step: handoverOf(aidrianArgs(invocation)) });
         const route = pendingRoute(project, invocation) ?? (asks ? ask : null);
         if (miss) return [OVERRIDE_REASON, route, miss].filter(Boolean).join(' ');
       }

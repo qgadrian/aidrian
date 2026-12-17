@@ -492,13 +492,28 @@ The desktop app has no typed route: there the answer route works. A message type
 mid-turn as a `queued_command` attachment, which the rule does not read; when it does, the Human types the grant again
 after the turn (one the host holds until the turn ends counts). Relayed prompts, such as remote control or a bridge, are
 not verified. Codex has no typed route, nor an answer route, since the rule reads no Codex transcript.
-Both routes rest on the session transcript, a file in the agent's own account: an agent with a shell could forge an
-answer or a typed grant there, a residual both accept.
+
+The Human's own run of the raise in the session's prompt is a grant too. One round takes several `aidrian pr review`
+calls, so the run the Human makes opens the round, and the agent's later calls of that round need the override as well.
+A run of exactly `AIDRIAN_ALLOW_EXTRA_ROUNDS=1 aidrian pr review <PR> --max-rounds <N> --repo <owner>/<name>`, with
+`--with-bot` before `--max-rounds` when the step runs the bot, or the same on `aidrian pr await-review <PR> --request`,
+alone or after one `cd <path> &&`, counts as the typed grant `grant up to <N> review rounds on <owner>/<name>#<PR>`, under
+every rule above: the latest grant of either kind decides, by its place in the transcript, a later answer that does not
+start with "Approve" withdraws it, and it bounds an earlier approving answer. It needs the `--repo`, since the hook
+cannot tell which checkout the Human's shell acted on, and no other variable, flag, chain, pipe, redirection, or
+substitution. Only a run the host recorded as the Human's own counts, never the same text inside a longer message, a
+peer's or teammate's message, a tool result, or a subagent's transcript: on Claude Code, a main-session entry from the
+terminal CLI whose whole content is `<bash-input>…</bash-input>`, followed by the output entry the host wrote for it
+([Commands the Human ran](providers/claude-code.md#commands-the-human-ran)). A host that records no such run, Codex and
+OpenCode today, never gives this grant.
+All routes rest on the session transcript, a file in the agent's own account: an agent with a shell could forge an
+answer, a typed grant, or a run there, a residual every route accepts.
 
 Each refusal names what missed: the checkout, the command's form, a chain or prefix, no origin, a transcript the rule
 cannot read (the host's, none in the hook payload, or a file it cannot read), what the typed grant lacks (a host whose typed prompts
 the rule does not read, a lower count, a later answer that withdrew it, another pull request, a grant that came by another route, or a typed message that reads
-like a grant in another form, with the message to type), a typed grant that bounds an approving answer, or what the
+like a grant in another form, with the message to type), what the Human's own run of the raise lacks (another pull request
+or repository, or a form that grants nothing, with the form that does), a grant that bounds an approving answer, or what the
 answers lack (none, none naming
 `<owner>/<name>#<PR>`, none naming `--max-rounds <N>`, the label picked, or a later answer that replaced an approval).
 While a check at the cap waits for the judge or the Human, the refusal names that route first, since it needs no variable:
@@ -1068,7 +1083,7 @@ of, is the head the step reviews, so the first step after a push opens a new rou
 A local commit past that head returns `incomplete`, with `local_head` and `retry_recommended: true`: push, then run
 the step again. A checkout on any other branch reviews the head GitHub reports. The cap is `github.maxReviewRounds` as the base branch commits it, so an
 edit to the working copy's config cannot raise it. At the cap, [extra rounds](#extra-rounds) may grant one more;
-raising the cap itself needs `AIDRIAN_ALLOW_EXTRA_ROUNDS=1`, on the Human's answer or typed grant
+raising the cap itself needs `AIDRIAN_ALLOW_EXTRA_ROUNDS=1`, on the Human's answer, typed grant, or own run of the raise
 ([Unattended rulings](#unattended-rulings)) or in their own shell. The `review-rounds` rule ([hooks.md](hooks.md#bash-rules)) refuses an
 agent command that sets it on any other ground, and a bot request posted any way but through `aidrian pr`. The last round runs the final stage first, so a pull request
 always gets its independent review before the cap, then lets the earlier stages finish on the same head; it passes

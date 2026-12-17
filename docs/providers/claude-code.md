@@ -303,6 +303,18 @@ on each main-session call while the session holds a plain unattended mark and is
 and on such an entry records the session attended ([The background route](../handoff.md#the-background-route)). Claude Code
 runs a call's hooks in parallel, so another hook can still read the session as unattended on that first call.
 
+## Commands the Human ran
+
+The adapter's `humanShellRuns` lists the commands the Human ran in the session's own prompt with `!`. Claude Code writes
+such a run as a `user` entry with `isSidechain` false (not merely absent), `entrypoint` `cli`, no `origin`,
+`promptSource`, or `toolUseResult`, not a meta entry or a compaction summary, whose whole content is the string
+`<bash-input>COMMAND</bash-input>`; then, once the command ran, an entry of the same marks whose `parentUuid` is that
+entry's `uuid` and whose content starts `<bash-stdout>`. A run counts only with that output entry. Read from local
+transcripts on 2026-12-17, on Claude Code 2.1.316 to 2.1.351, where every run carries all of it: a prompt the Human
+typed carries `origin.kind` `human` and a `promptSource`, a peer session's message `origin.kind` `peer`, and a
+teammate's message a prefix before its text. No host document states the shape, so a shape the adapter does not know
+never counts. The [review-rounds rule](../review.md#unattended-rulings) reads it, for the Human's own run of a raise.
+
 ## Handoff continuation
 
 Claude Code does the `clear` route of [`session.handoff.continue`](../handoff.md#continue): after the brief, the Human

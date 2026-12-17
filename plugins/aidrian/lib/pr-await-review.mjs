@@ -176,11 +176,16 @@ export const exitCodeFor = (status) => {
 
 // The variable that lets --max-rounds go past config.json `github.maxReviewRounds`: more rounds is a decision the cap
 // exists to hand back. The Human sets it in their own shell, or an agent sets it inline on the one command the Human
-// approved, by an AskUserQuestion answer or a typed TYPED_GRANT_FORM (lib/rules/github/review-rounds.mjs); on no other ground.
+// approved, by an AskUserQuestion answer, a typed TYPED_GRANT_FORM, or the Human's own run of SHELL_GRANT_FORM in the
+// session's prompt (lib/rules/github/review-rounds.mjs); on no other ground.
 export const ROUNDS_OVERRIDE = 'AIDRIAN_ALLOW_EXTRA_ROUNDS';
 
 // The line the Human types at the prompt to approve that command for every --max-rounds up to <N>.
 export const TYPED_GRANT_FORM = 'grant up to <N> review rounds on <owner>/<name>#<PR>';
+
+// The raise the Human runs in the session's own prompt (`!`), which, besides that one run, approves the same command for
+// every --max-rounds up to <N>, as the typed grant does: a round takes several calls.
+export const SHELL_GRANT_FORM = `${ROUNDS_OVERRIDE}=1 aidrian pr review <PR> --max-rounds <N> --repo <owner>/<name>`;
 
 // Whether a run keeps the highest cap an earlier request recorded: only under the Human's override, and only when the
 // run gives no --max-rounds (`explicitMaxRounds`). A raise approved at --max-rounds <N> runs at exactly <N>.
@@ -192,7 +197,8 @@ export function roundCapProblem(maxRounds, cap, env = process.env) {
   if (maxRounds <= cap || env[ROUNDS_OVERRIDE] === '1') return null;
   return `--max-rounds ${maxRounds} goes past config.json github.maxReviewRounds (${cap}). More review rounds are the Human's ` +
     `decision: stop and ask them with AskUserQuestion to raise the cap, redesign, or stop, naming the pull request and --max-rounds ${maxRounds}. ` +
-    `On "Approve", or on the Human's typed \`${TYPED_GRANT_FORM}\`, ${ROUNDS_OVERRIDE}=1 goes inline on this exact command; an agent sets it on no other ground.`;
+    `On "Approve", or on the Human's typed \`${TYPED_GRANT_FORM}\`, or after the Human ran \`${SHELL_GRANT_FORM}\` with \`!\` in this session's prompt, ` +
+    `${ROUNDS_OVERRIDE}=1 goes inline on this exact command; an agent sets it on no other ground.`;
 }
 
 // `defaults` carries config.json `github.reviewer` and `github.maxReviewRounds`; flags win.

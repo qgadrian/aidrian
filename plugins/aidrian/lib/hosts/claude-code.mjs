@@ -119,6 +119,43 @@ const humanPrompt = (entry) => entry !== null && typeof entry === 'object' && en
 // (lib/terminal-replace.mjs typedSince).
 const entryTime = (entry) => (typeof entry?.timestamp === 'string' ? Date.parse(entry.timestamp) : Number.NaN);
 
+// The commands the Human ran in the session's own prompt with `!`, oldest first, from the transcript's `text`:
+// [{ command, at, line }], `line` the entry's line in the file. Claude Code writes such a run as a main-session `user`
+// entry from the terminal CLI (`isSidechain` false, not merely absent; `entrypoint` "cli") whose whole content is the
+// string `<bash-input>COMMAND</bash-input>`, with no `origin`, `promptSource`, `toolUseResult`, meta, or compaction mark,
+// then an entry of the same marks whose `parentUuid` is that entry's `uuid` and whose content starts `<bash-stdout>`: the
+// output the host recorded once it ran. A run counts only with that output entry. Read from local transcripts on
+// 2026-12-17, on Claude Code 2.1.316 to 2.1.351: every such run carries all of it; a typed prompt carries `origin.kind`
+// "human" and a `promptSource`, a peer's message `origin.kind` "peer" or a wrapper around its text, and a teammate's a
+// prefix. No host document states the shape, so a shape this reader does not know never counts.
+// docs/providers/claude-code.md#commands-the-human-ran.
+const BASH_INPUT = /^<bash-input>([\s\S]*)<\/bash-input>$/u;
+function humanShellRuns(text) {
+  const runs = [];
+  const ran = new Set();
+  String(text ?? '').split('\n').forEach((raw, line) => {
+    if (!raw.includes('<bash-')) return;
+    let entry;
+    try {
+      entry = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    if (entry?.type !== 'user' || entry.isSidechain !== false || entry.entrypoint !== 'cli' || entry.isMeta === true || entry.isCompactSummary === true) return;
+    if (['origin', 'promptSource', 'toolUseResult'].some((key) => Object.hasOwn(entry, key))) return;
+    const content = entry.message?.content;
+    if (entry.message?.role !== 'user' || typeof content !== 'string') return;
+    if (content.startsWith('<bash-stdout>')) {
+      if (typeof entry.parentUuid === 'string') ran.add(entry.parentUuid);
+      return;
+    }
+    const command = BASH_INPUT.exec(content)?.[1];
+    if (command === undefined || /<\/?bash-input>/u.test(command) || typeof entry.uuid !== 'string') return;
+    runs.push({ command: command.trim(), at: typeof entry.timestamp === 'string' ? entry.timestamp : null, line, uuid: entry.uuid });
+  });
+  return runs.filter((run) => ran.has(run.uuid)).map(({ command, at, line }) => ({ command, at, line }));
+}
+
 // The real path of `file` when it is the transcript of `session` the host keeps where an unattended session cannot
 // write: `<session>.jsonl` in a folder of `.claude/projects` under the account's home folder, the one the write guard
 // protects (lib/unattended-write.mjs, userInfo), reached through no link. Null otherwise: a transcript under another
@@ -263,6 +300,7 @@ export default {
   opaqueShellTools: OPAQUE_SHELL_TOOLS,
   humanAnswer,
   humanPrompt,
+  humanShellRuns,
   entryTime,
   ownTranscript,
   // The account home's, and the folder continuedIn reads, from the environment alone, as the command reads it

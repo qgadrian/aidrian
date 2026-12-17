@@ -21,12 +21,19 @@
 //     a lone CR or a Unicode line separator or format character is no grant. The latest such message decides. An
 //     answer that does not start with "Approve", to a question naming `<repo>#<PR>` and a `--max-rounds`, withdraws it
 //     unless both carry a timestamp and the grant's is later; and a grant not earlier than an approving answer bounds
-//     that answer by its count. A grant is read only on a host whose transcript the host layer says this rule reads.
+//     that answer by its count. A grant is read only on a host whose transcript the host layer says this rule reads;
+//   - the Human's own run of the raise in this session's prompt, as a shell line the host ran for them and recorded (`!`
+//     in Claude Code; the host adapter's humanShellRuns, lib/hosts/index.mjs), counted as a typed grant of `<N>` on
+//     `<repo>#<PR>`: exactly `AIDRIAN_ALLOW_EXTRA_ROUNDS=1 aidrian pr review|await-review <PR> <raise form>` naming
+//     `--max-rounds <N>` and `--repo <repo>`, with no other variable, operator, or substitution, optionally after one
+//     `cd <path> &&`. The Human's run opens one round, which takes several calls; this lets the agent's later calls of
+//     that round run. A host that records no such run never gives one. It is a grant like a typed one in every rule
+//     below: the latest grant of either kind decides, by its line in the transcript.
 //     The grant names `<owner>/<name>#<PR>` and never leans on the session's one open pull request: a hook reads no forge,
 //     so it cannot know which are open; a session may work in several checkouts; and the answer names the same, so one
 //     rule holds for both.
-// Both rest on the transcript, a file in the agent's own account: an agent with a shell could forge either an answer or
-// a typed grant there, a residual accepted for both routes.
+// All rest on the transcript, a file in the agent's own account: an agent with a shell could forge an answer, a typed
+// grant, or a run there, a residual accepted for every route.
 // In a checkout whose remotes name several repositories, only a raise that ends in `--repo <repo>` gets it: without one,
 // the command acts on the forge's default, which a hook does not read.
 // Every refusal of the override names one route and the nearest miss, so the first deny leads somewhere: while a check at
@@ -39,10 +46,10 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { loadConfig } from '../../config.mjs';
-import { detectHost } from '../../hosts/index.mjs';
-import { ROUNDS_OVERRIDE, TYPED_GRANT_FORM } from '../../pr-await-review.mjs';
+import { detectHost, humanShellRuns } from '../../hosts/index.mjs';
+import { ROUNDS_OVERRIDE, SHELL_GRANT_FORM, TYPED_GRANT_FORM } from '../../pr-await-review.mjs';
 import { findProject } from '../../project.mjs';
-import { aidrianArgs, assignsVariable, commandLines, lexCommand, readInvocation } from '../../shell-lex.mjs';
+import { aidrianArgs, assignsVariable, commandLines, lexCommand, lexPipeline, readInvocation } from '../../shell-lex.mjs';
 import { readLocalState } from '../../review/state.mjs';
 import { transcriptAnswers, transcriptTyped, waitingRoute } from '../review-extend.mjs';
 import { approvalTarget, callRepo, namesChange, NOTIFY, severalRemotes } from '../review-signoff.mjs';
@@ -64,6 +71,7 @@ export function askRoute({ typed = true, several = false } = {}) {
     `or the same on \`aidrian pr await-review <PR> --request\`${several ? ', from the pull request\'s checkout, where `<owner>/<name>` is the repository the question names, one of this checkout\'s remotes' : ''}.`;
   if (!typed) return answer;
   return `${answer} Or the Human types, as a message of its own, \`${TYPED_GRANT_FORM}\`, which approves that command for every \`--max-rounds\` up to <N>. ` +
+    `Or the Human runs \`${SHELL_GRANT_FORM}\` with \`!\` in this session's prompt, which approves the same. ` +
     `A later typed \`${TYPED_GRANT_FORM.replace('<N>', '0')}\` withdraws a raise, and a later, lower count bounds an earlier answer.`;
 }
 export const ASK_ROUTE = askRoute();
@@ -137,7 +145,7 @@ export function raiseMiss(invocation, said, target) {
   if (target.miss === 'origin') return 'This checkout has no origin, so no answer or typed grant can name its repository: the Human runs the command in their own shell.';
   if (said.unread) return `${UNREAD[said.unread]}, so no answer or typed grant counts here: ${shellOf(`${handoverOf(words)} --max-rounds ${max}`)}`;
   const named = `${target.repo}#${pr}`;
-  const grant = latestGrant(said.typed, named);
+  const grant = latestGrant(said, named);
   const asked = answerRoute(said.answers, target.repo, pr, max);
   if (asked.approved) return boundMiss(grant, asked.approved, named, max);
   const typed = typedMiss(said, grant, named, max);
@@ -162,11 +170,14 @@ function answerRoute(answers, repo, pr, max) {
 // Whether timestamp `a` is readably earlier than `b`. A missing or unparseable one is never earlier.
 const earlier = (a, b) => a !== null && b !== null && Date.parse(a) < Date.parse(b);
 
-// Why a typed grant not earlier than the approving answer `approved` keeps `--max-rounds <max>` from running, or null.
+// What the deny calls a grant, by how the Human gave it (latestGrant).
+const grantName = (grant) => (grant.by === 'shell' ? 'own run of the raise' : 'typed grant');
+
+// Why a grant not earlier than the approving answer `approved` keeps `--max-rounds <max>` from running, or null.
 function boundMiss(grant, approved, named, max) {
   if (!grant || earlier(grant.at, approved.at) || Number(max) <= grant.count) return null;
-  if (grant.count === 0) return `The Human's typed \`${TYPED_GRANT_FORM.replace('<N>', '0').replace('<owner>/<name>#<PR>', named)}\`, not earlier than the approving answer, withdrew it.`;
-  return `The Human's typed grant on \`${named}\`, not earlier than the approving answer, allows \`--max-rounds\` up to ${grant.count}, not ${max}.`;
+  if (grant.count === 0 && grant.by === 'typed') return `The Human's typed \`${TYPED_GRANT_FORM.replace('<N>', '0').replace('<owner>/<name>#<PR>', named)}\`, not earlier than the approving answer, withdrew it.`;
+  return `The Human's ${grantName(grant)} on \`${named}\`, not earlier than the approving answer, allows \`--max-rounds\` up to ${grant.count}, not ${max}.`;
 }
 
 const approves = (answer) => /^\s*approve\b/iu.test(answer);
@@ -181,11 +192,42 @@ function grantOf(text) {
   return count === undefined ? null : { count: Number(count), on: on.toLowerCase() };
 }
 
-// The latest grant the Human typed on `named` (`<repo>#<PR>`): { count, at }, or null.
-function latestGrant(typed, named) {
+// The grant the Human's own run of `command` in the session's prompt gives (this file's header): { count, on }, with `on`
+// the `<repo>#<PR>` it names in lower case; { miss: <PR> } for a run that sets the override on `aidrian pr review` or
+// `await-review` of that pull request in no form that grants; else null.
+export function shellGrantOf(command) {
+  if (typeof command !== 'string' || commandLines(command).length !== 1) return null;
+  const { segments, separators } = lexPipeline(command);
+  if (segments.length < 1 || segments.length > 2 || separators.at(-1) !== null) return null;
+  const plain = (segment) => !segment.some((token) => token.operator || token.fdDup);
+  if (segments.length === 2) {
+    const cd = readInvocation(segments[0]);
+    if (separators[0] !== '&&' || !plain(segments[0]) || cd.program !== 'cd' || cd.args.length !== 1 || cd.environment.length) return null;
+  }
+  const invocation = readInvocation(segments.at(-1));
+  const pr = setsOverride(invocation) ? raisedPr(invocation) : null;
+  if (!pr) return null;
+  const words = aidrianArgs(invocation);
+  const only = invocation.environment.length === 1 && invocation.environment[0].value?.text === '1' && !invocation.environment[0].value.dynamic;
+  const clean = only && plain(segments.at(-1)) && !invocation.dynamic && !invocation.negated && !invocation.uncertain && !invocation.viaCommand &&
+    invocation.chdir === null && !words.some((word) => word.dynamic);
+  const form = clean ? RAISE_FORMS[words[1].text].exec(words.slice(3).map((word) => word.text).join(' ')) : null;
+  const repo = form ? repoName(form[1] ?? form[3] ?? '') : null;
+  if (!form || typeof repo !== 'string' || !/^[^/\s]+\/[^/\s]+$/u.test(repo)) return { miss: pr };
+  return { count: Number(form[2]), on: `${repo}#${pr}`.toLowerCase() };
+}
+
+// The latest grant on `named` (`<repo>#<PR>`) in what the session said (sessionSaid): a message the Human typed, or a
+// raise the Human ran in its prompt, whichever came later in the transcript: { count, at, by }, `by` "typed" or
+// "shell", or null.
+function latestGrant({ typed, ran = [] }, named) {
   const key = named.toLowerCase();
-  const entry = typed.filter((each) => each.typed && grantOf(each.text)?.on === key).at(-1);
-  return entry ? { count: grantOf(entry.text).count, at: entry.at } : null;
+  const grants = [
+    ...typed.filter((each) => each.typed).map((each) => ({ ...grantOf(each.text), at: each.at, line: each.line, by: 'typed' })),
+    ...ran.map((each) => ({ ...shellGrantOf(each.command), at: each.at, line: each.line, by: 'shell' })),
+  ].filter((each) => each.on === key).sort((a, b) => a.line - b.line);
+  const last = grants.at(-1);
+  return last ? { count: last.count, at: last.at, by: last.by } : null;
 }
 
 // A loose match that only picks a hint, never a grant.
@@ -198,19 +240,24 @@ function withdrawal(answers, named, at) {
   return answers.filter((each) => namesChange(each.question, repo, pr) && /--max-rounds \d/u.test(each.question) && !approves(each.answer) && !earlier(each.at, at)).at(-1) ?? null;
 }
 
-// Why the Human's typed prompts in `said` hold no grant of `--max-rounds <max>` on `named`, given `grant`, its latest
-// (latestGrant): null when they do, a sentence, or '' when no typed message bears on it. It never quotes the Human's words.
-function typedMiss({ answers, typed, typedRead }, grant, named, max) {
+// Why the Human's typed prompts and own runs in `said` hold no grant of `--max-rounds <max>` on `named`, given `grant`,
+// its latest (latestGrant): null when they do, a sentence, or '' when none bears on it. It never quotes the Human's words.
+function typedMiss({ answers, typed, ran = [], typedRead }, grant, named, max) {
   if (!typedRead) return 'This host is not one whose typed prompts the rule reads, so a typed grant does not count here; the answer route does.';
   if (grant) {
     const denial = withdrawal(answers, named, grant.at);
-    if (denial) return `The Human's typed grant on \`${named}\` was withdrawn by a later answer, "${denial.answer}", to a question about its \`--max-rounds\`.`;
-    return Number(max) <= grant.count ? null : `The Human's typed grant on \`${named}\` allows \`--max-rounds\` up to ${grant.count}, not ${max}.`;
+    if (denial) return `The Human's ${grantName(grant)} on \`${named}\` was withdrawn by a later answer, "${denial.answer}", to a question about its \`--max-rounds\`.`;
+    return Number(max) <= grant.count ? null : `The Human's ${grantName(grant)} on \`${named}\` allows \`--max-rounds\` up to ${grant.count}, not ${max}.`;
   }
   const key = named.toLowerCase();
   const own = typed.filter((entry) => entry.typed);
   const guidance = `The Human types, as a message of its own: \`${TYPED_GRANT_FORM.replace('<owner>/<name>#<PR>', named)}\`.`;
   if (own.some(({ text }) => grantOf(text))) return `A typed grant in this session names another pull request, or no repository, not \`${named}\`. ${guidance}`;
+  const runs = ran.map(({ command }) => shellGrantOf(command)).filter(Boolean);
+  const [, pr] = named.split('#');
+  const shellForm = `\`${SHELL_GRANT_FORM.replace('<PR>', pr).replace('<owner>/<name>', named.split('#')[0])}\`, as one command or after \`cd <path> &&\``;
+  if (runs.some((run) => run.on)) return `The Human's own run of the raise in this session names another pull request or repository, not \`${named}\`. ${guidance}`;
+  if (runs.some((run) => run.miss === pr)) return `The Human's own run of the raise on #${pr} in this session is not in the form that grants later calls: ${shellForm}. ${guidance}`;
   if (typed.some((entry) => !entry.typed && grantOf(entry.text)?.on === key)) {
     return `A grant on \`${named}\` reached this session by another route than the Human typing it at the prompt (a script, a client that sends prompts as sdk, ` +
       'such as the desktop app, an accepted suggestion, or a slash command), so it does not count.';
@@ -218,13 +265,14 @@ function typedMiss({ answers, typed, typedRead }, grant, named, max) {
   return own.some(({ text }) => readsLikeGrant(text)) ? `A typed message of the Human reads like a grant of review rounds, but not in the form this rule reads. ${guidance}` : '';
 }
 
-// What this session said, for the override: { answers, typed, typedRead, unread }. `unread` names why the rule reads no
+// What this session said, for the override: { answers, typed, ran, typedRead, unread }, `ran` the commands the Human ran
+// in its prompt (humanShellRuns). `unread` names why the rule reads no
 // transcript, or is null: `host`, a host whose transcript it does not read; `path`, a payload naming none; `file`, a
 // file it cannot read. An empty file is read, and holds nothing. Typed prompts are read only on a host that says it
-// writes a transcript this rule reads, never on an unknown one (`typedRead`); the answers, as before, wherever a
+// writes a transcript this rule reads, never on an unknown one (`typedRead`), and so are the Human's runs; the answers, as before, wherever a
 // transcript is read.
 function sessionSaid(env, input) {
-  const none = { answers: [], typed: [], typedRead: false };
+  const none = { answers: [], typed: [], ran: [], typedRead: false };
   const { transcripts } = detectHost({ env, input }).capabilities;
   if (transcripts === false) return { ...none, unread: 'host' };
   const file = input?.transcript_path;
@@ -236,7 +284,7 @@ function sessionSaid(env, input) {
     return { ...none, unread: 'file' };
   }
   const typedRead = transcripts === true;
-  return { answers: transcriptAnswers(text), typed: typedRead ? transcriptTyped(text) : [], typedRead, unread: null };
+  return { answers: transcriptAnswers(text), typed: typedRead ? transcriptTyped(text) : [], ran: typedRead ? humanShellRuns(text) : [], typedRead, unread: null };
 }
 
 // The route a check waiting at the cap of the raise's pull request offers, from this machine's review record of the

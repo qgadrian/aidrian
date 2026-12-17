@@ -66,6 +66,11 @@ export function sessionIdentity(env = process.env) {
 // so a rule that needs one refuses there.
 export const humanAnswer = (entry, hosts = HOSTS) => hosts.some((host) => host.humanAnswer?.(entry) === true);
 
+// The commands the Human ran in a session's own prompt, as a shell line the host ran for them (`!` in Claude Code), from
+// the transcript's `text`, by an adapter's `humanShellRuns`: [{ command, at, line }], oldest first. A host whose adapter
+// has none records no such run, so a rule that reads one finds none there.
+export const humanShellRuns = (text, hosts = HOSTS) => hosts.flatMap((host) => host.humanShellRuns?.(text) ?? []).sort((a, b) => a.line - b.line);
+
 // The folders where any host keeps the transcripts its `ownTranscript` vouches for, and a project run reads the
 // driver's continuation from (`capabilities.continuedIn`): under the account's home folder `home`, and where `env`
 // moves a host's config folder. The write guard refuses them to every unattended session (lib/unattended-write.mjs),

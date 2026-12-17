@@ -28,7 +28,7 @@ import { detectHost, opaqueShellCommand } from './hosts/index.mjs';
 import { findProject } from './project.mjs';
 import { activeRuns, attemptBranches, attendedProblem, ISSUE_KEY, issueBranch, readRun, RUN_ID, runPlace } from './project-run.mjs';
 import { aidrianArgs, walkCommands } from './shell-lex.mjs';
-import { driverAfter, droveRun, endedIn, endReleasesMissing, runDriver } from './run-driver.mjs';
+import { driverAfter, droveRun, endedIn, runDriver } from './run-driver.mjs';
 import { marksNaming, readUnattendedMark } from './unattended-mark.mjs';
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -417,20 +417,20 @@ const SUB_WORD = PROJECT_SUB;
 // shells that run a script file whose commands it never sees.
 const RUNNERS = new Set(['xargs', 'npx', 'pnpx', 'bunx', 'find', 'parallel', 'watch', 'bash', 'sh', 'zsh', 'dash', 'ksh', 'fish']);
 
+// The length of the longest subcommand: a longer word only holds one.
+const LONGEST_SUB = Math.max(...PROJECT_SUBCOMMANDS.map((sub) => sub.length));
 // Whether plain `words` name `project` and, after it, a subcommand.
 const namesProjectCommand = (words) => {
   const at = words.findIndex((word) => word.toLowerCase() === 'project');
-  return at !== -1 && words.slice(at + 1).some((word) => SUB_WORD.test(word) && word.length <= 'stop-action'.length);
+  return at !== -1 && words.slice(at + 1).some((word) => SUB_WORD.test(word) && word.length <= LONGEST_SUB);
 };
 
-// The `aidrian project` commands a call runs, as [{ sub, rest, folder, alone }], with `sub` null for a subcommand word built
+// The `aidrian project` commands a call runs, as [{ sub, rest, folder }], with `sub` null for a subcommand word built
 // from a variable or a substitution (`aidrian project "$(echo init)"`, `aidrian project $A`), and whether it holds a
 // form no hook can read as such a command: { calls, hidden }, where `hidden` names the form: a command word built from one whose later plain
 // words name `project` and a subcommand (`$AIDRIAN project start`); a runner (RUNNERS) whose plain words do (`xargs
 // aidrian project start`, `bash run.sh project start`); a shell fed text the lexer cannot read, or a command in a shell
-// it cannot read (lib/hosts/index.mjs opaqueShellCommand), whose text does. `alone` is true when the call is the line's
-// only command, run as `aidrian` with no variable set or removed for it and nothing the lexer could not read: then it
-// runs with the environment the host gave the session, so it reads the hook's own session id and state folder.
+// it cannot read (lib/hosts/index.mjs opaqueShellCommand), whose text does.
 export function projectCalls(input) {
   const opaque = opaqueShellCommand(input);
   const command = opaque ?? (bashCall(input) ? input.tool_input?.command : null);
@@ -443,8 +443,7 @@ export function projectCalls(input) {
   const cwd = typeof input.cwd === 'string' ? input.cwd : process.cwd();
   const calls = [];
   let hidden = null;
-  const commands = walkCommands(command, cwd);
-  for (const { invocation, unread, folder } of commands) {
+  for (const { invocation, unread, folder } of walkCommands(command, cwd)) {
     if (unread !== undefined && new RegExp(String.raw`\bproject\b[^\n;|&]*${SUB_WORD.source}`, 'iu').test(unread)) hidden ??= 'a shell fed text the hooks cannot read that names `project` and a subcommand';
     const plain = invocation.args.filter((token) => !token.dynamic).map((token) => token.text);
     if (invocation.dynamic && namesProjectCommand(plain)) hidden ??= 'a command word built from a variable whose later words name `project` and a subcommand';
@@ -457,8 +456,7 @@ export function projectCalls(input) {
       calls.push({ sub: null, rest: null, folder: folder ?? cwd });
       continue;
     }
-    const alone = commands.length === 1 && invocation.program === 'aidrian' && invocation.environment.length === 0 && !invocation.uncertain && unread === undefined;
-    calls.push({ sub: sub.text, rest: readRest(words.slice(2)), folder: folder ?? cwd, alone });
+    calls.push({ sub: sub.text, rest: readRest(words.slice(2)), folder: folder ?? cwd });
   }
   return { calls, hidden };
 }
@@ -478,7 +476,7 @@ export function projectCommandDenial(input, { names: { human } }, { unattended =
   const subagent = typeof input.agent_id === 'string' && input.agent_id !== '';
   const deny = (match, why) => ({ match, reason: projectRuleReason(input, why, human, 'to run that project run command', { mark }) });
   if (hidden && (subagent || unattended())) return deny('hides an aidrian project command', `it runs ${hidden}, and the hooks authorize a project run's command only from its plain words`);
-  for (const { sub, rest, folder, alone } of calls) {
+  for (const { sub, rest, folder } of calls) {
     // Plainly aidrian: no session needs a subcommand it cannot type.
     if (sub === null) return deny('hides an aidrian project subcommand', 'it runs `aidrian project` with a subcommand word after `project` built from a variable or a substitution, which the hooks cannot authorize');
     // A word the command does not take runs nothing, but a later step may give it meaning: only a rule lets it run.
@@ -489,9 +487,10 @@ export function projectCommandDenial(input, { names: { human } }, { unattended =
     if (subagent && !SUBAGENT_MAY.has(sub)) return deny(`runs aidrian project ${sub}`, `\`aidrian project ${sub}\` acts for a project run's driver or issue session, and a subagent runs only \`aidrian project next\``);
     const rule = RULES[sub];
     if (!rule) return deny(`runs aidrian project ${sub}`, `the hooks hold no rule for \`aidrian project ${sub}\` yet, and a project run's subcommand runs only under its rule`);
-    if (rule === readOnly) continue;
+    // A rule that lets every session run the command reads nothing of the project.
+    if (rule === readOnly || rule === anySession) continue;
     if (rest.dynamic) return deny(`runs aidrian project ${sub}`, `\`aidrian project ${sub}\` names its run, issue, file, or project folder with a word built from a variable, which the hooks cannot authorize`);
-    const why = authorize({ input, sub, rest, folder, home, rule, alone });
+    const why = authorize({ input, sub, rest, folder, home, rule });
     if (why) return deny(`runs aidrian project ${sub}`, why);
   }
   return null;
@@ -500,6 +499,11 @@ export function projectCommandDenial(input, { names: { human } }, { unattended =
 // The rule of each subcommand, which says why a session may not run it, or null. A subcommand of SUBCOMMANDS with no rule
 // is refused (projectCommandDenial): a later step that adds one adds its rule here.
 const readOnly = () => null;
+// Any session: the command can only release the driver mark of the session it runs as, for a run whose folder does not
+// exist, and never ends a run or writes a ledger (project-run-gate.mjs releaseMark). The hook reads the payload's session
+// and the command its environment's, which a shell that carries another identity may name: run so, it can only lift that
+// session's tracker hold on a run whose folder is gone, which no ledger could confirm anyway.
+const anySession = () => null;
 const driverOnly = ({ sub, found, store, session }) => {
   const held = custody({ found, store, session, env: process.env });
   return held.problem && `\`aidrian project ${sub}\` is the driver's, and ${held.problem}`;
@@ -533,6 +537,7 @@ const RULES = Object.freeze({
   wait: driverOnly,
   handoff: driverOnly,
   end: driverOnly,
+  'release-mark': anySession,
   // The reports the run owes the tracker, and closing one: the driver's, as the tracker guard holds its writes to them.
   report: driverOnly,
   recorded: driverOnly,
@@ -591,13 +596,7 @@ const RULES = Object.freeze({
 export const SUBCOMMAND_RULES = Object.freeze(Object.keys(RULES));
 
 // Why the session of `input` may not run `aidrian project <sub>` with `rest`, from `folder`, under `rule`, or null.
-function authorize({ input, sub, rest, folder, home, rule, alone }) {
-  // `end` for a run whose folder the session's own driver mark finds missing releases that mark alone, by the mark's
-  // own state folder, never the call's project: the command takes that path by the same reads (endReleasesMissing).
-  // Only for a call `alone` on its line (projectCalls): a variable set for it, such as the host's session id, a state
-  // folder, or HOME, or an earlier command on the line, which may set one, `source` a file, or `read` one, would make
-  // the command read another session or store than the hook did, and end that one's run by its ledger.
-  if (sub === 'end' && alone && endReleasesMissing(input.session_id, rest.positionals[0], home ? { home } : {})) return null;
+function authorize({ input, sub, rest, folder, home, rule }) {
   const project = findProject(path.resolve(folder, rest.options.project ?? '.'));
   if (!project) return null;
   const { config } = loadConfig(project);

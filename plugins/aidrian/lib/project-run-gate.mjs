@@ -1725,22 +1725,24 @@ export function recordHandoff({ project, config, run, brief, env = process.env, 
 // sweep's; one it cannot stop, or a host that cannot say, refuses no end. Only the run's current driver records it, by custody; the end of a run whose issues are parked is the driver's
 // to record too, after its report names them. A run that ended starts no issue. It then sweeps the attempts' folders a
 // last time (project-start.mjs sweepAttempts), printing a line for each clone it keeps. Returns { exitCode, out, err }.
-// One case ends nothing (releaseMissing): the session's own driver mark names the run, and the run's folder in the
-// state folder that mark names does not exist at all, as behind a link into a volume that is not mounted. Then it
-// releases that mark and records nothing in the missing ledger. It is asked before the run is opened, by the mark's own
-// project and state folder, so a run of the same name the command's checkout or --project opens never stands in for
-// the marked one. `probe` is a test's stand-in for the folder's reads (run-driver.mjs missingRunFolder).
-export function endRun({ project, config, run, env = process.env, home, now = Date.now(), spawn, forge, probe }) {
+// It never releases a driver mark by itself: when the session's own driver mark names the run and finds its folder
+// missing, a refusal names `aidrian project release-mark`, which does (releaseMark).
+export function endRun({ project, config, run, env = process.env, home, now = Date.now(), spawn, forge }) {
   const refuse = (why) => ({ exitCode: 1, out: [], err: [`aidrian project end: ${why}`] });
-  const missing = endMissingRun({ run, env, home, now, probe });
-  if (missing) return missing;
   const { session } = sessionIdentity(env);
+  const marked = typeof session === 'string' && SESSION_ID.test(session) ? markProblem(session, { env, home }) : null;
+  if (marked) return refuse(marked);
+  // A refusal of the run's ledger, with the release this session's own mark takes when that mark's folder is missing.
+  const pointed = (why) => {
+    const found = typeof session === 'string' && SESSION_ID.test(session) ? missingRunRelease(session, run, { env, home }) : {};
+    return refuse(found.missing ? `${why}; this session's driver mark names the run ${run}, whose folder ${found.missing.folder} does not exist: \`aidrian project release-mark ${run}\` releases that mark, and ends nothing` : why);
+  };
   const opened = openRun(project, config, run, { env, home });
-  if (opened.problem) return refuse(opened.problem);
+  if (opened.problem) return pointed(opened.problem);
   const { state, found, store } = opened;
   if (endedIn(found)) return refuse(`the run ${run} ended already`);
   const held = custody({ found, store, session, now, env });
-  if (held.problem) return refuse(held.problem);
+  if (held.problem) return pointed(held.problem);
   // A session that ran on after its issue settled and that the host now lists as ended is recorded gone first.
   const host = detectHost({ env });
   const cap = host.capabilities.projectStart;
@@ -1764,35 +1766,32 @@ export function endRun({ project, config, run, env = process.env, home, now = Da
   return { exitCode: 0, out: [...released, ...swept, `end: run ${run} ended, and its driver's hold is released`], err: [] };
 }
 
-// endRun's case that ends nothing, asked with no project or config at all: the session's own mark and the state folder
-// it names are all it reads, so the command (project-run-cli.mjs) asks it before it loads the checkout's config, which
-// may not load. A session whose unattended mark refuses it the end is refused here, as endRun refuses it. An answer, or
-// null when the case does not hold and the run's own ledger decides. The agent gate hook lets the release run by the
-// same reads (run-driver.mjs endReleasesMissing).
-export function endMissingRun({ run, env = process.env, home, now = Date.now(), probe }) {
+// `aidrian project release-mark RUN`: releases the driver mark of the session the command runs as, for the run `run`,
+// when the run's folder, in the state folder that mark names, does not exist at all, as behind a link into a volume that
+// is not mounted (run-driver.mjs missingRunRelease): no `wait` can make the session the run's driver again then, and no
+// ledger can record its end. It never ends a run and never writes a ledger, whatever session it runs as, so the agent
+// gate hook lets any session run it (project-run-guard.mjs). It reads no project or config: the command
+// (project-run-cli.mjs) runs it before the checkout's config loads, which may not. Only that session's own mark, only for
+// that run, and nothing else: no other session's mark, no unattended mark, no machine switch, and no ledger row. The copy
+// of the mark it checked must be the one rewritten (unattended-mark.mjs releaseDriverMark), or it refuses. The mark stays,
+// recording the release, so the session keeps every hold of a driver but the tracker's (run-driver.mjs trackerReleased).
+// Any other case refuses, and changes nothing. `probe` is a test's stand-in for the folder's reads (run-driver.mjs
+// missingRunFolder). Returns { exitCode, out, err }.
+export function releaseMark({ run, env = process.env, home, now = Date.now(), probe }) {
+  const refuse = (why) => ({ exitCode: 1, out: [], err: [`aidrian project release-mark: ${why}`] });
+  if (typeof run !== 'string' || !RUN_ID.test(run)) return refuse(`the run id ${quote(run)} is not a run id`);
   const { session } = sessionIdentity(env);
-  const marked = typeof session === 'string' && SESSION_ID.test(session) ? markProblem(session, { env, home }) : null;
-  if (marked) return { exitCode: 1, out: [], err: [`aidrian project end: ${marked}`] };
-  return releaseMissing({ session, run, env, home, now, probe });
-}
-
-// Releases the driver mark of `session` for the run `run` when the run's folder, in the state folder that mark names,
-// does not exist (run-driver.mjs missingRunFolder): no `wait` can make the session the run's driver again then, and no
-// ledger can record its end. Only the session's own mark, only for that run, and nothing else: no other session's
-// mark, no unattended mark, no machine switch, and no ledger row. The copy of the mark it checked must be the one
-// rewritten (unattended-mark.mjs releaseDriverMark), or it refuses. The mark stays, recording the release, so the session
-// keeps every hold of a driver but the tracker's (run-driver.mjs trackerReleased). An answer, or null when the case does
-// not hold.
-function releaseMissing({ session, run, env, home, now, probe }) {
-  if (typeof session !== 'string' || !SESSION_ID.test(session)) return null;
+  if (typeof session !== 'string' || !SESSION_ID.test(session)) return refuse('the host names no session for this command, so it holds no driver mark to release');
+  const marked = markProblem(session, { env, home });
+  if (marked) return refuse(marked);
   const found = missingRunRelease(session, run, { env, home, probe });
-  if (!found) return null;
+  if (found.problem) return refuse(`${found.problem}; nothing is released`);
   const { mark, copy, missing } = found;
   const why = missingWhy(missing);
   // The release asks the folder again, at the write, for the copy it checked, the only one it rewrites.
   const released = releaseDriverMark(session, { mark, copy, why, missing: (state, each) => missingRunFolder(state, each, probe) !== null, now });
-  if (released.problem) return { exitCode: 1, out: [], err: [`aidrian project end: ${why}, and this session's driver mark for the run ${run} was not released: ${released.problem}`] };
-  return { exitCode: 0, out: [`end: ${why}; this session's driver mark for the run ${run} is released, and the run's ledger records nothing`], err: [] };
+  if (released.problem) return refuse(`${why}, and this session's driver mark for the run ${run} was not released: ${released.problem}`);
+  return { exitCode: 0, out: [`release-mark: ${why}; this session's driver mark for the run ${run} is released, and the run's ledger records nothing`], err: [] };
 }
 
 // Lifts the halt of run `run` (project-run.mjs haltOf) for the Human's own shell, which names no session, or an attended

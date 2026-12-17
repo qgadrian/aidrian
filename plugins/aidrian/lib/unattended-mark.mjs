@@ -182,7 +182,7 @@ export function readDriverMarkCopy(session, { env = process.env, home } = {}) {
   return null;
 }
 
-// Records in the driver mark of `session` that `aidrian project end` released it, `released: { at, why }`: the mark
+// Records in the driver mark of `session` that `aidrian project release-mark` released it, `released: { at, why }`: the mark
 // stays, so the session is still one that drove a run (run-driver.mjs droveRun), and keeps every hold of a driver but the
 // tracker's while the run's folder does not exist (run-driver.mjs trackerReleased). `mark`, { run, root, state }, and
 // `copy` are what readDriverMarkCopy read when the caller found the run's folder missing. `missing(state, run)` is asked
@@ -190,7 +190,7 @@ export function readDriverMarkCopy(session, { env = process.env, home } = {}) {
 // checked: the same file, by device, inode, modification time, and sha256 of its bytes, in a folder of this user's that
 // is no symlink, still naming that run, main checkout, and state folder; and it alone is rewritten, or nothing is
 // released. No other copy ever stands in for it, such as one a later folder holds once the checked copy's folder is gone,
-// and no copy in another mark folder is touched: it is not the mark readDriverMark reads, and a later `end` releases it
+// and no copy in another mark folder is touched: it is not the mark readDriverMark reads, and a later `release-mark` releases it
 // once it is. The rewrite reads the file once more just before the rename (replaceMark), so a mark refreshed meanwhile
 // is never overwritten. Returns { written }, the file written, or { problem } when it was not rewritten. Never throws.
 export function releaseDriverMark(session, { mark, copy, why, missing, now = Date.now() } = {}) {

@@ -265,7 +265,7 @@ export function recordedCommand({ project, config, run, key, env = process.env, 
 // and owes what owedReports says, and may set the started status startedWrites lists, none of either when the base
 // branch cannot be read; any other driver mark is `held`, as a
 // continuation before its first `wait` is, with `next`, the step that clears it, when the run's folder does not exist;
-// a driver mark `aidrian project end` released while that folder still does not exist (run-driver.mjs trackerReleased)
+// a driver mark `aidrian project release-mark` released while that folder still does not exist (run-driver.mjs trackerReleased)
 // counts as none here alone; any other marked session is `unattended`. `project` is the project of the
 // main checkout the mark names, whose base branch the hook reads. `home` is a test's; `base` a baseReader to share.
 export function runWriter({ session, env = process.env, home, base }) {
@@ -288,11 +288,11 @@ export function runWriter({ session, env = process.env, home, base }) {
     const current = currentDriver(session, { env, ...(home ? { home } : {}) });
     if (!current) {
       // A run's folder that does not exist at all, as behind a link into a volume that is not mounted, never settles:
-      // the session's own `aidrian project end` releases its mark then (project-run-gate.mjs endRun).
+      // the session's own `aidrian project release-mark` releases its mark then (project-run-gate.mjs releaseMark).
       const missing = driving.run && driving.state ? missingRunFolder(driving.state, driving.run) : null;
       if (missing) {
         return { role: 'held', why: `this session holds the driver mark of the project run ${driving.run}, and ${missingWhy(missing)}, so no \`aidrian project wait\` can make it the run's driver`,
-          next: `Release this session's own driver mark with \`aidrian project end ${driving.run}\`, which records nothing in the missing ledger, then write again` };
+          next: `Release this session's own driver mark with \`aidrian project release-mark ${driving.run}\`, which records nothing in the missing ledger, then write again` };
       }
       return { role: 'held', why: 'this session holds a project run\'s driver mark, and the run\'s ledger does not name it the current driver, or cannot be read; a continuation becomes the driver on its first `aidrian project wait`' };
     }

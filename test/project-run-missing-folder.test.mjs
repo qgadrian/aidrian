@@ -1,7 +1,8 @@
 // A project run's driver whose run's folder does not exist at all, as behind a link into a volume that is not mounted:
-// the tracker guard names the way out, `aidrian project end RUN` releases that session's own driver mark and records
-// nothing, and every other case, a folder that cannot be read or a ledger that names another driver, refuses as before
-// (lib/run-driver.mjs missingRunFolder, lib/project-run-gate.mjs endRun, lib/project-report.mjs runWriter).
+// the tracker guard names the way out, `aidrian project release-mark RUN` releases that session's own driver mark and
+// records nothing, `aidrian project end RUN` never releases one, and every other case, a folder that cannot be read or a
+// ledger that names another driver, refuses as before (lib/run-driver.mjs missingRunFolder, lib/project-run-gate.mjs
+// releaseMark and endRun, lib/project-report.mjs runWriter).
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
@@ -86,7 +87,7 @@ test('missingRunFolder finds a run folder that is not there, and the link that d
   }
 });
 
-test('a driver whose run\'s folder does not exist releases its own mark with end, and only then writes the tracker', async (t) => {
+test('a driver whose run\'s folder does not exist releases its own mark with release-mark, and only then writes the tracker', async (t) => {
   const fx = runFixture(t, { config: { tracker: { provider: 'linear' } } });
   const base = baseReader(fx.project);
   const as = (session) => runWriter({ session, env: fx.env, home: fx.home, base });
@@ -96,12 +97,11 @@ test('a driver whose run\'s folder does not exist releases its own mark with end
   const markFiles = () => readdirSync(marks).filter((name) => !name.startsWith('.')).sort();
   markDriver(CONT, { run: 'launch', root: fx.dir, state: fx.state, env: fx.env });
   assert.equal(as(DRIVER).role, 'driver', 'the ledger names the driver while its folder is there');
-  // A folder the first read misses and the walk finds is there: no release, and the ledger refuses a session it does
-  // not name the driver.
+  // A folder the first read misses and the walk finds is there: no release, and the refusal says the ledger decides.
   const contMark = bytes(`driver.${CONT}.json`);
-  const appeared = fx.cmd(['end', 'launch'], { session: CONT, probe: { stat: missedOnce() } });
+  const appeared = fx.cmd(['release-mark', 'launch'], { session: CONT, probe: { stat: missedOnce() } });
   assert.equal(appeared.exitCode, 1, appeared.out.join('\n'));
-  assert.doesNotMatch(appeared.err.join('\n'), /released/u);
+  assert.match(appeared.err.join('\n'), /^aidrian project release-mark: the run's folder \S+ is there or cannot be read, so its ledger decides/u);
   assert.equal(bytes(`driver.${CONT}.json`), contMark, 'a folder that is there releases nothing');
 
   // The runs folder becomes a link into a volume that is not mounted.
@@ -127,19 +127,26 @@ test('a driver whose run\'s folder does not exist releases its own mark with end
   };
   guarded('during the outage');
   assert.equal(trackerReleased(DRIVER, { env: fx.env, home: fx.home }), false, 'no release before the end');
-  assert.match(refused.stderr, /does not exist: .* Release this session's own driver mark with `aidrian project end launch`, which records nothing in the missing ledger/u);
+  assert.match(refused.stderr, /does not exist: .* Release this session's own driver mark with `aidrian project release-mark launch`, which records nothing in the missing ledger/u);
 
-  // A folder that cannot be read is not a missing one: the end refuses, and the mark stays as it was.
+  // `end` never releases the mark: it refuses, names the release, and changes nothing.
+  const marked = bytes(`driver.${DRIVER}.json`);
+  const endMissing = fx.cmd(['end', 'launch']);
+  assert.equal(endMissing.exitCode, 1, endMissing.out.join('\n'));
+  assert.match(endMissing.err.join('\n'), /^aidrian project end: .*; this session's driver mark names the run launch, whose folder \S+ does not exist: `aidrian project release-mark launch` releases that mark, and ends nothing/u);
+  assert.equal(bytes(`driver.${DRIVER}.json`), marked, 'end releases nothing');
+
+  // A folder that cannot be read is not a missing one: the release refuses, and the mark stays as it was.
   const before = bytes(`driver.${DRIVER}.json`);
-  const unread = fx.cmd(['end', 'launch'], { probe: { stat: failing('EACCES') } });
+  const unread = fx.cmd(['release-mark', 'launch'], { probe: { stat: failing('EACCES') } });
   assert.equal(unread.exitCode, 1, unread.out.join('\n'));
   assert.equal(bytes(`driver.${DRIVER}.json`), before, 'an unreadable folder releases nothing');
 
   const others = bytes(`driver.${CONT}.json`);
   const files = markFiles();
-  const ended = fx.cmd(['end', 'launch']);
+  const ended = fx.cmd(['release-mark', 'launch']);
   assert.equal(ended.exitCode, 0, ended.err.join('\n'));
-  assert.deepEqual(ended.out, [`end: the run's folder ${path.join(fx.state, 'runs', 'launch')} does not exist: ${path.join(fx.state, 'runs')} links to ${unmounted}, which does not exist; this session's driver mark for the run launch is released, and the run's ledger records nothing`]);
+  assert.deepEqual(ended.out, [`release-mark: the run's folder ${path.join(fx.state, 'runs', 'launch')} does not exist: ${path.join(fx.state, 'runs')} links to ${unmounted}, which does not exist; this session's driver mark for the run launch is released, and the run's ledger records nothing`]);
   assert.equal(readDriverMark(DRIVER, { env: fx.env, home: fx.home }).released, true);
   assert.deepEqual(markFiles(), files, 'no mark is added or removed');
   assert.equal(bytes(`driver.${CONT}.json`), others, 'another session\'s mark is untouched');
@@ -160,11 +167,14 @@ test('a driver whose run\'s folder does not exist releases its own mark with end
   assert.equal(trackerReleased(DRIVER, { env: fx.env, home: fx.home }), false, 'the release holds only while the folder is missing');
   assert.equal(trackerReleased(DRIVER, { env: fx.env, home: fx.home, probe: { stat: missedOnce() } }), false, 'nor when only the first read misses it');
   assert.equal((await hook(DRIVER, WRITE)).status, 2);
-  // A ledger that names another driver refuses the end as before, and releases nothing.
+  // A ledger that names another driver refuses the end as before, and releases nothing; so does the release, whose
+  // run's folder is there.
   const cont = bytes(`driver.${CONT}.json`);
   const notDriver = fx.cmd(['end', 'launch'], { session: CONT });
   assert.equal(notDriver.exitCode, 1);
-  assert.doesNotMatch(notDriver.err.join('\n'), /released/u);
+  assert.match(notDriver.err.join('\n'), /this session is not the driver/u);
+  assert.doesNotMatch(notDriver.err.join('\n'), /release-mark/u, 'a mark whose folder is there is not named for release');
+  assert.equal(fx.cmd(['release-mark', 'launch'], { session: CONT }).exitCode, 1);
   assert.equal(bytes(`driver.${CONT}.json`), cont);
   assert.equal(fx.rows().some((row) => row.event === 'end'), false, 'no end row');
 });
@@ -178,17 +188,28 @@ test('a run folder never made releases the driver mark of a session no Human att
   const as = () => runWriter({ session: LOOSE, env: fx.env, home: fx.home, base: baseReader(fx.project) });
   assert.match(as().why, /the run's folder \S+gone does not exist, so no/u);
   // Another run's name is not the mark's run: nothing is released.
-  assert.equal(fx.cmd(['end', 'launch'], { session: LOOSE }).exitCode, 1);
+  const another = fx.cmd(['release-mark', 'launch'], { session: LOOSE });
+  assert.equal(another.exitCode, 1);
+  assert.match(another.err.join('\n'), /^aidrian project release-mark: this session's driver mark names the run gone, not launch; nothing is released/u);
+  // `end` of the marked run refuses with its missing ledger, names the release, and releases nothing.
+  const endGone = fx.cmd(['end', 'gone'], { session: LOOSE });
+  assert.equal(endGone.exitCode, 1);
+  assert.match(endGone.err.join('\n'), /`aidrian project release-mark gone` releases that mark, and ends nothing/u);
   assert.equal(readDriverMark(LOOSE, { env: fx.env, home: fx.home }).released, undefined);
-  const ended = fx.cmd(['end', 'gone'], { session: LOOSE });
+  // A session with no driver mark, and a command with no session, have nothing to release.
+  assert.match(fx.cmd(['release-mark', 'gone'], { session: CONT }).err.join('\n'), /this session holds no driver mark; nothing is released/u);
+  const { CLAUDE_CODE_SESSION_ID: _, ...bare } = fx.env;
+  assert.match(fx.cmd(['release-mark', 'gone'], { env: bare }).err.join('\n'), /names no session/u);
+  assert.match(fx.cmd(['release-mark', 'gone', '--project', fx.dir], { session: LOOSE }).err.join('\n'), /takes no --project/u);
+  const ended = fx.cmd(['release-mark', 'gone'], { session: LOOSE });
   assert.equal(ended.exitCode, 0, ended.err.join('\n'));
-  assert.match(ended.out[0], /^end: the run's folder \S+gone does not exist; this session's driver mark for the run gone is released/u);
+  assert.match(ended.out[0], /^release-mark: the run's folder \S+gone does not exist; this session's driver mark for the run gone is released/u);
   assert.equal(readFileSync(path.join(marks, `${LOOSE}.json`), 'utf8'), unattended, 'its unattended mark is untouched');
   assert.equal(as().role, 'unattended', 'held as a session no Human attends, as before the run');
   assert.equal(fx.run().problem, undefined, 'the run in the state folder is untouched');
 });
 
-test('end routes a driver mark to its own state folder, past a readable run of the same name in the command\'s project', (t) => {
+test('release-mark routes a driver mark to its own state folder, and end of a readable run of the same name stays its driver\'s', (t) => {
   const fx = runFixture(t, { config: { tracker: { provider: 'linear' } } });
   // Another project, whose state folder holds no run `launch`: its folder is missing there, while the command's project
   // has a readable run `launch` this session does not drive.
@@ -198,15 +219,20 @@ test('end routes a driver mark to its own state folder, past a readable run of t
   mkdirSync(path.join(otherState, 'runs'), { recursive: true });
   markDriver(ELSEWHERE, { run: 'launch', root: other, state: otherState, env: fx.env });
   const rows = fx.rows().length;
-  const ended = fx.cmd(['end', 'launch'], { session: ELSEWHERE });
+  // The end runs on the command's own project, whose ledger names another driver: refused, and nothing changes.
+  const notDriver = fx.cmd(['end', 'launch'], { session: ELSEWHERE });
+  assert.equal(notDriver.exitCode, 1, notDriver.out.join('\n'));
+  assert.match(notDriver.err.join('\n'), /this session is not the driver.*`aidrian project release-mark launch` releases that mark, and ends nothing/u);
+  assert.equal(readDriverMark(ELSEWHERE, { env: fx.env, home: fx.home }).released, undefined);
+  const ended = fx.cmd(['release-mark', 'launch'], { session: ELSEWHERE });
   assert.equal(ended.exitCode, 0, ended.err.join('\n'));
-  assert.match(ended.out[0], new RegExp(`^end: the run's folder ${path.join(otherState, 'runs', 'launch')} does not exist; this session's driver mark for the run launch is released`, 'u'));
+  assert.match(ended.out[0], new RegExp(`^release-mark: the run's folder ${path.join(otherState, 'runs', 'launch')} does not exist; this session's driver mark for the run launch is released`, 'u'));
   assert.equal(readDriverMark(ELSEWHERE, { env: fx.env, home: fx.home }).released, true);
   assert.equal(fx.rows().length, rows, 'the readable run of the same name records nothing');
   assert.equal(readDriverMark(DRIVER, { env: fx.env, home: fx.home }).released, undefined, 'its driver\'s mark is untouched');
 });
 
-test('end releases the copy of the driver mark it checked, and never a copy in a later mark folder', { skip: process.getuid?.() === 0 && 'root writes a folder of mode 0500' }, (t) => {
+test('release-mark releases the copy of the driver mark it checked, and never a copy in a later mark folder', { skip: process.getuid?.() === 0 && 'root writes a folder of mode 0500' }, (t) => {
   const fx = runFixture(t, { config: { tracker: { provider: 'linear' } } });
   // The environment's mark folder is read first; the user's own, under the home folder, second.
   const first = path.join(fx.root, 'xdg');
@@ -220,12 +246,12 @@ test('end releases the copy of the driver mark it checked, and never a copy in a
     writeFileSync(path.join(folder, name), `${JSON.stringify(value)}\n`, { mode: 0o600 });
   };
   const read = (folder) => JSON.parse(readFileSync(path.join(folder, name), 'utf8'));
-  const end = () => fx.cmd(['end', 'gone'], { session: LOOSE, env });
+  const release = () => fx.cmd(['release-mark', 'gone'], { session: LOOSE, env });
 
   // A later copy that names another state folder is not the mark that was checked: it stays as it was.
   put(effective, mark);
   put(later, { ...mark, state: path.join(fx.root, 'another-state') });
-  assert.equal(end().exitCode, 0);
+  assert.equal(release().exitCode, 0);
   assert.equal(read(effective).released?.why.includes('gone'), true);
   assert.equal(read(later).released, undefined, 'a copy of another state folder is not released');
 
@@ -233,17 +259,17 @@ test('end releases the copy of the driver mark it checked, and never a copy in a
   // read: it stays as it was.
   put(effective, mark);
   put(later, mark);
-  assert.equal(end().exitCode, 0);
+  assert.equal(release().exitCode, 0);
   assert.equal(read(effective).released?.why.includes('gone'), true);
   assert.deepEqual(read(later), mark, 'a later copy of the same run is not released');
 
-  // The copy that was checked cannot be rewritten: the end refuses, and no later copy stands in for it.
+  // The copy that was checked cannot be rewritten: the release refuses, and no later copy stands in for it.
   put(effective, mark);
   put(later, mark);
   chmodSync(effective, 0o500);
   let refused;
   try {
-    refused = end();
+    refused = release();
   } finally {
     chmodSync(effective, 0o700);
   }
@@ -255,25 +281,25 @@ test('end releases the copy of the driver mark it checked, and never a copy in a
   // The checked copy changed to another run's state folder before the release: refused, and nothing written.
   put(effective, mark);
   put(later, mark);
-  assert.equal(fx.cmd(['end', 'gone'], { session: LOOSE, env, probe: { stat: (at) => {
+  assert.equal(fx.cmd(['release-mark', 'gone'], { session: LOOSE, env, probe: { stat: (at) => {
     if (at.endsWith(path.join('runs', 'gone'))) put(effective, { ...mark, state: path.join(fx.root, 'moved') });
     throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
   } } }).exitCode, 1);
   assert.equal(read(later).released, undefined, 'no copy is released once the checked one changed');
 
-  // The checked copy's mark folder goes away while the run's folder is probed: the end refuses, and the copy in the
+  // The checked copy's mark folder goes away while the run's folder is probed: the release refuses, and the copy in the
   // later folder never stands in for it.
   const gone = `${effective}-away`;
   put(effective, mark);
   put(later, mark);
-  const vanished = fx.cmd(['end', 'gone'], { session: LOOSE, env, probe: { stat: missedOnce(() => renameSync(effective, gone)) } });
+  const vanished = fx.cmd(['release-mark', 'gone'], { session: LOOSE, env, probe: { stat: missedOnce(() => renameSync(effective, gone)) } });
   renameSync(gone, effective);
   assert.equal(vanished.exitCode, 1, vanished.out.join('\n'));
   assert.match(vanished.err.join('\n'), /was not released: the driver mark \S+ is no longer the copy that was checked/u);
   assert.equal(read(effective).released, undefined);
   assert.equal(read(later).released, undefined, 'the later copy is not promoted to the checked one');
 
-  // The checked copy is replaced in place by a file of the same bytes, another file: the end refuses.
+  // The checked copy is replaced in place by a file of the same bytes, another file: the release refuses.
   put(effective, mark);
   put(later, mark);
   const file = path.join(effective, name);
@@ -283,7 +309,7 @@ test('end releases the copy of the driver mark it checked, and never a copy in a
     renameSync(`${file}.new`, file);
     assert.notEqual(lstatSync(file).ino, before, 'the replacement is another file');
   };
-  const replaced = fx.cmd(['end', 'gone'], { session: LOOSE, env, probe: { stat: missedOnce(replace) } });
+  const replaced = fx.cmd(['release-mark', 'gone'], { session: LOOSE, env, probe: { stat: missedOnce(replace) } });
   assert.equal(replaced.exitCode, 1, replaced.out.join('\n'));
   assert.match(replaced.err.join('\n'), /is no longer the copy that was checked/u);
   assert.equal(read(effective).released, undefined);
@@ -307,7 +333,7 @@ test('end releases the copy of the driver mark it checked, and never a copy in a
   };
   let back;
   try {
-    back = fx.cmd(['end', 'gone'], { session: LOOSE, env, probe: { lstat } });
+    back = fx.cmd(['release-mark', 'gone'], { session: LOOSE, env, probe: { lstat } });
   } finally {
     rmSync(runFolder, { recursive: true, force: true });
   }
@@ -318,7 +344,7 @@ test('end releases the copy of the driver mark it checked, and never a copy in a
   assert.equal(read(later).released, undefined);
 });
 
-test('end never overwrites a driver mark refreshed while the release asks for the run\'s folder again, nor leaves a file aside', (t) => {
+test('release-mark never overwrites a driver mark refreshed while the release asks for the run\'s folder again, nor leaves a file aside', (t) => {
   const fx = runFixture(t, { config: { tracker: { provider: 'linear' } } });
   const env = { ...fx.as(LOOSE), XDG_STATE_HOME: path.join(fx.root, 'xdg') };
   const effective = markFolder(env);
@@ -334,7 +360,7 @@ test('end never overwrites a driver mark refreshed while the release asks for th
   const read = (folder) => JSON.parse(readFileSync(path.join(folder, name), 'utf8'));
   const runFolder = path.join(fx.state, 'runs', 'gone');
   // A stat of the run's folder that finds it missing each time, and on its read number `at` writes `value` as the mark in
-  // `folder`: read 1 is the end's own check, read 2 the release's probe before it reads the checked copy again.
+  // `folder`: read 1 is the release's own check, read 2 the release's probe before it reads the checked copy again.
   const refreshOn = (at, folder, value = refreshed) => {
     let reads = 0;
     return (file) => {
@@ -347,7 +373,7 @@ test('end never overwrites a driver mark refreshed while the release asks for th
 
   put(effective, mark);
   put(later, mark);
-  const checked = fx.cmd(['end', 'gone'], { session: LOOSE, env, probe: { stat: refreshOn(2, effective) } });
+  const checked = fx.cmd(['release-mark', 'gone'], { session: LOOSE, env, probe: { stat: refreshOn(2, effective) } });
   assert.equal(checked.exitCode, 1, checked.out.join('\n'));
   assert.match(checked.err.join('\n'), /was not released: the driver mark \S+ is no longer the copy that was checked/u);
   assert.deepEqual(read(effective), refreshed, 'the refreshed mark is intact');
@@ -358,7 +384,7 @@ test('end never overwrites a driver mark refreshed while the release asks for th
   const same = { ...mark, at: 3 };
   put(effective, mark);
   put(later, mark);
-  const other = fx.cmd(['end', 'gone'], { session: LOOSE, env, probe: { stat: refreshOn(2, later, same) } });
+  const other = fx.cmd(['release-mark', 'gone'], { session: LOOSE, env, probe: { stat: refreshOn(2, later, same) } });
   assert.equal(other.exitCode, 0, other.err.join('\n'));
   assert.equal(read(effective).released?.why.includes('gone'), true, 'the checked copy is released');
   assert.deepEqual(read(later), same, 'the later copy, refreshed for the same run during the probe, is intact');
@@ -382,7 +408,7 @@ test('end never overwrites a driver mark refreshed while the release asks for th
     throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' });
   });
   syncBuiltinESMExports();
-  const full = fx.cmd(['end', 'gone'], { session: LOOSE, env });
+  const full = fx.cmd(['release-mark', 'gone'], { session: LOOSE, env });
   restore();
   assert.equal(full.exitCode, 1, full.out.join('\n'));
   assert.match(full.err.join('\n'), /was not released: the driver mark \S+ could not be rewritten/u);
@@ -394,7 +420,7 @@ test('end never overwrites a driver mark refreshed while the release asks for th
   writeFileSync(taken, 'kept\n', { mode: 0o600 });
   t.mock.method(crypto, 'randomBytes', () => Buffer.alloc(6, 0xab));
   syncBuiltinESMExports();
-  const collided = fx.cmd(['end', 'gone'], { session: LOOSE, env });
+  const collided = fx.cmd(['release-mark', 'gone'], { session: LOOSE, env });
   restore();
   assert.equal(collided.exitCode, 1, collided.out.join('\n'));
   assert.match(collided.err.join('\n'), /was not released: the driver mark \S+ could not be rewritten/u);
@@ -402,15 +428,15 @@ test('end never overwrites a driver mark refreshed while the release asks for th
   assert.deepEqual(read(effective), mark, 'the mark is untouched');
 });
 
-test('end releases a marked run whose folder does not exist even when the checkout\'s config does not load', (t) => {
+test('release-mark releases a marked run whose folder does not exist even when the checkout\'s config does not load', (t) => {
   const fx = runFixture(t, { config: { tracker: { provider: 'linear' } } });
   markDriver(LOOSE, { run: 'gone', root: fx.dir, state: fx.state, env: fx.env });
   writeFileSync(path.join(fx.dir, '.aidrian', 'config.json'), '{ not json');
-  const ended = fx.cmd(['end', 'gone'], { session: LOOSE });
+  const ended = fx.cmd(['release-mark', 'gone'], { session: LOOSE });
   assert.equal(ended.exitCode, 0, ended.err.join('\n'));
-  assert.match(ended.out[0], /^end: the run's folder \S+gone does not exist; this session's driver mark for the run gone is released/u);
+  assert.match(ended.out[0], /^release-mark: the run's folder \S+gone does not exist; this session's driver mark for the run gone is released/u);
   assert.equal(readDriverMark(LOOSE, { env: fx.env, home: fx.home }).released, true);
-  // A ledger's end still loads the config, and refuses one that does not load.
+  // An end loads the config, and refuses one that does not load.
   assert.throws(() => fx.cmd(['end', 'launch']), (error) => error.code === CONFIG_ERROR);
   assert.equal(fx.rows().some((row) => row.event === 'end'), false, 'no end row');
 });

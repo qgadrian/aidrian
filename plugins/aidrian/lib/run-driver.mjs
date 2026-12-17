@@ -85,7 +85,7 @@ export function endedIn({ init, rows }) {
 // issue is done or parked still owes the Human's sign-offs. A mark it cannot read whole, a missing state folder, and a
 // ledger it cannot read hold the session, with `run`, `project`, `root`, or `state` null for what is unknown: a caller
 // authorizes nothing on such an answer. `home` is a test's, as in unattended-mark.mjs markFolders.
-// A mark `aidrian project end` released while its run's folder did not exist holds the session still: the release lifts
+// A mark `aidrian project release-mark` released while its run's folder did not exist holds the session still: the release lifts
 // the tracker hold alone (trackerReleased), so the runs folder and the continuation store stay guarded from it.
 export function runDriver(session, { env = process.env, home } = {}) {
   const mark = readDriverMark(session, { env, home });
@@ -203,33 +203,28 @@ export function markProblem(session, { env = process.env, home } = {}) {
   return null;
 }
 
-// The release `aidrian project end RUN` makes for `session` with no ledger, or null: { mark, copy, missing } when the
+// The release `aidrian project release-mark RUN` makes for `session` with no ledger: { mark, copy, missing } when the
 // session's own driver mark, the copy readDriverMarkCopy reads, names the run `run` and a state folder where the run's
-// folder does not exist (missingRunFolder). The command releases that copy (project-run-gate.mjs endMissingRun).
+// folder does not exist (missingRunFolder), or { problem } saying why nothing is released. The command releases that
+// copy (project-run-gate.mjs releaseMark); `end` names the command when it holds (endRun).
 export function missingRunRelease(session, run, { env = process.env, home, probe } = {}) {
   let read;
   try {
     read = readDriverMarkCopy(session, { env, ...(home ? { home } : {}) });
   } catch {
-    return null;
+    return { problem: 'this session\'s driver mark cannot be read' };
   }
   const { mark, copy } = read ?? {};
-  if (!mark || !copy || mark.run !== run || !mark.state) return null;
+  if (!mark || !copy) return { problem: 'this session holds no driver mark' };
+  if (mark.run !== run) return { problem: `this session's driver mark names the run ${mark.run ?? 'it cannot name'}, not ${run}` };
+  if (!mark.state) return { problem: 'this session\'s driver mark names no state folder' };
   const missing = missingRunFolder(mark.state, run, probe);
-  return missing ? { mark, copy, missing } : null;
+  if (!missing) return { problem: `the run's folder ${path.join(mark.state, RUNS, run)} is there or cannot be read, so its ledger decides who drives the run; the driver ends it with \`aidrian project end ${run}\`` };
+  return { mark, copy, missing };
 }
 
-// Whether `aidrian project end RUN`, run by `session`, takes the release of missingRunRelease: no unattended mark
-// refuses the session a driver's command (markProblem), and that release holds. The command asks exactly this
-// (project-run-gate.mjs endMissingRun), and the agent gate hook lets such an `end` run for a session the run's ledger,
-// or a readable run of the same name the call's project opens, does not name the driver (project-run-guard.mjs
-// projectCommandDenial): the release rewrites the session's own mark alone, and needs no ledger's authority.
-export function endReleasesMissing(session, run, options = {}) {
-  return markProblem(session, options) === null && missingRunRelease(session, run, options) !== null;
-}
-
-// Whether the driver mark of `session` was released by `aidrian project end` while its run's folder did not exist
-// (project-run-gate.mjs endRun), and that folder still does not exist (missingRunFolder): the tracker guard then lets the
+// Whether the driver mark of `session` was released by `aidrian project release-mark` while its run's folder did not exist
+// (project-run-gate.mjs releaseMark), and that folder still does not exist (missingRunFolder): the tracker guard then lets the
 // session write the tracker as one no driver mark names (project-report.mjs runWriter). Every other hold of a driver
 // stays (runDriver, drivesRun, driverHold): its ledger and continuation store come back with the folder, and the session
 // is trusted there again. Once the folder is there again, its ledger decides, as for any mark. `probe` is a test's.

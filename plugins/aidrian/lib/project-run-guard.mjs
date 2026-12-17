@@ -28,7 +28,7 @@ import { detectHost, opaqueShellCommand } from './hosts/index.mjs';
 import { findProject } from './project.mjs';
 import { activeRuns, attemptBranches, attendedProblem, ISSUE_KEY, issueBranch, readRun, RUN_ID, runPlace } from './project-run.mjs';
 import { aidrianArgs, walkCommands } from './shell-lex.mjs';
-import { driverAfter, droveRun, endedIn, runDriver } from './run-driver.mjs';
+import { driverAfter, droveRun, endedIn, endReleasesMissing, runDriver } from './run-driver.mjs';
 import { marksNaming, readUnattendedMark } from './unattended-mark.mjs';
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -588,6 +588,9 @@ export const SUBCOMMAND_RULES = Object.freeze(Object.keys(RULES));
 
 // Why the session of `input` may not run `aidrian project <sub>` with `rest`, from `folder`, under `rule`, or null.
 function authorize({ input, sub, rest, folder, home, rule }) {
+  // `end` for a run whose folder the session's own driver mark finds missing releases that mark alone, by the mark's
+  // own state folder, never the call's project: the command takes that path by the same reads (endReleasesMissing).
+  if (sub === 'end' && endReleasesMissing(input.session_id, rest.positionals[0], home ? { home } : {})) return null;
   const project = findProject(path.resolve(folder, rest.options.project ?? '.'));
   if (!project) return null;
   const { config } = loadConfig(project);

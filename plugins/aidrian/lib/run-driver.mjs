@@ -10,7 +10,7 @@ import { closeSync, constants, fstatSync, lstatSync, openSync, readlinkSync, rea
 import path from 'node:path';
 
 import { findProject } from './project.mjs';
-import { readDriverMark, RUN_TAG } from './unattended-mark.mjs';
+import { readDriverMark, readDriverMarkCopy, readUnattendedMark, RUN_TAG } from './unattended-mark.mjs';
 
 // The folder of a state folder that holds the runs, as project-run.mjs runsFolder names it.
 const RUNS = 'runs';
@@ -185,6 +185,47 @@ export function drivenRunStart(session, earlier, options = {}) {
   const rest = rows.slice(1).filter((row) => row !== null && typeof row === 'object');
   if (endedIn({ init, rows: rest }) || driverAfter(init, rest).session !== session) return false;
   return recordsStart(rest, mark.run, earlier);
+}
+
+// Why the session `session` may not act as a project run's driver, from its unattended mark, or null: a pending mark,
+// a mark that names an issue, or one that cannot be read.
+export function markProblem(session, { env = process.env, home } = {}) {
+  let mark;
+  try {
+    mark = readUnattendedMark(session, { env, ...(home ? { home } : {}) });
+  } catch {
+    mark = { root: null };
+  }
+  if (!mark) return null;
+  if (mark.pending) return 'another session\'s gate is starting a session, and until the host lists its id this session cannot be told apart from it; run this again in a few minutes';
+  if (mark.root === null) return 'this session\'s unattended mark cannot be read, so whether it works an issue of a project run cannot be told';
+  if (mark.issue !== undefined) return `this session works the issue ${mark.issue ?? 'its mark names'} of a project run, and an issue's session starts no other; only the run's driver does`;
+  return null;
+}
+
+// The release `aidrian project end RUN` makes for `session` with no ledger, or null: { mark, copy, missing } when the
+// session's own driver mark, the copy readDriverMarkCopy reads, names the run `run` and a state folder where the run's
+// folder does not exist (missingRunFolder). The command releases that copy (project-run-gate.mjs endMissingRun).
+export function missingRunRelease(session, run, { env = process.env, home, probe } = {}) {
+  let read;
+  try {
+    read = readDriverMarkCopy(session, { env, ...(home ? { home } : {}) });
+  } catch {
+    return null;
+  }
+  const { mark, copy } = read ?? {};
+  if (!mark || !copy || mark.run !== run || !mark.state) return null;
+  const missing = missingRunFolder(mark.state, run, probe);
+  return missing ? { mark, copy, missing } : null;
+}
+
+// Whether `aidrian project end RUN`, run by `session`, takes the release of missingRunRelease: no unattended mark
+// refuses the session a driver's command (markProblem), and that release holds. The command asks exactly this
+// (project-run-gate.mjs endMissingRun), and the agent gate hook lets such an `end` run for a session the run's ledger,
+// or a readable run of the same name the call's project opens, does not name the driver (project-run-guard.mjs
+// projectCommandDenial): the release rewrites the session's own mark alone, and needs no ledger's authority.
+export function endReleasesMissing(session, run, options = {}) {
+  return markProblem(session, options) === null && missingRunRelease(session, run, options) !== null;
 }
 
 // Whether the driver mark of `session` was released by `aidrian project end` while its run's folder did not exist

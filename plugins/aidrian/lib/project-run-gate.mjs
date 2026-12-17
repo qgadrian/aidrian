@@ -101,9 +101,9 @@ import { setupPointer } from './project-setup-doc.mjs';
 import { treeLines, treeOf, TREE_STATUSES } from './project-tree.mjs';
 import { pushPreflight } from './push-preflight.mjs';
 import { signoffFolder, signoffFolders, storePathProblem } from './review/signoff-store.mjs';
-import { missingRunFolder, missingWhy, recordsStart } from './run-driver.mjs';
+import { markProblem, missingRunFolder, missingRunRelease, missingWhy, recordsStart } from './run-driver.mjs';
 import { safely, startHeld } from './session-start-gate.mjs';
-import { markDriver, markUnattended, PENDING_AGE, readBeacon, readDriverMark, readDriverMarkCopy, readUnattendedMark, releaseDriverMark } from './unattended-mark.mjs';
+import { markDriver, markUnattended, PENDING_AGE, readBeacon, readDriverMark, readUnattendedMark, releaseDriverMark } from './unattended-mark.mjs';
 
 export { cleanText, ISSUE_ATTEMPTS, RESULT_CAP, validateResult };
 export { DECISION_CLASSES, RESULT_STATUSES } from './project-result.mjs';
@@ -143,22 +143,6 @@ function openRun(project, config, run, { env, home }) {
   const found = readRun(place.state, run);
   if (found.problem) return { problem: found.problem };
   return { state: place.state, found, store: runStore(project, config, place.state) };
-}
-
-// Why the session `session` may not act as a project run's driver, from its unattended mark, or null: a pending mark,
-// a mark that names an issue, or one that cannot be read.
-function markProblem(session, { env, home }) {
-  let mark;
-  try {
-    mark = readUnattendedMark(session, { env, ...(home ? { home } : {}) });
-  } catch {
-    mark = { root: null };
-  }
-  if (!mark) return null;
-  if (mark.pending) return 'another session\'s gate is starting a session, and until the host lists its id this session cannot be told apart from it; run this again in a few minutes';
-  if (mark.root === null) return 'this session\'s unattended mark cannot be read, so whether it works an issue of a project run cannot be told';
-  if (mark.issue !== undefined) return `this session works the issue ${mark.issue ?? 'its mark names'} of a project run, and an issue's session starts no other; only the run's driver does`;
-  return null;
 }
 
 // The folders of the sign-off store (review/merge-trust.mjs signoffFolders) and of the recorded-decision store
@@ -1783,7 +1767,8 @@ export function endRun({ project, config, run, env = process.env, home, now = Da
 // endRun's case that ends nothing, asked with no project or config at all: the session's own mark and the state folder
 // it names are all it reads, so the command (project-run-cli.mjs) asks it before it loads the checkout's config, which
 // may not load. A session whose unattended mark refuses it the end is refused here, as endRun refuses it. An answer, or
-// null when the case does not hold and the run's own ledger decides.
+// null when the case does not hold and the run's own ledger decides. The agent gate hook lets the release run by the
+// same reads (run-driver.mjs endReleasesMissing).
 export function endMissingRun({ run, env = process.env, home, now = Date.now(), probe }) {
   const { session } = sessionIdentity(env);
   const marked = typeof session === 'string' && SESSION_ID.test(session) ? markProblem(session, { env, home }) : null;
@@ -1800,16 +1785,9 @@ export function endMissingRun({ run, env = process.env, home, now = Date.now(), 
 // not hold.
 function releaseMissing({ session, run, env, home, now, probe }) {
   if (typeof session !== 'string' || !SESSION_ID.test(session)) return null;
-  let read;
-  try {
-    read = readDriverMarkCopy(session, { env, ...(home ? { home } : {}) });
-  } catch {
-    return null;
-  }
-  const { mark, copy } = read ?? {};
-  if (!mark || !copy || mark.run !== run || !mark.state) return null;
-  const missing = missingRunFolder(mark.state, run, probe);
-  if (!missing) return null;
+  const found = missingRunRelease(session, run, { env, home, probe });
+  if (!found) return null;
+  const { mark, copy, missing } = found;
   const why = missingWhy(missing);
   // The release asks the folder again, at the write, for the copy it checked, the only one it rewrites.
   const released = releaseDriverMark(session, { mark, copy, why, missing: (state, each) => missingRunFolder(state, each, probe) !== null, now });

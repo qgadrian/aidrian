@@ -143,7 +143,7 @@ export async function prepareStep(s) {
   const base = mergeBase(root, baseTip, head);
   const cap = committed.github.maxReviewRounds;
   const policy = policyOf(committed.github);
-  const capped = opts.maxRounds === undefined ? null : roundCapProblem(opts.maxRounds, cap, env);
+  const capped = opts.maxRounds === undefined ? null : roundCapProblem(opts.maxRounds, cap, env, `aidrian pr review ${n}${opts.withBot ? ' --with-bot' : ''}`);
   if (capped) throw new Error(capped);
 
   // The config in force, and what in the change touches how the project is reviewed.

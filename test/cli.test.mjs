@@ -1890,6 +1890,7 @@ test('project is a command with its forms, and init refuses a session the host n
   assert.ok(lines.includes('  aidrian project handoff RUN BRIEF [--project DIR]'));
   assert.ok(lines.includes('  aidrian project resume RUN [--custody] [--project DIR]'));
   assert.ok(lines.includes('  aidrian project end RUN [--project DIR]'));
+  assert.ok(lines.includes('  aidrian project release-mark RUN'));
   assert.ok(lines.includes('  aidrian project report RUN [--json] [--project DIR]'));
   assert.ok(lines.includes('  aidrian project recorded RUN ISSUE [--project DIR]'));
   assert.ok(lines.includes('  aidrian project preflight [RUN] [--project DIR]'));
@@ -1901,7 +1902,7 @@ test('project is a command with its forms, and init refuses a session the host n
   writeFileSync(path.join(dir, 'other.json.input'), JSON.stringify({ issues: [runIssue('ENG-2')] }));
   const init = await run(['project', 'init', 'second', '--file', 'other.json.input'], dir);
   assert.deepEqual([init.status, init.stdout, init.stderr], [1, '', 'aidrian project init: this host tells the command no session id, so the run cannot record its driver; run init from the attended main session\n']);
-  for (const [args, problem] of [[['project'], 'project takes init, next, summary, start, wait, result, handoff, resume, end, report, recorded, preflight, stop-action, confine, or decision'], [['project', 'begin', 'launch'], 'project takes init, next, summary, start, wait, result, handoff, resume, end, report, recorded, preflight, stop-action, confine, or decision, not "begin"'], [['project', 'stop-action', 'launch'], 'project stop-action takes a run id and an issue key'], [['project', 'next'], 'project next takes one run id'], [['project', 'start', 'launch'], 'project start takes a run id and an issue key'], [['project', 'init', 'launch'], 'project init needs --file'], [['project', 'result', 'launch', 'ENG-1'], 'project result needs --file'], [['project', 'preflight', 'launch', 'extra'], 'project preflight takes at most one run id'], [['project', 'recorded', 'launch'], 'project recorded takes a run id and an issue key']]) {
+  for (const [args, problem] of [[['project'], 'project takes init, next, summary, start, wait, result, handoff, resume, end, release-mark, report, recorded, preflight, stop-action, confine, or decision'], [['project', 'begin', 'launch'], 'project takes init, next, summary, start, wait, result, handoff, resume, end, release-mark, report, recorded, preflight, stop-action, confine, or decision, not "begin"'], [['project', 'stop-action', 'launch'], 'project stop-action takes a run id and an issue key'], [['project', 'next'], 'project next takes one run id'], [['project', 'start', 'launch'], 'project start takes a run id and an issue key'], [['project', 'init', 'launch'], 'project init needs --file'], [['project', 'result', 'launch', 'ENG-1'], 'project result needs --file'], [['project', 'preflight', 'launch', 'extra'], 'project preflight takes at most one run id'], [['project', 'recorded', 'launch'], 'project recorded takes a run id and an issue key']]) {
     const misuse = await run(args, dir);
     assert.equal(misuse.status, 1, args.join(' '));
     assert.match(misuse.stderr, /^usage: aidrian project init RUN --file PATH \[--check\] \[--project DIR\]\n/u);

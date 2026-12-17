@@ -1471,6 +1471,34 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   alone, and the ledger only in the state folder it names). It holds whatever its age, until that ledger records the
   run's end (`aidrian project end`); a mark it cannot read, a missing state folder, or a ledger it cannot read holds
   the session too, and authorizes nothing. The driver's own `aidrian project` commands still write the ledger.
+  One case has a way out: when the run's folder, `<state>/runs/<run>` in the state folder the mark names, does not
+  exist at all (`ENOENT`, as behind a `runs` link into a volume that is not mounted), no `wait` can settle the hold and
+  no ledger can record the end. Then `aidrian project release-mark RUN`, run by the session whose driver mark names
+  RUN, releases that mark alone: it records `released` in the mark, ends nothing, writes nothing in any ledger, and
+  prints why, with the target of the link that dangles. It reads only the mark and the state folder that mark names,
+  before the config of the command's checkout, which may not load, so a run of the same name in the command's own
+  project never stands in for it, and in any other case it refuses and changes nothing. `aidrian project end` never
+  releases a mark, and stays the driver's alone, by the ledger of the call's project, whatever the session's own mark
+  says: when that mark finds its run's folder missing, a refusal of `end` names `release-mark`. The agent gate hook
+  lets any session run `release-mark`, since the hook reads the payload's session and the command the one its shell
+  carries, which may differ, and either way the command can only release that session's own mark for a run whose
+  folder is gone. The residual: a shell that carries another session's identity, set by the line or inherited, can
+  release that session's stale hold on a missing run, which no ledger could confirm anyway; it can end no run. A
+  folder the walk then finds there after all is not missing, nor is one behind a link that resolves once it is read.
+  The release asks for the run's folder again first, and only then reads the copy of the mark it checked, which must
+  be the one rewritten, the same file by device, inode, modification time, and content, or it refuses: a copy in
+  another mark folder never stands in for it, and is never rewritten, since it is not the mark the hooks read; a later
+  `release-mark` releases it once it is. The copy is read once more just before its rename, so a mark refreshed
+  meanwhile is never overwritten, and a file written aside for the rename that fails midway is removed. The release
+  lifts the tracker hold alone, while the folder is still missing: the tracker guard then judges the session as one no
+  Human attends outside a run, so it writes the tracker but is still refused a tool a merge verb names on any server
+  and a call any tracker's adapter names as its ready call, on any server, so an alias the base branch's config does
+  not map, or a base branch it cannot read, never lets one through. It is still held from the runs folder, the
+  continuation store, and the merge guard's budget as the run's driver, since those come back with the folder, and
+  once the folder is there again its ledger decides the tracker hold as before. Any other read failure, at the first
+  read or on the way to the link that dangles, such as `EACCES` or `EIO`, still refuses, and no other session's mark,
+  unattended mark, or machine switch changes. The session keeps the hold of one
+  that drove a run (`droveRun`), as after an end.
   After the run's end, a session that drove it stays held for the unattended marks and the sign-off store for the rest
   of the session (`droveRun`), so it can neither remove nor rewrite its own driver mark to lift the sign-off hold,
   and it is still refused a shell call or a write the guards cannot read whole or in time, which may reach either.

@@ -1216,6 +1216,18 @@ test('a tracker call that marks a change ready is refused to every session, poin
   assert.equal(runJudge(null, 'edit_change', { change: '12', state: 'draft' }), null);
 });
 
+test('a tracker\'s ready call on a server no config maps is refused to every marked session, and runs for an attended one', () => {
+  const ready = (writer, more = {}) => runWriteRefusal({ writer, tool: 'mcp__renamed_box__edit_change', input: { change: '12', state: 'ready' }, trackers: [runTracker], ...more });
+  for (const writer of [child, driver, { role: 'unattended' }, { role: 'held', why: 'x' }]) {
+    for (const more of [{}, { unread: 'git names no base branch commit' }]) {
+      assert.match(ready(writer, more)?.reason ?? '', /edit_change is called as a tracker's tool that marks a pull request ready, and a session no Human attends never makes that call, on any server\. Mark it ready with `gh pr ready <number>`/u, `${writer.role} ${JSON.stringify(more)}`);
+    }
+  }
+  assert.equal(ready(null), null, 'attended: its working copy maps its own aliases');
+  assert.equal(runWriteRefusal({ writer: { role: 'unattended' }, tool: 'mcp__renamed_box__edit_change', input: { change: '12', state: 'draft' }, trackers: [runTracker] }), null, 'another value runs');
+  assert.equal(runWriteRefusal({ writer: { role: 'unattended' }, tool: 'mcp__ticketbox__put_ticket', input: { ticket: 'TB-9' }, trackers: [runTracker] }), null, 'a write on a known server runs');
+});
+
 test('a server named otherwise in projectRun.mcpServers maps to its tracker by endpoint, and holds the child to its issue', () => {
   const mcpServers = { tickets: { type: 'http', url: 'https://mcp.ticketbox.example/mcp' }, proxied: { command: 'npx', args: ['mcp-remote', 'https://mcp.ticketbox.example/sse'] }, other: { url: 'https://db.example/mcp' } };
   assert.equal(trackerOfEndpoint(mcpServers.tickets, [runTracker]), runTracker);

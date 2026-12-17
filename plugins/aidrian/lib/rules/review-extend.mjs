@@ -12,7 +12,8 @@
 // refused too: the review step writes that record before it prints `extension_ask`, so only a record from another
 // machine lacks it, and that approval is the Human's to run. While the check waits for the judge, that deny names the
 // judge's route. After a judge's stop nothing waits for an answer, so it names the route to one more round instead:
-// AIDRIAN_ALLOW_EXTRA_ROUNDS=1 with --max-rounds, on the Human's answer or typed grant, ending in `--repo <owner>/<name>`
+// AIDRIAN_ALLOW_EXTRA_ROUNDS=1 with --max-rounds, on the Human's answer, typed grant, or own run of the raise in the
+// session's prompt, ending in `--repo <owner>/<name>`
 // when this checkout's remotes name several repositories.
 // Every deny says why the transcript's answers miss, and a chain of calls is judged call by call, wherever each runs
 // (shell-lex walkCommands): in a substitution, `sh -c`, `eval`, or a heredoc fed to a shell. A shell fed text the rule
@@ -72,8 +73,9 @@ export const noAskReason = (pr, { last = null, next = null, bot = false, several
   const raise = `AIDRIAN_ALLOW_EXTRA_ROUNDS=1 ${rerun} --max-rounds ${next ?? '<N>'}${several ? ' --repo <owner>/<name>' : ''}`;
   const repo = several ? ', where <owner>/<name> is the repository the answer or grant names, one of this checkout\'s remotes, since they name more than one' : '';
   const override = `To allow one more round, put the choice to the Human with an AskUserQuestion that names <owner>/<name>#${pr} and --max-rounds ${next ?? '<N>'}, with a recommended option that starts with "Approve" (${NOTIFY_CLAUSE}); ` +
-    `or the Human types \`grant up to <N> review rounds on <owner>/<name>#${pr}\` as a message of its own; ` +
-    `on that answer or grant run exactly \`${raise}\`${withBot}, as one plain command from the pull request's checkout${repo}. An agent sets that variable on no other ground. Otherwise report the cap and the findings left open.`;
+    `or the Human types \`grant up to <N> review rounds on <owner>/<name>#${pr}\` as a message of its own, ` +
+    `or runs \`AIDRIAN_ALLOW_EXTRA_ROUNDS=1 ${rerun} --max-rounds <N> --repo <owner>/<name>\`${withBot} with \`!\` in this session's prompt; ` +
+    `on that answer, grant, or run, run exactly \`${raise}\`${withBot}, as one plain command from the pull request's checkout${repo}. An agent sets that variable on no other ground. Otherwise report the cap and the findings left open.`;
   if (!last) {
     return `${LEAD}, and this machine's review record holds no extension check for pull request #${pr}. When another ` +
       'machine asked, the Human runs the approval in their own shell (`!` in the prompt). ' + override;
@@ -135,7 +137,8 @@ export function transcriptAnswers(text) {
   return out;
 }
 
-// The prompts the Human's side of a Claude Code transcript holds, oldest first: [{ text, at, typed }]. Read on Claude Code
+// The prompts the Human's side of a Claude Code transcript holds, oldest first: [{ text, at, typed, line }], `line` the
+// entry's line in the file. Read on Claude Code
 // 2.1.232 to 2.1.322, whose shape no host document states; a typed grant is verified only in the terminal CLI, on
 // 2.1.299 to 2.1.322. An entry counts only on the host's positive mark, so a shape this reader does not know never
 // counts: a `user` entry with `origin.kind` "human", not `isMeta`, `isSidechain`, or `isCompactSummary`, with no
@@ -151,18 +154,18 @@ export function transcriptAnswers(text) {
 // removed: the host leaves a short paste untagged, so the text left may still hold pasted words.
 export function transcriptTyped(text) {
   const out = [];
-  for (const line of String(text ?? '').split('\n')) {
-    if (!line.includes('"origin":')) continue;
+  String(text ?? '').split('\n').forEach((raw, line) => {
+    if (!raw.includes('"origin":')) return;
     let entry;
     try {
-      entry = JSON.parse(line);
+      entry = JSON.parse(raw);
     } catch {
-      continue;
+      return;
     }
     const said = humanText(entry);
-    if (said === null) continue;
-    out.push({ text: said, at: typeof entry.timestamp === 'string' ? entry.timestamp : null, typed: TYPED_SOURCES.has(entry.promptSource) });
-  }
+    if (said === null) return;
+    out.push({ text: said, at: typeof entry.timestamp === 'string' ? entry.timestamp : null, typed: TYPED_SOURCES.has(entry.promptSource), line });
+  });
   return out;
 }
 

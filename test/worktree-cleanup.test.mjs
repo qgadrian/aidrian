@@ -362,6 +362,35 @@ test('a forced removal still keeps a worktree whose teardown added an untracked 
   assert.equal(git(repo, 'branch', '--list', '--format=%(refname:short)', 'feat/dirty'), 'feat/dirty', 'the branch stays');
 });
 
+test('a file a teardown adds inside a folder git already listed whole keeps the worktree, even with --force', async (t) => {
+  const { repo, git, dirs, heads } = fixture(t);
+  writeFileSync(path.join(repo, '.aidrian/config.json'), JSON.stringify({ version: 1, git: { worktrees: { teardown: 'make stop' } } }));
+  writeFileSync(path.join(repo, '.git/info/exclude'), 'cache/\nnode_modules/\n');
+  // Before the teardown git lists `?? exports/` and `!! cache/` whole, and after it too.
+  for (const file of ['exports/old.csv', 'cache/old.bin']) {
+    mkdirSync(path.dirname(path.join(dirs.dirty, file)), { recursive: true });
+    writeFileSync(path.join(dirs.dirty, file), 'old\n');
+  }
+  const stopped = { exit: 0, timed_out: false, output: '' };
+  const run = (file) => executeCleanup({ only: dirs.dirty, decisions: { [dirs.dirty]: 'delete' }, force: true }, {
+    cwd: repo, heads, now: LATER, teardown: (command, dir) => {
+      mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+      writeFileSync(path.join(dir, file), 'new\n');
+      return stopped;
+    },
+  });
+  // `build/` is a disposable folder, but its exemption covers only git-ignored files, and this one is untracked.
+  for (const file of ['exports/new.csv', 'cache/new.bin', 'build/out.txt']) {
+    const result = await run(file);
+    assert.deepEqual([result.removed, result.refused], [[], [{ path: dirs.dirty, reason: `changed while its teardown ran: files appeared: ${file}; kept with its branch, run cleanup again`, teardown: stopped }]], file);
+    assert.equal(existsSync(path.join(dirs.dirty, file)), true, `${file} stays`);
+  }
+  assert.equal(git(repo, 'branch', '--list', '--format=%(refname:short)', 'feat/dirty'), 'feat/dirty', 'the branch stays');
+  // A git-ignored file inside a disposable folder is the one exemption: the worktree goes.
+  const result = await run('node_modules/pkg/index.js');
+  assert.deepEqual([result.refused, result.removed.map((row) => row.path)], [[], [dirs.dirty]]);
+});
+
 test('a teardown that throws as it starts fails its own row, and the cleanup goes on to the next', async (t) => {
   const { repo, dirs, heads } = fixture(t);
   writeFileSync(path.join(repo, '.aidrian/config.json'), JSON.stringify({ version: 1, git: { worktrees: { teardown: 'make stop' } } }));
@@ -402,16 +431,19 @@ test('a timed-out teardown is killed with its whole process group, its foregroun
 });
 
 // A stand-in for child_process.spawn: a child with pid 4242 that prints `stdout` and closes with `code`; with `code`
-// undefined it never ends. `error` makes it fail to start, as a missing folder does.
-function fakeSpawn(seen, { stdout = '', code, error } = {}) {
+// undefined it never ends. `error` makes it fail to start, as a missing folder does. `escaped` makes the shell exit with
+// `code` while a process it left behind holds both pipes open, so `close` never comes; `children` collects each child.
+function fakeSpawn(seen, { stdout = '', code, error, escaped = false, children = [] } = {}) {
   return (command, args, options) => {
     const child = new EventEmitter();
     Object.assign(child, { pid: 4242, stdout: new PassThrough(), stderr: new PassThrough() });
     seen.push([command, args, options.cwd, options.detached]);
+    children.push(child);
     setImmediate(() => {
       if (error) return child.emit('error', error);
       child.stdout.write(stdout);
       if (code === undefined) return;
+      if (escaped) return child.emit('exit', code, null);
       Promise.all([once(child.stdout, 'end'), once(child.stderr, 'end')]).then(() => child.emit('close', code, null));
       child.stdout.end();
       child.stderr.end();
@@ -438,6 +470,20 @@ test('runTeardown runs the command with sh in its own process group, kills the g
   const nul = await runTeardown('make\u0000stop', tmpdir());
   assert.deepEqual([nul.exit, nul.timed_out], [null, false]);
   assert.match(nul.output, /null bytes/u);
+});
+
+test('a teardown whose shell exits while an escaped process holds its pipes reports that exit, not a timeout', async () => {
+  const seen = [];
+  const kills = [];
+  const children = [];
+  const started = Date.now();
+  const result = await runTeardown('make stop', '/w/a', { timeoutMs: 5000, spawn: fakeSpawn(seen, { stdout: 'handed off\n', code: 0, escaped: true, children }), kill: (pid, signal) => kills.push([pid, signal]) });
+  assert.deepEqual(result, { exit: 0, timed_out: false, output: 'handed off' });
+  assert.ok(Date.now() - started < 2000, `returned after ${Date.now() - started} ms, not at the timeout`);
+  assert.deepEqual(kills, [], 'a shell that exited on its own is not killed');
+  assert.deepEqual([children[0].stdout.destroyed, children[0].stderr.destroyed], [true, true], 'the result no longer waits on the pipes');
+  const failed = await runTeardown('make stop', '/w/a', { timeoutMs: 5000, spawn: fakeSpawn(seen, { code: 4, escaped: true }), kill: () => {} });
+  assert.deepEqual([failed.exit, failed.timed_out], [4, false]);
 });
 
 test('a commit or a change that lands after the rows were sorted keeps the worktree and its branch', async (t) => {

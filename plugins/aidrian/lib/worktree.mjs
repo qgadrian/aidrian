@@ -32,6 +32,8 @@ const OUTPUT_TAIL_LINES = 20;
 export const TEARDOWN_TIMEOUT_MS = 60_000;
 // How much of a teardown's output is held while it runs; a result reports only the last lines of it.
 const TEARDOWN_OUTPUT_KEPT = 64 * 1024;
+// How long a teardown's output may still arrive after its shell exited, before its result stops waiting for it.
+const TEARDOWN_DRAIN_MS = 100;
 const GH_PR_LIMIT = 400;
 // A confirm reason names at most this many ignored files; the row's `ignored` lists them all.
 const IGNORED_SHOWN = 10;
@@ -107,15 +109,19 @@ const tail = (text) => text.trim().split('\n').slice(-OUTPUT_TAIL_LINES).join('\
 // `sh -c` with the caller's environment, but as the leader of its own process group. After `timeoutMs` it kills that whole
 // group with SIGKILL, which no process in it can trap or ignore, so the shell, the command it waits on, and any child it
 // sent to the background all stop, and cleanup always goes on. Only a process that left the group, as `setsid` does,
-// outlives the kill. Resolves { exit, timed_out, output }: `exit` is null when the command did not end on its own or never
-// started, `output` the end of its stdout and stderr, and of the error that kept it from starting. It never rejects.
+// outlives the kill, and once the shell exits its result waits at most TEARDOWN_DRAIN_MS more for output, so such a
+// process, holding the pipes open, never turns a shell's exit into a timeout. Resolves { exit, timed_out, output }: `exit`
+// is the shell's exit status, null when the command did not end on its own or never started, `output` the end of its
+// stdout and stderr, and of the error that kept it from starting. It never rejects.
 export function runTeardown(command, dir, { timeoutMs = TEARDOWN_TIMEOUT_MS, spawn: start = spawn, kill = process.kill } = {}) {
   return new Promise((resolve) => {
     let output = '';
     let timedOut = false;
     let timer = null;
+    let drain = null;
     const done = (exit, error) => {
       clearTimeout(timer);
+      clearTimeout(drain);
       resolve({ exit, timed_out: timedOut, output: tail(`${output}${error ? error.message : ''}`) });
     };
     let child;
@@ -134,6 +140,16 @@ export function runTeardown(command, dir, { timeoutMs = TEARDOWN_TIMEOUT_MS, spa
     }
     child.on('error', (error) => done(null, error));
     child.on('close', (exit) => done(exit));
+    // `close` waits for both pipes too. A process the teardown handed work to that left the group may hold them open
+    // after the shell exited, so once the shell exits, its status stands, and the pipes get only a moment to drain.
+    child.on('exit', (exit) => {
+      clearTimeout(timer);
+      drain = setTimeout(() => {
+        child.stdout.destroy();
+        child.stderr.destroy();
+        done(exit);
+      }, TEARDOWN_DRAIN_MS);
+    });
     timer = setTimeout(() => {
       timedOut = true;
       try {
@@ -400,20 +416,45 @@ function classify(worktree, ctx, merged, minAgeSec, now) {
   return { bucket: exact && changes === 0 && !ignored.length && age !== null ? 'auto' : 'confirm', ...row };
 }
 
-// A worktree's files as git status sees them: { changes, untracked, ignored, disposable }. `changes` counts tracked and
-// untracked changes, null when git status fails; `untracked` lists the untracked paths outside those folders. The git-ignored files and folders, which `git worktree remove` deletes too, split
+// A worktree's files as git status sees them: { changes, ignored, disposable }. `changes` counts tracked and untracked
+// changes, null when git status fails. The git-ignored files and folders, which `git worktree remove` deletes too, split
 // in two: `disposable` lists those inside a folder named in `folders` (config.json `git.worktrees.disposable`), at any
 // depth, as `packages/a/node_modules/` is; `ignored` lists the rest. `--ignored=matching` lists what an ignore pattern
 // matches, so a folder that holds only ignored files is not listed whole, as `packages/` would be.
 function treeState(dir, folders) {
   const status = git(dir, ['status', '--porcelain', '--ignored=matching']);
-  if (status.status !== 0) return { changes: null, untracked: [], ignored: [], disposable: [] };
+  if (status.status !== 0) return { changes: null, ignored: [], disposable: [] };
   const lines = status.stdout.split('\n').filter(Boolean);
   const all = lines.filter((line) => line.startsWith('!! ')).map((line) => line.slice(3));
   // A folder is every part of the path but the last, and the last too when git lists a folder (`node_modules/`).
   const inDisposable = (entry) => entry.split('/').slice(0, -1).some((part) => folders.includes(part));
-  const untracked = lines.filter((line) => line.startsWith('?? ')).map((line) => line.slice(3)).filter((entry) => !inDisposable(entry));
-  return { changes: lines.length - all.length, untracked, ignored: all.filter((entry) => !inDisposable(entry)), disposable: all.filter(inDisposable) };
+  return { changes: lines.length - all.length, ignored: all.filter((entry) => !inDisposable(entry)), disposable: all.filter(inDisposable) };
+}
+
+// Every untracked file in `dir`, and every git-ignored file outside the `folders` (config.json `git.worktrees.disposable`),
+// one path each, or null when git status fails: what a teardown must not add. Unlike treeState, which may list a whole
+// folder as `?? exports/` or `!! cache/`, it lists each file in it, so a file added inside a folder git already listed
+// is still new. The disposable exemption covers only git-ignored files, as for classify: an untracked file in `build/`
+// counts. Those folders are left out by pathspec, so git lists none of the files in a large `node_modules/`.
+function filesIn(dir, folders) {
+  const glob = (folder) => `:(exclude,glob)**/${folder.replace(/[*?[\\]/gu, '\\$&')}/**`;
+  const untracked = git(dir, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignored=no']);
+  const ignored = git(dir, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignored=traditional', '--', '.', ...folders.map(glob)]);
+  if (untracked.status !== 0 || ignored.status !== 0) return null;
+  return [...entries(untracked.stdout, '??'), ...entries(ignored.stdout, '!!')];
+}
+
+// The paths of `git status --porcelain=v1 -z` output whose status is `code`. A rename or copy entry carries its old
+// path as one more field, which is skipped.
+function entries(stdout, code) {
+  const fields = stdout.split('\0');
+  const out = [];
+  for (let index = 0; index < fields.length; index += 1) {
+    const field = fields[index];
+    if (field.slice(0, 2) === code) out.push(field.slice(3));
+    if (/^[RC]|^.[RC]/u.test(field)) index += 1;
+  }
+  return out;
 }
 
 // How many commits reachable from `head` no local branch, remote branch, or tag holds; null when git cannot say.
@@ -499,10 +540,10 @@ export async function executeCleanup({ minAgeSec = DAY_SEC, only = null, force =
   const remove = async (row, forced) => {
     const changed = changedSinceInspected(row, forced, plan.disposable);
     if (changed) return out.refused.push({ path: row.path, reason: `changed after it was inspected: ${changed}; kept with its branch, run cleanup again` });
-    const before = plan.teardown ? treeState(row.path, plan.disposable) : null;
+    const before = plan.teardown ? filesIn(row.path, plan.disposable) : null;
     const { torn, problem } = await tearDown(plan.teardown, row.path, teardown);
     if (problem && !force) return out.refused.push({ path: row.path, reason: `its teardown ${problem}; kept with its branch. Fix what stops it, or remove with --force`, ...torn });
-    const changedByTeardown = before ? changedSinceInspected(row, forced, plan.disposable) ?? filesAdded(before, treeState(row.path, plan.disposable)) : null;
+    const changedByTeardown = before ? changedSinceInspected(row, forced, plan.disposable) ?? filesAdded(before, filesIn(row.path, plan.disposable)) : null;
     if (changedByTeardown) return out.refused.push({ path: row.path, reason: `changed while its teardown ran: ${changedByTeardown}; kept with its branch, run cleanup again`, ...torn });
     const removed = git(main, ['worktree', 'remove', ...(forced ? ['--force'] : []), row.path]);
     if (removed.status !== 0) return out.failed.push({ path: row.path, error: failure(removed), ...torn });
@@ -546,13 +587,13 @@ function changedSinceInspected(row, forced, disposable) {
   return added.length ? `git-ignored files appeared: ${added.slice(0, IGNORED_SHOWN).join(', ')}` : null;
 }
 
-// The untracked and git-ignored paths outside the `disposable` folders that `after` lists and `before` did not, both
-// treeState results, or null. A forced removal was decided on the worktree as inspected, so a file a teardown wrote, such
-// as a `.env` or an export, is never deleted with it. A git status that failed either time counts as a change.
+// The files that `after` lists and `before` did not, both filesIn results, or null. A forced removal was decided on the
+// worktree as inspected, so a file a teardown wrote, such as a `.env` or an export, is never deleted with it, even in a
+// folder that already held files. A git status that failed either time counts as a change.
 function filesAdded(before, after) {
-  if (before.changes === null || after.changes === null) return 'git status failed';
-  const known = new Set([...before.untracked, ...before.ignored]);
-  const added = [...after.untracked, ...after.ignored].filter((file) => !known.has(file));
+  if (before === null || after === null) return 'git status failed';
+  const known = new Set(before);
+  const added = after.filter((file) => !known.has(file));
   return added.length ? `files appeared: ${added.slice(0, IGNORED_SHOWN).join(', ')}` : null;
 }
 

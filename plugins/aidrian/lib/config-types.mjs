@@ -42,6 +42,8 @@ const hasOnly = (value, keys) => isObject(value) && Object.keys(value).every((ke
 export const TYPES = {
   text: [isText, 'a non-empty string'],
   textOrNull: [(value) => value === null || isText(value), 'a non-empty string or null'],
+  // One shell command, as `sh -c` runs it (lib/worktree.mjs): no process takes an argument with a NUL in it, which JSON can hold as \u0000.
+  commandOrNull: [(value) => value === null || (isText(value) && !value.includes('\0')), 'one shell command with no NUL character, or null'],
   texts: [isTexts, 'a list of non-empty strings'],
   // Path globs as review globs take them (review/plan.mjs pathPattern), checked by review/config.mjs pathsProblem, which
   // also refuses an empty `re:`, since it would match every path.

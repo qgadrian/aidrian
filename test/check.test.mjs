@@ -301,6 +301,36 @@ test('check finds OpenCode set up by the config file OPENCODE_CONFIG names', asy
   assert.doesNotMatch((await checked({ OPENCODE_CONFIG: 'team.jsonc' })).stderr, UNGUARDED, 'a relative OPENCODE_CONFIG names no file');
 });
 
+// Both TypeScript language servers enabled for Claude Code: only the first registered runs for .ts files, so the capped one
+// may never run, and the check names the setting that turns the official one off.
+const TWO_SERVERS = /^warning: Claude Code has both typescript-lsp@claude-plugins-official and aidrian-typescript-lsp@aidrian-harness enabled, and only the first registered server runs for \.ts and \.js files, so the memory-capped TypeScript server may never run: set "typescript-lsp@claude-plugins-official": false in the enabledPlugins of (\S+) \(docs\/providers\/claude-code\.md#typescript-language-server\)$/mu;
+test('check warns when the official and the capped TypeScript language servers are both enabled, and names the file to change', async (t) => {
+  const dir = exampleRepo(t);
+  writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1 }));
+  const home = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-check-claude-')));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const user = path.join(home, 'settings.json');
+  const project = path.join(dir, '.claude/settings.json');
+  const local = path.join(dir, '.claude/settings.local.json');
+  mkdirSync(path.join(dir, '.claude'));
+  const plugins = (file, enabledPlugins) => writeFileSync(file, JSON.stringify({ enabledPlugins }));
+  const checked = async () => {
+    const { status, stderr } = await cliCall(['check'], { cwd: dir, env: { ...process.env, XDG_STATE_HOME: XDG, CLAUDE_CONFIG_DIR: home } });
+    assert.equal(status, 0, stderr);
+    return stderr.match(TWO_SERVERS)?.[1] ?? null;
+  };
+  plugins(user, { 'typescript-lsp@claude-plugins-official': true });
+  assert.equal(await checked(), null, 'the official server alone');
+  plugins(project, { 'aidrian-typescript-lsp@aidrian-harness': true });
+  assert.equal(await checked(), user, 'the user enables the official one, the project the capped one');
+  plugins(project, { 'aidrian-typescript-lsp@aidrian-harness': true, 'typescript-lsp@claude-plugins-official': false });
+  assert.equal(await checked(), null, 'the project turns the official one off over the user');
+  plugins(local, { 'typescript-lsp@claude-plugins-official': true });
+  assert.equal(await checked(), local, 'the local file wins over the project and is the one to change');
+  writeFileSync(local, '{ not json');
+  assert.equal(await checked(), null, 'a file that cannot be read enables nothing');
+});
+
 test('state prints the state folder, with or without a project folder', async (t) => {
   const dir = exampleRepo(t);
   // As a process, so the state command stays tested through bin/aidrian's own entry.

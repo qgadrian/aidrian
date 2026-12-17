@@ -67,6 +67,13 @@ pull requests, a pane, and notifications. It needs the `aidrian` plugin:
 claude plugin install aidrian-mod@aidrian-harness
 ```
 
+Optional: the [TypeScript language server](docs/providers/claude-code.md#typescript-language-server), the official
+one with tsserver's memory capped at 3 GB. Turn `typescript-lsp@claude-plugins-official` off when you install it:
+
+```sh
+claude plugin install aidrian-typescript-lsp@aidrian-harness
+```
+
 ### Codex
 
 Run these in a terminal:

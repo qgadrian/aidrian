@@ -1,0 +1,37 @@
+{
+  "name": "aidrian-typescript-lsp",
+  "version": "0.1.0",
+  "description": "Optional TypeScript and JavaScript language server with tsserver capped at 3 GB, to replace the official typescript-lsp. Needs typescript-language-server.",
+  "author": {
+    "name": "aidrian"
+  },
+  "homepage": "https://github.com/qgadrian/aidrian",
+  "repository": "https://github.com/qgadrian/aidrian",
+  "license": "Apache-2.0",
+  "lspServers": {
+    "typescript": {
+      "command": "typescript-language-server",
+      "args": [
+        "--stdio"
+      ],
+      "extensionToLanguage": {
+        ".ts": "typescript",
+        ".tsx": "typescriptreact",
+        ".js": "javascript",
+        ".jsx": "javascriptreact",
+        ".mts": "typescript",
+        ".cts": "typescript",
+        ".mjs": "javascript",
+        ".cjs": "javascript"
+      },
+      "initializationOptions": {
+        "maxTsServerMemory": 3072,
+        "tsserver": {
+          "useSyntaxServer": "never"
+        }
+      },
+      "restartOnCrash": true,
+      "maxRestarts": 10
+    }
+  }
+}

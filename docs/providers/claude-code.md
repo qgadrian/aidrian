@@ -1407,36 +1407,40 @@ Verified: the manifest by `claude plugin validate` on Claude Code 2.1.351, and t
 stop on an abort from typescript-language-server's source, 4.2.0 and the 6.0.1 changelog. A tsserver at the cap and
 its restart have not been seen live.
 
-Install it, then turn the official plugin off, in the project's `.claude/settings.json` or for every project in
-`~/.claude/settings.json`:
+Install it in three steps:
 
-```sh
-npm install -g typescript-language-server@latest typescript
-claude plugin install aidrian-typescript-lsp@aidrian-harness
-```
+1. Install the server it runs. typescript-language-server 6.x requires Node.js 22.22.2 or newer
+   ([its 6.0.0 changelog](https://github.com/typescript-language-server/typescript-language-server/blob/master/CHANGELOG.md#600-2026-08-20)),
+   and 6.0.1 or later restarts cleanly after tsserver reaches the cap:
 
-```json
-{ "enabledPlugins": { "typescript-lsp@claude-plugins-official": false } }
-```
+   ```sh
+   npm install -g typescript-language-server@latest typescript
+   ```
 
-A marketplace plugin with no entry at any scope stays off, and installing one writes its entry
-([Claude Code](https://code.claude.com/docs/en/settings-reference#enabledplugins)), so removing the official plugin's
-`true` turns it off as well; a `false` also holds over a lower-ranked file that turns it on.
-A project's `.claude/settings.json` ranks above `~/.claude/settings.json`, so to turn off on one machine a plugin the
-project turns on, set it `false` in the project's `.claude/settings.local.json`.
-When two enabled servers claim one file extension, the first registered takes those files and the other is not used
-for them ([Claude Code](https://code.claude.com/docs/en/plugins/components#lsp-servers)), so with both on the capped
-one may never run. `aidrian check` warns when both are enabled, and names the file to set the official one `false` in;
-when the organization's [managed settings](#managed-settings) turn the official one on, it says so instead, since no
-local setting overrides them. It matches the two plugin ids exactly, and takes a plugin as enabled by its entry in the
-highest-ranked settings that name it: managed, then the project's local files, then its `.claude/settings.json`, then
-the user's. With no entry a plugin is off, whatever `plugins/installed_plugins.json` records.
-A settings file or managed source that cannot be read enables nothing.
-The paths it prints have their control characters escaped.
+2. Turn the official plugin off: remove its `enabledPlugins` entry, or set it `false`, in the project's
+   `.claude/settings.json` or for every project in `~/.claude/settings.json`.
+   A marketplace plugin with no entry at any scope stays off
+   ([Claude Code](https://code.claude.com/docs/en/settings-reference#enabledplugins)).
+   To turn off on one machine a plugin the project turns on, set it `false` in the project's `.claude/settings.local.json`.
+   When the organization's [managed settings](#managed-settings) turn it on, no local setting overrides them.
+
+   ```json
+   { "enabledPlugins": { "typescript-lsp@claude-plugins-official": false } }
+   ```
+
+3. Install the capped plugin:
+
+   ```sh
+   claude plugin install aidrian-typescript-lsp@aidrian-harness
+   ```
+
+Keep only one TypeScript server on: when two enabled servers claim one file extension, only the first registered
+serves those files ([Claude Code](https://code.claude.com/docs/en/plugins/components#lsp-servers)), so with both on
+the capped one may never run.
 
 When `typescript-language-server` is not on `PATH`, the server does not start and nothing else changes: the `/plugin`
 Errors tab shows `Executable not found in $PATH: "typescript-language-server"`, and Claude Code tries again the next
-time a session edits a TypeScript file. Install it with the line above.
+time a session edits a TypeScript file. Install it with the first step.
 
 It is a plugin of its own, not part of `aidrian`, because a plugin's language server runs outside the sandbox of a
 [project start](#project-start), and typescript-language-server runs the workspace's own

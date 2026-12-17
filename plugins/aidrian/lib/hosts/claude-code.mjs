@@ -15,7 +15,6 @@ import { attended, END_SIGNAL, hasClient, hostProcess, isWrappedHost, PROGRAM } 
 import modelPrices from './claude-code-prices.mjs';
 import { continuedIn, transcriptRoot } from './claude-code-continuation.mjs';
 import { transcriptLimit } from './claude-code-limit.mjs';
-import { lspWarnings } from './claude-code-lsp.mjs';
 import { resumeRefusal } from './claude-code-resume.mjs';
 import { accessProblem, cloneProblem, confineDomains, confineReads, forgetEnvFiles, limitContinueProblem, localBindingRisk, loopbackReach, nestedProtected, PLACEHOLDERS, PROTECTED_PATHS, sessionEnvFile, sessionNote, writeEnvFile } from './claude-code-sandbox.mjs';
 import { FOREGROUND, findTask, readTask } from './claude-code-tasks.mjs';
@@ -418,9 +417,6 @@ export default {
     waitCall: { seconds: FOREGROUND.wait, toolTimeout: FOREGROUND.toolTimeout },
     // The output of a background shell of the session a command runs in, and whether it ended, for `aidrian wait`.
     taskOutput: { taskTypes: ['shell'], find: findTask, read: readTask },
-    // What `aidrian check` warns of in the project at `root` (lib/check.mjs hostWarnings): both the official TypeScript
-    // language server and the memory-capped one enabled (hosts/claude-code-lsp.mjs).
-    checkWarnings: ({ root, env }) => lspWarnings({ root, env }),
     // Every MCP call reaches its hooks with no step by a person.
     trackerGuard: { verified: 'live', evidence: 'The PostToolUse payload of a real get_workspace call on Claude Code 2.1.318', unguardedRoutes: [] },
     // Whether auto mode would let a session push to the remote, from the user settings (lib/hosts/claude-code-push.mjs).

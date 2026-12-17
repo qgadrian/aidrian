@@ -6,7 +6,6 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { lspWarnings } from '../plugins/aidrian/lib/hosts/claude-code-lsp.mjs';
 import { isNativeOnly, isScreenFile } from '../plugins/aidrian/lib/screen-check.mjs';
 import { isIgnored } from '../plugins/aidrian/lib/git.mjs';
 import { cliCall } from './cli-call.mjs';
@@ -300,119 +299,6 @@ test('check finds OpenCode set up by the config file OPENCODE_CONFIG names', asy
   assert.doesNotMatch((await checked({})).stderr, UNGUARDED, 'with no OPENCODE_CONFIG');
   assert.match((await checked({ OPENCODE_CONFIG: file })).stderr, UNGUARDED, 'the file OPENCODE_CONFIG names');
   assert.doesNotMatch((await checked({ OPENCODE_CONFIG: 'team.jsonc' })).stderr, UNGUARDED, 'a relative OPENCODE_CONFIG names no file');
-});
-
-// Both TypeScript language servers enabled for Claude Code: only the first registered runs for .ts files, so the capped one
-// may never run, and the check names the setting that turns the official one off.
-const TWO_SERVERS = /^warning: Claude Code has both typescript-lsp@claude-plugins-official and aidrian-typescript-lsp@aidrian-harness enabled, and only the first registered server runs for \.ts and \.js files, so the memory-capped TypeScript server may never run: set "typescript-lsp@claude-plugins-official": false in the enabledPlugins of (\S+) \(docs\/providers\/claude-code\.md#typescript-language-server\)$/mu;
-test('check warns when the official and the capped TypeScript language servers are both enabled, and names the file to change', async (t) => {
-  const dir = exampleRepo(t);
-  writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1 }));
-  const home = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-check-claude-')));
-  t.after(() => rmSync(home, { recursive: true, force: true }));
-  const user = path.join(home, 'settings.json');
-  const project = path.join(dir, '.claude/settings.json');
-  const local = path.join(dir, '.claude/settings.local.json');
-  mkdirSync(path.join(dir, '.claude'));
-  const plugins = (file, enabledPlugins) => writeFileSync(file, JSON.stringify({ enabledPlugins }));
-  const checked = async () => {
-    const { status, stderr } = await cliCall(['check'], { cwd: dir, env: { ...process.env, XDG_STATE_HOME: XDG, CLAUDE_CONFIG_DIR: home } });
-    assert.equal(status, 0, stderr);
-    return stderr.match(TWO_SERVERS)?.[1] ?? null;
-  };
-  plugins(user, { 'typescript-lsp@claude-plugins-official': true });
-  assert.equal(await checked(), null, 'the official server alone');
-  plugins(project, { 'aidrian-typescript-lsp@aidrian-harness': true });
-  assert.equal(await checked(), user, 'the user enables the official one, the project the capped one');
-  plugins(project, { 'aidrian-typescript-lsp@aidrian-harness': true, 'typescript-lsp@claude-plugins-official': false });
-  assert.equal(await checked(), null, 'the project turns the official one off over the user');
-  plugins(local, { 'typescript-lsp@claude-plugins-official': true });
-  assert.equal(await checked(), local, 'the local file wins over the project and is the one to change');
-  writeFileSync(local, '{ not json');
-  assert.equal(await checked(), null, 'a file that cannot be read enables nothing');
-});
-
-// The two servers' state for `aidrian check` in a fresh example repository: a Claude config folder named `name` under a
-// temporary folder, and a call that returns the file the warning names, or null with no warning, plus the whole stderr.
-function lspCase(t, name = 'claude') {
-  const dir = exampleRepo(t);
-  writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1 }));
-  const top = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-check-claude-')));
-  t.after(() => rmSync(top, { recursive: true, force: true }));
-  const home = path.join(top, name);
-  mkdirSync(path.join(home, 'plugins'), { recursive: true });
-  mkdirSync(path.join(dir, '.claude'));
-  const files = { user: path.join(home, 'settings.json'), project: path.join(dir, '.claude/settings.json'), local: path.join(dir, '.claude/settings.local.json') };
-  const plugins = (file, enabledPlugins) => writeFileSync(files[file], JSON.stringify({ enabledPlugins }));
-  const installed = (records) => writeFileSync(path.join(home, 'plugins/installed_plugins.json'), JSON.stringify({ version: 2, plugins: records }));
-  const checked = async () => {
-    const { status, stderr } = await cliCall(['check'], { cwd: dir, env: { ...process.env, XDG_STATE_HOME: XDG, CLAUDE_CONFIG_DIR: home } });
-    assert.equal(status, 0, stderr);
-    return { named: stderr.match(TWO_SERVERS)?.[1] ?? null, stderr };
-  };
-  return { dir, home, files, plugins, installed, checked };
-}
-
-// A marketplace plugin with no enabledPlugins entry at any scope stays off: installing writes its entry, so an install
-// record left behind after the entry is removed enables nothing (code.claude.com/docs/en/settings-reference#enabledplugins).
-test('check takes a TypeScript language server with no setting as off, whatever its install record says', async (t) => {
-  const { dir, plugins, installed, checked } = lspCase(t);
-  const record = (scope, projectPath) => [{ scope, installPath: '/plugins/cache/x', version: '1.0.0', ...(projectPath ? { projectPath } : {}) }];
-  plugins('project', { 'aidrian-typescript-lsp@aidrian-harness': true });
-  installed({ 'typescript-lsp@claude-plugins-official': [...record('user'), ...record('local', dir)] });
-  assert.equal((await checked()).named, null, 'the official one installed, with no entry');
-  plugins('project', { 'typescript-lsp@claude-plugins-official': true });
-  installed({ 'aidrian-typescript-lsp@aidrian-harness': record('user') });
-  assert.equal((await checked()).named, null, 'the capped one installed, with no entry');
-});
-
-// Managed settings rank above the user's, the project's, and the local files, and a value they set is policy: the
-// warning names their file and says no local setting overrides it, instead of naming a file to edit.
-test('the TypeScript language server warning follows managed settings and says when policy sets the official one', (t) => {
-  const { dir, home, files, plugins } = lspCase(t);
-  const managed = { dir: path.join(home, 'managed'), plists: [] };
-  mkdirSync(path.join(managed.dir, 'managed-settings.d'), { recursive: true });
-  const policy = (name, enabledPlugins) => writeFileSync(path.join(managed.dir, name), JSON.stringify({ enabledPlugins }));
-  const warned = () => lspWarnings({ root: dir, env: { CLAUDE_CONFIG_DIR: home }, platform: 'linux', managed });
-  plugins('user', { 'typescript-lsp@claude-plugins-official': true });
-  plugins('project', { 'aidrian-typescript-lsp@aidrian-harness': true });
-  policy('managed-settings.json', { 'typescript-lsp@claude-plugins-official': false });
-  assert.deepEqual(warned(), [], 'policy turns the official one off over the user');
-  policy('managed-settings.json', { 'typescript-lsp@claude-plugins-official': true });
-  plugins('local', { 'typescript-lsp@claude-plugins-official': false });
-  const [forced] = warned();
-  assert.match(forced ?? '', /typescript-lsp@claude-plugins-official is set true by the organization's managed settings (\S+), which no local setting overrides/u);
-  assert.ok(forced.includes(path.join(managed.dir, 'managed-settings.json')), forced);
-  assert.doesNotMatch(forced, /set "typescript-lsp@claude-plugins-official": false in/u, 'no local edit to recommend');
-  policy('managed-settings.d/10-off.json', { 'typescript-lsp@claude-plugins-official': false });
-  assert.deepEqual(warned(), [], 'a later managed file wins over managed-settings.json');
-  rmSync(path.join(managed.dir, 'managed-settings.d/10-off.json'));
-  policy('managed-settings.json', { 'aidrian-typescript-lsp@aidrian-harness': true });
-  rmSync(files.local);
-  rmSync(files.project);
-  const [user] = warned();
-  assert.ok(user?.includes(`set "typescript-lsp@claude-plugins-official": false in the enabledPlugins of ${files.user}`), user);
-  policy('managed-settings.json', { 'aidrian-typescript-lsp@aidrian-harness': false });
-  assert.deepEqual(warned(), [], 'policy turns the capped one off');
-});
-
-// The check prints what settings files hold: only the two exact plugin ids count, and every value it shows has its
-// control characters escaped, so no settings file or folder name can write a line or a terminal sequence of its own.
-test('check matches the TypeScript language servers by their exact ids and escapes the paths it prints', async (t) => {
-  const forged = 'x\u001b[31m\nforged';
-  const { home, plugins, checked } = lspCase(t, forged);
-  plugins('project', {
-    'typescript-lsp@claude-plugins-official\u001b[2J\nwarning: forged': true,
-    'aidrian-typescript-lsp@aidrian-harness\nwarning: forged': true,
-  });
-  const ids = await checked();
-  assert.equal(ids.named, null, 'ids that only start as the two servers do');
-  assert.doesNotMatch(ids.stderr, /forged|\u001b/u);
-  plugins('user', { 'typescript-lsp@claude-plugins-official': true });
-  plugins('project', { 'aidrian-typescript-lsp@aidrian-harness': true });
-  const shown = await checked();
-  assert.equal(shown.named, path.join(home, 'settings.json').replace(forged, String.raw`x\u001b[31m\u000aforged`));
-  assert.doesNotMatch(shown.stderr, /\u001b|^forged/mu);
 });
 
 test('state prints the state folder, with or without a project folder', async (t) => {

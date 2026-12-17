@@ -11,7 +11,6 @@ import { decisionWarnings, escalateDocWarnings, lowerMode } from './decisions.mj
 import { isWithin, linksOutside, readJson } from './fs.mjs';
 import { checkoutRoots, isIgnored, runGit } from './git.mjs';
 import { checkBudgets, indexRows, loadKnowledge, tagWarnings } from './knowledge.mjs';
-import { HOSTS } from './hosts/index.mjs';
 import { findProject, noProjectMessage, projectAt, stateDir, worktreesDir } from './project.mjs';
 import { ROUTED_DOMAINS } from './quorum.mjs';
 import { insideCheckout } from './review/in-force.mjs';
@@ -88,11 +87,6 @@ function policyFilesWarnings({ github: { autoMerge } }) {
   return [`github.autoMerge.includePolicyFiles is on, ${counts}: a session may change and auto-merge a policy file such as config.json, the policy that reviews and merges its pull requests, and the next pull request runs under that change`];
 }
 
-// The warnings each host's adapter gives for the project at `root`, such as two language servers for one file type.
-function hostWarnings(root, hosts = HOSTS) {
-  return hosts.flatMap((host) => host.capabilities?.checkWarnings?.({ root, env: process.env }) ?? []);
-}
-
 export const commands = {
   check: {
     usage: '[--project DIR]',
@@ -116,7 +110,7 @@ export const commands = {
         const move = state && config.state.dir ? `in ${project.paths.config} set "state": { "dir": null } to move the state folder out of the repository, or while it stays ` : '';
         errors.push(`${line} is not git-ignored: ${move}add the line "${line}" to ${gitignore}, or run aidrian init`);
       }
-      warnings.push(...checkoutWarnings(project, config), ...hostWarnings(project.root));
+      warnings.push(...checkoutWarnings(project, config));
       const tags = tagWarnings(buckets);
       // Only a project with no errors: an index problem is an error already, and scanDecisions stops on a bad config.
       const markers = errors.length ? [] : scanDecisions(project).problems.map((each) => `${place(each)}: ${each.problem}`);

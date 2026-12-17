@@ -69,8 +69,9 @@ claude plugin install aidrian-mod@aidrian-harness
 
 Optional: the [TypeScript language server](docs/providers/claude-code.md#typescript-language-server), the official
 one with tsserver's V8 old-generation heap capped at 3072 MB; its RSS can pass that somewhat.
-It runs `typescript-language-server` from `PATH`, 6.0.1 or later to restart cleanly after tsserver hits the cap, so
-install that first. Turn `typescript-lsp@claude-plugins-official` off when you install it:
+It runs `typescript-language-server` from `PATH`, 6.0.1 or later to restart cleanly after tsserver hits the cap, and
+6.x needs Node.js 22.22.2 or newer, so install that first. Then turn `typescript-lsp@claude-plugins-official` off,
+since only the first registered TypeScript server serves `.ts` files, and install the capped one:
 
 ```sh
 npm install -g typescript-language-server@latest typescript

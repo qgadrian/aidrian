@@ -1417,21 +1417,23 @@ Install it in three steps:
    npm install -g typescript-language-server@latest typescript
    ```
 
-2. Turn the official plugin off: remove its `enabledPlugins` entry, or set it `false`, in the project's
-   `.claude/settings.json` or for every project in `~/.claude/settings.json`.
+2. Turn the official plugin off, with this entry, where the capped one will be on: for the whole machine in
+   `~/.claude/settings.json`, or for one repository in its `.claude/settings.local.json`.
    A marketplace plugin with no entry at any scope stays off
    ([Claude Code](https://code.claude.com/docs/en/settings-reference#enabledplugins)).
-   To turn off on one machine a plugin the project turns on, set it `false` in the project's `.claude/settings.local.json`.
    When the organization's [managed settings](#managed-settings) turn it on, no local setting overrides them.
 
    ```json
    { "enabledPlugins": { "typescript-lsp@claude-plugins-official": false } }
    ```
 
-3. Install the capped plugin:
+3. Install the capped plugin at the same scope: the first command for the whole machine, the second, run in that
+   repository, for it alone ([install scopes](https://code.claude.com/docs/en/plugins/install#choose-an-install-scope)).
+   A user-scope install with the official plugin off in one repository leaves both on in every other.
 
    ```sh
    claude plugin install aidrian-typescript-lsp@aidrian-harness
+   claude plugin install aidrian-typescript-lsp@aidrian-harness --scope local
    ```
 
 Keep only one TypeScript server on: when two enabled servers claim one file extension, only the first registered

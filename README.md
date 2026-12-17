@@ -71,7 +71,9 @@ Optional: the [TypeScript language server](docs/providers/claude-code.md#typescr
 one with tsserver's V8 old-generation heap capped at 3072 MB; its RSS can pass that somewhat.
 It runs `typescript-language-server` from `PATH`, 6.0.1 or later to restart cleanly after tsserver hits the cap, and
 6.x needs Node.js 22.22.2 or newer, so install that first. Then turn `typescript-lsp@claude-plugins-official` off,
-since only the first registered TypeScript server serves `.ts` files, and install the capped one:
+since only the first registered TypeScript server serves `.ts` files, and install the capped one at the same scope:
+off in `~/.claude/settings.json` with the install below, or off in one repository's `.claude/settings.local.json`
+with `--scope local` added, run in that repository.
 
 ```sh
 npm install -g typescript-language-server@latest typescript

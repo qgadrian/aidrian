@@ -824,6 +824,20 @@ test('no id is minted past the digit limit: recordFindings stores the finding wi
   assert.equal(state.passes.q.list[0].id, named.id, 'the finding keeps its id');
 });
 
+test('recordFindings never gives a table-accepted id to a listing by its title and file, and keeps `closes` only bound to a held one', () => {
+  const head = 'b'.repeat(40);
+  const paths = { tracked: () => true, lines: () => 100 };
+  const raw = { title: 'Cache key collides', file: 'src/a.js', line: 4, body: 'b', severity: 'medium', likelihood: 'contrived', affects: 'users', cost: 'bounded' };
+  const state = { ...emptyState(5, 'acme/notes'), rounds: [{ head }] };
+  recordFindings(state, 'engine:codex-local', { head, list: [execReading(raw, { round: 1 })] }, { mint: true, paths });
+  assert.equal(state.index['R1-1'].accepted_by, TABLE_ACCEPTED);
+  const fixed = recordFindings(state, 'engine:codex-local', { head, list: parseFindings(JSON.stringify([{ ...raw, state: 'fixed' }])).list }, { mint: true, paths });
+  assert.notEqual(fixed.list[0].id, 'R1-1', 'the fixed listing takes a fresh id');
+  assert.deepEqual([state.index['R1-1'].state, state.index['R1-1'].accepted_by], ['accepted', TABLE_ACCEPTED], 'and the accepted entry stays as it was');
+  const bound = recordFindings(state, 'agent:x', { head, list: parseFindings(JSON.stringify([{ ...raw, state: 'fixed', closes: 'R1-1' }, { ...raw, state: 'fixed', closes: fixed.list[0].id }])).list }, { mint: true, paths });
+  assert.deepEqual(bound.list.map((each) => each.closes), ['R1-1', undefined], 'a closes naming a held table acceptance is kept, one naming any other finding is not');
+});
+
 test('parseFindings keeps `closes` only as a finding id on a fixed finding', () => {
   const base = { title: 'T', file: 'src/a.js', severity: 'low', likelihood: 'contrived', affects: 'users', cost: 'bounded' };
   const { list } = parseFindings(JSON.stringify([

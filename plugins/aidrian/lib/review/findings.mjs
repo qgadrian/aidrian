@@ -384,17 +384,17 @@ export const heldForHuman = (finding) => severityOf(finding.severity) !== 'low' 
 // above low that the table accepted on its reviewer's own axes (TABLE_ACCEPTED), by its own severity or the one it
 // settled at, a word the table does not know counting as above; and a late low the late-round rule accepted
 // (LATE_ACCEPTED) that is marked security, by its reviewer, a security pass, or a twin since (recordFindings, tieTwins).
-// Each as a pass's listing, or a repeat a pass ruled on one or carries the ruling of. An ended entry aside, and a table
-// one that a pass of exactly `head`, the full head being judged, closes (closedAt). The review passes on them, and
-// `aidrian pr auto-merge` and a judge's waiver at the round cap wait for the Human while one stands.
+// Each as a pass's listing, or a repeat a pass ruled on one or carries the ruling of, and a table one also as its finding
+// index entry, in any state, so an attest that replaces the accepting pass's record never drops it. An ended entry
+// aside, and a table one that a pass of exactly `head`, the full head being judged, closes (closedAt). The review passes
+// on them, and `aidrian pr auto-merge` and a judge's waiver at the round cap wait for the Human while one stands.
 export function stepAcceptedHeld(state, head = null) {
   const seen = new Set();
-  const above = (word) => word !== undefined && word !== null && severityOf(word) !== 'low';
   const { closes, current } = closedAt(state, head);
   const ends = (finding) => typeof finding.file === 'string' && [finding.ruled_id, finding.id].filter(isFindingId).some((id) => closes.has(JSON.stringify([current(id), finding.file])));
-  return Object.values(isObject(state?.passes) ? state.passes : {}).filter(isObject)
-    .flatMap((result) => GROUPS.flatMap((key) => listOf(result[key])))
-    .filter((finding) => isObject(finding) && finding.ended !== true && ((finding.accepted_by === TABLE_ACCEPTED && (above(finding.severity) || above(finding.settled_severity)) && !ends(finding))
+  const entries = Object.values(isObject(state?.index) ? state.index : {}).filter((entry) => tableHeld(entry) && isFindingId(entry.id));
+  return [...Object.values(isObject(state?.passes) ? state.passes : {}).filter(isObject).flatMap((result) => GROUPS.flatMap((key) => listOf(result[key]))), ...entries]
+    .filter((finding) => isObject(finding) && finding.ended !== true && ((tableHeld(finding) && !ends(finding))
       || (finding.accepted_by === LATE_ACCEPTED && flagged(finding.security))))
     .filter((finding) => {
       const key = [finding.ruled_id, finding.id].find(isFindingId) ?? placeKey({ title: finding.already_ruled ?? finding.title, file: finding.file });
@@ -404,15 +404,26 @@ export function stepAcceptedHeld(state, head = null) {
     });
 }
 
-// What the passes of exactly `head` close: each id a listing as fixed names in `closes` (parseFindings, so only `aidrian pr
-// attest` writes one), with that listing's file, the id read through the alias map. With no full `head`, nothing: a pass
-// of another head, such as an older one recorded late, never counts, and a title never does.
-function closedAt(state, head) {
+// A finding the table accepted above low, by its own severity or the one it settled at, a word the table does not know
+// counting as above: only the Human lets it merge, until a bound `closes` ends it (closedAt).
+const aboveLow = (word) => word !== undefined && word !== null && severityOf(word) !== 'low';
+const tableHeld = (finding) => isObject(finding) && finding.accepted_by === TABLE_ACCEPTED && (aboveLow(finding.severity) || aboveLow(finding.settled_severity));
+
+// Reads a finding id through the alias map of `state`'s index: an old id as the id it became (freshId).
+function currentId(state) {
   const aliases = new Map();
   for (const entry of Object.values(isObject(state?.index) ? state.index : {})) {
     if (isObject(entry) && isFindingId(entry.id)) for (const alias of listOf(entry.aliases).filter(isFindingId)) aliases.set(alias, entry.id);
   }
-  const current = (id) => aliases.get(id) ?? id;
+  return (id) => aliases.get(id) ?? id;
+}
+
+// What the passes of exactly `head` close: each id a listing as fixed names in `closes`, with that listing's file, the
+// id read through the alias map. Only `aidrian pr attest` writes one (parseFindings), and recordResult stores it only
+// bound to a held table acceptance of its file on the record's current head. With no full `head`, nothing: a pass of
+// another head, such as an older one recorded late, never counts, and a title never does.
+function closedAt(state, head) {
+  const current = currentId(state);
   const closes = !FULL_SHA.test(String(head ?? '')) ? [] : Object.values(isObject(state?.passes) ? state.passes : {})
     .filter((result) => isObject(result) && result.head === head).flatMap((result) => listOf(result.list))
     .filter((finding) => isObject(finding) && finding.state === 'fixed' && isFindingId(finding.closes) && typeof finding.file === 'string')
@@ -706,6 +717,7 @@ function recordResult(state, passId, result, { mint = false, securityPass = fals
   const ruledBefore = new Map(recordedFindings(state).filter((each) => trimmed(each.already_ruled) && isFindingId(each.ruled_id))
     .map((each) => [placeKey({ title: each.already_ruled, file: each.file }), each.ruled_id]));
   const held = new Map(recordedFindings(state).filter((each) => isFindingId(each.id) && isMint(each.mint)).map((each) => [each.id, each]));
+  const current = currentId(state);
   const taken = new Set();
   const dropped = [];
   const fresh = () => mintId(state);
@@ -718,9 +730,11 @@ function recordResult(state, passId, result, { mint = false, securityPass = fals
     const unclaimed = (each) => !taken.has(each.id) && placeKey(each) === placeKey(finding);
     const asked = !kept && !ruling && returned !== undefined && returned !== null && returned !== '';
     const named = asked && isFindingId(returned) && listedIds.has(returned) && open(returned) && !taken.has(returned) ? index[returned] : null;
+    // A table acceptance above low ends only through a bound `closes` (closedAt): a listing of its title and file never
+    // takes its id, so never closes it.
     const match = kept ?? named
       ?? (ruling ? null : shown.find(unclaimed))
-      ?? prior.find((each) => unclaimed(each) && Boolean(trimmed(each.already_ruled)) === ruling)
+      ?? prior.find((each) => unclaimed(each) && Boolean(trimmed(each.already_ruled)) === ruling && ![each.accepted_by, index[each.id]?.accepted_by].includes(TABLE_ACCEPTED))
       ?? (ruling ? null : orphans.find(unclaimed))
       ?? null;
     if (match) taken.add(match.id);
@@ -739,6 +753,18 @@ function recordResult(state, passId, result, { mint = false, securityPass = fals
     if (out.line !== undefined && out.line !== null && line === null) dropped.push(`${name}: its line was not recorded`);
     delete out.file;
     delete out.line;
+    // A fixed listing's `closes` is bound as it is recorded: kept, as the id it names now, only when that names a held
+    // table acceptance of the listing's file and the result is of the record's current head; a closes naming an id the
+    // record does not hold yet never ends a finding minted under it later.
+    if (out.closes !== undefined) {
+      const target = isFindingId(out.closes) ? index[current(out.closes)] : null;
+      const bound = out.state === 'fixed' && tableHeld(target) && file !== null && target.file === file && FULL_SHA.test(String(result.head ?? '')) && result.head === state.rounds?.at(-1)?.head;
+      if (bound) out.closes = target.id;
+      else {
+        delete out.closes;
+        dropped.push(`${name}: its closes names no finding the table accepted above low in its file on the current head, so it was not recorded`);
+      }
+    }
     return { ...out, ...(file !== null ? { file } : {}), ...(line !== null ? { line } : {}) };
   };
   const groups = Object.fromEntries(GROUPS.filter((key) => Array.isArray(result[key])).map((key) => [key, result[key].filter(isObject).map((raw) => one(raw, key))]));

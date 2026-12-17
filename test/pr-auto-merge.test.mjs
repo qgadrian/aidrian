@@ -1818,6 +1818,58 @@ test('an attested fixed finding that closes a table-accepted one, under its file
   assert.equal(reviewProblem(twice, B), null, 'the same file recorded twice on the judged head still ends it');
 });
 
+// The hold reads from the finding index, so an attest that replaces the accepting pass's own record cannot drop it, and
+// a `closes` counts only when attest binds it, as it records it, to a held table acceptance of its file on the record's
+// current head (#839).
+test('an attest that replaces the accepting pass, or a closes bound to nothing held, never ends a table-accepted hold', () => {
+  const [A, B] = ['a'.repeat(40), 'b'.repeat(40)];
+  const paths = { tracked: () => true, lines: () => 100 };
+  const raw = { title: 'Cache key collides', file: 'src/a.js', line: 4, body: 'b', severity: 'medium', likelihood: 'contrived', affects: 'users', cost: 'bounded' };
+  const fresh = () => ({ ...emptyState(5, 'acme/notes'), rounds: [{ head: B }], outcome: { status: 'received', head: B, at: '2026-11-11T00:00:00Z' } });
+  const accept = (state, finding = raw, pass = 'engine:codex-local') => recordFindings(state, pass, { head: B, list: [execReading(finding, { round: 1 })] }, { mint: true, paths });
+  const stepped = () => {
+    const state = fresh();
+    accept(state);
+    return state;
+  };
+  const attest = (state, listed, { head = B, pass = 'engine:codex-local', mint = true } = {}) => {
+    const { list } = parseFindings(JSON.stringify(listed), [], { round: 1 });
+    return recordFindings(state, pass, { head, list }, { mint, paths });
+  };
+  const HELD = /finding R1-1 as a residual on its reviewer's axes, above low severity, so the merge waits for the Human/u;
+  const closing = { ...raw, state: 'fixed', closes: 'R1-1' };
+
+  for (const [listed, head, label] of [[[], B, 'an empty list'], [[{ ...raw, state: 'fixed' }], B, 'a fixed listing of its title and file alone'], [[{ ...raw, state: 'fixed' }], A, 'a title-only fix on a stale head'], [[closing], A, 'a closes on a stale head']]) {
+    const state = stepped();
+    attest(state, listed, { head });
+    assert.match(reviewProblem(state, B) ?? '', HELD, `an attest of the accepting pass with ${label} keeps the hold`);
+    assert.notEqual(state.index['R1-1'].state, 'fixed', `${label} never closes the accepted entry`);
+  }
+  const replaced = stepped();
+  const recorded = attest(replaced, [{ ...raw, state: 'fixed' }]);
+  assert.notEqual(recorded.list[0].id, 'R1-1', 'a listing of the same title and file takes a fresh id, never the accepted one');
+
+  const stale = stepped();
+  const dropped = attest(stale, [closing], { head: A, pass: 'agent:code-reviewer' });
+  assert.equal(dropped.list[0].closes, undefined, 'a closes of another head than the record\'s current one is not stored');
+  assert.ok(dropped.dropped.some((note) => /closes/u.test(note)), 'and the result notes it');
+  const otherFile = stepped();
+  attest(otherFile, [{ ...closing, file: 'src/b.js' }], { pass: 'agent:code-reviewer' });
+  assert.equal(otherFile.passes['agent:code-reviewer'].list[0].closes, undefined, 'nor one under another file');
+
+  const valid = stepped();
+  attest(valid, [closing]);
+  assert.equal(reviewProblem(valid, B), null, 'a closes bound on the current head, even on the accepting pass itself, ends the hold');
+
+  // R4-4: a closes recorded before its id existed binds to nothing, so the acceptance minted later under that id holds.
+  const early = fresh();
+  attest(early, [{ ...closing, title: 'Another fix' }], { pass: 'agent:code-reviewer', mint: false });
+  assert.equal(early.passes['agent:code-reviewer'].list[0].closes, undefined, 'a closes of an id the record does not hold is not stored');
+  accept(early);
+  assert.equal(early.index['R1-1']?.accepted_by, 'table', 'the new table acceptance is minted as the id named earlier');
+  assert.match(reviewProblem(early, B) ?? '', HELD, 'and holds');
+});
+
 // The closing-word refusal (reason `closes`): a project run's issue session, whose unattended mark names its issue,
 // merges only a pull request whose title, body, and commits close, and whose title links, no other issue of a team the
 // run knows (lib/closing-words.mjs).

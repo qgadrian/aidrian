@@ -814,9 +814,11 @@ A finding may add `"cites"`, the written project rule it breaks, which turns a `
 ([Small gaps](#small-gaps)); the summary comment posts the disposition, not the citation. A finding may add `"security": true` for a security problem; any value but `false` counts as true
 ([Reviewers](#reviewers)). A finding that reports a `priorFindings` entry again sets `id` to that entry's id; the engine
 checks it ([Finding ids](#finding-ids)), and a mint mark in the file is never read.
-A `fixed` finding may add `"closes"`, the id of the finding its fix closes; the pass's listing keeps it as written, and
-the finding keeps an id of its own. On any other state, or as anything but an id, `R<digits>-<digits>`, it is dropped.
-It ends a [table acceptance's hold](#the-reviewers-axes) on auto-merge.
+A `fixed` finding may add `"closes"`, the id of the finding its fix closes, and keeps an id of its own. On any other
+state, or as anything but an id, `R<digits>-<digits>`, it is dropped. It ends a [table acceptance's hold](#the-reviewers-axes)
+on auto-merge, and is bound as attest records it: the pass's listing keeps it only when it names a held table
+acceptance of the listing's file and the attest is of the record's current head; otherwise the result's `dropped`
+notes say it was not recorded.
 
 A `fix_now` finding recorded `accepted` stops blocking only while the pull request body accepts it too.
 Every step of `aidrian pr review` reads the body before it reads any result, and marks such a finding `accepted_by: "residual"`
@@ -1359,11 +1361,15 @@ Auto-merge stays as strict as at the round cap, and every hold on a residual abo
 record holds a finding above `low` the table accepted, as its listing or as a repeat ruled on it or carried, not ended,
 `aidrian pr auto-merge` refuses and the merge waits for the Human, as it would for that finding open at the cap, and no
 judge's waiver at the round cap stands ([config.md](config.md#when-it-is-on)). A `low` one lets it through.
-An attest that lists a finding with `"state": "fixed"` and `"closes": "<id>"`, under the held finding's file, on a pass of
-exactly the head being judged, ends that finding's hold; `<id>` is the held finding's id or the id its ruling names, an
-alias read as the id it became. The attest keeps no id of its own for it. A title never ends a hold, nor does a pass of
-another head, such as an older one recorded late. An attest of another head that replaces that pass's record takes the
-listing with it, so the hold returns until an attest of the current head lists it again.
+The hold reads from the [finding index](#finding-ids) as well as the pass records: it stands while the finding's entry
+is table-accepted above `low`, in any state. Only a `closes` bound at record time ends it: an attest that lists a
+finding with `"state": "fixed"` and `"closes": "<id>"`, under the held finding's file, on a pass of exactly the head
+being judged, where `<id>` named a held table acceptance of that file on the record's current head when attest recorded
+it; `<id>` is the held finding's id or the id its ruling names, an alias read as the id it became. The attest keeps no
+id of its own for it: a listing of the held finding's title and file never takes its id, so never closes its entry. A
+title never ends a hold, nor does a replaced pass, such as an attest that replaces the accepting pass's record with an
+empty list, nor a pass of another head, such as an older one recorded late. An attest of another head that replaces a
+closing pass's record takes the listing with it, so the hold returns until an attest of the current head lists it again.
 
 ### Small gaps
 

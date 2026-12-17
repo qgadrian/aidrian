@@ -1,5 +1,7 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
+import { statSync } from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
 
 // Full autonomy's stand-in at the round cap (lib/review/round-cap-filed.mjs), its writer: a review stopped at its round
@@ -8,6 +10,7 @@ import test from 'node:test';
 // it at merge.
 
 import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
+import { appendToRun, LEDGER_CAP, runFolder } from '../plugins/aidrian/lib/project-run.mjs';
 import { postedCopy } from '../plugins/aidrian/lib/review/publish.mjs';
 import { fileableAtCap, filedFor, ROUND_CAP_FILED, runFileFindings, SUBSTITUTE_LABEL, substitutedRow } from '../plugins/aidrian/lib/review/round-cap-filed.mjs';
 import { emptyState, readLocalState } from '../plugins/aidrian/lib/review/state.mjs';
@@ -140,6 +143,18 @@ test('a project run`s merge on the stand-in writes a `substituted` row to the ru
   assert.deepEqual(rows.map(({ at, ...row }) => row), [{ event: 'substituted', kind: ROUND_CAP_FILED, pr: 7, head: HEAD, issue: 'acme/notes#9', findings: IDS }]);
   assert.match(substitutedRow({ home: fx.project, run: null, pr: 7, head: HEAD, substitute }), /cannot be written to its ledger/u);
   assert.match(substitutedRow({ home: fx.project, run: 'nope', pr: 7, head: HEAD, substitute }), /the ledger of project run nope cannot be read/u);
+});
+
+test('a `substituted` row the ledger has no room for refuses the merge, and writes nothing', (t) => {
+  const fx = runFixture(t);
+  const file = path.join(runFolder(fx.state, 'launch'), 'ledger.jsonl');
+  const pad = (bytes) => ({ event: 'note', at: new Date().toISOString(), pad: 'x'.repeat(bytes) });
+  const lineOf = (row) => Buffer.byteLength(`${JSON.stringify(row)}\n`);
+  // Fill the ledger to 50 bytes under the most a run reads: appendToRun then refuses the row without throwing.
+  appendToRun(fx.state, 'launch', () => ({ rows: [pad(LEDGER_CAP - statSync(file).size - lineOf(pad(0)) - 50)] }));
+  const substitute = { kind: ROUND_CAP_FILED, head: HEAD, issue: 'acme/notes#9', findings: IDS };
+  assert.match(substitutedRow({ home: fx.project, run: 'launch', pr: 7, head: HEAD, substitute }) ?? '', /the stand-in cannot be written to the ledger of project run launch: the ledger of run launch would pass 8388608 bytes/u);
+  assert.deepEqual(fx.rows().filter((row) => row.event === 'substituted'), []);
 });
 
 test('filedFor takes the last entry for the head, recorded at or after the outcome', () => {

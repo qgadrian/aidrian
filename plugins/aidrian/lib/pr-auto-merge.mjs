@@ -1154,7 +1154,10 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
           }
           if (problem === null) filed = stand.substitute;
         } else problem = `${problem}, and the follow-up issue recorded for it cannot stand in for the Human: ${stand.problem}`;
-      } else if (!from && !outsider && !changes && problem && waiverKind(state, pr.head) === 'round_cap') {
+      }
+      // A judge's verdict under the unattended waiver whenever the filed stand-in did not clear the cap, as the merge guard
+      // tries it after rejecting the stand-in: an entry full autonomy no longer backs never closes the waiver's route.
+      if (!filed && !from && !outsider && !changes && problem && waiverKind(state, pr.head) === 'round_cap') {
         let stand;
         try {
           stand = waivedReview({

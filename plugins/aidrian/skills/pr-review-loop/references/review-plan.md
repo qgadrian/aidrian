@@ -279,6 +279,8 @@ such an answer, and never change its words or add an option to it.
 Only when the merge guard's denial at `round_limit`, or the refusal of `aidrian pr auto-merge`, names
 `aidrian pr file-findings`. It does while full autonomy is on
 and every open finding of the head is medium or lower at its peak, none a security finding. Ask the Human nothing.
+A run under `autopilot` asks at `round_limit` with `aidrian pr auto-merge <n> --check`, before a judge's waiver,
+while the pull request is still a draft.
 Never from a subagent: the `findings-filed` rule refuses it there.
 
 - File what the review left open as one new open follow-up issue in the pull request's own repository, after the
@@ -287,8 +289,10 @@ Never from a subagent: the `findings-filed` rule refuses it there.
   head and the issue on the forge, labels the pull request and the issue `aidrian-substitute`, and posts a comment that
   names the stand-in. It refuses, and records nothing, when any of that fails: report the stop with its reason.
 - Run no review step on this head after it: a new outcome comes after the entry.
-- Under `autopilot`, merge only through the `pr-auto-merge` skill. Otherwise merge by the pull request's URL, naming the
-  head, as its `next` says: `gh pr merge https://<host>/<owner>/<name>/pull/<n> --<strategy> --match-head-commit <sha>`.
+- Under `autopilot`, the recorded filing ends the loop as a sign-off does: its ready step marks the draft ready with
+  `gh pr ready <n>` as its own command, and only then the `pr-auto-merge` skill checks the gate again, waits for the
+  checks, and merges. Otherwise merge by the pull request's URL, naming the head, as its `next` says:
+  `gh pr merge https://<host>/<owner>/<name>/pull/<n> --<strategy> --match-head-commit <sha>`.
 - A high, critical, or security finding, or a cap with anything else owed, still waits for the Human or a judge's
   waiver: the denial names no `file-findings` route then.
 

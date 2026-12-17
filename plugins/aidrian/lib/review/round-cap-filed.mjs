@@ -303,10 +303,12 @@ export function substitutedRow({ home, run, pr, head, substitute, waitMs = 1000,
     place = runAt({ project: home, config: loadConfig(home).config, run });
   } catch {}
   if (!place) return `the ledger of project run ${run} cannot be read, so the stand-in cannot be written to it`;
+  let answer;
   try {
-    appendToRun(place.state, run, () => ({ rows: [{ event: 'substituted', kind: substitute.kind, pr, head, issue: substitute.issue, findings: substitute.findings, at: new Date(now).toISOString() }] }), { waitMs });
+    answer = appendToRun(place.state, run, () => ({ rows: [{ event: 'substituted', kind: substitute.kind, pr, head, issue: substitute.issue, findings: substitute.findings, at: new Date(now).toISOString() }] }), { waitMs });
   } catch (error) {
     return `the ledger of project run ${run} could not be locked or written to record the stand-in (${String(error?.message ?? error).split('\n')[0]}); try the merge again`;
   }
-  return null;
+  // appendToRun refuses some writes without throwing, as a ledger with no room left for the row: that refuses the merge too.
+  return answer?.problem ? `the stand-in cannot be written to the ledger of project run ${run}: ${answer.problem}` : null;
 }

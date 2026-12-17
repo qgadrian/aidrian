@@ -902,7 +902,11 @@ findings, the issue and its label, and the comment the entry names, by the gh us
 runs there. The gate's line says `with round-cap-filed in place of the Human's answer at the round cap`, and `--json`
 gives it in `substitutes`. A project run's merge on it writes a `substituted` row to the run's ledger, under its
 lock, as a waived merge writes its `waived` row ([Unattended waiver](#unattended-waiver)); a row the merge guard cannot
-write refuses the merge.
+write, a full ledger included, refuses the merge.
+An entry that no longer stands, as when the issue was closed, never closes the judge's route: the gate and the merge
+guard then try a judge's verdict under the unattended waiver, as with no entry.
+A run under `autopilot` asks the gate with `--check` at the cap before any judge, and a filing it records ends its
+review loop as a sign-off does, so the draft goes through the ready step and the `pr-auto-merge` skill.
 With none recorded at a cap the floor may decide, the gate's refusal under full autonomy names the route, file the
 issue and run `aidrian pr file-findings`, and so does the merge guard's denial while this machine's local file turns
 full autonomy on. With full autonomy off, an entry stands for nothing, no refusal names the route, and the cap waits

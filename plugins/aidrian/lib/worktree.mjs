@@ -10,7 +10,7 @@
 
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
 
 import { CONFIG_ERROR, commandConfig, loadConfig } from './config.mjs';
@@ -30,6 +30,8 @@ const DAY_SEC = 24 * 60 * 60;
 const OUTPUT_TAIL_LINES = 20;
 // How long a teardown may run before it is stopped and counts as failed.
 export const TEARDOWN_TIMEOUT_MS = 60_000;
+// How much of a teardown's output is held while it runs; a result reports only the last lines of it.
+const TEARDOWN_OUTPUT_KEPT = 64 * 1024;
 const GH_PR_LIMIT = 400;
 // A confirm reason names at most this many ignored files; the row's `ignored` lists them all.
 const IGNORED_SHOWN = 10;
@@ -51,7 +53,7 @@ export const commands = {
   worktree: {
     usage: 'new BRANCH [--base REF] [--slug NAME] [--fetch] [--plan] [--reuse-existing] | cleanup [plan|execute] [--only PATH] [--min-age 24h] [--force]',
     about: 'create a task worktree and run its bootstrap, or run its teardown and remove the worktrees whose work has merged (execute reads decisions on stdin)',
-    run(args) {
+    async run(args) {
       const { values, positionals } = parseArgs({ args, allowPositionals: true, options: OPTIONS });
       const [action, target, ...extra] = positionals;
       try {
@@ -62,7 +64,7 @@ export const commands = {
           const minAgeSec = parseDuration(values['min-age'] ?? '24h');
           const { only } = values;
           if (target !== 'execute') return print(planCleanup({ minAgeSec, only }));
-          return print(executeCleanup({ minAgeSec, only, force: Boolean(values.force), decisions: readDecisions(readFileSync(0, 'utf8')) }));
+          return print(await executeCleanup({ minAgeSec, only, force: Boolean(values.force), decisions: readDecisions(readFileSync(0, 'utf8')) }));
         }
       } catch (error) {
         console.log(JSON.stringify({ status: 'blocked', phase: error.phase ?? 'arguments', reason: error.message, ...(error.nextStep ? { next_step: error.nextStep } : {}) }));
@@ -102,22 +104,62 @@ const failure = (result) => result.stderr.trim() || result.stdout.trim() || `exi
 const tail = (text) => text.trim().split('\n').slice(-OUTPUT_TAIL_LINES).join('\n');
 
 // Runs config.json `git.worktrees.teardown`, `command`, in the worktree `dir`, as createWorktree runs its bootstrap:
-// `sh -c` with the caller's environment. After `timeoutMs` it kills the shell with SIGKILL, which a teardown cannot trap
-// or ignore, so cleanup always goes on; spawnSync cannot start it in its own process group, so a child the teardown
-// sent to the background may outlive it. Returns { exit, timed_out, output }: `exit` is null when the command did not end
-// on its own, `output` the end of its stdout and stderr.
-export function runTeardown(command, dir, { timeoutMs = TEARDOWN_TIMEOUT_MS, spawn = spawnSync } = {}) {
-  const result = spawn('sh', ['-c', command], { cwd: dir, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: timeoutMs, killSignal: 'SIGKILL' });
-  const timedOut = result.error?.code === 'ETIMEDOUT';
-  const output = tail(`${result.stdout ?? ''}${result.stderr ?? ''}${!timedOut && result.error ? result.error.message : ''}`);
-  return { exit: result.status ?? null, timed_out: timedOut, output };
+// `sh -c` with the caller's environment, but as the leader of its own process group. After `timeoutMs` it kills that whole
+// group with SIGKILL, which no process in it can trap or ignore, so the shell, the command it waits on, and any child it
+// sent to the background all stop, and cleanup always goes on. Only a process that left the group, as `setsid` does,
+// outlives the kill. Resolves { exit, timed_out, output }: `exit` is null when the command did not end on its own or never
+// started, `output` the end of its stdout and stderr, and of the error that kept it from starting. It never rejects.
+export function runTeardown(command, dir, { timeoutMs = TEARDOWN_TIMEOUT_MS, spawn: start = spawn, kill = process.kill } = {}) {
+  return new Promise((resolve) => {
+    let output = '';
+    let timedOut = false;
+    let timer = null;
+    const done = (exit, error) => {
+      clearTimeout(timer);
+      resolve({ exit, timed_out: timedOut, output: tail(`${output}${error ? error.message : ''}`) });
+    };
+    let child;
+    try {
+      child = start('sh', ['-c', command], { cwd: dir, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch (error) {
+      // Node throws before it starts anything on an argument it refuses, such as one with a NUL in it.
+      return done(null, error);
+    }
+    const keep = (chunk) => {
+      output = `${output}${chunk}`.slice(-TEARDOWN_OUTPUT_KEPT);
+    };
+    for (const stream of [child.stdout, child.stderr]) {
+      stream.setEncoding('utf8');
+      stream.on('data', keep);
+    }
+    child.on('error', (error) => done(null, error));
+    child.on('close', (exit) => done(exit));
+    timer = setTimeout(() => {
+      timedOut = true;
+      try {
+        kill(-child.pid, 'SIGKILL');
+      } catch {
+        // The group is already gone.
+      }
+      // A process outside the group may still hold the pipes open; the result does not wait for it.
+      child.stdout.destroy();
+      child.stderr.destroy();
+      done(null);
+    }, timeoutMs);
+  });
 }
 
 // Runs the teardown `command`, when there is one, in `dir` with `runner`: { torn, problem }, `torn` the fields a row
-// carries ({ teardown: result }, or none), and `problem` why it failed, or null.
-function tearDown(command, dir, runner) {
+// carries ({ teardown: result }, or none), and `problem` why it failed, or null. A runner that throws or rejects fails
+// this row's teardown, with its message as the output, and never the whole cleanup.
+async function tearDown(command, dir, runner) {
   if (!command) return { torn: {}, problem: null };
-  const result = runner(command, dir);
+  let result;
+  try {
+    result = await runner(command, dir);
+  } catch (error) {
+    result = { exit: null, timed_out: false, output: tail(error.message) };
+  }
   return { torn: { teardown: result }, problem: teardownProblem(result) };
 }
 
@@ -358,19 +400,20 @@ function classify(worktree, ctx, merged, minAgeSec, now) {
   return { bucket: exact && changes === 0 && !ignored.length && age !== null ? 'auto' : 'confirm', ...row };
 }
 
-// A worktree's files as git status sees them: { changes, ignored, disposable }. `changes` counts tracked and untracked
-// changes, null when git status fails. The git-ignored files and folders, which `git worktree remove` deletes too, split
+// A worktree's files as git status sees them: { changes, untracked, ignored, disposable }. `changes` counts tracked and
+// untracked changes, null when git status fails; `untracked` lists the untracked paths outside those folders. The git-ignored files and folders, which `git worktree remove` deletes too, split
 // in two: `disposable` lists those inside a folder named in `folders` (config.json `git.worktrees.disposable`), at any
 // depth, as `packages/a/node_modules/` is; `ignored` lists the rest. `--ignored=matching` lists what an ignore pattern
 // matches, so a folder that holds only ignored files is not listed whole, as `packages/` would be.
 function treeState(dir, folders) {
   const status = git(dir, ['status', '--porcelain', '--ignored=matching']);
-  if (status.status !== 0) return { changes: null, ignored: [], disposable: [] };
+  if (status.status !== 0) return { changes: null, untracked: [], ignored: [], disposable: [] };
   const lines = status.stdout.split('\n').filter(Boolean);
   const all = lines.filter((line) => line.startsWith('!! ')).map((line) => line.slice(3));
   // A folder is every part of the path but the last, and the last too when git lists a folder (`node_modules/`).
   const inDisposable = (entry) => entry.split('/').slice(0, -1).some((part) => folders.includes(part));
-  return { changes: lines.length - all.length, ignored: all.filter((entry) => !inDisposable(entry)), disposable: all.filter(inDisposable) };
+  const untracked = lines.filter((line) => line.startsWith('?? ')).map((line) => line.slice(3)).filter((entry) => !inDisposable(entry));
+  return { changes: lines.length - all.length, untracked, ignored: all.filter((entry) => !inDisposable(entry)), disposable: all.filter(inDisposable) };
 }
 
 // How many commits reachable from `head` no local branch, remote branch, or tag holds; null when git cannot say.
@@ -440,23 +483,26 @@ function readDecisions(raw) {
 // Each row about to go first runs the plan's `teardown` in its folder (runTeardown, or the `teardown` runner a test
 // passes), and its result rides on the row as `teardown`. One that fails or times out refuses the row, worktree and branch
 // kept; with `force` the row is removed anyway and its `teardown_error` says the teardown failed. No teardown runs nothing.
-// After a teardown the row is checked again, as above, so a file the teardown or another session wrote meanwhile, such
-// as a git-ignored `.env`, refuses the row instead of going with the worktree.
+// After a teardown the row is checked again, as above, and, forced or not, against its untracked and ignored files from
+// just before the teardown: a file the teardown or another session wrote meanwhile, such as a git-ignored `.env`, refuses
+// the row instead of going with the worktree, since a delete decision and `force` covered only the inspected worktree.
+// The run is async only for the teardown, so its timeout can kill the teardown's whole process group.
 // Without `only`, it then removes the drafts of every merged or closed pull request from the state folder's `tmp/`
 // (review/drafts.mjs), reported in `drafts`; an open pull request's, or one whose state cannot be read, are kept.
-export function executeCleanup({ minAgeSec = DAY_SEC, only = null, force = false, decisions = {} } = {}, { cwd = process.cwd(), heads = mergedHeads, now = Date.now(), sweep = sweepDrafts, teardown = runTeardown } = {}) {
+export async function executeCleanup({ minAgeSec = DAY_SEC, only = null, force = false, decisions = {} } = {}, { cwd = process.cwd(), heads = mergedHeads, now = Date.now(), sweep = sweepDrafts, teardown = runTeardown } = {}) {
   const plan = planCleanup({ minAgeSec, only }, { cwd, heads, now });
   const { main } = checkoutRoots(cwd);
   const decided = new Map(Object.entries(decisions).map(([key, decision]) => [realPath(key), { key, decision }]));
   const rows = [...plan.auto, ...plan.confirm, ...plan.skip].map((row) => realPath(row.path));
   const unmatched = [...decided].filter(([real]) => !rows.includes(real)).map(([, { key }]) => key);
   const out = { status: 'done', removed: [], kept: [], refused: [], failed: [], unmatched };
-  const remove = (row, forced) => {
+  const remove = async (row, forced) => {
     const changed = changedSinceInspected(row, forced, plan.disposable);
     if (changed) return out.refused.push({ path: row.path, reason: `changed after it was inspected: ${changed}; kept with its branch, run cleanup again` });
-    const { torn, problem } = tearDown(plan.teardown, row.path, teardown);
+    const before = plan.teardown ? treeState(row.path, plan.disposable) : null;
+    const { torn, problem } = await tearDown(plan.teardown, row.path, teardown);
     if (problem && !force) return out.refused.push({ path: row.path, reason: `its teardown ${problem}; kept with its branch. Fix what stops it, or remove with --force`, ...torn });
-    const changedByTeardown = torn.teardown ? changedSinceInspected(row, forced, plan.disposable) : null;
+    const changedByTeardown = before ? changedSinceInspected(row, forced, plan.disposable) ?? filesAdded(before, treeState(row.path, plan.disposable)) : null;
     if (changedByTeardown) return out.refused.push({ path: row.path, reason: `changed while its teardown ran: ${changedByTeardown}; kept with its branch, run cleanup again`, ...torn });
     const removed = git(main, ['worktree', 'remove', ...(forced ? ['--force'] : []), row.path]);
     if (removed.status !== 0) return out.failed.push({ path: row.path, error: failure(removed), ...torn });
@@ -468,12 +514,12 @@ export function executeCleanup({ minAgeSec = DAY_SEC, only = null, force = false
     }
     return out.removed.push(entry);
   };
-  for (const row of plan.auto) remove(row, false);
+  for (const row of plan.auto) await remove(row, false);
   for (const row of plan.confirm) {
     if (decided.get(realPath(row.path))?.decision !== 'delete') out.kept.push(row.path);
     else if (row.dirty && !force) out.refused.push({ path: row.path, reason: 'uncommitted changes: needs --force as well as the delete decision' });
     else if (row.unreachable !== 0 && !force) out.refused.push({ path: row.path, reason: 'commits on no branch: needs --force as well as the delete decision' });
-    else remove(row, row.dirty);
+    else await remove(row, row.dirty);
   }
   git(main, ['worktree', 'prune']);
   if (only === null || only === undefined) {
@@ -498,6 +544,16 @@ function changedSinceInspected(row, forced, disposable) {
   if (changes > 0) return 'uncommitted changes appeared';
   const added = ignored.filter((file) => !row.ignored.includes(file));
   return added.length ? `git-ignored files appeared: ${added.slice(0, IGNORED_SHOWN).join(', ')}` : null;
+}
+
+// The untracked and git-ignored paths outside the `disposable` folders that `after` lists and `before` did not, both
+// treeState results, or null. A forced removal was decided on the worktree as inspected, so a file a teardown wrote, such
+// as a `.env` or an export, is never deleted with it. A git status that failed either time counts as a change.
+function filesAdded(before, after) {
+  if (before.changes === null || after.changes === null) return 'git status failed';
+  const known = new Set([...before.untracked, ...before.ignored]);
+  const added = [...after.untracked, ...after.ignored].filter((file) => !known.has(file));
+  return added.length ? `files appeared: ${added.slice(0, IGNORED_SHOWN).join(', ')}` : null;
 }
 
 // `file` with its symlinks resolved, or as given when it does not exist.

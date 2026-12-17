@@ -1,9 +1,11 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
+import { EventEmitter, once } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { PassThrough } from 'node:stream';
 import test from 'node:test';
 
 import { projectAt, stateDir } from '../plugins/aidrian/lib/project.mjs';
@@ -81,7 +83,7 @@ test('only a merged pull request`s exact head, clean and old enough, is removed 
   assert.deepEqual([rowOf(result, 'locked').reason, rowOf(result, repo).reason], ['locked', 'main checkout']);
 });
 
-test('a git-ignored file, such as a .env, moves a merged worktree to confirm and is listed; execute keeps it', (t) => {
+test('a git-ignored file, such as a .env, moves a merged worktree to confirm and is listed; execute keeps it', async (t) => {
   const { repo, dirs, plan, rowOf, heads } = fixture(t);
   writeFileSync(path.join(repo, '.git/info/exclude'), '.env\nnode_modules/\n');
   writeFileSync(path.join(dirs.pr, '.env'), 'SECRET=1\n');
@@ -90,12 +92,12 @@ test('a git-ignored file, such as a .env, moves a merged worktree to confirm and
   const row = rowOf(plan(), 'pr');
   assert.deepEqual([row.bucket, row.dirty, row.ignored, row.disposable], ['confirm', false, ['.env'], ['node_modules/']]);
   assert.deepEqual(row.reasons, ['merged pull request', '1 git-ignored file, removed with it: .env']);
-  const result = executeCleanup({}, { cwd: repo, heads, now: LATER });
+  const result = await executeCleanup({}, { cwd: repo, heads, now: LATER });
   assert.deepEqual([result.removed, result.kept.includes(dirs.pr)], [[], true]);
   assert.equal(existsSync(path.join(dirs.pr, '.env')), true);
 });
 
-test('ignored files only in worktrees.disposable folders, at any depth, leave a merged worktree automatic', (t) => {
+test('ignored files only in worktrees.disposable folders, at any depth, leave a merged worktree automatic', async (t) => {
   const { repo, git, dirs, plan, rowOf, heads } = fixture(t);
   writeFileSync(path.join(repo, '.git/info/exclude'), 'node_modules/\n.next/\nbuild\n');
   for (const folder of ['node_modules/a', 'packages/web/node_modules', 'packages/web/.next/cache']) {
@@ -115,13 +117,13 @@ test('ignored files only in worktrees.disposable folders, at any depth, leave a 
   writeFileSync(path.join(repo, '.aidrian/config.json'), '{"version": 1}');
 
   // With no git.worktrees.teardown, no teardown runs and the rows carry nothing about one.
-  const done = executeCleanup({}, { cwd: repo, heads, now: LATER, teardown: () => assert.fail('no teardown is set') });
+  const done = await executeCleanup({}, { cwd: repo, heads, now: LATER, teardown: () => assert.fail('no teardown is set') });
   assert.deepEqual(done.removed, [{ path: dirs.pr, branch: 'feat/pr', branch_deleted: true }]);
   assert.equal(existsSync(dirs.pr), false);
   assert.equal(git(repo, 'branch', '--list', 'feat/pr'), '');
 });
 
-test('a detached HEAD with commits on no branch is never removed without the delete decision and --force', (t) => {
+test('a detached HEAD with commits on no branch is never removed without the delete decision and --force', async (t) => {
   const { repo, git, dirs, plan, rowOf, heads } = fixture(t);
   const detached = path.join(repo, '.worktrees', 'detached');
   git(repo, 'worktree', 'add', '-q', '--detach', detached, 'feat/pr');
@@ -138,10 +140,10 @@ test('a detached HEAD with commits on no branch is never removed without the del
   assert.equal(rowOf(plan(), 'onBase').unreachable, 0, 'a detached HEAD that a branch holds loses nothing');
 
   const decisions = { [detached]: 'delete' };
-  const refused = executeCleanup({ decisions }, { cwd: repo, heads, now: LATER });
+  const refused = await executeCleanup({ decisions }, { cwd: repo, heads, now: LATER });
   assert.deepEqual(refused.refused, [{ path: detached, reason: 'commits on no branch: needs --force as well as the delete decision' }]);
   assert.equal(existsSync(detached), true);
-  const forced = executeCleanup({ decisions, force: true }, { cwd: repo, heads, now: LATER });
+  const forced = await executeCleanup({ decisions, force: true }, { cwd: repo, heads, now: LATER });
   assert.deepEqual(forced.removed.filter((entry) => entry.path === detached), [{ path: detached, branch: null, branch_deleted: false }]);
 });
 
@@ -167,7 +169,7 @@ test('without gh nothing is automatic, and a worktree younger than --min-age is 
   assert.equal(plan({ minAgeSec: 0 }, { now: Date.now() }).auto[0].path, dirs.pr);
 });
 
-test('--only sorts one named worktree and leaves every other alone; with --min-age 0 a fresh merged one is removed', (t) => {
+test('--only sorts one named worktree and leaves every other alone; with --min-age 0 a fresh merged one is removed', async (t) => {
   const { repo, git, dirs, heads } = fixture(t);
   dirs.second = path.join(repo, '.worktrees', 'second');
   git(repo, 'worktree', 'add', '-q', '-b', 'feat/second', dirs.second, 'main');
@@ -178,7 +180,7 @@ test('--only sorts one named worktree and leaves every other alone; with --min-a
 
   const plan = planCleanup({ minAgeSec: 0, only: dirs.pr }, deps);
   assert.deepEqual([plan.only, plan.auto.map((row) => row.path), plan.confirm, plan.skip], [dirs.pr, [dirs.pr], [], []]);
-  const result = executeCleanup({ minAgeSec: 0, only: path.relative(repo, dirs.pr) }, deps);
+  const result = await executeCleanup({ minAgeSec: 0, only: path.relative(repo, dirs.pr) }, deps);
   assert.deepEqual(result.removed, [{ path: dirs.pr, branch: 'feat/pr', branch_deleted: true }]);
   assert.deepEqual([existsSync(dirs.pr), existsSync(dirs.second), existsSync(dirs.open)], [false, true, true]);
   assert.equal(git(repo, 'rev-parse', '--abbrev-ref', 'feat/second'), 'feat/second', 'the other branch stays');
@@ -188,12 +190,12 @@ test('--only sorts one named worktree and leaves every other alone; with --min-a
   assert.deepEqual([current.auto, current.skip.map((row) => row.reason)], [[], ['current worktree']]);
 });
 
-test('--only with a path that names no worktree stops with nothing removed', (t) => {
+test('--only with a path that names no worktree stops with nothing removed', async (t) => {
   const { base, repo, dirs, heads } = fixture(t);
   let asked = false;
   const deps = { cwd: repo, heads: () => { asked = true; return heads(); }, now: LATER };
   for (const only of [path.join(base, 'gone'), path.join(dirs.pr, 'pr.txt'), path.join(repo, '.worktrees')]) {
-    assert.throws(() => executeCleanup({ only }, deps), (error) => error.phase === 'validate' && /names no worktree/.test(error.message), only);
+    await assert.rejects(async () => executeCleanup({ only }, deps), (error) => error.phase === 'validate' && /names no worktree/.test(error.message), only);
   }
   assert.deepEqual([asked, existsSync(dirs.pr)], [false, true]);
   const cli = spawnSync(CLI, ['worktree', 'cleanup', 'execute', '--only', path.join(base, 'gone')], { cwd: repo, input: '{}', encoding: 'utf8' });
@@ -205,12 +207,12 @@ test('--only with a path that names no worktree stops with nothing removed', (t)
   assert.deepEqual([...rows.auto, ...rows.confirm, ...rows.skip].map((row) => row.path), [dirs.open]);
 });
 
-test('an empty --only never falls back to the full sweep: it stops before gh and every worktree stays', (t) => {
+test('an empty --only never falls back to the full sweep: it stops before gh and every worktree stays', async (t) => {
   const { repo, dirs, heads } = fixture(t);
   let asked = false;
   const deps = { cwd: repo, heads: () => { asked = true; return heads(); }, now: LATER };
   for (const only of ['', '   ']) {
-    assert.throws(() => executeCleanup({ minAgeSec: 0, only }, deps), (error) => error.phase === 'validate' && /empty/.test(error.message), JSON.stringify(only));
+    await assert.rejects(async () => executeCleanup({ minAgeSec: 0, only }, deps), (error) => error.phase === 'validate' && /empty/.test(error.message), JSON.stringify(only));
     assert.throws(() => planCleanup({ minAgeSec: 0, only }, deps), (error) => error.phase === 'validate', JSON.stringify(only));
   }
   for (const args of [['--only', ''], ['--only='], ['--only', ' ']]) {
@@ -222,7 +224,7 @@ test('an empty --only never falls back to the full sweep: it stops before gh and
   assert.deepEqual(Object.values(dirs).filter((dir) => !existsSync(dir)), []);
 });
 
-test('--only matches its worktree through a symlink, a symlinked parent, or a trailing slash, and the main checkout is skipped', (t) => {
+test('--only matches its worktree through a symlink, a symlinked parent, or a trailing slash, and the main checkout is skipped', async (t) => {
   const { base, repo, dirs, heads } = fixture(t);
   symlinkSync(dirs.pr, path.join(base, 'pr-link'));
   symlinkSync(repo, path.join(base, 'repo-link'));
@@ -233,12 +235,12 @@ test('--only matches its worktree through a symlink, a symlinked parent, or a tr
   }
   const main = planCleanup({ minAgeSec: 0, only: repo }, deps);
   assert.deepEqual([main.auto, main.confirm, main.skip.map((row) => [row.path, row.reason])], [[], [], [[repo, 'main checkout']]]);
-  const result = executeCleanup({ minAgeSec: 0, only: path.join(base, 'repo-link') }, deps);
+  const result = await executeCleanup({ minAgeSec: 0, only: path.join(base, 'repo-link') }, deps);
   assert.deepEqual([result.removed, result.refused, result.failed], [[], [], []]);
   assert.deepEqual(Object.values(dirs).filter((dir) => !existsSync(dir)), []);
 });
 
-test('execute --only still prunes the record of another worktree whose folder is gone, and removes no other folder', (t) => {
+test('execute --only still prunes the record of another worktree whose folder is gone, and removes no other folder', async (t) => {
   const { repo, git, dirs, heads } = fixture(t);
   dirs.second = path.join(repo, '.worktrees', 'second');
   git(repo, 'worktree', 'add', '-q', '-b', 'feat/second', dirs.second, 'main');
@@ -246,7 +248,7 @@ test('execute --only still prunes the record of another worktree whose folder is
   const merged = new Map([...heads(), ['feat/second', [git(dirs.second, 'rev-parse', 'HEAD')]]]);
   rmSync(dirs.ff, { recursive: true, force: true });
   assert.match(git(repo, 'worktree', 'list', '--porcelain'), /\.worktrees\/ff\n/);
-  const result = executeCleanup({ minAgeSec: 0, only: dirs.pr }, { cwd: repo, heads: () => merged, now: Date.now() });
+  const result = await executeCleanup({ minAgeSec: 0, only: dirs.pr }, { cwd: repo, heads: () => merged, now: Date.now() });
   assert.deepEqual(result.removed.map((row) => row.path), [dirs.pr]);
   assert.doesNotMatch(git(repo, 'worktree', 'list', '--porcelain'), /\.worktrees\/ff\n/);
   assert.deepEqual([existsSync(dirs.pr), existsSync(dirs.second), existsSync(dirs.open)], [false, true, true]);
@@ -272,11 +274,11 @@ test('a session inside a worktree never removes that worktree', (t) => {
   assert.equal(result.skip.find((row) => row.path === dirs.pr).reason, 'current worktree');
 });
 
-test('execute removes auto rows and confirmed deletes, keeps the rest, and needs --force for uncommitted work', (t) => {
+test('execute removes auto rows and confirmed deletes, keeps the rest, and needs --force for uncommitted work', async (t) => {
   const { repo, git, dirs, heads } = fixture(t);
   const decisions = { [dirs.ff]: 'delete', [dirs.open]: 'keep', [dirs.dirty]: 'delete', [dirs.squash]: 'delete' };
   git(repo, 'config', 'branch.feat/pr.remote', 'origin');
-  const result = executeCleanup({ decisions }, { cwd: repo, heads, now: LATER });
+  const result = await executeCleanup({ decisions }, { cwd: repo, heads, now: LATER });
   assert.equal(result.status, 'done');
   assert.deepEqual(result.removed.map((row) => [path.basename(row.path), row.branch_deleted]), [['pr', true], ['ff', true], ['squash', false]]);
   assert.match(result.removed[2].branch_error, /not fully merged/, 'git -d keeps a squash-merged branch');
@@ -286,12 +288,12 @@ test('execute removes auto rows and confirmed deletes, keeps the rest, and needs
   assert.equal(git(repo, 'branch', '--list', 'feat/pr'), '');
   assert.throws(() => git(repo, 'config', '--get', 'branch.feat/pr.remote'), 'its config goes with it, as with git branch -D');
 
-  const forced = executeCleanup({ decisions, force: true }, { cwd: repo, heads, now: LATER });
+  const forced = await executeCleanup({ decisions, force: true }, { cwd: repo, heads, now: LATER });
   assert.deepEqual(forced.removed.map((row) => [path.basename(row.path), row.branch_deleted]), [['dirty', true]]);
   assert.equal(existsSync(dirs.dirty), false);
 });
 
-test('execute runs git.worktrees.teardown in each worktree before removing it; a failure or a timeout keeps it unless --force', (t) => {
+test('execute runs git.worktrees.teardown in each worktree before removing it; a failure or a timeout keeps it unless --force', async (t) => {
   const { repo, git, dirs, heads } = fixture(t);
   writeFileSync(path.join(repo, '.aidrian/config.json'), JSON.stringify({ version: 1, git: { worktrees: { teardown: 'bash scripts/dev.sh stop' } } }));
   const calls = [];
@@ -308,7 +310,7 @@ test('execute runs git.worktrees.teardown in each worktree before removing it; a
   const deps = { cwd: repo, heads, now: LATER, teardown };
   assert.equal(planCleanup({}, deps).teardown, 'bash scripts/dev.sh stop', 'the plan names the command execute runs');
 
-  const result = executeCleanup({ decisions }, deps);
+  const result = await executeCleanup({ decisions }, deps);
   assert.deepEqual(calls, [['bash scripts/dev.sh stop', 'pr', true], ['bash scripts/dev.sh stop', 'ff', true], ['bash scripts/dev.sh stop', 'squash', true]],
     'each removed row runs it in its own folder, while the folder is still there; a kept row runs nothing');
   assert.deepEqual(result.removed, [{ path: dirs.pr, branch: 'feat/pr', branch_deleted: true, teardown: results.pr }]);
@@ -320,13 +322,13 @@ test('execute runs git.worktrees.teardown in each worktree before removing it; a
   assert.equal(git(repo, 'branch', '--list', '--format=%(refname:short)', 'feat/ff'), 'feat/ff', 'a refused row keeps its branch');
 
   calls.length = 0;
-  const forced = executeCleanup({ decisions: { [dirs.ff]: 'delete' }, force: true }, deps);
+  const forced = await executeCleanup({ decisions: { [dirs.ff]: 'delete' }, force: true }, deps);
   assert.deepEqual(calls.map(([, name]) => name), ['ff']);
   assert.deepEqual(forced.removed, [{ path: dirs.ff, branch: 'feat/ff', branch_deleted: true, teardown: results.ff, teardown_error: 'its teardown exited 3; removed anyway with --force' }]);
   assert.equal(existsSync(dirs.ff), false);
 });
 
-test('a git-ignored file that appears while the teardown runs keeps the worktree, its file, and its branch, with the teardown result', (t) => {
+test('a git-ignored file that appears while the teardown runs keeps the worktree, its file, and its branch, with the teardown result', async (t) => {
   const { repo, git, dirs, heads } = fixture(t);
   writeFileSync(path.join(repo, '.aidrian/config.json'), JSON.stringify({ version: 1, git: { worktrees: { teardown: 'printf SECRET=1 > .env' } } }));
   writeFileSync(path.join(repo, '.git/info/exclude'), '.env\n');
@@ -335,40 +337,110 @@ test('a git-ignored file that appears while the teardown runs keeps the worktree
     writeFileSync(path.join(dir, '.env'), 'SECRET=1');
     return stopped;
   };
-  const result = executeCleanup({}, { cwd: repo, heads, now: LATER, teardown });
+  const result = await executeCleanup({}, { cwd: repo, heads, now: LATER, teardown });
   assert.deepEqual(result.removed, []);
   assert.deepEqual(result.refused, [{ path: dirs.pr, reason: 'changed while its teardown ran: git-ignored files appeared: .env; kept with its branch, run cleanup again', teardown: stopped }]);
   assert.equal(existsSync(path.join(dirs.pr, '.env')), true, 'the new file stays');
   assert.equal(git(repo, 'branch', '--list', '--format=%(refname:short)', 'feat/pr'), 'feat/pr', 'the branch stays');
 });
 
-test('a teardown that ignores SIGTERM is still stopped at its timeout', () => {
-  // The one real child process in this file's teardown tests: a mocked spawn cannot show that the kill holds.
+test('a forced removal still keeps a worktree whose teardown added an untracked or git-ignored file, and the files', async (t) => {
+  const { repo, git, dirs, heads } = fixture(t);
+  writeFileSync(path.join(repo, '.aidrian/config.json'), JSON.stringify({ version: 1, git: { worktrees: { teardown: 'make stop' } } }));
+  writeFileSync(path.join(repo, '.git/info/exclude'), '.env\n');
+  const stopped = { exit: 0, timed_out: false, output: '' };
+  const teardown = (command, dir) => {
+    writeFileSync(path.join(dir, '.env'), 'SECRET=1');
+    writeFileSync(path.join(dir, 'export.csv'), 'a,b\n');
+    return stopped;
+  };
+  // The delete decision and --force covered the dirty worktree as it was inspected, not files the teardown wrote after.
+  const result = await executeCleanup({ only: dirs.dirty, decisions: { [dirs.dirty]: 'delete' }, force: true }, { cwd: repo, heads, now: LATER, teardown });
+  assert.deepEqual(result.removed, []);
+  assert.deepEqual(result.refused, [{ path: dirs.dirty, reason: 'changed while its teardown ran: files appeared: export.csv, .env; kept with its branch, run cleanup again', teardown: stopped }]);
+  assert.deepEqual(['.env', 'export.csv', 'wip.txt'].map((file) => existsSync(path.join(dirs.dirty, file))), [true, true, true], 'the new files and the old work stay');
+  assert.equal(git(repo, 'branch', '--list', '--format=%(refname:short)', 'feat/dirty'), 'feat/dirty', 'the branch stays');
+});
+
+test('a teardown that throws as it starts fails its own row, and the cleanup goes on to the next', async (t) => {
+  const { repo, dirs, heads } = fixture(t);
+  writeFileSync(path.join(repo, '.aidrian/config.json'), JSON.stringify({ version: 1, git: { worktrees: { teardown: 'make stop' } } }));
+  const teardown = () => {
+    throw new TypeError('The argument \'args[1]\' must be a string without null bytes');
+  };
+  const result = await executeCleanup({ decisions: { [dirs.ff]: 'delete' } }, { cwd: repo, heads, now: LATER, teardown });
+  assert.equal(result.status, 'done');
+  assert.deepEqual(result.refused.map((row) => [path.basename(row.path), row.reason, row.teardown.output]), [
+    ['pr', 'its teardown did not exit; kept with its branch. Fix what stops it, or remove with --force', 'The argument \'args[1]\' must be a string without null bytes'],
+    ['ff', 'its teardown did not exit; kept with its branch. Fix what stops it, or remove with --force', 'The argument \'args[1]\' must be a string without null bytes'],
+  ]);
+  const forced = await executeCleanup({ decisions: { [dirs.ff]: 'delete' }, force: true }, { cwd: repo, heads, now: LATER, teardown });
+  assert.deepEqual(forced.removed.map((row) => path.basename(row.path)), ['pr', 'ff'], '--force still applies');
+});
+
+test('a timed-out teardown is killed with its whole process group, its foreground and background children too', async () => {
+  // The one real child process in this file's teardown tests: a stand-in spawn cannot show that the kill holds.
+  // The shell ignores SIGTERM, starts one sleep in the background, and waits on another in the foreground.
+  const script = `trap '' TERM; sleep 5 & echo "bg $!"; sh -c 'echo "fg $$"; exec sleep 5'`;
   const started = Date.now();
-  const result = runTeardown("trap '' TERM; echo waiting; sleep 5", tmpdir(), { timeoutMs: 200 });
+  const result = await runTeardown(script, tmpdir(), { timeoutMs: 500 });
+  const pids = Object.fromEntries([...result.output.matchAll(/^(bg|fg) (\d+)$/gmu)].map(([, name, pid]) => [name, Number(pid)]));
+  assert.deepEqual(Object.keys(pids).sort(), ['bg', 'fg'], result.output);
+  const alive = (pid) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  // A killed process is gone once its new parent reaps it, a moment after the kill.
+  for (let tries = 0; tries < 20 && (alive(pids.fg) || alive(pids.bg)); tries += 1) await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.deepEqual([alive(pids.fg), alive(pids.bg)], [false, false], 'no child outlives the timeout');
   assert.ok(Date.now() - started < 2000, `returned after ${Date.now() - started} ms`);
   assert.deepEqual([result.exit, result.timed_out], [null, true]);
 });
 
-test('runTeardown runs the command with sh in the worktree, stops it at the timeout, and keeps the end of its output', () => {
-  const seen = [];
-  const lines = Array.from({ length: 30 }, (_, index) => `line ${index + 1}`).join('\n');
-  const spawn = (result) => (command, args, options) => {
-    seen.push([command, args, options.cwd, options.timeout]);
-    assert.equal(options.killSignal, 'SIGKILL', 'a timeout kills with a signal the teardown cannot trap');
-    return result;
+// A stand-in for child_process.spawn: a child with pid 4242 that prints `stdout` and closes with `code`; with `code`
+// undefined it never ends. `error` makes it fail to start, as a missing folder does.
+function fakeSpawn(seen, { stdout = '', code, error } = {}) {
+  return (command, args, options) => {
+    const child = new EventEmitter();
+    Object.assign(child, { pid: 4242, stdout: new PassThrough(), stderr: new PassThrough() });
+    seen.push([command, args, options.cwd, options.detached]);
+    setImmediate(() => {
+      if (error) return child.emit('error', error);
+      child.stdout.write(stdout);
+      if (code === undefined) return;
+      Promise.all([once(child.stdout, 'end'), once(child.stderr, 'end')]).then(() => child.emit('close', code, null));
+      child.stdout.end();
+      child.stderr.end();
+    });
+    return child;
   };
-  assert.deepEqual(runTeardown('make stop', '/w/a', { spawn: spawn({ status: 0, stdout: 'stopped\n', stderr: '' }) }), { exit: 0, timed_out: false, output: 'stopped' });
-  assert.deepEqual(seen, [['sh', ['-c', 'make stop'], '/w/a', TEARDOWN_TIMEOUT_MS]]);
-  const failed = runTeardown('make stop', '/w/a', { spawn: spawn({ status: 2, stdout: lines, stderr: '' }) });
+}
+
+test('runTeardown runs the command with sh in its own process group, kills the group at the timeout, and keeps the end of its output', async () => {
+  const seen = [];
+  const kills = [];
+  const kill = (pid, signal) => kills.push([pid, signal]);
+  const lines = Array.from({ length: 30 }, (_, index) => `line ${index + 1}`).join('\n');
+  assert.deepEqual(await runTeardown('make stop', '/w/a', { spawn: fakeSpawn(seen, { stdout: 'stopped\n', code: 0 }), kill }), { exit: 0, timed_out: false, output: 'stopped' });
+  assert.deepEqual(seen, [['sh', ['-c', 'make stop'], '/w/a', true]]);
+  const failed = await runTeardown('make stop', '/w/a', { spawn: fakeSpawn(seen, { stdout: lines, code: 2 }), kill });
   assert.deepEqual([failed.exit, failed.timed_out, failed.output.split('\n').length, failed.output.split('\n').at(-1)], [2, false, 20, 'line 30']);
-  const slow = runTeardown('sleep 100', '/w/a', { timeoutMs: 5, spawn: spawn({ status: null, signal: 'SIGTERM', stdout: 'waiting\n', stderr: '', error: Object.assign(new Error('spawnSync sh ETIMEDOUT'), { code: 'ETIMEDOUT' }) }) });
-  assert.deepEqual([slow, seen.at(-1)[3]], [{ exit: null, timed_out: true, output: 'waiting' }, 5]);
-  const missing = runTeardown('x', '/gone', { spawn: spawn({ status: null, stdout: '', stderr: '', error: new Error('spawnSync sh ENOENT') }) });
-  assert.deepEqual([missing.exit, missing.output], [null, 'spawnSync sh ENOENT']);
+  assert.deepEqual(kills, [], 'a teardown that ends on its own is not killed');
+  const slow = await runTeardown('sleep 100', '/w/a', { timeoutMs: 5, spawn: fakeSpawn(seen, { stdout: 'waiting\n' }), kill });
+  assert.deepEqual([slow, kills], [{ exit: null, timed_out: true, output: 'waiting' }, [[-4242, 'SIGKILL']]], 'the kill goes to the whole group, with a signal it cannot trap');
+  const missing = await runTeardown('x', '/gone', { spawn: fakeSpawn(seen, { error: new Error('spawn sh ENOENT') }), kill });
+  assert.deepEqual(missing, { exit: null, timed_out: false, output: 'spawn sh ENOENT' });
+  // Node refuses an argument with a NUL before it starts anything, by throwing: that is a failed teardown, not a crash.
+  const nul = await runTeardown('make\u0000stop', tmpdir());
+  assert.deepEqual([nul.exit, nul.timed_out], [null, false]);
+  assert.match(nul.output, /null bytes/u);
 });
 
-test('a commit or a change that lands after the rows were sorted keeps the worktree and its branch', (t) => {
+test('a commit or a change that lands after the rows were sorted keeps the worktree and its branch', async (t) => {
   const { repo, git, dirs, heads } = fixture(t);
   const inspected = git(dirs.pr, 'rev-parse', 'HEAD');
   // gh answers while each row is sorted, after its HEAD and status were read: another session commits in pr then.
@@ -381,7 +453,7 @@ test('a commit or a change that lands after the rows were sorted keeps the workt
     },
   });
   writeFileSync(path.join(repo, '.git/info/exclude'), '.env\n');
-  const result = executeCleanup({ decisions: { [dirs.ff]: 'delete', [dirs.squash]: 'delete' } }, { cwd: repo, heads: racing, now: LATER });
+  const result = await executeCleanup({ decisions: { [dirs.ff]: 'delete', [dirs.squash]: 'delete' } }, { cwd: repo, heads: racing, now: LATER });
   const late = git(dirs.pr, 'rev-parse', 'HEAD');
   assert.deepEqual(result.removed, []);
   assert.deepEqual(result.refused, [
@@ -415,12 +487,12 @@ test('a commit that lands as git removes the worktree keeps the branch: its dele
   assert.equal(git(repo, 'log', '-1', '--format=%s', 'feat/pr'), 'late', 'the late commit is still on its branch');
 });
 
-test('a decision matches its row with symlinks resolved, and one that names no worktree is reported', (t) => {
+test('a decision matches its row with symlinks resolved, and one that names no worktree is reported', async (t) => {
   const { base, repo, dirs, heads } = fixture(t);
   const link = path.join(base, 'link');
   symlinkSync(repo, link);
   const decisions = { [path.join(link, '.worktrees/open')]: 'delete', [path.join(base, 'gone')]: 'delete', [dirs.pr]: 'keep' };
-  const result = executeCleanup({ decisions }, { cwd: repo, heads, now: LATER });
+  const result = await executeCleanup({ decisions }, { cwd: repo, heads, now: LATER });
   assert.ok(result.removed.some((row) => row.path === dirs.open), JSON.stringify(result));
   assert.equal(existsSync(dirs.open), false);
   assert.deepEqual(result.unmatched, [path.join(base, 'gone')]);
@@ -451,7 +523,7 @@ test('parseDuration reads seconds and one unit; the command reads decisions on s
   assert.deepEqual([bad.status, JSON.parse(bad.stdout).phase], [1, 'arguments']);
 });
 
-test('execute removes the state folder drafts of a merged or closed pull request, and keeps an open one`s or an unread one`s', (t) => {
+test('execute removes the state folder drafts of a merged or closed pull request, and keeps an open one`s or an unread one`s', async (t) => {
   const { repo, dirs, heads } = fixture(t);
   const project = projectAt(repo);
   const tmp = path.join(stateDir(project), 'tmp');
@@ -476,10 +548,10 @@ test('execute removes the state folder drafts of a merged or closed pull request
   } };
   const sweep = (each) => sweepDrafts(each, { forge });
 
-  const scoped = executeCleanup({ only: dirs.open }, { cwd: repo, heads, now: LATER, sweep });
+  const scoped = await executeCleanup({ only: dirs.open }, { cwd: repo, heads, now: LATER, sweep });
   assert.deepEqual([scoped.drafts, asked], [undefined, []], 'a cleanup of one worktree reads no pull request and removes no draft');
 
-  const result = executeCleanup({}, { cwd: repo, heads, now: LATER, sweep });
+  const result = await executeCleanup({}, { cwd: repo, heads, now: LATER, sweep });
   assert.deepEqual(result.drafts.removed, [
     { pr: 1, state: 'merged', files: ['pr-1-review.md', 'review-1'] },
     { pr: 2, state: 'closed', files: ['product-feedback-2-items.json', 'product-feedback-2.md', 'review-2'] },

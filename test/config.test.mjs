@@ -1296,6 +1296,11 @@ test('worktrees.dir defaults to .worktrees, bootstrap and teardown to null, and 
     '.aidrian/config.json: "git.worktrees.dir" must be a non-empty string',
   ]);
   assert.equal(loadConfig(project(t, { version: 1, git: { worktrees: { teardown: ['npm', 'run', 'stop'] } } })).errors.length, 1, 'a teardown is one shell command, as a bootstrap is');
+  // JSON can hold a NUL as \u0000, and no process can take it as an argument.
+  assert.deepEqual(loadConfig(project(t, { version: 1, git: { worktrees: { bootstrap: 'npm\u0000ci', teardown: 'npm run\u0000stop' } } })).errors, [
+    '.aidrian/config.json: "git.worktrees.bootstrap" must be one shell command with no NUL character, or null',
+    '.aidrian/config.json: "git.worktrees.teardown" must be one shell command with no NUL character, or null',
+  ]);
   for (const bad of [['packages/web/dist'], ['..'], 'node_modules', [' ']]) {
     const loaded = loadConfig(project(t, { version: 1, git: { worktrees: { disposable: bad } } }));
     assert.deepEqual(loaded.errors, ['.aidrian/config.json: "git.worktrees.disposable" must be a list of folder names with no "/", such as "node_modules"'], JSON.stringify(bad));

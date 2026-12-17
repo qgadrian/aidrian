@@ -571,11 +571,13 @@ a path that is not a worktree's folder stops it with nothing removed. `--min-age
 minutes ago lands in `auto` when its merged pull request's head is clean; the worktree the session runs in is still skipped.
 Before execute removes a worktree, it runs config.json `git.worktrees.teardown` in it, such as a command that stops a
 preview server the worktree started, so no process outlives its folder; the plan's `teardown` names the command.
-Execute kills a teardown after 60 seconds, with SIGKILL, which it cannot trap, and reports its exit and the end of its output
-as the row's `teardown`; a process the teardown started in the background may outlive that kill.
-After a teardown, execute checks the worktree again before it removes it: a git-ignored file that appeared meanwhile, such as
-a `.env` the teardown or another session wrote, keeps the worktree and its branch, in `refused` with the teardown result.
-A teardown that exits non-zero or times out keeps the worktree and its branch, in `refused` with the reason;
+The teardown runs in its own process group. After 60 seconds execute kills that whole group with SIGKILL, which no process
+in it can trap: the shell, the command it waits on, and anything it started in the background. Only a process that left
+the group, as `setsid` does, outlives the kill. Execute reports the exit and the end of the output as the row's `teardown`.
+After a teardown, execute checks the worktree again before it removes it: an untracked or git-ignored file that appeared
+meanwhile, such as a `.env` the teardown or another session wrote, keeps the worktree and its branch, in `refused` with the
+teardown result. That holds with `--force` too, since the delete decision covered the worktree as it was inspected.
+A teardown that exits non-zero, times out, or cannot start keeps the worktree and its branch, in `refused` with the reason;
 with `--force` the worktree goes anyway, and its `removed` row's `teardown_error` says the teardown failed.
 Execute still runs `git worktree prune`, which drops only the records of worktree folders already gone.
 Without `--only`, execute also removes the [state folder drafts](#local-state) of merged and closed pull requests.

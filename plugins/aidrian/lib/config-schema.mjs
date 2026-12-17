@@ -13,7 +13,7 @@ export const NO_REVIEWER = 'none';
 // The keys of the `git` group: the repository's branches, worktrees, checkout, and commits.
 const GIT_SCHEMA = {
   defaultBranch: 'text',
-  worktrees: { dir: 'text', bootstrap: 'textOrNull', teardown: 'textOrNull', disposable: 'folderNames' },
+  worktrees: { dir: 'text', bootstrap: 'commandOrNull', teardown: 'commandOrNull', disposable: 'folderNames' },
   mainCheckout: { guard: 'boolean', allowWrites: 'texts' },
   commits: { types: 'someTexts' },
 };

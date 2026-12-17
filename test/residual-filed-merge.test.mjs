@@ -1,0 +1,127 @@
+import '../scripts/test-state.mjs';
+import assert from 'node:assert/strict';
+import { writeFileSync } from 'node:fs';
+import test from 'node:test';
+
+// Full autonomy's residual stand-in (lib/review/residual-filed.mjs), read at merge: `aidrian pr auto-merge --check` and
+// the merge guard let a table acceptance above low through only while the residuals filed and judged for the head
+// stand, read again; at the round cap, the cap's own stand-in may then file the rest. residual-filed.test.mjs tests the
+// writer.
+
+import { fileableAtCap, guardFiled, ROUND_CAP_FILED } from '../plugins/aidrian/lib/review/round-cap-filed.mjs';
+import { guardResidual, RESIDUAL_FILED } from '../plugins/aidrian/lib/review/residual-filed.mjs';
+import { emptyState, readLocalState } from '../plugins/aidrian/lib/review/state.mjs';
+import { card, HEAD, repo } from './merge-trust-fixture.mjs';
+import { COMMENT, IDS, ISSUE, received, standIn, tableAccepted } from './residual-filed-fixture.mjs';
+import { attendedGate, capped, COMMENT as CAP_COMMENT, ENTRY, IDS as CAP_IDS, OPEN, optIn, passedTrail, team, URL } from './round-cap-filed-fixture.mjs';
+
+// The gate in a session a Human attends, with the review trail's `comments` and issue #9 as `issue`.
+const gate = (t, project, r, { comments = [card(), COMMENT], issue = ISSUE } = {}) =>
+  attendedGate(t, project, { text: r.text, trail: passedTrail(r, comments), over: { issue: (name, n) => (name === 'acme/notes' && n === 9 ? issue : null) } });
+
+test('the gate lets a table acceptance above low through once the residuals filed and judged for the head stand, and only then', async (t) => {
+  const r = repo(t, team());
+  r.record(received());
+  const on = optIn(r, true);
+  const before = gate(t, on, r);
+  assert.equal(before.code, 1);
+  assert.match(before.result.why, /the disposition table accepted finding R2-1 as a residual on its reviewer's axes, above low severity, so the merge waits for the Human/u);
+  // No stand-in recorded: under full autonomy the refusal names the route to one, which a run reads; off, it does not.
+  assert.ok(before.result.why.includes('run `aidrian pr file-residuals 7 --brief` as its own command'), before.result.why);
+  assert.ok(!gate(t, optIn(r, false), r).result.why.includes('file-residuals'), 'full autonomy off: no route');
+  r.record(received([tableAccepted('R2-1', 'high')]));
+  assert.ok(!gate(t, optIn(r, true), r).result.why.includes('file-residuals'), 'a high residual: no route');
+  r.record(received());
+  const { handback } = await standIn(t, r, on, passedTrail(r, [card()]));
+  const passed = gate(t, on, r);
+  assert.equal(passed.code, 0, passed.result.why);
+  assert.deepEqual(passed.result.substitutes, [{ kind: RESIDUAL_FILED, head: HEAD, issue: 'acme/notes#9', findings: IDS }]);
+  for (const [name, over, pattern] of [
+    ['a closed issue', { issue: { ...ISSUE, state: 'closed' } }, /issue acme\/notes#9 is closed/u],
+    ['an issue without the label', { issue: { ...ISSUE, labels: [] } }, /does not carry the aidrian-substitute label/u],
+    ['no comment on the pull request', { comments: [card()] }, /the comment that names the stand-in is not on the pull request/u],
+    ['no pass of the review bot', { comments: [COMMENT] }, /never stands in for the review bot/u],
+  ]) {
+    const result = gate(t, on, r, over);
+    assert.deepEqual([result.code, result.result.reason, result.result.substitutes], [1, 'review', undefined], name);
+    assert.match(result.result.why, /and the residuals filed for it cannot stand in for the Human: /u, name);
+    assert.match(result.result.why, pattern, name);
+  }
+  // Full autonomy off on this machine: the entry stands for nothing.
+  assert.match(gate(t, optIn(r, false), r).result.why, /cannot stand in for the Human: full autonomy is off/u);
+  optIn(r, true);
+  // The judge's handoff file edited after its stop.
+  writeFileSync(handback, `${JSON.stringify({ edited: true })}\n`);
+  assert.match(gate(t, on, r).result.why, /the judge's handoff file changed since its stop/u);
+});
+
+test('a residual the record gains after the stand-in, or a new head, voids it', async (t) => {
+  const r = repo(t, team());
+  r.record(received());
+  const on = optIn(r, true);
+  await standIn(t, r, on, passedTrail(r, [card()]));
+  const entry = readLocalState(r.project, 7).substitutes[0];
+  r.record(received([tableAccepted('R2-1'), tableAccepted('R2-2')], { entry }));
+  assert.match(gate(t, on, r).result.why, /the residuals or the record changed since the stand-in was recorded/u);
+  r.record(received(undefined, { entry: { ...entry, head: '1234567890abcdef1234567890abcdef12345678' } }));
+  assert.match(gate(t, on, r).result.why, /the disposition table accepted finding R2-1 as a residual/u, 'an entry of another head stands for nothing');
+});
+
+test('at the round cap, the cap`s stand-in files the rest once the residual stand-in covers the table acceptances', async (t) => {
+  const r = repo(t, team());
+  // The cap's open findings, and a medium the table accepted on its pass.
+  const withResidual = (entry = null) => (state) => {
+    capped(OPEN, entry ? { entry } : {})(state);
+    state.passes = { 'agent:code-reviewer': { head: HEAD, list: [tableAccepted('R2-5')] } };
+  };
+  r.record(withResidual());
+  const unit = emptyState(7, 'acme/notes');
+  withResidual()(unit);
+  assert.match(fileableAtCap(unit, HEAD).why, /the review step accepted a finding that only the Human lets merge/u);
+  assert.deepEqual(fileableAtCap(unit, HEAD, { covered: new Set(['R2-5']) }), { ok: true, ids: CAP_IDS });
+  const on = optIn(r, true);
+  const issue = { ...ISSUE, body: 'Filed from #7: R2-1, R2-2, R2-5.' };
+  const { filed } = await standIn(t, r, on, passedTrail(r, [card()]), { commentId: 102, issue });
+  assert.equal(filed.code, 0);
+  const residual = readLocalState(r.project, 7).substitutes[0];
+  r.record((state) => {
+    withResidual(ENTRY)(state);
+    state.substitutes = [residual, ENTRY];
+  });
+  const comments = [card(), CAP_COMMENT, { ...COMMENT, id: 102, body: filed.writes.comments[0] }];
+  const passed = gate(t, on, r, { comments, issue });
+  assert.equal(passed.code, 0, passed.result.why);
+  assert.deepEqual(passed.result.substitutes.map((each) => each.kind), [RESIDUAL_FILED, ROUND_CAP_FILED]);
+  // The merge guard at the cap takes both for a merge that names the head.
+  const forge = () => ({
+    change: () => ({ number: 7, headRefOid: HEAD, baseRefName: 'main', url: URL }),
+    reviewTrail: () => passedTrail(r, comments),
+    issue: (name, n) => (name === 'acme/notes' && n === 9 ? issue : null),
+  });
+  const at = Date.now();
+  assert.deepEqual(guardFiled({ project: on, state: readLocalState(r.project, 7), pr: 7, head: HEAD, named: true, forge, startedAt: at, now: () => at }), { allow: true, route: '' });
+  // Without the residual stand-in, the cap's stand-in cannot stand.
+  const alone = readLocalState(r.project, 7);
+  alone.substitutes = [ENTRY];
+  assert.match(guardFiled({ project: on, state: alone, pr: 7, head: HEAD, named: true, forge, startedAt: at, now: () => at }).route, /the review step accepted a finding that only the Human lets merge/u);
+});
+
+test('the merge guard holds a merge no Human attends to the residual stand-in recorded for a received head', async (t) => {
+  const r = repo(t, team());
+  r.record(received());
+  const on = optIn(r, true);
+  await standIn(t, r, on, passedTrail(r, [card()]));
+  const forge = (comments, issue = ISSUE) => () => ({
+    change: () => ({ number: 7, headRefOid: HEAD, baseRefName: 'main', url: URL }),
+    reviewTrail: () => passedTrail(r, comments),
+    issue: (name, n) => (name === 'acme/notes' && n === 9 ? issue : null),
+  });
+  const held = (make) => {
+    const at = Date.now();
+    return guardResidual({ project: on, state: readLocalState(r.project, 7), pr: 7, head: HEAD, forge: make, startedAt: at, now: () => at });
+  };
+  assert.deepEqual(held(forge([card(), COMMENT])), { allow: true });
+  assert.match(held(forge([card(), COMMENT], { ...ISSUE, state: 'closed' })).why, /residuals filed for head abcdef1 cannot stand in for the Human: issue acme\/notes#9 is closed/u);
+  // No entry: the guard holds nothing new.
+  assert.deepEqual(guardResidual({ project: on, state: { ...readLocalState(r.project, 7), substitutes: [] }, pr: 7, head: HEAD, forge: forge([]), startedAt: Date.now() }), { allow: true });
+});

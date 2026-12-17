@@ -73,6 +73,8 @@ test('a dispatch row keeps names, counts, and a short description, and never the
   assert.deepEqual({ ...row, description: row.description.length }, {
     event: 'dispatch', ts: '2026-10-29T12:00:00.000Z', session_id: 's1', dispatcher: 'orchestrator', agent_id: 'a1', agent_type: 'Explore',
     name: 'scout', description: 80, background: false, status: 'completed', duration_ms: 4200, tool_uses: 7,
+    // The prompt's hash, never the prompt: a residual judge's brief is matched by it (review/residual-filed.mjs).
+    prompt_sha256: '0a4fc3a546c9375bf711b54c3107febb919cf74dfbdd184843b92088dc90979b', brief_mark: null,
   });
   assert.doesNotMatch(JSON.stringify(row), /SECRET/);
   const background = dispatchRow({ tool_input: { run_in_background: true }, tool_response: { status: 'async_launched' }, agent_type: 'planner' }, { env: {}, now: NOW });

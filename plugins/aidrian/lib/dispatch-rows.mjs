@@ -4,6 +4,8 @@
 // The stop hook's other check reads which background shells and agents the subagent started are still running (runningChildren).
 // docs/dispatch-log.md describes every field.
 
+import { createHash } from 'node:crypto';
+import { lstatSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { CHILD_SEND_BACKS } from './child-send-backs.mjs';
@@ -31,9 +33,17 @@ const GENERAL = 'general-purpose';
 // --agent, else `main`. A subagent's call never takes the session's --agent, which names the main thread alone.
 const callerAgent = (input, env) => text(input.agent_type) ?? (text(input.agent_id) ? GENERAL : text(sessionIdentity(env).agent) ?? 'main');
 
-// PostToolUse on the Agent tool. `dispatcher` is the agent that dispatched (callerAgent).
+// A brief's mark, its first line when that line is `<!-- aidrian-brief: <mark> -->`, or null: a command that writes a
+// brief names it there, so the log can count a brief's dispatches without holding the brief (review/residual-filed.mjs).
+const BRIEF_MARK = /^<!-- aidrian-brief: ([\w .:/#@-]{1,200}) -->(?:\r?\n|$)/u;
+export const briefMark = (prompt) => (typeof prompt === 'string' ? BRIEF_MARK.exec(prompt)?.[1] ?? null : null);
+const sha256 = (text) => createHash('sha256').update(text).digest('hex');
+
+// PostToolUse on the Agent tool. `dispatcher` is the agent that dispatched (callerAgent). `prompt_sha256` is the hash of
+// the prompt the call dispatched, never the prompt, and `brief_mark` its briefMark.
 export function dispatchRow(input, { env = process.env, now = Date.now() } = {}) {
   const toolInput = input.tool_input ?? {};
+  const prompt = typeof toolInput.prompt === 'string' ? toolInput.prompt : null;
   const response = typeof input.tool_response === 'object' && input.tool_response !== null ? input.tool_response : {};
   return {
     event: 'dispatch',
@@ -48,7 +58,26 @@ export function dispatchRow(input, { env = process.env, now = Date.now() } = {})
     status: text(response.status),
     duration_ms: Number.isFinite(response.totalDurationMs) ? response.totalDurationMs : null,
     tool_uses: Number.isFinite(response.totalToolUseCount) ? response.totalToolUseCount : null,
+    prompt_sha256: prompt === null ? null : sha256(prompt),
+    brief_mark: briefMark(prompt),
   };
+}
+
+// The largest handoff file outputHashes reads.
+const OUTPUT_BYTES = 1024 * 1024;
+
+// The sha256 of each handoff file of `files` (checkDelivery `handoffs`) that is a regular file of at most OUTPUT_BYTES as
+// the stop ends, by its path: what the agent, or the stop hook for it, delivered. A link, a folder, or a file it cannot
+// read is left out.
+export function outputHashes(files) {
+  const hashes = {};
+  for (const file of files ?? []) {
+    try {
+      const stat = lstatSync(file);
+      if (stat.isFile() && stat.size <= OUTPUT_BYTES) hashes[file] = createHash('sha256').update(readFileSync(file)).digest('hex');
+    } catch {}
+  }
+  return hashes;
 }
 
 // Every file a delivery check found owed: the claimed paths that do not exist, then the brief's handoffs not written.
@@ -134,7 +163,7 @@ export const tokensByModel = (perModel) => Object.fromEntries(Object.entries(per
 }]));
 
 // SubagentStop: the subagent's tokens, per model and in total, its cost, API requests and tool calls, the knowledge docs
-// it read with their sizes, its delivery check, the count of background tasks it started that still run (`running`, from
+// it read with their sizes, its delivery check, the hash of each handoff file of its own its brief names (outputHashes), the count of background tasks it started that still run (`running`, from
 // runningChildren), and why the hook sent it back (`sentBackFor`, the causes of dispatch-log.mjs SEND_BACK_CAUSES, which
 // the stop hook decides; none by default), over the requests it made itself (ownRequests). `sent_back` is true exactly
 // when there is a cause. `docReads: false` (config.json `telemetry.docReads`) records `docs_read: null`.
@@ -163,6 +192,7 @@ export function stopRow(input, project, {
     paths: claims,
     running: children.length,
     handoffs_written: (delivery.written ?? []).length,
+    output_sha256: outputHashes(delivery.handoffs),
     sent_back: sentBackFor.length > 0,
     sent_back_for: [...sentBackFor],
   };

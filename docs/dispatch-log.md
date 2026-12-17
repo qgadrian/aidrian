@@ -33,6 +33,8 @@ A row holds names, counts, durations, costs, and file paths. It never holds a pr
 | `description` | The task label the dispatcher gave, cut to 80 characters. |
 | `background`, `status` | Whether it runs in the background, and the tool's status, such as `completed` or `async_launched`. |
 | `duration_ms`, `tool_uses` | Wall time and tool calls, as the host reports them. A background dispatch reports neither. |
+| `prompt_sha256` | The sha256 of the prompt the dispatch sent, never the prompt. `null` when the call gave none. A row written before the field has none. |
+| `brief_mark` | The mark on the prompt's first line, `<!-- aidrian-brief: <mark> -->`, as a brief the plugin generates carries one, else `null`. [The residual floor](config.md#the-residual-floor) proves its judge from this row: one dispatch with the head's mark, ever, whose `prompt_sha256` is the brief's. A row written before the field has none. |
 
 ### `stop`: when a subagent ends
 
@@ -48,6 +50,7 @@ A row holds names, counts, durations, costs, and file paths. It never holds a pr
 | `paths` | Those paths, at most 20. |
 | `running` | The background shells and agents it started that still ran as it stopped: the [background check](hooks.md#background-check). A row written before the field has none. |
 | `handoffs_written` | How many handoff files its brief asked for the hook wrote from its final report, as the [delivery check](hooks.md#delivery-check) does when the agent did not write one. A row written before the field has none. |
+| `output_sha256` | The sha256 of each handoff file its brief named for it that exists as the subagent stops, keyed by path, after the hook wrote any from its final report; a file over 1 MB, or not a regular file, has none. [The residual floor](config.md#the-residual-floor) takes a judge's verdict only from a file that still has this hash. A row written before the field has none. |
 | `sent_back` | `true` when the hook sent the subagent back at this stop, `false` when it let it end. A row written before the field has none. |
 | `sent_back_for` | Why it was sent back at this stop, among `background`, `missing_file`, `handoff`, `marker`, and `evidence` ([send-back causes](hooks.md#send-back-causes)), several when several held; `[]` when the stop ended. `sent_back` is `true` exactly when it is not empty. A row written before the field has none. |
 

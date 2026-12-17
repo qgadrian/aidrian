@@ -41,11 +41,13 @@ const ELIDED = /(?:^|\/)\.{3,}(?:\/|$)/u;
 const PLUGIN_FOLDER = path.resolve(import.meta.dirname, '..');
 
 // The paths a subagent's last message presents as delivered, those of them that exist nowhere, the handoff files its
-// brief asks for that it has not written, and its brief's markers the hook cannot fill: { claims, missing, unwritten, rejected }.
+// brief asks for that it has not written, and its brief's markers the hook cannot fill: { claims, missing, unwritten, rejected,
+// handoffs }, `handoffs` every handoff file of the agent's own its brief names (briefHandoffs `files`), written or not,
+// whose hashes the stop row records once the hook wrote what it owes (dispatch-rows.mjs outputHashes).
 // `since` is when the subagent's transcript began, or null (handoffSince).
 export function checkDelivery(input, project, places = {}) {
   const cwd = typeof input.cwd === 'string' ? input.cwd : project.root;
-  const { owed: unwritten, refused, rejected } = briefHandoffs(input, project, places);
+  const { owed: unwritten, refused, rejected, files: handoffs = [] } = briefHandoffs(input, project, places);
   // A handoff the session may not write (issueOwner) is no file the agent owes, nor one it delivered: a claim of it
   // neither sends the agent back nor reads as a delivered file on the stop row.
   // Nor is a path the brief's rejected marker names: the hook told the agent to write nothing there and to name the
@@ -53,13 +55,13 @@ export function checkDelivery(input, project, places = {}) {
   const markedPaths = new Set(rejected.filter(({ value }) => value).map(({ value }) => resolveClaim(cwd, value)));
   const claims = claimedPaths(input.last_assistant_message).filter((claim) => !markedPaths.has(resolveClaim(cwd, claim)));
   const since = handoffSince(input);
-  if (!claims.length) return { claims, missing: [], unwritten, rejected, since };
+  if (!claims.length) return { claims, missing: [], unwritten, rejected, since, handoffs };
   // A claim that exists nowhere but resolves, from the hook's folder or a root a claim is read from (deliveryRoots), to
   // a handoff the session may not write is no file the agent owes: it sends nothing back.
   const bases = refused.length ? [cwd, ...deliveryRoots(project, cwd)] : [];
   const refusedClaim = (claim) => bases.some((base) => refused.includes(resolveClaim(base, claim)));
   const missing = missingPaths(claims, cwd, { roots: () => deliveryRoots(project, cwd), touched: () => touchedFiles(input) }).filter((claim) => !refusedClaim(claim));
-  return { claims, missing, unwritten, rejected, since };
+  return { claims, missing, unwritten, rejected, since, handoffs };
 }
 
 // When the subagent's run began: the timestamp of its transcript's first entry, in milliseconds, or null when the
@@ -97,7 +99,8 @@ export function unwrittenHandoffs(input, project, places = {}) {
   return briefHandoffs(input, project, places).owed;
 }
 
-// The `Handoff file:` markers of a subagent's brief: `owed`, unwrittenHandoffs's files; `refused`, those the session may
+// The `Handoff file:` markers of a subagent's brief: `files`, every one of them that is the agent's own and the session
+// may be handed; `owed`, unwrittenHandoffs's files; `refused`, those the session may
 // not be handed (issueOwner), which are never owed; and `rejected`, each marker the hook cannot fill whose path this run
 // did not write either, as { value, problem }: one that names no path, or a path that is not an absolute `.json` path in
 // the state folder's `dispatch/`. A rejected marker is a brief's mistake, such as a `<state>` left unexpanded, and is
@@ -136,7 +139,8 @@ export function briefHandoffs(input, project, places = {}) {
   const rejected = [...new Set(marked)]
     .map((value) => ({ value, problem: problemOf(value) }))
     .filter(({ value, problem }) => problem && !(value && since !== null && handedIn(path.resolve(cwd, value), since)));
-  return { owed: agents.filter((file) => !refused.includes(file) && !handedIn(file, since)), refused, rejected };
+  const files = agents.filter((file) => !refused.includes(file));
+  return { files, owed: files.filter((file) => !handedIn(file, since)), refused, rejected };
 }
 
 // Which handoff file names the session `input.session_id` may be handed, as the write guard rules them: any, for a

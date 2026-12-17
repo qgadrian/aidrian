@@ -223,6 +223,7 @@ The compaction checklist steps aside whenever instructions are typed after `/com
 | Extra round approval | `aidrian pr extend <PR> --human approve` without the Human's answer in the session ([review.md](review.md#extra-rounds)) | none: the Human answers, or runs it in their own shell |
 | Round limit delegation | `aidrian pr delegate <PR>` without the Human's own answer to the merge guard's round-limit question in the session that leaves the ship decision to the session, and from a subagent ([Merge guard](#merge-guard)). Verified on Claude Code 2.1.295 to 2.1.328 in the terminal; in the desktop app, and on Codex, whose transcript the rule cannot read, the Human runs it | none: the Human answers, or runs it in their own shell |
 | Round cap stand-in | `aidrian pr file-findings <PR>` from a subagent, which records [full autonomy's](config.md#the-round-cap-floor) stand-in for the Human's answer at the round cap | none: the session that owns the pull request runs it |
+| Residual stand-in | `aidrian pr file-residuals <PR>` from a subagent, which prints the judge's brief or records [full autonomy's](config.md#the-residual-floor) stand-in for the Human on a table acceptance above low | none: the session that owns the pull request runs it |
 | Quota fallback choice | `aidrian pr review <PR> --quota-fallback` without the Human's pick in the session ([review.md](review.md#out-of-quota)) | none: the Human answers, or runs it in their own shell |
 | Product feedback answer | `--by human` on a [product feedback](config.md#product-feedback) item without the Human's answer in the session | none: the Human answers, or runs it in their own shell |
 | Product feedback post | `aidrian pr product-feedback post` on a pull request from outside the team without the Human's answer in the session, and from a subagent | none: the Human answers, or runs `post` in their own shell |
@@ -431,6 +432,9 @@ What each rule matches:
   in a substitution, `sh -c`, `eval`, or a heredoc fed to a shell, and a call whose `pr` subcommand the shell builds at
   run time. A shell fed text the rule cannot read as commands is refused when that text names `file-findings`. The main
   session runs it; the command itself checks the rest ([The round cap floor](config.md#the-round-cap-floor)).
+- Residual stand-in: `aidrian pr file-residuals <PR>` from a subagent, read as the round cap stand-in is. A shell fed
+  text the rule cannot read as commands is refused when that text names `file-residuals`. The main session runs it,
+  so the judge it names is one that session dispatched ([The residual floor](config.md#the-residual-floor)).
 - Quota fallback choice: `aidrian pr review <PR> --quota-fallback agent:<name>` or `--quota-fallback human`, also as
   `node …/cli.mjs` or `--quota-fallback=<value>`. It runs when this machine's review record of the repository the call
   acts on holds a quota stop and the session transcript holds an AskUserQuestion answer, given after that stop, to a
@@ -866,6 +870,14 @@ and merge naming that head. While the bot's pass is pending it says `wait for th
 with no bot set, or a review of the head that did not pass, it says neither, since no wait brings that pass; and on a
 sign-off the Human owes, a retargeted base, or an acceptance the body the review trail gives no longer holds, it names
 no route, since the command would refuse.
+
+Residuals recorded with `aidrian pr file-residuals` ([The residual floor](config.md#the-residual-floor)) cover the
+table acceptances they name, at `round_limit` as above, so the round cap's stand-in may file the rest, and on a
+`received` head for a session no Human attends, which the guard otherwise lets merge on the gate's word: there a table
+acceptance above low merges only while the residuals stand, read again with the same reads and deadline as the round
+cap's stand-in, plus the dispatch log and the judge's handoff file. A project run's merge on them writes its
+`substituted` row under the ledger's lock, at most 3 for the run; a row it cannot write refuses the merge. A session a
+Human attends merges a `received` head on the gate's word, as before.
 
 A session no Human attends, one whose [unattended mark](handoff.md#the-background-route) the hook reads by the host's own
 session id, a pending or unreadable mark included, such as a project run's issue session, may not take the record's word

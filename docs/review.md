@@ -366,7 +366,7 @@ This machine keeps one review record a repository and pull request number, in th
 checkout reviews `a/b#12` and `c/d#12` apart, and a record never changes file when the remotes change, as when
 `gh repo fork` renames origin to upstream. The attest record (`pr-<N>-<owner>--<name>.json`) and a dispatch's findings
 folder (`tmp/review-<N>-<owner>--<name>/`, led by `@<key>-` in an issue session) are keyed the same way. Every reader gets its own repository's record or
-none: a bot request, `aidrian pr extend` and its rule, `aidrian pr waive`, `aidrian pr delegate` and its rule, `aidrian pr file-findings`, the quota-fallback rule, a sign-off, an
+none: a bot request, `aidrian pr extend` and its rule, `aidrian pr waive`, `aidrian pr delegate` and its rule, `aidrian pr file-findings`, `aidrian pr file-residuals`, the quota-fallback rule, a sign-off, an
 attest, the review step's notes of a held finding or an error, and the merge guard read only that one, and start fresh,
 or refuse, when there is none. A record under the old name `pr-<N>-review.json`, written before the key, is read for the
 repository it names, and moved to that repository's file by its next write; one that names no repository is read for
@@ -393,7 +393,7 @@ A reader that names no repository, such as a merge with no `-R`, reads the newes
 refuses such a merge when this machine holds records of that number for more than one repository.
 A pull request's summary comment is that pull request's own, so a copy there whose record names no repository is taken
 as the repository's, and one that names another repository is ignored, never built on or written. Each writer, the
-review step, a bot request, `aidrian pr extend`, `aidrian pr waive`, `aidrian pr delegate`, `aidrian pr file-findings`, a sign-off, an attest, and a recorded request,
+review step, a bot request, `aidrian pr extend`, `aidrian pr waive`, `aidrian pr delegate`, `aidrian pr file-findings`, `aidrian pr file-residuals`, a sign-off, an attest, and a recorded request,
 refuses to write a record that names another repository than its own. An entry owed on one repository that a record of
 another holds, as one written before the key may, is moved into the owed repository's own record on its next write and
 marked moved in the other once the owed repository's own record is written. Only a record in this project's own
@@ -1932,10 +1932,15 @@ shows, such as a waiver's reason, has `<!--` and `-->` escaped, so no text can c
   [merge guard](hooks.md#merge-guard) takes one for a merge that names its head while every open finding stays low.
 - **Substitutes.** `substitutes` lists what stood in for the Human under [full autonomy](config.md#full-autonomy),
   each `{ kind, head, flows }` with the fields its kind adds, and bound to one head: `kind` is lowercase letters,
-  digits, and dashes, and `flows` names flows by ids the review config accepts. One floor writes one in this release:
+  digits, and dashes, and `flows` names flows by ids the review config accepts. Two floors write one in this release:
   `aidrian pr file-findings` appends the round cap's, `{ kind: "round-cap-filed", head, issue, url, findings, comment,
   by, session, at }`: the follow-up issue as `<owner>/<name>#<n>`, the ids of the findings it files, and the id of the
   pull request comment that names the stand-in ([The round cap floor](config.md#the-round-cap-floor)).
+  `aidrian pr file-residuals` appends the residuals', `{ kind: "residual-filed", head, follow_up: { issue, url },
+  findings, residuals, record, brief, handback, handback_sha256, judge, comment, by, session, at }`: `residuals` maps
+  each finding id to the sha256 of its text, `record` and `brief` are sha256 hashes of the record's part and of the
+  judge's brief, and `judge` is the judge's agent id ([The residual floor](config.md#the-residual-floor)).
+  The posted copy also keeps `follow_up`, `residuals`, `record`, and `brief`.
   The review step leaves every entry as its writer recorded it. Except on a private repository read from inside the
   team, the posted copy keeps only `kind`, `head`, `flows`, `issue`, `url`, `findings`, `comment`, and `at`, each in
   its shape, and leaves out `by` and `session` ([The posted copy](#the-posted-copy)). A record without the list has none.

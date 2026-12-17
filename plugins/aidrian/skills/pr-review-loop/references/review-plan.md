@@ -307,6 +307,24 @@ Never from a subagent: the `findings-filed` rule refuses it there.
 - A high, critical, or security finding, or a cap with anything else owed, still waits for the Human or a judge's
   waiver: the denial names no `file-findings` route then.
 
+## Full autonomy files the residuals
+
+Only when the refusal of `aidrian pr auto-merge` names `aidrian pr file-residuals <n> --brief`: full autonomy is on,
+and every finding that holds the merge is a table acceptance, medium at its peak, none a security finding. At the cap,
+do this before § At the cap: full autonomy files the findings, which then covers the rest. Ask the Human nothing.
+Never from a subagent: the `findings-filed` rule refuses it there.
+
+- Run `aidrian pr file-residuals <n> --brief` as its own command. It prints `brief`, `handback`, and `next`.
+- Dispatch one fresh `product-manager` in the foreground with `brief` as its whole prompt, unchanged: never a fork,
+  a resumed agent, or a second judge. One judge per head; its refusal is final there.
+- File the residuals as one new open follow-up issue in the pull request's own repository, naming the pull request
+  and each residual's id.
+- Run `aidrian pr file-residuals <n> --issue <issue> --judge <the judge's agent id>` as its own command. It checks
+  the judge in the dispatch log, its handoff file, the bot's pass, and the issue, labels the pull request and the issue
+  `aidrian-substitute`, and posts a comment that names the stand-in. It refuses, and records nothing, when any of that
+  fails: report its reason, and park the merge as a decision for the Human.
+- Then ask `aidrian pr auto-merge <n> --check` again, and go on as its line says.
+
 ## At the cap: a judge's waiver
 
 For a session the Human told to merge and then left, and for a run under `autopilot`, when the step returned

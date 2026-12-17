@@ -104,7 +104,8 @@ export const SHA_FULL = /^[0-9a-f]{40}$/iu;
 // { head, kind: 'round_cap', answer: 'delegate', issue: '<owner>/<name>#<n>', url, by, session, at }
 // (lib/review/delegation.mjs). A record without it has none. `substitutes`, there once a floor of full autonomy
 // (lib/full-autonomy.mjs) records one, lists what stood in for the Human, each bound to one head: { kind, head, flows? }
-// and the fields its kind adds. No floor writes one yet; the review step leaves every entry as its writer recorded it.
+// and the fields its kind adds: `round-cap-filed` (review/round-cap-filed.mjs) and `residual-filed`
+// (review/residual-filed.mjs). The review step leaves every entry as its writer recorded it.
 export const emptyState = (pr, repo) => ({ version: 1, revision: 0, pr, repo, rounds: [], passes: {}, signoffs: {}, overrides: [], failures: {}, outcome: null, pending: [] });
 
 // The review step's statuses after which nothing is left to review on that head.

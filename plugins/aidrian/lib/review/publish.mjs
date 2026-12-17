@@ -428,7 +428,7 @@ const FIXED_KEYS = new Set([
   'disposition', 'accepted_by', 'settled_severity', 'settled_by', 'ended', 'residual', 'ruled_id', 'aliases', 'mint',
   'already_ruled', 'round', 'pass', 'requested_head', 'index', 'closed_in', 'seen', 'placed', 'current', 'to',
   'thread', 'reviewId', 'commentId', 'fallbackId', 'replyId', 'replied', 'resolved', 'earlier', 'textless', 'resolvedByEngine',
-  'delegations', 'issue', 'answers', 'covered', 'recording', 'substitutes', 'comment',
+  'delegations', 'issue', 'answers', 'covered', 'recording', 'substitutes', 'comment', 'follow_up', 'residuals', 'record', 'brief',
 ]);
 // The keys of a finding's thread that name a comment, as the delete's `textless` mark lists them.
 const THREAD_COMMENT_KEYS = new Set(['replyId', 'commentId', 'fallbackId']);
@@ -812,6 +812,11 @@ function allowlisted(state, post, counter) {
     substitutes: list((entry) => object(entry, {
       kind: check((value) => typeof value === 'string' && SUBSTITUTE_KIND.test(value)), head: sha, flows: list(check((value) => typeof value === 'string' && FLOW_ID.test(value))),
       issue: check((value) => typeof value === 'string' && ISSUE_REF.test(value)), url: check((value) => typeof value === 'string' && URL.test(value)), findings: list(check(isFindingId)), comment: int, at: date,
+      // The residual stand-in's (residual-filed.mjs): its follow-up issue, each residual's text hash, and the hashes of
+      // the record and the judge's brief. Its handoff file, judge, and hash stay here.
+      follow_up: (value) => object(value, { issue: check((each) => typeof each === 'string' && ISSUE_REF.test(each)), url: check((each) => typeof each === 'string' && URL.test(each)) }),
+      residuals: keyed(check((value) => typeof value === 'string' && SHA256.test(value)), isFindingId),
+      record: check((value) => typeof value === 'string' && SHA256.test(value)), brief: check((value) => typeof value === 'string' && SHA256.test(value)),
     })),
     disputes: (value) => object(value, { head: sha, items: list(pairEntry({ carried_from: sha, ...unposted })) }),
     invariants: (value) => object(value, { head: sha, items: list(pairEntry({ state: word() })) }),

@@ -13,6 +13,10 @@ const ANY_HIDDEN = new RegExp(HIDDEN_CLASS, 'u');
 // Whether `text` holds a hidden character. A non-global pattern, so no call leaves state for the next.
 export const hasHidden = (text) => ANY_HIDDEN.test(text);
 
+// `text` with each hidden character written as its JSON escape, such as \u001b, for a value a message shows that a
+// person should still be able to read back, such as a path from a settings file.
+export const escapeHidden = (text) => String(text).replace(HIDDEN, (each) => `\\u${each.codePointAt(0).toString(16).padStart(4, '0')}`);
+
 // `text` when it is a string with something besides spaces and no hidden character, else null: the one test for a
 // line a host or a file gives that a person reads as it is.
 export const plainLine = (text) => (typeof text === 'string' && text.trim() !== '' && !hasHidden(text) ? text : null);

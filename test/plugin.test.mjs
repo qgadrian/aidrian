@@ -2082,6 +2082,8 @@ test('the TypeScript language server plugin runs the official server with tsserv
   assert.equal(entry.description, lsp.description);
   assert.ok(entry.description.length <= MAX_DESCRIPTION, entry.description);
   assert.match(entry.description, /^Optional\b/u);
+  // The option caps V8's old-generation heap, not the process: tsserver's RSS can pass it.
+  assert.match(entry.description, /\bV8 old-generation heap at 3072 MB\b/u);
 });
 
 test('the Claude mod`s only MCP call is get_issue with the { id } issueLookup gives', () => {

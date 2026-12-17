@@ -1,7 +1,7 @@
 {
   "name": "aidrian-typescript-lsp",
   "version": "0.1.0",
-  "description": "Optional TypeScript and JavaScript language server with tsserver capped at 3 GB, to replace the official typescript-lsp. Needs typescript-language-server.",
+  "description": "Optional typescript-lsp replacement that caps tsserver's V8 old-generation heap at 3072 MB, for TypeScript and JavaScript. Needs typescript-language-server.",
   "author": {
     "name": "aidrian"
   },

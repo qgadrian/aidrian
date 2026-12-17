@@ -1364,18 +1364,21 @@ from `aidrian session snapshot`. It installs beside the plugin, `claude plugin i
 
 `aidrian-typescript-lsp` is an optional plugin of this marketplace, for Claude Code alone: the TypeScript and
 JavaScript language server of `typescript-lsp@claude-plugins-official`, with the same command, arguments, and file
-types, and tsserver's heap capped. The official plugin passes no `initializationOptions`, so tsserver runs under Node's
-default heap, about 4.3 GB on Node 24, for the whole life of the session; a session that lives for hours and opens files
-in many task worktrees holds about that much, each, and two such sessions pushed a machine into 11 GB of swap.
+types, and tsserver's V8 old-generation heap capped at 3072 MB.
+The official plugin passes no `initializationOptions`, so tsserver runs under Node's default heap, about 4.3 GB on
+Node 24, for the whole life of the session; a session that lives for hours and opens files in many task worktrees
+holds about that much, each, and two such sessions pushed a machine into 11 GB of swap.
 
 Its `lspServers` entry adds what the official one leaves out, each field in Claude Code's
 [`lspServers` reference](https://code.claude.com/docs/en/plugins/manifest-reference#lspservers), and passes
 `claude plugin validate` on 2.1.351:
 
 - `initializationOptions.maxTsServerMemory: 3072`: typescript-language-server starts tsserver with
-  `--max-old-space-size=3072`. A tsserver that reaches it aborts, killed by `SIGABRT`. typescript-language-server 6.0.1
-  and later then stops too, and Claude Code starts it again, empty; earlier versions stop only on an exit code, so the
-  server stays up with no tsserver, and no diagnostics, until Claude Code's reload-plugins command or a new session.
+  `--max-old-space-size=3072`, which limits V8's old-generation heap, not the process: other heap spaces and native
+  memory come on top, so tsserver's RSS can pass 3 GB somewhat.
+  A tsserver whose heap reaches it aborts, killed by `SIGABRT`.
+  typescript-language-server 6.0.1 and later then stops too, and Claude Code starts it again, empty; earlier versions
+  stop only on an exit code, so the server stays up with no tsserver, and no diagnostics, until Claude Code's reload-plugins command or a new session.
   Either way the memory is freed. 3072 MB is a guess: measure tsserver's RSS for one full program of a large project,
   `ps -o pid=,rss=,ucomm= -p <pid>`, and lower or raise it from there.
 - `initializationOptions.tsserver.useSyntaxServer: "never"`: one tsserver a session, not a second one for syntax.
@@ -1401,8 +1404,11 @@ claude plugin install aidrian-typescript-lsp@aidrian-harness
 Set it `false` rather than remove the entry: an installed plugin with no entry follows its own default, which is on.
 When two enabled servers claim one file extension, the first registered takes those files and the other is not used
 for them ([Claude Code](https://code.claude.com/docs/en/plugins/components#lsp-servers)), so with both on the capped
-one may never run. `aidrian check` warns when Claude Code's user, project, or local settings enable both, and names the
-file whose value wins.
+one may never run. `aidrian check` warns when both are enabled, and names the file to set the official one `false` in.
+It matches the two plugin ids exactly, and takes a plugin as enabled by the last of Claude Code's user, project, and
+local settings that names it, or, when none does, by its record in `plugins/installed_plugins.json` of Claude Code's
+config folder: a user-scope install anywhere, then named by the user's settings, and a project or local install of
+this folder, then named by its `.claude/settings.local.json`. The paths it prints have their control characters escaped.
 
 When `typescript-language-server` is not on `PATH`, the server does not start and nothing else changes: the `/plugin`
 Errors tab shows `Executable not found in $PATH: "typescript-language-server"`, and Claude Code tries again the next

@@ -331,6 +331,70 @@ test('check warns when the official and the capped TypeScript language servers a
   assert.equal(await checked(), null, 'a file that cannot be read enables nothing');
 });
 
+// The two servers' state for `aidrian check` in a fresh example repository: a Claude config folder named `name` under a
+// temporary folder, and a call that returns the file the warning names, or null with no warning, plus the whole stderr.
+function lspCase(t, name = 'claude') {
+  const dir = exampleRepo(t);
+  writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1 }));
+  const top = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-check-claude-')));
+  t.after(() => rmSync(top, { recursive: true, force: true }));
+  const home = path.join(top, name);
+  mkdirSync(path.join(home, 'plugins'), { recursive: true });
+  mkdirSync(path.join(dir, '.claude'));
+  const files = { user: path.join(home, 'settings.json'), project: path.join(dir, '.claude/settings.json'), local: path.join(dir, '.claude/settings.local.json') };
+  const plugins = (file, enabledPlugins) => writeFileSync(files[file], JSON.stringify({ enabledPlugins }));
+  const installed = (records) => writeFileSync(path.join(home, 'plugins/installed_plugins.json'), JSON.stringify({ version: 2, plugins: records }));
+  const checked = async () => {
+    const { status, stderr } = await cliCall(['check'], { cwd: dir, env: { ...process.env, XDG_STATE_HOME: XDG, CLAUDE_CONFIG_DIR: home } });
+    assert.equal(status, 0, stderr);
+    return { named: stderr.match(TWO_SERVERS)?.[1] ?? null, stderr };
+  };
+  return { dir, home, files, plugins, installed, checked };
+}
+
+// Claude Code turns an installed plugin on with no enabledPlugins entry, so an install record counts as enabled for the
+// session's project: a user-scope record everywhere, a project or local one only in the folder it names. A false wins.
+test('check counts a TypeScript language server installed with no setting as enabled, until a setting turns it off', async (t) => {
+  const { dir, files, plugins, installed, checked } = lspCase(t);
+  const record = (scope, projectPath) => [{ scope, installPath: '/plugins/cache/x', version: '1.0.0', ...(projectPath ? { projectPath } : {}) }];
+  plugins('project', { 'aidrian-typescript-lsp@aidrian-harness': true });
+  installed({ 'typescript-lsp@claude-plugins-official': record('user') });
+  assert.equal((await checked()).named, files.user, 'the official one installed for the user, the capped one enabled by the project');
+  plugins('user', { 'typescript-lsp@claude-plugins-official': false });
+  assert.equal((await checked()).named, null, 'the user turns the installed official one off');
+  rmSync(files.user);
+  installed({ 'typescript-lsp@claude-plugins-official': record('project', path.join(dir, 'other')) });
+  assert.equal((await checked()).named, null, 'an install for another project');
+  installed({ 'typescript-lsp@claude-plugins-official': record('local', dir) });
+  assert.equal((await checked()).named, files.local, 'an install for this project: the local file turns it off');
+  // The capped one installed with no setting, the official one enabled by the user.
+  rmSync(files.project);
+  plugins('user', { 'typescript-lsp@claude-plugins-official': true });
+  installed({ 'aidrian-typescript-lsp@aidrian-harness': record('user') });
+  assert.equal((await checked()).named, files.user, 'the capped one installed for the user');
+  plugins('project', { 'aidrian-typescript-lsp@aidrian-harness': false });
+  assert.equal((await checked()).named, null, 'the project turns the installed capped one off');
+});
+
+// The check prints what settings files hold: only the two exact plugin ids count, and every value it shows has its
+// control characters escaped, so no settings file or folder name can write a line or a terminal sequence of its own.
+test('check matches the TypeScript language servers by their exact ids and escapes the paths it prints', async (t) => {
+  const forged = 'x\u001b[31m\nforged';
+  const { home, plugins, checked } = lspCase(t, forged);
+  plugins('project', {
+    'typescript-lsp@claude-plugins-official\u001b[2J\nwarning: forged': true,
+    'aidrian-typescript-lsp@aidrian-harness\nwarning: forged': true,
+  });
+  const ids = await checked();
+  assert.equal(ids.named, null, 'ids that only start as the two servers do');
+  assert.doesNotMatch(ids.stderr, /forged|\u001b/u);
+  plugins('user', { 'typescript-lsp@claude-plugins-official': true });
+  plugins('project', { 'aidrian-typescript-lsp@aidrian-harness': true });
+  const shown = await checked();
+  assert.equal(shown.named, path.join(home, 'settings.json').replace(forged, String.raw`x\u001b[31m\u000aforged`));
+  assert.doesNotMatch(shown.stderr, /\u001b|^forged/mu);
+});
+
 test('state prints the state folder, with or without a project folder', async (t) => {
   const dir = exampleRepo(t);
   // As a process, so the state command stays tested through bin/aidrian's own entry.

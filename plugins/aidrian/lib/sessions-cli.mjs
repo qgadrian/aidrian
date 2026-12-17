@@ -4,27 +4,39 @@
 // unattended mark names it (unattended-mark.mjs listMarks), and as idle only when its host's listing says so
 // (hosts/index.mjs backgroundList).
 // It is read-only: it calls no stop, writes no file, and sweeps no mark.
+// `aidrian sessions prune [--yes] [--json]`: the handoff continuations of this project that a host still holds though
+// they run no more turn (pruneSessions), listed; with --yes, each stopped by its id through the host adapter
+// (docs/handoff.md#pruning-finished-sessions). The Bash rule `sessions-prune` refuses --yes to every agent call, so
+// only a person runs the stop, as with the `!` prefix.
 
+import path from 'node:path';
 import { parseArgs } from 'node:util';
 
 import { PLAIN_NAME, SESSION_ID } from './handoff-markers.mjs';
 import { plainLine } from './hidden-text.mjs';
-import { backgroundList, hostName, HOSTS } from './hosts/index.mjs';
-import { listMarks, markNames } from './unattended-mark.mjs';
+import { backgroundList, backgroundStop, hostName, HOSTS } from './hosts/index.mjs';
+import { projectAt } from './project.mjs';
+import { isAttended, listMarks, markNames } from './unattended-mark.mjs';
 import { usageLines } from './usage.mjs';
 
-const USAGE = 'idle [--json]';
+const USAGE = 'idle [--json] | prune [--yes] [--json]';
 const MINUTE = 60 * 1000;
 
 export const commands = {
   sessions: {
     usage: USAGE,
-    about: 'list the background sessions the harness started that a host still holds while idle, their turn ended or waiting on a response, with the line that stops each; it stops nothing',
+    about: 'idle lists the background sessions the harness started that a host still holds while idle, with the line that stops each; prune lists this project\'s finished handoff continuations, and stops them with --yes, which only a person runs',
     run(args) {
-      const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { json: { type: 'boolean' } } });
-      if (positionals.length !== 1 || positionals[0] !== 'idle') {
+      const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { json: { type: 'boolean' }, yes: { type: 'boolean' } } });
+      const [action] = positionals;
+      if (positionals.length !== 1 || !['idle', 'prune'].includes(action) || (action === 'idle' && values.yes)) {
         console.error(usageLines('sessions', USAGE, 'usage: ').join('\n'));
         return 1;
+      }
+      if (action === 'prune') {
+        const read = pruneSessions({ root: projectAt(process.cwd()).checkouts.at(-1), stop: values.yes === true });
+        console.log(values.json ? JSON.stringify(read) : pruneLines(read).join('\n'));
+        return read.prune.some((each) => each.stopped === false) ? 1 : 0;
       }
       const read = idleSessions();
       console.log(values.json ? JSON.stringify(read) : plainLines(read).join('\n'));
@@ -32,6 +44,61 @@ export const commands = {
     },
   },
 };
+
+// The handoff continuations of the project whose main checkout is `root` that a host still holds though they run no
+// more turn, oldest first: { prune: [row], notes }, each row as idleSessions gives one, with `stopped` true or false
+// once `stop` asked the host to stop it, and `problem` when it could not. A session counts only when the host lists it
+// as finished (backgroundList), a plain mark, no project run's, names it and names `root`, and no attended record holds
+// it (isAttended): a session working, waiting on a response, attended, or of another project is never listed, so never
+// stopped. Each stop goes to the host adapter by the id the host listed (backgroundStop), never a process.
+export function pruneSessions({ root, stop = false, hosts = HOSTS, env = process.env, home, now = Date.now(), run } = {}) {
+  const marks = listMarks({ env, home, now });
+  const prune = [];
+  const notes = [];
+  const own = typeof root === 'string' ? path.resolve(root) : null;
+  for (const host of hosts) {
+    const name = hostName(host);
+    const read = backgroundList(host, { env, run });
+    if (!Array.isArray(read.sessions)) {
+      notes.push({ host: name, problem: read.problem ?? read.unsupported, byDesign: read.byDesign === true });
+      continue;
+    }
+    for (const row of read.sessions.filter((each) => each.finished && SESSION_ID.test(each.id))) {
+      const mark = markNaming(marks, row);
+      if (!mark || typeof mark.issue === 'string' || typeof mark.project === 'string') continue;
+      if (own === null || typeof mark.root !== 'string' || path.resolve(mark.root) !== own) continue;
+      if ([row.session, row.id, mark.session].some((id) => isAttended(id, { env, home, now }))) continue;
+      prune.push({ row: idleRow({ host, name, row, mark, now }), host });
+    }
+  }
+  const rows = prune.sort((a, b) => b.row.ageMs - a.row.ageMs).map(({ row, host }) => (stop ? { ...row, ...stopped(host, row.id, { env, run }) } : row));
+  return { prune: rows, notes };
+}
+
+// What the host answered to a stop of the session `id`: { stopped } and, when it did not stop, { problem }.
+function stopped(host, id, { env, run }) {
+  const read = backgroundStop(host, { id, env, run });
+  if (read.stopped === true) return { stopped: true };
+  return { stopped: false, problem: read.problem ?? read.unsupported ?? `${hostName(host)} did not stop it` };
+}
+
+// The lines a person reads (docs/handoff.md#pruning-finished-sessions): `prune <id> <age> <what>` for each session to
+// stop, or `stopped <id> ...` and `failed <id> ...: <reason>` once --yes asked; `none` when no session is listed; one
+// `note` line for each host whose listing failed; and, before a stop, the command that stops them.
+export function pruneLines({ prune, notes }) {
+  const lines = prune.map((each) => {
+    const what = [`prune ${each.id} ${ageText(each.ageMs)} handoff continuation`];
+    if (each.name) what.push(`'${each.name}'`);
+    if (each.cwd) what.push(`in ${each.cwd}`);
+    if (each.stopped === undefined) return what.join(' ');
+    return each.stopped ? `stopped ${what.join(' ').slice('prune '.length)}` : `failed ${what.join(' ').slice('prune '.length)}: ${plainLine(each.problem) ?? 'no reason'}`;
+  });
+  if (!lines.length) lines.push('none');
+  else if (prune.every((each) => each.stopped === undefined)) {
+    lines.push(`${prune.length} finished, to stop: a person runs \`aidrian sessions prune --yes\` in a terminal, or with the \`!\` prefix in a session`);
+  }
+  return [...lines, ...notes.filter((note) => !note.byDesign).map((note) => `note ${note.host}: ${note.problem}`)];
+}
 
 // The idle background sessions each of `hosts` holds that a mark names, oldest first, and a note for each host whose
 // listing gave none: { idle: [{ host, id, session, name, cwd, startedAt, ageMs, waiting, kind, run, issue, root, stop }],

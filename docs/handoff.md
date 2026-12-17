@@ -1091,6 +1091,40 @@ with its usage for any other argument.
 | Codex | None, by design: a `codex exec` session exits once its turn ends ([provider page](providers/codex.md#background-sessions)) |
 | OpenCode | None, by design: the harness starts no background session there |
 
+### Pruning finished sessions
+
+`aidrian sessions prune [--yes] [--json]` lists the handoff continuations of this project that a host still holds
+though they run no more turn, oldest first, and with `--yes` stops each through the host adapter's
+`backgroundSessions.stop`, by the id the host lists it under, never a process. On Claude Code that is `claude stop
+<short id>`, and the host keeps each conversation, so `claude attach <id>` still opens it.
+
+A session is listed only when all of these hold:
+
+- its host lists it as finished: on Claude Code, `state` `done`, `stopped`, or `failed`. A session at work, or one
+  waiting on a response, is never listed;
+- an [unattended mark](#the-background-route) names it, as for [Idle sessions](#idle-sessions), that is no project
+  run's: a run stops its own attempts;
+- that mark names this project's main checkout as its root, so a session of another project is never listed;
+- no attended record holds it: a session a Human typed into is never listed.
+
+With no `--yes`, each session prints `prune <id> <age> handoff continuation`, then its name in quotes and
+`in <folder>` as an idle line does, and a last line says how many there are and that a person runs
+`aidrian sessions prune --yes` to stop them. With `--yes`, each prints `stopped <id> ...`, or `failed <id> ...:
+<reason>`, and the command exits 1 when any failed. With no session listed, the one line is `none`. A host whose
+listing failed prints `note <host name>: <reason>`. `--json` prints `{ "prune": [...], "notes": [...] }`, each
+session as an idle row with `stopped` and `problem` once `--yes` asked.
+
+Only a person runs `--yes`: the [Bash rule](hooks.md#bash-rules) `sessions-prune` refuses it to every agent call, the
+main session's included, so a session lists, then hands the person `! aidrian sessions prune --yes`.
+A residual: a Human who attaches to a listed session and types into it between the list and the stop of the same run
+is not seen; its conversation stays on the host.
+
+| Host | What it stops |
+| --- | --- |
+| Claude Code | `claude stop <short id>` ([provider page](providers/claude-code.md#background-sessions)) |
+| Codex | Nothing, by design: a `codex exec` session exits once its turn ends |
+| OpenCode | Nothing, by design: the harness starts no background session there |
+
 ## The snapshot
 
 `aidrian session snapshot` prints what a status line shows about the session and the project at the current folder.

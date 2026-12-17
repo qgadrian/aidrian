@@ -20,7 +20,7 @@ import { canBlock } from '../plugins/aidrian/lib/hook-result.mjs';
 import { mergePermission as claudeMergePermission } from '../plugins/aidrian/lib/hosts/claude-code-merge.mjs';
 import { pushPermission as claudePushPermission } from '../plugins/aidrian/lib/hosts/claude-code-push.mjs';
 import { heldSessions, listBackground } from '../plugins/aidrian/lib/hosts/claude-code-background.mjs';
-import { agentAliases, backgroundHeld, backgroundList, continueRoutes, deniedNames, detectHost, fileEditOf, fileReadOf, HOSTS, humanPrompts, MERGE_ANSWERS, mergePermission, normalizeHookInput, opaqueShellCommand, PUSH_ANSWERS, pushPermission, UNKNOWN_HOST } from '../plugins/aidrian/lib/hosts/index.mjs';
+import { agentAliases, backgroundHeld, backgroundList, backgroundStop, continueRoutes, deniedNames, detectHost, fileEditOf, fileReadOf, HOSTS, humanPrompts, MERGE_ANSWERS, mergePermission, normalizeHookInput, opaqueShellCommand, PUSH_ANSWERS, pushPermission, UNKNOWN_HOST } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { trackerWarnings, unwatchedLine } from '../plugins/aidrian/lib/tracker-check.mjs';
 import { judgeTrackerWrite, readTrackerValue, serverPrefix, unlistedTool } from '../plugins/aidrian/lib/tracker-guard.mjs';
 import { expandTracker, knownServers, readToolsOf, TRACKERS, writeToolsOf } from '../plugins/aidrian/lib/trackers/index.mjs';
@@ -1479,12 +1479,12 @@ test('Claude Code maps the 2.1.331 row shapes, reading the listing once without 
   assert.deepEqual(calls, [['agents', '--json']]);
   assert.deepEqual(read, {
     sessions: [
-      { id: '306d6ea0', session: WORKING, name: 'widget · 1', cwd: '/runs/w/1', startedAt: 1_700_000_100_000, idle: false, waiting: false },
-      { id: '42cf8d0a', session: BLOCKED, name: 'TAX-8 · 1', cwd: '/runs/t/8', startedAt: 1_700_000_200_000, idle: true, waiting: true },
-      { id: '189eaf3d', session: DONE, name: 'harness-supporter', cwd: '/work', startedAt: 1_700_000_300_000, idle: true, waiting: false },
-      { id: '48fd3d0f', session: TASKED, name: 'opencode · 10', cwd: '/work', startedAt: 1_700_000_400_000, idle: false, waiting: false },
+      { id: '306d6ea0', session: WORKING, name: 'widget · 1', cwd: '/runs/w/1', startedAt: 1_700_000_100_000, idle: false, waiting: false, finished: false },
+      { id: '42cf8d0a', session: BLOCKED, name: 'TAX-8 · 1', cwd: '/runs/t/8', startedAt: 1_700_000_200_000, idle: true, waiting: true, finished: false },
+      { id: '189eaf3d', session: DONE, name: 'harness-supporter', cwd: '/work', startedAt: 1_700_000_300_000, idle: true, waiting: false, finished: true },
+      { id: '48fd3d0f', session: TASKED, name: 'opencode · 10', cwd: '/work', startedAt: 1_700_000_400_000, idle: false, waiting: false, finished: false },
     ],
-  }, 'a row still working is never idle, whatever its status says');
+  }, 'a row still working is never idle, whatever its status says, and only a done one is finished');
 });
 
 test('Claude Code leaves out a row it cannot hold to a background session, and backgroundList reads an unprintable name or folder as null', () => {
@@ -1506,10 +1506,10 @@ test('Claude Code leaves out a row it cannot hold to a background session, and b
   const host = { ...fakeHost, capabilities: { backgroundSessions: { list: ({ env }) => listBackground({ env, run, resolve }) } } };
   assert.deepEqual(backgroundList(host, { env: {} }), {
     sessions: [
-      { id: 'cccc3333-0000', session: 'cccc3333-0000', name: null, cwd: null, startedAt: null, idle: false, waiting: false },
-      { id: 'dddd4444-0000', session: 'dddd4444-0000', name: null, cwd: null, startedAt: null, idle: false, waiting: false },
-      { id: 'eeee5555', session: 'eeee5555-0000', name: 'stopped', cwd: '/x', startedAt: null, idle: false, waiting: false },
-      { id: 'ffff6666', session: 'ffff6666-0000', name: null, cwd: null, startedAt: null, idle: true, waiting: false },
+      { id: 'cccc3333-0000', session: 'cccc3333-0000', name: null, cwd: null, startedAt: null, idle: false, waiting: false, finished: true },
+      { id: 'dddd4444-0000', session: 'dddd4444-0000', name: null, cwd: null, startedAt: null, idle: false, waiting: false, finished: false },
+      { id: 'eeee5555', session: 'eeee5555-0000', name: 'stopped', cwd: '/x', startedAt: null, idle: false, waiting: false, finished: true },
+      { id: 'ffff6666', session: 'ffff6666-0000', name: null, cwd: null, startedAt: null, idle: true, waiting: false, finished: true },
     ],
   }, 'a status other than idle, in any case, is never idle, nor idle in no state or another state; with no row id, the session id names it; a startedAt that is no number reads null; a name or folder of spaces only reads null');
 });
@@ -1564,7 +1564,10 @@ test('Claude Code\'s adapter answers backgroundList and backgroundHeld through a
   assert.deepEqual(backgroundHeld(claudeCode, { sessions: [{ id: '189eaf3d', session: DONE }, { id: 'ffff0000' }], env, run }), { held: [true, false] });
   assert.deepEqual(calls, [['agents', '--json'], ['agents', '--json']]);
   const { stop, stopLine } = claudeCode.capabilities.backgroundSessions;
-  assert.equal(stop, undefined, 'a run stops a held session with the project start\'s stop');
+  // `stop`, for `aidrian sessions prune`, runs `claude stop` with the listed short id, and nothing else.
+  assert.equal(typeof stop, 'function');
+  assert.deepEqual(backgroundStop(claudeCode, { id: '189eaf3d', env, run }), { stopped: true });
+  assert.deepEqual(calls.at(-1), ['stop', '189eaf3d']);
   assert.equal(stopLine({ id: '189eaf3d' }), '`claude stop 189eaf3d` stops it');
 });
 
@@ -1623,15 +1626,15 @@ test('the background session wrappers turn a throw, a promise, and each wrong sh
 
 test('the background session wrappers pass a clear answer on, with only the fields of a row', () => {
   let asked = null;
-  const row = { id: 'abcd1234', session: 'abcd1234-0000', name: 'widget · 1', cwd: '/w', startedAt: 5, idle: true, waiting: false, extra: 'kept out' };
+  const row = { id: 'abcd1234', session: 'abcd1234-0000', name: 'widget · 1', cwd: '/w', startedAt: 5, idle: true, waiting: false, finished: true, extra: 'kept out' };
   const host = { ...fakeHost, capabilities: { ...fakeHost.capabilities, backgroundSessions: {
     list: (ask) => { asked = ask; return { sessions: [row, { id: 'efgh5678', name: 'a\u202eb', cwd: 'x\ny', startedAt: 'soon', idle: 'yes' }] }; },
     held: (ask) => { asked = ask; return { held: ask.sessions.map((each) => each.id === 'abcd1234') }; },
   } } };
   const ask = { env: {}, run: () => ({}) };
   assert.deepEqual(backgroundList(host, ask), { sessions: [
-    { id: 'abcd1234', session: 'abcd1234-0000', name: 'widget · 1', cwd: '/w', startedAt: 5, idle: true, waiting: false },
-    { id: 'efgh5678', session: null, name: null, cwd: null, startedAt: null, idle: false, waiting: false },
+    { id: 'abcd1234', session: 'abcd1234-0000', name: 'widget · 1', cwd: '/w', startedAt: 5, idle: true, waiting: false, finished: true },
+    { id: 'efgh5678', session: null, name: null, cwd: null, startedAt: null, idle: false, waiting: false, finished: false },
   ] });
   assert.equal(asked, ask, 'the capability gets the ask as given');
   const heldAsk = { sessions: [{ id: 'abcd1234' }, { id: 'zzzz0000' }], env: {} };

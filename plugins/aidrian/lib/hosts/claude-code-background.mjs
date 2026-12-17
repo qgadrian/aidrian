@@ -760,10 +760,11 @@ function heldListing({ env, run, resolve }) {
 }
 
 // The background sessions the host holds, from one read of the plain listing: { sessions: [{ id, session, name, cwd,
-// startedAt, idle, waiting }] } or { problem }. `id` is the short id `claude stop` takes, else the full one; `name`,
+// startedAt, idle, waiting, finished }] } or { problem }. `id` is the short id `claude stop` takes, else the full one; `name`,
 // `cwd`, and `startedAt` are the listing's, which hosts/index.mjs backgroundList cleans; `idle` is true only for
 // `status: "idle"` in a RESTING state, so a row with no `status` or still working is never idle, and `waiting` only for
-// `state: "blocked"`. An interactive row is left out.
+// `state: "blocked"`, and `finished` only for a state in FINISHED, a session that runs no more turn: `aidrian sessions
+// prune` stops no other. An interactive row is left out.
 export function listBackground({ env, run = runCommand, resolve = claudeOnPath }) {
   const read = heldListing({ env, run, resolve });
   if (read.problem) return read;
@@ -776,6 +777,7 @@ export function listBackground({ env, run = runCommand, resolve = claudeOnPath }
       startedAt: each.startedAt,
       idle: each.status === 'idle' && RESTING.has(each.state),
       waiting: each.state === 'blocked',
+      finished: FINISHED.has(each.state),
     })),
   };
 }

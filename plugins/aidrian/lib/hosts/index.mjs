@@ -393,8 +393,9 @@ export function hostName(host) {
 }
 
 // The background sessions `host` holds, `ask` being { env, run }: { sessions: [{ id, session, name, cwd, startedAt,
-// idle, waiting }] }, with `id` one line of plain text, `session`, `name`, and `cwd` plain text or null, `startedAt` in
-// milliseconds or null, and `idle` and `waiting` booleans; or a wrapper's other shape.
+// idle, waiting, finished }] }, with `id` one line of plain text, `session`, `name`, and `cwd` plain text or null,
+// `startedAt` in milliseconds or null, and `idle`, `waiting`, and `finished` booleans, `finished` true only for a session
+// the host says runs no more turn; or a wrapper's other shape.
 export function backgroundList(host, ask) {
   const read = askBackground(host, 'list', ask);
   if (!('answer' in read)) return read;
@@ -410,11 +411,19 @@ export function backgroundList(host, ask) {
         startedAt: Number.isFinite(row.startedAt) ? row.startedAt : null,
         idle: row.idle === true,
         waiting: row.waiting === true,
+        finished: row.finished === true,
       })),
     };
   } catch {
     return { problem: FAILED };
   }
+}
+
+// Stops the background session `ask.id`, as `host` lists it, `ask` being { id, env, run }: { stopped } with `stopped` a
+// boolean, or a wrapper's other shape, such as { problem } for a host whose adapter declares no `stop`.
+export function backgroundStop(host, ask) {
+  const read = askBackground(host, 'stop', ask);
+  return 'answer' in read ? { stopped: read.answer === true } : read;
 }
 
 // Which of `ask.sessions`, each { id, session } as a start record names it, `host` still holds: { held: [true | false

@@ -115,7 +115,7 @@ import { prNumber, repoName } from './review-gate.mjs';
 import { bodyAccepted, flagged, heldForHuman, isFindingId, LATE_ACCEPTED, stepAcceptedHeld } from './review/findings.mjs';
 import { detectHost, sessionIdentity } from './hosts/index.mjs';
 import { driverSource, fromProject, fromProjectsProblems, githubSpelling, isPluginTarget, noForeignRecord, policyLinkProblem } from './review/from-projects.mjs';
-import { baseMovedProblem, botProblem, KNOWN_CHANGES, mergeQueueProblem, readHumanSignoffs, signoffVerdict, trustVerdict } from './review/merge-trust.mjs';
+import { baseMovedProblem, botProblem, KNOWN_CHANGES, mergeQueueProblem, readHumanSignoffs, signoffVerdict, substituteStood, trustVerdict } from './review/merge-trust.mjs';
 import { closingContextOf, closingTextsProblems, forgeClosingProblems, markOnce } from './closing-words.mjs';
 import { driverHold } from './run-driver.mjs';
 import { readUnattendedMark } from './unattended-mark.mjs';
@@ -1266,7 +1266,8 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
   const result = {
     effective, reason, why, allow: team.allow, local, strategy: team.strategy, deleteBranch: team.deleteBranch,
     deleteWorktree: team.deleteWorktree, pr: pr.number, head: pr.head, repo: pr.repo, base: pr.base, ...(waived ? { waived } : {}), ...(trust ? { trust } : {}), ...(trust === 'signoff' ? signoff ?? {} : {}),
-    ...(effective && unattended() && substitute?.substitute ? { substitutes: [substitute.substitute] } : {}),
+    // Named only where it changed the decision (merge-trust.mjs substituteStood): never where the Human still signed.
+    ...(effective && unattended() && substitute?.substitute && substituteStood(signoffArgs()) ? { substitutes: [substitute.substitute] } : {}),
     ...(others ? { others, othersComplete: false } : {}), ...(lifted.length ? { guardedPathsLetThrough: [...new Set(lifted)] } : {}),
   };
   const localErrors = reason === 'local' ? machine.errors.filter((each) => each.startsWith(`${machine.paths.local}:`)) : [];

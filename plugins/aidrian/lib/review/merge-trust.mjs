@@ -179,6 +179,15 @@ export function signoffVerdict({ head, files, complete, configs, prefix, policyF
   return whys.length ? { kind: 'signoff', why: whys[0], whys, flow: unsignedFlow({ flows, signoffs, head }), unsigned: unsignedFlows({ flows, signoffs, head }) } : null;
 }
 
+// Whether full autonomy's policy check changed the sign-off decision signoffVerdict makes with the same arguments: the
+// floor took harness-config only because a command of the project's review may name the files that decide the review,
+// the substitute lifted that, and the record does not name the flow for the Human's sign-off on `head` itself. Only then
+// does an audit line say the substitute stood in; where the Human still signs harness-config, it did not.
+export function substituteStood({ head, files, complete, configs, prefix, policyFiles = [], state, substitute = null }) {
+  if (!substitute?.substitute) return false;
+  return flowsFloor({ files, complete, configs, prefix, policyFiles, substitute }).substituted && !recordedFlows(state, head).includes(HARNESS_FLOW);
+}
+
 // The flow signoffProblem names: the first of `flows`, sorted, the store holds no sign-off of on `head`, or null when no
 // flow needs one.
 export function unsignedFlow({ flows, signoffs, head }) {

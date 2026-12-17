@@ -8,13 +8,14 @@ import test from 'node:test';
 // that only appends review.visual targets or adds review.flows entries, with allow-listed fields, weakens nothing, so
 // the flow's reviewer signs it where a command of the project's review kept it the Human's.
 
+import { configFromText } from '../plugins/aidrian/lib/config.mjs';
 import { runAutoMerge } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { projectAt } from '../plugins/aidrian/lib/project.mjs';
-import { flowsFloor } from '../plugins/aidrian/lib/review/merge-trust.mjs';
+import { flowsFloor, recordHumanSignoff, substituteStood } from '../plugins/aidrian/lib/review/merge-trust.mjs';
 import { postedCopy } from '../plugins/aidrian/lib/review/publish.mjs';
 import { emptyState } from '../plugins/aidrian/lib/review/state.mjs';
-import { harnessSignoff } from '../plugins/aidrian/lib/review/step.mjs';
-import { FLOW_FIELDS, policySubstitute, POLICY_SUBSTITUTE, stepSubstitute, TARGET_FIELDS, weakensNothing } from '../plugins/aidrian/lib/review/weakens-nothing.mjs';
+import { harnessSignoff, recordedSubstitute } from '../plugins/aidrian/lib/review/step.mjs';
+import { commandWords, FLOW_FIELDS, policySubstitute, POLICY_SUBSTITUTE, policySubstituteFor, stepSubstitute, TARGET_FIELDS, weakensNothing, wordPath } from '../plugins/aidrian/lib/review/weakens-nothing.mjs';
 import { check } from '../plugins/aidrian/lib/rules/github/merge-review.mjs';
 import { CHECKS, cliForge, configOf, forged, HEAD, repo, TEAM, trailOf, treeOf } from './merge-trust-fixture.mjs';
 
@@ -28,8 +29,9 @@ const withTargets = (config, ...targets) => ({ ...config, review: { ...config.re
 const withFlows = (config, flows) => ({ ...config, review: { ...config.review, flows: { ...config.review.flows, ...flows } } });
 const ON = { on: true, why: 'on' };
 const BASE = 'b'.repeat(40);
-const decide = (change, { autonomy = ON, configs = [team(), team()], files = [{ path: '.aidrian/config.json' }] } = {}) =>
-  policySubstitute({ autonomy, configs, change: { base: team(), head: change }, files, head: HEAD, base: BASE });
+const CONFIG = '.aidrian/config.json';
+const decide = (change, { autonomy = ON, configs = [team(), team()], files = [{ path: CONFIG }], policyFiles = [CONFIG] } = {}) =>
+  policySubstitute({ autonomy, configs, change: { base: team(), head: change }, files, configFile: CONFIG, policyFiles, head: HEAD, base: BASE });
 
 test('the allow-lists name only fields that run no command and point no login', () => {
   assert.deepEqual(TARGET_FIELDS, ['files', 'routes', 'routeFrom', 'locales']);
@@ -71,9 +73,70 @@ test('policySubstitute stands only with full autonomy on, the review bot set, th
   const unlifted = team({ github: { ...team().github, autoMerge: { ...TEAM, includeGuardedPaths: true } } });
   assert.match(decide(appended, { configs: [team(), unlifted] }).problem, /includePolicyFiles/u);
   assert.match(decide(appended, { files: [{ path: '.aidrian.json' }] }).problem, /the pointer file/u);
-  assert.match(decide(appended, { files: [{ path: 'scripts/login.mjs' }] }).problem, /"scripts\/login\.mjs", which a command of the project's review names/u, 'the login script');
+  assert.match(decide(appended, { files: [{ path: CONFIG }, { path: 'scripts/login.mjs' }] }).problem, /"scripts\/login\.mjs", which a command of the project's review names/u, 'the login script');
   assert.match(decide(withTargets(team(), { ...TARGET, base: 'guest' })).problem, /sets "base"/u);
-  assert.match(policySubstitute({ autonomy: ON, configs: [team()], change: 'the config at the head cannot be read', files: [] }).problem, /cannot be read/u);
+  assert.match(policySubstitute({ autonomy: ON, configs: [team()], change: 'the config at the head cannot be read', files: [{ path: CONFIG }], configFile: CONFIG }).problem, /cannot be read/u);
+});
+
+test('policySubstitute never stands for a config the pull request leaves as it is, or beside another policy file it changes', () => {
+  // The same config on both sides: an ordinary pull request keeps the Human's sign-off.
+  assert.match(decide(team()).problem, /adds no review\.visual\.targets entry and no review\.flows entry to \.aidrian\/config\.json/u, 'an unchanged config');
+  const reordered = JSON.parse(JSON.stringify({ review: team().review, version: 1, state: team().state, github: team().github, autonomy: team().autonomy }));
+  assert.match(decide(reordered).problem, /adds no review\.visual\.targets entry/u, 'a config whose keys only moved');
+  const appended = withTargets(team(), { files: ['src/cart/**'], routes: ['/cart'] });
+  assert.match(decide(appended, { files: [{ path: 'src/app.js' }] }).problem, /does not change "\.aidrian\/config\.json"/u, 'the config not among the changed files');
+  // Any other policy file, at any depth, or one the gate read its policy from.
+  for (const other of ['packages/web/.aidrian/config.json', '.aidrian.local.json', 'sub/.aidrian.json', '.aidrian', 'packages/web/.AIDRIAN/Config.json']) {
+    assert.match(decide(appended, { files: [{ path: CONFIG }, { path: other }] }).problem ?? '', /a policy file the check does not compare/u, other);
+  }
+  assert.match(decide(appended, { files: [{ path: CONFIG }, { path: 'custom/config.json' }], policyFiles: [CONFIG, 'custom/config.json'] }).problem, /"custom\/config\.json", a policy file the check does not compare/u, 'a config the gate read');
+  // The config itself, by its fold, is the one compared.
+  assert.ok(decide(appended, { files: [{ path: '.AIDRIAN/config.json' }] }).substitute, 'the compared config by another case');
+});
+
+test('policySubstituteFor and stepSubstitute read nothing for a pull request that leaves the config alone', () => {
+  const policies = { policy: team(), basePolicy: team(), policyFiles: [CONFIG], configFile: CONFIG, main: 'main' };
+  const forge = new Proxy({}, { get: () => () => assert.fail('the forge is read') });
+  assert.equal(policySubstituteFor({ forge, pr: { repo: 'acme/notes', host: 'github.com', head: HEAD, base: 'main', baseOid: BASE }, policies, project: null, files: [{ path: 'src/app.js' }] }), null);
+  let asked = false;
+  assert.equal(stepSubstitute({ autonomy: () => (asked = true), committed: team(), changes: [{ file: 'src/app.js', status: 'M' }], readAt: () => assert.fail('git is read'), base: BASE, head: HEAD, file: CONFIG }), null);
+  assert.equal(asked, false);
+});
+
+test('command words keep each exec argument whole, resolve dots, and refuse a shell line they cannot read', () => {
+  assert.deepEqual(commandWords({ reviewers: { lint: { command: ['node', 'scripts/my review.mjs', '--config=./lint/rules.json'] } } }).words,
+    ['node', 'scripts/my review.mjs', '--config=./lint/rules.json', './lint/rules.json']);
+  assert.deepEqual(commandWords({ visual: { login: 'node  scripts/login.mjs\tBASE=guest' } }).words, ['node', 'scripts/login.mjs', 'BASE=guest', 'guest']);
+  for (const line of ['node "scripts/my login.mjs"', 'node scripts/my\\ login.mjs', 'node $LOGIN', 'node scripts/*.mjs', 'node $(cat x)', 'node `x`', 'node x > out', 'a; b', 'a && b', 'node x\nnode y', 'node ~/x', 'node {a,b}.mjs']) {
+    assert.equal(typeof commandWords({ planCommand: line }).unreadable, 'string', line);
+  }
+  assert.equal(wordPath('./scripts//login.mjs'), 'scripts/login.mjs');
+  assert.equal(wordPath('scripts/../.aidrian/config.json'), '.aidrian/config.json');
+  assert.equal(wordPath('Scripts/'), 'scripts');
+  assert.equal(wordPath('.'), '', 'the project folder holds every file');
+  assert.equal(wordPath('../x.mjs'), null);
+  assert.equal(wordPath('a/../../x'), null);
+  assert.equal(wordPath('/abs/x.mjs'), null);
+});
+
+test('policySubstitute keeps the Human when a review command names a changed file, however it spells it', () => {
+  const appended = withTargets(team(), { files: ['src/cart/**'], routes: ['/cart'] });
+  const withReview = (review) => ({ ...team(), review: { ...team().review, ...review } });
+  const refused = (review, changed, pattern, message) => {
+    const config = withReview(review);
+    assert.match(decide(appended, { configs: [config, config], files: [{ path: CONFIG }, ...changed.map((each) => ({ path: each }))] }).problem ?? '', pattern, message);
+  };
+  refused({ reviewers: { lint: { command: ['node', 'scripts/my review.mjs'] } } }, ['scripts/my review.mjs'], /"scripts\/my review\.mjs", which a command of the project's review names/u, 'an exec argument with a space');
+  refused({ visual: { ...VISUAL, login: 'node scripts/../scripts/login.mjs' } }, ['scripts/login.mjs'], /"scripts\/login\.mjs", which a command/u, 'a path through ..');
+  refused({ visual: { ...VISUAL, login: 'node ./tools//' } }, ['tools/login.mjs'], /"tools\/login\.mjs", which a command/u, 'a folder');
+  refused({ planCommand: 'node plan.mjs --rules=rules/review.json' }, ['rules/review.json'], /"rules\/review\.json", which a command/u, 'a flag value');
+  refused({ visual: { ...VISUAL, login: 'node .' } }, [], /"\.aidrian\/config\.json", which a command of the project's review names as "\."/u, 'the project folder');
+  refused({ visual: { ...VISUAL, login: 'node ../login.mjs' } }, [], /names "\.\.\/login\.mjs", a path outside the project's folder/u, 'outside the folder');
+  refused({ visual: { ...VISUAL, login: 'node "scripts/my login.mjs"' } }, [], /holds a character a shell gives a meaning/u, 'a quoted path');
+  refused({ visual: { ...VISUAL, preview: 'npm run dev -- --config $CONFIG' } }, [], /holds a character a shell gives a meaning/u, 'a variable');
+  // A command that names no changed file still lets the substitute stand.
+  const plain = withReview({ reviewers: { lint: { command: ['node', 'scripts/my review.mjs'] } } });
+  assert.ok(decide(appended, { configs: [plain, plain] }).substitute);
 });
 
 test('merge trust`s floor lifts the harness-config sign-off a command asks for only on a substitute; a cited doc and a human flow still ask', () => {
@@ -125,7 +188,7 @@ function gate(t, r, project, options) {
   t.mock.restoreAll();
   return { code, result: JSON.parse(out.join('\n')) };
 }
-const guardForge = (base, head) => () => ({
+const guardForge = (base, head, files = [CONFIG]) => () => ({
   repository: () => ({ default_branch: 'main' }),
   compare: () => ({ behind_by: 0 }),
   tree: (repoName, sha) => treeOf(sha),
@@ -133,13 +196,13 @@ const guardForge = (base, head) => () => ({
     if (file !== '.aidrian/config.json') throw Object.assign(new Error('gh: Not Found (HTTP 404)'), { stderr: 'gh: Not Found (HTTP 404)\n' });
     return { type: 'file', encoding: 'base64', content: Buffer.from(ref === HEAD ? head : base).toString('base64') };
   },
-  reviewTrail: () => trailOf(base, { files: [{ path: '.aidrian/config.json', changeType: 'MODIFIED' }] }),
+  reviewTrail: () => trailOf(base, { files: files.map((each) => ({ path: each, changeType: 'MODIFIED' })), filesTotal: files.length }),
 });
-const guard = (r, head) => {
+const guard = (r, head, files) => {
   const at = Date.now();
   return check(`gh pr merge https://github.com/acme/notes/pull/7 --squash --match-head-commit ${HEAD}`, {
     cwd: r.dir, env: {}, input: { session_id: 'unattended-1' }, viewPr: () => ({ number: 7, headRefOid: HEAD }), unattendedMark: () => ({ root: r.dir }),
-    trustForge: guardForge(r.text, head), startedAt: at, now: () => at,
+    trustForge: guardForge(r.text, head, files), startedAt: at, now: () => at,
   });
 };
 const optIn = (r, enabled) => {
@@ -190,4 +253,70 @@ test('with no review bot set, the substitute never stands', (t) => {
   const held = gate(t, r, optIn(r, true), { files: [file], trail: trailOf(r.text, { files: [{ path: file, changeType: 'MODIFIED' }] }), head });
   assert.deepEqual([held.code, held.result.reason, held.result.trust], [1, 'trust', 'bot']);
   assert.equal(held.result.substitutes, undefined);
+});
+
+// A team whose existing flow cites a doc: a change to that doc keeps harness-config the Human's, substitute or not.
+const citedTeam = () => withFlows(team(), { pay: { ...FLOW, invariants: [{ id: 'p1', text: 'once', cite: 'docs/pay.md#once' }] } });
+const STOOD = { substitute: { kind: POLICY_SUBSTITUTE, head: HEAD, base: BASE, targets: [1], flows: [] } };
+
+test('the record and the gate name the substitute only where it changed who signs harness-config', () => {
+  const changes = [{ file: CONFIG, status: 'M' }];
+  const harness = [{ id: 'harness-config' }];
+  const recorded = (extra) => recordedSubstitute({ flows: harness, changes, committed: team(), config: CONFIG, substitute: STOOD, ...extra });
+  assert.deepEqual(recorded(), STOOD.substitute);
+  assert.equal(recorded({ flows: [{ id: 'pay' }] }), null, 'no harness-config flow in the plan');
+  assert.equal(recorded({ substitute: { problem: 'it changes solo', autonomy: true } }), null, 'no substitute');
+  assert.equal(recorded({ committed: citedTeam(), changes: [...changes, { file: 'docs/pay.md', status: 'M' }] }), null, 'a cited doc keeps the Human');
+  const args = { head: HEAD, files: [{ path: CONFIG, changeType: 'MODIFIED' }], complete: true, configs: [team(), team()], prefix: '', policyFiles: [CONFIG], state: emptyState(7, 'acme/notes'), substitute: STOOD };
+  assert.equal(substituteStood(args), true);
+  assert.equal(substituteStood({ ...args, files: [...args.files, { path: 'docs/pay.md', changeType: 'MODIFIED' }], configs: [citedTeam(), citedTeam()] }), false, 'a cited doc keeps the Human');
+  assert.equal(substituteStood({ ...args, state: { ...args.state, signoffable: { head: HEAD, flows: ['harness-config'] } } }), false, 'the record names the flow for the Human');
+  assert.equal(substituteStood({ ...args, substitute: { problem: 'it changes solo', autonomy: true } }), false);
+});
+
+test('the gate names no substitute when the Human signed harness-config for a cited doc anyway', (t) => {
+  const config = citedTeam();
+  const r = repo(t, config);
+  r.record(forged());
+  const files = [CONFIG, 'docs/pay.md'];
+  const trail = trailOf(r.text, { files: files.map((each) => ({ path: each, changeType: 'MODIFIED' })) });
+  const head = JSON.stringify(withTargets(config, { files: ['src/cart/**'], routes: ['/cart'] }));
+  const on = optIn(r, true);
+  const waits = gate(t, r, on, { files, trail, head });
+  assert.deepEqual([waits.code, waits.result.reason, waits.result.flow], [1, 'trust', 'harness-config']);
+  assert.match(waits.result.why, /a doc a flow's invariants cite/u);
+  recordHumanSignoff({ repo: 'acme/notes', pr: 7, flow: 'harness-config', head: HEAD, by: 'the Human' });
+  const passed = gate(t, r, on, { files, trail, head });
+  assert.equal(passed.code, 0, passed.result.why);
+  assert.equal(passed.result.substitutes, undefined);
+});
+
+test('an ordinary pull request under full autonomy still waits for the Human`s harness-config sign-off', (t) => {
+  const r = repo(t, team());
+  r.record(forged());
+  const on = optIn(r, true);
+  const held = gate(t, r, on, { files: ['src/app.js'], trail: trailOf(r.text) });
+  assert.deepEqual([held.code, held.result.reason, held.result.trust, held.result.flow], [1, 'trust', 'signoff', 'harness-config']);
+  assert.equal(held.result.substitutes, undefined);
+  assert.doesNotMatch(held.result.why, /full autonomy/u, 'the reason reads as before');
+  assert.match(guard(r, r.text, ['src/app.js']) ?? '', /flow harness-config needs the Human's sign-off/u, 'the guard');
+  // An append beside another project's config keeps the Human too.
+  const nested = [CONFIG, 'packages/web/.aidrian/config.json'];
+  const head = JSON.stringify(withTargets(team(), { files: ['src/cart/**'], routes: ['/cart'] }));
+  const beside = gate(t, r, on, { files: nested, trail: trailOf(r.text, { files: nested.map((each) => ({ path: each, changeType: 'MODIFIED' })), filesTotal: 2 }), head });
+  assert.equal(beside.code, 1);
+  assert.equal(beside.result.substitutes, undefined);
+  assert.deepEqual([beside.result.reason, beside.result.flow], ['trust', 'harness-config'], beside.result.why);
+  assert.match(beside.result.why, /full autonomy's policy check did not stand in for the Human: it changes "packages\/web\/.aidrian\/config\.json", a policy file the check does not compare/u);
+  assert.match(guard(r, head, nested) ?? '', /flow harness-config needs the Human's sign-off/u, 'the guard');
+});
+
+test('the posted record keeps a substitute`s flow by any id the review config accepts', () => {
+  const long = `${'a'.repeat(80)}-refunds`;
+  const errors = [];
+  configFromText(JSON.stringify(withFlows(team(), { [long]: { files: ['src/refund/**'] } })), CONFIG, errors);
+  assert.deepEqual(errors, [], 'the config accepts the id');
+  const entry = { kind: POLICY_SUBSTITUTE, head: HEAD, base: BASE, targets: [], flows: [long] };
+  const state = { ...emptyState(7, 'o/r'), substitutes: [entry] };
+  assert.deepEqual(postedCopy(state, { reading: { visibility: 'PUBLIC', inside: true }, names: [] }).copy.substitutes, [entry]);
 });

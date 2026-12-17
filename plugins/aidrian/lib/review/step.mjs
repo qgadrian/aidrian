@@ -56,6 +56,15 @@ export function harnessSignoff({ changes, committed, config, substitute = null }
   return flowsFloor({ files, configs: [committed], policyFiles: [config], substitute }).flows.has(HARNESS_FLOW) ? 'human' : 'reviewer';
 }
 
+// The substitute the record keeps, or null: stepSubstitute's, only when it changed who signs harness-config, a flow of
+// the plan's `flows` that the reviewer signs with it and the Human without it (harnessSignoff). Where the flow is not in
+// the plan, or the Human still signs it for another reason, such as a doc a flow cites, the record names none.
+export function recordedSubstitute({ flows, changes, committed, config, substitute = null }) {
+  if (!substitute?.substitute || !flows.some((flow) => flow.id === HARNESS_FLOW)) return null;
+  const by = (each) => harnessSignoff({ changes, committed, config, substitute: each });
+  return by(substitute) === 'reviewer' && by(null) === 'human' ? substitute.substitute : null;
+}
+
 const HARNESS_INVARIANT = Object.freeze({
   id: 'review-not-weakened',
   text: 'The change does not weaken how this project is reviewed: no flow, rule, required reviewer, ignore pattern, plan command, or invariant is removed or loosened.',
@@ -515,17 +524,19 @@ export async function prepareStep(s) {
   // rewrite it; a flow the change adds reads it from the head, the only place it exists.
   const readAt = (commit) => (file) => fileAt(root, commit, file);
   // Full autonomy's policy check (weakens-nothing.mjs), from the merge base to the head as git holds them, read only
-  // where a command of the base's review keeps harness-config the Human's: the record keeps the substitute it gave.
+  // where a command of the base's review keeps harness-config the Human's and the change holds the config. The record
+  // keeps the substitute only once harnessSignoff shows it changed who signs (recordedSubstitute).
   const substitute = stepSubstitute({
     autonomy: () => resolveFullAutonomy({ project, forge, repo, host: hostOf(info.url), base: info.baseRefName }),
     committed, changes, readAt: (commit) => fileAt(root, commit, project.paths.config), base, head, file: project.paths.config,
   });
-  if (substitute?.substitute) state.substitutes = [substitute.substitute];
-  else delete state.substitutes;
   for (const flow of plan.flows) {
     if (flow.id === HARNESS_FLOW) Object.assign(flow, { invariants: [HARNESS_INVARIANT], unspecified: false, signoff: harnessSignoff({ changes, committed, config: project.paths.config, substitute }) });
     else Object.assign(flow, invariantsOf(review.flows[flow.id] ?? {}, readAt(baseReview?.flows?.[flow.id] ? baseTip : head)));
   }
+  const stood = recordedSubstitute({ flows: plan.flows, changes, committed, config: project.paths.config, substitute });
+  if (stood) state.substitutes = [stood];
+  else delete state.substitutes;
   // The plan note for this head (G1, H6): each pass of the plan with its stage, its reviewer, and whether the plan
   // requires the security reviewer for it, and the flows' invariant pairs. The posted copy names only what it holds.
   state.planNote = planNote(plan, map, state.planNote, base);

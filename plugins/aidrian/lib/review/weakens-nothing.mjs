@@ -2,16 +2,17 @@
 // harness-config flow, which merge trust asks for while either branch's review runs a command of the project's
 // (merge-trust.mjs runsCommand), even when github.autoMerge.includePolicyFiles lets the reviewer sign it otherwise.
 // With full autonomy on, a mechanical check of the config change stands in: the pull request's config, at its exact
-// head, differs from its base's only by new review.visual.targets entries and new review.flows entries, each carrying
-// only allow-listed fields, and it changes no file a review command names. Deterministic: parsed JSON and file lists, no
-// model. The review step (step.mjs) records the substitute it used in the record's `substitutes`; `aidrian pr auto-merge`
+// head, differs from its base's only by new review.visual.targets entries and new review.flows entries, at least one, each
+// carrying only allow-listed fields; it changes no other policy file and no file a review command names. Deterministic:
+// parsed JSON and file lists, no model. The review step (step.mjs) records the substitute it used in the record's `substitutes`; `aidrian pr auto-merge`
 // and the merge guard decide it again from the forge, and the gate's line names it.
 
+import path from 'node:path';
 import { configFromText } from '../config.mjs';
 import { isObject } from '../fs.mjs';
 import { resolveFullAutonomy } from '../full-autonomy.mjs';
 import { branchConfig, movedPointer } from '../pr-auto-merge.mjs';
-import { foldPath, strictConfigPathIn } from '../project.mjs';
+import { foldPath, isPolicyPath, strictConfigPathIn } from '../project.mjs';
 import { policyFilesLifted, runsCommand } from './merge-trust.mjs';
 
 export const POLICY_SUBSTITUTE = 'policy-weakens-nothing';
@@ -119,27 +120,59 @@ export function weakensNothing(base, head) {
   return { targets, flows };
 }
 
-// The words of `review`'s commands that may name a file, as in-force.mjs commandFiles reads a command line: a word holding
-// a dot or a slash that is no flag, with its quotes and a leading `./` dropped, folded as a disk that ignores case reads it.
-export function commandPaths(review) {
+// A command line whose words splitting on spaces and tabs gives as a shell runs them: no quote, escape, variable, glob,
+// substitution, redirect, separator, or any other character a shell gives a meaning. Any other line cannot be read.
+const PLAIN_LINE = /^[A-Za-z0-9_./:=@%+, \t-]*$/u;
+
+// The words of `review`'s commands that may name a file: { words } or { unreadable }, the first shell line PLAIN_LINE
+// refuses. An exec reviewer's command is an argument list, each element one word as it is, never split again; a shell
+// line (the plan command, the visual login and preview) is split on blanks. A word holding `=`, as `--config=x` or
+// `VAR=x`, gives its value after the first `=` as a word too. Every word counts, flags and program names included.
+export function commandWords(review) {
   const reviewers = Object.values(isObject(review?.reviewers) ? review.reviewers : {});
-  const lines = [review?.planCommand, review?.visual?.login, review?.visual?.preview, ...reviewers.map((each) => (Array.isArray(each?.command) ? each.command.join(' ') : null))];
-  return lines.filter((line) => typeof line === 'string').flatMap((line) => line.split(/\s+/u))
-    .map((word) => word.replace(/^['"]|['"]$/gu, '').replace(/^(?:\.\/)+/u, ''))
-    .filter((word) => /[./]/u.test(word) && !word.startsWith('-'))
-    .map(foldPath);
+  const lines = [review?.planCommand, review?.visual?.login, review?.visual?.preview].filter((line) => typeof line === 'string');
+  const unreadable = lines.find((line) => !PLAIN_LINE.test(line));
+  if (unreadable !== undefined) return { unreadable };
+  const words = [
+    ...lines.flatMap((line) => line.split(/[ \t]+/u)),
+    ...reviewers.flatMap((each) => (Array.isArray(each?.command) ? each.command.filter((word) => typeof word === 'string') : [])),
+  ];
+  return { words: words.flatMap((word) => (word.includes('=') ? [word, word.slice(word.indexOf('=') + 1)] : [word])).filter((word) => word !== '') };
 }
 
-// The first of the changed files `files` ({ path }, from the top of the repository) that a review command of `configs`
-// names, or is inside a folder one names, by its path from the project's folder `prefix`; or undefined.
-function commandNamed(files, configs, prefix) {
-  const named = configs.flatMap((config) => commandPaths(config?.review));
-  return files.find(({ path }) => {
-    if (!path.startsWith(prefix)) return false;
-    const rel = foldPath(path.slice(prefix.length));
-    return named.some((word) => rel === word || rel.startsWith(`${word.replace(/\/+$/u, '')}/`));
-  });
+// Where `word` points from the project's folder: its path with `.` and `..` resolved and no leading `./` or trailing
+// slash, folded as a disk that ignores case reads it; '' for the folder itself, which holds every file; or null for a
+// path that leaves the folder, absolute or climbing above it, which may name any file.
+export function wordPath(word) {
+  if (word.startsWith('/')) return null;
+  const normal = path.posix.normalize(word).replace(/\/+$/u, '');
+  if (normal === '..' || normal.startsWith('../')) return null;
+  return normal === '.' ? '' : foldPath(normal);
 }
+
+// Why a review command of `configs` may name one of the changed files `files` ({ path }, from the top of the repository,
+// read from the project's folder `prefix`), or null: a shell line the check cannot read, a word that leaves the
+// project's folder, or a word that names a changed file or a folder holding one. Fails closed.
+function commandProblem(files, configs, prefix) {
+  for (const config of configs) {
+    const { words, unreadable } = commandWords(config?.review);
+    if (unreadable !== undefined) return `a command of the project's review, ${JSON.stringify(unreadable)}, holds a character a shell gives a meaning, so the files it names cannot be told`;
+    for (const word of words) {
+      const at = wordPath(word);
+      if (at === null) return `a command of the project's review names ${JSON.stringify(word)}, a path outside the project's folder, which may be any changed file`;
+      const hit = files.find(({ path: file }) => {
+        if (!file.startsWith(prefix)) return false;
+        const rel = foldPath(file.slice(prefix.length));
+        return at === '' || rel === at || rel.startsWith(`${at}/`);
+      });
+      if (hit) return `it changes ${JSON.stringify(hit.path)}, which a command of the project's review names as ${JSON.stringify(word)}`;
+    }
+  }
+  return null;
+}
+
+// Whether the changed files `files` ({ path }) hold `configFile`, the config the check compares, by its fold.
+const changesConfig = (files, configFile) => typeof configFile === 'string' && files.some(({ path: file }) => foldPath(file) === foldPath(configFile));
 
 // Whether the substitute can matter for a merge under `configs`, the default branch's and the base's: the includePolicyFiles
 // lift counts on every one, and a command of the project's review keeps the harness-config flow the Human's.
@@ -149,8 +182,11 @@ export const substituteApplies = (configs) => policyFilesLifted(configs) && conf
 // `autonomy` is resolveFullAutonomy's answer, `configs` the default branch's and the base's configs as the forge holds
 // them, `change` { base, head }, the two parsed configs the pull request's base commit and head commit hold, or a string
 // saying why they could not be read, `files` the changed files from the top of the repository, `prefix` the project's
-// folder, and `head` and `base` the two commits. The substitute is { kind, head, base, targets, flows }.
-export function policySubstitute({ autonomy, configs, change, files, prefix = '', head, base }) {
+// folder, `configFile` the config `change` compares and `policyFiles` the other paths the gate reads policy from, each
+// from the top of the repository, and `head` and `base` the two commits. It stands only when the pull request changes
+// that config, adds at least one visual target or flow to it, and changes no other policy file (project.mjs
+// isPolicyPath). The substitute is { kind, head, base, targets, flows }.
+export function policySubstitute({ autonomy, configs, change, files, prefix = '', configFile, policyFiles = [], head, base }) {
   if (!autonomy?.on) return { problem: `full autonomy is off (${autonomy?.why ?? 'it was not read'})` };
   if (configs.some((config) => typeof config?.github?.reviewer !== 'string' || config.github.reviewer === '')) {
     return { problem: 'no review bot is set (github.reviewer), and no substitute stands without one' };
@@ -158,11 +194,15 @@ export function policySubstitute({ autonomy, configs, change, files, prefix = ''
   if (!policyFilesLifted(configs)) return { problem: 'github.autoMerge.includePolicyFiles with includeGuardedPaths does not count on both branches' };
   const moved = movedPointer(files, prefix);
   if (moved) return { problem: `it changes ${JSON.stringify(moved.path)}, the pointer file` };
-  const named = commandNamed(files, configs, prefix);
-  if (named) return { problem: `it changes ${JSON.stringify(named.path)}, which a command of the project's review names` };
+  if (!changesConfig(files, configFile)) return { problem: `it does not change ${JSON.stringify(configFile ?? 'the config')}, so no config change stands in for the Human` };
+  const other = files.find(({ path: file }) => isPolicyPath(file, policyFiles) && foldPath(file) !== foldPath(configFile));
+  if (other) return { problem: `it changes ${JSON.stringify(other.path)}, a policy file the check does not compare` };
+  const named = commandProblem(files, configs, prefix);
+  if (named) return { problem: named };
   if (typeof change === 'string') return { problem: change };
   const verdict = weakensNothing(change.base, change.head);
   if (verdict.problem) return { problem: verdict.problem };
+  if (!verdict.targets.length && !verdict.flows.length) return { problem: `it adds no review.visual.targets entry and no review.flows entry to ${configFile}, so no config change stands in for the Human` };
   return { substitute: { kind: POLICY_SUBSTITUTE, head, base, targets: verdict.targets, flows: verdict.flows } };
 }
 
@@ -203,12 +243,13 @@ export function forgeConfigChange(forge, pr, policies, prefix = '') {
 }
 
 // The substitute for a merge no Human asks for, decided from the forge: null when it cannot matter (substituteApplies),
-// else policySubstitute's answer, with full autonomy read for `project` from `policies`, branchPolicies' answer, and the
+// or when the pull request does not change the config at `policies.configFile`, so the Human signs as before; else
+// policySubstitute's answer, with full autonomy read for `project` from `policies`, branchPolicies' answer, and the
 // configs from the forge by forgeConfigChange. `pr` is { repo, host, head, base, baseOid }; `files` the changed files.
 // `aidrian pr auto-merge` (pr-auto-merge.mjs) and the merge guard (rules/github/merge-review.mjs) both ask it.
 export function policySubstituteFor({ forge, pr, policies, project, files, prefix = '' }) {
   const configs = [policies.policy, policies.basePolicy];
-  if (!substituteApplies(configs)) return null;
+  if (!substituteApplies(configs) || !changesConfig(files, policies.configFile)) return null;
   let autonomy;
   try {
     autonomy = resolveFullAutonomy({ project, policies, base: pr.base });
@@ -216,15 +257,16 @@ export function policySubstituteFor({ forge, pr, policies, project, files, prefi
     autonomy = { on: false, why: String(error?.message ?? error).split('\n')[0] };
   }
   const change = autonomy.on ? forgeConfigChange(forge, pr, policies, prefix) : null;
-  return { ...policySubstitute({ autonomy, configs, change, files, prefix, head: pr.head, base: pr.baseOid }), autonomy: autonomy.on };
+  return { ...policySubstitute({ autonomy, configs, change, files, prefix, configFile: policies.configFile, policyFiles: policies.policyFiles, head: pr.head, base: pr.baseOid }), autonomy: autonomy.on };
 }
 
-// The substitute the review step records, decided from git: null when it cannot matter under the base's `committed`
-// config, else policySubstitute's answer. `autonomy` is a function that resolves full autonomy, called only then;
+// The substitute the review step weighs, decided from git: null when it cannot matter under the base's `committed`
+// config, or when `changes` do not hold the config `file`; else policySubstitute's answer. `autonomy` is a function that resolves full autonomy, called only then;
 // `readAt(commit)` gives the config text at a commit; `changes` are { file } from the project root; `base` is the merge
 // base and `head` the reviewed head. `file` is the config's path from the project root.
 export function stepSubstitute({ autonomy, committed, changes, readAt, base, head, file }) {
-  if (!substituteApplies([committed])) return null;
+  const files = changes.map((each) => ({ path: each.file }));
+  if (!substituteApplies([committed]) || !changesConfig(files, file)) return null;
   let resolved;
   try {
     resolved = autonomy();
@@ -236,5 +278,5 @@ export function stepSubstitute({ autonomy, committed, changes, readAt, base, hea
   const after = resolved.on && typeof before !== 'string' ? read(head, 'head') : null;
   const unread = [before, after].find((each) => typeof each === 'string');
   const change = unread ?? { base: before, head: after };
-  return policySubstitute({ autonomy: resolved, configs: [committed], change, files: changes.map((each) => ({ path: each.file })), head, base });
+  return policySubstitute({ autonomy: resolved, configs: [committed], change, files, configFile: file, policyFiles: [file], head, base });
 }

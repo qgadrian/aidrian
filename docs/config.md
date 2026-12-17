@@ -843,11 +843,23 @@ With full autonomy on, `lib/review/weakens-nothing.mjs` stands in for that sign-
 
 - the review bot is set on both branches, and passed the exact head as merge trust asks;
 - `includePolicyFiles` with `includeGuardedPaths` counts on both branches;
-- the pull request changes no pointer file, and no file a review command names, nor one inside a folder one names;
+- the pull request changes the config the gate reads its policy from, and no other policy file: no pointer file, no
+  `.aidrian/config.json` at another depth, no `.aidrian.local.json`, no `.aidrian` entry, and no other file the gate
+  read its policy from;
+- it changes no file a review command names, nor one inside a folder one names, read as below;
 - its config at the head commit and at its base commit, read from GitHub by those SHAs and never from the working copy,
-  each parses with no error, and they differ only in two ways: entries appended after the base's `review.visual.targets`,
-  each with only `files`, `routes`, `routeFrom`, and `locales`; and new `review.flows` entries, each with only `files`,
-  `added`, `tests`, `checks`, `invariants`, `require`, `signoff`, and `content`.
+  each parses with no error, and they differ only in two ways, at least one of them: entries appended after the base's
+  `review.visual.targets`, each with only `files`, `routes`, `routeFrom`, and `locales`; and new `review.flows`
+  entries, each with only `files`, `added`, `tests`, `checks`, `invariants`, `require`, `signoff`, and `content`.
+
+A pull request that leaves the config as it is gets no substitute: the Human signs harness-config as before, and the
+check reads nothing from GitHub for it.
+A review command's words are read without a shell. An `exec` reviewer's command is a list, and each element is one
+word as it is. The plan command and the visual login and preview are command lines, split on blanks, and a line with
+any character a shell gives a meaning, such as a quote, `\`, `$`, a glob, `;`, `|`, `&`, `<`, `>`, `(`, or a newline,
+fails the check, since the files it names cannot be told. Every word counts, and a `--flag=value` or `VAR=value`
+word counts its value too. Each word is a path from the project's folder, with `.` and `..` resolved: `.` holds every
+file, and an absolute path or one that climbs out of the folder fails the check.
 
 Any other difference fails the check, and the merge waits for the Human as before: a removed, reordered, or changed
 target or flow, a target's `base` or `variants`, which pick the session the login command signs in, a key the lists
@@ -858,8 +870,10 @@ entries can still change what a cited invariant says.
 substitute, `with policy-weakens-nothing in place of the Human's harness-config sign-off`, and `--json` gives it as
 `substitutes`. The review step decides it from git, between the merge base and the head, and keeps it in the review
 record's `substitutes`, one `{ kind, head, base, targets, flows }` entry: the kind `policy-weakens-nothing`, the two
-commits, the indexes of the targets added, and the ids of the flows added. A refusal while full autonomy is on names
-why the check did not stand in.
+commits, the indexes of the targets added, and the ids of the flows added. The line, `--json`, and the record name the
+substitute only when it changed who signs: a command was the one reason harness-config was the Human's. Where the Human
+still signs it, as for a cited doc, or the record names the flow for the Human, none of them names it.
+A refusal while full autonomy is on names why the check did not stand in.
 
 ## Pull request contract
 

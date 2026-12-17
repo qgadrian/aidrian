@@ -28,7 +28,7 @@ import { boundedSearch, timeBudget } from '../bounded-regexp.mjs';
 import { loadTable } from '../finding-disposition.mjs';
 import { isObject } from '../fs.mjs';
 import { runGit } from '../git.mjs';
-import { NAME } from './config.mjs';
+import { FLOW_ID, NAME } from './config.mjs';
 import { fileAt } from './diff.mjs';
 import { blocks, BODY_ACCEPTED, FINDING_STATES, isClosed, isFindingId, isMint, LATE_ACCEPTED, MAX_PATH, recordedFindings, securitySeverity, severityBadge, severityOf, TABLE_ACCEPTED, twinClosure } from './findings.mjs';
 import { DEPTHS, ONLY_NON_BEHAVIOUR } from './plan.mjs';
@@ -345,7 +345,7 @@ const URL = /^https:\/\/[^\s<>"'`]{1,500}$/u;
 // A follow-up issue as a delegation names it: `<owner>/<name>#<n>`.
 const ISSUE_REF = /^[\w.-]{1,100}\/[\w.-]{1,100}#\d{1,10}$/u;
 const WORD = /^[a-z_]{1,40}$/u;
-// A substitute's kind, or a flow id it names: lowercase letters, digits, and dashes.
+// A substitute's kind: lowercase letters, digits, and dashes. A flow id it names takes the review config's own rule (FLOW_ID).
 const SUBSTITUTE_KIND = /^[a-z0-9-]{1,64}$/u;
 const REVIEWER_LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\[bot\])?$/u;
 const CAPTURE_KEY = /^[\w.:/@=+-]{1,200}$/u;
@@ -807,7 +807,7 @@ function allowlisted(state, post, counter) {
     remerge: (value) => object(value, { head: sha, from: sha }),
     signoffable: (value) => object(value, { head: sha, flows: list(flowName) }),
     // What stood in for a sign-off of the Human's on a head (weakens-nothing.mjs): a kind, and the new flows by their ids.
-    substitutes: list((entry) => object(entry, { kind: check((value) => typeof value === 'string' && SUBSTITUTE_KIND.test(value)), head: sha, base: sha, targets: list(int), flows: list(check((value) => typeof value === 'string' && SUBSTITUTE_KIND.test(value))) })),
+    substitutes: list((entry) => object(entry, { kind: check((value) => typeof value === 'string' && SUBSTITUTE_KIND.test(value)), head: sha, base: sha, targets: list(int), flows: list(check((value) => typeof value === 'string' && FLOW_ID.test(value))) })),
     disputes: (value) => object(value, { head: sha, items: list(pairEntry({ carried_from: sha, ...unposted })) }),
     invariants: (value) => object(value, { head: sha, items: list(pairEntry({ state: word() })) }),
     captured: keyed(list(capture), (key) => SHA.test(key)),

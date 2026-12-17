@@ -391,6 +391,53 @@ test('a file a teardown adds inside a folder git already listed whole keeps the 
   assert.deepEqual([result.refused, result.removed.map((row) => row.path)], [[], [dirs.dirty]]);
 });
 
+test('a worktree holding a nested repository runs no teardown and is kept, with --force or without; one a teardown adds too', async (t) => {
+  const { repo, git, dirs, heads } = fixture(t);
+  writeFileSync(path.join(repo, '.aidrian/config.json'), JSON.stringify({ version: 1, git: { worktrees: { teardown: 'make stop' } } }));
+  writeFileSync(path.join(repo, '.git/info/exclude'), 'vendor/\n');
+  // git lists a nested repository as one entry, `?? exports/` or `!! vendor/`, even with --untracked-files=all, so a file
+  // a teardown adds inside it changes neither snapshot.
+  const nest = (dir, folder) => {
+    const nested = path.join(dir, folder);
+    execFileSync('git', ['init', '-q', nested]);
+    writeFileSync(path.join(nested, 'old.csv'), 'old\n');
+    git(nested, 'add', '.');
+    git(nested, 'commit', '-q', '-m', 'old');
+  };
+  nest(dirs.dirty, 'exports');
+  nest(dirs.pr, 'vendor');
+  const calls = [];
+  const teardown = (command, dir) => {
+    calls.push(dir);
+    writeFileSync(path.join(dir, dir === dirs.dirty ? 'exports' : 'vendor', 'new.csv'), 'new\n');
+    return { exit: 0, timed_out: false, output: '' };
+  };
+  const kept = (folder) => `holds a nested repository or an unlisted folder, which git cannot list file by file: ${folder}/; kept with its branch. Commit, move, or delete it, then run cleanup again`;
+  // The dirty worktree with --force, and the clean one holding a git-ignored nested repository, which needs no --force.
+  const forced = await executeCleanup({ only: dirs.dirty, decisions: { [dirs.dirty]: 'delete' }, force: true }, { cwd: repo, heads, now: LATER, teardown });
+  const unforced = await executeCleanup({ only: dirs.pr, decisions: { [dirs.pr]: 'delete' } }, { cwd: repo, heads, now: LATER, teardown });
+  assert.deepEqual([forced.removed, forced.refused], [[], [{ path: dirs.dirty, reason: kept('exports') }]]);
+  assert.deepEqual([unforced.removed, unforced.refused], [[], [{ path: dirs.pr, reason: kept('vendor') }]]);
+  // Without --force the dirty worktree is refused before any teardown, as it always was.
+  const dirty = await executeCleanup({ only: dirs.dirty, decisions: { [dirs.dirty]: 'delete' } }, { cwd: repo, heads, now: LATER, teardown });
+  assert.deepEqual([dirty.removed, dirty.refused.map((row) => row.path)], [[], [dirs.dirty]]);
+  assert.deepEqual(calls, [], 'no teardown ran');
+  assert.deepEqual(['exports/old.csv', 'wip.txt'].map((file) => existsSync(path.join(dirs.dirty, file))), [true, true], 'its work stays');
+  assert.equal(git(repo, 'branch', '--list', '--format=%(refname:short)', 'feat/dirty'), 'feat/dirty', 'the branch stays');
+
+  // A nested repository the teardown itself creates is caught the same way after it.
+  rmSync(path.join(dirs.dirty, 'exports'), { recursive: true, force: true });
+  const stopped = { exit: 0, timed_out: false, output: '' };
+  const after = await executeCleanup({ only: dirs.dirty, decisions: { [dirs.dirty]: 'delete' }, force: true }, {
+    cwd: repo, heads, now: LATER, teardown: (command, dir) => {
+      nest(dir, 'exports');
+      return stopped;
+    },
+  });
+  assert.deepEqual([after.removed, after.refused], [[], [{ path: dirs.dirty, reason: 'changed while its teardown ran: a nested repository or an unlisted folder appeared, which git cannot list file by file: exports/; kept with its branch, run cleanup again', teardown: stopped }]]);
+  assert.equal(existsSync(path.join(dirs.dirty, 'exports/old.csv')), true, 'its files stay');
+});
+
 test('a forced removal keeps a worktree whose teardown staged a new file or restaged one, and the files', async (t) => {
   const { repo, git, dirs, heads } = fixture(t);
   writeFileSync(path.join(repo, '.aidrian/config.json'), JSON.stringify({ version: 1, git: { worktrees: { teardown: 'make stop' } } }));

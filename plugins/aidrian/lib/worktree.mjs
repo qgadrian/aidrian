@@ -452,7 +452,8 @@ function treeState(dir, folders) {
 // (config.json `git.worktrees.disposable`), as a Map of path to its status record (see records), or null when git status
 // fails: what a teardown must not add or change, staged or not. Unlike treeState, which may list a whole
 // folder as `?? exports/` or `!! cache/`, it lists each file in it, so a file added inside a folder git already listed
-// is still new. The disposable exemption covers only git-ignored files, as for classify: an untracked file in `build/`
+// is still new; only a nested repository stays one entry, `exports/` (see foldersIn). The disposable exemption covers
+// only git-ignored files, as for classify: an untracked file in `build/`
 // counts. Those folders are left out by pathspec, so git lists none of the files in a large `node_modules/`.
 function filesIn(dir, folders) {
   const glob = (folder) => `:(exclude,glob)**/${folder.replace(/[*?[\\]/gu, '\\$&')}/**`;
@@ -547,7 +548,8 @@ function readDecisions(raw) {
 // After a teardown the row is checked again, as above, and, forced or not, against every path git status listed just
 // before the teardown: a file the teardown or another session wrote or staged meanwhile, such as a git-ignored `.env`,
 // refuses the row instead of going with the worktree, since a delete decision and `force` covered only the inspected
-// worktree. A row whose files git cannot list just before the teardown is refused without running it.
+// worktree. A row whose files git cannot list just before the teardown is refused without running it, and so is one
+// where git lists a folder whole, such as a nested repository: a file the teardown adds inside it would change nothing.
 // The run is async only for the teardown, so its timeout can kill the teardown's whole process group.
 // Without `only`, it then removes the drafts of every merged or closed pull request from the state folder's `tmp/`
 // (review/drafts.mjs), reported in `drafts`; an open pull request's, or one whose state cannot be read, are kept.
@@ -563,6 +565,8 @@ export async function executeCleanup({ minAgeSec = DAY_SEC, only = null, force =
     if (changed) return out.refused.push({ path: row.path, reason: `changed after it was inspected: ${changed}; kept with its branch, run cleanup again` });
     const before = plan.teardown ? filesIn(row.path, plan.disposable) : null;
     if (plan.teardown && before === null) return out.refused.push({ path: row.path, reason: 'could not list its files before its teardown: git status failed; kept with its branch, run cleanup again' });
+    const opaque = plan.teardown ? foldersIn(before) : [];
+    if (opaque.length) return out.refused.push({ path: row.path, reason: `holds a nested repository or an unlisted folder, which git cannot list file by file: ${opaque.slice(0, IGNORED_SHOWN).join(', ')}; kept with its branch. Commit, move, or delete it, then run cleanup again` });
     const { torn, problem } = await tearDown(plan.teardown, row.path, teardown);
     if (problem && !force) return out.refused.push({ path: row.path, reason: `its teardown ${problem}; kept with its branch. Fix what stops it, or remove with --force`, ...torn });
     const changedByTeardown = plan.teardown ? changedSinceInspected(row, forced, plan.disposable) ?? filesChanged(before, filesIn(row.path, plan.disposable)) : null;
@@ -615,11 +619,19 @@ function changedSinceInspected(row, forced, disposable) {
 // files. A git status that failed either time counts as a change.
 function filesChanged(before, after) {
   if (before === null || after === null) return 'git status failed';
+  const opaque = foldersIn(after);
+  if (opaque.length) return `a nested repository or an unlisted folder appeared, which git cannot list file by file: ${opaque.slice(0, IGNORED_SHOWN).join(', ')}`;
   const added = [...after.keys()].filter((file) => !before.has(file));
   const changed = [...after].filter(([file, record]) => before.has(file) && before.get(file) !== record).map(([file]) => file);
   const shown = (label, files) => (files.length ? [`${label}: ${files.slice(0, IGNORED_SHOWN).join(', ')}`] : []);
   const found = [...shown('files appeared', added), ...shown('files changed', changed)];
   return found.length ? found.join('; ') : null;
+}
+
+// The entries of a filesIn result that git lists as a folder, `exports/`, not file by file, even with
+// --untracked-files=all: a nested repository. A file added inside one changes no snapshot, so a row holding one is refused.
+function foldersIn(files) {
+  return [...files.keys()].filter((file) => file.endsWith('/'));
 }
 
 // `file` with its symlinks resolved, or as given when it does not exist.

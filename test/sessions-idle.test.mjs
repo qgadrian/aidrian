@@ -307,10 +307,10 @@ test('aidrian sessions idle exits 0 in the test\'s own process, plain and --json
   const json = await call(['idle', '--json']);
   assert.equal(json.status, 0, json.stderr);
   assert.deepEqual(Object.keys(JSON.parse(json.stdout)), ['idle', 'notes']);
-  for (const args of [[], ['stop'], ['idle', 'extra']]) {
+  for (const args of [[], ['stop'], ['idle', 'extra'], ['idle', '--yes']]) {
     const misuse = await call(args);
     assert.equal(misuse.status, 1, args.join(' '));
-    assert.equal(misuse.stderr.trim(), 'usage: aidrian sessions idle [--json]', args.join(' '));
+    assert.equal(misuse.stderr.trim(), 'usage: aidrian sessions idle [--json]\n       aidrian sessions prune [--yes] [--json]', args.join(' '));
   }
   const unknown = await call(['idle', '--stop']);
   assert.equal(unknown.status, 1);

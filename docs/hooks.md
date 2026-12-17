@@ -1439,10 +1439,16 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   exist at all (`ENOENT`, as behind a `runs` link into a volume that is not mounted), no `wait` can settle the hold and
   no ledger can record the end. Then `aidrian project end RUN`, run by the session whose driver mark names RUN,
   releases that mark alone: it records `released` in the mark, writes nothing in the missing ledger, and prints why,
-  with the target of the link that dangles. The mark holds no more while the folder is still missing; once the
-  folder is there again, its ledger decides as before. Any other read failure, such as `EACCES` or `EIO`, a ledger
-  that does not parse, or one that names another driver, still refuses, and no other session's mark, unattended
-  mark, or machine switch changes. The session keeps the hold of one that drove a run (`droveRun`), as after an end.
+  with the target of the link that dangles. `end` asks this first, by the project and state folder the mark names,
+  so a run of the same name in the command's own project never stands in for it. The copy of the mark it checked must
+  be the one rewritten, or `end` refuses; a copy in another mark folder is released too only when it names the same
+  run, main checkout, and state folder, whose run folder is missing as well. The release lifts the tracker hold alone,
+  while the folder is still missing: the session is still held from the runs folder, the continuation store, and the
+  merge guard's budget as the run's driver, since those come back with the folder, and once the folder is there again
+  its ledger decides the tracker hold as before. Any other read failure, at the first read or on the way to the link
+  that dangles, such as `EACCES` or `EIO`, a ledger that does not parse, or one that names another driver, still
+  refuses, and no other session's mark, unattended mark, or machine switch changes. The session keeps the hold of one
+  that drove a run (`droveRun`), as after an end.
   After the run's end, a session that drove it stays held for the unattended marks and the sign-off store for the rest
   of the session (`droveRun`), so it can neither remove nor rewrite its own driver mark to lift the sign-off hold,
   and it is still refused a shell call or a write the guards cannot read whole or in time, which may reach either.

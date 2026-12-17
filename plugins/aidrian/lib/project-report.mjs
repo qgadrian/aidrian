@@ -25,7 +25,7 @@ import { CAPS, cleanText, RESULT_CAP, RESULT_STATUSES, validateResult } from './
 import { findProject } from './project.mjs';
 import { appendToRun, readCapped, readRun, runFolder, runPlace } from './project-run.mjs';
 import { currentDriver, custody, runStore, startsOf } from './project-run-guard.mjs';
-import { missingRunFolder, missingWhy, runDriver } from './run-driver.mjs';
+import { missingRunFolder, missingWhy, runDriver, trackerReleased } from './run-driver.mjs';
 import { bodyHash } from './tracker-guard.mjs';
 import { trackerById, trackerOfTools } from './trackers/index.mjs';
 import { readUnattendedMark } from './unattended-mark.mjs';
@@ -265,7 +265,8 @@ export function recordedCommand({ project, config, run, key, env = process.env, 
 // and owes what owedReports says, and may set the started status startedWrites lists, none of either when the base
 // branch cannot be read; any other driver mark is `held`, as a
 // continuation before its first `wait` is, with `next`, the step that clears it, when the run's folder does not exist;
-// any other marked session is `unattended`. `project` is the project of the
+// a driver mark `aidrian project end` released while that folder still does not exist (run-driver.mjs trackerReleased)
+// counts as none here alone; any other marked session is `unattended`. `project` is the project of the
 // main checkout the mark names, whose base branch the hook reads. `home` is a test's; `base` a baseReader to share.
 export function runWriter({ session, env = process.env, home, base }) {
   if (!isSession(session)) return null;
@@ -283,7 +284,7 @@ export function runWriter({ session, env = process.env, home, base }) {
     return { role: 'child', run: mark.project, issue: mark.issue, project: projectOf(mark.root) };
   }
   const driving = runDriver(session, { env, ...(home ? { home } : {}) });
-  if (driving) {
+  if (driving && !trackerReleased(session, { env, ...(home ? { home } : {}) })) {
     const current = currentDriver(session, { env, ...(home ? { home } : {}) });
     if (!current) {
       // A run's folder that does not exist at all, as behind a link into a volume that is not mounted, never settles:

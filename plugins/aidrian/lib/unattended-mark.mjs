@@ -173,30 +173,54 @@ export function readDriverMark(session, { env = process.env, home } = {}) {
   return null;
 }
 
-// Records in the driver mark of `session` that `aidrian project end` released it, `released: { at, why }`, in each of
-// markFolders that holds one naming the run `run`: the mark stays, so the session is still one that drove a run
-// (run-driver.mjs droveRun), and run-driver.mjs runDriver holds it no more while the run's folder does not exist. A
-// copy in a folder that is a symlink or another user's, or a file that is not a plain file of this user, is left as it
-// is. Returns the files written, empty when none was; never throws.
-export function releaseDriverMark(session, { run, why, env = process.env, home, now = Date.now() } = {}) {
-  if (typeof session !== 'string' || !SESSION_ID.test(session) || typeof run !== 'string' || !RUN_TAG.test(run)) return [];
+// Records in the driver mark of `session` that `aidrian project end` released it, `released: { at, why }`: the mark
+// stays, so the session is still one that drove a run (run-driver.mjs droveRun), and keeps every hold of a driver but the
+// tracker's while the run's folder does not exist (run-driver.mjs trackerReleased). `mark`, { run, root, state }, is the
+// mark the caller found missing its run's folder, as readDriverMark read it: the copy readDriverMark reads, the first of
+// markFolders that holds one of this user's, must still name that run, main checkout, and state folder, sit in a folder
+// of this user's that is no symlink, and be rewritten, or nothing counts as released. A copy in a later folder is
+// released too only when it names the same three and `missing(state, run)` says its own run's folder is missing; any
+// other is left as it is. Returns { written }, the files written, or { problem } when the copy readDriverMark reads was
+// not rewritten. Never throws.
+export function releaseDriverMark(session, { mark, why, missing = () => false, env = process.env, home, now = Date.now() } = {}) {
+  const refuse = (problem) => ({ problem });
+  if (typeof session !== 'string' || !SESSION_ID.test(session)) return refuse('the session id cannot name a driver mark');
+  if (!isObject(mark) || typeof mark.run !== 'string' || !RUN_TAG.test(mark.run)) return refuse('the driver mark names no run');
   const uid = processUid();
   const own = (stat) => !Number.isInteger(uid) || stat.uid === uid;
+  const name = `driver.${session}.json`;
+  const same = (value) => isObject(value) && value.role === 'driver' && value.run === mark.run && value.root === mark.root && value.state === mark.state;
   const written = [];
+  let first = true;
   for (const folder of markFolders({ env, home })) {
-    const name = `driver.${session}.json`;
+    const file = path.join(folder, name);
+    let stat;
+    try {
+      stat = lstatSync(file);
+    } catch (error) {
+      if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') continue;
+      if (first) return refuse(`the driver mark ${file} cannot be read`);
+      continue;
+    }
+    // A copy of another user's is skipped, as readDriverMark skips it.
+    if (!own(stat)) continue;
+    const effective = first;
+    first = false;
     try {
       const where = lstatSync(folder);
-      const stat = lstatSync(path.join(folder, name));
-      if (!where.isDirectory() || !own(where) || !stat.isFile() || !own(stat) || stat.size >= MARK_CAP) continue;
-      const value = readJson(path.join(folder, name));
-      if (!isObject(value) || value.role !== 'driver' || value.run !== run) continue;
+      const value = stat.isFile() && stat.size < MARK_CAP ? readJson(file) : null;
+      const fits = where.isDirectory() && own(where) && same(value);
+      if (!fits || (!effective && !missing(value.state, value.run))) {
+        if (effective) return refuse(`the driver mark ${file} no longer names the run ${mark.run} in the state folder that was found missing, or sits where it cannot be rewritten`);
+        continue;
+      }
       written.push(writeMark(folder, name, { ...value, released: { at: now, why: String(why ?? '').slice(0, 1000) } }));
     } catch {
-      // No mark here, or one that cannot be rewritten: the copies that were stay as they are.
+      if (effective) return refuse(`the driver mark ${file} could not be rewritten`);
+      // A later copy that cannot be rewritten stays as it is.
     }
   }
-  return written;
+  return written.length > 0 ? { written } : refuse('no driver mark of this session was found');
 }
 
 // Files the pending mark of the gate run by `session`, which is about to start a session in the folder `cwd`, with

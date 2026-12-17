@@ -896,8 +896,9 @@ guard then try a judge's verdict under the unattended waiver, as with no entry, 
 start window and the reads the stand-in already took.
 An entry whose issue or comment no longer stands, such as a closed issue or a deleted comment, at a cap the floor may
 still decide, has the gate's refusal and the merge guard's denial name the route to a new filing, as with none.
-A run under `autopilot` asks the gate with `--check` at the cap before any judge, and a filing it records ends its
-review loop as a sign-off does, so the draft goes through the ready step and the `pr-auto-merge` skill.
+Every review loop, under `autopilot` or run directly, asks the gate with `--check` at the cap before the cap question
+or any judge. Under `autopilot`, a filing it records ends its review loop as a sign-off does, so the draft goes through
+the ready step and the `pr-auto-merge` skill.
 With none recorded at a cap the floor may decide, the gate's refusal under full autonomy names the route, file the
 issue and run `aidrian pr file-findings`, and so does the merge guard's denial while this machine's local file turns
 full autonomy on, each only once the review bot passed the head: while that pass is pending, with no review or

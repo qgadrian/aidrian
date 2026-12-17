@@ -77,6 +77,17 @@ test('the wait for the review bot is one stable phrase, which the autopilot and 
   assert.ok(stop.slice(routed).startsWith(`${BOT_WAIT}\`, read § At the cap: full autonomy files the findings first`), 'it sends the wait to the filing section');
   assert.ok(routed < stop.indexOf('read § At the cap: a judge\'s waiver'), 'the review loop handles the wait before the judge\'s waiver');
   assert.ok(routed < stop.indexOf('a judge\'s waiver'), 'no judge\'s waiver is named before the wait');
+  // A loop run directly, not under autopilot, consults the gate at round_limit before it asks the Human the cap
+  // question, so full autonomy files the findings there too.
+  const check = stop.indexOf('run `aidrian pr auto-merge <n> --check`');
+  const ask = stop.indexOf('ask the Human that question');
+  assert.ok(check !== -1, 'the round_limit dispatcher runs the gate');
+  assert.ok(ask !== -1, 'the round_limit dispatcher still asks the cap question');
+  const sentence = stop.slice(stop.lastIndexOf('. ', check) + 2, stop.indexOf('. ', check));
+  assert.doesNotMatch(sentence, /autopilot/u, `every loop runs the gate, not only one under autopilot: ${sentence}`);
+  assert.ok(check < ask, 'the gate runs before the cap question');
+  assert.ok(stop.indexOf('`aidrian pr file-findings`') < ask, 'the filing route is matched before the cap question');
+  assert.ok(routed < ask, 'the wait is matched before the cap question');
 });
 
 // The default branch's config with its residuals section renamed: a line under the old heading no longer accepts.

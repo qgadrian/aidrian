@@ -202,14 +202,16 @@ Never cite an engine post, a finding's, the review summary, or the product feedb
   whichever stage gave it. On a head no round reviewed, `cap.unsigned` may name a flow `flows` gives no reason for: it still blocks.
   `extension` says why no extra round: `off`, the ceiling, the judge, or the Human. A red flag
   never stops it alone: it goes to the judge. With `unreviewed_head: true`, the head is a fix no round reviewed: say so when reporting
-  the stop, so the Human does not merge it as reviewed. With `question` and `options`, report the open findings, then ask
+  the stop, so the Human does not merge it as reviewed.
+  Before the cap question, in every loop, run `aidrian pr auto-merge <n> --check`, while the pull request is still a draft too.
+  When its line, or the merge guard's denial, names `aidrian pr file-findings`, or says
+  `wait for the review bot's pass of head`, read § At the cap: full autonomy files the findings first, before any
+  judge's waiver: it asks no one, and on the wait it waits for the bot and asks the gate again.
+  When it names neither, the cap question follows. With `question` and `options`, report the open findings, then ask
   the Human that question with AskUserQuestion, the options word for word, the "Approve" one first: it is the one
   question at the cap. On "Approve", run `raise` exactly as printed, as one plain command: it allows one more round,
   and the next cap asks again. On the other option, stop.
   A `raise` printed with no `question` is the Human's command: report it, never run it.
-  When the merge guard's denial or the auto-merge gate's refusal names `aidrian pr file-findings`, or says
-  `wait for the review bot's pass of head`, read § At the cap: full autonomy files the findings first, before any
-  judge's waiver: it asks no one, and on the wait it waits for the bot and asks the gate again.
   `waiver` says whether the unattended waiver may run on the
   head, and with `may` true `dispatch` names its one judge. A session the Human told to merge, and then left, and a run
   under `autopilot`, read § At the cap: a judge's waiver before reporting the stop. When the Human answers the merge
@@ -287,8 +289,8 @@ longer stands. Ask the Human nothing. When it says
 waiver: run `aidrian pr await-review <n>`, then ask the gate again. Only a wait that ends without the bot's pass of the
 head goes on to § At the cap: a judge's waiver, as does a refusal with neither phrase, such as one for a review bot
 that is not set or whose review of the head did not pass: no wait brings that pass.
-A run under `autopilot` asks at `round_limit` with `aidrian pr auto-merge <n> --check`, before a judge's waiver,
-while the pull request is still a draft.
+Every loop, under `autopilot` or run directly, asks at `round_limit` with `aidrian pr auto-merge <n> --check`, before
+the cap question or a judge's waiver, while the pull request is still a draft.
 Never from a subagent: the `findings-filed` rule refuses it there.
 
 - File what the review left open as one new open follow-up issue in the pull request's own repository, after the

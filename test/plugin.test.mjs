@@ -310,6 +310,7 @@ test('no tracked file names a source project, its tracker keys, a person, or a t
   const installFiles = [
     'README.md', 'NOTICE', 'docs/adopting.md', 'examples/consumer/.claude/settings.json', 'plugins/aidrian/.claude-plugin/plugin.json',
     'plugins/aidrian/plugin.json', 'plugins/aidrian-claude-mod/.claude-plugin/plugin.json',
+    'plugins/aidrian-typescript-lsp/.claude-plugin/plugin.json',
   ];
   const banned = bannedPatterns(ROOT);
   const hits = [];

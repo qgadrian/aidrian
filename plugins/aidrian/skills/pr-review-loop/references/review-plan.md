@@ -299,10 +299,11 @@ Never from a subagent: the `findings-filed` rule refuses it there.
   head and the issue on the forge, labels the pull request and the issue `aidrian-substitute`, and posts a comment that
   names the stand-in. It refuses, and records nothing, when any of that fails: report the stop with its reason.
 - Run no review step on this head after it: a new outcome comes after the entry.
-- Under `autopilot`, the recorded filing ends the loop as a sign-off does: its ready step marks the draft ready with
-  `gh pr ready <n>` as its own command, and only then the `pr-auto-merge` skill checks the gate again, waits for the
-  checks, and merges. Otherwise merge by the pull request's URL, naming the head, as its `next` says:
-  `gh pr merge https://<host>/<owner>/<name>/pull/<n> --<strategy> --match-head-commit <sha>`.
+- The recorded filing ends the loop as a sign-off does, in every loop, and nothing here merges directly.
+  Under `autopilot`, its ready step marks the draft ready with `gh pr ready <n>` as its own command, and only then the
+  `pr-auto-merge` skill checks the gate again, waits for the checks, and merges. A loop run directly goes on to its
+  step 7: readiness and product feedback, `gh pr ready <n>` when that step allows it, then the `pr-auto-merge` skill.
+  A loop another skill or agent runs returns there: marking it ready and merging stay the caller's steps.
 - A high, critical, or security finding, or a cap with anything else owed, still waits for the Human or a judge's
   waiver: the denial names no `file-findings` route then.
 

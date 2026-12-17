@@ -1585,7 +1585,8 @@ grant more rounds. When every open finding is low and the Human answers in their
 the session records that answer with the follow-up issue, `aidrian pr delegate`, and merges naming the head:
 [Merge guard](hooks.md#merge-guard). Under [full autonomy](config.md#the-round-cap-floor), the session asks no one when
 every open finding is `medium` or lower at its peak and none is a security finding: it files them as one follow-up
-issue, records it with `aidrian pr file-findings <PR> --issue <issue> --head <sha>`, and merges naming the head.
+issue, records it with `aidrian pr file-findings <PR> --issue <issue> --head <sha>`, and, as after a sign-off, marks the
+draft ready and merges naming the head through the `pr-auto-merge` skill, or leaves both to the skill or agent that ran its loop.
 
 **A fix no round reviewed.** The cap often meets a fix pushed after the last round: `aidrian pr review` cannot open a
 round for it, and `aidrian pr await-review --request` reaches its cap only on a head the bot has not reviewed. Against

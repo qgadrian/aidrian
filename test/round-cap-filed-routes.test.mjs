@@ -86,8 +86,22 @@ test('the wait for the review bot is one stable phrase, which the autopilot and 
   const sentence = stop.slice(stop.lastIndexOf('. ', check) + 2, stop.indexOf('. ', check));
   assert.doesNotMatch(sentence, /autopilot/u, `every loop runs the gate, not only one under autopilot: ${sentence}`);
   assert.ok(check < ask, 'the gate runs before the cap question');
-  assert.ok(stop.indexOf('`aidrian pr file-findings`') < ask, 'the filing route is matched before the cap question');
+  const files = stop.indexOf('`aidrian pr file-findings`');
+  assert.ok(files !== -1, 'the round_limit dispatcher matches the filing route');
+  assert.ok(files < ask, 'the filing route is matched before the cap question');
   assert.ok(routed < ask, 'the wait is matched before the cap question');
+});
+
+test('a filing recorded ends every review loop as a sign-off does: through the ready step and pr-auto-merge, never a plain merge', () => {
+  const plan = readFileSync(path.join(import.meta.dirname, '../plugins/aidrian/skills/pr-review-loop/references/review-plan.md'), 'utf8').replace(/\s+/gu, ' ');
+  const start = plan.indexOf('## At the cap: full autonomy files the findings');
+  const filing = plan.slice(start, plan.indexOf('## ', start + 3));
+  // A draft cannot merge, and the loop's step 7 owns readiness, product feedback, and the merge.
+  assert.doesNotMatch(filing, /gh pr merge/u, 'the filing section never merges directly');
+  const after = filing.slice(filing.indexOf('The recorded filing ends the loop as a sign-off does, in every loop'));
+  assert.ok(after.length < filing.length, 'the filing ends every loop, not only one under autopilot');
+  assert.match(after, /A loop run directly goes on to its step 7: readiness and product feedback, `gh pr ready <n>` when that step allows it, then the `pr-auto-merge` skill/u);
+  assert.match(after, /A loop another skill or agent runs returns there: marking it ready and merging stay the caller's steps/u);
 });
 
 // The default branch's config with its residuals section renamed: a line under the old heading no longer accepts.
@@ -115,7 +129,8 @@ test('the gate judges a body acceptance under the residuals section of the polic
   assert.deepEqual([held.code, held.result.substitutes], [1, undefined], held.result.why);
   assert.match(held.result.why, /cannot stand in for the Human: the body at head abcdef1 no longer names finding R1-5/u);
   const stands = gate(t, on, { text: r.text, trail: trailOf(RENAMED, { body: UNDER_NEW, comments }), over: pull(UNDER_NEW) });
-  assert.doesNotMatch(stands.result.why ?? '', /cannot stand in for the Human/u, 'the filing stands under the trail\'s section');
+  assert.equal(stands.code, 0, stands.result.why ?? 'the gate failed (exit 3)');
+  assert.deepEqual(stands.result.substitutes?.map((each) => [each.kind, each.issue]), [['round-cap-filed', 'acme/notes#9']], 'the filing stands under the trail\'s section');
 });
 
 test('only a pending review bot pass names the wait: a bot unset, or one whose review of the head did not pass, names neither route', (t) => {

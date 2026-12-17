@@ -4,7 +4,9 @@
 // (lib/run-driver.mjs missingRunFolder, lib/project-run-gate.mjs endRun, lib/project-report.mjs runWriter).
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
-import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import crypto from 'node:crypto';
+import fs, { chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -204,7 +206,7 @@ test('end routes a driver mark to its own state folder, past a readable run of t
   assert.equal(readDriverMark(DRIVER, { env: fx.env, home: fx.home }).released, undefined, 'its driver\'s mark is untouched');
 });
 
-test('end releases the copy of the driver mark it checked, and a later copy only when it names the same run, project, and state', { skip: process.getuid?.() === 0 && 'root writes a folder of mode 0500' }, (t) => {
+test('end releases the copy of the driver mark it checked, and never a copy in a later mark folder', { skip: process.getuid?.() === 0 && 'root writes a folder of mode 0500' }, (t) => {
   const fx = runFixture(t, { config: { tracker: { provider: 'linear' } } });
   // The environment's mark folder is read first; the user's own, under the home folder, second.
   const first = path.join(fx.root, 'xdg');
@@ -227,11 +229,13 @@ test('end releases the copy of the driver mark it checked, and a later copy only
   assert.equal(read(effective).released?.why.includes('gone'), true);
   assert.equal(read(later).released, undefined, 'a copy of another state folder is not released');
 
-  // A later copy that names the same run, project, and state, whose folder is missing too, is released with it.
+  // A later copy that names the same run, project, and state, whose folder is missing too, is not the mark the hooks
+  // read: it stays as it was.
   put(effective, mark);
   put(later, mark);
   assert.equal(end().exitCode, 0);
-  assert.notEqual(read(later).released, undefined);
+  assert.equal(read(effective).released?.why.includes('gone'), true);
+  assert.deepEqual(read(later), mark, 'a later copy of the same run is not released');
 
   // The copy that was checked cannot be rewritten: the end refuses, and no later copy stands in for it.
   put(effective, mark);
@@ -314,7 +318,7 @@ test('end releases the copy of the driver mark it checked, and a later copy only
   assert.equal(read(later).released, undefined);
 });
 
-test('end never overwrites a driver mark refreshed while the release asks for the run\'s folder again', (t) => {
+test('end never overwrites a driver mark refreshed while the release asks for the run\'s folder again, nor leaves a file aside', (t) => {
   const fx = runFixture(t, { config: { tracker: { provider: 'linear' } } });
   const env = { ...fx.as(LOOSE), XDG_STATE_HOME: path.join(fx.root, 'xdg') };
   const effective = markFolder(env);
@@ -329,14 +333,14 @@ test('end never overwrites a driver mark refreshed while the release asks for th
   };
   const read = (folder) => JSON.parse(readFileSync(path.join(folder, name), 'utf8'));
   const runFolder = path.join(fx.state, 'runs', 'gone');
-  // A stat of the run's folder that finds it missing each time, and on its read number `at` refreshes the mark in `folder`:
-  // read 1 is the end's own check, read 2 the release's probe for the checked copy, read 3 its probe for the later copy.
-  const refreshOn = (at, folder) => {
+  // A stat of the run's folder that finds it missing each time, and on its read number `at` writes `value` as the mark in
+  // `folder`: read 1 is the end's own check, read 2 the release's probe before it reads the checked copy again.
+  const refreshOn = (at, folder, value = refreshed) => {
     let reads = 0;
     return (file) => {
       if (file !== runFolder) return statSync(file);
       reads += 1;
-      if (reads === at) put(folder, refreshed);
+      if (reads === at) put(folder, value);
       throw enoent();
     };
   };
@@ -349,13 +353,53 @@ test('end never overwrites a driver mark refreshed while the release asks for th
   assert.deepEqual(read(effective), refreshed, 'the refreshed mark is intact');
   assert.equal(read(later).released, undefined, 'no copy is released once the checked one changed');
 
+  // A start or wait refreshes the later copy for the same run, checkout, and state while the release probes: it is not
+  // the checked copy, so it stays as the refresh wrote it, unreleased.
+  const same = { ...mark, at: 3 };
   put(effective, mark);
   put(later, mark);
-  const other = fx.cmd(['end', 'gone'], { session: LOOSE, env, probe: { stat: refreshOn(3, later) } });
+  const other = fx.cmd(['end', 'gone'], { session: LOOSE, env, probe: { stat: refreshOn(2, later, same) } });
   assert.equal(other.exitCode, 0, other.err.join('\n'));
   assert.equal(read(effective).released?.why.includes('gone'), true, 'the checked copy is released');
-  assert.deepEqual(read(later), refreshed, 'the later copy, refreshed during its probe, is intact');
+  assert.deepEqual(read(later), same, 'the later copy, refreshed for the same run during the probe, is intact');
   assert.deepEqual(readdirSync(effective).concat(readdirSync(later)).filter((each) => each.endsWith('.tmp')), [], 'no file is left aside');
+
+  // The file written aside for the rename is removed when its write fails midway, and never one already at its name.
+  const aside = () => readdirSync(effective).filter((each) => each.endsWith('.tmp'));
+  const restore = () => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  };
+  t.after(restore);
+  // The state volume fills once the file aside is made: its first bytes land, and the rest fails.
+  put(effective, mark);
+  const realWrite = fs.writeFileSync;
+  t.mock.method(fs, 'writeFileSync', (target, data, ...rest) => {
+    if (typeof data !== 'string' || !data.includes('"released"')) return realWrite(target, data, ...rest);
+    const fd = typeof target === 'number' ? target : fs.openSync(target, 'wx', 0o600);
+    fs.writeSync(fd, data.slice(0, 5));
+    if (typeof target !== 'number') fs.closeSync(fd);
+    throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' });
+  });
+  syncBuiltinESMExports();
+  const full = fx.cmd(['end', 'gone'], { session: LOOSE, env });
+  restore();
+  assert.equal(full.exitCode, 1, full.out.join('\n'));
+  assert.match(full.err.join('\n'), /was not released: the driver mark \S+ could not be rewritten/u);
+  assert.deepEqual(aside(), [], 'the partial file aside is removed');
+  assert.deepEqual(read(effective), mark, 'the mark is untouched');
+
+  // A file already holds the name the release would write aside: the exclusive open refuses, and that file stays.
+  const taken = path.join(effective, `.${name}.${process.pid}.${'ab'.repeat(6)}.tmp`);
+  writeFileSync(taken, 'kept\n', { mode: 0o600 });
+  t.mock.method(crypto, 'randomBytes', () => Buffer.alloc(6, 0xab));
+  syncBuiltinESMExports();
+  const collided = fx.cmd(['end', 'gone'], { session: LOOSE, env });
+  restore();
+  assert.equal(collided.exitCode, 1, collided.out.join('\n'));
+  assert.match(collided.err.join('\n'), /was not released: the driver mark \S+ could not be rewritten/u);
+  assert.equal(readFileSync(taken, 'utf8'), 'kept\n', 'the file already there is not removed');
+  assert.deepEqual(read(effective), mark, 'the mark is untouched');
 });
 
 test('end releases a marked run whose folder does not exist even when the checkout\'s config does not load', (t) => {

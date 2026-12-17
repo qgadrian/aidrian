@@ -1811,8 +1811,8 @@ function releaseMissing({ session, run, env, home, now, probe }) {
   const missing = missingRunFolder(mark.state, run, probe);
   if (!missing) return null;
   const why = missingWhy(missing);
-  // The release asks the folder again, at the write, for the copy it checked and for each other copy.
-  const released = releaseDriverMark(session, { mark, copy, why, missing: (state, each) => missingRunFolder(state, each, probe) !== null, env, home, now });
+  // The release asks the folder again, at the write, for the copy it checked, the only one it rewrites.
+  const released = releaseDriverMark(session, { mark, copy, why, missing: (state, each) => missingRunFolder(state, each, probe) !== null, now });
   if (released.problem) return { exitCode: 1, out: [], err: [`aidrian project end: ${why}, and this session's driver mark for the run ${run} was not released: ${released.problem}`] };
   return { exitCode: 0, out: [`end: ${why}; this session's driver mark for the run ${run} is released, and the run's ledger records nothing`], err: [] };
 }

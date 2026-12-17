@@ -1444,10 +1444,10 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   command's own project never stands in for it. A folder the walk then finds there after all is not missing, nor is
   one behind a link that resolves once it is read. The release asks for the run's folder again first, and only then
   reads the copy of the mark it checked, which must be the one rewritten, the same file by device, inode, modification
-  time, and content, or `end` refuses: a copy in another mark folder never stands in for it, and is released too, after
-  it, only when its run folder is still missing, asked again before it is read, and it names the same run, main
-  checkout, and state folder. Each copy is read once more just before its rename, so a mark refreshed meanwhile is
-  never overwritten. The release lifts the tracker hold alone,
+  time, and content, or `end` refuses: a copy in another mark folder never stands in for it, and is never rewritten,
+  since it is not the mark the hooks read; a later `end` releases it once it is. The copy is read once more just
+  before its rename, so a mark refreshed meanwhile is never overwritten, and a file written aside for the rename that
+  fails midway is removed. The release lifts the tracker hold alone,
   while the folder is still missing: the session is still held from the runs folder, the continuation store, and the
   merge guard's budget as the run's driver, since those come back with the folder, and once the folder is there again
   its ledger decides the tracker hold as before. Any other read failure, at the first read or on the way to the link

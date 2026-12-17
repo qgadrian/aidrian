@@ -188,13 +188,12 @@ export function readDriverMarkCopy(session, { env = process.env, home } = {}) {
 // `copy` are what readDriverMarkCopy read when the caller found the run's folder missing. `missing(state, run)` is asked
 // again first, and must say the run's folder is missing; only after it is that copy read again, and it alone is the one
 // checked: the same file, by device, inode, modification time, and sha256 of its bytes, in a folder of this user's that
-// is no symlink, still naming that run, main checkout, and state folder; and it is rewritten first, or nothing is
-// released. No other copy ever stands in for it, such as one a later folder holds once the checked copy's folder is gone.
-// Only then is a copy in another mark folder released too, when `missing`, asked again before it is read, says the run's
-// folder is missing, and it names the same three; any other is left as it is. Each rewrite reads its file once more just
-// before the rename (replaceMark), so a mark refreshed meanwhile is never overwritten. Returns { written }, the files
-// written, or { problem } when the checked copy was not rewritten. Never throws.
-export function releaseDriverMark(session, { mark, copy, why, missing, env = process.env, home, now = Date.now() } = {}) {
+// is no symlink, still naming that run, main checkout, and state folder; and it alone is rewritten, or nothing is
+// released. No other copy ever stands in for it, such as one a later folder holds once the checked copy's folder is gone,
+// and no copy in another mark folder is touched: it is not the mark readDriverMark reads, and a later `end` releases it
+// once it is. The rewrite reads the file once more just before the rename (replaceMark), so a mark refreshed meanwhile
+// is never overwritten. Returns { written }, the file written, or { problem } when it was not rewritten. Never throws.
+export function releaseDriverMark(session, { mark, copy, why, missing, now = Date.now() } = {}) {
   const refuse = (problem) => ({ problem });
   if (typeof session !== 'string' || !SESSION_ID.test(session)) return refuse('the session id cannot name a driver mark');
   if (!isObject(mark) || typeof mark.run !== 'string' || !RUN_TAG.test(mark.run)) return refuse('the driver mark names no run');
@@ -204,7 +203,7 @@ export function releaseDriverMark(session, { mark, copy, why, missing, env = pro
   }
   if (typeof missing !== 'function') return refuse('the run\'s folder cannot be asked again');
   const same = (value) => isObject(value) && value.role === 'driver' && value.run === mark.run && value.root === mark.root && value.state === mark.state;
-  // `same` holds each copy to the mark's state folder and run, so the probe asks for those before any copy is read.
+  // `same` holds the copy to the mark's state folder and run, so the probe asks for those before the copy is read.
   const gone = () => {
     try {
       return missing(mark.state, mark.run) === true;
@@ -224,19 +223,7 @@ export function releaseDriverMark(session, { mark, copy, why, missing, env = pro
     return refuse(`the driver mark ${copy.file} could not be rewritten`);
   }
   if (first === null) return refuse(changed);
-  const written = [first];
-  for (const folder of markFolders({ env, home })) {
-    if (folder === copy.folder || !gone()) continue;
-    const other = ownCopy(folder, name);
-    if (!other || !same(other.value)) continue;
-    try {
-      const file = replaceMark(folder, name, released(other.value), other.identity);
-      if (file !== null) written.push(file);
-    } catch {
-      // Another copy that cannot be rewritten stays as it is.
-    }
-  }
-  return { written };
+  return { written: [first] };
 }
 
 // The mark `name` in `folder`, { value, identity } as readIdentified reads it, when the folder is this user's and no
@@ -261,27 +248,34 @@ function sameIdentity(read, expected) {
 
 // writeMark of `value` as the mark `name` in `folder`, when the file there, read again (ownCopy) after the new bytes are
 // written aside and just before the rename, is still the one of identity `expected`: the file, or null, with nothing
-// written, when it is not. Throws when a write fails, as writeMark.
+// written, when it is not. Throws when a write fails, as writeMark. The file written aside is removed on every way out but
+// the rename, a write that fails after it was made included; a file already at its name, which the exclusive open
+// refuses, is never removed, since this call did not make it.
 // SHORTCUT: the rename still follows that last read by a moment no lock closes; a writer that takes no lock, such as
 // markDriver, can land in it. Only the session's own tracker hold rides on it (run-driver.mjs trackerReleased).
 function replaceMark(folder, name, value, expected) {
   const temporary = path.join(folder, `.${name}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`);
-  writeFileSync(temporary, `${JSON.stringify(value)}\n`, { mode: 0o600, flag: 'wx' });
+  const fd = openSync(temporary, 'wx', 0o600);
+  let renamed = false;
   try {
-    const now = ownCopy(folder, name);
-    if (now === null || !sameIdentity(now.identity, expected)) {
-      unlinkSync(temporary);
-      return null;
-    }
-    renameSync(temporary, path.join(folder, name));
-    return path.join(folder, name);
-  } catch (error) {
     try {
-      unlinkSync(temporary);
-    } catch {
-      // Already renamed or gone.
+      writeFileSync(fd, `${JSON.stringify(value)}\n`);
+    } finally {
+      closeSync(fd);
     }
-    throw error;
+    const now = ownCopy(folder, name);
+    if (now === null || !sameIdentity(now.identity, expected)) return null;
+    renameSync(temporary, path.join(folder, name));
+    renamed = true;
+    return path.join(folder, name);
+  } finally {
+    if (!renamed) {
+      try {
+        unlinkSync(temporary);
+      } catch {
+        // Already gone.
+      }
+    }
   }
 }
 

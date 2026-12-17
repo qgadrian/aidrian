@@ -267,7 +267,7 @@ export function recordedCommand({ project, config, run, key, env = process.env, 
 // continuation before its first `wait` is, with `next`, the step that clears it, when the run's folder does not exist;
 // a driver mark `aidrian project release-mark` released while that folder still does not exist (run-driver.mjs trackerReleased)
 // is `unattended`, as any other marked session is: the release lifts the run's tracker hold, never the merge and ready
-// rules of a session no Human attends. `project` is the project of the
+// rules of a session no Human attends, which tracker-guard.mjs runWriteRefusal holds on any server. `project` is the project of the
 // main checkout the mark names, whose base branch the hook reads. `home` is a test's; `base` a baseReader to share.
 export function runWriter({ session, env = process.env, home, base }) {
   if (!isSession(session)) return null;

@@ -1459,7 +1459,8 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   meanwhile is never overwritten, and a file written aside for the rename that fails midway is removed. The release
   lifts the tracker hold alone, while the folder is still missing: the tracker guard then judges the session as one no
   Human attends outside a run, so it writes the tracker but is still refused a tool a merge verb names on any server
-  and a tracker's ready call. It is still held from the runs folder, the
+  and a call any tracker's adapter names as its ready call, on any server, so an alias the base branch's config does
+  not map, or a base branch it cannot read, never lets one through. It is still held from the runs folder, the
   continuation store, and the merge guard's budget as the run's driver, since those come back with the folder, and
   once the folder is there again its ledger decides the tracker hold as before. Any other read failure, at the first
   read or on the way to the link that dangles, such as `EACCES` or `EIO`, still refuses, and no other session's mark,

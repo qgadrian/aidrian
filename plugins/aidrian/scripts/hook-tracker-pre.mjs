@@ -1,8 +1,8 @@
 // PreToolUse hook for every MCP tool: the refusal half of the tracker write guard (docs/config.md#tracker).
 // First, whatever the working copy's `tracker.enabled` says, the project run rule (lib/tracker-guard.mjs runWriteRefusal):
 // a session of a project run writes only what its role allows (lib/project-report.mjs runWriter reads the role from the
-// session's marks), a session no Human attends calls no tool a merge verb names on any server, and no session merges or
-// marks a pull request ready through a tracker's tool.
+// session's marks), a session no Human attends calls no tool a merge verb names, nor a tracker's ready call, on any
+// server, and no session merges or marks a pull request ready through a tracker's tool.
 // Then lib/tracker-guard.mjs judges a call of a tool in `tracker.writeTools` against the session's record of the connected
 // workspace, which hook-tracker-post.mjs writes, and a refused call exits 2 with the reason on stderr, recorded as the
 // other hooks record their blocks (lib/hook-deny.mjs), except the routine refusal of a session's first write, which every

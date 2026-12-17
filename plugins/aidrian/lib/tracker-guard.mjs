@@ -241,13 +241,14 @@ const declaredServer = (server, others) => others.some((name) => knownServers({ 
 
 // What the run rule judges of the call of `tool` with `input`: { adapter, short, merge, ready, write, unscreened }, or
 // null for a call it lets run whoever calls. `merge` is a tool whose name an adapter's `mergeVerbs` match, on its
-// tracker's server (`tracker`), or on any server (`anywhere`); `ready` a call the adapter's `readyCalls` name; `write` a
+// tracker's server (`tracker`), or on any server (`anywhere`); `ready` a call the adapter's `readyCalls` name, or, with
+// `readyAnywhere`, any tracker's `readyCalls`, on any server, so an alias no config maps hides no ready call; `write` a
 // call `writeTools` or the adapter's own verbs match, or, with `strict`, any call on a tracker's server that is not a read
 // by its name. `unscreened`, with `strict` only, is a call no adapter maps whose name does not say it reads, on a server
 // of `mcpServers` that `otherServers` does not declare reaches no tracker, with `unlisted`, on any server `otherServers`
 // does not declare, or, with `blind`, on any server: the rule cannot tell it from a tracker write, so it counts as a
 // write too.
-export function runCallKind({ tool, rawTool, input, tracker = null, writeTools = [], trackers = TRACKERS, mcpServers = {}, otherServers = [], strict = false, blind = false, unlisted = false }) {
+export function runCallKind({ tool, rawTool, input, tracker = null, writeTools = [], trackers = TRACKERS, mcpServers = {}, otherServers = [], strict = false, blind = false, unlisted = false, readyAnywhere = false }) {
   if (typeof tool !== 'string') return null;
   const called = rawTool ? [tool, rawTool] : [tool];
   const adapter = trackerOfTool(tool, tracker, trackers, mcpServers);
@@ -256,7 +257,8 @@ export function runCallKind({ tool, rawTool, input, tracker = null, writeTools =
   const mergeNamed = trackers.some((each) => (each.mergeVerbs ?? []).some((verb) => nameMatches(verb, short)));
   const merge = mergeNamed ? (adapter ? 'tracker' : 'anywhere') : null;
   const given = input && typeof input === 'object' ? input : {};
-  const ready = Boolean(adapter && (adapter.readyCalls ?? []).some((each) => each.tool === short && each.values.includes(given[each.field])));
+  const readyOf = (each) => (each.readyCalls ?? []).some((call) => call.tool === short && call.values.includes(given[call.field]));
+  const ready = (readyAnywhere ? trackers : adapter ? [adapter] : []).some(readyOf);
   const patterns = [...writeTools, ...(adapter ? writeToolsOf(adapter, [server.slice('mcp__'.length, -2)]) : [])];
   const unscreened = strict && adapter === null && server !== null && !strictReadName(short) && (blind || listedServer(server, mcpServers, otherServers) || (unlisted && !declaredServer(server, otherServers)));
   const write = patterns.some((pattern) => called.some((name) => nameMatches(pattern, name))) || (strict && adapter !== null && !readByName(adapter, short)) || unscreened;
@@ -276,10 +278,13 @@ export function runCallKind({ tool, rawTool, input, tracker = null, writeTools =
 //                                   [{ key, status, label, sha256 }]: the status and label as printed, and a comment
 //                                   whose body has that sha256; and, on an issue that owes none, the started status
 //                                   `started` lists, [{ key, status }], with no other field;
-//   { role: 'unattended' }          a session no Human attends outside a run: the merge and ready rules alone;
+//   { role: 'unattended' }          a session no Human attends outside a run, or a driver whose mark
+//                                   `aidrian project release-mark` released: the merge and ready rules alone;
 //   { role: 'held', why, next? }    a session that cannot be told apart from one of these: every write refused, with
 //                                   `next` the step that clears the hold when there is one.
-// Any role but null is refused a tool a merge verb names on any server. For the child, driver, and held roles, every call
+// Any role but null is refused a tool a merge verb names on any server, and a call any tracker's `readyCalls` names, on
+// any server: which servers reach a tracker comes from the base branch's config, which may not be read, or may not list an
+// alias, and the ready hold never rests on that. For the child, driver, and held roles, every call
 // on a tracker's server is a write unless its name says it reads, and so is every call no tracker maps, unless its name
 // says it reads, on a server of `mcpServers` that `otherServers` does not declare reaches no tracker: a tracker
 // connection the rule cannot map. The driver runs in a session with the user's own servers, not `mcpServers` alone, so
@@ -292,7 +297,7 @@ export function runCallKind({ tool, rawTool, input, tracker = null, writeTools =
 export function runWriteRefusal({ writer, tool, rawTool, input, tracker = null, writeTools = [], human = 'the Human', trackers = TRACKERS, mcpServers = {}, otherServers = [], unread = null }) {
   const strict = STRICT_ROLES.includes(writer?.role);
   const blind = writer?.role === 'held' || unread !== null;
-  const kind = runCallKind({ tool, rawTool, input, tracker, writeTools, trackers, mcpServers, otherServers, strict, blind, unlisted: writer?.role === 'driver' });
+  const kind = runCallKind({ tool, rawTool, input, tracker, writeTools, trackers, mcpServers, otherServers, strict, blind, unlisted: writer?.role === 'driver', readyAnywhere: Boolean(writer) });
   if (kind === null) return null;
   const { adapter, short } = kind;
   if (kind.merge === 'anywhere' && writer) {
@@ -303,7 +308,11 @@ export function runWriteRefusal({ writer, tool, rawTool, input, tracker = null, 
       ? `A session no Human attends merges only through the pr-auto-merge skill, \`aidrian pr auto-merge <number> --check\`; or leave the merge to ${human}`
       : 'Merge with `gh pr merge <number>`, which the merge guard judges');
   }
-  if (kind.ready) return refused(`${short} marks a pull request ready through the tracker, past the ready hold`, 'Mark it ready with `gh pr ready <number>`, which the ready hold judges');
+  if (kind.ready) {
+    return refused(adapter
+      ? `${short} marks a pull request ready through the tracker, past the ready hold`
+      : `${short} is called as a tracker's tool that marks a pull request ready, and a session no Human attends never makes that call, on any server`, 'Mark it ready with `gh pr ready <number>`, which the ready hold judges');
+  }
   if (!writer || !kind.write || writer.role === 'unattended') return null;
   if (writer.role === 'held') return refused(writer.why, typeof writer.next === 'string' ? writer.next : `Try again once that has settled, or tell ${human}`);
   if (kind.unscreened) return unscreenedRefusal(short, serverPrefix(tool), { unread, listed: listedServer(serverPrefix(tool), mcpServers, otherServers) }, human);

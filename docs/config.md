@@ -3159,7 +3159,8 @@ The driver may post an owed comment or status more than once before `recorded` c
 against the report, not against what earlier calls wrote. A repeated status changes nothing, and a repeated comment is
 a duplicate the driver's report already holds, an accepted residual.
 A session that drove a run keeps the sign-off hold after `end`. A session no Human attends calls no tool a tracker's
-merge verb names, on any server, and no session merges or
+merge verb names, on any server, nor a call a tracker's adapter names as its ready call, on any server, whatever its
+base branch's config maps or whether it can be read; and no session merges or
 marks a pull request ready through a tracker's own tool: `gh pr merge` and `gh pr ready` are the routes the merge guard
 and the ready hold judge. A marked session's base branch config is read through the main checkout its mark names, and
 a read that fails refuses it.

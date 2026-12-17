@@ -1904,6 +1904,12 @@ shows, such as a waiver's reason, has `<!--` and `-->` escaped, so no text can c
   audit entry, not proof; except on a private repository read from inside the team, the posted copy leaves out `by`
   and `session` ([The posted copy](#the-posted-copy)). A record without the list has none. The
   [merge guard](hooks.md#merge-guard) takes one for a merge that names its head while every open finding stays low.
+- **Substitutes.** `substitutes` lists what stood in for the Human under [full autonomy](config.md#full-autonomy),
+  each `{ kind, head, flows }` with the fields its kind adds, and bound to one head: `kind` is lowercase letters,
+  digits, and dashes, and `flows` names flows by ids the review config accepts. No floor writes one in this release.
+  The review step leaves every entry as its writer recorded it. Except on a private repository read from inside the
+  team, the posted copy keeps only `kind`, `head`, and `flows`, each in that shape ([The posted copy](#the-posted-copy)).
+  A record without the list has none.
 
 ### Merge trust
 

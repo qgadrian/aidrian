@@ -1003,11 +1003,15 @@ Limits:
 A hop that hands off ends itself through [Replacing the terminal](#replacing-the-terminal). The last hop of a chain
 hands off to no one: its work ends with its final report. Without a step of its own it stayed open on the host, idle,
 with its language server and MCP servers, and its SessionEnd hooks did not run until a person stopped it.
-So the `session-continue` skill's last step, in a background continuation whose work ends with no new handoff, runs:
+So the `session-continue` skill's last step, in a background continuation whose work ends with no new handoff, runs
+the plugin's own command by its absolute path, `<plugin root>/bin/aidrian`, two folders above the skill's own folder:
 
 ```sh
-aidrian handoff end
+<plugin root>/bin/aidrian handoff end
 ```
+
+A bare `aidrian`, or any other path to a program named aidrian, prints the same lines and notes the same request, but
+the Stop hook never counts it, so the session stays open.
 
 It notes a request to end, as the gate notes one for a hop that started its successor, naming this session's own id,
 no shell, and a random token it prints, and the [Stop hook](#replacing-the-terminal) ends the session once the turn ends, through the host's
@@ -1018,10 +1022,14 @@ The Stop hook runs for the main session alone, as a subagent's stop runs Subagen
 request only when the session's own transcript, as the host adapter vouches for it (`ownTranscript`), shows that its
 main session ran `aidrian handoff end` and was told `end: once this turn ends (<token>)`, with the token of the very
 request the hook took, no earlier than the request: a shell command the adapter's `shellRuns` reads that is that
-command alone, by any path to aidrian, whose result is no error, and whose whole output, trimmed, is the command's own:
-its two lines, or the first alone. The token binds the output to the request: another program named aidrian, or one
-that prints the same line, cannot carry it unless it read the request from the project's continuation store, which a
-session that can read that folder could do, so the token proves the output answers this request, not who printed it. A call is alone when the
+command alone, whose result is no error, and whose whole output, trimmed, is the command's own: its two lines, or the
+first alone. The token binds the output to the request, and the program binds it to the plugin: the command word must
+be an absolute path whose real path is the `bin/aidrian` of the plugin copy the Stop hook itself runs from, both sides
+resolved through their links. A bare `aidrian` never counts: it runs whichever copy comes first on the PATH of the
+session's shell, which the transcript does not record and which may be another copy of the plugin, so the hook cannot
+tell which program printed the line. Neither does a relative path, another program named aidrian, or a runner given a
+script, such as `node …/cli.mjs`: each could print the line with a token it read from the project's continuation store.
+A call is alone when the
 lexer reads one command in it, with no pipe, chain, substitution, or shell it cannot read, no variable set or removed
 for it, no wrapper that moves its folder, and no word built by an expansion: a line with another command, as
 `false && aidrian handoff end; echo 'end: once this turn ends'`, may skip the end and print its line, so it proves
@@ -1036,11 +1044,17 @@ replaces it, so a successor that starts meanwhile always takes over the terminal
 even one that lapsed, since a successor's gate may be writing a fresh one at that moment. The Stop hook takes a request
 by renaming it to a name of its own first, then reads and deletes only what it renamed: a request written before that
 rename is the one it acts on, as whoever wrote it, and one written after it stays for the next stop. So no reader
-deletes a request it did not read. A successor's request still wins over the last hop's it renamed: the Stop hook
+deletes a request it did not read. It reads the clock only after that rename, so a request a gate wrote the moment
+before it is never dated after the reader's time, and it lets a time up to 5 seconds ahead count, for a clock a little
+ahead. A renamed file it cannot read as a request, as one dated further ahead, goes back under the request's name, by a
+link that never replaces one written there since, and nothing ends on it; only one that lapsed is deleted. A successor's request still wins over the last hop's it renamed: the Stop hook
 starts the detached helper with the project's root, and the helper, after its wait and right before it runs the host's
 stop command, opens the project's store again and takes a request under the request's own name. One a successor's gate
 wrote since is acted on as the Stop hook acts on it: the terminal switches to the successor, and the session still
-stops. Any other request there stops nothing. When none is there but a start record of a successor is, or one it
+stops. The helper is started with the token of the request the Stop hook took, and consumes no other last hop's
+request: one with another token, which a later turn noted during the wait by running the command again, goes back
+under the request's name as it was, and the helper stops nothing, so that turn's own Stop hook takes it and ends the
+session. A request that names a host process or another session goes back the same way and stops nothing. When none is there but a start record of a successor is, or one it
 cannot read, that successor's gate decides how the session ends, and it stops nothing; nor does it when it cannot open
 the project or its store. A successor that publishes in the moment between that check and the host's stop, which
 lists the session and stops it, still loses: the session stops without a terminal switch record, and the successor
@@ -1588,4 +1602,4 @@ A project that adopts the group sets `requires.aidrian` to the release that ship
   reserves for the Human still waits for the Human, whatever the brief asks.
   The next brief for the work carries the [chain](#the-chain) the start context names, or 0 after a typed resume.
   In a background continuation whose work ends with its final report and no new handoff, its last step runs
-  `aidrian handoff end` ([Ending the last hop](#ending-the-last-hop)).
+  `aidrian handoff end` by the plugin's own absolute path ([Ending the last hop](#ending-the-last-hop)).

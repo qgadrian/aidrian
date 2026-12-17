@@ -38,7 +38,7 @@
 
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { chmodSync, lstatSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, lstatSync, mkdirSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { userInfo } from 'node:os';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -47,7 +47,7 @@ import { handoffAction } from './command-args.mjs';
 import { END_TOKEN, FOLLOW_AGE, isPid, readOwnFile } from './handoff-markers.mjs';
 import { HOSTS } from './hosts/index.mjs';
 import { stateRoot } from './project.mjs';
-import { aidrianArgs, walkCommands } from './shell-lex.mjs';
+import { walkCommands } from './shell-lex.mjs';
 import { transcriptTail } from './unattended-mark.mjs';
 
 export const TERMINAL_FOLDER = 'handoff-terminals';
@@ -73,6 +73,8 @@ export const NAME_BYTES = 128;
 const FOLLOWS_LINE = new RegExp(`^(?:(${OPEN_ID.source.slice(1, -1)})|~((?:[0-9a-f]{2}){1,${NAME_BYTES}})) (\\d{1,12})\\n?$`, 'u');
 const FOLLOWS_CAP = 512;
 const HELPER = path.resolve(import.meta.dirname, '../scripts/end-host.mjs');
+// This copy's own command, the one program the last hop's end may be run as (endsAlone).
+export const OWN_COMMAND = path.resolve(import.meta.dirname, '../bin/aidrian');
 
 export const replacer = (host) => host.capabilities.handoffContinue?.replaceTerminal ?? null;
 
@@ -187,7 +189,8 @@ export function readFollows(session, { env = process.env, now = Date.now(), live
 // client, as a terminal attached to the session is (replaceTerminal.hasClient). Returns whether the session is ending.
 // The last hop's request (`last`) yields to a successor's, and the helper decides that, not this step: it is started
 // with `last`, the root of the project `project` names, whose store it reads again right before it stops the session
-// (lastHopCheck). A last hop's request with no project ends nothing.
+// (lastHopCheck), and the request's `token`, so it consumes no other request. A last hop's request with no project ends
+// nothing.
 export function endAfterTurn({ host, session, take, unattended, background = () => false, typedSince: typed = () => null, ranLast = () => false, follow = () => null, project = null, env = process.env, now = Date.now(), run, start = startHelper }) {
   const replace = replacer(host);
   if (!replace) return false;
@@ -198,7 +201,7 @@ export function endAfterTurn({ host, session, take, unattended, background = () 
   if (!ending) return false;
   if (request.last === true) {
     if (typeof project !== 'string' || !path.isAbsolute(project)) return false;
-    start({ host: host.id, ...ending, last: project, delay: END_DELAY });
+    start({ host: host.id, ...ending, last: project, token: request.token, delay: END_DELAY });
     return true;
   }
   const attached = byProcess || (request.shell !== null && replace.hasClient?.({ shell: request.shell, run }) === true);
@@ -258,14 +261,15 @@ export function typedSince(prompts, at) {
 
 // Whether the session whose own transcript `prompts` reads (hosts/index.mjs humanPrompts) ran `aidrian handoff end` in
 // its main session, and was told it ends, at or after `at`, the time of the request it noted: a shell command of the main
-// session, as the host's `shellRuns` reads one from the transcript, that is that command alone (endsAlone), whose result
+// session, as the host's `shellRuns` reads one from the transcript, that is that command alone, run as this copy's own
+// command `own` by its absolute path (endsAlone), whose result
 // is no error, whose whole output, trimmed, is what the command prints when it noted the request, with `token`, that
 // request's own (endLine), both its lines or the first alone, and that is dated at or after `at`. So a call whose line
 // runs another command too, which may skip the end and print its line, proves nothing, and neither does another
 // program's line, which cannot carry the token unless it read the request from the store. False when it cannot tell: no
 // reader or token, a transcript it cannot read or that moved meanwhile, or no such call in its tail, so the session
 // stays open.
-export function ranLastHop(prompts, at, token) {
+export function ranLastHop(prompts, at, token, { own = OWN_COMMAND } = {}) {
   if (!prompts || typeof prompts.shellRuns !== 'function' || !Number.isFinite(at) || typeof token !== 'string' || !END_TOKEN.test(token)) return false;
   let runs;
   try {
@@ -278,7 +282,7 @@ export function ranLastHop(prompts, at, token) {
   const line = endLine(token);
   const ended = new Set([line, `${line}\n${END_SAY}`]);
   return runs.some((each) => each.ok === true && each.at >= at && typeof each.output === 'string' && ended.has(each.output.trim())
-    && typeof each.command === 'string' && endsAlone(each.command));
+    && typeof each.command === 'string' && endsAlone(each.command, own));
 }
 
 // The two lines `aidrian handoff end` prints when it noted the request (lib/handoff-continue.mjs endOwnSession), the
@@ -288,25 +292,40 @@ export const END_SAY = 'say: This session ends once this turn ends, through the 
 export const endLine = (token) => `${END_LINE} (${token})`;
 
 // Whether `command` is `aidrian handoff end` alone: the one command the lexer reads in it, with no pipe, chain,
-// substitution, or shell it could not read, run as aidrian by any path, with no variable set or removed for it, no
-// folder a wrapper moves it to, nothing it read past that may not run it, and no word built by an expansion; its action
-// read as the command and the agent gates hook read it (command-args.mjs handoffAction), so `aidrian handoff -- end`
-// counts too.
-function endsAlone(command) {
+// substitution, or shell it could not read, with no variable set or removed for it, no folder a wrapper moves it to,
+// nothing it read past that may not run it, and no word built by an expansion; its action read as the command and the
+// agent gates hook read it (command-args.mjs handoffAction), so `aidrian handoff -- end` counts too. Its program is
+// this copy's own command, `own`, by an absolute path that resolves to the same file (ownCommand): never a bare
+// `aidrian`, which runs whichever copy comes first on a PATH the transcript does not record, a relative path, or a
+// runner such as node with a script, so another program named aidrian proves nothing.
+function endsAlone(command, own) {
   const commands = walkCommands(command, null);
   if (commands.length !== 1) return false;
   const [{ invocation, unread }] = commands;
   if (unread !== undefined || invocation.dynamic || invocation.uncertain || invocation.negated || invocation.chdir || invocation.environment.length) return false;
-  const words = aidrianArgs(invocation);
-  return words?.[0]?.text === 'handoff' && words.every((token) => !token.dynamic) && handoffAction(words.slice(1)) === 'end';
+  if (invocation.program !== 'aidrian' || !ownCommand(invocation.word, own)) return false;
+  const words = invocation.args;
+  return words[0]?.text === 'handoff' && words.every((token) => !token.dynamic) && handoffAction(words.slice(1)) === 'end';
+}
+
+// Whether the program word `word` is an absolute path whose real path is that of `own`, this copy's command. False
+// when either cannot be resolved.
+function ownCommand(word, own) {
+  if (typeof word !== 'string' || !path.isAbsolute(word)) return false;
+  try {
+    return realpathSync(word) === realpathSync(own);
+  } catch {
+    return false;
+  }
 }
 
 // Starts scripts/end-host.mjs detached, so it outlives the hook and the session it ends: `pid <pid> <shell>` for a host
 // process, `own <id> <session>` for a background session's own, and after the delay the project root `last` names, for
-// the last hop's, whose store it reads again right before the stop (lastHopCheck).
-function startHelper({ host, pid, shell, own, session, last, delay }) {
+// the last hop's, whose store it reads again right before the stop (lastHopCheck), with the token of its request.
+function startHelper({ host, pid, shell, own, session, last, token, delay }) {
   const way = own === undefined ? ['pid', String(pid), String(shell)] : ['own', own, session];
-  const child = spawn(process.execPath, [HELPER, host, ...way, String(delay), ...(typeof last === 'string' ? [last] : [])], { detached: true, stdio: 'ignore' });
+  const lastHop = typeof last === 'string' && typeof token === 'string' ? [last, token] : [];
+  const child = spawn(process.execPath, [HELPER, host, ...way, String(delay), ...lastHop], { detached: true, stdio: 'ignore' });
   child.unref();
 }
 
@@ -341,20 +360,25 @@ export async function endHost({ host, pid, shell, own, session, delay, final, en
 }
 
 // The helper's last check for the last hop's stop, right before the host's stop command: whether it still stops the
-// session `session`. `take()` takes a request under the request's real name, as handoff-markers.mjs
-// takeEnding: one there now is a successor's gate's, written after the Stop hook took the last hop's, and it acts on it
-// as the Stop hook would have, so the terminal switches: it writes the shell's record when the shell it names is the
-// parent of the host's client and notes through `follow` that the terminal follows the next session, and the session
-// still stops. Any other request there, as a last hop's of a later turn or one that names a host process, stops nothing.
-// With none, `startedNext()` says whether this session started a successor, or cannot tell, whose gate decides how it
-// ends: then it stops nothing. A successor that publishes after this check and before the host's stop is the residual
-// docs/handoff.md#ending-the-last-hop accepts.
-export function lastHopCheck({ host, session, take, startedNext, follow = () => null, env = process.env, now = Date.now(), run }) {
+// session `session`, whose request carried `token`. `take({ keep, held })` takes a request under the request's real
+// name, as handoff-markers.mjs takeEnding, which puts back one `keep` refuses and then calls `held`. One there now is
+// a successor's gate's, written after the Stop hook took the last hop's, and it acts on it as the Stop hook would have,
+// so the terminal switches: it writes the shell's record when the shell it names is the parent of the host's client
+// and notes through `follow` that the terminal follows the next session, and the session still stops. A last hop's
+// request with this very token is its own and is spent. Any other request it never consumes: a last hop's of a later
+// turn, whose own Stop hook ends the session, or one that names a host process or another session, stays where it
+// was, as does one it cannot read, and it stops nothing. With none, `startedNext()` says whether this session started
+// a successor, or cannot tell, whose gate decides how it ends: then it stops nothing. A successor that publishes after
+// this check and before the host's stop is the residual docs/handoff.md#ending-the-last-hop accepts.
+export function lastHopCheck({ host, session, token, take, startedNext, follow = () => null, env = process.env, now = Date.now(), run }) {
   const replace = replacer(host);
-  if (!replace) return false;
-  const later = take();
-  if (later) {
-    if (later.last === true || typeof later.own !== 'string' || !session.startsWith(later.own)) return false;
+  if (!replace || typeof token !== 'string' || !END_TOKEN.test(token)) return false;
+  const successor = (request) => request.last !== true && typeof request.own === 'string' && session.startsWith(request.own);
+  const mine = (request) => request.last === true && request.token === token;
+  let kept = false;
+  const later = take({ keep: (request) => !successor(request) && !mine(request), held: () => { kept = true; } });
+  if (kept) return false;
+  if (later && successor(later)) {
     const attached = later.shell !== null && replace.hasClient?.({ shell: later.shell, run }) === true;
     if (attached && writeNext({ shell: later.shell, id: later.id, env, now }) !== null) follow({ session: later.next ?? later.id, shell: later.shell });
     return true;

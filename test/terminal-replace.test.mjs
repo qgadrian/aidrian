@@ -78,8 +78,8 @@ test('a request to end acts once, holds for its window, and refuses a wrong shap
   const store = openStore(folder(t, 'aidrian-store-'), { maxChain: 3 });
   const now = Date.now();
   assert.ok(noteEnding(store, SESSION, { hostPid: 4343, shell: 4242, id: 'abcd1234' }, { now }));
-  assert.equal(takeEnding(store, SESSION, { now: now + ENDING_WINDOW + 1 }), null, 'past its window it is none, and goes');
-  assert.equal(takeEnding(store, SESSION, { now }), null, 'and it is gone');
+  assert.equal(takeEnding(store, SESSION, { clock: () => now + ENDING_WINDOW + 1 }), null, 'past its window it is none, and goes');
+  assert.equal(takeEnding(store, SESSION, { clock: () => now }), null, 'and it is gone');
   noteEnding(store, SESSION, { hostPid: 4343, shell: 4242, id: 'abcd1234' });
   assert.deepEqual(requestOf(store, SESSION), { hostPid: 4343, shell: 4242, id: 'abcd1234', next: null });
   assert.equal(takeEnding(store, SESSION), null, 'taken once');
@@ -367,12 +367,12 @@ test('a request that names a session\'s own id holds as long as the start record
   };
   const own = { own: 'abcd1234', shell: null, id: 'efgh5678', next: NEXT_SESSION };
   noted(BG_SESSION, own);
-  assert.deepEqual(takeEnding(store, BG_SESSION, { now: at + 2 * HOUR }), { ...own, at }, 'two hours later it still acts, with the time it was noted');
-  assert.equal(takeEnding(store, BG_SESSION, { now: at + 2 * HOUR }), null, 'once');
+  assert.deepEqual(takeEnding(store, BG_SESSION, { clock: () => at + 2 * HOUR }), { ...own, at }, 'two hours later it still acts, with the time it was noted');
+  assert.equal(takeEnding(store, BG_SESSION, { clock: () => at + 2 * HOUR }), null, 'once');
   noted(BG_SESSION, own);
-  assert.equal(takeEnding(store, BG_SESSION, { now: at + OWN_ENDING_WINDOW + 1 }), null, 'past 24 hours it is none');
+  assert.equal(takeEnding(store, BG_SESSION, { clock: () => at + OWN_ENDING_WINDOW + 1 }), null, 'past 24 hours it is none');
   noted(SESSION, { hostPid: 4343, shell: 4242, id: 'abcd1234' });
-  assert.equal(takeEnding(store, SESSION, { now: at + ENDING_WINDOW + 1 }), null, 'a host process\'s request is none past 30 minutes');
+  assert.equal(takeEnding(store, SESSION, { clock: () => at + ENDING_WINDOW + 1 }), null, 'a host process\'s request is none past 30 minutes');
   // The sweep keeps a request as long as it can act.
   noted(BG_SESSION, own);
   sweep(store, at + 2 * HOUR);

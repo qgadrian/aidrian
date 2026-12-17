@@ -4,7 +4,7 @@
 
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -12,11 +12,11 @@ import test from 'node:test';
 import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
 import { endOwnSession, lastHopFinal, projectStore } from '../plugins/aidrian/lib/handoff-continue.mjs';
 import { handoffContinueDenial, handoffEnvDenial } from '../plugins/aidrian/lib/handoff-guard.mjs';
-import { noteEnding, noteFrom, noteLastEnding, noteStarted, readFollow, takeEnding } from '../plugins/aidrian/lib/handoff-markers.mjs';
+import { ENDING_SKEW, noteEnding, noteFrom, noteLastEnding, noteStarted, openStore, readFollow, takeEnding } from '../plugins/aidrian/lib/handoff-markers.mjs';
 import { stopOwnBackground } from '../plugins/aidrian/lib/hosts/claude-code-background.mjs';
 import { HOSTS } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { findProject } from '../plugins/aidrian/lib/project.mjs';
-import { END_DELAY, END_LINE, END_SAY, endAfterTurn, endHost, terminalFolder } from '../plugins/aidrian/lib/terminal-replace.mjs';
+import { END_DELAY, END_LINE, END_SAY, endAfterTurn, endHost, lastHopCheck, ranLastHop, terminalFolder } from '../plugins/aidrian/lib/terminal-replace.mjs';
 import { liftAttended, markUnattended } from '../plugins/aidrian/lib/unattended-mark.mjs';
 import { TEST_HOME } from './fixtures/test-home.mjs';
 
@@ -24,6 +24,8 @@ const { endsTerminal } = await import('../plugins/aidrian/scripts/hook-stop.mjs'
 const claudeCode = HOSTS.find((host) => host.id === 'claude-code');
 const SESSION = 'abcd1234-0000-4000-8000-000000000001';
 const NAMES = { names: { human: 'the Human' } };
+// This copy's own command by its absolute path, the one way the last hop's end counts (terminal-replace.mjs endsAlone).
+const AIDRIAN = path.resolve(import.meta.dirname, '../plugins/aidrian/bin/aidrian');
 
 function folder(t, prefix) {
   const dir = realpathSync(mkdtempSync(path.join(tmpdir(), prefix)));
@@ -65,11 +67,12 @@ function lastHop(t, { mark = true, floor = true, tags = null, own = true, env: e
 }
 
 // The session's own transcript, as Claude Code writes it, holding one Bash call `command` and its result `output`, by
+// by default this copy's own command by its absolute path, and `output`, by
 // default what the command printed for `hop`'s request, with its token, written `after` milliseconds after now, made by
 // a subagent when `sidechain`; and the reader the Stop hook gets of it (hosts/index.mjs humanPrompts), with Claude
 // Code's own `shellRuns`.
 const line = (hop) => `${END_LINE} (${hop.token})`;
-function transcript(hop, { command = 'aidrian handoff end', output = `${line(hop)}\n${END_SAY}`, sidechain = false, after = 1000, error = false } = {}) {
+function transcript(hop, { command = `${AIDRIAN} handoff end`, output = `${line(hop)}\n${END_SAY}`, sidechain = false, after = 1000, error = false } = {}) {
   const file = path.join(hop.dir, `${SESSION}.jsonl`);
   const at = new Date(Date.now() + after).toISOString();
   const entries = [
@@ -98,7 +101,7 @@ test('the last background hop notes a request to end itself, and its Stop hook s
   // session's own transcript shows its main session ran the command.
   const { stopped, started } = await stopWith(hop, transcript(hop));
   assert.equal(stopped, true);
-  assert.deepEqual(started, [{ host: 'claude-code', own: SESSION, session: SESSION, last: hop.project.root, delay: END_DELAY }]);
+  assert.deepEqual(started, [{ host: 'claude-code', own: SESSION, session: SESSION, last: hop.project.root, token: hop.token, delay: END_DELAY }]);
   assert.equal(takeEnding(hop.store, SESSION), null, 'the request acts once');
   // The helper's step: the host's listing names this session under its short id, and `claude stop` gets that id.
   const calls = [];
@@ -165,7 +168,7 @@ test('a request to end the last hop ends nothing unless the main session\'s own 
     ['a subagent\'s call', (hop) => transcript(hop, { sidechain: true })],
     ['a script the lexer cannot read', (hop) => transcript(hop, { command: 'bash ./finish.sh' })],
     ['a command word built by an expansion', (hop) => transcript(hop, { command: '$AIDRIAN handoff end' })],
-    ['another action', (hop) => transcript(hop, { command: 'aidrian handoff check --prior end x.md' })],
+    ['another action', (hop) => transcript(hop, { command: `${AIDRIAN} handoff check --prior end x.md` })],
     ['a call that was told it stays', (hop) => transcript(hop, { output: 'end: stays\nreason: x' })],
     ['a call that failed', (hop) => transcript(hop, { error: true })],
     ['a call before the request', (hop) => transcript(hop, { after: -60 * 1000 })],
@@ -178,11 +181,33 @@ test('a request to end the last hop ends nothing unless the main session\'s own 
     assert.deepEqual(started, [], `${name}: nothing stops`);
     assert.equal(takeEnding(hop.store, SESSION), null, `${name}: the request is spent`);
   }
-  // The main session's own call, by any path to aidrian, alone on its line.
+  // The main session's own call, by this copy's own command, alone on its line.
   const hop = lastHop(t);
   hop.end();
-  const { stopped } = await stopWith(hop, transcript(hop, { command: '/opt/aidrian/bin/aidrian handoff end' }));
+  const { stopped } = await stopWith(hop, transcript(hop));
   assert.equal(stopped, true);
+});
+
+test('the last hop\'s end counts only when run as this copy\'s own command, by its absolute path', (t) => {
+  // Another executable named aidrian, a bare aidrian whose PATH the transcript does not record, a relative path, or a
+  // runner with a script is no proof that this plugin's command printed the line: each ends nothing.
+  const hop = lastHop(t);
+  assert.ok(noted(hop.end()));
+  const at = Date.now() - 60 * 1000;
+  const counts = (command) => ranLastHop(transcript(hop, { command }), at, hop.token);
+  const elsewhere = path.join(folder(t, 'aidrian-other-bin-'), 'aidrian');
+  writeFileSync(elsewhere, '#!/bin/sh\necho "end: once this turn ends"\n');
+  chmodSync(elsewhere, 0o755);
+  const cli = path.resolve(import.meta.dirname, '../plugins/aidrian/lib/cli.mjs');
+  for (const command of [`${elsewhere} handoff end`, 'node /x/cli.mjs handoff end', `node ${cli} handoff end`, './aidrian handoff end', 'aidrian handoff end', `bun ${AIDRIAN} handoff end`]) {
+    assert.equal(counts(command), false, command);
+  }
+  // This copy's own command, by its absolute path, or by a link whose real path is that command, counts.
+  const linked = path.join(folder(t, 'aidrian-link-bin-'), 'aidrian');
+  symlinkSync(AIDRIAN, linked);
+  for (const command of [`${AIDRIAN} handoff end`, `'${AIDRIAN}' handoff end`, `${linked} handoff end`]) {
+    assert.equal(counts(command), true, command);
+  }
 });
 
 test('only a lone call whose whole output is the command\'s own success authorizes the last hop\'s stop', async (t) => {
@@ -200,7 +225,7 @@ test('only a lone call whose whole output is the command\'s own success authoriz
     'bash -c \'aidrian handoff end\'',
     'env -C /tmp aidrian handoff end',
     '! aidrian handoff end',
-  ]) {
+  ].map((each) => each.replaceAll('aidrian handoff', `${AIDRIAN} handoff`))) {
     assert.ok(noted(hop.end()), command);
     const { stopped, started } = await stopWith(hop, transcript(hop, { command }));
     assert.equal(stopped, false, command);
@@ -306,6 +331,7 @@ function stepWith(hop, claimed) {
   const ended = endAfterTurn({
     host: claudeCode, session: SESSION, env: hop.env, project: hop.project.root,
     take: () => takeEnding(hop.store, SESSION, { claimed: () => { const write = once; once = () => {}; write(); } }),
+    // The request the hook took is the last hop's own, whose token the helper gets.
     unattended: () => true, background: () => true, ranLast: () => true,
     run: PS,
     follow: (each) => follows.push(each), start: (each) => started.push(each),
@@ -313,25 +339,31 @@ function stepWith(hop, claimed) {
   return { ended, started, follows };
 }
 
+// The last hop's own request, noted as the command notes it, its token kept as the token the Stop hook hands the helper.
+function noteOwn(hop, options) {
+  hop.token = noteLastEnding(hop.store, SESSION, options)?.token ?? null;
+  return hop.token;
+}
+
 // ps shows shell 4242 as the parent of the session's claude client.
 const PS = (command, args) => (command === '/bin/ps' && args[0] === '-A' ? { status: 0, stdout: '1 0 launchd\n4242 900 -zsh\n5000 4242 claude\n' } : { status: 1, stdout: '' });
 // The detached helper's last check for the last hop, right before it stops the session (handoff-continue.mjs lastHopFinal).
-const finalOf = (hop, extra = {}) => lastHopFinal({ root: hop.project.root, host: claudeCode, own: SESSION, session: SESSION, env: hop.env, run: PS, ...extra });
+const finalOf = (hop, extra = {}) => lastHopFinal({ root: hop.project.root, host: claudeCode, session: SESSION, token: hop.token, env: hop.env, run: PS, ...extra });
 
 test('a successor that publishes after the Stop hook took the last hop\'s request still wins, by the helper\'s check right before the stop', (t) => {
   const SUCCESSOR = 'bb0a9173-0000-4000-8000-000000000002';
   const hop = lastHop(t);
   // With no successor, the helper stops the session as the last hop.
-  assert.ok(noteLastEnding(hop.store, SESSION)?.token);
+  assert.ok(noteOwn(hop));
   assert.equal(stepWith(hop, () => {}).ended, true);
   assert.equal(finalOf(hop), true);
   // The successor's gate writes its request, with the shell whose terminal follows, after the hook claimed the last
   // hop's: the hook starts the helper as the last hop's, and the helper, right before the stop, takes the successor's
   // request and acts on it, so the terminal switches to the successor.
-  assert.ok(noteLastEnding(hop.store, SESSION)?.token);
+  assert.ok(noteOwn(hop));
   const step = stepWith(hop, () => assert.ok(noteEnding(hop.store, SESSION, { own: SESSION, shell: 4242, id: 'bb0a9173', next: SUCCESSOR })));
   assert.equal(step.ended, true);
-  assert.deepEqual(step.started, [{ host: 'claude-code', own: SESSION, session: SESSION, last: hop.project.root, delay: END_DELAY }]);
+  assert.deepEqual(step.started, [{ host: 'claude-code', own: SESSION, session: SESSION, last: hop.project.root, token: hop.token, delay: END_DELAY }]);
   assert.deepEqual(step.follows, [], 'the hook acted on the last hop\'s request alone');
   assert.equal(finalOf(hop), true, 'the session still stops, as the successor\'s gate asked');
   assert.match(readFileSync(path.join(terminalFolder(hop.env), '4242'), 'utf8'), /^bb0a9173 \d+\n$/u, 'the switch record names the successor');
@@ -339,7 +371,7 @@ test('a successor that publishes after the Stop hook took the last hop\'s reques
   assert.equal(takeEnding(hop.store, SESSION), null, 'the successor\'s request is spent, acted on once');
   // A successor whose start record lands after the hook's step, with no request yet: its gate decides how this session
   // ends, so the helper stops nothing.
-  assert.ok(noteLastEnding(hop.store, SESSION)?.token);
+  assert.ok(noteOwn(hop));
   assert.equal(stepWith(hop, () => {}).ended, true);
   assert.ok(noteStarted(hop.store, SESSION, { sha256: 'a'.repeat(64), slug: 'widget', brief: path.join(hop.dir, '2026-12-17-widget.md'), chain: 3, id: 'bb0a9173', session: null, name: null, cwd: hop.dir }));
   assert.equal(finalOf(hop), false);
@@ -399,12 +431,12 @@ test('a session whose transcript the Stop hook cannot trust stays open, and noth
 });
 
 test('a request made with the option separator reaches the stop', async (t) => {
-  for (const command of ['aidrian handoff -- end', 'aidrian handoff end --']) {
+  for (const command of [`${AIDRIAN} handoff -- end`, `${AIDRIAN} handoff end --`]) {
     const hop = lastHop(t);
     assert.ok(noted(hop.end()), command);
     const { stopped, started } = await stopWith(hop, transcript(hop, { command }));
     assert.equal(stopped, true, command);
-    assert.deepEqual(started, [{ host: 'claude-code', own: SESSION, session: SESSION, last: hop.project.root, delay: END_DELAY }], command);
+    assert.deepEqual(started, [{ host: 'claude-code', own: SESSION, session: SESSION, last: hop.project.root, token: hop.token, delay: END_DELAY }], command);
   }
 });
 
@@ -417,4 +449,80 @@ test('a literal end word in another handoff action is no end, while an unreadabl
   for (const command of ['aidrian handoff --prior x.md end', 'aidrian handoff -- end', 'aidrian handoff $ACTION', 'bash run.sh handoff end', '$AIDRIAN handoff check --prior end x.md']) {
     assert.ok(handoffContinueDenial(call(command, sub), NAMES), command);
   }
+});
+
+test('a request a gate wrote the moment before the take is read by a clock taken after the claim, and never discarded', (t) => {
+  const SUCCESSOR = 'bb0a9173-0000-4000-8000-000000000002';
+  const at = Date.now();
+  // The successor's gate, its file and its time `ahead` milliseconds after the reader's clock.
+  const gate = (hop, ahead) => {
+    const file = noteEnding(hop.store, SESSION, { own: SESSION, shell: null, id: SUCCESSOR, next: SUCCESSOR }, { now: at + ahead });
+    utimesSync(file, new Date(at + ahead), new Date(at + ahead));
+    return file;
+  };
+  // The clock is read after the claim, never before it.
+  // Each take consumes the request it acts on, so the next case writes a fresh one in the same store.
+  const hop = { store: openStore(folder(t, 'aidrian-store-'), { maxChain: 3 }) };
+  const order = [];
+  gate(hop, 0);
+  assert.equal(takeEnding(hop.store, SESSION, { claimed: () => order.push('claim'), clock: () => order.push('clock') && at })?.id, SUCCESSOR);
+  assert.deepEqual(order, ['claim', 'clock']);
+  // Written a moment after the clock was read, within ENDING_SKEW: acted on.
+  gate(hop, 2000);
+  assert.ok(ENDING_SKEW >= 2000);
+  assert.equal(takeEnding(hop.store, SESSION, { clock: () => at })?.id, SUCCESSOR, 'acted on, never dated as future');
+  // Dated further ahead than that: never acted on, and never deleted either, so a successor's request is not lost.
+  const file = gate(hop, ENDING_SKEW + 60 * 1000);
+  const bytes = readFileSync(file, 'utf8');
+  let held = 0;
+  assert.equal(takeEnding(hop.store, SESSION, { clock: () => at, held: () => { held += 1; } }), null);
+  assert.equal(held, 1);
+  assert.equal(readFileSync(file, 'utf8'), bytes, 'put back under its own name, as it was');
+});
+
+test('the helper\'s last check reads the clock after it reopens the store, so a successor\'s fresh request still switches the terminal', (t) => {
+  const SUCCESSOR = 'bb0a9173-0000-4000-8000-000000000002';
+  const at = Date.now();
+  const hop = lastHop(t);
+  assert.ok(noteOwn(hop));
+  assert.equal(stepWith(hop, () => {}).ended, true);
+  // The successor publishes just after the moment the helper started its check.
+  const file = noteEnding(hop.store, SESSION, { own: SESSION, shell: 4242, id: 'bb0a9173', next: SUCCESSOR }, { now: at + 2000 });
+  utimesSync(file, new Date(at + 2000), new Date(at + 2000));
+  assert.equal(finalOf(hop, { clock: () => at }), true);
+  assert.match(readFileSync(path.join(terminalFolder(hop.env), '4242'), 'utf8'), /^bb0a9173 \d+\n$/u, 'the switch record names the successor');
+  assert.equal(readFollow(hop.store, SUCCESSOR)?.shell, 4242);
+  // One dated further ahead than ENDING_SKEW stays where it was, and nothing stops.
+  assert.ok(noteOwn(hop));
+  assert.equal(stepWith(hop, () => {}).ended, true);
+  const far = noteEnding(hop.store, SESSION, { own: SESSION, shell: null, id: SUCCESSOR, next: SUCCESSOR }, { now: at + ENDING_SKEW + 60 * 1000 });
+  utimesSync(far, new Date(at + ENDING_SKEW + 60 * 1000), new Date(at + ENDING_SKEW + 60 * 1000));
+  const bytes = readFileSync(far, 'utf8');
+  assert.equal(finalOf(hop, { clock: () => at }), false);
+  assert.equal(readFileSync(far, 'utf8'), bytes);
+});
+
+test('the helper never consumes a later turn\'s request to end, which that turn\'s own Stop hook then acts on', async (t) => {
+  const hop = lastHop(t);
+  assert.ok(noted(hop.end()));
+  const first = hop.token;
+  const turn = await stopWith(hop, transcript(hop));
+  assert.equal(turn.stopped, true);
+  assert.equal(turn.started[0].token, first);
+  // During the helper's wait, a later turn runs the command again: a fresh request, with a fresh token.
+  assert.ok(noted(hop.end()));
+  const second = hop.token;
+  assert.notEqual(second, first);
+  const file = path.join(hop.store.dir, `ending-${SESSION}.json`);
+  const bytes = readFileSync(file, 'utf8');
+  // The first turn's helper finds it: it puts it back, as it was, and stops nothing.
+  assert.equal(finalOf(hop, { token: first }), false);
+  assert.equal(readFileSync(file, 'utf8'), bytes, 'the later turn\'s request survives');
+  // The later turn's own Stop hook takes it and ends the session, through its own helper.
+  const later = await stopWith(hop, transcript(hop));
+  assert.equal(later.stopped, true);
+  assert.equal(later.started[0].token, second);
+  assert.equal(finalOf(hop, { token: second }), true);
+  // A helper with no token, as one an older copy started, takes nothing and stops nothing.
+  assert.equal(lastHopCheck({ host: claudeCode, session: SESSION, take: () => assert.fail('it takes nothing'), startedNext: () => false }), false);
 });

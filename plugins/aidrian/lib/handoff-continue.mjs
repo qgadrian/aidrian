@@ -775,10 +775,12 @@ export function endOwnSession({ env = process.env, cwd = process.cwd(), now = Da
 }
 
 // The detached helper's last check for the last hop's stop (scripts/end-host.mjs), right before it stops the session
-// `session` of `host`: it opens the store of the project whose root is `root` again, as the Stop hook opened it, and
-// runs lib/terminal-replace.mjs lastHopCheck on it, so a successor that published after the Stop hook still wins.
-// False, so nothing stops, when no host is given or the project or its store cannot be opened.
-export function lastHopFinal({ root, host, session, env = process.env, now = Date.now(), run }) {
+// `session` of `host`, whose request carried `token`: it opens the store of the project whose root is `root` again, as
+// the Stop hook opened it, and runs lib/terminal-replace.mjs lastHopCheck on it, so a successor that published after the
+// Stop hook still wins, and a later turn's request stays for that turn's Stop hook. Each read takes the time from
+// `clock` when it reads, never one taken before the store was opened, so a request written meanwhile is never dated
+// after it. False, so nothing stops, when no host or token is given or the project or its store cannot be opened.
+export function lastHopFinal({ root, host, session, token, env = process.env, clock = Date.now, run }) {
   if (!host || typeof root !== 'string' || !path.isAbsolute(root) || typeof session !== 'string' || !SESSION_ID.test(session)) return false;
   const project = safely(() => findProject(root));
   if (project?.root !== root) return false;
@@ -786,10 +788,11 @@ export function lastHopFinal({ root, host, session, env = process.env, now = Dat
   const store = config ? safely(() => projectStore(project, config, env)) : null;
   if (!store || store.refused) return false;
   return lastHopCheck({
-    host, session, env, now, run,
-    take: () => takeEnding(store, session, { now }),
-    startedNext: () => startedNext(store, session, { now }),
-    follow: ({ session: next, shell }) => noteFollow(store, next, { shell }, { now }),
+    host, session, token, env, run,
+    take: ({ keep, held }) => takeEnding(store, session, { clock, keep, held }),
+    startedNext: () => startedNext(store, session, { now: clock() }),
+    follow: ({ session: next, shell }) => noteFollow(store, next, { shell }, { now: clock() }),
+    now: clock(),
   }) === true;
 }
 

@@ -210,7 +210,8 @@ function sameFolder(real, dir) {
 }
 
 // Whether `t` is a time no later than `now` and at most `window` before it.
-export const fresh = (t, now, window) => Number.isFinite(t) && now - t >= 0 && now - t <= window;
+// Whether the time `t` is within `window` before `now`, and at most `skew` after it, for a clock that moved meanwhile.
+export const fresh = (t, now, window, skew = 0) => Number.isFinite(t) && t - now <= skew && now - t <= window;
 const whole = (value, min, max) => Number.isInteger(value) && value >= min && value <= max;
 // A process id the plugin may name: never 0 or 1, and within the range a pid takes.
 export const isPid = (value) => Number.isInteger(value) && value > 1 && value < 2 ** 31;
@@ -278,19 +279,20 @@ const readMarker = (store, name, ask) => lookMarker(store, name, ask).value;
 
 // readMarker's answer as { value, unread }, where `unread` tells, of a null `value`, a file that may hold a marker from
 // none: true when the store is refused, the name is no marker's, or a file is there and gives none; false when no file
-// is there, or its time or `value[field]` is older than `window`, as the sweep removes such a one.
-function lookMarker(store, name, { now, field, window = AGES[KIND.exec(name)?.[1]] ?? DAY, shape }) {
+// is there, or its time or `value[field]` is older than `window`, as the sweep removes such a one. `skew` is how far
+// after `now` a time may be and still count, as fresh reads it.
+function lookMarker(store, name, { now, field, window = AGES[KIND.exec(name)?.[1]] ?? DAY, shape, skew = 0 }) {
   const none = (unread) => ({ value: null, unread });
   if (store.refused || !name) return none(true);
   const file = path.join(store.dir, name);
   const read = readOwnFile(file, { cap: MARKER_CAP, uid: store.uid });
   if (!read) return none(!absent(file));
   const changed = Math.floor(read.stat.mtimeMs);
-  if (!fresh(changed, now, window)) return none(!(now - changed > window));
+  if (!fresh(changed, now, window, skew)) return none(!(now - changed > window));
   try {
     const value = JSON.parse(read.text);
     if (!shape(value, store.maxChain)) return none(true);
-    return fresh(value[field], now, window) ? { value, unread: false } : none(!(now - value[field] > window));
+    return fresh(value[field], now, window, skew) ? { value, unread: false } : none(!(now - value[field] > window));
   } catch {
     return none(true);
   }
@@ -768,6 +770,10 @@ export function noteLastEnding(store, session, { now = Date.now() } = {}) {
   return there?.last === true ? { token: there.token } : 'held';
 }
 
+// How far after the clock a request's file time or `at` may be and still count: the gate that wrote it may have read
+// its clock a moment later than the reader, or on a clock a little ahead.
+export const ENDING_SKEW = 5 * 1000;
+
 // Takes the request of `session` to end itself and deletes it, so it acts once: { shell, id, next, at } with `hostPid` or
 // `own`, and `last` and `token` for the last hop's (noteLastEnding), or null. One that names a host process holds ENDING_WINDOW, one
 // that names the session's own id OWN_ENDING_WINDOW. `at` is when the gate noted it, so the Stop hook can tell a later
@@ -775,8 +781,14 @@ export function noteLastEnding(store, session, { now = Date.now() } = {}) {
 // It claims the file first, by a rename to a name of its own, and reads and deletes only what it claimed: a request a
 // gate writes after the claim lands under the request's name, which the claim left empty, and stays for the next stop,
 // and one written before it is the one claimed and acted on as the gate's. So no reader ever deletes a request it did
-// not read. `claimed` runs between the claim and the read, for a test to write there.
-export function takeEnding(store, session, { now = Date.now(), claimed = () => {} } = {}) {
+// not read. It reads the clock, `clock()`, only after the claim, so a request written the moment before it is never
+// dated after that time, and it lets a time up to ENDING_SKEW after it count, for a clock a little ahead.
+// It deletes a claimed file only when it acts on it, or when it lapsed. It puts back under the request's name, by a
+// link that never replaces a request written there since, one `keep(request)` says is not its own to act on, and one
+// that gives no request for any other reason, as a time further ahead than ENDING_SKEW, so a request it cannot read is
+// never lost; then it calls `held()` and returns null. `claimed` runs between the claim and the read, for a test to
+// write there.
+export function takeEnding(store, session, { clock = Date.now, keep = () => false, held = () => {}, claimed = () => {} } = {}) {
   const name = sessionFile('ending', session);
   if (store.refused || !name) return null;
   const claim = `.${name}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
@@ -787,16 +799,42 @@ export function takeEnding(store, session, { now = Date.now(), claimed = () => {
     return null;
   }
   claimed();
-  const value = readMarker(store, claim, { now, field: 'at', window: ENDING_WINDOW, shape: isEnding })
-    ?? readMarker(store, claim, { now, field: 'at', window: OWN_ENDING_WINDOW, shape: (each) => isEnding(each) && each.host_pid === undefined });
+  const now = clock();
+  const host = lookMarker(store, claim, { now, field: 'at', window: ENDING_WINDOW, shape: isEnding, skew: ENDING_SKEW });
+  const own = host.value ? host : lookMarker(store, claim, { now, field: 'at', window: OWN_ENDING_WINDOW, shape: (each) => isEnding(each) && each.host_pid === undefined, skew: ENDING_SKEW });
+  const value = own.value;
+  const request = value && {
+    shell: value.shell, id: value.id, next: value.next, ...(value.host_pid === undefined ? { own: value.own } : { hostPid: value.host_pid }),
+    ...(value.last === true ? { last: true, token: value.token } : {}), at: value.at,
+  };
+  // A request that lapsed goes; one it acts on goes once it read it.
+  const lapsed = !value && !(host.unread && own.unread);
+  if (lapsed || (request && keep(request) !== true)) {
+    try {
+      remove(store, claim);
+    } catch {
+      // Left for the sweep, which removes a temporary file after a day.
+    }
+    return request;
+  }
+  putBack(store, claim, name);
+  held();
+  return null;
+}
+
+// Moves the claimed file `claim` back to the request's name `name`, by a link that fails when a request was written
+// there since, which then stands, and removes the claim. Never throws.
+function putBack(store, claim, name) {
+  try {
+    linkSync(path.join(store.dir, claim), path.join(store.dir, name));
+  } catch {
+    // A newer request is there, or the disk refuses: the claim goes, and the newer one stands.
+  }
   try {
     remove(store, claim);
   } catch {
     // Left for the sweep, which removes a temporary file after a day.
   }
-  if (!value) return null;
-  const way = value.host_pid === undefined ? { own: value.own } : { hostPid: value.host_pid };
-  return { shell: value.shell, id: value.id, next: value.next, ...way, ...(value.last === true ? { last: true, token: value.token } : {}), at: value.at };
 }
 
 const isFollow = (value) => isObject(value) && isPid(value.shell) && Number.isFinite(value.at);

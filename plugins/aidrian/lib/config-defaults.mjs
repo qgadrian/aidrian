@@ -7,13 +7,14 @@ import { REVIEW_DEFAULTS } from './review/config.mjs';
 // `state.dir: null` is the per-project folder under `$XDG_STATE_HOME` (lib/project.mjs). Task worktrees sit beside the
 // repository's files, where editors and agents expect them; the guard is off until a project opts in.
 // `git.worktrees.disposable` names the folders of installed packages, build output, and caches, which a worktree cleanup
-// may delete without asking (lib/worktree.mjs).
+// may delete without asking (lib/worktree.mjs). `git.worktrees.teardown`, like `bootstrap`, is one shell command, run in a
+// worktree before a cleanup removes it, such as one that stops the worktree's preview server; null runs nothing.
 // `names.ai: null` is the host's own name, which only the running hook knows. `github.reviewer: null`, or "none", which
 // loadConfig reads as null, runs no review bot: `aidrian pr await-review` then waits for nothing.
 export const DEFAULTS = deepFreeze({
   git: {
     defaultBranch: 'main',
-    worktrees: { dir: '.worktrees', bootstrap: null, disposable: ['node_modules', 'dist', 'build', '.next', '.cache', 'coverage', '.turbo'] },
+    worktrees: { dir: '.worktrees', bootstrap: null, teardown: null, disposable: ['node_modules', 'dist', 'build', '.next', '.cache', 'coverage', '.turbo'] },
     mainCheckout: { guard: false, allowWrites: [] },
     commits: { types: ['build', 'chore', 'ci', 'docs', 'feat', 'fix', 'perf', 'refactor', 'revert', 'style', 'test'] },
   },

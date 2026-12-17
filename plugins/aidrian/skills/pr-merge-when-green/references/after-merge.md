@@ -44,7 +44,8 @@ Exit 1 prints `"status":"blocked"` instead: report its `reason`. A failure with 
 
 - `removed`: the worktree is gone. With `branch_deleted` false, name the local branch and its `branch_error`:
   git found commits on it that no merge holds, or one landed during the run.
-- `refused` or `failed`: its `reason` or `error`, verbatim.
+- `refused` or `failed`: its `reason` or `error`, verbatim, and its `teardown.output` when it has one,
+  what config.json `git.worktrees.teardown` printed there.
 - `kept`, or in none of them: run `aidrian worktree cleanup plan --only "<path>" --min-age 0`, which only reads.
   A `confirm` row was kept because the cleanup could not prove the work merged: report its `reasons`, and that the
   `worktree-cleanup` skill asks the Human about it. A `skip` row was skipped: report its `reason`, such as `locked`.

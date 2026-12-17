@@ -23,6 +23,7 @@ In a group such as `github`, set only the keys you change; the others keep their
     "worktrees": {
       "dir": ".worktrees",
       "bootstrap": null,
+      "teardown": null,
       "disposable": ["node_modules", "dist", "build", ".next", ".cache", "coverage", ".turbo"]
     },
     "mainCheckout": { "guard": false, "allowWrites": [] },
@@ -138,6 +139,7 @@ In a group such as `github`, set only the keys you change; the others keep their
 | `git.defaultBranch` | The branch that work merges into. |
 | `git.worktrees.dir` | The folder for [task worktrees](project-folder.md#task-worktrees), `.worktrees` at the repository root by default. |
 | `git.worktrees.bootstrap` | One shell command to run inside each new worktree, such as `npm ci`; `null` runs nothing. |
+| `git.worktrees.teardown` | One shell command to run inside a worktree before [cleanup](project-folder.md#task-worktrees) removes it, such as one that stops the worktree's preview server; `null` runs nothing. It runs as the bootstrap does, with `sh -c` and the session's environment, in its own process group. After 60 seconds that whole group is killed with SIGKILL: the shell, the command it waits on, and anything it started in the background; only a process that left the group, as `setsid` does, survives. Interrupting cleanup with Ctrl-C, SIGTERM, or SIGHUP kills that group too. Once the shell exits, its exit status stands, even while a process that left the group holds its output open. A non-zero exit or a timeout keeps that worktree and its branch, unless `--force` removes it anyway. Both commands are refused if they hold a NUL character. |
 | `git.worktrees.disposable` | Folder names, at any depth, whose git-ignored files a cleanup removes without asking. `[]` asks for any ignored file. |
 | `git.mainCheckout.guard` | `true` blocks agent edits to tracked files in the main checkout, so task work happens in worktrees, and turns on the [commit guard](hooks.md#commit-guard) and its main-checkout [start lines](hooks.md#start-lines). Off by default. |
 | `git.mainCheckout.allowWrites` | Tracked paths agents may still edit in the main checkout, as globs with `*` and `**`. Ignored paths are always allowed. |

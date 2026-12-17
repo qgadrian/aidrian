@@ -46,6 +46,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { FOLLOW_AGE, isPid, readOwnFile } from './handoff-markers.mjs';
 import { HOSTS } from './hosts/index.mjs';
 import { stateRoot } from './project.mjs';
+import { aidrianArgs, walkCommands } from './shell-lex.mjs';
 import { transcriptTail } from './unattended-mark.mjs';
 
 export const TERMINAL_FOLDER = 'handoff-terminals';
@@ -183,13 +184,13 @@ export function readFollows(session, { env = process.env, now = Date.now(), live
 // with, on a host that can end its own session and does not say a Human attends it: it ends whether or not a terminal
 // follows it, and writes the shell's record only while the shell it names is alive and the parent of the host's
 // client, as a terminal attached to the session is (replaceTerminal.hasClient). Returns whether the session is ending.
-export function endAfterTurn({ host, session, take, unattended, background = () => false, typedSince: typed = () => null, follow = () => null, env = process.env, now = Date.now(), run, start = startHelper }) {
+export function endAfterTurn({ host, session, take, unattended, background = () => false, typedSince: typed = () => null, ranLast = () => false, follow = () => null, env = process.env, now = Date.now(), run, start = startHelper }) {
   const replace = replacer(host);
   if (!replace) return false;
   const request = take();
   if (!request) return false;
   const byProcess = request.own === undefined;
-  const ending = byProcess ? ownProcess({ host, request, unattended, env, run }) : ownSession({ replace, request, session, unattended, background, typed, env });
+  const ending = byProcess ? ownProcess({ host, request, unattended, env, run }) : ownSession({ replace, request, session, unattended, background, typed, ranLast, env });
   if (!ending) return false;
   const attached = byProcess || (request.shell !== null && replace.hasClient?.({ shell: request.shell, run }) === true);
   const handed = attached && writeNext({ shell: request.shell, id: request.id, env, now }) !== null;
@@ -212,8 +213,13 @@ function ownProcess({ host, request, unattended, env, run }) {
 // later turn, as after a turn the Human interrupted or an API error ended, neither of which runs the Stop hook, so it
 // ends nothing. When the transcript cannot tell, a session its unattended mark holds still ends, since no Human typed
 // into it as the store knows; one held only by its floor, which the Human did type into, stays open.
-function ownSession({ replace, request, session, unattended, background, typed, env }) {
+// The last hop's request (`last`, noteLastEnding) ends the session only when `ranLast(request.at)` is true: this Stop
+// hook is the main session's own, as a subagent's stop runs SubagentStop, and the session's own transcript must show
+// that its main session ran `aidrian handoff end` and was told it ends (ranLastHop), so a request a subagent's shell
+// noted, through a path the agent gates could not read, ends nothing.
+function ownSession({ replace, request, session, unattended, background, typed, ranLast, env }) {
   if (typeof replace.endOwn !== 'function' || typeof session !== 'string' || replace.attended(env)) return null;
+  if (request.last === true && ranLast(request.at) !== true) return null;
   const marked = unattended();
   if (!marked && !background()) return null;
   if (session !== request.own && !session.startsWith(request.own)) return null;
@@ -239,6 +245,37 @@ export function typedSince(prompts, at) {
   if (tail.entries.some((entry) => prompts.isHuman(entry) && !(prompts.timeOf(entry) <= at))) return true;
   if (!tail.cut || tail.entries.some((entry) => prompts.timeOf(entry) <= at)) return false;
   return null;
+}
+
+// Whether the session whose own transcript `prompts` reads (hosts/index.mjs humanPrompts) ran `aidrian handoff end` in
+// its main session, and was told it ends, at or after `at`, the time of the request it noted: a shell command of the main
+// session, as the host's `shellRuns` reads one from the transcript, that the lexer reads as that command, by any path to
+// aidrian, with no word built by an expansion, whose result is no error, holds END_LINE, and is dated at or after `at`. A command the lexer cannot
+// read, such as a script, counts for nothing. False when it cannot tell: no reader, a transcript it cannot read or that
+// moved meanwhile, or no such call in its tail, so the session stays open.
+export function ranLastHop(prompts, at) {
+  if (!prompts || typeof prompts.shellRuns !== 'function' || !Number.isFinite(at)) return false;
+  let runs;
+  try {
+    const tail = transcriptTail(prompts.file);
+    runs = tail ? prompts.shellRuns(tail.entries) : null;
+    if (!Array.isArray(runs) || prompts.still() !== true) return false;
+  } catch {
+    return false;
+  }
+  return runs.some((each) => each.ok === true && each.at >= at && typeof each.output === 'string' && each.output.split('\n').some((line) => line.trim() === END_LINE)
+    && typeof each.command === 'string' && runsEnd(each.command));
+}
+
+// The line `aidrian handoff end` prints when it noted the request (lib/handoff-continue.mjs endOwnSession).
+export const END_LINE = 'end: once this turn ends';
+
+// Whether a command of `command` the lexer reads whole is `aidrian handoff end`.
+function runsEnd(command) {
+  return walkCommands(command, null).some(({ invocation }) => {
+    const words = aidrianArgs(invocation);
+    return words?.length === 2 && words.every((token) => !token.dynamic) && words[0].text === 'handoff' && words[1].text === 'end';
+  });
 }
 
 // Starts scripts/end-host.mjs detached, so it outlives the hook and the session it ends: `pid <pid> <shell>` for a host

@@ -12,11 +12,11 @@ import test from 'node:test';
 import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
 import { endOwnSession, projectStore } from '../plugins/aidrian/lib/handoff-continue.mjs';
 import { handoffContinueDenial, handoffEnvDenial } from '../plugins/aidrian/lib/handoff-guard.mjs';
-import { noteFrom, noteStarted, takeEnding } from '../plugins/aidrian/lib/handoff-markers.mjs';
+import { noteEnding, noteFrom, noteLastEnding, noteStarted, takeEnding } from '../plugins/aidrian/lib/handoff-markers.mjs';
 import { stopOwnBackground } from '../plugins/aidrian/lib/hosts/claude-code-background.mjs';
 import { HOSTS } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { findProject } from '../plugins/aidrian/lib/project.mjs';
-import { END_DELAY } from '../plugins/aidrian/lib/terminal-replace.mjs';
+import { END_DELAY, END_LINE } from '../plugins/aidrian/lib/terminal-replace.mjs';
 import { liftAttended, markUnattended } from '../plugins/aidrian/lib/unattended-mark.mjs';
 import { TEST_HOME } from './fixtures/test-home.mjs';
 
@@ -48,15 +48,36 @@ function lastHop(t, { mark = true, floor = true, tags = null, env: extra = {} } 
   return { dir, project, config, env, store, end };
 }
 
+// The session's own transcript, as Claude Code writes it, holding one Bash call `command` and its result `output`,
+// written `after` milliseconds after now, made by a subagent when `sidechain`; and the reader the Stop hook gets of it
+// (hosts/index.mjs humanPrompts), with Claude Code's own `shellRuns`.
+function transcript(dir, { command = 'aidrian handoff end', output = `${END_LINE}\nsay: ...`, sidechain = false, after = 1000, error = false } = {}) {
+  const file = path.join(dir, `${SESSION}.jsonl`);
+  const at = new Date(Date.now() + after).toISOString();
+  const entries = [
+    { type: 'assistant', isSidechain: sidechain, timestamp: at, message: { content: [{ type: 'tool_use', id: 'toolu_1', name: 'Bash', input: { command } }] } },
+    { type: 'user', isSidechain: sidechain, timestamp: at, message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: output, ...(error ? { is_error: true } : {}) }] } },
+  ];
+  writeFileSync(file, `${entries.map((each) => JSON.stringify(each)).join('\n')}\n`);
+  return { file, isHuman: (entry) => claudeCode.humanPrompt(entry), timeOf: (entry) => claudeCode.entryTime(entry), shellRuns: (each) => claudeCode.shellRuns(each), still: () => true };
+}
+
+// What the Stop hook of the last hop does with the transcript reader `prompts`: the helper starts it was asked for.
+async function stopWith(hop, prompts) {
+  const started = [];
+  const stopped = await endsTerminal(claudeCode, hop.project, hop.config, { session_id: SESSION }, { env: hop.env, home: TEST_HOME, start: (each) => started.push(each), prompts });
+  return { stopped, started };
+}
+
 test('the last background hop notes a request to end itself, and its Stop hook stops that session alone', async (t) => {
   const hop = lastHop(t);
   const answer = hop.end();
   assert.equal(answer.exitCode, 0);
   assert.deepEqual(answer.out[0], 'end: once this turn ends');
   assert.deepEqual(answer.err, []);
-  // The Stop hook takes the request and starts the helper with this session's own id, never a process.
-  const started = [];
-  const stopped = await endsTerminal(claudeCode, hop.project, hop.config, { session_id: SESSION }, { env: hop.env, home: TEST_HOME, start: (each) => started.push(each), prompts: null });
+  // The Stop hook takes the request and starts the helper with this session's own id, never a process, once the
+  // session's own transcript shows its main session ran the command.
+  const { stopped, started } = await stopWith(hop, transcript(hop.dir));
   assert.equal(stopped, true);
   assert.deepEqual(started, [{ host: 'claude-code', own: SESSION, session: SESSION, delay: END_DELAY }]);
   assert.equal(takeEnding(hop.store, SESSION), null, 'the request acts once');
@@ -117,4 +138,83 @@ test('only the main session runs aidrian handoff end, with the environment its h
   const moved = handoffEnvDenial(call(`CLAUDE_CODE_SESSION_ID=${SESSION} aidrian handoff end`), NAMES, { unattended: () => true });
   assert.ok(moved, 'an unattended session sets no variable on it');
   assert.equal(handoffEnvDenial(call('aidrian handoff end'), NAMES, { unattended: () => true }), null);
+});
+
+test('a request to end the last hop ends nothing unless the main session\'s own transcript shows it ran the command', async (t) => {
+  const cases = [
+    ['no transcript reader', null],
+    ['a subagent\'s call', (dir) => transcript(dir, { sidechain: true })],
+    ['a script the lexer cannot read', (dir) => transcript(dir, { command: 'bash ./finish.sh' })],
+    ['a command word built by an expansion', (dir) => transcript(dir, { command: '$AIDRIAN handoff end' })],
+    ['another action', (dir) => transcript(dir, { command: 'aidrian handoff check --prior end x.md' })],
+    ['a call that was told it stays', (dir) => transcript(dir, { output: 'end: stays\nreason: x' })],
+    ['a call that failed', (dir) => transcript(dir, { error: true })],
+    ['a call before the request', (dir) => transcript(dir, { after: -60 * 1000 })],
+  ];
+  for (const [name, reader] of cases) {
+    const hop = lastHop(t);
+    assert.equal(hop.end().out[0], 'end: once this turn ends', name);
+    const { stopped, started } = await stopWith(hop, reader === null ? null : reader(hop.dir));
+    assert.equal(stopped, false, name);
+    assert.deepEqual(started, [], `${name}: nothing stops`);
+    assert.equal(takeEnding(hop.store, SESSION), null, `${name}: the request is spent`);
+  }
+  // The main session's own call, by any path to aidrian, in a line with other commands.
+  const hop = lastHop(t);
+  hop.end();
+  const { stopped } = await stopWith(hop, transcript(hop.dir, { command: 'git status && /opt/aidrian/bin/aidrian handoff end' }));
+  assert.equal(stopped, true);
+});
+
+test('Claude Code\'s shellRuns reads the main session\'s Bash calls with their results, never a subagent\'s', () => {
+  const call = (id, command, sidechain) => ({ type: 'assistant', isSidechain: sidechain, message: { content: [{ type: 'tool_use', id, name: 'Bash', input: { command } }] } });
+  const result = (id, sidechain, content) => ({ type: 'user', isSidechain: sidechain, timestamp: '2026-12-17T10:00:00.000Z', message: { content: [{ type: 'tool_result', tool_use_id: id, content }] } });
+  const runs = claudeCode.shellRuns([
+    call('a', 'aidrian handoff end', false), result('a', false, [{ type: 'text', text: END_LINE }]),
+    call('b', 'aidrian handoff end', true), result('b', true, END_LINE),
+    call('c', 'echo', false),
+    { type: 'assistant', isSidechain: false, message: { content: [{ type: 'tool_use', id: 'd', name: 'Read', input: { file_path: '/x' } }] } }, result('d', false, END_LINE),
+  ]);
+  assert.deepEqual(runs, [{ command: 'aidrian handoff end', ok: true, output: END_LINE, at: Date.parse('2026-12-17T10:00:00.000Z') }]);
+});
+
+test('a driver that started a project run\'s issue started no successor: as the last hop, it still ends', (t) => {
+  const hop = lastHop(t);
+  assert.ok(noteStarted(hop.store, SESSION, { sha256: null, slug: 'widget', brief: null, chain: 2, project: { run: 'launch', issue: 'ENG-1', attempt: 1 }, id: 'bb0a9173', session: null, name: null, cwd: hop.dir }));
+  assert.deepEqual(hop.end().out[0], 'end: once this turn ends');
+  assert.equal(takeEnding(hop.store, SESSION)?.last, true);
+});
+
+test('a successor\'s request to end always wins over the last hop\'s, whichever is noted first', (t) => {
+  const SUCCESSOR = 'bb0a9173-0000-4000-8000-000000000002';
+  const gate = (store) => noteEnding(store, SESSION, { own: SESSION, shell: null, id: SUCCESSOR, next: SUCCESSOR });
+  // The gate notes its request after the command read no start record and before it writes: the command leaves it.
+  const late = lastHop(t);
+  assert.ok(gate(late.store));
+  assert.deepEqual(late.end().out, ['end: stays', 'reason: its handoff gate already noted how this session ends, and that request stands']);
+  assert.equal(takeEnding(late.store, SESSION)?.id, SUCCESSOR, 'the successor\'s request stands');
+  // The command writes first: the gate's request replaces it.
+  const early = lastHop(t);
+  assert.equal(noteLastEnding(early.store, SESSION), 'noted');
+  assert.ok(gate(early.store));
+  const taken = takeEnding(early.store, SESSION);
+  assert.equal(taken?.id, SUCCESSOR);
+  assert.equal(taken.last, undefined);
+  // A second run of the command keeps its own request, and a lapsed one is replaced.
+  const twice = lastHop(t);
+  assert.equal(noteLastEnding(twice.store, SESSION), 'noted');
+  assert.equal(noteLastEnding(twice.store, SESSION), 'noted');
+  assert.ok(gate(twice.store));
+  assert.equal(noteLastEnding(twice.store, SESSION, { now: Date.now() + 2 * 24 * 60 * 60 * 1000 }), 'noted', 'a request past its day lapsed');
+});
+
+test('a literal end word in another handoff action is no end, while an unreadable one still is', () => {
+  const call = (command, extra = {}) => ({ tool_name: 'Bash', tool_input: { command }, session_id: SESSION, ...extra });
+  const sub = { agent_id: 'agent-1' };
+  assert.equal(handoffContinueDenial(call('aidrian handoff check --prior end new.md', sub), NAMES), null);
+  assert.equal(handoffContinueDenial(call('aidrian handoff check new.md --prior end', sub), NAMES), null);
+  assert.equal(handoffEnvDenial(call('FOO=1 aidrian handoff check --prior end new.md'), NAMES, { unattended: () => true }), null);
+  for (const command of ['aidrian handoff --prior x.md end', 'aidrian handoff -- end', 'aidrian handoff $ACTION', 'bash run.sh handoff end', '$AIDRIAN handoff check --prior end x.md']) {
+    assert.ok(handoffContinueDenial(call(command, sub), NAMES), command);
+  }
 });

@@ -1009,10 +1009,22 @@ So the `session-continue` skill's last step, in a background continuation whose 
 aidrian handoff end
 ```
 
-It notes the same request to end that the gate notes for a hop that started its successor, naming this session's own
-id and no shell, and the [Stop hook](#replacing-the-terminal) ends the session once the turn ends, through the host's
+It notes a request to end, as the gate notes one for a hop that started its successor, naming this session's own id
+and no shell, and the [Stop hook](#replacing-the-terminal) ends the session once the turn ends, through the host's
 own stop command (`replaceTerminal.endOwn`), which stops nothing the host does not list as that very session. The host
 keeps its conversation: on Claude Code `claude stop <id>` stops it, and `claude attach <id>` opens it again.
+
+The Stop hook runs for the main session alone, as a subagent's stop runs SubagentStop, and it ends the session on this
+request only when the session's own transcript, as the host adapter vouches for it (`ownTranscript`), shows that its
+main session ran `aidrian handoff end` and was told `end: once this turn ends`, no earlier than the request: a shell
+command the adapter's `shellRuns` reads, whose words the lexer reads as that command, by any path to aidrian, and whose
+result is no error. A subagent's shell carries the main session's id, so the command alone cannot tell who ran it; a
+request a subagent noted through a path the [agent gates](hooks.md#agent-gates) cannot read, such as a script, ends
+nothing, and neither does one the main session ran through such a path. A host whose adapter has no `shellRuns` ends no
+session this way.
+
+The request is made only where none is: a gate's request noted before it stands, and one the gate notes after it
+replaces it, so a successor that starts meanwhile always takes over the terminal.
 It prints `end: once this turn ends` and a `say:` line, exit 0. It notes nothing, and prints `end: stays` and a
 `reason:` line, exit 0, for a session that:
 
@@ -1023,7 +1035,9 @@ It prints `end: once this turn ends` and a `say:` line, exit 0. It notes nothing
 - is a [project run](#a-project-run)'s issue session, which the run itself ends;
 - the background route did not start, by its chain floor;
 - a Human typed into since that start, as its unattended mark and chain floor tell;
-- started the next hop, whose gate already decided how it ends.
+- started the next hop, whose gate already decided how it ends, or holds a request of its gate already.
+
+An issue a project run's driver started is no next hop: a driver that ends its run as the last hop still ends.
 
 A request the store cannot record exits 1. A subagent may not run it, and neither a subagent nor a session no Human
 attends may run it with a variable the command line sets, since a session id it chooses would end another session

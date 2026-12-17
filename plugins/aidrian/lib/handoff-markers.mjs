@@ -34,7 +34,7 @@
 // No function throws on a missing folder; a read returns null for anything it cannot use.
 
 import { createHash, randomBytes } from 'node:crypto';
-import { closeSync, constants, fstatSync, lstatSync, mkdirSync, opendirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, fstatSync, linkSync, lstatSync, mkdirSync, opendirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { CONTINUE_ROUTES } from './config-schema.mjs';
@@ -716,9 +716,11 @@ export function dropClaim(store, session) {
 
 const idOrNull = (value) => value === null || (typeof value === 'string' && SESSION_ID.test(value));
 // A request names exactly one way to end: the host process of an attended session, with the shell that started it, or
-// the id of a background session, with the shell whose terminal follows it or null.
+// the id of a background session, with the shell whose terminal follows it or null. `last: true` marks the request of
+// the last hop of a chain (noteLastEnding), which names its own id twice, no shell, and no next session.
 const isEnding = (value) => isObject(value) && typeof value.id === 'string' && SESSION_ID.test(value.id)
   && idOrNull(value.next) && Number.isFinite(value.at)
+  && (value.last === undefined || (value.last === true && value.own === value.id && value.shell === null && value.next === null))
   && (isPid(value.host_pid)
     ? value.own === undefined && isPid(value.shell)
     : value.host_pid === undefined && typeof value.own === 'string' && SESSION_ID.test(value.own) && (value.shell === null || isPid(value.shell)));
@@ -732,8 +734,40 @@ export function noteEnding(store, session, { hostPid, own, shell, id, next = nul
   return isEnding(value) ? writeMarker(store, sessionFile('ending', session), value) : null;
 }
 
+// Records that `session`, the last hop of a chain, ends itself once its turn ends (`aidrian handoff end`), only when no
+// request of its own is there: the file is made by a link, which fails when one is, so a gate's request noted before it
+// always stands, and a gate's noted after it replaces it, since noteEnding renames over it. A request there that lapsed
+// (OWN_ENDING_WINDOW) is removed and the link tried once more. Returns 'noted', also when its own request from a run
+// before stands, 'held' when a gate's request stands or may, as one that cannot be read may, or null when the store is
+// refused or the disk refuses the write.
+export function noteLastEnding(store, session, { now = Date.now() } = {}) {
+  const name = sessionFile('ending', session);
+  const value = { shell: null, id: session, next: null, own: session, last: true, at: now };
+  if (store.refused || !name || !isEnding(value)) return null;
+  const file = path.join(store.dir, name);
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const temporary = path.join(store.dir, `.${name}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`);
+    try {
+      mkdirSync(store.dir, { recursive: true, mode: 0o700 });
+      writeFileSync(temporary, `${JSON.stringify(value)}\n`, { flag: 'wx', mode: 0o600 });
+      linkSync(temporary, file);
+      return 'noted';
+    } catch (error) {
+      if (error.code !== 'EEXIST') return null;
+    } finally {
+      rmSync(temporary, { force: true });
+    }
+    const there = lookMarker(store, name, { now, field: 'at', window: OWN_ENDING_WINDOW, shape: isEnding });
+    // This command's own request, from a run before, stands as it is.
+    if (there.value?.last === true) return 'noted';
+    if (there.value || there.unread) return 'held';
+    remove(store, name);
+  }
+  return 'held';
+}
+
 // Takes the request of `session` to end itself and deletes it, so it acts once: { shell, id, next, at } with `hostPid` or
-// `own`, or null. One that names a host process holds ENDING_WINDOW, one that names the session's own id
+// `own`, and `last` for the last hop's (noteLastEnding), or null. One that names a host process holds ENDING_WINDOW, one that names the session's own id
 // OWN_ENDING_WINDOW. `at` is when the gate noted it, so the Stop hook can tell a later turn's stop
 // (lib/terminal-replace.mjs endAfterTurn). Never throws on a missing or refused store.
 export function takeEnding(store, session, { now = Date.now() } = {}) {
@@ -747,7 +781,7 @@ export function takeEnding(store, session, { now = Date.now() } = {}) {
   }
   if (!value) return null;
   const way = value.host_pid === undefined ? { own: value.own } : { hostPid: value.host_pid };
-  return { shell: value.shell, id: value.id, next: value.next, ...way, at: value.at };
+  return { shell: value.shell, id: value.id, next: value.next, ...way, ...(value.last === true ? { last: true } : {}), at: value.at };
 }
 
 const isFollow = (value) => isObject(value) && isPid(value.shell) && Number.isFinite(value.at);

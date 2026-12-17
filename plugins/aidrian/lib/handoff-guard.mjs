@@ -229,6 +229,8 @@ const opaqueRuns = (texts, actions) => [/\bhandoff\b/iu, new RegExp(String.raw`\
 // says: a command word or action it cannot read counts, unless a later plain word is `check` or `snapshot`. In a text
 // the lexer cannot read, such as a script a shell runs, `handoff` and the action count only as whole words: a word that
 // joins them by a hyphen, a dot, or a slash, as the test file name `handoff-continue-hooks` does, is one argument.
+// Read as aidrian, the action is the word the command parses as one (handoffAction), so `aidrian handoff check --prior
+// end new.md` runs `check`, whatever its file is named.
 const runsGate = (actions) => ({ invocation, unread }) => {
   const names = actions.join('|');
   if (unread !== undefined && new RegExp(String.raw`(?<![\w./-])handoff(?![\w./-])[^\n;|&]*(?<![\w./-])(?:${names})(?![\w./-])`, 'u').test(unread)) return true;
@@ -241,9 +243,26 @@ const runsGate = (actions) => ({ invocation, unread }) => {
   if (!first) return false;
   if (first.dynamic) return !rest.some((token) => !token.dynamic && ['check', 'snapshot'].includes(token.text));
   if (first.text !== 'handoff') return false;
-  const action = rest.find((token) => !token.text.startsWith('-'));
-  return action?.dynamic === true || rest.some((token) => actions.includes(token.text));
+  const action = handoffAction(rest);
+  return action === null || actions.includes(action);
 };
+
+// The options of `aidrian handoff` that take the next word as their value (lib/handoff-brief.mjs).
+const HANDOFF_VALUES = new Set(['--prior', '--route']);
+
+// The action the words after `aidrian handoff` give, as its parseArgs reads them: the first word that is no option and
+// no option's value, or the word after `--`; '' when none is; null when a word before it is built by an expansion, so it
+// cannot be read.
+function handoffAction(words) {
+  for (let at = 0; at < words.length; at += 1) {
+    const token = words[at];
+    if (token.dynamic) return null;
+    if (token.text === '--') return words[at + 1]?.dynamic ? null : words[at + 1]?.text ?? '';
+    if (HANDOFF_VALUES.has(token.text)) at += 1;
+    else if (!token.text.startsWith('-')) return token.text;
+  }
+  return '';
+}
 
 // Every `aidrian project` subcommand, today's and those a later step adds (lib/project-run-guard.mjs).
 export const PROJECT_SUBCOMMANDS = Object.freeze(['init', 'next', 'start', 'wait', 'result', 'handoff', 'resume', 'summary', 'report', 'recorded', 'preflight', 'stop-action', 'end', 'confine', 'decision']);

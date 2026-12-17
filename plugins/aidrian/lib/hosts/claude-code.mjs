@@ -119,6 +119,33 @@ const humanPrompt = (entry) => entry !== null && typeof entry === 'object' && en
 // (lib/terminal-replace.mjs typedSince).
 const entryTime = (entry) => (typeof entry?.timestamp === 'string' ? Date.parse(entry.timestamp) : Number.NaN);
 
+// The shell commands the main session ran, from `entries` of its own transcript, in order: [{ command, ok, output, at }]
+// for each Bash call of an assistant entry with `isSidechain: false` whose result a user entry with `isSidechain: false`
+// holds, `ok` that result is no error, `output` its text, and `at` the result entry's time (entryTime). A subagent's call
+// is marked `isSidechain: true` or kept in its own transcript, so it is never one (lib/terminal-replace.mjs ranLastHop).
+function shellRuns(entries) {
+  const calls = new Map();
+  const runs = [];
+  const main = (entry, type) => entry !== null && typeof entry === 'object' && entry.type === type && entry.isSidechain === false && Array.isArray(entry.message?.content);
+  for (const entry of entries) {
+    if (main(entry, 'assistant')) {
+      for (const block of entry.message.content) {
+        if (block?.type === 'tool_use' && block.name === 'Bash' && typeof block.id === 'string' && typeof block.input?.command === 'string') calls.set(block.id, block.input.command);
+      }
+    }
+    if (!main(entry, 'user')) continue;
+    for (const block of entry.message.content) {
+      const command = block?.type === 'tool_result' ? calls.get(block.tool_use_id) : undefined;
+      if (command === undefined) continue;
+      calls.delete(block.tool_use_id);
+      const output = typeof block.content === 'string' ? block.content
+        : Array.isArray(block.content) ? block.content.map((each) => (typeof each?.text === 'string' ? each.text : '')).join('\n') : '';
+      runs.push({ command, ok: block.is_error !== true, output, at: entryTime(entry) });
+    }
+  }
+  return runs;
+}
+
 // The real path of `file` when it is the transcript of `session` the host keeps where an unattended session cannot
 // write: `<session>.jsonl` in a folder of `.claude/projects` under the account's home folder, the one the write guard
 // protects (lib/unattended-write.mjs, userInfo), reached through no link. Null otherwise: a transcript under another
@@ -264,6 +291,7 @@ export default {
   humanAnswer,
   humanPrompt,
   entryTime,
+  shellRuns,
   ownTranscript,
   // The account home's, and the folder continuedIn reads, from the environment alone, as the command reads it
   // (claude-code-continuation.mjs transcriptRoot): a host whose HOME is not the account's home reads there.

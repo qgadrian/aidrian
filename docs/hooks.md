@@ -1519,7 +1519,10 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
 - With or without gates, a subagent may not run `aidrian handoff continue`, the [handoff gate](handoff.md#the-gate),
   which arms a continuation of the main session, nor `aidrian handoff end`, which
   [ends the main session](handoff.md#ending-the-last-hop) once its turn ends: its shell carries the main session's id,
-  so the command cannot tell it from the main session. The rest of this item reads `end` as it reads `continue`. It reads the command wherever it runs in the line, as the [decision answer rule](#bash-rules) does,
+  so the command cannot tell it from the main session. The rest of this item reads `end` as it reads `continue`.
+  Read as aidrian, the action is the word `aidrian handoff` parses as one, past `--prior` and `--route` and their
+  values, so `aidrian handoff check --prior end new.md` runs `check` and passes, here and in the variable item above.
+  It reads the command wherever it runs in the line, as the [decision answer rule](#bash-rules) does,
   and refuses a command word built from a variable or a substitution, as in `$AIDRIAN handoff continue x.md`,
   when its later plain words read `handoff`, then `continue`. A shell that runs a script it cannot read, as in
   `bash run.sh handoff continue x.md`, is refused on those two whole words; a word that joins them with a hyphen, a dot,

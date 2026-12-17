@@ -4,7 +4,7 @@
 // (lib/run-driver.mjs missingRunFolder, lib/project-run-gate.mjs endRun, lib/project-report.mjs runWriter).
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
-import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -54,6 +54,14 @@ test('missingRunFolder finds a run folder that is not there, and the link that d
     rmSync(path.join(state, 'runs'), { recursive: true });
     symlinkSync(path.join(root, 'unmounted', 'runs'), path.join(state, 'runs'));
     assert.deepEqual(missingRunFolder(state, 'here'), { folder: path.join(state, 'runs', 'here'), target: path.join(root, 'unmounted', 'runs'), link: path.join(state, 'runs') });
+    // The link dangles when it is read, and its target mounts before the walk reads the link again: not missing.
+    const mounting = (at) => {
+      const target = readlinkSync(at);
+      mkdirSync(path.join(root, 'unmounted', 'runs', 'here'), { recursive: true });
+      return target;
+    };
+    assert.equal(missingRunFolder(state, 'here', { readlink: mounting }), null, 'a link whose target mounts while it is read');
+    rmSync(path.join(root, 'unmounted'), { recursive: true });
     for (const code of ['EACCES', 'EIO', 'ENOTDIR', 'ELOOP']) assert.equal(missingRunFolder(state, 'here', { stat: failing(code) }), null, code);
     // The first read finds the folder absent, and a later read of the walk fails another way: not a missing folder.
     const then = (code) => {
@@ -304,6 +312,50 @@ test('end releases the copy of the driver mark it checked, and a later copy only
   assert.match(back.err.join('\n'), /was not released: the run's folder of the driver mark \S+ is there again/u);
   assert.equal(read(effective).released, undefined);
   assert.equal(read(later).released, undefined);
+});
+
+test('end never overwrites a driver mark refreshed while the release asks for the run\'s folder again', (t) => {
+  const fx = runFixture(t, { config: { tracker: { provider: 'linear' } } });
+  const env = { ...fx.as(LOOSE), XDG_STATE_HOME: path.join(fx.root, 'xdg') };
+  const effective = markFolder(env);
+  const later = markFolder(fx.env);
+  const name = `driver.${LOOSE}.json`;
+  const mark = { role: 'driver', run: 'gone', root: fx.dir, state: fx.state, at: 1 };
+  // The session drives another run by now: a later command refreshed its mark.
+  const refreshed = { ...mark, run: 'next', at: 2 };
+  const put = (folder, value) => {
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
+    writeFileSync(path.join(folder, name), `${JSON.stringify(value)}\n`, { mode: 0o600 });
+  };
+  const read = (folder) => JSON.parse(readFileSync(path.join(folder, name), 'utf8'));
+  const runFolder = path.join(fx.state, 'runs', 'gone');
+  // A stat of the run's folder that finds it missing each time, and on its read number `at` refreshes the mark in `folder`:
+  // read 1 is the end's own check, read 2 the release's probe for the checked copy, read 3 its probe for the later copy.
+  const refreshOn = (at, folder) => {
+    let reads = 0;
+    return (file) => {
+      if (file !== runFolder) return statSync(file);
+      reads += 1;
+      if (reads === at) put(folder, refreshed);
+      throw enoent();
+    };
+  };
+
+  put(effective, mark);
+  put(later, mark);
+  const checked = fx.cmd(['end', 'gone'], { session: LOOSE, env, probe: { stat: refreshOn(2, effective) } });
+  assert.equal(checked.exitCode, 1, checked.out.join('\n'));
+  assert.match(checked.err.join('\n'), /was not released: the driver mark \S+ is no longer the copy that was checked/u);
+  assert.deepEqual(read(effective), refreshed, 'the refreshed mark is intact');
+  assert.equal(read(later).released, undefined, 'no copy is released once the checked one changed');
+
+  put(effective, mark);
+  put(later, mark);
+  const other = fx.cmd(['end', 'gone'], { session: LOOSE, env, probe: { stat: refreshOn(3, later) } });
+  assert.equal(other.exitCode, 0, other.err.join('\n'));
+  assert.equal(read(effective).released?.why.includes('gone'), true, 'the checked copy is released');
+  assert.deepEqual(read(later), refreshed, 'the later copy, refreshed during its probe, is intact');
+  assert.deepEqual(readdirSync(effective).concat(readdirSync(later)).filter((each) => each.endsWith('.tmp')), [], 'no file is left aside');
 });
 
 test('end releases a marked run whose folder does not exist even when the checkout\'s config does not load', (t) => {

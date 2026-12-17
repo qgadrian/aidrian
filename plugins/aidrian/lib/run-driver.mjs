@@ -103,7 +103,8 @@ export function runDriver(session, { env = process.env, home } = {}) {
 // a volume that is not mounted, or null when no link dangles. Null when the folder exists, or when any read fails another
 // way than ENOENT, such as EACCES or EIO, the reads of the walk for the dangling link too: a folder that cannot be read
 // is not a missing one, nor is one whose path changes while it is read: a walk that finds every part there, the folder
-// itself too, as once a volume mounts again between the first read and the walk, finds it there. `probe`, { stat, lstat,
+// itself too, as once a volume mounts again between the first read and the walk, finds it there, and a dangling link
+// that resolves once its target is read is no dangling link. `probe`, { stat, lstat,
 // readlink }, is a test's stand-in for those reads.
 export function missingRunFolder(state, run, probe = {}) {
   if (typeof state !== 'string' || !path.isAbsolute(state) || typeof run !== 'string' || !RUN_TAG.test(run)) return null;
@@ -136,11 +137,21 @@ export function missingRunFolder(state, run, probe = {}) {
     } catch (error) {
       if (error?.code !== 'ENOENT') return null;
     }
+    let target;
     try {
-      return { folder, target: path.resolve(path.dirname(at), readlink(at)), link: at };
+      target = path.resolve(path.dirname(at), readlink(at));
     } catch {
       return null;
     }
+    // A link reads the same whether its target is there or not: once it resolves after its read, as a volume that mounts
+    // meanwhile, the folder is not missing.
+    try {
+      stat(at);
+      return null;
+    } catch (error) {
+      if (error?.code !== 'ENOENT') return null;
+    }
+    return { folder, target, link: at };
   }
   // Every part was there, the folder too: it appeared after the first read, and is not missing.
   return gone ? { folder, target: null, link: null } : null;

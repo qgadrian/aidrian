@@ -70,6 +70,9 @@ number it names. When a person typed the resume, the next brief carries `Chain: 
 4. **Continue at Next steps, step 1.** Keep the Decisions locked, read the Key paths before you edit them,
    and read the Open risks and questions before the step each bears on.
    A brief without Still running or Open risks and questions has nothing of either to take.
+5. **End the last hop.** In a background continuation whose work ends with its final report and no new handoff,
+   run `aidrian handoff end` as the turn's last command: the session stops once the turn ends, with its servers,
+   and the host keeps its conversation. On `end: stays`, its `reason:` line says why the session stays open.
 
 ## Rules
 

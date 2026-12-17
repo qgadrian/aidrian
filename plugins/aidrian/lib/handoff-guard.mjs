@@ -191,7 +191,8 @@ export function stateFolders(project, config, { home, lazy = false, base = baseR
   return lazy ? each() : withGitFacts(() => [...each()]);
 }
 
-// Why the subagent's Bash call in `input` may not run because it runs `aidrian handoff continue`, or null:
+// Why the subagent's Bash call in `input` may not run because it runs `aidrian handoff continue` or `aidrian handoff end`
+// (MAIN_ACTIONS), or null:
 // { match, reason }. The gate cannot tell a subagent by itself, since a subagent's shell carries the main session's id.
 // It reads the command as lib/rules/decisions-set.mjs does, wherever it runs, refuses a shell fed text it cannot read
 // as commands when that text names the action, and refuses a command word it cannot read, as in `aidrian $CMD x.md`,
@@ -208,10 +209,18 @@ export function handoffContinueDenial(input, { names: { human } }) {
   const command = opaque ?? (bashCall(input) ? input.tool_input?.command : null);
   if (typeof command !== 'string') return null;
   const texts = opaque === null ? [] : opaqueTexts(opaque);
-  if (opaque !== null ? !opaqueRuns(texts, ['continue']) : !walkCommands(command, null).some(runsGate(['continue']))) return null;
-  const why = 'it runs `aidrian handoff continue`, which arms a continuation of the main session, and only the main session may run it';
-  return { match: 'runs aidrian handoff continue', reason: projectRuleReason(input, why, human, 'that the brief is checked; the main session runs the gate') };
+  const ran = MAIN_ACTIONS.find((action) => (opaque !== null ? opaqueRuns(texts, [action]) : walkCommands(command, null).some(runsGate([action]))));
+  if (!ran) return null;
+  const why = ran === 'end'
+    ? 'it runs `aidrian handoff end`, which ends the main session once its turn ends, and only the main session may run it'
+    : 'it runs `aidrian handoff continue`, which arms a continuation of the main session, and only the main session may run it';
+  return { match: `runs aidrian handoff ${ran}`, reason: projectRuleReason(input, why, human, 'that the brief is checked; the main session runs the gate') };
 }
+
+// The `aidrian handoff` actions only the main session runs: each acts on the session whose id the shell carries.
+const MAIN_ACTIONS = Object.freeze(['continue', 'end']);
+// The actions that read the session, its store, and its host from the environment, which no command line may move.
+const GATE_ACTIONS = Object.freeze(['continue', 'route', 'end']);
 
 // Whether the texts of a command no lexer reads hold `handoff` and one of `actions`, in any case and order.
 const opaqueRuns = (texts, actions) => [/\bhandoff\b/iu, new RegExp(String.raw`\b(?:${actions.join('|')})\b`, 'iu')].every((word) => texts.some((text) => word.test(text)));
@@ -262,7 +271,7 @@ const runsProject = ({ invocation, unread }) => {
 const OPAQUE_SETS = /\$env:|(?<![\w$.-])[A-Za-z_]\w*\s*=|\b(?:set|setx|export|unset|env|remove-item\s+env:)\b/iu;
 const GATE_ENV = Object.freeze([...new Set(['XDG_STATE_HOME', 'HOME', 'PATH', 'GH_CONFIG_DIR', ...GIT_VARS, ...IDENTITY_VARS, ...DETECT_VARS])]);
 
-// Why the call in `input` may not run because it runs `aidrian handoff continue`, `aidrian handoff route`, or any
+// Why the call in `input` may not run because it runs `aidrian handoff continue`, `route`, or `end` (GATE_ACTIONS), or any
 // `aidrian project` subcommand, with any variable set, exported, or unset by the command line itself, or null:
 // { match, reason }. A project run's commands read the session id from the environment, as the gate does, and the run's
 // driver and issue sessions are known by it (lib/project-run-guard.mjs). GATE_ENV names the ones that
@@ -283,12 +292,12 @@ export function handoffEnvDenial(input, { names: { human } }, { unattended = () 
   if (opaque !== null) {
     const texts = opaqueTexts(opaque);
     const project = texts.some((text) => PROJECT_WORD.test(text) && PROJECT_SUB.test(text));
-    if (!opaqueRuns(texts, ['continue', 'route']) && !project) return null;
+    if (!opaqueRuns(texts, GATE_ACTIONS) && !project) return null;
     named = GATE_ENV.find((name) => texts.some((text) => new RegExp(String.raw`(?<![\w])${name}(?![\w])`, 'iu').test(text)))
       ?? (texts.some((text) => OPAQUE_SETS.test(text)) ? 'a variable' : null);
   } else {
     const commands = walkCommands(command, null);
-    if (!commands.some(runsGate(['continue', 'route'])) && !commands.some(runsProject)) return null;
+    if (!commands.some(runsGate(GATE_ACTIONS)) && !commands.some(runsProject)) return null;
     // Any variable: the gate runs only with the environment the host gave the session. GATE_ENV names the one it moves.
     const changed = commands.flatMap(({ invocation }) => changedVariables(invocation));
     named = GATE_ENV.find((name) => commands.some(({ invocation }) => changesVariable(invocation, name)))

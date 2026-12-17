@@ -732,6 +732,37 @@ export function ownerLines(store, host, id, { now = Date.now() } = {}) {
 
 const refuseOwner = (reason) => ({ exitCode: 1, out: [], err: [`aidrian handoff owner: ${reason}`] });
 
+// `aidrian handoff end`: the last hop of a background chain, whose work ended with its final report and no successor,
+// asks to end itself once this turn ends (docs/handoff.md#ending-the-last-hop). It notes the request the gate notes
+// for a hop that started its successor (noteEnding, with its own id and no shell), and the Stop hook ends it the same
+// way, through the host's own stop command (lib/terminal-replace.mjs endAfterTurn). It notes one only for a session the
+// background route started, by its chain floor, that no Human attends (unattendedHere) and whose host does not say a
+// Human attends it, that is no project run's issue session, and that started no successor, whose gate decided already:
+// every other session gets `end: stays` and the reason, exit 0, and nothing is written. The agent gates hook refuses it
+// to a subagent, whose shell carries the main session's id (lib/handoff-guard.mjs handoffContinueDenial). `home` as
+// continueBrief.
+export function endOwnSession({ env = process.env, cwd = process.cwd(), now = Date.now(), home } = {}) {
+  const project = projectAt(cwd);
+  const config = commandConfig(project, { exitCode: 2 });
+  const stays = (why) => ({ exitCode: 0, out: ['end: stays', `reason: ${why}`], err: [] });
+  const { session } = sessionIdentity(env);
+  if (typeof session !== 'string' || !SESSION_ID.test(session)) return stays('this host tells the command no session id');
+  const host = detectHost({ env });
+  const replace = replacer(host);
+  if (typeof replace?.endOwn !== 'function') return stays(CANNOT_END);
+  if (safely(() => replace.attended(env)) !== false) return stays('the host says a Human attends this session');
+  const store = projectStore(project, config, env);
+  if (store.refused) return stays(store.refused);
+  if (confinedIssue(markRead(session, { env, home, now }))) return stays('this is the session of a project run\'s issue, which the run itself ends');
+  if (safely(() => startedInBackground(store, session, { now })) !== true) return stays('the handoff route did not start this session in the background');
+  if (!unattendedHere(session, { store, env, home, now })) return stays('a Human typed into this session since the handoff route started it');
+  if (safely(() => readStarted(store, session, { now })) !== null) return stays('this session started the next one, and its handoff gate already decided how it ends');
+  if (safely(() => noteEnding(store, session, { own: session, shell: null, id: session }, { now })) === null) {
+    return { exitCode: 1, out: [], err: ['aidrian handoff end: the continuation store could not record the request to end'] };
+  }
+  return { exitCode: 0, out: ['end: once this turn ends', 'say: This session ends once this turn ends, through the host\'s own stop command, so its tools and servers stop with it.'], err: [] };
+}
+
 // SessionEnd by a clear: the ending session's armed `clear` marker becomes ready for the session the clear starts.
 export const promoteCleared = (store, host, session) => promote(store, session, { hostPid: hookHostPid(host) });
 

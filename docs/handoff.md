@@ -998,6 +998,38 @@ Limits:
   `claude attach <id>` typed in the shell is the way that follows every hop
   ([provider page](providers/claude-code.md#replacing-the-terminal)).
 
+### Ending the last hop
+
+A hop that hands off ends itself through [Replacing the terminal](#replacing-the-terminal). The last hop of a chain
+hands off to no one: its work ends with its final report. Without a step of its own it stayed open on the host, idle,
+with its language server and MCP servers, and its SessionEnd hooks did not run until a person stopped it.
+So the `session-continue` skill's last step, in a background continuation whose work ends with no new handoff, runs:
+
+```sh
+aidrian handoff end
+```
+
+It notes the same request to end that the gate notes for a hop that started its successor, naming this session's own
+id and no shell, and the [Stop hook](#replacing-the-terminal) ends the session once the turn ends, through the host's
+own stop command (`replaceTerminal.endOwn`), which stops nothing the host does not list as that very session. The host
+keeps its conversation: on Claude Code `claude stop <id>` stops it, and `claude attach <id>` opens it again.
+It prints `end: once this turn ends` and a `say:` line, exit 0. It notes nothing, and prints `end: stays` and a
+`reason:` line, exit 0, for a session that:
+
+- has no session id the host tells the command;
+- runs on a host that cannot end a session from inside it, as Codex and OpenCode, where a background session exits
+  once its turn ends or none is started ([Idle sessions](#idle-sessions));
+- a Human attends, as the host tells it;
+- is a [project run](#a-project-run)'s issue session, which the run itself ends;
+- the background route did not start, by its chain floor;
+- a Human typed into since that start, as its unattended mark and chain floor tell;
+- started the next hop, whose gate already decided how it ends.
+
+A request the store cannot record exits 1. A subagent may not run it, and neither a subagent nor a session no Human
+attends may run it with a variable the command line sets, since a session id it chooses would end another session
+([agent gates](hooks.md#agent-gates)). A request it notes acts
+as the gate's does: a Human prompt after it drops it, and it holds 24 hours.
+
 ### Idle sessions
 
 `aidrian sessions idle [--json]` lists the background sessions the harness started that a host still holds while
@@ -1480,3 +1512,5 @@ A project that adopts the group sets `requires.aidrian` to the release that ship
   says to read: on the background route the kept copy of the checked bytes. On the background route, what that message
   reserves for the Human still waits for the Human, whatever the brief asks.
   The next brief for the work carries the [chain](#the-chain) the start context names, or 0 after a typed resume.
+  In a background continuation whose work ends with its final report and no new handoff, its last step runs
+  `aidrian handoff end` ([Ending the last hop](#ending-the-last-hop)).

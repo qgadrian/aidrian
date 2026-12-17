@@ -1116,7 +1116,8 @@ folder and a trivial prompt:
   session's process shows as `claude bg-spare` under `claude bg-pty-host`, so it never passes the check.
 
 A background session the gate started ends itself with `replaceTerminal.endOwn` (`stopOwnBackground` in
-`lib/hosts/claude-code-background.mjs`) once its own handoff started the next one, whether or not a terminal follows it,
+`lib/hosts/claude-code-background.mjs`) once its own handoff started the next one, or once `aidrian handoff end` asked
+it to as the last hop ([handoff.md](../handoff.md#ending-the-last-hop)), whether or not a terminal follows it,
 and whether or not the Human typed into it since: the Stop hook asks that `CLAUDE_CODE_SESSION_ATTENDED` is not `1`
 and that the session's unattended mark or its chain floor of the background route holds it. Its request holds 24
 hours, so a turn that waited on a question still ends it. Claude Code runs no Stop hook for a turn the Human

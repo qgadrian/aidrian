@@ -1,6 +1,6 @@
 // The last hop's end (docs/handoff.md#ending-the-last-hop), checks kept apart from test/handoff-end.test.mjs: the
 // program word as written, a request claim the disk refuses, a claim it cannot put back, a Human prompt during the
-// helper's wait, a transcript row the host is still writing, a successor that publishes after the helper's last check,
+// helper's wait, a transcript row the host is still writing, a start under way at the helper's last check or after it,
 // and the command run from any folder. Every case runs in process: no host command runs.
 
 import '../scripts/test-state.mjs';
@@ -11,11 +11,12 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
-import { endOwnSession, followStop, lastHopFinal, projectStore } from '../plugins/aidrian/lib/handoff-continue.mjs';
-import { noteEnding, noteFrom, noteLastEnding, openStore, readFollow, takeEnding } from '../plugins/aidrian/lib/handoff-markers.mjs';
+import { endOwnSession, lastHopFinal, projectStore } from '../plugins/aidrian/lib/handoff-continue.mjs';
+import { claimStart, dropClaim, keepClaim, noteFrom, noteLastEnding, openStore, takeEnding } from '../plugins/aidrian/lib/handoff-markers.mjs';
 import { HOSTS } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { findProject } from '../plugins/aidrian/lib/project.mjs';
-import { END_LINE, END_SAY, lastHopCheck, ranLastHop, terminalFolder } from '../plugins/aidrian/lib/terminal-replace.mjs';
+import { startHeld } from '../plugins/aidrian/lib/session-start-gate.mjs';
+import { END_LINE, END_SAY, lastHopCheck, ranLastHop } from '../plugins/aidrian/lib/terminal-replace.mjs';
 import { markUnattended } from '../plugins/aidrian/lib/unattended-mark.mjs';
 import { TEST_HOME } from './fixtures/test-home.mjs';
 
@@ -168,21 +169,35 @@ test('a transcript whose last row the host is still writing stops nothing, and p
   assert.equal(ranLastHop(reader, at, token), false, 'a row cut short after it: it proves nothing');
 });
 
-test('a successor that publishes after the helper\'s last check switches the terminal itself', (t) => {
-  const SUCCESSOR = 'bb0a9173-0000-4000-8000-000000000002';
-  const shell = process.pid;
+test('a start under way at the helper\'s last check stops nothing, and a start that would begin after it starts nothing', (t) => {
   const hop = lastHop(t);
-  const record = path.join(terminalFolder(hop.env), String(shell));
-  // No stop under way: the gate leaves the terminal to the Stop hook, as before.
-  assert.equal(followStop({ store: hop.store, session: SESSION, shell, id: SUCCESSOR, next: SUCCESSOR, env: hop.env }), false);
-  assert.equal(existsSync(record), false);
-  // The helper's last check finds no successor, so it stops the session...
-  assert.equal(lastHopFinal({ root: hop.project.root, host: claudeCode, session: SESSION, token: 'a'.repeat(32), at: Date.now(), env: hop.env, home: TEST_HOME }), true);
-  // ...and the successor's gate publishes its request in the moment before the host's stop, which no Stop hook takes.
-  assert.ok(noteEnding(hop.store, SESSION, { own: SESSION, shell, id: SUCCESSOR, next: SUCCESSOR }));
-  assert.equal(followStop({ store: hop.store, session: SESSION, shell, id: SUCCESSOR, next: SUCCESSOR, env: hop.env }), true);
-  assert.match(readFileSync(record, 'utf8'), new RegExp(`^${SUCCESSOR} \\d+\\n$`, 'u'), 'the shell opens the successor once the stop ends this session');
-  assert.equal(readFollow(hop.store, SUCCESSOR)?.shell, shell, 'and its terminal follows the successor');
-  // A request with no shell has no terminal to switch.
-  assert.equal(followStop({ store: hop.store, session: SESSION, shell: null, id: SUCCESSOR, next: SUCCESSOR, env: hop.env }), false);
+  const final = () => lastHopFinal({ root: hop.project.root, host: claudeCode, session: SESSION, token: 'a'.repeat(32), at: Date.now(), env: hop.env, home: TEST_HOME });
+  const note = path.join(hop.store.dir, `stopping-${SESSION}.json`);
+  // A gate of this session claimed its start before the helper's check, so its successor may publish after it.
+  assert.deepEqual(claimStart(hop.store, SESSION), { claimed: true });
+  assert.ok(keepClaim(hop.store, SESSION, { starting: true }));
+  assert.equal(final(), false, 'a start under way: it stops nothing');
+  assert.equal(existsSync(note), false, 'and it takes its note back, so that start goes on');
+  assert.deepEqual(endOwnSession({ env: hop.env, cwd: hop.dir, home: TEST_HOME }).out[0], 'end: stays', 'nor does the command note a request meanwhile');
+  // A claim kept after a start whose outcome is unknown: no gate of it writes anything more, so it stops.
+  assert.ok(keepClaim(hop.store, SESSION));
+  assert.equal(final(), true, 'a kept claim: it stops');
+  assert.equal(existsSync(note), true, 'the stop is under way');
+  dropClaim(hop.store, SESSION);
+  // A gate whose start begins after that check reads the note once it claimed, and starts nothing.
+  const starts = [];
+  const brief = path.join(hop.dir, '2026-12-17-widget.md');
+  const held = startHeld({
+    session: SESSION, store: hop.store, root: hop.dir, env: hop.env, now: Date.now(), stop: () => true, ended: () => true,
+    floor: { slug: 'widget', chain: 3, brief, route: 'background' },
+    record: { sha256: 'b'.repeat(64), slug: 'widget', brief, chain: 3 },
+    launch: (hold) => {
+      if (!hold({ cwd: hop.dir, known: [] })) return { problem: 'the hold refused' };
+      starts.push('started');
+      return { id: 'bb0a9173', session: 'bb0a9173-0000-4000-8000-000000000002', name: null, cwd: hop.dir, mode: 'auto' };
+    },
+  });
+  assert.deepEqual(held, { outcome: 'refused', stopping: true });
+  assert.deepEqual(starts, [], 'the host started nothing');
+  assert.equal(existsSync(path.join(hop.store.dir, `claim-${SESSION}.json`)), false, 'and the claim is gone');
 });

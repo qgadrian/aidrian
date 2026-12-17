@@ -242,20 +242,22 @@ function ownSession({ replace, request, session, unattended, background, typed, 
 
 // Whether the Human typed into a session after `at`, as `prompts` (hosts/index.mjs humanPrompts) reads the session's own
 // transcript, each entry's time by its `timeOf`: true when a Human prompt in its tail is dated after `at`, or carries no
-// date it can read; false when none is and the tail reaches back to `at`; null when it cannot tell: no reader, no time,
-// a transcript it cannot read or that moved meanwhile, a tail with a row that is no JSON object, as a last row the host
-// is still writing, which may be the prompt, or a tail that starts after `at`, which may have cut a prompt off.
+// date it can read, even beside a damaged row; false when none is and the tail reaches back to `at`; null when it cannot
+// tell: no reader, no time, a transcript it cannot read or that moved meanwhile, a tail with a row that is no JSON
+// object, as a last row the host is still writing, which may be the prompt, or a tail that starts after `at`, which may
+// have cut a prompt off.
 export function typedSince(prompts, at) {
   if (!prompts || !Number.isFinite(at)) return null;
   let tail;
   try {
     tail = transcriptTail(prompts.file);
-    if (!tail || tail.damaged || prompts.still() !== true) return null;
+    if (!tail || prompts.still() !== true) return null;
   } catch {
     return null;
   }
   // `timeOf` answers NaN for an entry it cannot date, which counts as after `at` and never as at or before it.
   if (tail.entries.some((entry) => prompts.isHuman(entry) && !(prompts.timeOf(entry) <= at))) return true;
+  if (tail.damaged) return null;
   if (!tail.cut || tail.entries.some((entry) => prompts.timeOf(entry) <= at)) return false;
   return null;
 }
@@ -372,12 +374,13 @@ export async function endHost({ host, pid, shell, own, session, delay, final, en
 // request with this very token is its own and is spent. Any other request it never consumes: a last hop's of a later
 // turn, whose own Stop hook ends the session, or one that names a host process or another session, stays where it
 // was, as does one it cannot read, and it stops nothing. With none, `startedNext()` says whether this session started
-// a successor, or cannot tell, whose gate decides how it ends: then it stops nothing.
+// a successor or is starting a session, or cannot tell, whose gate decides how it ends: then it stops nothing.
 // First, `typed()` reads the session's own transcript again, as typedSince: a Human prompt since the request, which
 // starts a turn the stop would cut, or a transcript it cannot read, stops nothing and takes nothing. Then, before it
 // takes anything, `stopping()` notes that the stop is under way (handoff-markers.mjs noteStopping), and a note it cannot
-// write stops nothing: a successor's gate that publishes after this check reads that note once it published, and
-// switches the terminal itself (lib/handoff-continue.mjs followStop), so no successor loses its terminal to the stop.
+// write stops nothing. A gate claims its start before the host starts anything, and reads that note after its claim
+// (lib/session-start-gate.mjs): one whose claim this check missed reads the note and starts nothing, so no successor
+// publishes after this check.
 export function lastHopCheck({ host, session, token, take, startedNext, typed = () => null, stopping = () => true, follow = () => null, env = process.env, now = Date.now(), run }) {
   const replace = replacer(host);
   if (!replace || typeof token !== 'string' || !END_TOKEN.test(token) || typed() !== false || stopping() !== true) return false;

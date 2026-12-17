@@ -12,7 +12,8 @@
 //                              `readAsked` reads it: it never decides whether the record holds
 // A project run's start (lib/project-run-gate.mjs) starts a session from no brief: its floor's `brief` is null, and its
 // start record has `sha256` and `brief` null and `project`, { run, issue, attempt }, in their place.
-//   claim-<session>.json       { at, kept }       a gate run's claim on starting a session for it (claimStart)
+//   claim-<session>.json       { at, kept, starting }   a gate run's claim on starting a session for it (claimStart),
+//                              written before the host starts anything and removed once the start record is there
 //   continued-<sha256>.md      the bytes of a brief that passed, as the background session it started reads them
 //   ending-<session>.json      { shell, id, next, host_pid | own, at }   a session that ends itself once its turn ends,
 //                              so the terminal of the shell `shell` opens the background session `id`, whose full id is
@@ -20,6 +21,8 @@
 //                              whose `shell` is null when no terminal follows it: it then only stops, once `id` started
 //   follow-<session>.json      { shell, at }   a background session the terminal of the shell `shell` follows, written
 //                              when the session before it ended itself (lib/terminal-replace.mjs)
+//   stopping-<session>.json    { at }   the last hop's helper is about to stop the session (noteStopping), so no gate
+//                              of that session starts a session meanwhile (lib/session-start-gate.mjs)
 //   worktree-<session>.<hash>.json  { session, worktree, at }   a task worktree `aidrian worktree new` made in that
 //                              session (lib/worktree.mjs), one file each, named by the first 12 hex digits of the
 //                              sha256 of its path; a session no Human attends writes it as its own (lib/unattended-write.mjs)
@@ -841,14 +844,14 @@ function putBack(store, claim, name, link) {
   }
 }
 
-// How long the last hop's stop counts as under way once its helper noted it (noteStopping): as long as the shell's
-// record a gate writes then holds (lib/terminal-replace.mjs NEXT_WINDOW), since a later one is spent by then.
+// How long the last hop's stop counts as under way once its helper noted it (noteStopping): longer than the host's
+// listing and stop command take, each held to its own timeout, so the session is gone before the note lapses.
 export const STOPPING_WINDOW = 60 * 1000;
 const isStopping = (value) => isObject(value) && Number.isFinite(value.at);
 
-// Records that the helper of the last hop `session` checked last for a successor and is about to stop the session
-// (lib/terminal-replace.mjs lastHopCheck), before that check reads the store, so a successor's gate that publishes
-// after the check reads it (stoppingNow) and switches the terminal itself (docs/handoff.md#ending-the-last-hop).
+// Records that the helper of the last hop `session` is about to stop the session (lib/terminal-replace.mjs
+// lastHopCheck), before that check reads the store for a successor or a start under way, so a gate of that session
+// whose start would begin after the check reads it (stoppingNow) and starts nothing (lib/session-start-gate.mjs).
 // Returns the file, or null when the store is refused or the disk refuses the write.
 export function noteStopping(store, session, { now = Date.now() } = {}) {
   try {
@@ -858,12 +861,24 @@ export function noteStopping(store, session, { now = Date.now() } = {}) {
   }
 }
 
+// Removes the note of `session` (noteStopping), once its helper stops nothing after all. Never throws.
+export function dropStopping(store, session) {
+  try {
+    remove(store, sessionFile('stopping', session));
+  } catch {
+    // It lapses with STOPPING_WINDOW.
+  }
+}
+
 // Whether the helper of the last hop `session` noted within STOPPING_WINDOW that it stops the session (noteStopping),
-// or a record there cannot be read, which may be one: a gate that published its request after the helper's last check
-// then writes the shell's record itself. Never throws.
+// or a record there cannot be read, which may be one. Never throws: a store it cannot read counts as one.
 export function stoppingNow(store, session, { now = Date.now() } = {}) {
-  const look = lookMarker(store, sessionFile('stopping', session), { now, field: 'at', window: STOPPING_WINDOW, shape: isStopping, skew: ENDING_SKEW });
-  return look.value !== null || look.unread;
+  try {
+    const look = lookMarker(store, sessionFile('stopping', session), { now, field: 'at', window: STOPPING_WINDOW, shape: isStopping, skew: ENDING_SKEW });
+    return look.value !== null || look.unread;
+  } catch {
+    return true;
+  }
 }
 
 const isFollow = (value) => isObject(value) && isPid(value.shell) && Number.isFinite(value.at);

@@ -252,6 +252,10 @@ whatever the config says, and `background` only when the config says `"backgroun
    the gate could neither hold nor stop, the kept claim stays, so no later run starts a second session beside one that
    may still run. A claim whose content no read can check counts as kept once it is more than 5 seconds old. A
    subagent, and a session the background route started, may not remove a claim.
+   With its claim kept, the hold reads whether the session is being stopped as the last hop of its chain
+   ([Ending the last hop](#ending-the-last-hop)): a note of that stop from the last 60 seconds refuses the start, which
+   prints `continue: none` and names the brief to resume by hand. The claim stays from before the host starts anything
+   until the start record is there, so that stop's last check sees a start under way and stops nothing.
    When the host listed the earlier session as done and the new start then made nothing, the handoff goes on by the
    clear route, as with no earlier start.
    A project run's driver is the one exception: when its last start record names a session of its own run's issues,
@@ -1072,20 +1076,22 @@ session. A request that names a host process or another session goes back the sa
 takes anything, the helper reads the session's own transcript again, as the Stop hook trusts it, with the time of the
 request the Stop hook took: a Human prompt typed since, which starts a turn the stop would cut, a transcript it
 cannot read, or one with a row that reads as no JSON object, as a last row the host is still writing, stops nothing.
-When none is there but a start record of a successor is, or one it
-cannot read, that successor's gate decides how the session ends, and it stops nothing; nor does it when it cannot open
-the project or its store. Before it reads the store, the helper notes there, `stopping-<session>.json`, that the stop
-is under way, and a note it cannot write stops nothing. A successor that publishes in the moment between that check
-and the host's stop, which lists the session and stops it, is not left behind: the gate that started it, once it
-noted its request, reads that note, within 60 seconds of it, and when it names a shell whose terminal follows this
-session, writes the shell's record and the `follow-` record itself, as the helper does for a request it reads. So
-whichever reads the store last, the helper's check or the gate, sees the other. The window left is that gate's own
-two writes after it read the note: a stop that ends the session in that moment, before the shell's record is there,
-or stops the gate with it, still leaves the terminal on the stopped session, and the successor runs on, opened by
-`claude attach <id>`. That residual is accepted as low: it lasts two small file writes, after a turn that ended with
-its final report, and it loses the terminal's switch alone, never the work. A gate that reads the note though the
-helper then stops nothing, as after a Human prompt, writes a record that holds 60 seconds and opens the successor only
-if that session's client exits within them; its own Stop hook still ends the session as its request says.
+When none is there, it reads whether this session is starting a session or started a successor, and stops nothing
+when it is or did, or when it cannot tell, since that gate decides how the session ends: first the claim of a start
+under way, `claim-<session>.json` as a run's ([the background route](#the-background-route)), which a gate writes before
+the host starts anything and removes only once its start record is there, then a start record of a successor. A claim
+kept after a start whose outcome is unknown does not count: no gate of it writes anything more. Nor does it stop
+when it cannot open the project or its store.
+Before it reads the store, the helper notes there, `stopping-<session>.json`, that the stop is under way, and a note
+it cannot write stops nothing; it removes the note when it stops nothing after all. A gate of the session reads that
+note once its claim is kept, before the host starts anything, and a note from the last 60 seconds refuses its start.
+So no successor publishes after the last check: a gate that claimed its start before the helper noted the stop is
+seen by that check, which stops nothing, and one that claimed after reads the note and starts nothing. When both
+happen at once, both yield: the session stays open, nothing starts, and the brief stays for a person to resume. A gate
+can run after the turn that started it ended, as a call the host moved to the background, and this order covers it.
+A start record of a project run's issue is no successor, but a project start under way counts as one, since the stop
+would cut it short; its gate's hold reads the note the same way. A note outlives a stop that failed by at most 60
+seconds, and refuses a start in that time alone.
 It prints `end: once this turn ends (<token>)` and a `say:` line, exit 0. It notes nothing, and prints `end: stays` and
 a `reason:` line, exit 0, for a session that:
 
@@ -1099,8 +1105,9 @@ a `reason:` line, exit 0, for a session that:
 - is a [project run](#a-project-run)'s issue session, which the run itself ends;
 - the background route did not start, by its chain floor;
 - a Human typed into since that start, as its unattended mark and chain floor tell;
-- started the next hop, whose gate already decided how it ends, or holds a request to end already, of its gate or
-  one that lapsed: the session ends as that request says, and once a stop has taken it, the command may run again.
+- started the next hop, whose gate already decided how it ends, is starting a session right now, by the claim of its
+  start, or holds a request to end already, of its gate or one that lapsed: the session ends as that request says,
+  and once a stop has taken it, the command may run again.
 
 An issue a project run's driver started is no next hop: a driver that ends its run as the last hop still ends.
 

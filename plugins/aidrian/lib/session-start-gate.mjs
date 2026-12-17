@@ -10,8 +10,10 @@
 //    pending mark (lib/unattended-mark.mjs), so the hooks hold every session the host had not listed, from its first
 //    call, wherever it runs. No pending mark, no start. The checks run at the hold, just before the start, so a start
 //    the adapter refuses earlier says why as it always did.
-//    Once the claim is kept, `intent()`, the caller's write-ahead record of the start, runs before the host starts
-//    anything: one that fails starts nothing.
+//    Once the claim is kept, a stop of `session` as the last hop of its chain under way (handoff-markers.mjs
+//    stoppingNow) refuses the start, and `intent()`, the caller's write-ahead record of the start, runs before the host
+//    starts anything: one that fails starts nothing. The claim, there from before the start until after the start
+//    record, tells that helper a start is under way (docs/handoff.md#ending-the-last-hop).
 // 2. start: `launch(hold, identify)`, the caller's call into its host adapter, which knows the prompt, the name, and
 //    the folder. An adapter that learns the new session's id before it returns, and waits on it further, calls
 //    `identify({ id, session })`, which files steps 3 and 4 at once, so the hooks hold the session by its own mark.
@@ -26,7 +28,7 @@
 // absolute brief path and a sha256, or, for a session started from no brief, a null brief and, in the record, the
 // project run's `project`.
 
-import { claimStart, dropClaim, keepClaim, noteFrom, noteStarted, readStarted } from './handoff-markers.mjs';
+import { claimStart, dropClaim, keepClaim, noteFrom, noteStarted, readStarted, stoppingNow } from './handoff-markers.mjs';
 import { dropPending, markDriver, markPending, markUnattended } from './unattended-mark.mjs';
 
 // What `act` returns, or null when it throws: a store write the disk refuses.
@@ -39,9 +41,10 @@ export function safely(act) {
 }
 
 // Starts a session for `session`, the one that runs the gate, and holds it: one of
-//   { outcome: 'refused', busy, earlier, answer }  the hold refused, and nothing was filed or started: `busy` names a
-//                                    claim it could not take (claimStart), or `earlier` is the live start record of
-//                                    `session` and `answer` what `ended` said of it, false or null;
+//   { outcome: 'refused', busy, earlier, answer, stopping }  the hold refused, and nothing was filed or started:
+//                                    `busy` names a claim it could not take (claimStart), `stopping` is true when a
+//                                    stop of `session` as the last hop is under way, or `earlier` is the live start
+//                                    record of `session` and `answer` what `ended` said of it, false or null;
 //   { outcome: 'started', marker }   held to its floor, marked, and recorded; `marker` is the start record's value;
 //   { outcome: 'none', problem, ended } surely nothing started, and the pending mark is gone; `ended` is true when the
 //                                    hold passed because the host listed the session of a live start record as ended;
@@ -142,10 +145,17 @@ function holdFor({ session, ended, store, root, env, intent }, state) {
     state.cwd = cwd;
     if (state.pending === null) return false;
     // Kept before the start: a gate killed mid-start leaves a claim that holds for a day. No kept claim, no start; and
-    // no write-ahead record, no start.
+    // no write-ahead record, no start. With the claim there, a stop of this session as the last hop of its chain that
+    // is under way (stoppingNow) refuses the start: its helper may have read the store before this claim was there, and
+    // would stop the session beside what this start makes. A helper that notes after this read reads the claim after it
+    // too, and stops nothing (lib/handoff-continue.mjs startedNext), so one of the two always yields.
     if (safely(() => keepClaim(store, session, { now: Date.now(), starting: true })) !== null) {
-      state.intended = typeof intent !== 'function' || safely(() => intent()) === true;
-      if (state.intended) return true;
+      if (stoppingNow(store, session, { now: Date.now() })) {
+        state.refusal = { stopping: true };
+      } else {
+        state.intended = typeof intent !== 'function' || safely(() => intent()) === true;
+        if (state.intended) return true;
+      }
     }
     safely(() => dropPending(state.pending));
     state.pending = null;

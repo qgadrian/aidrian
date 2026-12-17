@@ -2534,6 +2534,8 @@ the session that wrote it was the run's driver, by custody, at that row, and the
 issue, and no longer counts as active, and its driver mark stops holding the driver session
 ([hooks.md](hooks.md#agent-gates)). A run whose issues are all done or parked holds its driver until that row: its
 parked issues may still owe the Human's sign-offs, which come from a separate session the Human attends.
+A run whose folder does not exist at all can record no end row: there `aidrian project end RUN` releases the driver
+mark of the session that runs it, for that run alone, and writes nothing ([hooks.md](hooks.md#agent-gates)).
 Each start is written ahead: a start row with `pending: true` before the host starts anything, then one row that
 settles it, so a gate killed mid-start leaves a row `wait` finds and settles. A start row's `pushUrl` pins the URL the
 attempt's clone pushes to, read before its session starts, and a clone that pushes to more than one URL, as a second
@@ -3122,7 +3124,9 @@ status moved after init, such as an issue a person moved on by hand, or between 
 moved to In Review when an earlier attempt's pull request opened. In a run no Human attends, nobody moves its queued
 issues. A driver mark the ledger does not confirm, as a continuation's
 before its first `wait`, is held, and writes nothing: the background route files the driver's mark for a driver's
-continuation as it starts it. For both, every call on the tracker's server is a write unless
+continuation as it starts it. When the run's folder does not exist at all, as behind a link into a volume that is not
+mounted, the refusal says so and names `aidrian project end RUN`, which releases that session's own driver mark and
+records nothing ([hooks.md](hooks.md#agent-gates)); the session then writes as it would with no driver mark. For both, every call on the tracker's server is a write unless
 its name says it reads, and the tracker's servers include those of `projectRun.mcpServers` whose endpoint an adapter
 names. A server `projectRun.mcpServers` lists that no adapter maps, such as Linear's own server started by `npx`
 under a name of the team's choosing, may be a tracker connection the rule cannot screen: on it, both are refused every

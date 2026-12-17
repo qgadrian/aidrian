@@ -6,7 +6,9 @@
 //   aidrian project next RUN [--json]      # the next issue or issues to start, `wait N running` (a session that runs on
 //                                          # after its issue settled counts), or `done`
 //   aidrian project summary RUN            # write and print summary.md from the ledger
-//   aidrian project end RUN                # the driver records the run's end, which releases its driver mark
+//   aidrian project end RUN                # the driver records the run's end, which releases its driver mark; a
+//                                          # session whose driver mark names RUN, whose folder does not exist, releases
+//                                          # that mark alone and records nothing
 //   aidrian project start RUN ISSUE        # the driver starts the issue's session in a fresh clone (lib/project-run-gate.mjs)
 //   aidrian project wait RUN [--max-wait S] # the driver waits for an issue's session to settle, at most S seconds
 //   aidrian project result RUN ISSUE --file PATH   # the issue's own session records how it ended, held back while
@@ -71,7 +73,7 @@ export const commands = {
     usage: USAGE,
     about: 'keep the record of a project run that works through a tracker project: init validates the snapshot input the driver session wrote from the tracker and starts run RUN, from the attended main session only; next prints the issue or issues to start, by blockers, then priority, then key, or done; summary writes the run\'s summary.md from its ledger; ' +
       'start, for the run\'s driver, starts the issue\'s own session in the background in a fresh clone of its own, under the caps; wait waits for an issue\'s session to end or record its result; result records it, from that session only, and refuses while the clone holds uncommitted work unless --uncommitted hands it over so; handoff records the brief the driver\'s background continuation takes the run on with; ' +
-      'resume, from an attended session only, lifts the run\'s halt, such as a failed start proof\'s or a usage limit\'s, or takes custody of a run whose driver\'s sessions ended, and with --custody takes custody only, which under projectRun.fullAuto the host\'s continuation of the driver takes with no person; end, for the run\'s driver at the end of its loop, records the run\'s end, which releases the driver\'s hold; ' +
+      'resume, from an attended session only, lifts the run\'s halt, such as a failed start proof\'s or a usage limit\'s, or takes custody of a run whose driver\'s sessions ended, and with --custody takes custody only, which under projectRun.fullAuto the host\'s continuation of the driver takes with no person; end, for the run\'s driver at the end of its loop, records the run\'s end, which releases the driver\'s hold, and when the run\'s folder does not exist, as behind a link to a volume that is not mounted, releases the driver mark of the session that runs it, for that run, and records nothing; ' +
       'report, for the driver, prints the status, label, and comment the run owes each settled issue, and recorded closes one once written; preflight runs every check a start would refuse or halt on, before init; ' +
       'stop-action, for the issue\'s own session only, prints the one action for an issue whose pull request did not merge, takes the forge\'s part of it, and records it against its cap, and with --catch-up, at an attempt\'s start, the one way it merges a base its pull request conflicts with; ' +
       'confine, the first call of an issue\'s session on a host that proves its sandbox per start, tries from inside the sandbox what it must refuse, and hands the verdict to the start; ' +
@@ -89,6 +91,7 @@ export const commands = {
 // commandConfig throw, which lib/cli.mjs reports. `autoMerge(url)` is stop-action's stand-in for the auto-merge answer,
 // `exec` the keychain read's execFileSync for start and preflight (lib/project-token.mjs), and `machineIo` start's and
 // wait's stand-in for the run's machine file writes (project-run-gate.mjs writeMachineFile).
+// `probe` is end's stand-in for the reads that find a run's folder missing (run-driver.mjs missingRunFolder).
 // `confine` returns a promise of the answer (lib/project-confine.mjs runConfine), the others the answer itself.
 // A ledger another process holds locked is a refusal that may pass: exit 75, EX_TEMPFAIL, with a `retry:` line, which
 // the driver's loop tries again after one wait.
@@ -107,7 +110,7 @@ export function projectCommand(args, options = {}) {
 // The exit of a refusal that may pass when tried again: project-run-gate.mjs's.
 export { RETRY_EXIT };
 
-function projectAction(args, { cwd = process.cwd(), env = process.env, home, forge, spawn, wait, pause, clock, now, platform, autoMerge, exec, machineIo } = {}) {
+function projectAction(args, { cwd = process.cwd(), env = process.env, home, forge, spawn, wait, pause, clock, now, platform, autoMerge, exec, machineIo, probe } = {}) {
   // When the command began, on wait's clock: wait's --max-wait counts from here, the command's own setup included.
   const started = (clock ?? Date.now)();
   const [action, ...rest] = args;
@@ -178,7 +181,7 @@ function projectAction(args, { cwd = process.cwd(), env = process.env, home, for
   }
   if (action === 'handoff') return recordHandoff({ ...gate, brief: path.resolve(cwd, second) });
   if (action === 'resume') return resumeRun({ ...gate, custody: values.custody === true, spawn });
-  if (action === 'end') return endRun({ ...gate, spawn });
+  if (action === 'end') return endRun({ ...gate, spawn, ...(probe ? { probe } : {}) });
   if (action === 'stop-action') return stopAction({ ...gate, key: second, catchUp: values['catch-up'] === true, ...(autoMerge ? { autoMerge } : {}) });
   if (action === 'wait') {
     const given = values['max-wait'] ?? String(WAIT_DEFAULT);

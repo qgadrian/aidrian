@@ -25,7 +25,7 @@ import { CAPS, cleanText, RESULT_CAP, RESULT_STATUSES, validateResult } from './
 import { findProject } from './project.mjs';
 import { appendToRun, readCapped, readRun, runFolder, runPlace } from './project-run.mjs';
 import { currentDriver, custody, runStore, startsOf } from './project-run-guard.mjs';
-import { runDriver } from './run-driver.mjs';
+import { missingRunFolder, missingWhy, runDriver } from './run-driver.mjs';
 import { bodyHash } from './tracker-guard.mjs';
 import { trackerById, trackerOfTools } from './trackers/index.mjs';
 import { readUnattendedMark } from './unattended-mark.mjs';
@@ -264,7 +264,8 @@ export function recordedCommand({ project, config, run, key, env = process.env, 
 // (run-driver.mjs runDriver) is the run's driver when the ledger it names says it is the current one (currentDriver),
 // and owes what owedReports says, and may set the started status startedWrites lists, none of either when the base
 // branch cannot be read; any other driver mark is `held`, as a
-// continuation before its first `wait` is; any other marked session is `unattended`. `project` is the project of the
+// continuation before its first `wait` is, with `next`, the step that clears it, when the run's folder does not exist;
+// any other marked session is `unattended`. `project` is the project of the
 // main checkout the mark names, whose base branch the hook reads. `home` is a test's; `base` a baseReader to share.
 export function runWriter({ session, env = process.env, home, base }) {
   if (!isSession(session)) return null;
@@ -284,7 +285,16 @@ export function runWriter({ session, env = process.env, home, base }) {
   const driving = runDriver(session, { env, ...(home ? { home } : {}) });
   if (driving) {
     const current = currentDriver(session, { env, ...(home ? { home } : {}) });
-    if (!current) return { role: 'held', why: 'this session holds a project run\'s driver mark, and the run\'s ledger does not name it the current driver, or cannot be read; a continuation becomes the driver on its first `aidrian project wait`' };
+    if (!current) {
+      // A run's folder that does not exist at all, as behind a link into a volume that is not mounted, never settles:
+      // the session's own `aidrian project end` releases its mark then (project-run-gate.mjs endRun).
+      const missing = driving.run && driving.state ? missingRunFolder(driving.state, driving.run) : null;
+      if (missing) {
+        return { role: 'held', why: `this session holds the driver mark of the project run ${driving.run}, and ${missingWhy(missing)}, so no \`aidrian project wait\` can make it the run's driver`,
+          next: `Release this session's own driver mark with \`aidrian project end ${driving.run}\`, which records nothing in the missing ledger, then write again` };
+      }
+      return { role: 'held', why: 'this session holds a project run\'s driver mark, and the run\'s ledger does not name it the current driver, or cannot be read; a continuation becomes the driver on its first `aidrian project wait`' };
+    }
     const policy = reportPolicy((base ?? baseReader(current.project))());
     const owed = policy.problem ? [] : owedReports({ state: current.state, run: current.run, found: current.found, policy });
     const started = policy.problem ? [] : startedWrites({ found: current.found, policy });

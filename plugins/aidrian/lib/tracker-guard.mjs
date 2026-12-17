@@ -277,7 +277,8 @@ export function runCallKind({ tool, rawTool, input, tracker = null, writeTools =
 //                                   whose body has that sha256; and, on an issue that owes none, the started status
 //                                   `started` lists, [{ key, status }], with no other field;
 //   { role: 'unattended' }          a session no Human attends outside a run: the merge and ready rules alone;
-//   { role: 'held', why }           a session that cannot be told apart from one of these: every write refused.
+//   { role: 'held', why, next? }    a session that cannot be told apart from one of these: every write refused, with
+//                                   `next` the step that clears the hold when there is one.
 // Any role but null is refused a tool a merge verb names on any server. For the child, driver, and held roles, every call
 // on a tracker's server is a write unless its name says it reads, and so is every call no tracker maps, unless its name
 // says it reads, on a server of `mcpServers` that `otherServers` does not declare reaches no tracker: a tracker
@@ -304,7 +305,7 @@ export function runWriteRefusal({ writer, tool, rawTool, input, tracker = null, 
   }
   if (kind.ready) return refused(`${short} marks a pull request ready through the tracker, past the ready hold`, 'Mark it ready with `gh pr ready <number>`, which the ready hold judges');
   if (!writer || !kind.write || writer.role === 'unattended') return null;
-  if (writer.role === 'held') return refused(writer.why, `Try again once that has settled, or tell ${human}`);
+  if (writer.role === 'held') return refused(writer.why, typeof writer.next === 'string' ? writer.next : `Try again once that has settled, or tell ${human}`);
   if (kind.unscreened) return unscreenedRefusal(short, serverPrefix(tool), { unread, listed: listedServer(serverPrefix(tool), mcpServers, otherServers) }, human);
   const call = runCall(adapter, short, input);
   if (writer.role === 'child') return childRefusal(writer, call, adapter, short, human);

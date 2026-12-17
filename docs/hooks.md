@@ -1435,6 +1435,14 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   alone, and the ledger only in the state folder it names). It holds whatever its age, until that ledger records the
   run's end (`aidrian project end`); a mark it cannot read, a missing state folder, or a ledger it cannot read holds
   the session too, and authorizes nothing. The driver's own `aidrian project` commands still write the ledger.
+  One case has a way out: when the run's folder, `<state>/runs/<run>` in the state folder the mark names, does not
+  exist at all (`ENOENT`, as behind a `runs` link into a volume that is not mounted), no `wait` can settle the hold and
+  no ledger can record the end. Then `aidrian project end RUN`, run by the session whose driver mark names RUN,
+  releases that mark alone: it records `released` in the mark, writes nothing in the missing ledger, and prints why,
+  with the target of the link that dangles. The mark holds no more while the folder is still missing; once the
+  folder is there again, its ledger decides as before. Any other read failure, such as `EACCES` or `EIO`, a ledger
+  that does not parse, or one that names another driver, still refuses, and no other session's mark, unattended
+  mark, or machine switch changes. The session keeps the hold of one that drove a run (`droveRun`), as after an end.
   After the run's end, a session that drove it stays held for the unattended marks and the sign-off store for the rest
   of the session (`droveRun`), so it can neither remove nor rewrite its own driver mark to lift the sign-off hold,
   and it is still refused a shell call or a write the guards cannot read whole or in time, which may reach either.

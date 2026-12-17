@@ -6,11 +6,11 @@
 // It is a HOLD predicate: it says a session must be held, never that it may write a run's ledger. A driver's write rights
 // need the ledger's current driver too (project-run-guard.mjs currentDriver).
 
-import { closeSync, constants, fstatSync, openSync, readSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, openSync, readlinkSync, readSync, statSync } from 'node:fs';
 import path from 'node:path';
 
 import { findProject } from './project.mjs';
-import { readDriverMark } from './unattended-mark.mjs';
+import { readDriverMark, RUN_TAG } from './unattended-mark.mjs';
 
 // The folder of a state folder that holds the runs, as project-run.mjs runsFolder names it.
 const RUNS = 'runs';
@@ -85,15 +85,64 @@ export function endedIn({ init, rows }) {
 // issue is done or parked still owes the Human's sign-offs. A mark it cannot read whole, a missing state folder, and a
 // ledger it cannot read hold the session, with `run`, `project`, `root`, or `state` null for what is unknown: a caller
 // authorizes nothing on such an answer. `home` is a test's, as in unattended-mark.mjs markFolders.
-export function runDriver(session, { env = process.env, home } = {}) {
+export function runDriver(session, { env = process.env, home, probe } = {}) {
   const mark = readDriverMark(session, { env, home });
   if (!mark) return null;
   const project = mark.root ? findProject(mark.root) : null;
   const held = { run: mark.run, project, root: mark.root, state: mark.state };
   if (!mark.run || !mark.state) return held;
+  // A mark `aidrian project end` released while the run's folder did not exist (project-run-gate.mjs endRun) holds no
+  // more while it still does not; once the folder is there again, its ledger decides, as for any mark.
+  if (mark.released && missingRunFolder(mark.state, mark.run, probe)) return null;
   const rows = ledgerRows(path.join(mark.state, RUNS, mark.run, 'ledger.jsonl'));
   if (rows !== null && rows[0]?.event === 'init' && endedIn({ init: rows[0], rows: rows.slice(1) })) return null;
   return held;
+}
+
+// The run `run`'s folder in the state folder `state`, `<state>/runs/<run>`, when it does not exist at all: { folder,
+// target }, with `target` the target of the first symbolic link on its path that points at nothing, such as a link into
+// a volume that is not mounted, or null when no link dangles. Null when the folder exists, or when any read fails another
+// way than ENOENT, such as EACCES or EIO: a folder that cannot be read is not a missing one. `probe`, { stat, lstat,
+// readlink }, is a test's stand-in for those reads.
+export function missingRunFolder(state, run, probe = {}) {
+  if (typeof state !== 'string' || !path.isAbsolute(state) || typeof run !== 'string' || !RUN_TAG.test(run)) return null;
+  const { stat = statSync, lstat = lstatSync, readlink = readlinkSync } = probe;
+  const folder = path.join(state, RUNS, run);
+  try {
+    stat(folder);
+    return null;
+  } catch (error) {
+    if (error?.code !== 'ENOENT') return null;
+  }
+  // The first link on the way that dangles, from the root down; a part that is not there ends the walk.
+  const { root } = path.parse(folder);
+  let at = root;
+  for (const part of folder.slice(root.length).split(path.sep).filter(Boolean)) {
+    at = path.join(at, part);
+    let link;
+    try {
+      link = lstat(at);
+    } catch {
+      break;
+    }
+    if (!link.isSymbolicLink()) continue;
+    try {
+      stat(at);
+    } catch (error) {
+      if (error?.code !== 'ENOENT') break;
+      try {
+        return { folder, target: path.resolve(path.dirname(at), readlink(at)), link: at };
+      } catch {
+        return { folder, target: null, link: at };
+      }
+    }
+  }
+  return { folder, target: null, link: null };
+}
+
+// Why the run `run`'s folder in `state` does not exist, as missingRunFolder found it, for a refusal or a release.
+export function missingWhy({ folder, target, link }) {
+  return target ? `the run's folder ${folder} does not exist: ${link} links to ${target}, which does not exist` : `the run's folder ${folder} does not exist`;
 }
 
 // Whether the ledger rows `rows` of the run `run`, after its init row, record the start record `earlier` as a session

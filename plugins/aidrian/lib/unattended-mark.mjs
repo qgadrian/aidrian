@@ -167,9 +167,36 @@ export function readDriverMark(session, { env = process.env, home } = {}) {
     const absolute = (each) => typeof each === 'string' && path.isAbsolute(each);
     const fits = isObject(value) && value.role === 'driver' && typeof value.run === 'string' && RUN_TAG.test(value.run) && absolute(value.root);
     if (!fits) return { run: null, root: null, state: null };
-    return { run: value.run, root: value.root, state: absolute(value.state) ? value.state : null };
+    const released = isObject(value.released) ? { released: true } : {};
+    return { run: value.run, root: value.root, state: absolute(value.state) ? value.state : null, ...released };
   }
   return null;
+}
+
+// Records in the driver mark of `session` that `aidrian project end` released it, `released: { at, why }`, in each of
+// markFolders that holds one naming the run `run`: the mark stays, so the session is still one that drove a run
+// (run-driver.mjs droveRun), and run-driver.mjs runDriver holds it no more while the run's folder does not exist. A
+// copy in a folder that is a symlink or another user's, or a file that is not a plain file of this user, is left as it
+// is. Returns the files written, empty when none was; never throws.
+export function releaseDriverMark(session, { run, why, env = process.env, home, now = Date.now() } = {}) {
+  if (typeof session !== 'string' || !SESSION_ID.test(session) || typeof run !== 'string' || !RUN_TAG.test(run)) return [];
+  const uid = processUid();
+  const own = (stat) => !Number.isInteger(uid) || stat.uid === uid;
+  const written = [];
+  for (const folder of markFolders({ env, home })) {
+    const name = `driver.${session}.json`;
+    try {
+      const where = lstatSync(folder);
+      const stat = lstatSync(path.join(folder, name));
+      if (!where.isDirectory() || !own(where) || !stat.isFile() || !own(stat) || stat.size >= MARK_CAP) continue;
+      const value = readJson(path.join(folder, name));
+      if (!isObject(value) || value.role !== 'driver' || value.run !== run) continue;
+      written.push(writeMark(folder, name, { ...value, released: { at: now, why: String(why ?? '').slice(0, 1000) } }));
+    } catch {
+      // No mark here, or one that cannot be rewritten: the copies that were stay as they are.
+    }
+  }
+  return written;
 }
 
 // Files the pending mark of the gate run by `session`, which is about to start a session in the folder `cwd`, with

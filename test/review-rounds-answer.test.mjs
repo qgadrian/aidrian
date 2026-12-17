@@ -564,6 +564,50 @@ test('on the bot`s path, every text that hands the Human the raise names the bot
   assert.ok(withBotMiss.includes('Or the Human runs `AIDRIAN_ALLOW_EXTRA_ROUNDS=1 aidrian pr review 37 --with-bot --max-rounds <N> --repo <owner>/<name>` with `!`'), withBotMiss);
 });
 
+// Review round 2 of the pull request that added the run's grant: the cap error of `aidrian pr await-review` handed the
+// Human `... --request` for a wait that requested nothing, so following it posted a bot review, and dropped a
+// `--reviewer`, so it requested the configured bot. The rule grants only a run that requests the configured reviewer.
+test('the await-review cap error hands the Human a run only for a wait that requests the configured reviewer', async () => {
+  const config = { github: { reviewer: 'bot[bot]', maxReviewRounds: 15, reviewGate: { enabled: false } } };
+  const forge = new Proxy({}, { get: () => () => {
+    throw new Error('gh must not run');
+  } });
+  const capError = async (args) => {
+    const errors = [];
+    const error = console.error;
+    console.error = (line) => errors.push(line);
+    try {
+      assert.equal(await awaitReview.runAwaitReview(args, config, null, { forge, env: {} }), 1, args.join(' '));
+    } finally {
+      console.error = error;
+    }
+    const text = errors.join('\n');
+    assert.match(text, /--max-rounds 16 goes past config\.json github\.maxReviewRounds \(15\)/u, args.join(' '));
+    return text;
+  };
+  const bot = '`AIDRIAN_ALLOW_EXTRA_ROUNDS=1 aidrian pr await-review 12 --request --max-rounds <N> --repo <owner>/<name>` with `!`';
+  assert.ok((await capError(['12', '--request', '--max-rounds', '16'])).includes(`after the Human ran ${bot}`), 'a request names its own pull request');
+  assert.ok((await capError(['012', '--request', '--reviewer', 'bot[bot]', '--max-rounds', '16'])).includes(`after the Human ran ${bot}`), 'the configured reviewer, named');
+  for (const args of [['12', '--max-rounds', '16'], ['12', '--request', '--reviewer', 'other[bot]', '--max-rounds', '16']]) {
+    const text = await capError(args);
+    assert.doesNotMatch(text, /--request/u, `${args.join(' ')}: no request it did not make`);
+    assert.doesNotMatch(text, /after the Human ran/u, `${args.join(' ')}: no run that grants`);
+  }
+});
+
+// Review round 2: the command reads `037` as pull request 37 and prints `"pr": 37`, but the grant compared the words, so
+// the Human's run of a zero-padded number granted nothing, and a grant on 37 did not reach a call that wrote `037`.
+test('a pull request number with leading zeros is the same pull request to every grant', (t) => {
+  const context = setup(t, []);
+  const padded = HUMAN_RAISE.replace(' 37 ', ' 037 ');
+  assert.equal(ranGrants(context, shellRun(padded)), true, 'a run on 037, a call on 37');
+  assert.equal(ranGrants(context, shellRun(padded), 16, '037'), true, 'a run on 037, a call on 037');
+  assert.equal(ranGrants(context, shellRun(HUMAN_RAISE), 16, '037'), true, 'a run on 37, a call on 037');
+  assert.equal(ranGrants(context, [typed('grant up to 16 review rounds on o/r#037')]), true, 'a typed grant on 037, a call on 37');
+  assert.equal(ranGrants(context, [typed('grant up to 16 review rounds on o/r#37')], 16, '037'), true, 'a typed grant on 37, a call on 037');
+  assert.equal(ranGrants(context, shellRun(padded), 16, 38), false, 'control: another pull request');
+});
+
 // Review round 1: the grant read the raise from its words joined by spaces, so one quoted word that holds a space, which
 // the command refuses (`unknown argument: --max-rounds 16`), read as the flag and its value.
 test('a raise whose words differ from the command`s own arguments grants nothing, run by the Human or the agent', (t) => {

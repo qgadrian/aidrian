@@ -49,7 +49,7 @@ import path from 'node:path';
 
 import { loadConfig } from '../../config.mjs';
 import { detectHost, humanShellRuns } from '../../hosts/index.mjs';
-import { ROUNDS_OVERRIDE, shellGrantForm, TYPED_GRANT_FORM } from '../../pr-await-review.mjs';
+import { prNumber, ROUNDS_OVERRIDE, shellGrantForm, TYPED_GRANT_FORM } from '../../pr-await-review.mjs';
 import { findProject } from '../../project.mjs';
 import { aidrianArgs, assignsVariable, commandLines, lexCommand, lexPipeline, readInvocation } from '../../shell-lex.mjs';
 import { readLocalState } from '../../review/state.mjs';
@@ -105,17 +105,17 @@ function raiseForm(sub, rest) {
   return RAISE_FORMS[sub].exec(rest.join(' '));
 }
 
-// The pull request number of an `aidrian pr review|await-review <PR>` invocation, or null.
+// The pull request number of an `aidrian pr review|await-review <PR>` invocation, without leading zeros (prNumber), or null.
 function raisedPr(invocation) {
   const [verb, sub, pr] = (aidrianArgs(invocation) ?? []).map((word) => (word.dynamic ? null : word.text));
-  return verb === 'pr' && Object.hasOwn(RAISE_FORMS, sub) && /^\d+$/u.test(pr ?? '') ? pr : null;
+  return verb === 'pr' && Object.hasOwn(RAISE_FORMS, sub) ? prNumber(pr) : null;
 }
 
 // The command to hand the Human for the raise `words` asked for, without its cap: the plan's or the bot's count, and the bot
 // stage when the review step runs it. Each counts its own rounds, so the other would raise the wrong cap.
 function handoverOf(words) {
   const texts = (words ?? []).map((word) => (word.dynamic ? null : word.text));
-  const pr = /^\d+$/u.test(texts[2] ?? '') ? texts[2] : '<PR>';
+  const pr = prNumber(texts[2]) ?? '<PR>';
   if (texts[1] === 'await-review') return `aidrian pr await-review ${pr} --request`;
   return texts.includes('--with-bot') ? `aidrian pr review ${pr} --with-bot` : `aidrian pr review ${pr}`;
 }
@@ -135,13 +135,14 @@ const shellOf = (command) => `hand the Human \`${ROUNDS_OVERRIDE}=1 ${command}\`
 export function raiseMiss(invocation, said, target) {
   const words = aidrianArgs(invocation);
   const texts = words && !words.some((word) => word.dynamic) ? words.map((word) => word.text) : [];
-  const [verb, sub, pr] = texts;
+  const [verb, sub] = texts;
+  const pr = prNumber(texts[2]);
   if (target.miss === 'remotes') {
     return `This checkout's remotes name more than one repository (${target.remotes.join(', ')}), so an answer or a typed grant lets an agent set ${ROUNDS_OVERRIDE} ` +
       `only on a raise that ends in \`--repo <owner>/<name>\`, the one the question or grant names: \`${ROUNDS_OVERRIDE}=1 ${handoverOf(words)} --max-rounds <N> --repo <owner>/<name>\`, as one plain command. ` +
       `Or hand the Human \`${ROUNDS_OVERRIDE}=1 ${handoverOf(words)} --max-rounds <N>\` to run in their own shell (\`!\` in the prompt, or another terminal).`;
   }
-  const form = verb === 'pr' && /^\d+$/u.test(pr ?? '') ? raiseForm(sub, texts.slice(3)) : null;
+  const form = verb === 'pr' && pr !== null ? raiseForm(sub, texts.slice(3)) : null;
   const max = form?.[2];
   const formRepo = form?.[1] ?? form?.[3];
   if (!max) {
@@ -193,14 +194,15 @@ function boundMiss(grant, approved, named, max) {
 
 const approves = (answer) => /^\s*approve\b/iu.test(answer);
 
-// A typed grant: the whole message `grant up to <N> review rounds on <target>` (this file's header). One trailing CRLF
-// may end it; any other CR, a Unicode line or paragraph separator, or a format character makes it none.
+// A typed grant: the whole message `grant up to <N> review rounds on <target>` (this file's header), `on` in lower case
+// and a pull request number in it without leading zeros (prNumber). One trailing CRLF may end it; any other CR, a
+// Unicode line or paragraph separator, or a format character makes it none.
 const GRANT = /^grant up to (\d{1,4}) review rounds? on (\S+?)\.?$/iu;
 const SEPARATORS = /[\r\v\f\u0085\p{Zl}\p{Zp}\p{Cf}]/u;
 function grantOf(text) {
   const body = text.replace(/\r\n$/u, '');
   const [, count, on] = SEPARATORS.test(body) ? [] : GRANT.exec(body.trim()) ?? [];
-  return count === undefined ? null : { count: Number(count), on: on.toLowerCase() };
+  return count === undefined ? null : { count: Number(count), on: on.toLowerCase().replace(/#0+(?=\d+$)/u, '#') };
 }
 
 // The statuses each raise prints when it ran and exited 0: every one `aidrian pr review` exits 0 with (review/run.mjs EXIT),

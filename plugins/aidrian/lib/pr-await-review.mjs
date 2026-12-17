@@ -196,14 +196,20 @@ export const keepsRecordedCap = (env, explicitMaxRounds) => env[ROUNDS_OVERRIDE]
 
 // Why `maxRounds` may not run, or null: a cap above the project's `cap` without ROUNDS_OVERRIDE in `env`. It judges the
 // command's own flag, so it holds for any reviewer the command waits on; a lower cap always runs. `step` is the command
-// that hit the cap, without its flags (shellGrantForm), for the raise the Human may run.
+// that hit the cap, without its flags (shellGrantForm), for the raise the Human may run, or null for a command no run of
+// which grants the later calls (lib/rules/github/review-rounds.mjs RAISE_FORMS), which then names none.
 export function roundCapProblem(maxRounds, cap, env = process.env, step) {
   if (maxRounds <= cap || env[ROUNDS_OVERRIDE] === '1') return null;
+  const ran = step === null ? '' : `, or after the Human ran \`${shellGrantForm(step)}\` with \`!\` in this session's prompt`;
   return `--max-rounds ${maxRounds} goes past config.json github.maxReviewRounds (${cap}). More review rounds are the Human's ` +
     `decision: stop and ask them with AskUserQuestion to raise the cap, redesign, or stop, naming the pull request and --max-rounds ${maxRounds}. ` +
-    `On "Approve", or on the Human's typed \`${TYPED_GRANT_FORM}\`, or after the Human ran \`${shellGrantForm(step)}\` with \`!\` in this session's prompt, ` +
+    `On "Approve", or on the Human's typed \`${TYPED_GRANT_FORM}\`${ran}, ` +
     `${ROUNDS_OVERRIDE}=1 goes inline on this exact command; an agent sets it on no other ground.`;
 }
+
+// A pull request number as the commands read it: its digits without leading zeros, so `037` and `37` are one pull
+// request, or null for anything but digits.
+export const prNumber = (text) => (typeof text === 'string' && /^\d+$/u.test(text) ? text.replace(/^0+(?=\d)/u, '') : null);
 
 // `defaults` carries config.json `github.reviewer` and `github.maxReviewRounds`; flags win.
 export const parseArgs = (argv, defaults = {}) => {
@@ -658,7 +664,11 @@ export async function runAwaitReview(args, config, project = null, deps = {}) {
     // cap. Grants add to it either way, as in `aidrian pr review`.
     const explicit = args.includes('--max-rounds');
     const baseline = explicit ? opts.maxRounds : cap;
-    const capped = roundCapProblem(baseline, cap, env, `aidrian pr await-review ${base?.n ?? '<PR>'} --request`);
+    // The Human's run that grants this wait's later calls requests the configured reviewer, as the round_limit raise
+    // below does: a wait that requests nothing, or another `--reviewer`, is handed none, so following the error never
+    // posts a request the command did not make, or asks another reviewer.
+    const step = opts.request && ownReviewer ? `aidrian pr await-review ${prNumber(opts.pr) ?? '<PR>'} --request` : null;
+    const capped = roundCapProblem(baseline, cap, env, step);
     if (capped) throw new Error(capped);
     // The extra rounds still valid on `head`: a decision made on another head is read again on it first.
     let moved = false;

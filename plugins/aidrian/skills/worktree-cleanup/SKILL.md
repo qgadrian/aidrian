@@ -46,8 +46,11 @@ Execute sorts the worktrees again before it removes anything, and checks each ag
 so a row that changed since the plan is judged as it is now.
 A row whose HEAD moves, or whose clean tree gains changes or ignored files, while execute runs is refused, and its worktree and branch stay.
 A row whose teardown added or staged a file, even in a folder that already held some, is refused even with `--force`;
-only an ignored file inside a `disposable` folder is exempt. A row whose files git could not list around its teardown is refused too,
-and so is one holding a nested repository or a folder git lists whole: its teardown never runs.
+only an ignored file inside a `disposable` folder is exempt.
+A row refused before its teardown, as one whose files git cannot list or that holds a nested repository
+(untracked, ignored, or committed as a gitlink) or a folder git lists whole, never ran it: say so, and that it stays until
+the nested repository is moved out of the worktree or deleted. A row refused after its teardown, because its files
+changed or could not be listed again, ran it: give its `teardown` result, since the command already changed local state.
 A confirmed row with uncommitted changes, or a detached HEAD with commits on no branch, is refused without `--force`.
 The main checkout, the current worktree, and locked worktrees are never touched.
 When `aidrian` is not on your PATH, run it from the folder that holds the `aidrian-knowledge` the start hook names.

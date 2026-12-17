@@ -582,8 +582,11 @@ wrote, or a file staged meanwhile, keeps the worktree and its branch, in `refuse
 a folder that already held untracked or ignored files. A worktree whose files git cannot list, before the teardown or
 after it, is kept the same way, and one it cannot list before runs no teardown.
 So is one where git lists a folder as one entry, as it lists a nested repository (`?? exports/`) even when asked for every file:
-a file added inside it would change no listing. Such a worktree runs no teardown and stays with its branch, even with `--force`;
-one whose teardown creates such a folder is kept with the teardown result.
+a file added inside it would change no listing. A nested repository committed or staged as a gitlink, an index entry of
+mode 160000 read with `git ls-files --stage`, counts too when its folder holds anything: git status lists none of its
+files, and a forced removal would delete them with the repository's own commits. Such a worktree runs no teardown and
+stays with its branch, even with `--force`, until the nested repository is moved out of the worktree or deleted;
+committing it does not help. One whose teardown creates such a folder is kept with the teardown result.
 The one exception is a git-ignored file inside a `git.worktrees.disposable` folder; an untracked file there still counts.
 That holds with `--force` too, since the delete decision covered the worktree as it was inspected.
 A teardown that exits non-zero, times out, or cannot start keeps the worktree and its branch, in `refused` with the reason;

@@ -8,7 +8,7 @@
 // worktree's preview server; a teardown that fails or times out keeps the worktree unless `--force` is passed.
 // Both print one JSON object; a problem is {"status":"blocked","phase","reason","next_step"} with exit 1.
 
-import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
@@ -450,17 +450,37 @@ function treeState(dir, folders) {
 
 // Every path git status lists in `dir`, tracked changes, untracked files, and git-ignored files outside the `folders`
 // (config.json `git.worktrees.disposable`), as a Map of path to its status record (see records), or null when git status
-// fails: what a teardown must not add or change, staged or not. Unlike treeState, which may list a whole
+// or git ls-files fails: what a teardown must not add or change, staged or not. Unlike treeState, which may list a whole
 // folder as `?? exports/` or `!! cache/`, it lists each file in it, so a file added inside a folder git already listed
-// is still new; only a nested repository stays one entry, `exports/` (see foldersIn). The disposable exemption covers
-// only git-ignored files, as for classify: an untracked file in `build/`
-// counts. Those folders are left out by pathspec, so git lists none of the files in a large `node_modules/`.
+// is still new; only a nested repository stays one entry, `exports/`, untracked, ignored, or a gitlink (see foldersIn).
+// The disposable exemption covers only git-ignored files, as for classify: an untracked file in `build/` counts. Those folders are left out by pathspec, so git lists none of the files in a large `node_modules/`.
 function filesIn(dir, folders) {
   const glob = (folder) => `:(exclude,glob)**/${folder.replace(/[*?[\\]/gu, '\\$&')}/**`;
   const untracked = git(dir, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignored=no']);
   const ignored = git(dir, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignored=traditional', '--', '.', ...folders.map(glob)]);
-  if (untracked.status !== 0 || ignored.status !== 0) return null;
-  return new Map([...records(untracked.stdout), ...records(ignored.stdout)]);
+  const staged = git(dir, ['ls-files', '--stage', '-z']);
+  if (untracked.status !== 0 || ignored.status !== 0 || staged.status !== 0) return null;
+  return new Map([...records(untracked.stdout), ...records(ignored.stdout), ...gitlinks(dir, staged.stdout)]);
+}
+
+// Each gitlink of `git ls-files --stage -z` output, an index entry of mode 160000, as [`folder/`, '160000'], when its
+// folder holds anything: a nested repository committed or staged in the worktree. Git keeps only its commit, so git status
+// lists none of its files and a forced removal deletes them, its own commits included; foldersIn then refuses the row.
+// The index is one cheap read, where a walk for every `.git` below the root would cross `node_modules/`; an untracked or
+// git-ignored nested repository git status already lists as `exports/`. An empty folder, as an uninitialized submodule
+// leaves, holds nothing to lose.
+function gitlinks(dir, stdout) {
+  const files = stdout.split('\0').filter((entry) => entry.startsWith('160000 ')).map((entry) => entry.slice(entry.indexOf('\t') + 1));
+  return files.filter((file) => holdsAnything(path.join(dir, file))).map((file) => [`${file}/`, '160000']);
+}
+
+// Whether `folder` exists and holds any entry.
+function holdsAnything(folder) {
+  try {
+    return readdirSync(folder).length > 0;
+  } catch {
+    return false;
+  }
 }
 
 // Each entry of `git status --porcelain=v1 -z` output as [path, record]: the record is its two status letters, such as
@@ -549,7 +569,8 @@ function readDecisions(raw) {
 // before the teardown: a file the teardown or another session wrote or staged meanwhile, such as a git-ignored `.env`,
 // refuses the row instead of going with the worktree, since a delete decision and `force` covered only the inspected
 // worktree. A row whose files git cannot list just before the teardown is refused without running it, and so is one
-// where git lists a folder whole, such as a nested repository: a file the teardown adds inside it would change nothing.
+// where git lists a folder whole, such as a nested repository, or whose index holds one as a gitlink: a file the
+// teardown adds inside it would change nothing, and a forced removal would delete the repository's own commits.
 // The run is async only for the teardown, so its timeout can kill the teardown's whole process group.
 // Without `only`, it then removes the drafts of every merged or closed pull request from the state folder's `tmp/`
 // (review/drafts.mjs), reported in `drafts`; an open pull request's, or one whose state cannot be read, are kept.
@@ -566,7 +587,7 @@ export async function executeCleanup({ minAgeSec = DAY_SEC, only = null, force =
     const before = plan.teardown ? filesIn(row.path, plan.disposable) : null;
     if (plan.teardown && before === null) return out.refused.push({ path: row.path, reason: 'could not list its files before its teardown: git status failed; kept with its branch, run cleanup again' });
     const opaque = plan.teardown ? foldersIn(before) : [];
-    if (opaque.length) return out.refused.push({ path: row.path, reason: `holds a nested repository or an unlisted folder, which git cannot list file by file: ${opaque.slice(0, IGNORED_SHOWN).join(', ')}; kept with its branch. Commit, move, or delete it, then run cleanup again` });
+    if (opaque.length) return out.refused.push({ path: row.path, reason: `holds a nested repository or an unlisted folder, which git cannot list file by file: ${opaque.slice(0, IGNORED_SHOWN).join(', ')}; kept with its branch. Move it out of the worktree or delete it, then run cleanup again` });
     const { torn, problem } = await tearDown(plan.teardown, row.path, teardown);
     if (problem && !force) return out.refused.push({ path: row.path, reason: `its teardown ${problem}; kept with its branch. Fix what stops it, or remove with --force`, ...torn });
     const changedByTeardown = plan.teardown ? changedSinceInspected(row, forced, plan.disposable) ?? filesChanged(before, filesIn(row.path, plan.disposable)) : null;
@@ -629,7 +650,8 @@ function filesChanged(before, after) {
 }
 
 // The entries of a filesIn result that git lists as a folder, `exports/`, not file by file, even with
-// --untracked-files=all: a nested repository. A file added inside one changes no snapshot, so a row holding one is refused.
+// --untracked-files=all, and the gitlinks it adds: a nested repository. A file added inside one changes no snapshot, and
+// a forced removal deletes its own commits, so a row holding one is refused, before its teardown or after it.
 function foldersIn(files) {
   return [...files.keys()].filter((file) => file.endsWith('/'));
 }

@@ -412,7 +412,7 @@ test('a worktree holding a nested repository runs no teardown and is kept, with 
     writeFileSync(path.join(dir, dir === dirs.dirty ? 'exports' : 'vendor', 'new.csv'), 'new\n');
     return { exit: 0, timed_out: false, output: '' };
   };
-  const kept = (folder) => `holds a nested repository or an unlisted folder, which git cannot list file by file: ${folder}/; kept with its branch. Commit, move, or delete it, then run cleanup again`;
+  const kept = (folder) => `holds a nested repository or an unlisted folder, which git cannot list file by file: ${folder}/; kept with its branch. Move it out of the worktree or delete it, then run cleanup again`;
   // The dirty worktree with --force, and the clean one holding a git-ignored nested repository, which needs no --force.
   const forced = await executeCleanup({ only: dirs.dirty, decisions: { [dirs.dirty]: 'delete' }, force: true }, { cwd: repo, heads, now: LATER, teardown });
   const unforced = await executeCleanup({ only: dirs.pr, decisions: { [dirs.pr]: 'delete' } }, { cwd: repo, heads, now: LATER, teardown });
@@ -436,6 +436,31 @@ test('a worktree holding a nested repository runs no teardown and is kept, with 
   });
   assert.deepEqual([after.removed, after.refused], [[], [{ path: dirs.dirty, reason: 'changed while its teardown ran: a nested repository or an unlisted folder appeared, which git cannot list file by file: exports/; kept with its branch, run cleanup again', teardown: stopped }]]);
   assert.equal(existsSync(path.join(dirs.dirty, 'exports/old.csv')), true, 'its files stay');
+});
+
+test('a worktree whose index holds a nested repository as a gitlink runs no teardown and is kept, even forced and confirmed', async (t) => {
+  const { repo, git, dirs, heads } = fixture(t);
+  writeFileSync(path.join(repo, '.aidrian/config.json'), JSON.stringify({ version: 1, git: { worktrees: { teardown: 'make stop' } } }));
+  // Committing a nested repository records only its commit, a gitlink of mode 160000: git status lists none of its files,
+  // clean or not, so neither snapshot sees it, and `git worktree remove --force` deletes it, its own commits included.
+  const nested = path.join(dirs.dirty, 'exports');
+  execFileSync('git', ['init', '-q', nested]);
+  writeFileSync(path.join(nested, 'old.csv'), 'old\n');
+  git(nested, 'add', '.');
+  git(nested, 'commit', '-q', '-m', 'unpushed');
+  git(dirs.dirty, 'add', 'exports');
+  git(dirs.dirty, 'commit', '-q', '-m', 'gitlink');
+  const calls = [];
+  const teardown = (command, dir) => {
+    calls.push(dir);
+    return { exit: 0, timed_out: false, output: '' };
+  };
+  const result = await executeCleanup({ only: dirs.dirty, decisions: { [dirs.dirty]: 'delete' }, force: true }, { cwd: repo, heads, now: LATER, teardown });
+  assert.deepEqual([result.removed, result.refused], [[], [{ path: dirs.dirty, reason: 'holds a nested repository or an unlisted folder, which git cannot list file by file: exports/; kept with its branch. Move it out of the worktree or delete it, then run cleanup again' }]]);
+  assert.deepEqual(calls, [], 'no teardown ran');
+  assert.equal(existsSync(path.join(nested, 'old.csv')), true, 'its files stay');
+  assert.equal(git(nested, 'log', '-1', '--format=%s'), 'unpushed', 'its commits stay');
+  assert.equal(git(repo, 'branch', '--list', '--format=%(refname:short)', 'feat/dirty'), 'feat/dirty', 'the branch stays');
 });
 
 test('a forced removal keeps a worktree whose teardown staged a new file or restaged one, and the files', async (t) => {

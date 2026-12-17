@@ -11,8 +11,8 @@
 // or `aidrian pr await-review <PR> --request --max-rounds <M> [--repo <repo>]`, with `<repo>` the repository the command
 // acts on (review-signoff.mjs approvalTarget): its `--repo`, which must be one of this checkout's remotes, else the one
 // repository its remotes name. When this session's transcript holds either of the Human's words:
-//   - an answer to an AskUserQuestion naming `<repo>#<PR>` and `--max-rounds <M>`, whose chosen option starts with
-//     "Approve" (checked first);
+//   - an answer to an AskUserQuestion naming `<repo>#<PR>`, its number with or without leading zeros (unpadded), and
+//     `--max-rounds <M>`, whose chosen option starts with "Approve" (checked first);
 //   - a prompt the Human typed (review-extend.mjs transcriptTyped: a prompt sent as sdk, as by a script or the desktop
 //     app, an accepted suggestion, a slash command, a paste the host tagged, and every agent, peer, or tool text do not
 //     count) that is, whole, `grant up to <N> review rounds on <repo>#<PR>`, in any letter case, for every `<M>` up to
@@ -105,6 +105,13 @@ function raiseForm(sub, rest) {
   return RAISE_FORMS[sub].exec(rest.join(' '));
 }
 
+// `text` with every `#<number>` in it written without leading zeros, as prNumber reads a command's pull request, so
+// `o/r#037` and `o/r#37` name one pull request wherever the rule compares them: in a question and in a typed grant.
+const unpadded = (text) => text.replace(/#0+(?=\d)/gu, '#');
+
+// Whether `text` names pull request `pr` (already without leading zeros) of `repo` (namesChange), in any padding.
+const namesPr = (text, repo, pr) => namesChange(unpadded(text), repo, pr);
+
 // The pull request number of an `aidrian pr review|await-review <PR>` invocation, without leading zeros (prNumber), or null.
 function raisedPr(invocation) {
   const [verb, sub, pr] = (aidrianArgs(invocation) ?? []).map((word) => (word.dynamic ? null : word.text));
@@ -169,7 +176,7 @@ export function raiseMiss(invocation, said, target) {
 function answerRoute(answers, repo, pr, max) {
   if (!answers.length) return { miss: 'The transcript holds no AskUserQuestion answer.' };
   const named = `${repo}#${pr}`;
-  const onPr = answers.filter(({ question }) => namesChange(question, repo, pr));
+  const onPr = answers.filter(({ question }) => namesPr(question, repo, pr));
   if (!onPr.length) return { miss: `No answered question names \`${named}\`.` };
   const onMax = onPr.filter(({ question }) => new RegExp(`--max-rounds ${max}(?!\\d)`, 'u').test(question));
   if (!onMax.length) return { miss: `The questions naming \`${named}\` do not name \`--max-rounds ${max}\`.` };
@@ -195,14 +202,14 @@ function boundMiss(grant, approved, named, max) {
 const approves = (answer) => /^\s*approve\b/iu.test(answer);
 
 // A typed grant: the whole message `grant up to <N> review rounds on <target>` (this file's header), `on` in lower case
-// and a pull request number in it without leading zeros (prNumber). One trailing CRLF may end it; any other CR, a
+// and a pull request number in it without leading zeros (unpadded). One trailing CRLF may end it; any other CR, a
 // Unicode line or paragraph separator, or a format character makes it none.
 const GRANT = /^grant up to (\d{1,4}) review rounds? on (\S+?)\.?$/iu;
 const SEPARATORS = /[\r\v\f\u0085\p{Zl}\p{Zp}\p{Cf}]/u;
 function grantOf(text) {
   const body = text.replace(/\r\n$/u, '');
   const [, count, on] = SEPARATORS.test(body) ? [] : GRANT.exec(body.trim()) ?? [];
-  return count === undefined ? null : { count: Number(count), on: on.toLowerCase().replace(/#0+(?=\d+$)/u, '#') };
+  return count === undefined ? null : { count: Number(count), on: unpadded(on.toLowerCase()) };
 }
 
 // The statuses each raise prints when it ran and exited 0: every one `aidrian pr review` exits 0 with (review/run.mjs EXIT),
@@ -278,7 +285,7 @@ const readsLikeGrant = (text) => /\b(?:grant|allow|approv)\w*/iu.test(text) && /
 // a `--max-rounds`, and not strictly earlier than the grant by readable timestamps. Null when none does.
 function withdrawal(answers, named, at) {
   const [repo, pr] = named.split('#');
-  return answers.filter((each) => namesChange(each.question, repo, pr) && /--max-rounds \d/u.test(each.question) && !approves(each.answer) && !earlier(each.at, at)).at(-1) ?? null;
+  return answers.filter((each) => namesPr(each.question, repo, pr) && /--max-rounds \d/u.test(each.question) && !approves(each.answer) && !earlier(each.at, at)).at(-1) ?? null;
 }
 
 // Why the Human's typed prompts and own runs in `said` hold no grant of `--max-rounds <max>` on `named`, given `grant`,

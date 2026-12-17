@@ -595,6 +595,55 @@ test('the await-review cap error hands the Human a run only for a wait that requ
   }
 });
 
+// Review round 3: with no run to hand over, the cap error still said an approval or a typed grant lets the agent set the
+// override on this exact command, which the rule refuses for a wait that requests nothing or names another `--reviewer`;
+// and with the reviewer disabled it handed over the bot's raise, which prints `no_reviewer` and so grants nothing.
+test('the await-review cap error offers only a route that works for the command it refused', async () => {
+  const forge = new Proxy({}, { get: () => () => {
+    throw new Error('gh must not run');
+  } });
+  const capError = async (args, reviewer = 'bot[bot]') => {
+    const config = { github: { reviewer, maxReviewRounds: 15, reviewGate: { enabled: false } } };
+    const errors = [];
+    const error = console.error;
+    console.error = (line) => errors.push(line);
+    try {
+      assert.equal(await awaitReview.runAwaitReview(args, config, null, { forge, env: {} }), 1, args.join(' '));
+    } finally {
+      console.error = error;
+    }
+    return errors.join('\n');
+  };
+  const approves = /goes inline on this exact command/u;
+  assert.match(await capError(['12', '--request', '--max-rounds', '16']), approves, 'control: the raise an answer approves');
+  const refused = {
+    'a wait that requests nothing': [['12', '--max-rounds', '16']],
+    'a wait on another reviewer': [['12', '--request', '--reviewer', 'other[bot]', '--max-rounds', '16']],
+    'a request with the reviewer set to null': [['12', '--request', '--max-rounds', '16'], null],
+    'a request with the reviewer set to none': [['12', '--request', '--max-rounds', '16'], 'none'],
+  };
+  for (const [what, [args, reviewer]] of Object.entries(refused)) {
+    const text = await capError(args, reviewer);
+    assert.doesNotMatch(text, approves, `${what}: no approval the rule refuses`);
+    assert.doesNotMatch(text, /typed `grant up to|after the Human ran/u, `${what}: no grant that cannot approve it`);
+    assert.match(text, /stop and report the cap to the Human, who may run this exact command with `AIDRIAN_ALLOW_EXTRA_ROUNDS=1` in their own shell/u, what);
+  }
+});
+
+// Review round 3: the rule read the pull request of the command without leading zeros, but compared it with the number an
+// answered question names as written, so an approval on `o/r#037` approved nothing, and a later denial on `o/r#037` left
+// a grant on 37 in force.
+test('a question naming a pull request with leading zeros approves and withdraws on the same pull request', (t) => {
+  const context = setup(t, []);
+  const at = (hour) => `2026-12-17T${hour}:00:00.000Z`;
+  const approve = answer('Raise the cap on o/r#037 to --max-rounds 16?', 'Approve', at('10'));
+  assert.equal(ranGrants(context, [approve]), true, 'an approval on #037, a call on 37');
+  assert.equal(ranGrants(context, [approve], 16, '037'), true, 'an approval on #037, a call on 037');
+  const run = shellRun(HUMAN_RAISE, { timestamp: at('10') });
+  assert.equal(ranGrants(context, [...run, answer('Raise the cap on o/r#037 to --max-rounds 17?', 'Stop here', at('11'))]), false, 'a denial on #037 withdraws a run on 37');
+  assert.equal(ranGrants(context, [...run, answer('Raise the cap on o/r#0370 to --max-rounds 17?', 'Stop here', at('11'))]), true, 'control: a denial on another pull request');
+});
+
 // Review round 2: the command reads `037` as pull request 37 and prints `"pr": 37`, but the grant compared the words, so
 // the Human's run of a zero-padded number granted nothing, and a grant on 37 did not reach a call that wrote `037`.
 test('a pull request number with leading zeros is the same pull request to every grant', (t) => {

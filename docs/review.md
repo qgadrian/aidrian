@@ -502,7 +502,7 @@ every rule above: the latest grant of either kind decides, by its place in the t
 start with "Approve" withdraws it, and it bounds an earlier approving answer. It needs the `--repo`, since the hook
 cannot tell which checkout the Human's shell acted on, and no other variable, flag, chain, pipe, redirection, or
 substitution. A pull request number with leading zeros is the same pull request, in the run, its result, a typed grant,
-and the agent's call: `037` is `37`. Each flag and value is a word of its own, as the command reads its arguments: a quoted `'--max-rounds 16'`,
+an answered question, a later answer that withdraws a grant, and the agent's call: `037` is `37`. Each flag and value is a word of its own, as the command reads its arguments: a quoted `'--max-rounds 16'`,
 which the command refuses, grants nothing. The run must also have run: the output the host recorded for it holds that
 raise's own JSON result, naming the same pull request and repository, with a status it exits 0 with when it ran
 (`dispatch`, `running`, `fix_required`, `received`, or `none_needed` for `aidrian pr review`; `received` or

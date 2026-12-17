@@ -99,7 +99,7 @@ test('policySubstituteFor and stepSubstitute read nothing for a pull request tha
   const forge = new Proxy({}, { get: () => () => assert.fail('the forge is read') });
   assert.equal(policySubstituteFor({ forge, pr: { repo: 'acme/notes', host: 'github.com', head: HEAD, base: 'main', baseOid: BASE }, policies, project: null, files: [{ path: 'src/app.js' }] }), null);
   let asked = false;
-  assert.equal(stepSubstitute({ autonomy: () => (asked = true), committed: team(), changes: [{ file: 'src/app.js', status: 'M' }], readAt: () => assert.fail('git is read'), base: BASE, head: HEAD, file: CONFIG }), null);
+  assert.equal(stepSubstitute({ autonomy: () => (asked = true), committed: team(), wholeChange: () => ({ prefix: '', files: [{ path: 'src/app.js' }] }), readAt: () => assert.fail('git is read'), base: BASE, head: HEAD, file: CONFIG }), null);
   assert.equal(asked, false);
 });
 
@@ -117,6 +117,31 @@ test('command words keep each exec argument whole, resolve dots, and refuse a sh
   assert.equal(wordPath('../x.mjs'), null);
   assert.equal(wordPath('a/../../x'), null);
   assert.equal(wordPath('/abs/x.mjs'), null);
+});
+
+test('policySubstitute keeps the Human for a review command that runs a shell, a launcher, or inline code', () => {
+  const appended = withTargets(team(), { files: ['src/cart/**'], routes: ['/cart'] });
+  const withReview = (review) => ({ ...team(), review: { ...team().review, ...review } });
+  const files = [{ path: CONFIG }, { path: 'scripts/review.mjs' }];
+  const exec = (command) => withReview({ reviewers: { lint: { command } } });
+  const refused = (config, pattern, message) => assert.match(decide(appended, { configs: [config, config], files }).problem ?? '', pattern, message);
+  // A shell's command line is one argument the words cannot read: `scripts/review.mjs` changes inside it.
+  for (const command of [
+    ['sh', '-c', 'node scripts/review.mjs'], ['/bin/bash', '-c', 'node scripts/review.mjs'], ['/usr/local/bin/zsh', '-lc', 'x'], ['dash', 'x'], ['fish', '-c', 'x'], ['bash5', '-c', 'x'], ['C:\\Windows\\cmd.exe', '/c', 'x'],
+    ['timeout', '60', 'ksh', '-c', 'x'], ['env', '-S', 'node scripts/review.mjs'], ['env', 'node', 'x.mjs'], ['xargs', 'node'],
+    ['npm', 'run', 'review'], ['npx', 'review'], ['pnpm', 'review'], ['yarn', 'review'], ['bunx', 'review'], ['make', 'review'], ['awk', '{ system("x") }'],
+  ]) refused(exec(command), /runs "[^"]+", which takes a command line or a script the words do not show, so the files it reads cannot be told/u, JSON.stringify(command));
+  for (const command of [
+    ['node', '-e', 'require("./scripts/review.mjs")'], ['node', '--eval=import("./scripts/review.mjs")'], ['/usr/bin/node22', '-pe', 'x'], ['node', '--print', 'x'], ['deno', 'eval', 'x'],
+    ['python3.12', '-c', 'import x'], ['python', '-Bc', 'x'], ['ruby', '-e', 'load "x"'], ['perl', '-ne', 'x'], ['php', '-r', 'x'], ['osascript', '-e', 'x'],
+  ]) refused(exec(command), /runs ".+" with ".+", which takes code the words do not show, so the files it reads cannot be told/u, JSON.stringify(command));
+  // A shell line gets the same refusal, as a launcher in the plan command or inline code in the login.
+  refused(withReview({ planCommand: 'npm run plan' }), /"npm run plan", runs "npm"/u, 'a launcher on a shell line');
+  refused(withReview({ visual: { ...VISUAL, login: 'node -e x' } }), /"node -e x", runs "node" with "-e"/u, 'inline code on a shell line');
+  // A program that runs the file its words name is read as before.
+  for (const command of [['node', 'scripts/other.mjs'], ['python3', 'tools/review.py', '-e', 'x'], ['node', '--require', './tools/hook.mjs', 'tools/review.mjs']]) {
+    assert.ok(decide(appended, { configs: [exec(command), exec(command)], files }).substitute, JSON.stringify(command));
+  }
 });
 
 test('policySubstitute keeps the Human when a review command names a changed file, however it spells it', () => {
@@ -161,12 +186,12 @@ test('the review step lets the reviewer sign harness-config on a substitute, and
 test('the review step decides the substitute from the merge base and the head as git holds them, and the record keeps it', () => {
   const texts = { [BASE]: JSON.stringify(team()), [HEAD]: JSON.stringify(withFlows(team(), { refunds: { files: ['src/refund/**'] } })) };
   const decided = (autonomy, extra = {}) => stepSubstitute({
-    autonomy: () => autonomy, committed: team(), changes: [{ file: '.aidrian/config.json', status: 'M' }], readAt: (commit) => texts[commit] ?? null, base: BASE, head: HEAD, file: '.aidrian/config.json', ...extra,
+    autonomy: () => autonomy, committed: team(), wholeChange: () => ({ prefix: '', files: [{ path: '.aidrian/config.json' }] }), readAt: (commit) => texts[commit] ?? null, base: BASE, head: HEAD, file: '.aidrian/config.json', ...extra,
   });
   const stood = decided(ON);
   assert.deepEqual(stood, { substitute: { kind: POLICY_SUBSTITUTE, head: HEAD, base: BASE, targets: [], flows: ['refunds'] } });
   let asked = false;
-  assert.equal(stepSubstitute({ autonomy: () => (asked = true), committed: configOf(), changes: [], readAt: () => null, base: BASE, head: HEAD, file: '.aidrian/config.json' }), null, 'no command, nothing to stand in for');
+  assert.equal(stepSubstitute({ autonomy: () => (asked = true), committed: configOf(), wholeChange: () => assert.fail('git is read'), readAt: () => null, base: BASE, head: HEAD, file: '.aidrian/config.json' }), null, 'no command, nothing to stand in for');
   assert.equal(asked, false, 'and full autonomy is not read');
   assert.match(decided({ on: false, why: 'off' }).problem, /full autonomy is off/u);
   assert.match(decided(ON, { readAt: (commit) => (commit === HEAD ? '{ broken' : texts[BASE]) }).problem, /does not parse|has an error/u, 'a head config that does not parse');
@@ -176,6 +201,24 @@ test('the review step decides the substitute from the merge base and the head as
   // The posted record keeps the entry.
   const state = { ...emptyState(7, 'o/r'), substitutes: [stood.substitute] };
   assert.deepEqual(postedCopy(state, { reading: { visibility: 'PUBLIC', inside: true }, names: [] }).copy.substitutes, [stood.substitute]);
+});
+
+test('the review step weighs the pull request`s whole change in the whole repository, never its own scoped list', () => {
+  const texts = { [BASE]: JSON.stringify(team()), [HEAD]: JSON.stringify(withTargets(team(), { files: ['src/cart/**'], routes: ['/cart'] })) };
+  // `changes` is the step's own list, which holds the config alone: the check must not trust it.
+  const decided = (wholeChange) => stepSubstitute({
+    autonomy: () => ON, committed: team(), changes: [{ file: CONFIG, status: 'M' }], wholeChange, readAt: (commit) => texts[commit] ?? null, base: BASE, head: HEAD, file: CONFIG,
+  });
+  const whole = (prefix, ...paths) => () => ({ prefix, files: paths.map((each) => ({ path: each })) });
+  assert.deepEqual(decided(whole('app/', 'app/.aidrian/config.json')).substitute?.targets, [1], 'a project below the top stands on its own config');
+  // A project in app/, whose step lists only its own folder: a sibling project's policy file still counts.
+  assert.match(decided(whole('app/', 'app/.aidrian/config.json', 'web/.aidrian/config.json')).problem ?? '', /"web\/\.aidrian\/config\.json", a policy file the check does not compare/u, 'a sibling project');
+  assert.match(decided(whole('app/', 'app/.aidrian/config.json', 'app/scripts/login.mjs')).problem ?? '', /"app\/scripts\/login\.mjs", which a command of the project's review names as "scripts\/login\.mjs"/u, 'a command script, from the top');
+  // A merge from the base the step reviews by its own changes: a script an earlier commit changed still counts.
+  assert.match(decided(whole('', CONFIG, 'scripts/login.mjs')).problem ?? '', /"scripts\/login\.mjs", which a command/u, 'a merge from the base');
+  // A whole list git cannot give grants no substitute.
+  assert.match(decided(() => { throw new Error('git diff failed'); }).problem ?? '', /whole change could not be read from git \(git diff failed\), so no substitute stands/u);
+  assert.match(decided(() => ({ prefix: null, files: [{ path: CONFIG }] })).problem ?? '', /whole change could not be read/u, 'no project folder');
 });
 
 // The gate and the merge guard, for a session no Human attends, on a pull request that appends a visual target.
@@ -253,6 +296,25 @@ test('with no review bot set, the substitute never stands', (t) => {
   const held = gate(t, r, optIn(r, true), { files: [file], trail: trailOf(r.text, { files: [{ path: file, changeType: 'MODIFIED' }] }), head });
   assert.deepEqual([held.code, held.result.reason, held.result.trust], [1, 'trust', 'bot']);
   assert.equal(held.result.substitutes, undefined);
+});
+
+test('the gate names the substitute from the record its trust verdict read, not a later one', (t) => {
+  const r = repo(t, team());
+  r.record(forged());
+  const file = '.aidrian/config.json';
+  const head = JSON.stringify(withTargets(team(), { files: ['src/cart/**'], routes: ['/cart'] }));
+  // While the gate reads the review trail, after it read the record, a concurrent review rewrites the record to name
+  // harness-config for the Human's sign-off on this head.
+  const trail = () => {
+    r.record((state) => {
+      forged()(state);
+      state.signoffable = { head: HEAD, flows: ['harness-config'] };
+    });
+    return trailOf(r.text, { files: [{ path: file, changeType: 'MODIFIED' }] });
+  };
+  const passed = gate(t, r, optIn(r, true), { files: [file], trail, head });
+  assert.equal(passed.code, 0, passed.result.why);
+  assert.deepEqual(passed.result.substitutes, [{ kind: POLICY_SUBSTITUTE, head: HEAD, base: 'b'.repeat(40), targets: [1], flows: [] }], 'the verdict used the substitute, so the audit names it');
 });
 
 // A team whose existing flow cites a doc: a change to that doc keeps harness-config the Human's, substitute or not.

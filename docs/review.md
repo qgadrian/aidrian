@@ -238,7 +238,8 @@ rule asks the Human no sign-off for these files.
 The step reads only the base: an unattended merge also needs the default branch to hold both keys, so with only the base
 opted in, the merge still asks the Human. While a command of the project's review keeps the flow the Human's, full
 autonomy's check that the change adds at least one `review.visual` target or `review.flows` entry, and only those, lets
-the reviewer sign it. The record keeps that substitute only when it changed who signs: not where the flow is absent or
+the reviewer sign it. The check weighs the pull request's whole change from the merge base, in the whole repository,
+not the files this step reviews, and grants nothing when git cannot list it. The record keeps that substitute only when it changed who signs: not where the flow is absent or
 the Human still signs it, as for a cited doc ([The policy-file floor](config.md#the-policy-file-floor)). A
 flow's deleted test stops the review even when the change touches nothing else in the flow.
 

@@ -860,6 +860,20 @@ any character a shell gives a meaning, such as a quote, `\`, `$`, a glob, `;`, `
 fails the check, since the files it names cannot be told. Every word counts, and a `--flag=value` or `VAR=value`
 word counts its value too. Each word is a path from the project's folder, with `.` and `..` resolved: `.` holds every
 file, and an absolute path or one that climbs out of the folder fails the check.
+A command whose words do not show what it runs fails the check too, wherever the program's word stands in it, read by
+its base name in lower case, without `.exe` or a trailing version, so `/usr/bin/python3.12` reads as `python`.
+The check never reads the line or the code inside; the Human signs, as before:
+
+- a shell, `sh`, `bash`, `zsh`, `dash`, `ksh`, `mksh`, `ash`, `csh`, `tcsh`, `fish`, `busybox`, `pwsh`, `powershell`,
+  `cmd`, or `nu`, which runs a command line given as an argument, as `["sh", "-c", "node scripts/review.mjs"]`;
+- `env` and `xargs`, which run their operands or their input as a command, `env -S` splitting a string into one;
+- `npm`, `npx`, `pnpm`, `pnpx`, `yarn`, `bun`, `bunx`, `make`, and `gmake`, which run a script line of `package.json`
+  or a Makefile, and `awk`, `gawk`, `mawk`, `nawk`, and `sed`, whose program is an argument;
+- an interpreter given code inline: `node` or `nodejs` with `-e`, `--eval`, `-p`, or `--print`, `deno eval`, `python`
+  or `pypy` with `-c`, `ruby`, `lua`, `luajit`, `Rscript`, or `osascript` with `-e`, `perl` with `-e` or `-E`, and `php`
+  with `-r`, a short flag counting in a cluster such as `-pe`, a long one as `--eval=code` too.
+
+`lib/review/weakens-nothing.mjs` holds the lists, `RUNS_COMMAND_LINES` and `INLINE_CODE`.
 
 Any other difference fails the check, and the merge waits for the Human as before: a removed, reordered, or changed
 target or flow, a target's `base` or `variants`, which pick the session the login command signs in, a key the lists
@@ -868,7 +882,10 @@ A doc a flow's invariants cite, the config among them when it is one, still need
 entries can still change what a cited invariant says.
 `aidrian pr auto-merge --check` and the merge guard decide it from the forge for each merge; its line names the
 substitute, `with policy-weakens-nothing in place of the Human's harness-config sign-off`, and `--json` gives it as
-`substitutes`. The review step decides it from git, between the merge base and the head, and keeps it in the review
+`substitutes`. The review step decides it from git, between the merge base and the head, over the pull request's whole
+change in the whole repository, never the narrower list it reviews, which leaves out a sibling project's files for a
+project below the repository's top, and for a merge from the base, the files changed before it; when git cannot give
+that list, no substitute stands. It keeps the substitute in the review
 record's `substitutes`, one `{ kind, head, base, targets, flows }` entry: the kind `policy-weakens-nothing`, the two
 commits, the indexes of the targets added, and the ids of the flows added. The line, `--json`, and the record name the
 substitute only when it changed who signs: a command was the one reason harness-config was the Human's. Where the Human

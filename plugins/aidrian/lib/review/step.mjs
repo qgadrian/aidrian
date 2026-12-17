@@ -4,7 +4,8 @@
 
 import { roundCapProblem } from '../pr-await-review.mjs';
 import { isolate } from './env.mjs';
-import { baseCatchUp, baseMergeOf, changedFiles, diffLines, fileAt, isAncestor, mergeBase, mergesBetween, parents, QUIET_TEST_FILES, quietDelta, remergeDiff, resolve } from './diff.mjs';
+import { baseCatchUp, baseMergeOf, changedFiles, diffLines, fileAt, isAncestor, mergeBase, mergesBetween, parents, QUIET_TEST_FILES, quietDelta, remergeDiff, repoChangedPaths, resolve } from './diff.mjs';
+import { knownPrefix } from '../git.mjs';
 import { isJudgeRuling } from './approvals.mjs';
 import { checkReview } from './config.mjs';
 import { invariantsOf } from './flows.mjs';
@@ -524,11 +525,14 @@ export async function prepareStep(s) {
   // rewrite it; a flow the change adds reads it from the head, the only place it exists.
   const readAt = (commit) => (file) => fileAt(root, commit, file);
   // Full autonomy's policy check (weakens-nothing.mjs), from the merge base to the head as git holds them, read only
-  // where a command of the base's review keeps harness-config the Human's and the change holds the config. The record
-  // keeps the substitute only once harnessSignoff shows it changed who signs (recordedSubstitute).
+  // where a command of the base's review keeps harness-config the Human's and the pull request changes the config. It
+  // weighs the pull request's whole change in the whole repository, never `changes`, which leaves out a sibling
+  // project's files and, for a merge from the base, what the pull request changed before it. The record keeps the
+  // substitute only once harnessSignoff shows it changed who signs (recordedSubstitute).
   const substitute = stepSubstitute({
     autonomy: () => resolveFullAutonomy({ project, forge, repo, host: hostOf(info.url), base: info.baseRefName }),
-    committed, changes, readAt: (commit) => fileAt(root, commit, project.paths.config), base, head, file: project.paths.config,
+    committed, wholeChange: () => ({ prefix: knownPrefix(root), files: repoChangedPaths(root, base, head) }),
+    readAt: (commit) => fileAt(root, commit, project.paths.config), base, head, file: project.paths.config,
   });
   for (const flow of plan.flows) {
     if (flow.id === HARNESS_FLOW) Object.assign(flow, { invariants: [HARNESS_INVARIANT], unspecified: false, signoff: harnessSignoff({ changes, committed, config: project.paths.config, substitute }) });

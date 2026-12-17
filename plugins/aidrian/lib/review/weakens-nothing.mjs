@@ -124,19 +124,71 @@ export function weakensNothing(base, head) {
 // substitution, redirect, separator, or any other character a shell gives a meaning. Any other line cannot be read.
 const PLAIN_LINE = /^[A-Za-z0-9_./:=@%+, \t-]*$/u;
 
-// The words of `review`'s commands that may name a file: { words } or { unreadable }, the first shell line PLAIN_LINE
-// refuses. An exec reviewer's command is an argument list, each element one word as it is, never split again; a shell
-// line (the plan command, the visual login and preview) is split on blanks. A word holding `=`, as `--config=x` or
-// `VAR=x`, gives its value after the first `=` as a word too. Every word counts, flags and program names included.
+// Programs whose words do not tell the files they read, so a command that runs one fails the check, wherever the word
+// stands in it: a shell, which runs a command line given as an argument (`sh -c "node x.mjs"`) or read from a script;
+// env and xargs, which run their operands or their input as a command (`env -S` splits a string into one); a package
+// manager or make, which runs a script line of package.json or a Makefile; and awk and sed, whose program is an argument
+// and may run a command. The check never reads the inner line: refusing it keeps the Human's sign-off.
+export const RUNS_COMMAND_LINES = Object.freeze([
+  'sh', 'bash', 'zsh', 'dash', 'ksh', 'mksh', 'ash', 'csh', 'tcsh', 'fish', 'busybox', 'pwsh', 'powershell', 'cmd', 'nu',
+  'env', 'xargs', 'npm', 'npx', 'pnpm', 'pnpx', 'yarn', 'bun', 'bunx', 'make', 'gmake', 'awk', 'gawk', 'mawk', 'nawk', 'sed',
+]);
+
+// Interpreters that run code given inline, each with the words that take it: a long flag, alone or as `--flag=code`; a
+// short flag, alone or in a cluster such as `-pe`; or a subcommand, as `deno eval`. Such a command fails the check when
+// one of those words follows the interpreter.
+export const INLINE_CODE = Object.freeze({
+  node: ['-e', '--eval', '-p', '--print'], nodejs: ['-e', '--eval', '-p', '--print'], deno: ['eval'],
+  python: ['-c'], pypy: ['-c'], ruby: ['-e'], perl: ['-e', '-E'], php: ['-r'], lua: ['-e'], luajit: ['-e'], rscript: ['-e'], osascript: ['-e'],
+});
+
+// A word's program name: its base name, in lower case, without `.exe` or a trailing version, so `/usr/bin/python3.12`
+// reads as python and `bash5` as bash.
+const programOf = (word) => path.posix.basename(word.replaceAll('\\', '/')).toLowerCase().replace(/\.exe$/u, '').replace(/[0-9.]+$/u, '');
+
+// Whether `word` is one of `flags`, as INLINE_CODE spells them.
+const inlineFlag = (word, flags) => flags.some((flag) => {
+  if (flag.startsWith('--')) return word === flag || word.startsWith(`${flag}=`);
+  if (flag.startsWith('-')) return word === flag || (/^-[A-Za-z]+$/u.test(word) && word.slice(1).includes(flag.slice(1)));
+  return word === flag;
+});
+
+// Why the words `words` of one command cannot be read for the files it names, or null: a program of RUNS_COMMAND_LINES,
+// or an interpreter of INLINE_CODE followed by a word that gives it code.
+function runsCode(words) {
+  for (const [at, word] of words.entries()) {
+    const program = programOf(word);
+    if (RUNS_COMMAND_LINES.includes(program)) return `runs ${JSON.stringify(word)}, which takes a command line or a script the words do not show`;
+    const flags = Object.hasOwn(INLINE_CODE, program) ? INLINE_CODE[program] : null;
+    const inline = flags && words.slice(at + 1).find((each) => inlineFlag(each, flags));
+    if (inline) return `runs ${JSON.stringify(word)} with ${JSON.stringify(inline)}, which takes code the words do not show`;
+  }
+  return null;
+}
+
+// The words of `review`'s commands that may name a file: { words }, or { unreadable, why }, the first command the check
+// cannot read and why. An exec reviewer's command is an argument list, each element one word as it is, never split
+// again; a shell line (the plan command, the visual login and preview) is split on blanks, and any line PLAIN_LINE
+// refuses cannot be read. A command that runs a shell, a launcher, or inline code (runsCode) cannot be read either. A
+// word holding `=`, as `--config=x` or `VAR=x`, gives its value after the first `=` as a word too. Every word counts,
+// flags and program names included.
 export function commandWords(review) {
   const reviewers = Object.values(isObject(review?.reviewers) ? review.reviewers : {});
   const lines = [review?.planCommand, review?.visual?.login, review?.visual?.preview].filter((line) => typeof line === 'string');
   const unreadable = lines.find((line) => !PLAIN_LINE.test(line));
-  if (unreadable !== undefined) return { unreadable };
-  const words = [
-    ...lines.flatMap((line) => line.split(/[ \t]+/u)),
-    ...reviewers.flatMap((each) => (Array.isArray(each?.command) ? each.command.filter((word) => typeof word === 'string') : [])),
+  if (unreadable !== undefined) return { unreadable, why: 'holds a character a shell gives a meaning, so the files it names cannot be told' };
+  const commands = [
+    ...lines.map((line) => ({ text: line, words: line.split(/[ \t]+/u).filter((word) => word !== '') })),
+    ...reviewers.filter((each) => Array.isArray(each?.command)).map((each) => {
+      const words = each.command.filter((word) => typeof word === 'string');
+      return { text: words.join(' '), words };
+    }),
   ];
+  for (const { text, words } of commands) {
+    const why = runsCode(words);
+    if (why) return { unreadable: text, why: `${why}, so the files it reads cannot be told` };
+  }
+  const words = commands.flatMap((command) => command.words);
   return { words: words.flatMap((word) => (word.includes('=') ? [word, word.slice(word.indexOf('=') + 1)] : [word])).filter((word) => word !== '') };
 }
 
@@ -155,8 +207,8 @@ export function wordPath(word) {
 // project's folder, or a word that names a changed file or a folder holding one. Fails closed.
 function commandProblem(files, configs, prefix) {
   for (const config of configs) {
-    const { words, unreadable } = commandWords(config?.review);
-    if (unreadable !== undefined) return `a command of the project's review, ${JSON.stringify(unreadable)}, holds a character a shell gives a meaning, so the files it names cannot be told`;
+    const { words, unreadable, why } = commandWords(config?.review);
+    if (unreadable !== undefined) return `a command of the project's review, ${JSON.stringify(unreadable)}, ${why}`;
     for (const word of words) {
       const at = wordPath(word);
       if (at === null) return `a command of the project's review names ${JSON.stringify(word)}, a path outside the project's folder, which may be any changed file`;
@@ -261,12 +313,25 @@ export function policySubstituteFor({ forge, pr, policies, project, files, prefi
 }
 
 // The substitute the review step weighs, decided from git: null when it cannot matter under the base's `committed`
-// config, or when `changes` do not hold the config `file`; else policySubstitute's answer. `autonomy` is a function that resolves full autonomy, called only then;
-// `readAt(commit)` gives the config text at a commit; `changes` are { file } from the project root; `base` is the merge
-// base and `head` the reviewed head. `file` is the config's path from the project root.
-export function stepSubstitute({ autonomy, committed, changes, readAt, base, head, file }) {
-  const files = changes.map((each) => ({ path: each.file }));
-  if (!substituteApplies([committed]) || !changesConfig(files, file)) return null;
+// config, or when the pull request does not change the config `file`; else policySubstitute's answer. `autonomy` is a
+// function that resolves full autonomy, called only then; `readAt(commit)` gives the config text at a commit; `base` is
+// the merge base and `head` the reviewed head; `file` is the config's path from the project root. `wholeChange()` gives
+// { files, prefix }: every file the pull request changes from `base` to `head` in the whole repository, as { path }
+// from its top, and the project's folder from that top. It is never the step's own list, which leaves out a sibling
+// project's files and, for a merge from the base, the files the pull request changed before it, so the check sees each
+// policy file and command script the pull request changes. A list git cannot give grants no substitute.
+export function stepSubstitute({ autonomy, committed, wholeChange, readAt, base, head, file }) {
+  if (!substituteApplies([committed])) return null;
+  let files;
+  let prefix;
+  try {
+    ({ files, prefix } = wholeChange());
+    if (!Array.isArray(files) || typeof prefix !== 'string') throw new Error('git gave no list or no project folder');
+  } catch (error) {
+    return { problem: `the pull request's whole change could not be read from git (${String(error?.message ?? error).split('\n')[0]}), so no substitute stands` };
+  }
+  const configFile = `${prefix}${file}`;
+  if (!changesConfig(files, configFile)) return null;
   let resolved;
   try {
     resolved = autonomy();
@@ -278,5 +343,5 @@ export function stepSubstitute({ autonomy, committed, changes, readAt, base, hea
   const after = resolved.on && typeof before !== 'string' ? read(head, 'head') : null;
   const unread = [before, after].find((each) => typeof each === 'string');
   const change = unread ?? { base: before, head: after };
-  return policySubstitute({ autonomy: resolved, configs: [committed], change, files, configFile: file, policyFiles: [file], head, base });
+  return policySubstitute({ autonomy: resolved, configs: [committed], change, files, prefix, configFile, policyFiles: [configFile], head, base });
 }

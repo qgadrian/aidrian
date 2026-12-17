@@ -1062,6 +1062,8 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
   // attends, where merge trust asks for sign-offs: null where it cannot matter. No policy file merges from another project.
   let substitute;
   const substituteOf = () => (substitute ??= from || typeof listed === 'string' ? null : policySubstituteFor({ forge, pr, policies, project, files: listed.files, prefix: prefix ?? '' }));
+  // The arguments merge trust decided the sign-offs with, kept for the audit of the substitute (substituteStood).
+  let trustArgs = null;
   const signoffArgs = (state = recordOf()) => ({
     head: pr.head, files: listed.files, complete: true, configs: [policy, policies.basePolicy], prefix, policyFiles, state, signoffs: readHumanSignoffs({ repo: pr.repo, pr: pr.number }), substitute: substituteOf(),
   });
@@ -1184,7 +1186,9 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
         // A merge no Human asks for never leaves the merge to a merge queue, as the merge guard holds it, nor takes the
         // policy of a base the trail says it was retargeted from.
         const queued = baseMovedProblem(trail, pr.base) ?? mergeQueueProblem(trail, pr.base);
-        const verdict = queued ? { kind: 'queue', why: queued } : trustVerdict({ trail, reviewer: policy.github.reviewer, ...signoffArgs(state) });
+        // Read once: the audit of the substitute below weighs the same record and sign-offs the verdict did.
+        if (!queued) trustArgs = signoffArgs(state);
+        const verdict = queued ? { kind: 'queue', why: queued } : trustVerdict({ trail, reviewer: policy.github.reviewer, ...trustArgs });
         if (queued) [effective, reason, why] = [false, 'team', queued];
         else if (verdict) [effective, reason, why, trust] = [false, 'trust', verdict.why, verdict.kind];
         if (verdict?.kind === 'signoff') {
@@ -1266,8 +1270,9 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
   const result = {
     effective, reason, why, allow: team.allow, local, strategy: team.strategy, deleteBranch: team.deleteBranch,
     deleteWorktree: team.deleteWorktree, pr: pr.number, head: pr.head, repo: pr.repo, base: pr.base, ...(waived ? { waived } : {}), ...(trust ? { trust } : {}), ...(trust === 'signoff' ? signoff ?? {} : {}),
-    // Named only where it changed the decision (merge-trust.mjs substituteStood): never where the Human still signed.
-    ...(effective && unattended() && substitute?.substitute && substituteStood(signoffArgs()) ? { substitutes: [substitute.substitute] } : {}),
+    // Named only where it changed the decision (merge-trust.mjs substituteStood), judged on the very arguments the
+    // trust verdict used, never a later read of the record: never where the Human still signed.
+    ...(effective && unattended() && trustArgs?.substitute?.substitute && substituteStood(trustArgs) ? { substitutes: [trustArgs.substitute.substitute] } : {}),
     ...(others ? { others, othersComplete: false } : {}), ...(lifted.length ? { guardedPathsLetThrough: [...new Set(lifted)] } : {}),
   };
   const localErrors = reason === 'local' ? machine.errors.filter((each) => each.startsWith(`${machine.paths.local}:`)) : [];

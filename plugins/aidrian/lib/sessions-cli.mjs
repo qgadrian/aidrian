@@ -85,7 +85,7 @@ export function pruneSessions({ root, hosts = HOSTS, env = process.env, home, no
 // `note` line for each host whose listing failed or session it left out.
 export function pruneLines({ prune, notes }) {
   const lines = prune.map((each) => sessionLine('prune', each));
-  lines.push(lines.length ? 'a person runs each stop line in a terminal, or with the `!` prefix in a session; this command stops nothing' : 'none');
+  lines.push(lines.length ? 'a person runs each stop line with the `!` prefix in a session, or in a shell; this command stops nothing' : 'none');
   return [...lines, ...notes.filter((note) => !note.byDesign).map((note) => `note ${note.host}: ${note.problem}`)];
 }
 

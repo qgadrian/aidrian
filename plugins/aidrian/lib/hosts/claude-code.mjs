@@ -358,6 +358,10 @@ export default {
   entryTime,
   shellRuns,
   ownTranscript,
+  // The session's own transcript as `ownTranscript` vouches for it, found as continuedIn finds it, under the config
+  // folder `env` names: none under a CLAUDE_CONFIG_DIR, or a HOME that is not the account's (hosts/index.mjs
+  // trustedTranscript). `home` is a test's account home.
+  trustedTranscript: ({ session, cwd, env, home }) => ownTranscript(transcriptFile({ session, cwd, env, home }), { session, home }),
   // The account home's, and the folder continuedIn reads, from the environment alone, as the command reads it
   // (claude-code-continuation.mjs transcriptRoot): a host whose HOME is not the account's home reads there.
   transcriptFolders: (home, env = process.env) => [...new Set([path.join(home, '.claude', 'projects'), transcriptRoot(env, home), transcriptRoot(env)])],

@@ -1009,16 +1009,19 @@ So the `session-continue` skill's last step, in a background continuation whose 
 aidrian handoff end
 ```
 
-It notes a request to end, as the gate notes one for a hop that started its successor, naming this session's own id
-and no shell, and the [Stop hook](#replacing-the-terminal) ends the session once the turn ends, through the host's
+It notes a request to end, as the gate notes one for a hop that started its successor, naming this session's own id,
+no shell, and a random token it prints, and the [Stop hook](#replacing-the-terminal) ends the session once the turn ends, through the host's
 own stop command (`replaceTerminal.endOwn`), which stops nothing the host does not list as that very session. The host
 keeps its conversation: on Claude Code `claude stop <id>` stops it, and `claude attach <id>` opens it again.
 
 The Stop hook runs for the main session alone, as a subagent's stop runs SubagentStop, and it ends the session on this
 request only when the session's own transcript, as the host adapter vouches for it (`ownTranscript`), shows that its
-main session ran `aidrian handoff end` and was told `end: once this turn ends`, no earlier than the request: a shell
-command the adapter's `shellRuns` reads that is that command alone, by any path to aidrian, whose result is no error,
-and whose whole output, trimmed, is the command's own: its two lines, or the first alone. A call is alone when the
+main session ran `aidrian handoff end` and was told `end: once this turn ends (<token>)`, with the token of the very
+request the hook took, no earlier than the request: a shell command the adapter's `shellRuns` reads that is that
+command alone, by any path to aidrian, whose result is no error, and whose whole output, trimmed, is the command's own:
+its two lines, or the first alone. The token binds the output to the request: another program named aidrian, or one
+that prints the same line, cannot carry it unless it read the request from the project's continuation store, which a
+session that can read that folder could do, so the token proves the output answers this request, not who printed it. A call is alone when the
 lexer reads one command in it, with no pipe, chain, substitution, or shell it cannot read, no variable set or removed
 for it, no wrapper that moves its folder, and no word built by an expansion: a line with another command, as
 `false && aidrian handoff end; echo 'end: once this turn ends'`, may skip the end and print its line, so it proves
@@ -1033,17 +1036,27 @@ replaces it, so a successor that starts meanwhile always takes over the terminal
 even one that lapsed, since a successor's gate may be writing a fresh one at that moment. The Stop hook takes a request
 by renaming it to a name of its own first, then reads and deletes only what it renamed: a request written before that
 rename is the one it acts on, as whoever wrote it, and one written after it stays for the next stop. So no reader
-deletes a request it did not read. A successor's request still wins over the last hop's it renamed: before it stops
-the session as the last hop, the Stop hook takes the request again, and when a successor's gate wrote one meanwhile it
-acts on that one instead, so the terminal switches to the successor; when none is there but a start record of a
-successor is, or one it cannot read, that successor's gate decides how the session ends, and it ends nothing.
-It prints `end: once this turn ends` and a `say:` line, exit 0. It notes nothing, and prints `end: stays` and a
-`reason:` line, exit 0, for a session that:
+deletes a request it did not read. A successor's request still wins over the last hop's it renamed: the Stop hook
+starts the detached helper with the project's root, and the helper, after its wait and right before it runs the host's
+stop command, opens the project's store again and takes a request under the request's own name. One a successor's gate
+wrote since is acted on as the Stop hook acts on it: the terminal switches to the successor, and the session still
+stops. Any other request there stops nothing. When none is there but a start record of a successor is, or one it
+cannot read, that successor's gate decides how the session ends, and it stops nothing; nor does it when it cannot open
+the project or its store. A successor that publishes in the moment between that check and the host's stop, which
+lists the session and stops it, still loses: the session stops without a terminal switch record, and the successor
+runs on, opened by `claude attach <id>`. That window is the accepted residual: it lasts as long as the host takes to
+list the session and stop it, after a turn that ended with its final report, and closing it would need a lock the
+host's own stop command cannot hold.
+It prints `end: once this turn ends (<token>)` and a `say:` line, exit 0. It notes nothing, and prints `end: stays` and
+a `reason:` line, exit 0, for a session that:
 
 - has no session id the host tells the command;
 - runs on a host that cannot end a session from inside it, as Codex and OpenCode, where a background session exits
   once its turn ends or none is started ([Idle sessions](#idle-sessions));
 - a Human attends, as the host tells it;
+- has no transcript the host keeps where the Stop hook can trust it (the adapter's `trustedTranscript`), as on Claude
+  Code under a `CLAUDE_CONFIG_DIR` of its own or a `HOME` that is not the account's, so the stop could never confirm
+  the command ran;
 - is a [project run](#a-project-run)'s issue session, which the run itself ends;
 - the background route did not start, by its chain floor;
 - a Human typed into since that start, as its unattended mark and chain floor tell;

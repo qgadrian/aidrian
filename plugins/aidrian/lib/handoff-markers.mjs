@@ -717,10 +717,14 @@ export function dropClaim(store, session) {
 const idOrNull = (value) => value === null || (typeof value === 'string' && SESSION_ID.test(value));
 // A request names exactly one way to end: the host process of an attended session, with the shell that started it, or
 // the id of a background session, with the shell whose terminal follows it or null. `last: true` marks the request of
-// the last hop of a chain (noteLastEnding), which names its own id twice, no shell, and no next session.
+// the last hop of a chain (noteLastEnding), which names its own id twice, no shell, no next session, and the random
+// `token` the command printed, which no other request carries.
+export const END_TOKEN = /^[0-9a-f]{32}$/u;
 const isEnding = (value) => isObject(value) && typeof value.id === 'string' && SESSION_ID.test(value.id)
   && idOrNull(value.next) && Number.isFinite(value.at)
-  && (value.last === undefined || (value.last === true && value.own === value.id && value.shell === null && value.next === null))
+  && (value.last === undefined
+    ? value.token === undefined
+    : value.last === true && value.own === value.id && value.shell === null && value.next === null && typeof value.token === 'string' && END_TOKEN.test(value.token))
   && (isPid(value.host_pid)
     ? value.own === undefined && isPid(value.shell)
     : value.host_pid === undefined && typeof value.own === 'string' && SESSION_ID.test(value.own) && (value.shell === null || isPid(value.shell)));
@@ -739,11 +743,13 @@ export function noteEnding(store, session, { hostPid, own, shell, id, next = nul
 // always stands, and a gate's noted after it replaces it, since noteEnding renames over it. It never removes a request,
 // even one that lapsed (OWN_ENDING_WINDOW): a successor's gate may be writing a fresh one at that moment, and the
 // removal would erase it. A request there is left for the Stop hook, which takes whatever stands (takeEnding), and for
-// the sweep. Returns 'noted', also when its own request from a run before stands, 'held' when any other file is there,
-// or null when the store is refused or the disk refuses the write.
+// the sweep. The request carries a random token, which the command prints, so the Stop hook can tell its own output
+// from another program's line (lib/terminal-replace.mjs ranLastHop). Returns { token } when it noted one, also when its
+// own request from a run before stands, with that request's token, 'held' when any other file is there, or null when
+// the store is refused or the disk refuses the write.
 export function noteLastEnding(store, session, { now = Date.now() } = {}) {
   const name = sessionFile('ending', session);
-  const value = { shell: null, id: session, next: null, own: session, last: true, at: now };
+  const value = { shell: null, id: session, next: null, own: session, last: true, token: randomBytes(16).toString('hex'), at: now };
   if (store.refused || !name || !isEnding(value)) return null;
   const file = path.join(store.dir, name);
   const temporary = path.join(store.dir, `.${name}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`);
@@ -751,18 +757,19 @@ export function noteLastEnding(store, session, { now = Date.now() } = {}) {
     mkdirSync(store.dir, { recursive: true, mode: 0o700 });
     writeFileSync(temporary, `${JSON.stringify(value)}\n`, { flag: 'wx', mode: 0o600 });
     linkSync(temporary, file);
-    return 'noted';
+    return { token: value.token };
   } catch (error) {
     if (error.code !== 'EEXIST') return null;
   } finally {
     rmSync(temporary, { force: true });
   }
-  // Read only: this command's own request, from a run before, stands as it is.
-  return lookMarker(store, name, { now, field: 'at', window: OWN_ENDING_WINDOW, shape: isEnding }).value?.last === true ? 'noted' : 'held';
+  // Read only: this command's own request, from a run before, stands as it is, with its token.
+  const there = lookMarker(store, name, { now, field: 'at', window: OWN_ENDING_WINDOW, shape: isEnding }).value;
+  return there?.last === true ? { token: there.token } : 'held';
 }
 
 // Takes the request of `session` to end itself and deletes it, so it acts once: { shell, id, next, at } with `hostPid` or
-// `own`, and `last` for the last hop's (noteLastEnding), or null. One that names a host process holds ENDING_WINDOW, one
+// `own`, and `last` and `token` for the last hop's (noteLastEnding), or null. One that names a host process holds ENDING_WINDOW, one
 // that names the session's own id OWN_ENDING_WINDOW. `at` is when the gate noted it, so the Stop hook can tell a later
 // turn's stop (lib/terminal-replace.mjs endAfterTurn). Never throws on a missing or refused store.
 // It claims the file first, by a rename to a name of its own, and reads and deletes only what it claimed: a request a
@@ -789,7 +796,7 @@ export function takeEnding(store, session, { now = Date.now(), claimed = () => {
   }
   if (!value) return null;
   const way = value.host_pid === undefined ? { own: value.own } : { hostPid: value.host_pid };
-  return { shell: value.shell, id: value.id, next: value.next, ...way, ...(value.last === true ? { last: true } : {}), at: value.at };
+  return { shell: value.shell, id: value.id, next: value.next, ...way, ...(value.last === true ? { last: true, token: value.token } : {}), at: value.at };
 }
 
 const isFollow = (value) => isObject(value) && isPid(value.shell) && Number.isFinite(value.at);

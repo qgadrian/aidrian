@@ -1150,7 +1150,9 @@ The last hop's request ends the session only when that transcript shows its main
 the adapter's `shellRuns` reads a `Bash` `tool_use` of an assistant entry with `isSidechain: false`, and its
 `tool_result` in a user entry with `isSidechain: false`, whose `timestamp` dates the run. A subagent's calls are kept in
 its own transcript under `subagents/`, or marked `isSidechain: true`, so they never count, and the Stop hook itself runs
-for the main session alone: a subagent's stop runs SubagentStop.
+for the main session alone: a subagent's stop runs SubagentStop. With the transcript under `CLAUDE_CONFIG_DIR`, or a
+`HOME` that is not the account's, `trustedTranscript` finds none, so `aidrian handoff end` says the session stays
+instead of noting a request the Stop hook could not honor.
 It reads `claude agents --json` and runs `claude stop <id>` only when exactly
 one background row has that `id`, or a `sessionId` that starts with it, and its `sessionId` is the session's own.
 It never signals a process: the supervisor owns the background session's process.

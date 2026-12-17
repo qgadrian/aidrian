@@ -102,7 +102,7 @@ function claudeCode(t, { rows = ROWS } = {}) {
   return { calls, run, PATH: bin, hosts: HOSTS.filter((host) => host.id === 'claude-code') };
 }
 
-const HINT = 'a person runs each stop line in a terminal, or with the `!` prefix in a session; this command stops nothing';
+const HINT = 'a person runs each stop line with the `!` prefix in a session, or in a shell; this command stops nothing';
 
 test('prune lists only this project\'s finished handoff continuations, each with the line that stops it, and stops nothing', (t) => {
   const { env, home } = marked(t);

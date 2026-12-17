@@ -99,6 +99,20 @@ export function humanPrompts(input, hosts = HOSTS) {
   return file ? { file, isHuman: (entry) => host.humanPrompt(entry) === true, timeOf, shellRuns, still: () => host.ownTranscript(file, { session: input?.session_id }) === file } : null;
 }
 
+// The real path of the transcript of `ask.session` that `host` keeps where the session cannot write, the one the Stop
+// hook trusts (an adapter's `ownTranscript`), as the adapter finds it from the command's own environment, `ask` being
+// { session, cwd, env, home }: by its `trustedTranscript`; null for an adapter without one, or one that finds none,
+// as for a transcript under a config folder of the session's own (lib/handoff-continue.mjs endOwnSession).
+export function trustedTranscript(host, ask) {
+  if (typeof host?.trustedTranscript !== 'function') return null;
+  try {
+    const file = host.trustedTranscript(ask);
+    return typeof file === 'string' ? file : null;
+  } catch {
+    return null;
+  }
+}
+
 // `raw`, a hook's payload, in the standard names the shared code reads: `tool_name` as mcp__<server>__<tool> for an MCP tool.
 export const normalizeHookInput = (raw, env = process.env) => detectHost({ env, input: raw }).hookInput(raw);
 

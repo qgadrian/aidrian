@@ -44,7 +44,7 @@ import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 import { handoffAction } from './command-args.mjs';
-import { FOLLOW_AGE, isPid, readOwnFile } from './handoff-markers.mjs';
+import { END_TOKEN, FOLLOW_AGE, isPid, readOwnFile } from './handoff-markers.mjs';
 import { HOSTS } from './hosts/index.mjs';
 import { stateRoot } from './project.mjs';
 import { aidrianArgs, walkCommands } from './shell-lex.mjs';
@@ -185,26 +185,22 @@ export function readFollows(session, { env = process.env, now = Date.now(), live
 // with, on a host that can end its own session and does not say a Human attends it: it ends whether or not a terminal
 // follows it, and writes the shell's record only while the shell it names is alive and the parent of the host's
 // client, as a terminal attached to the session is (replaceTerminal.hasClient). Returns whether the session is ending.
-// The last hop's request (`last`) yields to a successor's: a request a successor's gate wrote after `take` claimed the
-// last hop's lands under the request's name, so before it stops the session it takes again, and acts on that request
-// instead, so the terminal switches to the successor; when none is there but `startedNext()` says this session started
-// a successor, or cannot tell, whose gate decides how it ends, it ends nothing.
-export function endAfterTurn({ host, session, take, unattended, background = () => false, typedSince: typed = () => null, ranLast = () => false, startedNext = () => false, follow = () => null, env = process.env, now = Date.now(), run, start = startHelper }) {
+// The last hop's request (`last`) yields to a successor's, and the helper decides that, not this step: it is started
+// with `last`, the root of the project `project` names, whose store it reads again right before it stops the session
+// (lastHopCheck). A last hop's request with no project ends nothing.
+export function endAfterTurn({ host, session, take, unattended, background = () => false, typedSince: typed = () => null, ranLast = () => false, follow = () => null, project = null, env = process.env, now = Date.now(), run, start = startHelper }) {
   const replace = replacer(host);
   if (!replace) return false;
-  let request = take();
+  const request = take();
   if (!request) return false;
-  const settle = (each) => (each.own === undefined ? ownProcess({ host, request: each, unattended, env, run }) : ownSession({ replace, request: each, session, unattended, background, typed, ranLast, env }));
-  let ending = settle(request);
-  if (ending && request.last === true) {
-    const later = take();
-    if (later) {
-      request = later;
-      ending = settle(later);
-    } else if (startedNext() !== false) return false;
-  }
-  if (!ending) return false;
   const byProcess = request.own === undefined;
+  const ending = byProcess ? ownProcess({ host, request, unattended, env, run }) : ownSession({ replace, request, session, unattended, background, typed, ranLast, env });
+  if (!ending) return false;
+  if (request.last === true) {
+    if (typeof project !== 'string' || !path.isAbsolute(project)) return false;
+    start({ host: host.id, ...ending, last: project, delay: END_DELAY });
+    return true;
+  }
   const attached = byProcess || (request.shell !== null && replace.hasClient?.({ shell: request.shell, run }) === true);
   const handed = attached && writeNext({ shell: request.shell, id: request.id, env, now }) !== null;
   if (byProcess && !handed) return false;
@@ -226,13 +222,13 @@ function ownProcess({ host, request, unattended, env, run }) {
 // later turn, as after a turn the Human interrupted or an API error ended, neither of which runs the Stop hook, so it
 // ends nothing. When the transcript cannot tell, a session its unattended mark holds still ends, since no Human typed
 // into it as the store knows; one held only by its floor, which the Human did type into, stays open.
-// The last hop's request (`last`, noteLastEnding) ends the session only when `ranLast(request.at)` is true: this Stop
+// The last hop's request (`last`, noteLastEnding) ends the session only when `ranLast(request)` is true: this Stop
 // hook is the main session's own, as a subagent's stop runs SubagentStop, and the session's own transcript must show
-// that its main session ran `aidrian handoff end` and was told it ends (ranLastHop), so a request a subagent's shell
-// noted, through a path the agent gates could not read, ends nothing.
+// that its main session ran `aidrian handoff end` and was told it ends, with the request's own token (ranLastHop), so a
+// request a subagent's shell noted, through a path the agent gates could not read, ends nothing.
 function ownSession({ replace, request, session, unattended, background, typed, ranLast, env }) {
   if (typeof replace.endOwn !== 'function' || typeof session !== 'string' || replace.attended(env)) return null;
-  if (request.last === true && ranLast(request.at) !== true) return null;
+  if (request.last === true && ranLast(request) !== true) return null;
   const marked = unattended();
   if (!marked && !background()) return null;
   if (session !== request.own && !session.startsWith(request.own)) return null;
@@ -263,12 +259,14 @@ export function typedSince(prompts, at) {
 // Whether the session whose own transcript `prompts` reads (hosts/index.mjs humanPrompts) ran `aidrian handoff end` in
 // its main session, and was told it ends, at or after `at`, the time of the request it noted: a shell command of the main
 // session, as the host's `shellRuns` reads one from the transcript, that is that command alone (endsAlone), whose result
-// is no error, whose whole output, trimmed, is what the command prints when it noted the request, both its lines or the
-// first alone, and that is dated at or after `at`. So a call whose line runs another command too, which may skip the end
-// and print its line, proves nothing. False when it cannot tell: no reader, a transcript it cannot read or that moved
-// meanwhile, or no such call in its tail, so the session stays open.
-export function ranLastHop(prompts, at) {
-  if (!prompts || typeof prompts.shellRuns !== 'function' || !Number.isFinite(at)) return false;
+// is no error, whose whole output, trimmed, is what the command prints when it noted the request, with `token`, that
+// request's own (endLine), both its lines or the first alone, and that is dated at or after `at`. So a call whose line
+// runs another command too, which may skip the end and print its line, proves nothing, and neither does another
+// program's line, which cannot carry the token unless it read the request from the store. False when it cannot tell: no
+// reader or token, a transcript it cannot read or that moved meanwhile, or no such call in its tail, so the session
+// stays open.
+export function ranLastHop(prompts, at, token) {
+  if (!prompts || typeof prompts.shellRuns !== 'function' || !Number.isFinite(at) || typeof token !== 'string' || !END_TOKEN.test(token)) return false;
   let runs;
   try {
     const tail = transcriptTail(prompts.file);
@@ -277,15 +275,17 @@ export function ranLastHop(prompts, at) {
   } catch {
     return false;
   }
-  return runs.some((each) => each.ok === true && each.at >= at && typeof each.output === 'string' && ENDED.has(each.output.trim())
+  const line = endLine(token);
+  const ended = new Set([line, `${line}\n${END_SAY}`]);
+  return runs.some((each) => each.ok === true && each.at >= at && typeof each.output === 'string' && ended.has(each.output.trim())
     && typeof each.command === 'string' && endsAlone(each.command));
 }
 
-// The two lines `aidrian handoff end` prints when it noted the request (lib/handoff-continue.mjs endOwnSession).
+// The two lines `aidrian handoff end` prints when it noted the request (lib/handoff-continue.mjs endOwnSession), the
+// first with the request's token (endLine). A call's whole output, trimmed, is both lines, or the first alone.
 export const END_LINE = 'end: once this turn ends';
 export const END_SAY = 'say: This session ends once this turn ends, through the host\'s own stop command, so its tools and servers stop with it.';
-// The whole output, trimmed, of a call that noted it: both lines, or the first alone.
-const ENDED = new Set([END_LINE, `${END_LINE}\n${END_SAY}`]);
+export const endLine = (token) => `${END_LINE} (${token})`;
 
 // Whether `command` is `aidrian handoff end` alone: the one command the lexer reads in it, with no pipe, chain,
 // substitution, or shell it could not read, run as aidrian by any path, with no variable set or removed for it, no
@@ -302,28 +302,64 @@ function endsAlone(command) {
 }
 
 // Starts scripts/end-host.mjs detached, so it outlives the hook and the session it ends: `pid <pid> <shell>` for a host
-// process, `own <id> <session>` for a background session's own.
-function startHelper({ host, pid, shell, own, session, delay }) {
+// process, `own <id> <session>` for a background session's own, and after the delay the project root `last` names, for
+// the last hop's, whose store it reads again right before the stop (lastHopCheck).
+function startHelper({ host, pid, shell, own, session, last, delay }) {
   const way = own === undefined ? ['pid', String(pid), String(shell)] : ['own', own, session];
-  const child = spawn(process.execPath, [HELPER, host, ...way, String(delay)], { detached: true, stdio: 'ignore' });
+  const child = spawn(process.execPath, [HELPER, host, ...way, String(delay), ...(typeof last === 'string' ? [last] : [])], { detached: true, stdio: 'ignore' });
   child.unref();
 }
 
 // The helper's step, after `delay` milliseconds, for the host whose id is `host`. With `pid`, it sends the host's signal
 // to `pid` when it is still a host process the shell `shell` started, which a pid the system gave to another process
 // since is not. With `own`, it ends the background session `session`, listed under `own`, through the host
-// (replaceTerminal.endOwn), which ends nothing the host does not list as that very session. Returns whether it ended it.
-export async function endHost({ host, pid, shell, own, session, delay, env = process.env, hosts = HOSTS, kill = process.kill.bind(process), wait = sleep, run }) {
+// (replaceTerminal.endOwn), which ends nothing the host does not list as that very session. `final`, for the last hop's,
+// runs after the wait and right before the host's stop (lastHopCheck): unless it answers true, it ends nothing.
+// Returns whether it ended it.
+export async function endHost({ host, pid, shell, own, session, delay, final, env = process.env, hosts = HOSTS, kill = process.kill.bind(process), wait = sleep, run }) {
   const replace = replacer(hosts.find((each) => each.id === host) ?? { capabilities: {} });
   if (!replace) return false;
   const byId = own !== undefined;
   const named = byId ? canEndOwn(replace, own, session) : isPid(pid) && isPid(shell);
   if (!named) return false;
   if (Number.isInteger(delay) && delay > 0) await wait(delay);
-  if (byId) return replace.endOwn({ id: own, session, env, run }) === true;
+  if (byId) {
+    if (final !== undefined) {
+      let go = false;
+      try {
+        go = (await final()) === true;
+      } catch {
+        // A check that fails stops nothing.
+      }
+      if (!go) return false;
+    }
+    return replace.endOwn({ id: own, session, env, run }) === true;
+  }
   if (!replace.isHost({ pid, shell, run })) return false;
   kill(pid, replace.signal);
   return true;
+}
+
+// The helper's last check for the last hop's stop, right before the host's stop command: whether it still stops the
+// session `session`. `take()` takes a request under the request's real name, as handoff-markers.mjs
+// takeEnding: one there now is a successor's gate's, written after the Stop hook took the last hop's, and it acts on it
+// as the Stop hook would have, so the terminal switches: it writes the shell's record when the shell it names is the
+// parent of the host's client and notes through `follow` that the terminal follows the next session, and the session
+// still stops. Any other request there, as a last hop's of a later turn or one that names a host process, stops nothing.
+// With none, `startedNext()` says whether this session started a successor, or cannot tell, whose gate decides how it
+// ends: then it stops nothing. A successor that publishes after this check and before the host's stop is the residual
+// docs/handoff.md#ending-the-last-hop accepts.
+export function lastHopCheck({ host, session, take, startedNext, follow = () => null, env = process.env, now = Date.now(), run }) {
+  const replace = replacer(host);
+  if (!replace) return false;
+  const later = take();
+  if (later) {
+    if (later.last === true || typeof later.own !== 'string' || !session.startsWith(later.own)) return false;
+    const attached = later.shell !== null && replace.hasClient?.({ shell: later.shell, run }) === true;
+    if (attached && writeNext({ shell: later.shell, id: later.id, env, now }) !== null) follow({ session: later.next ?? later.id, shell: later.shell });
+    return true;
+  }
+  return startedNext() === false;
 }
 
 const canEndOwn = (replace, own, session) => typeof replace.endOwn === 'function' && typeof own === 'string' && OPEN_ID.test(own)

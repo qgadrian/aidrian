@@ -862,8 +862,9 @@ A project run's session writes a `substituted` row to the run's ledger once ever
 waived merge takes its budget; a row it cannot write refuses the merge. With no entry, or one whose issue or comment no
 longer stands, and `autonomy.full` on in this machine's local file, the denial at a cap whose findings qualify names the
 route once the review bot passed the head: file the issue, run `aidrian pr file-findings <PR> --issue <issue> --head <sha>`,
-and merge naming that head. Before the bot's pass it names waiting for it, and on a sign-off the Human owes or a
-retargeted base it names no route, since the command would refuse.
+and merge naming that head. Before the bot's pass it says `wait for the review bot's pass of head <sha>`, and on a
+sign-off the Human owes, a retargeted base, or an acceptance the body the review trail gives no longer holds, it names
+no route, since the command would refuse.
 
 A session no Human attends, one whose [unattended mark](handoff.md#the-background-route) the hook reads by the host's own
 session id, a pending or unreadable mark included, such as a project run's issue session, may not take the record's word

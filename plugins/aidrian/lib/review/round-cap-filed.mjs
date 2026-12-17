@@ -15,6 +15,8 @@
 //     botProblem): no stand-in without the bot;
 //   - the Human owes no sign-off on that head, recomputed from the forge's changed files and both branches' policies
 //     (standInProblem, waiver.mjs signoffOwed): the stand-in decides the round cap alone, never a sign-off;
+//   - no acceptance on record is held against the body at the head (pr-auto-merge.mjs acceptanceProblem), as the merge
+//     reads it: a low finding a residual line accepted is filed only while the body still names it;
 //   - the issue is an open issue of the pull request's own repository, not a pull request, filed at or after the review
 //     stopped, whose title or body names the pull request and every open finding's id (delegation.mjs followUp).
 // It then labels the pull request and the issue `aidrian-substitute`, posts a comment on the pull request that names the
@@ -254,6 +256,10 @@ export async function runFileFindings(args, project, config, deps = {}) {
   // A sign-off the Human owes on the head, which the stand-in never decides: the merge would refuse the filing.
   const owed = standInProblem({ state, head: current, base: view.baseRefName, autonomy, policies, trail, forge, repo, host, pr, prefix, signoffs: deps.signoffs ?? null });
   if (owed) throw new Error(`the open findings cannot be filed in place of the Human: ${owed.problem}`);
+  // An acceptance on record the body at the head no longer holds, as filedStands reads it at merge: the merge would
+  // refuse the filing, so nothing is filed, labelled, or posted.
+  const held = acceptanceProblem(state, current, trailAccepts(trail, policies));
+  if (held) throw new Error(`the open findings cannot be filed in place of the Human: ${held}. Nothing is filed`);
   const issue = followUp(forge, { pr, issue: opts.issue }, { repo, url: view.url, since: state.outcome?.at ?? null, ids: fileable.ids });
   const number = issueRef(issue.ref).number;
   try {
@@ -297,8 +303,9 @@ const UNREAD = ' The follow-up issue recorded for this head could not be checked
 // own lacks the base, git's project folder, the review trail (memo's, when the unattended waiver read it), and the
 // issue, all fall in the hook's one deadline (waiver.mjs budgetedForge), and a read that fails refuses. With no entry,
 // or one whose issue or comment no longer stands (filedStands `refile`), at such a cap with autonomy.full on in the
-// local file, `route` names the command once what the writer checks before filing holds (standInProblem); before the
-// review bot passed the head, it names waiting for the bot instead, and otherwise nothing. `take`, for a project run's
+// local file, `route` names the command once what the writer checks before filing holds (standInProblem, and no
+// acceptance held against the body at the head, acceptanceProblem); before the review bot passed the head, it names
+// waiting for the bot instead (BOT_WAIT), unless such an acceptance is held, and otherwise nothing. `take`, for a project run's
 // session (`memo.run`), writes the `substituted` row once every other check of the merge passed (merge-review.mjs
 // takeWaived). `forge` is budgetedForge's `make`, the test seam, as for the waiver. `shared` is the merge's own
 // snapshot, which the judge's waiver reads after this (waiver.mjs startOpen, guardWaiver): the one start check, git's
@@ -314,10 +321,14 @@ export function guardFiled(args) {
 
 // The route to record the stand-in, a new one when `again`.
 const fileRoute = ({ pr, head, ids, again = false }) => ` Under full autonomy (docs/config.md#full-autonomy), no answer of the Human is needed: file what the review left open as one ${again ? 'new ' : ''}open follow-up issue that names pull request #${pr} and every open finding's id (${ids.join(', ')}), run \`aidrian pr file-findings ${pr} --issue <issue> --head ${head}\` as its own command, and merge naming that head; it refuses, and records nothing, where full autonomy is off.`;
+// The phrase a refusal carries while the review bot's pass of the head is pending: the autopilot and pr-review-loop
+// skills match it to wait for the bot (`aidrian pr await-review`) and ask again, never to park the cap meanwhile.
+export const BOT_WAIT = 'wait for the review bot\'s pass of head';
 // The route before the review bot passed the head: no filing stands without that pass, so the session waits for it.
-export const waitRoute = ({ head, why }) => ` Under full autonomy (docs/config.md#full-autonomy), the open findings may be filed in place of the Human's answer only once the review bot passed this head, and ${why}: wait for the review bot's pass of head ${short(head)}, then ask again.`;
-// The route a cap the stand-in may file gets from standInProblem's answer `blocked`, or none.
-const routeOf = ({ blocked, pr, head, ids }) => (blocked ? (blocked.bot ? waitRoute({ head, why: blocked.bot }) : '') : fileRoute({ pr, head, ids }));
+export const waitRoute = ({ head, why }) => ` Under full autonomy (docs/config.md#full-autonomy), the open findings may be filed in place of the Human's answer only once the review bot passed this head, and ${why}: ${BOT_WAIT} ${short(head)}, then ask again.`;
+// The route a cap the stand-in may file gets from standInProblem's answer `blocked`, or none. `held`, an acceptance on
+// record the body no longer holds (acceptanceProblem), names none: the writer refuses that filing, and the merge too.
+const routeOf = ({ blocked, held = null, pr, head, ids }) => (held ? '' : blocked ? (blocked.bot ? waitRoute({ head, why: blocked.bot }) : '') : fileRoute({ pr, head, ids }));
 
 // The forge's reads of the merge for the stand-in, after the one start check: { reads, seen, base, host, home, prefix,
 // trail, policies }, { wrong } when gh found another pull request than the merge names or the trail reads another base,
@@ -364,7 +375,8 @@ function readFiled({ project, state, pr, head, named = false, repo = null, view 
     if (!read || read.wrong) return none;
     const autonomy = resolveFullAutonomy({ project, policies: read.policies, base: read.base });
     const blocked = standInProblem({ state, head, base: read.base, autonomy, policies: read.policies, trail: read.trail, forge: read.reads, repo: read.home, host: read.host, pr, prefix: read.prefix });
-    return { allow: false, route: routeOf({ blocked, pr, head, ids: fileable.ids }) };
+    const held = !blocked || blocked.bot ? acceptanceProblem(state, head, trailAccepts(read.trail, read.policies)) : null;
+    return { allow: false, route: routeOf({ blocked, held, pr, head, ids: fileable.ids }) };
   }
   const cannot = (why) => ({ allow: false, route: ` The follow-up issue recorded for this head cannot stand in for the Human at the round cap: ${why}.` });
   if (!fileable.ok) return cannot(fileable.why);

@@ -1,13 +1,16 @@
-// The fixture of the tests of full autonomy's stand-in at the round cap (round-cap-filed, round-cap-filed-merge): a
-// review of #7 stopped at its round limit on HEAD with a medium and a low finding open, the follow-up issue that files
-// them, and the comment that names the stand-in.
+// The fixture of the tests of full autonomy's stand-in at the round cap (round-cap-filed, round-cap-filed-merge,
+// round-cap-filed-holds, round-cap-filed-routes): a review of #7 stopped at its round limit on HEAD with a medium and a
+// low finding open, the follow-up issue that files them, the comment that names the stand-in, and the gate and the merge
+// guard over a fake forge.
 
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 
+import { runAutoMerge } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { commentBody, ROUND_CAP_FILED, SUBSTITUTE_LABEL } from '../plugins/aidrian/lib/review/round-cap-filed.mjs';
-import { card, CHECKS, configOf, HEAD, OLD, TEAM, trailOf } from './merge-trust-fixture.mjs';
+import { check as mergeCheck } from '../plugins/aidrian/lib/rules/github/merge-review.mjs';
+import { card, CHECKS, cliForge, configOf, HEAD, OLD, TEAM, trailOf } from './merge-trust-fixture.mjs';
 
 export const URL = 'https://github.com/acme/notes/pull/7';
 export const ISSUE_URL = 'https://github.com/acme/notes/issues/9';
@@ -46,3 +49,32 @@ export const optIn = (r, enabled) => {
   writeFileSync(path.join(r.dir, '.aidrian.local.json'), JSON.stringify({ github: { autoMerge: 'on' }, autonomy: { full: { enabled } } }));
   return projectAt(r.dir);
 };
+
+// A merge that names the capped head, and the route to the stand-in a refusal names.
+export const NAMED = `gh pr merge 7 --squash --match-head-commit ${HEAD}`;
+export const ROUTE = `run \`aidrian pr file-findings 7 --issue <issue> --head ${HEAD}\``;
+
+// The gate over the fixture's forge, with config `text` on both branches, `trail` as the review trail, and `files` the
+// changed paths; `unattended` whether no Human attends. The host confirms a judge's dispatch, as Claude Code's does.
+export const CONFIRMS = { name: 'claude-code', capabilities: { judgeDispatch: true } };
+export function attendedGate(t, project, { text, trail, files = ['src/app.js'], unattended = false, comment = null, over = {} }) {
+  const out = [];
+  t.mock.method(console, 'log', (line) => out.push(line));
+  t.mock.method(console, 'error', () => {});
+  const forge = { ...cliForge(text, { trail, files }).forge, issue: (name, n) => (name === 'acme/notes' && n === 9 ? ISSUE : null), ...(comment ? { comment } : {}), ...over };
+  const code = runAutoMerge(['7', '--json'], project, { forge, unattended: () => unattended, runHost: CONFIRMS });
+  t.mock.restoreAll();
+  // An error (exit 3) prints its line to stderr and nothing here.
+  return { code, result: out.length ? JSON.parse(out.join('\n')) : {} };
+}
+
+// The merge guard in a session a Human attends, its forge reads through `forge` (the waiver's seam).
+export const guard = (r, command, forge) => {
+  const at = Date.now();
+  return mergeCheck(command, { cwd: r.dir, env: {}, input: {}, viewPr: () => ({ number: 7, headRefOid: HEAD, baseRefName: 'main', url: URL }), waiverForge: () => forge, startedAt: at, now: () => at });
+};
+export const guardForge = (trail) => ({
+  change: () => ({ number: 7, headRefOid: HEAD, baseRefName: 'main', url: URL }),
+  reviewTrail: () => trail,
+  issue: (name, n) => (name === 'acme/notes' && n === 9 ? ISSUE : null),
+});

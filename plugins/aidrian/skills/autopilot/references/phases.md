@@ -96,8 +96,11 @@ The loop ends at the first of these:
   The code comment an `accepted_residual` gets is not a fix.
 - **The cap**: the last round ends with `fix_now` findings open, or with fixes pushed that no review has seen.
   List both in the report, and start no further round. When the review step returned `round_limit` on the current
-  head, first run `aidrian pr auto-merge <n> --check`. When its line names `aidrian pr file-findings`, full autonomy
-  may file what the review left open: follow the loop's `references/review-plan.md` § At the cap: full autonomy files
+  head, first run `aidrian pr auto-merge <n> --check`. When its line says `wait for the review bot's pass of head`,
+  the review bot has not passed the head yet: run `aidrian pr await-review <n>`, then run `aidrian pr auto-merge <n> --check`
+  again, and read its new line as this bullet says; never park the merge, or take the judge's waiver, while the bot's
+  pass is pending. Only a wait that ends without the bot's pass of the head goes on to the judge's waiver below, with
+  its status in the report. When the line names `aidrian pr file-findings`, full autonomy may file what the review left open: follow the loop's `references/review-plan.md` § At the cap: full autonomy files
   the findings, and ask no one. A filing that command records for the current head ends the loop as a sign-off does
   for step 1 below. When the line names no such route, or the command refuses, follow that file's § At the cap: a
   judge's waiver: read `waiver` in the step's JSON, and only when `may` is true run its one judge and record the

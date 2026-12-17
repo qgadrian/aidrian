@@ -7,48 +7,22 @@ import test from 'node:test';
 // Full autonomy's stand-in at the round cap (lib/review/round-cap-filed.mjs) decides the round cap alone: what it rests
 // on is read again at merge, in `aidrian pr auto-merge` and the merge guard alike, attended or not. A sign-off the Human
 // owes on the head, a retargeted base, a comment read that fails, a review bot that has not passed, and an edited
-// comment each keep it from standing, or from being routed to. round-cap-filed-merge.test.mjs tests the rest.
+// comment each keep it from standing, or from being routed to, and so does a team policy the review trail gives that
+// changed after the gate's first read; with full autonomy off, the gate reads nothing for it.
+// round-cap-filed-merge.test.mjs and round-cap-filed-routes.test.mjs test the rest.
 
 import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
 import { logPath } from '../plugins/aidrian/lib/dispatch-log.mjs';
-import { runAutoMerge } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { recordHumanSignoff } from '../plugins/aidrian/lib/review/merge-trust.mjs';
 import { commentBody, filedStands, ROUND_CAP_FILED } from '../plugins/aidrian/lib/review/round-cap-filed.mjs';
 import { emptyState } from '../plugins/aidrian/lib/review/state.mjs';
-import { check as mergeCheck } from '../plugins/aidrian/lib/rules/github/merge-review.mjs';
-import { card, CHECKS, cliForge, HEAD, PAYMENTS, repo, TEAM, trailOf } from './merge-trust-fixture.mjs';
-import { BOT, capped, COMMENT, ENTRY, IDS, ISSUE, ISSUE_URL, OPEN, optIn, team, URL } from './round-cap-filed-fixture.mjs';
+import { card, CHECKS, HEAD, PAYMENTS, repo, TEAM, trailOf } from './merge-trust-fixture.mjs';
+import { attendedGate as gate, BOT, capped, COMMENT, ENTRY, guard, guardForge, IDS, ISSUE, ISSUE_URL, NAMED, OPEN, optIn, ROUTE, team, URL } from './round-cap-filed-fixture.mjs';
 
-const NAMED = `gh pr merge 7 --squash --match-head-commit ${HEAD}`;
-const ROUTE = `run \`aidrian pr file-findings 7 --issue <issue> --head ${HEAD}\``;
 // The team's config on GitHub once it added a flow the Human signs off, whose files the pull request changes.
 const PAID = JSON.stringify(team({ review: { record: 'local', flows: { payments: PAYMENTS } } }));
 const PAY_FILES = { files: [{ path: 'src/pay/charge.js', changeType: 'MODIFIED' }], filesTotal: 1 };
-
-// The gate over the fixture's forge, with config `text` on both branches, `trail` as the review trail, and `files` the
-// changed paths; `unattended` whether no Human attends. The host confirms a judge's dispatch, as Claude Code's does.
-const CONFIRMS = { name: 'claude-code', capabilities: { judgeDispatch: true } };
-function gate(t, project, { text, trail, files = ['src/app.js'], unattended = false, comment = null }) {
-  const out = [];
-  t.mock.method(console, 'log', (line) => out.push(line));
-  t.mock.method(console, 'error', () => {});
-  const forge = { ...cliForge(text, { trail, files }).forge, issue: (name, n) => (name === 'acme/notes' && n === 9 ? ISSUE : null), ...(comment ? { comment } : {}) };
-  const code = runAutoMerge(['7', '--json'], project, { forge, unattended: () => unattended, runHost: CONFIRMS });
-  t.mock.restoreAll();
-  return { code, result: JSON.parse(out.join('\n')) };
-}
-
-// The merge guard in a session a Human attends, its forge reads through `forge` (the waiver's seam).
-const guard = (r, command, forge) => {
-  const at = Date.now();
-  return mergeCheck(command, { cwd: r.dir, env: {}, input: {}, viewPr: () => ({ number: 7, headRefOid: HEAD, baseRefName: 'main', url: URL }), waiverForge: () => forge, startedAt: at, now: () => at });
-};
-const guardForge = (trail) => ({
-  change: () => ({ number: 7, headRefOid: HEAD, baseRefName: 'main', url: URL }),
-  reviewTrail: () => trail,
-  issue: (name, n) => (name === 'acme/notes' && n === 9 ? ISSUE : null),
-});
 
 test('a sign-off the Human owes on the head, required after the cap, keeps the stand-in from merging in the gate and the merge guard, attended or not', (t) => {
   const r = repo(t, team());
@@ -157,4 +131,47 @@ test('a comment read that fails is a refusal of the stand-in, not an error, and 
   } });
   assert.deepEqual([result.substitute, result.refile], [undefined, undefined]);
   assert.match(result.problem ?? '', /the comment that names the stand-in could not be read \(HTTP 502\)/u);
+});
+
+test('with full autonomy off on the machine or the team, the gate reads nothing for the stand-in: a trail read that fails leaves the plain capped refusal', (t) => {
+  const offTeam = JSON.stringify(team({ autonomy: { full: { allow: false } } }));
+  const broken = () => {
+    throw new Error('HTTP 502');
+  };
+  const r = repo(t, team());
+  // The team's config the gate reads on GitHub: the working copy's, or one that turned full autonomy off.
+  for (const [name, text, enabled] of [['the machine', r.text, false], ['the team', offTeam, true]]) {
+    const project = optIn(r, enabled);
+    for (const entry of [null, ENTRY]) {
+      r.record(capped(OPEN, { entry }));
+      const held = gate(t, project, { text, trail: broken });
+      const label = `${name}, ${entry ? 'a filing recorded' : 'none recorded'}`;
+      assert.equal(held.code, 1, `${label}: ${held.result.why ?? held.result.error}`);
+      assert.equal(held.result.reason, 'review', label);
+      assert.doesNotMatch(held.result.why, /could not read the review trail|file-findings/u, label);
+      // A recorded filing is refused from what was read already: no read of the stand-in's.
+      if (entry) assert.match(held.result.why, /the follow-up issue recorded for it cannot stand in for the Human: full autonomy is off/u, label);
+    }
+  }
+});
+
+test('the gate decides the stand-in under the branch policy the review trail gives, not one read before it', (t) => {
+  const r = repo(t, team());
+  const on = optIn(r, true);
+  // Read first, the base allows full autonomy and asks no sign-off; the trail, read after, gives the team's update.
+  const off = JSON.stringify(team({ autonomy: { full: { allow: false } } }));
+  for (const [name, trail, files, pattern] of [
+    ['full autonomy turned off', trailOf(off, { comments: [card(), COMMENT] }), ['src/app.js'], /full autonomy is off \(the team does not allow it/u],
+    ['a sign-off required', trailOf(PAID, { comments: [card(), COMMENT], ...PAY_FILES }), ['src/pay/charge.js'], /it never stands in for a sign-off the Human owes, and flow payments/u],
+  ]) {
+    r.record(capped(OPEN, { entry: ENTRY }));
+    const held = gate(t, on, { text: r.text, trail, files });
+    assert.deepEqual([held.code, held.result.substitutes], [1, undefined], name);
+    assert.match(held.result.why, pattern, name);
+    // With no filing recorded, the refusal names no route to one the writer and the guard would refuse.
+    r.record(capped());
+    const unrouted = gate(t, on, { text: r.text, trail: { ...trail, comments: [card()] }, files });
+    assert.equal(unrouted.code, 1, name);
+    assert.ok(!unrouted.result.why.includes(ROUTE), `${name}: ${unrouted.result.why}`);
+  }
 });

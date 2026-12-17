@@ -857,7 +857,9 @@ pull request's current head:
 - each open finding is `medium` or lower at its peak, the highest severity any copy of it on record holds, so a finding a
   round once called high stays the Human's, and none is a security finding: marked, of a security pass, or the
   security reviewer's. Every high or critical finding is marked security by its severity alone;
-- no accepted residual above `low`, body acceptance, or table acceptance that only the Human lets merge;
+- no accepted residual above `low`, body acceptance, or table acceptance that only the Human lets merge, and no
+  acceptance on record that the body at the head no longer holds, as the merge reads it: a low finding a residual line
+  of the body accepted is filed only while the body still names it. Such a refusal files, labels, and posts nothing;
 - full autonomy is on, and the review bot is set on both branches and passed the exact head on GitHub;
 - the Human owes no sign-off on the head: every flow the record names for it, and every `signoff: "human"` flow GitHub's
   changed files and both branches' `review.flows` select now, is signed off on exactly that head. The stand-in decides
@@ -874,7 +876,8 @@ nothing, so the merge waits. A subagent never runs it ([Bash rules](hooks.md#bas
 `aidrian pr auto-merge --check` and the merge guard take the entry only for a merge that names its head, recorded at or
 after the review's outcome, and only after reading again on GitHub, in a session the Human attends or not: a review
 trail of the base the policies were read for, so a retargeted pull request never passes under its former base's policy;
-full autonomy; the bot's pass of the head; no sign-off the Human owes on the head, recomputed from the changed files
+full autonomy, under both branches' policies as that trail gives them, so a team that turned it off or required a
+sign-off on the same base after the gate's first read is honoured; the bot's pass of the head; no sign-off the Human owes on the head, recomputed from the changed files
 and both branches' policies at merge, so a flow the team added after the cap still waits for the Human; the findings;
 the issue and its label; and the comment the entry names, by the gh user, read by its id when the review trail's first
 page of comments does not hold it, still exactly as the writer posted it, so an edit that drops a finding id or the
@@ -894,9 +897,13 @@ A run under `autopilot` asks the gate with `--check` at the cap before any judge
 review loop as a sign-off does, so the draft goes through the ready step and the `pr-auto-merge` skill.
 With none recorded at a cap the floor may decide, the gate's refusal under full autonomy names the route, file the
 issue and run `aidrian pr file-findings`, and so does the merge guard's denial while this machine's local file turns
-full autonomy on, each only once the review bot passed the head: before, it names waiting for the bot's pass, and on a
-sign-off the Human owes or a retargeted base it names no route, since the command would refuse. With full autonomy off,
-an entry stands for nothing, no refusal names the route, and the cap waits for the Human as before.
+full autonomy on, each only once the review bot passed the head: before, it says `wait for the review bot's pass of
+head <sha>`, a phrase the `autopilot` and `pr-review-loop` skills match to run `aidrian pr await-review <n>` and ask
+the gate again, never parking the merge or taking a judge's waiver while that pass is pending. On a sign-off the Human
+owes, a retargeted base, or an acceptance the body at the head no longer holds, it names no route, since the command
+would refuse. With full autonomy off, an entry stands for nothing, no refusal names the route, and the cap waits for
+the Human as before: the gate then makes none of the stand-in's reads, so a review trail it cannot read leaves the
+plain capped refusal, and a recorded entry leaves the judge's waiver its turn.
 
 ## Pull request contract
 

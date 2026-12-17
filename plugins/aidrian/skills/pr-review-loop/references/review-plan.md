@@ -279,8 +279,10 @@ such an answer, and never change its words or add an option to it.
 Only when the merge guard's denial at `round_limit`, or the refusal of `aidrian pr auto-merge`, names
 `aidrian pr file-findings`. It does while full autonomy is on, the review bot passed the head, the Human owes no
 sign-off on it, and every open finding of the head is medium or lower at its peak, none a security finding, with no
-filing recorded or one whose issue or comment no longer stands. Ask the Human nothing. When it names waiting for the
-review bot's pass instead, file nothing yet: wait for the bot, then ask the gate again.
+filing recorded or one whose issue or comment no longer stands. Ask the Human nothing. When it says
+`wait for the review bot's pass of head` instead, file nothing yet, and neither park the merge nor take a judge's
+waiver: run `aidrian pr await-review <n>`, then ask the gate again. Only a wait that ends without the bot's pass of the
+head goes on to § At the cap: a judge's waiver.
 A run under `autopilot` asks at `round_limit` with `aidrian pr auto-merge <n> --check`, before a judge's waiver,
 while the pull request is still a draft.
 Never from a subagent: the `findings-filed` rule refuses it there.

@@ -52,14 +52,17 @@
 //      waived merge too, and comes first.
 //      Under full autonomy, `round_limit` on exactly the head counts in its place, before any judge's verdict, when the
 //      record holds a follow-up issue `aidrian pr file-findings` recorded for that head (lib/review/round-cap-filed.mjs
-//      filedStands), attended or not: a review trail of the base the policies above were read for; full autonomy on,
-//      read with them; the review bot's pass of exactly the head; no sign-off the Human owes on the head, read again
-//      from the trail's files and both branches' policies; every open finding medium or lower at its peak and none a
+//      filedStands), attended or not, and only while full autonomy is on under the policies above, so with it off no
+//      read of the stand-in's is made: a review trail of the base the policies above were read for; full autonomy on
+//      under both branches' policies as that trail gives them (trailPolicies, else read again), which the rest of the
+//      stand-in's decision takes too; the review bot's pass of exactly the head; no sign-off the Human owes on the head,
+//      read again from the trail's files and those policies; every open finding medium or lower at its peak and none a
 //      security finding; no acceptance on record held against the body at the head (acceptanceProblem); and the issue,
 //      its label, and the stand-in's comment, still as the writer posted it, read again on the forge. A comment read
 //      that fails refuses it, and the judge's verdict below is tried. The line and --json `substitutes` name it. With no
 //      such issue recorded, or one whose issue or comment no longer stands, a cap the stand-in may decide names the
-//      command in its refusal while full autonomy is on, once the bot passed the head, and waiting for the bot before.
+//      command in its refusal while full autonomy is on, once the bot passed the head, and waiting for the bot before
+//      (round-cap-filed.mjs BOT_WAIT); neither while an acceptance on record is held against the body at the head.
 //      A `none_needed` outcome on exactly that head counts only by pr-auto-merge-docs.mjs noneNeededProblems: its plan
 //      reasons are exactly "only files that cannot change behaviour", at depth `none`; `github.autoMerge.unreviewedPaths` is a non-empty
 //      list with no error on both the default branch and the base, and names every changed file on each, as the whole path
@@ -1138,16 +1141,40 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
       // refuses it and leaves the judge's waiver below its turn. `refile`: the recorded issue or its comment no longer
       // stands, and a new one may.
       let refile = false;
-      if (!from && !outsider && !changes && problem && waiverKind(state, pr.head) === 'round_cap' && filedFor(state, pr.head)) {
-        let stand;
+      // Full autonomy as the policies read above give it, resolved before any read the stand-in alone needs: while this
+      // machine or the team keeps it off, neither branch of the stand-in below reads anything, so a trail read that
+      // fails never turns the capped refusal into an error, and a recorded filing leaves the judge's waiver its turn.
+      let autonomy = null;
+      const autonomyOn = () => (autonomy ??= resolveFullAutonomy({ project, policies, base: pr.base })).on;
+      // What the stand-in decides on: the review trail, and the branch policies that trail gives, as the merge guard
+      // reads them (review/round-cap-filed.mjs readMerge), read afresh when it gives none, never the policies read before
+      // it, so a policy the team changed on the same base in between, full autonomy turned off or a sign-off required,
+      // is the one honoured; full autonomy is resolved again under them. { error } when a read fails. Read once.
+      let reads = null;
+      const standInReads = () => (reads ??= readStandIn());
+      const readStandIn = () => {
         let read;
         try {
           read = readTrail();
         } catch (error) {
-          return fail(`could not read the review trail of #${pr.number} with gh (${ghError(error)})`);
+          return { error: `could not read the review trail of #${pr.number} with gh (${ghError(error)})` };
         }
         try {
-          stand = filedStands({ state, head: pr.head, base: pr.base, autonomy: resolveFullAutonomy({ project, policies, base: pr.base }), policies, trail: read, forge, repo: pr.repo, url: view?.url ?? null, pr: pr.number, host: pr.host, prefix, accepts });
+          const fresh = trailPolicies(read, pr, prefix ?? '') ?? branchPolicies(forge, pr, prefix ?? '');
+          return { trail: read, policies: fresh, autonomy: resolveFullAutonomy({ project, policies: fresh, base: pr.base }) };
+        } catch (error) {
+          return { error: error.message };
+        }
+      };
+      const recorded = !from && !outsider && !changes && problem && waiverKind(state, pr.head) === 'round_cap' && filedFor(state, pr.head);
+      // A recorded filing full autonomy no longer backs: the refusal says so, from what was read already.
+      if (recorded && !autonomyOn()) problem = `${problem}, and the follow-up issue recorded for it cannot stand in for the Human: full autonomy is off (${autonomy.why})`;
+      if (recorded && autonomyOn()) {
+        let stand;
+        const at = standInReads();
+        if (at.error) return fail(at.error);
+        try {
+          stand = filedStands({ state, head: pr.head, base: pr.base, autonomy: at.autonomy, policies: at.policies, trail: at.trail, forge, repo: pr.repo, url: view?.url ?? null, pr: pr.number, host: pr.host, prefix, accepts });
         } catch (error) {
           return fail(error.message);
         }
@@ -1190,16 +1217,24 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
       // No stand-in recorded at a cap full autonomy may decide, or one whose issue or comment no longer stands
       // (`refile`): the refusal names the route to a new one, so a run under `autopilot`, which reads this line and no
       // merge guard denial, files the findings instead of parking the cap. Only once what the writer checks before filing
-      // holds (standInProblem): before the review bot passed the head, it names waiting for the bot, and a filing the
-      // merge would refuse, as on a sign-off the Human owes, is never named.
+      // holds (standInProblem, under the trail's policies, and no acceptance held against the body at the head,
+      // acceptanceProblem): before the review bot passed the head, it names waiting for the bot (BOT_WAIT), and a filing
+      // the merge would refuse, as on a sign-off the Human owes or a residual line the body no longer holds, is never named.
+      // While full autonomy is off, it reads nothing.
       if (problem && !filed && !waived && !from && !outsider && !changes && waiverKind(state, pr.head) === 'round_cap' && (refile || !filedFor(state, pr.head))
-        && fileableAtCap(state, pr.head).ok) {
+        && fileableAtCap(state, pr.head).ok && autonomyOn()) {
+        const at = standInReads();
+        if (at.error) return fail(at.error);
         let blocked;
+        let held;
         try {
-          blocked = standInProblem({ state, head: pr.head, base: pr.base, autonomy: resolveFullAutonomy({ project, policies, base: pr.base }), policies, trail: readTrail(), forge, repo: pr.repo, host: pr.host, pr: pr.number, prefix });
+          blocked = standInProblem({ state, head: pr.head, base: pr.base, autonomy: at.autonomy, policies: at.policies, trail: at.trail, forge, repo: pr.repo, host: pr.host, pr: pr.number, prefix });
+          held = !blocked || blocked.bot ? acceptanceProblem(state, pr.head, accepts) : null;
         } catch (error) {
-          return fail(`could not read the review trail of #${pr.number} with gh (${ghError(error)})`);
+          return fail(error.message);
         }
+        // The writer refuses a filing an acceptance on record holds, so `held` names no route.
+        if (held) blocked = { problem: held };
         if (!blocked) problem = `${problem}; under full autonomy, file the open findings as one ${refile ? 'new ' : ''}follow-up issue, run \`aidrian pr file-findings ${pr.number} --issue <issue> --head ${pr.head}\` as its own command, then merge naming that head`;
         else if (blocked.bot) problem = `${problem};${waitRoute({ head: pr.head, why: blocked.bot })}`;
       }

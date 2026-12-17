@@ -9,7 +9,7 @@ import test from 'node:test';
 import { projectAt, stateDir } from '../plugins/aidrian/lib/project.mjs';
 import { sweepDrafts } from '../plugins/aidrian/lib/review/drafts.mjs';
 import { emptyState, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
-import { executeCleanup, parseDuration, planCleanup } from '../plugins/aidrian/lib/worktree.mjs';
+import { executeCleanup, parseDuration, planCleanup, runTeardown, TEARDOWN_TIMEOUT_MS } from '../plugins/aidrian/lib/worktree.mjs';
 
 const CLI = path.resolve(import.meta.dirname, '../plugins/aidrian/bin/aidrian');
 const IDENTITY = ['-c', 'user.name=test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false'];
@@ -114,7 +114,8 @@ test('ignored files only in worktrees.disposable folders, at any depth, leave a 
   assert.deepEqual(rowOf(plan(), 'pr').ignored, ['node_modules/', 'packages/web/node_modules/']);
   writeFileSync(path.join(repo, '.aidrian/config.json'), '{"version": 1}');
 
-  const done = executeCleanup({}, { cwd: repo, heads, now: LATER });
+  // With no git.worktrees.teardown, no teardown runs and the rows carry nothing about one.
+  const done = executeCleanup({}, { cwd: repo, heads, now: LATER, teardown: () => assert.fail('no teardown is set') });
   assert.deepEqual(done.removed, [{ path: dirs.pr, branch: 'feat/pr', branch_deleted: true }]);
   assert.equal(existsSync(dirs.pr), false);
   assert.equal(git(repo, 'branch', '--list', 'feat/pr'), '');
@@ -288,6 +289,58 @@ test('execute removes auto rows and confirmed deletes, keeps the rest, and needs
   const forced = executeCleanup({ decisions, force: true }, { cwd: repo, heads, now: LATER });
   assert.deepEqual(forced.removed.map((row) => [path.basename(row.path), row.branch_deleted]), [['dirty', true]]);
   assert.equal(existsSync(dirs.dirty), false);
+});
+
+test('execute runs git.worktrees.teardown in each worktree before removing it; a failure or a timeout keeps it unless --force', (t) => {
+  const { repo, git, dirs, heads } = fixture(t);
+  writeFileSync(path.join(repo, '.aidrian/config.json'), JSON.stringify({ version: 1, git: { worktrees: { teardown: 'bash scripts/dev.sh stop' } } }));
+  const calls = [];
+  const results = {
+    pr: { exit: 0, timed_out: false, output: 'preview stopped' },
+    ff: { exit: 3, timed_out: false, output: 'could not stop the preview' },
+    squash: { exit: null, timed_out: true, output: 'waiting' },
+  };
+  const teardown = (command, dir) => {
+    calls.push([command, path.basename(dir), existsSync(dir)]);
+    return results[path.basename(dir)];
+  };
+  const decisions = { [dirs.ff]: 'delete', [dirs.squash]: 'delete', [dirs.open]: 'keep' };
+  const deps = { cwd: repo, heads, now: LATER, teardown };
+  assert.equal(planCleanup({}, deps).teardown, 'bash scripts/dev.sh stop', 'the plan names the command execute runs');
+
+  const result = executeCleanup({ decisions }, deps);
+  assert.deepEqual(calls, [['bash scripts/dev.sh stop', 'pr', true], ['bash scripts/dev.sh stop', 'ff', true], ['bash scripts/dev.sh stop', 'squash', true]],
+    'each removed row runs it in its own folder, while the folder is still there; a kept row runs nothing');
+  assert.deepEqual(result.removed, [{ path: dirs.pr, branch: 'feat/pr', branch_deleted: true, teardown: results.pr }]);
+  assert.deepEqual(result.refused, [
+    { path: dirs.ff, reason: 'its teardown exited 3; kept with its branch. Fix what stops it, or remove with --force', teardown: results.ff },
+    { path: dirs.squash, reason: `its teardown timed out after ${TEARDOWN_TIMEOUT_MS / 1000} s; kept with its branch. Fix what stops it, or remove with --force`, teardown: results.squash },
+  ]);
+  assert.deepEqual([existsSync(dirs.pr), existsSync(dirs.ff), existsSync(dirs.squash), existsSync(dirs.open)], [false, true, true, true]);
+  assert.equal(git(repo, 'branch', '--list', '--format=%(refname:short)', 'feat/ff'), 'feat/ff', 'a refused row keeps its branch');
+
+  calls.length = 0;
+  const forced = executeCleanup({ decisions: { [dirs.ff]: 'delete' }, force: true }, deps);
+  assert.deepEqual(calls.map(([, name]) => name), ['ff']);
+  assert.deepEqual(forced.removed, [{ path: dirs.ff, branch: 'feat/ff', branch_deleted: true, teardown: results.ff, teardown_error: 'its teardown exited 3; removed anyway with --force' }]);
+  assert.equal(existsSync(dirs.ff), false);
+});
+
+test('runTeardown runs the command with sh in the worktree, stops it at the timeout, and keeps the end of its output', () => {
+  const seen = [];
+  const lines = Array.from({ length: 30 }, (_, index) => `line ${index + 1}`).join('\n');
+  const spawn = (result) => (command, args, options) => {
+    seen.push([command, args, options.cwd, options.timeout]);
+    return result;
+  };
+  assert.deepEqual(runTeardown('make stop', '/w/a', { spawn: spawn({ status: 0, stdout: 'stopped\n', stderr: '' }) }), { exit: 0, timed_out: false, output: 'stopped' });
+  assert.deepEqual(seen, [['sh', ['-c', 'make stop'], '/w/a', TEARDOWN_TIMEOUT_MS]]);
+  const failed = runTeardown('make stop', '/w/a', { spawn: spawn({ status: 2, stdout: lines, stderr: '' }) });
+  assert.deepEqual([failed.exit, failed.timed_out, failed.output.split('\n').length, failed.output.split('\n').at(-1)], [2, false, 20, 'line 30']);
+  const slow = runTeardown('sleep 100', '/w/a', { timeoutMs: 5, spawn: spawn({ status: null, signal: 'SIGTERM', stdout: 'waiting\n', stderr: '', error: Object.assign(new Error('spawnSync sh ETIMEDOUT'), { code: 'ETIMEDOUT' }) }) });
+  assert.deepEqual([slow, seen.at(-1)[3]], [{ exit: null, timed_out: true, output: 'waiting' }, 5]);
+  const missing = runTeardown('x', '/gone', { spawn: spawn({ status: null, stdout: '', stderr: '', error: new Error('spawnSync sh ENOENT') }) });
+  assert.deepEqual([missing.exit, missing.output], [null, 'spawnSync sh ENOENT']);
 });
 
 test('a commit or a change that lands after the rows were sorted keeps the worktree and its branch', (t) => {

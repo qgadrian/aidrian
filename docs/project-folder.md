@@ -569,6 +569,11 @@ Empty stdin, other JSON, or a value other than `"delete"` or `"keep"` stops it w
 `--only <path>`, on either, sorts that one worktree and lists no other, so a merge step removes exactly its pull request's worktree;
 a path that is not a worktree's folder stops it with nothing removed. `--min-age 0` turns the age guard off, so a worktree made
 minutes ago lands in `auto` when its merged pull request's head is clean; the worktree the session runs in is still skipped.
+Before execute removes a worktree, it runs config.json `git.worktrees.teardown` in it, such as a command that stops a
+preview server the worktree started, so no process outlives its folder; the plan's `teardown` names the command.
+Execute stops a teardown after 60 seconds and reports its exit and the end of its output as the row's `teardown`.
+A teardown that exits non-zero or times out keeps the worktree and its branch, in `refused` with the reason;
+with `--force` the worktree goes anyway, and its `removed` row's `teardown_error` says the teardown failed.
 Execute still runs `git worktree prune`, which drops only the records of worktree folders already gone.
 Without `--only`, execute also removes the [state folder drafts](#local-state) of merged and closed pull requests.
 They live in `.worktrees/` at the repository root: editors show them beside the code,

@@ -21,6 +21,7 @@ A thin adapter for `aidrian worktree cleanup`. Never remove a worktree or a bran
    - `confirm`: each row's `path` and `reasons`.
    - `skip`: how many, and why when it is not the main checkout or the current worktree.
    - With `gh_available: false`, say that nothing is automatic this run: only GitHub can prove a pull request merged.
+   - A `teardown` command, when set: execute runs it in each worktree before it removes that worktree.
 3. With `--dry-run`, stop here.
 4. Ask once per `confirm` row: Delete, Keep, or Stop. Record `"delete"` or `"keep"` under its exact `path`.
    Stop ends the questions; every row not asked is kept. Never infer a decision from the plan.
@@ -37,6 +38,8 @@ A thin adapter for `aidrian worktree cleanup`. Never remove a worktree or a bran
    A `removed` row with `branch_error` lost its worktree but kept its branch,
    because git found unmerged commits on it or a commit landed on it during the run.
    List those branches so they do not pile up.
+   A `refused` row whose teardown failed or timed out kept its worktree: give its `teardown.output`.
+   A `removed` row with `teardown_error` went with `--force` though its teardown failed: say so, with its `teardown.output`.
    Report `drafts` too: the pull requests whose drafts left the state folder, merged or closed, and any `failed` row verbatim.
 
 Execute sorts the worktrees again before it removes anything, so a row that changed since the plan is judged as it is now.

@@ -1286,15 +1286,16 @@ test('agents: no gates by default; .aidrian.local.json wins over config.json one
   assert.throws(() => { config.agents.explorer.deny.push('Read'); }, TypeError);
 });
 
-test('worktrees.dir defaults to .worktrees, bootstrap to null, and disposable to package and build folders; a value replaces each', (t) => {
+test('worktrees.dir defaults to .worktrees, bootstrap and teardown to null, and disposable to package and build folders; a value replaces each', (t) => {
   const disposable = ['node_modules', 'dist', 'build', '.next', '.cache', 'coverage', '.turbo'];
-  assert.deepEqual(DEFAULTS.git.worktrees, { dir: '.worktrees', bootstrap: null, disposable });
-  assert.deepEqual(loadConfig(project(t, { version: 1, git: { worktrees: { bootstrap: null } } })).errors, []);
-  const { config } = loadConfig(project(t, { version: 1, git: { worktrees: { dir: '../wt', bootstrap: 'npm ci', disposable: [] } } }));
-  assert.deepEqual(config.git.worktrees, { dir: '../wt', bootstrap: 'npm ci', disposable: [] });
+  assert.deepEqual(DEFAULTS.git.worktrees, { dir: '.worktrees', bootstrap: null, teardown: null, disposable });
+  assert.deepEqual(loadConfig(project(t, { version: 1, git: { worktrees: { bootstrap: null, teardown: null } } })).errors, []);
+  const { config } = loadConfig(project(t, { version: 1, git: { worktrees: { dir: '../wt', bootstrap: 'npm ci', teardown: 'npm run stop', disposable: [] } } }));
+  assert.deepEqual(config.git.worktrees, { dir: '../wt', bootstrap: 'npm ci', teardown: 'npm run stop', disposable: [] });
   assert.deepEqual(loadConfig(project(t, { version: 1, git: { worktrees: { dir: null } } })).errors, [
     '.aidrian/config.json: "git.worktrees.dir" must be a non-empty string',
   ]);
+  assert.equal(loadConfig(project(t, { version: 1, git: { worktrees: { teardown: ['npm', 'run', 'stop'] } } })).errors.length, 1, 'a teardown is one shell command, as a bootstrap is');
   for (const bad of [['packages/web/dist'], ['..'], 'node_modules', [' ']]) {
     const loaded = loadConfig(project(t, { version: 1, git: { worktrees: { disposable: bad } } }));
     assert.deepEqual(loaded.errors, ['.aidrian/config.json: "git.worktrees.disposable" must be a list of folder names with no "/", such as "node_modules"'], JSON.stringify(bad));

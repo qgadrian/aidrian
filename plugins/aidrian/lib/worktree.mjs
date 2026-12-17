@@ -4,6 +4,8 @@
 // outside the `git.worktrees.disposable` folders, old enough), confirm (everything else, with the reasons), and skip, and
 // removes auto rows plus the ones a person confirmed. `--only PATH` sorts that one worktree and no other, as a merge
 // step that removes its own pull request's worktree needs. Its plan only reads: it writes nothing to the repository.
+// Before it removes a worktree, execute runs config.json `git.worktrees.teardown` there, such as a command that stops the
+// worktree's preview server; a teardown that fails or times out keeps the worktree unless `--force` is passed.
 // Both print one JSON object; a problem is {"status":"blocked","phase","reason","next_step"} with exit 1.
 
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
@@ -26,6 +28,8 @@ const SLUG = /^[A-Za-z0-9_+][A-Za-z0-9._+-]*$/;
 const DAY_SEC = 24 * 60 * 60;
 // A failed bootstrap reports the end of its output: the error is there, and the whole log would flood the context.
 const OUTPUT_TAIL_LINES = 20;
+// How long a teardown may run before it is stopped and counts as failed.
+export const TEARDOWN_TIMEOUT_MS = 60_000;
 const GH_PR_LIMIT = 400;
 // A confirm reason names at most this many ignored files; the row's `ignored` lists them all.
 const IGNORED_SHOWN = 10;
@@ -46,7 +50,7 @@ const OPTIONS = {
 export const commands = {
   worktree: {
     usage: 'new BRANCH [--base REF] [--slug NAME] [--fetch] [--plan] [--reuse-existing] | cleanup [plan|execute] [--only PATH] [--min-age 24h] [--force]',
-    about: 'create a task worktree and run its bootstrap, or remove the worktrees whose work has merged (execute reads decisions on stdin)',
+    about: 'create a task worktree and run its bootstrap, or run its teardown and remove the worktrees whose work has merged (execute reads decisions on stdin)',
     run(args) {
       const { values, positionals } = parseArgs({ args, allowPositionals: true, options: OPTIONS });
       const [action, target, ...extra] = positionals;
@@ -95,6 +99,32 @@ function run(command, args, { repositoryHooks = false, ...options } = {}) {
 
 const git = (root, args, options) => run('git', ['-C', root, ...args], options);
 const failure = (result) => result.stderr.trim() || result.stdout.trim() || `exited ${result.status}`;
+const tail = (text) => text.trim().split('\n').slice(-OUTPUT_TAIL_LINES).join('\n');
+
+// Runs config.json `git.worktrees.teardown`, `command`, in the worktree `dir`, as createWorktree runs its bootstrap:
+// `sh -c` with the caller's environment. It stops the command after `timeoutMs`. Returns { exit, timed_out, output }:
+// `exit` is null when the command did not end on its own, `output` the end of its stdout and stderr.
+export function runTeardown(command, dir, { timeoutMs = TEARDOWN_TIMEOUT_MS, spawn = spawnSync } = {}) {
+  const result = spawn('sh', ['-c', command], { cwd: dir, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: timeoutMs });
+  const timedOut = result.error?.code === 'ETIMEDOUT';
+  const output = tail(`${result.stdout ?? ''}${result.stderr ?? ''}${!timedOut && result.error ? result.error.message : ''}`);
+  return { exit: result.status ?? null, timed_out: timedOut, output };
+}
+
+// Runs the teardown `command`, when there is one, in `dir` with `runner`: { torn, problem }, `torn` the fields a row
+// carries ({ teardown: result }, or none), and `problem` why it failed, or null.
+function tearDown(command, dir, runner) {
+  if (!command) return { torn: {}, problem: null };
+  const result = runner(command, dir);
+  return { torn: { teardown: result }, problem: teardownProblem(result) };
+}
+
+// Why a teardown result counts as failed, or null when it passed.
+function teardownProblem(result) {
+  if (result.timed_out) return `timed out after ${TEARDOWN_TIMEOUT_MS / 1000} s`;
+  if (result.exit !== 0) return result.exit === null ? 'did not exit' : `exited ${result.exit}`;
+  return null;
+}
 
 // The repository context every step needs: the main checkout, the current checkout, the config, and the base ref.
 function context(cwd) {
@@ -182,8 +212,7 @@ export function createWorktree({ branch, slug, base, fetch = false, plan = false
   if (ctx.config.git.worktrees.bootstrap) {
     const setup = run('sh', ['-c', ctx.config.git.worktrees.bootstrap], { cwd: dir });
     if (setup.status !== 0) {
-      const tail = `${setup.stdout}${setup.stderr}`.trim().split('\n').slice(-OUTPUT_TAIL_LINES).join('\n');
-      throw blocked('bootstrap', `the worktree ${dir} was created, but its bootstrap failed:\n${tail}`, `sh -c ${shellQuote(`command cd ${shellQuote(dir)} || exit 1; ${ctx.config.git.worktrees.bootstrap}`)}`);
+      throw blocked('bootstrap', `the worktree ${dir} was created, but its bootstrap failed:\n${tail(`${setup.stdout}${setup.stderr}`)}`, `sh -c ${shellQuote(`command cd ${shellQuote(dir)} || exit 1; ${ctx.config.git.worktrees.bootstrap}`)}`);
     }
   }
   return { status: 'created', ...report };
@@ -279,7 +308,7 @@ export function planCleanup({ minAgeSec = DAY_SEC, only = null } = {}, { cwd = p
   const merged = heads(ctx.main);
   const out = {
     status: 'planned', base: ctx.base, gh_available: merged !== null, min_age_sec: minAgeSec, only: scoped ? worktrees[0].path : null,
-    disposable: ctx.config.git.worktrees.disposable, auto: [], confirm: [], skip: [],
+    disposable: ctx.config.git.worktrees.disposable, teardown: ctx.config.git.worktrees.teardown, auto: [], confirm: [], skip: [],
   };
   for (const worktree of worktrees) {
     const row = classify(worktree, ctx, merged, minAgeSec, now);
@@ -406,9 +435,12 @@ function readDecisions(raw) {
 // branch, needs both that decision and `force`. Another session may commit while this runs, so a row whose HEAD moved,
 // or whose tree gained changes or ignored files, is refused with its branch kept. Branches go with their worktree;
 // `git worktree prune` ends it. With `only`, the plan holds that one worktree, so nothing else is removed.
+// Each row about to go first runs the plan's `teardown` in its folder (runTeardown, or the `teardown` runner a test
+// passes), and its result rides on the row as `teardown`. One that fails or times out refuses the row, worktree and branch
+// kept; with `force` the row is removed anyway and its `teardown_error` says the teardown failed. No teardown runs nothing.
 // Without `only`, it then removes the drafts of every merged or closed pull request from the state folder's `tmp/`
 // (review/drafts.mjs), reported in `drafts`; an open pull request's, or one whose state cannot be read, are kept.
-export function executeCleanup({ minAgeSec = DAY_SEC, only = null, force = false, decisions = {} } = {}, { cwd = process.cwd(), heads = mergedHeads, now = Date.now(), sweep = sweepDrafts } = {}) {
+export function executeCleanup({ minAgeSec = DAY_SEC, only = null, force = false, decisions = {} } = {}, { cwd = process.cwd(), heads = mergedHeads, now = Date.now(), sweep = sweepDrafts, teardown = runTeardown } = {}) {
   const plan = planCleanup({ minAgeSec, only }, { cwd, heads, now });
   const { main } = checkoutRoots(cwd);
   const decided = new Map(Object.entries(decisions).map(([key, decision]) => [realPath(key), { key, decision }]));
@@ -418,9 +450,11 @@ export function executeCleanup({ minAgeSec = DAY_SEC, only = null, force = false
   const remove = (row, forced) => {
     const changed = changedSinceInspected(row, forced, plan.disposable);
     if (changed) return out.refused.push({ path: row.path, reason: `changed after it was inspected: ${changed}; kept with its branch, run cleanup again` });
+    const { torn, problem } = tearDown(plan.teardown, row.path, teardown);
+    if (problem && !force) return out.refused.push({ path: row.path, reason: `its teardown ${problem}; kept with its branch. Fix what stops it, or remove with --force`, ...torn });
     const removed = git(main, ['worktree', 'remove', ...(forced ? ['--force'] : []), row.path]);
-    if (removed.status !== 0) return out.failed.push({ path: row.path, error: failure(removed) });
-    const entry = { path: row.path, branch: row.branch, branch_deleted: false };
+    if (removed.status !== 0) return out.failed.push({ path: row.path, error: failure(removed), ...torn });
+    const entry = { path: row.path, branch: row.branch, branch_deleted: false, ...torn, ...(problem ? { teardown_error: `its teardown ${problem}; removed anyway with --force` } : {}) };
     if (row.branch_delete) {
       const deleted = row.branch_delete === 'unless-moved' ? deleteBranchAt(main, row.branch, row.head) : git(main, ['branch', '-d', row.branch]);
       entry.branch_deleted = deleted.status === 0;

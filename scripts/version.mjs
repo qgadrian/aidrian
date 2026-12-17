@@ -69,6 +69,12 @@ export const PLUGINS = [
     prefix: 'aidrian-mod-v',
     files: [['plugins/aidrian-claude-mod/.claude-plugin/plugin.json', [['version']]]],
   },
+  {
+    name: 'aidrian-typescript-lsp',
+    dir: 'plugins/aidrian-typescript-lsp',
+    prefix: 'aidrian-typescript-lsp-v',
+    files: [['plugins/aidrian-typescript-lsp/.claude-plugin/plugin.json', [['version']]]],
+  },
 ];
 const AIDRIAN = PLUGINS[0];
 const MARKETPLACES = ['.claude-plugin/marketplace.json', '.agents/plugins/marketplace.json'];

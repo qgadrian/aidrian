@@ -31,7 +31,8 @@ test('both marketplaces publish the same plugin, and both plugin manifests agree
   const codexMarket = json('.agents/plugins/marketplace.json');
   assert.equal(claudeMarket.name, codexMarket.name);
   // The Claude mod is a Claude Code mod: only the Claude Code marketplace lists it.
-  assert.deepEqual(claudeMarket.plugins.map((p) => [p.name, p.source]), [['aidrian', './plugins/aidrian'], ['aidrian-mod', './plugins/aidrian-claude-mod']]);
+  // So is the capped TypeScript language server, a Claude Code plugin component.
+  assert.deepEqual(claudeMarket.plugins.map((p) => [p.name, p.source]), [['aidrian', './plugins/aidrian'], ['aidrian-mod', './plugins/aidrian-claude-mod'], ['aidrian-typescript-lsp', './plugins/aidrian-typescript-lsp']]);
   assert.deepEqual(codexMarket.plugins.map((p) => [p.name, p.source]), [['aidrian', { source: 'local', path: './plugins/aidrian' }]]);
 
   const claude = json('plugins/aidrian/.claude-plugin/plugin.json');
@@ -309,6 +310,7 @@ test('no tracked file names a source project, its tracker keys, a person, or a t
   const installFiles = [
     'README.md', 'NOTICE', 'docs/adopting.md', 'examples/consumer/.claude/settings.json', 'plugins/aidrian/.claude-plugin/plugin.json',
     'plugins/aidrian/plugin.json', 'plugins/aidrian-claude-mod/.claude-plugin/plugin.json',
+    'plugins/aidrian-typescript-lsp/.claude-plugin/plugin.json',
   ];
   const banned = bannedPatterns(ROOT);
   const hits = [];
@@ -2048,6 +2050,40 @@ test('the Claude mod`s manifest has a semver version, its settings, the aidrian 
   const entry = json('.claude-plugin/marketplace.json').plugins.find((plugin) => plugin.name === 'aidrian-mod');
   assert.equal(entry.category, 'development');
   assert.match(entry.description, /^Optional\b[^.]*requires the aidrian plugin/u);
+});
+
+// The official typescript-lsp plugin's server (claude-plugins-official marketplace entry), which runs tsserver under Node's
+// default heap: the capped one keeps its command and files, and adds the cap (docs/providers/claude-code.md#typescript-language-server).
+const OFFICIAL_TYPESCRIPT = {
+  command: 'typescript-language-server',
+  args: ['--stdio'],
+  extensionToLanguage: {
+    '.ts': 'typescript', '.tsx': 'typescriptreact', '.js': 'javascript', '.jsx': 'javascriptreact',
+    '.mts': 'typescript', '.cts': 'typescript', '.mjs': 'javascript', '.cjs': 'javascript',
+  },
+};
+
+test('the TypeScript language server plugin runs the official server with tsserver capped, one tsserver, and restarts', () => {
+  const lsp = json('plugins/aidrian-typescript-lsp/.claude-plugin/plugin.json');
+  const aidrian = json('plugins/aidrian/.claude-plugin/plugin.json');
+  assert.equal(lsp.name, 'aidrian-typescript-lsp');
+  assert.match(lsp.version, /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/u);
+  for (const key of ['author', 'repository', 'license']) assert.deepEqual(lsp[key], aidrian[key], key);
+  // A plugin with nothing but the server: no hook, MCP server, or other component of its own.
+  assert.deepEqual(Object.keys(lsp.lspServers), ['typescript']);
+  assert.deepEqual(lsp.lspServers.typescript, {
+    ...OFFICIAL_TYPESCRIPT,
+    initializationOptions: { maxTsServerMemory: 3072, tsserver: { useSyntaxServer: 'never' } },
+    restartOnCrash: true,
+    maxRestarts: 10,
+  });
+  for (const key of ['hooks', 'mcpServers', 'agents', 'skills', 'commands']) assert.equal(key in lsp, false, key);
+  const entry = json('.claude-plugin/marketplace.json').plugins.find((plugin) => plugin.name === 'aidrian-typescript-lsp');
+  assert.equal(entry.description, lsp.description);
+  assert.ok(entry.description.length <= MAX_DESCRIPTION, entry.description);
+  assert.match(entry.description, /^Optional\b/u);
+  // The option caps V8's old-generation heap, not the process: tsserver's RSS can pass it.
+  assert.match(entry.description, /\bV8 old-generation heap at 3072 MB\b/u);
 });
 
 test('the Claude mod`s only MCP call is get_issue with the { id } issueLookup gives', () => {

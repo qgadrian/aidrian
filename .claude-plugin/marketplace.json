@@ -16,6 +16,12 @@
       "source": "./plugins/aidrian-claude-mod",
       "description": "Optional Claude Code mod that requires the aidrian plugin: a band above the prompt and an aidrian-mod pane with the handoff verdict, the session's pull requests, and harness signals, plus notifications.",
       "category": "development"
+    },
+    {
+      "name": "aidrian-typescript-lsp",
+      "source": "./plugins/aidrian-typescript-lsp",
+      "description": "Optional typescript-lsp replacement that caps tsserver's V8 old-generation heap at 3072 MB, for TypeScript and JavaScript. Needs typescript-language-server.",
+      "category": "development"
     }
   ]
 }

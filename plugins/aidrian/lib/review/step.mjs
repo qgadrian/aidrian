@@ -17,7 +17,9 @@ import { botCommentsOf, BUILT_IN, confinedReason, resolveEngine, reviewerMap, sa
 import { buildHistory, extensionLogger, grantedRounds, policyOf, revalidate, roundCap } from './extension.mjs';
 import { heldMessage, noteLocalOutcome, publishState, readLocalState, readRecord, recordFile, sameCommit, summaryToEdit } from './state.mjs';
 import { isObject } from '../fs.mjs';
-import { repoFlag } from '../remotes.mjs';
+import { hostOf, repoFlag } from '../remotes.mjs';
+import { resolveFullAutonomy } from '../full-autonomy.mjs';
+import { stepSubstitute } from './weakens-nothing.mjs';
 import { isFindingId, MAX_COUNTER, notedPlan, recordFindings } from './findings.mjs';
 import { deleteOwn, handledKeys } from './delete.mjs';
 import { mappedPosts } from './markers.mjs';
@@ -46,11 +48,12 @@ const CHANGE_TYPES = Object.freeze({ A: 'ADDED', M: 'MODIFIED', D: 'DELETED', T:
 // policyFilesLifted), and merge trust's own floor (flowsFloor) asks no sign-off of the Human for the flow on these files
 // under that config; else 'human', as without the keys. The flow is reviewed either way. The step reads the base alone:
 // an unattended merge asks the floor again with the default branch and the base as the forge holds them, so with only
-// the base opted in, the merge still asks the Human.
-export function harnessSignoff({ changes, committed, config }) {
+// the base opted in, the merge still asks the Human. `substitute`, stepSubstitute's answer, is full autonomy's policy
+// check, which lifts the sign-off a command of the project's review asks for (merge-trust.mjs flowsFloor).
+export function harnessSignoff({ changes, committed, config, substitute = null }) {
   if (!policyFilesLifted([committed])) return 'human';
   const files = changes.map((change) => ({ path: change.file, changeType: CHANGE_TYPES[String(change.status ?? '').charAt(0)] }));
-  return flowsFloor({ files, configs: [committed], policyFiles: [config] }).flows.has(HARNESS_FLOW) ? 'human' : 'reviewer';
+  return flowsFloor({ files, configs: [committed], policyFiles: [config], substitute }).flows.has(HARNESS_FLOW) ? 'human' : 'reviewer';
 }
 
 const HARNESS_INVARIANT = Object.freeze({
@@ -511,8 +514,16 @@ export async function prepareStep(s) {
   // The flows' invariants: a flow the base defines reads its doc from the base, so the change under review cannot
   // rewrite it; a flow the change adds reads it from the head, the only place it exists.
   const readAt = (commit) => (file) => fileAt(root, commit, file);
+  // Full autonomy's policy check (weakens-nothing.mjs), from the merge base to the head as git holds them, read only
+  // where a command of the base's review keeps harness-config the Human's: the record keeps the substitute it gave.
+  const substitute = stepSubstitute({
+    autonomy: () => resolveFullAutonomy({ project, forge, repo, host: hostOf(info.url), base: info.baseRefName }),
+    committed, changes, readAt: (commit) => fileAt(root, commit, project.paths.config), base, head, file: project.paths.config,
+  });
+  if (substitute?.substitute) state.substitutes = [substitute.substitute];
+  else delete state.substitutes;
   for (const flow of plan.flows) {
-    if (flow.id === HARNESS_FLOW) Object.assign(flow, { invariants: [HARNESS_INVARIANT], unspecified: false, signoff: harnessSignoff({ changes, committed, config: project.paths.config }) });
+    if (flow.id === HARNESS_FLOW) Object.assign(flow, { invariants: [HARNESS_INVARIANT], unspecified: false, signoff: harnessSignoff({ changes, committed, config: project.paths.config, substitute }) });
     else Object.assign(flow, invariantsOf(review.flows[flow.id] ?? {}, readAt(baseReview?.flows?.[flow.id] ? baseTip : head)));
   }
   // The plan note for this head (G1, H6): each pass of the plan with its stage, its reviewer, and whether the plan

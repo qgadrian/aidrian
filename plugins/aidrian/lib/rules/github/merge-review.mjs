@@ -92,6 +92,7 @@ import { delegationFor, lowOnly } from '../../review/delegation.mjs';
 import { driverSource, fromProject, fromProjectsProblem, githubSpelling, isPluginTarget, noForeignRecord, policyLinkProblem } from '../../review/from-projects.mjs';
 import { mergeQueueProblem, readHumanSignoffs, sameBot, trustProblem } from '../../review/merge-trust.mjs';
 import { bodyAccepts } from '../../review/settled.mjs';
+import { policySubstituteFor } from '../../review/weakens-nothing.mjs';
 import { CAPPED, clip, emptyState, FINISHED, openCount, owed, owedElsewhere, pendingOf, readLocalState, recordProblem, recordRepos, recordsOrigin, sameCommit, withRecordMemo } from '../../review/state.mjs';
 // A cycle (waiver.mjs → pr-auto-merge.mjs → this file), benign while neither uses the other's exports as it loads.
 import { budgetedForge, guardWaiver, READ_TIMEOUT_MS, runOf, trailKey, WAIVER_DEADLINE_MS } from '../../review/waiver.mjs';
@@ -1061,6 +1062,8 @@ export function unattendedProblem({ project, home = project, merge, mark, forge 
       ?? trustProblem({
         trail, head, reviewer: policies.policy.github.reviewer, files: Array.isArray(trail?.files) ? judged().files : [], complete: trail?.filesComplete === true,
         configs: [policies.policy, policies.basePolicy], prefix, policyFiles: policies.policyFiles, state: state(), signoffs: readHumanSignoffs({ repo, pr }),
+        // Full autonomy's policy check, decided from the forge as `aidrian pr auto-merge` decides it; never for another project.
+        substitute: from ? null : policySubstituteFor({ forge: reads, pr: { repo, host: pinned.host, head, base: base ?? policies.main, baseOid: trail?.baseOid ?? null }, policies, project: home, files: Array.isArray(trail?.files) ? judged().files : [], prefix }),
       })
       // Product feedback, as `aidrian pr auto-merge` reads it (pr-product-feedback.mjs feedbackHold), from the trail, a rename by both its paths.
       ?? feedbackHold(trailForge(reads, trail, prefix), project, { number: pr, repo, host: pinned.host, view: trailView(judged(), { number: pr, repo, host: pinned.host }), main: policies.main, ...(from ? { at: { state: from.records.recordsAt.state, prefix } } : {}) })

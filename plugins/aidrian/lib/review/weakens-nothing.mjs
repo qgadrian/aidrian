@@ -1,0 +1,240 @@
+// The substitute full autonomy offers for one floor (docs/config.md#full-autonomy): the Human's sign-off of the built-in
+// harness-config flow, which merge trust asks for while either branch's review runs a command of the project's
+// (merge-trust.mjs runsCommand), even when github.autoMerge.includePolicyFiles lets the reviewer sign it otherwise.
+// With full autonomy on, a mechanical check of the config change stands in: the pull request's config, at its exact
+// head, differs from its base's only by new review.visual.targets entries and new review.flows entries, each carrying
+// only allow-listed fields, and it changes no file a review command names. Deterministic: parsed JSON and file lists, no
+// model. The review step (step.mjs) records the substitute it used in the record's `substitutes`; `aidrian pr auto-merge`
+// and the merge guard decide it again from the forge, and the gate's line names it.
+
+import { configFromText } from '../config.mjs';
+import { isObject } from '../fs.mjs';
+import { resolveFullAutonomy } from '../full-autonomy.mjs';
+import { branchConfig, movedPointer } from '../pr-auto-merge.mjs';
+import { foldPath, strictConfigPathIn } from '../project.mjs';
+import { policyFilesLifted, runsCommand } from './merge-trust.mjs';
+
+export const POLICY_SUBSTITUTE = 'policy-weakens-nothing';
+
+// The fields a new review.visual.targets entry may carry: the files and routes it captures, and a subset of the locales
+// review.visual already lists. `base` and `variants` pick the signed-in session the login command gives a capture, so
+// they wait for the Human, as does any key the schema adds later until it is listed here.
+export const TARGET_FIELDS = Object.freeze(['files', 'routes', 'routeFrom', 'locales']);
+
+// The fields a new review.flows entry may carry. Each only adds review: which files select the flow, its tests, the
+// checks it requires, its invariants, its reviewers, who signs it, and its content probes. None runs a command; a field
+// the schema adds later waits for the Human until it is listed here.
+export const FLOW_FIELDS = Object.freeze(['files', 'added', 'tests', 'checks', 'invariants', 'require', 'signoff', 'content']);
+
+// The first dotted path where the parsed JSON values `a` and `b` differ, or null when they are equal: arrays by order,
+// objects by their keys whatever their order.
+export function jsonDifference(a, b, at = '') {
+  const here = at || 'the config';
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return here;
+    for (const [i, each] of a.entries()) {
+      const found = jsonDifference(each, b[i], `${at}[${i}]`);
+      if (found) return found;
+    }
+    return null;
+  }
+  if (isObject(a) || isObject(b)) {
+    if (!isObject(a) || !isObject(b)) return here;
+    for (const key of new Set([...Object.keys(a), ...Object.keys(b)])) {
+      const path = at ? `${at}.${key}` : key;
+      if (!Object.hasOwn(a, key) || !Object.hasOwn(b, key)) return path;
+      const found = jsonDifference(a[key], b[key], path);
+      if (found) return found;
+    }
+    return null;
+  }
+  return Object.is(a, b) ? null : here;
+}
+
+const visualOf = (config) => (isObject(config.review) && isObject(config.review.visual) ? config.review.visual : {});
+const flowsOf = (config) => (isObject(config.review) ? config.review.flows ?? {} : {});
+const extraField = (entry, fields) => Object.keys(entry).find((key) => !fields.includes(key));
+
+// The indexes of the targets `head` appends to `base`'s review.visual.targets, or a string saying why it is no pure append.
+function addedTargets(base, head) {
+  const before = visualOf(base).targets ?? [];
+  const after = visualOf(head).targets ?? [];
+  if (!Array.isArray(before) || !Array.isArray(after)) return 'review.visual.targets is not a list on both sides';
+  if (after.length < before.length) return 'it removes an entry of review.visual.targets';
+  const changed = jsonDifference(before, after.slice(0, before.length), 'review.visual.targets');
+  if (changed) return `it changes ${changed}, an entry the base already holds`;
+  const added = [];
+  for (let i = before.length; i < after.length; i += 1) {
+    if (!isObject(after[i])) return `review.visual.targets[${i}] is not an object`;
+    const extra = extraField(after[i], TARGET_FIELDS);
+    if (extra) return `the new review.visual.targets[${i}] sets ${JSON.stringify(extra)}, which is not one of ${TARGET_FIELDS.join(', ')}`;
+    added.push(i);
+  }
+  return added;
+}
+
+// The ids of the flows `head` adds to `base`'s review.flows, or a string saying why it does more than add.
+function addedFlows(base, head) {
+  const before = flowsOf(base);
+  const after = flowsOf(head);
+  if (!isObject(before) || !isObject(after)) return 'review.flows is not an object on both sides';
+  for (const id of Object.keys(before)) {
+    if (!Object.hasOwn(after, id)) return `it removes review.flows.${id}`;
+    const changed = jsonDifference(before[id], after[id], `review.flows.${id}`);
+    if (changed) return `it changes ${changed}, a flow the base already holds`;
+  }
+  const added = [];
+  for (const id of Object.keys(after).filter((each) => !Object.hasOwn(before, each))) {
+    if (!isObject(after[id])) return `the new review.flows.${id} is not an object`;
+    const extra = extraField(after[id], FLOW_FIELDS);
+    if (extra) return `the new review.flows.${id} sets ${JSON.stringify(extra)}, which is not one of ${FLOW_FIELDS.join(', ')}`;
+    added.push(id);
+  }
+  return added;
+}
+
+// `config` with the two lists the check lets grow taken out, for the compare of everything else.
+function rest(config) {
+  const copy = structuredClone(config);
+  copy.review = isObject(copy.review) ? copy.review : copy.review ?? {};
+  if (isObject(copy.review)) {
+    delete copy.review.flows;
+    if (isObject(copy.review.visual)) delete copy.review.visual.targets;
+  }
+  return copy;
+}
+
+// Whether the change from the parsed config `base` to the parsed config `head` weakens nothing: { targets, flows }, the
+// indexes of the targets and the ids of the flows it adds, or { problem }. Only appending to review.visual.targets and
+// adding to review.flows passes, each new entry with allow-listed fields alone (TARGET_FIELDS, FLOW_FIELDS); any other
+// difference, a ceiling key and the required checks among them, fails.
+export function weakensNothing(base, head) {
+  if (!isObject(base) || !isObject(head)) return { problem: 'a config is not a JSON object' };
+  const targets = addedTargets(base, head);
+  if (typeof targets === 'string') return { problem: targets };
+  const flows = addedFlows(base, head);
+  if (typeof flows === 'string') return { problem: flows };
+  const other = jsonDifference(rest(base), rest(head));
+  if (other) return { problem: `it changes ${other}, which only the Human lets merge` };
+  return { targets, flows };
+}
+
+// The words of `review`'s commands that may name a file, as in-force.mjs commandFiles reads a command line: a word holding
+// a dot or a slash that is no flag, with its quotes and a leading `./` dropped, folded as a disk that ignores case reads it.
+export function commandPaths(review) {
+  const reviewers = Object.values(isObject(review?.reviewers) ? review.reviewers : {});
+  const lines = [review?.planCommand, review?.visual?.login, review?.visual?.preview, ...reviewers.map((each) => (Array.isArray(each?.command) ? each.command.join(' ') : null))];
+  return lines.filter((line) => typeof line === 'string').flatMap((line) => line.split(/\s+/u))
+    .map((word) => word.replace(/^['"]|['"]$/gu, '').replace(/^(?:\.\/)+/u, ''))
+    .filter((word) => /[./]/u.test(word) && !word.startsWith('-'))
+    .map(foldPath);
+}
+
+// The first of the changed files `files` ({ path }, from the top of the repository) that a review command of `configs`
+// names, or is inside a folder one names, by its path from the project's folder `prefix`; or undefined.
+function commandNamed(files, configs, prefix) {
+  const named = configs.flatMap((config) => commandPaths(config?.review));
+  return files.find(({ path }) => {
+    if (!path.startsWith(prefix)) return false;
+    const rel = foldPath(path.slice(prefix.length));
+    return named.some((word) => rel === word || rel.startsWith(`${word.replace(/\/+$/u, '')}/`));
+  });
+}
+
+// Whether the substitute can matter for a merge under `configs`, the default branch's and the base's: the includePolicyFiles
+// lift counts on every one, and a command of the project's review keeps the harness-config flow the Human's.
+export const substituteApplies = (configs) => policyFilesLifted(configs) && configs.some((config) => runsCommand(config?.review ?? {}));
+
+// The substitute for the Human's harness-config sign-off, or why it does not stand: { substitute } or { problem }.
+// `autonomy` is resolveFullAutonomy's answer, `configs` the default branch's and the base's configs as the forge holds
+// them, `change` { base, head }, the two parsed configs the pull request's base commit and head commit hold, or a string
+// saying why they could not be read, `files` the changed files from the top of the repository, `prefix` the project's
+// folder, and `head` and `base` the two commits. The substitute is { kind, head, base, targets, flows }.
+export function policySubstitute({ autonomy, configs, change, files, prefix = '', head, base }) {
+  if (!autonomy?.on) return { problem: `full autonomy is off (${autonomy?.why ?? 'it was not read'})` };
+  if (configs.some((config) => typeof config?.github?.reviewer !== 'string' || config.github.reviewer === '')) {
+    return { problem: 'no review bot is set (github.reviewer), and no substitute stands without one' };
+  }
+  if (!policyFilesLifted(configs)) return { problem: 'github.autoMerge.includePolicyFiles with includeGuardedPaths does not count on both branches' };
+  const moved = movedPointer(files, prefix);
+  if (moved) return { problem: `it changes ${JSON.stringify(moved.path)}, the pointer file` };
+  const named = commandNamed(files, configs, prefix);
+  if (named) return { problem: `it changes ${JSON.stringify(named.path)}, which a command of the project's review names` };
+  if (typeof change === 'string') return { problem: change };
+  const verdict = weakensNothing(change.base, change.head);
+  if (verdict.problem) return { problem: verdict.problem };
+  return { substitute: { kind: POLICY_SUBSTITUTE, head, base, targets: verdict.targets, flows: verdict.flows } };
+}
+
+// The config text `text` of `file` parsed for the check, or a string saying why it cannot be: it must parse as a config
+// with no error, so a new entry the schema refuses, which drops its whole group, never passes.
+function parsedConfig(text, file, where) {
+  if (typeof text !== 'string') return `${where} holds no ${file}`;
+  const errors = [];
+  configFromText(text, file, errors);
+  if (errors.length) return `the config at ${where} has an error: ${errors[0]}`;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return `the config at ${where} does not parse`;
+  }
+}
+
+// The configs the pull request `pr` ({ repo, host, head, baseOid }) holds at its base commit and its head commit, read
+// from the forge by those SHAs, each located by its pointer with strictConfigPathIn, as headPolicyProblem reads the head's:
+// { base, head } parsed, or a string saying why they cannot be told. Both must sit at `policies.configFile`.
+export function forgeConfigChange(forge, pr, policies, prefix = '') {
+  const read = (sha, label) => {
+    if (typeof sha !== 'string' || !/^[0-9a-f]{40}$/iu.test(sha)) return `the ${label} commit is not known`;
+    const seen = [];
+    let text;
+    try {
+      text = branchConfig(forge, pr, `${label} ${sha.slice(0, 7)}`, prefix, { ref: sha, seen, locate: strictConfigPathIn, parse: (each) => each });
+    } catch (error) {
+      return `the config at the ${label} cannot be read (${String(error?.message ?? error).split('\n')[0]})`;
+    }
+    if (seen.at(-1)?.toLowerCase() !== String(policies.configFile).toLowerCase()) return `the config at the ${label} is not ${JSON.stringify(policies.configFile)}`;
+    return parsedConfig(text, seen.at(-1), `the ${label} ${sha.slice(0, 7)}`);
+  };
+  const base = read(pr.baseOid, 'base');
+  if (typeof base === 'string') return base;
+  const head = read(pr.head, 'head');
+  return typeof head === 'string' ? head : { base, head };
+}
+
+// The substitute for a merge no Human asks for, decided from the forge: null when it cannot matter (substituteApplies),
+// else policySubstitute's answer, with full autonomy read for `project` from `policies`, branchPolicies' answer, and the
+// configs from the forge by forgeConfigChange. `pr` is { repo, host, head, base, baseOid }; `files` the changed files.
+// `aidrian pr auto-merge` (pr-auto-merge.mjs) and the merge guard (rules/github/merge-review.mjs) both ask it.
+export function policySubstituteFor({ forge, pr, policies, project, files, prefix = '' }) {
+  const configs = [policies.policy, policies.basePolicy];
+  if (!substituteApplies(configs)) return null;
+  let autonomy;
+  try {
+    autonomy = resolveFullAutonomy({ project, policies, base: pr.base });
+  } catch (error) {
+    autonomy = { on: false, why: String(error?.message ?? error).split('\n')[0] };
+  }
+  const change = autonomy.on ? forgeConfigChange(forge, pr, policies, prefix) : null;
+  return { ...policySubstitute({ autonomy, configs, change, files, prefix, head: pr.head, base: pr.baseOid }), autonomy: autonomy.on };
+}
+
+// The substitute the review step records, decided from git: null when it cannot matter under the base's `committed`
+// config, else policySubstitute's answer. `autonomy` is a function that resolves full autonomy, called only then;
+// `readAt(commit)` gives the config text at a commit; `changes` are { file } from the project root; `base` is the merge
+// base and `head` the reviewed head. `file` is the config's path from the project root.
+export function stepSubstitute({ autonomy, committed, changes, readAt, base, head, file }) {
+  if (!substituteApplies([committed])) return null;
+  let resolved;
+  try {
+    resolved = autonomy();
+  } catch (error) {
+    resolved = { on: false, why: String(error?.message ?? error).split('\n')[0] };
+  }
+  const read = (commit, label) => parsedConfig(readAt(commit), file, `the ${label} ${String(commit).slice(0, 7)}`);
+  const before = resolved.on ? read(base, 'base') : null;
+  const after = resolved.on && typeof before !== 'string' ? read(head, 'head') : null;
+  const unread = [before, after].find((each) => typeof each === 'string');
+  const change = unread ?? { base: before, head: after };
+  return policySubstitute({ autonomy: resolved, configs: [committed], change, files: changes.map((each) => ({ path: each.file })), head, base });
+}

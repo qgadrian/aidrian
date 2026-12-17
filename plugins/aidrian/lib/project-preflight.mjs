@@ -170,7 +170,7 @@ export function preflightCommand({ project, config, run = null, env = process.en
   if (typeof cap?.limitContinue !== 'function') lines.push('ask usage-limit: confirm this host carries on by itself after a usage limit, since a limit stops the driver too');
   // Where the team sets projectRun.fullAuto: what it changes, and everything that still waits on a person.
   lines.push(...fullAutoLines({ base, policy: read, projectKey: projectId(project), env }));
-  // Where full autonomy is on, the team's on the forge and this machine's: one line, since no floor reads it yet. It
+  // Where full autonomy is on, the team's on the forge and this machine's: one line, naming the floor that reads it. It
   // takes the auto-merge check's read of the default branch, and reads no more: a failed read shows no line.
   if (merge.policies) lines.push(...fullAutonomyLines({ project, policies: merge.policies }));
   const blocked = lines.some((line) => line.startsWith('blocker ') || line.startsWith('retry '));

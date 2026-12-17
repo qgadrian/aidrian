@@ -345,6 +345,8 @@ const URL = /^https:\/\/[^\s<>"'`]{1,500}$/u;
 // A follow-up issue as a delegation names it: `<owner>/<name>#<n>`.
 const ISSUE_REF = /^[\w.-]{1,100}\/[\w.-]{1,100}#\d{1,10}$/u;
 const WORD = /^[a-z_]{1,40}$/u;
+// A substitute's kind, or a flow id it names: lowercase letters, digits, and dashes.
+const SUBSTITUTE_KIND = /^[a-z0-9-]{1,64}$/u;
 const REVIEWER_LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\[bot\])?$/u;
 const CAPTURE_KEY = /^[\w.:/@=+-]{1,200}$/u;
 const SHA256 = /^[0-9a-f]{64}$/u;
@@ -426,7 +428,7 @@ const FIXED_KEYS = new Set([
   'disposition', 'accepted_by', 'settled_severity', 'settled_by', 'ended', 'residual', 'ruled_id', 'aliases', 'mint',
   'already_ruled', 'round', 'pass', 'requested_head', 'index', 'closed_in', 'seen', 'placed', 'current', 'to',
   'thread', 'reviewId', 'commentId', 'fallbackId', 'replyId', 'replied', 'resolved', 'earlier', 'textless', 'resolvedByEngine',
-  'delegations', 'issue', 'answers', 'covered', 'recording',
+  'delegations', 'issue', 'answers', 'covered', 'recording', 'substitutes', 'targets',
 ]);
 // The keys of a finding's thread that name a comment, as the delete's `textless` mark lists them.
 const THREAD_COMMENT_KEYS = new Set(['replyId', 'commentId', 'fallbackId']);
@@ -804,6 +806,8 @@ function allowlisted(state, post, counter) {
     botRequest: (value) => object(value, { head: sha, at: date }),
     remerge: (value) => object(value, { head: sha, from: sha }),
     signoffable: (value) => object(value, { head: sha, flows: list(flowName) }),
+    // What stood in for a sign-off of the Human's on a head (weakens-nothing.mjs): a kind, and the new flows by their ids.
+    substitutes: list((entry) => object(entry, { kind: check((value) => typeof value === 'string' && SUBSTITUTE_KIND.test(value)), head: sha, base: sha, targets: list(int), flows: list(check((value) => typeof value === 'string' && SUBSTITUTE_KIND.test(value))) })),
     disputes: (value) => object(value, { head: sha, items: list(pairEntry({ carried_from: sha, ...unposted })) }),
     invariants: (value) => object(value, { head: sha, items: list(pairEntry({ state: word() })) }),
     captured: keyed(list(capture), (key) => SHA.test(key)),

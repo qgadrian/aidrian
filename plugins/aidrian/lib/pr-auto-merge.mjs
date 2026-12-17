@@ -73,6 +73,8 @@
 //      one call (the forge's reviewTrail), whatever the record's outcome, and the sign-off store holds the Human's
 //      sign-off on exactly the head of every flow the record names for it and every flow the changed files, as GitHub
 //      lists them, may select (flowsFloor). With no bot set, it is off. Its reason is `trust`. An attended run reads none.
+//      While full autonomy is on, its policy check (lib/review/weakens-nothing.mjs policySubstituteFor) may stand in for
+//      the Human's harness-config sign-off that a command of the project's review asks for; the line names it.
 // gh reads, each through the forge facade (lib/forges): one `gh pr view` for the number, head, base, author, URL, files,
 // and reviews; `gh api repos/<repo>` for the default branch; each branch's folder override and config.json through the
 // contents API, at `refs/heads/<branch>` (once when the base is the default branch); and, only when the team, the checks,
@@ -121,6 +123,7 @@ import { bodyAccepts, heldWaivers, raisedOf } from './review/settled.mjs';
 import { owed } from './review/state.mjs';
 import { capCauses, waiverKind } from './review/waiver.mjs';
 import { runOf, waivedReview } from './review/waiver-stand.mjs';
+import { policySubstituteFor } from './review/weakens-nothing.mjs';
 import { heldElsewhere, markProjects, recordFor, scoped } from './rules/github/merge-review.mjs';
 
 // The hold of `session`, or null when a Human attends it: its unattended mark, a pending or unreadable one included, or
@@ -787,7 +790,10 @@ const cleanup = (team) => `${team.deleteBranch ? 'delete' : 'keep'} the branch, 
 // The gate's verdict, as the plain answer of `aidrian pr auto-merge --check` opens: its line. A pass says the check
 // merges nothing, a verdict that reads no merge state, so it never reads as GitHub's own auto-merge turned on.
 const waivedNote = (result) => (result.waived ? ' on a judge\'s verdict at the round cap' : '');
-const allowedLead = (result) => `auto-merge allowed for #${result.pr} at ${result.head.slice(0, 7)}${waivedNote(result)}`;
+// The substitute full autonomy let stand in for a sign-off of the Human's (review/weakens-nothing.mjs), named on the line.
+const substituteNote = ({ substitutes = [] }) => substitutes.map(({ kind, base, targets, flows }) =>
+  ` with ${kind} in place of the Human's harness-config sign-off (from base ${String(base).slice(0, 7)}, ${targets.length} visual ${targets.length === 1 ? 'target' : 'targets'} and ${flows.length ? `the flows ${flows.join(', ')}` : 'no flow'} added)`).join('');
+const allowedLead = (result) => `auto-merge allowed for #${result.pr} at ${result.head.slice(0, 7)}${waivedNote(result)}${substituteNote(result)}`;
 function verdictLine(result) {
   if (result.effective) return `${allowedLead(result)}, this check merges nothing: ${result.strategy ?? 'no strategy set'}, ${cleanup(result)}`;
   // A trust refusal names its reason and which half is missing: the bot's verdict, or a sign-off.
@@ -1052,8 +1058,12 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
   };
   const foreignRecord = (state) => from?.problem ?? (from && !state ? noForeignRecord(pr.number, from) : null);
   const unreviewed = (tree) => ({ files: listed.files, prefix, review: policy.review, errors: policies.policyErrors, ...unreviewedLists(policies, pr), startDocs: loaded, tree, pluginRepository });
+  // Full autonomy's policy check (review/weakens-nothing.mjs), decided once from the forge and only for a merge no Human
+  // attends, where merge trust asks for sign-offs: null where it cannot matter. No policy file merges from another project.
+  let substitute;
+  const substituteOf = () => (substitute ??= from || typeof listed === 'string' ? null : policySubstituteFor({ forge, pr, policies, project, files: listed.files, prefix: prefix ?? '' }));
   const signoffArgs = (state = recordOf()) => ({
-    head: pr.head, files: listed.files, complete: true, configs: [policy, policies.basePolicy], prefix, policyFiles, state, signoffs: readHumanSignoffs({ repo: pr.repo, pr: pr.number }),
+    head: pr.head, files: listed.files, complete: true, configs: [policy, policies.basePolicy], prefix, policyFiles, state, signoffs: readHumanSignoffs({ repo: pr.repo, pr: pr.number }), substitute: substituteOf(),
   });
   if (reason !== 'team') {
     const problem = checksProblem(policy, loadConfig(project), `${pr.repo} ${main}`);
@@ -1256,6 +1266,7 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
   const result = {
     effective, reason, why, allow: team.allow, local, strategy: team.strategy, deleteBranch: team.deleteBranch,
     deleteWorktree: team.deleteWorktree, pr: pr.number, head: pr.head, repo: pr.repo, base: pr.base, ...(waived ? { waived } : {}), ...(trust ? { trust } : {}), ...(trust === 'signoff' ? signoff ?? {} : {}),
+    ...(effective && unattended() && substitute?.substitute ? { substitutes: [substitute.substitute] } : {}),
     ...(others ? { others, othersComplete: false } : {}), ...(lifted.length ? { guardedPathsLetThrough: [...new Set(lifted)] } : {}),
   };
   const localErrors = reason === 'local' ? machine.errors.filter((each) => each.startsWith(`${machine.paths.local}:`)) : [];

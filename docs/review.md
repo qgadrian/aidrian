@@ -236,7 +236,9 @@ The flow's reviewer signs it in place of the Human only when the pull request's 
 `github.autoMerge.includePolicyFiles` with `includeGuardedPaths` ([Auto-merge](config.md#auto-merge)) and merge trust's
 rule asks the Human no sign-off for these files.
 The step reads only the base: an unattended merge also needs the default branch to hold both keys, so with only the base
-opted in, the merge still asks the Human. A
+opted in, the merge still asks the Human. While a command of the project's review keeps the flow the Human's, full
+autonomy's check that the change only adds `review.visual` targets or `review.flows` entries lets the reviewer sign it,
+and the record keeps that substitute ([The policy-file floor](config.md#the-policy-file-floor)). A
 flow's deleted test stops the review even when the change touches nothing else in the flow.
 
 `aidrian lint review` fails on a flow whose globs match no tracked file, an invariants doc that is missing or has no
@@ -1983,7 +1985,9 @@ cannot tell refuses. The guard and `aidrian pr auto-merge` both hold it.
    - any flow whose `tests` match a deleted file;
    - `harness-config` when a changed file is a policy file of aidrian, a file either branch's config was read from, or a
      doc a flow's invariants cite, or one of those commands is set; a policy file or a file a config was read from asks
-     none while both branches commit `github.autoMerge.includePolicyFiles` with `includeGuardedPaths`;
+     none while both branches commit `github.autoMerge.includePolicyFiles` with `includeGuardedPaths`, and a command
+     asks none while full autonomy's check finds the config change weakens nothing
+     ([The policy-file floor](config.md#the-policy-file-floor));
    - every such flow when the list is cut short, or holds a rename whose old path cannot be told. A rename whose old
      path is known counts as a deletion of that path and an addition of the new one, in each rule above.
    A sign-off kept from an earlier head ([Sign-off by the Human](#sign-off-by-the-human)) does not count here: the Human

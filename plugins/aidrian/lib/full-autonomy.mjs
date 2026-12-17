@@ -2,8 +2,10 @@
 // read from the forge on the default branch and on a pull request's base, never from the working copy, as the unattended
 // waiver's `allow` is (review/waiver.mjs waiverGate); and this machine's `autonomy.full` in the main checkout's local
 // file (project.mjs localFullAutonomy), which, left unset, follows the team's `solo` (config-local.mjs machineSwitch).
-// With both on, a later release lets a recorded agent verdict or a filed issue stand in for the Human at each floor it
-// names. This one only reads the switch: no floor reads it yet. Deterministic: the verdict comes from config and git, no model.
+// With both on, a recorded check stands in for the Human at a floor that reads it. One floor reads it so far, the policy
+// file's: review/weakens-nothing.mjs lets the reviewer sign the harness-config flow of a config change that only adds
+// review.visual targets or review.flows entries. Later releases cover the other floors (docs/config.md#full-autonomy).
+// Deterministic: the verdict comes from config and git, no model.
 
 import { machineSwitch } from './config-local.mjs';
 import { forgeFor } from './forges/index.mjs';
@@ -86,9 +88,9 @@ export function resolveFullAutonomy({ project, forge = null, repo = null, host =
 }
 
 // The line `aidrian project preflight` prints while full autonomy is on for `project` (resolveFullAutonomy, with the
-// same arguments), and none while it is off: what the switch says, and that no floor reads it yet.
+// same arguments), and none while it is off: what the switch says, and which floor reads it.
 export function fullAutonomyLines(args) {
   const resolved = resolveFullAutonomy(args);
   if (!resolved.on) return [];
-  return [`note full-autonomy: full autonomy is on: ${resolved.why}; no floor reads it in this release, so each one that waits on the Human still does`];
+  return [`note full-autonomy: full autonomy is on: ${resolved.why}; the policy-file floor reads it, so a config change that only adds review.visual targets or review.flows entries needs no sign-off of the Human, and every other floor that waits on the Human still does`];
 }

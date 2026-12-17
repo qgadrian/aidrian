@@ -13,6 +13,7 @@ import { markOnce } from '../plugins/aidrian/lib/closing-words.mjs';
 import { configFromText, loadConfig } from '../plugins/aidrian/lib/config.mjs';
 import { isPolicyPath, projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { classify, evaluateRules } from '../plugins/aidrian/lib/review/plan.mjs';
+import { ROUND_CAP_FILED } from '../plugins/aidrian/lib/review/round-cap-filed.mjs';
 import { emptyState, noteOutcome, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 import { gateVerdicts } from '../plugins/aidrian/lib/transcript.mjs';
 import { logPath } from '../plugins/aidrian/lib/dispatch-log.mjs';
@@ -2016,6 +2017,20 @@ function waived(t, r, { config = waiverConfig(), card = HEAD, run = undefined, u
   return { code, result: JSON.parse(out.join('\n')), calls };
 }
 const waiverRepo = (t, local = { github: { autoMerge: 'on', unattendedWaiver: 'on' } }) => repo(t, { local });
+
+// Full autonomy's stand-in at the round cap that no longer stands, here with full autonomy off, never closes the
+// waiver's route: the gate tries the judge's verdict as the merge guard does after rejecting the stand-in.
+test('auto-merge falls back to a judge\'s waive at the cap when the round-cap-filed entry recorded for the head cannot stand', (t) => {
+  const r = waiverRepo(t);
+  r.record((state) => {
+    capped()(state);
+    state.substitutes = [{ kind: ROUND_CAP_FILED, head: HEAD, issue: 'acme/notes#9', url: 'https://github.com/acme/notes/issues/9', findings: [], comment: 101, by: 't', session: null, at: '2026-11-03T14:50:00.000Z' }];
+  });
+  logJudge(r);
+  const on = waived(t, r);
+  assert.equal(on.code, 0, on.result.why);
+  assert.deepEqual([on.result.effective, on.result.waived, on.result.substitutes], [true, true, undefined]);
+});
 
 test('auto-merge takes round_limit on the head with a judge\'s waive there, the gate on, and the bot\'s pass of that head: waived, exit 0', (t) => {
   const r = waiverRepo(t);

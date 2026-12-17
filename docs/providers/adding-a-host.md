@@ -371,9 +371,12 @@ The adapter implements the methods of `lib/forges/github.mjs`, each with the arg
 - Conversation: `conversationComments`, the comments on the pull request rather than on its diff, each with its `id`, `html_url`, `body`, and author as `user.login` and `user.type` (`Bot` for a bot account), from which the review step finds the review bot's own receipt and status card ([Reviewers](../review.md)), `comment(repo, id, { host, pr })`,
   one of them by id, held to pull request `pr` when the option names it (null for a comment of any other, or one the forge
   does not find), `postComment`, `editComment`, `deleteComment(repo, id)`, and `reactions`.
-  `issue(repo, n, { host })` reads one issue as `{ number, state: 'open' | 'closed', title, body, url, change, created }`,
-  with `change` true when the number is a pull request, a missing title or body `''`, and `created` the ISO time it was
-  opened, or null; it is null when the forge does not find the issue, and any other failure throws. `aidrian pr delegate` reads the follow-up issue through it.
+  `issue(repo, n, { host })` reads one issue as `{ number, state: 'open' | 'closed', title, body, url, change, created, labels }`,
+  with `change` true when the number is a pull request, a missing title or body `''`, `created` the ISO time it was
+  opened, or null, and `labels` the names of its labels; it is null when the forge does not find the issue, and any other
+  failure throws. `aidrian pr delegate` and `aidrian pr file-findings` read the follow-up issue through it.
+  `addLabels(repo, n, labels, { host })` adds labels to an issue or pull request, making a label the repository lacks;
+  `aidrian pr file-findings` labels the pull request and its follow-up issue through it, and a failure throws.
 - Review: `reviews`, `reviewComments`, `reviewsWithComments`, and `reviewThreads`, and `changeEvidence(repo, n, url, { host, withBody })`, which says whether a URL on the pull request's host is one of its comments, reviews, or review comments, found by its id, and with `withBody` gives that item's text too, so the sign-off check refuses an engine post.
 - Inline review: `postReview(repo, n, { commitId, body, comments })`, one review of the head with its inline comments
   (`{ path, line, side, body }`), always a plain comment: the adapter sets the event, and takes none. It answers

@@ -42,14 +42,23 @@ export const sameBot = (login, reviewer) => botName(login) !== null && botName(l
 // push time that would bind it to the head; the 👍 names no commit, and lands seconds after the receipt, so after a
 // push it answers the head before it.
 export function botProblem(trail, head, reviewer) {
+  return botVerdict(trail, head, reviewer)?.why ?? null;
+}
+
+// botProblem's answer with its kind, { kind, why }, or null when the bot passed `head`. `pending`: the bot has neither
+// reviewed that head nor finished a review of it, every review and card read whole, so waiting for its pass may clear
+// it. `unset`: no review bot is set. `failed`: anything else, a review of that head that did not pass, or one this read
+// cannot tell, which no wait clears: a caller never waits on it.
+export function botVerdict(trail, head, reviewer) {
   const sha7 = head.slice(0, 7);
-  if (typeof reviewer !== 'string' || reviewer === '') return NO_BOT;
-  if (typeof trail?.head !== 'string' || trail.head.toLowerCase() !== head.toLowerCase()) return `the forge gives its head as ${String(trail?.head ?? 'none').slice(0, 7)}, not ${sha7}`;
+  const failed = (why) => ({ kind: 'failed', why });
+  if (typeof reviewer !== 'string' || reviewer === '') return { kind: 'unset', why: NO_BOT };
+  if (typeof trail?.head !== 'string' || trail.head.toLowerCase() !== head.toLowerCase()) return failed(`the forge gives its head as ${String(trail?.head ?? 'none').slice(0, 7)}, not ${sha7}`);
   // A review of `head` in another state may lie past a list the forge gave only in part (the trail reads the newest 100).
-  if (trail.reviewsComplete !== true) return `the forge gave only part of its reviews, so whether ${reviewer} reviewed head ${sha7} in a state that does not pass cannot be told`;
+  if (trail.reviewsComplete !== true) return failed(`the forge gave only part of its reviews, so whether ${reviewer} reviewed head ${sha7} in a state that does not pass cannot be told`);
   const onHead = (trail.reviews ?? []).filter((review) => review.bot && sameBot(review.login, reviewer) && typeof review.commit === 'string' && review.commit.toLowerCase() === head.toLowerCase());
   const other = onHead.find((review) => review.state !== 'APPROVED');
-  if (other) return `${reviewer} reviewed head ${sha7} as ${String(other.state ?? 'unknown').toLowerCase()}, so its review of that commit did not pass`;
+  if (other) return failed(`${reviewer} reviewed head ${sha7} as ${String(other.state ?? 'unknown').toLowerCase()}, so its review of that commit did not pass`);
   if (onHead.length) return null;
   const cards = (trail.comments ?? []).filter((comment) => comment.bot && sameBot(comment.login, reviewer) && isReviewSummaryCard(comment.body));
   const whole = cards.filter((card) => card.editsComplete === true);
@@ -63,7 +72,7 @@ export function botProblem(trail, head, reviewer) {
   else if (cards.length > whole.length) why = ', and the forge gave only part of its status card\'s edit history, so who edited it cannot be told';
   else if (completedOnHead.length) why = ', and its status card of that commit says its review finished with a finding of its own still unresolved there: a later review by the bot clears that once the finding is fixed; a receipt or a resolved thread does not';
   else if (!cards.length && trail.commentsComplete === false) why = ', and the pull request has more comments than the forge read gives, so its status card may be past them';
-  return `${reviewer} has not passed head ${sha7} on the forge: no approving review of that commit, and no status card of its own that says its review of that commit finished and found nothing${why}`;
+  return { kind: why === '' ? 'pending' : 'failed', why: `${reviewer} has not passed head ${sha7} on the forge: no approving review of that commit, and no status card of its own that says its review of that commit finished and found nothing${why}` };
 }
 
 // The refusal when no review bot is set, which names the fix.

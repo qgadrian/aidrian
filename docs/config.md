@@ -779,10 +779,10 @@ recipe and `projectRun.allow`.
 ## Full autonomy
 
 Full autonomy is one opt-in, with two switches, for a project that runs with no Human at all.
-With both on, later releases let a recorded agent verdict or a filed issue stand in for the Human at each floor
-in the table below, each substitute recorded and decided by code from records, never by a model's word alone.
-This release adds the switches, how they are read, and the review record's `substitutes` list a substitute is kept in.
-It changes no floor yet: everything that waits on the Human today still does, with full autonomy on or off.
+With both on, a recorded check stands in for the Human at each floor in the table below that reads it, each
+substitute recorded and decided by code from records, never by a model's word alone.
+So far one floor reads it, the [round cap's](#the-round-cap-floor); every other floor waits on the Human as it does
+with full autonomy off.
 
 ### Turn on full autonomy
 
@@ -825,11 +825,12 @@ custody with no person. `autonomy.full` is the opt-in for floor substitutes, and
 | --- | --- |
 | A security finding at the merge gate or the round cap | A `security-engineer` verdict recorded on the head, naming each finding: fixed, or acceptable with a reason. Never for a `critical` finding. |
 | An accepted residual above `low` | A filed follow-up issue linked in the residual line, and a `product-manager` verdict that it contradicts no decision. |
-| The round cap | The open findings filed as one issue, then the merge, as "Merge with the findings filed" does today, with no question. |
+| The round cap, in this release | The open findings, each `medium` or lower at its peak and none a security finding, filed as one follow-up issue that `aidrian pr file-findings` records, then the merge, with no question ([below](#the-round-cap-floor)). A high, critical, or security finding still waits. |
 | A policy file's pull request | None: the floor already holds with no Human where it can, and the Human signs where it cannot ([below](#the-policy-file-floor)). |
 | A continuation's start | A background continuation may start the run's sessions while `session.handoff.mode` is `auto`. |
 | The Stop hook's items for the Human | They go to a report for the maintainer session. |
 
+The other rows with a substitute, all but the round cap's, are for a later release.
 No substitute ever stands without the review bot: with `github.reviewer` null or `"none"`, every floor waits for the
 Human as it does today. The bot's pass of the exact head being merged is always required.
 Each substitute is kept in the review record's [`substitutes`](review.md#the-record), bound to the head it stood in for.
@@ -843,6 +844,76 @@ reviewer, or `review.visual`'s login or preview, the Human signs harness-config,
 command may run or read any file, the changed config among them, and no mechanical check can tell which files it reads,
 so no check can show that a change to the config weakens nothing. The Human also signs while the config is a doc a
 flow's invariants cite ([Auto-merge](#auto-merge)).
+
+### The round cap floor
+
+A review stopped at its round limit (`round_limit` on the head, nothing owed) waits for the Human's answer to the merge
+guard's question, "Merge with the findings filed" or "Grant more review rounds" ([merge guard](hooks.md#merge-guard)).
+With full autonomy on, `lib/review/round-cap-filed.mjs` stands in for that answer, the same "file and merge", when the
+session that owns the pull request files what the review left open as one follow-up issue and records it with
+`aidrian pr file-findings <PR> --issue <issue> --head <sha>`. The command records it only when all of these hold on the
+pull request's current head:
+
+- the review stopped there on open findings alone: every one listed with its id, and no flow invariant, unsigned flow,
+  removed flow test, failing check, unrun pass, or review bot round limit among the cap's causes;
+- each open finding is `medium` or lower at its peak, the highest severity any copy of it on record holds, so a finding a
+  round once called high stays the Human's, and none is a security finding: marked, of a security pass, or the
+  security reviewer's. Every high or critical finding is marked security by its severity alone;
+- no accepted residual above `low`, body acceptance, or table acceptance that only the Human lets merge, and no
+  acceptance on record that the body at the head no longer holds, as the merge reads it: a low finding a residual line
+  of the body accepted is filed only while the body still names it. Such a refusal files, labels, and posts nothing;
+- full autonomy is on, and the review bot is set on both branches and passed the exact head on GitHub;
+- the Human owes no sign-off on the head: every flow the record names for it, and every `signoff: "human"` flow GitHub's
+  changed files and both branches' `review.flows` select now, is signed off on exactly that head. The stand-in decides
+  the round cap alone, never a sign-off;
+- the issue is an open issue of the pull request's own repository, not a pull request, filed at or after the review
+  stopped, and its title or body names the pull request and every open finding's id.
+
+It then labels the pull request and the issue `aidrian-substitute`, so `gh pr list --label aidrian-substitute` and
+`gh issue list --label aidrian-substitute` list every stand-in, posts a comment on the pull request that names the
+stand-in, the issue, and the finding ids, and keeps one `{ kind, head, issue, url, findings, comment, by, session, at }`
+entry in the review record's `substitutes`, with the kind `round-cap-filed`. A label or comment that fails records
+nothing, so the merge waits. A subagent never runs it ([Bash rules](hooks.md#bash-rules)).
+
+`aidrian pr auto-merge --check` and the merge guard take the entry only for a merge that names its head, recorded at or
+after the review's outcome, and only after reading again on GitHub, in a session the Human attends or not: a review
+trail of the base the policies were read for, so a retargeted pull request never passes under its former base's policy;
+full autonomy, under both branches' policies as that trail gives them, so a team that turned it off or required a
+sign-off on the same base after the gate's first read is honoured; the bot's pass of the head; no sign-off the Human owes on the head, recomputed from the changed files
+and both branches' policies at merge, so a flow the team added after the cap still waits for the Human; the findings;
+the issue and its label; and the comment the entry names, by the gh user, read by its id when the review trail's first
+page of comments does not hold it, still exactly as the writer posted it, so an edit that drops a finding id or the
+statement that they were filed voids it. A comment read that fails refuses the entry, never as a stale filing, and the
+gate then tries a judge's verdict as the merge guard does. No acceptance on record holds the merge either, read against
+the body at the head under the residuals section of the policies the review trail gives: a low finding a residual line
+of the body accepted passes only while the body still names it. A
+new head voids it: the review runs there. The gate's line says `with round-cap-filed in place of the Human's answer at the round cap`, and `--json`
+gives it in `substitutes`. A project run's merge on it writes a `substituted` row to the run's ledger, under its
+lock, as a waived merge writes its `waived` row ([Unattended waiver](#unattended-waiver)); a row the merge guard cannot
+write, a full ledger included, refuses the merge.
+An entry that no longer stands, as when the issue was closed, never closes the judge's route: the gate and the merge
+guard then try a judge's verdict under the unattended waiver, as with no entry, and the merge guard's verdict keeps the
+start window and the reads the stand-in already took.
+An entry whose issue or comment no longer stands, such as a closed issue or a deleted comment, at a cap the floor may
+still decide, has the gate's refusal and the merge guard's denial name the route to a new filing, as with none.
+Every review loop, under `autopilot` or run directly, asks the gate with `--check` at the cap before the cap question
+or any judge. A filing it records ends that review loop as a sign-off does, under `autopilot` or run directly, so the
+draft goes through the ready step and the `pr-auto-merge` skill, never a plain `gh pr merge`; a loop another skill or
+agent runs returns the filing to that caller, whose steps those stay.
+With none recorded at a cap the floor may decide, the gate's refusal under full autonomy names the route, file the
+issue and run `aidrian pr file-findings`, and so does the merge guard's denial while this machine's local file turns
+full autonomy on, each only once the review bot passed the head: while that pass is pending, with no review or
+finished status card of the bot's on the head, it says `wait for the review bot's pass of head <sha>`, a phrase the
+`autopilot` and `pr-review-loop` skills match at the cap, before any judge's waiver, to run
+`aidrian pr await-review <n>` and ask the gate again, never parking the merge or taking a judge's waiver while that
+pass is pending. With no review bot set on either branch, or a review of the head that did not pass, such as one that
+requested changes or a status card that finished with a finding unresolved, or one the read cannot tell, it names
+neither, since no wait brings that pass, and the judge's waiver has its turn. On a sign-off the Human owes, a
+retargeted base, or an acceptance the body at the head no longer holds, judged under the residuals section of the
+policies the review trail gives, as the writer and the merge guard judge it, it names no route, since the command
+would refuse. With full autonomy off, an entry stands for nothing, no refusal names the route, and the cap waits for
+the Human as before: the gate then makes none of the stand-in's reads, so a review trail it cannot read leaves the
+plain capped refusal, and a recorded entry leaves the judge's waiver its turn.
 
 ## Pull request contract
 

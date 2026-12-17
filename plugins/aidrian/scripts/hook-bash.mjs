@@ -8,6 +8,7 @@ import { anchorClones } from '../lib/attempt-clone.mjs';
 import { block, isMain, runHook } from '../lib/hook-io.mjs';
 import * as attribution from '../lib/rules/attribution.mjs';
 import * as decisionsSet from '../lib/rules/decisions-set.mjs';
+import * as findingsFiled from '../lib/rules/findings-filed.mjs';
 import * as dependencyLink from '../lib/rules/dependency-link.mjs';
 import * as gitAmend from '../lib/rules/git-amend.mjs';
 import * as gitHookBypass from '../lib/rules/git-hook-bypass.mjs';
@@ -67,6 +68,7 @@ const RULES = [
   ['project-init', projectInit],
   ['review-extend', reviewExtend],
   ['review-delegate', reviewDelegate],
+  ['findings-filed', findingsFiled],
   ['review-fallback', reviewFallback],
   ['product-feedback-answer', productFeedbackAnswer],
   ['product-feedback-post', productFeedbackPost],

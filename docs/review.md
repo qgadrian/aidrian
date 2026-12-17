@@ -366,7 +366,7 @@ This machine keeps one review record a repository and pull request number, in th
 checkout reviews `a/b#12` and `c/d#12` apart, and a record never changes file when the remotes change, as when
 `gh repo fork` renames origin to upstream. The attest record (`pr-<N>-<owner>--<name>.json`) and a dispatch's findings
 folder (`tmp/review-<N>-<owner>--<name>/`, led by `@<key>-` in an issue session) are keyed the same way. Every reader gets its own repository's record or
-none: a bot request, `aidrian pr extend` and its rule, `aidrian pr waive`, `aidrian pr delegate` and its rule, the quota-fallback rule, a sign-off, an
+none: a bot request, `aidrian pr extend` and its rule, `aidrian pr waive`, `aidrian pr delegate` and its rule, `aidrian pr file-findings`, the quota-fallback rule, a sign-off, an
 attest, the review step's notes of a held finding or an error, and the merge guard read only that one, and start fresh,
 or refuse, when there is none. A record under the old name `pr-<N>-review.json`, written before the key, is read for the
 repository it names, and moved to that repository's file by its next write; one that names no repository is read for
@@ -393,7 +393,7 @@ A reader that names no repository, such as a merge with no `-R`, reads the newes
 refuses such a merge when this machine holds records of that number for more than one repository.
 A pull request's summary comment is that pull request's own, so a copy there whose record names no repository is taken
 as the repository's, and one that names another repository is ignored, never built on or written. Each writer, the
-review step, a bot request, `aidrian pr extend`, `aidrian pr waive`, `aidrian pr delegate`, a sign-off, an attest, and a recorded request,
+review step, a bot request, `aidrian pr extend`, `aidrian pr waive`, `aidrian pr delegate`, `aidrian pr file-findings`, a sign-off, an attest, and a recorded request,
 refuses to write a record that names another repository than its own. An entry owed on one repository that a record of
 another holds, as one written before the key may, is moved into the owed repository's own record on its next write and
 marked moved in the other once the owed repository's own record is written. Only a record in this project's own
@@ -1583,7 +1583,10 @@ reads that one answer as the grant, so no second question follows, and a second 
 At the cap that stands, `stop` or the ceiling, the merge guard asks the Human to ship with the findings filed or to
 grant more rounds. When every open finding is low and the Human answers in their own words that the session decides,
 the session records that answer with the follow-up issue, `aidrian pr delegate`, and merges naming the head:
-[Merge guard](hooks.md#merge-guard).
+[Merge guard](hooks.md#merge-guard). Under [full autonomy](config.md#the-round-cap-floor), the session asks no one when
+every open finding is `medium` or lower at its peak and none is a security finding: it files them as one follow-up
+issue, records it with `aidrian pr file-findings <PR> --issue <issue> --head <sha>`, and, as after a sign-off, marks the
+draft ready and merges naming the head through the `pr-auto-merge` skill, or leaves both to the skill or agent that ran its loop.
 
 **A fix no round reviewed.** The cap often meets a fix pushed after the last round: `aidrian pr review` cannot open a
 round for it, and `aidrian pr await-review --request` reaches its cap only on a head the bot has not reviewed. Against
@@ -1929,10 +1932,15 @@ shows, such as a waiver's reason, has `<!--` and `-->` escaped, so no text can c
   [merge guard](hooks.md#merge-guard) takes one for a merge that names its head while every open finding stays low.
 - **Substitutes.** `substitutes` lists what stood in for the Human under [full autonomy](config.md#full-autonomy),
   each `{ kind, head, flows }` with the fields its kind adds, and bound to one head: `kind` is lowercase letters,
-  digits, and dashes, and `flows` names flows by ids the review config accepts. No floor writes one in this release.
+  digits, and dashes, and `flows` names flows by ids the review config accepts. One floor writes one in this release:
+  `aidrian pr file-findings` appends the round cap's, `{ kind: "round-cap-filed", head, issue, url, findings, comment,
+  by, session, at }`: the follow-up issue as `<owner>/<name>#<n>`, the ids of the findings it files, and the id of the
+  pull request comment that names the stand-in ([The round cap floor](config.md#the-round-cap-floor)).
   The review step leaves every entry as its writer recorded it. Except on a private repository read from inside the
-  team, the posted copy keeps only `kind`, `head`, and `flows`, each in that shape ([The posted copy](#the-posted-copy)).
-  A record without the list has none.
+  team, the posted copy keeps only `kind`, `head`, `flows`, `issue`, `url`, `findings`, `comment`, and `at`, each in
+  its shape, and leaves out `by` and `session` ([The posted copy](#the-posted-copy)). A record without the list has none.
+  The merge guard and `aidrian pr auto-merge` take a round cap entry only for a merge that names its head, at or after
+  the outcome, after reading it again on GitHub.
 
 ### Merge trust
 

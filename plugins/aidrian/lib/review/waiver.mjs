@@ -72,6 +72,15 @@ export const MAX_REASON = 2000;
 // lookup, are held to the deadline alone. None begins at or after WAIVER_DEADLINE_MS, and each is stopped with SIGKILL after READ_TIMEOUT_MS
 // (VIEW_TIMEOUT_MS for the view), or at that deadline if sooner.
 export const GATE_START_MS = 1500;
+// The one start check of a merge's forge reads, which full autonomy's stand-in at the round cap (round-cap-filed.mjs
+// guardFiled) and the waiver share through `shared`, the merge's own snapshot: once either began reading in time, the
+// other reads on, so a stand-in that read and failed never spends the waiver's window. True when the reads may begin.
+export function startOpen(shared, startedAt, now) {
+  if (shared?.started === true) return true;
+  if (now() - startedAt > GATE_START_MS) return false;
+  if (shared) shared.started = true;
+  return true;
+}
 // Accepted residual: a denial reached at the deadline is then logged by the hook's block(), with about 1 s left of the
 // host's 5 s. A log slow enough to spend it is contrived; the host then lets the command run.
 export const WAIVER_DEADLINE_MS = 4000;
@@ -263,8 +272,9 @@ export function runLedger({ project, config, run, mark = null }) {
   return runAt({ project, config, run, mark })?.found ?? null;
 }
 
-// runLedger's answer with the state folder it was read in: { state, found }, or null.
-function runAt({ project, config, run, mark = null }) {
+// runLedger's answer with the state folder it was read in: { state, found }, or null. Full autonomy's stand-in at the
+// round cap writes its `substituted` row there (round-cap-filed.mjs).
+export function runAt({ project, config, run, mark = null }) {
   const confined = mark ? confinedRun(mark) : null;
   if (confined) {
     const found = confined.run === run ? readRun(confined.state, run) : null;
@@ -390,6 +400,9 @@ export function budgetedForge(make, deadline, now = Date.now) {
     compareFiles: call('compareFiles', VIEW_TIMEOUT_MS), pull: call('pull', READ_TIMEOUT_MS),
     // The merge guard's trust read for a session no Human attends (merge-review.mjs), one GraphQL call, as long as a view.
     reviewTrail: call('reviewTrail', VIEW_TIMEOUT_MS),
+    // The follow-up issue full autonomy's stand-in at the round cap names, and its comment when the review trail's first
+    // page of comments does not hold it (round-cap-filed.mjs guardFiled).
+    issue: call('issue', READ_TIMEOUT_MS), comment: call('comment', READ_TIMEOUT_MS),
   };
 }
 
@@ -436,7 +449,9 @@ export const trailKey = (repo, host, pr, prefix) => `${String(repo).toLowerCase(
 // `sha`), the only merge a verdict counts for, since gh would otherwise merge whatever head the branch has by then.
 // `view` is the guard's earlier view, null when it made none. `forge` is budgetedForge's `make`, the test seam;
 // `startedAt` when the hook's process started, by `now`, the one clock for every merge of one command. `memo`, when given,
-// keeps the review trail and the policies the gate read, for the merge guard's trust check.
+// keeps the review trail and the policies the gate read, for the merge guard's trust check. `shared`, when given, is the
+// merge's snapshot full autonomy's stand-in read first (round-cap-filed.mjs guardFiled): its start check, git's solo
+// answer, its view, and its review trail, each taken as it is and not read again.
 // The forge reads, after the view: the review trail, one GraphQL call, which gives both branches' policy files (only a
 // pointer to another folder reads them over REST too) and the review bot's verdict, and, when it lists a rename, the
 // rename's old path (wholeTrail). With the gate on, a verdict stands
@@ -450,7 +465,7 @@ export function guardWaiver(args) {
   }
 }
 
-function readWaiver({ project, state, pr, head, named = false, repo = null, view = null, forge = null, startedAt, now = Date.now, memo = null, destination = null, unattended = false }) {
+function readWaiver({ project, state, pr, head, named = false, repo = null, view = null, forge = null, startedAt, now = Date.now, memo = null, destination = null, unattended = false, shared = null }) {
   const none = { allow: false, note: '', route: '' };
   const local = project.localUnattendedWaiver;
   if ((local !== 'on' && local !== 'unset') || !state?.outcome || owed(state).length) return none;
@@ -462,19 +477,23 @@ function readWaiver({ project, state, pr, head, named = false, repo = null, view
   // nothing is read from the network, and a read that fails says nothing of a switch this machine never turned on.
   let localSolo = null;
   if (local === 'unset') {
-    const git = boundedReads(deadline, now);
-    try {
-      localSolo = localRefSolo(project, git) && mayFollowTeamDefault(project, git());
-    } catch {
-      localSolo = false;
+    localSolo = typeof shared?.localSolo === 'boolean' ? shared.localSolo : null;
+    if (localSolo === null) {
+      const git = boundedReads(deadline, now);
+      try {
+        localSolo = localRefSolo(project, git) && mayFollowTeamDefault(project, git());
+      } catch {
+        localSolo = false;
+      }
+      if (shared) shared.localSolo = localSolo;
     }
     if (!localSolo) return none;
   }
   const unread = local === 'on' ? { ...none, note: UNREAD_NOTE } : none;
   // The one start check, before the first forge read: every one follows it.
-  if (now() - startedAt > GATE_START_MS) return unread;
+  if (!startOpen(shared, startedAt, now)) return unread;
   const reads = budgetedForge(forge ?? ((options) => forgeFor(project.root, options)), deadline, now);
-  let seen = view?.baseRefName && view?.url ? view : null;
+  let seen = view?.baseRefName && view?.url ? view : (shared?.view ?? null);
   if (!seen) {
     try {
       seen = reads.change(String(pr), VIEW_FIELDS, { repo: destination ? `${destination.host}/${destination.repo}` : repo });
@@ -501,7 +520,7 @@ function readWaiver({ project, state, pr, head, named = false, repo = null, view
   let trail;
   let policies;
   try {
-    trail = reads.reviewTrail(home, pr, { host, paths: trailPaths(prefix) });
+    trail = shared?.trail?.key === trailKey(home, host, pr, prefix) ? shared.trail.value : reads.reviewTrail(home, pr, { host, paths: trailPaths(prefix) });
   } catch {
     return unread;
   }

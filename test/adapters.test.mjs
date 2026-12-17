@@ -20,7 +20,7 @@ import { canBlock } from '../plugins/aidrian/lib/hook-result.mjs';
 import { mergePermission as claudeMergePermission } from '../plugins/aidrian/lib/hosts/claude-code-merge.mjs';
 import { pushPermission as claudePushPermission } from '../plugins/aidrian/lib/hosts/claude-code-push.mjs';
 import { heldSessions, listBackground } from '../plugins/aidrian/lib/hosts/claude-code-background.mjs';
-import { agentAliases, backgroundHeld, backgroundList, backgroundStop, continueRoutes, deniedNames, detectHost, fileEditOf, fileReadOf, HOSTS, humanPrompts, MERGE_ANSWERS, mergePermission, normalizeHookInput, opaqueShellCommand, PUSH_ANSWERS, pushPermission, UNKNOWN_HOST } from '../plugins/aidrian/lib/hosts/index.mjs';
+import { agentAliases, backgroundHeld, backgroundList, continueRoutes, deniedNames, detectHost, fileEditOf, fileReadOf, HOSTS, humanPrompts, MERGE_ANSWERS, mergePermission, normalizeHookInput, opaqueShellCommand, PUSH_ANSWERS, pushPermission, UNKNOWN_HOST } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { trackerWarnings, unwatchedLine } from '../plugins/aidrian/lib/tracker-check.mjs';
 import { judgeTrackerWrite, readTrackerValue, serverPrefix, unlistedTool } from '../plugins/aidrian/lib/tracker-guard.mjs';
 import { expandTracker, knownServers, readToolsOf, TRACKERS, writeToolsOf } from '../plugins/aidrian/lib/trackers/index.mjs';
@@ -1564,10 +1564,7 @@ test('Claude Code\'s adapter answers backgroundList and backgroundHeld through a
   assert.deepEqual(backgroundHeld(claudeCode, { sessions: [{ id: '189eaf3d', session: DONE }, { id: 'ffff0000' }], env, run }), { held: [true, false] });
   assert.deepEqual(calls, [['agents', '--json'], ['agents', '--json']]);
   const { stop, stopLine } = claudeCode.capabilities.backgroundSessions;
-  // `stop`, for `aidrian sessions prune`, runs `claude stop` with the listed short id, and nothing else.
-  assert.equal(typeof stop, 'function');
-  assert.deepEqual(backgroundStop(claudeCode, { id: '189eaf3d', env, run }), { stopped: true });
-  assert.deepEqual(calls.at(-1), ['stop', '189eaf3d']);
+  assert.equal(stop, undefined, 'no harness command stops a held session through this capability: `aidrian sessions prune` prints the stop line');
   assert.equal(stopLine({ id: '189eaf3d' }), '`claude stop 189eaf3d` stops it');
 });
 

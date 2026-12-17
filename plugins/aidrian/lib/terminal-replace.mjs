@@ -185,14 +185,26 @@ export function readFollows(session, { env = process.env, now = Date.now(), live
 // with, on a host that can end its own session and does not say a Human attends it: it ends whether or not a terminal
 // follows it, and writes the shell's record only while the shell it names is alive and the parent of the host's
 // client, as a terminal attached to the session is (replaceTerminal.hasClient). Returns whether the session is ending.
-export function endAfterTurn({ host, session, take, unattended, background = () => false, typedSince: typed = () => null, ranLast = () => false, follow = () => null, env = process.env, now = Date.now(), run, start = startHelper }) {
+// The last hop's request (`last`) yields to a successor's: a request a successor's gate wrote after `take` claimed the
+// last hop's lands under the request's name, so before it stops the session it takes again, and acts on that request
+// instead, so the terminal switches to the successor; when none is there but `startedNext()` says this session started
+// a successor, or cannot tell, whose gate decides how it ends, it ends nothing.
+export function endAfterTurn({ host, session, take, unattended, background = () => false, typedSince: typed = () => null, ranLast = () => false, startedNext = () => false, follow = () => null, env = process.env, now = Date.now(), run, start = startHelper }) {
   const replace = replacer(host);
   if (!replace) return false;
-  const request = take();
+  let request = take();
   if (!request) return false;
-  const byProcess = request.own === undefined;
-  const ending = byProcess ? ownProcess({ host, request, unattended, env, run }) : ownSession({ replace, request, session, unattended, background, typed, ranLast, env });
+  const settle = (each) => (each.own === undefined ? ownProcess({ host, request: each, unattended, env, run }) : ownSession({ replace, request: each, session, unattended, background, typed, ranLast, env }));
+  let ending = settle(request);
+  if (ending && request.last === true) {
+    const later = take();
+    if (later) {
+      request = later;
+      ending = settle(later);
+    } else if (startedNext() !== false) return false;
+  }
   if (!ending) return false;
+  const byProcess = request.own === undefined;
   const attached = byProcess || (request.shell !== null && replace.hasClient?.({ shell: request.shell, run }) === true);
   const handed = attached && writeNext({ shell: request.shell, id: request.id, env, now }) !== null;
   if (byProcess && !handed) return false;
@@ -250,10 +262,11 @@ export function typedSince(prompts, at) {
 
 // Whether the session whose own transcript `prompts` reads (hosts/index.mjs humanPrompts) ran `aidrian handoff end` in
 // its main session, and was told it ends, at or after `at`, the time of the request it noted: a shell command of the main
-// session, as the host's `shellRuns` reads one from the transcript, that the lexer reads as that command, by any path to
-// aidrian, with no word built by an expansion, whose result is no error, holds END_LINE, and is dated at or after `at`. A command the lexer cannot
-// read, such as a script, counts for nothing. False when it cannot tell: no reader, a transcript it cannot read or that
-// moved meanwhile, or no such call in its tail, so the session stays open.
+// session, as the host's `shellRuns` reads one from the transcript, that is that command alone (endsAlone), whose result
+// is no error, whose whole output, trimmed, is what the command prints when it noted the request, both its lines or the
+// first alone, and that is dated at or after `at`. So a call whose line runs another command too, which may skip the end
+// and print its line, proves nothing. False when it cannot tell: no reader, a transcript it cannot read or that moved
+// meanwhile, or no such call in its tail, so the session stays open.
 export function ranLastHop(prompts, at) {
   if (!prompts || typeof prompts.shellRuns !== 'function' || !Number.isFinite(at)) return false;
   let runs;
@@ -264,21 +277,28 @@ export function ranLastHop(prompts, at) {
   } catch {
     return false;
   }
-  return runs.some((each) => each.ok === true && each.at >= at && typeof each.output === 'string' && each.output.split('\n').some((line) => line.trim() === END_LINE)
-    && typeof each.command === 'string' && runsEnd(each.command));
+  return runs.some((each) => each.ok === true && each.at >= at && typeof each.output === 'string' && ENDED.has(each.output.trim())
+    && typeof each.command === 'string' && endsAlone(each.command));
 }
 
-// The line `aidrian handoff end` prints when it noted the request (lib/handoff-continue.mjs endOwnSession).
+// The two lines `aidrian handoff end` prints when it noted the request (lib/handoff-continue.mjs endOwnSession).
 export const END_LINE = 'end: once this turn ends';
+export const END_SAY = 'say: This session ends once this turn ends, through the host\'s own stop command, so its tools and servers stop with it.';
+// The whole output, trimmed, of a call that noted it: both lines, or the first alone.
+const ENDED = new Set([END_LINE, `${END_LINE}\n${END_SAY}`]);
 
-// Whether a command of `command` the lexer reads whole is `aidrian handoff end`, its action read as the command and the
-// agent gates hook read it (command-args.mjs handoffAction), so `aidrian handoff -- end` counts too. The command printed
-// END_LINE besides, which it does only for that action with no other word.
-function runsEnd(command) {
-  return walkCommands(command, null).some(({ invocation }) => {
-    const words = aidrianArgs(invocation);
-    return words?.[0]?.text === 'handoff' && words.every((token) => !token.dynamic) && handoffAction(words.slice(1)) === 'end';
-  });
+// Whether `command` is `aidrian handoff end` alone: the one command the lexer reads in it, with no pipe, chain,
+// substitution, or shell it could not read, run as aidrian by any path, with no variable set or removed for it, no
+// folder a wrapper moves it to, nothing it read past that may not run it, and no word built by an expansion; its action
+// read as the command and the agent gates hook read it (command-args.mjs handoffAction), so `aidrian handoff -- end`
+// counts too.
+function endsAlone(command) {
+  const commands = walkCommands(command, null);
+  if (commands.length !== 1) return false;
+  const [{ invocation, unread }] = commands;
+  if (unread !== undefined || invocation.dynamic || invocation.uncertain || invocation.negated || invocation.chdir || invocation.environment.length) return false;
+  const words = aidrianArgs(invocation);
+  return words?.[0]?.text === 'handoff' && words.every((token) => !token.dynamic) && handoffAction(words.slice(1)) === 'end';
 }
 
 // Starts scripts/end-host.mjs detached, so it outlives the hook and the session it ends: `pid <pid> <shell>` for a host

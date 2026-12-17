@@ -426,17 +426,10 @@ export function backgroundList(host, ask) {
   }
 }
 
-// Stops the background session `ask.id`, as `host` lists it, `ask` being { id, env, run }: { stopped } with `stopped` a
-// boolean, or a wrapper's other shape, such as { problem } for a host whose adapter declares no `stop`.
-export function backgroundStop(host, ask) {
-  const read = askBackground(host, 'stop', ask);
-  return 'answer' in read ? { stopped: read.answer === true } : read;
-}
-
 // Whether a person typed into the background session `ask.session`, as `host` reads it, `ask` being { session, cwd, env,
 // home }: { typed } with `typed` a boolean, or a wrapper's other shape, such as { problem } for a host whose adapter
-// declares no `typed`, or one that cannot tell, answering null, so a caller that stops a session stops none it cannot
-// clear.
+// declares no `typed`, or one that cannot tell, answering null, so a caller that lists sessions to stop lists none it
+// cannot clear.
 export function backgroundTyped(host, ask) {
   const read = askBackground(host, 'typed', ask);
   if (!('answer' in read)) return read;

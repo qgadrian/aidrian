@@ -50,7 +50,7 @@ import { pushPreflight } from './push-preflight.mjs';
 import { safely, startHeld } from './session-start-gate.mjs';
 import { drivenRunStart } from './run-driver.mjs';
 import { olderWrap } from './shell-init.mjs';
-import { OPEN_ID, readFollows, replacer, shellPid, terminalOf } from './terminal-replace.mjs';
+import { END_LINE, END_SAY, OPEN_ID, readFollows, replacer, shellPid, terminalOf } from './terminal-replace.mjs';
 import { isAttended, PENDING_AGE, readDriverMark, readUnattendedMark } from './unattended-mark.mjs';
 
 // How old a brief the gate arms may be: it runs in the turn that wrote the brief, and a check and fix round fits.
@@ -762,15 +762,22 @@ export function endOwnSession({ env = process.env, cwd = process.cwd(), now = Da
   if (confinedIssue(markRead(session, { env, home, now }))) return stays('this is the session of a project run\'s issue, which the run itself ends');
   if (safely(() => startedInBackground(store, session, { now })) !== true) return stays('the handoff route did not start this session in the background');
   if (!unattendedHere(session, { store, env, home, now })) return stays('a Human typed into this session since the handoff route started it');
-  // A project run's start is other work than the chain's (chainOwner). A start record that cannot be read may be a successor's.
-  const started = safely(() => lookStarted(store, session, { now })) ?? { value: null, unread: true };
-  if ((started.value && !started.value.project) || (!started.value && started.unread)) return stays(STARTED_NEXT);
+  if (startedNext(store, session, { now })) return stays(STARTED_NEXT);
   const noted = safely(() => noteLastEnding(store, session, { now }));
   if (noted === 'held') return stays(REQUEST_THERE);
   if (noted !== 'noted') {
     return { exitCode: 1, out: [], err: ['aidrian handoff end: the continuation store could not record the request to end'] };
   }
-  return { exitCode: 0, out: ['end: once this turn ends', 'say: This session ends once this turn ends, through the host\'s own stop command, so its tools and servers stop with it.'], err: [] };
+  return { exitCode: 0, out: [END_LINE, END_SAY], err: [] };
+}
+
+// Whether `session` started a successor, whose handoff gate decides how it ends: a start record of the chain's in the
+// store, or one that may be there and cannot be read. A project run's start, of an issue a driver started, is other
+// work than the chain's (chainOwner), so no successor. `aidrian handoff end` notes no request for such a session, and the
+// Stop hook ends none as the last hop (lib/terminal-replace.mjs endAfterTurn).
+export function startedNext(store, session, { now = Date.now() } = {}) {
+  const started = safely(() => lookStarted(store, session, { now })) ?? { value: null, unread: true };
+  return Boolean(started.value ? !started.value.project : started.unread);
 }
 
 // SessionEnd by a clear: the ending session's armed `clear` marker becomes ready for the session the clear starts.

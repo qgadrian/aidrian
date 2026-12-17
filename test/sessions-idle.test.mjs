@@ -307,13 +307,15 @@ test('aidrian sessions idle exits 0 in the test\'s own process, plain and --json
   const json = await call(['idle', '--json']);
   assert.equal(json.status, 0, json.stderr);
   assert.deepEqual(Object.keys(JSON.parse(json.stdout)), ['idle', 'notes']);
-  for (const args of [[], ['stop'], ['idle', 'extra'], ['idle', '--yes']]) {
+  for (const args of [[], ['stop'], ['idle', 'extra']]) {
     const misuse = await call(args);
     assert.equal(misuse.status, 1, args.join(' '));
-    assert.equal(misuse.stderr.trim(), 'usage: aidrian sessions idle [--json]\n       aidrian sessions prune [--yes] [--json]', args.join(' '));
+    assert.equal(misuse.stderr.trim(), 'usage: aidrian sessions idle [--json]\n       aidrian sessions prune [--json]', args.join(' '));
   }
-  const unknown = await call(['idle', '--stop']);
-  assert.equal(unknown.status, 1);
-  assert.match(unknown.stderr, /^ {2}aidrian sessions idle \[--json\]$/mu);
-  assert.match(unknown.stderr, /Unknown option '--stop'/u);
+  for (const args of [['idle', '--stop'], ['prune', '--yes']]) {
+    const unknown = await call(args);
+    assert.equal(unknown.status, 1, args.join(' '));
+    assert.match(unknown.stderr, /^ {2}aidrian sessions idle \[--json\]$/mu, args.join(' '));
+    assert.match(unknown.stderr, new RegExp(`Unknown option '${args[1]}'`, 'u'), 'prune takes no option that stops a session');
+  }
 });

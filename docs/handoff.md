@@ -1017,8 +1017,12 @@ keeps its conversation: on Claude Code `claude stop <id>` stops it, and `claude 
 The Stop hook runs for the main session alone, as a subagent's stop runs SubagentStop, and it ends the session on this
 request only when the session's own transcript, as the host adapter vouches for it (`ownTranscript`), shows that its
 main session ran `aidrian handoff end` and was told `end: once this turn ends`, no earlier than the request: a shell
-command the adapter's `shellRuns` reads, whose words the lexer reads as that command, by any path to aidrian, and whose
-result is no error. Its action is read as the command reads it, so `aidrian handoff -- end` counts too.
+command the adapter's `shellRuns` reads that is that command alone, by any path to aidrian, whose result is no error,
+and whose whole output, trimmed, is the command's own: its two lines, or the first alone. A call is alone when the
+lexer reads one command in it, with no pipe, chain, substitution, or shell it cannot read, no variable set or removed
+for it, no wrapper that moves its folder, and no word built by an expansion: a line with another command, as
+`false && aidrian handoff end; echo 'end: once this turn ends'`, may skip the end and print its line, so it proves
+nothing. Its action is read as the command reads it, so `aidrian handoff -- end` counts too.
 A subagent's shell carries the main session's id, so the command alone cannot tell who ran it; a
 request a subagent noted through a path the [agent gates](hooks.md#agent-gates) cannot read, such as a script, ends
 nothing, and neither does one the main session ran through such a path. A host whose adapter has no `shellRuns` ends no
@@ -1029,7 +1033,10 @@ replaces it, so a successor that starts meanwhile always takes over the terminal
 even one that lapsed, since a successor's gate may be writing a fresh one at that moment. The Stop hook takes a request
 by renaming it to a name of its own first, then reads and deletes only what it renamed: a request written before that
 rename is the one it acts on, as whoever wrote it, and one written after it stays for the next stop. So no reader
-deletes a request it did not read.
+deletes a request it did not read. A successor's request still wins over the last hop's it renamed: before it stops
+the session as the last hop, the Stop hook takes the request again, and when a successor's gate wrote one meanwhile it
+acts on that one instead, so the terminal switches to the successor; when none is there but a start record of a
+successor is, or one it cannot read, that successor's gate decides how the session ends, and it ends nothing.
 It prints `end: once this turn ends` and a `say:` line, exit 0. It notes nothing, and prints `end: stays` and a
 `reason:` line, exit 0, for a session that:
 
@@ -1099,10 +1106,10 @@ with its usage for any other argument.
 
 ### Pruning finished sessions
 
-`aidrian sessions prune [--yes] [--json]` lists the handoff continuations of this project that a host still holds
-though they run no more turn, oldest first, and with `--yes` stops each through the host adapter's
-`backgroundSessions.stop`, by the id the host lists it under, never a process. On Claude Code that is `claude stop
-<short id>`, and the host keeps each conversation, so `claude attach <id>` still opens it.
+`aidrian sessions prune [--json]` lists the handoff continuations of this project that a host still holds though they
+run no more turn, oldest first, each with the host's line that stops it, for a person to run in a terminal or with the
+`!` prefix in a session. It stops nothing, writes no file, and sweeps no mark. On Claude Code the line is
+`` `claude stop <short id>` stops it ``, and the host keeps each conversation, so `claude attach <id>` still opens it.
 
 A session is listed only when all of these hold:
 
@@ -1113,28 +1120,24 @@ A session is listed only when all of these hold:
 - that mark names this project's main checkout as its root, so a session of another project is never listed;
 - no attended record holds it, and the host reads its transcript and finds no prompt a person typed after its start
   (`backgroundSessions.typed`): a session a Human typed into is never listed, also when the agent gate hook never
-  recorded it, as for a prompt answered by text alone. A session whose transcript the host cannot read is left out,
-  with a `note` line that names it.
+  recorded it, as for a prompt answered by text alone. A session whose transcript cannot show that no one typed, one
+  the host cannot find or read, an empty one, or one with a damaged row or a last row cut short, is left out, with a
+  `note` line that names it.
 
-With no `--yes`, each session prints `prune <id> <age> handoff continuation`, then its name in quotes and
-`in <folder>` as an idle line does, and a last line says how many there are and that a person runs
-`aidrian sessions prune --yes` to stop them. With `--yes`, each prints `stopped <id> ...`, or `failed <id> ...:
-<reason>`, and the command exits 1 when any failed. With no session listed, the one line is `none`. A host whose
-listing failed prints `note <host name>: <reason>`. `--json` prints `{ "prune": [...], "notes": [...] }`, each
-session as an idle row with `stopped` and `problem` once `--yes` asked.
+Each session prints `prune <id> <age> handoff continuation`, then its name in quotes and `in <folder>` as an idle line
+does, then `: <stop line>`, the host's, or `<host name> gave no stop line it is safe to print`. A last line says a
+person runs each stop line and that the command stops nothing. With no session listed, the one line is `none`. A host
+whose listing failed, or a session it left out, prints `note <host name>: <reason>`. `--json` prints
+`{ "prune": [...], "notes": [...] }`, each session as an idle row. It exits 0 whatever it finds, and 1 with its usage
+for any other argument.
+A residual: a Human who attaches to a listed session and types into it after the list is not seen by the line it
+printed; the person who runs the stop line sees the session first with `claude attach`.
 
-Only a person runs `--yes`: the [Bash rule](hooks.md#bash-rules) `sessions-prune` refuses it to every agent call, the
-main session's included, so a session lists, then hands the person `! aidrian sessions prune --yes`. The rule reads
-the words after `sessions` with the command's own parser, so `--yes` counts before or after `prune` and among other
-options, and a word built by an expansion counts as `--yes`.
-A residual: a Human who attaches to a listed session and types into it between the list and the stop of the same run
-is not seen; its conversation stays on the host.
-
-| Host | What it stops |
+| Host | Its stop line |
 | --- | --- |
 | Claude Code | `claude stop <short id>` ([provider page](providers/claude-code.md#background-sessions)) |
-| Codex | Nothing, by design: a `codex exec` session exits once its turn ends |
-| OpenCode | Nothing, by design: the harness starts no background session there |
+| Codex | None, by design: a `codex exec` session exits once its turn ends |
+| OpenCode | None, by design: the harness starts no background session there |
 
 ## The snapshot
 

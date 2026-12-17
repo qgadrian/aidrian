@@ -184,7 +184,7 @@ export async function endsTerminal(host, project, config, input, { env = process
   // the background route started that the host does not say a Human attends.
   if (replace.attended(env) && !env.AIDRIAN_SHELL_PID) return false;
   const { endAfterTurn, ranLastHop, typedSince } = await import('../lib/terminal-replace.mjs');
-  const { projectStore, unattendedHere } = await import('../lib/handoff-continue.mjs');
+  const { projectStore, startedNext, unattendedHere } = await import('../lib/handoff-continue.mjs');
   const store = projectStore(project, config);
   // The reader of the session's own transcript, opened only when a request that names its own id asks it.
   const reader = () => (prompts === undefined ? humanPrompts(input) : prompts);
@@ -199,6 +199,8 @@ export async function endsTerminal(host, project, config, input, { env = process
     typedSince: (at) => typedSince(reader(), at),
     // The last hop's request ends it only when its main session ran `aidrian handoff end`, as its own transcript shows.
     ranLast: (at) => ranLastHop(reader(), at),
+    // A successor this session started decides how it ends, never the last hop's request.
+    startedNext: () => startedNext(store, id),
     follow: ({ session, shell }) => noteFollow(store, session, { shell }),
     env,
     ...(start ? { start } : {}),

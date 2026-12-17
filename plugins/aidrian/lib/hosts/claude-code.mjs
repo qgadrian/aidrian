@@ -116,27 +116,22 @@ const humanPrompt = (entry) => entry !== null && typeof entry === 'object' && en
   entry.turnOrigin === 'human' && Number.isInteger(entry.turnPosition?.promptIndex) && entry.turnPosition.promptIndex >= 2;
 
 // Whether a person typed a prompt into the background session `session` after its start, as its whole transcript shows
-// (humanPrompt): true or false, or null when the transcript cannot be found or read. The transcript is the one
-// continuedIn reads, in the project folder of `cwd`, the folder the session started in, else the only one of its name,
-// under the config folder `env` names. Only lines that name `human` are parsed. For `aidrian sessions prune`, which
-// stops no session a person typed into, whether or not a tool call after the prompt let the agent gate hook record it.
+// (humanPrompt): true or false, or null when it cannot show it: a transcript it cannot find or read, one that holds no
+// row, or one with a row that is no JSON object, as a damaged row or a last row cut short is, which may be the prompt.
+// The transcript is the one continuedIn reads, in the project folder of `cwd`, the folder the session started in, else
+// the only one of its name, under the config folder `env` names. For `aidrian sessions prune`, which lists no session a
+// person typed into, whether or not a tool call after the prompt let the agent gate hook record it.
 function typedInto({ session, cwd, env, home }) {
   const file = transcriptFile({ session, cwd, env, home });
   if (!file) return null;
-  let text;
+  let rows;
   try {
-    text = readFileSync(file, 'utf8');
+    rows = readFileSync(file, 'utf8').split('\n').filter((line) => line.trim() !== '').map((line) => JSON.parse(line));
   } catch {
     return null;
   }
-  return text.split('\n').some((line) => {
-    if (!line.includes('"human"')) return false;
-    try {
-      return humanPrompt(JSON.parse(line));
-    } catch {
-      return false;
-    }
-  });
+  if (!rows.length || rows.some((row) => row === null || typeof row !== 'object' || Array.isArray(row))) return null;
+  return rows.some(humanPrompt);
 }
 
 // When a transcript entry was written, in epoch milliseconds, from its `timestamp`; NaN when it carries none it can read
@@ -527,13 +522,11 @@ export default {
     },
     // The background sessions the supervisor holds (hosts/claude-code-background.mjs): `list` and `held` each read the
     // plain `claude agents --json` once, which keeps a session whose turn ended until `claude stop` releases it (read on
-    // 2.1.331); `stopLine` is the project start's, `stop` runs `claude stop` on a listed id, and `typed` reads the
-    // session's transcript for a prompt a person typed (typedInto), both for `aidrian sessions prune`.
-    // docs/providers/claude-code.md#background-sessions.
+    // 2.1.331); `stopLine` is the project start's, and `typed` reads the session's transcript for a prompt a person
+    // typed (typedInto), for `aidrian sessions prune`. docs/providers/claude-code.md#background-sessions.
     backgroundSessions: {
       list: ({ env, run }) => listBackground({ env, run }),
       held: ({ sessions, env, run }) => heldSessions({ sessions, env, run }),
-      stop: ({ id, env, run }) => stopBackground({ id, env, run }),
       typed: ({ session, cwd, env, home }) => typedInto({ session, cwd, env, home }),
       stopLine,
     },

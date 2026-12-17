@@ -1,32 +1,7 @@
-// How two commands read their arguments, held in one place so a guard reads a command line as the command itself does:
-// `aidrian sessions` (lib/sessions-cli.mjs), whose stop the Bash rule `sessions-prune` keeps from every agent call, and
-// `aidrian handoff` (lib/handoff-brief.mjs), whose action the agent gates hook (lib/handoff-guard.mjs) and the Stop hook's
-// check of the last hop's request (lib/terminal-replace.mjs ranLastHop) read. It imports nothing but Node, so a hook
-// that loads it loads nothing more.
-
-import { parseArgs } from 'node:util';
-
-// The options `aidrian sessions` takes, as parseArgs reads them: no short form, and no value.
-export const SESSIONS_OPTIONS = Object.freeze({ json: { type: 'boolean' }, yes: { type: 'boolean' } });
-
-// `aidrian sessions <words>` as the command reads it: { action, json, yes, extra } with `action` its first positional,
-// or null, and `extra` the positionals after it. Options may come before or after the action, and a word after `--` is
-// a positional. It throws parseArgs's own error, whose code starts ERR_PARSE_ARGS, on an option it does not know or a
-// value given to a flag (`--yes=true`), which ends the command with its usage (lib/cli.mjs runCli).
-export function readSessions(words) {
-  const { values, positionals } = parseArgs({ args: [...words], allowPositionals: true, strict: true, options: SESSIONS_OPTIONS });
-  const [action = null, ...extra] = positionals;
-  return { action, json: values.json === true, yes: values.yes === true, extra };
-}
-
-// readSessions's answer, or null where it throws, as the Bash rule `sessions-prune` reads a command line.
-export function sessionsArgs(words) {
-  try {
-    return readSessions(words);
-  } catch {
-    return null;
-  }
-}
+// How `aidrian handoff` (lib/handoff-brief.mjs) reads its arguments, held in one place so a guard reads a command line as
+// the command itself does: the agent gates hook (lib/handoff-guard.mjs) and the Stop hook's check of the last hop's
+// request (lib/terminal-replace.mjs ranLastHop) read its action. It imports nothing but Node, so a hook that loads it
+// loads nothing more.
 
 // The options `aidrian handoff` takes, as parseArgs reads them: each takes a value.
 export const HANDOFF_OPTIONS = Object.freeze({ prior: { type: 'string' }, route: { type: 'string' } });

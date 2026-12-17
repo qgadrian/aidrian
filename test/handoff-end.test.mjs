@@ -101,7 +101,8 @@ test('the last background hop notes a request to end itself, and its Stop hook s
   // session's own transcript shows its main session ran the command.
   const { stopped, started } = await stopWith(hop, transcript(hop));
   assert.equal(stopped, true);
-  assert.deepEqual(started, [{ host: 'claude-code', own: SESSION, session: SESSION, last: hop.project.root, token: hop.token, delay: END_DELAY }]);
+  assert.ok(Number.isFinite(started[0]?.at), 'the helper gets the request\'s time, for its last read of the transcript');
+  assert.deepEqual(started, [{ host: 'claude-code', own: SESSION, session: SESSION, last: hop.project.root, token: hop.token, at: started[0].at, delay: END_DELAY }]);
   assert.equal(takeEnding(hop.store, SESSION), null, 'the request acts once');
   // The helper's step: the host's listing names this session under its short id, and `claude stop` gets that id.
   const calls = [];
@@ -347,8 +348,9 @@ function noteOwn(hop, options) {
 
 // ps shows shell 4242 as the parent of the session's claude client.
 const PS = (command, args) => (command === '/bin/ps' && args[0] === '-A' ? { status: 0, stdout: '1 0 launchd\n4242 900 -zsh\n5000 4242 claude\n' } : { status: 1, stdout: '' });
-// The detached helper's last check for the last hop, right before it stops the session (handoff-continue.mjs lastHopFinal).
-const finalOf = (hop, extra = {}) => lastHopFinal({ root: hop.project.root, host: claudeCode, session: SESSION, token: hop.token, env: hop.env, run: PS, ...extra });
+// The detached helper's last check for the last hop, right before it stops the session (handoff-continue.mjs lastHopFinal),
+// with a request time after the entry of the session's own transcript, which no Human prompt follows.
+const finalOf = (hop, extra = {}) => lastHopFinal({ root: hop.project.root, host: claudeCode, session: SESSION, token: hop.token, at: Date.now(), env: hop.env, home: TEST_HOME, run: PS, ...extra });
 
 test('a successor that publishes after the Stop hook took the last hop\'s request still wins, by the helper\'s check right before the stop', (t) => {
   const SUCCESSOR = 'bb0a9173-0000-4000-8000-000000000002';
@@ -363,7 +365,7 @@ test('a successor that publishes after the Stop hook took the last hop\'s reques
   assert.ok(noteOwn(hop));
   const step = stepWith(hop, () => assert.ok(noteEnding(hop.store, SESSION, { own: SESSION, shell: 4242, id: 'bb0a9173', next: SUCCESSOR })));
   assert.equal(step.ended, true);
-  assert.deepEqual(step.started, [{ host: 'claude-code', own: SESSION, session: SESSION, last: hop.project.root, token: hop.token, delay: END_DELAY }]);
+  assert.deepEqual(step.started, [{ host: 'claude-code', own: SESSION, session: SESSION, last: hop.project.root, token: hop.token, at: step.started[0]?.at, delay: END_DELAY }]);
   assert.deepEqual(step.follows, [], 'the hook acted on the last hop\'s request alone');
   assert.equal(finalOf(hop), true, 'the session still stops, as the successor\'s gate asked');
   assert.match(readFileSync(path.join(terminalFolder(hop.env), '4242'), 'utf8'), /^bb0a9173 \d+\n$/u, 'the switch record names the successor');
@@ -436,7 +438,7 @@ test('a request made with the option separator reaches the stop', async (t) => {
     assert.ok(noted(hop.end()), command);
     const { stopped, started } = await stopWith(hop, transcript(hop, { command }));
     assert.equal(stopped, true, command);
-    assert.deepEqual(started, [{ host: 'claude-code', own: SESSION, session: SESSION, last: hop.project.root, token: hop.token, delay: END_DELAY }], command);
+    assert.deepEqual(started, [{ host: 'claude-code', own: SESSION, session: SESSION, last: hop.project.root, token: hop.token, at: started[0]?.at, delay: END_DELAY }], command);
   }
 });
 

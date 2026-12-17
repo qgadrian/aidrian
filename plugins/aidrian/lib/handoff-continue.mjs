@@ -42,7 +42,7 @@ import { CONTINUE_ROUTES } from './config-schema.mjs';
 import { foldCase, resolvedPath } from './fs.mjs';
 import { treeOf } from './git.mjs';
 import { arm, cancelArmed, CHAIN_CEILING, chainLimit, chainOwner, checkedSha, clearPending, floorFits, floorProgress, fresh, hasControl, keepBrief, lookStarted, noteEnding, noteFollow, noteFrom, noteLastEnding, openStore, ownerOfStarted, PLAIN_NAME, promote, readContainedBrief, readFollow, readFrom, readStarted, SESSION_ID, SLUG, slugOf, startedInBackground, storePath, sweep, takeEnding, takeReady } from './handoff-markers.mjs';
-import { continueRoutes, detectHost, sessionIdentity, trustedTranscript } from './hosts/index.mjs';
+import { continueRoutes, detectHost, promptReader, sessionIdentity, trustedTranscript } from './hosts/index.mjs';
 import { branchOf } from './handoff-sections.mjs';
 import { sectionItems } from './markdown-sections.mjs';
 import { committedConfigFile, defaultStateDir, findProject, projectAt, projectCheckouts, stateDir } from './project.mjs';
@@ -50,7 +50,7 @@ import { pushPreflight } from './push-preflight.mjs';
 import { safely, startHeld } from './session-start-gate.mjs';
 import { drivenRunStart } from './run-driver.mjs';
 import { olderWrap } from './shell-init.mjs';
-import { END_SAY, endLine, lastHopCheck, OPEN_ID, readFollows, replacer, shellPid, terminalOf } from './terminal-replace.mjs';
+import { END_SAY, endLine, lastHopCheck, OPEN_ID, readFollows, replacer, shellPid, terminalOf, typedSince } from './terminal-replace.mjs';
 import { isAttended, PENDING_AGE, readDriverMark, readUnattendedMark } from './unattended-mark.mjs';
 
 // How old a brief the gate arms may be: it runs in the turn that wrote the brief, and a check and fix round fits.
@@ -748,13 +748,16 @@ const NO_TRANSCRIPT = 'the host keeps this session\'s transcript nowhere the Sto
 // request is made only where none is, so a gate's request noted before it stands, and one noted after it replaces it;
 // it never removes a request, even one that lapsed, so it cannot erase one a successor's gate writes meanwhile.
 // The agent gates hook refuses it to a subagent, whose shell carries the main session's id (lib/handoff-guard.mjs
-// handoffContinueDenial). `home` as continueBrief.
+// handoffContinueDenial). It reads the project in the folder the session's unattended mark says the gate started it
+// in, or the mark's main checkout, so it runs from any folder; with no such mark, in `cwd`. `home` as continueBrief.
 export function endOwnSession({ env = process.env, cwd = process.cwd(), now = Date.now(), home } = {}) {
-  const project = projectAt(cwd);
-  const config = commandConfig(project, { exitCode: 2 });
   const stays = (why) => ({ exitCode: 0, out: ['end: stays', `reason: ${why}`], err: [] });
   const { session } = sessionIdentity(env);
   if (typeof session !== 'string' || !SESSION_ID.test(session)) return stays('this host tells the command no session id');
+  const mark = markRead(session, { env, home, now });
+  cwd = [mark?.cwd, mark?.root, cwd].find((each) => typeof each === 'string' && path.isAbsolute(each));
+  const project = projectAt(cwd);
+  const config = commandConfig(project, { exitCode: 2 });
   const host = detectHost({ env });
   const replace = replacer(host);
   if (typeof replace?.endOwn !== 'function') return stays(CANNOT_END);
@@ -762,7 +765,7 @@ export function endOwnSession({ env = process.env, cwd = process.cwd(), now = Da
   if (!trustedTranscript(host, { session, cwd, env, home })) return stays(NO_TRANSCRIPT);
   const store = projectStore(project, config, env);
   if (store.refused) return stays(store.refused);
-  if (confinedIssue(markRead(session, { env, home, now }))) return stays('this is the session of a project run\'s issue, which the run itself ends');
+  if (confinedIssue(mark)) return stays('this is the session of a project run\'s issue, which the run itself ends');
   if (safely(() => startedInBackground(store, session, { now })) !== true) return stays('the handoff route did not start this session in the background');
   if (!unattendedHere(session, { store, env, home, now })) return stays('a Human typed into this session since the handoff route started it');
   if (startedNext(store, session, { now })) return stays(STARTED_NEXT);
@@ -777,10 +780,13 @@ export function endOwnSession({ env = process.env, cwd = process.cwd(), now = Da
 // The detached helper's last check for the last hop's stop (scripts/end-host.mjs), right before it stops the session
 // `session` of `host`, whose request carried `token`: it opens the store of the project whose root is `root` again, as
 // the Stop hook opened it, and runs lib/terminal-replace.mjs lastHopCheck on it, so a successor that published after the
-// Stop hook still wins, and a later turn's request stays for that turn's Stop hook. Each read takes the time from
+// Stop hook still wins, and a later turn's request stays for that turn's Stop hook. It reads the session's own
+// transcript again, as the Stop hook trusts it (trustedTranscript), for a Human prompt typed since the request's time
+// `at` (typedSince), which stops nothing, as does a transcript it cannot read. Each read takes the time from
 // `clock` when it reads, never one taken before the store was opened, so a request written meanwhile is never dated
 // after it. False, so nothing stops, when no host or token is given or the project or its store cannot be opened.
-export function lastHopFinal({ root, host, session, token, env = process.env, clock = Date.now, run }) {
+// `home` is a test's account home.
+export function lastHopFinal({ root, host, session, token, at, env = process.env, home, clock = Date.now, run }) {
   if (!host || typeof root !== 'string' || !path.isAbsolute(root) || typeof session !== 'string' || !SESSION_ID.test(session)) return false;
   const project = safely(() => findProject(root));
   if (project?.root !== root) return false;
@@ -791,6 +797,7 @@ export function lastHopFinal({ root, host, session, token, env = process.env, cl
     host, session, token, env, run,
     take: ({ keep, held }) => takeEnding(store, session, { clock, keep, held }),
     startedNext: () => startedNext(store, session, { now: clock() }),
+    typed: () => typedSince(promptReader(host, trustedTranscript(host, { session, cwd: root, env, home }), session, { home }), at),
     follow: ({ session: next, shell }) => noteFollow(store, next, { shell }, { now: clock() }),
     now: clock(),
   }) === true;

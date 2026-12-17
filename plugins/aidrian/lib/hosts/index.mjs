@@ -85,10 +85,13 @@ export const transcriptFolders = (home, { env = process.env, hosts = HOSTS } = {
 // cannot tell or declares none, `shellRuns(entries)` the shell commands the main session ran, by its `shellRuns`, none
 // for an adapter without one, and `still()` whether the path names that transcript yet; null when that host has neither
 // `humanPrompt` nor `ownTranscript`, or the payload's transcript is not the session's own. Never another host's adapter.
-export function humanPrompts(input, hosts = HOSTS) {
-  const host = detectHost({ input }, hosts);
-  if (typeof host.humanPrompt !== 'function' || typeof host.ownTranscript !== 'function') return null;
-  const file = host.ownTranscript(input?.transcript_path, { session: input?.session_id });
+export const humanPrompts = (input, hosts = HOSTS) => promptReader(detectHost({ input }, hosts), input?.transcript_path, input?.session_id);
+
+// The same reader, by the adapter `host`, of the transcript `transcript` of the session `session`, for a caller that
+// knows its host, as the last hop's helper does (lib/handoff-continue.mjs lastHopFinal). `home` is a test's account home.
+export function promptReader(host, transcript, session, { home } = {}) {
+  if (typeof host?.humanPrompt !== 'function' || typeof host.ownTranscript !== 'function') return null;
+  const file = host.ownTranscript(transcript, { session, home });
   // Checked again after the read: the entries count only while the path still names the session's own transcript.
   const timeOf = (entry) => {
     const time = host.entryTime?.(entry);
@@ -96,7 +99,7 @@ export function humanPrompts(input, hosts = HOSTS) {
   };
   // The main session's shell commands, for a host that reads them (an adapter's `shellRuns`), else none.
   const shellRuns = (entries) => (typeof host.shellRuns === 'function' ? host.shellRuns(entries) : []);
-  return file ? { file, isHuman: (entry) => host.humanPrompt(entry) === true, timeOf, shellRuns, still: () => host.ownTranscript(file, { session: input?.session_id }) === file } : null;
+  return file ? { file, isHuman: (entry) => host.humanPrompt(entry) === true, timeOf, shellRuns, still: () => host.ownTranscript(file, { session, home }) === file } : null;
 }
 
 // The real path of the transcript of `ask.session` that `host` keeps where the session cannot write, the one the Stop

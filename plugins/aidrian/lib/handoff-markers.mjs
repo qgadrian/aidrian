@@ -786,16 +786,17 @@ export const ENDING_SKEW = 5 * 1000;
 // It deletes a claimed file only when it acts on it, or when it lapsed. It puts back under the request's name, by a
 // link that never replaces a request written there since, one `keep(request)` says is not its own to act on, and one
 // that gives no request for any other reason, as a time further ahead than ENDING_SKEW, so a request it cannot read is
-// never lost; then it calls `held()` and returns null. `claimed` runs between the claim and the read, for a test to
-// write there.
+// never lost; then it calls `held()` and returns null. A claim that fails for any reason but a missing file calls
+// `held()` too, since a request may stand there. `claimed` runs between the claim and the read, for a test to write there.
 export function takeEnding(store, session, { clock = Date.now, keep = () => false, held = () => {}, claimed = () => {} } = {}) {
   const name = sessionFile('ending', session);
   if (store.refused || !name) return null;
   const claim = `.${name}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
   try {
     renameSync(path.join(store.dir, name), path.join(store.dir, claim));
-  } catch {
-    // None there, or a disk that refuses: nothing to act on.
+  } catch (error) {
+    // None there: nothing to act on. A claim the disk refuses may hide a request, which it cannot tell from none.
+    if (error?.code !== 'ENOENT') held();
     return null;
   }
   claimed();

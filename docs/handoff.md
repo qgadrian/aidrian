@@ -1080,7 +1080,9 @@ When none is there, it reads whether this session is starting a session or start
 when it is or did, or when it cannot tell, since that gate decides how the session ends: first the claim of a start
 under way, `claim-<session>.json` as a run's ([the background route](#the-background-route)), which a gate writes before
 the host starts anything and removes only once its start record is there, then a start record of a successor. A claim
-kept after a start whose outcome is unknown does not count: no gate of it writes anything more. Nor does it stop
+kept after a start whose outcome is unknown does not count: no gate of it writes anything more. A claim whose content
+it cannot read or check counts as a start under way for 10 minutes, even past the 5 seconds after which a gate reads
+it as kept, and as none after that. Nor does it stop
 when it cannot open the project or its store.
 Before it reads the store, the helper notes there, `stopping-<session>.json`, that the stop is under way, and a note
 it cannot write stops nothing; it removes the note when it stops nothing after all. A gate of the session reads that

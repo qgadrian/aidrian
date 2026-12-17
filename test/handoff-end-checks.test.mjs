@@ -1,18 +1,18 @@
 // The last hop's end (docs/handoff.md#ending-the-last-hop), checks kept apart from test/handoff-end.test.mjs: the
 // program word as written, a request claim the disk refuses, a claim it cannot put back, a Human prompt during the
 // helper's wait, a transcript row the host is still writing, a start under way at the helper's last check or after it,
-// and the command run from any folder. Every case runs in process: no host command runs.
+// a claim of a start it cannot read, and the command run from any folder. Every case runs in process: no host command runs.
 
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
 import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
 import { endOwnSession, lastHopFinal, projectStore } from '../plugins/aidrian/lib/handoff-continue.mjs';
-import { claimStart, dropClaim, keepClaim, noteFrom, noteLastEnding, openStore, takeEnding } from '../plugins/aidrian/lib/handoff-markers.mjs';
+import { CLAIM_AGE, claimStart, dropClaim, keepClaim, noteFrom, noteLastEnding, openStore, takeEnding } from '../plugins/aidrian/lib/handoff-markers.mjs';
 import { HOSTS } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { findProject } from '../plugins/aidrian/lib/project.mjs';
 import { startHeld } from '../plugins/aidrian/lib/session-start-gate.mjs';
@@ -200,4 +200,27 @@ test('a start under way at the helper\'s last check stops nothing, and a start t
   assert.deepEqual(held, { outcome: 'refused', stopping: true });
   assert.deepEqual(starts, [], 'the host started nothing');
   assert.equal(existsSync(path.join(hop.store.dir, `claim-${SESSION}.json`)), false, 'and the claim is gone');
+});
+
+test('a claim of a start it cannot read or parse stops nothing, until it is stale', (t) => {
+  const hop = lastHop(t);
+  const final = () => lastHopFinal({ root: hop.project.root, host: claudeCode, session: SESSION, token: 'b'.repeat(32), at: Date.now(), env: hop.env, home: TEST_HOME });
+  const claim = path.join(hop.store.dir, `claim-${SESSION}.json`);
+  // Past the few seconds a claim takes to be written, yet within CLAIM_AGE: the host may still be starting the successor.
+  const aged = (ms) => utimesSync(claim, new Date(Date.now() - ms), new Date(Date.now() - ms));
+  writeFileSync(claim, '{"at":1,"kept":');
+  aged(60 * 1000);
+  assert.equal(final(), false, 'a garbled claim: it stops nothing');
+  assert.equal(endOwnSession({ env: hop.env, cwd: hop.dir, home: TEST_HOME }).out[0], 'end: stays', 'nor does the command note a request');
+  if (process.getuid?.() !== 0) {
+    writeFileSync(claim, `${JSON.stringify({ at: Date.now(), kept: true })}\n`);
+    chmodSync(claim, 0o000);
+    aged(60 * 1000);
+    assert.equal(final(), false, 'an unreadable claim: it stops nothing');
+    chmodSync(claim, 0o600);
+  }
+  // A garbled claim older than CLAIM_AGE is stale: no start is under way, so it stops.
+  writeFileSync(claim, '{"at":1,"kept":');
+  aged(CLAIM_AGE + 60 * 1000);
+  assert.equal(final(), true, 'a stale garbled claim: it stops');
 });

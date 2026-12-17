@@ -815,8 +815,9 @@ export function lastHopFinal({ root, host, session, token, at, env = process.env
 
 // Whether `session` started a successor, or is starting one, whose handoff gate decides how it ends: a claim of a start
 // under way (claimStart) that holds as a run's, written before the host starts anything and removed only once the start
-// record is there, or one it cannot read; then a start record of the chain's in the store, or one that may be there and
-// cannot be read. The claim is read first, so a start that ends between the two reads leaves its record for the second.
+// record is there, or one whose content it cannot read, until CLAIM_AGE, even one claimStart reads as kept; then a
+// start record of the chain's in the store, or one that may be there and cannot be read. The claim is read first, so a
+// start that ends between the two reads leaves its record for the second.
 // A project run's start, of an issue a driver started, is other work than the chain's (chainOwner), so no successor once
 // it started, but its claim counts while it starts, since a stop then would cut it short. A claim kept after a start
 // whose outcome is unknown counts not: no gate of it writes anything more. `aidrian handoff end` notes no request for
@@ -824,7 +825,7 @@ export function lastHopFinal({ root, host, session, token, at, env = process.env
 export function startedNext(store, session, { now = Date.now() } = {}) {
   let claim;
   try {
-    claim = claimBusy(store, session, { now });
+    claim = claimBusy(store, session, { now, unread: true });
   } catch {
     claim = 'unknown';
   }

@@ -668,10 +668,12 @@ export function claimStart(store, session, { now = Date.now() } = {}) {
 
 // Whether the claim of `session` holds now, without taking it: 'kept', 'running', or 'unknown', as claimStart's `busy`,
 // or null when no claim holds. A gate asks it before work a refused start would leave behind, such as a worktree.
-export function claimBusy(store, session, { now = Date.now() } = {}) {
+// `unread: true`, for a check before a stop, reads a claim whose content it cannot read or check as 'unknown' until
+// CLAIM_AGE, as a start that may be under way, and as none after it, never as kept.
+export function claimBusy(store, session, { now = Date.now(), unread = false } = {}) {
   const name = sessionFile('claim', session);
   if (store.refused || !name) return 'unknown';
-  return claimHeld(store, path.join(store.dir, name), now);
+  return claimHeld(store, path.join(store.dir, name), now, unread);
 }
 
 // Whether the claim file `file` still holds: 'kept', 'running', 'unknown' for one that is no regular file of this user,
@@ -679,7 +681,7 @@ export function claimBusy(store, session, { now = Date.now() } = {}) {
 // a kept one after that, so a claim no read can check fails closed for a day: a file of MARKER_CAP bytes or more, text
 // that is no JSON, and a value that is not a plain object whose `kept` is a boolean, and whose `starting`, when there,
 // is one too, such as `null` or a list.
-function claimHeld(store, file, now) {
+function claimHeld(store, file, now, unread = false) {
   let stat;
   try {
     stat = lstatSync(file);
@@ -694,6 +696,7 @@ function claimHeld(store, file, now) {
   } catch {
     value = undefined;
   }
+  if (!isClaim(value) && unread) return age <= CLAIM_AGE ? 'unknown' : null;
   if (!isClaim(value)) value = age > CLAIM_WRITE ? { kept: true } : {};
   if (value.kept !== true) return age <= CLAIM_AGE ? 'running' : null;
   if (value.starting === true && age <= CLAIM_AGE) return 'running';

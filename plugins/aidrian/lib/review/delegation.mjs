@@ -77,7 +77,11 @@ const named = (finding) => (isObject(finding) && isFindingId(finding.id) ? `find
 // Whether every open finding of `head` is low, read from the record's last round: { ok: true, count } or
 // { ok: false, why }. A round for another head, a round with no count or no list of every open finding, a finding
 // above low, one marked security, and one with no known severity (a violated flow invariant has none) are not.
-export function lowOnly(state, head) {
+export const lowOnly = (state, head) => openAtCap(state, head, RESIDUAL_CAP);
+
+// lowOnly with another `ceiling`: every open finding of `head` is no higher than it. Full autonomy's filed follow-up
+// issue (review/round-cap-filed.mjs) reads it at `medium`.
+export function openAtCap(state, head, ceiling) {
   const sha7 = String(head).slice(0, 7);
   const last = Array.isArray(state?.rounds) ? state.rounds.at(-1) : null;
   if (!isObject(last) || !sameCommit(last.head, head)) return { ok: false, why: `the record's last round is not for head ${sha7}` };
@@ -99,7 +103,7 @@ export function lowOnly(state, head) {
   // A finding the cause holds and the round does not, of another stage or a second pass's id for one finding, is not
   // in the question the Human answered: it refuses, and the Human gets the guard's two options.
   const listed = new Set(last.findings.map((finding) => finding?.id));
-  const above = [...last.findings, ...cap.items].find((finding) => !isObject(finding) || finding.security === true || !noHigher(finding.severity, RESIDUAL_CAP));
+  const above = [...last.findings, ...cap.items].find((finding) => !isObject(finding) || finding.security === true || !noHigher(finding.severity, ceiling));
   const elsewhere = cap.items.find((item) => !isObject(item) || !listed.has(item.id));
   if (above === undefined && elsewhere !== undefined) return { ok: false, why: `${named(elsewhere)} is open but not in the round's list` };
   if (above === undefined) return { ok: true, count: last.open, ids: last.findings.map((finding) => finding.id) };
@@ -142,11 +146,12 @@ export function issueRef(value) {
   return ISSUE_URL.test(text) ? { repo, number, host: new URL(text).host.toLowerCase() } : { repo, number };
 }
 
-// `aidrian pr delegate <PR> --issue <REF> [--head <SHA>] [--repo <OWNER/NAME>]`: { pr, issue, head, repo }.
-export function parseDelegate(args) {
+// `aidrian pr delegate <PR> --issue <REF> [--head <SHA>] [--repo <OWNER/NAME>]`: { pr, issue, head, repo }. `command`
+// names the subcommand in an error: `aidrian pr file-findings` (review/round-cap-filed.mjs) takes the same arguments.
+export function parseDelegate(args, command = 'delegate') {
   const [ref, ...rest] = args;
   const pr = typeof ref === 'string' && !ref.startsWith('-') ? prNumber(ref) : null;
-  if (!pr) throw new Error('delegate needs a pull request number');
+  if (!pr) throw new Error(`${command} needs a pull request number`);
   const flags = {};
   for (let i = 0; i < rest.length; i += 1) {
     const flag = rest[i];
@@ -190,7 +195,7 @@ const unnamed = (text, ids) => ids.filter((id) => !new RegExp(`(?<![\\w-])${esca
 // where the findings trace back to the pull request, names the pull request and every open finding by its id (`ids`),
 // and was filed at or after the review stopped (`since`, the outcome's time, to the second, as GitHub gives a time), so
 // it is not an older issue that predates what the review left open. Each failure throws.
-function followUp(forge, opts, { repo, url, since, ids }) {
+export function followUp(forge, opts, { repo, url, since, ids }) {
   const home = repoName(repo);
   const issueRepo = opts.issue.repo ?? home;
   const ref = `${issueRepo}#${opts.issue.number}`;
@@ -225,7 +230,7 @@ function followUp(forge, opts, { repo, url, since, ids }) {
   if (filed < Math.floor(stopped / 1000) * 1000) {
     throw new Error(`issue ${ref} was filed before the review stopped at ${since}: file a new follow-up issue for what this review left open`);
   }
-  return { ref, url: found.url };
+  return { ref, url: found.url, labels: Array.isArray(found.labels) ? found.labels : [] };
 }
 
 // The ids of the open findings, when the session may ship `current` of `pr` on the Human's word: the review record is
@@ -251,7 +256,7 @@ function shippable({ state, local, current, pr }) {
 
 // The pull request now, and its review record as the review step reads it: { view, current, state, local, comments,
 // committed, onPr }. Each failure throws.
-async function readCurrent(project, config, { forge, repo, pr }) {
+export async function readCurrent(project, config, { forge, repo, pr }) {
   const { holdToBase } = await import('./in-force.mjs');
   const { readReading } = await import('./dispatch.mjs');
   let view = null;

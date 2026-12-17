@@ -59,6 +59,11 @@
 // none begins at 4 s, the waiver's first only within 1.5 s (checked once, before it; its later reads and the head lookup
 // have only the 4 s), and each is stopped with SIGKILL at 1 s (3 s for a view) or at 4 s if sooner.
 // A read that fails or would begin too late keeps the denial.
+// Under full autonomy, a follow-up issue recorded with `aidrian pr file-findings` (lib/review/round-cap-filed.mjs
+// guardFiled) waives it for `round_limit` on the merge's own head too, before any judge's verdict is read: for a merge
+// that names that head, every open finding medium or lower at its peak and none a security finding, the review bot's
+// pass of exactly the head, and the issue and the stand-in's comment read again on the forge, in the same deadline. A
+// project run's session writes a `substituted` row to the run's ledger once every other check passed (takeWaived).
 // A session no Human attends (its unattended mark, lib/unattended-mark.mjs, read by the host's session id) may not take
 // the record's word alone, which a project run's confined session can write: a merge the checks above let through, with
 // a record or none, the Human's answer, or a waiver, must also be `gh pr merge`, never `gh api` or the merge tool, name
@@ -89,6 +94,7 @@ import { mergeHint, pullUrl, repoSelector, STRATEGY_FLAG } from '../../remotes.m
 import { remoteRepos, repoName } from '../../review-gate.mjs';
 import { baseProblem, boundedReads, recourse } from '../../review/in-force.mjs';
 import { delegationFor, lowOnly } from '../../review/delegation.mjs';
+import { guardFiled } from '../../review/round-cap-filed.mjs';
 import { driverSource, fromProject, fromProjectsProblem, githubSpelling, isPluginTarget, noForeignRecord, policyLinkProblem } from '../../review/from-projects.mjs';
 import { mergeQueueProblem, readHumanSignoffs, sameBot, trustProblem } from '../../review/merge-trust.mjs';
 import { bodyAccepts } from '../../review/settled.mjs';
@@ -810,6 +816,18 @@ export function judgeMerge({ project, pr = null, head = null, target = null, rep
   // The pull request the merge names in its own words, host included (readMerge `hostGiven`): the waiver reads that one
   // alone, so gh resolves no bare owner/name on another host it is signed in to.
   const destination = hostGiven === true && hosts.length === 1 && repoName(repo) ? { host: hosts[0], repo: repoName(repo), number: pr } : null;
+  // Full autonomy's stand-in at the round cap (review/round-cap-filed.mjs): the open findings filed as one follow-up
+  // issue, recorded with `aidrian pr file-findings`, read again on the forge. Never for a merge from another project.
+  const filed = from || !capped ? { allow: false, route: '' } : guardFiled({ project, state, pr, head, named, repo, view, forge: waiverForge, startedAt, now, memo, destination, unattended });
+  if (filed.allow) {
+    if (filed.take) {
+      memo.take = () => {
+        const why = filed.take();
+        return why ? `Blocked: this merges pull request #${pr} at ${sha7}, and the stand-in for the Human at the round cap cannot be recorded: ${why}.` : null;
+      };
+    }
+    return null;
+  }
   const waiver = from ? { allow: false, note: '', route: '' } : guardWaiver({ project, state, pr, head, named, repo, view, forge: waiverForge, startedAt, now, memo, destination, unattended });
   const question = `Merge pull request #${pr} at ${sha7} before its review is finished?`;
   // The remotes are read only for the delegation route, which only a capped review whose open findings are all low names.
@@ -835,7 +853,7 @@ export function judgeMerge({ project, pr = null, head = null, target = null, rep
     }
     return null;
   }
-  return blocked(waiver.note, `${waiver.route}${delegation.route}`);
+  return blocked(waiver.note, `${waiver.route}${delegation.route}${filed.route}`);
 }
 
 // The deny's ask in a session no Human attends, where no question has anyone to answer it: at a review stopped at its

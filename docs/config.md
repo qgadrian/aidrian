@@ -780,8 +780,8 @@ recipe and `projectRun.allow`.
 Full autonomy is one opt-in, with two switches, for a project that runs with no Human at all.
 With both on, a recorded check stands in for the Human at each floor in the table below that reads it, each
 substitute recorded and decided by code from records, never by a model's word alone.
-So far one floor reads it, the [policy file's](#the-policy-file-floor); every other floor waits on the Human as it does
-with full autonomy off.
+So far two floors read it, the [policy file's](#the-policy-file-floor) and the [round cap's](#the-round-cap-floor);
+every other floor waits on the Human as it does with full autonomy off.
 
 ### Turn on full autonomy
 
@@ -824,12 +824,12 @@ custody with no person. `autonomy.full` is the opt-in for floor substitutes, and
 | --- | --- |
 | A security finding at the merge gate or the round cap | A `security-engineer` verdict recorded on the head, naming each finding: fixed, or acceptable with a reason. Never for a `critical` finding. |
 | An accepted residual above `low` | A filed follow-up issue linked in the residual line, and a `product-manager` verdict that it contradicts no decision. |
-| The round cap | The open findings filed as one issue, then the merge, as "Merge with the findings filed" does today, with no question. |
+| The round cap, in this release | The open findings, each `medium` or lower at its peak and none a security finding, filed as one follow-up issue that `aidrian pr file-findings` records, then the merge, with no question ([below](#the-round-cap-floor)). A high, critical, or security finding still waits. |
 | A policy file's pull request, in this release | A mechanical check that the change to `.aidrian/config.json` only adds `review.visual` targets or `review.flows` entries ([below](#the-policy-file-floor)). Any other change, and every [ceiling key](#ceiling-keys), still waits. |
 | A continuation's start | A background continuation may start the run's sessions while `session.handoff.mode` is `auto`. |
 | The Stop hook's items for the Human | They go to a report for the maintainer session. |
 
-Every row but the policy file's is for a later release.
+Every row but the policy file's and the round cap's is for a later release.
 No substitute ever stands without the review bot: with `github.reviewer` null or `"none"`, every floor waits for the
 Human as it does today. The bot's pass of the exact head being merged is always required.
 
@@ -874,6 +874,43 @@ commits, the indexes of the targets added, and the ids of the flows added. The l
 substitute only when it changed who signs: a command was the one reason harness-config was the Human's. Where the Human
 still signs it, as for a cited doc, or the record names the flow for the Human, none of them names it.
 A refusal while full autonomy is on names why the check did not stand in.
+
+### The round cap floor
+
+A review stopped at its round limit (`round_limit` on the head, nothing owed) waits for the Human's answer to the merge
+guard's question, "Merge with the findings filed" or "Grant more review rounds" ([merge guard](hooks.md#merge-guard)).
+With full autonomy on, `lib/review/round-cap-filed.mjs` stands in for that answer, the same "file and merge", when the
+session that owns the pull request files what the review left open as one follow-up issue and records it with
+`aidrian pr file-findings <PR> --issue <issue> --head <sha>`. The command records it only when all of these hold on the
+pull request's current head:
+
+- the review stopped there on open findings alone: every one listed with its id, and no flow invariant, unsigned flow,
+  removed flow test, failing check, unrun pass, or review bot round limit among the cap's causes;
+- each open finding is `medium` or lower at its peak, the highest severity any copy of it on record holds, so a finding a
+  round once called high stays the Human's, and none is a security finding: marked, of a security pass, or the
+  security reviewer's. Every high or critical finding is marked security by its severity alone;
+- no accepted residual above `low`, body acceptance, or table acceptance that only the Human lets merge;
+- full autonomy is on, and the review bot is set on both branches and passed the exact head on GitHub;
+- the issue is an open issue of the pull request's own repository, not a pull request, filed at or after the review
+  stopped, and its title or body names the pull request and every open finding's id.
+
+It then labels the pull request and the issue `aidrian-substitute`, so `gh pr list --label aidrian-substitute` and
+`gh issue list --label aidrian-substitute` list every stand-in, posts a comment on the pull request that names the
+stand-in, the issue, and the finding ids, and keeps one `{ kind, head, issue, url, findings, comment, by, session, at }`
+entry in the review record's `substitutes`, with the kind `round-cap-filed`. A label or comment that fails records
+nothing, so the merge waits. A subagent never runs it ([Bash rules](hooks.md#bash-rules)).
+
+`aidrian pr auto-merge --check` and the merge guard take the entry only for a merge that names its head, recorded at or
+after the review's outcome, and only after reading again on GitHub: full autonomy, the bot's pass of the head, the
+findings, the issue and its label, and the comment the entry names, by the gh user. A new head voids it: the review
+runs there. The gate's line says `with round-cap-filed in place of the Human's answer at the round cap`, and `--json`
+gives it in `substitutes`. A project run's merge on it writes a `substituted` row to the run's ledger, under its
+lock, as a waived merge writes its `waived` row ([Unattended waiver](#unattended-waiver)); a row the merge guard cannot
+write refuses the merge.
+With none recorded at a cap the floor may decide, the gate's refusal under full autonomy names the route, file the
+issue and run `aidrian pr file-findings`, and so does the merge guard's denial while this machine's local file turns
+full autonomy on. With full autonomy off, an entry stands for nothing, no refusal names the route, and the cap waits
+for the Human as before.
 
 ## Pull request contract
 

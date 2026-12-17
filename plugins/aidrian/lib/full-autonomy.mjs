@@ -2,9 +2,11 @@
 // read from the forge on the default branch and on a pull request's base, never from the working copy, as the unattended
 // waiver's `allow` is (review/waiver.mjs waiverGate); and this machine's `autonomy.full` in the main checkout's local
 // file (project.mjs localFullAutonomy), which, left unset, follows the team's `solo` (config-local.mjs machineSwitch).
-// With both on, a recorded check stands in for the Human at a floor that reads it. One floor reads it so far, the policy
-// file's: review/weakens-nothing.mjs lets the reviewer sign the harness-config flow of a config change that only adds
-// review.visual targets or review.flows entries. Later releases cover the other floors (docs/config.md#full-autonomy).
+// With both on, a recorded check stands in for the Human at a floor that reads it. Two floors read it so far: the policy
+// file's, where review/weakens-nothing.mjs lets the reviewer sign the harness-config flow of a config change that only
+// adds review.visual targets or review.flows entries; and the round cap's, where review/round-cap-filed.mjs lets a review
+// stopped at its round limit merge once its open findings, each medium or lower and none a security finding, are filed
+// as one follow-up issue. Later releases cover the other floors (docs/config.md#full-autonomy).
 // Deterministic: the verdict comes from config and git, no model.
 
 import { machineSwitch } from './config-local.mjs';
@@ -92,5 +94,5 @@ export function resolveFullAutonomy({ project, forge = null, repo = null, host =
 export function fullAutonomyLines(args) {
   const resolved = resolveFullAutonomy(args);
   if (!resolved.on) return [];
-  return [`note full-autonomy: full autonomy is on: ${resolved.why}; the policy-file floor reads it, so a config change that only adds review.visual targets or review.flows entries needs no sign-off of the Human, and every other floor that waits on the Human still does`];
+  return [`note full-autonomy: full autonomy is on: ${resolved.why}; the policy-file floor reads it, so a config change that only adds review.visual targets or review.flows entries needs no sign-off of the Human, and so does the round cap, where open findings of medium severity or lower, none a security finding, filed as one follow-up issue with aidrian pr file-findings, need no answer of the Human; every other floor that waits on the Human still does`];
 }

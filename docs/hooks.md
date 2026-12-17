@@ -222,12 +222,13 @@ The compaction checklist steps aside whenever instructions are typed after `/com
 | Project run start | `aidrian project init` from a subagent, which would make it the driver of a [project run](config.md#project-run) | none: the main session runs it |
 | Extra round approval | `aidrian pr extend <PR> --human approve` without the Human's answer in the session ([review.md](review.md#extra-rounds)) | none: the Human answers, or runs it in their own shell |
 | Round limit delegation | `aidrian pr delegate <PR>` without the Human's own answer to the merge guard's round-limit question in the session that leaves the ship decision to the session, and from a subagent ([Merge guard](#merge-guard)). Verified on Claude Code 2.1.295 to 2.1.328 in the terminal; in the desktop app, and on Codex, whose transcript the rule cannot read, the Human runs it | none: the Human answers, or runs it in their own shell |
+| Round cap stand-in | `aidrian pr file-findings <PR>` from a subagent, which records [full autonomy's](config.md#the-round-cap-floor) stand-in for the Human's answer at the round cap | none: the session that owns the pull request runs it |
 | Quota fallback choice | `aidrian pr review <PR> --quota-fallback` without the Human's pick in the session ([review.md](review.md#out-of-quota)) | none: the Human answers, or runs it in their own shell |
 | Product feedback answer | `--by human` on a [product feedback](config.md#product-feedback) item without the Human's answer in the session | none: the Human answers, or runs it in their own shell |
 | Product feedback post | `aidrian pr product-feedback post` on a pull request from outside the team without the Human's answer in the session, and from a subagent | none: the Human answers, or runs `post` in their own shell |
 | Ready hold, in a project that runs product feedback | Marking a draft ready while its [product feedback](config.md#product-feedback) is owed ([Ready hold](#ready-hold)) | `AIDRIAN_ALLOW_UNHELD_READY=1`, set by a person in their own shell before the session |
 | Ready checks | Marking a draft ready while a check on its head has not finished, or before a check its last edit re-queues has shown, and editing a title or body in the same call as a ready ([Ready checks](#ready-checks)) | `AIDRIAN_ALLOW_UNHELD_READY=1`, the ready hold's, set the same way |
-| Merge guard | Merging a pull request while a review it owes is open, or the review of its head has not finished ([Merge guard](#merge-guard)) | none: the Human answers the guard's question, "Merge anyway" or, at the round cap, "Merge with the findings filed", or merges in their own shell; at the round cap with every open finding low, the Human's answer that the session decides, recorded with `aidrian pr delegate`; under `github.unattendedWaiver`, a verdict recorded with `aidrian pr waive` |
+| Merge guard | Merging a pull request while a review it owes is open, or the review of its head has not finished ([Merge guard](#merge-guard)) | none: the Human answers the guard's question, "Merge anyway" or, at the round cap, "Merge with the findings filed", or merges in their own shell; at the round cap with every open finding low, the Human's answer that the session decides, recorded with `aidrian pr delegate`; under `github.unattendedWaiver`, a verdict recorded with `aidrian pr waive`; under full autonomy, the open findings filed as one issue, recorded with `aidrian pr file-findings` |
 | Push first, when turned on | A full test suite while the branch holds a commit older than `testing.pushFirstMinutes` that its remote copy lacks ([Push first](#push-first)) | `AIDRIAN_ALLOW_FULL_SUITE=1` |
 | Main checkout, when turned on | A shell write to a tracked file in the main checkout; a git call there that makes a commit or moves the branch; after a `cd` it cannot trust, a relative write or a git call that may change the main checkout; and a relative write that lands there only if a `cd` inside it fails ([After a cd](#after-a-cd)) | `AIDRIAN_ALLOW_MAIN_WRITE=1` |
 
@@ -423,6 +424,10 @@ What each rule matches:
   program that leaves aidrian's `pr` subcommand for itself to fill in: `xargs aidrian pr`, which adds its input, a
   `{}` it replaces (`find -exec aidrian pr {}`), or xargs's replace string (`xargs -I S aidrian pr S`). The repository is the call's `--repo`, one of this checkout's remotes, else the one repository the remotes
   name, as for the extra round approval.
+- Round cap stand-in: `aidrian pr file-findings <PR>` from a subagent (an `agent_id` in the hook input), also as `node …/cli.mjs`,
+  in a substitution, `sh -c`, `eval`, or a heredoc fed to a shell, and a call whose `pr` subcommand the shell builds at
+  run time. A shell fed text the rule cannot read as commands is refused when that text names `file-findings`. The main
+  session runs it; the command itself checks the rest ([The round cap floor](config.md#the-round-cap-floor)).
 - Quota fallback choice: `aidrian pr review <PR> --quota-fallback agent:<name>` or `--quota-fallback human`, also as
   `node …/cli.mjs` or `--quota-fallback=<value>`. It runs when this machine's review record of the repository the call
   acts on holds a quota stop and the session transcript holds an AskUserQuestion answer, given after that stop, to a
@@ -631,7 +636,7 @@ Neither record waits on a lock, so a block stays well inside the host's 5-second
 
 The rules are named in the rows and lessons as `git-hook-bypass`, `git-amend`, `dependency-link`, `process-kill` (both the kill and the listing rule),
 `shell-init-install`, `grep-exit-chain`, `pr-body`, `public-text`, `review-gate` (the Bash rule and the MCP hook), `review-rounds` (the Bash rule and the MCP hook), `review-signoff`,
-`decisions-set`, `project-init`, `review-extend`, `review-delegate`, `review-fallback`, `merge-review` (the Bash rule and the MCP hook), `main-checkout`, `review-disposition`, `terms`, `agent-gates`,
+`decisions-set`, `project-init`, `review-extend`, `review-delegate`, `findings-filed`, `review-fallback`, `merge-review` (the Bash rule and the MCP hook), `main-checkout`, `review-disposition`, `terms`, `agent-gates`,
 `config-guard`, `tracker-guard`, `ask-names`, `ask-scope`, and `resume-cost`.
 The hooks load the recorder only when they block, so a call they let run costs no more than before.
 When the recorder fails, the call is still blocked.
@@ -830,6 +835,22 @@ one command holds.
 A read that fails or would begin too late keeps the denial, which then says the team's value could not be read in time.
 With both switches on, the denial names the waiver as a second route: the `waiver` the JSON of `aidrian pr review` reports at the cap,
 the judge its `dispatch` names, and `aidrian pr extend <PR> --verdict land|stop --judge <agent id>` to record that judge's verdict.
+
+Under [full autonomy](config.md#the-round-cap-floor), a follow-up issue recorded with `aidrian pr file-findings` stands
+in for the Human's answer at `round_limit` on the merge's own head, nothing owed, before any judge's verdict is read,
+in a session a Human attends or not. It counts only for a merge that names its head, and, for a session no Human
+attends, its host and repository too; every open finding of the head is `medium` or lower at its peak and none a
+security finding; and, read again on GitHub, full autonomy is on, the review bot passed exactly that head, the issue is
+an open issue of the pull request's repository, not a pull request, filed at or after the review stopped, labelled
+`aidrian-substitute`, and names the pull request and every open finding's id, and the comment the entry names is on the
+pull request by the gh user. Otherwise the denial says why it cannot stand. The guard reads it only when the record
+holds an entry for the head and this machine's `autonomy.full` is not off, so with no entry or the switch off it makes
+no call it did not make before; with the switch unset it reads git first, as for the waiver. Its reads, the view, git's
+project folder, the review trail (the waiver's when it read one), and the issue, share the waiver's deadline above.
+A project run's session writes a `substituted` row to the run's ledger once every other check of the merge passed, as a
+waived merge takes its budget; a row it cannot write refuses the merge. With no entry and `autonomy.full` on in this
+machine's local file, the denial at a cap whose findings qualify names the route: file the issue, run
+`aidrian pr file-findings <PR> --issue <issue> --head <sha>`, and merge naming that head.
 
 A session no Human attends, one whose [unattended mark](handoff.md#the-background-route) the hook reads by the host's own
 session id, a pending or unreadable mark included, such as a project run's issue session, may not take the record's word

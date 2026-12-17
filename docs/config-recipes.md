@@ -83,7 +83,7 @@ waiver, `unattendedSignoff`, and `handoff.background`, on every machine whose lo
 A local `"off"`, or a local file that git tracks or that has an error, still wins on that machine.
 
 The recipe leaves out [`autonomy.full.allow`](config.md#full-autonomy), the opt-in that lets a recorded check stand in
-for the Human at a floor. So far only the policy-file floor reads it; a team adds the key when it wants that.
+for the Human at a floor. So far two floors read it, the policy file's and the round cap's; a team adds the key when it wants that.
 With it committed, `solo` turns on its machine switch too, as it does the three above.
 
 What it adds to full autonomy:

@@ -263,8 +263,9 @@ export function runLedger({ project, config, run, mark = null }) {
   return runAt({ project, config, run, mark })?.found ?? null;
 }
 
-// runLedger's answer with the state folder it was read in: { state, found }, or null.
-function runAt({ project, config, run, mark = null }) {
+// runLedger's answer with the state folder it was read in: { state, found }, or null. Full autonomy's stand-in at the
+// round cap writes its `substituted` row there (round-cap-filed.mjs).
+export function runAt({ project, config, run, mark = null }) {
   const confined = mark ? confinedRun(mark) : null;
   if (confined) {
     const found = confined.run === run ? readRun(confined.state, run) : null;
@@ -390,6 +391,8 @@ export function budgetedForge(make, deadline, now = Date.now) {
     compareFiles: call('compareFiles', VIEW_TIMEOUT_MS), pull: call('pull', READ_TIMEOUT_MS),
     // The merge guard's trust read for a session no Human attends (merge-review.mjs), one GraphQL call, as long as a view.
     reviewTrail: call('reviewTrail', VIEW_TIMEOUT_MS),
+    // The follow-up issue full autonomy's stand-in at the round cap names (round-cap-filed.mjs guardFiled).
+    issue: call('issue', READ_TIMEOUT_MS),
   };
 }
 

@@ -19,7 +19,7 @@ import { heldMessage, noteLocalOutcome, publishState, readLocalState, readRecord
 import { isObject } from '../fs.mjs';
 import { hostOf, repoFlag } from '../remotes.mjs';
 import { resolveFullAutonomy } from '../full-autonomy.mjs';
-import { stepSubstitute } from './weakens-nothing.mjs';
+import { POLICY_SUBSTITUTE, stepSubstitute } from './weakens-nothing.mjs';
 import { isFindingId, MAX_COUNTER, notedPlan, recordFindings } from './findings.mjs';
 import { deleteOwn, handledKeys } from './delete.mjs';
 import { mappedPosts } from './markers.mjs';
@@ -535,7 +535,10 @@ export async function prepareStep(s) {
     else Object.assign(flow, invariantsOf(review.flows[flow.id] ?? {}, readAt(baseReview?.flows?.[flow.id] ? baseTip : head)));
   }
   const stood = recordedSubstitute({ flows: plan.flows, changes, committed, config: project.paths.config, substitute });
-  if (stood) state.substitutes = [stood];
+  // Only the policy check's own entry is decided here: another kind, such as the round cap's filed issue
+  // (round-cap-filed.mjs), stays as its writer recorded it, bound to its own head.
+  const others = (Array.isArray(state.substitutes) ? state.substitutes : []).filter((entry) => entry?.kind !== POLICY_SUBSTITUTE);
+  if (stood || others.length) state.substitutes = [...others, ...(stood ? [stood] : [])];
   else delete state.substitutes;
   // The plan note for this head (G1, H6): each pass of the plan with its stage, its reviewer, and whether the plan
   // requires the security reviewer for it, and the flows' invariant pairs. The posted copy names only what it holds.

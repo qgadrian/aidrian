@@ -50,6 +50,12 @@
 //      A sign-off the Human owes on the head, found before any verdict is read, stops as merge trust does: reason
 //      `trust`, `trust: "signoff"`, naming the flow and the class of the decision. The closing-word check holds a
 //      waived merge too, and comes first.
+//      Under full autonomy, `round_limit` on exactly the head counts in its place, before any judge's verdict, when the
+//      record holds a follow-up issue `aidrian pr file-findings` recorded for that head (lib/review/round-cap-filed.mjs
+//      filedStands): full autonomy on, read with the policies above; the review bot's pass of exactly the head; every
+//      open finding medium or lower at its peak and none a security finding; and the issue, its label, and the stand-in's
+//      comment read again on the forge. The line and --json `substitutes` name it. With no such issue recorded, a cap the
+//      stand-in may decide names the command in its refusal while full autonomy is on.
 //      A `none_needed` outcome on exactly that head counts only by pr-auto-merge-docs.mjs noneNeededProblems: its plan
 //      reasons are exactly "only files that cannot change behaviour", at depth `none`; `github.autoMerge.unreviewedPaths` is a non-empty
 //      list with no error on both the default branch and the base, and names every changed file on each, as the whole path
@@ -88,7 +94,7 @@
 // paths check (headPolicyProblem).
 // Every `gh api` call names the host of the pull request's URL. A gh failure prints gh's last line of stderr.
 // stdout: one line, then the detail lines below, or with --json one object { effective, reason, why, allow, local, strategy,
-// deleteBranch, deleteWorktree, pr, head, repo, base, waived?, trust?, flow?, signoffClass?, others?, othersComplete?,
+// deleteBranch, deleteWorktree, pr, head, repo, base, waived?, trust?, flow?, signoffClass?, substitutes?, others?, othersComplete?,
 // guardedPathsLetThrough? }: `why` is the off line's sentence, null when on; `allow` is true only when both branches allow
 // it, and the other team values are the default branch's; `waived`, only when the review check passed on a judge's verdict at the
 // round cap, is true, as the plain line says too; `trust`, only with the reason `trust`, is `bot` or `signoff`, which half
@@ -97,6 +103,8 @@
 // read (otherRefusals), each { reason, why }, in the gate's order, and `othersComplete` is false: a check that was not read
 // may refuse too. `guardedPathsLetThrough`, only when there are any, names the changed files only the lifts let through
 // the paths check. The plain answer gives both on the lines after the first, which no reader of the verdict parses.
+// `substitutes`, only when on and one stood in for the Human, lists each: the round cap's { kind, head, issue, findings }
+// (review/round-cap-filed.mjs), and the policy check's { kind, head, base, targets, flows } (review/weakens-nothing.mjs).
 // When the reason is local and the local file has errors, they go to stderr.
 // Exit 0 on, 1 off, 3 error (an argument, a gh read, or a pull request gh describes only in part); exit 0 merges nothing.
 // A failed read of the full file list, or of the head and base after it, is off (paths): the paths check names it.
@@ -123,6 +131,8 @@ import { bodyAccepts, heldWaivers, raisedOf } from './review/settled.mjs';
 import { owed } from './review/state.mjs';
 import { capCauses, waiverKind } from './review/waiver.mjs';
 import { runOf, waivedReview } from './review/waiver-stand.mjs';
+import { resolveFullAutonomy } from './full-autonomy.mjs';
+import { fileableAtCap, filedFor, filedStands, ROUND_CAP_FILED } from './review/round-cap-filed.mjs';
 import { policySubstituteFor } from './review/weakens-nothing.mjs';
 import { heldElsewhere, markProjects, recordFor, scoped } from './rules/github/merge-review.mjs';
 
@@ -791,8 +801,15 @@ const cleanup = (team) => `${team.deleteBranch ? 'delete' : 'keep'} the branch, 
 // merges nothing, a verdict that reads no merge state, so it never reads as GitHub's own auto-merge turned on.
 const waivedNote = (result) => (result.waived ? ' on a judge\'s verdict at the round cap' : '');
 // The substitute full autonomy let stand in for a sign-off of the Human's (review/weakens-nothing.mjs), named on the line.
-const substituteNote = ({ substitutes = [] }) => substitutes.map(({ kind, base, targets, flows }) =>
-  ` with ${kind} in place of the Human's harness-config sign-off (from base ${String(base).slice(0, 7)}, ${targets.length} visual ${targets.length === 1 ? 'target' : 'targets'} and ${flows.length ? `the flows ${flows.join(', ')}` : 'no flow'} added)`).join('');
+// Full autonomy's stand-in at the round cap names the issue and the findings it filed instead.
+const substituteNote = ({ substitutes = [] }) => substitutes.map(({ kind, base, targets, flows, issue, findings }) => (kind === ROUND_CAP_FILED
+  ? ` with ${kind} in place of the Human's answer at the round cap (${findings.join(', ')} filed as ${issue})`
+  : ` with ${kind} in place of the Human's harness-config sign-off (from base ${String(base).slice(0, 7)}, ${targets.length} visual ${targets.length === 1 ? 'target' : 'targets'} and ${flows.length ? `the flows ${flows.join(', ')}` : 'no flow'} added)`)).join('');
+// The result's `substitutes`, the round cap's first, or no key while none stood.
+const substitutesOf = (...lists) => {
+  const all = lists.flat();
+  return all.length ? { substitutes: all } : {};
+};
 const allowedLead = (result) => `auto-merge allowed for #${result.pr} at ${result.head.slice(0, 7)}${waivedNote(result)}${substituteNote(result)}`;
 function verdictLine(result) {
   if (result.effective) return `${allowedLead(result)}, this check merges nothing: ${result.strategy ?? 'no strategy set'}, ${cleanup(result)}`;
@@ -1026,6 +1043,8 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
   let signoff = null;
   // Whether the review check passed on a judge's verdict at the round cap.
   let waived = false;
+  // Full autonomy's stand-in at the round cap that let the review check pass (review/round-cap-filed.mjs), or null.
+  let filed = null;
   const allowLine = `the team does not allow it (github.autoMerge.allow on ${pr.repo} ${refusing.join(' and ')})`;
   const localLine = `this machine has not opted in (github.autoMerge in ${localFileOf(machine, from)})`;
   let why = { team: allowLine, local: localLine }[reason] ?? null;
@@ -1115,7 +1134,25 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
       // A read taken now, kept for every reader after it: the closing check takes its snapshot after its commit reads,
       // so a link added while they ran is seen, and merge trust then judges that same snapshot.
       const freshTrail = () => (trail = forge.reviewTrail(pr.repo, pr.number, { host: pr.host, paths: trailPaths(prefix) }));
-      if (!from && !outsider && !changes && problem && waiverKind(state, pr.head) === 'round_cap') {
+      // Full autonomy's stand-in at the round cap (review/round-cap-filed.mjs): a follow-up issue recorded for the head
+      // decides the cap in place of a judge's verdict, read again on the forge. It lets the cap's open findings through,
+      // never a body acceptance it did not weigh, nor a finding only the Human may let merge.
+      if (!from && !outsider && !changes && problem && waiverKind(state, pr.head) === 'round_cap' && filedFor(state, pr.head)) {
+        let stand;
+        try {
+          stand = filedStands({ state, head: pr.head, autonomy: resolveFullAutonomy({ project, policies, base: pr.base }), policies, trail: readTrail(), forge, repo: pr.repo, url: view?.url ?? null, pr: pr.number });
+        } catch (error) {
+          return fail(`could not read the review trail of #${pr.number} with gh (${ghError(error)})`);
+        }
+        if (stand.substitute) {
+          try {
+            problem = bodyProblem(state, pr.head, accepts) ?? stepProblems(state).next().value ?? waiverProblems(state, pr.head, accepts).next().value ?? null;
+          } catch (error) {
+            return fail(error.message);
+          }
+          if (problem === null) filed = stand.substitute;
+        } else problem = `${problem}, and the follow-up issue recorded for it cannot stand in for the Human: ${stand.problem}`;
+      } else if (!from && !outsider && !changes && problem && waiverKind(state, pr.head) === 'round_cap') {
         let stand;
         try {
           stand = waivedReview({
@@ -1142,6 +1179,12 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
           owedLines = stand.whys;
           signoff = { flow: unsigned[0] ?? null, signoffClass: signoffClassOf(policy, unsigned) };
         } else problem = noVerdict(problem, stand.why);
+      }
+      // No stand-in recorded at a cap full autonomy may decide: the refusal names the route to it, so a run under
+      // `autopilot`, which reads this line and no merge guard denial, files the findings instead of parking the cap.
+      if (problem && !filed && !waived && !from && !outsider && !changes && waiverKind(state, pr.head) === 'round_cap' && !filedFor(state, pr.head)
+        && fileableAtCap(state, pr.head).ok && resolveFullAutonomy({ project, policies, base: pr.base }).on) {
+        problem = `${problem}; under full autonomy, file the open findings as one follow-up issue, run \`aidrian pr file-findings ${pr.number} --issue <issue> --head ${pr.head}\` as its own command, then merge naming that head`;
       }
       // Product feedback, for every merge this gate judges, on the pull request as it viewed it, with the files the paths
       // check judged, so a rename counts by its two paths (pr-product-feedback.mjs
@@ -1208,7 +1251,7 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
   };
   // Every refusal of the review record, or none once the gate let it stand.
   const recordProblems = () => {
-    if (reviewed === null || waived) return [];
+    if (reviewed === null || waived || filed) return [];
     const state = recordOf();
     if (!state || foreignRecord(state)) return [foreignRecord(state) ?? NO_RECORD];
     const { status, head } = state.outcome ?? {};
@@ -1267,7 +1310,7 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
     effective, reason, why, allow: team.allow, local, strategy: team.strategy, deleteBranch: team.deleteBranch,
     deleteWorktree: team.deleteWorktree, pr: pr.number, head: pr.head, repo: pr.repo, base: pr.base, ...(waived ? { waived } : {}), ...(trust ? { trust } : {}), ...(trust === 'signoff' ? signoff ?? {} : {}),
     // Named only where it changed the decision (merge-trust.mjs substituteStood): never where the Human still signed.
-    ...(effective && unattended() && substitute?.substitute && substituteStood(signoffArgs()) ? { substitutes: [substitute.substitute] } : {}),
+    ...(substitutesOf(effective && filed ? [filed] : [], effective && unattended() && substitute?.substitute && substituteStood(signoffArgs()) ? [substitute.substitute] : [])),
     ...(others ? { others, othersComplete: false } : {}), ...(lifted.length ? { guardedPathsLetThrough: [...new Set(lifted)] } : {}),
   };
   const localErrors = reason === 'local' ? machine.errors.filter((each) => each.startsWith(`${machine.paths.local}:`)) : [];

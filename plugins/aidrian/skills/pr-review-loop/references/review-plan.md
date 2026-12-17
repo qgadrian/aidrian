@@ -210,6 +210,8 @@ Never cite an engine post, a finding's, the review summary, or the product feedb
   head, and with `may` true `dispatch` names its one judge. A session the Human told to merge, and then left, and a run
   under `autopilot`, read § At the cap: a judge's waiver before reporting the stop. When the Human answers the merge
   guard's question by leaving the decision to the session, read § At the cap: the Human leaves it to the session.
+  When the merge guard's denial or the auto-merge gate's refusal names `aidrian pr file-findings`, read § At the cap:
+  full autonomy files the findings first: it asks no one.
 
 ## Out of quota: `blocked_quota`
 
@@ -271,6 +273,24 @@ such an answer, and never change its words or add an option to it.
 - Merge from the session that recorded it: the guard passes over an answer another session recorded.
 - Merge by the pull request's URL, naming the head, as its `next` says:
   `gh pr merge https://<host>/<owner>/<name>/pull/<n> --<strategy> --match-head-commit <sha>`.
+
+## At the cap: full autonomy files the findings
+
+Only when the merge guard's denial at `round_limit`, or the refusal of `aidrian pr auto-merge`, names
+`aidrian pr file-findings`. It does while full autonomy is on
+and every open finding of the head is medium or lower at its peak, none a security finding. Ask the Human nothing.
+Never from a subagent: the `findings-filed` rule refuses it there.
+
+- File what the review left open as one new open follow-up issue in the pull request's own repository, after the
+  review stopped, naming the pull request as `#<n>` or by its URL and listing each open finding's id, such as `R2-1`.
+- Run `aidrian pr file-findings <n> --issue <issue> --head <sha>` as its own command. It checks the bot's pass of the
+  head and the issue on the forge, labels the pull request and the issue `aidrian-substitute`, and posts a comment that
+  names the stand-in. It refuses, and records nothing, when any of that fails: report the stop with its reason.
+- Run no review step on this head after it: a new outcome comes after the entry.
+- Under `autopilot`, merge only through the `pr-auto-merge` skill. Otherwise merge by the pull request's URL, naming the
+  head, as its `next` says: `gh pr merge https://<host>/<owner>/<name>/pull/<n> --<strategy> --match-head-commit <sha>`.
+- A high, critical, or security finding, or a cap with anything else owed, still waits for the Human or a judge's
+  waiver: the denial names no `file-findings` route then.
 
 ## At the cap: a judge's waiver
 

@@ -21,7 +21,7 @@ import { viewForge, viewPrAt } from '../plugins/aidrian/lib/rules/github/merge-r
 const FACADE = [
   'id', 'cwd', 'isTrustedCommenter', 'hosts', 'changeRef', 'changesState', 'changeUrl', 'pullUrl',
   'change', 'mergedChanges', 'openChanges', 'checks', 'repo', 'repository', 'branchHead', 'hasCommit', 'contents', 'tree', 'visibility', 'viewer', 'authToken', 'tokenCanPush', 'tokenReads',
-  'conversationComments', 'comment', 'issue', 'postComment', 'editComment', 'deleteComment', 'reactions',
+  'conversationComments', 'comment', 'issue', 'addLabels', 'postComment', 'editComment', 'deleteComment', 'reactions',
   'pull', 'mergeStatus', 'diff', 'nodeChange', 'changeEdits', 'reviewTrail', 'reviews', 'reviewComments', 'changeEvidence', 'reviewsWithComments', 'reviewThreads',
   'postReview', 'reviewComment', 'deleteReviewComment', 'findingThreads', 'replyToReviewComment', 'resolveThread', 'unresolveThread',
   'commit', 'checkRuns', 'compare', 'compareFiles', 'compareUrl', 'deployments', 'deploymentStatuses', 'uploadImages',
@@ -1338,15 +1338,28 @@ test('reviewComment and comment with the pull request named: each held to that p
 
 test('issue: one issue in the forge-neutral shape, a pull request marked as one, null when GitHub does not find it', () => {
   const { forge, args } = recorded((call) => ({
-    'repos/o/r/issues/9': '{"number":9,"state":"open","title":"Follow-up","body":"From #5","html_url":"https://github.com/o/r/issues/9","created_at":"2026-11-03T14:20:00Z","user":{"login":"x"}}',
+    'repos/o/r/issues/9': '{"number":9,"state":"open","title":"Follow-up","body":"From #5","html_url":"https://github.com/o/r/issues/9","created_at":"2026-11-03T14:20:00Z","user":{"login":"x"},"labels":[{"name":"aidrian-substitute"},{"name":"bug"}]}',
     'repos/o/r/issues/5': '{"number":5,"state":"closed","title":"A pull request","body":null,"html_url":"https://github.com/o/r/pull/5","pull_request":{"url":"u"}}',
   })[call[1]] ?? (() => { throw httpError(404); })());
-  assert.deepEqual(forge.issue('o/r', 9), { number: 9, state: 'open', title: 'Follow-up', body: 'From #5', url: 'https://github.com/o/r/issues/9', change: false, created: '2026-11-03T14:20:00Z' });
-  assert.deepEqual(forge.issue('o/r', '5'), { number: 5, state: 'closed', title: 'A pull request', body: '', url: 'https://github.com/o/r/pull/5', change: true, created: null });
+  assert.deepEqual(forge.issue('o/r', 9), { number: 9, state: 'open', title: 'Follow-up', body: 'From #5', url: 'https://github.com/o/r/issues/9', change: false, created: '2026-11-03T14:20:00Z', labels: ['aidrian-substitute', 'bug'] });
+  assert.deepEqual(forge.issue('o/r', '5'), { number: 5, state: 'closed', title: 'A pull request', body: '', url: 'https://github.com/o/r/pull/5', change: true, created: null, labels: [] });
   assert.equal(forge.issue('o/r', 7), null, 'GitHub finds no such issue');
   assert.deepEqual(args().map((call) => call[1]), ['repos/o/r/issues/9', 'repos/o/r/issues/5', 'repos/o/r/issues/7']);
   for (const bad of ['1/../x', -1, 0, '@2']) assert.throws(() => forge.issue('o/r', bad), /an issue number must be a positive whole number/u, String(bad));
   assert.throws(() => recorded(() => { throw httpError(502); }).forge.issue('o/r', 9), /HTTP 502/u, 'any other failure throws');
+});
+
+test('addLabels: one POST of the labels as a JSON body on the issue route, on the host given; a failure throws', () => {
+  const { calls } = (() => {
+    const made = recorded(() => '[{"name":"aidrian-substitute"}]');
+    made.forge.addLabels('o/r', 7, ['aidrian-substitute'], { host: 'ghe.acme.io' });
+    return made;
+  })();
+  const [{ args, options }] = calls;
+  assert.deepEqual(args, ['api', '--hostname', 'ghe.acme.io', 'repos/o/r/issues/7/labels', '--method', 'POST', '--input', '-']);
+  assert.deepEqual(JSON.parse(options.input), { labels: ['aidrian-substitute'] });
+  assert.throws(() => recorded(() => { throw httpError(403); }).forge.addLabels('o/r', 7, ['x']), /HTTP 403/u);
+  assert.throws(() => recorded().forge.addLabels('o/r', '1/../x', ['x']), /an issue number must be a positive whole number/u);
 });
 
 test('changeEvidence withBody: the item`s kind and its text, so a sign-off can refuse an engine post', () => {

@@ -13,6 +13,7 @@ import { markOnce } from '../plugins/aidrian/lib/closing-words.mjs';
 import { configFromText, loadConfig } from '../plugins/aidrian/lib/config.mjs';
 import { isPolicyPath, projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { classify, evaluateRules } from '../plugins/aidrian/lib/review/plan.mjs';
+import { execReading, parseFindings, recordFindings, stepAcceptedHeld } from '../plugins/aidrian/lib/review/findings.mjs';
 import { emptyState, noteOutcome, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 import { gateVerdicts } from '../plugins/aidrian/lib/transcript.mjs';
 import { logPath } from '../plugins/aidrian/lib/dispatch-log.mjs';
@@ -1784,6 +1785,40 @@ test('reviewProblem lets an attested listing of a table-accepted finding as fixe
   const ruled = record([{ id: 'R1-1', file: 'src/a.js', state: 'fixed' }]);
   ruled.passes['engine:codex-local'].ruled = [{ id: 'R2-1', mint: '00000002', ...repeat }];
   assert.equal(reviewProblem(ruled, head), null, 'a repeat a pass ruled on it ends with it');
+});
+
+// The same fix through the real recording path: the step records the table's acceptance, then `aidrian pr attest`'s
+// parse and record of a findings file that lists the finding as fixed by its id. The listing keeps that id, so the hold ends.
+test('an attested findings file that lists a table-accepted finding as fixed, by its id and file, keeps the id and ends the hold', () => {
+  const head = 'b'.repeat(40);
+  const paths = { tracked: () => true, lines: () => 100 };
+  const raw = { title: 'Cache key collides', file: 'src/a.js', line: 4, body: 'b', severity: 'medium', likelihood: 'contrived', affects: 'users', cost: 'bounded' };
+  const stepped = () => {
+    const state = { ...emptyState(5, 'acme/notes'), rounds: [{ head }], outcome: { status: 'received', head, at: '2026-11-11T00:00:00Z' } };
+    recordFindings(state, 'engine:codex-local', { head, list: [execReading(raw, { round: 1 })] }, { mint: true, paths });
+    assert.deepEqual([state.index['R1-1']?.state, state.index['R1-1']?.accepted_by], ['accepted', 'table'], 'the step records the table\'s acceptance');
+    return state;
+  };
+  const attest = (state, listed) => {
+    const { list } = parseFindings(JSON.stringify(listed), [], { round: 1 });
+    return recordFindings(state, 'agent:code-reviewer', { head, list }, { mint: true, paths });
+  };
+  const HELD = "the disposition table accepted finding R1-1 as a residual on its reviewer's axes, above low severity, so the merge waits for the Human";
+  assert.equal(reviewProblem(stepped(), head), HELD, 'with no listing, the hold stands');
+
+  const fixed = stepped();
+  const recorded = attest(fixed, [{ ...raw, id: 'R1-1', state: 'fixed' }]);
+  assert.deepEqual(recorded.list.map((each) => each.id), ['R1-1'], 'the listing keeps the accepted finding\'s id');
+  assert.equal(fixed.index['R1-1'].state, 'fixed');
+  assert.deepEqual([stepAcceptedHeld(fixed), reviewProblem(fixed, head)], [[], null], 'so nothing holds');
+
+  for (const [other, label] of [[{ file: 'src/b.js' }, 'under another file'], [{ state: 'open' }, 'not fixed']]) {
+    const state = stepped();
+    const again = attest(state, [{ ...raw, id: 'R1-1', state: 'fixed', ...other }]);
+    assert.notEqual(again.list[0].id, 'R1-1', `a listing of its id ${label} takes a new id`);
+    assert.equal(state.index['R1-1'].state, 'accepted', label);
+    assert.equal(reviewProblem(state, head), HELD, `and the hold stands: ${label}`);
+  }
 });
 
 // The closing-word refusal (reason `closes`): a project run's issue session, whose unattended mark names its issue,

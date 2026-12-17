@@ -607,6 +607,8 @@ function closeOmitted(state, plan, { head, complete, range }) {
 //     the step's call that gives ids to findings attest stored without one.
 //   - when it is a ruling, names the finding it repeats by `ruled_id`: a raised finding the record holds by that title
 //     and file (a pass's listing, then a round's entry, never another ruling), else the one its prior ruling named.
+//   - keeps a returned id that `listed` names and the index holds open, or, listed as fixed, one the index holds as accepted
+//     by the table under the same file; any other returned id is read as no id.
 //   - goes into the index under its id (A3): open, accepted, or closed as fixed with `closed_in` from `range(seen, to)`.
 // With `plan` and `complete` (the names of the stages whose every pass has a result for `head`), the open entries the
 // passes left out close as not reported again (closeOmitted). Then every twin of a marked finding takes the mark (tieTwins),
@@ -696,6 +698,11 @@ function recordResult(state, passId, result, { mint = false, securityPass = fals
   const prior = before ? GROUPS.flatMap((key) => listOf(before[key])).filter((each) => isObject(each) && isFindingId(each.id) && free(each.id)) : [];
   const listedIds = new Set(listOf(listed).filter(isFindingId));
   const open = (id) => isObject(index[id]) && index[id].state === 'open' && isMint(index[id].mint);
+  // A listing as fixed may also take the id of an entry the table accepted (TABLE_ACCEPTED), under that entry's own file,
+  // so it ends that acceptance's hold (stepAcceptedHeld). Only `aidrian pr attest` writes that state.
+  const endsAccepted = (id, finding, group) => group === 'list' && finding.state === 'fixed' && isObject(index[id])
+    && index[id].state === 'accepted' && index[id].accepted_by === TABLE_ACCEPTED && isMint(index[id].mint)
+    && typeof index[id].file === 'string' && index[id].file === finding.file;
   const shown = [...listedIds].filter(open).map((id) => index[id]);
   const orphans = where ? [...where].filter(([id, to]) => to === null && !planIds.has(index[id].pass) && open(id)).map(([id]) => index[id]) : [];
   // The raised findings a ruling may name: the record's before this write, which still holds the pass's prior result.
@@ -714,7 +721,8 @@ function recordResult(state, passId, result, { mint = false, securityPass = fals
     const ruling = Boolean(trimmed(finding.already_ruled));
     const unclaimed = (each) => !taken.has(each.id) && placeKey(each) === placeKey(finding);
     const asked = !kept && !ruling && returned !== undefined && returned !== null && returned !== '';
-    const named = asked && isFindingId(returned) && listedIds.has(returned) && open(returned) && !taken.has(returned) ? index[returned] : null;
+    const named = asked && isFindingId(returned) && !taken.has(returned)
+      && ((listedIds.has(returned) && open(returned)) || endsAccepted(returned, finding, group)) ? index[returned] : null;
     const match = kept ?? named
       ?? (ruling ? null : shown.find(unclaimed))
       ?? prior.find((each) => unclaimed(each) && Boolean(trimmed(each.already_ruled)) === ruling)

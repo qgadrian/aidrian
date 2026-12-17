@@ -12,8 +12,8 @@ import test from 'node:test';
 import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
 import { BOT_WAIT, runFileFindings, waitRoute } from '../plugins/aidrian/lib/review/round-cap-filed.mjs';
 import { readLocalState } from '../plugins/aidrian/lib/review/state.mjs';
-import { HEAD, repo, trailOf } from './merge-trust-fixture.mjs';
-import { attendedGate as gate, capped, guard, guardForge, ISSUE, NAMED, optIn, ROUTE, team, URL } from './round-cap-filed-fixture.mjs';
+import { card, CHECKS, HEAD, repo, TEAM, trailOf } from './merge-trust-fixture.mjs';
+import { attendedGate as gate, BOT, capped, COMMENT, ENTRY, guard, guardForge, ISSUE, NAMED, OPEN, optIn, ROUTE, team, URL } from './round-cap-filed-fixture.mjs';
 
 // A low fix_now finding a residual line of the body accepted, and a body that names it, or one that no longer does.
 const ACCEPTED = { id: 'R1-5', title: 'Export button label is not translated', file: 'src/b.js', line: 3, severity: 'low', likelihood: 'routine', affects: 'operators', cost: 'bounded', disposition: 'fix_now', state: 'accepted', accepted_by: 'residual', pass: 'agent:ux' };
@@ -70,4 +70,60 @@ test('the wait for the review bot is one stable phrase, which the autopilot and 
   const filing = plan.slice(plan.indexOf('## At the cap: full autonomy files the findings'));
   assert.ok(filing.includes(BOT_WAIT), 'the review loop names the wait');
   assert.match(filing, /`aidrian pr await-review <n>`, then ask the gate again/u);
+  // The review loop's own cap dispatcher, the `round_limit` stop, sends the wait to that section before any judge's waiver.
+  const stop = plan.slice(plan.indexOf('- `round_limit`:'), plan.indexOf('## Out of quota'));
+  const routed = stop.indexOf(BOT_WAIT);
+  assert.ok(routed !== -1, 'the round_limit dispatcher matches the wait');
+  assert.ok(stop.slice(routed).startsWith(`${BOT_WAIT}\`, read § At the cap: full autonomy files the findings first`), 'it sends the wait to the filing section');
+  assert.ok(routed < stop.indexOf('read § At the cap: a judge\'s waiver'), 'the review loop handles the wait before the judge\'s waiver');
+  assert.ok(routed < stop.indexOf('a judge\'s waiver'), 'no judge\'s waiver is named before the wait');
+});
+
+// The default branch's config with its residuals section renamed: a line under the old heading no longer accepts.
+const RENAMED = JSON.stringify(team({ github: { ...CHECKS, autoMerge: TEAM, reviewer: BOT, pullRequest: { residuals: { section: 'Known gaps', fields: ['Why'] } } } }));
+const UNDER_NEW = NAMING.replace('## Accepted residuals', '## Known gaps');
+
+test('the gate judges a body acceptance under the residuals section of the policies the review trail gives, as the writer and the merge guard do', (t) => {
+  const r = repo(t, team());
+  const on = optIn(r, true);
+  const pull = (body) => ({ pull: () => ({ head: { sha: HEAD }, body }) });
+  // Read first, the base keeps the old section; the trail, read after, gives the renamed one.
+  r.record(acceptedCap);
+  const old = gate(t, on, { text: r.text, trail: trailOf(RENAMED, { body: NAMING }), over: pull(NAMING) });
+  assert.equal(old.code, 1, old.result.why);
+  assert.ok(!old.result.why.includes(ROUTE), `no route to a filing the writer refuses: ${old.result.why}`);
+  assert.ok(!(guard(r, NAMED, guardForge(trailOf(RENAMED, { body: NAMING }))) ?? '').includes(ROUTE));
+  assert.ok(gate(t, on, { text: r.text, trail: trailOf(RENAMED, { body: UNDER_NEW }), over: pull(UNDER_NEW) }).result.why.includes(ROUTE), 'the route under the trail\'s section');
+  // A filing recorded: it stands only while the body names the acceptance under the trail's section.
+  r.record((state) => {
+    acceptedCap(state);
+    state.substitutes = [ENTRY];
+  });
+  const comments = [card(), COMMENT];
+  const held = gate(t, on, { text: r.text, trail: trailOf(RENAMED, { body: NAMING, comments }), over: pull(NAMING) });
+  assert.deepEqual([held.code, held.result.substitutes], [1, undefined], held.result.why);
+  assert.match(held.result.why, /cannot stand in for the Human: the body at head abcdef1 no longer names finding R1-5/u);
+  const stands = gate(t, on, { text: r.text, trail: trailOf(RENAMED, { body: UNDER_NEW, comments }), over: pull(UNDER_NEW) });
+  assert.doesNotMatch(stands.result.why ?? '', /cannot stand in for the Human/u, 'the filing stands under the trail\'s section');
+});
+
+test('only a pending review bot pass names the wait: a bot unset, or one whose review of the head did not pass, names neither route', (t) => {
+  const r = repo(t, team());
+  const on = optIn(r, true);
+  r.record(capped(OPEN));
+  const unset = JSON.stringify(team({ github: { ...CHECKS, autoMerge: TEAM, reviewer: null } }));
+  for (const [name, trail, waits] of [
+    ['pending: no review or card of the head yet', trailOf(r.text, { comments: [] }), true],
+    ['unset', trailOf(unset, { comments: [] }), false],
+    ['failed: its card finished with a finding unresolved', trailOf(r.text, { comments: [card(HEAD, { unresolved: true })] }), false],
+    ['failed: it reviewed the head without approving', trailOf(r.text, { comments: [], reviews: [{ login: BOT, bot: true, commit: HEAD, state: 'COMMENTED' }] }), false],
+  ]) {
+    const refused = gate(t, on, { text: r.text, trail });
+    assert.equal(refused.code, 1, `${name}: ${refused.result.why}`);
+    const denied = guard(r, NAMED, guardForge(trail)) ?? '';
+    for (const [where, line] of [['the gate', refused.result.why], ['the merge guard', denied]]) {
+      assert.ok(!line.includes(ROUTE), `${name}, ${where}: ${line}`);
+      assert.equal(line.includes(`${BOT_WAIT} abcdef1`), waits, `${name}, ${where}: ${line}`);
+    }
+  }
 });

@@ -61,8 +61,9 @@
 //      its label, and the stand-in's comment, still as the writer posted it, read again on the forge. A comment read
 //      that fails refuses it, and the judge's verdict below is tried. The line and --json `substitutes` name it. With no
 //      such issue recorded, or one whose issue or comment no longer stands, a cap the stand-in may decide names the
-//      command in its refusal while full autonomy is on, once the bot passed the head, and waiting for the bot before
-//      (round-cap-filed.mjs BOT_WAIT); neither while an acceptance on record is held against the body at the head.
+//      command in its refusal while full autonomy is on, once the bot passed the head, and waiting for the bot while its
+//      pass is pending (round-cap-filed.mjs BOT_WAIT), never for a bot unset or a review of the head that did not pass;
+//      neither while an acceptance on record is held against the body at the head, read under the trail's policies.
 //      A `none_needed` outcome on exactly that head counts only by pr-auto-merge-docs.mjs noneNeededProblems: its plan
 //      reasons are exactly "only files that cannot change behaviour", at depth `none`; `github.autoMerge.unreviewedPaths` is a non-empty
 //      list with no error on both the default branch and the base, and names every changed file on each, as the whole path
@@ -137,7 +138,7 @@ import { owed } from './review/state.mjs';
 import { capCauses, waiverKind } from './review/waiver.mjs';
 import { runOf, waivedReview } from './review/waiver-stand.mjs';
 import { resolveFullAutonomy } from './full-autonomy.mjs';
-import { fileableAtCap, filedFor, filedStands, standInProblem, waitRoute } from './review/round-cap-filed.mjs';
+import { fileableAtCap, filedFor, filedStands, standInProblem, waitRoute, waits } from './review/round-cap-filed.mjs';
 import { heldElsewhere, markProjects, recordFor, scoped } from './rules/github/merge-review.mjs';
 
 // The hold of `session`, or null when a Human attends it: its unattended mark, a pending or unreadable one included, or
@@ -681,9 +682,9 @@ export function outsidersOn(forge, { repo, host, number }, reviewer) {
   return entries.filter((entry) => !isTrustedCommenter(entry) && !isBot(entry?.user?.login)).map((entry) => entry.user?.login ?? 'a deleted account');
 }
 
-// settled.mjs bodyAccepts over the body of the pull request `pr` ({ repo, host, number, head }), read through the forge at
-// exactly its head. Throws, naming the read, when gh fails, the head moved, or gh gives no body.
-function bodyAt(forge, { repo, host, number, head }, section) {
+// The body of the pull request `pr` ({ repo, host, number, head }), read through the forge at exactly its head, for
+// settled.mjs bodyAccepts. Throws, naming the read, when gh fails, the head moved, or gh gives no body.
+function bodyAt(forge, { repo, host, number, head }) {
   let pull;
   try {
     pull = forge.pull(repo, number, { host });
@@ -692,7 +693,7 @@ function bodyAt(forge, { repo, host, number, head }, section) {
   }
   if (pull?.head?.sha !== head) throw new Error(`the head of #${number} moved from ${head.slice(0, 7)} to ${String(pull?.head?.sha ?? 'none').slice(0, 7)} while the gate read its body`);
   if (pull.body !== null && typeof pull.body !== 'string') throw new Error(`gh returned no body for #${number}`);
-  return bodyAccepts(pull.body ?? '', section);
+  return pull.body ?? '';
 }
 
 // Who requested changes, as a string, or null: the review decision, then anyone's latest review.
@@ -1067,9 +1068,10 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
   // Why the review record refuses, null when it does not and undefined until it is judged, and each owed sign-off's sentence.
   let reviewed;
   let owedLines = null;
-  // What settled.mjs bodyAccepts says over the body at the head, once a check read it; each outsider, and each other issue
-  // the merge would close, once read.
+  // What settled.mjs bodyAccepts says over the body at the head, under the policy read first, once a check read it; the
+  // body, read once for every policy it is judged under; each outsider, and each other issue the merge would close, once read.
   let accepted = null;
+  let body = null;
   let outsiders = [];
   let closings = [];
   // This machine's review record of the pull request, why it refuses, given the two reads that may take, the head's tree
@@ -1117,8 +1119,17 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
       // The body at the head, read once and only for a waiver above low the head's review re-weighed, or a fix_now finding
       // a residual line accepted: the gate holds only the waivers it still lists, and passes only what the body still names.
       const accepts = (entry, raised) => {
-        accepted ??= bodyAt(forge, pr, policy.github.pullRequest?.residuals?.section);
+        accepted ??= bodyAccepts(body ??= bodyAt(forge, pr), policy.github.pullRequest?.residuals?.section);
         return accepted(entry, raised);
+      };
+      // The same body under the residuals section of `policies`, the stand-in's: the writer and the merge guard judge a
+      // filing under the trail's policies, so the gate never judges it under the policy it read before them.
+      const acceptsUnder = (policies) => {
+        let matches = null;
+        return (entry, raised) => {
+          matches ??= bodyAccepts(body ??= bodyAt(forge, pr), policies.policy.github.pullRequest?.residuals?.section);
+          return matches(entry, raised);
+        };
       };
       let problem;
       try {
@@ -1161,7 +1172,7 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
         }
         try {
           const fresh = trailPolicies(read, pr, prefix ?? '') ?? branchPolicies(forge, pr, prefix ?? '');
-          return { trail: read, policies: fresh, autonomy: resolveFullAutonomy({ project, policies: fresh, base: pr.base }) };
+          return { trail: read, policies: fresh, autonomy: resolveFullAutonomy({ project, policies: fresh, base: pr.base }), accepts: acceptsUnder(fresh) };
         } catch (error) {
           return { error: error.message };
         }
@@ -1174,7 +1185,7 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
         const at = standInReads();
         if (at.error) return fail(at.error);
         try {
-          stand = filedStands({ state, head: pr.head, base: pr.base, autonomy: at.autonomy, policies: at.policies, trail: at.trail, forge, repo: pr.repo, url: view?.url ?? null, pr: pr.number, host: pr.host, prefix, accepts });
+          stand = filedStands({ state, head: pr.head, base: pr.base, autonomy: at.autonomy, policies: at.policies, trail: at.trail, forge, repo: pr.repo, url: view?.url ?? null, pr: pr.number, host: pr.host, prefix, accepts: at.accepts });
         } catch (error) {
           return fail(error.message);
         }
@@ -1218,7 +1229,8 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
       // (`refile`): the refusal names the route to a new one, so a run under `autopilot`, which reads this line and no
       // merge guard denial, files the findings instead of parking the cap. Only once what the writer checks before filing
       // holds (standInProblem, under the trail's policies, and no acceptance held against the body at the head,
-      // acceptanceProblem): before the review bot passed the head, it names waiting for the bot (BOT_WAIT), and a filing
+      // acceptanceProblem, both under those policies): while the review bot's pass of the head is pending, it names waiting
+      // for the bot (BOT_WAIT), never for a bot unset or a review of the head that did not pass, and a filing
       // the merge would refuse, as on a sign-off the Human owes or a residual line the body no longer holds, is never named.
       // While full autonomy is off, it reads nothing.
       if (problem && !filed && !waived && !from && !outsider && !changes && waiverKind(state, pr.head) === 'round_cap' && (refile || !filedFor(state, pr.head))
@@ -1229,14 +1241,14 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
         let held;
         try {
           blocked = standInProblem({ state, head: pr.head, base: pr.base, autonomy: at.autonomy, policies: at.policies, trail: at.trail, forge, repo: pr.repo, host: pr.host, pr: pr.number, prefix });
-          held = !blocked || blocked.bot ? acceptanceProblem(state, pr.head, accepts) : null;
+          held = !blocked || waits(blocked) ? acceptanceProblem(state, pr.head, at.accepts) : null;
         } catch (error) {
           return fail(error.message);
         }
         // The writer refuses a filing an acceptance on record holds, so `held` names no route.
         if (held) blocked = { problem: held };
         if (!blocked) problem = `${problem}; under full autonomy, file the open findings as one ${refile ? 'new ' : ''}follow-up issue, run \`aidrian pr file-findings ${pr.number} --issue <issue> --head ${pr.head}\` as its own command, then merge naming that head`;
-        else if (blocked.bot) problem = `${problem};${waitRoute({ head: pr.head, why: blocked.bot })}`;
+        else if (waits(blocked)) problem = `${problem};${waitRoute({ head: pr.head, why: blocked.bot.why })}`;
       }
       // Product feedback, for every merge this gate judges, on the pull request as it viewed it, with the files the paths
       // check judged, so a rename counts by its two paths (pr-product-feedback.mjs

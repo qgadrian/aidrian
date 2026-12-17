@@ -206,12 +206,14 @@ Never cite an engine post, a finding's, the review summary, or the product feedb
   the Human that question with AskUserQuestion, the options word for word, the "Approve" one first: it is the one
   question at the cap. On "Approve", run `raise` exactly as printed, as one plain command: it allows one more round,
   and the next cap asks again. On the other option, stop.
-  A `raise` printed with no `question` is the Human's command: report it, never run it. `waiver` says whether the unattended waiver may run on the
+  A `raise` printed with no `question` is the Human's command: report it, never run it.
+  When the merge guard's denial or the auto-merge gate's refusal names `aidrian pr file-findings`, or says
+  `wait for the review bot's pass of head`, read § At the cap: full autonomy files the findings first, before any
+  judge's waiver: it asks no one, and on the wait it waits for the bot and asks the gate again.
+  `waiver` says whether the unattended waiver may run on the
   head, and with `may` true `dispatch` names its one judge. A session the Human told to merge, and then left, and a run
   under `autopilot`, read § At the cap: a judge's waiver before reporting the stop. When the Human answers the merge
   guard's question by leaving the decision to the session, read § At the cap: the Human leaves it to the session.
-  When the merge guard's denial or the auto-merge gate's refusal names `aidrian pr file-findings`, read § At the cap:
-  full autonomy files the findings first: it asks no one.
 
 ## Out of quota: `blocked_quota`
 
@@ -277,12 +279,14 @@ such an answer, and never change its words or add an option to it.
 ## At the cap: full autonomy files the findings
 
 Only when the merge guard's denial at `round_limit`, or the refusal of `aidrian pr auto-merge`, names
-`aidrian pr file-findings`. It does while full autonomy is on, the review bot passed the head, the Human owes no
-sign-off on it, and every open finding of the head is medium or lower at its peak, none a security finding, with no
-filing recorded or one whose issue or comment no longer stands. Ask the Human nothing. When it says
+`aidrian pr file-findings`, or says `wait for the review bot's pass of head`. It names the command while full
+autonomy is on, the review bot passed the head, the Human owes no sign-off on it, and every open finding of the head
+is medium or lower at its peak, none a security finding, with no filing recorded or one whose issue or comment no
+longer stands. Ask the Human nothing. When it says
 `wait for the review bot's pass of head` instead, file nothing yet, and neither park the merge nor take a judge's
 waiver: run `aidrian pr await-review <n>`, then ask the gate again. Only a wait that ends without the bot's pass of the
-head goes on to § At the cap: a judge's waiver.
+head goes on to § At the cap: a judge's waiver, as does a refusal with neither phrase, such as one for a review bot
+that is not set or whose review of the head did not pass: no wait brings that pass.
 A run under `autopilot` asks at `round_limit` with `aidrian pr auto-merge <n> --check`, before a judge's waiver,
 while the pull request is still a draft.
 Never from a subagent: the `findings-filed` rule refuses it there.

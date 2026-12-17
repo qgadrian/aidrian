@@ -883,7 +883,8 @@ the issue and its label; and the comment the entry names, by the gh user, read b
 page of comments does not hold it, still exactly as the writer posted it, so an edit that drops a finding id or the
 statement that they were filed voids it. A comment read that fails refuses the entry, never as a stale filing, and the
 gate then tries a judge's verdict as the merge guard does. No acceptance on record holds the merge either, read against
-the body at the head: a low finding a residual line of the body accepted passes only while the body still names it. A
+the body at the head under the residuals section of the policies the review trail gives: a low finding a residual line
+of the body accepted passes only while the body still names it. A
 new head voids it: the review runs there. The gate's line says `with round-cap-filed in place of the Human's answer at the round cap`, and `--json`
 gives it in `substitutes`. A project run's merge on it writes a `substituted` row to the run's ledger, under its
 lock, as a waived merge writes its `waived` row ([Unattended waiver](#unattended-waiver)); a row the merge guard cannot
@@ -897,10 +898,15 @@ A run under `autopilot` asks the gate with `--check` at the cap before any judge
 review loop as a sign-off does, so the draft goes through the ready step and the `pr-auto-merge` skill.
 With none recorded at a cap the floor may decide, the gate's refusal under full autonomy names the route, file the
 issue and run `aidrian pr file-findings`, and so does the merge guard's denial while this machine's local file turns
-full autonomy on, each only once the review bot passed the head: before, it says `wait for the review bot's pass of
-head <sha>`, a phrase the `autopilot` and `pr-review-loop` skills match to run `aidrian pr await-review <n>` and ask
-the gate again, never parking the merge or taking a judge's waiver while that pass is pending. On a sign-off the Human
-owes, a retargeted base, or an acceptance the body at the head no longer holds, it names no route, since the command
+full autonomy on, each only once the review bot passed the head: while that pass is pending, with no review or
+finished status card of the bot's on the head, it says `wait for the review bot's pass of head <sha>`, a phrase the
+`autopilot` and `pr-review-loop` skills match at the cap, before any judge's waiver, to run
+`aidrian pr await-review <n>` and ask the gate again, never parking the merge or taking a judge's waiver while that
+pass is pending. With no review bot set on either branch, or a review of the head that did not pass, such as one that
+requested changes or a status card that finished with a finding unresolved, or one the read cannot tell, it names
+neither, since no wait brings that pass, and the judge's waiver has its turn. On a sign-off the Human owes, a
+retargeted base, or an acceptance the body at the head no longer holds, judged under the residuals section of the
+policies the review trail gives, as the writer and the merge guard judge it, it names no route, since the command
 would refuse. With full autonomy off, an entry stands for nothing, no refusal names the route, and the cap waits for
 the Human as before: the gate then makes none of the stand-in's reads, so a review trail it cannot read leaves the
 plain capped refusal, and a recorded entry leaves the judge's waiver its turn.

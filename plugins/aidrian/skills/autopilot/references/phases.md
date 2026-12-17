@@ -102,7 +102,8 @@ The loop ends at the first of these:
   pass is pending. Only a wait that ends without the bot's pass of the head goes on to the judge's waiver below, with
   its status in the report. When the line names `aidrian pr file-findings`, full autonomy may file what the review left open: follow the loop's `references/review-plan.md` § At the cap: full autonomy files
   the findings, and ask no one. A filing that command records for the current head ends the loop as a sign-off does
-  for step 1 below. When the line names no such route, or the command refuses, follow that file's § At the cap: a
+  for step 1 below. When the line names no such route, as for a review bot not set or whose review of the head did
+  not pass, which no wait clears, or the command refuses, follow that file's § At the cap: a
   judge's waiver: read `waiver` in the step's JSON, and only when `may` is true run its one judge and record the
   verdict with `aidrian pr extend --judge`. A `land` ends the loop as a sign-off does for step 1 below, and
   `aidrian pr auto-merge` takes it for that head alone; any later push needs a new review. `may` false or a `stop`:

@@ -862,7 +862,8 @@ A project run's session writes a `substituted` row to the run's ledger once ever
 waived merge takes its budget; a row it cannot write refuses the merge. With no entry, or one whose issue or comment no
 longer stands, and `autonomy.full` on in this machine's local file, the denial at a cap whose findings qualify names the
 route once the review bot passed the head: file the issue, run `aidrian pr file-findings <PR> --issue <issue> --head <sha>`,
-and merge naming that head. Before the bot's pass it says `wait for the review bot's pass of head <sha>`, and on a
+and merge naming that head. While the bot's pass is pending it says `wait for the review bot's pass of head <sha>`;
+with no bot set, or a review of the head that did not pass, it says neither, since no wait brings that pass; and on a
 sign-off the Human owes, a retargeted base, or an acceptance the body the review trail gives no longer holds, it names
 no route, since the command would refuse.
 

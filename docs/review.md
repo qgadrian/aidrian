@@ -1356,10 +1356,13 @@ Auto-merge stays as strict as at the round cap, and every hold on a residual abo
 record holds a finding above `low` the table accepted, as its listing or as a repeat ruled on it or carried, not ended,
 `aidrian pr auto-merge` refuses and the merge waits for the Human, as it would for that finding open at the cap, and no
 judge's waiver at the round cap stands ([config.md](config.md#when-it-is-on)). A `low` one lets it through.
-A pass that lists the finding as `fixed`, by its id, the id its ruling names, or an alias of either, ends that hold.
-Only `aidrian pr attest` writes that state, so it takes a pass a reviewer attested, and the listing keeps that id only
-under the finding's own file ([finding ids](#finding-ids)). A listing of the same title under another id, with no id,
-or under another file, takes a new id and ends nothing.
+A pass of exactly the head being judged that lists the finding as `fixed`, by its id, the id its ruling names, or an
+alias of either, ends that hold. Only `aidrian pr attest` writes that state, so it takes a pass a reviewer attested, and
+the listing keeps that id only under the finding's own file, on the record's current head, the last round's, at or after
+the head that last held the finding accepted ([finding ids](#finding-ids)). A listing of the same title under another id,
+with no id, under another file, or on another head, such as an older pass recorded late, takes a new id and ends
+nothing, and a pass of an older head ends no hold either. The same pass recording that listing again keeps the id, and
+the finding stays fixed.
 
 ### Small gaps
 
@@ -2161,9 +2164,10 @@ A pass's list still holds each of its findings in full; a re-recorded list and a
   `priorFindings` carry the entries listed to it, each with its id; every other finding they show, such as one of its
   own last list that closed or was handed to another pass, carries no id.
 - *A returned id.* An `id` a finding returns counts only when it is exactly `R<digits>-<digits>`, names an entry that
-  same pass's input listed, and that entry is still open. A finding listed as `fixed` may also return the id of an entry
-  the disposition table accepted, when that entry names the same file: it closes as fixed and ends that acceptance's
-  hold. Any other value is read as no id, kept off the record, and,
+  same pass's input listed, and that entry is still open. A finding listed as `fixed` on the record's current head may also return the id of an entry
+  the disposition table accepted, when that entry names the same file and was last held accepted on that head or an
+  ancestor of it: it closes as fixed and ends that acceptance's hold. The same pass's listing of it recorded again keeps
+  that id, and the entry stays fixed. Any other value is read as no id, kept off the record, and,
   when it reads like an id, as ` r1-2` or `R1-2x`, named in the pass's `dropped` notes by the finding's own id, never by the value.
   A label of the reviewer's own, such as `missing-qualifier`, gets no note. The finding is kept either way.
   An exec reviewer's `id` that is not a string at all, as `7`, breaks its schema.

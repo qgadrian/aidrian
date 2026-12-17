@@ -188,7 +188,7 @@ export function judgeProblem({ project, config, state, entry }) {
 export function capProblem(state, head) {
   if (heldWaiver(state)) return 'an accepted residual waived a finding above low severity, and only the Human lets that merge';
   if (bodyAcceptedHeld(state)) return 'a residual line of the body accepted a fix_now finding above low severity or marked security, and only the Human lets that merge';
-  const [held] = stepAcceptedHeld(state);
+  const [held] = stepAcceptedHeld(state, head);
   if (held?.accepted_by === LATE_ACCEPTED) return 'the late-round rule accepted a low finding marked security, and only the Human lets that merge';
   if (held) return 'the disposition table accepted a finding above low severity on its reviewer\'s axes, and only the Human lets that merge';
   return capCauses(state, head).next().value ?? null;

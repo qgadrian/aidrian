@@ -383,8 +383,10 @@ export const waiverTitle = (each) => trimmed(each?.already_ruled ?? each?.title)
 const listingIds = (finding) => [finding?.id, ...listOf(finding?.aliases)].filter(isFindingId);
 // The findings the passes list as fixed: their ids and aliases, and the title and file of each with a title, for a
 // waiver written before ids. Only `aidrian pr attest` writes that state: the step strips it from an exec reviewer's output.
-export function fixedListings(state) {
-  const fixed = Object.values(isObject(state?.passes) ? state.passes : {}).flatMap((result) => listOf(result?.list))
+// With `head`, only the passes of exactly that head count.
+export function fixedListings(state, { head } = {}) {
+  const fixed = Object.values(isObject(state?.passes) ? state.passes : {})
+    .filter((result) => head === undefined || (isObject(result) && result.head === head)).flatMap((result) => listOf(result?.list))
     .filter((finding) => isObject(finding) && finding.state === 'fixed');
   return { ids: new Set(fixed.flatMap(listingIds)), places: new Set(fixed.filter((finding) => trimmed(finding.title)).map(placeKey)) };
 }
@@ -398,11 +400,13 @@ export const listedFixed = (fixed, each) => (isFindingId(each.ruled_id)
 // settled at, a word the table does not know counting as above; and a late low the late-round rule accepted
 // (LATE_ACCEPTED) that is marked security, by its reviewer, a security pass, or a twin since (recordFindings, tieTwins).
 // Each as a pass's listing, or a repeat a pass ruled on one or carries the ruling of. An ended entry aside, and a table
-// one any pass lists as fixed by an id it holds or names, never by its title: only `aidrian pr attest` writes that state.
-// The review passes on them, and `aidrian pr auto-merge` and a judge's waiver at the round cap wait for the Human while one stands.
-export function stepAcceptedHeld(state) {
+// one that a pass of exactly `head`, the head being judged, lists as fixed by an id it holds or names, never by its title:
+// only `aidrian pr attest` writes that state. With no full `head`, no listing ends one, and a pass of an older head,
+// recorded late, ends none. The review passes on them, and `aidrian pr auto-merge` and a judge's waiver at the round cap
+// wait for the Human while one stands.
+export function stepAcceptedHeld(state, head = null) {
   const seen = new Set();
-  const fixed = fixedListings(state);
+  const fixed = FULL_SHA.test(String(head ?? '')) ? fixedListings(state, { head }) : { ids: new Set(), places: new Set() };
   const above = (word) => word !== undefined && word !== null && severityOf(word) !== 'low';
   const fixedById = (finding) => [finding.ruled_id, ...listingIds(finding)].filter(isFindingId).some((id) => listedFixed(fixed, { ruled_id: id }));
   return Object.values(isObject(state?.passes) ? state.passes : {}).filter(isObject)
@@ -607,8 +611,9 @@ function closeOmitted(state, plan, { head, complete, range }) {
 //     the step's call that gives ids to findings attest stored without one.
 //   - when it is a ruling, names the finding it repeats by `ruled_id`: a raised finding the record holds by that title
 //     and file (a pass's listing, then a round's entry, never another ruling), else the one its prior ruling named.
-//   - keeps a returned id that `listed` names and the index holds open, or, listed as fixed, one the index holds as accepted
-//     by the table under the same file; any other returned id is read as no id.
+//   - keeps a returned id that `listed` names and the index holds open, or, listed as fixed on the record's current head,
+//     one the index holds as accepted by the table under the same file since a head at or before it, or as fixed by this
+//     same pass's earlier listing; any other returned id is read as no id.
 //   - goes into the index under its id (A3): open, accepted, or closed as fixed with `closed_in` from `range(seen, to)`.
 // With `plan` and `complete` (the names of the stages whose every pass has a result for `head`), the open entries the
 // passes left out close as not reported again (closeOmitted). Then every twin of a marked finding takes the mark (tieTwins),
@@ -699,9 +704,18 @@ function recordResult(state, passId, result, { mint = false, securityPass = fals
   const listedIds = new Set(listOf(listed).filter(isFindingId));
   const open = (id) => isObject(index[id]) && index[id].state === 'open' && isMint(index[id].mint);
   // A listing as fixed may also take the id of an entry the table accepted (TABLE_ACCEPTED), under that entry's own file,
-  // so it ends that acceptance's hold (stepAcceptedHeld). Only `aidrian pr attest` writes that state.
-  const endsAccepted = (id, finding, group) => group === 'list' && finding.state === 'fixed' && isObject(index[id])
-    && index[id].state === 'accepted' && index[id].accepted_by === TABLE_ACCEPTED && isMint(index[id].mint)
+  // so it ends that acceptance's hold (stepAcceptedHeld). Only `aidrian pr attest` writes that state. Only on the record's
+  // current head, the last round's, at or after the head that last held it accepted (`seen`): the same head, or one
+  // `range` reads it as an ancestor of. So does the same pass's fixed listing of it recorded again, which keeps the id
+  // its first recording closed, and the entry stays closed (enter).
+  const current = FULL_SHA.test(String(result.head ?? '')) && result.head === listOf(state.rounds).at(-1)?.head;
+  const after = (seen) => seen === result.head || (typeof range === 'function' && FULL_SHA.test(String(seen ?? '')) && range(seen, result.head)?.from === seen);
+  const fixedBefore = new Set(listOf(before?.list).filter((each) => isObject(each) && each.state === 'fixed').map((each) => each.id));
+  const accepted = (entry) => entry.state === 'accepted' && entry.accepted_by === TABLE_ACCEPTED;
+  const tableIds = new Set(recordedFindings(state).filter((each) => each.accepted_by === TABLE_ACCEPTED).flatMap(listingIds));
+  const refixed = (id, entry) => entry.state === 'fixed' && entry.pass === passId && fixedBefore.has(id) && tableIds.has(id);
+  const endsAccepted = (id, finding, group) => group === 'list' && finding.state === 'fixed' && current && isObject(index[id])
+    && (accepted(index[id]) || refixed(id, index[id])) && isMint(index[id].mint) && after(index[id].seen)
     && typeof index[id].file === 'string' && index[id].file === finding.file;
   const shown = [...listedIds].filter(open).map((id) => index[id]);
   const orphans = where ? [...where].filter(([id, to]) => to === null && !planIds.has(index[id].pass) && open(id)).map(([id]) => index[id]) : [];

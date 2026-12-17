@@ -1781,6 +1781,10 @@ test('reviewProblem lets an attested listing of a table-accepted finding as fixe
   assert.equal(reviewProblem(record([{ id: 'R1-9', file: 'src/a.js', state: 'fixed' }, { file: 'src/a.js', state: 'fixed' }]), head), HELD, 'a listing of another id, or of none, ends nothing');
   assert.equal(reviewProblem(record([{ id: 'R1-9', title: 'Cache key collides', file: 'src/a.js', state: 'fixed' }, { title: 'Cache key collides', file: 'src/a.js', state: 'fixed' }]), head), HELD, 'nor does one of its title under another id, or none');
   assert.equal(reviewProblem(record([{ id: 'R1-1', file: 'src/a.js', state: 'open' }]), head), HELD, 'nor one of its id that is not fixed');
+  const stale = record(null);
+  stale.passes['agent:code-reviewer'] = { head: 'a'.repeat(40), list: [{ id: 'R1-1', file: 'src/a.js', state: 'fixed' }] };
+  assert.equal(reviewProblem(stale, head), HELD, 'nor one a pass of another head lists, such as an older pass recorded late');
+  assert.equal(stepAcceptedHeld(record([{ id: 'R1-1', file: 'src/a.js', state: 'fixed' }])).length, 1, 'and with no head to judge, nothing ends');
   const repeat = { title: 'Collision on the cache key', file: 'src/a.js', line: 5, severity: 'medium', already_ruled: 'Cache key collides', from: 'prior', settled_severity: 'medium', accepted_by: 'table', ruled_id: 'R1-1' };
   const ruled = record([{ id: 'R1-1', file: 'src/a.js', state: 'fixed' }]);
   ruled.passes['engine:codex-local'].ruled = [{ id: 'R2-1', mint: '00000002', ...repeat }];
@@ -1799,9 +1803,9 @@ test('an attested findings file that lists a table-accepted finding as fixed, by
     assert.deepEqual([state.index['R1-1']?.state, state.index['R1-1']?.accepted_by], ['accepted', 'table'], 'the step records the table\'s acceptance');
     return state;
   };
-  const attest = (state, listed) => {
+  const attest = (state, listed, at = head) => {
     const { list } = parseFindings(JSON.stringify(listed), [], { round: 1 });
-    return recordFindings(state, 'agent:code-reviewer', { head, list }, { mint: true, paths });
+    return recordFindings(state, 'agent:code-reviewer', { head: at, list }, { mint: true, paths });
   };
   const HELD = "the disposition table accepted finding R1-1 as a residual on its reviewer's axes, above low severity, so the merge waits for the Human";
   assert.equal(reviewProblem(stepped(), head), HELD, 'with no listing, the hold stands');
@@ -1810,7 +1814,18 @@ test('an attested findings file that lists a table-accepted finding as fixed, by
   const recorded = attest(fixed, [{ ...raw, id: 'R1-1', state: 'fixed' }]);
   assert.deepEqual(recorded.list.map((each) => each.id), ['R1-1'], 'the listing keeps the accepted finding\'s id');
   assert.equal(fixed.index['R1-1'].state, 'fixed');
-  assert.deepEqual([stepAcceptedHeld(fixed), reviewProblem(fixed, head)], [[], null], 'so nothing holds');
+  assert.deepEqual([stepAcceptedHeld(fixed, head), reviewProblem(fixed, head)], [[], null], 'so nothing holds');
+  // The same findings file recorded again keeps the id the first recording closed, and the entry stays fixed.
+  const twice = attest(fixed, [{ ...raw, id: 'R1-1', state: 'fixed' }]);
+  assert.deepEqual([twice.list.map((each) => each.id), fixed.index['R1-1'].state], [['R1-1'], 'fixed'], 'a second recording keeps the closed id');
+  assert.deepEqual([stepAcceptedHeld(fixed, head), reviewProblem(fixed, head)], [[], null], 'so the hold stays ended');
+
+  // An attest of an older head, recorded after the review of this one, ends nothing: the acceptance stands on this head.
+  const late = stepped();
+  const older = attest(late, [{ ...raw, id: 'R1-1', state: 'fixed' }], 'a'.repeat(40));
+  assert.notEqual(older.list[0].id, 'R1-1', 'a listing on another head than the record\'s takes a new id');
+  assert.equal(late.index['R1-1'].state, 'accepted', 'the acceptance stays');
+  assert.deepEqual([stepAcceptedHeld(late, head).length, reviewProblem(late, head)], [1, HELD], 'and the hold stands');
 
   for (const [other, label] of [[{ file: 'src/b.js' }, 'under another file'], [{ state: 'open' }, 'not fixed']]) {
     const state = stepped();

@@ -699,14 +699,15 @@ function requestedChanges({ reviewDecision, latestReviews }) {
 // as stepProblems says.
 export function reviewProblem(state, head, unreviewed = {}, { accepts = null } = {}) {
   if (!state) return NO_RECORD;
-  return owedProblem(state) ?? outcomeProblems(state, head, unreviewed).next().value ?? bodyProblem(state, head, accepts) ?? stepProblems(state).next().value ?? waiverProblems(state, head, accepts).next().value ?? null;
+  return owedProblem(state) ?? outcomeProblems(state, head, unreviewed).next().value ?? bodyProblem(state, head, accepts) ?? stepProblems(state, head).next().value ?? waiverProblems(state, head, accepts).next().value ?? null;
 }
 
-// Why each finding the review step accepted waits for the Human (findings.mjs stepAcceptedHeld): one above low the
-// disposition table accepted on its reviewer's own axes, as for a finding above low still open at the round cap, and a
+// Why each finding the review step accepted waits for the Human at `head` (findings.mjs stepAcceptedHeld): one above
+// low the disposition table accepted on its reviewer's own axes, until a pass of `head` lists it as fixed, as for a
+// finding above low still open at the round cap, and a
 // late low marked security, which the late-round rule lets the review pass on, never the merge.
-function* stepProblems(state) {
-  for (const each of stepAcceptedHeld(state)) {
+function* stepProblems(state, head) {
+  for (const each of stepAcceptedHeld(state, head)) {
     const id = [each.ruled_id, each.id].find(isFindingId);
     const finding = id ? `finding ${id}` : 'a finding with no id';
     yield each.accepted_by === LATE_ACCEPTED
@@ -1118,7 +1119,7 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
           // A waiver lets the cap's open findings through, never a body acceptance it did not weigh (bodyProblem), nor a
           // finding the step accepted that only the Human may let merge (stepProblems).
           try {
-            problem = bodyProblem(state, pr.head, accepts) ?? stepProblems(state).next().value ?? null;
+            problem = bodyProblem(state, pr.head, accepts) ?? stepProblems(state, pr.head).next().value ?? null;
           } catch (error) {
             return fail(error.message);
           }
@@ -1217,7 +1218,7 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
       ...(reviewed && !liftable ? [reviewed] : []), owedProblem(state) ?? [],
       ...(liftable ? [...capCauses(state, pr.head)].map((cause) => noVerdict(outcome[0], cause)) : outcome),
       // A body no check read cannot say which findings it still names: one that rests on that is left out.
-      ...bodyProblems(state, pr.head, accepted ?? (() => true)), ...stepProblems(state), ...waiverProblems(state, pr.head, accepted ?? (() => false)),
+      ...bodyProblems(state, pr.head, accepted ?? (() => true)), ...stepProblems(state, pr.head), ...waiverProblems(state, pr.head, accepted ?? (() => false)),
     ].flat();
   };
   const others = effective ? null : otherRefusals([why, ...(reason === 'review' ? [reviewed] : [])], [

@@ -1544,7 +1544,8 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   subcommand held in a variable, as in `git $ACTION ...`; a git or gh word built by an expansion, such as
   ANSI-C quoting (`$'...'`) or a command substitution inside the subcommand (#340); and `HOME` or `XDG_CONFIG_HOME`
   moved on the line, which points git at another user config.
-- With or without gates, the same two may not run `aidrian handoff continue` or `aidrian handoff route` with any
+- With or without gates, the same two may not run `aidrian handoff continue`, `aidrian handoff route`, or
+  `aidrian handoff end` with any
   variable the command line sets, exports, or unsets, anywhere in the command: by a prefix assignment, `env`, or
   `export`, or by `env -u`, `env -i`, `sudo`, or `unset`. The gate needs none. The reason names the ones that move its
   store, session, agent, host command, or the policy it reads: `XDG_STATE_HOME`, `HOME`, `PATH`, the variables that move
@@ -1552,8 +1553,12 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   names or tells itself by. The gate also holds its store to the base branch's under the host's own environment
   ([handoff.md](handoff.md#the-background-route)).
 - With or without gates, a subagent may not run `aidrian handoff continue`, the [handoff gate](handoff.md#the-gate),
-  which arms a continuation of the main session: its shell carries the main session's id, so the command cannot tell it
-  from the main session. It reads the command wherever it runs in the line, as the [decision answer rule](#bash-rules) does,
+  which arms a continuation of the main session, nor `aidrian handoff end`, which
+  [ends the main session](handoff.md#ending-the-last-hop) once its turn ends: its shell carries the main session's id,
+  so the command cannot tell it from the main session. The rest of this item reads `end` as it reads `continue`.
+  Read as aidrian, the action is the word `aidrian handoff` parses as one, past `--prior` and `--route` and their
+  values, so `aidrian handoff check --prior end new.md` runs `check` and passes, here and in the variable item above.
+  It reads the command wherever it runs in the line, as the [decision answer rule](#bash-rules) does,
   and refuses a command word built from a variable or a substitution, as in `$AIDRIAN handoff continue x.md`,
   when its later plain words read `handoff`, then `continue`. A shell that runs a script it cannot read, as in
   `bash run.sh handoff continue x.md`, is refused on those two whole words; a word that joins them with a hyphen, a dot,

@@ -24,12 +24,15 @@
 // `owner ID` names the background session that owns the work of the background session `ID` now, following each later
 // handoff in the project's continuation store (lib/handoff-continue.mjs ownerLines), so a say line that a later handoff
 // made stale still leads to the live session. It writes nothing.
+// `end` asks the last background hop of a chain, whose work ended with no successor, to end itself once its turn ends
+// (lib/handoff-continue.mjs endOwnSession).
 
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
+import { HANDOFF_OPTIONS } from './command-args.mjs';
 import { commandConfig } from './config.mjs';
 import { projectStore } from './handoff-continue.mjs';
 import { readFrom, stampChecked, verifyKept } from './handoff-markers.mjs';
@@ -53,10 +56,10 @@ const flat = (text) => text.replace(/\s+/g, ' ');
 
 export const commands = {
   handoff: {
-    usage: '(check | snapshot) BRIEF [--prior BRIEF] | continue BRIEF [--route ROUTE] | route [--route ROUTE] | verify COPY SHA256 | owner ID',
-    about: 'snapshot the brief a refresh supersedes, check the new brief holds the sections a resume needs, carries its identifiers, and wraps its lines, then arm its continuation; route prints the continue route this host runs, and writes nothing; verify holds the copy a background continuation reads to the sha256 its first message names; owner names the background session that owns the work of a handoff chain now',
+    usage: '(check | snapshot) BRIEF [--prior BRIEF] | continue BRIEF [--route ROUTE] | route [--route ROUTE] | verify COPY SHA256 | owner ID | end',
+    about: 'snapshot the brief a refresh supersedes, check the new brief holds the sections a resume needs, carries its identifiers, and wraps its lines, then arm its continuation; route prints the continue route this host runs, and writes nothing; verify holds the copy a background continuation reads to the sha256 its first message names; owner names the background session that owns the work of a handoff chain now; end asks the last background hop of a chain, its work done, to end itself once this turn ends',
     async run(args) {
-      const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { prior: { type: 'string' }, route: { type: 'string' } } });
+      const { values, positionals } = parseArgs({ args, allowPositionals: true, options: HANDOFF_OPTIONS });
       const [action, brief, ...extra] = positionals;
       const usage = () => problem(usageLines('handoff', commands.handoff.usage, 'usage: ').join('\n'));
       if (action === 'verify') {
@@ -80,6 +83,12 @@ export const commands = {
         const { detectHost } = await import('./hosts/index.mjs');
         const { ownerLines } = await import('./handoff-continue.mjs');
         return printed(ownerLines(projectStore(project, config), detectHost(), brief));
+      }
+      if (action === 'end') {
+        // positionals: end, and nothing else.
+        if (brief !== undefined || values.prior !== undefined || values.route !== undefined) return usage();
+        const { endOwnSession } = await import('./handoff-continue.mjs');
+        return printed(endOwnSession());
       }
       if (action === 'route') {
         if (brief !== undefined || values.prior !== undefined) return usage();

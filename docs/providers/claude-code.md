@@ -1134,7 +1134,8 @@ folder and a trivial prompt:
   session's process shows as `claude bg-spare` under `claude bg-pty-host`, so it never passes the check.
 
 A background session the gate started ends itself with `replaceTerminal.endOwn` (`stopOwnBackground` in
-`lib/hosts/claude-code-background.mjs`) once its own handoff started the next one, whether or not a terminal follows it,
+`lib/hosts/claude-code-background.mjs`) once its own handoff started the next one, or once `aidrian handoff end` asked
+it to as the last hop ([handoff.md](../handoff.md#ending-the-last-hop)), whether or not a terminal follows it,
 and whether or not the Human typed into it since: the Stop hook asks that `CLAUDE_CODE_SESSION_ATTENDED` is not `1`
 and that the session's unattended mark or its chain floor of the background route holds it. Its request holds 24
 hours, so a turn that waited on a question still ends it. Claude Code runs no Stop hook for a turn the Human
@@ -1145,6 +1146,14 @@ transcript under `CLAUDE_CONFIG_DIR`, or a `HOME` that is not the account's, `ow
 agent gate hook never lifts the session's mark either, so the mark still holds it, and a request its handoff turn left,
 as by an interrupt, ends it at the end of a later turn the Human typed, within 24 hours. That residual is accepted: no
 gate is added for it.
+The last hop's request ends the session only when that transcript shows its main session ran `aidrian handoff end`,
+by the plugin's own absolute path ([Ending the last hop](../handoff.md#ending-the-last-hop)):
+the adapter's `shellRuns` reads a `Bash` `tool_use` of an assistant entry with `isSidechain: false`, and its
+`tool_result` in a user entry with `isSidechain: false`, whose `timestamp` dates the run. A subagent's calls are kept in
+its own transcript under `subagents/`, or marked `isSidechain: true`, so they never count, and the Stop hook itself runs
+for the main session alone: a subagent's stop runs SubagentStop. With the transcript under `CLAUDE_CONFIG_DIR`, or a
+`HOME` that is not the account's, `trustedTranscript` finds none, so `aidrian handoff end` says the session stays
+instead of noting a request the Stop hook could not honor.
 It reads `claude agents --json` and runs `claude stop <id>` only when exactly
 one background row has that `id`, or a `sessionId` that starts with it, and its `sessionId` is the session's own.
 It never signals a process: the supervisor owns the background session's process.
@@ -1197,6 +1206,14 @@ sessions the supervisor keeps, while `--all` adds the completed ones it no longe
 - `idle` needs `status: "idle"` with `state` either `done` or `blocked`. A row with no `status`, or in any other
   state, is never idle. On 2.1.331, a background session whose turn ended while a task it started still ran was listed
   with `state: "working"` and `status: "idle"`. It is still at work, so it is not idle. `waiting` is `state: "blocked"`.
+- `finished` is `state` `done`, `stopped`, or `failed`, whatever its `status`: a session that runs no more turn, which
+  [`aidrian sessions prune`](../handoff.md#pruning-finished-sessions) lists with `stopLine`, `claude stop <short id>`,
+  for a person to run. The adapter declares no `stop`: no harness command stops a held session this way.
+- `typed` reads the session's whole transcript, the one `continuedIn` reads under the config folder, for an entry
+  [`humanPrompt`](#prompts-the-human-typed) counts, a prompt a person typed after the start (`typedInto` in
+  `lib/hosts/claude-code.mjs`), so prune never lists such a session. A transcript it cannot find or read, an empty one,
+  and one with a row that is no JSON object, as a damaged row or a last row cut short is, answer null, since the row it
+  cannot read may be that prompt, and prune leaves the session out.
 - `name`, `cwd`, and `startedAt` pass on as listed, and `backgroundList` cleans them: a `name` or `cwd` that holds a
   hidden character reads as null, and a `startedAt` that is not the listing's number of milliseconds, as every live
   row gave it, reads as null.

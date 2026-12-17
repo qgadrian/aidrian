@@ -2,7 +2,7 @@
 // for the GitHub MCP server a plugin installs.
 // docs/providers/adding-a-host.md lists the fields; docs/providers/claude-code.md says what was checked on this host.
 
-import { lstatSync, realpathSync } from 'node:fs';
+import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir, userInfo } from 'node:os';
 import path from 'node:path';
 
@@ -13,7 +13,7 @@ import { mergePermission } from './claude-code-merge.mjs';
 import { pushPermission } from './claude-code-push.mjs';
 import { attended, END_SIGNAL, hasClient, hostProcess, isWrappedHost, PROGRAM } from './claude-code-terminal.mjs';
 import modelPrices from './claude-code-prices.mjs';
-import { continuedIn, transcriptRoot } from './claude-code-continuation.mjs';
+import { continuedIn, transcriptFile, transcriptRoot } from './claude-code-continuation.mjs';
 import { transcriptLimit } from './claude-code-limit.mjs';
 import { resumeRefusal } from './claude-code-resume.mjs';
 import { accessProblem, cloneProblem, confineDomains, confineReads, forgetEnvFiles, limitContinueProblem, localBindingRisk, loopbackReach, nestedProtected, PLACEHOLDERS, PROTECTED_PATHS, sessionEnvFile, sessionNote, writeEnvFile } from './claude-code-sandbox.mjs';
@@ -115,9 +115,55 @@ const humanPrompt = (entry) => entry !== null && typeof entry === 'object' && en
   entry.isMeta !== true && entry.isCompactSummary !== true && entry.entrypoint === 'cli' && entry.origin?.kind === 'human' &&
   entry.turnOrigin === 'human' && Number.isInteger(entry.turnPosition?.promptIndex) && entry.turnPosition.promptIndex >= 2;
 
+// Whether a person typed a prompt into the background session `session` after its start, as its whole transcript shows
+// (humanPrompt): true or false, or null when it cannot show it: a transcript it cannot find or read, one that holds no
+// row, or one with a row that is no JSON object, as a damaged row or a last row cut short is, which may be the prompt.
+// The transcript is the one continuedIn reads, in the project folder of `cwd`, the folder the session started in, else
+// the only one of its name, under the config folder `env` names. For `aidrian sessions prune`, which lists no session a
+// person typed into, whether or not a tool call after the prompt let the agent gate hook record it.
+function typedInto({ session, cwd, env, home }) {
+  const file = transcriptFile({ session, cwd, env, home });
+  if (!file) return null;
+  let rows;
+  try {
+    rows = readFileSync(file, 'utf8').split('\n').filter((line) => line.trim() !== '').map((line) => JSON.parse(line));
+  } catch {
+    return null;
+  }
+  if (!rows.length || rows.some((row) => row === null || typeof row !== 'object' || Array.isArray(row))) return null;
+  return rows.some(humanPrompt);
+}
+
 // When a transcript entry was written, in epoch milliseconds, from its `timestamp`; NaN when it carries none it can read
 // (lib/terminal-replace.mjs typedSince).
 const entryTime = (entry) => (typeof entry?.timestamp === 'string' ? Date.parse(entry.timestamp) : Number.NaN);
+
+// The shell commands the main session ran, from `entries` of its own transcript, in order: [{ command, ok, output, at }]
+// for each Bash call of an assistant entry with `isSidechain: false` whose result a user entry with `isSidechain: false`
+// holds, `ok` that result is no error, `output` its text, and `at` the result entry's time (entryTime). A subagent's call
+// is marked `isSidechain: true` or kept in its own transcript, so it is never one (lib/terminal-replace.mjs ranLastHop).
+function shellRuns(entries) {
+  const calls = new Map();
+  const runs = [];
+  const main = (entry, type) => entry !== null && typeof entry === 'object' && entry.type === type && entry.isSidechain === false && Array.isArray(entry.message?.content);
+  for (const entry of entries) {
+    if (main(entry, 'assistant')) {
+      for (const block of entry.message.content) {
+        if (block?.type === 'tool_use' && block.name === 'Bash' && typeof block.id === 'string' && typeof block.input?.command === 'string') calls.set(block.id, block.input.command);
+      }
+    }
+    if (!main(entry, 'user')) continue;
+    for (const block of entry.message.content) {
+      const command = block?.type === 'tool_result' ? calls.get(block.tool_use_id) : undefined;
+      if (command === undefined) continue;
+      calls.delete(block.tool_use_id);
+      const output = typeof block.content === 'string' ? block.content
+        : Array.isArray(block.content) ? block.content.map((each) => (typeof each?.text === 'string' ? each.text : '')).join('\n') : '';
+      runs.push({ command, ok: block.is_error !== true, output, at: entryTime(entry) });
+    }
+  }
+  return runs;
+}
 
 // The commands the Human ran in the session's own prompt with `!`, oldest first, from the transcript's `text`:
 // [{ command, at, line, stdout }], `line` the entry's line in the file and `stdout` what the run printed there. Claude
@@ -310,7 +356,12 @@ export default {
   humanPrompt,
   humanShellRuns,
   entryTime,
+  shellRuns,
   ownTranscript,
+  // The session's own transcript as `ownTranscript` vouches for it, found as continuedIn finds it, under the config
+  // folder `env` names: none under a CLAUDE_CONFIG_DIR, or a HOME that is not the account's (hosts/index.mjs
+  // trustedTranscript). `home` is a test's account home.
+  trustedTranscript: ({ session, cwd, env, home }) => ownTranscript(transcriptFile({ session, cwd, env, home }), { session, home }),
   // The account home's, and the folder continuedIn reads, from the environment alone, as the command reads it
   // (claude-code-continuation.mjs transcriptRoot): a host whose HOME is not the account's home reads there.
   transcriptFolders: (home, env = process.env) => [...new Set([path.join(home, '.claude', 'projects'), transcriptRoot(env, home), transcriptRoot(env)])],
@@ -475,10 +526,12 @@ export default {
     },
     // The background sessions the supervisor holds (hosts/claude-code-background.mjs): `list` and `held` each read the
     // plain `claude agents --json` once, which keeps a session whose turn ended until `claude stop` releases it (read on
-    // 2.1.331); `stopLine` is the project start's. docs/providers/claude-code.md#background-sessions.
+    // 2.1.331); `stopLine` is the project start's, and `typed` reads the session's transcript for a prompt a person
+    // typed (typedInto), for `aidrian sessions prune`. docs/providers/claude-code.md#background-sessions.
     backgroundSessions: {
       list: ({ env, run }) => listBackground({ env, run }),
       held: ({ sessions, env, run }) => heldSessions({ sessions, env, run }),
+      typed: ({ session, cwd, env, home }) => typedInto({ session, cwd, env, home }),
       stopLine,
     },
     // How `aidrian project start` starts the session of one issue (lib/project-run-gate.mjs): Claude Code is `confined`,

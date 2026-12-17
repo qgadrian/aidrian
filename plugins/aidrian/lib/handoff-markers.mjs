@@ -12,7 +12,8 @@
 //                              `readAsked` reads it: it never decides whether the record holds
 // A project run's start (lib/project-run-gate.mjs) starts a session from no brief: its floor's `brief` is null, and its
 // start record has `sha256` and `brief` null and `project`, { run, issue, attempt }, in their place.
-//   claim-<session>.json       { at, kept }       a gate run's claim on starting a session for it (claimStart)
+//   claim-<session>.json       { at, kept, starting }   a gate run's claim on starting a session for it (claimStart),
+//                              written before the host starts anything and removed once the start record is there
 //   continued-<sha256>.md      the bytes of a brief that passed, as the background session it started reads them
 //   ending-<session>.json      { shell, id, next, host_pid | own, at }   a session that ends itself once its turn ends,
 //                              so the terminal of the shell `shell` opens the background session `id`, whose full id is
@@ -20,6 +21,8 @@
 //                              whose `shell` is null when no terminal follows it: it then only stops, once `id` started
 //   follow-<session>.json      { shell, at }   a background session the terminal of the shell `shell` follows, written
 //                              when the session before it ended itself (lib/terminal-replace.mjs)
+//   stopping-<session>.json    { at }   the last hop's helper is about to stop the session (noteStopping), so no gate
+//                              of that session starts a session meanwhile (lib/session-start-gate.mjs)
 //   worktree-<session>.<hash>.json  { session, worktree, at }   a task worktree `aidrian worktree new` made in that
 //                              session (lib/worktree.mjs), one file each, named by the first 12 hex digits of the
 //                              sha256 of its path; a session no Human attends writes it as its own (lib/unattended-write.mjs)
@@ -34,7 +37,7 @@
 // No function throws on a missing folder; a read returns null for anything it cannot use.
 
 import { createHash, randomBytes } from 'node:crypto';
-import { closeSync, constants, fstatSync, lstatSync, mkdirSync, opendirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, fstatSync, linkSync, lstatSync, mkdirSync, opendirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { CONTINUE_ROUTES } from './config-schema.mjs';
@@ -69,8 +72,8 @@ export const OWN_ENDING_WINDOW = STARTED_AGE;
 // How long a record that a terminal follows a background session holds: a hop's session rarely runs longer.
 export const FOLLOW_AGE = 12 * 60 * 60 * 1000;
 // How long each kind of file lives: a read past it ignores the file, and the sweep deletes it.
-const AGES = { armed: DAY, ready: DAY, checked: DAY, tasks: DAY, taken: DAY, started: STARTED_AGE, claim: DAY, from: 30 * DAY, gone: 30 * DAY, continued: 30 * DAY, ending: OWN_ENDING_WINDOW, follow: FOLLOW_AGE, worktree: 30 * DAY };
-const KIND = /^(armed|ready|checked|tasks|taken|started|claim|from|gone|continued|ending|follow|worktree)-/u;
+const AGES = { armed: DAY, ready: DAY, checked: DAY, tasks: DAY, taken: DAY, started: STARTED_AGE, claim: DAY, from: 30 * DAY, gone: 30 * DAY, continued: 30 * DAY, ending: OWN_ENDING_WINDOW, stopping: DAY, follow: FOLLOW_AGE, worktree: 30 * DAY };
+const KIND = /^(armed|ready|checked|tasks|taken|started|claim|from|gone|continued|ending|stopping|follow|worktree)-/u;
 // The highest chain a floor may hold. A floor is never read against session.handoff.maxChain: a floor above the limit of
 // the config that reads it is stricter, never void, so a lower maxChain in a worktree cannot drop it.
 export const CHAIN_CEILING = 10_000;
@@ -85,7 +88,7 @@ const MODE = /^[A-Za-z]{1,32}$/u;
 // The names of the files the store writes, and of its temporary files: the sweep deletes nothing else.
 const SESSION_PART = String.raw`[\w-]{1,128}`;
 const BRIEF_PART = String.raw`\d{4}-\d{2}-\d{2}-[A-Za-z0-9][A-Za-z0-9._-]{0,99}\.md`;
-const STORE_FILE = new RegExp(String.raw`^(?:(?:(?:armed|ready|tasks|started|claim|from|gone|ending|follow)-${SESSION_PART}|checked-${BRIEF_PART}|(?:taken-${SESSION_PART}\.\d+|worktree-${SESSION_PART})\.[0-9a-f]{12})\.json|continued-[0-9a-f]{64}\.md)$`, 'u');
+const STORE_FILE = new RegExp(String.raw`^(?:(?:(?:armed|ready|tasks|started|claim|from|gone|ending|stopping|follow)-${SESSION_PART}|checked-${BRIEF_PART}|(?:taken-${SESSION_PART}\.\d+|worktree-${SESSION_PART})\.[0-9a-f]{12})\.json|continued-[0-9a-f]{64}\.md)$`, 'u');
 // The names of the files whose forgery would arm or deliver a continuation, or grant a session a worktree to write:
 // lib/handoff-guard.mjs refuses a subagent's write of one in any folder it cannot place.
 export const ARMING_FILE = new RegExp(String.raw`^(?:(?:(?:armed|ready|gone|started|claim)-${SESSION_PART}|checked-${BRIEF_PART}|(?:taken-${SESSION_PART}\.\d+|worktree-${SESSION_PART})\.[0-9a-f]{12})\.json|continued-[0-9a-f]{64}\.md)$`, 'u');
@@ -210,7 +213,8 @@ function sameFolder(real, dir) {
 }
 
 // Whether `t` is a time no later than `now` and at most `window` before it.
-export const fresh = (t, now, window) => Number.isFinite(t) && now - t >= 0 && now - t <= window;
+// Whether the time `t` is within `window` before `now`, and at most `skew` after it, for a clock that moved meanwhile.
+export const fresh = (t, now, window, skew = 0) => Number.isFinite(t) && t - now <= skew && now - t <= window;
 const whole = (value, min, max) => Number.isInteger(value) && value >= min && value <= max;
 // A process id the plugin may name: never 0 or 1, and within the range a pid takes.
 export const isPid = (value) => Number.isInteger(value) && value > 1 && value < 2 ** 31;
@@ -278,19 +282,20 @@ const readMarker = (store, name, ask) => lookMarker(store, name, ask).value;
 
 // readMarker's answer as { value, unread }, where `unread` tells, of a null `value`, a file that may hold a marker from
 // none: true when the store is refused, the name is no marker's, or a file is there and gives none; false when no file
-// is there, or its time or `value[field]` is older than `window`, as the sweep removes such a one.
-function lookMarker(store, name, { now, field, window = AGES[KIND.exec(name)?.[1]] ?? DAY, shape }) {
+// is there, or its time or `value[field]` is older than `window`, as the sweep removes such a one. `skew` is how far
+// after `now` a time may be and still count, as fresh reads it.
+function lookMarker(store, name, { now, field, window = AGES[KIND.exec(name)?.[1]] ?? DAY, shape, skew = 0 }) {
   const none = (unread) => ({ value: null, unread });
   if (store.refused || !name) return none(true);
   const file = path.join(store.dir, name);
   const read = readOwnFile(file, { cap: MARKER_CAP, uid: store.uid });
   if (!read) return none(!absent(file));
   const changed = Math.floor(read.stat.mtimeMs);
-  if (!fresh(changed, now, window)) return none(!(now - changed > window));
+  if (!fresh(changed, now, window, skew)) return none(!(now - changed > window));
   try {
     const value = JSON.parse(read.text);
     if (!shape(value, store.maxChain)) return none(true);
-    return fresh(value[field], now, window) ? { value, unread: false } : none(!(now - value[field] > window));
+    return fresh(value[field], now, window, skew) ? { value, unread: false } : none(!(now - value[field] > window));
   } catch {
     return none(true);
   }
@@ -663,10 +668,12 @@ export function claimStart(store, session, { now = Date.now() } = {}) {
 
 // Whether the claim of `session` holds now, without taking it: 'kept', 'running', or 'unknown', as claimStart's `busy`,
 // or null when no claim holds. A gate asks it before work a refused start would leave behind, such as a worktree.
-export function claimBusy(store, session, { now = Date.now() } = {}) {
+// `unread: true`, for a check before a stop, reads a claim whose content it cannot read or check as 'unknown' until
+// CLAIM_AGE, as a start that may be under way, and as none after it, never as kept.
+export function claimBusy(store, session, { now = Date.now(), unread = false } = {}) {
   const name = sessionFile('claim', session);
   if (store.refused || !name) return 'unknown';
-  return claimHeld(store, path.join(store.dir, name), now);
+  return claimHeld(store, path.join(store.dir, name), now, unread);
 }
 
 // Whether the claim file `file` still holds: 'kept', 'running', 'unknown' for one that is no regular file of this user,
@@ -674,7 +681,7 @@ export function claimBusy(store, session, { now = Date.now() } = {}) {
 // a kept one after that, so a claim no read can check fails closed for a day: a file of MARKER_CAP bytes or more, text
 // that is no JSON, and a value that is not a plain object whose `kept` is a boolean, and whose `starting`, when there,
 // is one too, such as `null` or a list.
-function claimHeld(store, file, now) {
+function claimHeld(store, file, now, unread = false) {
   let stat;
   try {
     stat = lstatSync(file);
@@ -689,6 +696,7 @@ function claimHeld(store, file, now) {
   } catch {
     value = undefined;
   }
+  if (!isClaim(value) && unread) return age <= CLAIM_AGE ? 'unknown' : null;
   if (!isClaim(value)) value = age > CLAIM_WRITE ? { kept: true } : {};
   if (value.kept !== true) return age <= CLAIM_AGE ? 'running' : null;
   if (value.starting === true && age <= CLAIM_AGE) return 'running';
@@ -716,9 +724,15 @@ export function dropClaim(store, session) {
 
 const idOrNull = (value) => value === null || (typeof value === 'string' && SESSION_ID.test(value));
 // A request names exactly one way to end: the host process of an attended session, with the shell that started it, or
-// the id of a background session, with the shell whose terminal follows it or null.
+// the id of a background session, with the shell whose terminal follows it or null. `last: true` marks the request of
+// the last hop of a chain (noteLastEnding), which names its own id twice, no shell, no next session, and the random
+// `token` the command printed, which no other request carries.
+export const END_TOKEN = /^[0-9a-f]{32}$/u;
 const isEnding = (value) => isObject(value) && typeof value.id === 'string' && SESSION_ID.test(value.id)
   && idOrNull(value.next) && Number.isFinite(value.at)
+  && (value.last === undefined
+    ? value.token === undefined
+    : value.last === true && value.own === value.id && value.shell === null && value.next === null && typeof value.token === 'string' && END_TOKEN.test(value.token))
   && (isPid(value.host_pid)
     ? value.own === undefined && isPid(value.shell)
     : value.host_pid === undefined && typeof value.own === 'string' && SESSION_ID.test(value.own) && (value.shell === null || isPid(value.shell)));
@@ -732,22 +746,142 @@ export function noteEnding(store, session, { hostPid, own, shell, id, next = nul
   return isEnding(value) ? writeMarker(store, sessionFile('ending', session), value) : null;
 }
 
-// Takes the request of `session` to end itself and deletes it, so it acts once: { shell, id, next, at } with `hostPid` or
-// `own`, or null. One that names a host process holds ENDING_WINDOW, one that names the session's own id
-// OWN_ENDING_WINDOW. `at` is when the gate noted it, so the Stop hook can tell a later turn's stop
-// (lib/terminal-replace.mjs endAfterTurn). Never throws on a missing or refused store.
-export function takeEnding(store, session, { now = Date.now() } = {}) {
+// Records that `session`, the last hop of a chain, ends itself once its turn ends (`aidrian handoff end`), only when no
+// request of its own is there. The file is made by a link, which fails when one is, so a gate's request noted before it
+// always stands, and a gate's noted after it replaces it, since noteEnding renames over it. It never removes a request,
+// even one that lapsed (OWN_ENDING_WINDOW): a successor's gate may be writing a fresh one at that moment, and the
+// removal would erase it. A request there is left for the Stop hook, which takes whatever stands (takeEnding), and for
+// the sweep. The request carries a random token, which the command prints, so the Stop hook can tell its own output
+// from another program's line (lib/terminal-replace.mjs ranLastHop). Returns { token } when it noted one, also when its
+// own request from a run before stands, with that request's token, 'held' when any other file is there, or null when
+// the store is refused or the disk refuses the write.
+export function noteLastEnding(store, session, { now = Date.now() } = {}) {
   const name = sessionFile('ending', session);
-  const value = readMarker(store, name, { now, field: 'at', window: ENDING_WINDOW, shape: isEnding })
-    ?? readMarker(store, name, { now, field: 'at', window: OWN_ENDING_WINDOW, shape: (each) => isEnding(each) && each.host_pid === undefined });
+  const value = { shell: null, id: session, next: null, own: session, last: true, token: randomBytes(16).toString('hex'), at: now };
+  if (store.refused || !name || !isEnding(value)) return null;
+  const file = path.join(store.dir, name);
+  const temporary = path.join(store.dir, `.${name}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`);
   try {
-    remove(store, name);
-  } catch {
-    // Left for the sweep; a read past its window finds nothing.
+    mkdirSync(store.dir, { recursive: true, mode: 0o700 });
+    writeFileSync(temporary, `${JSON.stringify(value)}\n`, { flag: 'wx', mode: 0o600 });
+    linkSync(temporary, file);
+    return { token: value.token };
+  } catch (error) {
+    if (error.code !== 'EEXIST') return null;
+  } finally {
+    rmSync(temporary, { force: true });
   }
-  if (!value) return null;
-  const way = value.host_pid === undefined ? { own: value.own } : { hostPid: value.host_pid };
-  return { shell: value.shell, id: value.id, next: value.next, ...way, at: value.at };
+  // Read only: this command's own request, from a run before, stands as it is, with its token.
+  const there = lookMarker(store, name, { now, field: 'at', window: OWN_ENDING_WINDOW, shape: isEnding }).value;
+  return there?.last === true ? { token: there.token } : 'held';
+}
+
+// How far after the clock a request's file time or `at` may be and still count: the gate that wrote it may have read
+// its clock a moment later than the reader, or on a clock a little ahead.
+export const ENDING_SKEW = 5 * 1000;
+
+// Takes the request of `session` to end itself and deletes it, so it acts once: { shell, id, next, at } with `hostPid` or
+// `own`, and `last` and `token` for the last hop's (noteLastEnding), or null. One that names a host process holds ENDING_WINDOW, one
+// that names the session's own id OWN_ENDING_WINDOW. `at` is when the gate noted it, so the Stop hook can tell a later
+// turn's stop (lib/terminal-replace.mjs endAfterTurn). Never throws on a missing or refused store.
+// It claims the file first, by a rename to a name of its own, and reads and deletes only what it claimed: a request a
+// gate writes after the claim lands under the request's name, which the claim left empty, and stays for the next stop,
+// and one written before it is the one claimed and acted on as the gate's. So no reader ever deletes a request it did
+// not read. It reads the clock, `clock()`, only after the claim, so a request written the moment before it is never
+// dated after that time, and it lets a time up to ENDING_SKEW after it count, for a clock a little ahead.
+// It deletes a claimed file only when it acts on it, or when it lapsed. It puts back under the request's name, by a
+// link that never replaces a request written there since, one `keep(request)` says is not its own to act on, and one
+// that gives no request for any other reason, as a time further ahead than ENDING_SKEW, so a request it cannot read is
+// never lost; then it calls `held()` and returns null. A claim that fails for any reason but a missing file calls
+// `held()` too, since a request may stand there. `claimed` runs between the claim and the read, for a test to write there,
+// and `link` is the link that puts a claim back, for a test to fail.
+export function takeEnding(store, session, { clock = Date.now, keep = () => false, held = () => {}, claimed = () => {}, link = linkSync } = {}) {
+  const name = sessionFile('ending', session);
+  if (store.refused || !name) return null;
+  const claim = `.${name}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
+  try {
+    renameSync(path.join(store.dir, name), path.join(store.dir, claim));
+  } catch (error) {
+    // None there: nothing to act on. A claim the disk refuses may hide a request, which it cannot tell from none.
+    if (error?.code !== 'ENOENT') held();
+    return null;
+  }
+  claimed();
+  const now = clock();
+  const host = lookMarker(store, claim, { now, field: 'at', window: ENDING_WINDOW, shape: isEnding, skew: ENDING_SKEW });
+  const own = host.value ? host : lookMarker(store, claim, { now, field: 'at', window: OWN_ENDING_WINDOW, shape: (each) => isEnding(each) && each.host_pid === undefined, skew: ENDING_SKEW });
+  const value = own.value;
+  const request = value && {
+    shell: value.shell, id: value.id, next: value.next, ...(value.host_pid === undefined ? { own: value.own } : { hostPid: value.host_pid }),
+    ...(value.last === true ? { last: true, token: value.token } : {}), at: value.at,
+  };
+  // A request that lapsed goes; one it acts on goes once it read it.
+  const lapsed = !value && !(host.unread && own.unread);
+  if (lapsed || (request && keep(request) !== true)) {
+    try {
+      remove(store, claim);
+    } catch {
+      // Left for the sweep, which removes a temporary file after a day.
+    }
+    return request;
+  }
+  putBack(store, claim, name, link);
+  held();
+  return null;
+}
+
+// Moves the claimed file `claim` back to the request's name `name`, by a link that fails when a request was written
+// there since, which then stands, and removes the claim. A link that fails for any other reason, as a full disk, leaves
+// the claim under its own name, the one copy of that request, for the sweep after a day. Never throws.
+function putBack(store, claim, name, link) {
+  try {
+    link(path.join(store.dir, claim), path.join(store.dir, name));
+  } catch (error) {
+    // A newer request is there, and stands: the claim goes. Any other failure keeps the claim.
+    if (error?.code !== 'EEXIST') return;
+  }
+  try {
+    remove(store, claim);
+  } catch {
+    // Left for the sweep, which removes a temporary file after a day.
+  }
+}
+
+// How long the last hop's stop counts as under way once its helper noted it (noteStopping): longer than the host's
+// listing and stop command take, each held to its own timeout, so the session is gone before the note lapses.
+export const STOPPING_WINDOW = 60 * 1000;
+const isStopping = (value) => isObject(value) && Number.isFinite(value.at);
+
+// Records that the helper of the last hop `session` is about to stop the session (lib/terminal-replace.mjs
+// lastHopCheck), before that check reads the store for a successor or a start under way, so a gate of that session
+// whose start would begin after the check reads it (stoppingNow) and starts nothing (lib/session-start-gate.mjs).
+// Returns the file, or null when the store is refused or the disk refuses the write.
+export function noteStopping(store, session, { now = Date.now() } = {}) {
+  try {
+    return writeMarker(store, sessionFile('stopping', session), { at: now });
+  } catch {
+    return null;
+  }
+}
+
+// Removes the note of `session` (noteStopping), once its helper stops nothing after all. Never throws.
+export function dropStopping(store, session) {
+  try {
+    remove(store, sessionFile('stopping', session));
+  } catch {
+    // It lapses with STOPPING_WINDOW.
+  }
+}
+
+// Whether the helper of the last hop `session` noted within STOPPING_WINDOW that it stops the session (noteStopping),
+// or a record there cannot be read, which may be one. Never throws: a store it cannot read counts as one.
+export function stoppingNow(store, session, { now = Date.now() } = {}) {
+  try {
+    const look = lookMarker(store, sessionFile('stopping', session), { now, field: 'at', window: STOPPING_WINDOW, shape: isStopping, skew: ENDING_SKEW });
+    return look.value !== null || look.unread;
+  } catch {
+    return true;
+  }
 }
 
 const isFollow = (value) => isObject(value) && isPid(value.shell) && Number.isFinite(value.at);

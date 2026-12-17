@@ -369,9 +369,11 @@ function trustedFolder(folder) {
 // The entries of the last PROMPT_TAIL bytes of the regular JSONL file `file`, the cut first line left out.
 const tailEntries = (file) => transcriptTail(file)?.entries ?? [];
 
-// The entries of the last PROMPT_TAIL bytes of the regular JSONL file `file`, as { entries, cut }, where `cut` says the
-// file holds more before them, whose cut first line is left out; or null when the file the descriptor opened is not the
-// one the path names now, so a swap between the check and the read reads nothing. Throws when it cannot open the file.
+// The entries of the last PROMPT_TAIL bytes of the regular JSONL file `file`, as { entries, cut, damaged }, where `cut`
+// says the file holds more before them, whose cut first line is left out, and `damaged` that a row of the tail is no
+// JSON object, as a damaged row or a last row the host is still writing is, which may be a prompt the entries leave out;
+// or null when the file the descriptor opened is not the one the path names now, so a swap between the check and the
+// read reads nothing. Throws when it cannot open the file.
 export function transcriptTail(file) {
   const fd = openSync(file, NO_FOLLOW);
   try {
@@ -384,14 +386,19 @@ export function transcriptTail(file) {
     const lines = buffer.toString('utf8').split('\n');
     const cut = length < stat.size;
     if (cut) lines.shift();
+    let damaged = false;
     const entries = lines.flatMap((line) => {
+      if (!line.trim()) return [];
       try {
-        return line.trim() ? [JSON.parse(line)] : [];
+        const entry = JSON.parse(line);
+        if (entry !== null && typeof entry === 'object' && !Array.isArray(entry)) return [entry];
       } catch {
-        return [];
+        // Counted below.
       }
+      damaged = true;
+      return [];
     });
-    return { entries, cut };
+    return { entries, cut, damaged };
   } finally {
     closeSync(fd);
   }

@@ -11,6 +11,7 @@ export const FORGES: Readonly<Record<string, Readonly<{ change: string; one: str
 export function handoffParts(handoff: unknown): Part[]
 export const SUMMARY_BUDGET: number
 export function changesParts(prs: unknown): Part[]
+export function changesHeading(prs: unknown): Part[]
 export function harnessParts(snapshot: { lessons?: unknown; decisions?: unknown; worktrees?: unknown; audits?: unknown }): Part[]
 export function bandSegments(snapshot: unknown): Segment[]
 export function plainText(segments: Segment[]): string

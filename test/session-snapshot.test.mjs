@@ -1052,7 +1052,12 @@ test('prs on answers recorded from GitHub: one repository that does not resolve 
   assert.deepEqual(json.errors, []);
   assert.ok(!JSON.stringify(json).includes('Could not resolve'), 'no error text');
   assert.equal(env.calls().length, 1);
-  assert.match(env.run(['--session', ID, '--line']).stdout, /^PRs ✓\d ✗\d ⏳\d · a#15035, b#66655\n$/u, 'cli/cli sorts before nodejs/node');
+  assert.deepEqual(json.prs.filter(({ state }) => state === 'open'), []);
+  assert.equal(env.run(['--session', ID, '--line']).stdout, '\n', 'both are merged or closed, so the line names neither');
+  const reopened = withLedger(t);
+  reopened.ledger(recorded.refs.map(({ path: repo, number, branch }, index) => ledgerRow(reopened.dir, { kind: number === null ? 'pushed' : 'touched', path: repo, number, branch }, 50 - index)));
+  reopened.answer(JSON.parse(JSON.stringify(recorded.answer).replace(/"state":"(?:MERGED|CLOSED)"/gu, '"state":"OPEN"')), { status: recorded.status });
+  assert.match(reopened.run(['--session', ID, '--line']).stdout, /^PRs ✓\d ✗\d ⏳\d · a#15035, b#66655\n$/u, 'cli/cli sorts before nodejs/node');
 });
 
 test('prs: rows on gitlab.com or a made-up host show as unsupported, with no gh call, after the snapshot`s own checks', { skip: !POSIX }, (t) => {

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -71,6 +71,18 @@ const fake = `
     console.log(JSON.stringify({ jsonrpc: '2.0', id, ...(result ? { result } : { error }) }));
   }
 `;
+
+// A private HOME alone does not stop findProject from walking above TMPDIR.
+export function isolateProject(dir) {
+  const state = path.join(dir, 'state');
+  mkdirSync(state, { mode: 0o700 });
+  mkdirSync(path.join(dir, '.aidrian'), { mode: 0o700 });
+  writeFileSync(path.join(dir, '.aidrian', 'config.json'), JSON.stringify({
+    version: 1, tracker: { enabled: false }, telemetry: { enabled: false },
+    state: { dir: path.join(state, 'aidrian', 'probe') },
+  }), { mode: 0o600 });
+  return { XDG_STATE_HOME: state, GIT_CEILING_DIRECTORIES: path.dirname(dir) };
+}
 
 function configure(dir, port, enforce, innerOnly) {
   const file = (name) => path.join(dir, name);
@@ -150,7 +162,7 @@ async function run(enforce, innerOnly = false) {
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
     configure(dir, server.address().port, enforce, innerOnly);
-    const env = { PATH: process.env.PATH, HOME: dir, TMPDIR: dir, XDG_STATE_HOME: path.join(dir, 'state'),
+    const env = { PATH: process.env.PATH, HOME: dir, TMPDIR: dir, ...isolateProject(dir),
       XDG_DATA_HOME: path.join(dir, 'data'), XDG_CACHE_HOME: path.join(dir, 'cache'), XDG_CONFIG_HOME: path.join(dir, 'config'),
       AIDRIAN_NODE: process.execPath, AIDRIAN_OPENCODE_TRACE: path.join(dir, 'trace'),
       OPENCODE_DISABLE_MODELS_FETCH: '1', OPENCODE_DISABLE_AUTOUPDATE: '1', OPENCODE_DISABLE_DEFAULT_PLUGINS: '1',

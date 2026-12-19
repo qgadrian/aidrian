@@ -795,8 +795,9 @@ Never start OpenCode below the temporary folder: what any program wrote there lo
   The default probe records metadata without running guards.
 - With `--enforce`, the test bridge refused both the outer `execute` call and the repaired call without
   identity. The model received both refusals and the local server received neither call. A second run
-  skipped only the outer `execute` callback: the shared tracker hook then allowed the identified control
-  and the repaired call stayed blocked. An allowed call through the full bridge remains unverified.
+  skipped only the outer `execute` callback: the shared tracker hook returned success for the identified
+  control and the repaired call stayed blocked. The disposable project disables tracker policy and telemetry.
+  This verifies dispatch only. An allowed call through the full bridge remains unverified.
   MCP tools with ambiguous names and plugin renames also need live checks.
 - Other limits of a before-call route, from the 2.4.1 source:
   - The before-call hook, when enabled, refuses `automation_create` as `unknown`. That prevents scheduling through

@@ -320,7 +320,7 @@ fixture's `live` flag, its provenance line, and the pull request's review.
 | --- | --- | --- | --- |
 | `hook-bash-post.mjs` | yes | fixture only | |
 | `hook-session-start.mjs` | yes | live on OpenCode 2.6.4 (root session, project names) | |
-| `hook-prompt.mjs` | no | - | `node scripts/opencode-prompt-proof.mjs` verified two unchanged prompts reached the hook and model on 2.6.4. The hook emitted no reminder. Refusal and context injection remain unverified. |
+| `hook-prompt.mjs` | no | - | `node scripts/opencode-prompt-proof.mjs` verified on 2.6.4 that the resumed prompt carried the shared names reminder as a separate attachment. Refusal remains unverified. |
 | `hook-agent-gates.mjs` | no | - | Root and child writes verified in the test bridge only ([Session ids](#session-ids)) |
 | `hook-enter-worktree.mjs` | no | - | Claude Code's `EnterWorktree` tool, which OpenCode does not have |
 | `hook-bash.mjs` | no | - | The [root probe](#live-bash-probe) covers shell rules and the [child probes](#child-guard-probes) cover pending merges and views. The [limits](#limits) still prevent routing it. |
@@ -602,7 +602,7 @@ through the `events` seam. None means no OpenCode hook or session read gives the
 | `transcript_path` | `hook-agent-gates.mjs` (the Human's typed prompts, which lift a session's unattended mark), `hook-subagent-stop.mjs` (the requests a subagent's transcript copies from its parent's), `hook-prompt.mjs`, `hook-stop.mjs`, `hook-session-end.mjs`, `hook-plan-exit.mjs`, and the rules of `hook-bash.mjs` and `hook-mcp-github.mjs` that read the Human's answers or a commit's author | None: OpenCode keeps a session in its own store, which no transcript reader of this plugin reads (`transcripts: false`) |
 | `agent_transcript_path` | `hook-subagent-stop.mjs` | None, for the same reason |
 | `stop_hook_active` | `hook-stop.mjs`, `hook-subagent-stop.mjs` | The bridge's own state for each session: false on a turn's first idle, true on the idle after a send-back the session admitted ([Hooks](#hooks)). With no value, neither hook sends a stop back |
-| `last_assistant_message` | `hook-stop.mjs` (the announce, merge hand-back, and hand-back checks), `hook-subagent-stop.mjs` (the delivery check and the final report) | The text parts of the last assistant message `session.context` gives, read at idle under the 2 s cap; left out when the read fails or finds none |
+| `last_assistant_message` | `hook-prompt.mjs` (names), `hook-stop.mjs` (the announce, merge hand-back, and hand-back checks), `hook-subagent-stop.mjs` (the delivery check and the final report) | At idle, the last assistant text from `session.context`. At a root prompt, only a final `stop` reply followed by at most idle events, up to 32,768 UTF-16 code units. A failed or timed-out read supplies nothing. |
 | `background_tasks` | `hook-stop.mjs` (the announce, review-loop, and merge hand-back checks), `hook-subagent-stop.mjs` (the running-children check) | The idle hook's `background`, which the bridge sends as it came, as `opencode.background`, which the adapter maps. Its entries name a `kind` and no standard `id`, `type`, or `status`: a `shell` entry's id is its `shellID`, a `subagent` entry's its `childSessionID`, a `codemode` entry's its `jobID`, and an `image` or `video` entry has none. The stop checks count only an entry with a string `id`, so the mapping gives an entry of the idle session's own the id its kind names, and a descendant's entry none |
 | `prompt` | `hook-prompt.mjs`, for its handoff lines alone | The prompt hook's `prompt`, read only on a host with a continue route, and OpenCode declares none |
 | `source` | `hook-session-start.mjs`, for a clear alone | None: OpenCode's `session.created` event names no source such as a clear, and the value is read only on a host with a continue route |
@@ -986,8 +986,7 @@ run before plugins loaded. After startup, its shell event still lacked a session
   checklist's part comes after the start lines, so a provider whose prompt cache keys on the request's prefix reads none
   of the conversation from it for that request.
 - Checks that need a field no OpenCode hook gives ([Payload fields](#payload-fields)), which stay off even once the
-  prompt and stop hooks run there: the names reminder, which is all `hook-prompt.mjs` prints while OpenCode declares
-  no continue route, and reads the last reply from the transcript; the review-loop check and the merge hand-back check,
+  prompt and stop hooks run there: the review-loop check and the merge hand-back check,
   which read the turn from the transcript; the session-length reminder, which reads the session's cost from the
   transcript; the subagent stop's running-children check, which tells the subagent's own tasks from the others by its
   transcript; and the delivery check's handoff file, whose brief it reads from the subagent's transcript.

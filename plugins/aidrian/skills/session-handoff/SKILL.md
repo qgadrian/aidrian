@@ -80,7 +80,7 @@ Print these at the end, and nothing about worktree paths or drift checks: the `s
 
 - Start the new session from the repository, as usual.
 - The first message, alone on its own line so it copies in one go, is `/aidrian:session-continue <slug>` in Claude Code.
-  In Codex, ask to run the `session-continue` skill with `<slug>`.
+  On other hosts, ask to run the `session-continue` skill with `<slug>`.
 
 ## Rules
 

@@ -16,7 +16,12 @@ import { isolateProject } from './opencode-mcp-proof.mjs';
 const policy = '(version 1)(allow default)(deny network-outbound)';
 const sandbox = '/usr/bin/sandbox-exec';
 export const command = 'set -- "$XDG_CACHE_HOME"/opencode/npm/git-source-*/*/node_modules/aidrian/bin; ' +
-  'test "$#" = 1 && test "${PATH%%:*}" = "$1" && test "$(command -v aidrian)" = "$1/aidrian" && printf installed-probe-ok';
+  'test "$#" = 1 && test "${PATH%%:*}" = "$1" && test "$(command -v aidrian)" = "$1/aidrian" && ' +
+  'route=$(aidrian handoff route --route clear) && test "$route" = "route: none\n' +
+  'fallback: the clear route does not run on this host (OpenCode); a person resumes the brief" && printf installed-probe-ok';
+
+const references = ['brief-template.md', 'brief-reread.md'].map(name => `skills/session-handoff/references/${name}`);
+const handoffFiles = ['skills/session-handoff/SKILL.md', ...references, 'skills/session-continue/SKILL.md'];
 
 function snapshot(source, env) {
   mkdirSync(source);
@@ -52,10 +57,33 @@ export function verifyInstall(dir, paths, trace, results) {
   assert.deepEqual(paths, hooks.map(script => path.join(installed, 'scripts', script)), new ProbeFailure('unexpected script paths'));
   const source = path.join(dir, 'source', 'plugins', 'aidrian');
   for (const name of ['package.json', 'opencode/server.mjs', 'opencode/bridge.mjs', 'opencode/routes.generated.json',
-    ...hooks.map(script => `scripts/${script}`)]) {
+    ...hooks.map(script => `scripts/${script}`), ...handoffFiles]) {
     const actual = path.join(installed, name);
     assert.equal(realpathSync(actual), actual, new ProbeFailure(`unexpected link in ${name}`));
     assert.ok(readFileSync(actual).equals(readFileSync(path.join(source, name))), new ProbeFailure(`installed ${name} differs from Git`));
+  }
+}
+
+// Only reference paths constructed from the installed start hook can become read calls.
+// The skill must supply both of those paths before the scripted model reads either.
+export function handoffCall(installed, results) {
+  const [template, reread] = references.map(name => path.join(installed, name));
+  if (!results.length) return ['skill', { id: 'session-handoff' }];
+  if (![template, reread].every(file => results[0].includes(file))) throw new ProbeFailure('missing installed reference paths');
+  if (results.length === 1) return ['read', { path: template }];
+  if (results.length === 2) return ['read', { path: reread }];
+  if (results.length === 3) return ['skill', { id: 'session-continue' }];
+  if (results.length === 4) return ['shell', { command }];
+}
+
+export function verifyDelivery(installed, results) {
+  assert.equal(results.length, 5, new ProbeFailure('incomplete tool sequence'));
+  handoffCall(installed, results);
+  for (const [i, name] of handoffFiles.entries()) {
+    const text = readFileSync(path.join(installed, name), 'utf8').replace(/^---\n[\s\S]*?\n---\n/u, '').trim();
+    // The read tool can prefix lines with their numbers.
+    const lines = text.split('\n').filter(Boolean);
+    if (!lines.length || !lines.every(line => results[i].includes(line))) throw new ProbeFailure(`missing content from ${name}`);
   }
 }
 
@@ -121,19 +149,31 @@ async function run() {
   checkParents(base);
   const dir = mkdtempSync(path.join(base, 'aidrian-install-'));
   const file = name => path.join(dir, name);
-  const results = [];
+  let results;
+  const lines = name => readFileSync(file(name), 'utf8').trim().split('\n').map(JSON.parse);
+  const installed = () => path.dirname(path.dirname(lines('paths')[0]));
+  let failure;
   const server = createServer(async (req, res) => {
     try {
       let text = '';
       for await (const chunk of req) text += chunk;
-      const { messages, tools } = JSON.parse(text);
-      const replies = messages.filter(m => m.role === 'tool');
-      results.push(...replies.map(m => m.content));
-      const call = !replies.length && tools?.some(t => t.function?.name === 'shell');
-      const delta = call ? { role: 'assistant', tool_calls: [{ index: 0, id: 'call_probe', type: 'function',
-        function: { name: 'shell', arguments: JSON.stringify({ command }) } }] } : { role: 'assistant', content: 'done' };
+      const body = JSON.parse(text);
+      const { messages, tools } = body;
+      if (!tools?.some(t => t.function?.name === 'shell')) return stream(res, { role: 'assistant', content: 'done' });
+      const replies = messages.filter(m => m.role === 'tool').map(m => m.content);
+      if (!replies.length && !['Write a handoff brief so a fresh session', 'Resume work in a fresh session from a session-handoff brief']
+        .every(description => text.includes(description))) throw new ProbeFailure('missing skill descriptions');
+      const [name, input] = handoffCall(installed(), replies) ?? [];
+      const call = name && tools.some(t => t.function?.name === name);
+      if (!call) results = replies;
+      const id = name === 'shell' ? 'call_probe' : `call_${replies.length}`;
+      const delta = call ? { role: 'assistant', tool_calls: [{ index: 0, id, type: 'function',
+        function: { name, arguments: JSON.stringify(input) } }] } : { role: 'assistant', content: 'done' };
       stream(res, delta, call);
-    } catch { res.writeHead(400).end(); }
+    } catch (error) {
+      failure = error;
+      stream(res, { role: 'assistant', content: 'done' });
+    }
   });
   try {
     const cwd = file('project');
@@ -158,12 +198,14 @@ async function run() {
     const local = `${policy}(allow network-outbound (remote tcp "localhost:*") (remote unix-socket))`;
     await promisify(execFile)(sandbox, ['-p', local, opencode, 'run', '--standalone',
       '-m', 'localprobe/probe', 'Run the probe'], { cwd, env, timeout: 45000 });
-    const lines = name => readFileSync(file(name), 'utf8').trim().split('\n').map(JSON.parse);
+    if (failure) throw failure;
+    verifyDelivery(installed(), results ?? []);
     const before = readFileSync(file('before'), 'utf8');
     const verdict = readFileSync(file('verdict'), 'utf8');
     assert.equal(before, 'present', new ProbeFailure('shell PATH missing before bridge setup'));
     assert.equal(verdict, 'verified\n', new ProbeFailure('unexpected shell post-hook payload'));
-    verifyInstall(dir, lines('paths'), lines('trace'), results);
+    verifyInstall(dir, lines('paths'), lines('trace'), results.slice(4));
+    console.log('Both handoff skills, both packaged brief references and the manual route fallback verified.');
     console.log('Shell PATH and installed aidrian lookup verified. PostToolUse command, result and completed status verified.');
     console.log('Git install verified: node_modules/aidrian/scripts/{hook-session-start,hook-bash-post}.mjs exited 0. No blocking hook ran.');
   } finally {

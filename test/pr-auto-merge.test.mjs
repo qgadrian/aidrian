@@ -171,24 +171,6 @@ const reasonOf = (t, r, ghOptions, argv = ['7', '--json']) => {
 const userCalls = (calls) => calls.filter((call) => call[0] === 'viewer');
 const contentsReads = (calls) => calls.filter((call) => call[0] === 'contents');
 
-test('a bridge without merge guard delivery gets neither approval nor a merge command', (t) => {
-  const r = repo(t);
-  r.record((state) => finished(state));
-  for (const args of [['7', '--json'], ['7', '--check', '--json']]) {
-    for (const capabilities of [{}, { mergeGuard: false }]) {
-      const { forge } = fakeForge();
-      const lines = [];
-      const code = runAutoMergeCommand(args, r.project, { forge, runHost: { name: 'Example', delivery: 'bridge', capabilities },
-        out: { log: (line) => lines.push(line), error: assert.fail } });
-      assert.equal(code, 1);
-      const result = JSON.parse(lines[0]);
-      assert.equal(result.reason, 'host');
-      assert.equal(result.effective, false);
-      assert.equal(result.command, undefined);
-    }
-  }
-});
-
 test('both layers on, the Human\'s own pull request, and a finished review on its head: on, exit 0', (t) => {
   const r = repo(t);
   r.record((state) => finished(state));

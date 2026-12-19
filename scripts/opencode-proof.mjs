@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
-import { lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -11,18 +11,27 @@ import { fileURLToPath } from 'node:url';
 
 const commands = ['git config --file probe.config core.hooksPath test', 'git config --file probe.config probe.control test'];
 const knowledge = process.argv.includes('--knowledge');
+const startContext = process.argv.includes('--start-context');
+const unknown = process.argv.includes('--unknown');
+if ([knowledge, startContext, unknown].filter(Boolean).length > 1) throw new Error('Choose one probe mode');
 const bridge = new URL('../plugins/aidrian/opencode/bridge.mjs', import.meta.url);
 const reference = fileURLToPath(new URL('../skills/knowledge/references/code-style.md', bridge));
 const json = (file) => JSON.parse(readFileSync(file, 'utf8'));
 
+const calls = knowledge ? [['skill', { id: 'knowledge' }], ['read', { path: reference }]] :
+  commands.map((command) => ['shell', { command }]);
+if (unknown) calls.push(['execute', { code: 'return 42' }]);
+
 function reply(body, response, observations) {
+  if (startContext && body.messages.some((m) => m.role === 'user' && JSON.stringify(m.content).includes('Run the probe')) &&
+    body.messages.some((m) => m.role === 'system' && typeof m.content === 'string' &&
+      m.content.includes('Names: call the human "ProbeHuman" and yourself "ProbeAssistant"'))) observations.push(true);
   const results = body.messages.filter((m) => m.role === 'tool').map((m) => m.content);
   const i = results.length;
-  if (i === 2) observations.push(results);
-  const name = knowledge ? ['skill', 'read'][i] : 'shell';
-  const input = knowledge ? [{ id: 'knowledge' }, { path: reference }][i] : { command: commands[i] };
+  if (i === calls.length) observations.push(results);
+  const [name, input] = calls[i] ?? [];
   const offered = !knowledge || (i === 0 ? JSON.stringify(body).includes("Load the project's rules from its .aidrian/ knowledge") : results[0].includes(reference));
-  const call = offered && i < commands.length && body.tools?.some((tool) => tool.function?.name === name);
+  const call = !startContext && offered && name && body.tools?.some((tool) => tool.function?.name === name);
   const delta = call ? { role: 'assistant', tool_calls: [{ index: 0, id: `call_${i}`, type: 'function',
     function: { name, arguments: JSON.stringify(input) } }] } : { role: 'assistant', content: 'done' };
   response.writeHead(200, { 'Content-Type': 'text/event-stream' });
@@ -36,9 +45,14 @@ function reply(body, response, observations) {
 
 function configure(dir, port) {
   const write = (name, data) => writeFileSync(path.join(dir, name), JSON.stringify(data));
-  write('opencode.json', { plugins: [knowledge ? fileURLToPath(new URL('../', bridge)) : dir], provider: { localprobe: { npm: '@ai-sdk/openai-compatible',
+  write('opencode.json', { plugins: [knowledge || startContext ? fileURLToPath(new URL('../', bridge)) : dir], provider: { localprobe: { npm: '@ai-sdk/openai-compatible',
     options: { baseURL: `http://127.0.0.1:${port}/v1`, apiKey: 'dummy' }, models: { probe: { name: 'probe', tool_call: true } } } } });
   if (knowledge) return;
+  if (startContext) {
+    mkdirSync(path.join(dir, '.aidrian'));
+    write('.aidrian/config.json', { version: 1, names: { human: 'ProbeHuman', ai: 'ProbeAssistant' } });
+    return;
+  }
   const routes = json(new URL('routes.generated.json', bridge)).filter((r) => r.event === 'PreToolUse');
   write('routes.json', routes);
   write('package.json', { name: 'proof', type: 'module', exports: { '.': './server.mjs' } });
@@ -107,6 +121,11 @@ async function run() {
     await promisify(execFile)('opencode', ['run', '--standalone', '-m', 'localprobe/probe', 'Run the probe'],
       { cwd: dir, env, timeout: 45000 });
     const lines = (name) => readFileSync(path.join(dir, name), 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse);
+    if (startContext) {
+      assert.ok(observations.includes(true), 'missing project names in the system message');
+      console.log('OpenCode delivered project names from the session start hook to the model.');
+      return;
+    }
     if (knowledge) {
       assert.equal(observations.length, 1);
       assert.match(observations[0][0], /# Project knowledge/u);
@@ -114,7 +133,14 @@ async function run() {
       console.log('OpenCode loaded the knowledge skill and its code style reference.');
       return;
     }
-    verify(lines('trace'), lines('calls'), observations, readFileSync(path.join(dir, 'probe.config'), 'utf8'), dir);
+    const trace = lines('trace');
+    if (unknown) {
+      const last = trace.pop();
+      assert.deepEqual([last.step, last.status], ['refuse', 'unknown']);
+      assert.match(JSON.parse(observations[0][2]).error.message, /^Blocked: aidrian cannot identify/u);
+      console.log('OpenCode refused the unmapped execute tool.');
+    }
+    verify(trace, lines('calls'), observations, readFileSync(path.join(dir, 'probe.config'), 'utf8'), dir);
     console.log('OpenCode Bash refusal and control verified.');
   } finally {
     server.close();

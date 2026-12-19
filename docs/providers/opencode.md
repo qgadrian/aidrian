@@ -3,7 +3,7 @@
 How the plugin installs and runs in OpenCode 2.0 and later.
 On OpenCode a bridge plugin runs each session's start, the hooks after a tool call, the
 [session ledger](../hooks.md#session-ledger) among them, and a root session's end ([Hooks](#hooks)), and no aidrian
-guard holds an OpenCode session ([Limits](#limits)). No OpenCode session has run any of these hooks.
+guard holds an OpenCode session ([Limits](#limits)). A live OpenCode 2.6.4 request confirmed delivery of project names at session start.
 OpenCode 1.x is not supported. The install command is also in the [README](../../README.md#opencode).
 
 ## Install
@@ -154,7 +154,7 @@ which Codex's Rust regex rejects. An empty matcher fails the build, and so does 
 no matcher on a tool event, such as `PreToolUse` or `PostToolUse`. Such a group says `"*"` to mean every tool.
 The leaf names each built-in tool by the standard tool of its job, as `shell` is `Bash` and `patch` is `Edit`, and an
 MCP tool `mcp__<server>__<tool>` from its `info`. A call it cannot name, such as an MCP tool's with no `info` or a tool
-of [this list](#built-in-tools-no-gate-names-by-a-standard-name), runs nothing and is counted unguarded
+of [this list](#built-in-tools-no-gate-names-by-a-standard-name), runs no script and is counted unguarded after execution
 ([Troubleshooting](#troubleshooting)). So after a call that completed, this version runs `hook-bash-post.mjs`,
 `hook-markdown-wrap.mjs`, `hook-agent-post.mjs`, or `hook-tracker-post.mjs`, as `hooks.json` runs them, each stopped
 at its own timeout. It also runs each session's start
@@ -240,7 +240,7 @@ fixture's `live` flag, its provenance line, and the pull request's review.
 | Script | Runs on OpenCode | Verified | Why not |
 | --- | --- | --- | --- |
 | `hook-bash-post.mjs` | yes | fixture only | |
-| `hook-session-start.mjs` | yes | fixture only | |
+| `hook-session-start.mjs` | yes | live on OpenCode 2.6.4 (root session, project names) | |
 | `hook-prompt.mjs` | no | - | `UserPromptSubmit` can block, and no live session has shown what its refusal does on OpenCode; it also reads transcripts, which no OpenCode reader exists for |
 | `hook-agent-gates.mjs` | no | - | A guard: no route blocks a call until a live tool payload and its agent identity are recorded |
 | `hook-enter-worktree.mjs` | no | - | Claude Code's `EnterWorktree` tool, which OpenCode does not have |
@@ -509,7 +509,7 @@ Set it as `AIDRIAN_NODE` is set: `opencode service set env AIDRIAN_OPENCODE_TRAC
 | `unregistered` | At setup, for each OpenCode hook that failed to register, and each route whose script is not on disk, before `setup` | The OpenCode hook, such as `execute.after`, with `script`, one line for each script it would have run (`create.before`, `context`, and `compaction` have no `script`), or `missing`, with the script not on disk at setup, whose route stays registered: each call checks again, as a `run` with `missing` until the script is restored |
 | `run` | Each time it ran a script, or found it gone | The exit code or signal, `timeout` when it killed the script at its time, a start error's code, such as `ENOENT`, or `missing`, a script not on disk when the call came, which it does not spawn, or gone when it exited 1, and it runs again on the first call after it is restored; each of the last two ends that call alone, and on a blocking route refuses a subagent's call |
 | `skip` | A call, or a session's start, stop, prompt, compaction, or end, it sent nothing for, and once at setup for a route list it could not read | `status` (after a call that did not complete), `command` (after a shell call whose `command` is no text), `session` (no session id, a session's end included), `cwd` (after a shell call whose `workdir` names no folder here, such as one on another machine, or whose session's folder is gone or could not be read while its `workdir` is neither absolute nor `~`, before a start, stop, prompt, or compaction route whose session's folder is not on disk, and at the end of a root whose last folder is not on disk), `unguarded` (a tool whose name the leaf does not read, such as an MCP tool with no `info`, with `count`, how many such calls this setup has met), `read` (a walk that did not finish ([Session ids](#session-ids)), before a start or a prompt or compaction route, and the end of a session the bridge cannot tell is a root ([Session end](#session-end))), `subagent` (a child session's idle, or one whose caller could not be read ([Session ids](#session-ids)), which runs no stop route, and a child session's end, which runs no `SessionEnd`), or `routes` (at setup: `routes.generated.json` is missing or no JSON list, so no tool hook is registered) |
-| `refuse` | A call a blocking route refused, after its `run` lines | `hook` (a script's exit 2), `rewrite` (two rewrites of the input that differ), `spawn` (a subagent's call whose script did not start), or `codemode` (a subagent's call in code mode) |
+| `refuse` | A call the before-call hook refused | `unknown` (unidentified tool, before route selection), `hook` (a script's exit 2), `rewrite` (two rewrites of the input that differ), `spawn` (a subagent's call whose script did not start), or `codemode` (a subagent's call in code mode) |
 | `send-back` | A session a stop route sent back, once the session admitted the message | `stop` |
 
 - No `setup` line: OpenCode did not load the plugin, or the variable is not in its plugins' environment. Check the
@@ -720,9 +720,11 @@ Never start OpenCode below the temporary folder: what any program wrote there lo
   `opencode`'s own subcommands) hold Claude Code and Codex sessions no Human attends, in the places
   [above](#rules-for-the-other-hosts-sessions) names, and hold no session that runs on OpenCode.
 - No compaction checklist, prompt lines, or stop checks: `PreCompact`, `UserPromptSubmit`, and `Stop` can block, so
-  they stay out of `EVENTS` until a live session shows their refusal. The other routes are built, and run only through
-  the tests' `events` seam ([Hooks](#hooks)). The start lines run, unchecked on a live OpenCode: no model turn has
-  shown them reach the model.
+  they stay out of `EVENTS` until a live session shows their refusal. Only tests enable those three events
+  ([Hooks](#hooks)).
+- On OpenCode 2.6.4, `node scripts/opencode-proof.mjs --start-context`
+  loaded the production plugin in a temporary project and verified that the local model received the names
+  from the project's session start hook in the system message alongside the probe's user request.
 - A hook's context, `hook-markdown-wrap.mjs`'s line-length feedback among them, is appended to a completed call's
   result ([Hook context in a tool result](#hook-context-in-a-tool-result)); no model turn has shown it read there.
   An errored call's context is dropped. A kept `PreToolUse` context is lost for a call with no event id and for one
@@ -742,7 +744,8 @@ Never start OpenCode below the temporary folder: what any program wrote there lo
   start lines.
 - If OpenCode's event stream fails or is absent, `SessionEnd` stops running for that setup, with no notice.
 - The start lines go into `system` with the values a project and its machine hold: those of `config.json` and the names
-  of `.aidrian.local.json` over them, doc paths, and the main checkout's branch name. No OpenCode session has run this.
+  of `.aidrian.local.json` over them, doc paths, and the main checkout's branch name. The live probe verified the
+  project names only. Local overrides, doc paths and branch names still need live checks.
 - The plugin registers `knowledge` through `skill.transform` when available and preserves an existing skill of that ID.
   On OpenCode 2.6.4, `node scripts/opencode-proof.mjs --knowledge` loads the package in the same temporary
   setup as the [live Bash probe](#live-bash-probe), checks the advertised description, loads the skill and reads
@@ -782,21 +785,24 @@ Never start OpenCode below the temporary folder: what any program wrote there lo
   subagents always do; no test asserts this. No OpenCode session has run this.
 - An MCP server whose namespace ends in `_`, holds `__`, or is `opencode`, `automation`, `machine`, or `browser`, or
   whose tool's effective name starts with `mcp__`, has no standard name: its calls run no route and are counted
-  unguarded. This too is owed before any route runs before a tool call. No OpenCode session has run this.
+  unguarded after execution. In tests the before-call hook refuses any unidentified tool with trace status `unknown`
+  before route selection, including tools with missing MCP metadata. Production still has no before-call hook.
+  On OpenCode 2.6.4 `node scripts/opencode-proof.mjs --unknown` verified the refusal of `execute` with
+  `return 42` after the Bash refusal and control. MCP metadata and benign built-ins still need verification.
 - What a route before a tool call would not see, once one runs there. Each is read from the 2.4.1 source alone; no
   OpenCode session has run any of it:
   - A tool offered only inside Code Mode that the model calls at the top level: `execute.before` gets no `info` and
-    `codemode` false, so an MCP tool of that kind has no name the leaf can read, runs no route, and is counted
-    unguarded, and the code-mode refusal does not meet it. Its `execute.after` has both. This is owed before any route
-    runs before a tool call, when a refusal has to cover every call whose name the leaf cannot read: an MCP call with
-    `info` and no standard name, and a call a plugin renamed, among them.
-  - `automation_create` with a shell action: its command later runs through `Shell.create`, which triggers only the
-    shell hook `create.before`, and the leaf has no standard name for the tool, so no Bash rule reads that command.
-    This is owed before `hook-bash.mjs` runs there.
+    `codemode` false. When enabled, the before-call hook refuses an unidentified MCP tool with `unknown`
+    regardless of `codemode`. Production still permits the call. Its `execute.after` has both fields.
+    Live checks still need to cover missing metadata, MCP tools with no standard name and plugin renames.
+  - The before-call hook, when enabled, refuses `automation_create` as `unknown`. That prevents scheduling through
+    this tool. An existing job or one scheduled elsewhere can still run a command through `Shell.create`, which
+    triggers only the shell hook `create.before`. No Bash rule checks that independently scheduled command.
   - A plugin loaded after this one may change the event's `tool` or `input` once the guards answered, since both are
     mutable on `execute.before`.
-  - The `move` tool of `opencode_session_*` changes a session's folder, which a route before a tool call has to read
-    as a directory change for the main-checkout guard. This is owed before any such route runs.
+  - The before-call hook, when enabled, refuses `opencode_session_move` as `unknown`. A move through another
+    entry point, such as the session API, can still change the working folder. The main-checkout guard needs
+    live verification that the next call uses the new folder.
   - A command in a child session's shell gets no session identity from the shell hook, since the shell's
     `create.before` event carries no session id: the hook cannot name the root session or mark the command a
     subagent's, so the command reads the child as its own session ([Session ids](#session-ids)).
@@ -845,8 +851,8 @@ Never start OpenCode below the temporary folder: what any program wrote there lo
   store or reaches the port by itself, with the reach of a program's own write. A store path holding a space, as
   under a home or XDG folder whose name has one, may not be normalized in full, since quoting is dropped before
   paths are split at spaces.
-- Not checked on a live OpenCode, since no model turn ran: a shell call's payload, and with it the Verified column's
-  fixture only; whether the shell hook's environment holds `PATH`; whether a shell command gets
+- The live probes cover root session names and the [Bash refusal and control](#live-bash-probe) before execution.
+  Still unchecked on a live OpenCode: the shell payload after execution; whether the shell hook's environment holds `PATH`; whether a shell command gets
   `OPENCODE_SESSION_ID`; whether a subagent's session carries `parentID`; the `edit` tool's path field; and that the
   Git-installed bridge runs `scripts/` from inside the installed package, which only a `run` line would show. Also
   not checked: a `semver:` range against a release that holds the package, what `plugin update` does against the

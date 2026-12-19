@@ -204,6 +204,24 @@ test('readInvocation reads the command inside a subshell, a brace group, if, and
   assert.equal(programOf('echo done'), 'echo', 'a reserved word after the command is an argument');
 });
 
+test('readInvocation names the word the shell looks up as an alias, where it looks one up', () => {
+  const aliasWords = (line) => lexCommand(line).map((segment) => readInvocation(segment).aliasWord);
+  const looked = [
+    'rm x', '(rm x)', '((rm x))', '( rm x )', '{ rm x', '! rm x', 'if rm x', 'then rm x', 'do rm x', 'FOO=1 rm x', 'A=1 B="$c" rm x', '(FOO=1 rm x)',
+    'time rm x', 'time -p rm x', 'nocorrect rm x', '! time rm x', 'a) rm x', 'a ) rm x', 'case $v in a) rm x', 'f() { rm x', 'f () { rm x', 'function f { rm x',
+    'rm "$f"', 'rm >log x', 'A="(" rm x',
+  ];
+  for (const line of looked) assert.deepEqual(aliasWords(line), ['rm'], line);
+  const skipped = [
+    "'rm' x", '"rm" x', '\\rm x', 'r\\m x', 'r""m x', '(\\rm x)', '("rm" x)', '$RM x', '$(which rm) x', 'command rm x', 'env rm x', 'env FOO=1 rm x', "env -S 'rm x'",
+    'sudo rm x', 'doas rm x', 'exec rm x', 'builtin command rm x', 'noglob rm x', '- rm x', 'rtk rm x', 'rtk proxy rm x', 'nice rm x', 'nohup rm x', 'timeout 5 rm x',
+    'stdbuf -oL rm x', 'setsid rm x', 'caffeinate rm x', 'flock /l rm x', "flock /l -c 'rm x'", 'coproc rm x', '\\time rm x', "'nocorrect' rm x", 'time command rm x', 'tools=(cp rm mv)', 'FOO=1', '',
+  ];
+  for (const line of skipped) assert.ok(aliasWords(line).every((word) => word === null), line);
+  assert.deepEqual(aliasWords('/bin/rm x; echo rm; xargs rm'), ['/bin/rm', 'echo', 'xargs'], 'the word as written, whatever it runs');
+  assert.equal(readInvocation([{ text: 'rm', dynamic: false }]).aliasWord, null, 'a token with no known source');
+});
+
 test('env -S carries a command line, and its later words are that command`s arguments', () => {
   assert.equal(programOf("env -S 'rm /repo/package.json'"), 'rm');
   assert.deepEqual(argsOf("env -S 'rm' package.json"), ['package.json']);

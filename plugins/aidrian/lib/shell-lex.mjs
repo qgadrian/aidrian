@@ -21,7 +21,8 @@ export const SUBSTITUTION_DEPTH_LIMIT = 6;
 const SOURCES = new WeakMap();
 
 // The source of a word token as the command line writes it, quotes and backslashes included, such as `"$x"` for the
-// token whose text is `$x`; null for an operator, or a token the lexer did not make, such as a copy.
+// token whose text is `$x`; null for an operator, or a token the lexer did not make, such as a copy. The copy readInvocation
+// makes of a word without a subshell's parentheses keeps the whole source of the original.
 export const sourceOf = (token) => SOURCES.get(token) ?? null;
 
 const indexOrLimit = (index, limit) => (index === -1 || index >= limit ? limit : index);
@@ -429,6 +430,8 @@ const BUILTIN_RUNNERS = new Set(['command', 'exec', 'eval', 'builtin']);
 const WRAPPERS = new Set(['sudo', 'doas', 'command', 'env', 'nice', 'nohup', 'stdbuf', 'timeout', 'exec', 'time', 'rtk', 'setsid', 'flock', 'caffeinate', 'coproc', 'noglob', 'nocorrect']);
 // zsh's precommand modifiers among WRAPPERS; a bare `-`, the third, is read on its own.
 const ZSH_MODIFIERS = new Set(['noglob', 'nocorrect']);
+// The WRAPPERS that are reserved words when written bare: the shell still looks up the word after them as an alias.
+const RESERVED_WRAPPERS = new Set(['time', 'nocorrect']);
 // A bare `)` or `()` token after a word: the end of a case arm's pattern, or a function head, spaced from the word.
 const SPACED_CLOSE = new Set([')', '()']);
 // Wrapper options that take the next token as their value, per wrapper (`-i` takes one for stdbuf, not for env).
@@ -485,6 +488,10 @@ function splitStringInvocation(value, depth, rest = []) {
   return readInvocation([...carried, ...rest], depth + 1);
 }
 
+// Whether a word is written as a shell looks up an alias: with no quote, backslash, or expansion. A word whose source is
+// not known is not.
+const isBareWord = (token) => token?.dynamic === false && sourceOf(token) !== null && !/["'\\]/u.test(sourceOf(token));
+
 // Reads the program of a segment: { program, dynamic, args, negated, chdir }. `dynamic` is whether the command word is
 // built from a variable or a substitution, as in `$TOOL x` or `$(command -v tool) x`, so `program` is no name. It skips the shell words above, a subshell's
 // parentheses, a `!` (which runs the command and inverts its status: `negated`), leading `VAR=value` assignments, and
@@ -495,7 +502,10 @@ function splitStringInvocation(value, depth, rest = []) {
 // sets a variable to a token, { name, value: null } unsets it, and { clear: true, keep } empties the environment
 // (`env -i`) but for the names in `keep`, if any. `uncertain` is whether it read past a word the shell may not run the
 // command behind (see WRAPPERS): such a command may run, and may as well not. `viaCommand` is whether it read past
-// `command`, which in zsh runs no builtin (see WRAPPERS).
+// `command`, which in zsh runs no builtin (see WRAPPERS). `aliasWord` is the word the shell looks up as an alias, or null:
+// the command word as written, when it is bare (isBareWord) and nothing but shell words, parentheses, assignments, and a
+// bare `time` or `nocorrect` comes before it. Behind any other wrapper, such as `command`, `env`, or `sudo`, the shell
+// looks up no alias of it.
 export function readInvocation(segment, depth = 0) {
   const targets = new Set();
   for (let i = 0; i < segment.length; i += 1) {
@@ -506,18 +516,26 @@ export function readInvocation(segment, depth = 0) {
   let negated = false;
   let uncertain = false;
   let viaCommand = false;
+  let aliased = true;
   let chdir = null;
   const environment = [];
   // The lexer leaves a subshell's parentheses glued to its words, as in `(git commit --amend)`. A word left empty goes.
   const retext = (at, text) => {
     if (text === usable[at].text) return;
-    if (text) usable[at] = { ...usable[at], text };
-    else usable.splice(at, 1);
+    if (!text) {
+      usable.splice(at, 1);
+      return;
+    }
+    const source = sourceOf(usable[at]);
+    usable[at] = { ...usable[at], text };
+    if (source !== null) SOURCES.set(usable[at], source);
   };
   const peelAssignments = () => {
     while (index < usable.length && /^[A-Za-z_][A-Za-z0-9_]*=/u.test(usable[index].text)) {
-      const { text, dynamic } = usable[index];
+      const { text, dynamic, paren } = usable[index];
       const at = text.indexOf('=');
+      // The words after an array's unquoted `(`, as in `tools=(cp rm mv)`, are its elements, never looked up as an alias.
+      if (paren && text[at + 1] === '(') aliased = false;
       environment.push({ name: text.slice(0, at), value: { text: text.slice(at + 1), dynamic } });
       index += 1;
     }
@@ -553,6 +571,7 @@ export function readInvocation(segment, depth = 0) {
     const wrapper = spelled.split('/').pop();
     if ((wrapper === 'builtin' && BUILTIN_RUNNERS.has(usable[index + 1]?.text)) || (spelled === '-' && index + 1 < usable.length)) {
       if (spelled === '-') uncertain = true;
+      aliased = false;
       index += 1;
       continue;
     }
@@ -561,6 +580,7 @@ export function readInvocation(segment, depth = 0) {
     if (wrapper === 'command') viaCommand = true;
     // `time` is a reserved word only when bare; /usr/bin/time is another program.
     if (wrapper === 'time' && spelled !== wrapper) break;
+    if (!RESERVED_WRAPPERS.has(spelled) || !isBareWord(usable[index])) aliased = false;
     index += 1;
     // sudo and doas reset the environment by default, so a variable set outside them does not count, unless sudo's
     // -E or --preserve-env keeps it all, or --preserve-env=LIST keeps the ones listed (`keep`).
@@ -604,7 +624,7 @@ export function readInvocation(segment, depth = 0) {
         const carried = splitStringInvocation(value, depth, usable.slice(index));
         if (carried) {
           return { ...carried, negated: negated || carried.negated, uncertain: uncertain || carried.uncertain,
-            viaCommand: viaCommand || carried.viaCommand, chdir: composeChdir(chdir, carried.chdir),
+            viaCommand: viaCommand || carried.viaCommand, aliasWord: null, chdir: composeChdir(chdir, carried.chdir),
             environment: [...environment, ...carried.environment] };
         }
       }
@@ -623,7 +643,8 @@ export function readInvocation(segment, depth = 0) {
     peelAssignments();
   }
   const program = usable[index]?.text ?? '';
-  return { program: program.split('/').pop() ?? '', word: program, dynamic: usable[index]?.dynamic === true, args: usable.slice(index + 1), negated, uncertain, viaCommand, chdir, environment };
+  const aliasWord = aliased && isBareWord(usable[index]) ? program : null;
+  return { program: program.split('/').pop() ?? '', word: program, dynamic: usable[index]?.dynamic === true, args: usable.slice(index + 1), negated, uncertain, viaCommand, aliasWord, chdir, environment };
 }
 
 // The builtins that set or export a shell variable named in their arguments.

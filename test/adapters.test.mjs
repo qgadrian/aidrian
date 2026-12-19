@@ -129,6 +129,10 @@ function matcherProblems(host) {
   return samples.filter(([event, name, tool]) => !fires(host.id, script(event, name).matcher, tool)).map(([event, name, tool]) => `${event} ${name} misses ${tool}`);
 }
 
+test('only Claude Code says which aliases its tool shell has', () => {
+  assert.deepEqual(HOSTS.filter((host) => host.capabilities.shellAliases !== undefined).map((host) => host.id), ['claude-code']);
+});
+
 for (const host of [...HOSTS, fakeHost]) {
   test(`host ${host.id} declares every field of an adapter`, () => {
     for (const field of ['id', 'name', 'ai', 'modelsKey', 'pluginAgentPrefix']) assert.ok(typeof host[field] === 'string' && host[field] !== '', field);
@@ -143,6 +147,8 @@ for (const host of [...HOSTS, fakeHost]) {
     if (foregroundLimit !== undefined || taskOutput !== undefined) assert.ok(0 < waitCall.seconds && waitCall.seconds < waitCall.toolTimeout, 'a wait call ends before its own tool timeout');
     if (foregroundLimit !== undefined) assert.ok(waitCall.toolTimeout < foregroundLimit, 'and before the host moves it');
     if (taskOutput !== undefined) assert.ok(taskOutput.taskTypes.length > 0 && [taskOutput.find, taskOutput.read].every((each) => typeof each === 'function'), 'taskOutput');
+    const { shellAliases } = host.capabilities;
+    assert.ok(shellAliases === undefined || typeof shellAliases === 'function', 'shellAliases is a function, or absent');
     assert.ok(DELIVERIES.has(host.delivery), `delivery names one of the three cases: ${host.delivery}`);
     assert.ok(typeof host.projectFolders === 'object' && host.projectFolders !== null);
     assert.ok(typeof host.modelChoices === 'object' && host.modelChoices !== null);

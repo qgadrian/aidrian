@@ -14,6 +14,7 @@ import { checkParents, stream } from './opencode-proof.mjs';
 import { isolateProject } from './opencode-mcp-proof.mjs';
 import { checkGuards } from './opencode-evidence.mjs';
 import { guard as stopGuard, reply as stopReply } from './opencode-stop-proof.mjs';
+import { sampleReminder } from '../plugins/aidrian/lib/session-length.mjs';
 
 const policy = '(version 1)(allow default)(deny network-outbound)';
 const sandbox = '/usr/bin/sandbox-exec';
@@ -238,10 +239,15 @@ function isStop(candidate) {
   return candidate === '--stop-candidate' || candidate === '--handoff-candidate';
 }
 
+const handoffSettings = { mode: 'auto', maxTokens: 10000 };
+const expectedReminder = sampleReminder({ tokens: 10000, boundary: null }, handoffSettings, null).reason;
+
 export function handoffReminder(messages) {
   const first = messages.findIndex(message => message.role === 'assistant' && message.content === 'Checkpoint ready.');
-  return first >= 0 && messages[first + 1]?.role === 'user' &&
-    JSON.stringify(messages[first + 1].content).includes('run the session-handoff skill now to write the brief');
+  const next = messages[first + 1];
+  if (first < 0 || next?.role !== 'user') return false;
+  const parts = Array.isArray(next.content) ? next.content : [{ type: 'text', text: next.content }];
+  return parts.some(part => part.type === 'text' && typeof part.text === 'string' && part.text.includes(expectedReminder));
 }
 
 async function run(candidate) {
@@ -308,7 +314,7 @@ async function run(candidate) {
     if (handoff) {
       const config = file('project/.aidrian/config.json');
       writeFileSync(config, JSON.stringify({ ...JSON.parse(readFileSync(config)), state: { dir: file('record') },
-        session: { handoff: { mode: 'auto', maxTokens: 10000 } } }));
+        session: { handoff: handoffSettings } }));
     }
     if (candidate && !stop) guardedCheckout(cwd, env);
     mkdirSync(file('tools'));

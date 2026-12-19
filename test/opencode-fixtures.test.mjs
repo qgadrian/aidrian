@@ -22,8 +22,9 @@ const DIR = path.join(import.meta.dirname, 'fixtures/hosts/opencode');
 
 test('the probe refuses inherited configuration and writable or untrusted ancestors before launch', () => {
   const safe = { isDirectory: () => true, uid: 0, mode: 0o755 };
-  const check = (entries) => checkParents('/parent/private', (file, options) => entries[file] ?? (options ? undefined : safe));
+  const check = (entries, acl = () => false) => checkParents('/parent/private', (file, options) => entries[file] ?? (options ? undefined : safe), acl);
   check({});
+  assert.throws(() => check({}, (dir) => dir === '/parent'), /Unsafe probe parent/u);
   for (const name of ['.opencode', 'opencode.json', 'opencode.jsonc']) {
     for (const dir of ['/', '/parent', '/parent/private']) {
       assert.throws(() => check({ [path.join(dir, name)]: {} }), /OpenCode configuration/u);

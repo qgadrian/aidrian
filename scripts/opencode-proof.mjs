@@ -1,6 +1,6 @@
 // Opt-in live check. The model emits only these two commands, never commands from a fixture or a request.
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import { lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -57,10 +57,17 @@ function configure(dir, port) {
 
 // OpenCode walks to the filesystem root even with a fresh HOME. Require a private or system-owned
 // chain so another account cannot plant configuration between this check and startup.
-export function checkParents(base, inspect = lstatSync) {
+function macAcl(dir) {
+  if (process.platform !== 'darwin') return false;
+  // macOS prints each ACL entry on a separate line, even when extended attributes mask the "+" marker.
+  const listing = execFileSync('/bin/ls', ['-lde', dir], { encoding: 'utf8', env: { LC_ALL: 'C' } });
+  return !/^[^\n]+\n$/u.test(listing);
+}
+
+export function checkParents(base, inspect = lstatSync, hasAcl = macAcl) {
   for (let dir = base; ; dir = path.dirname(dir)) {
     const stat = inspect(dir);
-    if (!stat.isDirectory() || ![0, process.getuid()].includes(stat.uid) || (stat.mode & 0o022)) {
+    if (!stat.isDirectory() || ![0, process.getuid()].includes(stat.uid) || (stat.mode & 0o022) || hasAcl(dir)) {
       throw new Error(`Unsafe probe parent ${dir}; set TMPDIR to a private directory under trusted parents`);
     }
     for (const name of ['.opencode', 'opencode.json', 'opencode.jsonc']) {

@@ -266,6 +266,7 @@ This optional check starts a standalone server in a fresh temporary folder, with
 home and XDG directories. OpenCode reads ancestor configuration. The probe checks the resolved temporary directory
 and every parent through the filesystem root before launch. Each must belong to the current account or root,
 have no group or other write bits, and contain no `.opencode`, `opencode.json` or `opencode.jsonc` entry.
+On macOS the probe also refuses any parent with an access control list, even one that only denies access.
 On a system with shared `/tmp`, set `TMPDIR` to a private directory meeting these conditions. The probe trusts
 the current account and its executables. A scripted model on loopback supplies two fixed shell commands without a model key.
 Only the test entry enables the Bash hook before a tool call. Neither command changes the checkout or Git's own

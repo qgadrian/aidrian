@@ -61,6 +61,15 @@ test('both direct tracker calls must carry the observed dispatch root and its ge
     ...calls.map(() => ({ sessionID: child, id: child, parentID: root, tool: 'linear_save_issue', agent: 'general' })),
   ];
   verifyCalls(calls, dir, sessions);
+  const resumed = [sessions[0], { ...sessions[0], resume: child }, ...sessions.slice(1)];
+  verifyCalls(calls, dir, resumed, '--resumed');
+  assert.throws(() => verifyCalls(calls, dir, resumed.with(1, { ...sessions[0], resume: root }), '--resumed'));
+  const parent = 'ses_middle';
+  const nested = [sessions[0], { sessionID: parent, id: parent, parentID: root, tool: 'subagent', agent: 'general' },
+    ...sessions.slice(1).map(row => ({ ...row, parentID: parent }))];
+  verifyCalls(calls, dir, nested, '--nested');
+  assert.throws(() => verifyCalls(calls, dir, nested.with(2, sessions[1]), '--nested'));
+  assert.throws(() => verifyCalls(calls.map(call => ({ ...call, agent_id: parent })), dir, nested, '--nested'));
   assert.throws(() => verifyCalls(calls, dir));
   assert.throws(() => verifyCalls(calls, dir, sessions.slice(1)));
   assert.throws(() => verifyCalls(calls, dir, sessions.with(0, { ...sessions[0], parentID: 'ses_other' })));

@@ -1026,7 +1026,9 @@ run before plugins loaded. After startup, its shell event still lacked a session
   repeat both calls in a `general` child of `build`. The child received the refusal and the control result.
   A separate session read at each call confirmed that both hook inputs carried the dispatch root as
   `session_id` and the child as `agent_id`. These test bridge runs leave production guards off and the
-  refusal of `execute` intact. Resumed and nested tracker calls remain unverified.
+  refusal of `execute` intact. Run with `--resumed` to repeat both calls after the first child turn finishes,
+  or `--nested` to dispatch through an intermediate child. Both runs verified the original root and the
+  calling agent on both hook inputs. Only the configured workspace reached the inert server.
 - Other limits of a before-call route, from the 2.4.1 source:
   - The before-call hook, when enabled, refuses `automation_create` as `unknown`. That prevents scheduling through
     this tool. An existing job or one scheduled elsewhere can still run a command through `Shell.create`, which

@@ -24,7 +24,7 @@ const calls = namespaces.flatMap((namespace) => toolsOffered.map((tool) => ({ na
 
 const mode = process.argv[2];
 const childMode = ['--child', '--nested', '--resumed'].includes(mode);
-const prompt = 'Run direct child guards';
+import { completed, planChild, verifyDispatch } from './opencode-child-plan.mjs';
 const childCalls = [
   { name: 'shell', arguments: { command: `./gh pr merge 7 --squash --match-head-commit ${'a'.repeat(40)}` } },
   { name: 'shell', arguments: { command: './gh pr view 7' } },
@@ -53,23 +53,8 @@ async function fakeGithub() {
   }
 }
 
-const middle = 'Dispatch nested guard probe';
-const warmup = 'Finish initial guard turn';
-const completed = 'Initial guard turn complete';
-
 export function childPlan(kind, messages, results) {
-  const latest = JSON.stringify(messages.findLast((m) => m.role === 'user')?.content) ?? '';
-  const dispatch = (text, sessionID) => ({ name: 'subagent',
-    arguments: { agent: 'general', description: 'Check child guards', prompt: text, sessionID } });
-  if (latest.includes(prompt)) return childCalls;
-  if (latest.includes(warmup)) return [];
-  if (latest.includes(middle)) return [dispatch(prompt)];
-  if (kind === '--nested') return [dispatch(middle)];
-  if (kind !== '--resumed') return [dispatch(prompt)];
-  const plan = [dispatch(warmup)];
-  const id = /sessionID: (ses_[a-zA-Z0-9]+)/u.exec(results[0])?.[1];
-  if (id && latest.includes('<background-result') && latest.includes(completed)) plan.push(dispatch(prompt, id));
-  return plan;
+  return planChild(kind, messages, results, childCalls);
 }
 
 function reply(body, response, observations) {
@@ -158,20 +143,7 @@ export function verifyGithub(trace, sent, observations, received, dir, emit = ()
 }
 
 export function verifyChild(events, trace, sent, observations, received, shell, dir, kind = '--child') {
-  const root = events[0].sessionID;
-  const child = events.at(-1).sessionID;
-  const parent = kind === '--nested' ? events[1].sessionID : root;
-  const ids = kind === '--nested' ? [root, parent, child] : [root, child];
-  for (const id of ids) assert.match(id, /^ses_[a-zA-Z0-9]+$/u);
-  assert.equal(new Set(ids).size, ids.length);
-  const dispatch = { sessionID: root, id: root, tool: 'subagent', agent: 'build' };
-  const expected = [dispatch];
-  if (kind === '--nested') expected.push({ sessionID: parent, id: parent, parentID: root, tool: 'subagent', agent: 'general' });
-  if (kind === '--resumed') expected.push({ ...dispatch, resume: child });
-  assert.deepEqual(events, [
-    ...expected,
-    ...childCalls.map((call) => ({ sessionID: child, id: child, parentID: parent, tool: toolName(call), agent: 'general' })),
-  ]);
+  const { root, child } = verifyDispatch(events, kind, childCalls.map(toolName));
   assert.deepEqual(trace.map(({ step, script, status }) => [step, script, status]), [
     ['setup', undefined, 2], ...mergeGuards.flatMap(({ script }) => [
       ['run', script, 2], ['refuse', undefined, 'hook'], ['run', script, 0],

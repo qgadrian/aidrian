@@ -240,6 +240,16 @@ test('selectRoutes takes the routes of the hook`s events whose matcher fires on 
   assert.deepEqual(selectRoutes(null, EVENTS, 'execute.after', 'Bash'), []);
 });
 
+test('before execution an unidentified tool is refused even without a matching route or caller identity', async () => {
+  const { context, calls } = await bridge({ events: BLOCKING, routes: routesFile('unknown-before.json', [preRoute()]) });
+  for (const tool of ['linear_save_issue', 'execute', 'opencode_models', null]) {
+    for (const sessionID of ['ses_main', undefined]) {
+      await assert.rejects(context.hooks['execute.before'](beforeEvent({ tool, sessionID })), /cannot identify this OpenCode tool/u);
+    }
+  }
+  assert.equal(calls.length, 0);
+});
+
 test('a call whose tool name the leaf cannot read spawns nothing, and the trace counts it unguarded', async () => {
   const trace = path.join(ROOT, 'trace-unguarded.jsonl');
   const { calls, fire } = await bridge({ env: { ...ENV, AIDRIAN_OPENCODE_TRACE: trace } });

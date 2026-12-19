@@ -1,4 +1,4 @@
-// Opt-in live check. The model emits only these two commands, never commands from a fixture or a request.
+// Opt-in live check. Two fixed shell commands and optionally a constant Code Mode expression.
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
@@ -16,10 +16,14 @@ const json = (file) => JSON.parse(readFileSync(file, 'utf8'));
 function reply(body, response, observations) {
   const results = body.messages.filter((m) => m.role === 'tool').map((m) => m.content);
   const i = results.length;
-  if (i === 2) observations.push(results);
-  const call = i < commands.length && body.tools?.some((tool) => tool.function?.name === 'shell');
+  const unknown = process.argv.includes('--unknown');
+  const count = commands.length + Number(unknown);
+  if (i === count) observations.push(results);
+  const name = i === commands.length ? 'execute' : 'shell';
+  const args = name === 'execute' ? { code: 'return 42' } : { command: commands[i] };
+  const call = i < count && body.tools?.some((tool) => tool.function?.name === name);
   const delta = call ? { role: 'assistant', tool_calls: [{ index: 0, id: `call_${i}`, type: 'function',
-    function: { name: 'shell', arguments: JSON.stringify({ command: commands[i] }) } }] } : { role: 'assistant', content: 'done' };
+    function: { name, arguments: JSON.stringify(args) } }] } : { role: 'assistant', content: 'done' };
   response.writeHead(200, { 'Content-Type': 'text/event-stream' });
   for (const [part, finish] of [[delta, null], [{}, call ? 'tool_calls' : 'stop']]) {
     const chunk = { id: 'chatcmpl-test', model: 'probe', object: 'chat.completion.chunk', created: 1,
@@ -101,7 +105,14 @@ async function run() {
     await promisify(execFile)('opencode', ['run', '--standalone', '-m', 'localprobe/probe', 'Run the probe'],
       { cwd: dir, env, timeout: 45000 });
     const lines = (name) => readFileSync(path.join(dir, name), 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse);
-    verify(lines('trace'), lines('calls'), observations, readFileSync(path.join(dir, 'probe.config'), 'utf8'), dir);
+    const trace = lines('trace');
+    if (process.argv.includes('--unknown')) {
+      const last = trace.pop();
+      assert.deepEqual([last.step, last.status], ['refuse', 'unknown']);
+      assert.match(JSON.parse(observations[0][2]).error.message, /^Blocked: aidrian cannot identify/u);
+      console.log('OpenCode refused the unmapped execute tool.');
+    }
+    verify(trace, lines('calls'), observations, readFileSync(path.join(dir, 'probe.config'), 'utf8'), dir);
     console.log('OpenCode Bash refusal and control verified.');
   } finally {
     server.close();

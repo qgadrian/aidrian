@@ -246,6 +246,7 @@ function textOf(value) {
 async function answer(steps, event, blocking) {
   try {
     const selected = await steps.select(event);
+    if (blocking && selected?.refusal) return { refusal: selected.refusal };
     const routes = Array.isArray(selected?.routes) ? selected.routes : [];
     if (routes.length === 0) return null;
     const call = await steps.call(event, selected);

@@ -154,7 +154,7 @@ which Codex's Rust regex rejects. An empty matcher fails the build, and so does 
 no matcher on a tool event, such as `PreToolUse` or `PostToolUse`. Such a group says `"*"` to mean every tool.
 The leaf names each built-in tool by the standard tool of its job, as `shell` is `Bash` and `patch` is `Edit`, and an
 MCP tool `mcp__<server>__<tool>` from its `info`. A call it cannot name, such as an MCP tool's with no `info` or a tool
-of [this list](#built-in-tools-no-gate-names-by-a-standard-name), runs nothing and is counted unguarded
+of [this list](#built-in-tools-no-gate-names-by-a-standard-name), runs no script and is counted unguarded after execution
 ([Troubleshooting](#troubleshooting)). So after a call that completed, this version runs `hook-bash-post.mjs`,
 `hook-markdown-wrap.mjs`, `hook-agent-post.mjs`, or `hook-tracker-post.mjs`, as `hooks.json` runs them, each stopped
 at its own timeout. It also runs each session's start
@@ -767,7 +767,10 @@ Never start OpenCode below the temporary folder: what any program wrote there lo
   subagents always do; no test asserts this. No OpenCode session has run this.
 - An MCP server whose namespace ends in `_`, holds `__`, or is `opencode`, `automation`, `machine`, or `browser`, or
   whose tool's effective name starts with `mcp__`, has no standard name: its calls run no route and are counted
-  unguarded. This too is owed before any route runs before a tool call. No OpenCode session has run this.
+  unguarded after execution. In tests the before-call hook refuses any unidentified tool with trace status `unknown`
+  before route selection, including tools with missing MCP metadata. Production still has no before-call hook.
+  On OpenCode 2.6.4 `node scripts/opencode-proof.mjs --unknown` verified the refusal of `execute` with
+  `return 42` after the Bash refusal and control. MCP metadata and benign built-ins still need verification.
 - What a route before a tool call would not see, once one runs there. Each is read from the 2.4.1 source alone; no
   OpenCode session has run any of it:
   - A tool offered only inside Code Mode that the model calls at the top level: `execute.before` gets no `info` and

@@ -237,6 +237,7 @@ function toolSteps(runner, hook, given) {
       const info = infoRead(event?.info);
       const name = standardToolName(event?.tool, info);
       if (name === null) {
+        if (blocking) return { refusal: { status: 'unknown', reason: 'Blocked: aidrian cannot identify this OpenCode tool to check its permissions.' } };
         runner.unguarded += 1;
         runner.trace('skip', { status: 'unguarded', count: runner.unguarded });
         return null;

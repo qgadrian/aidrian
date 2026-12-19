@@ -1,0 +1,9 @@
+{
+  "source": "OpenCode 2.6.4, node scripts/opencode-mcp-proof.mjs, inert local stdio server",
+  "events": [
+    { "hook": "execute.before", "tool": "linear_save_issue", "codemode": true, "info": { "name": "save_issue", "options": { "namespace": "linear" } } },
+    { "hook": "execute.after", "tool": "linear_save_issue", "codemode": true, "info": { "name": "save_issue", "options": { "namespace": "linear" } } },
+    { "hook": "execute.before", "tool": "linear_save_issue", "codemode": true, "info": null },
+    { "hook": "execute.after", "tool": "linear_save_issue", "codemode": true, "info": { "name": "save_issue", "options": { "namespace": "linear" } } }
+  ]
+}

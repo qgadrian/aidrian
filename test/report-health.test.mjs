@@ -602,9 +602,9 @@ test('summarizeHealth counts one decision once: a repeated resolve by its key, a
   assert.equal(judged(old).signals.decisions.sample.n, 0, 'older than the window');
 });
 
-test('formatHealth counts the decisions full autonomy let past a paused domain, each once, and is silent with none', () => {
+test('formatHealth counts the decisions full autonomy let past a paused domain, each once though a later answer met no pause, and is silent with none', () => {
   const made = (key, more = {}) => ({ event: 'decision_made', ts: at(10), session_id: 's1', rule: 'mode', domain: 'ux', class: 'copy', key, ...more });
-  const health = judged([made('a'), made('b', { past_pause: true }), made('b', { past_pause: true })]);
+  const health = judged([made('a'), made('b', { past_pause: true }), made('b', { past_pause: true }), made('b')]);
   assert.equal(health.signals.decisions.past_pause, 1);
   assert.match(formatHealth(health, { file: 'f', since: '30d', skipped: 0 }), /; 2 made alone \(1 past a domain's pause, under full autonomy\), 0 escalated/u);
   assert.doesNotMatch(formatHealth(judged([made('a')]), { file: 'f', since: '30d', skipped: 0 }), /past a domain/u);

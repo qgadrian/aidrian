@@ -340,8 +340,7 @@ function decisionsSignal(rows, sinceMs, { decisionMinSample, decisionOverridePer
   // The share as the view prints it: a whole number, or a tenth where rounding up would read as reaching the threshold.
   const percent = share === null ? null : !reached && Math.round(share) >= decisionOverridePercent ? Math.floor(share * 10) / 10 : Math.round(share);
   const sample = { n: reviewed.length, of: 'decisions the Human reviewed' };
-  const made = latestRows(inWindow, 'decision_made', 'key');
-  const base = { sample, overridden: overridden.length, percent, made: made.length, past_pause: made.filter((row) => row.past_pause === true).length, escalated: latestRows(inWindow, 'decision_escalated', 'key').length };
+  const base = { sample, overridden: overridden.length, percent, made: latestRows(inWindow, 'decision_made', 'key').length, past_pause: latestRows(inWindow.filter((row) => row.past_pause === true), 'decision_made', 'key').length, escalated: latestRows(inWindow, 'decision_escalated', 'key').length };
   if (sample.n < decisionMinSample) return { status: NOT_ENOUGH, ...base };
   if (!reached) return { status: OK, ...base };
   const byClass = new Map();

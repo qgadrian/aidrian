@@ -840,6 +840,7 @@ custody with no person. `autonomy.full` is the opt-in for floor substitutes, and
 | The Stop hook's items for the Human | They go to a report for the maintainer session. |
 
 The last two rows are for a later release.
+The decisions pause is a rule set aside, not a substitute at a merge, and the rest here is about those alone.
 No substitute ever stands without the review bot: with `github.reviewer` null or `"none"`, every floor waits for the
 Human as it does today. The bot's pass of the exact head being merged is always required.
 Each substitute is kept in the review record's [`substitutes`](review.md#the-record), bound to the head it stood in for.
@@ -863,6 +864,7 @@ aside, in an attended session too, since the switch says nobody reviews in time:
 
 - Only the pause gives way. A floor class, the escalate lists, a doc outside the project, every reversibility answer, a
   yes on `pricingOrContract` included, and the domain's mode ask as ever.
+- It merges nothing, so it needs no review bot and keeps no entry in a review record: a merge still meets every floor above.
 - Full autonomy is read as everywhere else, the team's value from GitHub's default branch, and only when the pause is
   all that stands between the question and `decide`. A read that fails leaves the domain paused.
 - The answer says so: its `reason` names the pause it passed, and it holds `"pastPause": true`.

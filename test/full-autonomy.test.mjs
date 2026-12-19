@@ -220,7 +220,7 @@ test('an unset machine follows solo only when the default branch\'s local ref co
 test('the preflight line says full autonomy is on and which floor reads it, and is absent while off', (t) => {
   const project = repo(t, { local: ON }).project();
   const lines = fullAutonomyLines({ project, forge: fakeForge(team({ allow: true })), repo: REPO, host: 'github.com', prefix: '' });
-  assert.deepEqual(lines, ['note full-autonomy: full autonomy is on: the team allows it (autonomy.full.allow on main), and this machine\'s autonomy.full is on in .aidrian.local.json; open findings at the round cap, accepted residuals, and security findings, each medium or lower, need no answer of the Human once filed as a follow-up issue with aidrian pr file-findings or aidrian pr file-residuals, and a decision domain\'s pause stops no decision; every other floor that waits on the Human still does']);
+  assert.deepEqual(lines, ['note full-autonomy: full autonomy is on: the team allows it (autonomy.full.allow on main), and this machine\'s autonomy.full is on in .aidrian.local.json; a recorded check can stand in for the Human on open findings at the round cap (aidrian pr file-findings), and on accepted residuals and security findings once a fresh judge accepts them too (aidrian pr file-residuals), each medium or lower and within the limits docs/config.md#full-autonomy sets, and a decision domain\'s pause stops no decision; every other floor that waits on the Human still does']);
   assert.deepEqual(fullAutonomyLines({ project, forge: fakeForge(team({})), repo: REPO, host: 'github.com', prefix: '' }), []);
 });
 

@@ -115,7 +115,7 @@ function issueSession(t, findings) {
   const events = () => readLog(main, loadConfig(main).config).rows.map((row) => row.event);
   // The hook's own check on the payload of that dispatch, changed by `over`: whether it wrote the row.
   const wrote = (prompt, over = {}) => writeJudgeRow({ session_id: SESSION, ...call(prompt, RESIDUAL), ...over }, main, loadConfig(main).config);
-  return { r, main, log, env, trail, brief, file, hook, judge, wrote, events };
+  return { r, main, log, env, trail, sandboxed, brief, file, hook, judge, wrote, events };
 }
 
 for (const [name, as, findings] of [['residual', RESIDUAL, [tableAccepted('R2-1')]], ['security', SECURE, [lateLow()]]]) {
@@ -134,9 +134,12 @@ for (const [name, as, findings] of [['residual', RESIDUAL, [tableAccepted('R2-1'
     const filed = await s.file(as.accept(out.brief), as);
     assert.deepEqual([filed.code, filed.out.status, filed.out.substitute.kind], [0, 'recorded', `${name}-filed`]);
     if (as !== RESIDUAL) return;
-    // Outside the sandbox the gate reads the same record and log, and takes the judge.
-    const gate = attendedGate(t, s.main, { text: s.r.text, trail: passedTrail(s.r, [card(), COMMENT]) });
-    assert.deepEqual([gate.code, gate.result.substitutes?.map((each) => each.kind)], [0, ['residual-filed']], JSON.stringify(gate.result));
+    // The gate reads the same record and log in the sandbox, its machine switches given as a start row records them, and
+    // outside it, and takes the judge.
+    const gate = (project) => attendedGate(t, project, { text: s.r.text, trail: passedTrail(s.r, [card(), COMMENT]) });
+    for (const answer of [await s.sandboxed((project) => gate({ ...project, localAutoMerge: 'on', localFullAutonomy: 'on' })), gate(s.main)]) {
+      assert.deepEqual([answer.code, answer.result.substitutes?.map((each) => each.kind)], [0, ['residual-filed']], JSON.stringify(answer.result));
+    }
   });
 }
 

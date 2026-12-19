@@ -5,9 +5,10 @@ import { forgeFor } from '../forges/index.mjs';
 import { overruleRefusal } from './approvals.mjs';
 import { isObject } from '../fs.mjs';
 import { withGitFacts, withoutGitFacts } from '../git.mjs';
-import { notedPlan, parseFindings, recordFindings } from './findings.mjs';
+import { holdsMerge, listOf, notedPlan, parseFindings, recordFindings } from './findings.mjs';
 import { answersFor, parseVerdicts } from './flows.mjs';
 import { closingRange, readReading } from './dispatch.mjs';
+import { releaseHolds } from './holds.mjs';
 import { recordHumanSignoff } from './signoff-store.mjs';
 import { gitPaths } from './publish.mjs';
 import * as quota from './quota.mjs';
@@ -56,7 +57,8 @@ export function remoteState(repo, pr, forge = forgeFor(undefined), config = null
 // With `findingsText` (--findings-file), the counts come from the findings one by one, and the disposition table
 // decides which stay open (lib/review/findings.mjs). The result replaces the pass's counts and list, and keeps the waivers
 // the record held (`ruled`, `carried`), which no count reads: only a pass that re-runs, or a listing of the finding as
-// fixed, ends one (lib/review/settled.mjs).
+// fixed, ends one (lib/review/settled.mjs). A finding that holds the merge for the Human stays in `carried` too
+// (findings.mjs recordFindings), until a listing as fixed by its id releases it, or is refused whole (holds.mjs).
 // The read and the write share one call's git facts (lib/git.mjs withGitFacts): each folder's roots, prefix, and remotes.
 export function recordPass(project, args) {
   return withGitFacts(() => writePass(project, args));
@@ -78,10 +80,17 @@ function writePass(project, { pr, repo, pass, head, reviewer, findings, fixed, a
     const strings = (list) => (Array.isArray(list) ? list.filter((each) => typeof each === 'string').slice(0, 50) : []);
     if (raw && !Array.isArray(raw)) report = { contracts: strings(raw.contracts), cross_notes: strings(raw.cross_notes) };
   } catch {}
-  const before = state.passes[pass];
   const note = isObject(state.dispatched?.[pass]) ? state.dispatched[pass] : null;
+  const released = releaseHolds(state, pass, head, itemized?.list ?? [], note?.listed);
+  const before = state.passes[pass];
+  // A release ends one finding, not the review of the head: what the pass judged there stays when the attest brings no
+  // verdicts. A finished step counted the result of every pass of its plan for the head, one from an earlier head too.
+  const counted = before?.head === head || (FINISHED.has(state.outcome?.status) && state.planNote?.current?.includes(pass));
+  const judged = released.size && counted && verdictsText === null ? before : {};
+  const judgments = Object.fromEntries(['files', 'verdicts', 'contracts', 'cross_notes'].filter((key) => judged[key] !== undefined).map((key) => [key, judged[key]]));
+  const rulings = Object.fromEntries(['ruled', 'carried'].filter((key) => before?.[key]).map((key) => [key, listOf(before[key]).filter((finding) => isObject(finding) && !holdsMerge(finding))]));
   const files = note?.files ?? null;
-  const result = { head, reviewer, files, findings, open: findings - fixed - accepted, verdicts, ...report, list: itemized?.list ?? (before?.head === head ? before.list : null), ...(itemized ? { itemized: true } : {}), ...(before?.ruled ? { ruled: before.ruled } : {}), ...(before?.carried ? { carried: before.carried } : {}) };
+  const result = { head, reviewer, files, findings, open: findings - fixed - accepted, verdicts, ...report, ...judgments, list: itemized?.list ?? (before?.head === head ? before.list : null), ...(itemized ? { itemized: true } : {}), ...rulings };
   // Ids come from the one function that writes them (findings.mjs recordFindings). Attest mints one only into a record a
   // step has floored, for a pass that step dispatched: elsewhere a finding keeps the id of its match in the pass's prior
   // list, and the rest wait for the next step. A returned id counts only among the ids the dispatch note says the pass's
@@ -91,7 +100,7 @@ function writePass(project, { pr, repo, pass, head, reviewer, findings, fixed, a
   const base = (state.planNote?.head === head ? state.planNote.base : null) ?? note?.base ?? null;
   const recorded = recordFindings(state, pass, result, {
     mint, securityPass: note?.security === true, paths: gitPaths(project.root).at(head), listed: Array.isArray(note?.listed) ? note.listed : null,
-    plan: notedPlan(state), stage: note?.stage ?? null, range: closingRange(project.root, base),
+    plan: notedPlan(state), stage: note?.stage ?? null, range: closingRange(project.root, base), released,
   });
   reopenOutcome(state);
   writeLocalState(project, state, { repo });

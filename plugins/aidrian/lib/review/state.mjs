@@ -32,7 +32,7 @@ import { isObject } from '../fs.mjs';
 import { withGitFacts } from '../git.mjs';
 import { recordsFolder, remoteStateDirs, stateDir } from '../project.mjs';
 import { originRepo, repoName } from '../remotes.mjs';
-import { isClosed, isFindingId, isMint, normalizeFindings, recordedFindings, recordFindings } from './findings.mjs';
+import { holdsMerge, isClosed, isFindingId, isMint, listOf, normalizeFindings, recordedFindings, recordFindings } from './findings.mjs';
 import { keepHuman, keepRecorded, keepStandIns, keepWork, sameReview } from './record-merge.mjs';
 import { escapeLines, fillWithheld, findingsTable, flagName, isPostId, isPrivate, JUDGE_RULING, plainChecker, postedCopy, untextedBlocking, WITHHELD } from './publish.mjs';
 import { summaryLines as quotaLines } from './quota.mjs';
@@ -625,8 +625,8 @@ function sinceRead(state, disk, read) {
 // local record it was read from), by mergeRecords' rule for two copies of one review, with `state` as the base, so this
 // write's own changes stand: every Human entry `state` lacks (keepHuman), the owed entries (mergePending), the passes
 // recorded after the read (keepRecorded), where a pass both hold counts as recorded last, each taken as written; each
-// finding index entry `state` lacks, such as one an `attest` minted; what `disk` closed, marked, or mapped in the index
-// (mergeIndex); and the higher id counter and revision, so the next write is past both. The extension checks are the
+// finding index entry `state` lacks, such as one an `attest` minted, and each release of a hold (findings.mjs
+// endReleased); what `disk` closed, marked, or mapped in the index (mergeIndex); and the higher id counter and revision, so the next write is past both. The extension checks are the
 // one exception, when the file's are not the ones `state` was read with (none, for a state no reader returned, such as
 // a new record's). A write that passes `decide`, the review step's or a ruling's, keeps the file's whole, a judge's verdict or
 // the Human's answer over the step's change, and `extensions` is among the ids taken, so the step saves the retry and
@@ -668,6 +668,7 @@ function mergeSince(state, disk, removed, read, step) {
   const index = isObject(state.index) ? state.index : (state.index = {});
   for (const [id, entry] of Object.entries(isObject(disk.index) ? disk.index : {})) {
     if (isFindingId(id) && isObject(entry) && !isObject(index[id])) index[id] = structuredClone(entry);
+    else if (isObject(entry?.released) && index[id]?.mint === entry.mint) index[id].released = entry.released;
   }
   mergeIndex(state, disk, removed);
   if (Number.isSafeInteger(disk.idCounter) && disk.idCounter > (Number.isSafeInteger(state.idCounter) ? state.idCounter : 0)) state.idCounter = disk.idCounter;
@@ -1267,7 +1268,11 @@ export function publishState(state, io, status, post = {}) {
 // record's halved slices, and a result whose id is not live, or whose files differ from the live slice's, goes. Cross
 // passes, every other pass, and every pass of the current plan (`keep`, its pass ids, such as a plan command's own
 // partitions) stay; each round's open findings stay on its round entry. With no `slices` (the plan is not split),
-// nothing goes.
+// nothing goes. A result to go that has holds an attest kept (findings.mjs recordResult) stays with those alone until
+// their release: with `files` null it counts for no slice, one whose id comes back included. The null is written out, so
+// a machine that builds on the posted copy fills no file list from its own older result (publish.mjs fillWithheld). It
+// keeps its `at`, since it is no newer recording: what another command records over that slice while the step runs
+// replaces it (record-merge.mjs).
 export function prunePasses(state, slices, keep = new Set()) {
   if (!Array.isArray(slices)) return state;
   const live = new Map();
@@ -1275,7 +1280,10 @@ export function prunePasses(state, slices, keep = new Set()) {
     const reviewer = /^slice:(.+):[0-9a-f]{10}(?:\.[ab])*$/u.exec(id)?.[1];
     if (!reviewer || keep.has(id)) continue;
     if (!live.has(reviewer)) live.set(reviewer, new Map(splitPasses(reviewer, slices, { halved: state.halved ?? {} }).filter((pass) => pass.role === 'slice').map((pass) => [pass.id, JSON.stringify([...pass.files].sort())])));
-    if (live.get(reviewer).get(id) !== JSON.stringify(result.files ?? null)) delete state.passes[id];
+    if (live.get(reviewer).get(id) === JSON.stringify(result.files ?? null)) continue;
+    const carried = listOf(result.carried).filter((finding) => isObject(finding) && finding.attested && holdsMerge(finding));
+    if (carried.length) state.passes[id] = { head: result.head, at: result.at, files: null, carried };
+    else delete state.passes[id];
   }
   return state;
 }

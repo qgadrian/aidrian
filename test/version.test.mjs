@@ -704,6 +704,17 @@ test('check-results passes only well-formed result lines of PLUGINS names', (t) 
   assert.equal(run(dir, 'check-results', 'out.txt').status, 1);
 });
 
+test('a release step may hold main to the fetched commit, and force nothing else', () => {
+  const push = (options, refspec = '$tip:refs/heads/main') => `remote_git push --atomic ${options} origin "${refspec}" "\${tags[@]}"`;
+  const lease = '--force-with-lease="refs/heads/main:$main"';
+  assert.equal(forces(push(lease)), false);
+  for (const body of [
+    push('--force'), push('-f'), push('--force-with-lease'), push('--force-with-lease=refs/heads/main'), push('--force-with-lease="refs/heads/main:$tip"'),
+    push('--force-with-lease="refs/tags/v1:$main"'), push(`${lease} --force`), push(lease, '+$tip:refs/heads/main'), push('', '+$tip:refs/heads/main'),
+    push(lease, '$tip:refs/heads/other'), `${push(lease)}\n${push(lease)}`, 'tags+=("+refs/tags/v1")', 'remote_git fetch origin +refs/heads/main:refs/remotes/origin/main',
+  ]) assert.equal(forces(body), true, body);
+});
+
 // The steps of each job in .github/workflows/release.yml, read as YAML.
 async function releaseWorkflow() {
   const { parse } = await import('yaml');
@@ -714,6 +725,11 @@ const isCheckout = (step) => /^actions\/checkout@/u.test(step.uses ?? '');
 const isSetupNode = (step) => /^actions\/setup-node@/u.test(step.uses ?? '');
 // By its full ref: a tag named origin/main would shadow the short name, since git resolves refs/tags first.
 const VERIFY = /git merge-base --is-ancestor "\$SHA" refs\/remotes\/origin\/main/u;
+const PUSH = /git[^\n]*push --atomic origin/u;
+// Whether a run: body may force a push or a fetch: any force option or + refspec but the one lease, main's on the commit
+// the try fetched, where what is pushed goes to main and the lease names no tag.
+const LEASE = ' --force-with-lease="refs/heads/main:$main" origin "$tip:refs/heads/main" ';
+const forces = (body) => /--force|\s-f\b|\b(?:push|fetch)\b[^\n]*\s["']?\+|[=(]["']?\+["'\w$]/u.test(body.replace(LEASE, ' '));
 // One call of the release script, whose every argument is a word or one double-quoted variable.
 const VERSION_CALL = /^node scripts\/version\.mjs(?: (?:[a-z-]+|"\$[A-Z_]+"))+$/u;
 
@@ -728,7 +744,8 @@ test('release.yml keeps the token in a job that runs only scripts/version.mjs, a
       const label = `${name}: ${step.name}`;
       const body = step.run ?? '';
       assert.doesNotMatch(body, /\$\{\{/u, `${label}: no expression inside a run: body`);
-      assert.doesNotMatch(body, /git commit[^\n]* -a|git commit[^\n]* -am|git add[^\n]* -A|--tags\b|--follow-tags|--force|\s-f\b/u, label);
+      assert.doesNotMatch(body, /git commit[^\n]* -a|git commit[^\n]* -am|git add[^\n]* -A|--tags\b|--follow-tags/u, label);
+      assert.equal(forces(body), false, `${label}: nothing is forced`);
       for (const line of body.split('\n').filter((each) => /gh release create/u.test(each))) assert.match(line, /--verify-tag/u, label);
       if (/version\.mjs release[^\n]*\|/u.test(body)) assert.match(body, /set -o pipefail/u, `${label}: a piped release needs pipefail`);
       for (const line of body.split('\n').filter((each) => /\bnpm ci\b/u.test(each))) assert.match(line, /--ignore-scripts/u, `${label}: no install script runs`);
@@ -744,7 +761,7 @@ test('release.yml keeps the token in a job that runs only scripts/version.mjs, a
   const installAt = check.steps.findIndex((step) => /\bnpm ci\b/u.test(step.run ?? ''));
   assert.ok(outputsAt > 0 && installAt > outputsAt, 'the check job writes its outputs before it installs');
   const [writerName, writer] = writers[0];
-  const pushAt = writer.steps.findIndex((step) => /git[^\n]*push --atomic origin/u.test(step.run ?? ''));
+  const pushAt = writer.steps.findIndex((step) => PUSH.test(step.run ?? ''));
   assert.ok(pushAt > 0, 'the token job pushes');
   assert.ok(isCheckout(writer.steps[0]), 'the token job checks out first');
   const verify = writer.steps[1];
@@ -786,10 +803,10 @@ function runStep(t, body, { cwd, env = {}, stubs = {} }) {
   return { ...result, log: bin };
 }
 
-const tokenStep = async (pattern) => (await releaseWorkflow()).jobs.release.steps.find((step) => pattern.test(step.run ?? '')).run;
+const tokenStep = async (pattern) => (await releaseWorkflow()).jobs.release.steps.find((step) => pattern.test(step.run ?? ''));
 
 test("the token job's first step fails unless the check job's commit is a full sha, checked out, and on main", async (t) => {
-  const body = await tokenStep(VERIFY);
+  const { run: body } = await tokenStep(VERIFY);
   const { dir, git, commit } = fixture(t);
   git('switch', '-q', 'main');
   const main = git('rev-parse', 'HEAD').trim();
@@ -810,12 +827,17 @@ test("the token job's first step fails unless the check job's commit is a full s
   assert.equal(runStep(t, body, { cwd: dir, env: { SHA: main } }).status, 1, 'the checkout is another commit');
 });
 
-// A git that logs a push's arguments and its GIT_CONFIG_ pairs, and gives FAKE_HEAD for rev-parse.
-const FAKE_GIT = 'if [ "$1" = rev-parse ]; then echo "$FAKE_HEAD"; exit 0; fi\nprintf \'%s\\n\' "$@" > "$LOG/git.args"\nenv | grep \'^GIT_CONFIG_\' | sort > "$LOG/git.env"';
+// A git that logs the last remote command's arguments and its GIT_CONFIG_ pairs, and each push. It gives FAKE_HEAD for
+// HEAD and BASE for main, and a push exits with FAKE_PUSH.
+const FAKE_GIT = `if [ "$1" = rev-parse ]; then if [ "$2" = HEAD ]; then echo "$FAKE_HEAD"; else echo "$BASE"; fi; exit 0; fi
+printf '%s\\n' "$@" > "$LOG/git.args"
+env | grep '^GIT_CONFIG_' | sort > "$LOG/git.env"
+if [ "$1" = push ]; then echo push >> "$LOG/pushes"; exit "\${FAKE_PUSH:-0}"; fi`;
+const FAKE_BASE64 = 'cat > /dev/null; echo QUFB';
 
 test('the push step pushes the release commit and each tag of the result lines atomically, and runs no hook', async (t) => {
-  const body = await tokenStep(/git[^\n]*push --atomic origin/u);
-  const stubs = { git: FAKE_GIT, base64: 'cat > /dev/null; echo QUFB' };
+  const { run: body } = await tokenStep(PUSH);
+  const stubs = { git: FAKE_GIT, base64: FAKE_BASE64, sleep: '' };
   // The git arguments of the push, or null when it pushed nothing; HEAD at `head`, the check job's commit at b...b.
   const push = (results, head) => {
     const result = runStep(t, body, { cwd: tmpdir(), env: { RESULTS: results, BASE: 'b'.repeat(40), FAKE_HEAD: head, TOKEN: 'secret' }, stubs });
@@ -824,17 +846,110 @@ test('the push step pushes the release commit and each tag of the result lines a
     return existsSync(args) ? { args: readFileSync(args, 'utf8').split('\n').filter(Boolean), config: readFileSync(path.join(result.log, 'git.env'), 'utf8') } : null;
   };
   const both = push('aidrian=1.4.3 v1.4.3 v1.4.2\naidrian-mod=0.1.0 aidrian-mod-v0.1.0 -', 'a'.repeat(40));
-  assert.deepEqual(both.args, ['push', '--atomic', 'origin', 'HEAD:refs/heads/main', 'refs/tags/v1.4.3', 'refs/tags/aidrian-mod-v0.1.0']);
+  assert.deepEqual(both.args, ['push', '--atomic', `--force-with-lease=refs/heads/main:${'b'.repeat(40)}`, 'origin', 'HEAD:refs/heads/main', 'refs/tags/v1.4.3', 'refs/tags/aidrian-mod-v0.1.0']);
   assert.match(both.config, /^GIT_CONFIG_COUNT=2$/mu);
   assert.match(both.config, /^GIT_CONFIG_KEY_1=core\.hooksPath$/mu);
   assert.match(both.config, /^GIT_CONFIG_VALUE_1=\/dev\/null$/mu);
   const first = push('aidrian-mod=0.1.0 aidrian-mod-v0.1.0 -', 'b'.repeat(40));
   assert.deepEqual(first.args, ['push', '--atomic', 'origin', 'refs/tags/aidrian-mod-v0.1.0'], 'a first release alone pushes only its tag');
   assert.equal(push('', 'b'.repeat(40)), null, 'nothing released, nothing pushed');
+  const rejected = runStep(t, body, { cwd: tmpdir(), env: { RESULTS: 'aidrian=1.4.3 v1.4.3 v1.4.2', BASE: 'b'.repeat(40), FAKE_HEAD: 'a'.repeat(40), FAKE_PUSH: '1', TOKEN: 'secret' }, stubs });
+  assert.equal(rejected.status, 1, 'a push rejected every time fails the run');
+  assert.match(rejected.stderr, /no fetch and push of main succeeded in 5 tries[^]*start one by hand only when none is queued/u);
+  assert.equal(readFileSync(path.join(rejected.log, 'pushes'), 'utf8'), 'push\n'.repeat(5));
+});
+
+// The real git, after it logs each command that sees the token. The first fetch fails, and the origin's main moves to
+// $RACE before the first push.
+const RACING_GIT = `PATH="\${PATH#*:}"
+case "$TOKEN$GIT_CONFIG_VALUE_0" in *secret*|*QUFB*) echo "$1" >> "$LOG/token";; esac
+if [ "$1" = fetch ] && [ ! -e "$LOG/fetched" ]; then : > "$LOG/fetched"; exit 1; fi
+if [ "$1" = push ] && [ ! -e "$LOG/raced" ]; then : > "$LOG/raced"; git --git-dir="$ORIGIN" update-ref refs/heads/main "$RACE"; fi
+exec git "$@"`;
+
+test('a release lands when main moved during its check and again during its push, never onto a rewritten or rewound main, and the next one counts only what merged since', async (t) => {
+  const { run: body, env: stepEnv } = await tokenStep(PUSH);
+  const identity = Object.fromEntries(Object.entries(stepEnv).filter(([name]) => name.startsWith('GIT_')));
+  const { dir, git, commit } = withClaudeMod(t);
+  const ORIGIN = path.join(dir, '.git/origin.git');
+  const origin = (...args) => git('--git-dir', ORIGIN, ...args);
+  const head = () => git('rev-parse', 'HEAD').trim();
+  write(dir, SKILL, '# Demo, fixed\n');
+  commit('fix(demo): in the checked commit');
+  const base = head();
+  git('switch', '-q', '-c', 'conflicting');
+  setVersion('9.9.9', dir);
+  commit('fix: a version nobody may change');
+  git('switch', '-q', '-c', 'newer', base);
+  write(dir, CLAUDE_MOD_FILE, 'export {};\n');
+  // A file the release changes too, away from its version line: merge-tree then prints more than the tree.
+  const manifest = JSON.parse(readFileSync(path.join(dir, 'package.json'), 'utf8'));
+  manifest.scripts.merged = 'true';
+  write(dir, 'package.json', `${JSON.stringify(manifest, null, 2)}\n`);
+  commit('fix(claude-mod): merged during the check');
+  const moved = head();
+  write(dir, 'plugins/aidrian/skills/new/SKILL.md', '# New\n');
+  commit('feat(demo): merged during the push');
+  const race = head();
+  git('init', '-q', '--bare', ORIGIN);
+  git('remote', 'add', 'origin', ORIGIN);
+  git('push', '-q', 'origin', 'conflicting', 'newer', 'conflicting:main', 'v1.4.2', 'aidrian-mod-v0.1.0');
+  git('switch', '-q', 'main');
+  const results = run(dir, 'release').stdout;
+  assert.equal(results, 'aidrian=1.4.3 v1.4.3 v1.4.2\n');
+  assert.equal(run(dir, 'commit-and-tag', '--results', results).status, 0);
+  const release = head();
+  for (const hook of ['pre-push', 'reference-transaction']) {
+    write(dir, `.git/hooks/${hook}`, '#!/bin/sh\n[ -z "$LOG" ] || : > "$LOG/hook"\n');
+    chmodSync(path.join(dir, '.git/hooks', hook), 0o755);
+  }
+  const push = (to = race) => runStep(t, body, {
+    cwd: dir,
+    env: { ...identity, RESULTS: results, BASE: base, TOKEN: 'secret', ORIGIN, RACE: to },
+    stubs: { git: RACING_GIT, base64: FAKE_BASE64, sleep: 'echo "$1" >> "$LOG/sleeps"' },
+  });
+
+  const conflict = push();
+  assert.equal(conflict.status, 1);
+  assert.match(conflict.stderr, /CONFLICT[^]*the release commit does not merge cleanly onto the newest main: nothing was pushed/u);
+  assert.equal(existsSync(path.join(conflict.log, 'raced')), false, 'a conflict stops before any push');
+
+  git('update-ref', 'refs/remotes/origin/main', base);
+  const rewritten = origin('commit-tree', `${base}^{tree}`, '-p', `${base}^`, '-m', 'rewritten').trim();
+  origin('update-ref', 'refs/heads/main', rewritten);
+  const refused = push();
+  assert.equal(refused.status, 1, 'main was rewritten since the check');
+  assert.match(refused.stderr, /no fetch and push of main succeeded in 5 tries/u);
+  assert.equal(readFileSync(path.join(refused.log, 'token'), 'utf8'), 'fetch\n'.repeat(5), 'no push after a failed fetch');
+  assert.equal(origin('for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads/main', 'refs/tags/v1.4.3'), `refs/heads/main ${rewritten}\n`);
+
+  origin('update-ref', 'refs/heads/main', moved);
+  const rewound = push(base);
+  assert.equal(rewound.status, 1, 'main was rewound between the fetch and the push');
+  assert.match(rewound.stderr, /\[rejected\][^\n]*-> main \(stale info\)/u);
+  assert.equal(readFileSync(path.join(rewound.log, 'token'), 'utf8'), 'fetch\nfetch\npush\nfetch\nfetch\nfetch\n');
+  assert.equal(origin('for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads/main', 'refs/tags/v1.4.3'), `refs/heads/main ${base}\n`, 'the removed commits stay off main');
+
+  origin('update-ref', 'refs/heads/main', moved);
+  const landed = push();
+  assert.equal(landed.status, 0, landed.stderr);
+  assert.equal(readFileSync(path.join(landed.log, 'sleeps'), 'utf8'), '5\n5\n', 'one fetch failed, and one push lost the race');
+  assert.equal(origin('rev-parse', 'main^1', 'main^2', 'v1.4.3^{commit}'), `${race}\n${release}\n${release}\n`, 'the tag stays on the checked commit');
+  assert.equal(origin('log', '-1', '--format=%s|%an|%ce', 'main'), 'chore(release): aidrian v1.4.3, merged onto a newer main|github-actions[bot]|41898282+github-actions[bot]@users.noreply.github.com\n');
+  assert.equal(readFileSync(path.join(landed.log, 'token'), 'utf8'), 'fetch\nfetch\npush\nfetch\npush\n', 'only these see the token');
+  assert.equal(existsSync(path.join(landed.log, 'hook')), false, 'no hook runs');
+  assert.equal(`${head()} ${status(git)}`, `${release} `, 'the checkout stays the checked one, for tag-check');
+
+  git('reset', '-q', '--hard', 'refs/remotes/origin/main');
+  const next = run(dir, 'release');
+  assert.equal(next.stdout, 'aidrian=1.5.0 v1.5.0 v1.4.3\naidrian-mod=0.1.1 aidrian-mod-v0.1.1 aidrian-mod-v0.1.0\n', next.stderr);
+  assert.equal(next.stderr, 'aidrian 1.4.3 -> 1.5.0, for 1 plugin commit(s):\n  feat(demo): merged during the push\n'
+    + 'aidrian-mod 0.1.0 -> 0.1.1, for 1 plugin commit(s):\n  fix(claude-mod): merged during the check\n');
+  assert.deepEqual(versions(dir), Array(6).fill('1.5.0'));
 });
 
 test('the notes step publishes each tag from its previous one, and only aidrian as the latest release', async (t) => {
-  const body = await tokenStep(/gh release create/u);
+  const { run: body } = await tokenStep(/gh release create/u);
   const result = runStep(t, `${body}\ncat "$LOG/gh.calls"`, {
     cwd: tmpdir(),
     env: { RESULTS: 'aidrian=1.4.3 v1.4.3 v1.4.2\naidrian-mod=0.1.0 aidrian-mod-v0.1.0 -\n' },

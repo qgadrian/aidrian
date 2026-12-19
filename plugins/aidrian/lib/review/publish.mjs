@@ -427,7 +427,7 @@ const FIXED_KEYS = new Set([
   'previous_open', 'fix_added', 'fix_added_all', 'original_added', 'limit', 'earlier_round', 'match', 'red_flags', 'stale_judge',
   'human', 'answer', 'session', 'unreviewed', 'title', 'body', 'file', 'line', 'severity', 'likelihood', 'affects', 'cost',
   'disposition', 'accepted_by', 'settled_severity', 'settled_by', 'ended', 'residual', 'ruled_id', 'aliases', 'mint',
-  'already_ruled', 'round', 'pass', 'requested_head', 'index', 'closed_in', 'seen', 'placed', 'current', 'to',
+  'already_ruled', 'attested', 'round', 'pass', 'requested_head', 'index', 'closed_in', 'seen', 'placed', 'current', 'to',
   'thread', 'reviewId', 'commentId', 'fallbackId', 'replyId', 'replied', 'resolved', 'earlier', 'textless', 'resolvedByEngine',
   'delegations', 'issue', 'answers', 'covered', 'recording', 'substitutes', 'comment', 'follow_up', 'residuals', 'record', 'brief', 'residualBriefs',
 ]);
@@ -488,7 +488,8 @@ function privateCopy(value, checker, counter) {
   if (!isObject(value)) return value;
   const out = {};
   for (const [key, each] of Object.entries(value)) {
-    // `adopted`, `evidenceWithheld`, and `notesWithheld` are this machine's own marks (fillWithheld): no copy posts them.
+    // `released` (findings.mjs endReleased), `adopted`, `evidenceWithheld`, and `notesWithheld` (fillWithheld) are this
+    // machine's own marks: no copy posts them.
     if (MARKS.has(key)) continue;
     let kept = keyAllowed(key, checker) ? privateCopy(each, checker, counter) : undefined;
     // A slice's report to the cross pass is posted whole or not at all: one with a string withheld is left out, so
@@ -502,7 +503,7 @@ function privateCopy(value, checker, counter) {
   }
   return judgeKept(value, out);
 }
-const MARKS = new Set(['adopted', 'evidenceWithheld', 'notesWithheld']);
+const MARKS = new Set(['released', 'adopted', 'evidenceWithheld', 'notesWithheld']);
 const REPORT_KEYS = new Set(['contracts', 'cross_notes', 'covered']);
 
 // What marks a ruling as a judge's, not the Human's: the prefix of its `by` (lib/review/approvals.mjs JUDGE_PREFIX,
@@ -621,6 +622,7 @@ function allowlisted(state, post, counter) {
       security: bool,
       ended: bool,
       carried: bool,
+      attested: (value) => (value === true ? true : sha(value)),
       residual: (value) => (typeof value === 'string' && value.trim() !== '') || value === true ? true : drop(),
       ruled_id: findingId,
       closed_in: (value) => object(value, { from: sha, to: sha }),
@@ -647,7 +649,7 @@ function allowlisted(state, post, counter) {
   const findings = (head) => list(finding(head));
   // An index entry: a finding, its place checked at the head that recorded it (`placed`), else, for an entry an earlier
   // write left without one, the head that last held it open, else the head that closed it.
-  const indexEntry = (source) => (isObject(source) ? finding(source.placed ?? source.seen ?? source.closed_in?.to, { reviewer: () => undefined })(source) : drop());
+  const indexEntry = (source) => (isObject(source) ? finding(source.placed ?? source.seen ?? source.closed_in?.to, { reviewer: () => undefined, released: () => undefined })(source) : drop());
   const verdict = (source) => {
     if (!isObject(source) || !pair(source.flow, source.invariant)) return drop();
     return object(source, { flow: (value) => value, invariant: (value) => value, verdict: word(new Set(['holds', 'violated', 'not_affected', 'cannot_verify'])) });
@@ -917,6 +919,8 @@ export function fillWithheld(remote, local) {
     }
     delete finding.adopted;
     fillKeys(finding, own);
+    // The newer copy may hold a report of the finding made since this machine released it: the release is not filled.
+    delete finding.released;
     if (finding.residual === true && typeof own.residual === 'string') finding.residual = own.residual;
     if (own.security === true) finding.security = true;
   }

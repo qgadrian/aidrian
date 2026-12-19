@@ -954,7 +954,7 @@ run before plugins loaded. After startup, its shell event still lacked a session
   [above](#rules-for-the-other-hosts-sessions) names, and hold no session that runs on OpenCode.
 - No compaction checklist or prompt lines. `PreCompact` and `UserPromptSubmit` still need live
   refusal checks. The live `Stop` probe verified the announcement warning and token reminder. Transcript-dependent checks remain
-  unverified. Only tests enable those three events ([Hooks](#hooks)).
+  unverified. Only tests enable the prompt and compaction routes ([Hooks](#hooks)).
 - On OpenCode 2.6.4, `node scripts/opencode-proof.mjs --start-context`
   loaded the production plugin in a temporary project and verified that the local model received the names
   from the project's session start hook in the system message alongside the probe's user request.

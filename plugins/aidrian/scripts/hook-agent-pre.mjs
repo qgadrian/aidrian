@@ -1,4 +1,4 @@
-// PreToolUse hook for the Agent tool: the project's model and effort for this plugin's agents (Claude Code), and a
+// PreToolUse hook for the Agent tool: the host's defaults for this plugin's agents, and a
 // subagent's background dispatch moved to the foreground (lib/foreground-dispatch.mjs).
 // Prints the rewritten call as `updatedInput` and decides nothing else, so permissions work as before. Then, for a
 // stand-in judge's brief that a project run's issue session dispatches, it writes the brief's dispatch log row

@@ -950,10 +950,16 @@ or guarantee a stable history. No hook uses this adapter, and session context ca
     After the child finished, the root sent a follow-up with the `sessionID` from the completion notice.
     A second file read confirmed the same child and parent. The control used `localprobe/probe` on both turns.
     With rewriting enabled, the follow-up reached that child with the new prompt and `localprobe/second`,
-    switching away from `localprobe/alternate`. Model variants and the shared hook remain unverified.
+    switching away from `localprobe/alternate`. Model variants and the shared hook remain unverified in a live child.
     `hook-agent-pre.mjs` stays off. The schema declares neither `effort` nor `run_in_background`; either field
     in a replacement refuses the call, even when set to `false`.
-- `models.opencode` is accepted in config.json and read by nothing ([Models](../config.md#models)).
+- The production bridge leaves `hook-agent-pre.mjs` disabled and start lines give no model defaults.
+  A test-only route runs the shared hook through the bridge for a fresh `subagent` call. It reads
+  [`models.opencode.agents`](../config.md#models) only for names in the generated OpenCode catalog.
+  An explicit model or a `sessionID` leaves the call alone. The adapter accepts one `provider/model` pair:
+  ASCII letters or digits first, then letters, digits, underscores or hyphens; the model also allows single dots.
+  The limits are 64 and 128 characters respectively. This checks syntax only; provider availability and model
+  access are unknown. No effort, variant or background flag is supplied.
 - A shell call whose `workdir` names no folder here, such as one on another machine, records nothing, since its folder
   is not known here; so does one whose session's folder is gone or could not be read, unless an absolute or `~`
   `workdir` names its folder.

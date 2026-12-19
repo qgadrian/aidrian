@@ -1764,7 +1764,7 @@ A value equal to the agent file's changes nothing.
 | --- | --- | --- |
 | `claude` | `sonnet`, `opus`, `haiku`, or `fable` | `low`, `medium`, `high`, `xhigh`, or `max` |
 | `codex` | a Codex model name, such as `gpt-5.5` | `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `ultra`, or `persistent` |
-| `opencode` | any non-empty string, accepted and read by nothing yet: no agent of this plugin runs on [OpenCode](providers/opencode.md#limits) | the same |
+| `opencode` | any non-empty string accepted; the [OpenCode dispatch route](providers/opencode.md#limits) is disabled | any non-empty string accepted and ignored |
 
 How each host applies the choice, and its limits: [Claude Code](providers/claude-code.md#models-and-effort), where a
 change reaches the sessions started after it, and [Codex](providers/codex.md#models-and-effort), where it reaches none

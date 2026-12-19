@@ -4,6 +4,7 @@
 // OpenCode's. This file maps that to the standard names, so the hook scripts read it as they read any host's.
 // The facts below come from OpenCode 2.4.0: the types of @opencode/plugin@2.4.0 and the embedded source of its binary.
 
+import { readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 
@@ -86,6 +87,29 @@ function backgroundTasks(entries, owner) {
 // the call gives; an input that names no agent stays as it is.
 const agentInput = (given) => (isObject(given) && text(given.agent) !== null ? { ...given, subagent_type: given.agent } : given);
 
+const PREFIX = 'aidrian-';
+const AGENTS = path.resolve(import.meta.dirname, '../../opencode/agents');
+// Config accepts free text. Allow only a single provider/model pair, without variant syntax.
+const MODEL = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}\/[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/u;
+
+function agentCallValues({ models, name, toolInput }) {
+  // No start guidance while the route is disabled. Only fresh dispatches have a native rewrite proof.
+  if (name === undefined) return null;
+  if (toolInput?.sessionID !== undefined || toolInput?.model !== undefined) return [];
+  const agents = models?.opencode?.agents;
+  const model = agents && Object.hasOwn(agents, name) && agents[name]?.model;
+  if (typeof model !== 'string' || !MODEL.test(model) || model.includes('..')) return [];
+  try {
+    const file = `${PREFIX}${name}.md`;
+    if (readdirSync(AGENTS, { withFileTypes: true }).some(entry => entry.name === file && entry.isFile())) {
+      return [[name, { model }]];
+    }
+  } catch {
+    // A package without the native catalog supplies no defaults.
+  }
+  return [];
+}
+
 // A marked payload in the standard names: the tool's, by the leaf from the name and the info the bridge read, with
 // `raw_tool_name` keeping what OpenCode sent (lib/hosts/index.mjs toolNames), a subagent call's agent (agentInput), and
 // the idle hook's background work as `background_tasks`. A name the leaf cannot read stays as it came.
@@ -116,7 +140,7 @@ export default {
   // (docs/providers/adding-a-host.md). A hook no route names does not run here.
   delivery: 'bridge',
   modelsKey: 'opencode',
-  // No agents of this plugin run here yet, so no model or effort is read for it, and nothing reads its transcripts.
+  // Configuration accepts free text. Only agentCallValues selects a native model.
   modelChoices: { model: null, effort: null },
   modelPrices: { models: [], rows: [] },
   identityVars: ['OPENCODE_SESSION_ID'],
@@ -136,8 +160,8 @@ export default {
   effort: () => null,
   subagentEffort: () => null,
   runEnv: () => null,
-  pluginAgentPrefix: 'aidrian-',
-  agentAliases: (type) => (type.startsWith('aidrian-') ? [type.slice('aidrian-'.length)] : []),
+  pluginAgentPrefix: PREFIX,
+  agentAliases: (type) => (type.startsWith(PREFIX) ? [type.slice(PREFIX.length)] : []),
   // Its tool names come from one table, opencode-names.mjs. A name alone reads only a built-in tool's: an MCP tool's
   // standard name needs the info the bridge reads (hookInput).
   toolName: (name) => standardToolName(name) ?? name,
@@ -220,6 +244,8 @@ export default {
   nestedGlobs: ['**/.opencode', '**/.opencode/**', '**/opencode.json', '**/opencode.jsonc', '**/.agents', '**/.agents/**'],
   mainCheckoutPaths: { folders: [], settings: [] },
   capabilities: {
+    agentCallValues,
+    foregroundFlag: () => false,
     transcripts: false,
     trackerGuard: {
       verified: 'none',

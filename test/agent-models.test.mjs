@@ -12,6 +12,7 @@ import { parse } from 'smol-toml';
 
 import { agentCall, agentCallLine, codexRole } from '../plugins/aidrian/lib/agent-models.mjs';
 import { UNKNOWN_HOST } from '../plugins/aidrian/lib/hosts/index.mjs';
+import opencode from '../plugins/aidrian/lib/hosts/opencode.mjs';
 import { CODEX_AGENTS, PREFIX } from '../scripts/build.mjs';
 import { hookCall } from './hook-call.mjs';
 
@@ -73,6 +74,21 @@ test('the Agent hook respects the payload host even under an inherited Claude Co
     if (mark.turn_id || mark.opencode) assert.equal(stdout, '');
     else assert.deepEqual(JSON.parse(stdout).hookSpecificOutput.updatedInput, { ...CALL, model: 'haiku', effort: 'low' });
   }
+});
+
+test('OpenCode accepts only catalog entries and plain model pairs, with no start guidance', () => {
+  const call = (name, model) => {
+    const agent = `aidrian-${name}`;
+    const models = { opencode: { agents: { [name]: { model, effort: 'high' } } } };
+    assert.equal(agentCallLine(opencode, { models, env: {}, again: true }), null);
+    return agentCall({ agent, subagent_type: agent }, models, {}, opencode);
+  };
+  assert.deepEqual(call('explorer', 'openai/gpt-5.5'), {
+    agent: 'aidrian-explorer', subagent_type: 'aidrian-explorer', model: 'openai/gpt-5.5',
+  });
+  for (const name of ['unknown', 'Explorer', '../explorer', 'constructor']) assert.equal(call(name, 'local/model'), null);
+  for (const value of [null, 1, ['a/b'], 'model', '/model', 'p/', 'a/b/c', 'a/b#high', 'a/b\\nignore', 'a/b c',
+    'a/../x', 'a/`x`', 'a/b\\u202e', `p/${'x'.repeat(129)}`]) assert.equal(call('explorer', value), null);
 });
 
 // The value of `field` in the plugin's own file of the agent `name`.

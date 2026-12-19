@@ -21,7 +21,7 @@ export function agentCall(toolInput, models, env = {}, host = detectHost({ env }
   const prefix = host.pluginAgentPrefix;
   if (!prefix || !type.startsWith(prefix) || type === prefix) return null;
   const name = type.slice(prefix.length);
-  const agents = host.capabilities.agentCallValues?.({ env, models, name });
+  const agents = host.capabilities.agentCallValues?.({ env, models, name, toolInput });
   const values = agents?.find(([agent]) => agent === name)?.[1];
   if (!values) return null;
   const added = Object.entries(values).filter(([field]) => toolInput[field] === undefined);
@@ -29,7 +29,7 @@ export function agentCall(toolInput, models, env = {}, host = detectHost({ env }
 }
 
 // The main session's start line that names what the Agent hook would add to its calls, as the whole list, so it replaces
-// one an earlier start printed; null on a host that declares no `capabilities.agentCallValues`. With nothing to add it is
+// one an earlier start printed; null when the adapter supplies no guidance. With nothing to add it is
 // null too, or, where the start keeps an earlier line in the context (`again`), a line that drops its values. The values
 // come from the checked config, so each is a name the host lists.
 export function agentCallLine(host, { env, models, again }) {

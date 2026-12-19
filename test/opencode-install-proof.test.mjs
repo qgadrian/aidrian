@@ -1,10 +1,69 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { verifyInstall } from '../scripts/opencode-install-proof.mjs';
+import { command, installLauncher, observeHook, postVerdict, verifyInstall } from '../scripts/opencode-install-proof.mjs';
+
+const cwd = '/synthetic';
+const result = { output: { output: 'installed-probe-ok', exitCode: 0 }, metadata: { status: 'completed' },
+  content: [{ type: 'text', text: 'installed-probe-ok' }] };
+const post = { hook_event_name: 'PostToolUse', tool_name: 'shell', tool_use_id: 'call_probe', cwd,
+  opencode: { version: '2.6.4' }, session_id: 'ses_synthetic', tool_input: { command }, tool_response: result };
+
+test('the installed post-hook verdict binds the root shell call to both representations of its result', () => {
+  const check = changes => postVerdict(Buffer.from(JSON.stringify({ ...post, ...changes })), cwd);
+  assert.equal(check({}), 'verified');
+  for (const change of [{ hook_event_name: 'PreToolUse' }, { tool_name: 'other' }, { tool_use_id: 'other' },
+    { agent_id: 'ses_child' }, { session_id: null }, { cwd: '/other' }]) assert.equal(check(change), 'envelope');
+  assert.equal(check({ tool_input: { command: 'other' } }), 'input');
+  assert.equal(check({ opencode: {} }), 'input');
+  for (const [field, change] of [['output', { output: {} }], ['exit', { output: { ...result.output, exitCode: 1 } }],
+    ['status', { metadata: { status: 'failed' } }], ['content', { content: [] }],
+    ['content', { content: [{ type: 'text', text: 'other' }] }]]) {
+    assert.equal(check({ tool_response: { ...result, ...change } }), field);
+  }
+});
+
+test('the in-process observer preserves stdin and checks the independently known project directory', t => {
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'post-launcher-')));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const script = path.join(dir, 'hook-bash-post.mjs');
+  writeFileSync(script, '');
+  const valid = `  ${JSON.stringify({ ...post, cwd: path.join(dir, 'project') }, null, 2)}\r\n`;
+  for (const bytes of [valid, JSON.stringify({ ...post, cwd: process.cwd() }), Buffer.from([0xff, 0, 10])]) {
+    const files = { readFileSync: () => bytes };
+    observeHook(dir, script, files);
+    assert.equal(files.readFileSync(0, 'utf8'), bytes);
+  }
+  assert.deepEqual(readdirSync(dir).sort(), ['hook-bash-post.mjs', 'paths', 'verdict']);
+  assert.equal(readFileSync(path.join(dir, 'paths'), 'utf8'), `${JSON.stringify(script)}\n`.repeat(3));
+  assert.equal(readFileSync(path.join(dir, 'verdict'), 'utf8'), 'verified\nenvelope\ninvalid\n');
+});
+
+test('the launcher PID is the running hook that the bridge kills on timeout', { skip: process.platform === 'win32' }, async t => {
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'hook-lifetime-')));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const script = path.join(dir, 'hook-bash-post.mjs');
+  const input = `  ${JSON.stringify({ ...post, cwd: path.join(dir, 'project') })}\r\n`;
+  writeFileSync(script, `import { readFileSync } from 'node:fs';
+    if (readFileSync(0, 'utf8') !== ${JSON.stringify(input)}) process.exit(1);
+    console.log(process.pid); setInterval(() => {}, 1000);`);
+  const child = spawn(installLauncher(dir), [script], {
+    env: { HOME: dir, PATH: path.dirname(process.execPath) }, timeout: 10000, killSignal: 'SIGKILL',
+  });
+  const closed = once(child, 'close');
+  child.stdin.end(input);
+  child.stdout.once('data', () => child.kill('SIGKILL'));
+  let output = '';
+  child.stdout.on('data', chunk => { output += chunk; });
+  assert.deepEqual(await closed, [null, 'SIGKILL']);
+  assert.equal(Number(output), child.pid);
+  assert.equal(readFileSync(path.join(dir, 'verdict'), 'utf8'), 'verified\n');
+});
 
 test('Git install requires successful production runs from one unmodified cached package', t => {
   const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'installed-')));

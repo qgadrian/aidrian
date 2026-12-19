@@ -32,8 +32,8 @@ import { chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openS
 import { userInfo } from 'node:os';
 import path from 'node:path';
 
-import { attemptOf } from './attempt-clone.mjs';
-import { exists, isObject } from './fs.mjs';
+import { attemptOf, systemReal } from './attempt-clone.mjs';
+import { exists, isObject, isWithin } from './fs.mjs';
 import { SESSION_ID } from './handoff-markers.mjs';
 import { stateRoot } from './project.mjs';
 
@@ -321,8 +321,9 @@ function tagsOf(value) {
 // (restriction): a mark of another user, or one past MARK_AGE, does not hold; an entry or a folder it cannot check holds
 // as { root: null }. With no mark of its own, or with only plain ones the Human's presence lifted (isAttended), a pending
 // mark holds the session, wherever its call runs, as { root, cwd, pending: true }, with `cwd` the folder the gate starts
-// the new session in, unless it ran the gate or the host listed it before the start.
-export function readUnattendedMark(session, { env = process.env, home, now = Date.now() } = {}) {
+// the new session in, unless it ran the gate or the host listed it before the start. Gates that start sessions at once
+// each file one: `cwd`, the folder the session's call runs in, picks the one that starts a session there (pendingHold).
+export function readUnattendedMark(session, { env = process.env, home, now = Date.now(), cwd = null } = {}) {
   if (typeof session !== 'string' || !SESSION_ID.test(session)) return null;
   const { holds, pending, unchecked } = scanMarks(session, { env, home, now });
   // Each mark's proof is read once, so a plan that appears during the scan cannot make one mark count two ways.
@@ -330,7 +331,7 @@ export function readUnattendedMark(session, { env = process.env, home, now = Dat
   const marks = [...(unchecked ? [{ mark: { root: null }, proof: null }] : []), ...latestVerdicts(read)];
   const held = marks.reduce((most, each) => (most === null || restriction(each) > restriction(most) ? each : most), null)?.mark ?? null;
   if (held && !(plainMark(held) && isAttended(session, { env, home, now }))) return held;
-  return pendingHold(pending, session, processUid(), now);
+  return pendingHold(pending, session, processUid(), now, cwd);
 }
 
 // The marks `read`, [{ mark, proof }] with each mark's proofStateOf, with, among those of one attempt, only the ones of
@@ -629,16 +630,29 @@ export function readBeacon(session, { env = process.env, home, since = 0 } = {})
   return false;
 }
 
-// The hold of the first of the pending marks `files` that holds `session`, or null.
-function pendingHold(files, session, uid, now) {
+// The attempt (attempt-clone.mjs attemptOf) whose session a gate's pending mark `mark` starts, when a call in the folder
+// `cwd` is that session's: the folder must be there, as the system resolves it, in the very clone the mark names as the
+// folder it starts the session in. Null otherwise, so a session elsewhere the mark also holds is none.
+export function startingAttempt(mark, cwd) {
+  if (mark?.pending !== true || typeof mark.cwd !== 'string' || typeof cwd !== 'string') return null;
+  const at = attemptOf(cwd);
+  const here = at ? systemReal(cwd) : null;
+  return here && systemReal(mark.cwd) === at.work && isWithin(at.work, here) ? at : null;
+}
+
+// The hold of the pending marks `files` on `session`, or null: of those that hold it, the one that starts its session in
+// the attempt's clone the call's folder `cwd` lies in (startingAttempt), else the first. While one that holds it cannot
+// be read, the first holds it whatever `cwd` is, so a mark nobody can read never gives way to one picked by folder.
+function pendingHold(files, session, uid, now, cwd = null) {
+  const holds = [];
   for (const file of files) {
     const found = readPending(file, uid, now);
-    if (found === null) continue;
-    if (found === 'unchecked') return { root: null, pending: true };
-    if (found.session === session || found.known?.includes(session)) continue;
-    return { root: found.root, cwd: found.cwd, pending: true };
+    if (found === 'unchecked') holds.push({ root: null, pending: true });
+    else if (found && found.session !== session && !found.known?.includes(session)) holds.push({ root: found.root, cwd: found.cwd, pending: true });
   }
-  return null;
+  const readable = holds.every(({ root }) => root !== null);
+  const starting = readable ? holds.find((mark) => startingAttempt(mark, cwd) !== null) : null;
+  return starting ?? holds[0] ?? null;
 }
 
 // One pending mark: { session, root, cwd, known } when it holds, null when it does not, or 'unchecked' when it holds and

@@ -465,7 +465,8 @@ through the `events` seam. None means no OpenCode hook or session read gives the
 ## Session ids
 
 - By the 2.4.0 source, every command OpenCode's shell tool runs has `OPENCODE=1` and `OPENCODE_SESSION_ID`, the
-  calling session's id; no live shell call has shown it. The adapter reads that variable as a command's session.
+  calling session's id. OpenCode 2.6.4 confirmed `OPENCODE_SESSION_ID` for a root and a direct child.
+  `OPENCODE=1` remains source-only. The adapter reads the session ID as the command's session.
 - The snapshot reads no host variable, so in an OpenCode shell pass the session to it:
   `aidrian session snapshot --session "$OPENCODE_SESSION_ID"` shows that session's pull requests.
 - The bridge files a subagent's rows under the root session: it follows each session's `parentID` up to the root, at
@@ -491,7 +492,9 @@ through the `events` seam. None means no OpenCode hook or session read gives the
   command in a Claude Code or Codex shell started gives that host's variables to every OpenCode session it serves, so
   their shell commands read the outer host's session too; restarting the service from a plain terminal clears them.
   The snapshot command above still names the OpenCode session, since it passes `OPENCODE_SESSION_ID` itself.
-- Whether a subagent's child session carries `parentID` has not been checked on a live OpenCode.
+- `node scripts/opencode-identity-proof.mjs` verified a direct `general` child of `build` on OpenCode 2.6.4.
+  The child's `parentID` matched the root, and each shell's `OPENCODE_SESSION_ID` matched its own session.
+  Nested and resumed children still need verification.
 
 ## Troubleshooting
 
@@ -857,7 +860,7 @@ Never start OpenCode below the temporary folder: what any program wrote there lo
   paths are split at spaces.
 - The live probes cover root session names and the [Bash refusal and control](#live-bash-probe) before execution.
   Still unchecked on a live OpenCode: the shell payload after execution; whether the shell hook's environment holds `PATH`; whether a shell command gets
-  `OPENCODE_SESSION_ID`; whether a subagent's session carries `parentID`; the `edit` tool's path field; and that the
+  `OPENCODE_SESSION_ID` on nested or resumed children; the `edit` tool's path field; and that the
   Git-installed bridge runs `scripts/` from inside the installed package, which only a `run` line would show. Also
   not checked: a `semver:` range against a release that holds the package, what `plugin update` does against the
   background service itself, where that service sends a plugin's console output, whether it loads a project's

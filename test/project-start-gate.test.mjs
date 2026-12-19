@@ -521,7 +521,7 @@ test('a later attempt goes on on the issue branch: as the forge has it, and over
   // Everything after the start reads the issue's branch and the head the base copies went over.
   const row = fx.rows().findLast((each) => each.event === 'start');
   assert.deepEqual([row.branch, row.overlay], ['feat/eng-1-export', head]);
-  assert.deepEqual(ownIssue(fx.project, fx.config, { project: 'launch', issue: 'ENG-1' }, { home: fx.home }), { key: 'ENG-1', branch: 'feat/eng-1-export', pushUrl: row.pushUrl, overlay: head, policyFiles: ['.aidrian.json', '.aidrian/config.json'], startLoaded: { docs: [], folder: '.aidrian/knowledge' }, slugShared: false, handoffShared: false });
+  assert.deepEqual(ownIssue(fx.project, fx.config, { project: 'launch', issue: 'ENG-1' }, { home: fx.home }), { key: 'ENG-1', branch: 'feat/eng-1-export', repository: fx.run().init.repository, pushUrl: row.pushUrl, overlay: head, policyFiles: ['.aidrian.json', '.aidrian/config.json'], startLoaded: { docs: [], folder: '.aidrian/knowledge' }, slugShared: false, handoffShared: false });
   // No attempt asked the forge for, or made, any other branch.
   assert.deepEqual(execFileSync('git', ['-C', fx.bare, 'for-each-ref', '--format=%(refname)', 'refs/heads/'], { encoding: 'utf8' }).trim().split('\n'), ['refs/heads/feat/eng-1-export', 'refs/heads/main']);
   assert.ok(fx.forge.calls.every(([, ...args]) => !JSON.stringify(args).includes('-a3')));

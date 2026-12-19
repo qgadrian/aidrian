@@ -182,6 +182,7 @@ $XDG_STATE_HOME/aidrian/projects/<project-id>/
 │   └── <cache>.<window>.lock  held for a moment while a snapshot records its forge attempt
 ├── tmp/                  pull request bodies and review comments that skills draft, and review findings files
 ├── resume-tokens.json    the tokens each session resumed from a brief read before its first edit or dispatch (handoff.md#resume-tokens)
+├── judged/               one file per stand-in judge's mark, named by its sha256, never removed, so a head takes one judge (dispatch-log.md#judge_brief-when-a-residual-judges-brief-is-issued)
 ├── dispatch-log.jsonl    the dispatch log
 └── dispatch-log.1.jsonl  its rotated part, once the log reaches config.json telemetry.maxMb
 ```

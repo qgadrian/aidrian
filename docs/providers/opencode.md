@@ -461,7 +461,8 @@ through the `events` seam. None means no OpenCode hook or session read gives the
 ## Session ids
 
 - By the 2.4.0 source, every command OpenCode's shell tool runs has `OPENCODE=1` and `OPENCODE_SESSION_ID`, the
-  calling session's id; no live shell call has shown it. The adapter reads that variable as a command's session.
+  calling session's id. OpenCode 2.6.4 confirmed `OPENCODE_SESSION_ID` for a root and a direct child.
+  `OPENCODE=1` remains source-only. The adapter reads the session ID as the command's session.
 - The snapshot reads no host variable, so in an OpenCode shell pass the session to it:
   `aidrian session snapshot --session "$OPENCODE_SESSION_ID"` shows that session's pull requests.
 - The bridge files a subagent's rows under the root session: it follows each session's `parentID` up to the root, at

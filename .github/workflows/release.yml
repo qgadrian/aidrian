@@ -6,6 +6,12 @@ name: Release
 # the only one with the write token, first fails unless the first job's commit is a full sha already on main, then
 # installs nothing and runs no repository code but scripts/version.mjs: it runs release again on that commit, requires
 # the same result lines, commits and tags, pushes, and publishes the notes.
+# The release commit and the tags on it stay on the commit the first job checked; only a plugin's first release tags an
+# older commit, the one that added its manifest. When main moved meanwhile, the push step merges that release commit onto
+# the newest main and pushes the merge, so merges that land during a check do not stop a release; they release in the next
+# run. Nothing from the newest main is checked out or run beside the token.
+# Hosts install from main: when main moved, the new version there also holds the newer merges, each checked in its own
+# pull request, and the next run checks them together, as after any merge that follows a release.
 # Run it by hand to force aidrian's level, such as major for 1.0.0.
 
 on:
@@ -145,22 +151,59 @@ jobs:
           TOKEN: ${{ github.token }}
           RESULTS: ${{ needs.check.outputs.results }}
           BASE: ${{ needs.check.outputs.sha }}
+          # The merge commit's, when main moved.
+          GIT_AUTHOR_NAME: github-actions[bot]
+          GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
         run: |
-          refs=()
-          if [ "$(git rev-parse HEAD)" != "$BASE" ]; then refs+=("HEAD:refs/heads/main"); fi
+          tags=()
           while IFS= read -r line; do
             if [ -z "$line" ]; then continue; fi
             rest="${line#* }"
-            refs+=("refs/tags/${rest%% *}")
+            tags+=("refs/tags/${rest%% *}")
           done <<< "$RESULTS"
-          if [ "${#refs[@]}" -eq 0 ]; then exit 0; fi
+          if [ "${#tags[@]}" -eq 0 ]; then exit 0; fi
           auth="$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
           echo "::add-mask::$auth"
-          # Both or neither: a tag without its commit on main, or the reverse, would break the next release.
-          # No hook runs where the token is.
-          GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
-            GIT_CONFIG_KEY_1="core.hooksPath" GIT_CONFIG_VALUE_1="/dev/null" \
-            git push --atomic origin "${refs[@]}"
+          unset TOKEN
+          # The git commands that reach GitHub, the only ones with the token. No hook runs where the token is.
+          remote_git() {
+            GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
+              GIT_CONFIG_KEY_1="core.hooksPath" GIT_CONFIG_VALUE_1="/dev/null" \
+              git "$@"
+          }
+          # No release commit: only a first release's tag, on a commit already on main.
+          if [ "$(git rev-parse HEAD)" = "$BASE" ]; then
+            remote_git push --atomic origin "${tags[@]}"
+            exit 0
+          fi
+          next="A run that a newer merge queued releases from the newest main by itself; start one by hand only when none is queued"
+          for attempt in 1 2 3 4 5; do
+            if [ "$attempt" -gt 1 ]; then sleep 5; fi
+            # Never forced, with no + in the refspec: a main rewritten since the check must fail here, or the merge would put
+            # the removed commits back on it.
+            remote_git fetch --no-tags origin refs/heads/main:refs/remotes/origin/main || continue
+            main="$(git rev-parse refs/remotes/origin/main)"
+            tip=HEAD
+            if [ "$main" != "$BASE" ]; then
+              # merge-tree and commit-tree write objects alone: HEAD and the files stay the checked release commit's, so
+              # tag-check, after the push, runs the checked script.
+              if ! tree="$(git merge-tree --write-tree --messages "$main" HEAD)"; then
+                printf '%s\n' "$tree" >&2
+                echo "the release commit does not merge cleanly onto the newest main: nothing was pushed. $next" >&2
+                exit 1
+              fi
+              tree="${tree%%$'\n'*}"
+              # The release commit's own subject, chore(release), first: the next release does not count the merge.
+              tip="$(git commit-tree "$tree" -p "$main" -p HEAD -m "$(git log -1 --format=%s HEAD), merged onto a newer main")"
+            fi
+            # Both or neither: a tag without its commit on main, or the reverse, would break the next release.
+            # The lease only refuses a main that is no longer the fetched one: the tip descends from it, so nothing is rewritten.
+            if remote_git push --atomic --force-with-lease="refs/heads/main:$main" origin "$tip:refs/heads/main" "${tags[@]}"; then exit 0; fi
+          done
+          echo "no fetch and push of main succeeded in $attempt tries, for the reasons above: nothing was pushed. $next" >&2
+          exit 1
 
       - name: Publish the release notes
         env:

@@ -65,7 +65,8 @@ only after its answer, so the pull request stays a draft until the bot is clean.
   then keeps its text and place off a pull request that is not private. A finding that reports a `priorFindings`
   entry again, reworded or not, takes that entry's `id`; every other finding has an empty `id` or none, and the engine
   gives it one. Only a `priorFindings` entry listed to the pass carries an `id`; any other `id` is read as none and named in the
-  pass's `dropped` notes.
+  pass's `dropped` notes, except the `id` of an accepted finding that holds the merge, listed as `fixed` over the pass the
+  gate names: that releases it, once the review of a later head that fixes it finished.
   The older `--findings <n> --fixed <n>` form is still accepted, for a pass an older release dispatched.
 
 A split review's passes carry `role`: a `slice` reviews only its `files` and also writes `contracts` and
@@ -315,6 +316,7 @@ Never from a subagent: the `findings-filed` rule refuses it there.
 
 ## Full autonomy files the residuals
 
+When a later head fixed a finding the gate says an attest releases, first release it over the pass the gate names, then ask the gate again.
 Only when the `route` of `aidrian pr auto-merge <n> --check --json` is `file-residuals`: full autonomy is on,
 and the review left findings, medium or lower at their peak, that only the Human or a fresh judge lets merge: residuals
 the table accepted, or, when `route.command` holds `--security`, security findings. At the cap, do this before § At the cap: full autonomy files the findings, which then covers the rest: the

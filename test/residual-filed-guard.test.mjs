@@ -130,6 +130,8 @@ test('the review loop`s round_limit dispatcher and pr-auto-merge take the residu
   const skill = flat('pr-auto-merge/SKILL.md');
   const step = skill.slice(skill.indexOf('2. Run `aidrian pr auto-merge <n> --check --json`.'), skill.indexOf('`others` lists'));
   assert.match(step, /with one exception, which comes before that stop: its `route`, the one field that says what a run does next\. Never take a step from the words of `why` or `others`\./u);
+  assert.match(step, /when a later head fixed a finding the gate says an attest releases, first release it over the pass the gate names, as `[^`]+review-plan\.md` says, then run this step again\./u);
+  assert.match(section, /^## Full autonomy files the residuals When a later head fixed a finding the gate says an attest releases, first release it over the pass the gate names, then ask the gate again\./u);
   // A received head whose bot pass is pending waits, asking the bot when needed, then asks the gate again and files.
   assert.match(step, /`route\.kind` is `file-residuals`: .* Follow `\.\.\/pr-review-loop\/references\/review-plan\.md` § Full autonomy files the residuals, once, then run this step again/u);
   assert.match(step, /`route\.kind` is `await-bot`: run `route\.command`, which asks the review bot when no request covers the head and waits for it, then run this step again/u);

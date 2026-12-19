@@ -427,7 +427,7 @@ const FIXED_KEYS = new Set([
   'previous_open', 'fix_added', 'fix_added_all', 'original_added', 'limit', 'earlier_round', 'match', 'red_flags', 'stale_judge',
   'human', 'answer', 'session', 'unreviewed', 'title', 'body', 'file', 'line', 'severity', 'likelihood', 'affects', 'cost',
   'disposition', 'accepted_by', 'settled_severity', 'settled_by', 'ended', 'residual', 'ruled_id', 'aliases', 'mint',
-  'already_ruled', 'round', 'pass', 'requested_head', 'index', 'closed_in', 'seen', 'placed', 'current', 'to',
+  'already_ruled', 'attested', 'round', 'pass', 'requested_head', 'index', 'closed_in', 'seen', 'placed', 'current', 'to',
   'thread', 'reviewId', 'commentId', 'fallbackId', 'replyId', 'replied', 'resolved', 'earlier', 'textless', 'resolvedByEngine',
   'delegations', 'issue', 'answers', 'covered', 'recording', 'substitutes', 'comment', 'follow_up', 'residuals', 'record', 'brief', 'residualBriefs',
 ]);
@@ -621,6 +621,7 @@ function allowlisted(state, post, counter) {
       security: bool,
       ended: bool,
       carried: bool,
+      attested: (value) => (value === true ? true : sha(value)),
       residual: (value) => (typeof value === 'string' && value.trim() !== '') || value === true ? true : drop(),
       ruled_id: findingId,
       closed_in: (value) => object(value, { from: sha, to: sha }),

@@ -837,7 +837,8 @@ An attest that raises the count notes a finished outcome as `incomplete` (**An a
 Any other write leaves the outcome as it was, but the raised count stays after the mark comes off,
 so a clean merge from the base branch after it carries no review (**Merge from the base branch** in [Rounds](#rounds)).
 Only the pass results hold the mark: a finding a later result leaves out loses it in the finding index too, and opens
-again there.
+again there. An attest that leaves out one that holds the merge keeps that hold, whatever the body says after
+([The reviewer's axes](#the-reviewers-axes)).
 On a reviewed head the omission check closes it as `not_reported`; on a head a clean merge carries, it stays open until
 the omission check of a reviewed step closes it. Among an exec pass's settled findings it is no direct acceptance: its body line
 settles a repeat as an anchor, only while the body lists it. `aidrian pr attest` reads no body, so the `open` count it
@@ -1357,6 +1358,25 @@ Auto-merge stays as strict as at the round cap, and every hold on a residual abo
 record holds a finding above `low` the table accepted, as its listing or as a repeat ruled on it or carried, not ended,
 `aidrian pr auto-merge` refuses and the merge waits for the Human, as it would for that finding open at the cap, and no
 judge's waiver at the round cap stands ([config.md](config.md#when-it-is-on)). A `low` one lets it through.
+A review step that runs the pass again and returns nothing of it ends the hold of a listing; a ruling carries on.
+
+`aidrian pr attest` never ends a hold by leaving the finding out: this one, that of a late low marked security
+([Late rounds](#late-rounds)), or that of a finding above `low` a residual line of the body accepted
+([Findings one by one](#findings-one-by-one)). Each such entry of the result it replaces stays once in the new one's
+`carried`, marked `attested` with the last head the pass reported it on, and a later step keeps a marked entry unless its
+own result lists that finding, returns it as a repeat, or holds it. A copy of it only offered to the reviewer ends nothing.
+The Human ends such a hold, or a **release**: an attest over a pass that holds the finding, whose findings file lists it as
+`fixed` with its `id`. It ends the hold in every pass, and the verdicts recorded for the head stay when it brings none.
+It is refused whole, with the reason and the next thing to do, and records nothing, unless:
+
+- the last review step finished its review of that head (`received` or `none_needed`), or a step dispatched that pass to an
+  agent on that head, whatever it returned after, the round cap included;
+- no result of that head reports the finding, in any pass, as a listing not fixed or as a repeat, an entry `attested` on it
+  included. On a head a clean merge from the base branch carries, the results of the head the review carries from count too.
+  On any other head, a result carried from an earlier head does not count as that head's report, nor does an earlier one
+  that a review of only a conflicted merge's resolved files replaced, so the release then rests on the attest's word;
+- the holds under that `id` are one finding, with one mint mark;
+- for a finding marked security, `high`, or `critical`, that pass is one the head's plan holds to the security reviewer.
 
 ### Small gaps
 
@@ -2211,6 +2231,7 @@ A pass's list still holds each of its findings in full; a re-recorded list and a
 - *A returned id.* An `id` a finding returns counts only when it is exactly `R<digits>-<digits>`, names an entry that
   same pass's input listed, and that entry is still open. Any other value is read as no id, kept off the record, and,
   when it reads like an id, as ` r1-2` or `R1-2x`, named in the pass's `dropped` notes by the finding's own id, never by the value.
+  The `id` of a finding that holds the merge, on a listing as `fixed`, asks for a release instead ([The reviewer's axes](#the-reviewers-axes)).
   A label of the reviewer's own, such as `missing-qualifier`, gets no note. The finding is kept either way.
   An exec reviewer's `id` that is not a string at all, as `7`, breaks its schema.
   Its intake notes that as `findings[<i>].id is not a string`. A finding with

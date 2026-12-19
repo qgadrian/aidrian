@@ -2289,7 +2289,7 @@ test('a refusal that only a further forge read could settle is never listed as k
     state.passes = { 'agent:ux': { head: OLD, itemized: true, open: 0, list: [accepted('R1-2', 'low'), accepted('R1-4', 'medium'), accepted('R1-5', 'medium')], carried: [waiver('First'), waiver('Second'), { ...waiver('First'), ended: true }] } };
   }), [
     'the last review covered 1234567, not head abcdef1',
-    ...['R1-4, a fix_now finding of medium', 'R1-5, a fix_now finding of medium'].map((each) => `a residual line of the body accepted finding ${each} severity, so the merge waits for the Human`),
+    ...['R1-4, a fix_now finding of medium', 'R1-5, a fix_now finding of medium'].map((each) => `a residual line of the body accepted finding ${each} severity, so the merge waits for the Human, or, once a later head fixes it and its review finished, for \`aidrian pr attest\` over agent:ux, the pass that holds it, listing ${each.slice(0, 4)} as fixed by its id`),
     ...['First', 'Second'].map((each) => `the accepted residual "${each}: why" waived a finding above low severity, so the merge waits for the Human`),
   ]);
   // A `none_needed` review is judged by the whole file list, which a team refusal never read.

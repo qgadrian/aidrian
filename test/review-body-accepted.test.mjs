@@ -130,6 +130,17 @@ test('a finding a later result leaves out loses its mark, in the index too, and 
   assert.equal(kept.index['R1-2'].accepted_by, BODY_ACCEPTED, 'a mark a pass list holds stays');
 });
 
+test('a finding above low a body line accepted holds the merge through an attest that leaves it out and a later silent step', () => {
+  const state = marked('medium');
+  for (const copy of [state.passes['agent:ux'].list[0], state.index['R1-2']]) copy.mint = '00000002';
+  const silent = { head: HEAD, open: 0, list: [] };
+  recordFindings(state, 'agent:ux', silent, { released: new Set() });
+  // The step's result, with a copy of it the reviewer was only offered, as the waiver of a body line.
+  recordFindings(state, 'agent:ux', { ...silent, carried: [{ title: TILE.title, file: FILE, severity: 'medium', already_ruled: TILE.title, from: 'residual', residual: ruled(TILE) }] }, { paths: { tracked: () => true, lines: () => 2 } });
+  acceptByBody(state, NO_RESIDUALS);
+  assert.match(reviewProblem(state, HEAD) ?? '', /a residual line of the body accepted finding R1-2, a fix_now finding of medium severity, so the merge waits for the Human, or, .* over agent:ux/u);
+});
+
 // A cause of the round cap on HEAD that lets a judge's waiver stand by itself.
 const CAUSE = { head: HEAD, reviewed: HEAD, items: [], counted: 0, itemized: true, unrun: [], unsigned: [], flows: [], tests_removed: [], checks_failing: 0, bot: false, human: [] };
 
@@ -183,10 +194,16 @@ test('the review step: an accepted fix_now passes while the body names it, and b
   assert.deepEqual(index.map((each) => [each.title, each.state, each.accepted_by]), [[TILE.title, 'accepted', BODY_ACCEPTED], [COLOUR.title, 'accepted', BODY_ACCEPTED]]);
   assert.match(reviewProblem(readLocalState(r.project, 7), one.head) ?? '', /a fix_now finding of medium severity, so the merge waits for the Human/u);
 
+  // Reported again, so the pass lists it and its attest keeps the hold beside the listing.
+  attest([TILE, COLOUR]);
+  assert.equal((await r.step({ exec: clean })).status, 'received');
   text = body([ruled(COLOUR)]);
   const dropped = await r.step({ exec: clean });
   assert.equal(dropped.status, 'fix_required', 'the body dropped the medium line: it blocks again');
   assert.deepEqual([dropped.open[0].open, blocking(r, pass)], [1, [TILE.title]]);
+  const again = readLocalState(r.project, 7);
+  const [{ id }] = again.passes[pass.pass].carried;
+  assert.deepEqual([again.index[id].title, again.index[id].state], [TILE.title, 'open'], 'the kept hold never takes the index entry of the listing that blocks');
 
   attest([TILE, critical]);
   text = body([ruled(TILE), ruled(critical)]);

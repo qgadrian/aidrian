@@ -731,9 +731,12 @@ Never start OpenCode below the temporary folder: what any program wrote there lo
 - If OpenCode's event stream fails or is absent, `SessionEnd` stops running for that setup, with no notice.
 - The start lines go into `system` with the values a project and its machine hold: those of `config.json` and the names
   of `.aidrian.local.json` over them, doc paths, and the main checkout's branch name. No OpenCode session has run this.
-- No skills: the bridge registers none of this plugin's skills, so a start line that names one, such as
+- The plugin registers `knowledge` through `skill.transform` when available and preserves an existing skill of that ID.
+  On OpenCode 2.6.4, `node scripts/opencode-proof.mjs --knowledge` loads the package in the same temporary
+  setup as the [live Bash probe](#live-bash-probe), checks the advertised description, loads the skill and reads
+  its code style reference from the path OpenCode lists. Other skills remain unavailable. A start line that names
   `lesson-triage`, `decision-review`, `persona-audit-triage`, or `session-handoff`, names a skill an OpenCode session
-  has only when something else installed it. No OpenCode session has run this.
+  has only when something else installed it.
 - A compaction request carries the start lines and, once `PreCompact` runs, the checklist as system parts: the
   checklist's part comes after the start lines, so a provider whose prompt cache keys on the request's prefix reads none
   of the conversation from it for that request.

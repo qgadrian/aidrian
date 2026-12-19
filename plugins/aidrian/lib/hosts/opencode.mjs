@@ -175,6 +175,12 @@ export default {
   // A shell call's result, `{ output: { output, exitCode }, content, metadata }`: the command's output is the text under
   // `output.output`. The bridge sends only a call that completed, so none is interrupted.
   shellOutput: (response) => ({ output: typeof response?.output?.output === 'string' ? response.output.output : null, interrupted: false }),
+  shellRun(response) {
+    const { output, exitCode } = response?.output ?? {};
+    const finished = response?.metadata?.status === 'completed' && typeof output === 'string' &&
+      Number.isSafeInteger(exitCode) && exitCode >= 0;
+    return { output: finished ? output : null, finished, exitZero: finished && exitCode === 0, exitNonzero: finished && exitCode !== 0 };
+  },
   // A marked call reads under its standard name, as the shell tool reads as Bash and the file tools as Edit and Write.
   hookInput: (input) => (payloadMark(input) ? standardPayload(input) : input),
   // Its file tools and their inputs, from the tool schemas of OpenCode 2.4.1's source (core/src/tool/plugin/), not from a

@@ -85,7 +85,8 @@ async function recordCheckRuns(input, command) {
   const agentId = typeof input.agent_id === 'string' ? input.agent_id : null;
   const record = (project, keep, lineRuns) => {
     const { config } = loadConfig(project);
-    const rows = checkRows({ command, cwd: input.cwd, output: run.output, persisted: run.persisted ?? null, exitZero: run.exitZero, testing: config.testing, agentId, keep, lineRuns });
+    const rows = checkRows({ command, cwd: input.cwd, output: run.output, persisted: run.persisted ?? null,
+      exitZero: run.exitZero, exitNonzero: run.exitNonzero, testing: config.testing, agentId, keep, lineRuns });
     const folder = rows.length ? sessionFolder(stateDir(project, { config }), input.session_id, { checkouts: projectCheckouts(project) }) : null;
     if (folder) appendCheckRuns(folder, rows);
   };

@@ -671,6 +671,17 @@ function recorded(session) {
   return rows;
 }
 
+test('OpenCode records completed checks and never certifies a pass after a nonzero exit', async () => {
+  const { dir } = repo();
+  const session = 'ses_testchecks';
+  for (const [status, exitCode, fail] of [['running', 0, 0], ['completed', 0, 0], ['completed', 1, 1], ['completed', 1, 0]]) {
+    const response = { output: { output: `ℹ pass 7\nℹ fail ${fail}\n`, exitCode }, metadata: { status } };
+    const input = { ...postPayload('npm run check', { cwd: dir, session, response }), opencode: {}, tool_name: 'shell' };
+    await hookCall(path.join(SCRIPTS, 'hook-bash-post.mjs'), { input: JSON.stringify(input), env: ENV });
+  }
+  assert.deepEqual(recorded(session).map(row => row.status), ['passed', 'failed', 'unjudged']);
+});
+
 test('the PostToolUse hook records a finished run, and nothing for one stopped or in the background', async () => {
   const { dir, git } = repo();
   const tree = git('rev-parse', 'HEAD^{tree}');

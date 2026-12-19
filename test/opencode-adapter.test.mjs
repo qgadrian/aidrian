@@ -154,8 +154,18 @@ test('its capabilities: no transcripts, no handoff route, a push it cannot judge
   assert.deepEqual(capabilities.trackerGuard.unguardedRoutes, [{ name: 'any MCP tool', reason: 'the bridge runs no route before a tool call in this version' }]);
 });
 
-test('it declares none of what a later change brings: no check-run reader, instructions, GitHub tools, or opaque shell', () => {
-  for (const field of ['shellRun', 'instructionFiles', 'githubTools', 'opaqueShellTools']) assert.equal(opencode[field], undefined, field);
+test('only completed shell results with text and a numeric exit status supply check evidence', () => {
+  const result = { output: { output: '', exitCode: 0 }, metadata: { status: 'completed' } };
+  assert.deepEqual(opencode.shellRun(result), { output: '', finished: true, exitZero: true, exitNonzero: false });
+  for (const response of [null, {}, { output: result.output }, { ...result, metadata: { status: 'running' } },
+    ...[{}, { output: 1, exitCode: 0 }, ...[null, -1, 0.1, '0', undefined].map(exitCode => ({ output: '', exitCode }))]
+      .map(output => ({ ...result, output }))]) {
+    assert.equal(opencode.shellRun(response).finished, false);
+  }
+});
+
+test('it declares no instructions, GitHub tools, or opaque shell', () => {
+  for (const field of ['instructionFiles', 'githubTools', 'opaqueShellTools']) assert.equal(opencode[field], undefined, field);
 });
 
 // The command lexer's tokens of a command line's arguments; `null` stands for a word built at run time.

@@ -330,7 +330,7 @@ export function outputText(output, persisted = null) {
 // hook files each run with the project it runs in; `lineRuns`, how many runs
 // the whole line holds when other projects' configs read some of them, so the line's one count goes to a lone run only.
 export function checkRows({
-  command, cwd, output, persisted = null, exitZero, testing = {}, agentId = null, at = new Date().toISOString(), tree = workingTree, keep = () => true, lineRuns = null,
+  command, cwd, output, persisted = null, exitZero, exitNonzero = false, testing = {}, agentId = null, at = new Date().toISOString(), tree = workingTree, keep = () => true, lineRuns = null,
 }) {
   const runs = testRuns(command, cwd, testing);
   if (!runs.length) return [];
@@ -342,7 +342,9 @@ export function checkRows({
     const { tree: full = null, trackedTree = null, untrackedCode = [] } = trees.get(folder);
     // One count for the line: with two runs on it, only the one whose status the line carries is judged by its exit.
     const own = (lineRuns ?? runs.length) === 1 ? counts : { pass: null, fail: null };
-    const status = runStatus(own, exitZero && carries);
+    // A failed command line may have failed outside the test run. Its counts alone cannot certify a pass.
+    const verdict = runStatus(own, exitZero && carries);
+    const status = exitNonzero && verdict === 'passed' ? 'unjudged' : verdict;
     const row = { at, agentId, command: key, tree: full, trackedTree, untrackedCode, status, pass: own.pass, fail: own.fail };
     return [folder === null ? { ...row, folder: UNKNOWN_FOLDER } : row];
   });

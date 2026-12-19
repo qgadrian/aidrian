@@ -30,6 +30,7 @@ import { snapshotPath } from '../plugins/aidrian/lib/gate-snapshot.mjs';
 import { BLOCKING_KILL_MS, CONTEXTS_MAX, setup } from '../plugins/aidrian/opencode/bridge.mjs';
 import { folderOf, lastAssistantText, READ_MS } from '../plugins/aidrian/opencode/call.mjs';
 import { nodeOf } from '../plugins/aidrian/opencode/environment.mjs';
+import { normalizeHookInput } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { CAPTURE_BYTES, capture, CODEMODE_REFUSAL, settle as resolving, SPAWN_REFUSAL, transform } from '../plugins/aidrian/opencode/output.mjs';
 import { selectRoutes } from '../plugins/aidrian/opencode/route-select.mjs';
 import { admits, EVENTS, eventsFor, GUARDS, HOOKS as OPENCODE_HOOKS } from '../plugins/aidrian/opencode/routes.mjs';
@@ -1857,6 +1858,54 @@ test('an updatedInput replaces the event`s input before the tool runs; the same 
   const plain = beforeEvent();
   await (await guardBridge('rewrite-none', { spawn: by(() => ({ status: 0, stdout: 'not json' })) })).fire(plain);
   assert.deepEqual(plain, beforeEvent(), 'an exit 0 with no rewrite changes nothing');
+});
+
+test('normalized Agent replacements round-trip through the bridge as native subagent inputs', async () => {
+  const routes = [preRoute({ matcher: '^Agent$' })];
+  const spawn = fakeSpawn((child, call) => {
+    const input = normalizeHookInput(sent(call), {}).tool_input;
+    answers(child, { status: 0, stdout: rewrite({ ...input, prompt: 'updated', model: 'local/new' }) });
+  });
+  const { fire } = await guardBridge('dispatch-update', { spawn, routes });
+  for (const extra of [{}, { sessionID: 'ses_target', model: 'local/old' }]) {
+    const input = Object.freeze({ agent: 'general', description: 'task', prompt: 'original', ...extra });
+    const event = beforeEvent({ tool: 'subagent', input });
+    await fire(event);
+    const normalized = normalizeHookInput(sent(spawn.calls.at(-1)), {});
+    assert.equal(normalized.tool_input.subagent_type, 'general');
+    assert.deepEqual(event, beforeEvent({ tool: 'subagent', input: { ...input, prompt: 'updated', model: 'local/new' } }));
+  }
+});
+
+test('unsupported dispatch rewrites refuse without changing the input or exposing its text', async () => {
+  const input = { agent: 'general', description: 'task', prompt: 'private', sessionID: 'ses_target', model: 'local/old' };
+  const update = { ...input, subagent_type: input.agent, prompt: 'updated' };
+  let replacement;
+  const spawn = fakeSpawn(child => answers(child, { status: 0, stdout: rewrite(replacement) }));
+  const { fire } = await guardBridge('dispatch-invalid', { spawn, routes: [preRoute({ matcher: '^Agent$' })] });
+  async function refused(original, next) {
+    replacement = next;
+    const event = beforeEvent({ tool: 'subagent', input: original });
+    await assert.rejects(fire(event), { message: 'aidrian cannot apply this subagent rewrite without losing fields or changing the dispatch identity.' });
+    assert.equal(event.input, original);
+  }
+  for (const change of [
+    { agent: 'other', subagent_type: 'other' }, { subagent_type: 'other' }, { subagent_type: null },
+    { sessionID: 'ses_other' }, { sessionID: undefined }, { prompt: [] }, { description: undefined },
+    { agent: undefined }, { model: undefined }, { model: 3 }, { prompt: ' ' }, { effort: 'high' },
+    { run_in_background: false }, { unknown: null },
+  ]) await refused(input, { ...update, ...change });
+  for (const original of [null, [], { ...input, sessionID: undefined }, { ...input, extra: true },
+    { ...input, subagent_type: 'spoof' }, { ...input, agent: 123 }]) await refused(original, update);
+  replacement = { ...input, prompt: 'native' };
+  const native = beforeEvent({ tool: 'subagent', input });
+  await fire(native);
+  assert.deepEqual(native.input, replacement);
+  replacement = undefined;
+  const untouched = beforeEvent({ tool: 'subagent', input: { ...input, future: true } });
+  const before = untouched.input;
+  await fire(untouched);
+  assert.equal(untouched.input, before);
 });
 
 test('a subagent`s call fails closed on a blocking route when a script does not start or the call is in code mode; the root`s runs', async () => {

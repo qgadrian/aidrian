@@ -32,9 +32,12 @@ held a fix back for two hours. Run it locally only when CI cannot, once, before 
 For **advisory local feedback** while editing, run `node scripts/test-feedback.mjs plugins/aidrian/opencode/call.mjs`.
 Put `--list` before the paths to preview the selection. Supply explicit repository-relative paths: top-level
 `test/*.test.mjs` files run directly, and `.mjs` sources anywhere under `plugins/aidrian/` select top-level tests
-with a matching single-line static relative import. Use exact paths without links, `./`, `..` or repeated separators.
-This checks only the named inputs. Indirect imports, generated code, runtime
-loads and other edits can go untested. An unsupported or unmatched input stops the entire request with exit 2.
+by matching lines of text such as `import { name } from '../plugins/aidrian/lib/example.mjs';` or
+`import '../plugins/aidrian/lib/example.mjs';`. Indentation and trailing `//` comments are allowed.
+Examples in block comments or template literals can select extra tests. Multiline imports, inline block comments,
+indirect imports, generated code, runtime loads and other edits can go untested.
+Use exact paths without links, `./`, `..` or repeated separators. An unsupported input or one with no matching
+text stops the entire request with exit 2.
 Only executed cases provide evidence. Keep `aidrian test changed` before pushing and the full CI checks.
 This repository opts into [push first](hooks.md#push-first) and the [check-run record](hooks.md#check-runs):
 `.aidrian/config.json` sets

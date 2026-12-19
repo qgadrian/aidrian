@@ -30,6 +30,17 @@ test('feedback resolves equal basenames by path and deduplicates directly reques
   assert.deepEqual(selectFeedback(root, [other, host, suite, host]), { targets: [suite, 'test/other.test.mjs'] });
 });
 
+test('feedback matches import lines as text, including examples in comments and templates', (t) => {
+  const root = fixture(t);
+  const line = `import { example } from '../${host}';`;
+  for (const text of [`  ${line} // used here`, `/*\n${line}\n*/`, `const example = \`\n${line}\n\`;`]) {
+    writeFileSync(path.join(root, suite), text);
+    assert.deepEqual(selectFeedback(root, [host]), { targets: [suite] });
+  }
+  writeFileSync(path.join(root, suite), `${line} /* trailing block */`);
+  assert.ok(selectFeedback(root, [host]).error);
+});
+
 test('feedback rejects the whole request on missing, unmatched, noncanonical or linked inputs', (t) => {
   const root = fixture(t);
   symlinkSync('hosts', path.join(root, 'plugins/aidrian/lib/link'));

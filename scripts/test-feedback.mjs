@@ -16,11 +16,11 @@ function pluginSource(root, file) {
   });
 }
 
-// Only the repository's single-line static relative imports. Resolve from the importing file
+// Match lines of text, including examples inside comments or template literals. Resolve from the importing file
 // so that equal basenames in different folders do not match.
 function directImports(root, file) {
   const text = readFileSync(path.join(root, file), 'utf8');
-  const imports = /^import[ \t]+(?:[^'"\n]+?[ \t]+from[ \t]+)?['"](\.[^'"\n]+)['"];?[ \t]*$/gmu;
+  const imports = /^[ \t]*import[ \t]+(?:[^'"\n]+?[ \t]+from[ \t]+)?['"](\.[^'"\n]+)['"][ \t]*;?[ \t]*(?:\/\/.*)?$/gmu;
   return new Set(Array.from(text.matchAll(imports), ([, name]) => path.posix.join(path.posix.dirname(file), name)));
 }
 

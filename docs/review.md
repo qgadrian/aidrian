@@ -2202,7 +2202,7 @@ mint mark of 8 hex digits from its random source, kept beside the id wherever th
 reviewer or a findings file prints is never taken as its id unchecked. A finding reported again keeps its id and its
 marks: by the id it returns, by its title and file among the entries its pass was listed, or by its title and file in
 the pass's last list ([The finding index](#finding-ids), below); any other finding takes a new one. A ruling names the finding it repeats by
-`ruled_id`, and every [hold](#accepted-residuals-against-decisions) keys on that id, never on a title, so a record
+`ruled_id`, a closed one only when no other has that title and file, and every [hold](#accepted-residuals-against-decisions) keys on that id, never on a title, so a record
 that holds no text loosens no hold. A finding's `file` is kept only as a path of at most 300 characters that git tracks
 at the reviewed head, and its `line` only as a positive line number within that file; otherwise neither is recorded,
 the finding keeps its id, and the pass's `dropped` notes name the id, never the value. A check that cannot run, as on a

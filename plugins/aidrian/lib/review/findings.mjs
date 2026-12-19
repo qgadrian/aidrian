@@ -770,7 +770,11 @@ function recordResult(state, passId, result, { mint = false, securityPass = fals
     if (!trimmed(ruling.already_ruled)) continue;
     const key = placeKey({ title: ruling.already_ruled, file: ruling.file });
     // A hold an attest kept keeps the finding it named: a listing of that title the attest made never takes it over.
-    const target = (ruling.attested ? ruledBefore.get(key) : null) ?? raised.find((each) => placeKey(each) === key)?.id ?? ruledBefore.get(key);
+    // A closed finding is named only when no other has that title and file: the one raised anew after it is what repeats.
+    // The one the record's rulings name comes before the rest, as a past ruling's own index entry can share the title.
+    const [first, ...later] = raised.filter((each) => placeKey(each) === key).map((each) => each.id);
+    const named = [first, ruledBefore.get(key), ...later].filter(Boolean);
+    const target = (ruling.attested ? ruledBefore.get(key) : null) ?? named.find((id) => !isClosed(index[id])) ?? named[0];
     if (target) ruling.ruled_id = target;
   }
   if (!checked) {

@@ -622,21 +622,22 @@ test('passInput: an exec pass reads the anchored entry only while the body names
   assert.deepEqual(anchoredOf(passInput(context({ state, map, info: { body: body([RESIDUAL]) } }), { id: 'agent:code-reviewer', reviewer: 'code-reviewer', kind: 'agent', files: null }, { name: 'local', passes: [] })), []);
 });
 
-// A review step of `r` with codex-local swapped for a script that prints the findings `answer` writes, its inputs kept.
+// A review step of `r` with codex-local swapped for a script that prints the findings `run` is given, its inputs kept:
+// what every pass answers, or a function of a pass's input that gives its answer.
 function scripted(t, r, deps = {}) {
   const script = path.join(r.dir, '..', `${path.basename(r.dir)}-reviewer.mjs`);
-  const answers = `${script}.json`;
   t.after(() => rmSync(script, { force: true }));
-  t.after(() => rmSync(answers, { force: true }));
-  writeFileSync(script, `import fs from 'node:fs';process.stdin.resume();process.stdin.on('end',()=>console.log(JSON.stringify({findings:JSON.parse(fs.readFileSync(${JSON.stringify(answers)},'utf8')),verdicts:[],contracts:[],cross_notes:[]})))`);
+  writeFileSync(script, "process.stdin.resume();process.stdin.on('end',()=>console.log(JSON.stringify({findings:JSON.parse(process.argv[2]),verdicts:[],contracts:[],cross_notes:[]})))");
   const inputs = [];
+  let answer = [];
   const exec = (reviewer, input, opts) => {
     inputs.push(input);
-    return runExec({ ...reviewer, builtIn: undefined, command: [process.execPath, script], timeoutSec: 10 }, input, opts);
+    const findings = typeof answer === 'function' ? answer(input) : answer;
+    return runExec({ ...reviewer, builtIn: undefined, command: [process.execPath, script, JSON.stringify(findings)], timeoutSec: 10 }, input, opts);
   };
   const run = async (findings, text) => {
     if (text) r.push(text);
-    writeFileSync(answers, JSON.stringify(findings));
+    answer = findings;
     const result = await r.step(exec, deps);
     return { result, record: readLocalState(r.project, 7).passes['engine:codex-local'] };
   };
@@ -989,6 +990,47 @@ test('a hold kept as a ruling on the finding outlives an attest of its title and
   attest([{ ...TABLED, id, state: 'fixed' }]);
   assert.ok(!held().includes(id));
 });
+
+// `heads` is what the passes answer on each head that raises the finding and repeats it. In the split review the cross
+// pass repeats what the slice raises on the same head.
+const RAISE = { ...TABLED, already_ruled: '' };
+const REPEAT = { ...TABLED, title: 'Same key twice', already_ruled: TABLED.title };
+const inSplit = (input) => {
+  if (input.role === 'cross') return [REPEAT];
+  return input.files?.includes(TABLED.file) ? [RAISE] : [];
+};
+for (const [label, options, heads] of [
+  ['one reviewer', {}, [[RAISE], [REPEAT]]],
+  ['a split review', { rule: { depth: 'split' }, review: { split: { sliceLines: 20, maxSlices: 4 } } }, [inSplit]],
+]) {
+  test(`a repeat holds the finding raised anew under a released one's title and file, not the released one: ${label}`, async (t) => {
+    const r = repo(t, body([]), { maxReviewRounds: 9 }, options);
+    if (options.rule) for (const file of ['lib/b.js', 'web/c.js']) r.add(file, 'b\n'.repeat(15));
+    const { run } = scripted(t, r);
+    const { held, attest } = holder(r);
+    let lines = 15;
+    const review = async (answers) => {
+      for (const answer of answers) {
+        lines += 1;
+        let { result } = await run(answer, '1\n'.repeat(lines));
+        // A split review takes one step for its slices and one for its cross pass.
+        if (result.status === 'running') ({ result } = await run(answer));
+        assert.equal(result.status, 'received');
+      }
+    };
+    await review([...heads, []]);
+    const [first] = held();
+    const [pass] = Object.entries(readLocalState(r.project, 7).passes).find(([, each]) => each.carried?.some((hold) => hold.ruled_id === first));
+    attest([{ ...TABLED, id: first, state: 'fixed' }], { pass });
+    assert.deepEqual(held(), []);
+    await review(heads);
+    const second = held();
+    assert.equal(second.length, 1);
+    assert.notEqual(second[0], first);
+    await review([[], []]);
+    assert.deepEqual(held(), second, 'nobody released it');
+  });
+}
 
 test('a release is refused while the review the head stands on reports the finding, after an empty attest and across clean base merges too', async (t) => {
   const r = repo(t, body([]), { maxReviewRounds: 7 });

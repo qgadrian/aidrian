@@ -255,7 +255,7 @@ fixture's `live` flag, its provenance line, and the pull request's review.
 | `hook-bash.mjs` | no | - | The [root probe](#live-bash-probe) covers shell rules and the [child probes](#child-guard-probes) cover pending merges and views. The [limits](#limits) still prevent routing it. |
 | `hook-write.mjs` | no | - | The [live probe](#live-file-tool-probe) covers terms refusals and controls on direct root `write`, `edit` and `patch` calls. Child sessions and Code Mode remain unverified ([Limits](#limits)). |
 | `hook-mcp-github.mjs` | no | - | `node scripts/opencode-github-proof.mjs` verified pending-review refusals and permitted comments for direct `github` and `plugin_github` calls on 2.6.4. The [child probes](#child-guard-probes) verified `github` alone. Code Mode remains unverified. |
-| `hook-tracker-pre.mjs` | no | live on OpenCode 2.6.4 (direct MCP, root session) | CI replays the workspace refusal and control through the tracker hook. Child sessions and wrapped calls still need evidence before registration. |
+| `hook-tracker-pre.mjs` | no | live on OpenCode 2.6.4 (direct MCP, root and direct child) | CI replays the root workspace refusal and control through the tracker hook and checks child identity. Wrapped calls still need evidence before registration. |
 | `hook-ask.mjs` | no | - | It runs before a question, and no route runs before a tool call |
 | `hook-agent-pre.mjs` | no | - | No agent of this plugin runs on OpenCode, so no model choice reaches one |
 | `hook-markdown-wrap.mjs` | yes | fixture only | |
@@ -904,8 +904,11 @@ or guarantee a stable history. No hook uses this adapter, and session context ca
   MCP tools with ambiguous names and plugin renames also need live checks.
 - `node scripts/opencode-direct-proof.mjs` sets `codemode: false` on a disposable local MCP server.
   On OpenCode 2.6.4 the model called the tool directly. The shared tracker hook refused a wrong workspace
-  and allowed the configured workspace. Only the allowed call reached the server. This covers root calls
-  through the test bridge. It leaves the refusal of `execute` intact.
+  and allowed the configured workspace. Only the allowed call reached the server. Run with `--child` to
+  repeat both calls in a `general` child of `build`. The child received the refusal and the control result.
+  A separate session read at each call confirmed that both hook inputs carried the dispatch root as
+  `session_id` and the child as `agent_id`. These test bridge runs leave production guards off and the
+  refusal of `execute` intact. Resumed and nested tracker calls remain unverified.
 - Other limits of a before-call route, from the 2.4.1 source:
   - The before-call hook, when enabled, refuses `automation_create` as `unknown`. That prevents scheduling through
     this tool. An existing job or one scheduled elsewhere can still run a command through `Shell.create`, which

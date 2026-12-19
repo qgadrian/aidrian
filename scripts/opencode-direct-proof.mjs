@@ -1,4 +1,4 @@
-// Opt in with node scripts/opencode-direct-proof.mjs. Only the temporary plugin registers the guard.
+// Opt in with node scripts/opencode-direct-proof.mjs [--child]. Only the temporary plugin registers the guard.
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
@@ -8,7 +8,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { checkParents } from './opencode-proof.mjs';
+import { dispatch } from './opencode-identity-proof.mjs';
+import { checkParents, stream } from './opencode-proof.mjs';
 import { isolateProject } from './opencode-mcp-proof.mjs';
 
 const bridge = new URL('../plugins/aidrian/opencode/bridge.mjs', import.meta.url);
@@ -22,13 +23,26 @@ export function directProject(dir) {
   });
 }
 
-export function verifyCalls(calls, dir) {
+export function verifyCalls(calls, dir, sessions = null) {
   assert.equal(calls.length, 2);
   assert.match(calls[0].session_id, /^ses_[a-zA-Z0-9]+$/u);
+  const root = calls[0].session_id;
+  const agent = {};
+  if (sessions !== null) {
+    assert.equal(sessions.length, 3);
+    const child = sessions[1].sessionID;
+    assert.match(child, /^ses_[a-zA-Z0-9]+$/u);
+    assert.notEqual(root, child);
+    assert.deepEqual(sessions, [
+      { sessionID: root, id: root, tool: 'subagent', agent: 'build' },
+      ...calls.map(() => ({ sessionID: child, id: child, parentID: root, tool, agent: dispatch.agent })),
+    ]);
+    agent.agent_id = child;
+  }
   for (const [i, verdict] of ['refusal', 'control'].entries()) {
     const file = new URL(`../test/fixtures/hosts/opencode/tracker-${verdict}.json`, import.meta.url);
     const { pre } = JSON.parse(readFileSync(file, 'utf8'));
-    assert.deepEqual(calls[i], { ...pre, cwd: dir, session_id: calls[0].session_id });
+    assert.deepEqual(calls[i], { ...pre, cwd: dir, session_id: root, ...agent });
   }
 }
 
@@ -67,7 +81,7 @@ const fake = `
   }
 `;
 
-function configure(dir, port) {
+function configure(dir, port, child) {
   const file = name => path.join(dir, name);
   writeFileSync(file('fake.mjs'), fake);
   writeFileSync(file('received'), '');
@@ -88,7 +102,13 @@ function configure(dir, port) {
       return child;
     }
     export default { id: 'proof', async setup(ctx) {
-      await ctx.tool.hook('execute.before', ({ tool, info, codemode, input }) => {
+      await ctx.tool.hook('execute.before', async ({ tool, info, codemode, input, sessionID, agent }) => {
+        if (${child}) {
+          const { id, parentID } = await ctx.session.get({ sessionID });
+          const session = { sessionID, id, parentID, tool, agent };
+          appendFileSync(${JSON.stringify(file('sessions'))}, JSON.stringify(session) + '\\n');
+          if (tool === 'subagent') return;
+        }
         const row = { tool, name: info?.name, namespace: info?.options?.namespace, codemode, workspace: input?.workspace };
         appendFileSync(${JSON.stringify(file('events'))}, JSON.stringify(row) + '\\n');
       });
@@ -97,13 +117,13 @@ function configure(dir, port) {
     } };
   `);
   writeFileSync(file('opencode.json'), JSON.stringify({
-    plugins: [dir], mcp: { servers: { linear: { type: 'local', codemode: false, command: [process.execPath, file('fake.mjs')] } } },
+    plugins: [dir], model: 'localprobe/probe', mcp: { servers: { linear: { type: 'local', codemode: false, command: [process.execPath, file('fake.mjs')] } } },
     provider: { localprobe: { npm: '@ai-sdk/openai-compatible', options: { baseURL: `http://127.0.0.1:${port}/v1` },
       models: { probe: { name: 'probe', tool_call: true } } } },
   }));
 }
 
-function model(results) {
+function model(results, child) {
   return createServer(async (req, res) => {
     try {
       let text = '';
@@ -111,34 +131,31 @@ function model(results) {
       const { messages, tools } = JSON.parse(text);
       const replies = messages.filter(m => m.role === 'tool');
       const i = replies.length;
-      if (i === 2) results.push(...replies);
-      const workspace = ['wrong', 'probe'][i];
-      const call = workspace && tools?.some(t => t.function?.name === tool);
-      const delta = call ? { role: 'assistant', tool_calls: [{ index: 0, id: `call_${i}`, type: 'function',
-        function: { name: tool, arguments: JSON.stringify({ workspace }) } }] } : { role: 'assistant', content: 'done' };
-      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
-      for (const [part, finish] of [[delta, null], [{}, call ? 'tool_calls' : 'stop']]) {
-        const chunk = { id: 'chatcmpl-test', model: 'probe', object: 'chat.completion.chunk', created: 1,
-          choices: [{ index: 0, delta: part, finish_reason: finish }] };
-        res.write(`data: ${JSON.stringify(chunk)}\n\n`);
-      }
-      res.end('data: [DONE]\n\n');
+      const prompt = JSON.stringify(messages.findLast(m => m.role === 'user')?.content);
+      const delegate = child && !prompt?.includes(dispatch.prompt);
+      if (!delegate && i === 2) results.push(...replies);
+      const name = delegate ? 'subagent' : tool;
+      const input = delegate ? [dispatch][i] : [{ workspace: 'wrong' }, { workspace: 'probe' }][i];
+      const call = input && tools?.some(t => t.function?.name === name);
+      const delta = call ? { role: 'assistant', tool_calls: [{ index: 0, id: delegate ? 'dispatch' : `call_${i}`, type: 'function',
+        function: { name, arguments: JSON.stringify(input) } }] } : { role: 'assistant', content: 'done' };
+      stream(res, delta, call);
     } catch {
       res.writeHead(400).end();
     }
   });
 }
 
-async function run() {
+async function run(child) {
   const base = realpathSync(tmpdir());
   checkParents(base);
   const dir = mkdtempSync(path.join(base, 'aidrian-direct-'));
   const results = [];
-  const server = model(results);
+  const server = model(results, child);
   try {
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
-    configure(dir, server.address().port);
+    configure(dir, server.address().port, child);
     const env = { PATH: process.env.PATH, HOME: dir, TMPDIR: dir, ...directProject(dir),
       GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null',
       XDG_DATA_HOME: path.join(dir, 'data'), XDG_CACHE_HOME: path.join(dir, 'cache'), XDG_CONFIG_HOME: path.join(dir, 'config'),
@@ -149,7 +166,8 @@ async function run() {
       { cwd: dir, env, timeout: 45000 });
     const lines = name => readFileSync(path.join(dir, name), 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse);
     verifyDirect({ events: lines('events'), results, received: lines('received'), trace: lines('trace') });
-    verifyCalls(lines('calls'), dir);
+    verifyCalls(lines('calls'), dir, child ? lines('sessions') : null);
+    if (child) console.log('Both tracker calls carried the dispatch root and the general child.');
     console.log('Direct MCP: tracker refused the wrong workspace. Only the control reached the inert server.');
   } finally {
     server.close();
@@ -158,4 +176,9 @@ async function run() {
   }
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) await run();
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  await run(process.argv[2] === '--child').catch(() => {
+    console.error('Direct tracker proof failed. Check OpenCode 2.6.4 and the private temporary directory.');
+    process.exitCode = 1;
+  });
+}

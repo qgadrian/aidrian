@@ -2,6 +2,7 @@
 name: integrator
 description: Lands ordered slice branches onto a shared task branch and routes the first conflict to its owner.
 access: read-only
+deny: [delegation]
 skills: [knowledge]
 ---
 

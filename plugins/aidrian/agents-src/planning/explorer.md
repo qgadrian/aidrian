@@ -2,6 +2,7 @@
 name: explorer
 description: Read-only codebase exploration of flows, source-of-truth modules, call graphs, tests, and edge cases.
 access: read-only
+deny: [commands, delegation]
 skills: [knowledge]
 ---
 

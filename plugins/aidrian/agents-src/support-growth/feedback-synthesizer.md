@@ -2,6 +2,7 @@
 name: feedback-synthesizer
 description: Turn support tickets, reviews, and product signals into ranked, evidence-backed themes.
 access: read-only
+deny: [delegation]
 skills: [knowledge]
 ---
 

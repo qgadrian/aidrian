@@ -2,6 +2,7 @@
 name: doc-updater
 description: Standalone doc maintenance, such as drift repair. Doc edits a code change causes ride with that change.
 access: write
+deny: [delegation]
 skills: [knowledge]
 ---
 

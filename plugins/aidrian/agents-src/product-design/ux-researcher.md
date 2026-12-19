@@ -2,6 +2,7 @@
 name: ux-researcher
 description: Find confusion and friction on activation and marketing surfaces, from evidence and user questions.
 access: read-only
+deny: [commands]
 skills: [knowledge]
 ---
 

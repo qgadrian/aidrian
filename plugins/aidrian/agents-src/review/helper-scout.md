@@ -2,6 +2,7 @@
 name: helper-scout
 description: Read-only, advisory helper discovery. Lists existing project helpers a task could reuse, or a diff reinvented.
 access: read-only
+deny: [delegation]
 skills: [knowledge]
 ---
 

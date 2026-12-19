@@ -2,6 +2,7 @@
 name: design-source-explorer
 description: Classifies a Claude Design bundle and writes its design import, for the design-import skill.
 access: write
+deny: [delegation]
 skills: [knowledge]
 ---
 

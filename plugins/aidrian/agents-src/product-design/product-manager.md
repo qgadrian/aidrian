@@ -2,6 +2,7 @@
 name: product-manager
 description: Product compliance gate. Checks a request, plan, or change against the project's documented product rules.
 access: read-only
+deny: [commands]
 skills: [knowledge]
 ---
 

@@ -2,6 +2,7 @@
 name: code-reviewer
 description: Read-only code review for correctness, trust boundaries, consistency, and test gaps, by the project's rules.
 access: read-only
+deny: [delegation]
 skills: [knowledge]
 ---
 

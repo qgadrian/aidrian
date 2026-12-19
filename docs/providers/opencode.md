@@ -920,7 +920,7 @@ in the installed plugin.
 
 | Area | Available in the installed plugin | Verified separately or still missing |
 |---|---|---|
-| Startup and skills | Session start guidance and seven skills: `knowledge`, `adr-writer`, `lesson`, `harness-health`, `session-handoff`, `session-continue`, `worktree-new` | A scripted model ran the health report and planned a local worktree. Automatic continuation remains unavailable. |
+| Startup and skills | Session start guidance and eight skills: `knowledge`, `adr-writer`, `lesson`, `harness-health`, `session-handoff`, `session-continue`, `worktree-new`, `worktree-cleanup` | A scripted model ran the health report and planned worktree creation and cleanup. Automatic continuation remains unavailable. |
 | Guards | No blocking routes | Tests verified refusals and allowed calls for [Bash and GitHub](#child-guard-probes), [file changes](#live-file-tool-probe), agent gates and direct tracker calls. |
 | Agents | Dispatch records for native agents | The build generates aidrian agents. The plugin does not install them or apply project model defaults. |
 | Prompt, compaction and stop | These hooks are disabled | Tests verified prompt delivery, the requested compaction checklist, the announcement warning and the token reminder. |
@@ -972,7 +972,7 @@ run before plugins loaded. After startup, its shell event still lacked a session
 - If OpenCode's event stream fails or is absent, `SessionEnd` stops running for that setup, with no notice.
 - The start lines go into `system` with the values a project and its machine hold: those of `config.json` and the names
   of `.aidrian.local.json` over them, doc paths, and the main checkout's branch name.
-- Through `skill.transform`, the plugin offers `knowledge`, `adr-writer`, `lesson`, `harness-health`, `session-handoff`, `session-continue`, and `worktree-new` from
+- Through `skill.transform`, the plugin offers `knowledge`, `adr-writer`, `lesson`, `harness-health`, `session-handoff`, `session-continue`, `worktree-new`, and `worktree-cleanup` from
   the shared skill files. Existing IDs win. Skills with extra frontmatter such as manual invocation rules stay out.
   On OpenCode 2.6.4, `node scripts/opencode-proof.mjs --knowledge` uses the isolated [live Bash probe](#live-bash-probe)
   setup to check the first six descriptions and bodies and read the code style, ADR template, brief template and reread checklist.
@@ -995,7 +995,10 @@ run before plugins loaded. After startup, its shell event still lacked a session
   those instructions. A scripted loopback model requests only `aidrian worktree new test/plan-probe --plan`
   through the shell in a disposable Git repository with no remote or bootstrap. The probe checks the returned
   path, new branch mode and local base commit, unchanged refs and worktree list, and absence of `.worktrees/`.
-  It shares the health probe's sandbox. It stops before approval or creation. `worktree-cleanup` stays unavailable.
+  It shares the health probe's sandbox. It stops before approval or creation.
+- `worktree-cleanup` uses the shared cleanup plan. Each `confirm` row requires a separate decision.
+  On OpenCode 2.6.4, `node scripts/opencode-worktree-proof.mjs --cleanup` verified that the model received
+  the approval rules and the real plan skipped the main checkout. No removal or teardown ran.
 - On macOS with OpenCode 2.6.4, `node scripts/opencode-health-proof.mjs` verifies the read step of `harness-health`.
   In a disposable project and home, the scripted loopback model loads the advertised skill, checks its command,
   requests `aidrian report health --json` through OpenCode's shell and receives the real report in the next request.

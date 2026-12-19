@@ -15,6 +15,7 @@ const skills = {
   'session-handoff': new URL('../skills/session-handoff/SKILL.md', import.meta.url),
   'session-continue': new URL('../skills/session-continue/SKILL.md', import.meta.url),
   'worktree-new': new URL('../skills/worktree-new/SKILL.md', import.meta.url),
+  'worktree-cleanup': new URL('../skills/worktree-cleanup/SKILL.md', import.meta.url),
 };
 
 async function install(context) {

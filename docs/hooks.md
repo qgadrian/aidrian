@@ -262,7 +262,7 @@ What each rule matches:
   arm, or sits in a substitution whose text occurs twice in the line: that deny names the fixes in general.
 - Interactive alias: `rm`, `mv`, or `cp` with an operand, written with no quote or backslash, where the shell looks the word up as an alias:
   after `;`, `&&`, or `|`, in a subshell, a substitution, a function body, or a `case` arm, and after an assignment, `!`,
-  `time`, or `nocorrect`. `command rm`, `/bin/rm`, `\rm`, and a call behind another wrapper, such as `env`, `sudo`, or `xargs`, run,
+  `time`, `coproc`, or `nocorrect`. `command rm`, `/bin/rm`, `\rm`, and a call behind another wrapper, such as `env`, `sudo`, or `xargs`, run,
   and so do a nested shell's, as in `sh -c 'rm x'`, which loads no alias, and a call with no operand, such as `cp --help`.
   The alias comes from the host ([`capabilities.shellAliases`](providers/adding-a-host.md#the-adapters-fields)), and counts when its
   value runs the tool with a flag that asks: `rm -i` and `nocorrect rm -i` do, `trash` and `rm -v` do not.

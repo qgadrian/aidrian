@@ -35,10 +35,11 @@ function closingParen(command, open, limit) {
   const heredocs = [];
   for (let j = open; j < limit; j += 1) {
     const ch = command[j];
-    if (ch === '\\') j += 1;
-    else if (ch === "'" && command[j - 1] === '$') {
-      // In `$'it\'s'`, unlike in plain single quotes, a backslash escapes the next character.
-      for (j += 1; j < limit && command[j] !== "'"; j += 1) if (command[j] === '\\') j += 1;
+    if (ch === '\\' || (ch === '$' && command[j + 1] === '$')) j += 1;
+    else if (ch === '$' && command[j + 1] === "'") {
+      // In `$'it\'s'`, unlike in plain single quotes, a backslash escapes the next character. The `$` of `\$'…'` and the
+      // second one of `$$'…'` open no such string: the line above has read past them.
+      for (j += 2; j < limit && command[j] !== "'"; j += 1) if (command[j] === '\\') j += 1;
     } else if (ch === "'") j = indexOrLimit(command.indexOf(ch, j + 1), limit);
     else if (ch === '`') j = closingBacktick(command, j, limit);
     else if (ch === '"') j = closingDoubleQuote(command, j, limit);
@@ -449,7 +450,7 @@ const WRAPPERS = new Set(['sudo', 'doas', 'command', 'env', 'nice', 'nohup', 'st
 // zsh's precommand modifiers among WRAPPERS; a bare `-`, the third, is read on its own.
 const ZSH_MODIFIERS = new Set(['noglob', 'nocorrect']);
 // The WRAPPERS that are reserved words when written bare: the shell still looks up the word after them as an alias.
-const RESERVED_WRAPPERS = new Set(['time', 'nocorrect']);
+const RESERVED_WRAPPERS = new Set(['time', 'nocorrect', 'coproc']);
 // A bare `)` or `()` token after a word: the end of a case arm's pattern, or a function head, spaced from the word.
 const SPACED_CLOSE = new Set([')', '()']);
 // Wrapper options that take the next token as their value, per wrapper (`-i` takes one for stdbuf, not for env).
@@ -560,6 +561,8 @@ export function readInvocation(segment, depth = 0) {
   };
   if (usable.length > 0) retext(usable.length - 1, withoutUnmatchedClose(usable.at(-1).text));
   for (;;) {
+    // `((rm += 1))` is arithmetic, where `rm` is a variable.
+    if (sourceOf(usable[index] ?? {})?.startsWith('((')) aliased = false;
     if (index < usable.length) retext(index, usable[index].text.replace(/^\(+/u, ''));
     const text = usable[index]?.text;
     if (text === '!') negated = true;

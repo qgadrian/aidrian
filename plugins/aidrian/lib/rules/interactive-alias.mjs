@@ -109,6 +109,8 @@ function aliasAsks(tool, value, args) {
     .some((invocation) => {
       if (promptOf(tool, readArgs(invocation.args, values).flags) === null) return false;
       const read = readArgs([...invocation.args, ...args], values);
+      // With no operand, as in `cp --help`, nothing is removed, moved, or copied.
+      if (read.operands.length === 0) return false;
       const prompt = promptOf(tool, read.flags);
       return prompt === 'each' || (prompt === 'once' && mayAskOnce(read));
     });
@@ -120,10 +122,9 @@ const hostAliases = (names, { env, input }) => detectHost({ env, input }).capabi
 // as [{ name, value }], or null when they are not known.
 export function check(command, { env = process.env, input = {}, aliases = hostAliases } = {}) {
   if (!MENTIONS.test(command)) return null;
-  // With no operand, as in `cp --help`, nothing is removed, moved, or copied, and the word may be no command:
-  // `case $x in rm|mv)`.
+  // A word with no argument may be no command: `case $x in rm|mv)`.
   const calls = commandLines(command).flatMap((line) => lexCommand(line)).map((segment) => readInvocation(segment))
-    .filter(({ aliasWord, args }) => TOOLS.has(aliasWord) && readArgs(args, TOOLS.get(aliasWord).values).operands.length > 0);
+    .filter(({ aliasWord, args }) => TOOLS.has(aliasWord) && args.length > 0);
   if (calls.length === 0) return null;
   const known = aliases([...new Set(calls.map(({ aliasWord }) => aliasWord))], { env, input });
   const values = new Map((known ?? []).map(({ name, value }) => [name, value]));

@@ -21,6 +21,7 @@ test('a double-quoted substitution ends at its own quote: its text is no command
   allow('git commit -m "$(cat <<\'EOF\'\nfix: say "no" to it\n\nnever `git commit --no-verify`\nEOF\n)"');
   deny('git commit -m "$(printf "it\'s")"; git commit --no-verify -m y');
   deny('git commit -m "$(printf $\'it\\\'s\')"; git commit --no-verify -m y');
+  deny('echo "$(printf %s \\$\'C:\\\')"; git commit --no-verify -m y');
   deny('echo "$(git commit --no-verify -m y)"');
 });
 

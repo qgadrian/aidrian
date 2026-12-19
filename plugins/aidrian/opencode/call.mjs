@@ -47,7 +47,7 @@ export async function callOf(runner, { blocking, name, event, info }) {
   let session;
   let identity;
   try {
-    [session, identity] = await Promise.all([sessionOf(runner, reads.get, event.sessionID),
+    [session, identity] = await Promise.all([sessionOf(runner, reads.get, event.sessionID, blocking),
       blocking && name === 'Bash' ? reads.identity(event) : undefined]);
   } finally {
     reads.end();
@@ -106,7 +106,7 @@ export function folderOf(workdir, dir, home) {
 // finished walk keeps its root's for its end (endCall). A walk is resolved by the links held with its own, and only then,
 // past ROOTS_MAX, do the least recently stored or followed go. Nothing is awaited between the last read and the last store, so two calls
 // in flight cannot undo each other's.
-async function sessionOf(runner, get, sessionID) {
+async function sessionOf(runner, get, sessionID, blocking = false) {
   const own = await readOf(get, sessionID);
   const links = [];
   let id = sessionID;
@@ -132,6 +132,9 @@ async function sessionOf(runner, get, sessionID) {
     runner.roots.delete(oldest);
   }
   const dir = own?.dir ?? null;
+  // A child deletion does not prove that a guarded tool has settled. Use the same
+  // uncertain-descendants marker as overflow, including on a provisional root.
+  if (blocking && (links.length || root !== sessionID)) descendants.push(null);
   remember(runner, root, finished ? last.dir : null, descendants);
   if (!finished) return { root, agent: sessionID, dir, rootDir: null, failed: true };
   return { root, agent: links.length === 0 ? null : sessionID, dir, rootDir: last.dir };

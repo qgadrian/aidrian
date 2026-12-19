@@ -325,7 +325,7 @@ fixture's `live` flag, its provenance line, and the pull request's review.
 | `hook-enter-worktree.mjs` | no | - | Claude Code's `EnterWorktree` tool, which OpenCode does not have |
 | `hook-bash.mjs` | no | - | The [root probe](#live-bash-probe) covers shell rules and the [child probes](#child-guard-probes) cover pending merges and views. The [limits](#limits) still prevent routing it. |
 | `hook-write.mjs` | no | live on OpenCode 2.6.4 | The [live probe](#live-file-tool-probe) covers terms refusals and controls for `write`, `edit` and `patch` in roots, direct and resumed children, and grandchildren. Code Mode remains unverified ([Limits](#limits)). |
-| `hook-mcp-github.mjs` | no | - | `node scripts/opencode-github-proof.mjs` verified pending-review refusals and permitted comments for direct `github` and `plugin_github` calls on 2.6.4. The [child probes](#child-guard-probes) verified `github` alone. Code Mode remains unverified. |
+| `hook-mcp-github.mjs` | no | - | `node scripts/opencode-github-proof.mjs` verified pending-review refusals and permitted comments for direct `github` and `plugin_github` calls on 2.6.4, including [child sessions](#child-guard-probes). Code Mode remains unverified. |
 | `hook-tracker-pre.mjs` | no | live on OpenCode 2.6.4 (direct MCP, root, direct and resumed children, and grandchildren) | CI replays the root workspace refusal and control through the tracker hook and checks child identity. Wrapped calls still need evidence before registration. |
 | `hook-ask.mjs` | no | - | It runs before a question, and no route runs before a tool call |
 | `hook-agent-pre.mjs` | no | - | No agent of this plugin runs on OpenCode, so no model choice reaches one |
@@ -366,21 +366,22 @@ These Bash probes do not verify children, Code Mode, scheduled shells or the ins
 
 `node scripts/opencode-github-proof.mjs --child` runs a standalone `build` session with a scripted loopback
 model. On 2026-12-19, OpenCode 2.6.4 dispatched one `general` child. The shared Bash and GitHub hooks each
-exited 2 for a merge with a pending review request. The child received both reasons. Both controls exited 0:
-only `pr view 7` reached the local `./gh` recorder and only a comment reached the local GitHub MCP recorder.
-An independent before-call observer checked the child's `parentID` against the dispatch session. All four
+exited 2 for a merge with a pending review request. The child received the refusal through the shell and
+both direct MCP namespaces, `github` and `plugin_github`. All three controls exited 0: only `pr view 7`
+reached the local `./gh` recorder and only a comment reached each local MCP recorder.
+An independent before-call observer checked the child's `parentID` against the dispatch session. All six
 [hook inputs](../../test/fixtures/hosts/opencode/) carried the root as `session_id` and the
 child as `agent_id`. The probe replaces both IDs and the checkout path before printing the inputs.
-On OpenCode 2.6.4, two more runs of the same script reproduced the four hook inputs and outcomes:
+On OpenCode 2.6.4, two more runs of the same script reproduced the six hook inputs and outcomes:
 
 - `--resumed` waited for the initial `general` child to finish, then passed its returned `sessionID` to a second
-  `subagent` call. The same child made all four calls after resuming.
+  `subagent` call. The same child made all six calls after resuming.
 - `--nested` dispatched a `general` child that dispatched another `general` child. The observer checked both
   `parentID` links. Every hook received the original `build` session as `session_id` and the grandchild as `agent_id`.
 
 All three child probes also checked the view recorder's `OPENCODE_SESSION_ID` against the calling child's ID.
 Production guards remain off. These runs cover one follow-up within the same process and one level of nesting.
-They leave restarts, deeper trees, child `plugin_github` calls, Code Mode and scheduled calls unverified.
+They leave restarts, deeper trees, Code Mode and scheduled calls unverified.
 
 ### Independent shell probe
 

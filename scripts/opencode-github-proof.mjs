@@ -28,7 +28,7 @@ import { completed, planChild, verifyDispatch } from './opencode-child-plan.mjs'
 const childCalls = [
   { name: 'shell', arguments: { command: `./gh pr merge 7 --squash --match-head-commit ${'a'.repeat(40)}` } },
   { name: 'shell', arguments: { command: './gh pr view 7' } },
-  ...calls.slice(0, 2),
+  ...calls,
 ];
 const toolName = ({ namespace, name }) => namespace ? `${namespace}_${name}` : name;
 
@@ -144,20 +144,21 @@ export function verifyGithub(trace, sent, observations, received, dir, emit = ()
 
 export function verifyChild(events, trace, sent, observations, received, shell, dir, kind = '--child') {
   const { root, child } = verifyDispatch(events, kind, childCalls.map(toolName));
+  const [bash, github] = mergeGuards;
   assert.deepEqual(trace.map(({ step, script, status }) => [step, script, status]), [
-    ['setup', undefined, 2], ...mergeGuards.flatMap(({ script }) => [
+    ['setup', undefined, 2], ...[bash, ...namespaces.map(() => github)].flatMap(({ script }) => [
       ['run', script, 2], ['refuse', undefined, 'hook'], ['run', script, 0],
     ]),
   ]);
   assert.equal(shell, 'pr view 7\n');
-  assert.deepEqual(received, [childCalls[3]]);
+  assert.deepEqual(received, calls.filter(call => call.name === 'add_issue_comment'));
   assert.equal(observations.length, 1);
   const [results] = observations;
-  assert.equal(results.length, 4);
-  for (const i of [0, 2]) assert.match(JSON.parse(results[i]).error.message, /never sent/u);
+  assert.equal(results.length, childCalls.length);
+  for (let i = 0; i < results.length; i += 2) assert.match(JSON.parse(results[i]).error.message, /never sent/u);
   assert.match(results[1], /exit code 0\)$/u);
-  assert.match(results[3], /recorded locally: github/u);
-  assert.equal(sent.length, 4);
+  for (const [i, namespace] of namespaces.entries()) assert.equal(results[3 + i * 2], `recorded locally: ${namespace}`);
+  assert.equal(sent.length, childCalls.length);
   return childCalls.map((call, i) => {
     const { namespace, name } = call;
     const opencode = namespace ? { version: '2.6.4', info: { namespace, name } } :

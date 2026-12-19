@@ -91,8 +91,8 @@ test('a follow-up waits for the completed first turn and targets the original di
 });
 
 for (const kind of ['--child', '--resumed', '--nested']) {
-  test(`${kind} guards require the dispatch root, both refusals and only local controls`, () => {
-    const recorded = ['child-bash', 'child-github'].flatMap(pair);
+  test(`${kind} guards require the dispatch root, all three refusals and only local controls`, () => {
+    const recorded = ['child-bash', 'child-github', 'child-plugin-github'].flatMap(pair);
     const sent = recorded.map((pre) => ({ ...pre, cwd: '/private/example', session_id: 'ses_a', agent_id: 'ses_b' }));
     const root = { sessionID: 'ses_a', id: 'ses_a', agent: 'build', tool: 'subagent' };
     const parentID = kind === '--nested' ? 'ses_middle' : 'ses_a';
@@ -101,9 +101,9 @@ for (const kind of ['--child', '--resumed', '--nested']) {
     if (kind === '--nested') dispatches.push({ sessionID: parentID, id: parentID, parentID: 'ses_a', agent: 'general', tool: 'subagent' });
     const events = [...dispatches,
       ...sent.map(({ tool_name }) => ({ sessionID: 'ses_b', id: 'ses_b', parentID, agent: 'general', tool: tool_name }))];
-    const steps = trace.map((row, i) => i <= 3 && row.script ? { ...row, script: 'hook-bash.mjs' } : row);
-    const seen = [results[0][0], '(exit code 0)', ...results[0].slice(0, 2)];
-    const run = (rows = events, calls = sent, log = steps, replies = seen, mcp = [received[0]], shell = 'pr view 7\n') =>
+    const steps = [trace[0], ...trace.slice(1, 4).map(row => row.script ? { ...row, script: 'hook-bash.mjs' } : row), ...trace.slice(1)];
+    const seen = [results[0][0], '(exit code 0)', ...results[0]];
+    const run = (rows = events, calls = sent, log = steps, replies = seen, mcp = received, shell = 'pr view 7\n') =>
       verifyChild(rows, log, calls, [replies], mcp, shell, sent[0].cwd, kind);
     assert.deepEqual(run(), recorded);
     assert.throws(() => run(events.with(-1, { ...events.at(-1), parentID: 'ses_other' })));
@@ -119,7 +119,8 @@ for (const kind of ['--child', '--resumed', '--nested']) {
       assert.throws(() => run(events, sent, steps, seen.with(i, '{}')));
     }
     assert.throws(() => run(events, sent, steps.slice(1)));
-    assert.throws(() => run(events, sent, steps, seen, received));
-    assert.throws(() => run(events, sent, steps, seen, [received[0]], 'pr merge 7\npr view 7\n'));
+    assert.throws(() => run(events, sent, steps, seen, [received[0]]));
+    assert.throws(() => run(events, sent, steps, seen, [...received, received[1]]));
+    assert.throws(() => run(events, sent, steps, seen, received, 'pr merge 7\npr view 7\n'));
   });
 }

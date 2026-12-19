@@ -318,7 +318,7 @@ fixture's `live` flag, its provenance line, and the pull request's review.
 
 | Script | Runs on OpenCode | Verified | Why not |
 | --- | --- | --- | --- |
-| `hook-bash-post.mjs` | yes | fixture only | |
+| `hook-bash-post.mjs` | yes | live on OpenCode 2.6.4 (root check records) | Pull request ledger and worktree links verified by fixtures only. |
 | `hook-session-start.mjs` | yes | live on OpenCode 2.6.4 (root session, project names) | |
 | `hook-prompt.mjs` | no | - | `node scripts/opencode-prompt-proof.mjs` verified on 2.6.4 that the resumed prompt carried the shared names reminder as a separate attachment. Refusal remains unverified. |
 | `hook-agent-gates.mjs` | no | - | Root and child writes verified in the test bridge only ([Session ids](#session-ids)) |

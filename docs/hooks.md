@@ -2879,7 +2879,7 @@ Where it is verified:
 | --- | --- | --- |
 | Claude Code | `test/hook-bash-post.test.mjs` runs the hook on `test/fixtures/hosts/claude-code/bash-post.json`, whose `tool_response` is the result Claude Code 2.1.326 recorded for a real `gh pr create` Bash call | No hook has received that payload, an accepted limit: a session may not start another to record one, and the fixture says `live: false` |
 | Codex | The same test runs `test/fixtures/hosts/codex/bash-post.json`, built from the source at `rust-v0.169.0` | Any hook on Codex, which runs only after a person trusts it |
-| OpenCode | The same test runs `test/fixtures/hosts/opencode/bash-post.json`, the payload the bridge sends, built from the types of `@opencode/plugin@2.4.0` and the source embedded in the 2.4.0 binary; `test/opencode-bridge.test.mjs` runs the bridge against the real hook | Any hook on a live OpenCode: no live shell payload has been recorded ([OpenCode](providers/opencode.md#hooks)) |
+| OpenCode | The same test runs `test/fixtures/hosts/opencode/bash-post.json`, built from the types and source of OpenCode 2.4.0. The real hook also wrote [live root check records](providers/opencode.md#hooks) on 2.6.4. | Live pull request ledger and worktree link writes |
 
 What the Codex source says, at `rust-v0.169.0`: a shell call reaches the hook as `Bash`, with `tool_input` `{ command }`
 (`codex-rs/core/src/tools/handlers/unified_exec.rs`, `post_unified_exec_tool_use_payload`); its `tool_response` is the

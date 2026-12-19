@@ -1,13 +1,15 @@
 {
   "version": 1,
-  "requires": { "aidrian": "0.103.0" },
+  "requires": { "aidrian": "0.109.0" },
   "names": { "human": "the Human", "ai": "Aidrian" },
   "git": {
     "defaultBranch": "main",
     "worktrees": { "dir": ".worktrees" },
     "mainCheckout": { "guard": true }
   },
+  "autonomy": { "full": { "allow": true } },
   "github": {
+    "reviewer": "chatgpt-codex-connector[bot]",
     "extraRounds": "auto",
     "maxReviewRounds": 10,
     "requiredChecks": [

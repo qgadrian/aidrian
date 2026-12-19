@@ -759,9 +759,10 @@ Never start OpenCode below the temporary folder: what any program wrote there lo
   until the gate snapshot's 30-day sweep, and so do those of a root the bridge cannot tell is one, such as one it never
   read in this setup, one it forgot past 256 sessions, or one deleted after OpenCode loaded the plugin anew,
   and of a root whose folder is gone. No session row is written, since the hook reads no transcript here.
-- A root with listed children keeps its records for the sweep. The empty child list at deletion still needs live
-  verification: a tool call already in flight could settle after the last child disappears from the list.
-  This is owed before any route runs before a tool call ([Adding a host](adding-a-host.md#before-a-bridge-host-routes-a-blocking-event)).
+- `node scripts/opencode-inflight-proof.mjs` deleted a root while a direct child shell was running on OpenCode
+  2.6.4. The host cancelled the shell. The probe delayed deletion events until the child list was empty.
+  The bridge retained the root's gate snapshot and tracker record for the sweep. A call that survives
+  deletion and finishes later remains unverified ([Adding a host](adding-a-host.md#before-a-bridge-host-routes-a-blocking-event)).
   A start still reading its session when that session's delete event comes is not waited for, so the records it saves
   wait for the sweep too.
 - A session read that fails puts the session's start off to its next callback, so a model step can run without the

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -55,8 +55,25 @@ function configure(dir, port) {
   `);
 }
 
+// OpenCode walks to the filesystem root even with a fresh HOME. Require a private or system-owned
+// chain so another account cannot plant configuration between this check and startup.
+export function checkParents(base, inspect = lstatSync) {
+  for (let dir = base; ; dir = path.dirname(dir)) {
+    const stat = inspect(dir);
+    if (!stat.isDirectory() || ![0, process.getuid()].includes(stat.uid) || (stat.mode & 0o022)) {
+      throw new Error(`Unsafe probe parent ${dir}; set TMPDIR to a private directory under trusted parents`);
+    }
+    for (const name of ['.opencode', 'opencode.json', 'opencode.jsonc']) {
+      if (inspect(path.join(dir, name), { throwIfNoEntry: false })) throw new Error(`OpenCode configuration in ${dir}: ${name}`);
+    }
+    if (path.dirname(dir) === dir) return;
+  }
+}
+
 async function run() {
-  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-proof-')));
+  const base = realpathSync(tmpdir());
+  checkParents(base);
+  const dir = mkdtempSync(path.join(base, 'aidrian-proof-'));
   const observations = [];
   const server = createServer(async (req, res) => {
     try {

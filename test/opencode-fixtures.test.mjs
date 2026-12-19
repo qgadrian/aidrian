@@ -14,11 +14,25 @@ import test from 'node:test';
 import opencode from '../plugins/aidrian/lib/hosts/opencode.mjs';
 import { normalizeHookInput } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { check, REASON } from '../plugins/aidrian/lib/rules/git-hook-bypass.mjs';
-import { verify } from '../scripts/opencode-proof.mjs';
+import { checkParents, verify } from '../scripts/opencode-proof.mjs';
 import { checkGuards } from '../scripts/opencode-evidence.mjs';
 import { refusedKind } from '../plugins/aidrian/lib/review/publish.mjs';
 
 const DIR = path.join(import.meta.dirname, 'fixtures/hosts/opencode');
+
+test('the probe refuses inherited configuration and writable or untrusted ancestors before launch', () => {
+  const safe = { isDirectory: () => true, uid: 0, mode: 0o755 };
+  const check = (entries) => checkParents('/parent/private', (file, options) => entries[file] ?? (options ? undefined : safe));
+  check({});
+  for (const name of ['.opencode', 'opencode.json', 'opencode.jsonc']) {
+    for (const dir of ['/', '/parent', '/parent/private']) {
+      assert.throws(() => check({ [path.join(dir, name)]: {} }), /OpenCode configuration/u);
+    }
+  }
+  for (const change of [{ mode: 0o1777 }, { mode: 0o775 }, { uid: process.getuid() + 1 }]) {
+    assert.throws(() => check({ '/parent': { ...safe, ...change } }), /Unsafe probe parent/u);
+  }
+});
 
 test('guard registration requires a unique route and its own live refusal and control', () => {
   const routes = JSON.parse(readFileSync(new URL('../plugins/aidrian/opencode/routes.generated.json', import.meta.url)));

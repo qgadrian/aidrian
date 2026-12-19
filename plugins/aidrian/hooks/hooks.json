@@ -110,7 +110,7 @@
           {
             "type": "command",
             "command": "node \"$CLAUDE_PLUGIN_ROOT/scripts/hook-agent-pre.mjs\"",
-            "timeout": 5
+            "timeout": 15
           }
         ]
       },

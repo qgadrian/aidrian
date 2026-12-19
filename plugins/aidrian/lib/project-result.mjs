@@ -245,18 +245,22 @@ function forgeHead({ forge, repository, branch }) {
 // else null, as when it is closed, from another branch, or the forge cannot answer: the head a run resumes an issue from
 // when the earlier run that parked it ran before result rows recorded one (project-run.mjs resumedIssues). It trusts the
 // pull request's head as the forge shows it now.
-export function openPullHead({ forge, repository, pr, branch }) {
-  if (!Number.isInteger(pr) || pr < 1) return null;
+export const openPullHead = (options) => openPull(options).head ?? null;
+
+// The same read, telling a forge that answered from one that could not: { head }, null when the pull request is not that
+// open one, or the forge has none of that number, or { retry: true } when it cannot answer now.
+export function openPull({ forge, repository, pr, branch }) {
+  if (!Number.isInteger(pr) || pr < 1) return { head: null };
   const named = `${repository.owner}/${repository.name}`;
   let view;
   try {
     view = forge.change(String(pr), 'state,headRefName,headRefOid,url,isCrossRepository', { repo: `${repository.host}/${named}` });
-  } catch {
-    return null;
+  } catch (error) {
+    return changeNotFound(error) ? { head: null } : { retry: true };
   }
   const inRepository = repoName(view?.url) === named.toLowerCase() && hostOf(view.url)?.toLowerCase() === repository.host.toLowerCase();
   const ok = inRepository && view.state === 'OPEN' && view.isCrossRepository === false && view.headRefName === branch && typeof view.headRefOid === 'string' && SHA.test(view.headRefOid);
-  return ok ? view.headRefOid : null;
+  return { head: ok ? view.headRefOid : null };
 }
 
 // What the drop of the running issue `key`'s latest start holds: { rows, line } to record, or null while there is none,

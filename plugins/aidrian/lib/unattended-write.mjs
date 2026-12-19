@@ -30,6 +30,7 @@ import { fileEditOf, instructionNames, nestedGlobs, nestedPathspecs, nestedProte
 import { issueForgeDenial } from './issue-forge-guard.mjs';
 import { worktreesDir } from './project.mjs';
 import { isDraftName } from './review/drafts.mjs';
+import { JUDGED_FOLDER } from './review/judged-store.mjs';
 import { ownIssue, ownsHandoff } from './project-run-guard.mjs';
 import { canonical } from './rules/main-checkout.mjs';
 import { issueHeld } from './unattended-mark.mjs';
@@ -544,8 +545,8 @@ function auditAllows(target, folder) {
 }
 
 // Each state folder's HAND_FOLDERS that is no link, as `specific`; its reviews folder, refused but for a manifest or
-// a capture (reviewAllows); its dispatch folder, refused but for a handoff file in it (dispatchAllows); and the dispatch
-// log beside them, refused; and its audits folder, refused but for a report, sidecar, or screenshot (triageRefused),
+// a capture (reviewAllows); its dispatch folder, refused but for a handoff file in it (dispatchAllows); the dispatch
+// log and the judged store (review/judged-store.mjs) beside them, refused; and its audits folder, refused but for a report, sidecar, or screenshot (triageRefused),
 // and only refused in an issue session. Returns the state folders, as stateFolders gives them.
 function stateWork(places, { project, config, base, home }, refuse) {
   const states = [...stateFolders(project, config, stateOptions(base, home))];
@@ -570,6 +571,7 @@ function stateWork(places, { project, config, base, home }, refuse) {
     if (plain('reviews')) places.reviews.push(foldCase(path.join(root, 'reviews')));
     if (plain('dispatch')) places.reviews.push(foldCase(path.join(root, 'dispatch')));
     refuse(path.join(root, 'dispatch-log.jsonl'), 'the dispatch log, which only the plugin writes');
+    refuse(path.join(root, JUDGED_FOLDER), 'the judged store, which keeps a head to one judge and only the plugin writes', true);
   }
   return states;
 }

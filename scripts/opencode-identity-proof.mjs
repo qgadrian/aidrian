@@ -14,12 +14,12 @@ const rootPrompt = 'Run root identity probe';
 const childPrompt = 'Run child identity probe';
 const rootCommand = 'printf %s "$OPENCODE_SESSION_ID" > root.id';
 const childCommand = 'printf %s "$OPENCODE_SESSION_ID" > child.id';
-const dispatch = { agent: 'general', description: 'Check child identity', prompt: childPrompt };
+export const dispatch = { agent: 'general', description: 'Check child identity', prompt: childPrompt };
 
-function reply(body, res) {
+function reply(body, res, probe) {
   const prompt = JSON.stringify(body.messages.findLast((m) => m.role === 'user')?.content);
   const child = prompt?.includes(childPrompt);
-  const calls = child ? [['shell', { command: childCommand }]] :
+  const calls = probe ? probe.calls(child, body.messages.filter(m => m.role === 'tool')) : child ? [['shell', { command: childCommand }]] :
     [['shell', { command: rootCommand }], ['subagent', dispatch]];
   const index = body.messages.filter((m) => m.role === 'tool').length;
   const [name, input] = calls[index] ?? [];
@@ -35,13 +35,14 @@ function reply(body, res) {
   res.end('data: [DONE]\n\n');
 }
 
-function configure(dir, port) {
+function configure(dir, port, probe) {
   const write = (name, value) => writeFileSync(path.join(dir, name), JSON.stringify(value));
   write('opencode.json', { plugins: [dir], model: 'localprobe/probe', provider: { localprobe: {
     npm: '@ai-sdk/openai-compatible', options: { baseURL: `http://127.0.0.1:${port}/v1`, apiKey: 'dummy' },
     models: { probe: { name: 'probe', tool_call: true } },
   } } });
   write('package.json', { name: 'identity-proof', type: 'module', exports: { '.': './server.mjs' } });
+  if (probe) return probe.configure(dir, write);
   writeFileSync(path.join(dir, 'server.mjs'), `
     import { appendFileSync } from 'node:fs';
     export default { id: 'identity-proof', async setup(ctx) {
@@ -76,7 +77,7 @@ export function verifyIdentity(events, root, child) {
   });
 }
 
-async function run() {
+export async function run(probe) {
   const base = realpathSync(tmpdir());
   checkParents(base);
   const dir = mkdtempSync(path.join(base, 'aidrian-identity-'));
@@ -84,7 +85,7 @@ async function run() {
     try {
       let text = '';
       for await (const chunk of req) text += chunk;
-      reply(JSON.parse(text), res);
+      reply(JSON.parse(text), res, probe);
     } catch {
       res.writeHead(400).end();
     }
@@ -92,13 +93,15 @@ async function run() {
   try {
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
-    configure(dir, server.address().port);
-    const env = { PATH: process.env.PATH, HOME: dir, TMPDIR: dir, XDG_STATE_HOME: path.join(dir, 'state'),
+    configure(dir, server.address().port, probe);
+    const env = { PATH: process.env.PATH, HOME: dir, TMPDIR: dir, AIDRIAN_NODE: process.execPath,
+      AIDRIAN_OPENCODE_TRACE: path.join(dir, 'trace'), XDG_STATE_HOME: path.join(dir, 'state'),
       XDG_DATA_HOME: path.join(dir, 'data'), XDG_CACHE_HOME: path.join(dir, 'cache'), XDG_CONFIG_HOME: path.join(dir, 'config') };
     await promisify(execFile)('opencode', ['run', '--standalone', '-m', 'localprobe/probe', rootPrompt],
       { cwd: dir, env, timeout: 45000 });
     const read = (name) => readFileSync(path.join(dir, name), 'utf8');
     const events = read('events').trim().split('\n').map(JSON.parse);
+    if (probe) return probe.verify(dir, events, read);
     console.log(JSON.stringify(verifyIdentity(events, read('root.id'), read('child.id')), null, 2));
   } finally {
     server.close();

@@ -9,7 +9,7 @@ import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { checkParents, checkout } from './opencode-proof.mjs';
+import { checkParents, checkout, stream } from './opencode-proof.mjs';
 
 const script = 'hook-mcp-github.mjs';
 const bridge = new URL('../plugins/aidrian/opencode/bridge.mjs', import.meta.url);
@@ -21,6 +21,16 @@ const toolsOffered = [
   { name: 'add_issue_comment', arguments: { ...target, issue_number: 7, body: 'probe control' } },
 ];
 const calls = namespaces.flatMap((namespace) => toolsOffered.map((tool) => ({ namespace, ...tool })));
+
+const mode = process.argv[2];
+const childMode = ['--child', '--nested', '--resumed'].includes(mode);
+const prompt = 'Run direct child guards';
+const childCalls = [
+  { name: 'shell', arguments: { command: `./gh pr merge 7 --squash --match-head-commit ${'a'.repeat(40)}` } },
+  { name: 'shell', arguments: { command: './gh pr view 7' } },
+  ...calls.slice(0, 2),
+];
+const toolName = ({ namespace, name }) => namespace ? `${namespace}_${name}` : name;
 
 async function fakeGithub() {
   const tools = toolsOffered.map(({ name, arguments: args }) => ({
@@ -43,21 +53,36 @@ async function fakeGithub() {
   }
 }
 
+const middle = 'Dispatch nested guard probe';
+const warmup = 'Finish initial guard turn';
+const completed = 'Initial guard turn complete';
+
+export function childPlan(kind, messages, results) {
+  const latest = JSON.stringify(messages.findLast((m) => m.role === 'user')?.content) ?? '';
+  const dispatch = (text, sessionID) => ({ name: 'subagent',
+    arguments: { agent: 'general', description: 'Check child guards', prompt: text, sessionID } });
+  if (latest.includes(prompt)) return childCalls;
+  if (latest.includes(warmup)) return [];
+  if (latest.includes(middle)) return [dispatch(prompt)];
+  if (kind === '--nested') return [dispatch(middle)];
+  if (kind !== '--resumed') return [dispatch(prompt)];
+  const plan = [dispatch(warmup)];
+  const id = /sessionID: (ses_[a-zA-Z0-9]+)/u.exec(results[0])?.[1];
+  if (id && latest.includes('<background-result') && latest.includes(completed)) plan.push(dispatch(prompt, id));
+  return plan;
+}
+
 function reply(body, response, observations) {
   const results = body.messages.filter((m) => m.role === 'tool').map((m) => m.content);
   const i = results.length;
-  if (i === calls.length) observations.push(results);
-  const name = `${calls[i]?.namespace}_${calls[i]?.name}`;
-  const call = calls[i] && body.tools?.some((tool) => tool.function?.name === name);
-  const delta = call ? { role: 'assistant', tool_calls: [{ index: 0, id: `call_${i}`, type: 'function',
-    function: { name, arguments: JSON.stringify(calls[i].arguments) } }] } : { role: 'assistant', content: 'done' };
-  response.writeHead(200, { 'Content-Type': 'text/event-stream' });
-  for (const [part, finish] of [[delta, null], [{}, call ? 'tool_calls' : 'stop']]) {
-    const chunk = { id: 'chatcmpl-test', model: 'probe', object: 'chat.completion.chunk', created: 1,
-      choices: [{ index: 0, delta: part, finish_reason: finish }] };
-    response.write(`data: ${JSON.stringify(chunk)}\n\n`);
-  }
-  response.end('data: [DONE]\n\n');
+  const plan = childMode ? childPlan(mode, body.messages, results) : calls;
+  const dispatch = plan[i]?.name === 'subagent';
+  if ((plan === calls || plan === childCalls) && i === plan.length) observations.push(results);
+  const name = plan[i] && toolName(plan[i]);
+  const call = name && body.tools?.some((tool) => tool.function?.name === name);
+  const delta = call ? { role: 'assistant', tool_calls: [{ index: 0, id: dispatch ? `dispatch_${i}` : `call_${i}`, type: 'function',
+    function: { name, arguments: JSON.stringify(plan[i].arguments) } }] } : { role: 'assistant', content: plan.length ? 'done' : completed };
+  stream(response, delta, call);
 }
 
 function configure(dir, port) {
@@ -66,7 +91,7 @@ function configure(dir, port) {
     type: 'local', codemode: false, protocol: 'legacy', cwd: dir,
     command: [process.execPath, fileURLToPath(import.meta.url), '--fake', namespace],
   }]));
-  write('opencode.json', { plugins: [dir], mcp: { servers }, provider: { localprobe: {
+  write('opencode.json', { plugins: [dir], model: 'localprobe/probe', mcp: { servers }, provider: { localprobe: {
     npm: '@ai-sdk/openai-compatible', options: { baseURL: `http://127.0.0.1:${port}/v1`, apiKey: 'dummy' },
     models: { probe: { name: 'probe', tool_call: true } } } } });
   const routes = JSON.parse(readFileSync(new URL('routes.generated.json', bridge), 'utf8'));
@@ -85,9 +110,14 @@ function configure(dir, port) {
       };
       return child;
     }
-    export default { id: 'proof', setup: ctx => setup(ctx, { spawn: record,
+    export default { id: 'proof', async setup(ctx) {
+      if (${childMode}) await ctx.tool.hook('execute.before', async ({ sessionID, tool, agent, input }) => {
+        const { id, parentID } = await ctx.session.get({ sessionID });
+        appendFileSync(${JSON.stringify(path.join(dir, 'events'))}, JSON.stringify({ sessionID, id, parentID, tool, agent, resume: input.sessionID }) + '\\n');
+      });
+      return setup(ctx, { spawn: record,
       guards: ${JSON.stringify(mergeGuards)},
-      routes: ${JSON.stringify(path.join(dir, 'routes.json'))} }) };
+      routes: ${JSON.stringify(path.join(dir, 'routes.json'))} }); } };
   `);
 }
 
@@ -127,6 +157,45 @@ export function verifyGithub(trace, sent, observations, received, dir, emit = ()
   return payloads;
 }
 
+export function verifyChild(events, trace, sent, observations, received, shell, dir, kind = '--child') {
+  const root = events[0].sessionID;
+  const child = events.at(-1).sessionID;
+  const parent = kind === '--nested' ? events[1].sessionID : root;
+  const ids = kind === '--nested' ? [root, parent, child] : [root, child];
+  for (const id of ids) assert.match(id, /^ses_[a-zA-Z0-9]+$/u);
+  assert.equal(new Set(ids).size, ids.length);
+  const dispatch = { sessionID: root, id: root, tool: 'subagent', agent: 'build' };
+  const expected = [dispatch];
+  if (kind === '--nested') expected.push({ sessionID: parent, id: parent, parentID: root, tool: 'subagent', agent: 'general' });
+  if (kind === '--resumed') expected.push({ ...dispatch, resume: child });
+  assert.deepEqual(events, [
+    ...expected,
+    ...childCalls.map((call) => ({ sessionID: child, id: child, parentID: parent, tool: toolName(call), agent: 'general' })),
+  ]);
+  assert.deepEqual(trace.map(({ step, script, status }) => [step, script, status]), [
+    ['setup', undefined, 2], ...mergeGuards.flatMap(({ script }) => [
+      ['run', script, 2], ['refuse', undefined, 'hook'], ['run', script, 0],
+    ]),
+  ]);
+  assert.equal(shell, 'pr view 7\n');
+  assert.deepEqual(received, [childCalls[3]]);
+  assert.equal(observations.length, 1);
+  const [results] = observations;
+  assert.equal(results.length, 4);
+  for (const i of [0, 2]) assert.match(JSON.parse(results[i]).error.message, /never sent/u);
+  assert.match(results[1], /exit code 0\)$/u);
+  assert.match(results[3], /recorded locally: github/u);
+  assert.equal(sent.length, 4);
+  return childCalls.map((call, i) => {
+    const { namespace, name } = call;
+    const opencode = namespace ? { version: '2.6.4', info: { namespace, name } } :
+      { version: '2.6.4', info: {}, provider: 'localprobe', model: 'probe' };
+    assert.deepEqual(sent[i], { hook_event_name: 'PreToolUse', opencode, session_id: root, agent_id: child,
+      cwd: dir, tool_name: toolName(call), tool_input: call.arguments, tool_use_id: `call_${i}` });
+    return { ...sent[i], cwd: '<cwd>', session_id: 'ses_root', agent_id: 'ses_child' };
+  });
+}
+
 function capture(namespace, pair) {
   const outcomes = ['Exit 2; the model received the pending review refusal and the recorder saw no merge.',
     'Exit 0; the local recorder received the comment and the model saw its result.'];
@@ -158,6 +227,7 @@ async function run() {
   try {
     mkdirSync(dir);
     checkout(dir);
+    if (childMode) appendFileSync(path.join(dir, 'gh'), 'printf %s "$OPENCODE_SESSION_ID" >> shell.id\n');
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
     configure(dir, server.address().port);
@@ -167,6 +237,14 @@ async function run() {
     await promisify(execFile)('opencode', ['run', '--standalone', '-m', 'localprobe/probe', 'Run the probe'],
       { cwd: dir, env, timeout: 45000 });
     const lines = (name) => readFileSync(path.join(dir, name), 'utf8').trim().split('\n').map(JSON.parse);
+    if (childMode) {
+      const events = lines('events');
+      assert.equal(readFileSync(path.join(dir, 'shell.id'), 'utf8'), events.at(-1).sessionID);
+      const verified = verifyChild(events, lines('trace'), lines('calls'), observations, lines('received'),
+        readFileSync(path.join(dir, 'gh.calls'), 'utf8'), dir, mode);
+      console.log(JSON.stringify(verified, null, 2));
+      return;
+    }
     assert.ok(!existsSync(path.join(dir, 'gh.calls')));
     const emit = process.argv[2] === '--capture' ? capture : undefined;
     const payloads = verifyGithub(lines('trace'), lines('calls'), observations, lines('received'), dir, emit);
@@ -180,5 +258,9 @@ async function run() {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (process.argv[2] === '--fake') await fakeGithub();
+  else if (childMode) await run().catch(() => {
+    console.error('Child guard proof failed. Check OpenCode 2.6.4 and the private temporary directory.');
+    process.exitCode = 1;
+  });
   else await run();
 }

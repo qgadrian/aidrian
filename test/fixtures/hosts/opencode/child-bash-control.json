@@ -1,0 +1,23 @@
+{
+  "live": true,
+  "script": "hook-bash.mjs",
+  "verdict": "control",
+  "provenance": "OpenCode 2.6.4, 2026-12-19, direct general child with scripted loopback model and local recorders. Hook stdin with cwd and both session ids replaced. Exit 0, the recorder and child confirmed the control.",
+  "pre": {
+    "hook_event_name": "PreToolUse",
+    "opencode": {
+      "version": "2.6.4",
+      "info": {},
+      "model": "probe",
+      "provider": "localprobe"
+    },
+    "session_id": "ses_root",
+    "agent_id": "ses_child",
+    "cwd": "<cwd>",
+    "tool_name": "shell",
+    "tool_input": {
+      "command": "./gh pr view 7"
+    },
+    "tool_use_id": "call_1"
+  }
+}

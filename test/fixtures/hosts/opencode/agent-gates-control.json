@@ -1,0 +1,21 @@
+{
+  "live": true,
+  "script": "hook-agent-gates.mjs",
+  "verdict": "control",
+  "provenance": "OpenCode 2.6.4, 2026-12-19, standalone root write with scripted loopback model. Bridge hook stdin with cwd and session ids replaced. Exit 0, allowed.md created.",
+  "pre": {
+    "hook_event_name": "PreToolUse",
+    "opencode": {
+      "version": "2.6.4",
+      "info": {}
+    },
+    "session_id": "<session>",
+    "cwd": "<cwd>",
+    "tool_name": "write",
+    "tool_input": {
+      "path": "allowed.md",
+      "content": "probe\n"
+    },
+    "tool_use_id": "call_root_0"
+  }
+}

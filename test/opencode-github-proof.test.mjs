@@ -7,7 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { checkGuards } from '../scripts/opencode-evidence.mjs';
 import { mergeGuards } from '../scripts/opencode-merge-probes.mjs';
-import { verifyGithub } from '../scripts/opencode-github-proof.mjs';
+import { childPlan, verifyChild, verifyGithub } from '../scripts/opencode-github-proof.mjs';
 import { checkout } from '../scripts/opencode-proof.mjs';
 
 const script = 'hook-mcp-github.mjs';
@@ -80,3 +80,46 @@ test('a missing refusal, mistaken namespace or extra server call invalidates the
     }
   }
 });
+
+test('a follow-up waits for the completed first turn and targets the original dispatch', () => {
+  const plan = (content, result = 'sessionID: ses_first') => childPlan('--resumed', [{ role: 'user', content }], [result]);
+  const finished = '<background-result>Initial guard turn complete</background-result>';
+  assert.equal(plan('Run the probe').length, 1);
+  assert.equal(plan('<background-result>failed</background-result>').length, 1);
+  assert.equal(plan(finished, 'missing').length, 1);
+  assert.equal(plan(finished)[1].arguments.sessionID, 'ses_first');
+});
+
+for (const kind of ['--child', '--resumed', '--nested']) {
+  test(`${kind} guards require the dispatch root, both refusals and only local controls`, () => {
+    const recorded = ['child-bash', 'child-github'].flatMap(pair);
+    const sent = recorded.map((pre) => ({ ...pre, cwd: '/private/example', session_id: 'ses_a', agent_id: 'ses_b' }));
+    const root = { sessionID: 'ses_a', id: 'ses_a', agent: 'build', tool: 'subagent' };
+    const parentID = kind === '--nested' ? 'ses_middle' : 'ses_a';
+    const dispatches = [root];
+    if (kind === '--resumed') dispatches.push({ ...root, resume: 'ses_b' });
+    if (kind === '--nested') dispatches.push({ sessionID: parentID, id: parentID, parentID: 'ses_a', agent: 'general', tool: 'subagent' });
+    const events = [...dispatches,
+      ...sent.map(({ tool_name }) => ({ sessionID: 'ses_b', id: 'ses_b', parentID, agent: 'general', tool: tool_name }))];
+    const steps = trace.map((row, i) => i <= 3 && row.script ? { ...row, script: 'hook-bash.mjs' } : row);
+    const seen = [results[0][0], '(exit code 0)', ...results[0].slice(0, 2)];
+    const run = (rows = events, calls = sent, log = steps, replies = seen, mcp = [received[0]], shell = 'pr view 7\n') =>
+      verifyChild(rows, log, calls, [replies], mcp, shell, sent[0].cwd, kind);
+    assert.deepEqual(run(), recorded);
+    assert.throws(() => run(events.with(-1, { ...events.at(-1), parentID: 'ses_other' })));
+    if (kind === '--resumed') assert.throws(() => run(events.with(1, { ...root, resume: 'ses_new' })));
+    if (kind === '--nested') {
+      assert.throws(() => run(events.with(1, { ...events[1], parentID: 'ses_other' })));
+      assert.throws(() => run(events, sent.map((pre) => ({ ...pre, session_id: parentID }))));
+    }
+    for (const [i, call] of sent.entries()) {
+      for (const change of [{ session_id: 'ses_b' }, { agent_id: undefined }, { agent_id: 'ses_a' }]) {
+        assert.throws(() => run(events, sent.with(i, { ...call, ...change })));
+      }
+      assert.throws(() => run(events, sent, steps, seen.with(i, '{}')));
+    }
+    assert.throws(() => run(events, sent, steps.slice(1)));
+    assert.throws(() => run(events, sent, steps, seen, received));
+    assert.throws(() => run(events, sent, steps, seen, [received[0]], 'pr merge 7\npr view 7\n'));
+  });
+}

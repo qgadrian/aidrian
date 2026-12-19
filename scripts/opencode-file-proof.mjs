@@ -1,15 +1,19 @@
-// Opt-in standalone probe. The observer sees native inputs without registering any aidrian route.
+// The default observer registers no route. --write-guard uses the bridge in a disposable project.
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { checkParents } from './opencode-proof.mjs';
 
-const calls = [
+const guard = process.argv.includes('--write-guard');
+const calls = guard ? [
+  ['write', { path: 'refused.md', content: 'organisation\n' }],
+  ['write', { path: 'allowed.md', content: 'organization\n' }],
+] : [
   ['read', { path: 'target.md' }],
   ['edit', { path: 'target.md', oldString: 'before', newString: 'after' }],
   ['write', { path: 'written.md', content: 'written\n' }],
@@ -17,10 +21,12 @@ const calls = [
 ];
 
 // OpenCode offers patch instead of edit and write for the second local model id.
-const sequences = new Map([['probe', [0, 1, 2]], ['gpt-5', [3]]]);
+const sequences = guard ? new Map([['probe', [0, 1]]]) : new Map([['probe', [0, 1, 2]], ['gpt-5', [3]]]);
+const observations = [];
 let readConfirmed = false;
 function reply(body, res) {
   const results = body.messages.filter((m) => m.role === 'tool');
+  if (guard && results.length === 2) observations.push(results.map((m) => m.content));
   const i = sequences.get(body.model)?.[results.length];
   if (i === 1 && results[0].content.includes('before')) readConfirmed = true;
   const [name, input] = calls[i] ?? [];
@@ -42,6 +48,33 @@ function configure(dir, port) {
   write('opencode.json', { plugins: [dir], provider: { localprobe: { npm: '@ai-sdk/openai-compatible',
     options: { baseURL: `http://127.0.0.1:${port}/v1`, apiKey: 'dummy' }, models: { probe: { name: 'probe', tool_call: true }, 'gpt-5': { name: 'gpt-5', tool_call: true } } } } });
   write('package.json', { name: 'file-proof', type: 'module', exports: { '.': './server.mjs' } });
+  if (guard) {
+    mkdirSync(path.join(dir, '.aidrian'));
+    write('.aidrian/config.json', { version: 1, terms: { file: '.aidrian/terms.json' } });
+    write('.aidrian/terms.json', { version: 1, rules: [
+      { id: 'spelling', paths: ['**/*.md'], terms: { organisation: 'organization' } },
+    ] });
+    const routes = JSON.parse(readFileSync(new URL('opencode/routes.generated.json', lib)));
+    write('routes.json', routes.filter((route) => route.event === 'PreToolUse' && route.script === 'hook-write.mjs'));
+    writeFileSync(path.join(dir, 'server.mjs'), `
+      import { setup } from ${JSON.stringify(new URL('opencode/bridge.mjs', lib))};
+      import { spawn } from 'node:child_process';
+      import { appendFileSync } from 'node:fs';
+      function record(...args) {
+        const child = spawn(...args);
+        const end = child.stdin.end.bind(child.stdin);
+        child.stdin.end = (data, ...rest) => {
+          appendFileSync(${JSON.stringify(path.join(dir, 'calls'))}, data + '\\n');
+          return end(data, ...rest);
+        };
+        return child;
+      }
+      export default { id: 'file-proof', setup: ctx => setup(ctx, { spawn: record,
+        guards: [{ event: 'PreToolUse', script: 'hook-write.mjs', fixture: 'write' }],
+        routes: ${JSON.stringify(path.join(dir, 'routes.json'))} }) };
+    `);
+    return;
+  }
   writeFileSync(path.join(dir, 'target.md'), 'before\n');
   writeFileSync(path.join(dir, 'server.mjs'), `
     import { appendFileSync } from 'node:fs';
@@ -58,47 +91,70 @@ function configure(dir, port) {
   `);
 }
 
-const base = realpathSync(tmpdir());
-checkParents(base);
-const dir = mkdtempSync(path.join(base, 'aidrian-file-proof-'));
-const server = createServer(async (req, res) => {
+async function run() {
+  const base = realpathSync(tmpdir());
+  checkParents(base);
+  const dir = mkdtempSync(path.join(base, 'aidrian-file-proof-'));
+  const server = createServer(async (req, res) => {
+    try {
+      let text = '';
+      for await (const chunk of req) text += chunk;
+      reply(JSON.parse(text), res);
+    } catch {
+      res.writeHead(400).end();
+    }
+  });
   try {
-    let text = '';
-    for await (const chunk of req) text += chunk;
-    reply(JSON.parse(text), res);
-  } catch {
-    res.writeHead(400).end();
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    configure(dir, server.address().port);
+    const env = { PATH: process.env.PATH, HOME: dir, TMPDIR: dir, AIDRIAN_NODE: process.execPath,
+      AIDRIAN_OPENCODE_TRACE: path.join(dir, 'trace'),
+      XDG_STATE_HOME: path.join(dir, 'state'), XDG_DATA_HOME: path.join(dir, 'data'),
+      XDG_CACHE_HOME: path.join(dir, 'cache'), XDG_CONFIG_HOME: path.join(dir, 'config') };
+    for (const model of sequences.keys()) {
+      await promisify(execFile)('opencode', ['run', '--standalone', '-m', `localprobe/${model}`, 'Run the probe'],
+        { cwd: dir, env, timeout: 45000 });
+    }
+    const read = (file) => readFileSync(path.join(dir, file), 'utf8');
+    const rows = read('calls').trim().split('\n').map(JSON.parse);
+    assert.equal(rows.length, calls.length);
+    for (const [i, [name]] of calls.entries()) {
+      const fixture = guard ? ['write-refusal', 'write-control'][i] : `file-${name}`;
+      const { pre } = JSON.parse(readFileSync(new URL(`../test/fixtures/hosts/opencode/${fixture}.json`, import.meta.url)));
+      const session = rows[i].session_id;
+      assert.match(session, /^ses_[a-zA-Z0-9]+$/u);
+      if (name === 'patch') assert.notEqual(session, rows[0].session_id);
+      else assert.equal(session, rows[0].session_id);
+      assert.deepEqual(rows[i], { ...pre, cwd: dir, session_id: session });
+    }
+    if (guard) {
+      const trace = read('trace').trim().split('\n').map(JSON.parse);
+      verifyWrite(trace, observations, lstatSync(path.join(dir, 'refused.md'), { throwIfNoEntry: false }), read('allowed.md'));
+      console.log('OpenCode write refusal and control verified.');
+      return;
+    }
+    assert.ok(readConfirmed);
+    assert.equal(read('target.md'), 'after\n');
+    assert.equal(read('written.md'), 'written\n');
+    assert.equal(read('added.md'), 'added\n');
+    console.log('OpenCode read, edit, write and patch inputs and file contents verified.');
+  } finally {
+    server.close();
+    server.closeAllConnections();
+    rmSync(dir, { recursive: true, force: true });
   }
-});
-try {
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  configure(dir, server.address().port);
-  const env = { PATH: process.env.PATH, HOME: dir, TMPDIR: dir, AIDRIAN_NODE: process.execPath,
-    XDG_STATE_HOME: path.join(dir, 'state'), XDG_DATA_HOME: path.join(dir, 'data'),
-    XDG_CACHE_HOME: path.join(dir, 'cache'), XDG_CONFIG_HOME: path.join(dir, 'config') };
-  for (const model of sequences.keys()) {
-    await promisify(execFile)('opencode', ['run', '--standalone', '-m', `localprobe/${model}`, 'Run the probe'],
-      { cwd: dir, env, timeout: 45000 });
-  }
-  const read = (file) => readFileSync(path.join(dir, file), 'utf8');
-  const rows = read('calls').trim().split('\n').map(JSON.parse);
-  assert.equal(rows.length, calls.length);
-  for (const [i, [name]] of calls.entries()) {
-    const { pre } = JSON.parse(readFileSync(new URL(`../test/fixtures/hosts/opencode/file-${name}.json`, import.meta.url)));
-    const session = rows[i].session_id;
-    assert.match(session, /^ses_[a-zA-Z0-9]+$/u);
-    if (name === 'patch') assert.notEqual(session, rows[0].session_id);
-    else assert.equal(session, rows[0].session_id);
-    assert.deepEqual(rows[i], { ...pre, cwd: dir, session_id: session });
-  }
-  assert.ok(readConfirmed);
-  assert.equal(read('target.md'), 'after\n');
-  assert.equal(read('written.md'), 'written\n');
-  assert.equal(read('added.md'), 'added\n');
-  console.log('OpenCode read, edit, write and patch inputs and file contents verified.');
-} finally {
-  server.close();
-  server.closeAllConnections();
-  rmSync(dir, { recursive: true, force: true });
 }
+
+export function verifyWrite(trace, results, refused, allowed) {
+  assert.deepEqual(trace.map(({ step, script, status }) => [step, script, status]), [
+    ['setup', undefined, 2], ['run', 'hook-write.mjs', 2], ['refuse', undefined, 'hook'], ['run', 'hook-write.mjs', 0],
+  ]);
+  assert.equal(results.length, 1);
+  assert.match(JSON.parse(results[0][0]).error.message, /^Blocked: this write adds 1 banned term/u);
+  assert.equal(results[0][1], 'Created file successfully: allowed.md');
+  assert.equal(refused, undefined);
+  assert.equal(allowed, 'organization\n');
+}
+
+if (process.argv[1] === import.meta.filename) await run();

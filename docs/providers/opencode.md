@@ -287,6 +287,10 @@ On OpenCode 2.6.4 the scripted loopback provider uses `probe` for the first thre
 make `patch` available in a separate session. Both model IDs refer to the local recorder.
 The observer wraps native inputs for the shared path readers. No guard runs in this probe.
 
+With `--write-guard`, the probe instead runs the shared write hook through the test bridge. On OpenCode 2.6.4
+the terms rule refused `organisation` and the model received the refusal. The refused file stayed absent.
+The control wrote `organization`. This covers direct root `write` calls only.
+
 ### Attribution
 
 When a project requests commit or pull request attribution, the session start supplies the configured format.

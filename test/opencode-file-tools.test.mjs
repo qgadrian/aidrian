@@ -1,10 +1,28 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
+import { callHook } from '../plugins/aidrian/lib/hook-io.mjs';
 import { fileEditOf, fileReadOf, normalizeHookInput } from '../plugins/aidrian/lib/hosts/index.mjs';
+import { handle as writeHook } from '../plugins/aidrian/scripts/hook-write.mjs';
 import { checkGuards } from '../scripts/opencode-evidence.mjs';
-import { verifyWrite } from '../scripts/opencode-file-proof.mjs';
+import { setupTermsProject, verifyWrite } from '../scripts/opencode-file-proof.mjs';
+
+test('the real write hook reproduces the recorded terms refusal and control', async (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'opencode-write-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  setupTermsProject(cwd);
+  const env = { ...process.env, HOME: cwd, XDG_STATE_HOME: path.join(cwd, 'state') };
+  for (const [verdict, expected] of [['refusal', 2], ['control', 0]]) {
+    const { pre } = JSON.parse(readFileSync(new URL(`fixtures/hosts/opencode/write-${verdict}.json`, import.meta.url)));
+    const { status, stderr } = await callHook(writeHook, { ...pre, cwd, session_id: 'ses_writeproof' }, { cwd, env });
+    assert.equal(status, expected, verdict);
+    if (expected === 2) assert.match(stderr, /^Blocked: this write adds 1 banned term.*organisation.*organization/su);
+    else assert.equal(stderr, '');
+  }
+});
 
 test('the recorded write pair matches the generated guard route and preserves the spelling change', () => {
   const routes = JSON.parse(readFileSync(new URL('../plugins/aidrian/opencode/routes.generated.json', import.meta.url)));

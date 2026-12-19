@@ -245,7 +245,7 @@ fixture's `live` flag, its provenance line, and the pull request's review.
 | `hook-agent-gates.mjs` | no | - | A guard: no route blocks a call until a live tool payload and its agent identity are recorded |
 | `hook-enter-worktree.mjs` | no | - | Claude Code's `EnterWorktree` tool, which OpenCode does not have |
 | `hook-bash.mjs` | no | - | The [live probe](#live-bash-probe) covers one root shell rule. The [limits](#limits) still prevent routing it. |
-| `hook-write.mjs` | no | - | The write hook blocks a call, which waits on a recorded live refusal |
+| `hook-write.mjs` | no | - | The [live probe](#live-file-tool-probe) covers a terms refusal and control on direct root `write` calls. Before routing, the bridge must keep root records until children stop and refuse calls whose tool names it cannot resolve ([Limits](#limits)). |
 | `hook-mcp-github.mjs` | no | - | The GitHub MCP rules block a call, which waits on a recorded live refusal |
 | `hook-tracker-pre.mjs` | no | - | The tracker guard blocks a call, which waits on a recorded live refusal |
 | `hook-ask.mjs` | no | - | It runs before a question, and no route runs before a tool call |

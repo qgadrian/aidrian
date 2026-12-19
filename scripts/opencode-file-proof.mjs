@@ -42,6 +42,15 @@ function reply(body, res) {
   res.end('data: [DONE]\n\n');
 }
 
+export function setupTermsProject(dir) {
+  const folder = path.join(dir, '.aidrian');
+  mkdirSync(folder);
+  writeFileSync(path.join(folder, 'config.json'), JSON.stringify({ version: 1, terms: { file: '.aidrian/terms.json' } }));
+  writeFileSync(path.join(folder, 'terms.json'), JSON.stringify({ version: 1, rules: [
+    { id: 'spelling', paths: ['**/*.md'], terms: { organisation: 'organization' } },
+  ] }));
+}
+
 function configure(dir, port) {
   const lib = new URL('../plugins/aidrian/', import.meta.url);
   const write = (name, data) => writeFileSync(path.join(dir, name), JSON.stringify(data));
@@ -49,11 +58,7 @@ function configure(dir, port) {
     options: { baseURL: `http://127.0.0.1:${port}/v1`, apiKey: 'dummy' }, models: { probe: { name: 'probe', tool_call: true }, 'gpt-5': { name: 'gpt-5', tool_call: true } } } } });
   write('package.json', { name: 'file-proof', type: 'module', exports: { '.': './server.mjs' } });
   if (guard) {
-    mkdirSync(path.join(dir, '.aidrian'));
-    write('.aidrian/config.json', { version: 1, terms: { file: '.aidrian/terms.json' } });
-    write('.aidrian/terms.json', { version: 1, rules: [
-      { id: 'spelling', paths: ['**/*.md'], terms: { organisation: 'organization' } },
-    ] });
+    setupTermsProject(dir);
     const routes = JSON.parse(readFileSync(new URL('opencode/routes.generated.json', lib)));
     write('routes.json', routes.filter((route) => route.event === 'PreToolUse' && route.script === 'hook-write.mjs'));
     writeFileSync(path.join(dir, 'server.mjs'), `

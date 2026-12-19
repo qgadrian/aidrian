@@ -242,6 +242,12 @@ turn interrupted after a send-back leaves it for the next turn's first idle, whi
 2.6.4 the scripted model received the announcement warning in its second request. The next idle carried
 `stop_hook_active: true` and ended the turn. This probe does not exercise transcript-dependent checks.
 
+Tests can supply a V2 client for the session-length reminder. `@opencode/plugin` 2.6.4 omits
+`session.message.list` from the server plugin context. On a root idle with no send-back active, the bridge
+reads up to 20 pages of 100 messages (8 MiB of decoded pages, one second total). Only request ids, model names, token counts and
+compaction boundaries reach the shared reminder as `usage_lines`. An incomplete read supplies nothing. No history is saved or
+passed to conversation checks. Production registers no Stop route and supplies no client.
+
 `test/opencode-bridge.test.mjs` fails when `hooks.json` names a script this table lacks, and when its yes rows differ
 from the scripts the bridge can run, the generated routes of `EVENTS` whose matcher fires on a name the leaf returns.
 Its conformance test runs each OpenCode call the tests hold a payload of through the bridge, and checks that the

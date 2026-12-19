@@ -53,6 +53,7 @@ import { fileURLToPath } from 'node:url';
 
 import { HELD_BUDGET_MS } from '../lib/deadline.mjs';
 import { infoRead, standardToolName } from '../lib/hosts/opencode-names.mjs';
+import { readTranscript } from '../lib/hosts/opencode-transcript.mjs';
 import { callOf, endCall, forgetSession, lastAssistantText, markOf, sessionCall, skipped } from './call.mjs';
 import { absolute, addBin, nodeOf, tracer } from './environment.mjs';
 import { appendContext, BLOCKING_HOOK, isFile, run, settle, transform } from './output.mjs';
@@ -111,6 +112,8 @@ async function registerAll(context, seams) {
   const startEnv = { ...env };
   addBin({ env: startEnv }, bin);
   const runner = {
+    // V2's server plugin SessionDomain lacks the client's session.message API.
+    message: seams?.client?.session.message,
     context, env, startEnv, node, spawn, trace, routes, events, notices, unguarded: 0,
     roots: new Map(), folders: new Map(), contexts: new Map(), stops: new Map(), starts: new Map(), listening: false,
   };
@@ -277,9 +280,12 @@ function idleSteps(runner, hook) {
       if (skip === 'read' || (!skip && who.agent !== null)) skip = 'subagent';
       else if (!skip && who.rootDir === null) skip = 'cwd';
       if (skip) return skipped(runner, routes, { skip });
+      const usage = !active && runner.message && await readTranscript({
+        sessionID, readPage: (page, signal) => runner.message.list(page, { signal }),
+      });
       const background = Array.isArray(event?.background) ? event.background : [];
       const call = { base: who.rootDir, cwd: who.rootDir, root: who.root, agent: null };
-      return { ...call, payload: (route) => stopPayload(runner.context, route, call, { active, message, background }) };
+      return { ...call, payload: (route) => stopPayload(runner.context, route, call, { active, message, background, usage }) };
     },
     run: (route, call) => run(runner, route, call, route.timeoutMs),
     async apply(event, verdict) {
@@ -349,9 +355,10 @@ function toolPayload(context, route, { cwd, event, root, agent, info, identity }
 // The standard envelope of a root session's stop: `stop_hook_active` the bridge's own state, the last assistant
 // message when the read gave one, and the idle hook's `background` under the mark, as OpenCode gives it, for the
 // adapter to map to `background_tasks`.
-function stopPayload(context, route, { cwd, root }, { active, message, background }) {
+function stopPayload(context, route, { cwd, root }, { active, message, background, usage }) {
   return {
     hook_event_name: route.event, opencode: markOf(context, { background }), session_id: root, cwd, stop_hook_active: active,
     ...(message === null ? {} : { last_assistant_message: message }),
+    ...(usage ? { usage_lines: usage } : {}),
   };
 }

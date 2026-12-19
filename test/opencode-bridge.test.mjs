@@ -1226,9 +1226,9 @@ test('the trace holds setup and each run with no command, payload, or output; un
 // Every module a file names: static and re-export `from`, bare side-effect imports, and dynamic import().
 const specifiersOf = (text) => [...text.matchAll(/^\s*(?:import|export)\b[^'"]*?\bfrom\s+['"]([^'"]+)['"]|^\s*import\s+['"]([^'"]+)['"]|\bimport\(\s*['"`]([^'"`]+)/gmu)].map((match) => match[1] ?? match[2] ?? match[3]);
 // The lib files the bridge may import, each a leaf that imports node: built-ins alone, so the bridge loads in Bun with
-// no other lib file: the name table, the hook-result reader, which output.mjs reads each script's answer with, and
+// no other lib file: the name table, usage reader, the hook-result reader, which output.mjs reads each script's answer with, and
 // lib/deadline.mjs, the one source of the held guard budget a blocking route's kill time is counted from.
-const LIB_LEAVES = ['lib/hosts/opencode-names.mjs', 'lib/hook-result.mjs', 'lib/deadline.mjs'];
+const LIB_LEAVES = ['lib/hosts/opencode-names.mjs', 'lib/hosts/opencode-transcript.mjs', 'lib/hook-result.mjs', 'lib/deadline.mjs'];
 
 test('the bridge files import only node: built-ins, each other, the generated routes, and the lib leaves', () => {
   const dir = path.join(PLUGIN, 'opencode');
@@ -1243,7 +1243,7 @@ test('the bridge files import only node: built-ins, each other, the generated ro
     assert.doesNotMatch(text, /\brequire\(/u, name);
   }
   assert.deepEqual(specifiersOf(readFileSync(path.join(dir, 'bridge.mjs'), 'utf8')).filter((each) => !each.startsWith('node:')),
-    ['../lib/deadline.mjs', '../lib/hosts/opencode-names.mjs', './call.mjs', './environment.mjs', './output.mjs', './route-select.mjs', './routes.mjs', './session-hooks.mjs']);
+    ['../lib/deadline.mjs', '../lib/hosts/opencode-names.mjs', '../lib/hosts/opencode-transcript.mjs', './call.mjs', './environment.mjs', './output.mjs', './route-select.mjs', './routes.mjs', './session-hooks.mjs']);
   assert.deepEqual(specifiersOf(readFileSync(path.join(dir, 'output.mjs'), 'utf8')).filter((each) => !each.startsWith('node:')), ['../lib/hook-result.mjs']);
   for (const half of ['route-select.mjs', 'call.mjs']) {
     assert.deepEqual(specifiersOf(readFileSync(path.join(dir, half), 'utf8')).filter((each) => !each.startsWith('node:')), [], `${half} imports node: built-ins alone`);
@@ -2122,8 +2122,8 @@ test('a later call of the same session and id drops a context kept for an earlie
 
 // The bridge with one Stop route on the idle hook, through the `events` seam: `idle(sessionID)` runs its callback.
 const STOP_ROUTE = Object.freeze({ event: 'Stop', matcher: null, script: 'hook-stop.mjs', args: [], timeoutMs: 15_000 });
-async function stopBridge(name, { context, spawn, env = ENV, scripts }) {
-  const made = await bridge({ context, spawn, env, scripts: scripts ?? scriptsFolder(`${name}-scripts`, ['hook-stop.mjs']), routes: routesFile(`${name}.json`, [STOP_ROUTE]), events: { Stop: 'experimental.idle' } });
+async function stopBridge(name, { context, spawn, env = ENV, scripts, client }) {
+  const made = await bridge({ context, spawn, env, client, scripts: scripts ?? scriptsFolder(`${name}-scripts`, ['hook-stop.mjs']), routes: routesFile(`${name}.json`, [STOP_ROUTE]), events: { Stop: 'experimental.idle' } });
   return { ...made, idle: (sessionID, background = []) => context.hooks['experimental.idle']({ sessionID, background }) };
 }
 // A controllable event stream, as context.event.subscribe gives one: `push` an event, then `next` to let it be read.
@@ -2266,6 +2266,39 @@ test('an idle whose last message announces work sends the session back with the 
   assert.deepEqual(context.synthetics[0], { sessionID: 'ses_main', text: results[0].stderr.trim() });
   await idle('ses_main');
   assert.deepEqual([sent(calls[1]).stop_hook_active, results[1].status, context.synthetics.length], [true, 0, 1]);
+});
+
+test('root idle sends only usage lines to the real Stop reminder and skips the send-back idle', { skip: process.platform === 'win32' }, async () => {
+  const directory = guardedCheckout('usage-stop');
+  writeFileSync(path.join(directory, '.aidrian/config.json'), JSON.stringify({ version: 1, session: { handoff: { maxTokens: 10000 } } }));
+  const context = fakeContext({ sessions: { ses_usage: { location: { directory } } } });
+  const requests = [];
+  const client = { session: { message: { list(page, { signal }) {
+    requests.push([page, signal instanceof AbortSignal]);
+    if (requests.length > 1) throw new Error('private');
+    return { cursor: { next: null }, data: [{
+      type: 'assistant', id: 'msg_private', model: { providerID: 'local', id: 'probe' },
+      content: [{ type: 'text', text: 'private-body' }],
+      tokens: { input: 12000, output: 4, cache: { read: 0, write: 0 } },
+    }] };
+  } } } };
+  const scripts = path.join(PLUGIN, 'scripts');
+  const spawn = fakeSpawn((child, call) => {
+    hookCall(path.join(scripts, 'hook-stop.mjs'), { input: call.stdin, cwd: call.options.cwd, env: call.options.env })
+      .then((result) => answers(child, result));
+  });
+  const { calls, idle } = await stopBridge('usage', { context, client, spawn, scripts, env: HOOK_ENV });
+  await idle('ses_usage');
+  assert.deepEqual(requests, [[{ sessionID: 'ses_usage', limit: 100, order: 'asc' }, true]]);
+  assert.equal(JSON.parse(sent(calls[0]).usage_lines).message.usage.input_tokens, 12000);
+  assert.doesNotMatch(JSON.stringify(sent(calls[0])), /private-body|transcript_path|last_assistant_message/u);
+  assert.match(context.synthetics[0]?.text ?? '', /session-handoff/u);
+  await idle('ses_usage');
+  assert.equal(requests.length, 1);
+  await idle('ses_usage');
+  assert.equal(requests.length, 2);
+  assert.equal(sent(calls[2]).usage_lines, undefined);
+  assert.equal(context.synthetics.length, 1);
 });
 
 // The session start and the plugin's text: the bridge set up with the start routes of the generated list, on a fake

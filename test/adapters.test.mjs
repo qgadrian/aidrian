@@ -140,6 +140,44 @@ function matcherProblems(host) {
   return samples.filter(([event, name, tool]) => !fires(host.id, script(event, name).matcher, tool)).map(([event, name, tool]) => `${event} ${name} misses ${tool}`);
 }
 
+// Sanitized examples of each adapter's input shape. Keep expectations independent of the adapter's path reader.
+const patchText = (...lines) => ['*** Begin Patch', ...lines, '*** End Patch', ''].join('\n');
+const addTarget = patchText('*** Add File: target.md', '+text');
+const fileCalls = {
+  'claude-code': {
+    mark: { transcript_path: 'session.jsonl' },
+    tools: {
+      Read: { file_path: 'target.md' }, NotebookRead: { notebook_path: 'target.md' },
+      Edit: { file_path: 'target.md', old_string: 'a', new_string: 'b' },
+      Write: { file_path: 'target.md', content: 'text' }, NotebookEdit: { notebook_path: 'target.md' },
+      Grep: { path: 'target.md', pattern: 'text' }, Glob: { path: 'target.md', pattern: '*' }, LS: { path: 'target.md' },
+    },
+  },
+  codex: { mark: { turn_id: 'turn' }, tools: { apply_patch: { command: addTarget } } },
+  opencode: {
+    mark: { opencode: { info: {} } },
+    tools: {
+      edit: { path: 'target.md', oldString: 'a', newString: 'b' },
+      write: { path: 'target.md', content: 'text' }, patch: { patchText: addTarget },
+      read: { path: 'target.md' }, grep: { path: 'target.md', pattern: 'text' }, glob: { path: 'target.md', pattern: '*' },
+    },
+  },
+};
+
+for (const host of HOSTS) {
+  test(`${host.id} preserves every file tool's target through hook normalization`, () => {
+    const edits = host.fileEditTools ?? [];
+    const reads = host.fileReadTools ?? [];
+    const { mark, tools } = fileCalls[host.id] ?? { tools: {} };
+    assert.deepEqual(Object.keys(tools).sort(), [...edits, ...reads].sort());
+    for (const [tool, tool_input] of Object.entries(tools)) {
+      const input = normalizeHookInput({ ...mark, hook_event_name: 'PreToolUse', tool_name: tool, tool_input }, {});
+      if (edits.includes(tool)) assert.deepEqual(fileEditOf(input)?.targets, ['target.md'], tool);
+      else assert.equal(fileReadOf(input)?.[0], 'target.md', tool);
+    }
+  });
+}
+
 for (const host of [...HOSTS, fakeHost]) {
   test(`host ${host.id} declares every field of an adapter`, () => {
     for (const field of ['id', 'name', 'ai', 'modelsKey', 'pluginAgentPrefix']) assert.ok(typeof host[field] === 'string' && host[field] !== '', field);
@@ -327,7 +365,6 @@ const patchOn = {
   codex: (text) => fileEditOf({ tool_name: 'apply_patch', tool_input: { command: text } }),
   opencode: (text) => fileEditOf(normalizeHookInput({ hook_event_name: 'PreToolUse', opencode: {}, tool_name: 'patch', tool_input: { patchText: text } }, {})),
 };
-const patchText = (...lines) => ['*** Begin Patch', ...lines, '*** End Patch', ''].join('\n');
 for (const [id, read] of Object.entries(patchOn)) {
   test(`${id}: every header the host's parser reads is a target, and no other line is`, () => {
     for (const [lines, targets] of [

@@ -70,7 +70,7 @@ A `note full-autonomy` line says the team and this machine turned full autonomy 
 
 Hand the read to one subagent, so its hundreds of issues never enter this session: one that can write files and call
 the tracker's tools. Give it the project, the run id (the project's name in lowercase words joined by `-`, then the
-date, such as `billing-v2-20261118`), the file `<state>/tmp/<run>.snapshot.json`, where `<state>` is the folder
+date, such as `billing-v2-20261118`, and `-2`, `-3`, and so on after it when `<state>/runs/` holds that id), the file `<state>/tmp/<run>.snapshot.json`, where `<state>` is the folder
 `aidrian state` prints, and these rules:
 
 - Read with the tracker's tools (`knowledge/references/tracker.md`): Linear's `list_issues` with the project and
@@ -135,4 +135,4 @@ project's full autonomy lets it. It takes steps 1 to 3, with these changes, and 
 - Every `note human:`, `note merge-permission`, and `needs your merge` line goes in the final report, word for word.
 - Then run `aidrian project init`, and go on in this same turn as step 4 does with no blocker: the owed reports, then the loop.
 - `init` decides whether this session may start the run. Its refusal ends the work: report it with what it says a
-  person runs, and never try another way, such as another run id, session, or folder.
+  person runs, and never try another way, such as another session or folder, or another run id than the one step 3 made.

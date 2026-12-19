@@ -52,8 +52,8 @@ test('Codex agents whose source has access: read-only are told not to edit files
   assert.doesNotMatch(role('planning-agent'), /read-only|Do not create or edit files/);
 });
 
-// A Codex role cannot set its own sandbox, so an agent that Claude Code also denies Bash says so in its Codex add-on.
-test('Codex agents that Claude Code denies Bash are told to run only commands that change nothing', () => {
+// Codex inherits the session's sandbox. Its add-on can only instruct the role.
+test('Codex agents whose source denies commands are told to run only commands that change nothing', () => {
   const agents = readAgents();
   const { claude } = readProviders({ agents });
   const list = (value) => (Array.isArray(value) ? value : String(value).split(',').map((item) => item.trim()));
@@ -62,6 +62,7 @@ test('Codex agents that Claude Code denies Bash are told to run only commands th
     const canShell = !list(disallowedTools).includes('Bash') && (tools === undefined || list(tools).includes('Bash'));
     const told = /^You are read-only: do not create or edit files, and run only commands that change nothing\.$/m.test(agent.addons.codex ?? '');
     assert.equal(told, !canShell, agent.meta.name);
+    assert.equal(told, !!agent.meta.deny?.includes('commands'), agent.meta.name);
   }
 });
 
@@ -145,7 +146,7 @@ test('build runs only as the entry script, including through a symlinked path', 
   symlinkSync(path.resolve(import.meta.dirname, '..'), path.join(dir, 'repo'));
   const linked = spawnSync(process.execPath, [path.join(dir, 'repo/scripts/build.mjs'), '--check'], { encoding: 'utf8' });
   assert.equal(linked.status, 0, linked.stderr);
-  assert.match(linked.stdout, /^ok: \d+ Claude Code agents and \d+ Codex agents are current/);
+  assert.match(linked.stdout, /^ok: \d+ Claude Code agents and \d+ Codex agents and \d+ OpenCode agents are current/);
 });
 
 test('install-agents adds and updates its own roles, removes stale ones, and leaves other files alone', (t) => {

@@ -2,6 +2,7 @@
 name: agent-issue-writer
 description: Drafts or creates Linear or GitHub issues with exact scope, dependencies, and verification for an agent.
 access: read-only
+deny: [delegation]
 skills: [knowledge]
 ---
 

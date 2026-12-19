@@ -2,6 +2,7 @@
 name: ai-citation-strategist
 description: Improve how AI answer engines find and cite the product, with trustworthy, citable content.
 access: read-only
+deny: [commands]
 skills: [knowledge]
 ---
 

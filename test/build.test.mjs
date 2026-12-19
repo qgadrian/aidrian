@@ -39,6 +39,7 @@ function scratch(t, { sources = { lead: LEAD }, claude = {}, codex = {} } = {}) 
   }
   writeFileSync(path.join(dirs.providersDir, 'claude.json'), JSON.stringify(claude));
   writeFileSync(path.join(dirs.providersDir, 'codex.json'), JSON.stringify(codex));
+  writeFileSync(path.join(dirs.providersDir, 'opencode.json'), '{}');
   const agents = () => readAgents(dirs);
   return { ...dirs, agents, providers: () => readProviders({ providersDir: dirs.providersDir, agents: agents() }) };
 }
@@ -117,7 +118,7 @@ test('a generated agent names its grouped source, and keeps the flat name every 
 });
 
 test('a neutral source fails on a field outside the neutral set', (t) => {
-  assert.deepEqual(NEUTRAL, ['name', 'description', 'access', 'skills']);
+  assert.deepEqual(NEUTRAL, ['name', 'description', 'access', 'deny', 'skills']);
   for (const field of ['model: opus', 'effort: high', 'disallowedTools: [Bash]', 'color: blue', 'tools: Read']) {
     const { agents } = scratch(t, { sources: { lead: source(`name: lead\ndescription: Leads.\naccess: write\n${field}`) } });
     assert.throws(agents, new RegExp(`"${field.split(':')[0]}" is not a neutral field`), field);
@@ -129,6 +130,8 @@ test('a neutral source fails on a wrong name, a missing description, an unknown 
     ['name: other\ndescription: Leads.\naccess: write', /name must be "lead"/],
     ['name: lead\naccess: write', /no description/],
     ['name: lead\ndescription: Leads.\naccess: none', /access must be read-only or write/],
+    ...['commands', 'null', '[Bash]', '[commands, commands]', '[delegation, false]'].map((value) =>
+      [`name: lead\ndescription: Leads.\naccess: write\ndeny: ${value}`, /deny must be a list/]),
     ['name: lead\ndescription: Leads.', /access must be read-only or write/],
     ['name: lead\ndescription: Leads.\naccess: write\nskills: [nowhere]', /no skill "nowhere"/],
     ['name: lead\ndescription: Leads.\naccess: write\nskills: knowledge', /skills must be a list/],
@@ -176,8 +179,8 @@ test('a provider entry fails for an unknown agent, a field the provider does not
 
 test('a provider file needs a generator, and every generator needs its provider file', (t) => {
   const extra = scratch(t);
-  writeFileSync(path.join(extra.providersDir, 'opencode.json'), '{}');
-  assert.throws(extra.providers, /providers\/opencode\.json: no opencode generator in scripts\/build\.mjs/);
+  writeFileSync(path.join(extra.providersDir, 'unknown.json'), '{}');
+  assert.throws(extra.providers, /providers\/unknown\.json: no unknown generator in scripts\/build\.mjs/);
 
   const missing = scratch(t);
   rmSync(path.join(missing.providersDir, 'codex.json'));
@@ -277,7 +280,7 @@ test('build reads <agent>.<provider>.md add-ons into that provider\'s agent, and
   assert.doesNotMatch(codex, /On Claude Code only/);
 
   const cases = [
-    ['lead.opencode.md', /lead\.opencode\.md: no opencode agents are generated; the providers are claude, codex/],
+    ['lead.unknown.md', /lead\.unknown\.md: no unknown agents are generated; the providers are claude, codex, opencode/],
     ['lead.cursor.md', /lead\.cursor\.md: no cursor agents are generated/],
     ['ghost.codex.md', /ghost\.codex\.md: name it <agent>\.<provider>\.md after an agent in agents-src/],
     ['notes.md', /notes\.md: name it <agent>\.<provider>\.md/],

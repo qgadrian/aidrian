@@ -2,6 +2,7 @@
 name: harness-mechanic
 description: For harness maintainers. Changes the aidrian-harness repository itself, not a project that installs it.
 access: write
+deny: [delegation]
 skills: [knowledge]
 ---
 

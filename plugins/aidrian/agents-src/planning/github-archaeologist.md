@@ -2,6 +2,7 @@
 name: github-archaeologist
 description: Read-only history research on why code changed, from pull requests, issues, reviews, and commits.
 access: read-only
+deny: [delegation]
 skills: [knowledge]
 ---
 

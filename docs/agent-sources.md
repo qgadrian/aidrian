@@ -11,6 +11,11 @@ A project keeps its own agents in its own folders, such as `.claude/agents/`, an
 | `plugins/aidrian/agent-addons/<name>.<provider>.md` | Optional text only one host gets, after the body | yes |
 | `plugins/aidrian/agents/<name>.md` | The Claude Code agent | no, generated |
 | `plugins/aidrian/codex/agents/aidrian-<name>.toml` | The Codex role | no, generated |
+| `plugins/aidrian/opencode/agents/aidrian-<name>.md` | OpenCode V2 subagent, built only | no, generated |
+
+OpenCode's catalog stays outside `.opencode/agents/`. The plugin does not register it while guards and handoff await verification.
+With a temporary project on OpenCode 2.6.4, `GET /api/agent` listed all 31 subagents and their expected permissions
+once discovery finished. That check did not run any agent.
 
 After an edit, run `npm run build`, and commit the sources and the generated files together.
 `npm run check` fails while a generated file is missing, stale, extra, or edited by hand.
@@ -38,6 +43,7 @@ An agent source may set only these fields:
 | `name` | The file name without `.md` |
 | `description` | When to use the agent, in at most 160 characters |
 | `access` | `read-only` or `write`: whether the agent may create or edit files itself |
+| `deny` | Optional list of capabilities to withhold: `commands`, `delegation`, or both, each once |
 | `skills` | Plugin skills to preload, by folder name, such as `[knowledge]` |
 
 The body follows the frontmatter unchanged.
@@ -45,15 +51,29 @@ The build fails on any other field, on a skill the plugin does not ship,
 and on a provider's model or tool name in a neutral field, such as `opus` or `Bash`.
 A tool name that is also an English word, such as `Read`, counts only as a whole value or in backticks.
 
+Use `deny: [commands, delegation]` for an agent that should neither run shell commands nor launch another agent.
+Direct file edits are separate: `access: read-only` alone still permits commands, which can change files.
+
+| Source | Claude Code denies | OpenCode V2 denies for every resource |
+| --- | --- | --- |
+| `access: read-only` | `Write`, `Edit`, `NotebookEdit` | `edit` |
+| `deny: [commands]` | `Bash` | `shell` |
+| `deny: [delegation]` | `Agent` | `subagent` |
+
+Codex roles inherit the spawning session's tools and sandbox. The generator cannot enforce either `deny` value there.
+The read-only preamble asks the role to avoid direct edits. Each agent denying commands also needs a Codex add-on with
+the line `You are read-only: do not create or edit files, and run only commands that change nothing.`
+This still permits commands that change nothing. No corresponding per-role restriction prevents delegation.
+
 ## Provider files
 
-`providers/claude.json` and `providers/codex.json` map an agent name to that host's fields.
+Each `providers/<provider>.json` maps an agent name to that host's fields.
 An optional `"*"` entry holds defaults for every agent:
 
 ```json
 {
   "*": { "model": "sonnet", "effort": "medium", "disallowedTools": ["CronCreate", "CronDelete", "..."] },
-  "explorer": { "color": "yellow", "disallowedTools": ["Write", "Edit", "NotebookEdit", "Bash", "Agent"] }
+  "explorer": { "color": "yellow" }
 }
 ```
 
@@ -62,6 +82,8 @@ The fields an entry may set, per provider:
 - `claude`: `model`, `effort`, `color`, `tools`, `disallowedTools`, `maxTurns`, `autoCompactWindow`, `memory`, `background`,
   `omitClaudeMd`, `isolation`, `experimental`.
 - `codex`: `model`, `model_reasoning_effort`, `model_reasoning_summary`, `model_verbosity`, `features`, `skills`.
+- `opencode`: `model`, `permissions`. An empty provider file (`{}`) leaves the parent model in effect.
+  The filename supplies the agent ID, the mode is `subagent`, and the prompt asks the agent to load its listed skills.
 
 Each value passes through to the generated agent as it is.
 The build fails on an entry for an agent that has no source, and on any other field.
@@ -79,12 +101,11 @@ Each field merges on its own, and the most specific value wins:
    and the Codex role gets a preamble line telling it not to create or edit files directly.
    Codex has no field for this: a role keeps the sandbox of the session that spawns it.
 3. The agent's own provider entry.
-   It replaces the shortcut's value for the same field, so it can add tools to the list, such as `Bash`, or deny others.
-   Claude Code's `disallowedTools` is the one field that keeps the `"*"` default too: the default's tools follow the
-   shortcut's or the entry's list, each once, so an agent's own list never drops one ([Claude Code tools](#claude-code-tools)).
-   An agent whose Claude Code entry denies `Bash` needs a Codex add-on with the line
-   `You are read-only: do not create or edit files, and run only commands that change nothing.`; a test fails without it.
-4. At run time, the project's `models` config, then `.aidrian.local.json`: [config.md](config.md#models).
+   It replaces the shortcut's value for the same field. Claude Code's `disallowedTools` combines the resulting list,
+   the source's `deny` tools, then the `"*"` defaults, each once ([Claude Code tools](#claude-code-tools)).
+   OpenCode appends the source's `deny` and read-only rules after provider permissions because the last matching rule wins.
+4. Project [model settings](config.md#models), overridden by `.aidrian.local.json`, apply to new Claude Code
+   sessions and to Codex roles after reinstallation. OpenCode does not yet read these settings at runtime.
 
 The build fails when a Claude Code entry undoes `access`:
 a `read-only` agent that can still use `Write`, `Edit`, or `NotebookEdit`, or a `write` agent that can use neither `Write` nor `Edit`.
@@ -126,8 +147,7 @@ Two things never go in, and a test in `test/build.test.mjs` fails on either:
   request in the same setup. `Skill`, `LSP`, `SendMessage`, `TaskStop`, `Monitor`, `WebFetch`, and `WebSearch` stay
   too: agents call them. So do the main-thread tools above.
 
-Codex has no per-role tool list (a role keeps the spawning session's tools), and the OpenCode build writes only hook
-routes, so neither has this.
+The six default denials apply only to Claude Code.
 
 ## Adding a provider
 

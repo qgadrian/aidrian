@@ -2,6 +2,7 @@
 name: ux-specialist
 description: Diagnose and fix UX in the product's main flows, such as task success, friction, and recovery states.
 access: write
+deny: [delegation]
 skills: [knowledge]
 ---
 

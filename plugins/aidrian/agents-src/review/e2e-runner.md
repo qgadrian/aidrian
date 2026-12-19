@@ -2,6 +2,7 @@
 name: e2e-runner
 description: Runs and triages end-to-end tests, classifies each failure, and reports reproducible evidence.
 access: write
+deny: [delegation]
 skills: [knowledge]
 ---
 

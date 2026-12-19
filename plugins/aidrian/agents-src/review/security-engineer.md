@@ -2,6 +2,7 @@
 name: security-engineer
 description: Threat modeling and secure code review for work that touches a trust boundary, each finding with a fix.
 access: read-only
+deny: [delegation]
 skills: [knowledge]
 ---
 

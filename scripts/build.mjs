@@ -1,7 +1,7 @@
 // Generates each host's agents from one provider-neutral source per agent, and OpenCode's hook routes from hooks.json.
 //
 //   node scripts/build.mjs           write plugins/aidrian/agents/*.md (Claude Code), plugins/aidrian/codex/agents/*.toml,
-//                                    and plugins/aidrian/opencode/routes.generated.json
+//                                    plugins/aidrian/opencode/agents/*.md and plugins/aidrian/opencode/routes.generated.json
 //   node scripts/build.mjs --check   exit 1 if a generated file is missing, stale (a hand edit included), or extra
 //
 // plugins/aidrian/agents-src/<group>/<name>.md holds an agent once: the neutral fields in NEUTRAL, and the body every host
@@ -38,13 +38,15 @@ const ADDONS = path.join(PLUGIN, 'agent-addons');
 const SKILLS = path.join(PLUGIN, 'skills');
 export const CLAUDE_AGENTS = path.join(PLUGIN, 'agents');
 export const CODEX_AGENTS = path.join(PLUGIN, 'codex/agents');
+// Outside .opencode/ discovery. No installer or bridge registers these while guards and handoff await verification.
+export const OPENCODE_AGENTS = path.join(PLUGIN, 'opencode/agents');
 export const PREFIX = 'aidrian-';
 export const HOOKS_FILE = path.join(PLUGIN, 'hooks/hooks.json');
 export const OPENCODE_ROUTES = path.join(PLUGIN, 'opencode/routes.generated.json');
 const rel = (file) => path.relative(ROOT, file);
 
 // The fields an agent source may set. Whatever one host decides belongs in that host's providers/<name>.json.
-export const NEUTRAL = ['name', 'description', 'access', 'skills'];
+export const NEUTRAL = ['name', 'description', 'access', 'deny', 'skills'];
 
 // The agents-src/ folders, in the order docs/agents-and-skills.md lists them, each with its table heading there.
 export const GROUPS = {
@@ -127,6 +129,10 @@ function checkSource({ file, meta }, skillsDir) {
   if (meta.name !== path.basename(file, '.md')) throw new Error(`${where}: name must be "${path.basename(file, '.md')}", the file name`);
   if (typeof meta.description !== 'string' || !meta.description.trim()) throw new Error(`${where}: no description`);
   if (!ACCESS.includes(meta.access)) throw new Error(`${where}: access must be ${ACCESS.join(' or ')}`);
+  if (meta.deny !== undefined && (!Array.isArray(meta.deny) || !meta.deny.every((item) => ['commands', 'delegation'].includes(item))
+    || new Set(meta.deny).size !== meta.deny.length)) {
+    throw new Error(`${where}: deny must be a list of commands or delegation, each at most once`);
+  }
   if (meta.skills !== undefined && !(Array.isArray(meta.skills) && meta.skills.every((skill) => typeof skill === 'string'))) {
     throw new Error(`${where}: skills must be a list of skill names`);
   }
@@ -172,10 +178,11 @@ export function readProviders({ providersDir = PROVIDERS, agents = readAgents() 
 // agent's own list never drops a default.
 export function agentSettings(provider, { file, meta }, { defaults = {}, entries = {} } = {}) {
   const generator = GENERATORS[provider];
-  const settings = { ...defaults, ...generator.shortcut[meta.access], ...(Object.hasOwn(entries, meta.name) ? entries[meta.name] : {}) };
-  for (const field of generator.unionFields ?? []) {
-    if (defaults[field] === undefined) continue;
-    settings[field] = [...new Set([...toList(settings[field]), ...toList(defaults[field])])];
+  const overrides = { ...generator.shortcut[meta.access], ...(Object.hasOwn(entries, meta.name) ? entries[meta.name] : {}) };
+  const settings = { ...defaults, ...overrides };
+  for (const [field, denied] of Object.entries(generator.unionFields?.(meta) ?? {})) {
+    if (defaults[field] === undefined && !denied.length) continue;
+    settings[field] = [...new Set([...toList(overrides[field]), ...denied, ...toList(defaults[field])])];
   }
   const problem = generator.accessProblem?.(meta.access, settings);
   if (problem) throw new Error(`providers/${provider}.json: ${meta.name} (agents-src/${file}): ${problem}`);
@@ -275,6 +282,31 @@ function namesAgent(body, name) {
   return new RegExp(`(?<!skill )\`${name}\`(?! skill\\b)`).test(body);
 }
 
+// V2 derives the agent ID from the filename and inherits the parent's model when model is absent.
+function renderOpenCodeAgent({ file, meta, body, addons }, settings, pluginAgents) {
+  const fields = { description: meta.description, mode: 'subagent', ...settings };
+  // V2 checks the last matching permission. Source restrictions follow provider rules.
+  const denied = [];
+  if (meta.deny?.includes('commands')) denied.push('shell');
+  if (meta.deny?.includes('delegation')) denied.push('subagent');
+  if (meta.access === 'read-only') denied.push('edit');
+  if (denied.length) fields.permissions = [...(settings.permissions ?? []), ...denied.map((action) => ({ action, resource: '*', effect: 'deny' }))];
+  const yaml = Object.entries(fields).map(([key, value]) => `${key}: ${yamlValue(value)}`).join('\n');
+  if (!isDeepStrictEqual(parseYaml(yaml), fields)) throw new Error(`agents-src/${file}: its OpenCode frontmatter does not read back as written`);
+  const text = addons.opencode ? `${body}\n\n${addons.opencode}` : body;
+  const named = pluginAgents.filter((name) => name !== meta.name && namesAgent(text, name));
+  const lines = [
+    `# Generated by scripts/build.mjs from plugins/aidrian/agents-src/${file} and providers/opencode.json. Do not edit.`,
+    yaml,
+    '---',
+    '',
+    'On OpenCode, use `subagent` for Agent calls, its `sessionID` for follow-ups, `skill` for skills, and `shell` for Bash.',
+  ];
+  if (named.length) lines.push(`Use these OpenCode agent IDs: ${named.map((name) => `\`${PREFIX}${name}\``).join(', ')}.`);
+  if (meta.skills?.length) lines.push(`Before starting, load these skills: ${meta.skills.map((skill) => `\`${skill}\``).join(', ')}.`);
+  return ['---', ...lines, '', text, ''].join('\n');
+}
+
 // Each provider: where its agents go, the fields its entries may set, the fields the build owns, what `access` sets,
 // and how one agent is written.
 const GENERATORS = {
@@ -286,7 +318,10 @@ const GENERATORS = {
     owned: ['name', 'description', 'skills'],
     shortcut: { 'read-only': { disallowedTools: FILE_TOOLS } },
     // The "*" default disallow list reaches every agent, whatever its own list (docs/agent-sources.md#claude-code-tools).
-    unionFields: ['disallowedTools'],
+    unionFields: ({ deny = [] }) => ({ disallowedTools: [
+      ...(deny.includes('commands') ? ['Bash'] : []),
+      ...(deny.includes('delegation') ? ['Agent'] : []),
+    ] }),
     accessProblem: claudeAccessProblem,
     render: renderClaudeAgent,
   },
@@ -299,6 +334,15 @@ const GENERATORS = {
     // read-only is a line in codexPreamble, not a role field.
     shortcut: {},
     render: renderCodexAgent,
+  },
+  opencode: {
+    label: 'OpenCode',
+    dir: OPENCODE_AGENTS,
+    fileName: (name) => `${PREFIX}${name}.md`,
+    fields: ['model', 'permissions'],
+    owned: ['name', 'description', 'mode', 'system'],
+    shortcut: {},
+    render: renderOpenCodeAgent,
   },
 };
 

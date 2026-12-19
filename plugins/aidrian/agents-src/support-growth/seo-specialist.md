@@ -2,6 +2,7 @@
 name: seo-specialist
 description: Find high-intent search opportunities and recommend content and site-structure improvements.
 access: read-only
+deny: [commands]
 skills: [knowledge]
 ---
 

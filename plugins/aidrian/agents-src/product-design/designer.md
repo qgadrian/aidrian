@@ -2,6 +2,7 @@
 name: designer
 description: UI presentation specialist for visual consistency, layout, component reuse, and responsive polish.
 access: write
+deny: [delegation]
 skills: [knowledge]
 ---
 

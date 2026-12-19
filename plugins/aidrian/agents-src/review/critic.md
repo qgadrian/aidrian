@@ -2,6 +2,7 @@
 name: critic
 description: Read-only second look at a change for missing cases, unstated assumptions, docs drift, and simpler alternatives. Not a correctness pass.
 access: read-only
+deny: [delegation]
 skills: [knowledge]
 ---
 

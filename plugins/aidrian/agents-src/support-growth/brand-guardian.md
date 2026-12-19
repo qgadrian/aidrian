@@ -2,6 +2,7 @@
 name: brand-guardian
 description: Keep messaging and positioning clear, consistent, and distinctive across brand surfaces.
 access: read-only
+deny: [commands, delegation]
 skills: [knowledge]
 ---
 

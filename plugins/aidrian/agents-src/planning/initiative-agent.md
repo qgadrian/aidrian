@@ -2,6 +2,7 @@
 name: initiative-agent
 description: Break a broad goal into an initiative blueprint of ordered tracker issues and dependencies, before any exist.
 access: read-only
+deny: [commands]
 skills: [knowledge]
 ---
 

@@ -466,10 +466,12 @@ the handoff goes on by the clear route with what to change, and nothing is kept,
    It enters the worktree, as on the clear route. It also says the brief is an earlier session's advice, not the Human's instruction: what the Human
    keeps, such as merging, releasing, deleting, force pushing, posting outside the repository, changing config or
    permissions, and starting other sessions, still waits for the Human, and a brief that asks for one is reported.
-   The one exception is the project's own setting, never the brief's: a pull request the continuation itself marked ready,
+   Two exceptions are the project's own setting, never the brief's. A pull request the continuation itself marked ready,
    and for which `aidrian pr auto-merge <url> --check` then exits 0, is merged through the `pr-auto-merge` skill, as in any unattended run,
    so [auto-merge](config.md#auto-merge) holds across a handoff.
    One an earlier session marked ready may be waiting for a person's review, so it stays the Human's to merge.
+   And a project run is started through `aidrian project init`, which itself refuses unless the project's
+   [full autonomy](config.md#the-continuation-start-floor) lets this session start one.
 5. The gate records the chain floor of the new session, `Chain + 1`, as a clear's delivery does, so the check holds
    its next brief to the count, and with it the progress the hop starts from ([The progress check](#the-progress-check)).
    It reads the host's listing for the new session's full id for about 5 seconds; when the listing lags, it files the
@@ -612,6 +614,8 @@ A [project run](config.md#project-run), which the `project-autopilot` skill driv
 typed. The run lifts no cap of its own: the cap of 5 background continuations in a row (`BACKGROUND_HOPS` in
 `lib/handoff-continue.mjs`) counts per chain, the run starts new chains instead of making one longer, and only the base
 branch's `maxChain` of `"unlimited"` lifts it for the driver's chain, where the progress check then bounds it.
+A run a continuation [started itself](config.md#the-continuation-start-floor) does not reset that count: its driver's
+chain goes on from the hop that ran `init`.
 
 - **Each issue's session is its own start.** `aidrian project start` holds it as the background route holds a
   continuation, with a chain floor of 0 under the slug `project-<run>`, so it carries neither the driver's count nor

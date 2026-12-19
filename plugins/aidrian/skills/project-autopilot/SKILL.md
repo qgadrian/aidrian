@@ -31,6 +31,8 @@ Name every blocker in one message, each with its fix, before the Human walks awa
 
 A session that continues from a `project-<run>` brief skips Turn 1: it runs `aidrian project wait <run> --max-wait 0`,
 which makes it the driver, then the loop.
+Any other background continuation, which no Human attends, reads this file at the path its brief names, and takes
+Turn 1 as preflight.md § With no Human says.
 
 ## The loop
 

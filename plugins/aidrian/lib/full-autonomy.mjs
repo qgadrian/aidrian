@@ -4,7 +4,8 @@
 // file (project.mjs localFullAutonomy), which, left unset, follows the team's `solo` (config-local.mjs machineSwitch).
 // With both on, a recorded check stands in for the Human at a floor that reads it: the round cap's
 // (review/round-cap-filed.mjs), residuals above low and security findings (review/residual-filed.mjs), and a decision
-// domain's pause (decisions-cli.mjs pastPause). Later releases cover the other floors (docs/config.md#full-autonomy).
+// domain's pause (decisions-cli.mjs pastPause). It also lets a background continuation start a project run
+// (project-unattended-start.mjs). Later releases cover the other floors (docs/config.md#full-autonomy).
 // Deterministic: the verdict comes from config and git, no model.
 
 import { machineSwitch } from './config-local.mjs';
@@ -92,5 +93,5 @@ export function resolveFullAutonomy({ project, forge = null, repo = null, host =
 export function fullAutonomyLines(args) {
   const resolved = resolveFullAutonomy(args);
   if (!resolved.on) return [];
-  return [`note full-autonomy: full autonomy is on: ${resolved.why}; a recorded check can stand in for the Human on open findings at the round cap (aidrian pr file-findings), and on accepted residuals and security findings once a fresh judge accepts them too (aidrian pr file-residuals), each medium or lower and within the limits docs/config.md#full-autonomy sets, and a decision domain's pause stops no decision; every other floor that waits on the Human still does`];
+  return [`note full-autonomy: full autonomy is on: ${resolved.why}; a recorded check can stand in for the Human on open findings at the round cap (aidrian pr file-findings), and on accepted residuals and security findings once a fresh judge accepts them too (aidrian pr file-residuals), each medium or lower and within the limits docs/config.md#full-autonomy sets, and a decision domain's pause stops no decision, and with session.handoff.mode "auto" a background continuation may start a project run; every other floor that waits on the Human still does`];
 }

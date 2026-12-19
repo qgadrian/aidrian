@@ -408,7 +408,7 @@ const ATTENDED = (session) => `attended.${session}.json`;
 
 // Whether `mark` (readUnattendedMark's own mark of a session) is a plain background mark the Human's presence lifts: no
 // project run's issue, no sandbox proof it tracks, and a main checkout it could read.
-const plainMark = (mark) => mark.root !== null && mark.project === undefined && mark.issue === undefined && mark.confine === undefined;
+export const plainMark = (mark) => mark.root !== null && mark.project === undefined && mark.issue === undefined && mark.confine === undefined;
 
 // Whether the Human has typed into `session` (liftAttended): its attended record, of this user, within MARK_AGE, is in
 // one of markFolders. readUnattendedMark then reads its plain mark as none, and a background floor no longer holds it

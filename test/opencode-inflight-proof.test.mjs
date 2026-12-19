@@ -27,6 +27,23 @@ test('a server ignoring termination gets a bounded forced shutdown', async (t) =
   assert.deepEqual(signals, ['SIGTERM', 'SIGKILL']);
 });
 
+test('both shutdown deadlines expiring releases the child and all three pipes', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const actions = [];
+  const pipe = name => ({ destroy: () => actions.push(name) });
+  const host = Object.assign(new EventEmitter(), {
+    exitCode: null, signalCode: null, kill: signal => Boolean(actions.push(signal)),
+    unref: () => actions.push('unref'), stdin: pipe('stdin'), stdout: pipe('stdout'), stderr: pipe('stderr'),
+  });
+  const done = assert.rejects(stopHost(host, 100), /shutdown failed/u);
+  t.mock.timers.tick(100);
+  await new Promise(resolve => setImmediate(resolve));
+  t.mock.timers.tick(100);
+  await done;
+  assert.deepEqual(actions, ['SIGTERM', 'SIGKILL', 'unref', 'stdin', 'stdout', 'stderr']);
+  assert.equal(host.listenerCount('exit'), 0);
+});
+
 const post = { script: 'hook-bash-post.mjs', step: 'skip', status: 'status' };
 const root = { script: 'hook-session-end.mjs', step: 'skip', status: 'children' };
 const child = { ...root, status: 'subagent' };

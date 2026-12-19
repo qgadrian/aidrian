@@ -136,6 +136,7 @@ export async function stopHost(host, ms = 3000) {
     }
   }
   host.unref();
+  host.stdin.destroy();
   host.stdout.destroy();
   host.stderr.destroy();
   throw new Error('Private server shutdown failed');

@@ -6,11 +6,12 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { HAND_BACK_LEAD, handBackLists, handBackReason, mergeHandBack, MERGE_HAND_BACK_LEAD, quoteData } from '../plugins/aidrian/lib/stop-handback.mjs';
+import { HAND_BACK_LEAD, handBackLists, handBackReason, INBOX, mergeHandBack, MERGE_HAND_BACK_LEAD, quoteData } from '../plugins/aidrian/lib/stop-handback.mjs';
 import { ANNOUNCE_LEAD } from '../plugins/aidrian/lib/stop-announce.mjs';
 import { REVIEW_LOOP_LEAD } from '../plugins/aidrian/lib/stop-review-loop.mjs';
 import { callHook } from '../plugins/aidrian/lib/hook-io.mjs';
 import { turnActions } from '../plugins/aidrian/lib/transcript.mjs';
+import { markUnattended } from '../plugins/aidrian/lib/unattended-mark.mjs';
 import { handle } from '../plugins/aidrian/scripts/hook-stop.mjs';
 
 const HOOK = path.resolve(import.meta.dirname, '../plugins/aidrian/scripts/hook-stop.mjs');
@@ -189,6 +190,26 @@ test('the Stop hook checks the report that ends a continuation another check sta
     assert.match(stop([...tricked, feedback, said(unrated)], { stop_hook_active: true }).stderr, /^The last message lists an item/u, layout);
     assert.deepEqual(stop([...tricked, feedback, said('Done. #401 is ready.')], { stop_hook_active: true }), QUIET, `${layout}: the merge check is spent`);
   }
+});
+
+test('in a session the background route started, the send-back also asks for each item in the lesson inbox; an issue session and an attended one read the plain reason', async (t) => {
+  const base = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-stop-handback-inbox-')));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const dir = path.join(base, 'project');
+  mkdirSync(path.join(dir, '.aidrian'), { recursive: true });
+  writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1, names: { human: HUMAN } }));
+  const env = { ...process.env, XDG_STATE_HOME: path.join(base, 'state') };
+  delete env.AIDRIAN_SHELL_PID;
+  mkdirSync(env.XDG_STATE_HOME);
+  const stop = (session, message = HANDED_BACK) => callHook(handle, { hook_event_name: 'Stop', session_id: session, cwd: dir, stop_hook_active: false, last_assistant_message: message }, { cwd: dir, env });
+  const plain = handBackReason({ message: HANDED_BACK, human: HUMAN });
+  assert.ok(markUnattended('started-1', { root: dir, env }));
+  assert.ok(markUnattended('issue-1', { root: dir, env, tags: { project: 'run-1', issue: 'ACME-1' } }));
+  assert.equal((await stop('started-1')).stderr.trim(), `${plain}${INBOX}`);
+  assert.match(INBOX, /`lesson` skill/u);
+  assert.equal((await stop('attended-1')).stderr.trim(), plain);
+  assert.doesNotMatch((await stop('issue-1')).stderr, /lesson inbox/u);
+  assert.equal((await stop('started-1', 'Done. All 812 tests pass.')).status, 0, 'a report with no item is not sent back');
 });
 
 test('each check`s reason starts with the lead the Stop hook knows its send-back by', () => {

@@ -837,9 +837,9 @@ custody with no person. `autonomy.full` is the opt-in for floor substitutes, and
 | A policy file's pull request | None: the floor already holds with no Human where it can, and the Human signs where it cannot ([below](#the-policy-file-floor)). |
 | A decision domain's pause, in this release | Nothing waits: `aidrian decisions resolve` answers as if the domain had no pause, and the decision goes on record like any other ([below](#the-decisions-pause)). |
 | A continuation's start | A background continuation may start the run's sessions while `session.handoff.mode` is `auto`. |
-| The Stop hook's items for the Human | They go to a report for the maintainer session. |
+| The Stop hook's items for the Human, in this release | They go in the lesson inbox as well, for the maintainer's triage, in every session the background handoff route started, with full autonomy on or off ([hand-back check](hooks.md#hand-back-check)). |
 
-The last two rows are for a later release.
+The row of a continuation's start is for a later release.
 The decisions pause is a rule set aside, not a substitute at a merge, and the rest here is about those alone.
 No substitute ever stands without the review bot: with `github.reviewer` null or `"none"`, every floor waits for the
 Human as it does today. The bot's pass of the exact head being merged is always required.

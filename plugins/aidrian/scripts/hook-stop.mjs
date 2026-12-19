@@ -63,9 +63,10 @@ import { resultHoldReason } from '../lib/project-run-guard.mjs';
 import { recordResume, resolvedHandoff, resumeState } from '../lib/resume-tokens.mjs';
 import { continuation, stopMarkerPath, stopReminder } from '../lib/session-length.mjs';
 import { ANNOUNCE_LEAD, announcedWork, QUESTION_TOOL } from '../lib/stop-announce.mjs';
-import { HAND_BACK_LEAD, handBack, MERGE_HAND_BACK_LEAD, mergeHandBack } from '../lib/stop-handback.mjs';
+import { HAND_BACK_LEAD, handBack, INBOX, MERGE_HAND_BACK_LEAD, mergeHandBack } from '../lib/stop-handback.mjs';
 import { REVIEW_LOOP_LEAD, reviewLoopOwed } from '../lib/stop-review-loop.mjs';
 import { readText, SENT_BACK, sentBackLines, turnActions } from '../lib/transcript.mjs';
+import { issueHeld, readUnattendedMark } from '../lib/unattended-mark.mjs';
 
 // A refusal as the transcript holds the gate's output: its plain line, or its --json object's reason, whose quotes the
 // transcript's own JSON escapes (lib/transcript.mjs gateVerdicts reads both).
@@ -73,6 +74,8 @@ const GATE_REFUSAL = ['auto-merge off for #', '\\"reason\\":\\"paths\\"'];
 
 // The start of each check's reason, by which its send-back is known (sentBack).
 const MARKS = [ANNOUNCE_LEAD, REVIEW_LOOP_LEAD, MERGE_HAND_BACK_LEAD, HAND_BACK_LEAD];
+// The checks whose send-back asks for items for the Human.
+const HAND_BACKS = new Set([MERGE_HAND_BACK_LEAD, HAND_BACK_LEAD]);
 
 // The hook's body, for the payload `input` (lib/hook-io.mjs callHook).
 export async function handle(input) {
@@ -144,9 +147,21 @@ function checkReason(input, transcript, config, host) {
     // The merge hand-back check reads its own send-backs, one per refusal (mergeHandBack), so a refusal after its
     // send-back is still asked for.
     const reason = spent.has(mark) && mark !== MERGE_HAND_BACK_LEAD ? null : check();
-    if (reason) return reason;
+    if (reason) return HAND_BACKS.has(mark) && noHumanReads(input.session_id) ? `${reason}${INBOX}` : reason;
   }
   return null;
+}
+
+// Whether no Human reads the report of `session`: the background handoff route started it, and no Human typed into it
+// since (readUnattendedMark). A project run's issue session is left out: its result reaches the run's driver, which
+// reports it. So is a pending mark, which may be another session's, and a mark that cannot be read.
+function noHumanReads(session) {
+  try {
+    const mark = readUnattendedMark(session);
+    return mark !== null && mark.pending !== true && !issueHeld(mark);
+  } catch {
+    return false;
+  }
 }
 
 // The marks of the checks that already sent this turn back, read from the send-backs turnActions found, on a stop a hook

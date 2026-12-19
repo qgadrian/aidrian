@@ -300,6 +300,12 @@ export const scopeAskReason = (lead, quoted, human, next = 'Then end the turn ag
   `and report it done. Ask ${human} only a real choice the work opens, such as a product behavior or a cost the scope did not plan, ` +
   `and say which choice it is. ${next}`;
 
+// What either hand-back reason adds in a session no Human attends (hook-stop.mjs noHumanReads): its report has no reader,
+// so each item it keeps goes to the lesson inbox as well, where the maintainer's triage finds it.
+export const INBOX = ' No Human attends this session, so nobody may read its report: also capture each item that stays in the lesson inbox, ' +
+  'with the `lesson` skill, as one lesson that says what is needed and why no agent can do it, tier P1 when it blocks the work, ' +
+  "and target plugin when this plugin's own rule or command is what stops it. Wait for no answer.";
+
 // Why the agent is sent back, or null. `message` is the final assistant message; `human` the name config.json
 // `names.human` gives (docs/config.md#names).
 export function handBackReason({ message, human = 'the Human' }) {

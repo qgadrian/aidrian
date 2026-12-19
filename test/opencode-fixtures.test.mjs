@@ -93,6 +93,21 @@ test('guard registration requires a unique route and its own live refusal and co
   }
 });
 
+test('a shared guard requires distinct evidence for every matcher regardless of order', () => {
+  const row = { event: 'PreToolUse', script: 'hook-bash.mjs', fixture: 'bash', additionalFixtures: ['other'] };
+  const routes = ['Read', 'Bash'].map(matcher => ({ event: row.event, script: row.script, matcher }));
+  const load = (name) => {
+    const data = JSON.parse(readFileSync(path.join(DIR, name.replace(/^other-/u, 'bash-') + '.json'), 'utf8'));
+    if (name.startsWith('other-')) data.pre.tool_name = 'read';
+    return data;
+  };
+  checkGuards(routes, [row], load);
+  assert.throws(() => checkGuards(routes, [{ ...row, additionalFixtures: [] }], load), /incomplete/u);
+  assert.throws(() => checkGuards(routes, [{ ...row, additionalFixtures: ['bash'] }], load), /Duplicate/u);
+  assert.throws(() => checkGuards(routes, [row], name => load(name === 'other-control' ? 'bash-control' : name)), /live control/u);
+  assert.throws(() => checkGuards([routes[1], routes[1]], [row], load), /live refusal/u);
+});
+
 test('the two live root shell calls normalize to Bash and reproduce the Git rule verdicts', () => {
   const calls = ['refusal', 'control'].map((name) => {
     const data = JSON.parse(readFileSync(path.join(DIR, `bash-${name}.json`), 'utf8'));

@@ -142,11 +142,14 @@ export function opaqueShellCommand({ tool_name: tool, tool_input: given }) {
 
 // A GitHub tool call as { tool, given }, in the terms of the GitHub MCP server's tool: what a host's connector stands for, from the
 // adapter's `githubTools`, with its repository split into `owner` and `repo`, and the adapter's `fixed` values, the inputs its
-// tool implies without taking them, such as `draft: false` for a tool that only marks ready. `name` is the standard name; any
-// other call stays as it is.
+// tool implies without taking them, such as `draft: false` for a tool that only marks ready. A server alias can reach
+// the same matcher through another host. Resolve it here without changing the names checked by permission rules.
 export function githubCall(name, given) {
   const tool = HOSTS.map((host) => host.githubTools?.[name]).find(Boolean);
-  if (!tool) return { tool: name, given };
+  if (!tool) {
+    const standard = typeof name === 'string' && name.startsWith('mcp__') ? UNKNOWN_HOST.toolName(name) : name;
+    return { tool: standard, given };
+  }
   const [, owner, repo] = /^([^/]+)\/([^/]+)$/u.exec(given[tool.repo]) ?? [];
   const fields = Object.entries(tool.fields).map(([standard, own]) => [standard, given[own]]);
   return { tool: tool.as, given: { owner, repo, ...Object.fromEntries(fields), ...tool.fixed } };

@@ -64,8 +64,9 @@ than 1 s past the longest guard budget a script gives itself, so the script's ow
 
 A blocking event, one `canBlock` (`lib/hook-result.mjs`) says a hook can block on, joins a bridge host's `EVENTS`
 only once each of these holds for every script that event routes. On OpenCode, register one
-`{ event, script, fixture }` in `GUARDS` per script. The build checks that the generated route is unique and the
-two files in `test/fixtures/hosts/opencode/`, `<fixture>-refusal.json` and `<fixture>-control.json`, record that
+`{ event, script, fixture }` in `GUARDS` per script. If multiple matchers route the script, list the remaining
+fixture names in `additionalFixtures`. The build requires one distinct pair per matcher. The two files in
+`test/fixtures/hosts/opencode/`, `<fixture>-refusal.json` and `<fixture>-control.json`, must record that
 script and event, with `live: true`, provenance, the matching `verdict` and the input in `pre`. A test must also
 replay the verdicts: the build can check the labels and inputs alone.
 

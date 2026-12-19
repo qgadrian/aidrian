@@ -29,7 +29,8 @@ if (guards) {
     ['shell', { command: 'git branch --show-current' }]);
 }
 
-function checkout(dir, env) {
+export function checkout(dir) {
+  const env = probeEnv(dir);
   const git = (...args) => execFileSync('git', args, { cwd: dir, env });
   git('init', '-q', '-b', 'main');
   git('remote', 'add', 'origin', 'https://github.com/acme/notes.git');
@@ -125,6 +126,12 @@ export function checkParents(base, inspect = lstatSync, hasAcl = macAcl) {
   }
 }
 
+function probeEnv(dir) {
+  return { PATH: process.env.PATH, HOME: dir, TMPDIR: dir, AIDRIAN_NODE: process.execPath,
+    AIDRIAN_OPENCODE_TRACE: path.join(dir, 'trace'), XDG_STATE_HOME: path.join(dir, 'state'),
+    XDG_DATA_HOME: path.join(dir, 'data'), XDG_CACHE_HOME: path.join(dir, 'cache'), XDG_CONFIG_HOME: path.join(dir, 'config') };
+}
+
 async function run() {
   const base = realpathSync(tmpdir());
   checkParents(base);
@@ -145,10 +152,8 @@ async function run() {
     await once(server, 'listening');
     if (guards) mkdirSync(dir);
     configure(dir, server.address().port);
-    const env = { PATH: process.env.PATH, HOME: dir, TMPDIR: dir, AIDRIAN_NODE: process.execPath,
-      AIDRIAN_OPENCODE_TRACE: path.join(dir, 'trace'), XDG_STATE_HOME: path.join(dir, 'state'),
-      XDG_DATA_HOME: path.join(dir, 'data'), XDG_CACHE_HOME: path.join(dir, 'cache'), XDG_CONFIG_HOME: path.join(dir, 'config') };
-    if (guards) checkout(dir, env);
+    const env = probeEnv(dir);
+    if (guards) checkout(dir);
     await promisify(execFile)('opencode', ['run', '--standalone', '-m', 'localprobe/probe', 'Run the probe'],
       { cwd: dir, env, timeout: 45000 });
     const lines = (name) => readFileSync(path.join(dir, name), 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse);

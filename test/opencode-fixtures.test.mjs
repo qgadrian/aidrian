@@ -6,7 +6,8 @@
 
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync, realpathSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -19,6 +20,27 @@ import { checkGuards } from '../scripts/opencode-evidence.mjs';
 import { refusedKind } from '../plugins/aidrian/lib/review/publish.mjs';
 
 const DIR = path.join(import.meta.dirname, 'fixtures/hosts/opencode');
+
+test('probe setup isolates the checkout and pending review from inherited Git paths', { skip: process.platform === 'win32' }, (t) => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'probe-isolation-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const dir = path.join(root, 'checkout');
+  const caller = path.join(root, 'caller');
+  mkdirSync(dir);
+  mkdirSync(caller);
+  const env = { PATH: process.env.PATH, HOME: caller, GIT_DIR: path.join(caller, '.git'), GIT_WORK_TREE: caller };
+  execFileSync('git', ['init', '-q', '-b', 'caller'], { cwd: caller, env });
+  const before = readdirSync(caller, { recursive: true }).sort();
+  const probe = new URL('../scripts/opencode-proof.mjs', import.meta.url);
+  execFileSync(process.execPath, ['--input-type=module', '--eval',
+    `import { checkout } from ${JSON.stringify(probe.href)}; checkout(process.argv[1]);`, dir], { cwd: caller, env });
+  assert.deepEqual(readdirSync(caller, { recursive: true }).sort(), before);
+  assert.equal(execFileSync('git', ['branch', '--show-current'], { cwd: caller, env, encoding: 'utf8' }).trim(), 'caller');
+  const state = path.join(root, 'probe-state');
+  const record = readdirSync(state, { recursive: true }).find((file) => /pr-7-review.*\.json$/u.test(file));
+  assert.ok(record);
+  assert.equal(JSON.parse(readFileSync(path.join(state, record), 'utf8')).pending[0].kind, 'request');
+});
 
 test('the macOS probe detects ACL entries even when extended attributes hide the plus sign', () => {
   const inspect = (marker, entries = '') => macAcl('/parent', (command, args) => {

@@ -258,9 +258,10 @@ function bothAlike(one, other) {
 }
 
 // The machine switches a start row records for the attempt's session (attempt-clone.mjs confinedMachine), as `project`,
-// the main checkout, reads them: { autoMerge, unattendedWaiver, unattendedSignoff, reviewApprovals, feedbackAuto? }, each
-// switch from the project's `local<Switch>` field. An unset switch is "unset" only when git tracks no local file there
-// (mayFollowTeamDefault, asked once, and only for an unset one), else "off", as the main checkout's own reads take it.
+// the main checkout, reads them: { autoMerge, unattendedWaiver, unattendedSignoff, reviewApprovals, fullAutonomy,
+// feedbackAuto? }, each switch from the project's `local<Switch>` field. An unset switch is "unset" only when git tracks
+// no local file there (mayFollowTeamDefault, asked once, and only for an unset one), else "off", as the main checkout's
+// own reads take it.
 export function recordedMachine(project) {
   let follow;
   const recorded = (value) => (value === 'unset' && !(follow ??= mayFollowTeamDefault(project)) ? 'off' : value);

@@ -7,9 +7,11 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { checkParents } from './opencode-proof.mjs';
+import { dispatch } from './opencode-identity-proof.mjs';
+import { checkParents, stream } from './opencode-proof.mjs';
 
-const guard = process.argv.includes('--write-guard');
+const childMode = process.argv.includes('--child');
+const guard = childMode || process.argv.includes('--write-guard');
 function patch(prefix, term) {
   return ['patch', { patchText: `*** Begin Patch
 *** Add File: ${prefix}-first.md
@@ -18,7 +20,7 @@ function patch(prefix, term) {
 +${term}
 *** End Patch` }];
 }
-const calls = guard ? [
+const guarded = [
   ['write', { path: 'refused.md', content: 'organisation\n' }],
   ['write', { path: 'allowed.md', content: 'organization\n' }],
   ['read', { path: 'untouched.md' }],
@@ -27,7 +29,8 @@ const calls = guard ? [
   ['edit', { path: 'edited.md', oldString: 'before', newString: 'organization' }],
   patch('blocked', 'organisation'),
   patch('applied', 'organization'),
-] : [
+];
+const calls = guard ? guarded : [
   ['read', { path: 'target.md' }],
   ['edit', { path: 'target.md', oldString: 'before', newString: 'after' }],
   ['write', { path: 'written.md', content: 'written\n' }],
@@ -35,26 +38,25 @@ const calls = guard ? [
 ];
 
 // OpenCode offers patch instead of edit and write for the second local model id.
-const sequences = guard ? new Map([['probe', [0, 1, 2, 3, 4, 5]], ['gpt-5', [6, 7]]])
+const guardSequences = new Map([['probe', [0, 1, 2, 3, 4, 5]], ['gpt-5', [6, 7]]]);
+const sequences = guard ? guardSequences
   : new Map([['probe', [0, 1, 2]], ['gpt-5', [3]]]);
 const observations = [];
 let readConfirmed = false;
 function reply(body, res) {
   const results = body.messages.filter((m) => m.role === 'tool');
-  if (guard && results.length === sequences.get(body.model)?.length) observations.push(results.map((m) => m.content));
+  const prompt = JSON.stringify(body.messages.findLast(m => m.role === 'user')?.content);
+  const root = childMode && !prompt?.includes(dispatch.prompt);
   const i = sequences.get(body.model)?.[results.length];
+  if (!root && guard && results.length === sequences.get(body.model)?.length) observations.push(results.map(m => m.content));
   if (!guard && i === 1 && results[0].content.includes('before')) readConfirmed = true;
-  const [name, input] = calls[i] ?? [];
-  const offered = name && body.tools?.some((tool) => tool.function?.name === name);
-  const delta = offered ? { role: 'assistant', tool_calls: [{ index: 0, id: `call_${i}`, type: 'function',
+  const start = root && !results.length && prompt?.includes('Run the probe');
+  const [name, input] = root ? (start ? ['subagent', dispatch] : []) : calls[i] ?? [];
+  const offered = name && body.tools?.some(tool => tool.function?.name === name);
+  const id = root ? 'dispatch' : `call_${i}`;
+  const delta = offered ? { role: 'assistant', tool_calls: [{ index: 0, id, type: 'function',
     function: { name, arguments: JSON.stringify(input) } }] } : { role: 'assistant', content: 'done' };
-  res.writeHead(200, { 'Content-Type': 'text/event-stream' });
-  for (const [part, finish] of [[delta, null], [{}, offered ? 'tool_calls' : 'stop']]) {
-    const chunk = { id: 'chatcmpl-test', model: 'probe', object: 'chat.completion.chunk', created: 1,
-      choices: [{ index: 0, delta: part, finish_reason: finish }] };
-    res.write(`data: ${JSON.stringify(chunk)}\n\n`);
-  }
-  res.end('data: [DONE]\n\n');
+  stream(res, delta, offered);
 }
 
 export function setupTermsProject(dir) {
@@ -90,9 +92,16 @@ function configure(dir, port) {
         };
         return child;
       }
-      export default { id: 'file-proof', setup: ctx => setup(ctx, { spawn: record,
-        guards: [{ event: 'PreToolUse', script: 'hook-write.mjs', fixture: 'write' }],
-        routes: ${JSON.stringify(path.join(dir, 'routes.json'))} }) };
+      export default { id: 'file-proof', async setup(ctx) {
+        if (${childMode}) await ctx.tool.hook('execute.before', async ({ sessionID, tool, agent, id, input }) => {
+          const session = await ctx.session.get({ sessionID });
+          const row = { sessionID, session: session.id, parent: session.parentID, tool, agent, id, target: input.agent };
+          appendFileSync(${JSON.stringify(path.join(dir, 'events'))}, JSON.stringify(row) + '\\n');
+        });
+        return setup(ctx, { spawn: record,
+          guards: [{ event: 'PreToolUse', script: 'hook-write.mjs', fixture: 'write' }],
+          routes: ${JSON.stringify(path.join(dir, 'routes.json'))} });
+      } };
     `);
     return;
   }
@@ -110,6 +119,34 @@ function configure(dir, port) {
       });
     } };
   `);
+}
+
+// Separate standalone roots for the two model tool sets. Match every child event,
+// including the reads before editing, to the host's session lookup and hook stdin.
+export function verifyChildren(events, rows) {
+  const ids = new Set();
+  let offset = 0;
+  let hook = 0;
+  for (const sequence of guardSequences.values()) {
+    const root = events[offset].sessionID;
+    const child = events[offset + 1].sessionID;
+    for (const id of [root, child]) {
+      assert.match(id, /^ses_[a-zA-Z0-9]+$/u);
+      assert.ok(!ids.has(id));
+      ids.add(id);
+    }
+    assert.deepEqual(events[offset++], { sessionID: root, session: root, tool: 'subagent', agent: 'build', id: 'dispatch', target: 'general' });
+    for (const index of sequence) {
+      const [tool] = guarded[index];
+      const id = `call_${index}`;
+      assert.deepEqual(events[offset++], { sessionID: child, session: child, parent: root, tool, agent: 'general', id });
+      if (tool === 'read') continue;
+      const row = rows[hook++];
+      assert.deepEqual([row.session_id, row.agent_id, row.tool_name, row.tool_use_id], [root, child, tool, id]);
+    }
+  }
+  assert.equal(events.length, offset);
+  assert.equal(rows.length, hook);
 }
 
 async function run() {
@@ -139,6 +176,7 @@ async function run() {
     }
     const read = (file) => readFileSync(path.join(dir, file), 'utf8');
     const rows = read('calls').trim().split('\n').map(JSON.parse);
+    if (childMode) verifyChildren(read('events').trim().split('\n').map(JSON.parse), rows);
     const recorded = calls.filter(([name]) => !guard || name !== 'read');
     assert.equal(rows.length, recorded.length);
     for (const [i, [name]] of recorded.entries()) {
@@ -149,12 +187,12 @@ async function run() {
       assert.match(session, /^ses_[a-zA-Z0-9]+$/u);
       if (name === 'patch') assert.notEqual(session, rows[0].session_id);
       else assert.equal(session, rows[0].session_id);
-      assert.deepEqual(rows[i], { ...pre, cwd: dir, session_id: session });
+      assert.deepEqual(rows[i], { ...pre, cwd: dir, session_id: session, ...(childMode ? { agent_id: rows[i].agent_id } : {}) });
     }
     if (guard) {
       const trace = read('trace').trim().split('\n').map(JSON.parse);
       verifyWrite(trace, observations, dir);
-      console.log('OpenCode write, edit and two-file patch refusals and controls verified.');
+      console.log(`OpenCode ${childMode ? 'child' : 'root'} write, edit and two-file patch refusals and controls verified.`);
       return;
     }
     assert.ok(readConfirmed);
@@ -194,4 +232,11 @@ export function verifyWrite(trace, results, dir) {
   for (const file of ['allowed.md', 'edited.md', 'applied-second.md']) assert.equal(read(file), 'organization\n', file);
 }
 
-if (process.argv[1] === import.meta.filename) await run();
+if (process.argv[1] === import.meta.filename) {
+  try {
+    await run();
+  } catch {
+    console.error('OpenCode file proof failed. Check the private temporary directory and OpenCode version.');
+    process.exitCode = 1;
+  }
+}

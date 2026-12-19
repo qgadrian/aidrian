@@ -296,7 +296,7 @@ reads up to 20 pages of 100 messages (8 MiB of decoded pages, one second total).
 compaction boundaries reach the shared reminder as `usage_lines`. An incomplete read supplies nothing. No history is saved or
 passed to conversation checks. Production supplies no history client.
 
-Without a client, the test bridge can check `maxTokens` from the last completed assistant response at
+The production bridge checks `maxTokens` from the last completed assistant response at
 root idle. It counts input, cache reads and cache writes. A changed completed compaction ID resets the
 reminder threshold. A missing ID preserves the previous one. When switching between samples and history,
 completed IDs identify the same compaction across sources. When old history lacks IDs, the first unmatched

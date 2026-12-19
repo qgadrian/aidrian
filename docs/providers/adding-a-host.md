@@ -24,8 +24,8 @@ The adapter's required `delivery` field names which of these three the host is:
 | `installer` | Runs command hooks from a config of its own, as Kimi Code is reported to | An installer that writes that config from `hooks.json`, as `codex/install-agents.mjs` writes roles |
 | `bridge` | Runs hooks in process, as OpenCode does | A bridge plugin that maps each call it has a route for, runs the matching `scripts/hook-*.mjs`, and, for a blocking route, turns exit 2 into a throw |
 
-OpenCode 2.0 and later ships as a `bridge` host that runs the hooks of the events no hook can block on, and no blocking
-route ([OpenCode](opencode.md#hooks)). Kimi Code stays an example of the `installer` shape, as a review of this page reported
+OpenCode 2.0 and later ships as a `bridge` host with nonblocking hooks and a root Stop hook that can request another
+model turn. Tool guards remain disabled ([OpenCode](opencode.md#hooks)). Kimi Code stays an example of the `installer` shape, as a review of this page reported
 it: it was not run here, is not supported, and its case has no code yet. Check it against the host before relying on it.
 
 ### Files

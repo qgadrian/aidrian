@@ -1033,7 +1033,7 @@ export function walkCommands(command, cwd, { enters = null } = {}) {
       for (const body of substitutions.slice(ends[index - 1] ?? 0, ends[index])) nested(body, here, chain);
       const closes = holds(')');
       if (CHANGES_DIRECTORY.has(invocation.program)) {
-        const leading = index === 0 && separators[0] === '&&' && !segment[0]?.text.startsWith('(') && !invocation.uncertain && !invocation.viaCommand;
+        const leading = index === 0 && separators[0] === '&&' && !holds('(') && !invocation.uncertain && !invocation.viaCommand;
         // The word plainCd reads off the line is both the folder `enters` checks and the one the commands after it run in.
         const word = enters !== null && index === 0 && !leading ? plainCd(line) : null;
         if (leading) here = folderAfter(start, invocation);

@@ -29,8 +29,8 @@ test('denies a bare rm wherever the shell looks up the alias', () => {
 });
 
 test('reads the flags in order: the last of asking and forcing wins, and none counts after -- or an operand', () => {
-  deny('rm', { rm: 'rm -i' }, ['rm -fi x', 'rm -f -i x', 'rm --interactive x', 'rm --force --interactive=always x', 'rm -- -f', 'rm $FLAGS x', 'rm - x', 'rm x -f', 'rm -[if] x']);
-  allow({ rm: 'rm -i' }, ['rm -f x', 'rm -rf x', 'rm -r -f x', 'rm -if x', 'rm --force x', 'rm --interactive=never x', 'rm --interactive=no x', 'rm --interactive=none x', '(rm -rf x)']);
+  deny('rm', { rm: 'rm -i' }, ['rm -fi x', 'rm -f -i x', 'rm --interactive x', 'rm --force --interactive=always x', 'rm -- -f', 'rm $FLAGS x', 'rm - x', 'rm x -f', 'rm -[if] x', 'rm -f -[i] x']);
+  allow({ rm: 'rm -i' }, ['rm -f x', 'rm -rf x', 'rm -r -f x', 'rm -if x', 'rm -f *.log', 'rm -f -- -*', 'rm --force x', 'rm --interactive=never x', 'rm --interactive=no x', 'rm --interactive=none x', '(rm -rf x)']);
 });
 
 // zsh reads the whole call before it runs any of it, so the alias still applies to the `rm`. bash reads it line by line, so

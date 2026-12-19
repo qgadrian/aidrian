@@ -22,6 +22,8 @@ const TARGET_OR_SUFFIX = new Set(['-t', '-S', '--target-directory', '--suffix'])
 // `rm -I` asks once for the whole call, and only when it is recursive or has more operands than this.
 const RECURSIVE = new Set(['-r', '-R', '--recursive']);
 const UNASKED_OPERANDS = 3;
+// Stands for a flag word that may expand, such as `-[if]`: it may be the one that asks.
+const UNCLEAR = '-?';
 
 // Per tool: what it does, for the deny; the flags that make it ask for each file (`ask`), the ones that make it ask once
 // (`once`), the ones that clear the first (`clear`), and the options that take a value (`values`).
@@ -79,6 +81,7 @@ function readArgs(args, values) {
     flags.push(...options);
     if (value?.attached === null) at += 1;
   }
+  if (args[at]?.expands && args[at].text.startsWith('-')) flags.push(UNCLEAR);
   return { flags, operands: args.slice(at) };
 }
 
@@ -91,6 +94,7 @@ const mayAskOnce = ({ flags, operands }) => flags.some((flag) => RECURSIVE.has(f
 // Nothing clears 'once': on macOS `rm -I -rf x` still asks. GNU's rm would not, and the rule refuses that call too.
 function promptOf(tool, flags) {
   const { ask, once, clear } = TOOLS.get(tool);
+  if (flags.includes(UNCLEAR)) return 'each';
   const last = flags.findLast((flag) => ask.has(flag) || clear.has(flag));
   if (ask.has(last)) return 'each';
   return flags.some((flag) => once.has(flag)) ? 'once' : null;

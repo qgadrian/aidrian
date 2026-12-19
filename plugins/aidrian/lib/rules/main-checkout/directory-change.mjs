@@ -92,7 +92,8 @@ export function shellAt(from) {
 // closes none. A
 // directory change inside a subshell moves nothing after it, so the readers keep the shell where it was before it.
 export function subshells(segment) {
-  const first = segment[0];
+  // The lexer reads past `time` and `!`, so `time (cd x)` opens one too.
+  const first = segment.find((token) => !/^(?:time|-p|--|!)$/u.test(token.text));
   const opens = first?.paren && !first.operator ? /^\(*/u.exec(first.text)[0].length : 0;
   const closes = segment.filter((token, at) => token.closes && (at > 0 || segment.length === 1)).reduce((sum, token) => sum + /\)*$/u.exec(token.text)[0].length, 0);
   return { opens, closes };

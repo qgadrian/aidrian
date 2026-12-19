@@ -134,6 +134,12 @@ test('a double-quoted string ends after the substitution it holds, not at a quot
   assert.deepEqual(sourceOf(lexCommand('a "$(b "c")"d')[0][1]), '"$(b "c")"d');
 });
 
+test('a cd in a timed subshell moves no command after it, and a timed cd does', () => {
+  const folderOf = (line) => walkCommands(line, '/a').at(-1).folder;
+  for (const line of ['(cd /x) && gh pr view', 'time (cd /x) && gh pr view', 'time -p ( cd /x ) && gh pr view']) assert.equal(folderOf(line), null, line);
+  assert.equal(folderOf('time cd /x && gh pr view'), '/x');
+});
+
 test('nested parentheses that prove no arithmetic are read in bounded work', () => {
   const { user } = process.cpuUsage();
   lexCommand(`a "${'$(( '.repeat(60)}x${') )'.repeat(60)}"; b`);

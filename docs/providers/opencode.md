@@ -534,8 +534,9 @@ when a plain tool name of a matcher is none the leaf maps, no other host's own n
 - `NotebookEdit`: OpenCode has no such tool.
 - `Task`: Claude Code's older name of `Agent`, which OpenCode's `subagent` tool reads as.
 
-The ledger hook writes the ledger and the worktree links on OpenCode. It writes no
-[check-run record](../hooks.md#check-runs), since the adapter declares no `shellRun`. It reads a created pull
+The ledger hook writes the ledger, worktree links and [check-run records](../hooks.md#check-runs).
+The adapter requires `metadata.status: completed`, text output and a nonnegative integer exit code
+for check evidence. A nonzero exit leaves otherwise passing counts unjudged. It reads a created pull
 request's link from the call's output, which the adapter's `shellOutput` takes from the shell result's `output.output`.
 
 The bridge sends the call's folder as `cwd`, for a shell call as OpenCode 2.4.1's shell tool resolves its `workdir`,
@@ -1002,8 +1003,7 @@ run before plugins loaded. After startup, its shell event still lacked a session
   review sign-off rule, finds none in a transcript and refuses.
 - Once the agent gates run there, they never lift a session's unattended mark when the Human types, since they read
   the Human's prompt from the transcript.
-- No check-run record: the adapter declares no `shellRun`, and the one reader of that record, the subagent stop's
-  evidence check, does not run here.
+- The subagent stop evidence check does not yet read the recorded test runs here.
 - No live hook reads OpenCode history, so transcript-based cost rows and reminders stay off.
   `session.handoff.continue` falls back to `none`.
 - No background sessions: the harness starts none here, with no handoff route and no project start, so none can stay

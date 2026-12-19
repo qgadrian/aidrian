@@ -347,6 +347,9 @@ test('a run in an unknown folder supports no claim held to a tree, whose refusal
   assert.match(claimProblem([claim], [{ ...placed, command: 'npm test' }], { where: 'the body' }), /holds no finished run of it/u);
 
   const facts = (runs) => claimFacts(claim, runs, { tree: 't9', commitOf: (tree) => (tree === 'tree of /x' ? 'abc' : null), named: () => 'named' });
+  const nonzero = facts([{ ...placed, status: 'unjudged', pass: 7, fail: 0 }]);
+  assert.match(nonzero, /unjudged, 7 pass, 0 fail; .*command exited nonzero despite passing counts/u);
+  assert.doesNotMatch(nonzero, /no count|exit status is unknown|Cite one finished run/u);
   assert.equal(facts([unknown]), 'the nearest recorded run is of `node --test`: passed, 12 pass, 0 fail; its folder could not be told from its command. Run it again with a literal absolute path, `env -C <path> ...`.');
   assert.match(facts([placed, unknown]), /at commit abc\. Cite one finished run/u, 'a pass in a known folder is the one to cite');
   assert.match(facts([{ ...unknown, status: 'failed', pass: 11, fail: 1 }]), /its folder could not be told from its command\. Report that outcome, or get a passing run\.$/u);
@@ -670,6 +673,17 @@ function recorded(session) {
   }
   return rows;
 }
+
+test('OpenCode records completed checks and never certifies a pass after a nonzero exit', async () => {
+  const { dir } = repo();
+  const session = 'ses_testchecks';
+  for (const [status, exitCode, fail] of [['running', 0, 0], ['completed', 0, 0], ['completed', 1, 1], ['completed', 1, 0]]) {
+    const response = { output: { output: `ℹ pass 7\nℹ fail ${fail}\n`, exitCode }, metadata: { status } };
+    const input = { ...postPayload('npm run check', { cwd: dir, session, response }), opencode: {}, tool_name: 'shell' };
+    await hookCall(path.join(SCRIPTS, 'hook-bash-post.mjs'), { input: JSON.stringify(input), env: ENV });
+  }
+  assert.deepEqual(recorded(session).map(row => row.status), ['passed', 'failed', 'unjudged']);
+});
 
 test('the PostToolUse hook records a finished run, and nothing for one stopped or in the background', async () => {
   const { dir, git } = repo();

@@ -6,10 +6,11 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 
+import { anchorClones, attemptClone } from '../plugins/aidrian/lib/attempt-clone.mjs';
 import { withGitFacts } from '../plugins/aidrian/lib/git.mjs';
 import { callHook } from '../plugins/aidrian/lib/hook-io.mjs';
 import { markInStart, projectCommandDenial } from '../plugins/aidrian/lib/project-run-guard.mjs';
@@ -75,13 +76,15 @@ test('two starts at once: each session is held by the mark of the start whose cl
   return withGitFacts(async () => {
     await t.test('through the hook, its first writes in its own attempt pass, and one in the other\'s clone is refused', async () => {
       fx.overlap();
-      for (const [own, other] of fx.pairs) {
+      for (const [own] of fx.pairs) {
         const passed = await fx.call(write(own.work, path.join(own.folder, 'drop')), own.work);
         assert.equal(passed.status, 0, `${own.run}: ${passed.stderr}`);
-        const refused = await fx.call(write(other.work), own.work);
-        assert.equal(refused.status, 2, own.run);
-        assert.match(refused.stderr, /outside the places/u);
       }
+      // With the other one's mark listed first, the order in which the first mark alone would let it.
+      const [other, own] = fx.starts;
+      const refused = await fx.call(write(other.work), own.work);
+      assert.equal(refused.status, 2, own.run);
+      assert.match(refused.stderr, /outside the places/u);
     });
 
     await t.test('so beside a background continuation another session of the same project starts, whichever mark is listed first', async () => {
@@ -147,6 +150,19 @@ test('two starts at once: each session is held by the mark of the start whose cl
         const confine = (cwd) => projectCommandDenial({ ...call, cwd }, { names: { human: 'the Human' } }, { home: fx.home });
         assert.equal(confine(own.work), null, own.run);
         assert.match(confine(own.root)?.reason ?? '', /not that one/u, own.run);
+      }
+    });
+
+    await t.test('a clone links to its own run\'s main checkout, though the other start\'s mark is listed first', () => {
+      fx.overlap();
+      anchorClones({ session: SESSION, env: fx.env, home: fx.home });
+      try {
+        const [other, own] = fx.starts;
+        assert.equal(fx.read().cwd, other.work);
+        const { main, unlinked } = attemptClone(own.work);
+        assert.deepEqual([main, unlinked], [realpathSync(own.root), undefined]);
+      } finally {
+        anchorClones(null);
       }
     });
 

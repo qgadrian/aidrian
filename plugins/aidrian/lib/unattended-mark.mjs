@@ -385,7 +385,8 @@ function scanMarks(session, { env, home, now }) {
   for (const folder of markFolders({ env, home })) {
     let names;
     try {
-      names = readdirSync(folder);
+      // In name order, so which pending mark is the first one never turns on the file system.
+      names = readdirSync(folder).sort();
     } catch (error) {
       if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') unchecked = true;
       continue;

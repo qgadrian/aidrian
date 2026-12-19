@@ -315,9 +315,9 @@ fixture's `live` flag, its provenance line, and the pull request's review.
 | `hook-agent-gates.mjs` | no | - | Root and child writes verified in the test bridge only ([Session ids](#session-ids)) |
 | `hook-enter-worktree.mjs` | no | - | Claude Code's `EnterWorktree` tool, which OpenCode does not have |
 | `hook-bash.mjs` | no | - | The [root probe](#live-bash-probe) covers shell rules and the [child probes](#child-guard-probes) cover pending merges and views. The [limits](#limits) still prevent routing it. |
-| `hook-write.mjs` | no | - | The [live probe](#live-file-tool-probe) covers terms refusals and controls on direct root `write`, `edit` and `patch` calls. Child sessions and Code Mode remain unverified ([Limits](#limits)). |
+| `hook-write.mjs` | no | live on OpenCode 2.6.4 | The [live probe](#live-file-tool-probe) covers terms refusals and controls for `write`, `edit` and `patch` in roots, direct and resumed children, and grandchildren. Code Mode remains unverified ([Limits](#limits)). |
 | `hook-mcp-github.mjs` | no | - | `node scripts/opencode-github-proof.mjs` verified pending-review refusals and permitted comments for direct `github` and `plugin_github` calls on 2.6.4. The [child probes](#child-guard-probes) verified `github` alone. Code Mode remains unverified. |
-| `hook-tracker-pre.mjs` | no | live on OpenCode 2.6.4 (direct MCP, root and direct child) | CI replays the root workspace refusal and control through the tracker hook and checks child identity. Wrapped calls still need evidence before registration. |
+| `hook-tracker-pre.mjs` | no | live on OpenCode 2.6.4 (direct MCP, root, direct and resumed children, and grandchildren) | CI replays the root workspace refusal and control through the tracker hook and checks child identity. Wrapped calls still need evidence before registration. |
 | `hook-ask.mjs` | no | - | It runs before a question, and no route runs before a tool call |
 | `hook-agent-pre.mjs` | no | - | No agent of this plugin runs on OpenCode, so no model choice reaches one |
 | `hook-markdown-wrap.mjs` | yes | fixture only | |
@@ -409,8 +409,13 @@ applied successfully.
 on OpenCode 2.6.4. One `build` root dispatched the write and edit sequence, another the two-file patches.
 The probe checked each child's parent link, including on the reads before editing. Each write hook received
 its root's `session_id` and the child's `agent_id`. The child received the same refusals and successes as the
-root probe, with the same effects on disk. Nested and resumed file calls remain unverified. The installed
-bridge still runs no write guard.
+root probe, with the same effects on disk.
+
+Replacing `--child` with `--nested` ran both sequences in `general` grandchildren. The probe checked
+both parent links and confirmed that hook stdin named the root and the grandchild. With `--resumed`,
+each root waited for its child's first turn to finish, then passed the returned `sessionID` to a second
+dispatch. The same child made every file call. Both modes verified the same model replies, hook exits
+and file effects on OpenCode 2.6.4. The installed bridge still runs no write guard.
 
 ### Attribution
 

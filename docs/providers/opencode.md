@@ -804,13 +804,18 @@ Never start OpenCode below the temporary folder: what any program wrote there lo
   unguarded after execution. In tests the before-call hook refuses any unidentified tool with trace status `unknown`
   before route selection, including tools with missing MCP metadata. Production still has no before-call hook.
   On OpenCode 2.6.4 `node scripts/opencode-proof.mjs --unknown` verified the refusal of `execute` with
-  `return 42` after the Bash refusal and control. MCP metadata and benign built-ins still need verification.
-- What a route before a tool call would not see, once one runs there. Each is read from the 2.4.1 source alone; no
-  OpenCode session has run any of it:
-  - A tool offered only inside Code Mode that the model calls at the top level: `execute.before` gets no `info` and
-    `codemode` false. When enabled, the before-call hook refuses an unidentified MCP tool with `unknown`
-    regardless of `codemode`. Production still permits the call. Its `execute.after` has both fields.
-    Live checks still need to cover missing metadata, MCP tools with no standard name and plugin renames.
+    `return 42` after the Bash refusal and control. Benign built-ins still need verification.
+- `node scripts/opencode-mcp-proof.mjs` compared two calls to an inert local MCP server on OpenCode 2.6.4.
+  Both reported `codemode: true`. The call inside Code Mode supplied `info` before execution. The top-level
+  call that OpenCode repaired supplied `info` only after execution. The flag alone cannot establish identity.
+  The default probe records metadata without running guards.
+- With `--enforce`, the test bridge refused both the outer `execute` call and the repaired call without
+  identity. The model received both refusals and the local server received neither call. A second run
+  skipped only the outer `execute` callback: the shared tracker hook returned success for the identified
+  control and the repaired call stayed blocked. The disposable project disables tracker policy and telemetry.
+  This verifies dispatch only. An allowed call through the full bridge remains unverified.
+  MCP tools with ambiguous names and plugin renames also need live checks.
+- Other limits of a before-call route, from the 2.4.1 source:
   - The before-call hook, when enabled, refuses `automation_create` as `unknown`. That prevents scheduling through
     this tool. An existing job or one scheduled elsewhere can still run a command through `Shell.create`, which
     triggers only the shell hook `create.before`. No Bash rule checks that independently scheduled command.

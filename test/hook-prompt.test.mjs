@@ -71,4 +71,8 @@ test('a reply that says I or you starts the next turn with one reminder line; a 
   assert.equal(run(jsonl(prompt('go'), reply(text('I ran it.'))), { agent_id: 'a1' }).stdout, '');
   assert.equal(run(jsonl(prompt('go'), reply(text('I ran it.'))), { cwd: '/' }).stdout, '');
   assert.equal(run('', { transcript_path: '/nope.jsonl' }).stdout, '');
+  const fields = { transcript_path: undefined, last_assistant_message: 'I ran it.' };
+  assert.equal(run('', { ...fields, turn_id: 'codex' }).stdout, '');
+  assert.match(run('', { ...fields, opencode: {} }).stdout, /^Names: the last reply said "I"/u);
+  assert.equal(run('', { ...fields, opencode: {}, agent_id: 'child' }).stdout, '');
 });

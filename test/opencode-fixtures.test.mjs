@@ -15,7 +15,20 @@ import test from 'node:test';
 import opencode from '../plugins/aidrian/lib/hosts/opencode.mjs';
 import { normalizeHookInput } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { check, REASON } from '../plugins/aidrian/lib/rules/git-hook-bypass.mjs';
-import { checkParents, macAcl, verify } from '../scripts/opencode-proof.mjs';
+import { checkParents, macAcl, startDelivered, verify } from '../scripts/opencode-proof.mjs';
+
+test('startup guidance reaches the same model request as the prompt and respects local name precedence', () => {
+  const prompt = { role: 'user', content: 'Run the probe' };
+  const lines = ['Names: call the human "LocalHuman" and yourself "ProbeAssistant"',
+    'Read now: docs/probe.md.', 'The main checkout is on probe-side, not main;'];
+  const system = lines.map(content => ({ role: 'system', content }));
+  assert.ok(startDelivered([prompt, ...system]));
+  assert.equal(startDelivered(system), false);
+  for (const [i, content] of lines.entries()) {
+    assert.equal(startDelivered([prompt, ...system.with(i, { role: 'user', content })]), false);
+  }
+  assert.equal(startDelivered([prompt, ...system, { role: 'system', content: 'Names: call the human "ProbeHuman"' }]), false);
+});
 import { checkGuards } from '../scripts/opencode-evidence.mjs';
 import { refusedKind } from '../plugins/aidrian/lib/review/publish.mjs';
 

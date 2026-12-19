@@ -24,7 +24,7 @@
 import { Buffer } from 'node:buffer';
 import path from 'node:path';
 
-import { markOf, modelIdentity, sessionCall, skipped } from './call.mjs';
+import { idleContext, lastAssistantText, markOf, modelIdentity, sessionCall, skipped } from './call.mjs';
 import { answered, run, settle, transform } from './output.mjs';
 
 const START = 'SessionStart';
@@ -138,11 +138,12 @@ export function sessionRoutes(runner, hook, standard, { fields = () => ({}), app
       const skip = who.skip ?? (who.rootDir === null ? 'cwd' : null);
       if (skip) return skipped(runner, routes, { skip });
       const mark = markOf(runner.context, {});
+      const extra = await fields(event, runner, who);
       return {
         base: who.rootDir,
         agent: who.agent,
         payload: (route) => ({
-          hook_event_name: route.event, opencode: mark, session_id: who.root, ...(who.agent ? { agent_id: who.agent } : {}), cwd: who.rootDir, ...fields(event),
+          hook_event_name: route.event, opencode: mark, session_id: who.root, ...(who.agent ? { agent_id: who.agent } : {}), cwd: who.rootDir, ...extra,
         }),
       };
     },
@@ -155,7 +156,17 @@ export function sessionRoutes(runner, hook, standard, { fields = () => ({}), app
 }
 
 // The prompt hook's payload field: the text the Human sent.
-export const promptFields = (event) => (typeof event?.prompt?.text === 'string' ? { prompt: event.prompt.text } : {});
+export async function promptFields(event, runner, who) {
+  const fields = typeof event?.prompt?.text === 'string' ? { prompt: event.prompt.text } : {};
+  if (who.agent || !who.root) return fields;
+  const messages = await idleContext(runner.context, who.root);
+  const last = messages?.findLast(message => message?.type !== 'idle');
+  if (last?.type === 'assistant' && last.finish === 'stop') {
+    const text = lastAssistantText([last]);
+    if (text && text.length <= 32768) fields.last_assistant_message = text;
+  }
+  return fields;
+}
 
 // Adds `text` to the prompt of `event` as its own file part, plain text inline, named and described as aidrian's, after
 // any file the Human attached; the Human's text part stays as it is.

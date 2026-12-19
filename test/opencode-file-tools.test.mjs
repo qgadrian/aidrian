@@ -31,32 +31,47 @@ for (const tool of ['write', 'edit', 'patch']) {
   });
 }
 
-test('both child file sequences require distinct roots, matching parent links and the same caller on hook stdin', () => {
+for (const kind of ['--child', '--nested', '--resumed']) {
+  test(`${kind} file sequences require distinct roots, matching parent links and the same caller on hook stdin`, () => checkIdentity(kind));
+}
+
+function checkIdentity(kind) {
   const events = [];
   const rows = [];
   for (const [group, tools] of [['files', ['write', 'write', 'read', 'read', 'edit', 'edit']], ['patch', ['patch', 'patch']]]) {
     const root = `ses_root${group}`;
     const child = `ses_child${group}`;
-    events.push({ sessionID: root, session: root, tool: 'subagent', agent: 'build', id: 'dispatch', target: 'general' });
+    const parent = kind === '--nested' ? `ses_middle${group}` : root;
+    const dispatch = { sessionID: root, session: root, tool: 'subagent', agent: 'build', id: 'dispatch', target: 'general' };
+    events.push(dispatch);
+    if (kind === '--nested') events.push({ ...dispatch, sessionID: parent, session: parent, parent: root, agent: 'general' });
+    if (kind === '--resumed') events.push({ ...dispatch, id: 'resume', resume: child });
     for (const [i, tool] of tools.entries()) {
       const id = `call_${group === 'patch' ? i + 6 : i}`;
-      events.push({ sessionID: child, session: child, parent: root, tool, agent: 'general', id });
+      events.push({ sessionID: child, session: child, parent, tool, agent: 'general', id });
       if (tool !== 'read') rows.push({ session_id: root, agent_id: child, tool_name: tool, tool_use_id: id });
     }
   }
-  verifyChildren(events, rows);
+  const check = (seen, sent) => verifyChildren(seen, sent, kind);
+  check(events, rows);
+  if (kind === '--nested') {
+    assert.throws(() => check(events, rows.with(0, { ...rows[0], agent_id: events[1].sessionID })));
+    assert.throws(() => check(events, rows.with(0, { ...rows[0], session_id: events[1].sessionID })));
+  }
+  if (kind === '--resumed') assert.throws(() => check(events.with(1, { ...events[1], resume: 'ses_other' }), rows));
   for (const [i, event] of events.entries()) {
-    assert.throws(() => verifyChildren(events.with(i, { ...event, session: 'ses_other' }), rows));
-    assert.throws(() => verifyChildren(events.with(i, { ...event, parent: 'ses_other' }), rows));
+    for (const change of [{ session: 'ses_other' }, { parent: 'ses_other' }, { id: 'other' }, { target: 'other' }]) {
+      assert.throws(() => check(events.with(i, { ...event, ...change }), rows));
+    }
   }
   for (const [i, row] of rows.entries()) {
     for (const change of [{ agent_id: undefined }, { session_id: row.agent_id }, { tool_use_id: 'other' }]) {
-      assert.throws(() => verifyChildren(events, rows.with(i, { ...row, ...change })));
+      assert.throws(() => check(events, rows.with(i, { ...row, ...change })));
     }
   }
-  assert.throws(() => verifyChildren(events, rows.slice(1)));
-  assert.throws(() => verifyChildren([...events, events[0]], rows));
-});
+  assert.throws(() => check(events, rows.slice(1)));
+  assert.throws(() => check([...events, events[0]], rows));
+}
 
 test('the recorded write pair preserves the spelling change', () => {
   for (const [verdict, file, content] of [

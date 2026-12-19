@@ -244,6 +244,7 @@ export default {
   nestedGlobs: ['**/.opencode', '**/.opencode/**', '**/opencode.json', '**/opencode.jsonc', '**/.agents', '**/.agents/**'],
   mainCheckoutPaths: { folders: [], settings: [] },
   capabilities: {
+    promptReply: true,
     contextSample: true,
     agentCallValues,
     foregroundFlag: () => false,

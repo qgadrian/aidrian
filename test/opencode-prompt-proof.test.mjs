@@ -6,7 +6,21 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { replyWords } from '../plugins/aidrian/lib/names.mjs';
-import { verify } from '../scripts/opencode-prompt-proof.mjs';
+import { reminder, verify } from '../scripts/opencode-prompt-proof.mjs';
+import { promptFields } from '../plugins/aidrian/opencode/session-hooks.mjs';
+
+test('only the latest completed root reply supplies prompt context', async () => {
+  const done = { type: 'assistant', finish: 'stop', content: [{ type: 'text', text: 'Done' }] };
+  const event = { prompt: { text: 'next' } };
+  const fields = (tail, agent) => promptFields(event, { context: { session: { context: () => [done, tail] } } },
+    { root: 'ses_root', agent });
+  assert.deepEqual(await fields({ type: 'idle' }), { prompt: 'next', last_assistant_message: 'Done' });
+  assert.deepEqual(await fields(done, 'ses_child'), { prompt: 'next' });
+  for (const tail of [{ type: 'user' }, { type: 'compaction' }, { ...done, finish: 'error' },
+    { ...done, content: [{ type: 'text', text: 'x'.repeat(32769) }] }]) {
+    assert.deepEqual(await fields(tail), { prompt: 'next' });
+  }
+});
 
 test('importing the live probe leaves the unvalidated temporary directory untouched', (t) => {
   const dir = mkdtempSync(path.join(tmpdir(), 'prompt-import-'));
@@ -28,8 +42,10 @@ function evidence() {
     cwd: '/probe', session_id: 'ses_probe', prompt }));
   const first = { role: 'user', content: prompts[0] };
   const reply = { role: 'assistant', content: 'I finished the first step.' };
-  const last = { role: 'user', content: [{ type: 'text', text: prompts[1] }] };
-  return { trace, calls, output: '', turns: [[first], [first, reply, last]] };
+  calls[1].last_assistant_message = reply.content;
+  const text = `${prompts[1]}\n\nAttached file: aidrian\nDescription: aidrian hook context\n\n${reminder}`;
+  const last = { role: 'user', content: [{ type: 'text', text }] };
+  return { trace, calls, output: `${reminder}\n`, turns: [[first], [first, reply, last]] };
 }
 
 function check({ trace, calls, output, turns }) {
@@ -42,12 +58,13 @@ test('the first reply contains a word that would trigger the names reminder', ()
   check(sample);
 });
 
-test('proof requires two successful hook runs in one session without transcripts or output', () => {
+test('proof requires two successful hook runs and one reminder without a transcript', () => {
   for (const change of [
     e => e.trace.pop(),
     e => { e.trace[3].status = 2; },
     e => { e.calls[1].session_id = 'ses_other'; },
     e => { e.calls[1].transcript_path = '/probe/transcript'; },
+    e => { delete e.calls[1].last_assistant_message; },
     e => { e.output = 'unexpected'; },
   ]) {
     const sample = evidence();

@@ -12,6 +12,7 @@ import { checkParents } from './opencode-proof.mjs';
 
 const prompts = ['Run the prompt probe', 'Finish the prompt probe'];
 const reply = 'I finished the first step.';
+export const reminder = 'Names: the last reply said "I". In this reply, call the human "ProbeHuman" and yourself "ProbeAssistant"; a word that quotes someone goes in quotes or backticks.';
 const bridge = new URL('../plugins/aidrian/opencode/bridge.mjs', import.meta.url);
 
 function configure(dir, port) {
@@ -71,16 +72,18 @@ export function verify(dir, trace, calls, output, turns) {
   assert.match(session_id, /^ses_[a-zA-Z0-9]+$/u);
   const version = calls[0].opencode?.version;
   assert.match(version, /^2\.\d+\.\d+/u);
-  assert.deepEqual(calls, prompts.map(prompt => ({
+  assert.deepEqual(calls, prompts.map((prompt, i) => ({
     hook_event_name: 'UserPromptSubmit', opencode: { version }, session_id, cwd: dir, prompt,
+    ...(i ? { last_assistant_message: reply } : {}),
   })));
-  assert.equal(output, '');
+  assert.equal(output, `${reminder}\n`);
   assert.equal(turns.length, 2);
   for (const [i, messages] of turns.entries()) {
     const text = messages.filter(m => ['user', 'assistant'].includes(m.role)).map(({ role, content }) =>
       [role, typeof content === 'string' ? content : content.map(part => part.text).join('')]);
-    assert.deepEqual(text, [['user', prompts[0]], ['assistant', reply], ['user', prompts[1]]].slice(0, 2 * i + 1));
-    assert.doesNotMatch(JSON.stringify(messages), /Names: the last reply said/u);
+    const attached = `${prompts[1]}\n\nAttached file: aidrian\nDescription: aidrian hook context\n\n${reminder}`;
+    assert.deepEqual(text, [['user', prompts[0]], ['assistant', reply], ['user', attached]].slice(0, 2 * i + 1));
+    assert.doesNotMatch(JSON.stringify(messages.filter(m => m.role !== 'user')), /Names: the last reply said/u);
   }
 }
 
@@ -96,6 +99,8 @@ async function run() {
     configure(dir, server.address().port);
     const env = { PATH: process.env.PATH, HOME: dir, TMPDIR: dir, AIDRIAN_NODE: process.execPath,
       AIDRIAN_OPENCODE_TRACE: path.join(dir, 'trace'), GIT_CONFIG_NOSYSTEM: '1',
+      OPENCODE_DISABLE_MODELS_FETCH: '1', OPENCODE_DISABLE_AUTOUPDATE: '1', OPENCODE_DISABLE_DEFAULT_PLUGINS: '1',
+      HTTP_PROXY: 'http://127.0.0.1:1', HTTPS_PROXY: 'http://127.0.0.1:1', NO_PROXY: '127.0.0.1,localhost',
       XDG_STATE_HOME: path.join(dir, 'state'), XDG_DATA_HOME: path.join(dir, 'data'),
       XDG_CACHE_HOME: path.join(dir, 'cache'), XDG_CONFIG_HOME: path.join(dir, 'config') };
     for (const [i, prompt] of prompts.entries()) {
@@ -106,7 +111,7 @@ async function run() {
     const read = name => readFileSync(path.join(dir, name), 'utf8');
     const lines = name => read(name).trim().split('\n').filter(Boolean).map(JSON.parse);
     verify(dir, lines('trace'), lines('calls'), read('output'), turns);
-    console.log('Both prompts reached the shared hook and model unchanged. No transcript path or names reminder.');
+    console.log('The resumed prompt carried the shared names reminder as an attachment without a transcript.');
   } finally {
     server.close();
     server.closeAllConnections();

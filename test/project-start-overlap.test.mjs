@@ -52,7 +52,7 @@ function twoStarts(t) {
       assert.ok(marked);
       return marked;
     };
-    return { root: dir, run, key, driver, folder, work, append, pending };
+    return { root: dir, run, key, driver, branch, folder, work, append, pending };
   });
   // The folder of the marks as both gates left it before either read its session's id.
   const overlap = () => {
@@ -74,17 +74,19 @@ test('two starts at once: each session is held by the mark of the start whose cl
   const fx = twoStarts(t);
   // One read of each clone's and each project's git facts serves every case: none changes one.
   return withGitFacts(async () => {
-    await t.test('through the hook, its first writes in its own attempt pass, and one in the other\'s clone is refused', async () => {
+    await t.test('through the hook, its first writes in its own attempt pass, and a push of the other issue\'s branch is refused', async () => {
       fx.overlap();
       for (const [own] of fx.pairs) {
         const passed = await fx.call(write(own.work, path.join(own.folder, 'drop')), own.work);
         assert.equal(passed.status, 0, `${own.run}: ${passed.stderr}`);
       }
-      // With the other one's mark listed first, the order in which the first mark alone would let it.
+      // With the other one's mark listed first. No write to the other's clone: where the test's folder lies in /tmp, as
+      // on Linux, any issue session may write there.
       const [other, own] = fx.starts;
-      const refused = await fx.call(write(other.work), own.work);
+      const push = ({ branch }) => fx.call({ tool_name: 'Bash', tool_input: { command: `git push origin HEAD:refs/heads/${branch}` } }, own.work);
+      const refused = await push(other);
       assert.equal(refused.status, 2, own.run);
-      assert.match(refused.stderr, /outside the places/u);
+      assert.ok(refused.stderr.includes(own.branch), refused.stderr);
     });
 
     await t.test('so beside a background continuation another session of the same project starts, whichever mark is listed first', async () => {

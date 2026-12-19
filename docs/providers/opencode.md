@@ -279,6 +279,14 @@ allowing only the session id and folder to vary. A different OpenCode version th
 The fixture tests replay the inputs against the adapter and Git rule without starting OpenCode.
 This establishes nothing about children, Code Mode, scheduled shells, other Bash rules or the installed guard routes.
 
+### Live file tool probe
+
+`node scripts/opencode-file-proof.mjs` verifies the native inputs of `read`, `edit`, `write` and `patch`
+against sanitized recordings and checks the read result and file changes in a temporary project.
+On OpenCode 2.6.4 the scripted loopback provider uses `probe` for the first three tools and `gpt-5` to
+make `patch` available in a separate session. Both model IDs refer to the local recorder.
+The observer wraps native inputs for the shared path readers. No guard runs in this probe.
+
 ### Attribution
 
 When a project requests commit or pull request attribution, the session start supplies the configured format.
@@ -847,7 +855,7 @@ Never start OpenCode below the temporary folder: what any program wrote there lo
   paths are split at spaces.
 - Not checked on a live OpenCode, since no model turn ran: a shell call's payload, and with it the Verified column's
   fixture only; whether the shell hook's environment holds `PATH`; whether a shell command gets
-  `OPENCODE_SESSION_ID`; whether a subagent's session carries `parentID`; the `edit` tool's path field; and that the
+  `OPENCODE_SESSION_ID`; whether a subagent's session carries `parentID`; and that the
   Git-installed bridge runs `scripts/` from inside the installed package, which only a `run` line would show. Also
   not checked: a `semver:` range against a release that holds the package, what `plugin update` does against the
   background service itself, where that service sends a plugin's console output, whether it loads a project's

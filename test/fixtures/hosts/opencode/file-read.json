@@ -1,0 +1,13 @@
+{
+  "live": true,
+  "provenance": "OpenCode 2.6.4, 2026-12-19, standalone localprobe/probe. The execute.before observer wrapped the native input for PreToolUse and replaced cwd and session id. No guard ran.",
+  "pre": {
+    "hook_event_name": "PreToolUse",
+    "opencode": { "version": "2.6.4", "info": {} },
+    "session_id": "<session>",
+    "cwd": "<cwd>",
+    "tool_name": "read",
+    "tool_input": { "path": "target.md" },
+    "tool_use_id": "call_0"
+  }
+}

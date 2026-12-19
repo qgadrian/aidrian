@@ -156,10 +156,9 @@ const fileCalls = {
   codex: { mark: { turn_id: 'turn' }, tools: { apply_patch: { command: addTarget } } },
   opencode: {
     mark: { opencode: { info: {} } },
+    recordings: { edit: 'target.md', write: 'written.md', patch: 'added.md', read: 'target.md' },
     tools: {
-      edit: { path: 'target.md', oldString: 'a', newString: 'b' },
-      write: { path: 'target.md', content: 'text' }, patch: { patchText: addTarget },
-      read: { path: 'target.md' }, grep: { path: 'target.md', pattern: 'text' }, glob: { path: 'target.md', pattern: '*' },
+      grep: { path: 'target.md', pattern: 'text' }, glob: { path: 'target.md', pattern: '*' },
     },
   },
 };
@@ -168,12 +167,18 @@ for (const host of HOSTS) {
   test(`${host.id} preserves every file tool's target through hook normalization`, () => {
     const edits = host.fileEditTools ?? [];
     const reads = host.fileReadTools ?? [];
-    const { mark, tools } = fileCalls[host.id] ?? { tools: {} };
-    assert.deepEqual(Object.keys(tools).sort(), [...edits, ...reads].sort());
-    for (const [tool, tool_input] of Object.entries(tools)) {
-      const input = normalizeHookInput({ ...mark, hook_event_name: 'PreToolUse', tool_name: tool, tool_input }, {});
-      if (edits.includes(tool)) assert.deepEqual(fileEditOf(input)?.targets, ['target.md'], tool);
-      else assert.equal(fileReadOf(input)?.[0], 'target.md', tool);
+    const { mark, tools, recordings = {} } = fileCalls[host.id] ?? { tools: {} };
+    const names = [...Object.keys(tools), ...Object.keys(recordings)];
+    assert.deepEqual(names.sort(), [...edits, ...reads].sort());
+    for (const tool of names) {
+      const payload = Object.hasOwn(recordings, tool)
+        ? JSON.parse(readFileSync(path.join(ROOT, 'test/fixtures/hosts', host.id, `file-${tool}.json`), 'utf8')).pre
+        : { ...mark, hook_event_name: 'PreToolUse', tool_name: tool, tool_input: tools[tool] };
+      assert.equal(payload.tool_name, tool);
+      const input = normalizeHookInput(payload, {});
+      const target = recordings[tool] ?? 'target.md';
+      if (edits.includes(tool)) assert.deepEqual(fileEditOf(input)?.targets, [target], tool);
+      else assert.equal(fileReadOf(input)?.[0], target, tool);
     }
   });
 }
@@ -587,7 +592,7 @@ test('every host\'s recorded tool calls meet the strictest-subagent rule with an
     assert.equal(verdict(mainDeny, named), null, label);
     assert.equal(verdict(mainDeny, main), `agents.main.deny has "${tool}"`, label);
     // Another entry's allow list that lacks the tool, beside the caller's own that has it.
-    const lists = { explorer: { allow: ['Read'] }, reviewer: { allow: [tool] } };
+    const lists = { explorer: { allow: [tool === 'Read' ? 'Grep' : 'Read'] }, reviewer: { allow: [tool] } };
     assert.equal(verdict(lists, unnamed), 'agents.explorer.allow does not list it', label);
     assert.equal(verdict(lists, named), null, label);
     assert.equal(verdict(lists, main), null, label);

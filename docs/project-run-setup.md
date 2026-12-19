@@ -12,7 +12,8 @@ They also refuse a project whose folder, checkout top, or main checkout has a fo
 They refuse a project whose repository folders git cannot read too, since its main checkout, which each attempt clones, is then unknown.
 Supporting a nested project would move the session, its write guard, its sandbox, and its push guard to the project folder of the clone together.
 
-`aidrian project preflight`, run in the run's first, attended turn, names each missing step at once.
+`aidrian project preflight`, run in the run's first turn, names each missing step at once. A person attends that turn,
+or, under [full autonomy](config.md#the-continuation-start-floor), a background continuation takes it and reports what blocks.
 Every `blocker` line ends with `(setup: <repository>/blob/main/docs/project-run-setup.md#<section>)`, the section below
 that clears it, where `<repository>` is the plugin's repository as its manifest names it, so a project's checkout,
 which has no copy of this doc, still reaches it; the `ask labels` line ends so too. Fix each blocker, then run the

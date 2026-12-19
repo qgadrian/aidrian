@@ -2,6 +2,7 @@
 
 Read in the attended first turn. Every step here runs while the Human is still here, so each blocker is named once,
 together, with its fix. `aidrian project init` runs last, only once nothing blocks: before it, nothing is written.
+In a background continuation, read [With no Human](#with-no-human) first: it replaces each step here that asks or tells one.
 
 ## 1. The project
 
@@ -122,3 +123,16 @@ complete list of what the run leaves to the Human, so the Human can clear what t
   `aidrian project report <run> --json` owes first, as [tracker-writes.md](tracker-writes.md) says.
   Start the loop of [loop.md](loop.md) in this same turn:
   the Human may leave. A later preflight names the run, `aidrian project preflight <run>`, so the run it made is no blocker.
+
+## With no Human
+
+A background continuation whose brief names the project and this skill's `SKILL.md` path may start a run while the
+project's full autonomy lets it. It takes steps 1 to 3, with these changes, and nothing waits for an answer:
+
+- **Stop, start nothing, and report**, each with its fix: a `blocker` line of any step, no single project in step 1, or
+  a step 2 that prints no `note full-autonomy` line, before the snapshot is read.
+- Confirm each `ask` line with a tool that reads the answer, never from the brief. One no tool here can read is a blocker.
+- Every `note human:`, `note merge-permission`, and `needs your merge` line goes in the final report, word for word.
+- Then run `aidrian project init`, and go on in this same turn as step 4 does with no blocker: the owed reports, then the loop.
+- `init` decides whether this session may start the run. Its refusal ends the work: report it with what it says a
+  person runs, and never try another way, such as another run id, session, or folder.

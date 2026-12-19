@@ -1445,10 +1445,15 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   and no plan beside its clone, as Codex's, is not held so. And a session an unattended mark holds never runs a call
   that asks the host to run it outside its sandbox (`sandbox_escape`, Claude Code's `dangerouslyDisableSandbox`).
 - `aidrian project decision`, which prints a [decision the Human recorded](config.md#recorded-decisions) and, with
-  `--record` or `--forget`, writes the recorded-decision store, is held as `init` and `resume` are (`attendedProblem`, by
+  `--record` or `--forget`, writes the recorded-decision store, is held as `resume` is (`attendedProblem`, by
   `lib/project-run-guard.mjs`), in every form: a subagent, a session the background handoff route started, an issue
   session of a project run, and a session that drove one never run it, and the command checks the same.
-- `aidrian project resume` is held as `init` is, and refused to a session that drove the run or is the continuation
+- `aidrian project init` runs only in an attended main session (`starterOf`, by `lib/project-run-guard.mjs`), or in one the
+  background handoff route started while the local base ref and this machine's switch turn
+  [full autonomy](config.md#the-continuation-start-floor) on and that ref sets `session.handoff.mode` to `"auto"`
+  (`localStartProblem`). The hook reads no forge, so the command then asks the forge's copy of both too, and is the last word.
+  A subagent, an issue's session, a pending mark, and a store that cannot be read are refused either way.
+- `aidrian project resume` is held to an attended main session (`attendedProblem`), and refused to a session that drove the run or is the continuation
   custody would move to (`resumerProblem`). The exact words `aidrian project resume <run> --custody`, read with the
   command's own option parser, skip the attended check only for the session the host continued the driver as
   (`hostContinued`), where the local base ref sets [`projectRun.fullAuto`](config.md#full-auto), on a run that has not

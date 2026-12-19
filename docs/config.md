@@ -836,14 +836,50 @@ custody with no person. `autonomy.full` is the opt-in for floor substitutes, and
 | The round cap, in this release | The open findings, each `medium` or lower at its peak and none a security finding, filed as one follow-up issue that `aidrian pr file-findings` records, then the merge, with no question ([below](#the-round-cap-floor)). A high or critical finding still waits, and so does a security finding the row of security findings does not cover. |
 | A policy file's pull request | None: the floor already holds with no Human where it can, and the Human signs where it cannot ([below](#the-policy-file-floor)). |
 | A decision domain's pause, in this release | Nothing waits: `aidrian decisions resolve` answers as if the domain had no pause, and the decision goes on record like any other ([below](#the-decisions-pause)). |
-| A continuation's start | A background continuation may start the run's sessions while `session.handoff.mode` is `auto`. |
+| A continuation's start, in this release | A background continuation may start a project run while `session.handoff.mode` is `"auto"`, one run at a time, and none after an unattended run that finished no issue ([below](#the-continuation-start-floor)). |
 | The Stop hook's items for the Human | They go to a report for the maintainer session. |
 
-The last two rows are for a later release.
-The decisions pause is a rule set aside, not a substitute at a merge, and the rest here is about those alone.
+The last row is for a later release.
+The decisions pause is a rule set aside and the continuation's start a permission, not substitutes at a merge, and the
+rest here is about those alone.
 No substitute ever stands without the review bot: with `github.reviewer` null or `"none"`, every floor waits for the
 Human as it does today. The bot's pass of the exact head being merged is always required.
 Each substitute is kept in the review record's [`substitutes`](review.md#the-record), bound to the head it stood in for.
+
+### The continuation start floor
+
+A person starts a [project run](#project-run) from an attended session, and that start is their consent to it. With full
+autonomy on, a session the [background route](handoff.md#the-background-route) started may run `aidrian project init`
+itself, so a chain of continuations can start a project's first run, or its next one once a blocker merged.
+Only `init` is freed: `resume` that lifts a halt, and `decision`, stay a person's.
+
+What replaces the person's consent, all of it read again at each start:
+
+- the team's `autonomy.full.allow` and `session.handoff.mode: "auto"`, on the default branch, as both this checkout's
+  base ref and the forge have them; a read that fails refuses;
+- this machine's full autonomy switch, above;
+- a session the handoff gate itself started and recorded, by its unattended mark and its chain floor. A subagent, an
+  issue's session, a session a pending mark may mean, and a store that cannot be read are refused as ever.
+
+What bounds it, since no person sees each start:
+
+- one active run per project, as for any start;
+- progress: `init` records `"unattended": true` in the first row of a run such a session started. The next unattended
+  start refuses while the newest run has that field and finished no issue, so a project whose every issue parks is
+  tried once, not forever. An issue counts once the run records it done; one that had merged before the run began counts
+  only once its report is recorded. A run whose ledger cannot be read counts as no progress.
+  A run a person started never holds back the one unattended start after it;
+- each run's own caps on starts, parallel sessions, and attempts ([Project run](#project-run)), and the chain's
+  `maxChain`, which goes on counting from the hop that ran `init`.
+
+A refusal names the condition that failed and what a person runs.
+
+**Why this shape.** Full autonomy is already the team's and the machine's word that a project runs with no person, so a
+second switch for starts alone would ask the same question twice. A count of starts a day would stop a project that is
+moving, and let one that is stuck go on until the count ran out; progress separates the two. Adding new issues to a run
+already going was left out, since a run's snapshot is fixed at `init`, and so was a start from a timer, which has no
+session the gate recorded. The cost is that a project whose only run finished nothing waits for a person, even when its
+blocker has since cleared.
 
 ### The policy-file floor
 
@@ -3139,8 +3175,9 @@ and a project whose `config.json` the base branch does not commit.
 A shell that exports `XDG_STATE_HOME` for every command moves the folder away from the one the host's own environment names,
 so the commands refuse it: commit a `state.dir` in `config.json`, which both read the same.
 
-`init` runs only from an attended main session. It refuses a subagent, a session the host names no id for,
-and a session the background route started or is about to start; when the continuation store cannot be read, it refuses too.
+`init` runs only from an attended main session, or, under full autonomy, from a background continuation
+([The continuation start floor](#the-continuation-start-floor)). It refuses a subagent, a session the host names no id for,
+and any other session the background route started or is about to start; when the continuation store cannot be read, it refuses too.
 The [project-init rule](hooks.md#bash-rules) denies the command to a subagent, whose shell carries the main session's id.
 `--project` on `init` must name the project of the current folder's main checkout.
 It pins the repository from the origin remote, refusing an owner or name of `.` or `..`, and records it in the ledger's first row
@@ -3251,7 +3288,7 @@ skipped, and the issue's other reads still count. It then removes the session's 
 Code), and each new record, each `init`, and each `next` remove those older than a day, on every host. It keeps each text capped, with hidden characters and controls but line feeds and
 tabs removed, in `<state>/runs/RUN/issues/ISSUE.json`, never in `snapshot.json`, and each start writes it read-only to the attempt's
 `issue.md`, fenced and marked as untrusted text from the tracker, which the issue's session reads instead of the tracker. The `project-autopilot` skill runs both in its
-attended first turn, and `init` last, once nothing blocks.
+first turn, and `init` last, once nothing blocks.
 
 `init` and `init --check` both name, after the `resumed:` and `landed:` lines, each merge the run leaves to the Human that they can see already.
 A resumed issue whose open pull request, from the branch it resumes on, changes a path auto-merge never merges gets

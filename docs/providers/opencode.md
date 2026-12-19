@@ -829,9 +829,17 @@ Never start OpenCode below the temporary folder: what any program wrote there lo
     triggers only the shell hook `create.before`. No Bash rule checks that independently scheduled command.
   - A plugin loaded after this one may change the event's `tool` or `input` once the guards answered, since both are
     mutable on `execute.before`.
-  - The before-call hook, when enabled, refuses `opencode_session_move` as `unknown`. A move through another
-    entry point, such as the session API, can still change the working folder. The main-checkout guard needs
-    live verification that the next call uses the new folder.
+  - `node scripts/opencode-move-proof.mjs` ran a disposable standalone session on 2.6.4 with a loopback model
+    and no guard route. Inside `execute`, `execute.before` saw `opencode_session_move` (`move` in
+    `opencode.session`) with `directory: "../target"` in the old folder. On the next call the same session's
+    location, plugin location, bridge base and cwd, and `pwd -P` all named the destination. Replaying a relative
+    write against the shared rule allowed it at the start and refused it in the destination main checkout.
+    The observer passed both the move and its return through `sessionMove`, which checks the native identity
+    and calling session, refuses unresolved or cross-session targets, and records the destination as a literal
+    directory change. Replaying those records through `afterChanges` left the unguarded start alone and kept
+    both possible folders for the return from main, as for a `cd` outside the repository. This proves translation
+    only. The bridge still refuses the outer `execute` before the inner call can reach a blocking hook, and the
+    move itself still reads as unknown. Moves through the API remain unverified.
   - A command in a child session's shell gets no session identity from the shell hook, since the shell's
     `create.before` event carries no session id: the hook cannot name the root session or mark the command a
     subagent's, so the command reads the child as its own session ([Session ids](#session-ids)).

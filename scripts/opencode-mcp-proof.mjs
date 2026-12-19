@@ -123,10 +123,13 @@ function configure(dir, port, enforce, innerOnly) {
 }
 
 function model(results) {
-  const calls = [
+  return scriptedModel(results, [
     { name: 'execute', arguments: JSON.stringify({ code: 'return await tools.linear.save_issue({control:true})' }) },
     { name: tool, arguments: '{}' },
-  ];
+  ]);
+}
+
+export function scriptedModel(results, calls) {
   return createServer(async (req, res) => {
     try {
       let text = '';
@@ -135,7 +138,6 @@ function model(results) {
       const replies = messages.filter((m) => m.role === 'tool');
       const i = replies.length;
       if (i === calls.length) results.push(...replies);
-      // Deliberately request the deferred name directly on turn two.
       const call = tools?.some((t) => t.function?.name === 'execute') && calls[i];
       const delta = call ? { role: 'assistant', tool_calls: [{ index: 0, id: `call_${i}`, type: 'function',
         function: call }] } : { role: 'assistant', content: 'done' };

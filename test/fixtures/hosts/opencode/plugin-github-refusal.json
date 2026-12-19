@@ -1,0 +1,26 @@
+{
+  "live": true,
+  "script": "hook-mcp-github.mjs",
+  "verdict": "refusal",
+  "provenance": "OpenCode 2.6.4, 2026-12-19, standalone root session with a scripted loopback model and direct local stdio MCP. Captured on hook stdin, cwd and session id replaced. Exit 2; the model received the pending review refusal and the recorder saw no merge.",
+  "pre": {
+    "hook_event_name": "PreToolUse",
+    "opencode": {
+      "version": "2.6.4",
+      "info": {
+        "name": "merge_pull_request",
+        "namespace": "plugin_github"
+      }
+    },
+    "tool_name": "plugin_github_merge_pull_request",
+    "tool_input": {
+      "owner": "acme",
+      "repo": "notes",
+      "pullNumber": 7,
+      "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "tool_use_id": "call_2",
+    "cwd": "<cwd>",
+    "session_id": "ses_0a1b2c3d4e5fAbCdEfGhIjKlMn"
+  }
+}

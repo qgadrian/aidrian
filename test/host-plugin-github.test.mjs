@@ -38,6 +38,7 @@ test('a plugin\'s GitHub MCP tool reads as the server\'s own, whatever the plugi
     for (const segment of ['github_github', 'acme-tools_GitHub', 'github-enterprise_gh', 'tools_my-github']) {
       const raw = `mcp__plugin_${segment}__${tool}`;
       assert.equal(claudeCode.toolName(raw), `mcp__github__${tool}`, raw);
+      assert.equal(githubCall(raw, {}).tool, `mcp__github__${tool}`, raw);
       assert.equal(UNKNOWN_HOST.toolName(raw), `mcp__github__${tool}`, `${raw}, with the host unknown`);
       assert.match(githubCall(claudeCode.toolName(raw), {}).tool, /^mcp__github__/u);
     }

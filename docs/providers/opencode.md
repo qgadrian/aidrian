@@ -141,7 +141,9 @@ The events a hook can block on, `PreToolUse`, `UserPromptSubmit`, `PreCompact`, 
 OpenCode session shows that hook refuse a call and let a control call run, so no guard runs and no route blocks a
 call in this version. Adding a row to `GUARDS` requires the exact event, script and fixture name. The bridge filters
 the generated list by event and script before it registers callbacks, so a second guard sharing the same callback
-stays out. Both build and build check validate the pair of live fixtures. The [live Bash probe](#live-bash-probe)
+stays out. Both build and build check validate the pair of live fixtures. When one script has multiple matchers,
+`additionalFixtures` lists the other fixture names. Each pair must identify exactly one matcher, and every
+matcher needs its own pair. The [live Bash probe](#live-bash-probe)
 uses a temporary registration. Production registration also requires the checks in [Limits](#limits).
 On each call the bridge reads the tool's standard name from `plugins/aidrian/lib/hosts/opencode-names.mjs`, the one
 table the adapter reads too, and runs every route of that event whose matcher fires on the name, in parallel, as
@@ -246,7 +248,7 @@ fixture's `live` flag, its provenance line, and the pull request's review.
 | `hook-enter-worktree.mjs` | no | - | Claude Code's `EnterWorktree` tool, which OpenCode does not have |
 | `hook-bash.mjs` | no | - | The [live probe](#live-bash-probe) covers one root shell rule. The [limits](#limits) still prevent routing it. |
 | `hook-write.mjs` | no | - | The write hook blocks a call, which waits on a recorded live refusal |
-| `hook-mcp-github.mjs` | no | - | The GitHub MCP rules block a call, which waits on a recorded live refusal |
+| `hook-mcp-github.mjs` | no | - | `node scripts/opencode-github-proof.mjs` verified pending-review refusals and permitted comments for direct `github` and `plugin_github` calls on 2.6.4. Child sessions and Code Mode remain unverified. |
 | `hook-tracker-pre.mjs` | no | - | The tracker guard blocks a call, which waits on a recorded live refusal |
 | `hook-ask.mjs` | no | - | It runs before a question, and no route runs before a tool call |
 | `hook-agent-pre.mjs` | no | - | No agent of this plugin runs on OpenCode, so no model choice reaches one |

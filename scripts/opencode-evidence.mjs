@@ -26,19 +26,36 @@ export function checkGuards(routes, guards = GUARDS, load = read) {
   for (const row of guards) {
     const key = `${row.event}/${row.script}`;
     const found = routes.filter((route) => route.event === row.event && route.script === row.script);
-    if (seen.has(key) || found.length !== 1 || !canBlock(row.event) || !admits(found[0], [row])) {
+    const extra = row.additionalFixtures ?? [];
+    if (seen.has(key) || !Array.isArray(extra) || found.length !== 1 + extra.length || !canBlock(row.event) ||
+        !admits(found[0], [row]) || extra.some((name) => typeof name !== 'string' || !/^[a-z0-9-]+$/u.test(name))) {
       throw new Error(`Unknown, ambiguous or incomplete OpenCode guard: ${key}`);
     }
     seen.add(key);
-    const [refusal, control] = ['refusal', 'control'].map((verdict) => {
-      const data = load(`${row.fixture}-${verdict}`);
-      if (!matches(found[0], data, verdict)) throw new Error(`${key} lacks a live ${verdict} for this route`);
-      return data.pre;
-    });
-    const same = found[0].matcher === null ? isDeepStrictEqual(refusal, control) :
-      isDeepStrictEqual([refusal.tool_name, refusal.tool_input, refusal.opencode.info], [control.tool_name, control.tool_input, control.opencode.info]);
-    if (refusal.opencode.version !== control.opencode.version || same) {
-      throw new Error(`${key} needs two distinct calls on the same OpenCode version`);
+    const covered = new Set();
+    for (const fixture of [row.fixture, ...extra]) {
+      const route = checkPair(found, key, fixture, load);
+      if (covered.has(route)) throw new Error(`Duplicate OpenCode guard evidence: ${key}`);
+      covered.add(route);
     }
   }
+}
+
+function checkPair(routes, key, fixture, load) {
+  let route;
+  const [refusal, control] = ['refusal', 'control'].map((verdict) => {
+    const data = load(`${fixture}-${verdict}`);
+    const matching = routes.filter((candidate) => matches(candidate, data, verdict));
+    if (matching.length !== 1 || (route && route !== matching[0])) {
+      throw new Error(`${key} lacks a live ${verdict} for this route`);
+    }
+    route = matching[0];
+    return data.pre;
+  });
+  const same = route.matcher === null ? isDeepStrictEqual(refusal, control) :
+    isDeepStrictEqual([refusal.tool_name, refusal.tool_input, refusal.opencode.info], [control.tool_name, control.tool_input, control.opencode.info]);
+  if (refusal.opencode.version !== control.opencode.version || same) {
+    throw new Error(`${key} needs two distinct calls on the same OpenCode version`);
+  }
+  return route;
 }

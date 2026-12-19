@@ -1,0 +1,69 @@
+import '../scripts/test-state.mjs';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { checkGuards } from '../scripts/opencode-evidence.mjs';
+import { verifyGithub } from '../scripts/opencode-github-proof.mjs';
+import { checkout } from '../scripts/opencode-proof.mjs';
+
+const script = 'hook-mcp-github.mjs';
+const namespaces = ['github', 'plugin_github'];
+const trace = [{ step: 'setup', status: 2 }, ...namespaces.flatMap(() => [
+  { step: 'run', script, status: 2 }, { step: 'refuse', status: 'hook' }, { step: 'run', script, status: 0 },
+])];
+const received = namespaces.map((namespace) => ({ namespace, name: 'add_issue_comment',
+  arguments: { owner: 'acme', repo: 'notes', issue_number: 7, body: 'probe control' } }));
+const results = [namespaces.flatMap((namespace) => [
+  JSON.stringify({ error: { message: 'request never sent' } }), `recorded locally: ${namespace}`,
+])];
+const json = (file) => JSON.parse(readFileSync(new URL(file, import.meta.url), 'utf8'));
+const pair = (namespace) => ['refusal', 'control'].map((verdict) =>
+  json(`./fixtures/hosts/opencode/${namespace.replace('_', '-')}-${verdict}.json`).pre);
+
+test('each GitHub matcher has a distinct live pair with sanitized identifiers', () => {
+  const routes = json('../plugins/aidrian/opencode/routes.generated.json');
+  checkGuards(routes, [{ event: 'PreToolUse', script, fixture: 'github', additionalFixtures: ['plugin-github'] }]);
+  const recorded = namespaces.flatMap(pair);
+  const sent = recorded.map((pre) => ({ ...pre, cwd: '/private/example', session_id: 'ses_private' }));
+  assert.deepEqual(verifyGithub(trace, sent, results, received, sent[0].cwd), recorded);
+});
+
+for (const namespace of namespaces) {
+  test(`${namespace}: the real GitHub hook refuses a pending merge and permits an ordinary comment`,
+    { skip: process.platform === 'win32' }, (t) => {
+      const root = mkdtempSync(path.join(tmpdir(), 'github-hook-'));
+      t.after(() => rmSync(root, { recursive: true, force: true }));
+      const cwd = path.join(root, 'checkout');
+      mkdirSync(cwd);
+      checkout(cwd);
+      const env = { PATH: cwd + path.delimiter + process.env.PATH, HOME: cwd, TMPDIR: cwd, GIT_CONFIG_NOSYSTEM: '1' };
+      const hook = path.join(import.meta.dirname, '../plugins/aidrian/scripts', script);
+      const [merge, comment] = pair(namespace).map((pre) => spawnSync(process.execPath, [hook], {
+        cwd, env, input: JSON.stringify({ ...pre, cwd }), encoding: 'utf8', timeout: 10000,
+      }));
+      assert.equal(merge.status, 2, merge.stderr);
+      assert.match(merge.stderr, /never sent/u);
+      assert.equal(comment.status, 0, comment.stderr);
+      assert.equal(existsSync(path.join(cwd, 'gh.calls')), false);
+    });
+}
+
+test('a missing refusal, mistaken namespace or extra server call invalidates the proof', () => {
+  const sent = namespaces.flatMap(pair);
+  const verify = (steps, calls, seen, rows) => verifyGithub(steps, calls, seen, rows, sent[0].cwd);
+  for (const rows of [[], received.slice(1), [...received, received[0]], [...received, { namespace: 'plugin_github',
+    name: 'merge_pull_request', arguments: sent[2].tool_input }]]) {
+    assert.throws(() => verify(trace, sent, results, rows));
+  }
+  assert.throws(() => verify(trace.slice(1), sent, results, received));
+  for (const i of [0, 2]) {
+    assert.throws(() => verify(trace, sent, [results[0].with(i, '{"error":{"message":"unknown"}}')], received));
+    assert.throws(() => verify(trace, sent, [results[0].with(i + 1, 'failed')], received));
+    for (const change of [{ opencode: { version: '2.6.4' } }, { session_id: 'ses_other' }, { tool_input: {} }]) {
+      assert.throws(() => verify(trace, sent.with(i + 1, { ...sent[i + 1], ...change }), results, received));
+    }
+  }
+});

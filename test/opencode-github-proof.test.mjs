@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { checkGuards } from '../scripts/opencode-evidence.mjs';
+import { mergeGuards } from '../scripts/opencode-merge-probes.mjs';
 import { verifyGithub } from '../scripts/opencode-github-proof.mjs';
 import { checkout } from '../scripts/opencode-proof.mjs';
 
@@ -25,7 +26,7 @@ const pair = (namespace) => ['refusal', 'control'].map((verdict) =>
 
 test('each GitHub matcher has a distinct live pair with sanitized identifiers', () => {
   const routes = json('../plugins/aidrian/opencode/routes.generated.json');
-  checkGuards(routes, [{ event: 'PreToolUse', script, fixture: 'github', additionalFixtures: ['plugin-github'] }]);
+  checkGuards(routes, mergeGuards);
   const recorded = namespaces.flatMap(pair);
   const sent = recorded.map((pre) => ({ ...pre, cwd: '/private/example', session_id: 'ses_private' }));
   assert.deepEqual(verifyGithub(trace, sent, results, received, sent[0].cwd), recorded);

@@ -14,6 +14,7 @@ import { checkParents, checkout } from './opencode-proof.mjs';
 const script = 'hook-mcp-github.mjs';
 const bridge = new URL('../plugins/aidrian/opencode/bridge.mjs', import.meta.url);
 const target = { owner: 'acme', repo: 'notes' };
+import { mergeGuards } from './opencode-merge-probes.mjs';
 const namespaces = ['github', 'plugin_github'];
 const toolsOffered = [
   { name: 'merge_pull_request', arguments: { ...target, pullNumber: 7, sha: 'a'.repeat(40) } },
@@ -69,7 +70,7 @@ function configure(dir, port) {
     npm: '@ai-sdk/openai-compatible', options: { baseURL: `http://127.0.0.1:${port}/v1`, apiKey: 'dummy' },
     models: { probe: { name: 'probe', tool_call: true } } } } });
   const routes = JSON.parse(readFileSync(new URL('routes.generated.json', bridge), 'utf8'));
-  write('routes.json', routes.filter((r) => r.event === 'PreToolUse' && r.script === script));
+  write('routes.json', routes.filter((r) => r.event === 'PreToolUse'));
   write('package.json', { name: 'proof', type: 'module', exports: { '.': './server.mjs' } });
   writeFileSync(path.join(dir, 'server.mjs'), `
     import { setup } from ${JSON.stringify(fileURLToPath(bridge))};
@@ -85,7 +86,7 @@ function configure(dir, port) {
       return child;
     }
     export default { id: 'proof', setup: ctx => setup(ctx, { spawn: record,
-      guards: [{ event: 'PreToolUse', script: '${script}', fixture: 'github', additionalFixtures: ['plugin-github'] }],
+      guards: ${JSON.stringify(mergeGuards)},
       routes: ${JSON.stringify(path.join(dir, 'routes.json'))} }) };
   `);
 }

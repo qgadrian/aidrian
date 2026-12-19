@@ -13,6 +13,7 @@ const commands = ['git config --file probe.config core.hooksPath test', 'git con
 const knowledge = process.argv.includes('--knowledge');
 const startContext = process.argv.includes('--start-context');
 const unknown = process.argv.includes('--unknown');
+import { mergeGuards } from './opencode-merge-probes.mjs';
 const guards = process.argv.includes('--guards');
 if ([knowledge, startContext, unknown, guards].filter(Boolean).length > 1) throw new Error('Choose one probe mode');
 const bridge = new URL('../plugins/aidrian/opencode/bridge.mjs', import.meta.url);
@@ -95,7 +96,7 @@ function configure(dir, port, stop) {
   write('routes.json', routes);
   write('package.json', { name: 'proof', type: 'module', exports: { '.': './server.mjs' } });
   const seams = stop ? { events: { Stop: 'experimental.idle' } } :
-    { guards: [{ event: 'PreToolUse', script: 'hook-bash.mjs', fixture: 'bash' }] };
+    { guards: mergeGuards };
   writeFileSync(path.join(dir, 'server.mjs'), `
     import { setup } from ${JSON.stringify(fileURLToPath(bridge))};
     import { spawn } from 'node:child_process';

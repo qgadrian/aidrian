@@ -91,8 +91,8 @@ function ledgerRows(file) {
 }
 
 // The readers the link is anchored with, { sessionOf, readMark, namedStates }, from anchorReaders: `sessionOf(env)`, the
-// session the host names in an environment; `readMark(session, { env, home })`, the session's unattended mark
-// (lib/unattended-mark.mjs readUnattendedMark); and `namedStates(main, { env, home })`, the state folders the project at
+// session the host names in an environment; `readMark(session, { env, home, cwd })`, the session's unattended mark,
+// of two starts' pending ones the one that starts a session in `cwd` (lib/unattended-mark.mjs readUnattendedMark); and `namedStates(main, { env, home })`, the state folders the project at
 // the main checkout `main` names. Null until given: then no clone links.
 let readers = null;
 // The session a clone's link is checked against, { session, env, home, now? }: what anchorClones set, or the session the
@@ -244,7 +244,7 @@ function confinedMachine(at, rows, init) {
   if (typeof session !== 'string' || typeof readers?.readMark !== 'function') return null;
   let mark;
   try {
-    mark = readers.readMark(session, { env: env ?? process.env, ...(home ? { home } : {}) });
+    mark = readers.readMark(session, { env: env ?? process.env, cwd: at.work, ...(home ? { home } : {}) });
   } catch {
     return null;
   }
@@ -302,7 +302,7 @@ function anchoredBy(at, main) {
   if (typeof session !== 'string' || typeof readers?.readMark !== 'function') return false;
   let mark;
   try {
-    mark = readers.readMark(session, { env: env ?? process.env, ...(home ? { home } : {}) });
+    mark = readers.readMark(session, { env: env ?? process.env, cwd: at.work, ...(home ? { home } : {}) });
   } catch {
     return false;
   }

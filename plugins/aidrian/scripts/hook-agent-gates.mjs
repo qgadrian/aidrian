@@ -132,7 +132,9 @@ async function gate(input) {
     if (prompts) liftAttended(input.session_id, prompts.file, { isHuman: prompts.isHuman, still: prompts.still });
   }
   // Read before any guard, wherever the call runs: a session the background route started stays held outside its project.
-  let mark = readUnattendedMark(input.session_id);
+  // Of two starts' pending marks, the one that starts a session in the call's folder holds it.
+  const readMark = () => readUnattendedMark(input.session_id, { cwd: input.cwd });
+  let mark = readMark();
   // A session a gate's pending mark holds, or one that works an issue of a project run, files its beacon on its first
   // call: the proof a host's start adapter waits on that the host runs this plugin's hooks for it
   // (lib/unattended-mark.mjs noteBeacon). It never throws.
@@ -154,7 +156,7 @@ async function gate(input) {
   // The session a project start is launching may act before the gate has filed its own mark: one the run's ledger proves
   // to be that attempt's is held by the mark it is about to get, not by the pending one, which cannot tell whose it is.
   try {
-    mark = withinDeadline(budget, () => markInStart(mark, input.cwd, { reread: () => readUnattendedMark(input.session_id) }));
+    mark = withinDeadline(budget, () => markInStart(mark, input.cwd, { reread: readMark }));
   } catch (error) {
     if (!(error instanceof PastDeadline)) throw error;
   }

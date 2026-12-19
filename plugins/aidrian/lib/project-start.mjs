@@ -1032,7 +1032,7 @@ function confinedAttempt({ session, cwd, env, home }) {
   const real = systemReal;
   const [here, work] = [real(cwd), real(attempt.work)];
   if (here === null || work === null || !isWithin(work, here)) return null;
-  const mark = readUnattendedMark(session, { env, ...(home ? { home } : {}) });
+  const mark = readUnattendedMark(session, { env, cwd, ...(home ? { home } : {}) });
   const starting = mark?.pending === true && typeof mark.cwd === 'string' && same(real, mark.cwd, attempt.work);
   if (!starting && !recordedAttempt(mark, attempt, real, home)) return null;
   return { attempt, mark };

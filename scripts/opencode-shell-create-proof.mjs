@@ -31,20 +31,51 @@ export function verifyShell({ startup, warm, statuses, markers }) {
   return blocked ? 'blocked by the shell hook' : 'ran without a recorded shell hook';
 }
 
-async function run() {
-  const base = realpathSync(tmpdir());
-  checkParents(base);
-  const dir = mkdtempSync(path.join(base, 'aidrian-shell-'));
-  const file = (name) => path.join(dir, name);
-  const events = () => readFileSync(file('events'), 'utf8').trim().split('\n').map(JSON.parse);
+export function listeningURL(stdout, timeout = 10000) {
+  return new Promise((resolve, reject) => {
+    let pending = '';
+    const timer = setTimeout(() => fail(new Error('Timed out waiting for OpenCode listening announcement')), timeout);
+    const ended = () => fail(new Error('OpenCode stdout closed before listening announcement'));
+    function cleanup() {
+      clearTimeout(timer);
+      stdout.off('data', read).off('error', fail).off('end', ended).off('close', ended);
+    }
+    function fail(error) {
+      cleanup();
+      reject(error);
+    }
+    function read(chunk) {
+      const lines = (pending + chunk).split('\n');
+      pending = lines.pop();
+      for (const line of lines) {
+        const match = /^server listening on (http:\/\/127\.0\.0\.1:([1-9]\d{0,4}))\/?$/u.exec(line.trim());
+        if (match && Number(match[2]) <= 65535) {
+          cleanup();
+          resolve(match[1]);
+          return;
+        }
+      }
+    }
+    stdout.on('data', read).once('error', fail).once('end', ended).once('close', ended);
+  });
+}
+
+export function modelHandler(onRefusal) {
   let index = 0;
-  let refusalSeen = false;
-  const server = createServer(async (req, res) => {
+  const validMessage = m => typeof m?.role === 'string' &&
+    (typeof m.content === 'string' || Array.isArray(m.content) ||
+      (m.role === 'assistant' && Array.isArray(m.tool_calls)));
+  const validTools = tools => Array.isArray(tools) && tools.every(t => typeof t?.function?.name === 'string');
+  async function reply(req, res) {
     let text = '';
     for await (const chunk of req) text += chunk;
     const body = JSON.parse(text);
+    if (!Array.isArray(body?.messages) || !body.messages.length || !body.messages.every(validMessage) ||
+        (body.tools !== undefined && !validTools(body.tools))) {
+      throw new Error('Invalid model request');
+    }
     if (body.messages.some(m => m.role === 'tool' && JSON.stringify(m.content).includes('marker refused'))) {
-      refusalSeen = true;
+      onRefusal();
     }
     const command = body.tools?.some(t => t.function.name === 'shell') && commands[index++];
     const delta = command ? { role: 'assistant', tool_calls: [{ index: 0, id: `call_${index}`, type: 'function',
@@ -56,7 +87,26 @@ async function run() {
       res.write(`data: ${JSON.stringify(chunk)}\n\n`);
     }
     res.end('data: [DONE]\n\n');
+  }
+  return (req, res) => reply(req, res).catch(() => {
+    if (res.destroyed || res.writableEnded) return;
+    if (res.headersSent) return res.destroy();
+    try {
+      res.writeHead(400).end();
+    } catch {
+      res.destroy();
+    }
   });
+}
+
+async function run() {
+  const base = realpathSync(tmpdir());
+  checkParents(base);
+  const dir = mkdtempSync(path.join(base, 'aidrian-shell-'));
+  const file = (name) => path.join(dir, name);
+  const events = () => readFileSync(file('events'), 'utf8').trim().split('\n').map(JSON.parse);
+  let refusalSeen = false;
+  const server = createServer(modelHandler(() => { refusalSeen = true; }));
   try {
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
@@ -97,9 +147,9 @@ async function run() {
     const statuses = [];
     let startup;
     try {
-      const [line] = await Promise.race([once(child.stdout, 'data'), closed]);
-      const url = String(line).match(/http:\/\/127\.0\.0\.1:\d+/u)?.[0];
-      assert.ok(url);
+      const url = await Promise.race([listeningURL(child.stdout), closed.then(() => {
+        throw new Error('OpenCode stopped before listening');
+      })]);
       const headers = { Authorization: `Basic ${Buffer.from(`opencode:${password}`).toString('base64')}`,
         'Content-Type': 'application/json' };
       const api = (route) => `${url}/api/${route}?location[directory]=${encodeURIComponent(dir)}`;

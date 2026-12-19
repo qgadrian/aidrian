@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { candidateRegistry, command, handoffCall, installLauncher, observeHook, postVerdict,
-  verifyCandidate, verifyDelivery, verifyInstall } from '../scripts/opencode-install-proof.mjs';
+  verifyCandidate, verifyDelivery, verifyInstall, verifyStopCandidate } from '../scripts/opencode-install-proof.mjs';
 
 const skills = ['skills/session-handoff/SKILL.md', 'skills/session-handoff/references/brief-template.md',
   'skills/session-handoff/references/brief-reread.md', 'skills/session-continue/SKILL.md'];
@@ -147,12 +147,27 @@ test('only the empty registry accepts the single fixture-backed Bash candidate',
   const text = load('routes.mjs');
   const routes = JSON.parse(load('routes.generated.json'));
   const modified = candidateRegistry(text, routes);
+  const stop = candidateRegistry(text, routes, '--stop-candidate');
+  assert.equal(stop.replace('[{"event":"Stop","script":"hook-stop.mjs","fixture":"stop"}]', '[]'), text);
   const guard = '[{"event":"PreToolUse","script":"hook-bash.mjs","fixture":"bash"}]';
   assert.ok(modified.includes(guard));
   assert.equal(modified.replace(guard, '[]'), text);
   assert.throws(() => candidateRegistry(modified, routes));
   assert.throws(() => candidateRegistry(text + text, routes));
   assert.throws(() => candidateRegistry(text, []));
+});
+
+test('the installed Stop candidate requires one send-back followed by a clean idle', t => {
+  const scripts = ['hook-session-start.mjs', 'hook-stop.mjs', 'hook-stop.mjs'];
+  const { dir, paths } = packagePair(t, scripts, ['opencode/routes.mjs', 'lib/stop-announce.mjs']);
+  const trace = [{ step: 'setup', status: 4 }, ...scripts.map((script, i) => ({ step: 'run', script, status: i === 1 ? 2 : 0 }))];
+  trace.splice(3, 0, { step: 'send-back', status: 'stop' });
+  const check = (steps = trace, seen = [false, true]) => verifyStopCandidate(dir, paths, steps, seen);
+  check();
+  for (const seen of [[false], [false, false], [false, true, true]]) assert.throws(() => check(trace, seen));
+  assert.throws(() => check(trace.slice(0, -1)));
+  assert.throws(() => check(trace.with(2, { ...trace[2], status: 0 })));
+  assert.throws(() => check(trace.with(3, { step: 'refuse', status: 'hook' })));
 });
 
 test('candidate requires both effects, model delivery and ordered installed hook runs', t => {

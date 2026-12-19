@@ -13,6 +13,7 @@ import { promisify } from 'node:util';
 import { checkParents, stream } from './opencode-proof.mjs';
 import { isolateProject } from './opencode-mcp-proof.mjs';
 import { checkGuards } from './opencode-evidence.mjs';
+import { guard as stopGuard, reply as stopReply } from './opencode-stop-proof.mjs';
 
 const policy = '(version 1)(allow default)(deny network-outbound)';
 const sandbox = '/usr/bin/sandbox-exec';
@@ -28,8 +29,8 @@ const registry = 'plugins/aidrian/opencode/routes.mjs';
 const bash = 'hook-bash.mjs';
 const writes = ['printf changed > tracked.txt', 'printf changed > control.txt && printf control-ok'];
 
-export function candidateRegistry(text, routes) {
-  const guards = [{ event: 'PreToolUse', script: bash, fixture: 'bash' }];
+export function candidateRegistry(text, routes, candidate = '--blocking-candidate') {
+  const guards = [candidate === '--stop-candidate' ? stopGuard : { event: 'PreToolUse', script: bash, fixture: 'bash' }];
   checkGuards(routes, guards);
   const empty = 'export const GUARDS = Object.freeze([]);';
   assert.equal(text.split(empty).length, 2, new ProbeFailure('expected one empty guard registry'));
@@ -48,14 +49,14 @@ function snapshot(source, env, candidate) {
   if (candidate) {
     const file = path.join(source, registry);
     const routes = JSON.parse(readFileSync(path.join(source, 'plugins/aidrian/opencode/routes.generated.json')));
-    const expected = candidateRegistry(readFileSync(file, 'utf8'), routes);
+    const expected = candidateRegistry(readFileSync(file, 'utf8'), routes, candidate);
     writeFileSync(file, expected);
     assert.equal(run('git', 'diff', '--name-only').toString(), `${registry}\n`);
     run('git', 'add', registry);
     assert.equal(run('git', 'show', `:${registry}`).toString(), expected);
   }
   run('git', '-c', 'user.name=probe', '-c', 'user.email=probe@example.invalid', 'commit', '-qm',
-    candidate ? 'Disposable Bash guard candidate' : 'probe');
+    candidate ? 'Disposable guard candidate' : 'probe');
   return `git+${pathToFileURL(source).href}#main::path:plugins/aidrian`;
 }
 
@@ -203,7 +204,18 @@ function observePath(dir) {
   return observer;
 }
 
+export function verifyStopCandidate(dir, paths, trace, observations) {
+  assert.deepEqual(observations, [false, true], new ProbeFailure('unexpected Stop delivery'));
+  const stop = stopGuard.script;
+  assert.deepEqual(trace.map(({ step, script, status }) => [step, script, status]), [
+    ['setup', undefined, 4], ['run', hooks[0], 0], ['run', stop, 2], ['send-back', undefined, 'stop'], ['run', stop, 0],
+  ], new ProbeFailure('unexpected Stop trace'));
+  verifyPackage(dir, paths, [hooks[0], stop, stop], ['opencode/routes.mjs', 'lib/stop-announce.mjs']);
+}
+
 async function run(candidate) {
+  const stop = candidate === '--stop-candidate';
+  const observations = [];
   const base = realpathSync(tmpdir());
   checkParents(base);
   const dir = mkdtempSync(path.join(base, 'aidrian-install-'));
@@ -217,6 +229,7 @@ async function run(candidate) {
       let text = '';
       for await (const chunk of req) text += chunk;
       const body = JSON.parse(text);
+      if (stop) return stopReply(body, res, observations);
       const { messages, tools } = body;
       if (!tools?.some(t => t.function?.name === 'shell')) return stream(res, { role: 'assistant', content: 'done' });
       const replies = messages.filter(m => m.role === 'tool').map(m => m.content);
@@ -244,7 +257,7 @@ async function run(candidate) {
       AIDRIAN_NODE: installLauncher(dir, candidate), AIDRIAN_OPENCODE_TRACE: file('trace'),
       OPENCODE_DISABLE_MODELS_FETCH: '1', OPENCODE_DISABLE_AUTOUPDATE: '1', OPENCODE_DISABLE_DEFAULT_PLUGINS: '1' };
     const spec = snapshot(file('source'), env, candidate);
-    if (candidate) guardedCheckout(cwd, env);
+    if (candidate && !stop) guardedCheckout(cwd, env);
     mkdirSync(file('tools'));
     symlinkSync(process.execPath, file('tools/node'));
     const opencode = execFileSync('/usr/bin/which', ['opencode'], { encoding: 'utf8' }).trim();
@@ -260,6 +273,11 @@ async function run(candidate) {
     await promisify(execFile)(sandbox, ['-p', local, opencode, 'run', '--standalone',
       '-m', 'localprobe/probe', 'Run the probe'], { cwd, env, timeout: 45000 });
     if (failure) throw failure;
+    if (stop) {
+      verifyStopCandidate(dir, lines('paths'), lines('trace'), observations);
+      console.log('Disposable Git install: the Stop warning reached the model once and the next idle ended the turn.');
+      return;
+    }
     if (candidate) {
       verifyCandidate(dir, lines('paths'), lines('trace'), results ?? []);
       assert.equal(readFileSync(file('verdict'), 'utf8'), 'pre0\npre1\nverified\n', new ProbeFailure('unexpected candidate payloads'));
@@ -283,8 +301,10 @@ async function run(candidate) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const candidate = process.argv[2] === '--blocking-candidate';
-  if (process.argv.length !== (candidate ? 3 : 2)) throw new Error('Expected only optional --blocking-candidate');
+  const candidate = process.argv[2];
+  if (process.argv.length > 3 || ![undefined, '--blocking-candidate', '--stop-candidate'].includes(candidate)) {
+    throw new Error('Expected only optional --blocking-candidate or --stop-candidate');
+  }
   await run(candidate).catch(error => {
     const reason = error instanceof ProbeFailure ? error.message : error.code ?? error.name;
     console.error(`Git install proof failed (${reason}). Requires macOS sandbox-exec and OpenCode 2.6.4.`);

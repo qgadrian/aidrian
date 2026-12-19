@@ -93,10 +93,14 @@ export function closingSwitch({ project, committed, forge, repo, url, base }) {
 // Grants the closing round on `entry`, the check at the cap, for `head`: only where no round reviewed `head` and the cap
 // would stop or ask the Human, never over a check waiting for its judge or the Human's own deny, and only once for the
 // entry's source and reviewer. Returns whether the closing round is granted there, by an earlier step included, whose
-// round has not opened.
+// round has not opened: that grant is `lapsed` while full autonomy is off, so the summary names the head no round
+// reviewed, and `granted` again once it is back on.
 function closeRound(state, entry, { head, closing, log = () => {}, now = () => new Date().toISOString() }) {
   if (entry.status === 'judging' || entry.status === 'denied' || !sameCommit(entry.unreviewed?.head, head)) return false;
-  if (isClosing(entry)) return entry.status === 'granted' && closing();
+  if (isClosing(entry)) {
+    entry.status = closing() ? 'granted' : 'lapsed';
+    return entry.status === 'granted';
+  }
   if (entriesOf(state, entry.source, entry.reviewer).some(isClosing) || !closing()) return false;
   Object.assign(entry, { status: 'granted', by: 'closing', head, reasons: [`full autonomy grants the one closing round, to review ${String(head).slice(0, 7)}, which no round reviewed`], decided_at: now() });
   log(rowOf(entry));

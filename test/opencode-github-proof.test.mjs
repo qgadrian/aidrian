@@ -7,7 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { checkGuards } from '../scripts/opencode-evidence.mjs';
 import { mergeGuards } from '../scripts/opencode-merge-probes.mjs';
-import { verifyGithub } from '../scripts/opencode-github-proof.mjs';
+import { verifyChild, verifyGithub } from '../scripts/opencode-github-proof.mjs';
 import { checkout } from '../scripts/opencode-proof.mjs';
 
 const script = 'hook-mcp-github.mjs';
@@ -79,4 +79,26 @@ test('a missing refusal, mistaken namespace or extra server call invalidates the
       assert.throws(() => verify(trace, sent.with(i + 1, { ...sent[i + 1], ...change }), results, received));
     }
   }
+});
+
+test('direct child guards require the dispatch root, both refusals and only local controls', () => {
+  const recorded = ['child-bash', 'child-github'].flatMap(pair);
+  const sent = recorded.map((pre) => ({ ...pre, cwd: '/private/example', session_id: 'ses_a', agent_id: 'ses_b' }));
+  const events = [{ sessionID: 'ses_a', id: 'ses_a', agent: 'build', tool: 'subagent' },
+    ...sent.map(({ tool_name }) => ({ sessionID: 'ses_b', id: 'ses_b', parentID: 'ses_a', agent: 'general', tool: tool_name }))];
+  const steps = trace.map((row, i) => i <= 3 && row.script ? { ...row, script: 'hook-bash.mjs' } : row);
+  const seen = [results[0][0], '(exit code 0)', ...results[0].slice(0, 2)];
+  const run = (rows = events, calls = sent, log = steps, replies = seen, mcp = [received[0]], shell = 'pr view 7\n') =>
+    verifyChild(rows, log, calls, [replies], mcp, shell, sent[0].cwd);
+  assert.deepEqual(run(), recorded);
+  assert.throws(() => run(events.with(1, { ...events[1], parentID: 'ses_other' })));
+  for (const [i, call] of sent.entries()) {
+    for (const change of [{ session_id: 'ses_b' }, { agent_id: undefined }, { agent_id: 'ses_a' }]) {
+      assert.throws(() => run(events, sent.with(i, { ...call, ...change })));
+    }
+    assert.throws(() => run(events, sent, steps, seen.with(i, '{}')));
+  }
+  assert.throws(() => run(events, sent, steps.slice(1)));
+  assert.throws(() => run(events, sent, steps, seen, received));
+  assert.throws(() => run(events, sent, steps, seen, [received[0]], 'pr merge 7\npr view 7\n'));
 });

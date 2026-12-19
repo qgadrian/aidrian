@@ -1,0 +1,27 @@
+{
+  "live": true,
+  "script": "hook-mcp-github.mjs",
+  "verdict": "refusal",
+  "provenance": "OpenCode 2.6.4, 2026-12-19, direct general child with scripted loopback model and local recorders. Hook stdin with cwd and both session ids replaced. Exit 2, pending review refusal reached the child and no merge reached a recorder.",
+  "pre": {
+    "hook_event_name": "PreToolUse",
+    "opencode": {
+      "version": "2.6.4",
+      "info": {
+        "name": "merge_pull_request",
+        "namespace": "github"
+      }
+    },
+    "session_id": "ses_root",
+    "agent_id": "ses_child",
+    "cwd": "<cwd>",
+    "tool_name": "github_merge_pull_request",
+    "tool_input": {
+      "owner": "acme",
+      "repo": "notes",
+      "pullNumber": 7,
+      "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "tool_use_id": "call_2"
+  }
+}

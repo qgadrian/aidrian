@@ -29,23 +29,30 @@ function snapshot(source, env) {
 }
 
 const hooks = ['hook-session-start.mjs', 'hook-bash-post.mjs'];
+// Only these locally constructed messages may reach stderr. Assertion diffs can contain private paths or tool output.
+class ProbeFailure extends Error {}
 
 export function verifyInstall(dir, paths, trace, results) {
-  assert.deepEqual(results, ['installed-probe-ok']);
+  assert.deepEqual(results, ['installed-probe-ok'], new ProbeFailure('unexpected shell result'));
+  for (const script of hooks) {
+    if (trace.some(row => row.step === 'run' && row.script === script && row.status !== 0)) {
+      throw new ProbeFailure(`${script} failed`);
+    }
+  }
   assert.deepEqual(trace.map(({ step, script, status }) => [step, script, status]), [
     ['setup', undefined, 3], ...hooks.map(script => ['run', script, 0]),
-  ]);
-  assert.equal(paths.length, hooks.length);
+  ], new ProbeFailure('unexpected hook trace'));
+  assert.equal(paths.length, hooks.length, new ProbeFailure('unexpected script count'));
   const installed = path.dirname(path.dirname(paths[0]));
   const cache = path.join(dir, 'cache', 'opencode', 'npm');
-  assert.match(path.relative(cache, installed), /^git-source-[a-f0-9]+\/\d+\/node_modules\/aidrian$/u);
-  assert.deepEqual(paths, hooks.map(script => path.join(installed, 'scripts', script)));
+  assert.match(path.relative(cache, installed), /^git-source-[a-f0-9]+\/\d+\/node_modules\/aidrian$/u, new ProbeFailure('unexpected install location'));
+  assert.deepEqual(paths, hooks.map(script => path.join(installed, 'scripts', script)), new ProbeFailure('unexpected script paths'));
   const source = path.join(dir, 'source', 'plugins', 'aidrian');
   for (const name of ['package.json', 'opencode/server.mjs', 'opencode/bridge.mjs', 'opencode/routes.generated.json',
     ...hooks.map(script => `scripts/${script}`)]) {
     const actual = path.join(installed, name);
-    assert.equal(realpathSync(actual), actual);
-    assert.ok(readFileSync(actual).equals(readFileSync(path.join(source, name))), `Installed ${name} differs from Git`);
+    assert.equal(realpathSync(actual), actual, new ProbeFailure(`unexpected link in ${name}`));
+    assert.ok(readFileSync(actual).equals(readFileSync(path.join(source, name))), new ProbeFailure(`installed ${name} differs from Git`));
   }
 }
 
@@ -103,7 +110,8 @@ async function run() {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   await run().catch(error => {
-    console.error(`Git install proof failed (${error.code ?? error.name}). Requires macOS sandbox-exec and OpenCode 2.6.4.`);
+    const reason = error instanceof ProbeFailure ? error.message : error.code ?? error.name;
+    console.error(`Git install proof failed (${reason}). Requires macOS sandbox-exec and OpenCode 2.6.4.`);
     process.exitCode = 1;
   });
 }

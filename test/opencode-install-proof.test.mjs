@@ -23,14 +23,14 @@ test('Git install requires successful production runs from one unmodified cached
   const trace = [{ step: 'setup', status: 3 }, ...scripts.map(script => ({ step: 'run', script, status: 0 }))];
   const check = (entries = paths, steps = trace, result = ['installed-probe-ok']) => verifyInstall(dir, entries, steps, result);
   check();
-  assert.throws(() => check(paths, trace, []));
-  assert.throws(() => check(paths, trace.slice(0, 2)));
-  assert.throws(() => check(paths, trace.with(2, { ...trace[2], status: 1 })));
+  assert.throws(() => check(paths, trace, ['private output']), { message: 'unexpected shell result' });
+  assert.throws(() => check(paths, trace.slice(0, 2)), { message: 'unexpected hook trace' });
+  assert.throws(() => check(paths, trace.with(2, { ...trace[2], status: 1 })), { message: 'hook-bash-post.mjs failed' });
   assert.throws(() => check(paths, [...trace, { step: 'run', script: 'hook-bash.mjs', status: 0 }]));
   assert.throws(() => check(files.map(name => path.join(source, name))));
   assert.throws(() => check(paths.with(1, path.join(source, files[1]))));
   writeFileSync(paths[1], 'changed');
-  assert.throws(() => check());
+  assert.throws(() => check(), { message: 'installed scripts/hook-bash-post.mjs differs from Git' });
   rmSync(paths[1]);
   symlinkSync(path.join(source, files[1]), paths[1]);
   assert.throws(() => check());

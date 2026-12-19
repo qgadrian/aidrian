@@ -1,4 +1,4 @@
-// Opt-in macOS transport proof. The scripted model may request only these two fixed calls.
+// Opt-in macOS transport proofs. Each fixture supplies its own fixed calls.
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
@@ -102,7 +102,7 @@ export async function runSkillProof(prepare, { separateCheckout = false } = {}) 
     } catch (error) {
       failure ??= error;
     }
-    stream(res, { role: 'assistant', content: 'done' });
+    stream(res, { role: 'assistant', content: project?.reply?.() ?? 'done' });
   });
   try {
     server.listen(0, '127.0.0.1');
@@ -113,7 +113,7 @@ export async function runSkillProof(prepare, { separateCheckout = false } = {}) 
     await promisify(execFile)('/usr/bin/sandbox-exec', ['-p', policy, binary, 'run', '--standalone', '-m', 'localprobe/probe', 'Run the probe'],
       { cwd: dir, env: project.env, timeout: 45000 });
     if (failure) throw failure;
-    assert.equal(step, 3);
+    assert.equal(project.leafSteps?.() ?? step, 3);
     project.verify();
   } finally {
     server.close();

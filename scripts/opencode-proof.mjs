@@ -34,6 +34,10 @@ function reply(body, response, observations) {
   const call = !startContext && offered && name && body.tools?.some((tool) => tool.function?.name === name);
   const delta = call ? { role: 'assistant', tool_calls: [{ index: 0, id: `call_${i}`, type: 'function',
     function: { name, arguments: JSON.stringify(input) } }] } : { role: 'assistant', content: 'done' };
+  stream(response, delta, call);
+}
+
+export function stream(response, delta, call = false) {
   response.writeHead(200, { 'Content-Type': 'text/event-stream' });
   for (const [part, finish] of [[delta, null], [{}, call ? 'tool_calls' : 'stop']]) {
     const chunk = { id: 'chatcmpl-test', model: 'probe', object: 'chat.completion.chunk', created: 1,
@@ -43,7 +47,7 @@ function reply(body, response, observations) {
   response.end('data: [DONE]\n\n');
 }
 
-function configure(dir, port) {
+function configure(dir, port, stop) {
   const write = (name, data) => writeFileSync(path.join(dir, name), JSON.stringify(data));
   write('opencode.json', { plugins: [knowledge || startContext ? fileURLToPath(new URL('../', bridge)) : dir], provider: { localprobe: { npm: '@ai-sdk/openai-compatible',
     options: { baseURL: `http://127.0.0.1:${port}/v1`, apiKey: 'dummy' }, models: { probe: { name: 'probe', tool_call: true } } } } });
@@ -53,9 +57,16 @@ function configure(dir, port) {
     write('.aidrian/config.json', { version: 1, names: { human: 'ProbeHuman', ai: 'ProbeAssistant' } });
     return;
   }
-  const routes = json(new URL('routes.generated.json', bridge)).filter((r) => r.event === 'PreToolUse');
+  if (stop) {
+    mkdirSync(path.join(dir, '.aidrian'));
+    write('.aidrian/config.json', { version: 1 });
+  }
+  const event = stop ? 'Stop' : 'PreToolUse';
+  const routes = json(new URL('routes.generated.json', bridge)).filter((r) => r.event === event);
   write('routes.json', routes);
   write('package.json', { name: 'proof', type: 'module', exports: { '.': './server.mjs' } });
+  const seams = stop ? { events: { Stop: 'experimental.idle' } } :
+    { guards: [{ event: 'PreToolUse', script: 'hook-bash.mjs', fixture: 'bash' }] };
   writeFileSync(path.join(dir, 'server.mjs'), `
     import { setup } from ${JSON.stringify(fileURLToPath(bridge))};
     import { spawn } from 'node:child_process';
@@ -70,7 +81,7 @@ function configure(dir, port) {
       return child;
     }
     export default { id: 'proof', setup: ctx => setup(ctx, { spawn: record,
-      guards: [{ event: 'PreToolUse', script: 'hook-bash.mjs', fixture: 'bash' }],
+      ...${JSON.stringify(seams)},
       routes: ${JSON.stringify(path.join(dir, 'routes.json'))} }) };
   `);
 }
@@ -97,7 +108,8 @@ export function checkParents(base, inspect = lstatSync, hasAcl = macAcl) {
   }
 }
 
-async function run() {
+export async function run(stop) {
+  if (stop && (knowledge || startContext || unknown)) throw new Error('Choose one probe mode');
   const base = realpathSync(tmpdir());
   checkParents(base);
   const dir = mkdtempSync(path.join(base, 'aidrian-proof-'));
@@ -106,7 +118,8 @@ async function run() {
     try {
       let text = '';
       for await (const chunk of req) text += chunk;
-      reply(JSON.parse(text), res, observations);
+      if (stop) stop.reply(JSON.parse(text), res, observations);
+      else reply(JSON.parse(text), res, observations);
     } catch {
       res.writeHead(400).end();
     }
@@ -114,10 +127,11 @@ async function run() {
   try {
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
-    configure(dir, server.address().port);
+    configure(dir, server.address().port, stop);
     const env = { PATH: process.env.PATH, HOME: dir, TMPDIR: dir, AIDRIAN_NODE: process.execPath,
       AIDRIAN_OPENCODE_TRACE: path.join(dir, 'trace'), XDG_STATE_HOME: path.join(dir, 'state'),
       XDG_DATA_HOME: path.join(dir, 'data'), XDG_CACHE_HOME: path.join(dir, 'cache'), XDG_CONFIG_HOME: path.join(dir, 'config') };
+    if (stop) console.log(execFileSync('opencode', ['--version'], { cwd: dir, env, timeout: 5000, encoding: 'utf8' }).trim());
     await promisify(execFile)('opencode', ['run', '--standalone', '-m', 'localprobe/probe', 'Run the probe'],
       { cwd: dir, env, timeout: 45000 });
     const lines = (name) => readFileSync(path.join(dir, name), 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse);
@@ -134,6 +148,7 @@ async function run() {
       return;
     }
     const trace = lines('trace');
+    if (stop) return stop.verify(trace, lines('calls'), observations);
     if (unknown) {
       const last = trace.pop();
       assert.deepEqual([last.step, last.status], ['refuse', 'unknown']);

@@ -219,6 +219,10 @@ it, and on its `session.deleted` event, which the bridge listens for once it rou
 or not `context` registered, or registered the idle hook. A
 turn interrupted after a send-back leaves it for the next turn's first idle, which then sends nothing back.
 
+`node scripts/opencode-stop-proof.mjs` enables the Stop route only in a temporary test bridge. On OpenCode
+2.6.4 the scripted model received the announcement warning in its second request. The next idle carried
+`stop_hook_active: true` and ended the turn. This probe does not exercise transcript-dependent checks.
+
 `test/opencode-bridge.test.mjs` fails when `hooks.json` names a script this table lacks, and when its yes rows differ
 from the scripts the bridge can run, the generated routes of `EVENTS` whose matcher fires on a name the leaf returns.
 Its conformance test runs each OpenCode call the tests hold a payload of through the bridge, and checks that the
@@ -255,7 +259,7 @@ fixture's `live` flag, its provenance line, and the pull request's review.
 | `hook-plan-exit.mjs` | no | - | Claude Code's `ExitPlanMode` tool |
 | `hook-tracker-post.mjs` | yes | fixture only | |
 | `hook-compact.mjs` | no | - | `PreCompact` can block, and no live session has shown what its refusal does on OpenCode |
-| `hook-stop.mjs` | no | - | `Stop` is not in `EVENTS`: no live OpenCode session has recorded a send-back, and some of its checks read transcripts |
+| `hook-stop.mjs` | no | - | The live Stop probe verified the announcement warning. Transcript-dependent checks remain unverified, so `Stop` stays outside `EVENTS` |
 | `hook-subagent-stop.mjs` | no | - | No agent of this plugin runs on OpenCode, and the checks must reach the model |
 | `hook-session-end.mjs` | yes | fixture only | |
 

@@ -277,7 +277,11 @@ then wrote `probe.control` successfully. The probe checks the trace, both script
 file contents. It compares the inputs with `bash-refusal.json` and `bash-control.json` in `test/fixtures/hosts/opencode/`,
 allowing only the session id and folder to vary. A different OpenCode version therefore needs a fresh review.
 The fixture tests replay the inputs against the adapter and Git rule without starting OpenCode.
-This establishes nothing about children, Code Mode, scheduled shells, other Bash rules or the installed guard routes.
+`node scripts/opencode-proof.mjs --guards` also creates a temporary main checkout and a pending review request
+in a sibling state folder. A local `./gh` recorder receives only `pr view 7`: the hook refuses the merge because
+the review request was never sent. The hook also refuses a branch switch and permits reading the current branch.
+The probe checks the model's results, hook outcomes and final branch. It makes no GitHub request.
+These Bash probes do not verify children, Code Mode, scheduled shells or the installed guard routes.
 
 ### Attribution
 

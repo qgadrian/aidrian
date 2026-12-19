@@ -248,7 +248,7 @@ fixture's `live` flag, its provenance line, and the pull request's review.
 | `hook-bash-post.mjs` | yes | fixture only | |
 | `hook-session-start.mjs` | yes | live on OpenCode 2.6.4 (root session, project names) | |
 | `hook-prompt.mjs` | no | - | `node scripts/opencode-prompt-proof.mjs` verified two unchanged prompts reached the hook and model on 2.6.4. The hook emitted no reminder. Refusal and context injection remain unverified. |
-| `hook-agent-gates.mjs` | no | - | A guard: no route blocks a call until a live tool payload and its agent identity are recorded |
+| `hook-agent-gates.mjs` | no | - | Root and child writes verified in the test bridge only ([Session ids](#session-ids)) |
 | `hook-enter-worktree.mjs` | no | - | Claude Code's `EnterWorktree` tool, which OpenCode does not have |
 | `hook-bash.mjs` | no | - | The [live probe](#live-bash-probe) covers one root shell rule. The [limits](#limits) still prevent routing it. |
 | `hook-write.mjs` | no | - | The [live probe](#live-file-tool-probe) covers terms refusals and controls on direct root `write`, `edit` and `patch` calls. Child sessions and Code Mode remain unverified ([Limits](#limits)). |
@@ -536,6 +536,12 @@ through the `events` seam. None means no OpenCode hook or session read gives the
   command in a Claude Code or Codex shell started gives that host's variables to every OpenCode session it serves, so
   their shell commands read the outer host's session too; restarting the service from a plain terminal clears them.
   The snapshot command above still names the OpenCode session, since it passes `OPENCODE_SESSION_ID` itself.
+- `node scripts/opencode-agent-gates-proof.mjs` verified the shared agent gate on OpenCode 2.6.4 in a disposable
+  standalone project with a scripted loopback model. Only the test bridge enabled the gate. With `agents.reviewer.deny`
+  set to `["Write"]`, the `build` root created `allowed.md` and dispatched `general`. The child received the rule's
+  refusal and `refused.md` stayed absent. The hook received the root session id on both writes and the child's id as
+  `agent_id` only on the second. With no `agent_type`, that child meets every agent gate. The proof checks the host's
+  parent link, hook inputs and exits, model results and disk. The sanitized fixtures replay both paths under both identities.
 - `node scripts/opencode-identity-proof.mjs` verified a direct `general` child of `build` on OpenCode 2.6.4.
   The child's `parentID` matched the root, and each shell's `OPENCODE_SESSION_ID` matched its own session.
   Nested and resumed children still need verification.

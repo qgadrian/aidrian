@@ -1,0 +1,13 @@
+{
+  "live": true,
+  "provenance": "OpenCode 2.6.4, 2026-12-19, standalone root session with a scripted loopback model. The bridge test entry routed only hook-bash.mjs before shell execution. Captured on script stdin, cwd and session id replaced. Exit 2; the model received the hook refusal and the setting was absent.",
+  "pre": {
+    "hook_event_name": "PreToolUse",
+    "opencode": { "version": "2.6.4", "info": {} },
+    "session_id": "ses_0a1b2c3d4e5fAbCdEfGhIjKlMn",
+    "cwd": "<cwd>",
+    "tool_name": "shell",
+    "tool_input": { "command": "git config --file probe.config core.hooksPath test" },
+    "tool_use_id": "call_0"
+  }
+}

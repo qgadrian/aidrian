@@ -12,9 +12,39 @@ import path from 'node:path';
 import test from 'node:test';
 
 import opencode from '../plugins/aidrian/lib/hosts/opencode.mjs';
+import { normalizeHookInput } from '../plugins/aidrian/lib/hosts/index.mjs';
+import { check, REASON } from '../plugins/aidrian/lib/rules/git-hook-bypass.mjs';
+import { verify } from '../scripts/opencode-proof.mjs';
 import { refusedKind } from '../plugins/aidrian/lib/review/publish.mjs';
 
 const DIR = path.join(import.meta.dirname, 'fixtures/hosts/opencode');
+
+test('the two live root shell calls normalize to Bash and reproduce the Git rule verdicts', () => {
+  const calls = ['refusal', 'control'].map((name) => {
+    const data = JSON.parse(readFileSync(path.join(DIR, `bash-${name}.json`), 'utf8'));
+    assert.equal(data.live, true);
+    assert.ok(data.provenance.includes(data.pre.opencode.version));
+    const input = normalizeHookInput(data.pre, {});
+    assert.equal(input.tool_name, 'Bash');
+    assert.equal(input.agent_id, undefined);
+    return input.tool_input.command;
+  });
+  assert.deepEqual(calls.map((command) => check(command)), [REASON, null]);
+});
+
+test('the live proof rejects an unloaded bridge, a missing refusal, a lost error or a forbidden write', () => {
+  const calls = ['refusal', 'control'].map((name) => JSON.parse(readFileSync(path.join(DIR, `bash-${name}.json`), 'utf8')).pre);
+  const run = (status) => ({ step: 'run', script: 'hook-bash.mjs', status });
+  const trace = [{ step: 'setup', status: 2 }, run(2), { step: 'refuse', status: 'hook' }, run(0)];
+  const results = [[JSON.stringify({ error: { message: REASON } }), '(no output, exit code 0)']];
+  const config = '[probe]\n\tcontrol = test';
+  const proof = (steps, seen = results, file = config) => verify(steps, calls, seen, file, '<cwd>');
+  proof(trace);
+  assert.throws(() => proof([]), /registration/u);
+  assert.throws(() => proof(trace.filter(({ step }) => step !== 'refuse')), /registration/u);
+  assert.throws(() => proof(trace, []), assert.AssertionError);
+  assert.throws(() => proof(trace, results, `[core]\n\thooksPath = test\n${config}`), assert.AssertionError);
+});
 
 // A fixture's own keys, as test/adapters.test.mjs reads recorded calls: its provenance, the hook's environment, the
 // values a test compares, and its payloads.

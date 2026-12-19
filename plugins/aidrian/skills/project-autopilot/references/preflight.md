@@ -69,9 +69,10 @@ A `note full-autonomy` line says the team and this machine turned full autonomy 
 ## 3. The snapshot
 
 Hand the read to one subagent, so its hundreds of issues never enter this session: one that can write files and call
-the tracker's tools. Give it the project, the run id (the project's name in lowercase words joined by `-`, then the
-date, such as `billing-v2-20261118`, and `-2`, `-3`, and so on after it when `<state>/runs/` holds that id), the file `<state>/tmp/<run>.snapshot.json`, where `<state>` is the folder
-`aidrian state` prints, and these rules:
+the tracker's tools. Give it the project, the run id (the project's name in lowercase words joined by `-`, cut to 50
+characters, then the date, such as `billing-v2-20261118`, and `-2`, `-3`, and so on after it when `<state>/runs/` holds
+that id), the file `<state>/tmp/<run>.snapshot.json`, where `<state>` is the folder `aidrian state` prints, and these
+rules:
 
 - Read with the tracker's tools (`knowledge/references/tracker.md`): Linear's `list_issues` with the project and
   `fields` `id`, `title`, `description`, `labels`, `gitBranchName`, `statusType`, `priority`, `parentId`, page by page;

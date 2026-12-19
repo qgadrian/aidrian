@@ -318,7 +318,7 @@ fixture's `live` flag, its provenance line, and the pull request's review.
 
 | Script | Runs on OpenCode | Verified | Why not |
 | --- | --- | --- | --- |
-| `hook-bash-post.mjs` | yes | live on OpenCode 2.6.4 (root check records) | Pull request ledger and worktree links verified by fixtures only. |
+| `hook-bash-post.mjs` | yes | live on OpenCode 2.6.4 (root check records and delegated runs) | Pull request ledger and worktree links verified by fixtures only. |
 | `hook-session-start.mjs` | yes | live on OpenCode 2.6.4 (root session, project names) | |
 | `hook-prompt.mjs` | no | - | `node scripts/opencode-prompt-proof.mjs` verified on 2.6.4 that the resumed prompt carried the shared names reminder as a separate attachment. Refusal remains unverified. |
 | `hook-agent-gates.mjs` | no | - | Root and child writes verified in the test bridge only ([Session ids](#session-ids)) |
@@ -542,7 +542,9 @@ request's link from the call's output, which the adapter's `shellOutput` takes f
 On macOS, `node scripts/opencode-check-proof.mjs` runs the production plugin with a local scripted model
 and a private Git checkout. On OpenCode 2.6.4, both `node --test` calls reported one pass and zero failures.
 The session record marked the first `passed` and the second `unjudged` because `&& exit 1` followed the test.
-This verifies the root session's writer. The subagent stop evidence check remains disabled.
+Repeat with `--child`, `--nested` or `--resumed` to run both commands from a delegated session.
+In each case an independent observer checked the dispatch chain. Only the original root received
+the test log and both rows named the calling child. The subagent stop evidence check remains disabled.
 
 The bridge sends the call's folder as `cwd`, for a shell call as OpenCode 2.4.1's shell tool resolves its `workdir`,
 which is read from no other tool's input: `~` and `~/` from the home

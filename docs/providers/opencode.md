@@ -201,7 +201,9 @@ nor than 1 s past the longest guard budget a script gives itself (`BLOCKING_KILL
 the call: the callback rejects with an `Error` whose message is the script's stderr, which OpenCode 2.4.1's plugin
 adapter turns into a `Tool.Error` with that message, failing that call alone, so the bridge imports nothing of
 OpenCode's. An `updatedInput` replaces the event's `input` before the tool runs, and two hooks that rewrite the input
-differently refuse it. The context of a call no hook refused is kept for that call's result
+differently refuse it. For `subagent`, the bridge removes a matching `subagent_type` alias from a replacement.
+It refuses a conflicting alias, a changed `agent` or `sessionID`, a dropped model, unknown fields, missing
+required fields or values other than nonblank strings. The context of a call no hook refused is kept for that call's result
 ([Hook context in a tool result](#hook-context-in-a-tool-result)), so a routed `execute.before` registers
 `execute.after` too, even with no `PostToolUse` route. A subagent's call, or one whose caller could not be read ([Session ids](#session-ids)), is
 refused when a script does not start, one not on disk when the call checks it included, and when it is made in code
@@ -577,7 +579,7 @@ Set it as `AIDRIAN_NODE` is set: `opencode service set env AIDRIAN_OPENCODE_TRAC
 | `unregistered` | At setup, for each OpenCode hook that failed to register, and each route whose script is not on disk, before `setup` | The OpenCode hook, such as `execute.after`, with `script`, one line for each script it would have run (`create.before`, `context`, and `compaction` have no `script`), or `missing`, with the script not on disk at setup, whose route stays registered: each call checks again, as a `run` with `missing` until the script is restored |
 | `run` | Each time it ran a script, or found it gone | The exit code or signal, `timeout` when it killed the script at its time, a start error's code, such as `ENOENT`, or `missing`, a script not on disk when the call came, which it does not spawn, or gone when it exited 1, and it runs again on the first call after it is restored; each of the last two ends that call alone, and on a blocking route refuses a subagent's call |
 | `skip` | A call, or a session's start, stop, prompt, compaction, or end, it sent nothing for, and once at setup for a route list it could not read | `status` (after a call that did not complete), `command` (after a shell call whose `command` is no text), `session` (no session id, a session's end included), `cwd` (after a shell call whose `workdir` names no folder here, such as one on another machine, or whose session's folder is gone or could not be read while its `workdir` is neither absolute nor `~`, before a start, stop, prompt, or compaction route whose session's folder is not on disk, and at the end of a root whose last folder is not on disk), `unguarded` (a tool whose name the leaf does not read, such as an MCP tool with no `info`, with `count`, how many such calls this setup has met), `read` (a walk that did not finish ([Session ids](#session-ids)), before a start or a prompt or compaction route, and the end of a session the bridge cannot tell is a root ([Session end](#session-end))), `subagent` (a child session's idle, or one whose caller could not be read ([Session ids](#session-ids)), which runs no stop route, and a child session's end, which runs no `SessionEnd`), or `routes` (at setup: `routes.generated.json` is missing or no JSON list, so no tool hook is registered) |
-| `refuse` | A call the before-call hook refused | `unknown` (unidentified tool, before route selection), `hook` (a script's exit 2), `rewrite` (two rewrites of the input that differ), `spawn` (a subagent's call whose script did not start), or `codemode` (a subagent's call in code mode) |
+| `refuse` | A call the before-call hook refused | `unknown` (unidentified tool, before route selection), `hook` (a script's exit 2), `rewrite` (conflicting rewrites or an unsupported `subagent` replacement), `spawn` (a subagent's call whose script did not start), or `codemode` (a subagent's call in code mode) |
 | `send-back` | A session a stop route sent back, once the session admitted the message | `stop` |
 
 - No `setup` line: OpenCode did not load the plugin, or the variable is not in its plugins' environment. Check the
@@ -913,11 +915,11 @@ or guarantee a stable history. No hook uses this adapter, and session context ca
     isolated standalone projects with a scripted loopback provider. The tool schema offered to the root required
     `agent`, `description` and `prompt`, allowed `model` and `sessionID`, and rejected extra fields by schema.
     All five fields were strings. The control child received the original prompt and inherited `localprobe/probe`.
-    Replacing `event.input` in `execute.before` changed both the prompt and the model (`localprobe/alternate`)
+    A synthetic normalized `updatedInput` through the bridge's `execute.before` transformer changed both the prompt and the model (`localprobe/alternate`)
     in the child's first provider request. A fixed file read tied the `general` child to its `build` parent.
     This covers a fresh dispatch only. A `sessionID` follow-up, model variants and the shared hook remain unverified.
-    `hook-agent-pre.mjs` stays off: a rewrite still needs to remove the adapter's `subagent_type` and send only
-    native fields. The schema declares neither `effort` nor `run_in_background`.
+    `hook-agent-pre.mjs` stays off. The schema declares neither `effort` nor `run_in_background`; either field
+    in a replacement refuses the call, even when set to `false`.
 - `models.opencode` is accepted in config.json and read by nothing ([Models](../config.md#models)).
 - A shell call whose `workdir` names no folder here, such as one on another machine, records nothing, since its folder
   is not known here; so does one whose session's folder is gone or could not be read, unless an absolute or `~`

@@ -47,13 +47,22 @@ function configure(dir, port, rewrite) {
   write('package.json', { name: 'input-proof', type: 'module', exports: { '.': './server.mjs' } });
   writeFileSync(path.join(dir, 'server.mjs'), `
     import { appendFileSync } from 'node:fs';
+    import { transform } from ${JSON.stringify(new URL('../plugins/aidrian/opencode/output.mjs', import.meta.url))};
+    // Synthetic hook answer through the installed output path. No production route.
+    const before = transform('execute.before', {
+      select: () => ({ routes: [{ event: 'PreToolUse' }] }),
+      call: () => ({ agent: null }),
+      run: () => ({ exit: 0, stdout: JSON.stringify({ hookSpecificOutput: {
+        hookEventName: 'PreToolUse', updatedInput: ${JSON.stringify({ ...updated, subagent_type: original.agent })},
+      } }) }),
+    });
     export default { id: 'input-proof', async setup(ctx) {
       await ctx.tool.hook('execute.before', async event => {
         const { sessionID, tool, agent, input } = event;
         const session = await ctx.session.get({ sessionID });
         const row = { version: ctx.app.version, sessionID, id: session.id, parentID: session.parentID,
           tool, agent, input };
-        if (${rewrite} && tool === 'subagent') event.input = ${JSON.stringify(updated)};
+        if (${rewrite} && tool === 'subagent') await before(event);
         appendFileSync(${JSON.stringify(path.join(dir, 'events'))}, JSON.stringify(row) + '\\n');
       });
     } };

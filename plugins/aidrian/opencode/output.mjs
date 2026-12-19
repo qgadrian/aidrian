@@ -6,7 +6,7 @@
 // request's `system`.
 //
 // Only execute.before rejects: an unidentified tool before route selection, a hook's block, two different rewrites of the
-// input, and the two fail-closed refusals of a subagent's call, a script that did not start, one not on disk included,
+// input, an unsupported subagent rewrite, and the two fail-closed refusals of a subagent's call, a script that did not start, one not on disk included,
 // and a call made in code mode. OpenCode 2.4.1's plugin adapter turns that rejection into a `Tool.Error` whose message
 // is the error's (`toolError` in @opencode/plugin's promise adapter), which fails that call alone, so the bridge
 // rejects with a plain Error and imports nothing of OpenCode's. Every other callback resolves whatever its steps do, and so does an
@@ -202,13 +202,40 @@ export function transform(hook, steps) {
       traced(steps, 'refuse', refused.status);
       throw new Error(refused.reason);
     }
-    if (outcome.verdict.updatedInput !== null) event.input = outcome.verdict.updatedInput;
+    const update = outcome.verdict.updatedInput;
+    if (update !== null) {
+      const input = event.tool === 'subagent' ? nativeDispatch(event.input, update) : update;
+      if (input === null) {
+        traced(steps, 'refuse', 'rewrite');
+        throw new Error('aidrian cannot apply this subagent rewrite without losing fields or changing the dispatch identity.');
+      }
+      event.input = input;
+    }
     try {
       await steps.apply?.(event, outcome.verdict, outcome.call);
     } catch {
       // A context that cannot be kept leaves the call as it would be without it.
     }
   };
+}
+
+// OpenCode 2.6.4's closed subagent schema (scripts/opencode-agent-input-proof.mjs).
+// Only the matching alias added by agentInput is redundant. A replacement must
+// keep the target and any follow-up session, and cannot drop an explicit model.
+const dispatchFields = new Set(['agent', 'description', 'prompt', 'model', 'sessionID']);
+function validDispatch(input) {
+  return input !== null && typeof input === 'object' && !Array.isArray(input) &&
+    ['agent', 'description', 'prompt'].every(key => Object.hasOwn(input, key)) &&
+    Object.entries(input).every(([key, value]) => dispatchFields.has(key) && typeof value === 'string' && value.trim() !== '');
+}
+
+function nativeDispatch(original, update) {
+  const { subagent_type, ...native } = update;
+  if (!validDispatch(original) || !validDispatch(native) ||
+      (subagent_type !== undefined && subagent_type !== original.agent) ||
+      native.agent !== original.agent || native.sessionID !== original.sessionID ||
+      (original.model !== undefined && native.model === undefined)) return null;
+  return native;
 }
 
 // Appends `texts`, the hook contexts of one completed call, each a text part, to the end of `event.result.content`,

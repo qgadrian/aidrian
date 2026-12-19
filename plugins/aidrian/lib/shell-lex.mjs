@@ -32,7 +32,8 @@ const indexOrLimit = (index, limit) => (index === -1 || index >= limit ? limit :
 // not end the substitution early and leave the rest of the message to read as commands.
 function closingParen(command, open, limit) {
   let depth = 0;
-  // The depth a `((` opened at, 0 outside one: in arithmetic, as in `$((1 << 2))`, `<<` shifts and opens no heredoc.
+  // The depth a `((` opened at, 0 outside one: in arithmetic, as in `$((1 << 2))`, `<<` shifts.
+  // A substitution in it, or a subshell that starts as `((`, may still hold a heredoc: one whose last delimiter line is there.
   let arithmetic = 0;
   const heredocs = [];
   for (let j = open; j < limit; j += 1) {
@@ -48,7 +49,7 @@ function closingParen(command, open, limit) {
     else if (ch === '#' && /[\s;&|(]/u.test(command[j - 1])) j = indexOrLimit(command.indexOf('\n', j), limit) - 1;
     else if (ch === '\n' && heredocs.length > 0) j = heredocBodiesEnd(command, j, heredocs.splice(0), limit);
     else if (ch === '<' && command[j + 1] === '<' && command[j + 2] === '<') j += 2; // a here-string; its word lexes as usual
-    else if (ch === '<' && command[j + 1] === '<' && arithmetic === 0) {
+    else if (ch === '<' && command[j + 1] === '<') {
       // The delimiter is the next word, read as the lexer reads it; its body starts after the next newline.
       let k = j + 2;
       if (command[k] === '-') k += 1;
@@ -57,7 +58,7 @@ function closingParen(command, open, limit) {
       for (; k < limit && !/[\s;|&<>()]/u.test(command[k]); k += 1) {
         if (command[k] !== "'" && command[k] !== '"' && command[k] !== '\\') delimiter += command[k];
       }
-      if (delimiter) heredocs.push(delimiter);
+      if (delimiter && (arithmetic === 0 || heredocBodiesEnd(command, indexOrLimit(command.indexOf('\n', k), limit), [delimiter], limit) < limit)) heredocs.push(delimiter);
       j = k - 1;
     } else if (ch === '(') {
       depth += 1;

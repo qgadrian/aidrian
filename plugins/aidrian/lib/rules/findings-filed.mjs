@@ -1,7 +1,7 @@
 // Bash rule: a subagent never records full autonomy's stand-ins. `aidrian pr file-findings`
 // (lib/review/round-cap-filed.mjs) records that a review stopped at its round limit merges with its open findings filed
 // as one follow-up issue, in place of the Human's answer, and `aidrian pr file-residuals` (lib/review/residual-filed.mjs)
-// that the residuals the review step accepted merge, filed and judged, so the session that owns the pull request runs
+// that the residuals the review step accepted, or with `--security` its security findings, merge, filed and judged, so the session that owns the pull request runs
 // each, never a subagent it dispatched; a subagent that runs `file-residuals --brief` is refused too, since the session
 // that dispatches the judge prints its brief. The main session, which has no `agent_id`, runs it. It denies the command run as `aidrian`, or
 // as a node script that is the plugin's cli.mjs or bin/aidrian, wherever it runs (shell-lex walkCommands): in a

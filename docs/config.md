@@ -473,10 +473,12 @@ no further read of GitHub. A check that refuses several things gives each its ow
 - `closes` and `trust`: each other issue the merge would close, and, in a session no Human attends, each flow whose sign-off is still owed.
 
 On a refusal of the review check that full autonomy may answer in the Human's place, `--json` adds `route`, what a run
-does next: `{ "kind", "command" }`, with `kind` one of `file-residuals` ([The residual floor](#the-residual-floor)),
+does next: `{ "kind", "command" }`, with `kind` one of `file-residuals` ([The residual floor](#the-residual-floor), and with
+`--security` in its command [the security floor](#the-security-floor)),
 `file-findings` ([The round cap floor](#the-round-cap-floor)), and `await-bot`, while the review bot's pass of the head is
 pending. `command` is the command to run, with `--repo` when a remote of the checkout names another repository; the one of
-`file-findings` leaves `<issue>` to fill in. The gate sets it from what it checked. A `why` may quote a path or a title of
+`file-findings` leaves `<issue>` to fill in, and its `route` adds `issue`, `{ "title", "body" }`, the issue's whole text,
+where it files a security finding on a repository that does not read as private. The gate sets it from what it checked. A `why` may quote a path or a title of
 the branch, so the skills take their next step from `route` alone, never from the words of a line.
 
 Each of these lines stays one line: a line break or control character in a name is printed escaped, such as `\u000a`.
@@ -830,14 +832,14 @@ custody with no person. `autonomy.full` is the opt-in for floor substitutes, and
 
 | Floor | What stands in for the Human |
 | --- | --- |
-| A security finding at the merge gate or the round cap | A `security-engineer` verdict recorded on the head, naming each finding: fixed, or acceptable with a reason. Never for a `critical` finding. |
-| A table acceptance above `low`, in this release | Each `medium` at its peak and none a security finding, filed as one follow-up issue, and a fresh `product-manager` judge's acceptance, proven from the dispatch log, that `aidrian pr file-residuals` records, then the merge ([below](#the-residual-floor)). A high, critical, or security finding still waits. |
-| The round cap, in this release | The open findings, each `medium` or lower at its peak and none a security finding, filed as one follow-up issue that `aidrian pr file-findings` records, then the merge, with no question ([below](#the-round-cap-floor)). A high, critical, or security finding still waits. |
+| A security finding at the merge gate or the round cap, in this release | Each `medium` or lower at its peak and in no file of a security flow, filed as a follow-up issue labelled `security`, and a fresh `security-engineer` judge's word that it is acceptable, with a citation the command finds in the head's code, that `aidrian pr file-residuals --security` records, then the merge ([below](#the-security-floor)). No verdict calls a finding fixed, and a high or critical one still waits. |
+| A table acceptance above `low`, in this release | Each `medium` at its peak and none a security finding, filed as one follow-up issue, and a fresh `product-manager` judge's acceptance, proven from the dispatch log, that `aidrian pr file-residuals` records, then the merge ([below](#the-residual-floor)). A high or critical finding still waits, and a security finding is the row above's. |
+| The round cap, in this release | The open findings, each `medium` or lower at its peak and none a security finding, filed as one follow-up issue that `aidrian pr file-findings` records, then the merge, with no question ([below](#the-round-cap-floor)). A high or critical finding still waits, and so does a security finding the row of security findings does not cover. |
 | A policy file's pull request | None: the floor already holds with no Human where it can, and the Human signs where it cannot ([below](#the-policy-file-floor)). |
 | A continuation's start | A background continuation may start the run's sessions while `session.handoff.mode` is `auto`. |
 | The Stop hook's items for the Human | They go to a report for the maintainer session. |
 
-The other rows with a substitute, all but the round cap's and the residuals', are for a later release.
+The other rows with a substitute, all but the security findings', the round cap's, and the residuals', are for a later release.
 No substitute ever stands without the review bot: with `github.reviewer` null or `"none"`, every floor waits for the
 Human as it does today. The bot's pass of the exact head being merged is always required.
 Each substitute is kept in the review record's [`substitutes`](review.md#the-record), bound to the head it stood in for.
@@ -864,8 +866,8 @@ pull request's current head:
 - the review stopped there on open findings alone: every one listed with its id, and no flow invariant, unsigned flow,
   removed flow test, failing check, unrun pass, or review bot round limit among the cap's causes;
 - each open finding is `medium` or lower at its peak, the highest severity any copy of it on record holds, so a finding a
-  round once called high stays the Human's, and none is a security finding: marked, of a security pass, or the
-  security reviewer's. Every high or critical finding is marked security by its severity alone;
+  round once called high stays the Human's, and none is a security finding, marked, of a security pass, or the
+  security reviewer's, unless [the security floor](#the-security-floor) stands for it on the head. Every high or critical finding is marked security by its severity alone;
 - no accepted residual above `low`, body acceptance, or table acceptance that only the Human lets merge, and no
   acceptance on record that the body at the head no longer holds, as the merge reads it: a low finding a residual line
   of the body accepted is filed only while the body still names it. Such a refusal files, labels, and posts nothing;
@@ -962,10 +964,12 @@ file under one is a link or a submodule in either commit, the stand-in refuses a
 The second run records the stand-in only when all of these hold on the pull request's current head:
 
 - the review received its result there, or stopped at its round limit, with nothing owed, and every finding that holds
-  the merge is a table acceptance with an id, a title, a file, and a description, `medium` at its peak and none a security finding: marked, of a security
-  pass, or the security reviewer's. A late `low` marked security, and every `high` or `critical`, stays the Human's;
+  the merge, security findings aside, is a table acceptance with an id, a title, a file, and a description, `medium` at
+  its peak. Every `high` or `critical` stays the Human's. A security finding, marked, of a security pass, the security
+  reviewer's, or a late `low` marked security, is [the security floor](#the-security-floor)'s;
 - full autonomy is on, the review bot is set on both branches and passed the exact head on GitHub, the Human owes
-  no sign-off on the head, as for [the round cap](#the-round-cap-floor), and no other acceptance holds the merge;
+  no sign-off on the head, as for [the round cap](#the-round-cap-floor), and no other acceptance holds the merge, one
+  the security floor may stand for aside;
 - the pull request changes no decision record: none of the base commit's, and none that holds a marker at the head, so
   adding, editing, renaming, or removing one is the Human's to weigh;
 - the brief the record, the base commit, and the decision settings give now is the one issued, the base commit's
@@ -1005,6 +1009,52 @@ Every git read of the merge guard for it fits the hook's one deadline: one that 
 A project run takes at most 3 merges on it, counted under the ledger's lock from its `substituted` rows of the kind
 `residual-filed`, a budget of its own beside the waiver's 3 waived merges; a merge past it refuses. At the round cap,
 its row and the cap's are written in one locked write, so a ledger with room for one writes neither.
+
+### The security floor
+
+A security finding no fix closed holds the merge for the Human whatever its severity. With full autonomy on, the same
+command with `--security` stands in for that answer: `aidrian pr file-residuals <PR> --security --brief`, then
+`aidrian pr file-residuals <PR> --security --issue <issue> --judge <agent id> --verdict-file <file>`. It works as
+[the residual floor](#the-residual-floor) does, each step, check, and refusal of it, with these differences:
+
+- It takes, on the pull request's current head, each security finding that holds the merge, `medium` or lower at its peak:
+  a late `low` marked security that the late-round rule accepted; a finding of the disposition table or of a residual
+  line of the body that was marked security since, on a review that received its result; and one still open at the round
+  cap. A finding rated `high` or `critical` in any round, or with a severity of no known word, stays the Human's. So does
+  a body acceptance marked since on a head at the round cap. At the cap it spends no judge while [the round
+  cap's stand-in](#the-round-cap-floor) could not file the rest.
+- It takes none in a file a security flow selects, under the config of the default branch or of the pull request's base,
+  each read on GitHub, never the branch's copy: a flow whose sign-off class is security, whoever signs it. Where the
+  files alone cannot tell, because a flow selects by added lines, a plan command may select one, or the pull request
+  deletes or moves a file of one, it refuses.
+- The judge is one fresh `security-engineer`, the plugin's or the project's. The brief names the range from the base
+  commit to the head, and says the judge cannot declare a finding fixed: only a security review pass on the head closes
+  one, in the record.
+- Each verdict is `acceptable` or a refusal. An acceptance gives a `citation`, `{ file, line, quote }`, and the command
+  finds that quote, the whole line or at least 8 characters of it, on that line of that regular file in the head's tree,
+  never through a link. A verdict with no citation, or one that does not check, is a refusal, and final as any. A git
+  read that fails refuses for now, and records no verdict.
+- The follow-up issue takes the `security` label beside `aidrian-substitute`, and the merge needs both.
+- Unless GitHub says the repository is `PRIVATE`, the issue's title and body are fixed: the command builds them from the
+  pull request and the ids alone, and an issue of any other text, line endings and outer whitespace aside, is refused,
+  with nothing labelled or recorded. The brief's `next` gives the text before the session files anything. On a head this
+  floor covers a finding of, the same holds for the issue of `aidrian pr file-findings`, which then names every open
+  finding by its id alone: the gate's `route` gives its text as `issue`, and the merge guard's denial gives it too.
+  Neither value of `review.publish.publicSecurity` changes it, since neither posts a finding's text, and a visibility
+  that cannot be read counts as not private. The comment the command posts names only the ids and the issue.
+- The merge reads the visibility and the issue again, for this floor's entry and for the round cap's, so an issue edited
+  after filing, or one with free text on a repository made public since, holds the merge. It cannot see what an issue
+  held before an edit, or a comment on it: a refusal says to file a new issue and have the Human delete the first.
+
+Its entry in the review record's `substitutes` is `security-filed`, and its `residualBriefs` and `residualVerdicts`
+entries name that kind, so one head takes one judge of each kind. Each entry covers only the findings it names. A head
+that holds both kinds merges only once both stand: the gate's `route` names the security one first, then the residuals',
+and at the round cap `file-findings` last, which then takes every open finding. The merge reads all of it again, the citations, both labels,
+and the flows included, and the merge guard holds a session no Human attends to it. A project run takes at most 3 merges
+on it, a budget of its own beside the residuals' 3.
+
+It never stands in for a security pass: a finding a later head fixed stays open in the record until such a pass closes
+it, and at the round cap that still waits for the Human.
 
 ## Pull request contract
 

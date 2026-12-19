@@ -33,7 +33,7 @@ import { runGit } from '../git.mjs';
 import { sessionIdentity } from '../hosts/index.mjs';
 import { givenRepo, hostOf, mergeHint, namesChange, repoName } from '../remotes.mjs';
 import { prNumber } from '../review-gate.mjs';
-import { isFindingId, noHigher, RESIDUAL_CAP, severityOf } from './findings.mjs';
+import { isFindingId, isSecured, noHigher, RESIDUAL_CAP, severityOf } from './findings.mjs';
 import { CAPPED, heldMessage, mergePending, openCount, owed, publishState, readLocalState, readRecord, sameCommit, SHA_REF, writeLocalState } from './state.mjs';
 
 export const KIND = 'round_cap';
@@ -80,8 +80,9 @@ const named = (finding) => (isObject(finding) && isFindingId(finding.id) ? `find
 export const lowOnly = (state, head) => openAtCap(state, head, RESIDUAL_CAP);
 
 // lowOnly with another `ceiling`: every open finding of `head` is no higher than it. Full autonomy's filed follow-up
-// issue (review/round-cap-filed.mjs) reads it at `medium`.
-export function openAtCap(state, head, ceiling) {
+// issue (review/round-cap-filed.mjs) reads it at `medium`, and passes as `covered` the security findings full autonomy's
+// security stand-in stood for (findings.mjs isSecured), whose mark then refuses nothing.
+export function openAtCap(state, head, ceiling, covered = null) {
   const sha7 = String(head).slice(0, 7);
   const last = Array.isArray(state?.rounds) ? state.rounds.at(-1) : null;
   if (!isObject(last) || !sameCommit(last.head, head)) return { ok: false, why: `the record's last round is not for head ${sha7}` };
@@ -103,11 +104,12 @@ export function openAtCap(state, head, ceiling) {
   // A finding the cause holds and the round does not, of another stage or a second pass's id for one finding, is not
   // in the question the Human answered: it refuses, and the Human gets the guard's two options.
   const listed = new Set(last.findings.map((finding) => finding?.id));
-  const above = [...last.findings, ...cap.items].find((finding) => !isObject(finding) || finding.security === true || !noHigher(finding.severity, ceiling));
+  const marked = (finding) => finding.security === true && !isSecured(covered, finding);
+  const above = [...last.findings, ...cap.items].find((finding) => !isObject(finding) || marked(finding) || !noHigher(finding.severity, ceiling));
   const elsewhere = cap.items.find((item) => !isObject(item) || !listed.has(item.id));
   if (above === undefined && elsewhere !== undefined) return { ok: false, why: `${named(elsewhere)} is open but not in the round's list` };
   if (above === undefined) return { ok: true, count: last.open, ids: last.findings.map((finding) => finding.id) };
-  if (above?.security === true) return { ok: false, why: `${named(above)} is marked security` };
+  if (isObject(above) && marked(above)) return { ok: false, why: `${named(above)} is marked security` };
   const severity = severityOf(above?.severity);
   return { ok: false, why: `${named(above)} ${severity ? `is ${severity}` : 'has no severity on record'}` };
 }
@@ -191,11 +193,13 @@ function namesPr(text, { repo, pr, url }) {
 // The ids of `ids` that `text` does not name, each as a whole word: `R2-1` is not named by `R2-10`.
 const unnamed = (text, ids) => ids.filter((id) => !new RegExp(`(?<![\\w-])${escape(id)}(?![\\w-])`, 'u').test(text));
 
-// The follow-up issue, read through the forge and checked: { ref, url }. It is in the pull request's own repository,
+// The follow-up issue, read through the forge and checked: { ref, url, labels }. It is in the pull request's own repository,
 // where the findings trace back to the pull request, names the pull request and every open finding by its id (`ids`),
 // and was filed at or after the review stopped (`since`, the outcome's time, to the second, as GitHub gives a time), so
-// it is not an older issue that predates what the review left open. Each failure throws.
-export function followUp(forge, opts, { repo, url, since, ids }) {
+// it is not an older issue that predates what the review left open. `shown({ ref, title, body })` gives what the issue may
+// not show, or null, and is asked before the rest: their refusals say to edit the issue, and an edit still shows the text.
+// Each failure throws.
+export function followUp(forge, opts, { repo, url, since, ids, shown = () => null }) {
   const home = repoName(repo);
   const issueRepo = opts.issue.repo ?? home;
   const ref = `${issueRepo}#${opts.issue.number}`;
@@ -215,6 +219,8 @@ export function followUp(forge, opts, { repo, url, since, ids }) {
   }
   if (!found) throw new Error(`issue ${ref} does not exist`);
   if (found.change) throw new Error(`${ref} is a pull request, not an issue`);
+  const problem = shown({ ref, title: found.title, body: found.body });
+  if (problem) throw new Error(problem);
   if (found.state !== 'open') throw new Error(`issue ${ref} is closed: the follow-up issue stays open until its findings are handled`);
   const text = `${found.title}\n${found.body}`;
   if (!namesPr(text, { repo, pr: opts.pr, url })) {

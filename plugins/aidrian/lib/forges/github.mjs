@@ -1041,8 +1041,8 @@ export function createGithubForge({ cwd, run = runGh, mediaType = null, timeoutM
     // `path` its name in the folder, `mode` git's, such as 100644, 120000 for a symbolic link, 160000 for a submodule, or
     // 040000 for a folder, whose `sha` reads it in turn. `sha` is a commit, whose root folder it reads, or a folder's.
     tree: (repo, sha, { host } = {}) => rest(`repos/${repo}/git/trees/${encodeURIComponent(sha)}`, { host }),
-    // PUBLIC, PRIVATE, or INTERNAL.
-    visibility: (repo) => json(['repo', 'view', repo, '--json', 'visibility']).visibility,
+    // PUBLIC, PRIVATE, or INTERNAL, read on `host` when given, else on gh's own default.
+    visibility: (repo, { host } = {}) => json(['repo', 'view', host ? `${host}/${repo}` : repo, '--json', 'visibility']).visibility,
     // The login gh is signed in as.
     viewer: ({ host } = {}) => rest('user', { host })?.login,
     // The token gh signs in to `host` with, from its own login wherever gh keeps it, the system keyring included, or

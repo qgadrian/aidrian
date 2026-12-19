@@ -1932,7 +1932,7 @@ shows, such as a waiver's reason, has `<!--` and `-->` escaped, so no text can c
   [merge guard](hooks.md#merge-guard) takes one for a merge that names its head while every open finding stays low.
 - **Substitutes.** `substitutes` lists what stood in for the Human under [full autonomy](config.md#full-autonomy),
   each `{ kind, head, flows }` with the fields its kind adds, and bound to one head: `kind` is lowercase letters,
-  digits, and dashes, and `flows` names flows by ids the review config accepts. Two floors write one in this release:
+  digits, and dashes, and `flows` names flows by ids the review config accepts. Three floors write one in this release:
   `aidrian pr file-findings` appends the round cap's, `{ kind: "round-cap-filed", head, issue, url, findings, comment,
   by, session, at }`: the follow-up issue as `<owner>/<name>#<n>`, the ids of the findings it files, and the id of the
   pull request comment that names the stand-in ([The round cap floor](config.md#the-round-cap-floor)).
@@ -1941,6 +1941,8 @@ shows, such as a waiver's reason, has `<!--` and `-->` escaped, so no text can c
   `residuals` maps each finding id to the sha256 of its text, `record` and `brief` are sha256 hashes of the record's
   part and of the judge's brief, `verdict` is the judge's final report and `verdict_sha256` its hash as the judge's stop
   row records it, and `judge` is the judge's agent id ([The residual floor](config.md#the-residual-floor)).
+  With `--security` it appends one of the same fields with the kind `security-filed`, for the security findings it names
+  ([The security floor](config.md#the-security-floor)). A head may hold one of each.
   On every repository, the posted copy leaves out `verdict`, `verdict_sha256`, `judge`, and `session`. Except on a
   private repository read from inside the team, it keeps only `kind`, `head`, `flows`, `issue`, `url`, `findings`,
   `comment`, `follow_up`, `residuals`, `record`, `brief`, and `at`, each in its shape, and leaves out `by`
@@ -1953,14 +1955,15 @@ shows, such as a waiver's reason, has `<!--` and `-->` escaped, so no text can c
 - **Residual briefs.** `residualBriefs` lists each judge's brief `aidrian pr file-residuals --brief` reserved, `{ head,
   brief, base, decisions, folder, session, at, printed }`: the brief's sha256, the base commit and the digest of its
   decision records the judge reads, the folder they were copied to, the session that reserved it, and when it was printed.
-  A head takes one brief, ever. Every posted copy keeps only `head` and `at` of each, and the command prints no brief
+  A head takes one brief, ever, of each kind: an entry of the security floor names its `kind`, `security-filed`, and one
+  with none is the residuals'. Every posted copy keeps only `kind`, `head`, and `at` of each, and the command prints no brief
   before the pull request shows its own, so no other machine issues a second one for the head: one that reads the copy
   takes its `residualBriefs` even when its own record is the newer. An entry with no `printed` is a brief nobody saw, as
   after a post that failed, and only its own session may run `--brief` again. Two limits: a comment edit has no
   compare-and-swap, so two machines that reserve within the same seconds may both see their own, and a review step
   another machine started before the post may post its older copy over it.
 - **Residual verdicts.** `residualVerdicts` lists what the judge of a head answered, `{ head, judge, report, refused,
-  session, at }`: its agent id, the sha256 of its final report, and, only when it accepted not every residual, why. The
+  session, at }`, with the `kind` a brief has: its agent id, the sha256 of its final report, and, only when it accepted not every residual, why. The
   second run writes it before it acts on the answer, so a refusal is final for the head whatever the dispatch log later
   holds, and no other judge's report stands there. It stays on this machine: no posted copy holds it.
 

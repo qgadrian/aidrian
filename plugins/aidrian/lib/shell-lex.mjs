@@ -32,6 +32,8 @@ const indexOrLimit = (index, limit) => (index === -1 || index >= limit ? limit :
 // not end the substitution early and leave the rest of the message to read as commands.
 function closingParen(command, open, limit) {
   let depth = 0;
+  // The depth a `((` opened at, 0 outside one: in arithmetic, as in `$((1 << 2))`, `<<` shifts and opens no heredoc.
+  let arithmetic = 0;
   const heredocs = [];
   for (let j = open; j < limit; j += 1) {
     const ch = command[j];
@@ -46,7 +48,7 @@ function closingParen(command, open, limit) {
     else if (ch === '#' && /[\s;&|(]/u.test(command[j - 1])) j = indexOrLimit(command.indexOf('\n', j), limit) - 1;
     else if (ch === '\n' && heredocs.length > 0) j = heredocBodiesEnd(command, j, heredocs.splice(0), limit);
     else if (ch === '<' && command[j + 1] === '<' && command[j + 2] === '<') j += 2; // a here-string; its word lexes as usual
-    else if (ch === '<' && command[j + 1] === '<') {
+    else if (ch === '<' && command[j + 1] === '<' && arithmetic === 0) {
       // The delimiter is the next word, read as the lexer reads it; its body starts after the next newline.
       let k = j + 2;
       if (command[k] === '-') k += 1;
@@ -57,8 +59,14 @@ function closingParen(command, open, limit) {
       }
       if (delimiter) heredocs.push(delimiter);
       j = k - 1;
-    } else if (ch === '(') depth += 1;
-    else if (ch === ')' && (depth -= 1) === 0) return j;
+    } else if (ch === '(') {
+      depth += 1;
+      if (arithmetic === 0 && command[j + 1] === '(') arithmetic = depth;
+    } else if (ch === ')') {
+      depth -= 1;
+      if (depth === 0) return j;
+      if (depth < arithmetic) arithmetic = 0;
+    }
   }
   return limit;
 }
@@ -559,10 +567,12 @@ export function readInvocation(segment, depth = 0) {
       index += 1;
     }
   };
+  // `((rm += 1))` is arithmetic, where `rm` is a variable; `((rm x); y)` is a subshell in another, whose command ends in one `)`.
+  const closesTwice = usable.length > 0 && sourceOf(usable.at(-1))?.endsWith('))') === true;
+  const isArithmetic = (token) => closesTwice && token !== undefined && sourceOf(token)?.startsWith('((') === true;
   if (usable.length > 0) retext(usable.length - 1, withoutUnmatchedClose(usable.at(-1).text));
   for (;;) {
-    // `((rm += 1))` is arithmetic, where `rm` is a variable.
-    if (sourceOf(usable[index] ?? {})?.startsWith('((')) aliased = false;
+    if (isArithmetic(usable[index])) aliased = false;
     if (index < usable.length) retext(index, usable[index].text.replace(/^\(+/u, ''));
     const text = usable[index]?.text;
     if (text === '!') negated = true;
@@ -616,6 +626,7 @@ export function readInvocation(segment, depth = 0) {
       // `coproc NAME { … }`: the name goes, and so does the brace or parenthesis that opens the command.
       if (usable[index + 1]?.text === '{' || usable[index + 1]?.text.startsWith('(')) index += 1;
       if (usable[index]?.text === '{') index += 1;
+      if (isArithmetic(usable[index])) aliased = false;
       if (index < usable.length) retext(index, usable[index].text.replace(/^\(+/u, ''));
       continue;
     }

@@ -128,6 +128,7 @@ test('a double-quoted string ends after the substitution it holds, not at a quot
   assert.deepEqual(texts('a "$(b "it\'s")"; c'), [['a', '$(b "it\'s")'], ['c']]);
   assert.deepEqual(texts('a "$(b $\'it\\\'s\')"; c').map(([word]) => word), ['a', 'c'], 'an escaped quote in $\'…\'');
   for (const word of ["\\$'C:\\'", "$$'C:\\'"]) assert.deepEqual(texts(`a "$(b ${word})"; c`).at(-1), ['c'], `plain quotes: ${word}`);
+  for (const word of ['$((1 << 2\n))', '$(b $((1 << 2\n)))', '$(b $((1)) <<E\n)"\nE\n)']) assert.deepEqual(texts(`a "${word}"; c`).at(-1), ['c'], word);
   assert.deepEqual(lexSubstitutions('a "$(b "$(c)")" $(d)'), ['b "$(c)"', 'd']);
   assert.deepEqual(commandLines('a "$(b "$(c)")"'), ['a "$(b "$(c)")"', 'b "$(c)"', 'c']);
   assert.deepEqual(sourceOf(lexCommand('a "$(b "c")"d')[0][1]), '"$(b "c")"d');

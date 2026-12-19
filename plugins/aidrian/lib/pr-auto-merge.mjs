@@ -149,6 +149,7 @@ import { baseMovedProblem, botProblem, KNOWN_CHANGES, mergeQueueProblem, readHum
 import { closingContextOf, closingTextsProblems, forgeClosingProblems, markOnce } from './closing-words.mjs';
 import { driverHold } from './run-driver.mjs';
 import { readUnattendedMark } from './unattended-mark.mjs';
+import { holdersOf } from './review/holds.mjs';
 import { bodyAccepts, heldWaivers, raisedOf } from './review/settled.mjs';
 import { owed } from './review/state.mjs';
 import { capCauses, waiverKind } from './review/waiver.mjs';
@@ -743,15 +744,20 @@ export function reviewProblem(state, head, unreviewed = {}, { accepts = null, co
 // Why each finding the review step accepted waits for the Human (findings.mjs stepAcceptedHeld): one above low the
 // disposition table accepted on its reviewer's own axes, as for a finding above low still open at the round cap, and a
 // late low marked security, which the late-round rule lets the review pass on, never the merge.
-// `covered` as reviewProblem's.
+// `covered` as reviewProblem's. Each names the pass that holds the finding and what ends the hold (releaseOf).
 export function* stepProblems(state, covered = null) {
   for (const each of stepAcceptedHeld(state, { covered })) {
     const id = [each.ruled_id, each.id].find(isFindingId);
     const finding = id ? `finding ${id}` : 'a finding with no id';
     yield each.accepted_by === LATE_ACCEPTED
-      ? `the late-round rule accepted ${finding}, a low finding marked security, as a residual, so the merge waits for the Human`
-      : `the disposition table accepted ${finding} as a residual on its reviewer's axes, above low severity, so the merge waits for the Human`;
+      ? `the late-round rule accepted ${finding}, a low finding marked security, as a residual, so the merge waits for the Human${releaseOf(state, id)}`
+      : `the disposition table accepted ${finding} as a residual on its reviewer's axes, above low severity, so the merge waits for the Human${releaseOf(state, id)}`;
   }
+}
+// The pass that holds finding `id`, and how a session releases one already fixed (review/holds.mjs releaseHolds).
+function releaseOf(state, id) {
+  const pass = id ? holdersOf(state, id)[0] : null;
+  return pass ? `, or, once a later head fixes it and its review finished, for \`aidrian pr attest\` over ${pass}, the pass that holds it, listing ${id} as fixed by its id` : '';
 }
 
 const NO_RECORD = 'this machine holds no review record for it: run `aidrian pr review`';
@@ -802,7 +808,7 @@ export function bodyProblem(state, head, accepts = null, covered = null) {
 // Each of those findings, the ones that wait for the Human first.
 function* bodyProblems(state, head, accepts, covered = null) {
   const name = (finding) => (isFindingId(finding.id) ? `finding ${finding.id}` : 'a finding with no id');
-  for (const accepted of bodyAccepted(state).filter((finding) => heldForHuman(finding) && !isSecured(covered, finding))) yield `a residual line of the body accepted ${name(accepted)}, a fix_now finding of ${accepted.severity} severity${flagged(accepted.security) ? ' marked security' : ''}, so the merge waits for the Human`;
+  for (const accepted of bodyAccepted(state).filter((finding) => heldForHuman(finding) && !isSecured(covered, finding))) yield `a residual line of the body accepted ${name(accepted)}, a fix_now finding of ${accepted.severity} severity${flagged(accepted.security) ? ' marked security' : ''}, so the merge waits for the Human${releaseOf(state, accepted.id)}`;
   const low = bodyAccepted(state).filter((finding) => !heldForHuman(finding));
   const raised = low.length ? raisedOf(state) : [];
   for (const each of low) {

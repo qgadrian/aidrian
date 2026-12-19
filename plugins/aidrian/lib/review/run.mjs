@@ -335,6 +335,8 @@ export function lateResiduals(passes, resultFor) {
     const result = resultFor(pass);
     return ['list', 'ruled', 'carried'].flatMap((key) => (Array.isArray(result?.[key]) ? result[key] : []))
       .filter(residualRow)
+      // A hold an attest kept beside a listing of the same finding that blocks is one to fix, no residual.
+      .filter(({ attested, id }) => !(attested && result.list?.some((each) => each.id === id && blocks(each))))
       // A ruling names the finding it repeats, so its row and that finding's are one.
       .map(({ id, ruled_id: named, title, file, line, severity, already_ruled: ruled, settled_severity: cap }) => ({ pass: pass.id, ...([named, id].some(isFindingId) ? { id: [named, id].find(isFindingId) } : {}), title: ruled ?? title, file, line, severity: cap ?? severity }));
   }).filter((row) => {

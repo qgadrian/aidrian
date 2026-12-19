@@ -350,8 +350,8 @@ export function twinClosure(findings, seed) {
   return out;
 }
 
-const GROUPS = ['list', 'ruled', 'carried'];
-const listOf = (value) => (Array.isArray(value) ? value : []);
+export const GROUPS = ['list', 'ruled', 'carried'];
+export const listOf = (value) => (Array.isArray(value) ? value : []);
 
 // Every finding a record holds, as the objects themselves: each pass's `list`, `ruled`, and `carried`, each round's
 // `findings`, then each entry of the finding index (`index`), closed entries included, so the twin match reads them too.
@@ -363,11 +363,12 @@ export function recordedFindings(state) {
   return [...passes, ...rounds, ...index].filter(isObject);
 }
 
-// Every finding a pass's `list` holds as accepted by a residual line of the body (BODY_ACCEPTED), ids or not. Only the
-// pass lists count: the step sets and clears the mark there on each step (settled.mjs acceptByBody), while a round's copy,
-// or the index entry of a finding a later result left out, keeps the mark it had.
+// Every finding a pass's `list` holds as accepted by a residual line of the body (BODY_ACCEPTED), ids or not, and each
+// one above low an attest kept in `carried` (recordResult). Only the passes count: the step sets and clears the mark in
+// their lists on each step (settled.mjs acceptByBody), while a round's copy, or the index entry of a finding a later
+// result left out, keeps the mark it had.
 export function bodyAccepted(state) {
-  return Object.values(isObject(state?.passes) ? state.passes : {}).filter(isObject).flatMap((result) => listOf(result.list))
+  return Object.values(isObject(state?.passes) ? state.passes : {}).filter(isObject).flatMap((result) => [...listOf(result.list), ...listOf(result.carried)])
     .filter((finding) => isObject(finding) && finding.state === 'accepted' && finding.accepted_by === BODY_ACCEPTED);
 }
 
@@ -387,24 +388,30 @@ export const heldForHuman = (finding) => severityOf(finding.severity) !== 'low' 
 // reader passes it only once they stood: a Set that holds the id of a table acceptance the residual stand-in covers, and
 // the securedKey of any finding the security stand-in does. A late low's plain id covers nothing.
 export const securedKey = (id) => `security:${id}`;
-export const isSecured = (covered, finding) => covered instanceof Set && covered.has(securedKey([finding?.ruled_id, finding?.id].find(isFindingId)));
+export const isSecured = (covered, finding) => covered instanceof Set && covered.has(securedKey(heldId(finding)));
 // Whether `covered` holds any security finding.
 export const anySecured = (covered) => covered instanceof Set && [...covered].some((key) => key.startsWith(securedKey('')));
 export function stepAcceptedHeld(state, { covered = null } = {}) {
-  const seen = new Set();
-  const above = (word) => word !== undefined && word !== null && severityOf(word) !== 'low';
-  return Object.values(isObject(state?.passes) ? state.passes : {}).filter(isObject)
-    .flatMap((result) => GROUPS.flatMap((key) => listOf(result[key])))
-    .filter((finding) => isObject(finding) && finding.ended !== true && ((finding.accepted_by === TABLE_ACCEPTED && (above(finding.severity) || above(finding.settled_severity)))
-      || (finding.accepted_by === LATE_ACCEPTED && flagged(finding.security))))
-    .filter((finding) => !isSecured(covered, finding) && !(covered instanceof Set && finding.accepted_by === TABLE_ACCEPTED && covered.has([finding.ruled_id, finding.id].find(isFindingId))))
-    .filter((finding) => {
-      const key = [finding.ruled_id, finding.id].find(isFindingId) ?? placeKey({ title: finding.already_ruled ?? finding.title, file: finding.file });
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
+  return Object.values(isObject(state?.passes) ? state.passes : {}).flatMap(entriesOf).filter(stepHeld)
+    .filter((finding) => !isSecured(covered, finding) && !(covered instanceof Set && finding.accepted_by === TABLE_ACCEPTED && covered.has(heldId(finding))))
+    .filter(onceHeld());
 }
+
+export const entriesOf = (result) => GROUPS.flatMap((key) => listOf(result?.[key])).filter(isObject);
+// The findings the review a result records reported: its listings not fixed, and the repeats its reviewer returned.
+export const reportedIn = (result) => [...listOf(result?.list).filter((finding) => finding?.state !== 'fixed'), ...listOf(result?.ruled)].filter(isObject);
+const aboveLow = (word) => word !== undefined && word !== null && severityOf(word) !== 'low';
+const stepHeld = (finding) => finding.ended !== true
+  && ((finding.accepted_by === TABLE_ACCEPTED && (aboveLow(finding.severity) || aboveLow(finding.settled_severity)))
+    || (finding.accepted_by === LATE_ACCEPTED && flagged(finding.security)));
+// Whether a pass's entry holds the merge for the Human: the step accepted it (stepAcceptedHeld), or a residual line of
+// the body did (bodyAcceptedHeld).
+export const holdsMerge = (finding) => stepHeld(finding) || (finding.accepted_by === BODY_ACCEPTED && finding.state === 'accepted' && heldForHuman(finding));
+// The id of the finding a hold is for: the one it names, or its own. And a filter that passes each such finding once, by
+// that id, or by title and file where it has none.
+export const heldId = (finding) => [finding?.ruled_id, finding?.id].find(isFindingId);
+const heldKey = (finding) => heldId(finding) ?? placeKey({ title: finding.already_ruled ?? finding.title, file: finding.file });
+const onceHeld = (seen = new Set()) => (finding) => !seen.has(heldKey(finding)) && Boolean(seen.add(heldKey(finding)));
 
 // Stores the security mark on every finding `state` holds that is marked, critical or high, or a twin of one, in every
 // list that holds it and in the index (K1). The mark only widens. Every write of the record runs it (state.mjs
@@ -585,7 +592,8 @@ function closeOmitted(state, plan, { head, complete, range }) {
 //     takes the id of an entry `listed` holds with its title and file, then of a finding of the pass's prior result with
 //     its title and file whose id is neither closed nor listed to another pass, then, with `plan`, of an open entry listed
 //     to no pass whose pass left the plan, so the first pass to claim it keeps it. Each id once. Else it takes a new id
-//     when `mint` allows it, else is stored without one. An id or a mark a reviewer printed is never read.
+//     when `mint` allows it, else is stored without one. An id or a mark a reviewer printed is never read. A listing as
+//     fixed takes a returned id of `released`, the holds an attest ended (holds.mjs), too.
 //   - is a security finding (R5) when it is critical or high, its reviewer flagged it, `securityPass` says the head's
 //     plan requires the security reviewer and the pass is in its local or independent stage, for a finding the pass
 //     reports (its list or its rulings, never a carried ruling), or the finding or entry it takes its id from had the mark.
@@ -597,23 +605,46 @@ function closeOmitted(state, plan, { head, complete, range }) {
 //   - when it is a ruling, names the finding it repeats by `ruled_id`: a raised finding the record holds by that title
 //     and file (a pass's listing, then a round's entry, never another ruling), else the one its prior ruling named.
 //   - goes into the index under its id (A3): open, accepted, or closed as fixed with `closed_in` from `range(seen, to)`.
+// An attest, the one caller that gives `released`, keeps in `carried` every entry of the result it replaces that holds the
+// merge (holdsMerge), once a finding, unless its own result holds it too: leaving a finding out of an attest ends no hold.
+// `attested` marks each with the last head a result of this pass reported it on, or `true` where none is known, which a
+// release reads (holds.mjs). A step keeps the marked ones alone, and only those whose finding its own result neither
+// lists, nor returns as a repeat, nor holds: a copy it offered the reviewer takes no hold's place.
 // With `plan` and `complete` (the names of the stages whose every pass has a result for `head`), the open entries the
 // passes left out close as not reported again (closeOmitted). Then every twin of a marked finding takes the mark (tieTwins),
 // and a body acceptance that mark ends blocks again (holdUnacceptable).
 export function recordFindings(state, passId, result, options = {}) {
   indexHeld(state, options.range ?? null);
+  for (const [id, released] of options.released ?? []) {
+    const entry = state.index[id] = { ...(state.index[id] ?? { id }), released };
+    if (!isClosed(entry)) closeEntry(entry, 'fixed', result.head, options.range);
+  }
   const recorded = typeof passId === 'string' && isObject(result) ? recordResult(state, passId, result, options) : null;
   if (Array.isArray(options.plan) && options.complete instanceof Set) closeOmitted(state, options.plan, options);
   normalizeFindings(state);
   return recorded;
 }
 
-// The part of recordFindings that a read runs too, with no index entry written: every twin of a marked finding takes the
-// mark (tieTwins), and a body acceptance that mark ends blocks again (holdUnacceptable). A merged read (state.mjs
-// mergeRecords) runs this alone and gives no id its index entry: a later write does. An attest's, or a step's once a
-// stage of its plan completes, names the range that closes a fixed finding; any other write closes the entry with no
-// range, which only its display reads.
+// Ends each hold an attest released: its finding's index entry keeps `released`, the `at` of every result that held it
+// (holds.mjs), on this machine alone. A copy of the hold that comes back with a step's older read of the record goes, in
+// a result that step recorded since too, where it is only `carried`. A result the release did not read that reports the
+// finding voids the release. Another finding under the same id, by its mint mark, keeps its hold.
+function endReleased(state) {
+  const passes = Object.entries(isObject(state.passes) ? state.passes : {});
+  for (const entry of Object.values(indexOf(state)).filter((each) => isObject(each?.released))) {
+    const ended = (finding) => isObject(finding) && holdsMerge(finding) && heldId(finding) === entry.id && (finding.id !== entry.id || finding.mint === entry.mint);
+    if (passes.some(([pass, result]) => reportedIn(result).some(ended) && (result.at ?? null) !== entry.released[pass])) delete entry.released;
+    else for (const [, result] of passes) for (const key of GROUPS) if (Array.isArray(result?.[key])) result[key] = result[key].filter((finding) => !ended(finding));
+  }
+}
+
+// The part of recordFindings that a read runs too, with no index entry added: each released hold ends (endReleased),
+// every twin of a marked finding takes the mark (tieTwins), and a body acceptance that mark ends blocks again
+// (holdUnacceptable). A merged read (state.mjs mergeRecords) runs this alone and gives no id its index entry: a later
+// write does. An attest's, or a step's once a stage of its plan completes, names the range that closes a fixed finding;
+// any other write closes the entry with no range, which only its display reads.
 export function normalizeFindings(state) {
+  endReleased(state);
   tieTwins(state);
   holdUnacceptable(state);
   return state;
@@ -675,7 +706,7 @@ export function freshId(state, oldId) {
 // The random id of one recording of a result. The review step gives one to a result an older release recorded with none.
 export const recordingId = () => randomBytes(8).toString('hex');
 
-function recordResult(state, passId, result, { mint = false, securityPass = false, paths = null, kept: checked = false, listed = null, plan = null, stage = null, reviewer = null, range = null } = {}) {
+function recordResult(state, passId, result, { mint = false, securityPass = false, paths = null, kept: checked = false, listed = null, plan = null, stage = null, reviewer = null, range = null, released = null } = {}) {
   const index = indexOf(state);
   const before = isObject(state.passes?.[passId]) ? state.passes[passId] : null;
   const where = Array.isArray(plan) ? listing(state, plan) : null;
@@ -703,7 +734,8 @@ function recordResult(state, passId, result, { mint = false, securityPass = fals
     const ruling = Boolean(trimmed(finding.already_ruled));
     const unclaimed = (each) => !taken.has(each.id) && placeKey(each) === placeKey(finding);
     const asked = !kept && !ruling && returned !== undefined && returned !== null && returned !== '';
-    const named = asked && isFindingId(returned) && listedIds.has(returned) && open(returned) && !taken.has(returned) ? index[returned] : null;
+    const ends = finding.state === 'fixed' && released?.has(returned) && isMint(index[returned]?.mint);
+    const named = asked && isFindingId(returned) && (ends || (listedIds.has(returned) && open(returned))) && !taken.has(returned) ? index[returned] : null;
     const match = kept ?? named
       ?? (ruling ? null : shown.find(unclaimed))
       ?? prior.find((each) => unclaimed(each) && Boolean(trimmed(each.already_ruled)) === ruling)
@@ -737,8 +769,22 @@ function recordResult(state, passId, result, { mint = false, securityPass = fals
   for (const ruling of [...(groups.ruled ?? []), ...(groups.carried ?? [])]) {
     if (!trimmed(ruling.already_ruled)) continue;
     const key = placeKey({ title: ruling.already_ruled, file: ruling.file });
-    const target = raised.find((each) => placeKey(each) === key)?.id ?? ruledBefore.get(key);
+    // A hold an attest kept keeps the finding it named: a listing of that title the attest made never takes it over.
+    // A closed finding is named only when no other has that title and file: the one raised anew after it is what repeats.
+    // The one the record's rulings name comes before the rest, as a past ruling's own index entry can share the title.
+    const [first, ...later] = raised.filter((each) => placeKey(each) === key).map((each) => each.id);
+    const named = [first, ruledBefore.get(key), ...later].filter(Boolean);
+    const target = (ruling.attested ? ruledBefore.get(key) : null) ?? named.find((id) => !isClosed(index[id])) ?? named[0];
     if (target) ruling.ruled_id = target;
+  }
+  if (!checked) {
+    const held = released ? entriesOf(before) : entriesOf({ carried: before?.carried }).filter((finding) => finding.attested);
+    const named = released ? [] : [...listOf(groups.list), ...listOf(groups.ruled)];
+    const own = [...named, ...Object.values(groups).flat().filter(holdsMerge)].map(heldKey);
+    const reported = new Set(reportedIn(before).map(heldKey));
+    const holds = held.filter(holdsMerge).filter(onceHeld(new Set(own)))
+      .map((finding) => ({ ...finding, attested: (reported.has(heldKey(finding)) && before.head) || finding.attested || true }));
+    if (holds.length) recorded.carried = [...listOf(recorded.carried), ...holds];
   }
   // The new findings take the mark of a twin in the record as it stood before this write, the result it replaces and
   // the index included, so a marked finding that lives only in that result or in a closed entry still ties its repeat.
@@ -746,6 +792,9 @@ function recordResult(state, passId, result, { mint = false, securityPass = fals
   for (const finding of twinClosure([...recordedFindings(state), ...recordedNow], securitySeed)) if (recordedNow.has(finding)) finding.security = true;
   state.passes[passId] = recorded;
   const at = { pass: passId, stage: stage ?? stageOf(state, passId), reviewer: reviewer ?? reviewerOf(state, passId, result), head: result.head, range };
-  for (const group of GROUPS) for (const finding of listOf(groups[group])) if (isFindingId(finding.id)) enter(index, finding, group, at);
+  for (const group of GROUPS) for (const finding of listOf(groups[group])) {
+    // A hold an attest kept never takes the entry of a finding the same result lists: one that blocks reads open.
+    if (isFindingId(finding.id) && !(finding.attested && lists(recorded, finding.id))) enter(index, finding, group, at);
+  }
   return recorded;
 }

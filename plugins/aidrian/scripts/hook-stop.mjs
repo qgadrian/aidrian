@@ -142,7 +142,7 @@ function checkReason(input, transcript, config, host) {
   const checks = [
     [ANNOUNCE_LEAD, () => announcedWork(input, transcript, { ai: names.ai ?? host.ai, human: names.human, questionTool: host.nativeToolName(QUESTION_TOOL) })],
     [REVIEW_LOOP_LEAD, () => reviewLoopOwed(input, turn(), { reviewLoop, human: names.human })],
-    [MERGE_HAND_BACK_LEAD, () => mergeHandBack(input, transcript, turn(), { human: names.human })],
+    [MERGE_HAND_BACK_LEAD, () => mergeHandBack(input, transcript, turn(), { human: names.human, unread })],
     [HAND_BACK_LEAD, () => handBack(input, transcript, { human: names.human }) ?? (unread() ? inboxOwed(input, transcript, { human: names.human }) : null)],
   ];
   for (const [mark, check] of checks) {

@@ -302,6 +302,12 @@ test('mergeHandBack counts the item in any reply of the turn after the refusal, 
   assert.ok(merge('The scout finished; nothing changes.', [refused(), reply('Done. #401 is ready.')]), 'no reply carried it');
   assert.ok(merge('Done.', [reply(ITEM), refused()]), 'a reply before the refusal');
   assert.ok(merge('Done.', [refused(), reply(ITEM), { kind: 'gate', pr: 401, path: 'AGENTS.md' }]), 'a later refusal on another path');
+  // In a session no Human reads, an earlier reply hands nothing over: only the final message does, and one send-back asks.
+  const unread = (message, actions) => mergeHandBack({ last_assistant_message: message }, null, actions, { human: HUMAN, unread: () => true });
+  const asked = unread('The scout finished.', [refused(), reply(ITEM)]);
+  assert.ok(asked?.startsWith(MERGE_HAND_BACK_LEAD));
+  assert.equal(unread(ITEM, [refused()]), null);
+  assert.equal(unread('The scout finished.', [refused(), reply(ITEM), { kind: 'sent-back', text: `Stop hook feedback:\n${asked}` }]), null, 'asked once');
 });
 
 test('a label that opens with an emoji is read, by the hand-back check and the merge hand-back check', () => {

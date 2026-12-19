@@ -12,6 +12,8 @@ const skills = {
   'adr-writer': new URL('../skills/adr-writer/SKILL.md', import.meta.url),
   lesson: new URL('../skills/lesson/SKILL.md', import.meta.url),
   'harness-health': new URL('../skills/harness-health/SKILL.md', import.meta.url),
+  'session-handoff': new URL('../skills/session-handoff/SKILL.md', import.meta.url),
+  'session-continue': new URL('../skills/session-continue/SKILL.md', import.meta.url),
 };
 
 async function install(context) {

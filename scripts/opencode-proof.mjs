@@ -19,10 +19,13 @@ if ([knowledge, startContext, unknown, guards].filter(Boolean).length > 1) throw
 const bridge = new URL('../plugins/aidrian/opencode/bridge.mjs', import.meta.url);
 const reference = fileURLToPath(new URL('../skills/knowledge/references/code-style.md', bridge));
 const template = fileURLToPath(new URL('../skills/adr-writer/references/template.md', bridge));
+const brief = fileURLToPath(new URL('../skills/session-handoff/references/brief-template.md', bridge));
+const reread = fileURLToPath(new URL('../skills/session-handoff/references/brief-reread.md', bridge));
 const json = (file) => JSON.parse(readFileSync(file, 'utf8'));
 
 const calls = knowledge ? [['skill', { id: 'knowledge' }], ['read', { path: reference }],
-  ['skill', { id: 'adr-writer' }], ['read', { path: template }], ['skill', { id: 'lesson' }], ['skill', { id: 'harness-health' }]] :
+  ['skill', { id: 'adr-writer' }], ['read', { path: template }], ['skill', { id: 'lesson' }], ['skill', { id: 'harness-health' }],
+  ['skill', { id: 'session-handoff' }], ['read', { path: brief }], ['read', { path: reread }], ['skill', { id: 'session-continue' }]] :
   commands.map((command) => ['shell', { command }]);
 if (unknown) calls.push(['execute', { code: 'return 42' }]);
 const head = 'a'.repeat(40);
@@ -57,10 +60,12 @@ export function checkout(dir) {
 function skillOffered(body, results) {
   if (results.length === 1) return results[0].includes(reference);
   if (results.length === 3) return results[2].includes(template);
+  if (results.length === 7) return results[6].includes(brief) && results[6].includes(reread);
   if (results.length) return true;
   const prompt = JSON.stringify(body);
   return ["Load the project's rules from its .aidrian/ knowledge", 'Write or supersede an architecture decision record',
-    'Capture a session lesson into the local inbox', 'Read-only harness health check'].every((text) => prompt.includes(text));
+    'Capture a session lesson into the local inbox', 'Read-only harness health check',
+    'Write a handoff brief so a fresh session', 'Resume work in a fresh session from a session-handoff brief'].every((text) => prompt.includes(text));
 }
 
 function reply(body, response, observations) {
@@ -196,7 +201,11 @@ export async function run(stop) {
       assert.match(observations[0][3], /# NNNN\. <The decision/u);
       assert.match(observations[0][4], /# lesson/u);
       assert.match(observations[0][5], /# harness-health/u);
-      console.log('OpenCode advertised and loaded four skills and read both references.');
+      assert.match(observations[0][6], /# session-handoff/u);
+      assert.match(observations[0][7], /# Brief template/u);
+      assert.match(observations[0][8], /# Reread the brief/u);
+      assert.match(observations[0][9], /# session-continue/u);
+      console.log('OpenCode advertised and loaded six skills and read four references.');
       return;
     }
     const trace = lines('trace');

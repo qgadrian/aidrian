@@ -171,8 +171,11 @@ foreground judge's `stop` row comes ahead of its `dispatch` row. It writes one r
 - the prompt's first line is the mark of a residual or security judge, for one pull request and full head;
 - the review record on this machine holds that head's brief of that kind, reserved and printed by this same session, with
   the prompt's own sha256;
-- the log, with no row it cannot read, holds no `judge_brief` and no `dispatch` row with that mark, and dropped no row
-  in a rotation since the reservation.
+- the log, with no row it cannot read, holds no `judge_brief` and no `dispatch` row with that mark;
+- no one took the mark before: right before it appends, the hook creates `judged/<sha256 of the mark>` in the
+  [state folder](project-folder.md#local-state), which that session can never write, and which no rotation or sweep
+  removes. A command that writes the row itself creates the same file. An append that then fails leaves it there, so that
+  head's judge is spent.
 
 Otherwise it writes none, the dispatch goes on, and the log proves no judge, so the Human decides. Verified by `node --test`
 on fixtures, not in a live run.

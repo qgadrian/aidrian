@@ -9,8 +9,11 @@
 //     kind, the repository, the pull request, and the head are parsed from it and must spell the same mark again;
 //   - this machine's review record holds, as that head's last brief of the kind, one this session reserved and printed,
 //     whose hash is the prompt's;
-//   - the dispatch log, read whole, holds no `judge_brief` and no `dispatch` row with the mark, and dropped no row since
-//     the reservation. So a head gets one row, and a second dispatch none.
+//   - the dispatch log, read whole, holds no `judge_brief` and no `dispatch` row with the mark;
+//   - last, this call takes the mark in the judged store (judged-store.mjs). The session can write the review record, so
+//     it could replay a brief whose rows rotated away; it cannot write that store. So a head gets one row, and a second
+//     dispatch none. An append that then fails leaves the mark taken: the head's one judge is spent, and its findings
+//     wait for the Human.
 // Anything else writes no row, and judgeEvidence then proves no judge. It never refuses the dispatch.
 
 import { createHash } from 'node:crypto';
@@ -19,6 +22,7 @@ import { appendEvent, readLog, stamp } from '../dispatch-log.mjs';
 import { briefMark } from '../dispatch-rows.mjs';
 import { repoName } from '../review-gate.mjs';
 import { readUnattendedMark } from '../unattended-mark.mjs';
+import { takeJudged } from './judged-store.mjs';
 import { briefFor, judgeMark, STAND_INS } from './residual-filed.mjs';
 import { readLocalState } from './state.mjs';
 
@@ -44,12 +48,10 @@ export function writeJudgeRow(input, project, config, { now = Date.now } = {}) {
   const hash = createHash('sha256').update(call.prompt).digest('hex');
   const brief = briefFor(readLocalState(project, named.pr, named.repo), named.head, named.kind);
   if (brief?.session !== session || brief.brief !== hash || brief.printed === undefined) return false;
-  const reserved = Date.parse(brief.at);
   const log = readLog(project, config);
-  if (log.torn || log.skipped || Number.isNaN(reserved)) return false;
-  const spent = (row) => (['judge_brief', 'dispatch'].includes(row?.event) && row.brief_mark === mark)
-    || (row?.event === 'rotate' && row.dropped !== false && !(Date.parse(row.ts) < reserved));
-  if (log.rows.some(spent)) return false;
+  if (log.torn || log.skipped) return false;
+  if (log.rows.some((row) => ['judge_brief', 'dispatch'].includes(row?.event) && row.brief_mark === mark)) return false;
+  if (!takeJudged(project, config, mark)) return false;
   appendEvent(project, config, { event: 'judge_brief', ts: stamp(now()), session_id: session, brief_mark: mark, prompt_sha256: hash });
   return true;
 }

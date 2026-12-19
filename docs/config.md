@@ -758,7 +758,8 @@ when `review.record` posts the record there.
 A verdict is the session's word, not proof: a session with a shell can record one and merge under both switches.
 The review record and the verdict live in a folder a project run's confined session can write. The dispatch log does not:
 its sandbox [never grants that file](providers/claude-code.md#project-start), and only the plugin's hooks, outside the
-sandbox, write it there. A session with no such sandbox can write all three.
+sandbox, write it there. The same holds for the `judged` folder, whose files keep a head to one stand-in judge there.
+A session with no such sandbox can write them all.
 Only the team switch and the review bot's pass of the head, both read from GitHub, are out of a session's reach.
 For proof, protect the default and base branches with a required review from a second account,
 as [Sign-off by the Human](review.md#sign-off-by-the-human) says.
@@ -1009,6 +1010,8 @@ a fresh `product-manager` judge accepts each of them. Two runs of `aidrian pr fi
    brief's first line is its mark.
    A [project run](#project-run)'s confined issue session may not write that log, so there the command leaves the row out,
    and the hook before the judge's dispatch writes it, once a head, after checking the prompt against the reservation.
+   "Once" rests on a file in the state folder's `judged/`, made by whichever of the two writes the row and never removed.
+   That file counts from the release that added it on: a head judged before, whose rows the log has since dropped, has none.
    Before it reserves anything, it refuses a brief that could never be filed: a copy that does not hold each decision
    record byte for byte, as on a disk that keeps one file for two names that differ in case alone, a dispatch log with a
    row it cannot read, or a mark that log cannot keep.

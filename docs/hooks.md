@@ -1794,7 +1794,7 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   (Claude Code's `~/.claude/projects`), whatever the session's places, since one is the proof that a Human typed into a
   session ([The background route](handoff.md#the-background-route));
   the review and attest records in `reviews`, by a write or a delete; any other path in `dispatch`, and the dispatch log
-  beside it, `<state>/dispatch-log.jsonl`; the persona audits' triage record, `<state>/audits/triage.json`, its lock,
+  and the judged store beside it, `<state>/dispatch-log.jsonl` and `<state>/judged`; the persona audits' triage record, `<state>/audits/triage.json`, its lock,
   and a temporary copy of either, by a write, a delete, a removal of a folder above them, or a hard link to the record,
   in every layout, a state folder inside the session's own checkout or a limited mark's included, and for a project
   run's issue session the whole `audits` folder; the host files every host's adapter protects (`protectedPaths`), in the

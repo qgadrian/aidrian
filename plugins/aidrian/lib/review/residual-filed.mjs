@@ -12,7 +12,8 @@
 // still holds and whichever machine asks. An entry with no `printed` is a reservation whose brief nobody saw, as after a
 // post that failed, so the session that made it, and no other, may run `--brief` again (briefTaken). The sandbox of a
 // project run's issue session never lets it write that log, so there the hook before the judge's dispatch, which runs
-// outside the sandbox, writes the row in the command's place (judge-row.mjs).
+// outside the sandbox, writes the row in the command's place (judge-row.mjs). Whichever writes it first takes the judge's
+// one-time mark (judged-store.mjs), which that hook writes no second row past.
 // `aidrian pr file-residuals <PR> --issue <REF> --judge <AGENT_ID> --verdict-file <PATH> [--head <SHA>] [--repo <OWNER/NAME>]`
 // is its one writer. Both are refused to subagents (rules/findings-filed.mjs). It records the judge's answer in
 // `residualVerdicts`, { head, judge, report, refused?, session, at }, before it acts on it, so a refusal is final for the
@@ -91,6 +92,7 @@ import { readUnattendedMark } from '../unattended-mark.mjs';
 import { cappedOn, followUp, issueRef, readCurrent } from './delegation.mjs';
 import { bodyAccepted, flagged, heldForHuman, isFindingId, LATE_ACCEPTED, noHigher, securedKey, severityOf, stepAcceptedHeld } from './findings.mjs';
 import { boundedReads } from './in-force.mjs';
+import { takeJudged } from './judged-store.mjs';
 import { baseMovedProblem } from './merge-trust.mjs';
 import { BOT_WAIT, boundedSolo, ceilingProblem, commentProblem, copiesOf, fileableAtCap, isSecurityFinding, readMerge, standInProblem, SUBSTITUTE_LABEL, substitutedRow, trailAccepts } from './round-cap-filed.mjs';
 import { citationOf, fixedIssue, headProblem, issueAsk, issueProblem, refusedIssue, securityFlowProblem } from './security-filed.mjs';
@@ -815,8 +817,13 @@ export async function runFileResiduals(args, project, config, deps = {}) {
       const problem = reservationProblem({ entry, kind, built: summaryComment(comments)?.body ?? null, pr, read: () => forge.conversationComments(repo, pr), publish: await publisher(`${kind.name} judge's brief issued`) });
       if (problem) throw refuse(`the head's one brief could not be reserved in the pull request's review record (${problem}), so no brief was printed: this session may run --brief again`);
     }
-    // A confined issue session leaves the row to the hook (judge-row.mjs); anywhere else a failed append still throws.
-    if (confinedRun(readUnattendedMark(session)) === null) appendEvent(project, config, { event: 'judge_brief', ts: at(), session_id: session, brief_mark: mark, prompt_sha256: hash });
+    // A confined issue session leaves the row to the hook (judge-row.mjs). Anywhere else the command takes the judge's
+    // one-time mark, so no session of a run has the head judged again, then appends, and a failure of either throws. A
+    // mark taken already refuses nothing here: this session may be running its own unprinted brief again (briefTaken).
+    if (confinedRun(readUnattendedMark(session)) === null) {
+      takeJudged(project, config, mark);
+      appendEvent(project, config, { event: 'judge_brief', ts: at(), session_id: session, brief_mark: mark, prompt_sha256: hash });
+    }
     save(() => {
       briefFor(state, current, kind).printed = at();
     }, 'the brief');

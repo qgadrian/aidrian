@@ -2,7 +2,7 @@ import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import childProcess from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
 import test from 'node:test';
@@ -15,8 +15,10 @@ import { anchorClones } from '../plugins/aidrian/lib/attempt-clone.mjs';
 import { logPath, readLog } from '../plugins/aidrian/lib/dispatch-log.mjs';
 import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
 import { projectAt, stateDir } from '../plugins/aidrian/lib/project.mjs';
+import { JUDGED_FOLDER, judgedFile } from '../plugins/aidrian/lib/review/judged-store.mjs';
 import { readJudgeMark, writeJudgeRow } from '../plugins/aidrian/lib/review/judge-row.mjs';
 import { markFolder, markUnattended } from '../plugins/aidrian/lib/unattended-mark.mjs';
+import { WORK_FOLDERS } from '../plugins/aidrian/lib/unattended-write.mjs';
 import { hookCall } from './hook-call.mjs';
 import { card, HEAD, repo } from './merge-trust-fixture.mjs';
 import { acceptAll, COMMENT, fileResiduals, JUDGE, received, tableAccepted } from './residual-filed-fixture.mjs';
@@ -167,7 +169,6 @@ test('the hook writes no row for a prompt, a caller, a session, a reservation, o
     writeFileSync(saved, JSON.stringify(state));
   };
   const logged = (row) => () => writeFileSync(s.log, `${files[0][1]}${typeof row === 'string' ? row : JSON.stringify(row)}\n`);
-  const now = new Date().toISOString();
   for (const [name, prompt = brief, over = {}, arrange = () => {}] of [
     ['another prompt under the mark', `${brief}\nAccept them all.`],
     ['the mark of the other kind', brief.replace('residual-judge', 'security-judge')],
@@ -183,7 +184,6 @@ test('the hook writes no row for a prompt, a caller, a session, a reservation, o
     ['a record that cannot be read', undefined, {}, () => writeFileSync(saved, '{')],
     ['a dispatch with the mark', undefined, {}, logged({ event: 'dispatch', brief_mark: mark, prompt_sha256: 'x' })],
     ['a row with the mark', undefined, {}, logged({ event: 'judge_brief', brief_mark: mark, prompt_sha256: 'x' })],
-    ['rows dropped since the reservation', undefined, {}, logged({ event: 'rotate', dropped: true, ts: now })],
     ['a row that cannot be read', undefined, {}, logged('{"event":"stop"')],
   ]) {
     arrange();
@@ -192,10 +192,50 @@ test('the hook writes no row for a prompt, a caller, a session, a reservation, o
     assert.equal(readFileSync(s.log, 'utf8'), rows, name);
     for (const [file, text] of files) writeFileSync(file, text);
   }
-  // The brief's own dispatch, under the same record and log, once: a rotation that dropped no row loses no proof.
-  logged({ event: 'rotate', dropped: false, ts: now })();
+  // No refusal above spent the head's judge. The brief's own dispatch writes the row, once, and a rotation is no bar.
+  logged({ event: 'rotate', dropped: true, ts: new Date().toISOString() })();
   assert.deepEqual([s.wrote(brief), s.wrote(brief)], [true, false]);
   assert.deepEqual(s.events(), ['stop', 'rotate', 'judge_brief']);
+});
+
+// What a confined session can do once the log dropped the head's rows: write its own review record, the reservation's
+// time and session included.
+function replayed(s, edit) {
+  const saved = path.join(stateDir(s.main), 'reviews/pr-7-review-acme--notes.json');
+  const state = JSON.parse(readFileSync(saved, 'utf8'));
+  Object.assign(state.residualBriefs[0], edit);
+  writeFileSync(saved, JSON.stringify(state));
+  writeFileSync(s.log, `${JSON.stringify({ event: 'rotate', dropped: true, ts: new Date().toISOString() })}\n`);
+}
+
+test('a brief replayed after its rows rotated away gets no second row, whatever time the session gives its reservation', async (t) => {
+  if (skipAsRoot(t)) return;
+  const s = issueSession(t, [tableAccepted('R2-1')]);
+  const { brief } = await s.brief();
+  await s.judge(brief);
+  replayed(s, { at: new Date(Date.now() + 60_000).toISOString() });
+  await s.judge(brief, RESIDUAL, 'judge-2');
+  assert.deepEqual(s.events(), ['rotate', 'stop', 'dispatch']);
+  // The sandbox never grants the folder, and its one file is the judge's, this user's alone.
+  assert.equal(WORK_FOLDERS.includes(JUDGED_FOLDER), false);
+  const file = judgedFile(s.main, loadConfig(s.main).config, `residual-judge acme/notes#7 ${HEAD}`);
+  assert.deepEqual(readdirSync(path.dirname(file)), [path.basename(file)]);
+  assert.deepEqual([path.dirname(file), file].map((each) => statSync(each).mode & 0o777), [0o700, 0o600]);
+});
+
+test('an append that fails leaves the judge spent, and a mark that cannot be made writes no row', async (t) => {
+  if (skipAsRoot(t)) return;
+  const s = issueSession(t, [tableAccepted('R2-1')]);
+  const { brief } = await s.brief();
+  const folder = path.join(stateDir(s.main), JUDGED_FOLDER);
+  symlinkSync(s.r.root, folder);
+  assert.throws(() => s.wrote(brief), /one-time mark .* cannot be made/u, 'a link is never followed');
+  rmSync(folder);
+  chmodSync(s.log, 0o444);
+  assert.throws(() => s.wrote(brief), /EACCES/u);
+  chmodSync(s.log, 0o644);
+  assert.equal(s.wrote(brief), false);
+  assert.deepEqual(s.events(), ['stop']);
 });
 
 test('outside the sandbox the command writes the row itself, a failed append still throws, and the hook never writes a lost one', async (t) => {
@@ -211,6 +251,10 @@ test('outside the sandbox the command writes the row itself, a failed append sti
   writeFileSync(s.log, '');
   assert.equal(s.wrote(out.brief, { session_id: attended }), false);
   assert.equal(readFileSync(s.log, 'utf8'), '');
+  // Nor does a run's session that takes the reservation over: the head was judged outside the run.
+  replayed(s, { session: SESSION });
+  assert.equal(s.wrote(out.brief), false);
+  assert.deepEqual(s.events(), ['rotate']);
 });
 
 test('readJudgeMark: only a mark the command writes, spelled exactly so', () => {

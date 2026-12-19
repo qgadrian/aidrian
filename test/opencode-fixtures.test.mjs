@@ -14,11 +14,22 @@ import test from 'node:test';
 import opencode from '../plugins/aidrian/lib/hosts/opencode.mjs';
 import { normalizeHookInput } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { check, REASON } from '../plugins/aidrian/lib/rules/git-hook-bypass.mjs';
-import { checkParents, verify } from '../scripts/opencode-proof.mjs';
+import { checkParents, macAcl, verify } from '../scripts/opencode-proof.mjs';
 import { checkGuards } from '../scripts/opencode-evidence.mjs';
 import { refusedKind } from '../plugins/aidrian/lib/review/publish.mjs';
 
 const DIR = path.join(import.meta.dirname, 'fixtures/hosts/opencode');
+
+test('the macOS probe detects ACL entries even when extended attributes hide the plus sign', () => {
+  const inspect = (marker, entries = '') => macAcl('/parent', (command, args) => {
+    assert.equal(command, '/bin/ls');
+    assert.deepEqual(args, ['-lde', '/parent']);
+    return `drwx------${marker} 2 root wheel 64 Dec 19 10:00 /parent\n${entries}`;
+  }, 'darwin');
+  assert.equal(inspect(' '), false);
+  assert.equal(inspect('@'), false);
+  for (const marker of ['+', '@']) assert.equal(inspect(marker, ' 0: group:staff allow add_file\n'), true);
+});
 
 test('the probe refuses inherited configuration and writable or untrusted ancestors before launch', () => {
   const safe = { isDirectory: () => true, uid: 0, mode: 0o755 };

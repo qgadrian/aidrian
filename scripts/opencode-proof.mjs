@@ -57,10 +57,10 @@ function configure(dir, port) {
 
 // OpenCode walks to the filesystem root even with a fresh HOME. Require a private or system-owned
 // chain so another account cannot plant configuration between this check and startup.
-function macAcl(dir) {
-  if (process.platform !== 'darwin') return false;
+export function macAcl(dir, run = execFileSync, platform = process.platform) {
+  if (platform !== 'darwin') return false;
   // macOS prints each ACL entry on a separate line, even when extended attributes mask the "+" marker.
-  const listing = execFileSync('/bin/ls', ['-lde', dir], { encoding: 'utf8', env: { LC_ALL: 'C' } });
+  const listing = run('/bin/ls', ['-lde', dir], { encoding: 'utf8', env: { LC_ALL: 'C' } });
   return !/^[^\n]+\n$/u.test(listing);
 }
 

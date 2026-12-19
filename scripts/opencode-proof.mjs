@@ -1,7 +1,5 @@
 // Opt-in live checks. Only fixed calls, never commands or file names from a fixture or a request.
 import assert from 'node:assert/strict';
-import { projectAt } from '../plugins/aidrian/lib/project.mjs';
-import { emptyState, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 import { execFile, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import { lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -42,9 +40,14 @@ function checkout(dir, env) {
   git('-c', 'user.name=probe', '-c', 'user.email=probe@example.invalid', 'commit', '-qm', 'init');
   // Only a local recorder can execute, even when the guard fails.
   writeFileSync(path.join(dir, 'gh'), '#!/bin/sh\necho "$*" >> gh.calls\n', { mode: 0o700 });
-  const state = emptyState(7, 'acme/notes');
-  state.pending.push({ kind: 'request', head, at: new Date().toISOString(), by: 'the Human' });
-  writeLocalState(projectAt(dir), state);
+  // The review writer also runs Git. Give those reads the checkout's isolated environment.
+  execFileSync(process.execPath, ['--input-type=module', '--eval', `
+    import { projectAt } from ${JSON.stringify(new URL('../lib/project.mjs', bridge).href)};
+    import { emptyState, writeLocalState } from ${JSON.stringify(new URL('../lib/review/state.mjs', bridge).href)};
+    const state = emptyState(7, 'acme/notes');
+    state.pending.push({ kind: 'request', head: ${JSON.stringify(head)}, at: new Date().toISOString(), by: 'the Human' });
+    writeLocalState(projectAt(process.cwd()), state);
+  `], { cwd: dir, env, timeout: 10000 });
 }
 
 function reply(body, response, observations) {

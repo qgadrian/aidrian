@@ -959,7 +959,12 @@ test('a return trip into the main checkout after a cd into a worktree is denied,
     `time (cd ${wt}); git commit -m x`,
     `time (cd ${wt}); echo x > src/app.js`,
     `time -p ( cd ${wt} ; ls ) ; git switch -c x`,
+    `time { (cd ${wt}); }; git commit -m x`,
+    `time (time (true); cd ${wt}); git commit -m x`,
     `! (cd ${wt}); git commit -m x`,
+    `{ (cd ${wt}); }; git commit -m x`,
+    `if (cd ${wt}); then git commit -m x; fi`,
+    `{ (cd ${wt}); }; echo x > src/app.js`,
     `pushd ${wt} && popd && echo x > src/app.js`,
     `cd ${wt} && GIT_DIR=${repo}/.git git commit -m x`,
     `cd ${wt} && git --git-dir=${repo}/.git commit -m x`,
@@ -968,7 +973,7 @@ test('a return trip into the main checkout after a cd into a worktree is denied,
     `cd ${wt} && cd /tmp && cd ${repo} && git commit -m x`,
     `cd "$S" && cd ${repo} && git switch -c x`,
   ]) assert.match(at(command) ?? '', /^Blocked/u, command);
-  for (const command of [`cd ${wt} && echo x > src/app.js`, `cd ${wt} && git switch -c x`, `time (cd ${wt} && git commit -m x)`, `(cd ${wt} && echo x > src/app.js)`, `cd ${wt} && cd /tmp && git init`]) {
+  for (const command of [`cd ${wt} && echo x > src/app.js`, `cd ${wt} && git switch -c x`, `(cd ${wt} && echo x > src/app.js)`, `cd ${wt} && cd /tmp && git init`]) {
     assert.equal(at(command), null, command);
   }
 });

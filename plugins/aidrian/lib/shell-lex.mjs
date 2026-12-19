@@ -705,17 +705,6 @@ export function readInvocation(segment, depth = 0) {
       }
     }
     if (reset) environment.push(reset);
-    // `time` takes a whole pipeline: `time (rm x)`, `time { rm x; }`, `time ! rm x`.
-    while (wrapper === 'time' && index < usable.length) {
-      if (isArithmetic(usable[index])) aliased = false;
-      const { text } = usable[index];
-      if (text === '!') negated = true;
-      else if (text !== '{' && !/^\(+$/u.test(text)) {
-        retext(index, text.replace(/^\(+/u, ''));
-        break;
-      }
-      index += 1;
-    }
     // timeout's duration comes before the command; take it by position, since strtod accepts too many spellings.
     if (wrapper === 'timeout' && index < usable.length) index += 1;
     if (wrapper === 'flock' && index < usable.length) {

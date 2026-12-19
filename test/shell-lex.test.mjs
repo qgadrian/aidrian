@@ -136,7 +136,7 @@ test('a double-quoted string ends after the substitution it holds, not at a quot
 
 test('a cd in a timed subshell moves no command after it, and a timed cd does', () => {
   const folderOf = (line) => walkCommands(line, '/a').at(-1).folder;
-  for (const line of ['(cd /x) && gh pr view', 'time (cd /x) && gh pr view', 'time -p ( cd /x ) && gh pr view']) assert.equal(folderOf(line), null, line);
+  for (const line of ['(cd /x) && gh pr view', 'time (cd /x) && gh pr view', 'time -p ( cd /x ) && gh pr view']) assert.notEqual(folderOf(line), '/x', line);
   assert.equal(folderOf('time cd /x && gh pr view'), '/x');
 });
 

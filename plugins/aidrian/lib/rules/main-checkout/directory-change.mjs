@@ -87,14 +87,12 @@ export function shellAt(from) {
   return mains.size ? { at: from, seen: from, mains, untrusted: null } : null;
 }
 
-// How many subshells the segment `segment` opens at its start and closes, by the lexer's unquoted parentheses (`paren`,
-// `closes`): `(cd x` opens one, and `ls)` closes one; a case arm's pattern, the first of a segment's several words,
-// closes none. A
-// directory change inside a subshell moves nothing after it, so the readers keep the shell where it was before it.
+// How many subshells the segment `segment` opens, at its start or after a word such as `time`, `!`, or `{`, and closes,
+// by the lexer's unquoted parentheses (`paren`, `closes`): `(cd x` opens one, and `ls)` closes one; a case arm's
+// pattern, the first of a segment's several words, closes none, and the `()` of `f () {` opens none. A directory change
+// inside a subshell moves nothing after it, so the readers keep the shell where it was before it.
 export function subshells(segment) {
-  // The lexer reads past `time` and `!`, so `time (cd x)` opens one too.
-  const first = segment.find((token) => !/^(?:time|-p|--|!)$/u.test(token.text));
-  const opens = first?.paren && !first.operator ? /^\(*/u.exec(first.text)[0].length : 0;
+  const opens = segment.filter((token) => token.paren && !token.operator && token.text !== '()').reduce((sum, token) => sum + /^\(*/u.exec(token.text)[0].length, 0);
   const closes = segment.filter((token, at) => token.closes && (at > 0 || segment.length === 1)).reduce((sum, token) => sum + /\)*$/u.exec(token.text)[0].length, 0);
   return { opens, closes };
 }

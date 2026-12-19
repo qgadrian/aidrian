@@ -383,3 +383,6 @@ Read in Codex's source at `rust-v0.166.0` on 2026-11-18, and again at `rust-v0.1
 - No hook writes a `dispatch` row with the agent id of a subagent Codex spawns, so the adapter declares no
   `capabilities.judgeDispatch`: under the [unattended waiver](../config.md#unattended-waiver), no judge's verdict stands
   for `aidrian pr auto-merge` on Codex, and the review step's `waiver` and `aidrian pr waive --gate` both say so.
+- The [interactive alias rule](../hooks.md#bash-rules) never blocks here: the adapter declares no `capabilities.shellAliases`.
+  Codex loads a shell snapshot too, but in `codex-rs/core/src/tools/runtimes/mod.rs` at `rust-v0.179.0` the user's alias
+  does not reach the shell that runs the command. Read from source, not confirmed live.

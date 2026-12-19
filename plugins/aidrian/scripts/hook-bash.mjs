@@ -12,6 +12,7 @@ import * as findingsFiled from '../lib/rules/findings-filed.mjs';
 import * as dependencyLink from '../lib/rules/dependency-link.mjs';
 import * as gitAmend from '../lib/rules/git-amend.mjs';
 import * as gitHookBypass from '../lib/rules/git-hook-bypass.mjs';
+import * as interactiveAlias from '../lib/rules/interactive-alias.mjs';
 import * as mergeReview from '../lib/rules/github/merge-review.mjs';
 import * as prBody from '../lib/rules/github/pr-body.mjs';
 import * as publicText from '../lib/rules/github/public-text.mjs';
@@ -48,7 +49,8 @@ import * as shellInitInstall from '../lib/rules/shell-init-install.mjs';
 // read; review-delegate, for an `aidrian pr delegate` call, git for this checkout's remotes, then it reads the transcript
 // and this machine's review record; and main-checkout, git, which runs last. ready-hold runs after merge-review, so a command that marks a
 // pull request ready and merges it leaves the merge guard its own 3 s: the guard refuses a merge it cannot read, and the
-// hold lets the command run when its time is gone. A command none of them matched starts nothing beyond findProject.
+// hold lets the command run when its time is gone. interactive-alias starts none, and reads one host file, the shell
+// snapshot, only for a command it matched. A command none of them matched starts nothing beyond findProject.
 // Each rule's name keys its rows and its lesson.
 const RULES = [
   ['git-hook-bypass', gitHookBypass],
@@ -57,6 +59,7 @@ const RULES = [
   ['shell-init-install', shellInitInstall],
   ['grep-exit-chain', grepExitChain],
   ['dependency-link', dependencyLink],
+  ['interactive-alias', interactiveAlias],
   ['attribution', attribution],
   // Before the pull request body rule, whose title deny quotes the title: a private word gets this rule's deny first.
   ['public-text', publicText],

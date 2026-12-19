@@ -122,6 +122,39 @@ test('a substitution ends at its own `)`, not at one in quotes, a comment, or a 
   assert.deepEqual(lexSubstitutions("x=$(cat <<'EOF'\nnever closed"), ["cat <<'EOF'\nnever closed"]);
 });
 
+test('a double-quoted string ends after the substitution it holds, not at a quote inside it', () => {
+  assert.deepEqual(texts('a "$(b "c; d")" e; f'), [['a', '$(b "c; d")', 'e'], ['f']]);
+  assert.deepEqual(texts('a "x `b "c; d"` y" e; f'), [['a', 'x `b "c; d"` y', 'e'], ['f']]);
+  assert.deepEqual(texts('a "$(b "it\'s")"; c'), [['a', '$(b "it\'s")'], ['c']]);
+  assert.deepEqual(texts('a "$(b $\'it\\\'s\')"; c').map(([word]) => word), ['a', 'c'], 'an escaped quote in $\'…\'');
+  for (const word of ["\\$'C:\\'", "$$'C:\\'"]) assert.deepEqual(texts(`a "$(b ${word})"; c`).at(-1), ['c'], `plain quotes: ${word}`);
+  for (const word of ['$((1 << 2\n))', '$(b $((1 << 2\n)))', '$(b $((1)) <<E\n)"\nE\n)']) assert.deepEqual(texts(`a "${word}"; c`).at(-1), ['c'], word);
+  assert.deepEqual(lexSubstitutions('a "$(b "$(c)")" $(d)'), ['b "$(c)"', 'd']);
+  assert.deepEqual(commandLines('a "$(b "$(c)")"'), ['a "$(b "$(c)")"', 'b "$(c)"', 'c']);
+  assert.deepEqual(sourceOf(lexCommand('a "$(b "c")"d')[0][1]), '"$(b "c")"d');
+});
+
+test('a cd in a timed subshell moves no command after it, and a timed cd does', () => {
+  const folderOf = (line) => walkCommands(line, '/a').at(-1).folder;
+  for (const line of ['(cd /x) && gh pr view', 'time (cd /x) && gh pr view', 'time -p ( cd /x ) && gh pr view']) assert.notEqual(folderOf(line), '/x', line);
+  assert.equal(folderOf('time cd /x && gh pr view'), '/x');
+});
+
+test('nested parentheses that prove no arithmetic are read in bounded work', () => {
+  const { user } = process.cpuUsage();
+  lexCommand(`a "${'$(( '.repeat(60)}x${') )'.repeat(60)}"; b`);
+  lexCommand(`a ${'$(( '.repeat(60)}x`);
+  assert.ok(process.cpuUsage().user - user < 1e6, 'under a second of processor time');
+});
+
+test('a backtick body ends at its own backtick, and the shell drops its backslashes before a nested one opens', () => {
+  for (const word of ['"`b \\`c\\` `"', '`b \\`c\\` `', '"$(e `b \\`c\\` `)"']) {
+    const command = `a ${word}; d`;
+    assert.equal(lexCommand(command).at(-1)[0].text, 'd', command);
+    assert.ok(commandLines(command).includes('c'), command);
+  }
+});
+
 test('commandLines lists the line, then every substitution that runs, nested ones included', () => {
   assert.deepEqual(commandLines('a $(b `c`) "$(d)" <(e)'), ['a $(b `c`) "$(d)" <(e)', 'b `c`', 'c', 'd', 'e']);
   assert.deepEqual(commandLines("a '$(b)' # $(c)"), ["a '$(b)' # $(c)"]);
@@ -202,6 +235,25 @@ test('readInvocation reads the command inside a subshell, a brace group, if, and
   assert.equal(readInvocation(lexCommand('if ! grep -q x f; then y; fi')[0]).negated, true);
   assert.equal(programOf('! (git commit --amend)'), 'git', 'a `!` before a subshell');
   assert.equal(programOf('echo done'), 'echo', 'a reserved word after the command is an argument');
+});
+
+test('readInvocation names the word the shell looks up as an alias, where it looks one up', () => {
+  const aliasWords = (line) => lexCommand(line).map((segment) => readInvocation(segment).aliasWord);
+  const looked = [
+    'rm x', '(rm x)', 'coproc rm x', 'coproc JOB { rm x', '( rm x )', '{ rm x', '! rm x', 'if rm x', 'then rm x', 'do rm x', 'FOO=1 rm x', 'A=1 B="$c" rm x', '(FOO=1 rm x)',
+    'time rm x', 'time -p rm x', 'nocorrect rm x', '! time rm x', 'a) rm x', 'a ) rm x', 'case $v in a) rm x', 'f() { rm x', 'f () { rm x', 'function f { rm x',
+    'rm "$f"', 'rm >log x', 'A="(" rm x',
+  ];
+  for (const line of looked) assert.deepEqual(aliasWords(line), ['rm'], line);
+  const skipped = [
+    "'rm' x", '"rm" x', '\\rm x', 'r\\m x', 'r""m x', '(\\rm x)', '("rm" x)', '$RM x', '$(which rm) x', 'command rm x', 'env rm x', 'env FOO=1 rm x', "env -S 'rm x'",
+    'sudo rm x', 'doas rm x', 'exec rm x', 'builtin command rm x', 'noglob rm x', '- rm x', 'rtk rm x', 'rtk proxy rm x', 'nice rm x', 'nohup rm x', 'timeout 5 rm x',
+    'for rm in a b', 'do for rm in a b', 'stdbuf -oL rm x', 'setsid rm x', 'caffeinate rm x', 'flock /l rm x', "flock /l -c 'rm x'", '((rm += 1))', '((rm = 1))', '\\time rm x', "'nocorrect' rm x", 'time command rm x', 'tools=(cp rm mv)', 'FOO=1', '',
+  ];
+  for (const line of skipped) assert.ok(aliasWords(line).every((word) => word === null), line);
+  assert.deepEqual(aliasWords('/bin/rm x; echo rm; xargs rm'), ['/bin/rm', 'echo', 'xargs'], 'the word as written, whatever it runs');
+  assert.equal(readInvocation([{ text: 'rm', dynamic: false }]).aliasWord, null, 'a token with no known source');
+  assert.equal(programOf('for f in rm b'), 'f', 'the name stays the program, so no list item is one');
 });
 
 test('env -S carries a command line, and its later words are that command`s arguments', () => {

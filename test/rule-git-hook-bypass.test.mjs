@@ -17,6 +17,36 @@ test('denies --no-verify on every subcommand that runs a hook, and -n on commit,
   deny('git commit -nm "fix: thing"');
 });
 
+test('a double-quoted substitution ends at its own quote: its text is no command, and the command after it is read', () => {
+  allow('git commit -m "$(cat <<\'EOF\'\nfix: say "no" to it\n\nnever `git commit --no-verify`\nEOF\n)"');
+  deny('git commit -m "$(printf "it\'s")"; git commit --no-verify -m y');
+  deny('git commit -m "$(printf $\'it\\\'s\')"; git commit --no-verify -m y');
+  deny('echo "$(printf %s \\$\'C:\\\')"; git commit --no-verify -m y');
+  deny('echo "$((1 << 2\n))"; git commit --no-verify -m y');
+  deny('echo "$(( $(cat >/dev/null <<EOF\n"\nEOF\n echo 1) + 1 ))"; git commit --no-verify -m y');
+  deny('echo "$((cat <<EOF\n"\nEOF\n); true)"; git commit --no-verify -m y');
+  deny('echo "$((1 << 2\n))"; git commit --no-verify -m y\ncat <<EOF\n2\nEOF');
+  deny('echo "$(printf %s "${value:-"it\'s"}")"; git commit --no-verify -m y');
+  deny('echo "$(cat <<\'END HERE\'\nhello\nEND HERE\n)"; git commit --no-verify -m y');
+  deny('echo "$(cat <<END\\ HERE\nhello\nEND HERE\n)"; git commit --no-verify -m y');
+  deny('echo "$(cat <<$\'EOF\'\nit\'s\nEOF\n)"; git commit --no-verify -m y');
+  deny('echo "$(cat <<\'\'\nit\'s\n\n)"; git commit --no-verify -m y');
+  deny('cat <<\'END HERE\'\nhello\nEND HERE\ngit commit --no-verify -m y');
+  deny('echo "$(printf %s ${value%$\'it\\\'s\'})"; git commit --no-verify -m y');
+  deny('echo "$$("; git commit --no-verify -m y');
+  deny('echo "${v:-$$(}"; git commit --no-verify -m y');
+  deny('echo "$(printf %s $((1 << 2\n)))"; git commit --no-verify -m y');
+  deny('echo "$(git commit --no-verify -m y)"');
+});
+
+test('an escaped backtick opens a nested body and closes none: that body and the command after it are read', () => {
+  for (const word of ['"`echo \\`echo hi\\` `"', '`echo \\`echo hi\\` `', '"$(echo `echo \\`echo hi\\` `)"']) {
+    deny(`echo ${word}; git commit --no-verify -m y`);
+    allow(`echo ${word}; git commit -m y`);
+  }
+  deny('echo "`echo \\`git commit --no-verify -m y\\``"');
+});
+
 test('denies the prefixes git takes for --no-verify, and allows other --no- options', () => {
   deny('git commit --no-veri -m "fix: thing"');
   deny('git commit -a --no-verif -m "fix: thing"');

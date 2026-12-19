@@ -17,6 +17,7 @@ import { continuedIn, transcriptFile, transcriptRoot } from './claude-code-conti
 import { transcriptLimit } from './claude-code-limit.mjs';
 import { resumeRefusal } from './claude-code-resume.mjs';
 import { accessProblem, cloneProblem, confineDomains, confineReads, forgetEnvFiles, limitContinueProblem, localBindingRisk, loopbackReach, nestedProtected, PLACEHOLDERS, PROTECTED_PATHS, sessionEnvFile, sessionNote, writeEnvFile } from './claude-code-sandbox.mjs';
+import { shellAliases } from './claude-code-shell.mjs';
 import { FOREGROUND, findTask, readTask } from './claude-code-tasks.mjs';
 import { trustProblem } from './claude-code-trust.mjs';
 import { responseObjects } from './response.mjs';
@@ -481,6 +482,9 @@ export default {
     waitCall: { seconds: FOREGROUND.wait, toolTimeout: FOREGROUND.toolTimeout },
     // The output of a background shell of the session a command runs in, and whether it ended, for `aidrian wait`.
     taskOutput: { taskTypes: ['shell'], find: findTask, read: readTask },
+    // The aliases of `names` in the shell its Bash tool runs commands in, from the newest file of `shell-snapshots/` in its
+    // config folder, which that shell sources before each command (hosts/claude-code-shell.mjs). Checked on 2.1.353.
+    shellAliases: ({ env, names }) => shellAliases({ env, names }),
     // Every MCP call reaches its hooks with no step by a person.
     trackerGuard: { verified: 'live', evidence: 'The PostToolUse payload of a real get_workspace call on Claude Code 2.1.318', unguardedRoutes: [] },
     // Whether auto mode would let a session push to the remote, from the user settings (lib/hosts/claude-code-push.mjs).

@@ -234,6 +234,20 @@ as they read Bash on every version.
   `Bash` deny covers it; a `Bash(<prefix>)` pattern never matches it.
 - A block names the tool the agent called, `Monitor`, not `Bash`.
 
+## Shell aliases
+
+The Bash tool's shell has the user's aliases. Claude Code writes the functions, options, and aliases of the user's shell to a
+file in `shell-snapshots/` of its config folder (`CLAUDE_CONFIG_DIR`, or `.claude` in the home folder), which the tool's shell loads.
+The adapter's `shellAliases` (`lib/hosts/claude-code-shell.mjs`) reads it for the [interactive alias rule](../hooks.md#bash-rules).
+Checked on 2.1.353, on macOS with zsh:
+
+- The folder holds files named `snapshot-zsh-<ms>-<id>.sh` and `snapshot-zsh-<id>.sh`, so a name does not order them.
+  No environment variable names the session's own file, so the adapter reads the newest by modified time. With several sessions open,
+  that one may be another session's, so an alias added or removed between their starts can be read wrong.
+- An alias is a line such as `alias -- rm='rm -i'`. The adapter reads a value of up to 1,000 characters in one pair of
+  single quotes or with no quotes, and leaves out any other.
+- With no snapshot, one over 8 MiB, or one it cannot read, the aliases are not known, and the rule lets the command run.
+
 ## PowerShell commands
 
 The PowerShell tool runs its `command` in PowerShell. It is on by default on Windows (with Git Bash installed, only for claude.ai and Console accounts unless `CLAUDE_CODE_USE_POWERSHELL_TOOL=1`), and opt-in on

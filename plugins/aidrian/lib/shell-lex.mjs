@@ -21,7 +21,8 @@ export const SUBSTITUTION_DEPTH_LIMIT = 6;
 const SOURCES = new WeakMap();
 
 // The source of a word token as the command line writes it, quotes and backslashes included, such as `"$x"` for the
-// token whose text is `$x`; null for an operator, or a token the lexer did not make, such as a copy.
+// token whose text is `$x`; null for an operator, or a token the lexer did not make, such as a copy. The copy readInvocation
+// makes of a word without a subshell's parentheses keeps the whole source of the original.
 export const sourceOf = (token) => SOURCES.get(token) ?? null;
 
 const indexOrLimit = (index, limit) => (index === -1 || index >= limit ? limit : index);
@@ -29,44 +30,121 @@ const indexOrLimit = (index, limit) => (index === -1 || index >= limit ? limit :
 // Index of the `)` closing the `(` at `open`, or `limit` when none does before it. A `)` does not count inside quotes,
 // after a backslash, in a comment, or in a heredoc body, so the `a)` of a commit message in `$(cat <<'EOF' … EOF)` does
 // not end the substitution early and leave the rest of the message to read as commands.
-function closingParen(command, open, limit) {
+// `arithmetic` says the text is read as arithmetic, where `<<` shifts and opens no heredoc. As in bash, a `((` is
+// arithmetic when its match closes as `))`, and else a subshell that opens another.
+function scanParen(command, open, limit, arithmetic) {
   let depth = 0;
   const heredocs = [];
   for (let j = open; j < limit; j += 1) {
     const ch = command[j];
-    if (ch === '\\') j += 1;
-    else if (ch === "'" || ch === '`') j = indexOrLimit(command.indexOf(ch, j + 1), limit);
+    const past = closingExpansion(command, j, limit, false);
+    if (past !== null) j = past;
+    else if (ch === "'") j = indexOrLimit(command.indexOf(ch, j + 1), limit);
     else if (ch === '"') j = closingDoubleQuote(command, j, limit);
-    else if (ch === '#' && /[\s;&|(]/u.test(command[j - 1])) j = indexOrLimit(command.indexOf('\n', j), limit) - 1;
+    else if (!arithmetic && ch === '#' && /[\s;&|(]/u.test(command[j - 1])) j = indexOrLimit(command.indexOf('\n', j), limit) - 1;
     else if (ch === '\n' && heredocs.length > 0) j = heredocBodiesEnd(command, j, heredocs.splice(0), limit);
+    else if (arithmetic && ch === '<' && command[j + 1] === '<') j += 1;
     else if (ch === '<' && command[j + 1] === '<' && command[j + 2] === '<') j += 2; // a here-string; its word lexes as usual
     else if (ch === '<' && command[j + 1] === '<') {
       // The delimiter is the next word, read as the lexer reads it; its body starts after the next newline.
-      let k = j + 2;
-      if (command[k] === '-') k += 1;
-      while (command[k] === ' ' || command[k] === '\t') k += 1;
-      let delimiter = '';
-      for (; k < limit && !/[\s;|&<>()]/u.test(command[k]); k += 1) {
-        if (command[k] !== "'" && command[k] !== '"' && command[k] !== '\\') delimiter += command[k];
-      }
-      if (delimiter) heredocs.push(delimiter);
-      j = k - 1;
-    } else if (ch === '(') depth += 1;
-    else if (ch === ')' && (depth -= 1) === 0) return j;
+      const { delimiter, quoted, end } = readDelimiter(command, j + 2, limit);
+      if (delimiter || quoted) heredocs.push(delimiter);
+      j = end - 1;
+    } else if (ch === '(') {
+      const inner = !arithmetic && command[j + 1] === '(' ? closingParen(command, j + 1, limit, true) : limit;
+      if (inner + 1 < limit && command[inner + 1] === ')') {
+        j = inner + 1;
+        if (depth === 0) return j;
+      } else depth += 1;
+    } else if (ch === ')' && (depth -= 1) === 0) return j;
   }
   return limit;
 }
 
+// scanParen, each answer kept for the command read last: a `((` that proves no arithmetic is read twice, and nested ones
+// would double the work at each level.
+let parens = { command: null, ends: new Map() };
+function closingParen(command, open, limit, arithmetic = false) {
+  if (parens.command !== command) parens = { command, ends: new Map() };
+  const { ends } = parens;
+  const key = `${open} ${limit} ${arithmetic}`;
+  if (!ends.has(key)) ends.set(key, scanParen(command, open, limit, arithmetic));
+  return ends.get(key);
+}
+
+// The delimiter word of a heredoc whose `<<` ends at `from`, as { delimiter, quoted, end }: its text without its quotes,
+// which may hold a space (`<<'END HERE'`), whether any of it is quoted, and the index after it.
+function readDelimiter(command, from, limit) {
+  let at = command[from] === '-' ? from + 1 : from;
+  while (command[at] === ' ' || command[at] === '\t') at += 1;
+  let delimiter = '';
+  let quoted = false;
+  for (; at < limit && !/[\s;|&<>()]/u.test(command[at]); at += 1) {
+    // The `$` of `$'EOF'` and `$"EOF"` only opens the quote.
+    if (command[at] === '$' && /['"]/u.test(command[at + 1] ?? '')) at += 1;
+    const ch = command[at];
+    if (ch === "'" || ch === '"') {
+      const close = indexOrLimit(command.indexOf(ch, at + 1), limit);
+      delimiter += command.slice(at + 1, close);
+      at = close;
+    } else if (ch === '\\') delimiter += command[at += 1] ?? '';
+    else delimiter += ch;
+    quoted ||= ch === "'" || ch === '"' || ch === '\\';
+  }
+  return { delimiter, quoted, end: Math.min(at, limit) };
+}
+
+// Index of the `}` closing the `${` whose `{` is at `open`, or `limit`. Its word holds quotes of its own, as in
+// `"${v:-"it's"}"`; in double quotes (`quoted`) a single quote there is a character.
+function closingBrace(command, open, limit, quoted) {
+  for (let k = open + 1; k < limit; k += 1) {
+    const ch = command[k];
+    const past = closingExpansion(command, k, limit, quoted);
+    if (past !== null) k = past;
+    else if (ch === '}') return k;
+    else if (ch === '"') k = closingDoubleQuote(command, k, limit);
+    else if (ch === "'" && !quoted) k = indexOrLimit(command.indexOf(ch, k + 1), limit);
+  }
+  return limit;
+}
+
+// Index of the backtick closing the one at `open`, or `limit`: one after a backslash opens or closes a nested body.
+function closingBacktick(command, open, limit) {
+  for (let k = open + 1; k < limit; k += 1) {
+    if (command[k] === '\\') k += 1;
+    else if (command[k] === '`') return k;
+  }
+  return limit;
+}
+
+// A backtick body as the shell runs it: it drops the backslash before `$`, a backtick, and `\` first, so a nested body opens.
+const backtickBody = (body) => body.replace(/\\([$`\\])/gu, '$1');
+
 // Index of the `"` closing the one at `open`, or `limit`. A substitution inside it holds its own quotes.
 function closingDoubleQuote(command, open, limit) {
   for (let k = open + 1; k < limit; k += 1) {
-    const ch = command[k];
-    if (ch === '\\') k += 1;
-    else if (ch === '"') return k;
-    else if (ch === '`') k = indexOrLimit(command.indexOf('`', k + 1), limit);
-    else if (ch === '$' && command[k + 1] === '(') k = closingParen(command, k + 1, limit);
+    const past = closingExpansion(command, k, limit, true);
+    if (past !== null) k = past;
+    else if (command[k] === '"') return k;
   }
   return limit;
+}
+
+// The index of the last character of the escape or expansion that starts at `at`, `limit` when it never ends, or null
+// when none starts there. `$$` is the process id, so what follows it opens nothing. `quoted` says the text is in double
+// quotes, where `$'` opens no string; elsewhere a backslash escapes in `$'it\'s'`, unlike in plain single quotes.
+function closingExpansion(command, at, limit, quoted) {
+  if (command[at] === '\\') return at + 1;
+  if (command[at] === '`') return closingBacktick(command, at, limit);
+  if (command[at] !== '$') return null;
+  const next = command[at + 1];
+  if (next === '$') return at + 1;
+  if (next === '(') return closingParen(command, at + 1, limit);
+  if (next === '{') return closingBrace(command, at + 1, limit, quoted);
+  if (next !== "'" || quoted) return null;
+  let k = at + 2;
+  while (k < limit && command[k] !== "'") k += command[k] === '\\' ? 2 : 1;
+  return Math.min(k, limit);
 }
 
 // Index of the newline that ends the last delimiter line of the heredoc bodies starting after `newline`, or `limit`
@@ -94,9 +172,9 @@ function collectSubstitutions(command, from, to, limit, into) {
     if (command[k] === '\\') {
       k += 1;
     } else if (command[k] === '`') {
-      const end = command.indexOf('`', k + 1);
-      if (end === -1 || end >= limit) return;
-      into.push(command.slice(k + 1, end));
+      const end = closingBacktick(command, k, limit);
+      if (end >= limit) return;
+      into.push(backtickBody(command.slice(k + 1, end)));
       k = end;
     } else if (command[k] === '$' && command[k + 1] === '(') {
       const end = closingParen(command, k + 1, limit);
@@ -213,9 +291,11 @@ function lexSegments(command) {
     if (ch === "'" || ch === '"') {
       // Nothing escapes inside single quotes; inside double quotes `\"` does not close the string. There a backslash
       // escapes only `$`, a backtick, `"`, `\`, and a newline; before any other character, as in grep's `\|`, it stays.
+      // A substitution inside double quotes holds its own quotes, which do not close the string.
+      const closing = ch === '"' ? closingDoubleQuote(command, i, command.length) : indexOrLimit(command.indexOf(ch, i + 1), command.length);
       let j = i + 1;
       let body = '';
-      while (j < command.length && command[j] !== ch) {
+      while (j < closing) {
         if (ch === '"' && command[j] === '\\' && j + 1 < command.length) {
           const next = command[j + 1];
           if (next !== '\n') body += '$`"\\'.includes(next) ? next : `\\${next}`;
@@ -231,9 +311,9 @@ function lexSegments(command) {
       quoted.add(token);
       if (ch === '"' && /[$`]/u.test(body)) {
         token.dynamic = true;
-        collectSubstitutions(command, i + 1, j, command.length, substitutions);
+        collectSubstitutions(command, i + 1, closing, command.length, substitutions);
       }
-      i = j >= command.length ? command.length : j;
+      i = closing;
       continue;
     }
 
@@ -246,9 +326,9 @@ function lexSegments(command) {
       token.substituted = true;
       if (ch === '`') {
         shape(token, '_');
-        const closing = command.indexOf('`', i + 1);
-        if (closing !== -1) substitutions.push(command.slice(i + 1, closing));
-        i = closing === -1 ? command.length : closing;
+        const closing = closingBacktick(command, i, command.length);
+        if (closing < command.length) substitutions.push(backtickBody(command.slice(i + 1, closing)));
+        i = closing;
         continue;
       }
       const j = closingParen(command, i + 1, command.length);
@@ -322,18 +402,9 @@ function lexSegments(command) {
       }
       if (operator === '<<') {
         // A heredoc: the delimiter is the next word, and any quote in it stops the body from expanding.
-        let j = i + 1;
-        if (command[j] === '-') j += 1;
-        while (j < command.length && (command[j] === ' ' || command[j] === '\t')) j += 1;
-        let delimiter = '';
-        let quoted = false;
-        while (j < command.length && !/[\s;|&]/u.test(command[j])) {
-          if (command[j] !== "'" && command[j] !== '"' && command[j] !== '\\') delimiter += command[j];
-          else quoted = true;
-          j += 1;
-        }
-        pendingHeredocs.push({ delimiter, expands: !quoted, segment: segments.length, ...named });
-        i = j - 1;
+        const { delimiter, quoted: literal, end } = readDelimiter(command, i + 1, command.length);
+        pendingHeredocs.push({ delimiter, expands: !literal, segment: segments.length, ...named });
+        i = end - 1;
         continue;
       }
       tokens.push({ text: operator, dynamic: false, operator: operator === '<' ? '<' : operator, ...named });
@@ -429,6 +500,8 @@ const BUILTIN_RUNNERS = new Set(['command', 'exec', 'eval', 'builtin']);
 const WRAPPERS = new Set(['sudo', 'doas', 'command', 'env', 'nice', 'nohup', 'stdbuf', 'timeout', 'exec', 'time', 'rtk', 'setsid', 'flock', 'caffeinate', 'coproc', 'noglob', 'nocorrect']);
 // zsh's precommand modifiers among WRAPPERS; a bare `-`, the third, is read on its own.
 const ZSH_MODIFIERS = new Set(['noglob', 'nocorrect']);
+// The WRAPPERS that are reserved words when written bare: the shell still looks up the word after them as an alias.
+const RESERVED_WRAPPERS = new Set(['time', 'nocorrect', 'coproc']);
 // A bare `)` or `()` token after a word: the end of a case arm's pattern, or a function head, spaced from the word.
 const SPACED_CLOSE = new Set([')', '()']);
 // Wrapper options that take the next token as their value, per wrapper (`-i` takes one for stdbuf, not for env).
@@ -485,6 +558,10 @@ function splitStringInvocation(value, depth, rest = []) {
   return readInvocation([...carried, ...rest], depth + 1);
 }
 
+// Whether a word is written as a shell looks up an alias: with no quote, backslash, or expansion. A word whose source is
+// not known is not.
+const isBareWord = (token) => token?.dynamic === false && sourceOf(token) !== null && !/["'\\]/u.test(sourceOf(token));
+
 // Reads the program of a segment: { program, dynamic, args, negated, chdir }. `dynamic` is whether the command word is
 // built from a variable or a substitution, as in `$TOOL x` or `$(command -v tool) x`, so `program` is no name. It skips the shell words above, a subshell's
 // parentheses, a `!` (which runs the command and inverts its status: `negated`), leading `VAR=value` assignments, and
@@ -495,7 +572,10 @@ function splitStringInvocation(value, depth, rest = []) {
 // sets a variable to a token, { name, value: null } unsets it, and { clear: true, keep } empties the environment
 // (`env -i`) but for the names in `keep`, if any. `uncertain` is whether it read past a word the shell may not run the
 // command behind (see WRAPPERS): such a command may run, and may as well not. `viaCommand` is whether it read past
-// `command`, which in zsh runs no builtin (see WRAPPERS).
+// `command`, which in zsh runs no builtin (see WRAPPERS). `aliasWord` is the word the shell looks up as an alias, or null:
+// the command word as written, when it is bare (isBareWord) and nothing but shell words, parentheses, assignments, and a
+// bare `time` or `nocorrect` comes before it. Behind any other wrapper, such as `command`, `env`, or `sudo`, the shell
+// looks up no alias of it, nor of the variable's name after `for`.
 export function readInvocation(segment, depth = 0) {
   const targets = new Set();
   for (let i = 0; i < segment.length; i += 1) {
@@ -506,27 +586,41 @@ export function readInvocation(segment, depth = 0) {
   let negated = false;
   let uncertain = false;
   let viaCommand = false;
+  let aliased = true;
   let chdir = null;
   const environment = [];
   // The lexer leaves a subshell's parentheses glued to its words, as in `(git commit --amend)`. A word left empty goes.
   const retext = (at, text) => {
     if (text === usable[at].text) return;
-    if (text) usable[at] = { ...usable[at], text };
-    else usable.splice(at, 1);
+    if (!text) {
+      usable.splice(at, 1);
+      return;
+    }
+    const source = sourceOf(usable[at]);
+    usable[at] = { ...usable[at], text };
+    if (source !== null) SOURCES.set(usable[at], source);
   };
   const peelAssignments = () => {
     while (index < usable.length && /^[A-Za-z_][A-Za-z0-9_]*=/u.test(usable[index].text)) {
-      const { text, dynamic } = usable[index];
+      const { text, dynamic, paren } = usable[index];
       const at = text.indexOf('=');
+      // The words after an array's unquoted `(`, as in `tools=(cp rm mv)`, are its elements, never looked up as an alias.
+      if (paren && text[at + 1] === '(') aliased = false;
       environment.push({ name: text.slice(0, at), value: { text: text.slice(at + 1), dynamic } });
       index += 1;
     }
   };
+  // `((rm += 1))` is arithmetic, where `rm` is a variable; `((rm x); y)` is a subshell in another, whose command ends in one `)`.
+  const closesTwice = usable.length > 0 && sourceOf(usable.at(-1))?.endsWith('))') === true;
+  const isArithmetic = (token) => closesTwice && token !== undefined && sourceOf(token)?.startsWith('((') === true;
   if (usable.length > 0) retext(usable.length - 1, withoutUnmatchedClose(usable.at(-1).text));
   for (;;) {
+    if (isArithmetic(usable[index])) aliased = false;
     if (index < usable.length) retext(index, usable[index].text.replace(/^\(+/u, ''));
     const text = usable[index]?.text;
     if (text === '!') negated = true;
+    // The name after `for` is a variable. It is not skipped: the list's first item would be read as the command.
+    else if (text === 'for') aliased = false;
     // `function f`, `case x in`, and zsh's `repeat 3`: the word after the keyword is a name, a subject, or a count, never
     // the command.
     else if (text === 'function' || text === 'case') index += 1;
@@ -553,6 +647,7 @@ export function readInvocation(segment, depth = 0) {
     const wrapper = spelled.split('/').pop();
     if ((wrapper === 'builtin' && BUILTIN_RUNNERS.has(usable[index + 1]?.text)) || (spelled === '-' && index + 1 < usable.length)) {
       if (spelled === '-') uncertain = true;
+      aliased = false;
       index += 1;
       continue;
     }
@@ -561,6 +656,7 @@ export function readInvocation(segment, depth = 0) {
     if (wrapper === 'command') viaCommand = true;
     // `time` is a reserved word only when bare; /usr/bin/time is another program.
     if (wrapper === 'time' && spelled !== wrapper) break;
+    if (!RESERVED_WRAPPERS.has(spelled) || !isBareWord(usable[index])) aliased = false;
     index += 1;
     // sudo and doas reset the environment by default, so a variable set outside them does not count, unless sudo's
     // -E or --preserve-env keeps it all, or --preserve-env=LIST keeps the ones listed (`keep`).
@@ -573,6 +669,7 @@ export function readInvocation(segment, depth = 0) {
       // `coproc NAME { … }`: the name goes, and so does the brace or parenthesis that opens the command.
       if (usable[index + 1]?.text === '{' || usable[index + 1]?.text.startsWith('(')) index += 1;
       if (usable[index]?.text === '{') index += 1;
+      if (isArithmetic(usable[index])) aliased = false;
       if (index < usable.length) retext(index, usable[index].text.replace(/^\(+/u, ''));
       continue;
     }
@@ -604,7 +701,7 @@ export function readInvocation(segment, depth = 0) {
         const carried = splitStringInvocation(value, depth, usable.slice(index));
         if (carried) {
           return { ...carried, negated: negated || carried.negated, uncertain: uncertain || carried.uncertain,
-            viaCommand: viaCommand || carried.viaCommand, chdir: composeChdir(chdir, carried.chdir),
+            viaCommand: viaCommand || carried.viaCommand, aliasWord: null, chdir: composeChdir(chdir, carried.chdir),
             environment: [...environment, ...carried.environment] };
         }
       }
@@ -623,7 +720,8 @@ export function readInvocation(segment, depth = 0) {
     peelAssignments();
   }
   const program = usable[index]?.text ?? '';
-  return { program: program.split('/').pop() ?? '', word: program, dynamic: usable[index]?.dynamic === true, args: usable.slice(index + 1), negated, uncertain, viaCommand, chdir, environment };
+  const aliasWord = aliased && isBareWord(usable[index]) ? program : null;
+  return { program: program.split('/').pop() ?? '', word: program, dynamic: usable[index]?.dynamic === true, args: usable.slice(index + 1), negated, uncertain, viaCommand, aliasWord, chdir, environment };
 }
 
 // The builtins that set or export a shell variable named in their arguments.
@@ -926,7 +1024,7 @@ export function walkCommands(command, cwd, { enters = null } = {}) {
       for (const body of substitutions.slice(ends[index - 1] ?? 0, ends[index])) nested(body, here, chain);
       const closes = holds(')');
       if (CHANGES_DIRECTORY.has(invocation.program)) {
-        const leading = index === 0 && separators[0] === '&&' && !segment[0]?.text.startsWith('(') && !invocation.uncertain && !invocation.viaCommand;
+        const leading = index === 0 && separators[0] === '&&' && !holds('(') && !invocation.uncertain && !invocation.viaCommand;
         // The word plainCd reads off the line is both the folder `enters` checks and the one the commands after it run in.
         const word = enters !== null && index === 0 && !leading ? plainCd(line) : null;
         if (leading) here = folderAfter(start, invocation);

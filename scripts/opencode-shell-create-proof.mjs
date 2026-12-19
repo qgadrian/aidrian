@@ -48,7 +48,7 @@ export function listeningURL(stdout, timeout = 10000) {
       const lines = (pending + chunk).split('\n');
       pending = lines.pop();
       for (const line of lines) {
-        const match = /^server listening on (http:\/\/127\.0\.0\.1:([1-9]\d{0,4}))\/?$/u.exec(line.trim());
+        const match = /^(?:opencode )?server listening on (http:\/\/127\.0\.0\.1:([1-9]\d{0,4}))\/?$/u.exec(line.trim());
         if (match && Number(match[2]) <= 65535) {
           cleanup();
           resolve(match[1]);

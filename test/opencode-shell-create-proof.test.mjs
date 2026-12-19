@@ -7,7 +7,7 @@ import { listeningURL, modelHandler, verifyShell } from '../scripts/opencode-she
 test('only a complete loopback listening line supplies the port', async () => {
   const stdout = new PassThrough();
   const url = listeningURL(stdout);
-  stdout.write('diagnostic http://127.0.0.1:1234\nserver listening on http://127.0.0.1:65536\nserv');
+  stdout.write('diagnostic http://127.0.0.1:1234\nserver listening on http://127.0.0.1:65536\nopencode serv');
   stdout.write('er listening on http://127.0.0.1:42');
   stdout.write('017\r\nmore diagnostics\n');
   assert.equal(await url, 'http://127.0.0.1:42017');
@@ -16,7 +16,7 @@ test('only a complete loopback listening line supplies the port', async () => {
 });
 
 test('incomplete announcements fail on EOF or deadline', async () => {
-  const partial = 'server listening on http://127.0.0.1:42';
+  const partial = 'opencode server listening on http://127.0.0.1:42';
   await assert.rejects(listeningURL(Readable.from([partial])), /closed before/);
   const stdout = new PassThrough();
   stdout.write(partial);

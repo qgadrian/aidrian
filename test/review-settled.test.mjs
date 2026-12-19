@@ -1055,6 +1055,28 @@ test('a release is taken only once the step finished its review of the head or g
   assert.throws(() => releaseHolds(twice, PASS, r.head(), [{ returned_id: 'R1-1', state: 'fixed' }]), /the record holds two findings under that id/u);
 });
 
+test('a step that read the record before a release keeps it in every pass, with its own newer result and each recording', (t) => {
+  const r = repo(t, body([]));
+  const OTHERS = ['slice:a', 'cross:a'];
+  const { read, held, release } = heldRecord(r, 7, { passes: [PASS, ...OTHERS, 'agent:ux'] });
+  const recorded = read();
+  for (const id of [PASS, 'slice:a', 'agent:ux']) Object.assign(recorded.passes[id], { at: '2026-01-02T03:04:05.678Z', recording: id });
+  recorded.passes['agent:ux'].carried = [];
+  writeLocalState(r.project, recorded, { repo: 'o/r' });
+  const [step, rerun] = [read(), read()];
+  assert.equal(step.passes['cross:a'].at, undefined, 'as an older release recorded it');
+  release();
+  const after = read();
+  assert.deepEqual(after.passes['agent:ux'], step.passes['agent:ux'], 'a pass that held nothing is not touched');
+  assert.equal(after.passes['slice:a'].recording, 'slice:a', 'the rulings on its verdicts stand');
+  writeLocalState(r.project, step, { repo: 'o/r' });
+  assert.deepEqual([held(), OTHERS.map((id) => read().passes[id].carried)], [[], [[], []]], 'the hold stays ended');
+  const newer = { ...rerun.passes['slice:a'], at: '2026-01-02T03:09:00.000Z', recording: 'rerun', carried: [], open: 1 };
+  rerun.passes['slice:a'] = newer;
+  writeLocalState(r.project, rerun, { repo: 'o/r' });
+  assert.deepEqual([held(), read().passes['slice:a']], [[], newer], 'a result recorded after the one the release changed is kept');
+});
+
 test('only a security pass of the head\'s plan releases a security finding, whatever an older dispatch said', (t) => {
   const r = repo(t, body([]));
   const hold = { severity: 'low', security: true, disposition: 'acceptable_as_is', accepted_by: 'late-round' };

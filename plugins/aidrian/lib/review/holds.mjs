@@ -43,8 +43,14 @@ export function releaseHolds(state, passId, head, list, listed) {
     released.add(id);
   }
   const ended = (finding) => isObject(finding) && holdsMerge(finding) && released.has(heldId(finding));
-  for (const result of results) {
-    for (const key of GROUPS) if (Array.isArray(result?.[key])) result[key] = result[key].filter((finding) => !ended(finding));
+  for (const result of results.filter((each) => entriesOf(each).some(ended))) {
+    for (const key of GROUPS) if (Array.isArray(result[key])) result[key] = result[key].filter((finding) => !ended(finding));
+    result.at = justAfter(result.at);
   }
   return released;
 }
+
+// The `at` of a result a release changed: past the one it had, so a step that read the record before the release takes
+// the change in (record-merge.mjs keepRecorded), and before now, so a result that step recorded itself since still
+// stands. Its `recording` stays: a new one would void each ruling on the pass's violated verdicts (flows.mjs answersFor).
+const justAfter = (at) => new Date((Date.parse(at) || 0) + 1).toISOString();

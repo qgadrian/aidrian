@@ -908,7 +908,7 @@ in the installed plugin.
 
 | Area | Available in the installed plugin | Verified separately or still missing |
 |---|---|---|
-| Startup and skills | Session start guidance and six skills: `knowledge`, `adr-writer`, `lesson`, `harness-health`, `session-handoff`, `session-continue` | A scripted model ran the health report. Automatic continuation remains unavailable. |
+| Startup and skills | Session start guidance and seven skills: `knowledge`, `adr-writer`, `lesson`, `harness-health`, `session-handoff`, `session-continue`, `worktree-new` | A scripted model ran the health report and planned a local worktree. Automatic continuation remains unavailable. |
 | Guards | No blocking routes | Tests verified refusals and allowed calls for [Bash and GitHub](#child-guard-probes), [file changes](#live-file-tool-probe), agent gates and direct tracker calls. |
 | Agents | Dispatch records for native agents | The build generates aidrian agents. The plugin does not install them or apply project model defaults. |
 | Prompt, compaction and stop | These hooks are disabled | Tests verified prompt delivery, the requested compaction checklist, the announcement warning and the token reminder. |
@@ -959,10 +959,10 @@ run before plugins loaded. After startup, its shell event still lacked a session
 - The start lines go into `system` with the values a project and its machine hold: those of `config.json` and the names
   of `.aidrian.local.json` over them, doc paths, and the main checkout's branch name. The live probe verified the
   project names only. Local overrides, doc paths and branch names still need live checks.
-- Through `skill.transform`, the plugin offers `knowledge`, `adr-writer`, `lesson`, `harness-health`, `session-handoff`, and `session-continue` from
+- Through `skill.transform`, the plugin offers `knowledge`, `adr-writer`, `lesson`, `harness-health`, `session-handoff`, `session-continue`, and `worktree-new` from
   the shared skill files. Existing IDs win. Skills with extra frontmatter such as manual invocation rules stay out.
   On OpenCode 2.6.4, `node scripts/opencode-proof.mjs --knowledge` uses the isolated [live Bash probe](#live-bash-probe)
-  setup to check all six descriptions and bodies and read the code style, ADR template, brief template and reread checklist.
+  setup to check the first six descriptions and bodies and read the code style, ADR template, brief template and reread checklist.
   This verifies delivery only. To resume manually, start a fresh session in the repository and ask it to run
   `session-continue` with the brief slug. The probe does not write a brief or start a fresh session.
   On macOS, `node scripts/opencode-brief-roundtrip-proof.mjs` checks that manual path on OpenCode 2.6.4
@@ -976,6 +976,13 @@ run before plugins loaded. After startup, its shell event still lacked a session
   Other skills remain unavailable. A start line that names
   `lesson-triage`, `decision-review`, or `persona-audit-triage` names a skill an OpenCode session
   has only when something else installed it.
+- `worktree-new` shows the planned path and branch mode. Ask before creation unless the caller already approved
+  that exact plan. An existing branch requires explicit reuse approval before adding `--reuse-existing`.
+  On macOS with OpenCode 2.6.4, `node scripts/opencode-worktree-proof.mjs` checks discovery and delivery of
+  those instructions. A scripted loopback model requests only `aidrian worktree new test/plan-probe --plan`
+  through the shell in a disposable Git repository with no remote or bootstrap. The probe checks the returned
+  path, new branch mode and local base commit, unchanged refs and worktree list, and absence of `.worktrees/`.
+  It shares the health probe's sandbox. It stops before approval or creation. `worktree-cleanup` stays unavailable.
 - On macOS with OpenCode 2.6.4, `node scripts/opencode-health-proof.mjs` verifies the read step of `harness-health`.
   In a disposable project and home, the scripted loopback model loads the advertised skill, checks its command,
   requests `aidrian report health --json` through OpenCode's shell and receives the real report in the next request.

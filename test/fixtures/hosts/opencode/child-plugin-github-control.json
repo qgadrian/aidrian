@@ -1,0 +1,27 @@
+{
+  "live": true,
+  "script": "hook-mcp-github.mjs",
+  "verdict": "control",
+  "provenance": "OpenCode 2.6.4, 2026-12-19, direct general child with scripted loopback model and local recorders. Hook stdin with cwd and both session ids replaced. Exit 0, the recorder and child confirmed the control.",
+  "pre": {
+    "hook_event_name": "PreToolUse",
+    "opencode": {
+      "version": "2.6.4",
+      "info": {
+        "name": "add_issue_comment",
+        "namespace": "plugin_github"
+      }
+    },
+    "session_id": "ses_root",
+    "agent_id": "ses_child",
+    "cwd": "<cwd>",
+    "tool_name": "plugin_github_add_issue_comment",
+    "tool_input": {
+      "owner": "acme",
+      "repo": "notes",
+      "issue_number": 7,
+      "body": "probe control"
+    },
+    "tool_use_id": "call_5"
+  }
+}

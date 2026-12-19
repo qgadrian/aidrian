@@ -24,7 +24,7 @@ import { DRIVER, runFixture } from './project-start-fixture.mjs';
 // The continuation the handoff gate started, which drives the run.
 const NEXT = 'abcd1234-0000-4000-8000-00000000f001';
 const KEY = 'ENG-1';
-const PR = 11;
+export const PR = 11;
 // Only a person can create the account it needs, so the tracker blocks it on an open issue outside the project.
 const BLOCKED = { key: 'ENG-2', branch: 'feat/eng-2-billing', status: 'unstarted', priority: 2, blockedBy: ['OPS-9'] };
 // The line of `next` that names it.
@@ -33,9 +33,9 @@ const WAITS = 'blocked ENG-2 waiting OPS-9';
 const PAUSED = 'Rule.\n<!-- aidrian:decision id=old-one status=unconfirmed class=copy domain=ux date=2026-01-01 pr=none -->\n';
 const NO = { storedData: false, external: false, pricingOrContract: false, reachesUsersUnreviewed: false };
 
-// The project with both switches on, its continuation started by the gate, and the forge of the issue's pull request,
-// which changes `files` on `branch`.
-function setup(t, { branch, files }) {
+// The project with both switches on, its run started by the continuation the gate started, and the forge of the issue's
+// pull request, which changes `files` on `branch`.
+export function openRun(t, { branch, files }) {
   const local = { handoff: { background: 'on' }, autonomy: { full: { enabled: true } }, github: { autoMerge: 'on' } };
   const fx = runFixture(t, {
     init: false,
@@ -98,11 +98,15 @@ function setup(t, { branch, files }) {
       for (const at of [2, 1, 0]) chmodSync(denied[at], modes[at]);
     }
   });
-  return { ...fx, file, view, drive, confined };
+  drive('init', 'launch', '--file', file);
+  assert.deepEqual([fx.run().init.session, fx.run().init.unattended], [NEXT, true]);
+  // Sets this machine's full autonomy switch, which the driver's next `wait` writes to the run's machine.json.
+  const machine = (enabled) => writeFileSync(denied[0], JSON.stringify({ ...local, autonomy: { full: { enabled } } }));
+  return { ...fx, view, drive, confined, machine };
 }
 
 // Starts the issue, and returns its session's id and clone.
-function begin(fx) {
+export function begin(fx) {
   const started = fx.drive('start', 'launch', KEY).find((line) => line.startsWith('started '));
   const { id, sessionId: session } = fx.claude.sessions.at(-1);
   assert.equal(started, `started ${KEY} attempt 1 session ${id}`);
@@ -115,13 +119,14 @@ const decide = (fx, { session, work }) => fx.confined(session, () => {
   return resolveQuestion(project, { domain: 'ux', class: 'copy', reversible: NO }, { autonomy: () => resolveFullAutonomy({ project, forge: fx.forge }) });
 });
 
-// The session's `aidrian pr auto-merge <n> --check` on its pull request, whose review it finished: { code, out, err }.
-function gate(fx, { session, work }) {
+// The session's `aidrian pr auto-merge <n> --check` on its pull request, with the review record `review` writes, one it
+// finished by default: { code, out, err }.
+export function gate(fx, { session, work }, review = forged()) {
   const [out, err] = [[], []];
   const code = fx.confined(session, () => {
     const project = projectAt(work);
     const record = emptyState(PR, 'acme/widgets');
-    forged()(record);
+    review(record);
     writeLocalState(project, record);
     return runAutoMergeCommand([String(PR), '--check'], project, { forge: fx.forge, session, home: fx.home, out: { log: (line) => out.push(line), error: (line) => err.push(line) } });
   });
@@ -138,16 +143,14 @@ function merge(fx, { session, work }) {
   fx.claude.states[session] = 'done';
 }
 
-// Plays the run in which the issue's session lands a pull request that changes `files` on `branch`: from `init` to `end`,
-// each command answers in the words and the exit code that ask nobody. `asks(decide)`, when given, is what the session
-// asks before its pull request, with `decide()` its `aidrian decisions resolve`; `notes` the lines the merge gate adds
-// to its answer.
+// Plays the run in which the issue's session lands a pull request that changes `files` on `branch`: from its start to
+// `end`, each command answers in the words and the exit code that ask nobody. `asks(decide)`, when given, is what the
+// session asks before its pull request, with `decide()` its `aidrian decisions resolve`; `notes` the lines the merge gate
+// adds to its answer.
 export function playRun(t, { branch, files, asks = () => {}, notes = [] }) {
   if (process.getuid?.() === 0) return t.skip('root reads a folder whatever its mode');
-  const fx = setup(t, { branch, files });
+  const fx = openRun(t, { branch, files });
   const { drive } = fx;
-  drive('init', 'launch', '--file', fx.file);
-  assert.deepEqual([fx.run().init.session, fx.run().init.unattended], [NEXT, true]);
   assert.deepEqual(drive('next', 'launch'), [`next ${KEY} ${branch}`, WAITS]);
 
   const issue = begin(fx);

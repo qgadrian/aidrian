@@ -809,6 +809,23 @@ or guarantee a stable history. No hook uses this adapter, and session context ca
 
 ## Limits
 
+Work only in a task worktree. Never merge from OpenCode. A successful test in a disposable project
+shows what the bridge can deliver when a route is enabled. The [hook table](#hooks) lists which routes run
+in the installed plugin.
+
+| Area | Available in the installed plugin | Verified separately or still missing |
+|---|---|---|
+| Startup and skills | Session start guidance and four skills: `knowledge`, `adr-writer`, `lesson`, `harness-health` | A scripted model ran the health report. Other skills need separate installation. |
+| Guards | No blocking routes | Tests verified refusals and allowed calls for [Bash and GitHub](#child-guard-probes), [file changes](#live-file-tool-probe), agent gates and direct tracker calls. |
+| Agents | Dispatch records for native agents | The build generates aidrian agents. The plugin does not install them or apply project model defaults. |
+| Prompt, compaction and stop | These hooks are disabled | Tests verified prompt delivery, the requested compaction checklist and one stop warning. |
+| Handoff | No automatic continuation | The [private history proof](#private-history-proof) reads usage after shutdown. Live hooks still need a history source. |
+
+OpenCode itself also limits enforcement. On 2.6.4 an [independent shell](#independent-shell-probe) could
+run before plugins loaded. After startup, its shell event still lacked a session ID.
+
+### Details and verification
+
 - No aidrian guard runs on an OpenCode session: not the agent gates, the Bash rules, the write hook, the merge guard,
   nor the tracker guard. The [child probes](#child-guard-probes) verified Bash and GitHub merge checks only in a disposable project.
   Where OpenCode is set up, `aidrian check` warns that no merge guard, Bash rule, or write guard holds an OpenCode
@@ -878,13 +895,13 @@ or guarantee a stable history. No hook uses this adapter, and session context ca
   the Human's prompt from the transcript.
 - No check-run record: the adapter declares no `shellRun`, and the one reader of that record, the subagent stop's
   evidence check, does not run here.
-- No transcripts and no handoff route: no live hook reads OpenCode history, so no cost rows or reminders that read
-  one, and `session.handoff.continue` falls back to `none`.
+- No live hook reads OpenCode history, so transcript-based cost rows and reminders stay off.
+  `session.handoff.continue` falls back to `none`.
 - No background sessions: the harness starts none here, with no handoff route and no project start, so none can stay
   after its work. The adapter's `capabilities.backgroundSessions` declares `{ unsupported }` with that reason and
   nothing else ([the adapter's fields](adding-a-host.md#the-adapters-fields)), which `backgroundList` and
   `backgroundHeld` pass on as `byDesign: true`. By the adapter's declaration, held by `test/adapters.test.mjs`.
-- No agents: no agent of this plugin is installed on OpenCode. A `subagent` call of OpenCode's own agents still writes
+- The plugin does not install its generated agents. A `subagent` call of OpenCode's own agents still writes
   a dispatch row.
   Its agent type is the agent the call named, or `general-purpose` when its input names none.
   Its dispatcher is `main` in a root session, and `general-purpose` in a child session, whose call carries no agent type.

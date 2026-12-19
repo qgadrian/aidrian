@@ -937,7 +937,10 @@ or guarantee a stable history. No hook uses this adapter, and session context ca
     All five fields were strings. The control child received the original prompt and inherited `localprobe/probe`.
     A synthetic normalized `updatedInput` through the bridge's `execute.before` transformer changed both the prompt and the model (`localprobe/alternate`)
     in the child's first provider request. A fixed file read tied the `general` child to its `build` parent.
-    This covers a fresh dispatch only. A `sessionID` follow-up, model variants and the shared hook remain unverified.
+    After the child finished, the root sent a follow-up with the `sessionID` from the completion notice.
+    A second file read confirmed the same child and parent. The control used `localprobe/probe` on both turns.
+    With rewriting enabled, the follow-up reached that child with the new prompt and `localprobe/second`,
+    switching away from `localprobe/alternate`. Model variants and the shared hook remain unverified.
     `hook-agent-pre.mjs` stays off. The schema declares neither `effort` nor `run_in_background`; either field
     in a replacement refuses the call, even when set to `false`.
 - `models.opencode` is accepted in config.json and read by nothing ([Models](../config.md#models)).

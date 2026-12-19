@@ -497,7 +497,7 @@ Set it as `AIDRIAN_NODE` is set: `opencode service set env AIDRIAN_OPENCODE_TRAC
 | `unregistered` | At setup, for each OpenCode hook that failed to register, and each route whose script is not on disk, before `setup` | The OpenCode hook, such as `execute.after`, with `script`, one line for each script it would have run (`create.before`, `context`, and `compaction` have no `script`), or `missing`, with the script not on disk at setup, whose route stays registered: each call checks again, as a `run` with `missing` until the script is restored |
 | `run` | Each time it ran a script, or found it gone | The exit code or signal, `timeout` when it killed the script at its time, a start error's code, such as `ENOENT`, or `missing`, a script not on disk when the call came, which it does not spawn, or gone when it exited 1, and it runs again on the first call after it is restored; each of the last two ends that call alone, and on a blocking route refuses a subagent's call |
 | `skip` | A call, or a session's start, stop, prompt, compaction, or end, it sent nothing for, and once at setup for a route list it could not read | `status` (after a call that did not complete), `command` (after a shell call whose `command` is no text), `session` (no session id, a session's end included), `cwd` (after a shell call whose `workdir` names no folder here, such as one on another machine, or whose session's folder is gone or could not be read while its `workdir` is neither absolute nor `~`, before a start, stop, prompt, or compaction route whose session's folder is not on disk, and at the end of a root whose last folder is not on disk), `unguarded` (a tool whose name the leaf does not read, such as an MCP tool with no `info`, with `count`, how many such calls this setup has met), `read` (a walk that did not finish ([Session ids](#session-ids)), before a start or a prompt or compaction route, and the end of a session the bridge cannot tell is a root ([Session end](#session-end))), `subagent` (a child session's idle, or one whose caller could not be read ([Session ids](#session-ids)), which runs no stop route, and a child session's end, which runs no `SessionEnd`), or `routes` (at setup: `routes.generated.json` is missing or no JSON list, so no tool hook is registered) |
-| `refuse` | A call a blocking route refused, after its `run` lines | `hook` (a script's exit 2), `rewrite` (two rewrites of the input that differ), `spawn` (a subagent's call whose script did not start), or `codemode` (a subagent's call in code mode) |
+| `refuse` | A call the before-call hook refused | `unknown` (unidentified tool, before route selection), `hook` (a script's exit 2), `rewrite` (two rewrites of the input that differ), `spawn` (a subagent's call whose script did not start), or `codemode` (a subagent's call in code mode) |
 | `send-back` | A session a stop route sent back, once the session admitted the message | `stop` |
 
 - No `setup` line: OpenCode did not load the plugin, or the variable is not in its plugins' environment. Check the
@@ -774,10 +774,9 @@ Never start OpenCode below the temporary folder: what any program wrote there lo
 - What a route before a tool call would not see, once one runs there. Each is read from the 2.4.1 source alone; no
   OpenCode session has run any of it:
   - A tool offered only inside Code Mode that the model calls at the top level: `execute.before` gets no `info` and
-    `codemode` false, so an MCP tool of that kind has no name the leaf can read, runs no route, and is counted
-    unguarded, and the code-mode refusal does not meet it. Its `execute.after` has both. This is owed before any route
-    runs before a tool call, when a refusal has to cover every call whose name the leaf cannot read: an MCP call with
-    `info` and no standard name, and a call a plugin renamed, among them.
+    `codemode` false. When enabled, the before-call hook refuses an unidentified MCP tool with `unknown`
+    regardless of `codemode`. Production still permits the call. Its `execute.after` has both fields.
+    Live checks still need to cover missing metadata, MCP tools with no standard name and plugin renames.
   - `automation_create` with a shell action: its command later runs through `Shell.create`, which triggers only the
     shell hook `create.before`, and the leaf has no standard name for the tool, so no Bash rule reads that command.
     This is owed before `hook-bash.mjs` runs there.

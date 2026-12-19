@@ -2,9 +2,35 @@ import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { verify } from '../scripts/opencode-mcp-proof.mjs';
+import { verify, verifyEnforcement } from '../scripts/opencode-mcp-proof.mjs';
 
 const { events } = JSON.parse(readFileSync(new URL('./fixtures/opencode-mcp-identity.json', import.meta.url), 'utf8'));
+
+test('the bridge blocks the wrapper too; only the inner-only run can demonstrate an allowed MCP control', () => {
+  const outer = { hook: 'execute.before', tool: 'execute', codemode: false, info: { name: 'execute', options: {} } };
+  const denied = JSON.stringify({ error: { message: 'Blocked: aidrian cannot identify this OpenCode tool to check its permissions.' } });
+  const setup = { step: 'setup', status: 2 };
+  const refusal = { step: 'refuse', status: 'unknown' };
+  const full = {
+    innerOnly: false, events: [outer, events[2]], received: [], trace: [setup, refusal, refusal],
+    results: [{ tool_call_id: 'call_0', content: denied }, { tool_call_id: 'call_1', content: denied }],
+  };
+  const inner = {
+    innerOnly: true, events: [outer, events[0], events[1], { ...outer, hook: 'execute.after' }, events[2]],
+    received: ['control'], trace: [setup, { step: 'run', script: 'hook-tracker-pre.mjs', status: 0 }, refusal],
+    results: [{ tool_call_id: 'call_0', content: 'inert-probe-complete' }, full.results[1]],
+  };
+  for (const proof of [full, inner]) {
+    verifyEnforcement(proof);
+    for (const change of [
+      { received: [...proof.received, 'other'] }, { trace: proof.trace.slice(1) },
+      { events: proof.events.slice(0, -1) }, { innerOnly: !proof.innerOnly },
+      { results: [proof.results[0], { tool_call_id: 'call_1', content: '{"error":{"message":"unrelated"}}' }] },
+    ]) assert.throws(() => verifyEnforcement({ ...proof, ...change }), assert.AssertionError);
+  }
+  assert.throws(() => verifyEnforcement({ ...inner, received: [] }), assert.AssertionError);
+  assert.throws(() => verifyEnforcement({ ...inner, results: full.results }), assert.AssertionError);
+});
 
 test('only the repaired MCP call lacks before-hook identity, despite both calls reporting Code Mode', () => {
   const info = { name: 'save_issue', options: { namespace: 'linear' } };

@@ -792,8 +792,12 @@ Never start OpenCode below the temporary folder: what any program wrote there lo
 - `node scripts/opencode-mcp-proof.mjs` compared two calls to an inert local MCP server on OpenCode 2.6.4.
   Both reported `codemode: true`. The call inside Code Mode supplied `info` before execution. The top-level
   call that OpenCode repaired supplied `info` only after execution. The flag alone cannot establish identity.
-  The probe recorded metadata without running guards. Live refusal checks for missing metadata, MCP tools
-  with no standard name and plugin renames remain outstanding.
+  The default probe records metadata without running guards.
+- With `--enforce`, the test bridge refused both the outer `execute` call and the repaired call without
+  identity. The model received both refusals and the local server received neither call. A second run
+  skipped only the outer `execute` callback: the shared tracker hook then allowed the identified control
+  and the repaired call stayed blocked. An allowed call through the full bridge remains unverified.
+  MCP tools with ambiguous names and plugin renames also need live checks.
 - Other limits of a before-call route, from the 2.4.1 source:
   - The before-call hook, when enabled, refuses `automation_create` as `unknown`. That prevents scheduling through
     this tool. An existing job or one scheduled elsewhere can still run a command through `Shell.create`, which

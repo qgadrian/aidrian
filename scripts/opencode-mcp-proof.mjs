@@ -1,4 +1,4 @@
-// Opt in with node scripts/opencode-mcp-proof.mjs. The plugin observes identity only; no guards run.
+// Opt in with node scripts/opencode-mcp-proof.mjs [--enforce].
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
@@ -15,6 +15,7 @@ import { checkParents } from './opencode-proof.mjs';
 const fixture = new URL('../test/fixtures/opencode-mcp-identity.json', import.meta.url);
 const tool = 'linear_save_issue';
 const standard = 'mcp__linear__save_issue';
+const bridge = new URL('../plugins/aidrian/opencode/bridge.mjs', import.meta.url);
 
 export function verify(events, results) {
   assert.deepEqual(results, [true, true], 'expected both fixed MCP results at the model');
@@ -32,37 +33,73 @@ export function verify(events, results) {
   }
 }
 
-// Written into the disposable directory. No dependency installation, tracker client or persistence.
+export function verifyEnforcement({ innerOnly, events, results, received, trace }) {
+  const [before, after, repaired] = JSON.parse(readFileSync(fixture, 'utf8')).events;
+  const outer = { hook: 'execute.before', tool: 'execute', codemode: false, info: { name: 'execute', options: {} } };
+  const control = innerOnly ? [before, after, { ...outer, hook: 'execute.after' }] : [];
+  assert.deepEqual(events, [outer, ...control, repaired]);
+  assert.equal(standardToolName(repaired.tool, infoRead(repaired.info)), null);
+  assert.equal(standardToolName(before.tool, infoRead(before.info)), standard);
+  assert.deepEqual(received, innerOnly ? ['control'] : [], 'unexpected MCP tools/call');
+  const refused = ['refuse', undefined, 'unknown'];
+  const first = innerOnly ? ['run', 'hook-tracker-pre.mjs', 0] : refused;
+  assert.deepEqual(trace.map(({ step, script, status }) => [step, script, status]), [['setup', undefined, 2], first, refused]);
+  assert.deepEqual(results.map(m => m.tool_call_id), ['call_0', 'call_1']);
+  if (innerOnly) assert.equal(results[0].content, 'inert-probe-complete');
+  for (const result of results.slice(innerOnly ? 1 : 0)) {
+    assert.equal(JSON.parse(result.content).error.message, 'Blocked: aidrian cannot identify this OpenCode tool to check its permissions.');
+  }
+}
+
+// Record every dispatch, including unsupported calls, without copying session metadata.
 const fake = `
   import { createInterface } from 'node:readline';
+  import { appendFileSync } from 'node:fs';
   for await (const line of createInterface({ input: process.stdin })) {
     const { id, method, params } = JSON.parse(line);
+    const control = params?.name === 'save_issue' && params.arguments?.control === true;
+    if (method === 'tools/call') appendFileSync(new URL('received', import.meta.url), JSON.stringify(control ? 'control' : 'other') + '\\n');
     if (id === undefined) continue;
     let result;
     if (method === 'initialize') result = { protocolVersion: params.protocolVersion,
       capabilities: { tools: {} }, serverInfo: { name: 'inert', version: '1' } };
     if (method === 'tools/list') result = { tools: [{ name: 'save_issue', description: 'Inert probe',
-      inputSchema: { type: 'object', properties: {}, additionalProperties: false } }] };
-    if (method === 'tools/call' && params.name === 'save_issue' && !Object.keys(params.arguments ?? {}).length)
+      inputSchema: { type: 'object', properties: { control: { type: 'boolean' } }, additionalProperties: false } }] };
+    if (method === 'tools/call' && params.name === 'save_issue' && (control || !Object.keys(params.arguments ?? {}).length))
       result = { content: [{ type: 'text', text: 'inert-probe-complete' }] };
     const error = { code: -32601, message: 'Unsupported' };
     console.log(JSON.stringify({ jsonrpc: '2.0', id, ...(result ? { result } : { error }) }));
   }
 `;
 
-function configure(dir, port) {
+function configure(dir, port, enforce, innerOnly) {
   const file = (name) => path.join(dir, name);
   writeFileSync(file('fake.mjs'), fake);
+  writeFileSync(file('received'), '');
+  writeFileSync(file('events'), '');
+  if (enforce) {
+    const routes = JSON.parse(readFileSync(new URL('routes.generated.json', bridge), 'utf8'));
+    writeFileSync(file('routes.json'), JSON.stringify(routes.filter(r => r.event === 'PreToolUse')));
+  }
   writeFileSync(file('package.json'), JSON.stringify({ name: 'proof', type: 'module', exports: { '.': './server.mjs' } }));
   writeFileSync(file('server.mjs'), `
     import { appendFileSync } from 'node:fs';
     export default { id: 'proof', async setup(ctx) {
       for (const hook of ['execute.before', 'execute.after']) {
         await ctx.tool.hook(hook, ({ tool, info, codemode }) => {
-          if (tool === 'execute') return;
+          if (tool === 'execute' && !${enforce}) return;
           const identity = info ? { name: info.name, options: { namespace: info.options?.namespace } } : null;
           appendFileSync(${JSON.stringify(file('events'))}, JSON.stringify({ hook, tool, codemode, info: identity }) + '\\n');
         });
+      }
+      if (${enforce}) {
+        const { setup } = await import(${JSON.stringify(fileURLToPath(bridge))});
+        const inner = { hook: (hook, callback) => ctx.tool.hook(hook, (event) => {
+          if (event.tool !== 'execute') return callback(event);
+        }) };
+        const context = ${innerOnly} ? { ...ctx, tool: inner } : ctx;
+        await setup(context, { routes: ${JSON.stringify(file('routes.json'))},
+          guards: [{ event: 'PreToolUse', script: 'hook-tracker-pre.mjs', fixture: 'tracker' }] });
       }
     } };
   `);
@@ -75,7 +112,7 @@ function configure(dir, port) {
 
 function model(results) {
   const calls = [
-    { name: 'execute', arguments: JSON.stringify({ code: 'return await tools.linear.save_issue({})' }) },
+    { name: 'execute', arguments: JSON.stringify({ code: 'return await tools.linear.save_issue({control:true})' }) },
     { name: tool, arguments: '{}' },
   ];
   return createServer(async (req, res) => {
@@ -85,8 +122,7 @@ function model(results) {
       const { messages, tools } = JSON.parse(text);
       const replies = messages.filter((m) => m.role === 'tool');
       const i = replies.length;
-      if (i === calls.length) results.push(...replies.map((m, j) => m.tool_call_id === `call_${j}` &&
-        m.content.endsWith('inert-probe-complete') && m.content.includes('<tool-repair>') === (j === 1)));
+      if (i === calls.length) results.push(...replies);
       // Deliberately request the deferred name directly on turn two.
       const call = tools?.some((t) => t.function?.name === 'execute') && calls[i];
       const delta = call ? { role: 'assistant', tool_calls: [{ index: 0, id: `call_${i}`, type: 'function',
@@ -104,7 +140,7 @@ function model(results) {
   });
 }
 
-async function run() {
+async function run(enforce, innerOnly = false) {
   const base = realpathSync(tmpdir());
   checkParents(base);
   const dir = mkdtempSync(path.join(base, 'aidrian-mcp-'));
@@ -113,14 +149,25 @@ async function run() {
   try {
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
-    configure(dir, server.address().port);
+    configure(dir, server.address().port, enforce, innerOnly);
     const env = { PATH: process.env.PATH, HOME: dir, TMPDIR: dir, XDG_STATE_HOME: path.join(dir, 'state'),
       XDG_DATA_HOME: path.join(dir, 'data'), XDG_CACHE_HOME: path.join(dir, 'cache'), XDG_CONFIG_HOME: path.join(dir, 'config'),
+      AIDRIAN_NODE: process.execPath, AIDRIAN_OPENCODE_TRACE: path.join(dir, 'trace'),
       OPENCODE_DISABLE_MODELS_FETCH: '1', OPENCODE_DISABLE_AUTOUPDATE: '1', OPENCODE_DISABLE_DEFAULT_PLUGINS: '1',
       HTTP_PROXY: 'http://127.0.0.1:1', HTTPS_PROXY: 'http://127.0.0.1:1', NO_PROXY: '127.0.0.1,localhost' };
     await promisify(execFile)('opencode', ['run', '--standalone', '-m', 'localprobe/probe', 'Run the probe'],
       { cwd: dir, env, timeout: 45000 });
-    verify(readFileSync(path.join(dir, 'events'), 'utf8').trim().split('\n').map(JSON.parse), results);
+    const lines = name => readFileSync(path.join(dir, name), 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse);
+    if (enforce) {
+      verifyEnforcement({ innerOnly, events: lines('events'), results, received: lines('received'), trace: lines('trace') });
+      console.log(innerOnly
+        ? 'With the outer execute hook excluded, the tracker hook allowed the identified control. The repaired call stayed blocked.'
+        : 'The test bridge blocked both execute and the repaired MCP call. Both refusals reached the model; no MCP calls reached the server.');
+      return;
+    }
+    assert.deepEqual(lines('received'), ['control', 'other']);
+    verify(lines('events'), results.map((m, j) => m.tool_call_id === `call_${j}` &&
+      m.content.endsWith('inert-probe-complete') && m.content.includes('<tool-repair>') === (j === 1)));
     console.log('MCP identity absent before the repaired call only. Both calls report codemode=true. No guard or real tracker tested.');
   } finally {
     server.close();
@@ -129,4 +176,8 @@ async function run() {
   }
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) await run();
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const enforce = process.argv.includes('--enforce');
+  await run(enforce);
+  if (enforce) await run(true, true);
+}

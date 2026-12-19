@@ -1434,6 +1434,10 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   clone as its start folder, the call's folder resolves inside that clone, and the run's ledger, with no halt since,
   has that attempt's row written ahead as the issue's latest start, not settled yet. Anything else, such as an ended
   attempt or a ledger it cannot read, keeps the pending mark's hold, which writes nothing in the runs folder.
+  Each gate that starts a session at the same moment files a pending mark, and each of them holds every new session. Of
+  those, the one that starts a session in the clone the call runs in holds it, for this proof, for
+  `aidrian project confine`, and for the environment the SessionStart hook hands it. While one of them cannot be read,
+  the first one listed holds it.
 - A session whose start proves its sandbox from inside it, as every Claude Code issue session's does
   ([The sandbox proof](providers/claude-code.md#the-sandbox-proof)), runs only the exact
   `aidrian project confine <run> <issue>` of its own issue, alone, on one line, in Bash, and only while no verdict is in

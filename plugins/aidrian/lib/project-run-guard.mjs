@@ -15,7 +15,6 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 
 import { projectRuleReason } from './agent-gates.mjs';
-import { attemptOf, systemReal } from './attempt-clone.mjs';
 import { bashCall, opaqueTexts } from './config-guard.mjs';
 import { machineSwitch } from './config-local.mjs';
 import { loadConfig } from './config.mjs';
@@ -24,14 +23,14 @@ import { DROP_FILE } from './drop-file.mjs';
 import { BACKGROUND_HOPS, baseBranchConfig } from './handoff-continue.mjs';
 import { PROJECT_SUB, PROJECT_SUBCOMMANDS, PROJECT_WORD, stateFolders } from './handoff-guard.mjs';
 import { lookStarted, openStore, readStartedDated, SESSION_ID } from './handoff-markers.mjs';
-import { isWithin, resolvedPath } from './fs.mjs';
+import { resolvedPath } from './fs.mjs';
 import { indexFilesIn } from './index-edits.mjs';
 import { detectHost, opaqueShellCommand } from './hosts/index.mjs';
 import { findProject } from './project.mjs';
 import { activeRuns, attemptBranches, attendedProblem, haltOf, ISSUE_KEY, issueBranch, readRun, RUN_ID, runPlace, starterOf } from './project-run.mjs';
 import { aidrianArgs, walkCommands } from './shell-lex.mjs';
 import { driverAfter, droveRun, endedIn, runDriver } from './run-driver.mjs';
-import { marksNaming, readUnattendedMark } from './unattended-mark.mjs';
+import { marksNaming, readUnattendedMark, startingAttempt } from './unattended-mark.mjs';
 
 const DAY = 24 * 60 * 60 * 1000;
 // How far back a start record of an issue's chain is read: the window of a chain floor.
@@ -236,25 +235,16 @@ function attemptFolderOf({ state, start }, mark) {
   return folder && runs && path.dirname(folder) === runs ? folder : null;
 }
 
-// The attempt (attempt-clone.mjs attemptOf) whose session a gate's pending mark `mark` starts, when a call in the folder
-// `cwd` is that session's: the folder must be there, as the system resolves it, in the very clone the mark names as the
-// folder it starts the session in. Null otherwise, so a session elsewhere the mark also holds is none.
-function startingAttempt(mark, cwd) {
-  if (mark?.pending !== true || typeof mark.cwd !== 'string' || typeof cwd !== 'string') return null;
-  const at = attemptOf(cwd);
-  const here = at ? systemReal(cwd) : null;
-  return here && systemReal(mark.cwd) === at.work && isWithin(at.work, here) ? at : null;
-}
-
-// The mark that holds the session of a call in the folder `cwd`, whose unattended mark is `mark`: `mark` itself unless it
-// is a gate's pending one. A host may tell the gate the new session's id only once that session works, so its first
-// calls may come before its own mark does. For the session of the attempt the pending mark starts (startingAttempt), it
-// is the mark the gate is about to file, { root, cwd, project, issue }, once the run's ledger proves the attempt: the
-// issue runs, in a run with no halt, and its latest start is the row written ahead of the launch, not settled yet, that
-// made this attempt's folder. The agent gate hook then holds the session as it does from its own mark on, to its
-// attempt's folders, its branch, and the files named for its issue. Otherwise it is `reread()`, the session's mark read
-// once more: the gate files a session's own mark before it settles the row, so a start that settled since `mark` was
-// read left one. Anything it cannot read leaves the pending mark's hold. Only PastDeadline is thrown.
+// The mark that holds the session of a call in the folder `cwd`, whose unattended mark, read for that folder
+// (unattended-mark.mjs readUnattendedMark), is `mark`: `mark` itself unless it is a gate's pending one. A host may tell
+// the gate the new session's id only once that session works, so its first calls may come before its own mark does. For
+// the session of the attempt the pending mark starts (startingAttempt), it is the mark the gate is about to file,
+// { root, cwd, project, issue }, once the run's ledger proves the attempt: the issue runs, in a run with no halt, and its
+// latest start is the row written ahead of the launch, not settled yet, that made this attempt's folder. The agent gate
+// hook then holds the session as it does from its own mark on, to its attempt's folders, its branch, and the files
+// named for its issue. Otherwise it is `reread()`, the session's mark read once more: the gate files a session's own
+// mark before it settles the row, so a start that settled since `mark` was read left one. Anything it cannot read
+// leaves the pending mark's hold. Only PastDeadline is thrown.
 export function markInStart(mark, cwd, { reread, home } = {}) {
   if (mark?.pending !== true) return mark;
   const at = startingAttempt(mark, cwd);
@@ -620,7 +610,7 @@ const RULES = Object.freeze({
   confine: ({ found, key, session, home, input }) => {
     let mark = null;
     try {
-      mark = readUnattendedMark(session, home ? { home } : {});
+      mark = readUnattendedMark(session, { cwd: input?.cwd, ...(home ? { home } : {}) });
     } catch {
       mark = { root: null };
     }

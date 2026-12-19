@@ -287,6 +287,24 @@ the review request was never sent. The hook also refuses a branch switch and per
 The probe checks the model's results, hook outcomes and final branch. It makes no GitHub request.
 These Bash probes do not verify children, Code Mode, scheduled shells or the installed guard routes.
 
+### Independent shell probe
+
+Run `node --test test/opencode-shell-create-proof.test.mjs` to check both startup outcomes without starting OpenCode.
+On macOS, `node scripts/opencode-shell-create-proof.mjs` runs the live check with OpenCode 2.6.4 and
+`/usr/bin/sandbox-exec`. The same temporary directory checks as the Bash probe apply. A disposable project
+uses isolated home and XDG directories, a scripted loopback model and a separate password-protected loopback
+server. The sandbox limits outbound connections to local TCP and Unix sockets. Only fixed marker commands run.
+
+A normal shell tool call reached `execute.before` then `create.before`. After plugin setup, `POST /api/shell`
+reached only `create.before`. Both shell events carried `command`, `cwd`, `env`, `shell` and `timeout`,
+with no session ID field or `OPENCODE_SESSION_ID` in `env`. Throwing in the shell hook prevented both
+refused writes; both allowed controls wrote `ok`.
+
+The first API call races plugin startup. On 2026-12-19 it wrote `ok` without a recorded shell hook.
+The probe also accepts a recorded refusal with HTTP 500 and no marker if registration wins. The API omits
+the refusal text, so a 500 alone fails the check. A blocked first call cannot establish coverage on every start.
+The probe uses a temporary plugin and exercises no scheduled jobs, child sessions, production guards or merges.
+
 ### Live file tool probe
 
 `node scripts/opencode-file-proof.mjs` verifies the native inputs of `read`, `edit`, `write` and `patch`

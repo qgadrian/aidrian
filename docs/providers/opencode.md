@@ -279,7 +279,9 @@ passed to conversation checks. Production registers no Stop route and supplies n
 
 Without a client, the test bridge can check `maxTokens` from the last completed assistant response at
 root idle. It counts input, cache reads and cache writes. A changed completed compaction ID resets the
-reminder threshold. A missing ID preserves the previous one. The sample supplies no cost ratio, session
+reminder threshold. A missing ID preserves the previous one. When switching between samples and history,
+the first count or ID for an already observed compaction establishes a baseline without repeating the reminder.
+The sample supplies no cost ratio, session
 total or conversation history. The idle after a send-back supplies no sample.
 
 `test/opencode-bridge.test.mjs` fails when `hooks.json` names a script this table lacks, and when its yes rows differ

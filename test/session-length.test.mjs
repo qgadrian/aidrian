@@ -215,6 +215,25 @@ test('sample ceilings skip reached doublings and reset only on a new known bound
   assert.deepEqual(counts(), { tokens: 1, boundary: 'second' });
 });
 
+test('switching between history and samples learns each compaction baseline without repeating a reminder', (t) => {
+  const { stop, counts } = setup(t, { handoff: { maxTokens: 100_000 } });
+  const fields = { opencode: {}, transcript_path: undefined };
+  const sample = boundary => stop({ ...fields, context_sample: { tokens: 100_000, boundary } });
+  const history = (n, tokens = 100_000) => stop({ ...fields, usage_lines: `${COMPACTION}\n`.repeat(n) + call('last', tokens) });
+  assert.equal(sample('a').status, 2);
+  assert.deepEqual(history(1), QUIET);
+  assert.equal(counts().compactions, 1);
+  assert.equal(history(1, 200_000).status, 2);
+  assert.equal(counts().boundary, 'a');
+  assert.deepEqual(sample('a'), QUIET);
+  assert.equal(history(2).status, 2);
+  assert.deepEqual(sample('b'), QUIET);
+  assert.equal(counts().boundary, 'b');
+  assert.equal(sample('c').status, 2);
+  assert.deepEqual(history(3), QUIET);
+  assert.equal(history(4).status, 2);
+});
+
 test('only opted-in settled stops use samples, behind transcripts and complete usage lines', (t) => {
   const fields = { opencode: {}, transcript_path: undefined, context_sample: { tokens: 300_000, boundary: 'opaque' } };
   const { stop, markers, transcript, counts } = setup(t, { handoff: { mode: 'auto', maxTokens: 100_000 } });

@@ -1067,7 +1067,7 @@ for (const [label, during] of [
       return [];
     });
     const { recording: _recording, ...kept } = passes()[slice] ?? {};
-    assert.deepEqual([held(), Object.keys(kept), kept.at, kept.carried?.map((each) => [each.id, each.attested])], [[id], ['head', 'at', 'carried'], at, [[id, raisedAt]]], 'nobody released it: the slice keeps it, with its mark, and nothing else');
+    assert.deepEqual([held(), Object.keys(kept), kept.at, kept.carried?.map((each) => [each.id, each.attested])], [[id], ['head', 'at', 'files', 'carried'], at, [[id, raisedAt]]], 'nobody released it: the slice keeps it, with its mark, and nothing else');
     assert.equal(residuals, undefined, 'and is judged as no pass of the plan');
     if (during) {
       // The slice's id comes back, with its file as the slice reviewed it.

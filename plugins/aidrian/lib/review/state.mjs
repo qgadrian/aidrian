@@ -1269,8 +1269,10 @@ export function publishState(state, io, status, post = {}) {
 // passes, every other pass, and every pass of the current plan (`keep`, its pass ids, such as a plan command's own
 // partitions) stay; each round's open findings stay on its round entry. With no `slices` (the plan is not split),
 // nothing goes. A result to go that has holds an attest kept (findings.mjs recordResult) stays with those alone until
-// their release: with no `files` it counts for no slice, one whose id comes back included. It keeps its `at`, since it is
-// no newer recording: what another command records over that slice while the step runs replaces it (record-merge.mjs).
+// their release: with `files` null it counts for no slice, one whose id comes back included. The null is written out, so
+// a machine that builds on the posted copy fills no file list from its own older result (publish.mjs fillWithheld). It
+// keeps its `at`, since it is no newer recording: what another command records over that slice while the step runs
+// replaces it (record-merge.mjs).
 export function prunePasses(state, slices, keep = new Set()) {
   if (!Array.isArray(slices)) return state;
   const live = new Map();
@@ -1280,7 +1282,7 @@ export function prunePasses(state, slices, keep = new Set()) {
     if (!live.has(reviewer)) live.set(reviewer, new Map(splitPasses(reviewer, slices, { halved: state.halved ?? {} }).filter((pass) => pass.role === 'slice').map((pass) => [pass.id, JSON.stringify([...pass.files].sort())])));
     if (live.get(reviewer).get(id) === JSON.stringify(result.files ?? null)) continue;
     const carried = listOf(result.carried).filter((finding) => isObject(finding) && finding.attested && holdsMerge(finding));
-    if (carried.length) state.passes[id] = { head: result.head, at: result.at, carried };
+    if (carried.length) state.passes[id] = { head: result.head, at: result.at, files: null, carried };
     else delete state.passes[id];
   }
   return state;

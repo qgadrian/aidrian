@@ -19,6 +19,7 @@ import { attemptOf, systemReal } from './attempt-clone.mjs';
 import { bashCall, opaqueTexts } from './config-guard.mjs';
 import { machineSwitch } from './config-local.mjs';
 import { loadConfig } from './config.mjs';
+import { PastDeadline } from './deadline.mjs';
 import { DROP_FILE } from './drop-file.mjs';
 import { BACKGROUND_HOPS, baseBranchConfig } from './handoff-continue.mjs';
 import { PROJECT_SUB, PROJECT_SUBCOMMANDS, PROJECT_WORD, stateFolders } from './handoff-guard.mjs';
@@ -27,7 +28,7 @@ import { isWithin, resolvedPath } from './fs.mjs';
 import { indexFilesIn } from './index-edits.mjs';
 import { detectHost, opaqueShellCommand } from './hosts/index.mjs';
 import { findProject } from './project.mjs';
-import { activeRuns, attemptBranches, attendedProblem, ISSUE_KEY, issueBranch, readRun, RUN_ID, runPlace, starterOf } from './project-run.mjs';
+import { activeRuns, attemptBranches, attendedProblem, haltOf, ISSUE_KEY, issueBranch, readRun, RUN_ID, runPlace, starterOf } from './project-run.mjs';
 import { aidrianArgs, walkCommands } from './shell-lex.mjs';
 import { driverAfter, droveRun, endedIn, runDriver } from './run-driver.mjs';
 import { marksNaming, readUnattendedMark } from './unattended-mark.mjs';
@@ -207,17 +208,69 @@ export function localStartProblem(project) {
 // there of the runs folder (handoff-guard.mjs projectRunWriteDenial).
 export function ownAttemptFolder(project, config, mark, { base, home } = {}) {
   if (!mark?.project || !mark?.issue || !RUN_ID.test(mark.project)) return null;
+  for (const running of runningStarts(project, config, mark, { base, home })) {
+    const folder = attemptFolderOf(running, mark);
+    if (folder) return folder;
+  }
+  return null;
+}
+
+// The latest start of the issue the unattended mark `mark` names, in each state folder of `project` (handoff-guard.mjs
+// stateFolders, with `base` and `home`) whose run the mark names runs that issue, as { state, found, start }: started,
+// or written ahead, which counts as soon as it is, since the session works before the gate settles the row.
+function* runningStarts(project, config, mark, { base, home } = {}) {
   for (const state of stateFolders(project, config, { lazy: true, ...(base ? { base } : {}), ...(home ? { home } : {}) })) {
     const found = readRun(state, mark.project);
     if (found.problem || found.states.get(mark.issue)?.state !== 'running') continue;
-    // The start written ahead counts as soon as it is: the session writes its folder before the gate settles the row.
     const start = startsOf(found, mark.issue).at(-1);
-    if (typeof start?.drop !== 'string' || !['started', 'uncertain'].includes(start.outcome)) continue;
-    const folder = resolvedPath(path.dirname(start.drop));
-    const runs = resolvedPath(path.join(state, 'runs', mark.project, 'attempts'));
-    if (folder && runs && path.dirname(folder) === runs) return folder;
+    if (start && ['started', 'uncertain'].includes(start.outcome)) yield { state, found, start };
   }
-  return null;
+}
+
+// The real path of the attempt folder a start of runningStarts made, by the drop folder its row names, or null when that
+// is no attempt folder of the run.
+function attemptFolderOf({ state, start }, mark) {
+  if (typeof start.drop !== 'string') return null;
+  const folder = resolvedPath(path.dirname(start.drop));
+  const runs = resolvedPath(path.join(state, 'runs', mark.project, 'attempts'));
+  return folder && runs && path.dirname(folder) === runs ? folder : null;
+}
+
+// The attempt (attempt-clone.mjs attemptOf) whose session a gate's pending mark `mark` starts, when a call in the folder
+// `cwd` is that session's: the folder must be there, as the system resolves it, in the very clone the mark names as the
+// folder it starts the session in. Null otherwise, so a session elsewhere the mark also holds is none.
+function startingAttempt(mark, cwd) {
+  if (mark?.pending !== true || typeof mark.cwd !== 'string' || typeof cwd !== 'string') return null;
+  const at = attemptOf(cwd);
+  const here = at ? systemReal(cwd) : null;
+  return here && systemReal(mark.cwd) === at.work && isWithin(at.work, here) ? at : null;
+}
+
+// The mark that holds the session of a call in the folder `cwd`, whose unattended mark is `mark`: `mark` itself unless it
+// is a gate's pending one. A host may tell the gate the new session's id only once that session works, so its first
+// calls may come before its own mark does. For the session of the attempt the pending mark starts (startingAttempt), it
+// is the mark the gate is about to file, { root, cwd, project, issue }, once the run's ledger proves the attempt: the
+// issue runs, in a run with no halt, and its latest start is the row written ahead of the launch, not settled yet, that
+// made this attempt's folder. The agent gate hook then holds the session as it does from its own mark on, to its
+// attempt's folders, its branch, and the files named for its issue. Otherwise it is `reread()`, the session's mark read
+// once more: the gate files a session's own mark before it settles the row, so a start that settled since `mark` was
+// read left one. Anything it cannot read leaves the pending mark's hold. Only PastDeadline is thrown.
+export function markInStart(mark, cwd, { reread, home } = {}) {
+  if (mark?.pending !== true) return mark;
+  const at = startingAttempt(mark, cwd);
+  if (!at || typeof mark.root !== 'string') return mark;
+  const own = { root: mark.root, cwd: mark.cwd, project: at.run, issue: at.key };
+  try {
+    const project = findProject(mark.root);
+    if (!project) return mark;
+    for (const running of runningStarts(project, loadConfig(project).config, own, { home })) {
+      if (running.start.pending === true && haltOf(running.found) === null && attemptFolderOf(running, own) === resolvedPath(at.folder)) return own;
+    }
+    return reread() ?? mark;
+  } catch (error) {
+    if (error instanceof PastDeadline) throw error;
+    return mark;
+  }
 }
 
 // The issue a session works, for the session whose unattended mark `mark` names the run and issue: { key, branch,
@@ -232,11 +285,7 @@ export function ownAttemptFolder(project, config, mark, { base, home } = {}) {
 // the plans, tmp, and dispatch folders (lib/unattended-write.mjs).
 export function ownIssue(project, config, mark, { base, home } = {}) {
   if (!mark?.project || !mark?.issue || !RUN_ID.test(mark.project)) return null;
-  for (const state of stateFolders(project, config, { lazy: true, ...(base ? { base } : {}), ...(home ? { home } : {}) })) {
-    const found = readRun(state, mark.project);
-    if (found.problem || found.states.get(mark.issue)?.state !== 'running') continue;
-    const start = startsOf(found, mark.issue).at(-1);
-    if (!start || !['started', 'uncertain'].includes(start.outcome)) continue;
+  for (const { found, start } of runningStarts(project, config, mark, { base, home })) {
     const branch = issueBranch(found, mark.issue);
     const pushUrl = typeof start.pushUrl === 'string' && start.pushUrl !== '' ? start.pushUrl : null;
     const overlay = typeof start.overlay === 'string' && /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u.test(start.overlay) ? start.overlay : null;
@@ -577,11 +626,8 @@ const RULES = Object.freeze({
     }
     const run = found.init.run;
     if (mark && !mark.pending && mark.project === run && mark.issue === key) return null;
-    const at = typeof input?.cwd === 'string' ? attemptOf(input.cwd) : null;
-    // Resolved as attemptOf resolves the call's folder, where the system lands; that folder must be there, in the clone.
-    const clone = mark?.pending && typeof mark.cwd === 'string' ? systemReal(mark.cwd) : null;
-    const here = at ? systemReal(input.cwd) : null;
-    if (at && clone && here && at.run === run && at.key === key && at.work === clone && isWithin(clone, here)) return null;
+    const at = startingAttempt(mark, input?.cwd);
+    if (at?.run === run && at.key === key) return null;
     return `\`aidrian project confine\` proves the sandbox of the session the run started for the issue ${key}, and this session is not that one`;
   },
   result: ({ found, store, key, session, home }) => {

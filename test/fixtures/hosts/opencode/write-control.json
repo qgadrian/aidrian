@@ -1,0 +1,15 @@
+{
+  "live": true,
+  "script": "hook-write.mjs",
+  "verdict": "control",
+  "provenance": "OpenCode 2.6.4, 2026-12-19, same standalone root session and scripted loopback model as the write refusal. Captured on hook-write.mjs stdin through the bridge test entry, cwd and session id replaced. Exit 0; the model received success and allowed.md held the replacement.",
+  "pre": {
+    "hook_event_name": "PreToolUse",
+    "opencode": { "version": "2.6.4", "info": {} },
+    "session_id": "<session>",
+    "cwd": "<cwd>",
+    "tool_name": "write",
+    "tool_input": { "path": "allowed.md", "content": "organization\n" },
+    "tool_use_id": "call_1"
+  }
+}

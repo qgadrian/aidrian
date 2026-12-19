@@ -251,6 +251,8 @@ The one-time steps before a run are in [Project run setup](../project-run-setup.
   which the sandbox also writes, unless `exclude_slash_tmp` or `exclude_tmpdir_env_var` is set true there. Each failure halts the start, and records nothing.
 - A start holds the session only after three proofs, each in a bounded wait: its session id in the first JSON event
   within 30 seconds, its first tool call within 180 seconds, and the agent gate hook's beacon a few seconds after it.
+  The start reads the id every 250 ms, so a first tool call may come before the session's own mark is filed; the hook
+  then holds it [as that mark will](../hooks.md#agent-gates), so its first write in its clone passes.
   A failed proof stops the process at once, gives the attempt back, and halts the run until the Human's own shell, or
   another attended session that never drove the run, runs `aidrian project resume <run>`, or the driver's next start
   of that issue re-checks and lifts it once ([Project run](../config.md#project-run)). Only a shell command, a file

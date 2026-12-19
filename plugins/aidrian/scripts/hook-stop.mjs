@@ -24,7 +24,7 @@
 //   mode to write the brief, or in either to do nothing (lib/session-length.mjs). A marker in the hooks' counts folder holds
 //   the ratio at the last cost firing and the ceiling's firings, so the cost reminder comes back once the ratio doubles
 //   in `ask` mode, or climbs one step in `auto` (lib/session-length.mjs nextRatio), and the ceiling once the context
-//   doubles. It reads Claude Code transcripts only. Its text follows the continue route the session's host can do
+//   doubles. It reads a transcript or a host's usage lines. Its text follows the continue route the session's host can do
 //   (lib/session-length.mjs continuation): with `clear` or `background` the agent ends the turn after the brief, and on
 //   the background route in `auto` mode a Human who is not watching is no reason to skip the handoff. At the chain cap,
 //   where the gate would continue no brief, the firing is recorded and the turn is not sent back. The cost model's
@@ -100,16 +100,17 @@ export async function handle(input) {
   const marker = stopMarkerPath(input.session_id);
   if (marker === null) return;
   if (await endsTerminal(host, project, config, input)) return;
-  if (!settled || !text) return;
+  const usage = text ?? input.usage_lines;
+  if (!settled || typeof usage !== 'string' || !usage) return;
   const state = resumeState(project, config);
   const workTools = host.capabilities.transcripts === false ? null : host.capabilities.workTools;
-  if (state && workTools) recordResume(state, input.session_id, text, workTools);
+  if (text && state && workTools) recordResume(state, input.session_id, text, workTools);
   if (session.handoff.mode === 'off') return;
   const handoff = resolvedHandoff(session.handoff, state);
   const earlier = readOwnText(marker, MARKER_CAP);
   // The route is read only on a stop that fires: on the background route it asks git for the base branch's config.
-  if (!stopReminder(text, handoff, earlier)) return;
-  const reminder = stopReminder(text, handoff, earlier, await continuation(handoff, host, project, config, input.session_id));
+  if (!stopReminder(usage, handoff, earlier)) return;
+  const reminder = stopReminder(usage, handoff, earlier, await continuation(handoff, host, project, config, input.session_id));
   writeMarker(marker, `${JSON.stringify(reminder.marker)}\n`);
   // At the chain cap the firing is recorded and nothing is asked: the gate would continue no brief.
   if (reminder.reason) deny(reminder.reason);

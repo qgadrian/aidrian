@@ -78,10 +78,10 @@ function reply(body, response, observations) {
   stream(response, delta, call);
 }
 
-export function stream(response, delta, call = false) {
+export function stream(response, delta, call = false, usage) {
   response.writeHead(200, { 'Content-Type': 'text/event-stream' });
   for (const [part, finish] of [[delta, null], [{}, call ? 'tool_calls' : 'stop']]) {
-    const chunk = { id: 'chatcmpl-test', model: 'probe', object: 'chat.completion.chunk', created: 1,
+    const chunk = { id: 'chatcmpl-test', model: 'probe', object: 'chat.completion.chunk', created: 1, usage,
       choices: [{ index: 0, delta: part, finish_reason: finish }] };
     response.write(`data: ${JSON.stringify(chunk)}\n\n`);
   }
@@ -100,7 +100,7 @@ function configure(dir, port, stop) {
   }
   if (stop) {
     mkdirSync(path.join(dir, '.aidrian'));
-    write('.aidrian/config.json', { version: 1 });
+    write('.aidrian/config.json', { version: 1, session: stop.session });
   }
   const event = stop ? 'Stop' : 'PreToolUse';
   const routes = json(new URL('routes.generated.json', bridge)).filter((r) => r.event === event);
@@ -111,7 +111,7 @@ function configure(dir, port, stop) {
   writeFileSync(path.join(dir, 'server.mjs'), `
     import { setup } from ${JSON.stringify(fileURLToPath(bridge))};
     import { spawn } from 'node:child_process';
-    import { appendFileSync } from 'node:fs';
+    import { appendFileSync, existsSync } from 'node:fs';
     function record(...args) {
       const child = spawn(...args);
       const end = child.stdin.end.bind(child.stdin);
@@ -121,9 +121,19 @@ function configure(dir, port, stop) {
       };
       return child;
     }
-    export default { id: 'proof', setup: ctx => setup(ctx, { spawn: record,
-      ...${JSON.stringify(seams)},
-      routes: ${JSON.stringify(path.join(dir, 'routes.json'))} }) };
+    export default { id: 'proof', async setup(ctx) {
+      await setup(ctx, { spawn: record, ...${JSON.stringify(seams)},
+        routes: ${JSON.stringify(path.join(dir, 'routes.json'))} });
+      if (${Boolean(stop?.session)}) {
+        await ctx.session.hook('http.request', event => event.request.headers.set('x-proof-kind', event.kind));
+        let compact = existsSync(${JSON.stringify(path.join(dir, 'compact'))});
+        await ctx.session.hook('experimental.idle', async ({ sessionID }) => {
+          if (!compact) return;
+          compact = false;
+          await ctx.session.compact({ sessionID });
+        });
+      }
+    } };
   `);
 }
 
@@ -166,7 +176,7 @@ export async function run(stop) {
     try {
       let text = '';
       for await (const chunk of req) text += chunk;
-      if (stop) stop.reply(JSON.parse(text), res, observations);
+      if (stop) stop.reply(JSON.parse(text), res, observations, req.headers['x-proof-kind']);
       else reply(JSON.parse(text), res, observations);
     } catch {
       res.writeHead(400).end();
@@ -183,6 +193,17 @@ export async function run(stop) {
     await promisify(execFile)('opencode', ['run', '--standalone', '-m', 'localprobe/probe', 'Run the probe'],
       { cwd: dir, env, timeout: 45000 });
     const lines = (name) => readFileSync(path.join(dir, name), 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse);
+    if (stop?.resume) {
+      const session = lines('calls')[0].session_id;
+      assert.match(session, /^ses_[a-zA-Z0-9]+$/u);
+      for (const { prompt, compact } of stop.resume) {
+        const flag = path.join(dir, 'compact');
+        if (compact) writeFileSync(flag, '');
+        else rmSync(flag, { force: true });
+        await promisify(execFile)('opencode', ['run', '--standalone', '-s', session, '-m', 'localprobe/probe', prompt],
+          { cwd: dir, env, timeout: 45000 });
+      }
+    }
     if (startContext) {
       assert.ok(observations.includes(true), 'missing project names in the system message');
       console.log('OpenCode delivered project names from the session start hook to the model.');

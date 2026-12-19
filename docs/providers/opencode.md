@@ -253,6 +253,13 @@ turn interrupted after a send-back leaves it for the next turn's first idle, whi
 2.6.4 the scripted model received the announcement warning in its second request. The next idle carried
 `stop_hook_active: true` and ended the turn. This probe does not exercise transcript-dependent checks.
 
+The same probe runs a separate disposable session without a history client. At 9,999 context tokens the
+scripted loopback model received no reminder. At the `maxTokens` ceiling of 10,000 (including 1,000 cached),
+its next request carried the full shared handoff question. A later turn at the same size stayed quiet.
+Requested compaction supplied no sample at its own idle. The next primary at 10,000 carried the completed
+boundary ID to Stop and the model received the reminder again. Both send-backs ended at the next idle.
+This tests requested compaction and the token ceiling only; automatic compaction and cost triggers are outside it.
+
 Tests can supply a V2 client for the session-length reminder. `@opencode/plugin` 2.6.4 omits
 `session.message.list` from the server plugin context. On a root idle with no send-back active, the bridge
 reads up to 20 pages of 100 messages (8 MiB of decoded pages, one second total). Only request ids, model names, token counts and

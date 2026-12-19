@@ -1896,6 +1896,28 @@ test('normalized Agent replacements round-trip through the bridge as native suba
   }
 });
 
+test('a test-only Agent route runs the shared hook and returns native model defaults for fresh calls', async () => {
+  const directory = checkout('dispatch-models', {});
+  const agents = { explorer: { model: 'localprobe/alternate', effort: 'high' }, integrator: { model: 'local/bad#variant' } };
+  writeFileSync(path.join(directory, '.aidrian/config.json'), JSON.stringify({ version: 1, models: { opencode: { agents } } }));
+  const sessions = { ses_main: { location: { directory } }, ses_child: { parentID: 'ses_main', location: { directory } } };
+  const context = fakeContext({ sessions });
+  const routes = routesFile('agent-models.json', [preRoute({ script: 'hook-agent-pre.mjs', matcher: '^Agent$' })]);
+  await setup(context, { events: BLOCKING, routes, env: HOOK_ENV, node: process.execPath });
+  const input = { agent: 'aidrian-explorer', description: 'task', prompt: 'original' };
+  for (const sessionID of ['ses_main', 'ses_child']) {
+    const event = beforeEvent({ sessionID, tool: 'subagent', input: Object.freeze(input) });
+    await context.hooks['execute.before'](event);
+    assert.deepEqual(event.input, { ...input, model: 'localprobe/alternate' });
+  }
+  for (const extra of [{ model: 'local/explicit' }, { sessionID: 'ses_existing' }, { agent: 'aidrian-integrator' }, { agent: 'explorer' }]) {
+    const original = Object.freeze({ ...input, ...extra });
+    const event = beforeEvent({ tool: 'subagent', input: original });
+    await context.hooks['execute.before'](event);
+    assert.equal(event.input, original);
+  }
+});
+
 test('unsupported dispatch rewrites refuse without changing the input or exposing its text', async () => {
   const input = { agent: 'general', description: 'task', prompt: 'private', sessionID: 'ses_target', model: 'local/old' };
   const update = { ...input, subagent_type: input.agent, prompt: 'updated' };

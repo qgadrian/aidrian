@@ -62,6 +62,7 @@ const EXCEPTIONS = [
   { file: 'lib/config.mjs', loader: 'import.meta.dirname', line: /^const root = path\.resolve\(import\.meta\.dirname, '\.\.'\);$/u, reason: 'the plugin folder, named in a version message' },
   { file: 'lib/delivery-check.mjs', loader: 'import.meta.dirname', line: /^const PLUGIN_FOLDER = path\.resolve\(import\.meta\.dirname, '\.\.'\);$/u, reason: 'the plugin folder, a root the delivery check asks whether a claimed path exists under; it loads nothing from it' },
   { file: 'lib/config-merge.mjs', loader: 'import.meta.dirname', line: /^agentNames \?\?= readdirSync\(path\.join\(import\.meta\.dirname, '\.\.\/agents'\)\)$/u, reason: 'lists the generated agents folder, which GUARDED_PATHS covers whole' },
+  { file: 'lib/hosts/opencode.mjs', loader: 'import.meta.dirname', line: /^const AGENTS = path\.resolve\(import\.meta\.dirname, '\.\.\/\.\.\/opencode\/agents'\);$/u, reason: 'lists generated OpenCode agent filenames only; the entire OpenCode folder is guarded' },
   { file: 'lib/hosts/claude-code-agents.mjs', loader: 'import.meta.dirname', line: /^const PLUGIN_AGENTS = path\.resolve\(import\.meta\.dirname, '\.\.\/\.\.\/agents'\);$/u, reason: 'reads the frontmatter of the generated agents folder, which GUARDED_PATHS covers whole; it loads no code from it' },
   { file: 'lib/transcript.mjs', loader: 'import.meta.dirname', line: /^pluginSkills \?\?= new Set\(readdirSync\(path\.join\(import\.meta\.dirname, '\.\.', 'skills'\)\)\);$/u, reason: 'lists the skill folder names; skills/ is guarded whole' },
   { file: 'lib/bin-command.mjs', loader: 'import.meta.dirname', line: /^const BIN = path\.resolve\(import\.meta\.dirname, '\.\.\/bin'\);$/u, reason: 'the bin folder whose commands it names, which GUARDED_PATHS covers whole' },
@@ -137,6 +138,7 @@ const guarded = (file) => /decides CI's verdict or auto-merge/u.test(pathsProble
 
 test('every plugin file the gate, its command, its review, and the hooks load keeps auto-merge off', () => {
   const { files, used } = closure(ENTRIES);
+  for (const file of readdirSync(path.join(ROOT, PLUGIN, 'opencode/agents'))) assert.ok(guarded(`${PLUGIN}/opencode/agents/${file}`), file);
   // The walk reaches deep, so a broken walk cannot pass by reaching nothing.
   for (const file of ['lib/cli.mjs', 'lib/knowledge-cli.mjs', 'lib/review/state.mjs', 'lib/hosts/index.mjs', 'lib/finding-disposition.json', 'lib/usage.mjs', 'lib/hook-io.mjs', 'lib/transcript.mjs', 'scripts/hook-bash.mjs', 'scripts/session-row.mjs', 'opencode/server.mjs', 'opencode/bridge.mjs', 'opencode/routes.mjs', 'opencode/route-select.mjs']) {
     assert.ok(files.includes(`${PLUGIN}/${file}`), `the walk reaches ${file}`);

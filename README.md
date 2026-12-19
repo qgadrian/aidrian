@@ -108,6 +108,7 @@ Run this in a terminal:
 opencode plugin add 'github:qgadrian/aidrian#main::path:plugins/aidrian'
 ```
 
+On OpenCode 2.6.4, mention `@knowledge` to load the project's rules. Other aidrian skills and agents are pending.
 The hooks need Node 22 on the PATH of OpenCode's background service. Pinning a release, a project entry, and what
 runs there: [OpenCode](docs/providers/opencode.md).
 

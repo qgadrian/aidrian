@@ -9,6 +9,7 @@ import test from 'node:test';
 // thread, and records its answer. No brief is issued that could never be filed. residual-filed.test.mjs holds judgeEvidence's cases over a log alone.
 
 import { logPath } from '../plugins/aidrian/lib/dispatch-log.mjs';
+import { JUDGED_FOLDER } from '../plugins/aidrian/lib/review/judged-store.mjs';
 import { gitDecisionReads } from '../plugins/aidrian/lib/review/residual-filed.mjs';
 import { readLocalState, takeRecorded } from '../plugins/aidrian/lib/review/state.mjs';
 import { HEAD, repo } from './merge-trust-fixture.mjs';
@@ -67,7 +68,9 @@ test('a product-manager that worked before the brief is no judge, whether its br
   ]) {
     r.record(received());
     const project = optIn(r, true);
+    // Each case is a head no one judged yet: no row, and no one-time mark of the case before it.
     rmSync(logPath(project), { force: true });
+    rmSync(path.join(path.dirname(logPath(project)), JUDGED_FOLDER), { recursive: true, force: true });
     judged(project, { brief: 'Read the product docs.', report: 'Read.' });
     const { out } = await fileResiduals(t, project, ['--brief'], { trail });
     judged(project, { brief: out.brief, report: acceptAll(out.brief) });

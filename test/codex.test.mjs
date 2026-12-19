@@ -146,7 +146,7 @@ test('build runs only as the entry script, including through a symlinked path', 
   symlinkSync(path.resolve(import.meta.dirname, '..'), path.join(dir, 'repo'));
   const linked = spawnSync(process.execPath, [path.join(dir, 'repo/scripts/build.mjs'), '--check'], { encoding: 'utf8' });
   assert.equal(linked.status, 0, linked.stderr);
-  assert.match(linked.stdout, /^ok: \d+ Claude Code agents and \d+ Codex agents are current/);
+  assert.match(linked.stdout, /^ok: \d+ Claude Code agents and \d+ Codex agents and \d+ OpenCode agents are current/);
 });
 
 test('install-agents adds and updates its own roles, removes stale ones, and leaves other files alone', (t) => {

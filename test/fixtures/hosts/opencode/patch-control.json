@@ -1,0 +1,20 @@
+{
+  "live": true,
+  "script": "hook-write.mjs",
+  "verdict": "control",
+  "provenance": "OpenCode 2.6.4, 2026-12-19, standalone root session with a scripted loopback model. Captured on hook-write.mjs stdin through the bridge test entry, cwd and session id replaced. Exit 0, both files created.",
+  "pre": {
+    "hook_event_name": "PreToolUse",
+    "opencode": {
+      "version": "2.6.4",
+      "info": {}
+    },
+    "session_id": "<session>",
+    "cwd": "<cwd>",
+    "tool_name": "patch",
+    "tool_input": {
+      "patchText": "*** Begin Patch\n*** Add File: applied-first.md\n+first\n*** Add File: applied-second.md\n+organization\n*** End Patch"
+    },
+    "tool_use_id": "call_7"
+  }
+}

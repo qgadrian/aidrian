@@ -10,9 +10,23 @@ import { promisify } from 'node:util';
 import { checkParents } from './opencode-proof.mjs';
 
 const guard = process.argv.includes('--write-guard');
+function patch(prefix, term) {
+  return ['patch', { patchText: `*** Begin Patch
+*** Add File: ${prefix}-first.md
++first
+*** Add File: ${prefix}-second.md
++${term}
+*** End Patch` }];
+}
 const calls = guard ? [
   ['write', { path: 'refused.md', content: 'organisation\n' }],
   ['write', { path: 'allowed.md', content: 'organization\n' }],
+  ['read', { path: 'untouched.md' }],
+  ['read', { path: 'edited.md' }],
+  ['edit', { path: 'untouched.md', oldString: 'before', newString: 'organisation' }],
+  ['edit', { path: 'edited.md', oldString: 'before', newString: 'organization' }],
+  patch('blocked', 'organisation'),
+  patch('applied', 'organization'),
 ] : [
   ['read', { path: 'target.md' }],
   ['edit', { path: 'target.md', oldString: 'before', newString: 'after' }],
@@ -21,14 +35,15 @@ const calls = guard ? [
 ];
 
 // OpenCode offers patch instead of edit and write for the second local model id.
-const sequences = guard ? new Map([['probe', [0, 1]]]) : new Map([['probe', [0, 1, 2]], ['gpt-5', [3]]]);
+const sequences = guard ? new Map([['probe', [0, 1, 2, 3, 4, 5]], ['gpt-5', [6, 7]]])
+  : new Map([['probe', [0, 1, 2]], ['gpt-5', [3]]]);
 const observations = [];
 let readConfirmed = false;
 function reply(body, res) {
   const results = body.messages.filter((m) => m.role === 'tool');
-  if (guard && results.length === 2) observations.push(results.map((m) => m.content));
+  if (guard && results.length === sequences.get(body.model)?.length) observations.push(results.map((m) => m.content));
   const i = sequences.get(body.model)?.[results.length];
-  if (i === 1 && results[0].content.includes('before')) readConfirmed = true;
+  if (!guard && i === 1 && results[0].content.includes('before')) readConfirmed = true;
   const [name, input] = calls[i] ?? [];
   const offered = name && body.tools?.some((tool) => tool.function?.name === name);
   const delta = offered ? { role: 'assistant', tool_calls: [{ index: 0, id: `call_${i}`, type: 'function',
@@ -43,6 +58,7 @@ function reply(body, res) {
 }
 
 export function setupTermsProject(dir) {
+  for (const file of ['untouched.md', 'edited.md']) writeFileSync(path.join(dir, file), 'before\n');
   const folder = path.join(dir, '.aidrian');
   mkdirSync(folder);
   writeFileSync(path.join(folder, 'config.json'), JSON.stringify({ version: 1, terms: { file: '.aidrian/terms.json' } }));
@@ -123,9 +139,11 @@ async function run() {
     }
     const read = (file) => readFileSync(path.join(dir, file), 'utf8');
     const rows = read('calls').trim().split('\n').map(JSON.parse);
-    assert.equal(rows.length, calls.length);
-    for (const [i, [name]] of calls.entries()) {
-      const fixture = guard ? ['write-refusal', 'write-control'][i] : `file-${name}`;
+    const recorded = calls.filter(([name]) => !guard || name !== 'read');
+    assert.equal(rows.length, recorded.length);
+    for (const [i, [name]] of recorded.entries()) {
+      const verdict = i % 2 ? 'control' : 'refusal';
+      const fixture = guard ? `${name}-${verdict}` : `file-${name}`;
       const { pre } = JSON.parse(readFileSync(new URL(`../test/fixtures/hosts/opencode/${fixture}.json`, import.meta.url)));
       const session = rows[i].session_id;
       assert.match(session, /^ses_[a-zA-Z0-9]+$/u);
@@ -135,8 +153,8 @@ async function run() {
     }
     if (guard) {
       const trace = read('trace').trim().split('\n').map(JSON.parse);
-      verifyWrite(trace, observations, lstatSync(path.join(dir, 'refused.md'), { throwIfNoEntry: false }), read('allowed.md'));
-      console.log('OpenCode write refusal and control verified.');
+      verifyWrite(trace, observations, dir);
+      console.log('OpenCode write, edit and two-file patch refusals and controls verified.');
       return;
     }
     assert.ok(readConfirmed);
@@ -151,15 +169,29 @@ async function run() {
   }
 }
 
-export function verifyWrite(trace, results, refused, allowed) {
+export function verifyWrite(trace, results, dir) {
+  const setup = ['setup', undefined, 2];
+  const pair = [['run', 'hook-write.mjs', 2], ['refuse', undefined, 'hook'], ['run', 'hook-write.mjs', 0]];
   assert.deepEqual(trace.map(({ step, script, status }) => [step, script, status]), [
-    ['setup', undefined, 2], ['run', 'hook-write.mjs', 2], ['refuse', undefined, 'hook'], ['run', 'hook-write.mjs', 0],
+    setup, ...pair, ...pair, setup, ...pair,
   ]);
-  assert.equal(results.length, 1);
-  assert.match(JSON.parse(results[0][0]).error.message, /^Blocked: this write adds 1 banned term/u);
-  assert.equal(results[0][1], 'Created file successfully: allowed.md');
-  assert.equal(refused, undefined);
-  assert.equal(allowed, 'organization\n');
+  assert.deepEqual(results.map((session) => session.length), [6, 2]);
+  const [direct, patched] = results;
+  for (const [result, file] of [[direct[0], 'refused.md'], [direct[4], 'untouched.md'], [patched[0], 'blocked-second.md']]) {
+    const { message } = JSON.parse(result).error;
+    assert.match(message, /^Blocked: this write adds 1 banned term/u);
+    assert.ok(message.includes(`${file}:1: "organisation" -> use "organization"`));
+  }
+  assert.equal(direct[1], 'Created file successfully: allowed.md');
+  assert.equal(direct[5], 'Edited edited.md (1 replacement)');
+  assert.equal(patched[1], 'Success. Updated the following files:\nA applied-first.md\nA applied-second.md');
+  for (const file of ['refused.md', 'blocked-first.md', 'blocked-second.md']) {
+    assert.equal(lstatSync(path.join(dir, file), { throwIfNoEntry: false }), undefined, file);
+  }
+  const read = (file) => readFileSync(path.join(dir, file), 'utf8');
+  assert.equal(read('untouched.md'), 'before\n');
+  assert.equal(read('applied-first.md'), 'first\n');
+  for (const file of ['allowed.md', 'edited.md', 'applied-second.md']) assert.equal(read(file), 'organization\n', file);
 }
 
 if (process.argv[1] === import.meta.filename) await run();

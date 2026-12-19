@@ -237,7 +237,7 @@ In a group such as `github`, set only the keys you change; the others keep their
 | `decisions.secondLook` | The agent that must agree with a decision at or above `minSeverity`; `null` turns it off. |
 | `decisions.record.queue` | Where the decisions an agent made alone are listed: `"pr-body"`, the default, in the pull request body and the dispatcher's report; `"report"`, in the report alone. Read at the base branch. [Recording decisions](#recording-decisions). |
 | `decisions.unreviewed.remind` | When the Human is reminded of unreviewed decisions: `"session-start"`, the default, or `"off"`. |
-| `decisions.unreviewed.pauseDomainAt` | The unreviewed `pending` count and `oldestDays` age at which a domain goes back to asking; `null` never pauses. |
+| `decisions.unreviewed.pauseDomainAt` | The unreviewed `pending` count and `oldestDays` age at which a domain goes back to asking; `null` never pauses, and [full autonomy](#the-decisions-pause) sets the pause aside. |
 | `audits.triage.issueCreation` | Whether the persona-audit triage asks before it creates an issue: `"confirm"`, the default, or `"auto"`: [Audit triage](#audit-triage). |
 | `audits.triage.labels` | The labels every issue from the persona-audit triage gets: [Audit triage](#audit-triage). |
 | `tracker` | The workspace, team, and project MCP tracker writes belong to, off by default: [Tracker](#tracker). |
@@ -790,8 +790,7 @@ recipe and `projectRun.allow`.
 Full autonomy is one opt-in, with two switches, for a project that runs with no Human at all.
 With both on, a recorded check stands in for the Human at each floor in the table below that reads it, each
 substitute recorded and decided by code from records, never by a model's word alone.
-So far one floor reads it, the [round cap's](#the-round-cap-floor); every other floor waits on the Human as it does
-with full autonomy off.
+The table says which floors read it; every other floor waits on the Human as it does with full autonomy off.
 
 ### Turn on full autonomy
 
@@ -836,10 +835,12 @@ custody with no person. `autonomy.full` is the opt-in for floor substitutes, and
 | A table acceptance above `low`, in this release | Each `medium` at its peak and none a security finding, filed as one follow-up issue, and a fresh `product-manager` judge's acceptance, proven from the dispatch log, that `aidrian pr file-residuals` records, then the merge ([below](#the-residual-floor)). A high or critical finding still waits, and a security finding is the row above's. |
 | The round cap, in this release | The open findings, each `medium` or lower at its peak and none a security finding, filed as one follow-up issue that `aidrian pr file-findings` records, then the merge, with no question ([below](#the-round-cap-floor)). A high or critical finding still waits, and so does a security finding the row of security findings does not cover. |
 | A policy file's pull request | None: the floor already holds with no Human where it can, and the Human signs where it cannot ([below](#the-policy-file-floor)). |
+| A decision domain's pause, in this release | Nothing waits: `aidrian decisions resolve` answers as if the domain had no pause, and the decision goes on record like any other ([below](#the-decisions-pause)). |
 | A continuation's start | A background continuation may start the run's sessions while `session.handoff.mode` is `auto`. |
 | The Stop hook's items for the Human | They go to a report for the maintainer session. |
 
-The other rows with a substitute, all but the security findings', the round cap's, and the residuals', are for a later release.
+The last two rows are for a later release.
+The decisions pause is a rule set aside, not a substitute at a merge, and the rest here is about those alone.
 No substitute ever stands without the review bot: with `github.reviewer` null or `"none"`, every floor waits for the
 Human as it does today. The bot's pass of the exact head being merged is always required.
 Each substitute is kept in the review record's [`substitutes`](review.md#the-record), bound to the head it stood in for.
@@ -853,6 +854,23 @@ reviewer, or `review.visual`'s login or preview, the Human signs harness-config,
 command may run or read any file, the changed config among them, and no mechanical check can tell which files it reads,
 so no check can show that a change to the config weakens nothing. The Human also signs while the config is a doc a
 flow's invariants cite ([Auto-merge](#auto-merge)).
+
+### The decisions pause
+
+A domain whose unreviewed decisions reach [`decisions.unreviewed.pauseDomainAt`](#decisions) goes back to asking until
+the Human reviews them. A project that runs with no Human has nobody to, so the pause would stop every later decision
+of the domain for good. With full autonomy on, `aidrian decisions resolve` and `aidrian quorum route` set that one rule
+aside, in an attended session too, since the switch says nobody reviews in time:
+
+- Only the pause gives way. A floor class, the escalate lists, a doc outside the project, every reversibility answer, a
+  yes on `pricingOrContract` included, and the domain's mode ask as ever.
+- It merges nothing, so it needs no review bot and keeps no entry in a review record: a merge still meets every floor above.
+- Full autonomy is read as everywhere else, the team's value from GitHub's default branch, and only when the pause is
+  all that stands between the question and `decide`. A read that fails leaves the domain paused.
+- The answer says so: its `reason` names the pause it passed, and it holds `"pastPause": true`.
+- Nothing is settled by it. Each decision keeps its unconfirmed marker, `aidrian decisions list` and the session start
+  reminder still show it, its [dispatch log row](dispatch-log.md#decision_made-and-decision_escalated-when-resolve-answers)
+  carries `past_pause`, and `aidrian report health` counts those.
 
 ### The round cap floor
 
@@ -2191,7 +2209,7 @@ The first rule that matches wins:
    Floor classes, the escalate lists, the other three questions, a missing answer, and the rules below still ask.
    A working-copy value counts for nothing, and no base, git absent included, or no readable block keeps asking.
 4. An unknown domain asks. A domain that is paused asks, with the rule `domain-paused`: its unreviewed decisions reach `pauseDomainAt.pending`,
-   or the oldest reaches `pauseDomainAt.oldestDays` days.
+   or the oldest reaches `pauseDomainAt.oldestDays` days. [Full autonomy](#the-decisions-pause) sets this pause aside.
    Unreviewed means each unconfirmed marker at the base commit, plus each marker the branch committed, whatever its status.
    So an uncommitted edit, or a status set on the branch, cannot lift a pause; the Human's answer lifts it once it reaches the base branch.
    The base is the local `origin/HEAD`, so after that answer merges, `resolve` stays paused until a fetch.

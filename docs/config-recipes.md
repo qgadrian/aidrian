@@ -83,7 +83,9 @@ waiver, `unattendedSignoff`, and `handoff.background`, on every machine whose lo
 A local `"off"`, or a local file that git tracks or that has an error, still wins on that machine.
 
 The recipe leaves out [`autonomy.full.allow`](config.md#full-autonomy), the opt-in that lets a recorded check stand in
-for the Human at a floor. So far one floor reads it, the round cap's; a team adds the key when it wants that.
+for the Human at a floor; a team adds the key when it wants that. Without it, a domain whose unreviewed decisions reach
+`decisions.unreviewed.pauseDomainAt`, 10 of them or one 7 days old by default, goes back to asking, so a long run with
+nobody to review them stops deciding. [Full autonomy sets that pause aside](config.md#the-decisions-pause).
 With it committed, `solo` turns on its machine switch too, as it does the three above.
 
 What it adds to full autonomy:

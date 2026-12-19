@@ -39,7 +39,8 @@ function closingParen(command, open, limit) {
     else if (ch === "'" && command[j - 1] === '$') {
       // In `$'it\'s'`, unlike in plain single quotes, a backslash escapes the next character.
       for (j += 1; j < limit && command[j] !== "'"; j += 1) if (command[j] === '\\') j += 1;
-    } else if (ch === "'" || ch === '`') j = indexOrLimit(command.indexOf(ch, j + 1), limit);
+    } else if (ch === "'") j = indexOrLimit(command.indexOf(ch, j + 1), limit);
+    else if (ch === '`') j = closingBacktick(command, j, limit);
     else if (ch === '"') j = closingDoubleQuote(command, j, limit);
     else if (ch === '#' && /[\s;&|(]/u.test(command[j - 1])) j = indexOrLimit(command.indexOf('\n', j), limit) - 1;
     else if (ch === '\n' && heredocs.length > 0) j = heredocBodiesEnd(command, j, heredocs.splice(0), limit);
@@ -61,13 +62,25 @@ function closingParen(command, open, limit) {
   return limit;
 }
 
+// Index of the backtick closing the one at `open`, or `limit`: one after a backslash opens or closes a nested body.
+function closingBacktick(command, open, limit) {
+  for (let k = open + 1; k < limit; k += 1) {
+    if (command[k] === '\\') k += 1;
+    else if (command[k] === '`') return k;
+  }
+  return limit;
+}
+
+// A backtick body as the shell runs it: it drops the backslash before `$`, a backtick, and `\` first, so a nested body opens.
+const backtickBody = (body) => body.replace(/\\([$`\\])/gu, '$1');
+
 // Index of the `"` closing the one at `open`, or `limit`. A substitution inside it holds its own quotes.
 function closingDoubleQuote(command, open, limit) {
   for (let k = open + 1; k < limit; k += 1) {
     const ch = command[k];
     if (ch === '\\') k += 1;
     else if (ch === '"') return k;
-    else if (ch === '`') k = indexOrLimit(command.indexOf('`', k + 1), limit);
+    else if (ch === '`') k = closingBacktick(command, k, limit);
     else if (ch === '$' && command[k + 1] === '(') k = closingParen(command, k + 1, limit);
   }
   return limit;
@@ -98,9 +111,9 @@ function collectSubstitutions(command, from, to, limit, into) {
     if (command[k] === '\\') {
       k += 1;
     } else if (command[k] === '`') {
-      const end = command.indexOf('`', k + 1);
-      if (end === -1 || end >= limit) return;
-      into.push(command.slice(k + 1, end));
+      const end = closingBacktick(command, k, limit);
+      if (end >= limit) return;
+      into.push(backtickBody(command.slice(k + 1, end)));
       k = end;
     } else if (command[k] === '$' && command[k + 1] === '(') {
       const end = closingParen(command, k + 1, limit);
@@ -252,9 +265,9 @@ function lexSegments(command) {
       token.substituted = true;
       if (ch === '`') {
         shape(token, '_');
-        const closing = command.indexOf('`', i + 1);
-        if (closing !== -1) substitutions.push(command.slice(i + 1, closing));
-        i = closing === -1 ? command.length : closing;
+        const closing = closingBacktick(command, i, command.length);
+        if (closing < command.length) substitutions.push(backtickBody(command.slice(i + 1, closing)));
+        i = closing;
         continue;
       }
       const j = closingParen(command, i + 1, command.length);

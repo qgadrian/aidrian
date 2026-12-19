@@ -266,11 +266,12 @@ What each rule matches:
   and so do a nested shell's, as in `sh -c 'rm x'`, which loads no alias, and a call with no operand, such as `cp --help`.
   The alias comes from the host ([`capabilities.shellAliases`](providers/adding-a-host.md#the-adapters-fields)), and counts when its
   value runs the tool with a flag that asks: `rm -i` and `nocorrect rm -i` do, `trash` and `rm -v` do not.
-  The alias's flags, then the command's, are read in order, each list up to its own `--`. For `rm`, `-i` asks, and `-f` and
+  The alias's flags, then the command's, are read in order as one list, which ends at `--` or at the first operand, as on
+  macOS: in `rm x -f` the `-f` is a file there, so the call is refused. For `rm`, `-i` asks, and `-f` and
   `--interactive=never` stop it. For `mv`, `-i` asks, and `-f` and `-n` stop it. For `cp`, `-i` asks and only
   `-n` stops it, since `cp -i -f` still asks. So with `rm` as `rm -i`, `rm -rf x` runs and `rm -fi x` is refused.
-  `rm -I` counts only with a recursive flag or more than three operands, and a later `-f` stops it; on macOS
-  `rm -I -rf x` still asks, and fails with exit 1.
+  `rm -I` counts only with a recursive flag, more than three operands, or one that may expand, such as `*.log` or `$list`,
+  and a later `-f` stops it; on macOS `rm -I -rf x` still asks, and fails with exit 1.
   An `unalias rm` in the same call does not lift the refusal: zsh parses the call whole before it runs any of it.
   Verified on Claude Code 2.1.353, from its [shell snapshot](providers/claude-code.md#shell-aliases); Codex and OpenCode declare no
   aliases, so the rule lets every command run there, as it does when the aliases are not known.

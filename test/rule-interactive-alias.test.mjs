@@ -28,9 +28,9 @@ test('denies a bare rm wherever the shell looks up the alias', () => {
   ]);
 });
 
-test('reads the flags in order: the last of asking and forcing wins, and none counts after --', () => {
-  deny('rm', { rm: 'rm -i' }, ['rm -fi x', 'rm -f -i x', 'rm --interactive x', 'rm --force --interactive=always x', 'rm -- -f', 'rm $FLAGS x', 'rm - x']);
-  allow({ rm: 'rm -i' }, ['rm -f x', 'rm -rf x', 'rm -r -f x', 'rm -if x', 'rm x -f', 'rm --force x', 'rm --interactive=never x', 'rm --interactive=no x', 'rm --interactive=none x', '(rm -rf x)']);
+test('reads the flags in order: the last of asking and forcing wins, and none counts after -- or an operand', () => {
+  deny('rm', { rm: 'rm -i' }, ['rm -fi x', 'rm -f -i x', 'rm --interactive x', 'rm --force --interactive=always x', 'rm -- -f', 'rm $FLAGS x', 'rm - x', 'rm x -f']);
+  allow({ rm: 'rm -i' }, ['rm -f x', 'rm -rf x', 'rm -r -f x', 'rm -if x', 'rm --force x', 'rm --interactive=never x', 'rm --interactive=no x', 'rm --interactive=none x', '(rm -rf x)']);
 });
 
 // zsh reads the whole call before it runs any of it, so the alias still applies to the `rm`. bash reads it line by line, so
@@ -53,16 +53,16 @@ test('a word that is no call runs: a case pattern, or an element of an array', (
 });
 
 test('mv and cp each have their own flags, and cp -f still asks', () => {
-  deny('mv', { mv: 'mv -i' }, ['mv a b', 'mv -v a b', 'mv -fi a b', 'mv -ni a b', 'mv -tfn a']);
-  allow({ mv: 'mv -i' }, ['mv -f a b', 'mv -n a b', 'mv -vf a b', 'mv -ft dir a', 'mv -ftin a', 'mv --force a b', 'mv --no-clobber a b', 'command mv a b', 'rm x']);
-  deny('cp', { cp: 'cp -i' }, ['cp a b', 'cp -f a b', 'cp -Rf a b', 'cp --force a b']);
+  deny('mv', { mv: 'mv -i' }, ['mv a b', 'mv -v a b', 'mv -fi a b', 'mv -ni a b', 'mv -tfn a', 'mv -S -f a b', 'mv --suffix -f a b', 'mv a b -f']);
+  allow({ mv: 'mv -i' }, ['mv -f a b', 'mv -n a b', 'mv -vf a b', 'mv -ft dir a', 'mv -t dir -f a', 'mv -S .bak -f a b', 'mv -ftin a', 'mv --force a b', 'mv --no-clobber a b', 'command mv a b', 'rm x']);
+  deny('cp', { cp: 'cp -i' }, ['cp a b', 'cp -f a b', 'cp -Rf a b', 'cp --force a b', 'cp -S -n a b']);
   allow({ cp: 'cp -i' }, ['cp -n a b', 'cp -Rn a b', 'cp --no-clobber a b', 'command cp a b']);
 });
 
 test('rm -I asks only for a recursive removal or more than three operands, and a later forcing flag clears it', () => {
   for (const value of ['rm -I', 'rm --interactive=once']) {
-    deny('rm', { rm: value }, ['rm -r d', 'rm -R d', 'rm -vr d', 'rm --recursive d', 'rm d -r', 'rm a b c d', 'rm -- a b c -d', 'rm a b c $more', 'rm -f -I -r d', 'rm -i x']);
-    allow({ rm: value }, ['rm x', 'rm -v x', 'rm a b c', 'rm $list', 'rm -- a b -r', 'rm -rf d', 'rm -r --force d', 'rm -r --interactive=never d', 'rm -f a b c d', 'command rm -r d']);
+    deny('rm', { rm: value }, ['rm -r d', 'rm -R d', 'rm -vr d', 'rm --recursive d', 'rm d -r', 'rm a b c d', 'rm -- a b c -d', 'rm a b c $more', 'rm $list', 'rm *.log', 'rm {a..z}', 'rm -- a b -r', 'rm -f -I -r d', 'rm -i x']);
+    allow({ rm: value }, ['rm x', 'rm -v x', 'rm a b c', 'rm -- a b', 'rm -rf d', 'rm -r --force d', 'rm -r --interactive=never d', 'rm -f a b c d', 'command rm -r d']);
   }
   deny('rm', { rm: 'rm -rI' }, ['rm d']);
   deny('rm', { rm: 'rm -fI' }, ['rm -r d']);
@@ -94,6 +94,12 @@ test('an alias counts when it runs the tool with a flag that asks, in any spelli
   for (const value of ['trash', 'trash -i', 'rm -v', 'rm -if', 'rm -- -i', 'rm', 'echo rm -i']) allow({ rm: value }, ['rm x']);
   deny('mv', { mv: 'gmv -i' }, ['mv a b']);
   deny('cp', { rm: 'trash', cp: 'cp -i' }, ['rm x; cp a b']);
+});
+
+test('an alias that ends its flags with -- leaves the command none', () => {
+  deny('rm', { rm: 'rm -i --' }, ['rm -f x', 'rm -rf x']);
+  deny('mv', { mv: 'mv -i --' }, ['mv -f a b']);
+  deny('cp', { cp: 'cp -i --' }, ['cp -n a b']);
 });
 
 test('a shell with no such alias, an unknown answer, and a host that gives none let the command run', () => {

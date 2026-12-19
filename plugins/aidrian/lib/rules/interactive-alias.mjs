@@ -16,15 +16,15 @@ import { detectHost } from '../hosts/index.mjs';
 import { commandLines, lexCommand, readInvocation, readShortOptions } from '../shell-lex.mjs';
 
 const MENTIONS = /\b(?:rm|mv|cp)\b/u;
-// The short options of GNU mv and cp that take a value, so the letters after one are no flags.
-const TARGET_OR_SUFFIX = new Set(['-t', '-S']);
+// The options of GNU mv and cp that take a value, so what follows one is no flag.
+const TARGET_OR_SUFFIX = new Set(['-t', '-S', '--target-directory', '--suffix']);
 
 // `rm -I` asks once for the whole call, and only when it is recursive or has more operands than this.
 const RECURSIVE = new Set(['-r', '-R', '--recursive']);
 const UNASKED_OPERANDS = 3;
 
 // Per tool: what it does, for the deny; the flags that make it ask for each file (`ask`), the ones that make it ask once
-// (`once`), the ones that clear both (`clear`), and the short options that take a value (`values`).
+// (`once`), the ones that clear both (`clear`), and the options that take a value (`values`).
 // `cp -f` clears nothing: on macOS and in GNU coreutils, `cp -i -f` still asks.
 const TOOLS = new Map([
   ['rm', {
@@ -60,18 +60,31 @@ export const reason = (tool) =>
 
 const isFlag = (token) => !token.dynamic && /^-./u.test(token.text);
 
-// One argument list as { options, operands }: the flag words before its `--`, and every other word. A dynamic word counts
-// as one operand, and the value of an option such as `mv -t dir` counts too.
-function splitArgs(args) {
-  const end = args.findIndex((token) => token.text === '--');
-  const before = end === -1 ? args : args.slice(0, end);
-  const after = end === -1 ? [] : args.slice(end + 1);
-  return { options: before.filter(isFlag), operands: [...before.filter((token) => !isFlag(token)), ...after] };
+// One argument list as { flags, operands }, read as macOS reads it: flags end at `--` or at the first word that is none, so
+// in `rm x -f` the `-f` is a file. GNU tools would take it as a flag, and the rule refuses that call too. Each letter of a
+// short cluster is a flag, a long option counts as written, and the value an option takes is neither flag nor operand.
+function readArgs(args, values) {
+  const flags = [];
+  let at = 0;
+  for (; at < args.length && isFlag(args[at]); at += 1) {
+    const { text } = args[at];
+    if (text === '--') return { flags, operands: args.slice(at + 1) };
+    if (text.startsWith('--')) {
+      flags.push(text);
+      if (values.has(text)) at += 1;
+      continue;
+    }
+    const { options, value } = readShortOptions(text, values);
+    flags.push(...options);
+    if (value?.attached === null) at += 1;
+  }
+  return { flags, operands: args.slice(at) };
 }
 
-// The flags of one argument list, in order: each letter of a short cluster, and a long option as written.
-const flagsOf = (args, values) => splitArgs(args).options
-  .flatMap(({ text }) => (text.startsWith('--') ? [text] : readShortOptions(text, values).options));
+// Whether `rm -I` may ask: for a recursive removal, or for more operands than UNASKED_OPERANDS. A word that may expand can
+// stand for any number of files, and one that looks like a flag may be a late `-r` to GNU's rm.
+const mayAskOnce = ({ flags, operands }) => flags.some((flag) => RECURSIVE.has(flag)) || operands.length > UNASKED_OPERANDS
+  || operands.some((token) => token.dynamic || token.expands || isFlag(token));
 
 // How `tool`, given the flags in order, asks before it acts: for each file ('each'), once for the call ('once'), or null.
 // `rm -i -I` still asks for each file on macOS.
@@ -86,19 +99,18 @@ function promptOf(tool, flags) {
   return prompt;
 }
 
-// Whether the alias `value` of `tool` asks, and still does with the command's own arguments after it. The alias may run
-// the tool through a wrapper, by its path, or as GNU's `g` name; one that runs another program, such as `trash`, never asks.
+// Whether the alias `value` of `tool` asks, and still does with the command's own arguments after it, the two read as the
+// one list the tool gets. The alias may run the tool through a wrapper, by its path, or as GNU's `g` name; one that runs
+// another program, such as `trash`, never asks.
 function aliasAsks(tool, value, args) {
   const { values } = TOOLS.get(tool);
   return lexCommand(value).map((segment) => readInvocation(segment))
     .filter(({ program }) => program === tool || program === `g${tool}`)
     .some((invocation) => {
-      const own = flagsOf(invocation.args, values);
-      if (promptOf(tool, own) === null) return false;
-      const flags = [...own, ...flagsOf(args, values)];
-      const prompt = promptOf(tool, flags);
-      if (prompt !== 'once') return prompt === 'each';
-      return flags.some((flag) => RECURSIVE.has(flag)) || splitArgs(args).operands.length > UNASKED_OPERANDS;
+      if (promptOf(tool, readArgs(invocation.args, values).flags) === null) return false;
+      const read = readArgs([...invocation.args, ...args], values);
+      const prompt = promptOf(tool, read.flags);
+      return prompt === 'each' || (prompt === 'once' && mayAskOnce(read));
     });
 }
 
@@ -111,7 +123,7 @@ export function check(command, { env = process.env, input = {}, aliases = hostAl
   // With no operand, as in `cp --help`, nothing is removed, moved, or copied, and the word may be no command:
   // `case $x in rm|mv)`.
   const calls = commandLines(command).flatMap((line) => lexCommand(line)).map((segment) => readInvocation(segment))
-    .filter(({ aliasWord, args }) => TOOLS.has(aliasWord) && splitArgs(args).operands.length > 0);
+    .filter(({ aliasWord, args }) => TOOLS.has(aliasWord) && readArgs(args, TOOLS.get(aliasWord).values).operands.length > 0);
   if (calls.length === 0) return null;
   const known = aliases([...new Set(calls.map(({ aliasWord }) => aliasWord))], { env, input });
   const values = new Map((known ?? []).map(({ name, value }) => [name, value]));

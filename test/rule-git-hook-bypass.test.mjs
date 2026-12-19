@@ -24,6 +24,14 @@ test('a double-quoted substitution ends at its own quote: its text is no command
   deny('echo "$(git commit --no-verify -m y)"');
 });
 
+test('an escaped backtick opens a nested body and closes none: that body and the command after it are read', () => {
+  for (const word of ['"`echo \\`echo hi\\` `"', '`echo \\`echo hi\\` `', '"$(echo `echo \\`echo hi\\` `)"']) {
+    deny(`echo ${word}; git commit --no-verify -m y`);
+    allow(`echo ${word}; git commit -m y`);
+  }
+  deny('echo "`echo \\`git commit --no-verify -m y\\``"');
+});
+
 test('denies the prefixes git takes for --no-verify, and allows other --no- options', () => {
   deny('git commit --no-veri -m "fix: thing"');
   deny('git commit -a --no-verif -m "fix: thing"');

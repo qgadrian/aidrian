@@ -132,6 +132,14 @@ test('a double-quoted string ends after the substitution it holds, not at a quot
   assert.deepEqual(sourceOf(lexCommand('a "$(b "c")"d')[0][1]), '"$(b "c")"d');
 });
 
+test('a backtick body ends at its own backtick, and the shell drops its backslashes before a nested one opens', () => {
+  for (const word of ['"`b \\`c\\` `"', '`b \\`c\\` `', '"$(e `b \\`c\\` `)"']) {
+    const command = `a ${word}; d`;
+    assert.equal(lexCommand(command).at(-1)[0].text, 'd', command);
+    assert.ok(commandLines(command).includes('c'), command);
+  }
+});
+
 test('commandLines lists the line, then every substitution that runs, nested ones included', () => {
   assert.deepEqual(commandLines('a $(b `c`) "$(d)" <(e)'), ['a $(b `c`) "$(d)" <(e)', 'b `c`', 'c', 'd', 'e']);
   assert.deepEqual(commandLines("a '$(b)' # $(c)"), ["a '$(b)' # $(c)"]);

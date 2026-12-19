@@ -85,7 +85,7 @@ each shell call. With `git.mainCheckout.guard` enabled in a temporary Git projec
 returned the tracked-file refusal to the loopback model and left `tracked.txt` unchanged. The ignored
 `control.txt` received the same write and the model received `control-ok`. The probe checks installed
 paths and bytes, hook inputs, the exit 2 and refusal trace, then exit 0 and the control's post-hook result.
-The shipped OpenCode guard registry remains empty.
+The shipped OpenCode guard registry admits only the root Stop hook. The Bash guard runs only in the candidate.
 
 ## Update
 
@@ -731,7 +731,7 @@ These rules hold Claude Code and Codex sessions, the hosts whose hooks run the g
 either is refused a write of OpenCode's host files in the places below, and the OpenCode commands below; a subagent
 and a session the background handoff route started are also refused a start of an OpenCode session. They do not
 cover every place an OpenCode session loads from ([Limits](#limits)), and they hold no session that runs on OpenCode,
-where no guard runs.
+where no tool guard runs.
 
 **Host files at a checkout's root.** `.opencode` and `.agents`, folders refused with all they hold, and
 `opencode.json` and `opencode.jsonc`, files, also met through a hard link: `.opencode/plugins/` loads code into the
@@ -948,7 +948,7 @@ run before plugins loaded. After startup, its shell event still lacked a session
   ([the probe](adding-a-host.md#the-adapters-fields)). The probe reads at most 64 folders, the root among them, while
   OpenCode reads up to `/`, so a config deeper above than that loads in OpenCode with no warning from `aidrian check`.
 - `aidrian pr auto-merge` refuses a detected OpenCode session because the bridge lacks merge guard delivery.
-  No unattended mark or blocking hook holds the session yet, so a direct `gh pr merge` runs unchecked.
+  The root Stop hook cannot block tool calls, so a direct `gh pr merge` runs unchecked.
 - The rules on OpenCode's files and commands (`.opencode`, `.agents`, `opencode.json`, `opencode.jsonc`, and
   `opencode`'s own subcommands) hold Claude Code and Codex sessions no Human attends, in the places
   [above](#rules-for-the-other-hosts-sessions) names, and hold no session that runs on OpenCode.
@@ -1016,10 +1016,10 @@ run before plugins loaded. After startup, its shell event still lacked a session
 - A compaction request carries the start lines and, once `PreCompact` runs, the checklist as system parts: the
   checklist's part comes after the start lines, so a provider whose prompt cache keys on the request's prefix reads none
   of the conversation from it for that request.
-- Checks that need a field no OpenCode hook gives ([Payload fields](#payload-fields)), which stay off even once the
-  prompt and stop hooks run there: the review-loop check and the merge hand-back check,
-  which read the turn from the transcript; the session-length reminder, which reads the session's cost from the
-  transcript; the subagent stop's running-children check, which tells the subagent's own tasks from the others by its
+- Checks that need a field no OpenCode hook gives ([Payload fields](#payload-fields)) remain unavailable:
+  the review-loop check and the merge hand-back check, which read the turn from the transcript;
+  the cost trigger for the session-length reminder, which needs historical usage (the token ceiling works at root idle);
+  the subagent stop's running-children check, which tells the subagent's own tasks from the others by its
   transcript; and the delivery check's handoff file, whose brief it reads from the subagent's transcript.
   The announce, hand-back, and delivery checks read the last message from `session.context`, read at idle.
 - Once the Bash rules run there, a rule that needs an answer the Human gave through the question tool, such as the
@@ -1063,7 +1063,7 @@ run before plugins loaded. After startup, its shell event still lacked a session
   and allowed the configured workspace. Only the allowed call reached the server. Run with `--child` to
   repeat both calls in a `general` child of `build`. The child received the refusal and the control result.
   A separate session read at each call confirmed that both hook inputs carried the dispatch root as
-  `session_id` and the child as `agent_id`. These test bridge runs leave production guards off and the
+  `session_id` and the child as `agent_id`. These test bridge runs leave production tool guards off and the
   refusal of `execute` intact. Run with `--resumed` to repeat both calls after the first child turn finishes,
   or `--nested` to dispatch through an intermediate child. Both runs verified the original root and the
   calling agent on both hook inputs. Only the configured workspace reached the inert server.

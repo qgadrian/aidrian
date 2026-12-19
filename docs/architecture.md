@@ -94,4 +94,4 @@ test/                               node --test suites
 - **OpenCode**: OpenCode reads no `hooks.json`, so the plugin folder is also an OpenCode package, installed by Git
   specifier, whose bridge runs the hooks of `opencode/routes.generated.json` that `opencode/routes.mjs` and the name
   table `lib/hosts/opencode-names.mjs` select on OpenCode's events: each session's start,
-  the hooks after a tool call, and a root session's end, with no guard ([its limits](providers/opencode.md#limits)).
+  the hooks after a tool call, and a root session's Stop and end hooks. Tool guards remain disabled ([limits](providers/opencode.md#limits)).

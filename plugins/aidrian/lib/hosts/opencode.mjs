@@ -264,7 +264,7 @@ export default {
     // (opencode-setup.mjs): `aidrian check` names OpenCode's unguarded routes, and the gap below, only then
     // (lib/tracker-check.mjs).
     setUp,
-    // What no hook holds on it: the bridge runs no guard, so `aidrian check` names this where OpenCode is set up.
+    // The bridge runs no tool guards, so `aidrian check` names these gaps where OpenCode is set up.
     unguarded: { what: 'no merge guard, Bash rule, or write guard holds an OpenCode session. An independent shell can run before plugins load', doc: 'docs/providers/opencode.md#limits' },
     // Nothing here says whether OpenCode would let a session push to the remote.
     pushPermission: () => ({ answer: 'unknown' }),

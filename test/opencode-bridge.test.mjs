@@ -1438,7 +1438,7 @@ test('the bridge runs on each OpenCode call the scripts hooks.json fires on the 
 
 // The OpenCode page (docs/providers/opencode.md) says which hooks run there: its Hooks table has one row for each
 // script hooks.json runs, and its yes rows are the scripts the bridge can run (DELIVERED), so a route or a hook added
-// without the page fails here. The README's entry and the page's Limits say no guard holds an OpenCode session.
+// without the page fails here. Root Stop can request another turn; no tool guard holds an OpenCode session.
 const PAGE = readFileSync(path.join(REPO, 'docs/providers/opencode.md'), 'utf8');
 const hooksJsonScripts = () => {
   const { hooks } = JSON.parse(readFileSync(path.join(PLUGIN, 'hooks/hooks.json'), 'utf8'));
@@ -1535,7 +1535,7 @@ test('every plain tool name of a hooks.json matcher is mapped by the leaf, anoth
   assert.deepEqual(unaccounted(plainAlternatives, noEquivalentNames(PAGE).filter((name) => name !== 'ExitPlanMode')), ['ExitPlanMode']);
 });
 
-test('the README`s OpenCode entry says the plugin runs the start lines, the after-hooks, and a root`s end, and that no guard holds an OpenCode session', () => {
+test('the README distinguishes root Stop and other installed hooks from disabled tool guards', () => {
   const readme = readFileSync(path.join(REPO, 'README.md'), 'utf8');
   const entry = /^### OpenCode\n([\s\S]*?)(?=^#{2,3} )/mu.exec(readme)?.[1] ?? '';
   const flat = entry.replace(/\s+/gu, ' ');

@@ -55,13 +55,17 @@ On macOS, run `node scripts/opencode-install-proof.mjs` with a private temporary
 [Bash probe](#live-bash-probe). The probe archives `plugins/aidrian` from `HEAD` into a temporary local
 Git repository. A standalone project loads `git+file:` with `#main::path:plugins/aidrian`, using a fresh
 home, cache and project state. The macOS sandbox permits outbound connections only to loopback TCP and
-Unix sockets. A scripted loopback model requests one shell command that checks the installed `aidrian`
-lookup and prints a fixed marker without running `aidrian`.
+Unix sockets. The scripted loopback model checks both skill descriptions, loads `session-handoff`,
+reads `brief-template.md` and `brief-reread.md` at the installed paths the skill supplied, then loads
+`session-continue`. The probe checks every nonempty body line in the corresponding tool result.
+One shell command checks the installed `aidrian` lookup and runs the read-only `aidrian handoff route --route clear`.
+It prints a fixed marker only on success with `route: none` and the OpenCode fallback to manual resumption.
+No brief is written, resumed or handed to a background session.
 
 On OpenCode 2.6.4, the production bridge recorded successful `run` entries for `hook-session-start.mjs`
 and `hook-bash-post.mjs`. An `AIDRIAN_NODE` launcher recorded each script's real path at Node startup.
 Both ran from the same `git-source-…/…/node_modules/aidrian/scripts/` under the private OpenCode cache.
-The probe compares the installed package manifest, server entry, bridge, route list and both scripts
+The probe compares the installed package manifest, server entry, bridge, route list, both scripts, both skills and both references
 byte for byte with the Git source. No blocking hook ran.
 
 On the same run, a read-only observer registered before the bridge saw the synthetic tools directory

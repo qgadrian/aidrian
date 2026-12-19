@@ -6,7 +6,38 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { command, installLauncher, observeHook, postVerdict, verifyInstall } from '../scripts/opencode-install-proof.mjs';
+import { command, handoffCall, installLauncher, observeHook, postVerdict, verifyDelivery, verifyInstall } from '../scripts/opencode-install-proof.mjs';
+
+const skills = ['skills/session-handoff/SKILL.md', 'skills/session-handoff/references/brief-template.md',
+  'skills/session-handoff/references/brief-reread.md', 'skills/session-continue/SKILL.md'];
+
+test('handoff reads require both installed reference paths and complete skill and reference bodies', t => {
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'installed-skills-')));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const files = skills.map(name => path.join(dir, name));
+  const results = files.map((file, i) => {
+    mkdirSync(path.dirname(file), { recursive: true });
+    const body = `# Source ${i}\n\nLast line ${i}`;
+    writeFileSync(file, `---\nname: probe\n---\n${body}`);
+    return body;
+  });
+  results[0] += `\n${files[1]}\n${files[2]}`;
+  results.push('installed-probe-ok');
+  const calls = results.map((_, i) => handoffCall(dir, results.slice(0, i)));
+  assert.deepEqual(calls, [['skill', { id: 'session-handoff' }], ['read', { path: files[1] }],
+    ['read', { path: files[2] }], ['skill', { id: 'session-continue' }], ['shell', { command }]]);
+  assert.match(command, /aidrian handoff route --route clear/u);
+  assert.match(command, /route: none\nfallback: .*OpenCode/u);
+  verifyDelivery(dir, results);
+  for (const file of files.slice(1, 3)) {
+    assert.throws(() => handoffCall(dir, [results[0].replace(file, '/other')]), /missing installed reference paths/u);
+  }
+  for (const i of files.keys()) {
+    const partial = results.with(i, results[i].replace(`Last line ${i}`, ''));
+    assert.throws(() => verifyDelivery(dir, partial), /missing content/u);
+  }
+  assert.throws(() => verifyDelivery(dir, results.slice(0, 4)), /incomplete/u);
+});
 
 const cwd = '/synthetic';
 const result = { output: { output: 'installed-probe-ok', exitCode: 0 }, metadata: { status: 'completed' },
@@ -73,7 +104,7 @@ test('Git install requires successful production runs from one unmodified cached
   const scripts = ['hook-session-start.mjs', 'hook-bash-post.mjs'];
   const files = scripts.map(name => `scripts/${name}`);
   for (const root of [source, installed]) {
-    for (const name of ['package.json', 'opencode/server.mjs', 'opencode/bridge.mjs', 'opencode/routes.generated.json', ...files]) {
+    for (const name of ['package.json', 'opencode/server.mjs', 'opencode/bridge.mjs', 'opencode/routes.generated.json', ...files, ...skills]) {
       mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
       writeFileSync(path.join(root, name), name);
     }
@@ -88,6 +119,11 @@ test('Git install requires successful production runs from one unmodified cached
   assert.throws(() => check(paths, [...trace, { step: 'run', script: 'hook-bash.mjs', status: 0 }]));
   assert.throws(() => check(files.map(name => path.join(source, name))));
   assert.throws(() => check(paths.with(1, path.join(source, files[1]))));
+  for (const name of skills) {
+    writeFileSync(path.join(installed, name), 'changed');
+    assert.throws(() => check(), { message: `installed ${name} differs from Git` });
+    writeFileSync(path.join(installed, name), name);
+  }
   writeFileSync(paths[1], 'changed');
   assert.throws(() => check(), { message: 'installed scripts/hook-bash-post.mjs differs from Git' });
   rmSync(paths[1]);

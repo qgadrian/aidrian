@@ -6,12 +6,13 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { HAND_BACK_LEAD, handBackLists, handBackReason, mergeHandBack, MERGE_HAND_BACK_LEAD, quoteData } from '../plugins/aidrian/lib/stop-handback.mjs';
+import { HAND_BACK_LEAD, handBackLists, handBackReason, INBOX, mergeHandBack, MERGE_HAND_BACK_LEAD, quoteData } from '../plugins/aidrian/lib/stop-handback.mjs';
 import { ANNOUNCE_LEAD } from '../plugins/aidrian/lib/stop-announce.mjs';
 import { REVIEW_LOOP_LEAD } from '../plugins/aidrian/lib/stop-review-loop.mjs';
 import { callHook } from '../plugins/aidrian/lib/hook-io.mjs';
 import { turnActions } from '../plugins/aidrian/lib/transcript.mjs';
-import { handle } from '../plugins/aidrian/scripts/hook-stop.mjs';
+import { markUnattended } from '../plugins/aidrian/lib/unattended-mark.mjs';
+import { handle, noHumanReads } from '../plugins/aidrian/scripts/hook-stop.mjs';
 
 const HOOK = path.resolve(import.meta.dirname, '../plugins/aidrian/scripts/hook-stop.mjs');
 const HUMAN = 'Adrian';
@@ -191,6 +192,37 @@ test('the Stop hook checks the report that ends a continuation another check sta
   }
 });
 
+test('in a session the background route started, the send-back also asks for each item in the lesson inbox; an issue session and an attended one read the plain reason', async (t) => {
+  const base = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-stop-handback-inbox-')));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const dir = path.join(base, 'project');
+  mkdirSync(path.join(dir, '.aidrian'), { recursive: true });
+  writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1, names: { human: HUMAN } }));
+  const env = { ...process.env, XDG_STATE_HOME: path.join(base, 'state') };
+  delete env.AIDRIAN_SHELL_PID;
+  mkdirSync(env.XDG_STATE_HOME);
+  const stop = (session, message = HANDED_BACK) => callHook(handle, { hook_event_name: 'Stop', session_id: session, cwd: dir, stop_hook_active: false, last_assistant_message: message }, { cwd: dir, env });
+  const plain = handBackReason({ message: HANDED_BACK, human: HUMAN });
+  assert.ok(markUnattended('started-1', { root: dir, env }));
+  assert.ok(markUnattended('issue-1', { root: dir, env, tags: { project: 'run-1', issue: 'ACME-1' } }));
+  assert.equal((await stop('started-1')).stderr.trim(), `${plain}${INBOX}`);
+  assert.match(INBOX, /`lesson` skill/u);
+  assert.equal((await stop('attended-1')).stderr.trim(), plain);
+  assert.doesNotMatch((await stop('issue-1')).stderr, /lesson inbox/u);
+  assert.equal((await stop('started-1', 'Done. All 812 tests pass.')).status, 0, 'a report with no item is not sent back');
+  // Rated items pass every check, so in that session alone they are sent back for the inbox.
+  const rated = '**For Adrian**\n- High: rotate the deploy key, which no agent may read.';
+  assert.equal((await stop('started-1', rated)).stderr.trim(), `The last message lists an item under "For Adrian".${INBOX}`);
+  assert.equal((await stop('attended-1', rated)).status, 0);
+  assert.equal((await stop('issue-1', rated)).status, 0);
+  // The Human typed into it, and the turn made no tool call that would record so.
+  const file = path.join(base, 'typed.jsonl');
+  writeFileSync(file, `${JSON.stringify({ typed: true })}\n`);
+  const reads = (isHuman) => noHumanReads({ session_id: 'started-1' }, { env, home: base, prompts: { file, isHuman, still: () => true } });
+  assert.equal(reads(() => false), true);
+  assert.equal(reads((entry) => entry.typed === true), false);
+});
+
 test('each check`s reason starts with the lead the Stop hook knows its send-back by', () => {
   assert.ok(handBackReason({ message: HANDED_BACK, human: HUMAN }).startsWith(HAND_BACK_LEAD));
   assert.ok(merge('Done.').startsWith(MERGE_HAND_BACK_LEAD));
@@ -270,6 +302,14 @@ test('mergeHandBack counts the item in any reply of the turn after the refusal, 
   assert.ok(merge('The scout finished; nothing changes.', [refused(), reply('Done. #401 is ready.')]), 'no reply carried it');
   assert.ok(merge('Done.', [reply(ITEM), refused()]), 'a reply before the refusal');
   assert.ok(merge('Done.', [refused(), reply(ITEM), { kind: 'gate', pr: 401, path: 'AGENTS.md' }]), 'a later refusal on another path');
+  // In a session no Human reads, no report hands a refusal over, a rated one included: each is asked for once.
+  const unread = (message, actions) => mergeHandBack({ last_assistant_message: message }, null, actions, { human: HUMAN, unread: () => true });
+  const asked = unread('The scout finished.', [refused(), reply(ITEM)]);
+  assert.ok(asked?.startsWith(MERGE_HAND_BACK_LEAD));
+  assert.ok(unread(ITEM, [refused()]));
+  assert.equal(unread('The scout finished.', [refused(), reply(ITEM), { kind: 'sent-back', text: `Stop hook feedback:\n${asked}` }]), null, 'asked once');
+  const sent = { kind: 'sent-back', text: `Stop hook feedback:\n${asked}` };
+  assert.match(unread(ITEM.replaceAll('#401', '#402'), [refused(), sent, refused(402)]), /refused #402 /u, 'a later refusal, rated, after the first send-back');
 });
 
 test('a label that opens with an emoji is read, by the hand-back check and the merge hand-back check', () => {

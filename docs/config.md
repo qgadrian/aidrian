@@ -827,7 +827,7 @@ side that keeps it off, `local`, `team`, or `unread`, and is null while it is on
 [`projectRun.fullAuto`](#full-auto) is a separate switch: it lets a project run's continued driver take the run's
 custody with no person. `autonomy.full` is the opt-in for floor substitutes, and sets nothing about custody.
 
-### The floors later releases cover
+### The floors full autonomy covers
 
 | Floor | What stands in for the Human |
 | --- | --- |
@@ -837,11 +837,10 @@ custody with no person. `autonomy.full` is the opt-in for floor substitutes, and
 | A policy file's pull request | None: the floor already holds with no Human where it can, and the Human signs where it cannot ([below](#the-policy-file-floor)). |
 | A decision domain's pause, in this release | Nothing waits: `aidrian decisions resolve` answers as if the domain had no pause, and the decision goes on record like any other ([below](#the-decisions-pause)). |
 | A continuation's start, in this release | A background continuation may start a project run while `session.handoff.mode` is `"auto"`, one run at a time, and none after an unattended run that finished no issue ([below](#the-continuation-start-floor)). |
-| The Stop hook's items for the Human | They go to a report for the maintainer session. |
+| The Stop hook's items for the Human, in this release | They go in the lesson inbox as well, for the maintainer's triage, in every session the background handoff route started, with full autonomy on or off ([hand-back check](hooks.md#hand-back-check)). |
 
-The last row is for a later release.
-The decisions pause is a rule set aside and the continuation's start a permission, not substitutes at a merge, and the
-rest here is about those alone.
+The decisions pause is a rule set aside, the continuation's start a permission, and the Stop hook's items a copy, not
+substitutes at a merge, and the rest here is about those alone.
 No substitute ever stands without the review bot: with `github.reviewer` null or `"none"`, every floor waits for the
 Human as it does today. The bot's pass of the exact head being merged is always required.
 Each substitute is kept in the review record's [`substitutes`](review.md#the-record), bound to the head it stood in for.

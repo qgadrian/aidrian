@@ -956,6 +956,14 @@ run before plugins loaded. After startup, its shell event still lacked a session
   setup to check all six descriptions and bodies and read the code style, ADR template, brief template and reread checklist.
   This verifies delivery only. To resume manually, start a fresh session in the repository and ask it to run
   `session-continue` with the brief slug. The probe does not write a brief or start a fresh session.
+  On macOS, `node scripts/opencode-brief-roundtrip-proof.mjs` checks that manual path on OpenCode 2.6.4
+  with two independent standalone sessions, a temporary project and a scripted loopback model. The first
+  loads `session-handoff` and both references, writes a synthetic brief, runs `aidrian handoff check` and
+  confirms `aidrian handoff continue --route clear` falls back to `continue: none`. The probe checks the
+  stamped bytes and verifies no continuation is armed. The second loads `session-continue` and follows
+  its slug rule. The provider receives the checked brief despite an older match and a newer unrelated file.
+  This verifies scripted retrieval through the checkout plugin. It does not exercise automatic continuation
+  or demonstrate that an unscripted model follows the instructions.
   Other skills remain unavailable. A start line that names
   `lesson-triage`, `decision-review`, or `persona-audit-triage` names a skill an OpenCode session
   has only when something else installed it.

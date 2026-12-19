@@ -1,0 +1,34 @@
+import '../scripts/test-state.mjs';
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { nextCall, syntheticBrief, verifyRead } from '../scripts/opencode-brief-roundtrip-proof.mjs';
+
+const brief = syntheticBrief('synthetic-marker');
+const fallback = 'fallback: the clear route does not run on this host (OpenCode); a person resumes the brief';
+
+test('the writer requires the shared check and the manual fallback before yielding to a fresh session', () => {
+  assert.deepEqual(nextCall(false, [], brief), ['skill', { id: 'session-handoff' }]);
+  const results = ['# session-handoff\nRun aidrian handoff check', '# Brief template', '# Reread the brief',
+    `ses_first\nroute: none\n${fallback}`, 'handoff check: /synthetic/2026-12-19-roundtrip.md\nOK', `continue: none\n${fallback}`];
+  assert.match(nextCall(false, results.slice(0, 4), brief)[1].command, /aidrian handoff check/u);
+  assert.match(nextCall(false, results.slice(0, 5), brief)[1].command, /aidrian handoff continue .* --route clear/u);
+  assert.equal(nextCall(false, results, brief), null);
+  for (const [i, wrong] of [[3, 'route: clear'], [4, 'OK'], [4, 'handoff check: other.md\nOK'],
+    [5, 'continue: none'], [5, 'continue: background']]) {
+    assert.throws(() => nextCall(false, results.with(i, wrong), brief));
+  }
+});
+
+test('the reader must load the resume skill and recover the exact brief in a different session', () => {
+  assert.deepEqual(nextCall(true, [], brief), ['skill', { id: 'session-continue' }]);
+  assert.throws(() => nextCall(true, ['# session-continue'], brief));
+  const skill = '# session-continue\nSelect the newest brief whose name contains it.';
+  const [, { command }] = nextCall(true, [skill], brief);
+  assert.match(command, /aidrian state.*\*roundtrip\*\.md/u);
+  assert.doesNotMatch(command, /synthetic-marker|2026-12-19/u);
+  verifyRead('ses_first', `ses_second\n${brief}`, brief);
+  for (const wrong of [`ses_first\n${brief}`, `\n${brief}`, 'ses_second\ndecoy',
+    `ses_second\n${brief.replace('synthetic-marker', 'other')}`, `ses_second\n${brief}extra`]) {
+    assert.throws(() => verifyRead('ses_first', wrong, brief));
+  }
+});

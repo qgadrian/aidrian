@@ -1,7 +1,34 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { verify, verifyHistory } from '../scripts/opencode-compaction-proof.mjs';
+import { idleSample, verify, verifyBoundaries, verifyHistory } from '../scripts/opencode-compaction-proof.mjs';
+
+test('completed boundary IDs persist across turns and change only at the next completed compaction', () => {
+  const history = ['a', 'first', 'b', 'c', 'second', 'd', 'e'].map(id =>
+    id.length === 1 ? { type: 'assistant', id } : { type: 'compaction', id, status: 'completed' });
+  const epochs = [null, 'first', 'first', 'first', 'second', 'second', 'second'];
+  const idle = history.map((row, i) => ({ ...row, sessionID: 'ses_probe', version: '2.6.4', boundary: epochs[i] }));
+  verifyBoundaries(idle, 'ses_probe', history);
+  for (const [i, change] of [[0, { boundary: 'first' }], [2, { boundary: null }], [3, { sessionID: 'other' }],
+    [4, { status: 'running' }], [5, { boundary: 'first' }], [6, { id: 'd' }]]) {
+    assert.throws(() => verifyBoundaries(idle.with(i, { ...idle[i], ...change }), 'ses_probe', history));
+  }
+  for (const change of [{ id: 'first' }, { id: 'unrelated' }, { status: 'failed' }]) {
+    assert.throws(() => verifyBoundaries(idle, 'ses_probe', history.with(4, { ...history[4], ...change })));
+  }
+});
+
+test('idle size includes cache reads and writes but excludes output and reasoning', () => {
+  const tokens = { input: 30, output: 100, reasoning: 7, cache: { read: 12, write: 4 } };
+  const message = { type: 'assistant', id: 'reply', finish: 'stop', tokens };
+  assert.equal(idleSample(undefined), null);
+  assert.deepEqual(idleSample(message), { id: 'reply', context: 46 });
+  for (const change of [{ type: 'compaction', status: 'completed' }, { type: 'synthetic' }, { id: '' },
+    { finish: undefined }, { finish: 'tool-calls' }, { tokens: undefined }, { tokens: { input: 42 } },
+    { tokens: { ...tokens, input: Number.MAX_SAFE_INTEGER } }, { tokens: { ...tokens, cache: { read: -1, write: 0 } } }]) {
+    assert.equal(idleSample({ ...message, ...change }), null);
+  }
+});
 
 const trace = [{ step: 'run', script: 'hook-compact.mjs', status: 0 }];
 const primary = { kind: 'primary', messages: [{ role: 'user', content: 'probe' }] };
@@ -29,12 +56,12 @@ test('requires an ordinary request before compaction and rejects checklist leaka
 
 const resumed = { kind: 'primary', messages: [{ role: 'system', content: 'Loopback probe marker' }] };
 const turns = [primary, summary, resumed];
-const reply = (id, input, output) => JSON.stringify({ type: 'assistant', message: {
-  id, model: 'localprobe/probe', usage: { input_tokens: input, output_tokens: output },
+const reply = (id, input, output, cached = 0) => JSON.stringify({ type: 'assistant', message: {
+  id, model: 'localprobe/probe', usage: { input_tokens: input, output_tokens: output, cache_read_input_tokens: cached },
 } });
-const before = reply('a', 42, 3);
+const before = reply('a', 30, 3, 12);
 const boundary = JSON.stringify({ type: 'system', subtype: 'compact_boundary' });
-const after = reply('b', 17, 5);
+const after = reply('b', 11, 5, 6);
 
 test('requires a resumed primary request carrying the successful summary', () => {
   const text = [before, boundary, after].join('\n');
@@ -46,7 +73,8 @@ test('requires a resumed primary request carrying the successful summary', () =>
 
 test('both primary calls count in order and summary tokens stay outside assistant usage', () => {
   for (const rows of [[before, after], [boundary, after], [before, boundary], [after, boundary, before],
-    [boundary, before, after], [before, boundary, reply('b', 17, 16)], [before, reply('c', 91, 11), boundary, after]]) {
+    [reply('a', 42, 3), boundary, reply('b', 17, 5)],
+    [boundary, before, after], [before, boundary, reply('b', 11, 16, 6)], [before, reply('c', 91, 11), boundary, after]]) {
     assert.throws(() => verifyHistory(rows.join('\n'), turns));
   }
 });

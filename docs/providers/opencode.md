@@ -819,9 +819,22 @@ After two standalone turns exit, the proof reopens only its disposable home with
 and follows `GET /api/session/{sessionID}/message` from ascending order through the final cursor.
 The loopback model returns a structured summary for requested compaction. The second turn resumes the same
 session and receives the summary marker. The reader sees one completed boundary between two primary calls.
-`sessionUsage` retains the first context (42 tokens) and the last (17); `aggregateUsage` counts 59 input and
-8 output tokens. The summary request (91 input, 11 output) contributes a boundary only. This short live
+`sessionUsage` retains the first context (42 tokens) and the last (17); `aggregateUsage` counts 41 uncached input,
+18 cache read and 8 output tokens. The summary request (91 input, 11 output) contributes a boundary only. This short live
 history fits on one data page; a boundary spanning separate data pages still has synthetic coverage only.
+
+At `experimental.idle`, the last `session.context` message on each completed primary turn matched the
+history reader's assistant ID and context size (30 + 12 cached, then 11 + 6 cached). The intervening idle
+ended with a completed compaction and supplied no primary sample. The probe checks only the size used by
+`maxTokens`. A suffix cannot establish the number of compactions needed to reset the reminder, the initial
+context for cost comparisons, or session totals. Cache writes have synthetic coverage only.
+
+The same probe resumes the session three more times. Across five primary calls and two requested compactions,
+the latest completed compaction ID in `session.context` was absent initially, then stayed the same through
+two standalone restarts after each compaction. The second compaction supplied a different ID. Both matched
+the raw history pages before the reader dropped boundary IDs. This gives a session-local marker for detecting
+a change between observations. It gives no count of intervening compactions. Automatic compaction, failed
+compaction and the meaning of an unexpectedly missing ID remain unverified.
 
 Each page starts a private server, so the caller must own a stopped host with a stable store. The reader
 allows ten seconds total, 20 pages and 8 MiB of JSON. A failed page discards the entire projection.

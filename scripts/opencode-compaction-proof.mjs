@@ -15,10 +15,10 @@ import { aggregateUsage } from '../plugins/aidrian/lib/transcript.mjs';
 import { readStandalone } from '../plugins/aidrian/lib/hosts/opencode-history.mjs';
 import { checkParents } from './opencode-proof.mjs';
 
-export function verify(trace, requests, checklist) {
+export function verify(trace, requests, checklist, expectedRuns = 1) {
   assert.ok(checklist.trim(), 'empty hook output');
   const runs = trace.filter(row => row.step === 'run' && row.script === 'hook-compact.mjs');
-  assert.deepEqual(runs.map(row => row.status), [0], 'expected one successful PreCompact run');
+  assert.deepEqual(runs.map(row => row.status), Array(expectedRuns).fill(0), 'expected successful PreCompact runs');
   const index = requests.findIndex(row => row.kind === 'compaction');
   assert.ok(index > 0 && requests.slice(0, index).some(row => row.kind === 'primary'), 'missing primary or compaction request');
   for (const { kind, messages } of requests) {
@@ -40,16 +40,22 @@ function configure(dir, port) {
   } } });
   write('package.json', { name: 'compact-proof', type: 'module', exports: { '.': './server.mjs' } });
   writeFileSync(path.join(dir, 'server.mjs'), `
-    import { existsSync, writeFileSync } from 'node:fs';
+    import { appendFileSync, existsSync, writeFileSync } from 'node:fs';
     import { setup } from ${JSON.stringify(fileURLToPath(bridge))};
     export default { id: 'compact-proof', async setup(ctx) {
       await setup(ctx, { guards: [{ event: 'PreCompact', script: 'hook-compact.mjs', fixture: 'compact' }] });
       await ctx.session.hook('http.request', event => event.request.headers.set('x-proof-kind', event.kind));
-      let requested = existsSync(${JSON.stringify(path.join(dir, 'session'))});
-      await ctx.session.hook('context', async ({ sessionID }) => {
+      let requested = !existsSync(${JSON.stringify(path.join(dir, 'compact'))});
+      await ctx.session.hook('experimental.idle', async ({ sessionID }) => {
+        const messages = await ctx.session.context({ sessionID });
+        const { type, id, finish, status, tokens } = messages.at(-1);
+        const boundary = messages.findLast(m => m.type === 'compaction' && m.status === 'completed');
+        appendFileSync(${JSON.stringify(path.join(dir, 'idle'))}, JSON.stringify({
+          sessionID, type, id, finish, status, tokens, version: ctx.app.version, boundary: boundary?.id ?? null,
+        }) + '\\n');
         if (requested) return;
         requested = true;
-        writeFileSync(${JSON.stringify(path.join(dir, 'session'))}, sessionID);
+        if (!existsSync(${JSON.stringify(path.join(dir, 'session'))})) writeFileSync(${JSON.stringify(path.join(dir, 'session'))}, sessionID);
         await ctx.session.compact({ sessionID });
       });
     } };
@@ -67,8 +73,53 @@ export function verifyHistory(text, requests) {
     calls: 2, first: 42, last: 17, model: 'localprobe/probe', oneHourCache: false, compactions: 1,
   });
   const totals = aggregateUsage(text).perModel['localprobe/probe'];
-  assert.equal(totals.input, 59);
+  assert.equal(totals.input, 41);
+  assert.equal(totals.cacheRead, 18);
   assert.equal(totals.output, 8);
+}
+
+// Only a completed primary at the tail can supply a threshold sample. Never search back
+// past compaction or pass a context suffix to the full-session cost or usage folds.
+export function idleSample({ type, id, finish, tokens } = {}) {
+  if (type !== 'assistant' || finish !== 'stop' || typeof id !== 'string' || !id) return null;
+  const parts = [tokens?.input, tokens?.cache?.read, tokens?.cache?.write];
+  if (!parts.every(n => Number.isSafeInteger(n) && n >= 0)) return null;
+  const context = parts.reduce((sum, n) => sum + n, 0);
+  return Number.isSafeInteger(context) ? { id, context } : null;
+}
+
+function verifyIdle(idle, sessionID, text) {
+  assert.deepEqual(idle.map(row => row.type), ['assistant', 'compaction', 'assistant']);
+  assert.ok(idle.every(row => row.sessionID === sessionID && row.version === '2.6.4'));
+  assert.equal(idle[1].status, 'completed');
+  const { first, last } = sessionUsage(text);
+  const messages = text.trim().split('\n').map(line => JSON.parse(line).message).filter(Boolean);
+  assert.deepEqual(messages.map(m => m.usage.cache_read_input_tokens), [12, 6]);
+  assert.deepEqual(idle.map(idleSample), [
+    { id: messages[0].id, context: first }, null, { id: messages[1].id, context: last },
+  ]);
+  for (const [index, row] of [idle[0], idle[2]].entries()) {
+    const { usage } = messages[index];
+    assert.deepEqual([row.tokens.input, row.tokens.cache.read, row.tokens.cache.write],
+      [usage.input_tokens, usage.cache_read_input_tokens, usage.cache_creation_input_tokens]);
+  }
+}
+
+export function verifyBoundaries(idle, sessionID, history) {
+  assert.ok(idle.every(row => row.sessionID === sessionID && row.version === '2.6.4'));
+  const expected = ['assistant', 'compaction', 'assistant', 'assistant', 'compaction', 'assistant', 'assistant'];
+  assert.deepEqual(history.map(row => row.type), expected);
+  assert.deepEqual(idle.map(row => row.type), expected);
+  assert.ok(history.every(row => typeof row.id === 'string' && row.id.length > 0));
+  assert.equal(new Set(history.map(row => row.id)).size, expected.length);
+  assert.deepEqual(idle.map(row => row.id), history.map(row => row.id));
+  for (const index of [1, 4]) {
+    assert.equal(history[index].status, 'completed');
+    assert.equal(idle[index].status, 'completed');
+  }
+  const first = history[1].id;
+  const second = history[4].id;
+  assert.deepEqual(idle.map(row => row.boundary), [null, first, first, first, second, second, second]);
 }
 
 function summary(prompt) {
@@ -76,7 +127,7 @@ function summary(prompt) {
   return template.match(/^##+ .+$/gmu).map(title => `${title}\n- Loopback probe marker`).join('\n\n');
 }
 
-export function model(requests) {
+export function model(requests, { cached = false } = {}) {
   return createServer(async (req, res) => {
     try {
       let text = '';
@@ -87,6 +138,7 @@ export function model(requests) {
       const resumed = requests.some(row => row.kind === 'compaction');
       const content = compact ? summary(messages.at(-1).content) : 'done';
       let usage = resumed ? { prompt_tokens: 17, completion_tokens: 5 } : { prompt_tokens: 42, completion_tokens: 3 };
+      if (cached && kind === 'primary') usage.prompt_tokens_details = { cached_tokens: resumed ? 6 : 12 };
       if (compact) usage = { prompt_tokens: 91, completion_tokens: 11 };
       requests.push({ kind, messages });
       const message = { role: 'assistant', content };
@@ -113,27 +165,49 @@ async function run() {
   const base = realpathSync(tmpdir());
   checkParents(base);
   const requests = [];
-  const server = model(requests);
+  const server = model(requests, { cached: true });
   const dir = mkdtempSync(path.join(base, 'aidrian-compact-'));
   try {
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
     configure(dir, server.address().port);
+    const compact = path.join(dir, 'compact');
+    const readIdle = () => readFileSync(path.join(dir, 'idle'), 'utf8').trim().split('\n').map(JSON.parse);
     const env = { PATH: process.env.PATH, HOME: dir, TMPDIR: dir, AIDRIAN_NODE: process.execPath,
       AIDRIAN_OPENCODE_TRACE: path.join(dir, 'trace'), XDG_STATE_HOME: path.join(dir, 'state'),
       XDG_DATA_HOME: path.join(dir, 'data'), XDG_CACHE_HOME: path.join(dir, 'cache'), XDG_CONFIG_HOME: path.join(dir, 'config') };
-    await promisify(execFile)('opencode', ['run', '--standalone', '-m', 'localprobe/probe', 'Run the probe'],
-      { cwd: dir, env, timeout: 45000 });
+    const execute = promisify(execFile);
+    async function turn(sessionID, request) {
+      if (request) writeFileSync(compact, '');
+      else rmSync(compact, { force: true });
+      const resume = sessionID ? ['-s', sessionID] : [];
+      await execute('opencode', ['run', '--standalone', ...resume, '-m', 'localprobe/probe', 'Run the probe'],
+        { cwd: dir, env, timeout: 45000 });
+    }
+    await turn(null, true);
     const sessionID = readFileSync(path.join(dir, 'session'), 'utf8');
-    await promisify(execFile)('opencode', ['run', '--standalone', '-s', sessionID, '-m', 'localprobe/probe', 'Continue the probe'],
-      { cwd: dir, env, timeout: 45000 });
+    await turn(sessionID, false);
     const text = await readStandalone({ directory: dir, sessionID });
     verifyHistory(text, requests);
-    console.log('One completed compaction, two primary calls: 42 then 17 input tokens, 8 output tokens total.');
+    verifyIdle(readIdle(), sessionID, text);
+    console.log('Idle primary IDs match history: 30 + 12 cached, then 11 + 6 cached. No sample at compaction.');
+    for (const request of [true, false, false]) await turn(sessionID, request);
+    // The shared projection drops boundary IDs. Compare the same pages before projection.
+    const history = [];
+    const full = await readStandalone({ directory: dir, sessionID }, async (...args) => {
+      const result = await execute(...args);
+      for (const { id, type, status } of JSON.parse(result.stdout).data) {
+        if (type === 'assistant' || type === 'compaction') history.push({ id, type, status });
+      }
+      return result;
+    });
+    assert.ok(full);
+    verifyBoundaries(readIdle(), sessionID, history);
+    console.log('Two distinct completed boundary IDs each survived two standalone restarts and matched history.');
     const trace = readFileSync(env.AIDRIAN_OPENCODE_TRACE, 'utf8').trim().split('\n').map(JSON.parse);
     console.log('OpenCode model requests:', requests.map(r => r.kind).join(', '));
     const expected = await callHook(handle, { hook_event_name: 'PreCompact', opencode: {} }, { cwd: dir, env });
-    verify(trace, requests, expected.stdout.trim());
+    verify(trace, requests, expected.stdout.trim(), 2);
     console.log('OpenCode delivered the complete PreCompact checklist in the compaction system message.');
   } finally {
     server.close();

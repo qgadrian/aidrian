@@ -1,0 +1,118 @@
+// Opt-in live proof. Only this temporary plugin enables the prompt route.
+import './test-state.mjs';
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { checkParents } from './opencode-proof.mjs';
+
+const prompts = ['Run the prompt probe', 'Finish the prompt probe'];
+const reply = 'I finished the first step.';
+const bridge = new URL('../plugins/aidrian/opencode/bridge.mjs', import.meta.url);
+
+function configure(dir, port) {
+  const write = (name, value) => writeFileSync(path.join(dir, name), JSON.stringify(value));
+  mkdirSync(path.join(dir, '.aidrian'));
+  write('.aidrian/config.json', { version: 1, names: { human: 'ProbeHuman', ai: 'ProbeAssistant' } });
+  write('opencode.json', { plugins: [dir], provider: { localprobe: { npm: '@ai-sdk/openai-compatible',
+    options: { baseURL: `http://127.0.0.1:${port}/v1`, apiKey: 'dummy' },
+    models: { probe: { name: 'probe', tool_call: true } } } } });
+  write('package.json', { name: 'prompt-proof', type: 'module', exports: { '.': './server.mjs' } });
+  writeFileSync(path.join(dir, 'server.mjs'), `
+    import { setup } from ${JSON.stringify(fileURLToPath(bridge))};
+    import { spawn } from 'node:child_process';
+    import { appendFileSync } from 'node:fs';
+    function record(...args) {
+      const child = spawn(...args);
+      const end = child.stdin.end.bind(child.stdin);
+      child.stdin.end = (data, ...rest) => {
+        appendFileSync(${JSON.stringify(path.join(dir, 'calls'))}, data + '\\n');
+        return end(data, ...rest);
+      };
+      child.stdout.on('data', chunk => appendFileSync(${JSON.stringify(path.join(dir, 'output'))}, chunk));
+      return child;
+    }
+    export default { id: 'prompt-proof', setup: ctx => setup(ctx, {
+      spawn: record, events: { UserPromptSubmit: 'prompt' }
+    }) };
+  `);
+  writeFileSync(path.join(dir, 'output'), '');
+}
+
+function serve(turns) {
+  return createServer(async (req, res) => {
+    try {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      const { messages, tools } = JSON.parse(body);
+      if (tools?.length) turns.push(messages);
+      const content = tools?.length && turns.length === 1 ? reply : 'done';
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      for (const [delta, finish_reason] of [[{ role: 'assistant', content }, null], [{}, 'stop']]) {
+        const chunk = { id: 'chatcmpl-test', model: 'probe', object: 'chat.completion.chunk', created: 1,
+          choices: [{ index: 0, delta, finish_reason }] };
+        res.write(`data: ${JSON.stringify(chunk)}\n\n`);
+      }
+      res.end('data: [DONE]\n\n');
+    } catch {
+      res.writeHead(400).end();
+    }
+  });
+}
+
+export function verify(dir, trace, calls, output, turns) {
+  assert.deepEqual(trace.map(({ step, script, status }) => [step, script, status]),
+    prompts.flatMap(() => [['setup', undefined, 1], ['run', 'hook-prompt.mjs', 0]]));
+  const session_id = calls[0]?.session_id;
+  assert.match(session_id, /^ses_[a-zA-Z0-9]+$/u);
+  const version = calls[0].opencode?.version;
+  assert.match(version, /^2\.\d+\.\d+/u);
+  assert.deepEqual(calls, prompts.map(prompt => ({
+    hook_event_name: 'UserPromptSubmit', opencode: { version }, session_id, cwd: dir, prompt,
+  })));
+  assert.equal(output, '');
+  assert.equal(turns.length, 2);
+  for (const [i, messages] of turns.entries()) {
+    const text = messages.filter(m => ['user', 'assistant'].includes(m.role)).map(({ role, content }) =>
+      [role, typeof content === 'string' ? content : content.map(part => part.text).join('')]);
+    assert.deepEqual(text, [['user', prompts[0]], ['assistant', reply], ['user', prompts[1]]].slice(0, 2 * i + 1));
+    assert.doesNotMatch(JSON.stringify(messages), /Names: the last reply said/u);
+  }
+}
+
+async function run() {
+  const base = realpathSync(tmpdir());
+  checkParents(base);
+  const dir = mkdtempSync(path.join(base, 'prompt-proof-'));
+  const turns = [];
+  const server = serve(turns);
+  try {
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    configure(dir, server.address().port);
+    const env = { PATH: process.env.PATH, HOME: dir, TMPDIR: dir, AIDRIAN_NODE: process.execPath,
+      AIDRIAN_OPENCODE_TRACE: path.join(dir, 'trace'), GIT_CONFIG_NOSYSTEM: '1',
+      XDG_STATE_HOME: path.join(dir, 'state'), XDG_DATA_HOME: path.join(dir, 'data'),
+      XDG_CACHE_HOME: path.join(dir, 'cache'), XDG_CONFIG_HOME: path.join(dir, 'config') };
+    for (const [i, prompt] of prompts.entries()) {
+      const resume = i ? ['--continue'] : [];
+      await promisify(execFile)('opencode', ['run', '--standalone', ...resume, '-m', 'localprobe/probe', prompt],
+        { cwd: dir, env, timeout: 45000 });
+    }
+    const read = name => readFileSync(path.join(dir, name), 'utf8');
+    const lines = name => read(name).trim().split('\n').filter(Boolean).map(JSON.parse);
+    verify(dir, lines('trace'), lines('calls'), read('output'), turns);
+    console.log('Both prompts reached the shared hook and model unchanged. No transcript path or names reminder.');
+  } finally {
+    server.close();
+    server.closeAllConnections();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) await run();

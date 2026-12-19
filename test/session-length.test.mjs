@@ -9,7 +9,7 @@ import test from 'node:test';
 import { DEFAULTS } from '../plugins/aidrian/lib/config.mjs';
 import claudeCode from '../plugins/aidrian/lib/hosts/claude-code.mjs';
 import {
-  BRIEF_CALLS, handoffCost, handoffReason, handoffStatus, nextRatio, planApprovedContext, readMarker, RESUME_TOKENS, sessionUsage, stopReminder, tokenCeiling,
+  BRIEF_CALLS, handoffCost, handoffReason, handoffStatus, nextRatio, planApprovedContext, readMarker, RESUME_TOKENS, sampleReminder, sessionUsage, stopReminder, tokenCeiling,
 } from '../plugins/aidrian/lib/session-length.mjs';
 import { CACHE_READ_MULT, CACHE_WRITE_1H_MULT, CACHE_WRITE_5M_MULT, priceFor } from '../plugins/aidrian/lib/model-prices.mjs';
 
@@ -176,6 +176,65 @@ function setup(t, session) {
 }
 
 const QUIET = { status: 0, stderr: '' };
+
+test('current context samples require a positive safe count and a bounded opaque boundary or null', () => {
+  const handoff = { mode: 'ask', maxTokens: 1 };
+  const sample = { tokens: 1, boundary: null };
+  for (const tokens of [0, -1, 1.5, '2', true, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.equal(sampleReminder({ ...sample, tokens }, handoff, null), null);
+  }
+  for (const boundary of [undefined, '', ' ', 'a\nb', 'a\0b', 'x'.repeat(513), 1, {}, []]) {
+    assert.equal(sampleReminder({ ...sample, boundary }, handoff, null), null);
+  }
+  assert.equal(sampleReminder(sample, { ...handoff, maxTokens: 0 }, null), null);
+  assert.equal(sampleReminder(sample, { ...handoff, mode: 'off' }, null), null);
+  assert.deepEqual(sampleReminder(sample, handoff, null, { capped: true }), { reason: null, marker: { tokens: 1, boundary: null } });
+  const route = { route: 'background', how: 'automatic' };
+  assert.match(sampleReminder(sample, { ...handoff, mode: 'auto' }, null, route).reason, /goes on with the work in the background/);
+});
+
+test('sample ceilings skip reached doublings and reset only on a new known boundary', (t) => {
+  const { stop, counts } = setup(t, { handoff: { maxTokens: 100_000 } });
+  const sample = (tokens, boundary) => stop({ opencode: {}, transcript_path: undefined, context_sample: { tokens, boundary } });
+  const first = sample(100_000, null);
+  assert.equal(first.status, 2);
+  assert.match(first.stderr, /100k tokens of context.*200k tokens.*hand off now, or keep going/);
+  assert.doesNotMatch(first.stderr, /each call costs|pay back/);
+  assert.deepEqual(counts(), { tokens: 1, boundary: null });
+  assert.deepEqual(sample(199_999, null), QUIET);
+  assert.equal(sample(200_000, null).status, 2);
+  assert.equal(sample(100_000, 'first').status, 2);
+  assert.deepEqual(sample(100_000, 'first'), QUIET);
+  assert.deepEqual(sample(100_000, null), QUIET);
+  assert.equal(sample(450_000, null).status, 2);
+  assert.deepEqual(counts(), { tokens: 3, boundary: 'first' });
+  assert.deepEqual(sample(799_999, 'first'), QUIET);
+  assert.deepEqual(sample(50_000, 'second'), QUIET);
+  assert.deepEqual(counts(), { tokens: 0, boundary: 'second' });
+  assert.equal(sample(100_000, null).status, 2);
+  assert.deepEqual(counts(), { tokens: 1, boundary: 'second' });
+});
+
+test('only opted-in settled stops use samples, behind transcripts and complete usage lines', (t) => {
+  const fields = { opencode: {}, transcript_path: undefined, context_sample: { tokens: 300_000, boundary: 'opaque' } };
+  const { stop, markers, transcript, counts } = setup(t, { handoff: { mode: 'auto', maxTokens: 100_000 } });
+  assert.deepEqual(stop({ ...fields, opencode: undefined }, { CLAUDECODE: '1' }), QUIET);
+  assert.deepEqual(stop({ ...fields, opencode: undefined, turn_id: 'codex' }), QUIET);
+  assert.deepEqual(stop({ ...fields, stop_hook_active: true }), QUIET);
+  assert.deepEqual(stop({ ...fields, stop_hook_active: undefined }), QUIET);
+  assert.deepEqual(stop({ ...fields, transcript_path: transcript }), QUIET);
+  assert.deepEqual(stop({ ...fields, usage_lines: call('small', 50_000) }), QUIET);
+  assert.deepEqual(stop({ ...fields, context_sample: { tokens: 300_000 } }), QUIET);
+  assert.deepEqual(markers(), []);
+  const auto = stop(fields);
+  assert.equal(auto.status, 2);
+  assert.match(auto.stderr, /run the session-handoff skill now/);
+  assert.doesNotMatch(auto.stderr, /opaque|each call costs/);
+  assert.deepEqual(counts(), { tokens: 2, boundary: 'opaque' });
+  const off = setup(t, { handoff: { mode: 'off', maxTokens: 100_000 } });
+  assert.deepEqual(off.stop(fields), QUIET);
+  assert.deepEqual(off.markers(), []);
+});
 
 test('ask mode fires once at the cost ratio with the question, then again only once the ratio doubles', (t) => {
   const { stop, reach, temp, counts, markers } = setup(t);

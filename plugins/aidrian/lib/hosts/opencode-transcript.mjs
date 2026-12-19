@@ -7,6 +7,19 @@ const MAX_BYTES = 8 * 1024 * 1024;
 const name = (value) => typeof value === 'string' && value.length > 0 && value.length <= 512;
 const count = (value) => Number.isSafeInteger(value) && value >= 0;
 
+// Context can start at the last compaction. Only its completed tail measures current input size.
+export function contextSample(messages) {
+  const last = messages?.at(-1);
+  if (last?.type !== 'assistant' || last.finish !== 'stop' || !name(last.id)) return null;
+  const usage = last.tokens;
+  const parts = [usage?.input, usage?.cache?.read, usage?.cache?.write];
+  if (!parts.every(count)) return null;
+  const tokens = parts.reduce((sum, n) => sum + n, 0);
+  const mark = messages.findLast(m => m?.type === 'compaction' && m.status === 'completed');
+  if (!count(tokens) || !tokens || (mark && !name(mark.id))) return null;
+  return { tokens, boundary: mark?.id ?? null };
+}
+
 function append(lines, message) {
   if (message.type === 'compaction') {
     if (!['running', 'failed', 'completed'].includes(message.status)) return false;

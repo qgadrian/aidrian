@@ -259,6 +259,11 @@ reads up to 20 pages of 100 messages (8 MiB of decoded pages, one second total).
 compaction boundaries reach the shared reminder as `usage_lines`. An incomplete read supplies nothing. No history is saved or
 passed to conversation checks. Production registers no Stop route and supplies no client.
 
+Without a client, the test bridge can check `maxTokens` from the last completed assistant response at
+root idle. It counts input, cache reads and cache writes. A changed completed compaction ID resets the
+reminder threshold. A missing ID preserves the previous one. The sample supplies no cost ratio, session
+total or conversation history. The idle after a send-back supplies no sample.
+
 `test/opencode-bridge.test.mjs` fails when `hooks.json` names a script this table lacks, and when its yes rows differ
 from the scripts the bridge can run, the generated routes of `EVENTS` whose matcher fires on a name the leaf returns.
 Its conformance test runs each OpenCode call the tests hold a payload of through the bridge, and checks that the

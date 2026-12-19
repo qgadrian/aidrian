@@ -1,0 +1,13 @@
+{
+  "live": true,
+  "provenance": "OpenCode 2.6.4, 2026-12-19, separate standalone localprobe/gpt-5 session with a scripted loopback model. The execute.before observer wrapped the native input for PreToolUse and replaced cwd and session id. No guard ran.",
+  "pre": {
+    "hook_event_name": "PreToolUse",
+    "opencode": { "version": "2.6.4", "info": {} },
+    "session_id": "<session>",
+    "cwd": "<cwd>",
+    "tool_name": "patch",
+    "tool_input": { "patchText": "*** Begin Patch\n*** Add File: added.md\n+added\n*** End Patch" },
+    "tool_use_id": "call_3"
+  }
+}

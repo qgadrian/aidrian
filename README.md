@@ -42,7 +42,7 @@
 
 - Node 22 or later, and git.
 - Claude Code 2.1.314 or later, Codex CLI, or both. OpenCode 2.0 or later runs the start lines, the hooks
-  after a tool call, and a root session's end, with no guard ([its limits](docs/providers/opencode.md#limits)), and its
+  after a tool call, and a root session's Stop and end hooks, with no tool guard ([its limits](docs/providers/opencode.md#limits)), and its
   hook scripts need Node 22 on its service's PATH ([Running aidrian](docs/providers/opencode.md#running-aidrian)).
 - The GitHub CLI, signed in with `gh auth login`. The `aidrian pr`, `aidrian report`, and `aidrian worktree` commands,
   and the `pr-*` skills, call `gh`.
@@ -101,7 +101,8 @@ Installing from a private fork or mirror: [Codex](docs/providers/codex.md#privat
 ### OpenCode
 
 On OpenCode 2.0 and later the plugin runs each session's start lines, the hooks after a tool call, the session ledger
-among them, and a root session's end, and no aidrian guard holds an OpenCode session
+among them, and a root session's end. At root idle, the Stop hook can request another model turn.
+No aidrian tool guard holds an OpenCode session
 ([its limits](docs/providers/opencode.md#limits)).
 Run this in a terminal:
 

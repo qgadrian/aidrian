@@ -143,16 +143,14 @@ function packagePair(t, scripts, extra = []) {
   return { dir, source, installed, paths, files };
 }
 
-test('only the empty registry accepts the single fixture-backed Bash candidate', () => {
+test('adding the disposable Bash candidate preserves the production Stop route', () => {
   const load = name => readFileSync(new URL(`../plugins/aidrian/opencode/${name}`, import.meta.url), 'utf8');
   const text = load('routes.mjs');
   const routes = JSON.parse(load('routes.generated.json'));
   const modified = candidateRegistry(text, routes);
-  const stop = candidateRegistry(text, routes, '--stop-candidate');
-  assert.equal(stop.replace('[{"event":"Stop","script":"hook-stop.mjs","fixture":"stop"}]', '[]'), text);
-  const guard = '[{"event":"PreToolUse","script":"hook-bash.mjs","fixture":"bash"}]';
+  const guard = '  Object.freeze({"event":"PreToolUse","script":"hook-bash.mjs","fixture":"bash"}),\n';
   assert.ok(modified.includes(guard));
-  assert.equal(modified.replace(guard, '[]'), text);
+  assert.equal(modified.replace(guard, ''), text);
   assert.throws(() => candidateRegistry(modified, routes));
   assert.throws(() => candidateRegistry(text + text, routes));
   assert.throws(() => candidateRegistry(text, []));
@@ -201,7 +199,7 @@ test('the installed Stop candidate requires one send-back followed by a clean id
 
 test('candidate requires both effects, model delivery and ordered installed hook runs', t => {
   const bash = 'hook-bash.mjs';
-  const scripts = ['hook-session-start.mjs', bash, bash, 'hook-bash-post.mjs'];
+  const scripts = ['hook-session-start.mjs', bash, bash, 'hook-bash-post.mjs', 'hook-stop.mjs'];
   const { dir, installed, paths } = packagePair(t, scripts, ['opencode/routes.mjs', 'lib/rules/main-checkout.mjs']);
   mkdirSync(path.join(dir, 'project'));
   const tracked = path.join(dir, 'project/tracked.txt');
@@ -209,7 +207,7 @@ test('candidate requires both effects, model delivery and ordered installed hook
   writeFileSync(tracked, 'original');
   writeFileSync(control, 'changed');
   const replies = [JSON.stringify({ error: { message: "Blocked: writes 'tracked.txt', a tracked file in the main checkout" } }), 'control-ok'];
-  const trace = [{ step: 'setup', status: 4 }, ...scripts.map((script, i) => ({ step: 'run', script, status: i === 1 ? 2 : 0 }))];
+  const trace = [{ step: 'setup', status: 5 }, ...scripts.map((script, i) => ({ step: 'run', script, status: i === 1 ? 2 : 0 }))];
   trace.splice(3, 0, { step: 'refuse', status: 'hook' });
   const check = (results = replies, steps = trace, entries = paths) => verifyCandidate(dir, entries, steps, results);
   check();
@@ -228,9 +226,9 @@ test('candidate requires both effects, model delivery and ordered installed hook
 });
 
 test('Git install requires successful production runs from one unmodified cached package', t => {
-  const scripts = ['hook-session-start.mjs', 'hook-bash-post.mjs'];
+  const scripts = ['hook-session-start.mjs', 'hook-bash-post.mjs', 'hook-stop.mjs'];
   const { dir, source, installed, paths, files } = packagePair(t, scripts);
-  const trace = [{ step: 'setup', status: 3 }, ...scripts.map(script => ({ step: 'run', script, status: 0 }))];
+  const trace = [{ step: 'setup', status: 4 }, ...scripts.map(script => ({ step: 'run', script, status: 0 }))];
   const check = (entries = paths, steps = trace, result = ['installed-probe-ok']) => verifyInstall(dir, entries, steps, result);
   check();
   assert.throws(() => check(paths, trace, ['private output']), { message: 'unexpected shell result' });

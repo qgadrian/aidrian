@@ -28,7 +28,9 @@ export const HOOKS = Object.freeze({
 
 // Each entry needs { event, script, fixture } and the prerequisites in docs/providers/opencode.md#limits.
 // The build checks the fixture pair. Recording evidence alone never turns a guard on.
-export const GUARDS = Object.freeze([]);
+export const GUARDS = Object.freeze([
+  Object.freeze({ event: 'Stop', script: 'hook-stop.mjs', fixture: 'stop' }),
+]);
 
 export function eventsFor(guards) {
   return Object.freeze(Object.fromEntries(Object.entries(HOOKS).filter(([event]) =>

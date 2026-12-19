@@ -2,8 +2,8 @@
 
 The plugin's hooks are in [`plugins/aidrian/hooks/hooks.json`](../plugins/aidrian/hooks/hooks.json).
 How each host runs them: [Claude Code](providers/claude-code.md#hooks), [Codex](providers/codex.md#hooks),
-[OpenCode](providers/opencode.md#hooks), which runs each session's start, the hooks after a tool call, and a root session's end,
-with no guard, through a bridge plugin.
+[OpenCode](providers/opencode.md#hooks), which runs each session's start, the hooks after a tool call, and a root session's
+Stop and end hooks through a bridge plugin. Stop can request another model turn. Tool guards remain disabled.
 
 Every hook lets the action run when it cannot read its input, so a hook never breaks a session.
 Two exceptions: the [merge guard](#merge-guard) refuses a merge whose pull request or head it cannot read,

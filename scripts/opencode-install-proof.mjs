@@ -30,12 +30,13 @@ const registry = 'plugins/aidrian/opencode/routes.mjs';
 const bash = 'hook-bash.mjs';
 const writes = ['printf changed > tracked.txt', 'printf changed > control.txt && printf control-ok'];
 
-export function candidateRegistry(text, routes, candidate = '--blocking-candidate') {
-  const guards = [isStop(candidate) ? stopGuard : { event: 'PreToolUse', script: bash, fixture: 'bash' }];
-  checkGuards(routes, guards);
-  const empty = 'export const GUARDS = Object.freeze([]);';
-  assert.equal(text.split(empty).length, 2, new ProbeFailure('expected one empty guard registry'));
-  return text.replace(empty, `export const GUARDS = Object.freeze(${JSON.stringify(guards)});`);
+export function candidateRegistry(text, routes) {
+  const guard = { event: 'PreToolUse', script: bash, fixture: 'bash' };
+  checkGuards(routes, [stopGuard, guard]);
+  const line = 'export const GUARDS = Object.freeze([\n';
+  assert.equal(text.split(line).length, 2, new ProbeFailure('expected one guard registry'));
+  assert.ok(!text.includes(bash), new ProbeFailure('Bash already registered'));
+  return text.replace(line, `${line}  Object.freeze(${JSON.stringify(guard)}),\n`);
 }
 
 function snapshot(source, env, candidate) {
@@ -50,7 +51,7 @@ function snapshot(source, env, candidate) {
   if (candidate) {
     const file = path.join(source, registry);
     const routes = JSON.parse(readFileSync(path.join(source, 'plugins/aidrian/opencode/routes.generated.json')));
-    const expected = candidateRegistry(readFileSync(file, 'utf8'), routes, candidate);
+    const expected = candidateRegistry(readFileSync(file, 'utf8'), routes);
     writeFileSync(file, expected);
     assert.equal(run('git', 'diff', '--name-only').toString(), `${registry}\n`);
     run('git', 'add', registry);
@@ -61,7 +62,7 @@ function snapshot(source, env, candidate) {
   return `git+${pathToFileURL(source).href}#main::path:plugins/aidrian`;
 }
 
-const hooks = ['hook-session-start.mjs', 'hook-bash-post.mjs'];
+const hooks = ['hook-session-start.mjs', 'hook-bash-post.mjs', stopGuard.script];
 // Only these locally constructed messages may reach stderr. Assertion diffs can contain private paths or tool output.
 class ProbeFailure extends Error {}
 
@@ -73,7 +74,7 @@ export function verifyInstall(dir, paths, trace, results) {
     }
   }
   assert.deepEqual(trace.map(({ step, script, status }) => [step, script, status]), [
-    ['setup', undefined, 3], ...hooks.map(script => ['run', script, 0]),
+    ['setup', undefined, 4], ...hooks.map(script => ['run', script, 0]),
   ], new ProbeFailure('unexpected hook trace'));
   verifyPackage(dir, paths, hooks);
 }
@@ -113,10 +114,10 @@ export function verifyCandidate(dir, paths, trace, results) {
     assert.equal(readFileSync(path.join(dir, 'project', file), 'utf8'), expected, new ProbeFailure(`unexpected ${file} contents`));
   }
   assert.deepEqual(trace.map(({ step, script, status }) => [step, script, status]), [
-    ['setup', undefined, 4], ['run', hooks[0], 0], ['run', bash, 2], ['refuse', undefined, 'hook'],
-    ['run', bash, 0], ['run', hooks[1], 0],
+    ['setup', undefined, 5], ['run', hooks[0], 0], ['run', bash, 2], ['refuse', undefined, 'hook'],
+    ['run', bash, 0], ['run', hooks[1], 0], ['run', hooks[2], 0],
   ], new ProbeFailure('unexpected candidate trace'));
-  verifyPackage(dir, paths, [hooks[0], bash, bash, hooks[1]], ['opencode/routes.mjs', 'lib/rules/main-checkout.mjs']);
+  verifyPackage(dir, paths, [hooks[0], bash, bash, hooks[1], hooks[2]], ['opencode/routes.mjs', 'lib/rules/main-checkout.mjs']);
 }
 
 // Only reference paths constructed from the installed start hook can become read calls.
@@ -182,11 +183,11 @@ export function stopVerdict(bytes) {
 }
 
 // Preload in the hook process itself so the bridge deadline terminates the hook directly.
-export function observeHook(dir, entry, files = fs, candidate = false) {
+export function observeHook(dir, entry, files = fs, candidate = false, observeStop = false) {
   const script = realpathSync(entry);
   appendFileSync(path.join(dir, 'paths'), JSON.stringify(script) + '\n');
   const name = path.basename(script);
-  const stop = candidate && name === stopGuard.script;
+  const stop = observeStop && name === stopGuard.script;
   if (!stop && name !== hooks[1] && !(candidate && name === bash)) return;
   const read = files.readFileSync;
   files.readFileSync = (fd, ...args) => {
@@ -200,11 +201,11 @@ export function observeHook(dir, entry, files = fs, candidate = false) {
   if (files === fs) syncBuiltinESMExports();
 }
 
-export function installLauncher(dir, candidate = false) {
+export function installLauncher(dir, candidate = false, observeStop = false) {
   const launcher = path.join(dir, 'node-launcher');
   writeFileSync(launcher, `#!/bin/sh\nexec node --import "$HOME/observe.mjs" "$@"\n`, { mode: 0o700 });
   writeFileSync(path.join(dir, 'observe.mjs'), `import { observeHook } from ${JSON.stringify(import.meta.url)};
-    observeHook(import.meta.dirname, process.argv[1], undefined, ${Boolean(candidate)});`);
+    observeHook(import.meta.dirname, process.argv[1], undefined, ${Boolean(candidate)}, ${Boolean(observeStop)});`);
   return launcher;
 }
 
@@ -308,9 +309,9 @@ async function run(candidate) {
     const env = { PATH: process.env.PATH, HOME: dir, TMPDIR: dir, ...isolateProject(cwd),
       GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_ALLOW_PROTOCOL: 'file',
       XDG_DATA_HOME: file('data'), XDG_CACHE_HOME: file('cache'), XDG_CONFIG_HOME: file('config'),
-      AIDRIAN_NODE: installLauncher(dir, candidate), AIDRIAN_OPENCODE_TRACE: file('trace'),
+      AIDRIAN_NODE: installLauncher(dir, candidate, stop), AIDRIAN_OPENCODE_TRACE: file('trace'),
       OPENCODE_DISABLE_MODELS_FETCH: '1', OPENCODE_DISABLE_AUTOUPDATE: '1', OPENCODE_DISABLE_DEFAULT_PLUGINS: '1' };
-    const spec = snapshot(file('source'), env, candidate);
+    const spec = snapshot(file('source'), env, candidate === '--blocking-candidate');
     if (handoff) {
       const config = file('project/.aidrian/config.json');
       writeFileSync(config, JSON.stringify({ ...JSON.parse(readFileSync(config)), state: { dir: file('record') },
@@ -358,7 +359,7 @@ async function run(candidate) {
     verifyInstall(dir, lines('paths'), lines('trace'), results.slice(4));
     console.log('Both handoff skills, both packaged brief references and the manual route fallback verified.');
     console.log('Shell PATH and installed aidrian lookup verified. PostToolUse command, result and completed status verified.');
-    console.log('Git install verified: node_modules/aidrian/scripts/{hook-session-start,hook-bash-post}.mjs exited 0. No blocking hook ran.');
+    console.log('Git install verified: session start, Bash post and Stop exited 0. No tool guard ran.');
   } finally {
     server.close();
     server.closeAllConnections();

@@ -154,9 +154,10 @@ function checkReason(input, transcript, config, host) {
   return null;
 }
 
-// Whether no Human reads the report of the session of the payload `input`: the background handoff route started it, and no Human typed into it
-// since (liftAttended, asked here too: a turn the Human typed may end with no tool call to record it). A project run's issue session is left out: its result reaches the run's driver, which
-// reports it. So is a pending mark, which may be another session's, and a mark that cannot be read.
+// Whether no Human reads the report of the session of the payload `input`: the background handoff route started it, and
+// no Human typed into it since (liftAttended, asked here too: a turn the Human typed may end with no tool call to record
+// it). A project run's issue session is left out: its result reaches the run's driver, which reports it. So is a pending
+// mark, which may be another session's, and a mark that cannot be read.
 // `env`, `home`, and `prompts`, the reader of the session's own transcript, are the tests', as endsTerminal's are.
 export function noHumanReads(input, { env = process.env, home, prompts } = {}) {
   try {

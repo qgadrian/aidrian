@@ -190,8 +190,8 @@ export const HAND_BACK_LEAD = 'The last message lists ';
 // messages and task notifications, has one turn that spans every reply since its start, and an item the agent added in a
 // form this does not read, as under an emoji label once, is never asked for again on each later stop. Null while a background task still runs, as its end wakes the
 // session, and with no final message to read.
-// `unread()`, asked only once a refusal stands, says no Human reads the session: then an item in an earlier reply counts for
-// nothing, so the refusal is sent back and reaches the inbox (INBOX).
+// `unread()`, asked only once a refusal stands, says no Human reads the session: then no item counts, rated or not, so each
+// refusal is sent back once, for the inbox (INBOX).
 export function mergeHandBack(input, transcript, actions, { human = 'the Human', unread = () => false } = {}) {
   if (!Array.isArray(actions) || backgroundRunning(input)) return null;
   const last = new Map();
@@ -217,7 +217,8 @@ export function mergeHandBack(input, transcript, actions, { human = 'the Human',
   const missing = refused.filter(([pr, { file, at }]) => {
     const later = actions.slice(at + 1).filter((action) => typeof action?.text === 'string');
     if (later.some((action) => action.kind === 'sent-back' && askedFor(action.text).includes(pr))) return false;
-    const replies = unread() ? [] : later.filter((action) => action.kind === 'reply');
+    if (unread()) return true;
+    const replies = later.filter((action) => action.kind === 'reply');
     return ![finalItems, ...replies.map((action) => itemsOf(action.text))].some((items) => items.some((item) => handsOver(item, pr, file)));
   });
   if (!missing.length) return null;

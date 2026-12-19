@@ -278,6 +278,11 @@ with `test/fixtures/hosts/opencode/stop-control.json` and `stop-refusal.json`, r
 folder and reply. CI replays them with the shared hook and a disposable project config. The test plugin
 records hook input and supplies scripted usage; it injects no history client or hook verdict.
 
+`node scripts/opencode-install-proof.mjs --stop-candidate` enables only the Stop guard in a disposable
+Git snapshot. On OpenCode 2.6.4 the installed hook returned 2 for an announcement. The scripted model
+received the warning in its next request, replied `done`, and the hook returned 0. The probe checks the
+installed scripts against the snapshot and requires exactly two model requests for the task.
+
 The installed server supplies no test overrides. Enabling Stop would run the whole script at root idle,
 including message checks even with the default token ceiling of zero. A send-back adds a synthetic message
 and can spend another model turn. Before activation, verify the installed session can act on its instructions.
@@ -334,7 +339,7 @@ fixture's `live` flag, its provenance line, and the pull request's review.
 | `hook-plan-exit.mjs` | no | - | Claude Code's `ExitPlanMode` tool |
 | `hook-tracker-post.mjs` | yes | fixture only | |
 | `hook-compact.mjs` | no | - | `node scripts/opencode-compaction-proof.mjs` verified the full checklist reached the model during requested compaction on 2.6.4. Automatic compaction and refusal remain unverified. |
-| `hook-stop.mjs` | no | live on OpenCode 2.6.4 (root) | The test bridge delivered the announcement warning and token reminder. CI replays the threshold pair. Handoff skill delivery and transcript-dependent checks remain unverified. |
+| `hook-stop.mjs` | no | live on OpenCode 2.6.4 (root) | A disposable Git installation delivered the announcement warning. The test bridge delivered the token reminder. CI replays the threshold pair. Acting on the reminder and transcript-dependent checks remain unverified. |
 | `hook-subagent-stop.mjs` | no | - | No agent of this plugin runs on OpenCode, and the checks must reach the model |
 | `hook-session-end.mjs` | yes | fixture only | |
 

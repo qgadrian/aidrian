@@ -302,9 +302,9 @@ total or conversation history. The idle after a send-back supplies no sample.
 from the scripts the bridge can run, the generated routes of `EVENTS` whose matcher fires on a name the leaf returns.
 Its conformance test runs each OpenCode call the tests hold a payload of through the bridge, and checks that the
 scripts it ran are those `hooks.json` fires on the name the adapter reads from the payload. Fixture only means the
-real script ran in tests on a payload shaped as the bridge sends it, which no live OpenCode has sent: for
-`hook-bash-post.mjs`, `test/fixtures/hosts/opencode/bash-post.json`, built from the types of `@opencode/plugin@2.4.0`
-and the source embedded in the OpenCode 2.4.0 binary; for `hook-session-end.mjs`, the payload the bridge sends on a
+real script ran in tests on a synthetic payload. For `hook-bash-post.mjs` this applies only to pull request
+ledger and worktree link writes. The ledger fixture `test/fixtures/hosts/opencode/bash-post.json` comes from
+the types and embedded source of OpenCode 2.4.0. For `hook-session-end.mjs`, the test uses the payload for a
 root's `session.deleted`, run in process on the bridge's fake spawn; for the others, a payload
 `test/opencode-adapter.test.mjs` builds from the 2.4.1 source and runs in process, not through the bridge's spawn, for
 `hook-markdown-wrap.mjs` a `write` call alone: a `patch` carries no text that script reads. Script not run, on no row

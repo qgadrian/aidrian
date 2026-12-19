@@ -106,6 +106,7 @@ function fakeContext({ sessions = {}, app, location = { directory: OWN_DIR }, to
     shell: { hook: shellHook ?? keep },
     event: { subscribe: subscribe ?? (() => ({ async *[Symbol.asyncIterator]() {} })) },
     session: {
+      list: async () => ({ data: [], cursor: {} }),
       // `sessionHook` is asked first for each session hook, and what it throws or rejects with refuses that one.
       hook: async (name, callback) => { await sessionHook?.(name); keep(name, callback); },
       // `messages` maps an id to what session.context gives, an Error it throws, or a function whose result it gives.
@@ -2435,6 +2436,28 @@ async function endBridge(name, { sessions, trace }) {
 
 const ROOT_AND_CHILD = Object.freeze({ ses_end: { location: { directory: PROJECT_DIR } }, ses_kid: { parentID: 'ses_end', location: { directory: CHILD_DIR } } });
 
+test('a root delete preserves protection records while a child is listed or the child lookup is inconclusive', async () => {
+  const cases = [
+    { data: [{ id: 'ses_unseen' }], cursor: {} }, { data: [], cursor: { next: 'more' } },
+    {}, { data: [] }, null, new Error('unavailable'),
+  ];
+  for (const [i, page] of cases.entries()) {
+    const { context, calls, fire, stream } = await endBridge(`end-children-${i}`, { sessions: ROOT_AND_CHILD });
+    await fire(shellEvent({ sessionID: 'ses_end' }));
+    writeEndFiles('ses_end');
+    const queries = [];
+    context.session.list = async (input) => {
+      queries.push(input);
+      if (page instanceof Error) throw page;
+      return page;
+    };
+    await stream.send([{ type: 'session.deleted', data: { sessionID: 'ses_end' } }]);
+    assert.deepEqual(queries, [{ parentID: 'ses_end', limit: 1 }]);
+    assert.deepEqual(ends(calls), []);
+    assert.deepEqual(present('ses_end'), [true, true, true]);
+  }
+});
+
 test('deleting or archiving a child session runs no SessionEnd: the root`s gate snapshot, .gated mark, and tracker record stay', { timeout: 10_000 }, async () => {
   const trace = path.join(ROOT, 'trace-end-child.jsonl');
   const { calls, fire, stream } = await endBridge('end-child', { sessions: ROOT_AND_CHILD, trace });
@@ -2478,7 +2501,30 @@ test('a root whose last known folder is gone runs no SessionEnd, never in the pl
   assert.deepEqual(traceLines(trace).at(-1), { at: traceLines(trace).at(-1).at, step: 'skip', script: 'hook-session-end.mjs', status: 'cwd' });
 });
 
-test('a root whose child alone made a call ends in its own folder', { timeout: 10_000 }, async () => {
+test('a root delete before the child delete keeps records even if the child has disappeared from the list', async () => {
+  const { calls, fire, stream } = await endBridge('root-first', { sessions: ROOT_AND_CHILD });
+  await fire(shellEvent({ sessionID: 'ses_kid' }));
+  await fire(shellEvent({ sessionID: 'ses_end' }));
+  writeEndFiles('ses_end');
+  await stream.send(['ses_end', 'ses_kid'].map((sessionID) => ({ type: 'session.deleted', data: { sessionID } })));
+  assert.deepEqual(ends(calls), []);
+  assert.deepEqual(present('ses_end'), [true, true, true]);
+});
+
+test('a descendant observed during the child query prevents cleanup, including through a grandchild', async () => {
+  const sessions = { ...ROOT_AND_CHILD, ses_leaf: { parentID: 'ses_kid', location: { directory: CHILD_DIR } } };
+  const { context, calls, fire, stream } = await endBridge('end-race', { sessions });
+  await fire(shellEvent({ sessionID: 'ses_end' }));
+  context.session.list = async () => {
+    await fire(shellEvent({ sessionID: 'ses_leaf' }));
+    return { data: [], cursor: { previous: null, next: null } };
+  };
+  await stream.send([{ type: 'session.deleted', data: { sessionID: 'ses_end' } }]);
+  assert.deepEqual(ends(calls), []);
+  assert.equal(sent(calls.at(-1)).agent_id, 'ses_leaf');
+});
+
+test('a root whose child alone made a call ends in its own folder after the child deletion', { timeout: 10_000 }, async () => {
   const firsts = {
     start: [EVENTS, (context) => context.hooks.context(request('ses_kid'))],
     'tool-call': [{ PostToolUse: EVENTS.PostToolUse, SessionEnd: EVENTS.SessionEnd }, (context) => context.hooks['execute.after'](shellEvent({ sessionID: 'ses_kid' }))],
@@ -2488,6 +2534,7 @@ test('a root whose child alone made a call ends in its own folder', { timeout: 1
     const context = fakeContext({ sessions: ROOT_AND_CHILD, subscribe: () => stream.iterable });
     const { calls } = await startBridge(`end-child-first-${name}`, { context, routes: [END_ROUTE], events });
     await first(context);
+    await stream.send([{ type: 'session.deleted', data: { sessionID: 'ses_kid' } }]);
     await stream.send([{ type: 'session.deleted', data: { sessionID: 'ses_end' } }]);
     assert.deepEqual(ends(calls).map((call) => [call.options.cwd, sent(call)]), [[PROJECT_DIR, { hook_event_name: 'SessionEnd', opencode: {}, session_id: 'ses_end', cwd: PROJECT_DIR }]], name);
   }
@@ -2529,6 +2576,7 @@ test('a root that moved ends in the last folder a read gave, on its own call or 
     await before(context);
     directory = SESSION_DIR;
     await read(context);
+    await stream.send([{ type: 'session.deleted', data: { sessionID: 'ses_kid' } }]);
     await stream.send([{ type: 'session.deleted', data: { sessionID: 'ses_end' } }]);
     assert.deepEqual(ends(calls).map((call) => [call.options.cwd, sent(call).cwd]), [[SESSION_DIR, SESSION_DIR]], name);
   }

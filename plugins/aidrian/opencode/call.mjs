@@ -126,7 +126,7 @@ async function sessionOf(runner, get, sessionID) {
   }
   const dir = own?.dir ?? null;
   if (!finished) return { root, agent: sessionID, dir, rootDir: null, failed: true };
-  remember(runner, root, last.dir);
+  remember(runner, root, last.dir, links);
   return { root, agent: links.length === 0 ? null : sessionID, dir, rootDir: last.dir };
 }
 
@@ -164,24 +164,49 @@ function use(runner, child, parent) {
 
 // Keeps `dir`, the folder a finished walk gave the root session `root`, for its SessionEnd (endCall), which runs once the
 // session can no longer be read. Only an absolute path is kept, and the map is cleared whole at ROOTS_MAX.
-function remember(runner, root, dir) {
+function remember(runner, root, dir, links) {
   if (!absolute(dir)) return;
   if (runner.folders.size >= ROOTS_MAX && !runner.folders.has(root)) runner.folders.clear();
-  runner.folders.set(root, dir);
+  const record = runner.folders.get(root) ?? { children: new Set() };
+  // The host can remove a whole tree from session.list before the bridge consumes the root's deletion.
+  // Keep the observed descendants until their own deletion events. On overflow leave cleanup to the sweep.
+  for (const [child] of links) {
+    record.children?.add(child);
+    if (record.children?.size > ROOTS_MAX) record.children = null;
+  }
+  record.dir = dir;
+  runner.folders.set(root, record);
 }
 
 // What a session's `session.deleted` event sends its SessionEnd routes: { base, cwd, root, agent: null }, or { skip }.
-// The event carries the session's id alone, and the session may no longer be readable, so the bridge reads nothing:
+// The session may no longer be readable. Query its children without fetching the deleted session:
 // the session runs SessionEnd only when it holds no parent link and a finished walk, its own or a child's, kept its folder,
 // and that folder, the last one, is on disk. `skip` is `session` for no id, `subagent` for a session that holds a link,
 // `read` for one with no folder kept, as one the bridge never read or one it forgot, and `cwd` for a folder not on disk. A
 // child's end never runs its root's SessionEnd, which would delete the root's records while the root runs on.
-export function endCall(runner, sessionID) {
+export async function endCall(runner, sessionID) {
   if (typeof sessionID !== 'string' || sessionID === '') return { skip: 'session' };
   if (runner.roots.has(sessionID)) return { skip: 'subagent' };
   if (!runner.folders.has(sessionID)) return { skip: 'read' };
-  const dir = runner.folders.get(sessionID);
+  const record = runner.folders.get(sessionID);
+  const { dir } = record;
   if (!isFolder(dir)) return { skip: 'cwd' };
+  if (record.children?.size !== 0) return { skip: 'children' };
+  // OpenCode publishes a root deletion before removing its children. The parent cache is bounded and may
+  // never have seen a child. Only a complete, empty first page permits eager cleanup.
+  let timer;
+  try {
+    const late = new Promise((resolve) => { timer = setTimeout(() => resolve(null), READ_MS); });
+    const page = await Promise.race([runner.context.session.list({ parentID: sessionID, limit: 1 }), late]);
+    if (!Array.isArray(page?.data) || !isObject(page.cursor)) return { skip: 'read' };
+    if (page.data.length || page.cursor.next != null || page.cursor.previous != null) return { skip: 'children' };
+  } catch {
+    return { skip: 'read' };
+  } finally {
+    clearTimeout(timer);
+  }
+  if (runner.roots.has(sessionID) || runner.folders.get(sessionID) !== record || record.dir !== dir) return { skip: 'read' };
+  if (record.children?.size !== 0) return { skip: 'children' };
   return { base: dir, cwd: dir, root: sessionID, agent: null };
 }
 
@@ -189,6 +214,7 @@ export function endCall(runner, sessionID) {
 // of it, or of its own child, stays a subagent's under its root.
 export function forgetSession(runner, sessionID) {
   runner.folders.delete(sessionID);
+  for (const record of runner.folders.values()) record.children?.delete(sessionID);
 }
 
 // Who a hook that is not a tool hook (start, stop, compaction, prompt) runs for, and in which folder, for the session

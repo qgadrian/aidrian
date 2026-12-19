@@ -300,7 +300,7 @@ or into `system`. Fixture only: no live OpenCode session has shown a model read 
 `SessionEnd` runs `hook-session-end.mjs` for a session with no parent, on its `session.deleted` event, and on nothing
 else: `session.archived` runs no hook, and what an archived session leaves, such as its gate snapshot, goes with the
 snapshot's 30-day sweep. The event carries the session's id alone, and the session may no longer be readable, so the
-bridge reads no session there: it runs the hook only for a session a finished walk ended at, its own or a child's, and
+bridge does not fetch the deleted session: it runs the hook only for a session a finished walk ended at, its own or a child's, and
 that holds no parent link ([Session ids](#session-ids)), with the last folder such a walk gave as its folder and
 `cwd`, and the root's id as `session_id`. A start of that session that still runs ends first, within its own
 timeout. A child's delete runs nothing, since its payload would carry its root's id and delete the root's records while
@@ -308,9 +308,13 @@ the root runs on. A session whose root-ness the bridge cannot tell runs none, tr
 never read in this setup, and one whose folder the 256-entry map of root folders forgot. Nor does a root whose folder is
 gone, traced with `cwd`. The root's start lines, stop state, and kept folder are dropped after its end ran. The payload
 carries no `reason` and no `transcript_path`, so the hook deletes the session's records and writes no session row.
-OpenCode publishes a root's delete event before it removes the root's children, so the root's records are deleted
-before its children stop, and a child's call that settles later can leave records under the root's id until the
-30-day sweep. The bridge reads the event from OpenCode's event stream: if that stream fails or is absent, no
+OpenCode publishes a root's delete event before it removes the root's children. On OpenCode 2.6.4, a standalone
+server listed one child by `parentID` before deleting the root and none once the delete returned. The bridge
+therefore keeps the descendant IDs seen on finished walks with each remembered root until their own deletes.
+A root deleted while one remains, or whose set exceeded 256, keeps its records for the sweep. Otherwise the bridge
+asks `session.list` for one child of the root by `parentID`, under a two-second deadline. A nonempty or paginated
+answer skips cleanup with `children`. An unavailable API, timeout or unreadable answer skips it with `read`.
+Only a complete empty page permits cleanup. The bridge reads the event from OpenCode's event stream: if that stream fails or is absent, no
 `SessionEnd` runs for the rest of that setup, and no notice says so. Fixture only: no live OpenCode session has sent a
 `session.deleted` event to the bridge.
 
@@ -457,7 +461,7 @@ through the `events` seam. None means no OpenCode hook or session read gives the
   Claude Code. A read counts as the session only when it gives an object whose `id` is the id asked for, as 2.4.1's
   `Session.Info` always carries, so `{}` or an error object is no session.
   The bridge reads a session's parents on each call, with its folder, and keeps each parent link a read gave, the 256 used
-  last. A session a read once named a parent for stays a subagent for that setup: its delete event
+  last. A session a read once named a parent for stays a subagent while the link is kept: its delete event
   keeps its link, so a late call of it, or of its own child, stays under its root.
   A walk finishes at a session whose read names no parent and that holds no link, and that session is the root: the call
   is the root session's own only when the walk finished without a step. A read that fails, comes past the 2 s cap, or
@@ -720,9 +724,8 @@ Never start OpenCode below the temporary folder: what any program wrote there lo
   until the gate snapshot's 30-day sweep, and so do those of a root the bridge cannot tell is one, such as one it never
   read in this setup, one it forgot past 256 sessions, or one deleted after OpenCode loaded the plugin anew,
   and of a root whose folder is gone. No session row is written, since the hook reads no transcript here.
-- OpenCode removes a root's children only after the root's delete event, so the root's records are deleted before its
-  children stop: a child's call that settles later can leave records under the root's id, and those wait for the
-  30-day sweep.
+- A root with listed children keeps its records for the sweep. The empty child list at deletion still needs live
+  verification: a tool call already in flight could settle after the last child disappears from the list.
   This is owed before any route runs before a tool call ([Adding a host](adding-a-host.md#before-a-bridge-host-routes-a-blocking-event)).
   A start still reading its session when that session's delete event comes is not waited for, so the records it saves
   wait for the sweep too.

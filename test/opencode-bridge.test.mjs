@@ -2511,6 +2511,22 @@ test('a root delete before the child delete keeps records even if the child has 
   assert.deepEqual(present('ses_end'), [true, true, true]);
 });
 
+test('a failed parent read or missing directory still records descendants across root cache pressure', async () => {
+  for (const [i, unavailable] of [new Error('gone'), {}].entries()) {
+    const sessions = { ...ROOT_AND_CHILD };
+    const { calls, fire, stream } = await endBridge(`end-pressure-${i}`, { sessions });
+    const root = () => fire(shellEvent({ sessionID: 'ses_end' }));
+    await root();
+    sessions.ses_end = unavailable;
+    await fire(shellEvent({ sessionID: 'ses_kid' }));
+    sessions.ses_end = ROOT_AND_CHILD.ses_end;
+    for (let n = 0; n < 257; n++) await fire(shellEvent({ sessionID: `ses_other${n}` }));
+    await root();
+    await stream.send([{ type: 'session.deleted', data: { sessionID: 'ses_end' } }]);
+    assert.deepEqual(ends(calls), []);
+  }
+});
+
 test('a descendant observed during the child query prevents cleanup, including through a grandchild', async () => {
   const sessions = { ...ROOT_AND_CHILD, ses_leaf: { parentID: 'ses_kid', location: { directory: CHILD_DIR } } };
   const { context, calls, fire, stream } = await endBridge('end-race', { sessions });

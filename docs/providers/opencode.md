@@ -310,7 +310,9 @@ gone, traced with `cwd`. The root's start lines, stop state, and kept folder are
 carries no `reason` and no `transcript_path`, so the hook deletes the session's records and writes no session row.
 OpenCode publishes a root's delete event before it removes the root's children. On OpenCode 2.6.4, a standalone
 server listed one child by `parentID` before deleting the root and none once the delete returned. The bridge
-therefore keeps the descendant IDs seen on finished walks with each remembered root until their own deletes.
+therefore keeps descendant IDs even when the parent read fails or its folder is unavailable. At the 256-root
+limit it evicts a root with no pending descendants. If all records have pending or uncertain descendants,
+this bridge instance leaves further cleanup to the sweep.
 A root deleted while one remains, or whose set exceeded 256, keeps its records for the sweep. Otherwise the bridge
 asks `session.list` for one child of the root by `parentID`, under a two-second deadline. A nonempty or paginated
 answer skips cleanup with `children`. An unavailable API, timeout or unreadable answer skips it with `read`.

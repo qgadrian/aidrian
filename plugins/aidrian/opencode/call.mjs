@@ -125,8 +125,8 @@ async function sessionOf(runner, get, sessionID) {
     runner.roots.delete(oldest);
   }
   const dir = own?.dir ?? null;
+  remember(runner, root, finished ? last.dir : null, links);
   if (!finished) return { root, agent: sessionID, dir, rootDir: null, failed: true };
-  remember(runner, root, last.dir, links);
   return { root, agent: links.length === 0 ? null : sessionID, dir, rootDir: last.dir };
 }
 
@@ -163,10 +163,18 @@ function use(runner, child, parent) {
 }
 
 // Keeps `dir`, the folder a finished walk gave the root session `root`, for its SessionEnd (endCall), which runs once the
-// session can no longer be read. Only an absolute path is kept, and the map is cleared whole at ROOTS_MAX.
+// session can no longer be read. Even an incomplete walk can identify descendants.
 function remember(runner, root, dir, links) {
-  if (!absolute(dir)) return;
-  if (runner.folders.size >= ROOTS_MAX && !runner.folders.has(root)) runner.folders.clear();
+  if (runner.historyLost || (!absolute(dir) && !links.length)) return;
+  if (runner.folders.size >= ROOTS_MAX && !runner.folders.has(root)) {
+    const empty = [...runner.folders].find(([, record]) => record.children?.size === 0);
+    if (!empty) {
+      runner.historyLost = true;
+      runner.folders.clear();
+      return;
+    }
+    runner.folders.delete(empty[0]);
+  }
   const record = runner.folders.get(root) ?? { children: new Set() };
   // The host can remove a whole tree from session.list before the bridge consumes the root's deletion.
   // Keep the observed descendants until their own deletion events. On overflow leave cleanup to the sweep.
@@ -174,7 +182,7 @@ function remember(runner, root, dir, links) {
     record.children?.add(child);
     if (record.children?.size > ROOTS_MAX) record.children = null;
   }
-  record.dir = dir;
+  if (absolute(dir)) record.dir = dir;
   runner.folders.set(root, record);
 }
 
@@ -190,6 +198,7 @@ export async function endCall(runner, sessionID) {
   if (!runner.folders.has(sessionID)) return { skip: 'read' };
   const record = runner.folders.get(sessionID);
   const { dir } = record;
+  if (!dir) return { skip: 'read' };
   if (!isFolder(dir)) return { skip: 'cwd' };
   if (record.children?.size !== 0) return { skip: 'children' };
   // OpenCode publishes a root deletion before removing its children. The parent cache is bounded and may

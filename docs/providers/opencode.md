@@ -250,9 +250,9 @@ fixture's `live` flag, its provenance line, and the pull request's review.
 | `hook-prompt.mjs` | no | - | `node scripts/opencode-prompt-proof.mjs` verified two unchanged prompts reached the hook and model on 2.6.4. The hook emitted no reminder. Refusal and context injection remain unverified. |
 | `hook-agent-gates.mjs` | no | - | A guard: no route blocks a call until a live tool payload and its agent identity are recorded |
 | `hook-enter-worktree.mjs` | no | - | Claude Code's `EnterWorktree` tool, which OpenCode does not have |
-| `hook-bash.mjs` | no | - | The [live probe](#live-bash-probe) covers one root shell rule. The [limits](#limits) still prevent routing it. |
+| `hook-bash.mjs` | no | - | The [root probe](#live-bash-probe) covers shell rules and the [direct child probe](#direct-child-guard-probe) covers pending merges and views. The [limits](#limits) still prevent routing it. |
 | `hook-write.mjs` | no | - | The [live probe](#live-file-tool-probe) covers terms refusals and controls on direct root `write`, `edit` and `patch` calls. Child sessions and Code Mode remain unverified ([Limits](#limits)). |
-| `hook-mcp-github.mjs` | no | - | `node scripts/opencode-github-proof.mjs` verified pending-review refusals and permitted comments for direct `github` and `plugin_github` calls on 2.6.4. Child sessions and Code Mode remain unverified. |
+| `hook-mcp-github.mjs` | no | - | `node scripts/opencode-github-proof.mjs` verified pending-review refusals and permitted comments for direct `github` and `plugin_github` calls on 2.6.4. The [direct child probe](#direct-child-guard-probe) verified `github` alone. Code Mode remains unverified. |
 | `hook-tracker-pre.mjs` | no | live on OpenCode 2.6.4 (direct MCP, root session) | CI replays the workspace refusal and control through the tracker hook. Child sessions and wrapped calls still need evidence before registration. |
 | `hook-ask.mjs` | no | - | It runs before a question, and no route runs before a tool call |
 | `hook-agent-pre.mjs` | no | - | No agent of this plugin runs on OpenCode, so no model choice reaches one |
@@ -770,7 +770,7 @@ Never start OpenCode below the temporary folder: what any program wrote there lo
 ## Limits
 
 - No aidrian guard runs on an OpenCode session: not the agent gates, the Bash rules, the write hook, the merge guard,
-  nor the tracker guard. The [live Bash probe](#live-bash-probe) records two root calls only, with no child agent identity.
+  nor the tracker guard. The [direct child probe](#direct-child-guard-probe) verified Bash and GitHub merge checks only in a disposable project.
   Where OpenCode is set up, `aidrian check` warns that no merge guard, Bash rule, or write guard holds an OpenCode
   session, so a session there works only in a task worktree and never merges. OpenCode is set up when its global
   config, the file `OPENCODE_CONFIG` names, or a config in the project's root or a folder above it names this plugin
@@ -930,7 +930,7 @@ Never start OpenCode below the temporary folder: what any program wrote there lo
   store or reaches the port by itself, with the reach of a program's own write. A store path holding a space, as
   under a home or XDG folder whose name has one, may not be normalized in full, since quoting is dropped before
   paths are split at spaces.
-- The live probes cover root session names and the [Bash refusal and control](#live-bash-probe) before execution.
+- The live probes cover root session names and [root Bash](#live-bash-probe) and [direct child Bash and GitHub](#direct-child-guard-probe) refusals and controls before execution.
   Still unchecked on a live OpenCode: the shell payload after execution; whether the shell hook's environment holds `PATH`; whether a shell command gets
   `OPENCODE_SESSION_ID` on nested or resumed children; and that the
   Git-installed bridge runs `scripts/` from inside the installed package, which only a `run` line would show. Also

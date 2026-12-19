@@ -12,21 +12,35 @@ import { checkParents } from './opencode-proof.mjs';
 const rootPrompt = 'Run root input probe';
 const original = { agent: 'general', description: 'Check input', prompt: 'Original child marker' };
 const updated = { ...original, prompt: 'Updated child marker', model: 'localprobe/alternate' };
+const follow = { ...original, prompt: 'Original follow-up marker' };
+const revised = { ...follow, prompt: 'Updated follow-up marker', model: 'localprobe/second' };
+
 function reply(body, res, evidence) {
-  const prompt = body.messages.findLast(m => m.role === 'user')?.content;
+  const at = body.messages.findLastIndex(m => m.role === 'user');
+  const prompt = body.messages[at]?.content;
+  const text = JSON.stringify(prompt) ?? '';
   const tool = body.tools?.find(t => t.function?.name === 'subagent');
-  const child = JSON.stringify(prompt)?.includes('child marker');
-  const first = !body.messages.some(m => m.role === 'tool');
-  const root = JSON.stringify(prompt)?.includes(rootPrompt) && tool && first && !evidence.schema;
+  const first = !body.messages.slice(at + 1).some(m => m.role === 'tool');
+  const root = text.includes(rootPrompt) && tool && first && !evidence.schema;
   if (root) {
     assert.equal(body.model, 'probe');
     evidence.schema = tool.function.parameters;
   }
-  if (child && first) evidence.requests.push({ prompt, model: body.model });
-  const call = root || (child && first);
+  // Wait for the first child's completion notice, not the immediate dispatch receipt.
+  const resume = tool && first && text.includes('<background-result') && !evidence.sentFollow;
+  const sessionID = resume && text.match(/ses_[a-zA-Z0-9]+/u)?.[0];
+  if (resume) {
+    assert.ok(sessionID);
+    evidence.sentFollow = true;
+  }
+  const second = text.includes('follow-up marker');
+  const child = first && (second || text.includes('child marker'));
+  if (child) evidence.requests.push({ prompt, model: body.model });
+  const call = root || resume || child;
   const name = child ? 'read' : 'subagent';
-  const input = child ? { path: 'marker.txt' } : original;
-  const delta = call ? { role: 'assistant', tool_calls: [{ index: 0, id: `call_${child ? 'child' : 'root'}_0`,
+  const input = child ? { path: second ? 'second.txt' : 'marker.txt' } : resume ? { ...follow, sessionID } : original;
+  const id = `call_${child ? 'child' : 'root'}_${second || resume ? 1 : 0}`;
+  const delta = call ? { role: 'assistant', tool_calls: [{ index: 0, id,
     type: 'function', function: { name, arguments: JSON.stringify(input) } }] } : { role: 'assistant', content: 'done' };
   res.writeHead(200, { 'Content-Type': 'text/event-stream' });
   for (const [part, finish] of [[delta, null], [{}, call ? 'tool_calls' : 'stop']]) {
@@ -41,9 +55,10 @@ function configure(dir, port, rewrite) {
   const write = (name, value) => writeFileSync(path.join(dir, name), JSON.stringify(value));
   write('opencode.json', { plugins: [dir], model: 'localprobe/probe', provider: { localprobe: {
     npm: '@ai-sdk/openai-compatible', options: { baseURL: `http://127.0.0.1:${port}/v1`, apiKey: 'dummy' },
-    models: { alternate: { name: 'alternate', tool_call: true }, probe: { name: 'probe', tool_call: true } },
+    models: { second: { name: 'second', tool_call: true }, alternate: { name: 'alternate', tool_call: true }, probe: { name: 'probe', tool_call: true } },
   } } });
   writeFileSync(path.join(dir, 'marker.txt'), 'ok');
+  writeFileSync(path.join(dir, 'second.txt'), 'ok');
   write('package.json', { name: 'input-proof', type: 'module', exports: { '.': './server.mjs' } });
   writeFileSync(path.join(dir, 'server.mjs'), `
     import { appendFileSync } from 'node:fs';
@@ -51,9 +66,12 @@ function configure(dir, port, rewrite) {
     // Synthetic hook answer through the installed output path. No production route.
     const before = transform('execute.before', {
       select: () => ({ routes: [{ event: 'PreToolUse' }] }),
-      call: () => ({ agent: null }),
-      run: () => ({ exit: 0, stdout: JSON.stringify({ hookSpecificOutput: {
-        hookEventName: 'PreToolUse', updatedInput: ${JSON.stringify({ ...updated, subagent_type: original.agent })},
+      call: event => ({ agent: null, input: event.input }),
+      run: (_, { input }) => ({ exit: 0, stdout: JSON.stringify({ hookSpecificOutput: {
+        hookEventName: 'PreToolUse', updatedInput: {
+          ...input, subagent_type: input.agent,
+          ...(input.sessionID ? ${JSON.stringify(revised)} : ${JSON.stringify(updated)}),
+        },
       } }) }),
     });
     export default { id: 'input-proof', async setup(ctx) {
@@ -69,7 +87,7 @@ function configure(dir, port, rewrite) {
   `);
 }
 
-// Compare the provider's first child request with the input seen before dispatch.
+// Compare each turn's first provider request with the input seen before dispatch.
 // A successful assignment alone says nothing about what ran.
 export function verify({ schema, requests }, events, rewrite) {
   assert.equal(schema.additionalProperties, false);
@@ -84,13 +102,17 @@ export function verify({ schema, requests }, events, rewrite) {
   assert.deepEqual(events, [
     { version, sessionID: root, id: root, tool: 'subagent', agent: 'build', input: original },
     { version, sessionID: child, id: child, parentID: root, tool: 'read', agent: 'general', input: { path: 'marker.txt' } },
+    { version, sessionID: root, id: root, tool: 'subagent', agent: 'build', input: { ...follow, sessionID: child } },
+    { version, sessionID: child, id: child, parentID: root, tool: 'read', agent: 'general', input: { path: 'second.txt' } },
   ]);
-  assert.equal(requests.length, 1);
-  const [{ prompt, model }] = requests;
-  assert.equal(model, rewrite ? 'alternate' : 'probe');
-  assert.equal(typeof prompt, 'string');
-  assert.ok(prompt.includes(rewrite ? updated.prompt : original.prompt));
-  assert.ok(!prompt.includes(rewrite ? original.prompt : updated.prompt));
+  assert.equal(requests.length, 2);
+  for (const [index, before, after, chosen] of [[0, original, updated, 'alternate'], [1, follow, revised, 'second']]) {
+    const { prompt, model } = requests[index];
+    assert.equal(model, rewrite ? chosen : 'probe');
+    assert.equal(typeof prompt, 'string');
+    assert.ok(prompt.includes(rewrite ? after.prompt : before.prompt));
+    assert.ok(!prompt.includes(rewrite ? before.prompt : after.prompt));
+  }
 }
 
 async function run(rewrite) {
@@ -129,7 +151,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   try {
     await run(false);
     await run(true);
-    console.log('OpenCode 2.6.4: native subagent schema, original and updated child prompts and models verified.');
+    console.log('OpenCode 2.6.4: native subagent schema, child identity, prompts and models verified on dispatch and follow-up.');
   } catch {
     console.error('OpenCode input proof failed. Check the private temporary directory and OpenCode version.');
     process.exitCode = 1;

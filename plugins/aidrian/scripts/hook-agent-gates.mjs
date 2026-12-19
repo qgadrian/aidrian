@@ -63,7 +63,7 @@ import { block, HookExit, isMain, runHook } from '../lib/hook-io.mjs';
 import { detectHost, humanPrompts } from '../lib/hosts/index.mjs';
 import { findProject, hookCountsFolder, openProject } from '../lib/project.mjs';
 import { confineDenial, sandboxEscapeDenial } from '../lib/confine-guard.mjs';
-import { drivesRun, ownAttemptFolder, projectCommandDenial, projectRunActive } from '../lib/project-run-guard.mjs';
+import { drivesRun, markInStart, ownAttemptFolder, projectCommandDenial, projectRunActive } from '../lib/project-run-guard.mjs';
 import { transcriptWriteDenial } from '../lib/transcript-guard.mjs';
 import { overrideSettingsDenial } from '../lib/override-guard.mjs';
 import { canonical } from '../lib/rules/main-checkout.mjs';
@@ -132,7 +132,7 @@ async function gate(input) {
     if (prompts) liftAttended(input.session_id, prompts.file, { isHuman: prompts.isHuman, still: prompts.still });
   }
   // Read before any guard, wherever the call runs: a session the background route started stays held outside its project.
-  const mark = readUnattendedMark(input.session_id);
+  let mark = readUnattendedMark(input.session_id);
   // A session a gate's pending mark holds, or one that works an issue of a project run, files its beacon on its first
   // call: the proof a host's start adapter waits on that the host runs this plugin's hooks for it
   // (lib/unattended-mark.mjs noteBeacon). It never throws.
@@ -151,6 +151,13 @@ async function gate(input) {
   // A project run's driver is held to its run's project wherever its call runs, as a marked session is (runDriver).
   const driven = readDriverMark(input.session_id);
   budget = callBudget(input, { mark, driven }, callStart);
+  // The session a project start is launching may act before the gate has filed its own mark: one the run's ledger proves
+  // to be that attempt's is held by the mark it is about to get, not by the pending one, which cannot tell whose it is.
+  try {
+    mark = withinDeadline(budget, () => markInStart(mark, input.cwd, { reread: () => readUnattendedMark(input.session_id) }));
+  } catch (error) {
+    if (!(error instanceof PastDeadline)) throw error;
+  }
   // The driver's holds, asked once a call, here, so every guard and the time budget's answer share them: `drives()`, its
   // run under way, holds it from the continuation store and the runs folder, and `drove()`, any driver mark, from the
   // marks and the sign-off store after its run's end too (run-driver.mjs drivesRun, droveRun), and from a call the

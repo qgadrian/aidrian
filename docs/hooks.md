@@ -1428,6 +1428,12 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   first call, `beacon.<session id>.json` in the folder the gate files marks in, once: a host adapter that cannot
   otherwise tell whether its host runs this plugin's hooks for the session it started, as Codex's under `codex exec`,
   waits on it ([Project start](providers/codex.md#project-start)). A beacon lapses with the pending mark.
+  The session a project start launches may make its first calls before its own mark is filed. This hook then holds it
+  as that mark will (`lib/project-run-guard.mjs` `markInStart`): it writes its attempt's folders and the files named for
+  its issue, and pushes only its branch. Three things prove it is that session: the pending mark names the attempt's
+  clone as its start folder, the call's folder resolves inside that clone, and the run's ledger, with no halt since,
+  has that attempt's row written ahead as the issue's latest start, not settled yet. Anything else, such as an ended
+  attempt or a ledger it cannot read, keeps the pending mark's hold, which writes nothing in the runs folder.
 - A session whose start proves its sandbox from inside it, as every Claude Code issue session's does
   ([The sandbox proof](providers/claude-code.md#the-sandbox-proof)), runs only the exact
   `aidrian project confine <run> <issue>` of its own issue, alone, on one line, in Bash, and only while no verdict is in
@@ -1919,7 +1925,8 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   | Where the host's sandbox stands | outside the guard: a confined session's Bash also runs in the host's sandbox | the file tools run outside the sandbox, held by this hook alone |
 
   A session a pending mark holds, while a gate starts a session, or whose mark cannot be read, may be one a Human opened
-  in another repository: it keeps only the entries refused wherever they lie (the shared git config and hooks of the
+  in another repository, unless the run's ledger proves it the attempt being started ([Agent gates](#agent-gates)): it
+  keeps only the entries refused wherever they lie (the shared git config and hooks of the
   mark's main checkout and of the call's folder, the user's and the system's git config, the startup files, the home
   folder's dot entries outside the project's state folders, and the programs' config writes above), with no refusal for
   a write outside the places, and a variable it cannot expand is judged only by those names, never by the whole

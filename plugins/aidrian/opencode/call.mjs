@@ -47,7 +47,7 @@ export async function callOf(runner, { blocking, name, event, info }) {
   let session;
   let identity;
   try {
-    [session, identity] = await Promise.all([sessionOf(runner, reads.get, event.sessionID),
+    [session, identity] = await Promise.all([sessionOf(runner, reads.get, event.sessionID, blocking),
       blocking && name === 'Bash' ? reads.identity(event) : undefined]);
   } finally {
     reads.end();
@@ -106,7 +106,7 @@ export function folderOf(workdir, dir, home) {
 // finished walk keeps its root's for its end (endCall). A walk is resolved by the links held with its own, and only then,
 // past ROOTS_MAX, do the least recently stored or followed go. Nothing is awaited between the last read and the last store, so two calls
 // in flight cannot undo each other's.
-async function sessionOf(runner, get, sessionID) {
+async function sessionOf(runner, get, sessionID, blocking = false) {
   const own = await readOf(get, sessionID);
   const links = [];
   let id = sessionID;
@@ -132,6 +132,9 @@ async function sessionOf(runner, get, sessionID) {
     runner.roots.delete(oldest);
   }
   const dir = own?.dir ?? null;
+  // A child deletion does not prove that a guarded tool has settled. Use the same
+  // uncertain-descendants marker as overflow, including on a provisional root.
+  if (blocking && (links.length || root !== sessionID)) descendants.push(null);
   remember(runner, root, finished ? last.dir : null, descendants);
   if (!finished) return { root, agent: sessionID, dir, rootDir: null, failed: true };
   return { root, agent: links.length === 0 ? null : sessionID, dir, rootDir: last.dir };
@@ -253,10 +256,9 @@ export async function sessionCall(runner, sessionID) {
   }
 }
 
-// The text of the session `sessionID`'s last assistant message, its text parts joined, or null when there is none or the
-// read fails or takes longer than `ms`. OpenCode 2.4.1's `session.context` gives every message since the latest
+// Read once for both the last reply and the current context size. OpenCode gives messages since the latest
 // compaction, with no cap of its own, so the bridge's cap is the read's only bound.
-export async function lastAssistantText(context, sessionID, ms = READ_MS) {
+export async function idleContext(context, sessionID, ms = READ_MS) {
   let timer = null;
   const late = new Promise((resolve) => {
     timer = setTimeout(() => resolve(null), ms);
@@ -264,15 +266,19 @@ export async function lastAssistantText(context, sessionID, ms = READ_MS) {
   try {
     const messages = await Promise.race([Promise.resolve().then(() => context.session.context({ sessionID })), late]);
     if (!Array.isArray(messages)) return null;
-    const last = messages.findLast((message) => isObject(message) && message.type === 'assistant');
-    const content = Array.isArray(last?.content) ? last.content : [];
-    const texts = content.filter((part) => isObject(part) && part.type === 'text' && typeof part.text === 'string').map((part) => part.text);
-    return texts.length > 0 ? texts.join('\n\n') : null;
+    return messages;
   } catch {
     return null;
   } finally {
     clearTimeout(timer);
   }
+}
+
+export function lastAssistantText(messages) {
+  const last = messages?.findLast((message) => isObject(message) && message.type === 'assistant');
+  const content = Array.isArray(last?.content) ? last.content : [];
+  const texts = content.filter((part) => isObject(part) && part.type === 'text' && typeof part.text === 'string').map((part) => part.text);
+  return texts.length > 0 ? texts.join('\n\n') : null;
 }
 
 // The session reads of one call under one timer of `ms`: `get(id)` gives what `context.session.get` gives, and throws,

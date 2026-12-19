@@ -257,11 +257,37 @@ turn interrupted after a send-back leaves it for the next turn's first idle, whi
 2.6.4 the scripted model received the announcement warning in its second request. The next idle carried
 `stop_hook_active: true` and ended the turn. This probe does not exercise transcript-dependent checks.
 
+The same probe runs a separate disposable session without a history client. At 9,999 context tokens the
+scripted loopback model received no reminder. At the `maxTokens` ceiling of 10,000 (including 1,000 cached),
+its next request carried the full shared handoff question. A later turn at the same size stayed quiet.
+Requested compaction supplied no sample at its own idle. The next primary at 10,000 carried the completed
+boundary ID to Stop and the model received the reminder again. Both send-backs ended at the next idle.
+This tests requested compaction and the token ceiling only; automatic compaction and cost triggers are outside it.
+
+The probe registers `hook-stop.mjs` through a temporary `guards` list. It compares the first two hook inputs
+with `test/fixtures/hosts/opencode/stop-control.json` and `stop-refusal.json`, replacing the session ID,
+folder and reply. CI replays them with the shared hook and a disposable project config. The test plugin
+records hook input and supplies scripted usage; it injects no history client or hook verdict.
+
+The installed server supplies no test overrides. Enabling Stop would run the whole script at root idle,
+including message checks even with the default token ceiling of zero. A send-back adds a synthetic message
+and can spend another model turn. Before activation, verify the installed session can act on its instructions.
+The scripted model ends the turn without executing `session-handoff` or `session-continue`.
+The pair also gives no evidence for checks that require a full conversation transcript.
+
 Tests can supply a V2 client for the session-length reminder. `@opencode/plugin` 2.6.4 omits
 `session.message.list` from the server plugin context. On a root idle with no send-back active, the bridge
 reads up to 20 pages of 100 messages (8 MiB of decoded pages, one second total). Only request ids, model names, token counts and
 compaction boundaries reach the shared reminder as `usage_lines`. An incomplete read supplies nothing. No history is saved or
 passed to conversation checks. Production registers no Stop route and supplies no client.
+
+Without a client, the test bridge can check `maxTokens` from the last completed assistant response at
+root idle. It counts input, cache reads and cache writes. A changed completed compaction ID resets the
+reminder threshold. A missing ID preserves the previous one. When switching between samples and history,
+completed IDs identify the same compaction across sources. When old history lacks IDs, the first unmatched
+observation establishes a baseline. A compaction during that transition can go undetected.
+The sample supplies no cost ratio, session
+total or conversation history. The idle after a send-back supplies no sample.
 
 `test/opencode-bridge.test.mjs` fails when `hooks.json` names a script this table lacks, and when its yes rows differ
 from the scripts the bridge can run, the generated routes of `EVENTS` whose matcher fires on a name the leaf returns.
@@ -299,7 +325,7 @@ fixture's `live` flag, its provenance line, and the pull request's review.
 | `hook-plan-exit.mjs` | no | - | Claude Code's `ExitPlanMode` tool |
 | `hook-tracker-post.mjs` | yes | fixture only | |
 | `hook-compact.mjs` | no | - | `node scripts/opencode-compaction-proof.mjs` verified the full checklist reached the model during requested compaction on 2.6.4. Automatic compaction and refusal remain unverified. |
-| `hook-stop.mjs` | no | - | The live Stop probe verified the announcement warning. Transcript-dependent checks remain unverified, so `Stop` stays outside `EVENTS` |
+| `hook-stop.mjs` | no | live on OpenCode 2.6.4 (root) | The test bridge delivered the announcement warning and token reminder. CI replays the threshold pair. Handoff skill delivery and transcript-dependent checks remain unverified. |
 | `hook-subagent-stop.mjs` | no | - | No agent of this plugin runs on OpenCode, and the checks must reach the model |
 | `hook-session-end.mjs` | yes | fixture only | |
 
@@ -432,12 +458,15 @@ server listed one child by `parentID` before deleting the root and none once the
 therefore keeps descendant IDs even when the parent read fails or its folder is unavailable. At the 256-root
 limit it evicts a root with no pending descendants. If all records have pending or uncertain descendants,
 this bridge instance leaves further cleanup to the sweep.
-A root deleted while one remains, or whose set exceeded 256, keeps its records for the sweep. Otherwise the bridge
+A root deleted while one remains, or whose set exceeded 256, keeps its records for the sweep. A child reaching
+a blocking tool route also leaves its root's records for the sweep, even if the child is deleted first.
+Deletion alone cannot confirm that the tool settled. This trades immediate cleanup for retention until the
+sweep even when the tool did finish. Otherwise the bridge
 asks `session.list` for one child of the root by `parentID`, under a two-second deadline. A nonempty or paginated
 answer skips cleanup with `children`. An unavailable API, timeout or unreadable answer skips it with `read`.
 Only a complete empty page permits cleanup. The bridge reads the event from OpenCode's event stream: if that stream fails or is absent, no
-`SessionEnd` runs for the rest of that setup, and no notice says so. Fixture only: no live OpenCode session has sent a
-`session.deleted` event to the bridge.
+`SessionEnd` runs for the rest of that setup, and no notice says so. The [live probe](#limits) covers child
+cancellation. A simulated child-first deletion tests retention before a guarded call settles.
 
 ### Session hooks and what reaches the model
 
@@ -873,7 +902,7 @@ in the installed plugin.
 | Startup and skills | Session start guidance and six skills: `knowledge`, `adr-writer`, `lesson`, `harness-health`, `session-handoff`, `session-continue` | A scripted model ran the health report. Automatic continuation remains unavailable. |
 | Guards | No blocking routes | Tests verified refusals and allowed calls for [Bash and GitHub](#child-guard-probes), [file changes](#live-file-tool-probe), agent gates and direct tracker calls. |
 | Agents | Dispatch records for native agents | The build generates aidrian agents. The plugin does not install them or apply project model defaults. |
-| Prompt, compaction and stop | These hooks are disabled | Tests verified prompt delivery, the requested compaction checklist and one stop warning. |
+| Prompt, compaction and stop | These hooks are disabled | Tests verified prompt delivery, the requested compaction checklist, the announcement warning and the token reminder. |
 | Handoff | No automatic continuation | The [private history proof](#private-history-proof) reads usage after shutdown. Live hooks still need a history source. |
 
 OpenCode itself also limits enforcement. On 2.6.4 an [independent shell](#independent-shell-probe) could
@@ -895,7 +924,7 @@ run before plugins loaded. After startup, its shell event still lacked a session
   `opencode`'s own subcommands) hold Claude Code and Codex sessions no Human attends, in the places
   [above](#rules-for-the-other-hosts-sessions) names, and hold no session that runs on OpenCode.
 - No compaction checklist, prompt lines, or stop checks. `PreCompact` and `UserPromptSubmit` still need live
-  refusal checks. The live `Stop` probe verified the announcement warning. Transcript-dependent checks remain
+  refusal checks. The live `Stop` probe verified the announcement warning and token reminder. Transcript-dependent checks remain
   unverified. Only tests enable those three events ([Hooks](#hooks)).
 - On OpenCode 2.6.4, `node scripts/opencode-proof.mjs --start-context`
   loaded the production plugin in a temporary project and verified that the local model received the names

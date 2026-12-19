@@ -29,7 +29,7 @@ import { canBlock, OVERFLOW_REASON, REWRITE_CONFLICT } from '../plugins/aidrian/
 import { ANNOUNCE_LEAD } from '../plugins/aidrian/lib/stop-announce.mjs';
 import { snapshotPath } from '../plugins/aidrian/lib/gate-snapshot.mjs';
 import { BLOCKING_KILL_MS, CONTEXTS_MAX, setup } from '../plugins/aidrian/opencode/bridge.mjs';
-import { folderOf, lastAssistantText, READ_MS } from '../plugins/aidrian/opencode/call.mjs';
+import { folderOf, idleContext, lastAssistantText, READ_MS } from '../plugins/aidrian/opencode/call.mjs';
 import { nodeOf } from '../plugins/aidrian/opencode/environment.mjs';
 import { normalizeHookInput } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { CAPTURE_BYTES, capture, CODEMODE_REFUSAL, settle as resolving, SPAWN_REFUSAL, transform } from '../plugins/aidrian/opencode/output.mjs';
@@ -2198,14 +2198,28 @@ test('no callback but execute.before ever rejects: a throw in any step of the co
 test('lastAssistantText reads the last assistant message`s text parts, and null for none, a failed read, or one past its cap', async (t) => {
   const reply = (text) => ({ type: 'assistant', content: [{ type: 'reasoning', text: 'thinking' }, { type: 'text', text }, { type: 'tool', name: 'shell' }, { type: 'text', text: 'end' }] });
   const context = fakeContext({ messages: { a: [reply('first'), { type: 'user', text: 'go' }, reply('last')], b: [{ type: 'user' }], c: new Error('no') } });
-  assert.equal(await lastAssistantText(context, 'a'), 'last\n\nend');
-  for (const id of ['b', 'c', 'none']) assert.equal(await lastAssistantText(context, id), null, id);
+  assert.equal(lastAssistantText(await idleContext(context, 'a')), 'last\n\nend');
+  for (const id of ['b', 'c', 'none']) assert.equal(lastAssistantText(await idleContext(context, id)), null, id);
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const slow = fakeContext({ messages: { a: () => new Promise((resolve) => setTimeout(() => resolve([reply('late')]), 60_000)) } });
-  const reading = lastAssistantText(slow, 'a');
+  const reading = idleContext(slow, 'a');
   await settle();
   t.mock.timers.tick(READ_MS);
   assert.equal(await reading, null);
+});
+
+test('Stop samples only a completed assistant tail and the latest completed compaction', async () => {
+  const messages = [{ type: 'compaction', id: 'msg_old', status: 'completed' },
+    { type: 'compaction', id: 'msg_new', status: 'completed' },
+    { type: 'assistant', id: 'msg_reply', finish: 'stop', tokens: { input: 30, cache: { read: 12, write: 4 } } }];
+  const context = fakeContext({ messages: { ses_main: messages } });
+  const { calls, idle } = await stopBridge('threshold', { context, spawn: fakeSpawn((child) => answers(child, { status: 0 })) });
+  await idle('ses_main');
+  assert.deepEqual(sent(calls[0]).context_sample, { tokens: 46, boundary: 'msg_new' });
+  assert.equal(sent(calls[0]).usage_lines, undefined);
+  messages.push({ type: 'compaction', status: 'completed', id: 'msg_next' });
+  await idle('ses_main');
+  assert.equal(sent(calls[1]).context_sample, undefined);
 });
 
 test('stop_hook_active: false on a turn`s first idle, true after a send-back the session admitted, dropped at the next idle and on session.deleted', async () => {
@@ -2266,6 +2280,29 @@ test('an idle whose last message announces work sends the session back with the 
   assert.deepEqual(context.synthetics[0], { sessionID: 'ses_main', text: results[0].stderr.trim() });
   await idle('ses_main');
   assert.deepEqual([sent(calls[1]).stop_hook_active, results[1].status, context.synthetics.length], [true, 0, 1]);
+});
+
+test('root idle without a client re-arms the real token reminder after compaction', { skip: process.platform === 'win32' }, async () => {
+  const directory = guardedCheckout('sample-stop');
+  writeFileSync(path.join(directory, '.aidrian/config.json'), JSON.stringify({ version: 1, session: { handoff: { maxTokens: 10000 } } }));
+  const reply = { type: 'assistant', id: 'msg_a', finish: 'stop', tokens: { input: 9000, cache: { read: 1000, write: 0 } } };
+  const messages = [reply];
+  const context = fakeContext({ sessions: { ses_sample: { location: { directory } } }, messages: { ses_sample: messages } });
+  const scripts = path.join(PLUGIN, 'scripts');
+  const spawn = fakeSpawn((child, call) => {
+    hookCall(path.join(scripts, 'hook-stop.mjs'), { input: call.stdin, cwd: call.options.cwd, env: call.options.env })
+      .then(result => answers(child, result));
+  });
+  const { calls, idle } = await stopBridge('sample', { context, spawn, scripts, env: HOOK_ENV });
+  await idle('ses_sample');
+  assert.match(context.synthetics[0]?.text ?? '', /session-handoff/u);
+  await idle('ses_sample');
+  assert.equal(sent(calls[1]).context_sample, undefined);
+  await idle('ses_sample');
+  assert.equal(context.synthetics.length, 1);
+  messages.push({ type: 'compaction', status: 'completed', id: 'msg_compact' }, { ...reply, id: 'msg_b' });
+  await idle('ses_sample');
+  assert.equal(context.synthetics.length, 2);
 });
 
 test('root idle sends only usage lines to the real Stop reminder and skips the send-back idle', { skip: process.platform === 'win32' }, async () => {
@@ -2600,7 +2637,7 @@ const ends = (calls) => calls.filter((call) => path.basename(call.args[0]) === '
 
 // The bridge with the SessionEnd route and a record-only shell route, whose calls make the bridge read each session:
 // `stream.send` delivers OpenCode events, and `fire` an execute.after event.
-async function endBridge(name, { sessions, trace }) {
+async function endBridge(name, { sessions, trace, guarded = false }) {
   const stream = eventStream();
   const context = fakeContext({ sessions, subscribe: () => stream.iterable });
   const spawn = fakeSpawn((child, call) => {
@@ -2608,13 +2645,38 @@ async function endBridge(name, { sessions, trace }) {
     hookCall(SESSION_END, { input: call.stdin, cwd: call.options.cwd, env: call.options.env }).then((result) => answers(child, result));
   });
   const routes = [END_ROUTE, bashRoute('hook-bash-post.mjs')];
+  if (guarded) routes.push(bashRoute('hook-bash.mjs', { event: 'PreToolUse' }));
   const scripts = scriptsFolder(`${name}-scripts`, routes.map((route) => route.script));
-  const events = { PostToolUse: EVENTS.PostToolUse, SessionEnd: EVENTS.SessionEnd };
+  const events = { PostToolUse: EVENTS.PostToolUse, SessionEnd: EVENTS.SessionEnd, ...(guarded ? BLOCKING : {}) };
   const made = await bridge({ context, spawn, env: { ...END_ENV, ...(trace ? { AIDRIAN_OPENCODE_TRACE: trace } : {}) }, scripts, routes: routesFile(`${name}.json`, routes), events });
   return { ...made, stream };
 }
 
 const ROOT_AND_CHILD = Object.freeze({ ses_end: { location: { directory: PROJECT_DIR } }, ses_kid: { parentID: 'ses_end', location: { directory: CHILD_DIR } } });
+
+test('a guarded root with no child still cleans up on deletion', async () => {
+  const { context, calls, stream } = await endBridge('guarded-root-only', { sessions: ROOT_AND_CHILD, guarded: true });
+  await context.hooks['execute.before'](shellEvent({ sessionID: 'ses_end' }));
+  writeEndFiles('ses_end');
+  context.session.list = async () => ({ data: [], cursor: {} });
+  await stream.send([{ type: 'session.deleted', data: { sessionID: 'ses_end' } }]);
+  assert.equal(ends(calls).length, 1);
+  assert.deepEqual(present('ses_end'), [false, false, false]);
+});
+
+test('a guarded child deletion before its tool settles leaves root records for the sweep', async () => {
+  const { context, calls, stream } = await endBridge('guarded-child-first', { sessions: ROOT_AND_CHILD, guarded: true });
+  const event = shellEvent({ sessionID: 'ses_kid' });
+  await context.hooks['execute.before'](event);
+  assert.equal(sent(calls[0]).agent_id, 'ses_kid');
+  writeEndFiles('ses_end');
+  context.session.list = async () => ({ data: [], cursor: {} });
+  for (const sessionID of ['ses_kid', 'ses_end']) {
+    await stream.send([{ type: 'session.deleted', data: { sessionID } }]);
+  }
+  assert.equal(ends(calls).length, 0);
+  assert.deepEqual(present('ses_end'), [true, true, true]);
+});
 
 test('a root delete preserves protection records while a child is listed or the child lookup is inconclusive', async () => {
   const cases = [

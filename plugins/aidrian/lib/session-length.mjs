@@ -53,7 +53,10 @@ export function foldUsage(fold, text) {
     if (!line.includes('compact_boundary')) continue;
     try {
       const entry = JSON.parse(line);
-      if (entry?.type === 'system' && entry.subtype === 'compact_boundary') fold.compactions += 1;
+      if (entry?.type === 'system' && entry.subtype === 'compact_boundary') {
+        fold.compactions += 1;
+        fold.boundary = boundaryID(entry.boundary) ? entry.boundary : null;
+      }
     } catch {
       // A line that is not JSON is no compaction.
     }
@@ -158,7 +161,13 @@ export function readMarker(text, compactions, costRatio) {
   const count = (value) => (Number.isInteger(value) && value > 0 ? value : 0);
   const { lastRatio } = marker;
   const last = Number.isFinite(lastRatio) && lastRatio > 0 ? lastRatio : count(marker.ratio) > 0 ? costRatio : 0;
-  return { lastRatio: last, tokens: count(marker.tokens), compactions: count(marker.compactions) };
+  const counts = { lastRatio: last, tokens: count(marker.tokens), compactions: count(marker.compactions) };
+  // An opaque ID gives no ordinal. Learn the first history count without inferring a reset.
+  if (marker.boundary === null || boundaryID(marker.boundary)) {
+    counts.boundary = marker.boundary;
+    if (marker.compactions === undefined) counts.compactions = null;
+  }
+  return counts;
 }
 
 const round = (value) => String(Number(value.toFixed(2)));
@@ -187,8 +196,15 @@ function offerReached(handoff, usage, cost) {
 //   or past costRatio with a break-even, or the context at or past maxTokens.
 // - `offer`: the plan offer's threshold holds; `quiet`: none does.
 export function handoffStatus(usage, handoff, markerText) {
-  let counts = readMarker(markerText, usage.compactions, handoff.costRatio);
-  if (usage.compactions > counts.compactions) counts = { lastRatio: 0, tokens: 0, compactions: usage.compactions };
+  return statusFromCounts(usage, handoff, readMarker(markerText, usage.compactions, handoff.costRatio));
+}
+
+function statusFromCounts(usage, handoff, counts) {
+  const changed = usage.boundary && counts.boundary && usage.boundary !== counts.boundary;
+  if (changed || (counts.compactions !== null && usage.compactions > counts.compactions)) {
+    counts = { lastRatio: 0, tokens: 0, compactions: usage.compactions };
+  } else if (counts.compactions === null) counts = { ...counts, compactions: usage.compactions };
+  if (usage.boundary && counts.boundary !== usage.boundary) counts = { ...counts, boundary: usage.boundary };
   const cost = handoffCost(usage, { resumeTokens: handoff.resumeTokens });
   const next = nextRatio(handoff.costRatio, counts.lastRatio, handoff.mode);
   const ceiling = handoff.maxTokens > 0 ? tokenCeiling(handoff.maxTokens, counts.tokens) : null;
@@ -207,22 +223,60 @@ export function handoffStatus(usage, handoff, markerText) {
 // holds: the cost one records its ratio, the ceiling raises its count past every doubling it reached. `continuation` is
 // the hooks' { route, how, capped }: at the chain cap the firing is recorded with a null `reason`, so the hook sends no
 // turn back to ask for a handoff the gate would not continue, and the reminder backs off as after a skipped firing.
-export function stopReminder(text, handoff, markerText, continuation = {}) {
-  const usage = sessionUsage(text);
+export function stopReminder(text, handoff, markerText, continuation = {}, reconcileSamples = false) {
+  const fold = foldUsage(newUsageFold(), text);
+  const usage = { ...foldedUsage(fold), boundary: fold.boundary };
   if (!usage.calls) return null;
-  const { ratio, breakEven, byCost, byTokens, counts } = handoffStatus(usage, handoff, markerText);
-  if (!byCost && !byTokens) return null;
+  const previous = readMarker(markerText, usage.compactions, handoff.costRatio);
+  const { ratio, breakEven, byCost, byTokens, counts } = statusFromCounts(usage, handoff, previous);
+  if (!byCost && !byTokens) {
+    if (reconcileSamples && markerText && previous !== counts) return { marker: counts, reason: null };
+    return null;
+  }
   const marker = {
+    ...counts,
     lastRatio: byCost ? ratio : counts.lastRatio,
     tokens: byTokens ? tokensPassed(usage.last, handoff.maxTokens, counts.tokens) : counts.tokens,
     compactions: usage.compactions,
   };
+  const cost = byCost ? { ratio, breakEven } : null;
+  const tokens = byTokens ? usage.last : null;
+  return reminder(handoff, marker, tokens, cost, continuation);
+}
+
+// An opaque boundary identifies the most recent completed compaction, never its ordinal.
+// Retain the last known ID across missing observations, including a firing with no ID.
+const boundaryID = value => typeof value === 'string' && value.length > 0 && value.length <= 512 && !/[\s\p{Cc}]/u.test(value);
+
+export function sampleReminder(sample, handoff, markerText, continuation = {}) {
+  if (handoff.mode === 'off' || !(handoff.maxTokens > 0)) return null;
+  if (!Number.isSafeInteger(sample?.tokens) || sample.tokens <= 0 ||
+      (sample.boundary !== null && !boundaryID(sample.boundary))) return null;
+  let previous;
+  try {
+    previous = JSON.parse(markerText);
+  } catch {
+    return null;
+  }
+  const known = boundaryID(previous?.boundary) ? previous.boundary : null;
+  const boundary = sample.boundary ?? known;
+  // A positive history count already includes a compaction whose ID may be new to us.
+  const reset = boundary !== known && (known !== null || !(previous?.compactions > 0));
+  const fired = !reset && Number.isSafeInteger(previous?.tokens) && previous.tokens > 0 ? previous.tokens : 0;
+  // A confirmed change invalidates both the old count and its cost backoff.
+  const marker = reset ? { boundary, tokens: fired } : { ...previous, boundary, tokens: fired };
+  if (sample.tokens < tokenCeiling(handoff.maxTokens, fired)) return boundary !== known ? { marker, reason: null } : null;
+  marker.tokens = tokensPassed(sample.tokens, handoff.maxTokens, fired);
+  return reminder(handoff, marker, sample.tokens, null, continuation);
+}
+
+function reminder(handoff, marker, tokens, cost, continuation) {
   if (continuation.capped === true) return { reason: null, marker };
   const next = [];
-  if (byTokens) next.push(`the context reaches ${Math.round(tokenCeiling(handoff.maxTokens, marker.tokens) / 1000)}k tokens`);
-  if (byCost) next.push(`each call costs ${round(nextRatio(handoff.costRatio, marker.lastRatio, handoff.mode))} times what a fresh session's would`);
+  if (tokens !== null) next.push(`the context reaches ${Math.round(tokenCeiling(handoff.maxTokens, marker.tokens) / 1000)}k tokens`);
+  if (cost) next.push(`each call costs ${round(nextRatio(handoff.costRatio, marker.lastRatio, handoff.mode))} times what a fresh session's would`);
   return {
-    reason: handoffReason(handoff.mode, { cost: byCost ? { ratio, breakEven } : null, tokens: byTokens ? usage.last : null, next, ...continuation }),
+    reason: handoffReason(handoff.mode, { cost, tokens, next, ...continuation }),
     marker,
   };
 }

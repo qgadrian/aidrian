@@ -122,7 +122,7 @@ export function verifyBoundaries(idle, sessionID, history) {
   assert.deepEqual(idle.map(row => row.boundary), [null, first, first, first, second, second, second]);
 }
 
-function summary(prompt) {
+export function summary(prompt) {
   const template = prompt.split('<template>\n').at(-1).split('</template>')[0];
   return template.match(/^##+ .+$/gmu).map(title => `${title}\n- Loopback probe marker`).join('\n\n');
 }

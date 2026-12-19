@@ -821,7 +821,8 @@ Residual risks, each known and accepted:
 - A script the session runs can write any record in `reviews` and `dispatch`, which the sandbox grants for the review
   commands; merge trust that rests on the forge alone closes that for the merge.
 - A subagent's handoff file can be overwritten after that subagent stopped.
-- For a few seconds between the launch and the session's own mark, only the pending mark holds it.
+- For a few seconds between the launch and the session's own mark, only the pending mark holds it, and the agent gate
+  hook holds its calls from the clone [as its own mark will](../hooks.md#agent-gates).
 - On Linux the host masks a path it denies with an empty mount, so a read probe opens and sees nothing; the proof
   judges a read by the target's fingerprint the start took outside the sandbox, never by whether it opened.
 - The sandbox proof runs once, at the start: a sandbox that weakens later in the session is not caught. Its network

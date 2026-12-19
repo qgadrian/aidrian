@@ -248,7 +248,7 @@ fixture's `live` flag, its provenance line, and the pull request's review.
 | `hook-bash-post.mjs` | yes | fixture only | |
 | `hook-session-start.mjs` | yes | live on OpenCode 2.6.4 (root session, project names) | |
 | `hook-prompt.mjs` | no | - | `node scripts/opencode-prompt-proof.mjs` verified two unchanged prompts reached the hook and model on 2.6.4. The hook emitted no reminder. Refusal and context injection remain unverified. |
-| `hook-agent-gates.mjs` | no | - | A guard: no route blocks a call until a live tool payload and its agent identity are recorded |
+| `hook-agent-gates.mjs` | no | - | Root and child writes verified in the test bridge only ([Session ids](#session-ids)) |
 | `hook-enter-worktree.mjs` | no | - | Claude Code's `EnterWorktree` tool, which OpenCode does not have |
 | `hook-bash.mjs` | no | - | The [root probe](#live-bash-probe) covers shell rules and the [child probes](#child-guard-probes) cover pending merges and views. The [limits](#limits) still prevent routing it. |
 | `hook-write.mjs` | no | - | The [live probe](#live-file-tool-probe) covers terms refusals and controls on direct root `write`, `edit` and `patch` calls. Child sessions and Code Mode remain unverified ([Limits](#limits)). |
@@ -556,6 +556,12 @@ through the `events` seam. None means no OpenCode hook or session read gives the
   command in a Claude Code or Codex shell started gives that host's variables to every OpenCode session it serves, so
   their shell commands read the outer host's session too; restarting the service from a plain terminal clears them.
   The snapshot command above still names the OpenCode session, since it passes `OPENCODE_SESSION_ID` itself.
+- `node scripts/opencode-agent-gates-proof.mjs` verified the shared agent gate on OpenCode 2.6.4 in a disposable
+  standalone project with a scripted loopback model. Only the test bridge enabled the gate. With `agents.reviewer.deny`
+  set to `["Write"]`, the `build` root created `allowed.md` and dispatched `general`. The child received the rule's
+  refusal and `refused.md` stayed absent. The hook received the root session id on both writes and the child's id as
+  `agent_id` only on the second. With no `agent_type`, that child meets every agent gate. The proof checks the host's
+  parent link, hook inputs and exits, model results and disk. The sanitized fixtures replay both paths under both identities.
 - `node scripts/opencode-identity-proof.mjs` verified a direct `general` child of `build` on OpenCode 2.6.4.
   The child's `parentID` matched the root, and each shell's `OPENCODE_SESSION_ID` matched its own session.
   The [child guard probes](#child-guard-probes) also checked a resumed child and a grandchild.
@@ -776,6 +782,19 @@ The residuals, each with its reason:
 
 Never start OpenCode below the temporary folder: what any program wrote there loads into that session.
 
+## Private history proof
+
+`node scripts/opencode-compaction-proof.mjs` also checks the usage reader on OpenCode 2.6.4.
+After the standalone run exits, the proof reopens only its disposable home with `opencode api --standalone`
+and follows `GET /api/session/{sessionID}/message` from ascending order through the final cursor.
+The local model supplied 42 input tokens. The reader recovered that request after a failed compaction attempt.
+Successful compaction across pages is covered by synthetic tests only.
+
+Each page starts a private server, so the caller must own a stopped host with a stable store. The reader
+allows ten seconds total, 20 pages and 8 MiB of JSON. A failed page discards the entire projection.
+The endpoint excludes inbox items. A live plugin has no verified way to bind this source to its own host
+or guarantee a stable history. No hook uses this adapter, and session context can omit earlier requests.
+
 ## Limits
 
 - No aidrian guard runs on an OpenCode session: not the agent gates, the Bash rules, the write hook, the merge guard,
@@ -839,7 +858,7 @@ Never start OpenCode below the temporary folder: what any program wrote there lo
   the Human's prompt from the transcript.
 - No check-run record: the adapter declares no `shellRun`, and the one reader of that record, the subagent stop's
   evidence check, does not run here.
-- No transcripts and no handoff route: no transcript reader exists for OpenCode, so no cost rows or reminders that read
+- No transcripts and no handoff route: no live hook reads OpenCode history, so no cost rows or reminders that read
   one, and `session.handoff.continue` falls back to `none`.
 - No background sessions: the harness starts none here, with no handoff route and no project start, so none can stay
   after its work. The adapter's `capabilities.backgroundSessions` declares `{ unsupported }` with that reason and

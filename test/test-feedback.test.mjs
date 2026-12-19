@@ -1,12 +1,17 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { selectFeedback } from '../scripts/test-feedback.mjs';
+import { selectFeedback } from '../scripts/local-feedback.mjs';
+
+test('Node test discovery skips command scripts and only picks up the test state preload', () => {
+  const files = readdirSync(new URL('../scripts/', import.meta.url));
+  assert.deepEqual(files.filter(name => /^(?:test-.+|test|.+[.-]test)\.[cm]?js$/u.test(name)), ['test-state.mjs']);
+});
 
 const host = 'plugins/aidrian/lib/hosts/example.mjs';
 const other = 'plugins/aidrian/opencode/example.mjs';
@@ -60,7 +65,7 @@ test('feedback rejects the whole request on missing, unmatched, noncanonical or 
 
 test('the advisory preview lists files without running them', () => {
   const file = 'test/test-feedback.test.mjs';
-  const result = spawnSync(process.execPath, ['scripts/test-feedback.mjs', '--list', file], { encoding: 'utf8' });
+  const result = spawnSync(process.execPath, ['scripts/local-feedback.mjs', '--list', file], { encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout.trim(), file);
   assert.match(result.stderr, /Advisory only/u);

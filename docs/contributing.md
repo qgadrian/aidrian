@@ -29,7 +29,7 @@ and each record's retention to those 30 days.
 Push a change once its touched tests pass, and let CI run the commands of `npm run check`: a full local run on a loaded machine once
 held a fix back for two hours. Run it locally only when CI cannot, once, before marking ready.
 
-For **advisory local feedback** while editing, run `node scripts/test-feedback.mjs plugins/aidrian/opencode/call.mjs`.
+For **advisory local feedback** while editing, run `node scripts/local-feedback.mjs plugins/aidrian/opencode/call.mjs`.
 Put `--list` before the paths to preview the selection. Supply explicit repository-relative paths: top-level
 `test/*.test.mjs` files run directly, and `.mjs` sources anywhere under `plugins/aidrian/` select top-level tests
 by matching lines of text such as `import { name } from '../plugins/aidrian/lib/example.mjs';` or

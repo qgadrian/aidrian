@@ -1,4 +1,4 @@
-// Advisory local feedback for explicit paths. A direct import says nothing about indirect or runtime users.
+// Advisory local feedback for explicit paths. Keep this CLI outside Node's test-*.mjs discovery pattern.
 import { spawnSync } from 'node:child_process';
 import { lstatSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';

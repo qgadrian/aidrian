@@ -62,6 +62,7 @@ function checks({ run, dir, file }) {
     verify() {
       const sessions = path.join(state, 'sessions');
       const ids = readdirSync(sessions).filter(id => id.startsWith('ses_'));
+      if (!kind) assert.equal(ids.length, 1);
       assert.equal(leafSteps, 3);
       const observed = kind && verifyDispatch(readFileSync(file('events'), 'utf8').trim().split('\n').map(JSON.parse),
         kind, calls.map(call => call.name));

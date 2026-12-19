@@ -52,6 +52,18 @@ for (const namespace of namespaces) {
     });
 }
 
+test('capture waits for both namespaces and the complete trace', () => {
+  const sent = namespaces.flatMap(pair);
+  const captured = [];
+  const run = (steps, seen) => verifyGithub(steps, sent, seen, received, sent[0].cwd,
+    (name, payloads) => captured.push([name, payloads]));
+  assert.throws(() => run(trace, [results[0].with(3, 'failed')]));
+  assert.throws(() => run([...trace, trace[0]], results));
+  assert.deepEqual(captured, []);
+  const verified = run(trace, results);
+  assert.deepEqual(captured, [['github', verified.slice(0, 2)], ['plugin_github', verified.slice(2)]]);
+});
+
 test('a missing refusal, mistaken namespace or extra server call invalidates the proof', () => {
   const sent = namespaces.flatMap(pair);
   const verify = (steps, calls, seen, rows) => verifyGithub(steps, calls, seen, rows, sent[0].cwd);

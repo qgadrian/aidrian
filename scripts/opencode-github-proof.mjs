@@ -119,9 +119,11 @@ export function verifyGithub(trace, sent, observations, received, dir, emit = ()
     assert.deepEqual(steps.splice(0, 3), [['run', script, 2], ['refuse', undefined, 'hook'], ['run', script, 0]]);
     assert.match(JSON.parse(observations[0][offset]).error.message, /never sent/u);
     assert.ok(observations[0][offset + 1].includes(`recorded locally: ${namespace}`));
-    emit(namespace, payloads.slice(offset, offset + 2));
   }
   assert.deepEqual(steps, []);
+  for (const [i, namespace] of namespaces.entries()) {
+    emit(namespace, payloads.slice(2 * i, 2 * i + 2));
+  }
   return payloads;
 }
 

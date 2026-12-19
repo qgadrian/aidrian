@@ -132,7 +132,7 @@ test('an issue edited after filing, or a repository made public since, voids the
   await secure(t, r, on, passedTrail(r, [card()]), { issue: fixed, over: { visibility: () => 'PUBLIC' } });
   assert.equal(judge(fixed, () => 'PUBLIC'), null);
   assert.equal(judge(fixed, unread), null, 'nothing to show, whatever the visibility');
-  for (const edited of [{ body: `${fixed.body}\nWhoever guesses an id reads another tenant.` }, { title: 'Tenant leak of #7' }]) {
+  for (const edited of [{ body: `${fixed.body}\nWhoever guesses an id reads another tenant.` }, { title: 'Tenant leak of #7' }, { title: 'Tenant leak', body: 'Names neither the pull request nor an id.' }]) {
     for (const why of judge({ ...fixed, ...edited }, () => 'PUBLIC')) assert.match(why, /issue acme\/notes#9 files a security finding on a repository that is not private, and holds other text than it may/u);
   }
   // Free text, filed while the repository was private.
@@ -184,7 +184,11 @@ test('at the round cap, the security stand-in comes first, and the cap`s filing 
     return writes;
   };
   const telling = { ...issue, body: 'From #7: R2-1, R2-2. Whoever guesses an id reads another tenant.' };
-  await assert.rejects(file(telling), (error) => /issue acme\/notes#10 files a security finding on a repository that is not private/u.test(error.message) && error.message.includes(told));
+  // One that names neither the pull request nor an id too: told to edit it, the session would leave the text in its history.
+  const malformed = { ...issue, title: 'Tenant leak', body: 'Whoever guesses an id reads another tenant.' };
+  for (const given of [telling, malformed]) {
+    await assert.rejects(file(given), (error) => /issue acme\/notes#10 files a security finding on a repository that is not private/u.test(error.message) && error.message.includes(told));
+  }
   const writes = await file(issue);
   const filed = passedTrail(r, [card(), commentOf(), { ...commentOf(), id: 103, body: writes.comments[0] }]);
   const passed = ask(filed);
@@ -192,9 +196,11 @@ test('at the round cap, the security stand-in comes first, and the cap`s filing 
   assert.deepEqual(merge(filed), { allow: true, route: '' });
 
   // Edited after filing: both refuse, and name the text of a new filing.
-  const edited = ask(filed, telling).result;
-  assert.match(edited.why, /issue acme\/notes#10 files a security finding on a repository that is not private/u);
-  assert.deepEqual(edited.route, { ...route, issue: text });
+  for (const given of [telling, malformed]) {
+    const edited = ask(filed, given).result;
+    assert.match(edited.why, /issue acme\/notes#10 files a security finding on a repository that is not private/u);
+    assert.deepEqual(edited.route, { ...route, issue: text });
+  }
   const denied = merge(filed, telling);
   assert.match(denied.route, /issue acme\/notes#10 files a security finding on a repository that is not private.*one new open follow-up issue/u);
   // The same free text stands while the repository reads as private, and no longer once it does not.

@@ -60,7 +60,7 @@ import { claimedFor, STAND_IN_MERGES, standInsCover } from './residual-filed.mjs
 import { boundedReads } from './in-force.mjs';
 import { baseMovedProblem, botVerdict } from './merge-trust.mjs';
 import { bodyAccepts, heldWaiver } from './settled.mjs';
-import { fixedIssue, issueAsk, issueProblem } from './security-filed.mjs';
+import { fixedIssue, issueAsk, issueProblem, refusedIssue } from './security-filed.mjs';
 import { publishState, readLocalState, sameCommit, writeLocalState } from './state.mjs';
 // A cycle as above (waiver.mjs → pr-auto-merge.mjs → merge-review.mjs → this file), benign the same way.
 import { budgetedForge, runAt, signoffOwed, startOpen, trailKey, WAIVER_DEADLINE_MS } from './waiver.mjs';
@@ -244,16 +244,19 @@ export function filedStands({ state, head, base, autonomy, policies, trail, forg
       throw error;
     }
   } };
+  const ids = Array.isArray(entry.findings) && entry.findings.every(isFindingId) ? entry.findings : null;
+  const fixed = capIssue(covered, { forge, repo, host, pr, ids: ids ?? fileable.ids });
+  const shown = (found) => {
+    const problem = issueProblem(found, fixed);
+    if (problem && !fixed.read) unread = true;
+    return problem;
+  };
   try {
-    issue = followUp(reading, { pr, issue: issueRef(entry.issue) }, { repo, url, since: state.outcome.at, ids: fileable.ids });
+    issue = followUp(reading, { pr, issue: issueRef(entry.issue) }, { repo, url, since: state.outcome.at, ids: fileable.ids, shown });
   } catch (error) {
     return unread ? { problem: firstLine(error) } : refile(firstLine(error));
   }
   if (!issue.labels.includes(SUBSTITUTE_LABEL)) return refile(`issue ${issue.ref} does not carry the ${SUBSTITUTE_LABEL} label`);
-  const ids = Array.isArray(entry.findings) && entry.findings.every(isFindingId) ? entry.findings : null;
-  const fixed = capIssue(covered, { forge, repo, host, pr, ids: ids ?? fileable.ids });
-  const shown = issueProblem(issue, fixed);
-  if (shown) return fixed.read ? refile(shown) : { problem: shown };
   const posted = ids && typeof entry.issue === 'string' ? commentBody({ head, issue: entry.issue, url: typeof entry.url === 'string' ? entry.url : null, ids }) : null;
   const comment = commentProblem({ trail, entry, posted, forge, repo, host: host ?? (typeof url === 'string' ? hostOf(url) : null), pr });
   if (comment) return comment.unread ? { problem: comment.problem } : refile(comment.problem);
@@ -310,9 +313,7 @@ export async function runFileFindings(args, project, config, deps = {}) {
   // refuse the filing, so nothing is filed, labelled, or posted.
   const held = acceptanceProblem(state, current, trailAccepts(trail, policies), covered);
   if (held) throw new Error(`the open findings cannot be filed in place of the Human: ${held}. Nothing is filed`);
-  const issue = followUp(forge, { pr, issue: opts.issue }, { repo, url: view.url, since: state.outcome?.at ?? null, ids: fileable.ids });
-  const shown = issueProblem(issue, capIssue(covered, { forge, repo, host, pr, ids: fileable.ids }));
-  if (shown) throw new Error(`${shown}. Nothing is recorded: run this again with the new issue`);
+  const issue = followUp(forge, { pr, issue: opts.issue }, { repo, url: view.url, since: state.outcome?.at ?? null, ids: fileable.ids, shown: refusedIssue(capIssue(covered, { forge, repo, host, pr, ids: fileable.ids })) });
   const number = issueRef(issue.ref).number;
   try {
     forge.addLabels(repo, pr, [SUBSTITUTE_LABEL], { host });

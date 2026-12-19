@@ -89,7 +89,7 @@ import { bodyAccepted, flagged, heldForHuman, isFindingId, LATE_ACCEPTED, noHigh
 import { boundedReads } from './in-force.mjs';
 import { baseMovedProblem } from './merge-trust.mjs';
 import { BOT_WAIT, boundedSolo, ceilingProblem, commentProblem, copiesOf, fileableAtCap, isSecurityFinding, readMerge, standInProblem, SUBSTITUTE_LABEL, substitutedRow, trailAccepts } from './round-cap-filed.mjs';
-import { citationOf, fixedIssue, headProblem, issueAsk, issueProblem, securityFlowProblem } from './security-filed.mjs';
+import { citationOf, fixedIssue, headProblem, issueAsk, issueProblem, refusedIssue, securityFlowProblem } from './security-filed.mjs';
 import { owed, publishState, readLocalState, sameCommit, SHA_REF, stateFromComment, summaryComment, writeLocalState } from './state.mjs';
 // A cycle as above (waiver-stand.mjs → waiver.mjs → pr-auto-merge.mjs → ... → this file), benign the same way.
 import { WAIVER_DEADLINE_MS } from './waiver.mjs';
@@ -518,11 +518,10 @@ export function residualStands({ kind = RESIDUALS, project, config = null, state
     const answer = checkedAnswer(entry.verdict, { hash: evidence.hash, head, record, residuals: scope.residuals, kind, reads, prefix });
     if (!answer.accepted) return { problem: answer.refused ?? answer.problem };
     if (evidence.hash !== entry.verdict_sha256) return { problem: 'the judge\'s verdict is not the one the stand-in recorded' };
-    const issue = followUp(forge, { pr, issue: issueRef(entry.follow_up?.issue) }, { repo, url, since: state.outcome.at, ids });
+    const fixed = kind === SECURITY ? fixedIssue({ forge, repo, host, pr, ids }) : null;
+    const issue = followUp(forge, { pr, issue: issueRef(entry.follow_up?.issue) }, { repo, url, since: state.outcome.at, ids, shown: (found) => issueProblem(found, fixed) });
     const unlabelled = labelsOf(kind).find((label) => !issue.labels.includes(label));
     if (unlabelled) return { problem: `issue ${issue.ref} does not carry the ${unlabelled} label` };
-    const shown = kind === SECURITY ? issueProblem(issue, fixedIssue({ forge, repo, host, pr, ids })) : null;
-    if (shown) return { problem: shown };
     const posted = residualComment({ head, issue: entry.follow_up.issue, url: typeof entry.follow_up.url === 'string' ? entry.follow_up.url : null, ids, kind });
     const comment = commentProblem({ trail, entry, posted, forge, repo, host: host ?? (typeof url === 'string' ? hostOf(url) : null), pr });
     if (comment) return { problem: comment.problem };
@@ -838,9 +837,7 @@ export async function runFileResiduals(args, project, config, deps = {}) {
   if (answer.refused || !entriesFor(state, 'residualVerdicts', current, kind).length) record('residualVerdicts', { ...kindKey(kind), head: current, judge, report: evidence.hash, ...(answer.refused ? { refused: answer.refused } : {}), session, at: at() }, 'the judge\'s answer');
   if (answer.refused) throw refuse(`${answer.refused}: a head takes one judge only, and its refusal is final`);
   if (answer.problem) throw refuse(answer.problem);
-  const issue = followUp(forge, { pr, issue: opts.issue }, { repo, url: view.url, since: state.outcome.at, ids });
-  const shown = issueProblem(issue, fixed);
-  if (shown) throw new Error(`${shown}. Nothing is recorded: run this again with the new issue`);
+  const issue = followUp(forge, { pr, issue: opts.issue }, { repo, url: view.url, since: state.outcome.at, ids, shown: refusedIssue(fixed) });
   const number = issueRef(issue.ref).number;
   try {
     forge.addLabels(repo, pr, [SUBSTITUTE_LABEL], { host });

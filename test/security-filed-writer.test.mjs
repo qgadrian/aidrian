@@ -104,8 +104,11 @@ test('on a public repository nothing the command writes or lets stand shows a se
   const over = { visibility: () => 'PUBLIC' };
   // Names what the judge is told of it in other words, which no search for its text finds.
   const telling = { ...ISSUE, body: 'From #7: R2-1. Whoever guesses an id reads the notes of another tenant.' };
+  // Told to add the pull request or the id to this one, the session would leave its text in the issue's history.
+  const malformed = { ...ISSUE, title: 'Tenant leak', body: 'Whoever guesses an id reads the notes of another tenant.' };
   let labels = 0;
   await assert.rejects(secure(t, r, on, passedTrail(r), { issue: telling, over: { ...over, addLabels: () => (labels += 1) } }), /issue acme\/notes#9 files a security finding on a repository that is not private, and holds other text than it may: file one new open issue, with exactly the title "Follow-up/u);
+  await assert.rejects(fileResiduals(t, on, ['--security', '--issue', '9', '--judge', SECURITY_JUDGE, '--verdict-file', `${r.root}/verdict.json`], { trail: passedTrail(r), issue: malformed, over: { ...over, addLabels: () => (labels += 1) } }), /holds other text than it may: file one new open issue/u);
   assert.deepEqual([labels, recordOf(r).substitutes], [0, undefined], 'nothing labelled or recorded');
   // The same judge's verdict stands once the issue holds the fixed text.
   const filed = await fileResiduals(t, on, ['--security', '--issue', '9', '--judge', SECURITY_JUDGE, '--verdict-file', `${r.root}/verdict.json`], { trail: passedTrail(r), issue: { ...ISSUE, ...fixedText() }, over });

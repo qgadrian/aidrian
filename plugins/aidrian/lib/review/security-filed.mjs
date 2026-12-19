@@ -93,3 +93,9 @@ export function issueProblem(issue, fixed) {
   if (!fixed.read) return `issue ${issue.ref} holds more than the pull request and the ids, and whether the repository is private could not be read: running this once more is safe`;
   return `issue ${issue.ref} files a security finding on a repository that is not private, and holds other text than it may: file one new open issue${issueAsk(fixed)}, and tell the Human to delete ${issue.ref}, since an edited issue still shows what it held`;
 }
+
+// issueProblem as a writer gives it to followUp: with what to do next.
+export const refusedIssue = (fixed) => (issue) => {
+  const problem = issueProblem(issue, fixed);
+  return problem && `${problem}. Nothing is recorded: run this again with the new issue`;
+};

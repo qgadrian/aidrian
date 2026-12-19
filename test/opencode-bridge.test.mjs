@@ -17,6 +17,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test, { after } from 'node:test';
 
+import { manualSkills } from '../plugins/aidrian/lib/handoff-brief.mjs';
 import { HOSTS } from '../plugins/aidrian/lib/hosts/index.mjs';
 import opencode from '../plugins/aidrian/lib/hosts/opencode.mjs';
 import { infoRead, RAW_NAMES, STANDARD_NAMES, standardToolName } from '../plugins/aidrian/lib/hosts/opencode-names.mjs';
@@ -1258,13 +1259,31 @@ test('each lib leaf the bridge may import imports node: built-ins alone', () => 
   assert.deepEqual(specifiersOf("import { x } from '../y.mjs';\nimport './side.mjs';\nawait import('z');"), ['../y.mjs', './side.mjs', 'z'], 'the scan sees each form');
 });
 
+test('a deferred skill transform survives a rejected entry and preserves a project definition', async () => {
+  let apply;
+  await server.setup({ ...fakeContext(), skill: { transform(fn) { apply = fn; } } });
+  const added = [];
+  apply({ get: (id) => id === 'lesson', add({ id }) {
+    if (id === 'adr-writer') throw new Error('unavailable');
+    added.push(id);
+  } });
+  assert.deepEqual(added, ['knowledge', 'harness-health']);
+});
+
 test('the server offers knowledge with its own references, preserves existing skills and tolerates registration failures', async () => {
   const context = fakeContext();
   const skills = new Map();
   const editor = { get: (name) => skills.get(name), add: (skill) => skills.set(skill.id, skill) };
   context.skill = { transform: (apply) => apply(editor) };
   await server.setup(context);
-  assert.deepEqual([...skills.keys()], ['knowledge']);
+  assert.deepEqual([...skills.keys()], ['knowledge', 'adr-writer', 'lesson', 'harness-health']);
+  const manual = manualSkills();
+  for (const [id, entry] of skills) {
+    assert.equal(manual.has(id), false, id);
+    assert.equal(entry.path, path.join(PLUGIN, 'skills', id, 'SKILL.md'));
+    assert.equal(readFileSync(entry.path, 'utf8').replaceAll('\r\n', '\n'),
+      `---\nname: ${entry.name}\ndescription: ${entry.description}\n---\n\n${entry.content}`);
+  }
   const skill = skills.get('knowledge');
   assert.equal(skill.path, path.join(PLUGIN, 'skills/knowledge/SKILL.md'));
   assert.match(skill.description, /project's rules/u);

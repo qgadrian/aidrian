@@ -22,7 +22,8 @@ const toolsOffered = [
 ];
 const calls = namespaces.flatMap((namespace) => toolsOffered.map((tool) => ({ namespace, ...tool })));
 
-const childMode = process.argv[2] === '--child';
+const mode = process.argv[2];
+const childMode = ['--child', '--nested', '--resumed'].includes(mode);
 const prompt = 'Run direct child guards';
 const childCalls = [
   { name: 'shell', arguments: { command: `./gh pr merge 7 --squash --match-head-commit ${'a'.repeat(40)}` } },
@@ -52,17 +53,35 @@ async function fakeGithub() {
   }
 }
 
+const middle = 'Dispatch nested guard probe';
+const warmup = 'Finish initial guard turn';
+const completed = 'Initial guard turn complete';
+
+export function childPlan(kind, messages, results) {
+  const latest = JSON.stringify(messages.findLast((m) => m.role === 'user')?.content) ?? '';
+  const dispatch = (text, sessionID) => ({ name: 'subagent',
+    arguments: { agent: 'general', description: 'Check child guards', prompt: text, sessionID } });
+  if (latest.includes(prompt)) return childCalls;
+  if (latest.includes(warmup)) return [];
+  if (latest.includes(middle)) return [dispatch(prompt)];
+  if (kind === '--nested') return [dispatch(middle)];
+  if (kind !== '--resumed') return [dispatch(prompt)];
+  const plan = [dispatch(warmup)];
+  const id = /sessionID: (ses_[a-zA-Z0-9]+)/u.exec(results[0])?.[1];
+  if (id && latest.includes('<background-result') && latest.includes(completed)) plan.push(dispatch(prompt, id));
+  return plan;
+}
+
 function reply(body, response, observations) {
   const results = body.messages.filter((m) => m.role === 'tool').map((m) => m.content);
   const i = results.length;
-  const dispatch = childMode && !JSON.stringify(body.messages.findLast((m) => m.role === 'user')?.content)?.includes(prompt);
-  const plan = dispatch ? [{ name: 'subagent', arguments: { agent: 'general', description: 'Check direct guards', prompt } }] :
-    childMode ? childCalls : calls;
-  if (!dispatch && i === plan.length) observations.push(results);
+  const plan = childMode ? childPlan(mode, body.messages, results) : calls;
+  const dispatch = plan[i]?.name === 'subagent';
+  if ((plan === calls || plan === childCalls) && i === plan.length) observations.push(results);
   const name = plan[i] && toolName(plan[i]);
   const call = name && body.tools?.some((tool) => tool.function?.name === name);
-  const delta = call ? { role: 'assistant', tool_calls: [{ index: 0, id: dispatch ? 'dispatch' : `call_${i}`, type: 'function',
-    function: { name, arguments: JSON.stringify(plan[i].arguments) } }] } : { role: 'assistant', content: 'done' };
+  const delta = call ? { role: 'assistant', tool_calls: [{ index: 0, id: dispatch ? `dispatch_${i}` : `call_${i}`, type: 'function',
+    function: { name, arguments: JSON.stringify(plan[i].arguments) } }] } : { role: 'assistant', content: plan.length ? 'done' : completed };
   stream(response, delta, call);
 }
 
@@ -92,9 +111,9 @@ function configure(dir, port) {
       return child;
     }
     export default { id: 'proof', async setup(ctx) {
-      if (${childMode}) await ctx.tool.hook('execute.before', async ({ sessionID, tool, agent }) => {
+      if (${childMode}) await ctx.tool.hook('execute.before', async ({ sessionID, tool, agent, input }) => {
         const { id, parentID } = await ctx.session.get({ sessionID });
-        appendFileSync(${JSON.stringify(path.join(dir, 'events'))}, JSON.stringify({ sessionID, id, parentID, tool, agent }) + '\\n');
+        appendFileSync(${JSON.stringify(path.join(dir, 'events'))}, JSON.stringify({ sessionID, id, parentID, tool, agent, resume: input.sessionID }) + '\\n');
       });
       return setup(ctx, { spawn: record,
       guards: ${JSON.stringify(mergeGuards)},
@@ -138,13 +157,20 @@ export function verifyGithub(trace, sent, observations, received, dir, emit = ()
   return payloads;
 }
 
-export function verifyChild(events, trace, sent, observations, received, shell, dir) {
-  const [root, child] = events.map((row) => row.sessionID);
-  for (const id of [root, child]) assert.match(id, /^ses_[a-zA-Z0-9]+$/u);
-  assert.notEqual(root, child);
+export function verifyChild(events, trace, sent, observations, received, shell, dir, kind = '--child') {
+  const root = events[0].sessionID;
+  const child = events.at(-1).sessionID;
+  const parent = kind === '--nested' ? events[1].sessionID : root;
+  const ids = kind === '--nested' ? [root, parent, child] : [root, child];
+  for (const id of ids) assert.match(id, /^ses_[a-zA-Z0-9]+$/u);
+  assert.equal(new Set(ids).size, ids.length);
+  const dispatch = { sessionID: root, id: root, tool: 'subagent', agent: 'build' };
+  const expected = [dispatch];
+  if (kind === '--nested') expected.push({ sessionID: parent, id: parent, parentID: root, tool: 'subagent', agent: 'general' });
+  if (kind === '--resumed') expected.push({ ...dispatch, resume: child });
   assert.deepEqual(events, [
-    { sessionID: root, id: root, tool: 'subagent', agent: 'build' },
-    ...childCalls.map((call) => ({ sessionID: child, id: child, parentID: root, tool: toolName(call), agent: 'general' })),
+    ...expected,
+    ...childCalls.map((call) => ({ sessionID: child, id: child, parentID: parent, tool: toolName(call), agent: 'general' })),
   ]);
   assert.deepEqual(trace.map(({ step, script, status }) => [step, script, status]), [
     ['setup', undefined, 2], ...mergeGuards.flatMap(({ script }) => [
@@ -201,6 +227,7 @@ async function run() {
   try {
     mkdirSync(dir);
     checkout(dir);
+    if (childMode) appendFileSync(path.join(dir, 'gh'), 'printf %s "$OPENCODE_SESSION_ID" >> shell.id\n');
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
     configure(dir, server.address().port);
@@ -211,8 +238,10 @@ async function run() {
       { cwd: dir, env, timeout: 45000 });
     const lines = (name) => readFileSync(path.join(dir, name), 'utf8').trim().split('\n').map(JSON.parse);
     if (childMode) {
-      const verified = verifyChild(lines('events'), lines('trace'), lines('calls'), observations, lines('received'),
-        readFileSync(path.join(dir, 'gh.calls'), 'utf8'), dir);
+      const events = lines('events');
+      assert.equal(readFileSync(path.join(dir, 'shell.id'), 'utf8'), events.at(-1).sessionID);
+      const verified = verifyChild(events, lines('trace'), lines('calls'), observations, lines('received'),
+        readFileSync(path.join(dir, 'gh.calls'), 'utf8'), dir, mode);
       console.log(JSON.stringify(verified, null, 2));
       return;
     }
@@ -230,7 +259,7 @@ async function run() {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (process.argv[2] === '--fake') await fakeGithub();
   else if (childMode) await run().catch(() => {
-    console.error('Direct child guard proof failed. Check OpenCode 2.6.4 and the private temporary directory.');
+    console.error('Child guard proof failed. Check OpenCode 2.6.4 and the private temporary directory.');
     process.exitCode = 1;
   });
   else await run();

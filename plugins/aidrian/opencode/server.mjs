@@ -6,17 +6,32 @@ import { setup } from './bridge.mjs';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
+// Literal sources keep the full catalog visible to the auto-merge dependency check.
+const skills = {
+  knowledge: new URL('../skills/knowledge/SKILL.md', import.meta.url),
+  'adr-writer': new URL('../skills/adr-writer/SKILL.md', import.meta.url),
+  lesson: new URL('../skills/lesson/SKILL.md', import.meta.url),
+  'harness-health': new URL('../skills/harness-health/SKILL.md', import.meta.url),
+};
+
 async function install(context) {
   await setup(context);
   if (typeof context?.skill?.transform !== 'function') return;
   try {
-    // Only the read-only knowledge skill is supported. Preserve an existing definition with the same id.
-    const path = fileURLToPath(new URL('../skills/knowledge/SKILL.md', import.meta.url));
-    const source = readFileSync(path, 'utf8').replaceAll('\r\n', '\n');
-    const match = /^---\nname: knowledge\ndescription: ([^\n]+)\n---\n+([\s\S]+)$/u.exec(source);
-    if (!match) return;
     await context.skill.transform((editor) => {
-      if (!editor.get('knowledge')) editor.add({ id: 'knowledge', name: 'knowledge', description: match[1], path, content: match[2] });
+      // Only verified workflows. Extra frontmatter (including invocation restrictions) needs host support first.
+      for (const [id, url] of Object.entries(skills)) {
+        try {
+          if (editor.get(id)) continue;
+          const path = fileURLToPath(url);
+          const source = readFileSync(path, 'utf8').replaceAll('\r\n', '\n');
+          const match = /^---\nname: ([\w-]+)\ndescription: ([^\n]+)\n---\n+([\s\S]+)$/u.exec(source);
+          if (!match || match[1] !== id) continue;
+          editor.add({ id, name: id, description: match[2], path, content: match[3] });
+        } catch {
+          // One unavailable skill must not hide the rest, even when the host reapplies the transform later.
+        }
+      }
     });
   } catch {
     // Skill discovery must never disable the hooks already registered.

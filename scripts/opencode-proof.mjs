@@ -18,9 +18,11 @@ const guards = process.argv.includes('--guards');
 if ([knowledge, startContext, unknown, guards].filter(Boolean).length > 1) throw new Error('Choose one probe mode');
 const bridge = new URL('../plugins/aidrian/opencode/bridge.mjs', import.meta.url);
 const reference = fileURLToPath(new URL('../skills/knowledge/references/code-style.md', bridge));
+const template = fileURLToPath(new URL('../skills/adr-writer/references/template.md', bridge));
 const json = (file) => JSON.parse(readFileSync(file, 'utf8'));
 
-const calls = knowledge ? [['skill', { id: 'knowledge' }], ['read', { path: reference }]] :
+const calls = knowledge ? [['skill', { id: 'knowledge' }], ['read', { path: reference }],
+  ['skill', { id: 'adr-writer' }], ['read', { path: template }], ['skill', { id: 'lesson' }], ['skill', { id: 'harness-health' }]] :
   commands.map((command) => ['shell', { command }]);
 if (unknown) calls.push(['execute', { code: 'return 42' }]);
 const head = 'a'.repeat(40);
@@ -52,6 +54,15 @@ export function checkout(dir) {
   `], { cwd: dir, env, timeout: 10000 });
 }
 
+function skillOffered(body, results) {
+  if (results.length === 1) return results[0].includes(reference);
+  if (results.length === 3) return results[2].includes(template);
+  if (results.length) return true;
+  const prompt = JSON.stringify(body);
+  return ["Load the project's rules from its .aidrian/ knowledge", 'Write or supersede an architecture decision record',
+    'Capture a session lesson into the local inbox', 'Read-only harness health check'].every((text) => prompt.includes(text));
+}
+
 function reply(body, response, observations) {
   if (startContext && body.messages.some((m) => m.role === 'user' && JSON.stringify(m.content).includes('Run the probe')) &&
     body.messages.some((m) => m.role === 'system' && typeof m.content === 'string' &&
@@ -60,7 +71,7 @@ function reply(body, response, observations) {
   const i = results.length;
   if (i === calls.length) observations.push(results);
   const [name, input] = calls[i] ?? [];
-  const offered = !knowledge || (i === 0 ? JSON.stringify(body).includes("Load the project's rules from its .aidrian/ knowledge") : results[0].includes(reference));
+  const offered = !knowledge || skillOffered(body, results);
   const call = !startContext && offered && name && body.tools?.some((tool) => tool.function?.name === name);
   const delta = call ? { role: 'assistant', tool_calls: [{ index: 0, id: `call_${i}`, type: 'function',
     function: { name, arguments: JSON.stringify(input) } }] } : { role: 'assistant', content: 'done' };
@@ -181,7 +192,11 @@ export async function run(stop) {
       assert.equal(observations.length, 1);
       assert.match(observations[0][0], /# Project knowledge/u);
       assert.match(observations[0][1], /# Default code style/u);
-      console.log('OpenCode loaded the knowledge skill and its code style reference.');
+      assert.match(observations[0][2], /# adr-writer/u);
+      assert.match(observations[0][3], /# NNNN\. <The decision/u);
+      assert.match(observations[0][4], /# lesson/u);
+      assert.match(observations[0][5], /# harness-health/u);
+      console.log('OpenCode advertised and loaded four skills and read both references.');
       return;
     }
     const trace = lines('trace');

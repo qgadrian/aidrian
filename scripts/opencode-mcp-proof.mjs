@@ -73,12 +73,12 @@ const fake = `
 `;
 
 // A private HOME alone does not stop findProject from walking above TMPDIR.
-export function isolateProject(dir) {
+export function isolateProject(dir, tracker = { enabled: false }) {
   const state = path.join(dir, 'state');
   mkdirSync(state, { mode: 0o700 });
   mkdirSync(path.join(dir, '.aidrian'), { mode: 0o700 });
   writeFileSync(path.join(dir, '.aidrian', 'config.json'), JSON.stringify({
-    version: 1, tracker: { enabled: false }, telemetry: { enabled: false },
+    version: 1, tracker, telemetry: { enabled: false },
     state: { dir: path.join(state, 'aidrian', 'probe') },
   }), { mode: 0o600 });
   return { XDG_STATE_HOME: state, GIT_CEILING_DIRECTORIES: path.dirname(dir) };

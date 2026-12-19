@@ -251,7 +251,7 @@ fixture's `live` flag, its provenance line, and the pull request's review.
 | `hook-bash.mjs` | no | - | The [live probe](#live-bash-probe) covers one root shell rule. The [limits](#limits) still prevent routing it. |
 | `hook-write.mjs` | no | - | The write hook blocks a call, which waits on a recorded live refusal |
 | `hook-mcp-github.mjs` | no | - | The GitHub MCP rules block a call, which waits on a recorded live refusal |
-| `hook-tracker-pre.mjs` | no | - | The tracker guard blocks a call, which waits on a recorded live refusal |
+| `hook-tracker-pre.mjs` | no | live on OpenCode 2.6.4 (direct MCP, root session) | CI replays the workspace refusal and control through the tracker hook. Child sessions and wrapped calls still need evidence before registration. |
 | `hook-ask.mjs` | no | - | It runs before a question, and no route runs before a tool call |
 | `hook-agent-pre.mjs` | no | - | No agent of this plugin runs on OpenCode, so no model choice reaches one |
 | `hook-markdown-wrap.mjs` | yes | fixture only | |
@@ -821,8 +821,12 @@ Never start OpenCode below the temporary folder: what any program wrote there lo
   identity. The model received both refusals and the local server received neither call. A second run
   skipped only the outer `execute` callback: the shared tracker hook returned success for the identified
   control and the repaired call stayed blocked. The disposable project disables tracker policy and telemetry.
-  This verifies dispatch only. An allowed call through the full bridge remains unverified.
+  This verifies dispatch only. An allowed call through the outer wrapper remains unverified.
   MCP tools with ambiguous names and plugin renames also need live checks.
+- `node scripts/opencode-direct-proof.mjs` sets `codemode: false` on a disposable local MCP server.
+  On OpenCode 2.6.4 the model called the tool directly. The shared tracker hook refused a wrong workspace
+  and allowed the configured workspace. Only the allowed call reached the server. This covers root calls
+  through the test bridge. It leaves the refusal of `execute` intact.
 - Other limits of a before-call route, from the 2.4.1 source:
   - The before-call hook, when enabled, refuses `automation_create` as `unknown`. That prevents scheduling through
     this tool. An existing job or one scheduled elsewhere can still run a command through `Shell.create`, which

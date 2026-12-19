@@ -539,6 +539,11 @@ The adapter requires `metadata.status: completed`, text output and a nonnegative
 for check evidence. A nonzero exit leaves otherwise passing counts unjudged. It reads a created pull
 request's link from the call's output, which the adapter's `shellOutput` takes from the shell result's `output.output`.
 
+On macOS, `node scripts/opencode-check-proof.mjs` runs the production plugin with a local scripted model
+and a private Git checkout. On OpenCode 2.6.4, both `node --test` calls reported one pass and zero failures.
+The session record marked the first `passed` and the second `unjudged` because `&& exit 1` followed the test.
+This verifies the root session's writer. The subagent stop evidence check remains disabled.
+
 The bridge sends the call's folder as `cwd`, for a shell call as OpenCode 2.4.1's shell tool resolves its `workdir`,
 which is read from no other tool's input: `~` and `~/` from the home
 folder, then the result resolved against the calling session's folder by path alone, so an absolute `workdir` keeps

@@ -77,10 +77,11 @@ function fixture(dir, port, prepare) {
   return { env, ...prepare({ dir, file, run }) };
 }
 
-export async function runSkillProof(prepare) {
+export async function runSkillProof(prepare, { separateCheckout = false } = {}) {
   const base = realpathSync(tmpdir());
   checkParents(base);
-  const dir = mkdtempSync(path.join(base, 'aidrian-skill-proof-'));
+  const root = mkdtempSync(path.join(base, 'aidrian-skill-proof-'));
+  const dir = separateCheckout ? path.join(root, 'checkout') : root;
   let step = 0;
   let failure;
   let project;
@@ -106,6 +107,7 @@ export async function runSkillProof(prepare) {
   try {
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
+    if (separateCheckout) mkdirSync(dir);
     project = fixture(dir, server.address().port, prepare);
     const binary = execFileSync('/usr/bin/which', ['opencode'], { encoding: 'utf8' }).trim();
     await promisify(execFile)('/usr/bin/sandbox-exec', ['-p', policy, binary, 'run', '--standalone', '-m', 'localprobe/probe', 'Run the probe'],
@@ -116,7 +118,7 @@ export async function runSkillProof(prepare) {
   } finally {
     server.close();
     server.closeAllConnections();
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true });
   }
 }
 

@@ -435,8 +435,11 @@ What each rule matches:
 - Residual stand-in: `aidrian pr file-residuals <PR>` from a subagent, read as the round cap stand-in is. A shell fed
   text the rule cannot read as commands is refused when that text names `file-residuals`. The main session runs it,
   so the judge it names is one that session dispatched ([The residual floor](config.md#the-residual-floor)).
-  Both stand-ins are refused too when a program that runs its words as a command carries them, such as `xargs`,
-  `find -exec`, or `npx`, or fills in the `pr` subcommand at run time, as the round limit delegation rule reads it.
+  Both stand-ins are refused too when a program that runs its words as a command runs them, such as `xargs`,
+  `find -exec`, or `npx`, or fills in the `pr` subcommand at run time, as the round limit delegation rule reads it:
+  where the name follows `aidrian pr`, or a word the shell builds at run time, or stands in a command or code such a
+  program is given, as in `xargs sh -c '…'` or `node -e '…'`, that names aidrian too. A word that only names one, as in
+  `find . -name file-residuals.md`, runs nothing and passes.
 - Quota fallback choice: `aidrian pr review <PR> --quota-fallback agent:<name>` or `--quota-fallback human`, also as
   `node …/cli.mjs` or `--quota-fallback=<value>`. It runs when this machine's review record of the repository the call
   acts on holds a quota stop and the session transcript holds an AskUserQuestion answer, given after that stop, to a
@@ -877,7 +880,7 @@ Residuals recorded with `aidrian pr file-residuals` ([The residual floor](config
 table acceptances they name, at `round_limit` as above, so the round cap's stand-in may file the rest, and on a
 `received` head for a session no Human attends, which the guard otherwise lets merge on the gate's word: there, while
 the review step holds any finding for the Human, the merge is refused unless residuals recorded for the head at or
-after its outcome cover every one and stand, read again with the same reads and deadline as the round cap's stand-in,
+after its outcome cover every one and stand, read again with the same reads and deadline as the round cap's stand-in, each git read included,
 plus every other acceptance, the brief, the base's decision records when the base moved, and the dispatch log. A missing
 or stale entry refuses. A project run's merge on them writes its `substituted` row under the ledger's lock, at most 3
 for the run, in one write with the round cap's row when both stand; a row it cannot write refuses the merge. A session

@@ -98,7 +98,8 @@ function judge(call, project, input) {
 
 // Text that names the command, in a shell string or a carrier's words.
 const NAMES = /\bpr\s+delegate\b/u;
-const AIDRIAN_WORD = /(?:^|\/)(?:aidrian|cli\.mjs)$/u;
+// aidrian as a word of a command: its name by any path, or the plugin's cli.mjs.
+export const AIDRIAN_WORD = /(?:^|\/)(?:aidrian|cli\.mjs)$/u;
 // Carriers that add words from their input to the command they run.
 const APPENDS = new Set(['xargs', 'parallel']);
 

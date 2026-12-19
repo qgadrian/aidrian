@@ -1,26 +1,26 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
-import { rmSync, statSync, writeFileSync } from 'node:fs';
+import { statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 
 // Full autonomy's residual stand-in (lib/review/residual-filed.mjs): what binds the judge's verdict. The verdict is the
-// judge's own final report, by its hash on the stop row; one brief per head, held in the review record; the decision
-// records the project treats as such, read from the base commit; and what a subagent, a ledger, or a concurrent save of
-// the record cannot do to it. residual-filed.test.mjs tests the writer's main path, residual-filed-guard.test.mjs the merge.
+// judge's own final report, by its hash on the stop row; the decision records the project treats as such, read from the
+// base commit; and what a subagent, a ledger, or a concurrent save of the record cannot do to it.
+// residual-filed.test.mjs tests the writer's main path, residual-filed-evidence.test.mjs one judge per head,
+// residual-filed-records.test.mjs the links and deadlines of the decision records, residual-filed-guard.test.mjs the merge.
 
-import { logPath } from '../plugins/aidrian/lib/dispatch-log.mjs';
 import { reportHash, stopRow } from '../plugins/aidrian/lib/dispatch-rows.mjs';
 import { appendToRun, LEDGER_CAP, runFolder } from '../plugins/aidrian/lib/project-run.mjs';
 import { keepHuman } from '../plugins/aidrian/lib/review/record-merge.mjs';
-import { baseDecisions, decisionChanges, decisionEntries, judgeEvidence, RESIDUAL_FILED } from '../plugins/aidrian/lib/review/residual-filed.mjs';
+import { decisionEntries, decisionsAt, RESIDUAL_FILED } from '../plugins/aidrian/lib/review/residual-filed.mjs';
 import { ROUND_CAP_FILED, substitutedRow } from '../plugins/aidrian/lib/review/round-cap-filed.mjs';
 import { readLocalState, takeRecorded } from '../plugins/aidrian/lib/review/state.mjs';
 import { check as findingsFiled, REASON, RESIDUAL_REASON } from '../plugins/aidrian/lib/rules/findings-filed.mjs';
 import { HEAD, repo, trailOf } from './merge-trust-fixture.mjs';
 import { runFixture } from './project-start-fixture.mjs';
 import { BASE_OID, fileResiduals, FILES, gitReads, IDS, JUDGE, received, SESSION, sha256 } from './residual-filed-fixture.mjs';
-import { optIn, passedTrail, team } from './round-cap-filed-fixture.mjs';
+import { optIn, team } from './round-cap-filed-fixture.mjs';
 
 test('the stop row records the hash of a subagent`s final report only on a stop that ended its work, never the report', (t) => {
   const r = repo(t, team());
@@ -40,40 +40,28 @@ test('the stop row records the hash of a subagent`s final report only on a stop 
   assert.equal(stopRow({ ...input, agent_transcript_path: transcript, last_assistant_message: '' }, r.project).output_sha256, sha256('{"head":"y"}'));
 });
 
-test('a head takes one brief, ever: the review record refuses a second after the dispatch log is gone, and a log that lost rows proves no judge', async (t) => {
-  const r = repo(t, team());
-  r.record(received());
-  const project = optIn(r, true);
-  const { out } = await fileResiduals(t, project, ['--brief'], { trail: passedTrail(r) });
-  // The log rotated twice since: the dispatch of the head's brief, if any, is gone, and the record still refuses.
-  rmSync(logPath(project), { force: true });
-  await assert.rejects(fileResiduals(t, project, ['--brief'], { trail: passedTrail(r) }), /the judge's brief of head abcdef1 was issued already/u);
-  // Rotation that dropped rows written since the brief, or a row the log cannot read, leaves one judge per head unproven.
-  const brief = out.brief;
-  const dispatch = { event: 'dispatch', ts: '2026-11-18T09:14:00.000Z', session_id: SESSION, dispatcher: 'main', agent_id: JUDGE, agent_type: 'aidrian:product-manager', background: true, prompt_sha256: sha256(brief), brief_mark: brief.split('\n')[0].slice(19, -4) };
-  const stop = { event: 'stop', ts: '2026-11-18T09:15:00.000Z', session_id: SESSION, agent_id: JUDGE, sent_back: false, output_sha256: 'a'.repeat(64) };
-  const evidence = (log) => judgeEvidence({ log, mark: dispatch.brief_mark, brief, issued: '2026-11-18T09:10:00.000Z', until: Date.parse('2026-11-18T10:00:00Z'), judge: JUDGE, session: SESSION, dispatcher: 'main' });
-  assert.deepEqual(evidence({ rows: [dispatch, stop], skipped: 0 }), { hash: 'a'.repeat(64) });
-  assert.match(evidence({ rows: [dispatch, stop], skipped: 1 }).problem, /holds 1 row it cannot read/u);
-  const rotated = { event: 'rotate', ts: '2026-11-18T09:12:00.000Z', session_id: null, dropped: true };
-  assert.match(evidence({ rows: [rotated, dispatch, stop], skipped: 0 }).problem, /rotated out rows written since the judge's brief was issued/u);
-  assert.deepEqual(evidence({ rows: [{ ...rotated, ts: '2026-11-18T09:00:00.000Z' }, dispatch, stop], skipped: 0 }), { hash: 'a'.repeat(64) }, 'a rotation older than the brief kept every row since');
+test('decision records: every file with a marker, the ADR folder, and each escalateDocs entry in any spelling, under the project`s folder', () => {
+  const policies = { policy: { decisions: { escalateDocs: ['./Docs/Pricing.md#refunds'] } }, basePolicy: { decisions: { escalateDocs: ['docs//legal/'] } } };
+  assert.deepEqual(decisionEntries(policies, 'app/'), ['app/./Docs/Pricing.md#refunds', 'app/docs//legal/', 'app/docs/adr']);
+  const marker = FILES['docs/product/refunds.md'];
+  const files = { 'app/docs/pricing.md': 'p', 'app/DOCS/Legal/terms.md': 't', 'app/docs/adr/0002.md': 'a', 'app/docs/product/refunds.md': marker, 'app/src/x.js': 'x', 'docs/pricing.md': 'p', 'app/docs/pricing.md.bak': 'b' };
+  const at = (given, entries = decisionEntries(policies, 'app/')) => decisionsAt(gitReads({ files: given }), BASE_OID, entries);
+  const read = at(files);
+  assert.deepEqual(read.docs.map((doc) => doc.path), ['app/DOCS/Legal/terms.md', 'app/docs/adr/0002.md', 'app/docs/pricing.md', 'app/docs/product/refunds.md']);
+  // A doc that changes, or an entry the settings add, changes the digest.
+  assert.notEqual(at({ ...files, 'app/docs/product/refunds.md': `${marker}Or 30.\n` }).digest, read.digest);
+  assert.notEqual(at(files, [...decisionEntries(policies, 'app/'), 'app/src']).digest, read.digest);
 });
 
-test('decision records: every file with a marker, the ADR folder, and each escalateDocs entry in any spelling, under the project`s folder', (t) => {
-  const r = repo(t, team());
-  const policies = { policy: { decisions: { escalateDocs: ['./Docs/Pricing.md#refunds'] } }, basePolicy: { decisions: { escalateDocs: ['docs//legal/'] } } };
-  const entries = decisionEntries(r.project, policies);
-  assert.ok(entries.includes('docs/adr') && entries.includes('./Docs/Pricing.md#refunds') && entries.includes('docs//legal/'), entries.join(', '));
-  const marked = new Set(['docs/product/refunds.md']);
-  assert.deepEqual(decisionChanges([
-    'app/docs/pricing.md', 'app/DOCS/Legal/terms.md', 'app/docs/adr/0002.md', 'app/docs/product/refunds.md', { path: 'app/docs/product/Refunds.md' }, 'app/src/x.js', 'docs/pricing.md', 'app/docs/pricing.md.bak',
-  ], { prefix: 'app', entries, marked }), ['app/docs/pricing.md', 'app/DOCS/Legal/terms.md', 'app/docs/adr/0002.md', 'app/docs/product/refunds.md', 'app/docs/product/Refunds.md']);
-  // The base commit's records and their digest: a doc that changes, or an entry the settings add, changes it.
-  const read = baseDecisions(gitReads(), BASE_OID, entries);
-  assert.deepEqual(read.docs.map((doc) => doc.path), ['docs/adr/0001-money.md', 'docs/product/refunds.md']);
-  assert.notEqual(baseDecisions(gitReads({ files: { ...FILES, 'docs/product/refunds.md': `${FILES['docs/product/refunds.md']}Or 30.\n` } }), BASE_OID, entries).digest, read.digest);
-  assert.notEqual(baseDecisions(gitReads(), BASE_OID, [...entries, 'src']).digest, read.digest);
+test('a marker in a code fence or a code span is an example, and one that is broken or not in a list still counts', () => {
+  const marker = FILES['docs/product/refunds.md'].split('\n')[0];
+  const docs = {
+    'docs/fenced.md': `# How to mark\n\n\`\`\`markdown\n${marker}\n\`\`\`\n`,
+    'docs/inline.md': `Write \`${marker}\` above the decision.\n`,
+    'docs/real.md': `${marker}\nRefunds take 14 days.\n`,
+    'docs/broken.md': '<!-- aidrian:decision status=confirmed -->\nNo id.\n',
+  };
+  assert.deepEqual(decisionsAt(gitReads({ files: docs }), BASE_OID, decisionEntries({})).docs.map((doc) => doc.path), ['docs/broken.md', 'docs/real.md']);
 });
 
 test('a pull request that changes a decision record the project marks, or adds a marker, goes to the Human', async (t) => {
@@ -100,11 +88,20 @@ test('a subagent never runs either filing command through a program that runs it
     ['npx aidrian pr file-residuals 7 --brief', RESIDUAL_REASON],
     ['echo 7 | xargs aidrian pr file-findings --issue 9', REASON],
     ['echo file-findings | xargs aidrian pr', REASON],
+    ["xargs sh -c 'aidrian pr \"$1\" 7' _ file-residuals", REASON],
+    ["find . -exec sh -c '$0 pr file-residuals 7' aidrian \\;", RESIDUAL_REASON],
+    ["A='aidrian pr'; $A file-residuals 7", RESIDUAL_REASON],
+    ['xargs $A pr file-findings 7', REASON],
+    ["node -e \"require('child_process').execFileSync('aidrian', ['pr', 'file-residuals', '7'])\"", RESIDUAL_REASON],
   ]) {
     assert.equal(findingsFiled(command, { cwd: r.dir, input: { agent_id: 'agent-1' } }), reason, command);
     assert.equal(findingsFiled(command, { cwd: r.dir, input: {} }), null, `${command}: the main session runs it`);
   }
-  assert.equal(findingsFiled('echo 7 | xargs aidrian pr checks', { cwd: r.dir, input: { agent_id: 'agent-1' } }), null);
+  // A name the command only carries as data, as in a search for a file, runs nothing.
+  for (const command of [
+    'echo 7 | xargs aidrian pr checks', 'find . -name file-residuals.md', 'find docs -name file-findings', "node -e \"console.log('file-residuals')\"",
+    'rg -l cap | xargs grep file-residuals', 'npx prettier docs/file-residuals.md',
+  ]) assert.equal(findingsFiled(command, { cwd: r.dir, input: { agent_id: 'agent-1' } }), null, command);
 });
 
 test('the residual and round cap rows are written together under the ledger`s lock: a ledger with room for one writes neither', (t) => {

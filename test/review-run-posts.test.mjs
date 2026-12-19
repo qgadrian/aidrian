@@ -1137,8 +1137,9 @@ test('with remotes of several repositories, the human_required sign-off names --
 test('with remotes of one repository, the printed commands carry no --repo', async (t) => {
   const flows = { booking: { files: ['src/booking/**'] } };
   const r = repo(t, { baseConfig: { version: 1, review: { flows } }, headConfig: { version: 1 }, change: (write) => write('src/booking/book.js', 'x\n') });
-  r.git('remote', 'add', 'origin', `https://github.com/single-${process.pid}/r.git`);
-  r.git('remote', 'add', 'origin-https', `https://github.com/single-${process.pid}/r`);
+  // The pull request's own repository, on a host of this test's own, so its state folder is its own too.
+  r.git('remote', 'add', 'origin', `https://single-${process.pid}.example.com/o/r.git`);
+  r.git('remote', 'add', 'origin-https', `https://single-${process.pid}.example.com/o/r`);
   const first = await r.step({ exec: clean });
   for (const pass of first.dispatch) {
     const ids = pass.flows.flatMap((flow) => flow.invariants.map((each) => [flow.id, each.id]));

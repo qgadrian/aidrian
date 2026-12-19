@@ -33,7 +33,7 @@ import { withGitFacts } from '../git.mjs';
 import { recordsFolder, remoteStateDirs, stateDir } from '../project.mjs';
 import { originRepo, repoName } from '../remotes.mjs';
 import { isClosed, isFindingId, isMint, normalizeFindings, recordedFindings, recordFindings } from './findings.mjs';
-import { keepHuman, keepRecorded, keepWork, sameReview } from './record-merge.mjs';
+import { keepHuman, keepRecorded, keepStandIns, keepWork, sameReview } from './record-merge.mjs';
 import { escapeLines, fillWithheld, findingsTable, flagName, isPostId, isPrivate, JUDGE_RULING, plainChecker, postedCopy, untextedBlocking, WITHHELD } from './publish.mjs';
 import { summaryLines as quotaLines } from './quota.mjs';
 import { ruledLines } from './settled.mjs';
@@ -105,7 +105,9 @@ export const SHA_FULL = /^[0-9a-f]{40}$/iu;
 // (lib/review/delegation.mjs). A record without it has none. `substitutes`, there once a floor of full autonomy
 // (lib/full-autonomy.mjs) records one, lists what stood in for the Human, each bound to one head: { kind, head, flows? }
 // and the fields its kind adds: `round-cap-filed` (review/round-cap-filed.mjs) and `residual-filed`
-// (review/residual-filed.mjs). The review step leaves every entry as its writer recorded it.
+// (review/residual-filed.mjs). The review step leaves every entry as its writer recorded it. `residualBriefs` and
+// `residualVerdicts`, there once the second of them issued its judge's brief and recorded the judge's answer, keep a head
+// to one judge, with a refusal final; a posted copy holds of both only that a brief was issued (publish.mjs withoutEvidence).
 export const emptyState = (pr, repo) => ({ version: 1, revision: 0, pr, repo, rounds: [], passes: {}, signoffs: {}, overrides: [], failures: {}, outcome: null, pending: [] });
 
 // The review step's statuses after which nothing is left to review on that head.
@@ -899,7 +901,11 @@ export function readRecord(project, pr, comments, repo, reading = undefined, { i
   // A Human entry this machine holds and the newer copy of the same review lacks was never read by the copy's writer,
   // since nothing takes one back: it is kept (record-merge.mjs keepHuman), as when a session on an older plugin posted
   // from its old-name file.
-  if (local) keepHuman(remote, local);
+  if (local) {
+    keepHuman(remote, local);
+    // The copy never holds the evidence of full autonomy's stand-ins, so this machine's is kept, whatever review it is of.
+    keepStandIns(remote, local);
+  }
   return { state: noteRead(remote, written, text), local: read };
 }
 
@@ -924,9 +930,10 @@ function widenMarks(own, copy) {
 }
 
 // The record a machine restarts from when the pull request's newer copy is not private: `own`, its own record, with the
-// copy's revision, so its next write is the newer record, and two floors. The round count: a copy with more rounds adds
+// copy's revision, so its next write is the newer record, and three floors. The round count: a copy with more rounds adds
 // its later rounds, each by its head and time alone (with its last-round flag and the quiet heads it moved from), so
 // the round cap counts every round any machine spent. The id counter: the copy's when higher, so no id is minted twice.
+// And the heads a residual judge's brief was issued for, so a head takes one (residual-filed.mjs).
 // Nothing else of the copy is taken: every pass with no result of this machine's runs again.
 export function restartFrom(own, copy) {
   const state = JSON.parse(JSON.stringify(own));
@@ -938,6 +945,7 @@ export function restartFrom(own, copy) {
     }))];
   }
   if (Number.isSafeInteger(copy.idCounter) && copy.idCounter > (Number.isSafeInteger(state.idCounter) ? state.idCounter : 0)) state.idCounter = copy.idCounter;
+  if (Array.isArray(copy.residualBriefs)) keepStandIns(state, { residualBriefs: copy.residualBriefs });
   return state;
 }
 

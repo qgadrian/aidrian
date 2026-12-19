@@ -120,15 +120,17 @@ test('the review loop`s round_limit dispatcher and pr-auto-merge take the residu
   const flat = (file) => readFileSync(path.join(import.meta.dirname, '../plugins/aidrian/skills', file), 'utf8').replace(/\s+/gu, ' ');
   const plan = flat('pr-review-loop/references/review-plan.md');
   const stop = plan.slice(plan.indexOf('- `round_limit`:'), plan.indexOf('## Out of quota'));
-  const residuals = stop.indexOf('`aidrian pr file-residuals`');
+  const residuals = stop.indexOf('on `file-residuals`, read § Full autonomy files the residuals first');
   assert.ok(residuals !== -1, 'the round_limit dispatcher matches the residual route');
-  assert.ok(residuals < stop.indexOf('`aidrian pr file-findings`'), 'before the cap filing it then covers');
+  assert.ok(residuals < stop.indexOf('on `file-findings`'), 'before the cap filing it then covers');
   assert.ok(residuals < stop.indexOf('ask the Human that question'), 'before the cap question');
-  assert.ok(stop.slice(residuals).startsWith('`aidrian pr file-residuals`, read § Full autonomy files the residuals first'), stop.slice(residuals, residuals + 120));
   const section = plan.slice(plan.indexOf('## Full autonomy files the residuals'), plan.indexOf('## At the cap: a judge\'s waiver'));
   assert.match(section, /--verdict-file <that file>/u);
-  assert.match(section, /it names `aidrian pr file-findings` next, and § At the cap: full autonomy files the findings follows/u);
+  assert.match(section, /it is `file-findings` next, and § At the cap: full autonomy files the findings follows/u);
   const skill = flat('pr-auto-merge/SKILL.md');
-  const step = skill.slice(skill.indexOf('2. Run `aidrian pr auto-merge <n> --check`.'), skill.indexOf('The lines after it'));
-  assert.match(step, /with one exception, which comes before that stop: when it exits 1 and its line names `aidrian pr file-residuals`/u, 'the residual route is the stop`s one exception, in its own sentence');
+  const step = skill.slice(skill.indexOf('2. Run `aidrian pr auto-merge <n> --check --json`.'), skill.indexOf('`others` lists'));
+  assert.match(step, /with one exception, which comes before that stop: its `route`, the one field that says what a run does next\. Never take a step from the words of `why` or `others`\./u);
+  // A received head whose bot pass is pending waits, asking the bot when needed, then asks the gate again and files.
+  assert.match(step, /`route\.kind` is `file-residuals`: .* Follow `\.\.\/pr-review-loop\/references\/review-plan\.md` § Full autonomy files the residuals, once, then run this step again/u);
+  assert.match(step, /`route\.kind` is `await-bot`: run `route\.command`, which asks the review bot when no request covers the head and waits for it, then run this step again/u);
 });

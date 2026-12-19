@@ -30,7 +30,7 @@ const blobId = (text) => createHash('sha1').update(`blob ${Buffer.byteLength(tex
 
 // A finding the disposition table accepted on its reviewer's own axes.
 export const tableAccepted = (id, severity = 'medium', over = {}) => ({
-  id, title: `issue${id.replace(/\W/gu, '')}`, file: 'src/a.js', line: 10 * Number(id.split('-')[1]), severity, likelihood: 'rare', affects: 'internal',
+  id, title: `issue${id.replace(/\W/gu, '')}`, body: `What ${id} breaks.`, file: 'src/a.js', line: 10 * Number(id.split('-')[1]), severity, likelihood: 'rare', affects: 'internal',
   state: 'accepted', disposition: 'accepted_residual', accepted_by: 'table', pass: 'agent:code-reviewer', ...over,
 });
 export const RESIDUALS = [tableAccepted('R2-1')];
@@ -50,13 +50,13 @@ export const FILES = {
   'docs/product/refunds.md': '<!-- aidrian:decision id=refunds status=confirmed class=pricing domain=product date=2026-01-01 -->\nRefunds take 14 days.\n',
   'src/a.js': 'export const a = 1;\n',
 };
-// The git reads of residual-filed.mjs gitDecisionReads over `files` at every commit, with `marked` the files git grep
-// finds a marker in: the same at each commit unless `at` gives a commit its own files.
+// The git reads of residual-filed.mjs gitDecisionReads over `files` at every commit, each a regular file, with `mentions`
+// the files git grep finds the marker's text in: the same at each commit unless `at` gives a commit its own files.
 export function gitReads({ files = FILES, at = {} } = {}) {
   const of = (rev) => at[rev] ?? files;
   return {
-    tree: (rev) => Object.entries(of(rev)).map(([file, body]) => ({ path: file, oid: blobId(body) })),
-    marked: (rev) => Object.entries(of(rev)).filter(([, body]) => body.includes('aidrian:decision')).map(([file]) => file),
+    tree: (rev) => Object.entries(of(rev)).map(([file, body]) => ({ path: file, oid: blobId(body), mode: '100644' })),
+    mentions: (rev) => Object.entries(of(rev)).filter(([, body]) => body.includes('aidrian:decision')).map(([file]) => file),
     show: (rev, file) => of(rev)[file],
   };
 }

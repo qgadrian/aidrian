@@ -7,7 +7,7 @@ import test from 'node:test';
 // follow-up issue and a fresh product-manager judge, proven from the dispatch log, accepted it.
 // residual-filed-merge.test.mjs reads it at merge.
 
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { briefMark, dispatchRow } from '../plugins/aidrian/lib/dispatch-rows.mjs';
@@ -18,7 +18,7 @@ import { emptyState, readLocalState } from '../plugins/aidrian/lib/review/state.
 import { check as findingsFiled, RESIDUAL_REASON } from '../plugins/aidrian/lib/rules/findings-filed.mjs';
 import { CHECKS, HEAD, repo, TEAM, trailOf } from './merge-trust-fixture.mjs';
 import { runFixture } from './project-start-fixture.mjs';
-import { BASE_OID, fileResiduals, IDS, ISSUE, JUDGE, received, RESIDUALS, SESSION, sha256, standIn, T0, tableAccepted } from './residual-filed-fixture.mjs';
+import { acceptAll, BASE_OID, fileResiduals, IDS, ISSUE, judged, JUDGE, received, RESIDUALS, SESSION, sha256, standIn, T0, tableAccepted } from './residual-filed-fixture.mjs';
 import { optIn, passedTrail, team } from './round-cap-filed-fixture.mjs';
 
 const stateOf = (edit) => {
@@ -32,7 +32,10 @@ test('residualsAt: table acceptances medium at their peak with an id, never a se
     received(findings)(state);
     edit(state);
   }), HEAD);
-  assert.deepEqual(at(RESIDUALS), { ok: true, residuals: [{ id: 'R2-1', title: 'issueR21', file: 'src/a.js', line: 10, peak: 'medium' }] });
+  assert.deepEqual(at(RESIDUALS), { ok: true, residuals: [{ id: 'R2-1', title: 'issueR21', file: 'src/a.js', line: 10, peak: 'medium', body: 'What R2-1 breaks.' }] });
+  for (const [key, value] of [['body', undefined], ['body', ' '], ['title', undefined], ['file', undefined]]) {
+    assert.match(at([tableAccepted('R2-1', 'medium', { [key]: value })]).why, new RegExp(`holds no ${key} of finding R2-1, so no judge can weigh it`, 'u'), key);
+  }
   assert.match(at([tableAccepted('R2-1', 'medium', { security: true })]).why, /finding R2-1 is a security finding/u);
   assert.match(at([tableAccepted('R2-1', 'medium', { settled_severity: 'high' })]).why, /finding R2-1 was high at its peak, above medium/u);
   assert.match(at(RESIDUALS, (state) => state.rounds.push({ head: HEAD, at: T0, open: 0, findings: [{ id: 'R2-1', severity: 'critical' }] })).why, /was critical at its peak/u, 'an earlier copy');
@@ -56,42 +59,51 @@ test('stepAcceptedHeld leaves out only the table acceptances `covered` names', (
 test('the dispatch log keeps a brief`s mark and the hash of its prompt, never its text', () => {
   const brief = '<!-- aidrian-brief: residual-judge acme/notes#7 abc -->\nJudge these.';
   const row = dispatchRow({ tool_input: { subagent_type: 'aidrian:product-manager', prompt: brief }, tool_response: { agentId: 'a1' } }, { env: {} });
-  assert.deepEqual([row.brief_mark, row.prompt_sha256, row.dispatcher], ['residual-judge acme/notes#7 abc', sha256(brief), 'main']);
+  assert.deepEqual([row.brief_mark, row.prompt_sha256, row.dispatcher, row.main_thread], ['residual-judge acme/notes#7 abc', sha256(brief), 'main', true]);
   assert.doesNotMatch(JSON.stringify(row), /Judge these/u);
   assert.equal(briefMark('Judge these.\n<!-- aidrian-brief: x -->'), null, 'only the first line marks a brief');
-  assert.equal(dispatchRow({ agent_id: 'sub-1', agent_type: 'aidrian:harness-mechanic', tool_input: { prompt: brief }, tool_response: {} }, { env: {} }).dispatcher, 'aidrian:harness-mechanic', 'a subagent\'s dispatch names it');
+  const nested = dispatchRow({ agent_id: 'sub-1', agent_type: 'aidrian:harness-mechanic', tool_input: { prompt: brief }, tool_response: {} }, { env: {} });
+  assert.deepEqual([nested.dispatcher, nested.main_thread], ['aidrian:harness-mechanic', false], 'a subagent\'s dispatch names it');
 });
 
-test('judgeEvidence: one fresh product-manager of this head`s brief, by this session`s main thread, after the brief, its last stop ended', () => {
+test('judgeEvidence: one fresh product-manager of this head`s brief, by the main thread of the session that issued it, after the brief`s row, its last stop ended', () => {
   const brief = '<!-- aidrian-brief: m -->\nbrief';
-  const issued = '2026-11-18T09:10:00.000Z';
-  const until = Date.parse('2026-11-18T10:00:00Z');
   const hash = 'a'.repeat(64);
-  const dispatch = { event: 'dispatch', ts: '2026-11-18T09:31:00.000Z', session_id: SESSION, dispatcher: 'main', agent_id: JUDGE, agent_type: 'aidrian:product-manager', background: false, duration_ms: 60_000, prompt_sha256: sha256(brief), brief_mark: 'm' };
-  const stop = { event: 'stop', ts: '2026-11-18T09:30:59.000Z', session_id: SESSION, agent_id: JUDGE, sent_back: false, output_sha256: hash };
-  const evidence = (rows, over = {}) => judgeEvidence({ log: { rows, skipped: 0 }, mark: 'm', brief, issued, until, judge: JUDGE, session: SESSION, dispatcher: 'main', ...over });
-  assert.deepEqual(evidence([stop, dispatch]), { hash });
-  assert.deepEqual(evidence([{ ...stop, ts: '2026-11-18T09:30:30.000Z', sent_back: true, output_sha256: null }, stop, dispatch]), { hash }, 'a stop the hook sent back, then its end');
+  const issued = { event: 'judge_brief', session_id: SESSION, brief_mark: 'm', prompt_sha256: sha256(brief) };
+  const dispatch = { event: 'dispatch', session_id: SESSION, main_thread: true, agent_id: JUDGE, agent_type: 'aidrian:product-manager', prompt_sha256: sha256(brief), brief_mark: 'm' };
+  const stop = { event: 'stop', session_id: SESSION, agent_id: JUDGE, sent_back: false, output_sha256: hash };
+  const evidence = (rows, over = {}, skipped = 0) => judgeEvidence({ log: { rows, skipped }, mark: 'm', brief, judge: JUDGE, session: SESSION, ...over });
+  assert.deepEqual(evidence([issued, stop, dispatch]), { hash });
+  assert.deepEqual(evidence([issued, { ...stop, sent_back: true, output_sha256: null }, stop, dispatch]), { hash }, 'a stop the hook sent back, then its end');
+  // The place in the log decides, never a time.
+  assert.deepEqual(evidence([{ ...issued, ts: '2030-01-01T00:00:00.000Z' }, stop, { ...dispatch, ts: '2020-01-01T00:00:00.000Z' }]), { hash });
   for (const [name, rows, over, pattern] of [
-    ['no dispatch', [stop], {}, /holds no dispatch of a judge/u],
-    ['two judges for the head', [stop, dispatch, { ...dispatch, agent_id: 'judge-2' }], {}, /holds 2 dispatches with this head's brief/u],
-    ['another agent type, as a fork', [stop, { ...dispatch, agent_type: 'general-purpose' }], {}, /no fresh product-manager/u],
-    ['another prompt', [stop, { ...dispatch, prompt_sha256: sha256('other') }], {}, /another brief/u],
-    ['another judge named', [stop, dispatch], { judge: 'judge-9' }, /another agent than --judge names/u],
-    ['another session', [stop, dispatch], { session: 'sess-2' }, /not dispatched by this session/u],
-    ['a subagent of the session dispatched it', [stop, { ...dispatch, dispatcher: 'aidrian:harness-mechanic' }], {}, /dispatched by a subagent/u],
-    ['a foreground judge that started before the brief, though its row came after', [stop, { ...dispatch, duration_ms: 30 * 60_000 }], {}, /not dispatched between its brief and the verdict/u],
-    ['a foreground dispatch with no duration', [stop, { ...dispatch, duration_ms: null }], {}, /does not say when the judge started/u],
-    ['a resumed judge', [{ ...stop, ts: '2026-11-18T09:30:10.000Z' }, stop, dispatch], {}, /resumed/u],
-    ['a stop in another session', [{ ...stop, session_id: 'sess-2' }, dispatch], {}, /stopped in another session/u],
-    ['a last stop sent back', [{ ...stop, sent_back: true, output_sha256: null }, dispatch], {}, /did not end its work/u],
-    ['a last stop with no report', [{ ...stop, output_sha256: null }, dispatch], {}, /did not end its work/u],
-    ['no stop', [dispatch], {}, /holds no stop of the judge/u],
+    ['no row of the brief', [stop, dispatch], {}, /does not hold the row the judge's brief was issued with/u],
+    ['a row of another brief', [{ ...issued, prompt_sha256: hash }, stop, dispatch], {}, /does not hold the row/u],
+    ['a dispatch before the brief`s row', [dispatch, issued, stop], {}, /holds no dispatch of a judge/u],
+    ['a brief another session issued', [{ ...issued, session_id: 'sess-2' }, stop, dispatch], {}, /issued by another session/u],
+    ['no dispatch', [issued, stop], {}, /holds no dispatch of a judge/u],
+    ['two judges for the head', [issued, stop, dispatch, { ...dispatch, agent_id: 'judge-2' }], {}, /holds 2 dispatches with this head's brief/u],
+    ['another agent type, as a fork', [issued, stop, { ...dispatch, agent_type: 'general-purpose' }], {}, /no fresh product-manager/u],
+    ['another prompt', [issued, stop, { ...dispatch, prompt_sha256: sha256('other') }], {}, /another brief/u],
+    ['another judge named', [issued, stop, dispatch], { judge: 'judge-9' }, /another agent than --judge names/u],
+    ['another session recording', [issued, stop, dispatch], { session: 'sess-2' }, /issued by another session/u],
+    ['another session dispatching', [issued, stop, { ...dispatch, session_id: 'sess-2' }], {}, /not dispatched by the session that issued its brief/u],
+    ['no session', [issued, stop, dispatch], { session: null }, /gives no session id/u],
+    ['a subagent of the session dispatched it', [issued, stop, { ...dispatch, main_thread: false }], {}, /dispatched by a subagent/u],
+    ['a row of an older plugin, which says nothing of the thread', [issued, stop, { ...dispatch, main_thread: undefined }], {}, /dispatched by a subagent/u],
+    ['a judge dispatched again under another prompt', [issued, stop, dispatch, { ...dispatch, brief_mark: null }], {}, /dispatched more than once/u],
+    ['a resumed judge', [issued, stop, stop, dispatch], {}, /resumed/u],
+    ['a stop in another session', [issued, { ...stop, session_id: 'sess-2' }, dispatch], {}, /stopped in another session/u],
+    ['a last stop sent back', [issued, { ...stop, sent_back: true, output_sha256: null }, dispatch], {}, /did not end its work/u],
+    ['a last stop with no report', [issued, { ...stop, output_sha256: null }, dispatch], {}, /did not end its work/u],
+    ['no stop', [issued, dispatch], {}, /holds no stop of the judge/u],
   ]) assert.match(evidence(rows, over).problem ?? '', pattern, name);
+  assert.match(evidence([issued, stop, dispatch], {}, 1).problem, /holds 1 row it cannot read/u);
 });
 
 test('verdictOf: every residual accepted by its id and hash, for this head and record; a refusal named', () => {
-  const residuals = [{ id: 'R2-1', title: 't', file: 'f', line: 1, peak: 'medium' }];
+  const residuals = [{ id: 'R2-1', title: 't', file: 'f', line: 1, peak: 'medium', body: 'b' }];
   const answer = (verdict, over = {}) => JSON.stringify({ head: HEAD, record: 'r', residuals: [{ id: 'R2-1', hash: residualHash(residuals[0]), verdict }], ...over });
   const read = (text) => verdictOf(text, { head: HEAD, record: 'r', residuals });
   assert.deepEqual(read(answer('accept')), { accepted: true });
@@ -109,7 +121,7 @@ test('aidrian pr file-residuals prints the brief, records it, then records the s
   const trail = passedTrail(r);
   const { brief, folder, filed, file } = await standIn(t, r, project, trail);
   assert.match(brief, /^<!-- aidrian-brief: residual-judge acme\/notes#7 abcdef1234567890abcdef1234567890abcdef12 -->\n/u);
-  assert.match(brief, /- R2-1 \(hash [0-9a-f]{64}\): "issueR21" at src\/a.js:10, medium/u);
+  assert.match(brief, /- R2-1 \(hash [0-9a-f]{64}\): "issueR21" at "src\/a.js":10, medium: "What R2-1 breaks\."/u);
   assert.ok(brief.includes(`base branch main at commit ${BASE_OID}`), brief);
   assert.doesNotMatch(brief, /Handoff file/u, 'the judge writes no file: its final report is the verdict');
   // The base commit's decision records, the ADR and the doc with a marker, are copied where the brief names them.
@@ -121,7 +133,8 @@ test('aidrian pr file-residuals prints the brief, records it, then records the s
   assert.match(filed.writes.comments[0], /^<!-- aidrian-substitute:residual-filed abcdef1234567890abcdef1234567890abcdef12 -->/u);
   const state = readLocalState(r.project, 7);
   const entry = residualFor(state, HEAD);
-  assert.deepEqual([entry.findings, entry.brief, entry.judge, entry.session, entry.dispatcher], [IDS, sha256(brief), JUDGE, SESSION, 'main']);
+  assert.deepEqual([entry.findings, entry.brief, entry.judge, entry.session], [IDS, sha256(brief), JUDGE, SESSION]);
+  assert.deepEqual(state.residualVerdicts.map((each) => [each.head, each.judge, each.report, each.refused, each.session]), [[HEAD, JUDGE, entry.verdict_sha256, undefined, SESSION]]);
   assert.equal(entry.verdict, readFileSync(file, 'utf8').trim());
   assert.equal(briefFor(state, HEAD).base, BASE_OID);
   // A second brief for the head is refused: a head takes one judge only.
@@ -136,6 +149,7 @@ test('aidrian pr file-residuals refuses, and records nothing, wherever the Human
     ['full autonomy off', { enabled: false }, /full autonomy is off/u],
     ['no review bot set', { trail: trailOf(unbotted, { comments: [] }) }, /no review bot is set/u],
     ['a high residual', { findings: [tableAccepted('R2-1', 'high')] }, /finding R2-1 is a security finding|was high/u],
+    ['a residual whose description a copy withheld', { findings: [tableAccepted('R2-1', 'medium', { body: undefined })] }, /holds no body of finding R2-1, so no judge can weigh it/u],
     ['a host that does not record judge dispatch', { host: { name: 'codex', capabilities: {} } }, /does not confirm a judge's dispatch/u],
     ['an ADR the pull request adds', { trail: changes('docs/adr/0002-refunds.md', 'ADDED') }, /changes "docs\/adr\/0002-refunds.md", a decision record or ADR/u],
   ]) {
@@ -145,6 +159,23 @@ test('aidrian pr file-residuals refuses, and records nothing, wherever the Human
     assert.equal(readLocalState(r.project, 7).substitutes, undefined, `${name}: nothing recorded`);
     assert.equal(readLocalState(r.project, 7).residualBriefs, undefined, `${name}: no brief recorded`);
   }
+});
+
+test('a description that changes after the brief voids it: the judge read another', async (t) => {
+  const r = repo(t, team());
+  r.record(received());
+  const project = optIn(r, true);
+  const { out } = await fileResiduals(t, project, ['--brief'], { trail: passedTrail(r) });
+  const { residualBriefs } = readLocalState(r.project, 7);
+  r.record((state) => {
+    received([tableAccepted('R2-1', 'medium', { body: 'It loses the order.' })])(state);
+    state.residualBriefs = residualBriefs;
+  });
+  judged(project, { brief: out.brief, report: acceptAll(out.brief) });
+  const file = path.join(r.root, 'verdict.json');
+  writeFileSync(file, acceptAll(out.brief));
+  await assert.rejects(fileResiduals(t, project, ['--issue', '9', '--judge', JUDGE, '--verdict-file', file], { trail: passedTrail(r) }), /the record or the decision settings changed since the judge's brief was issued/u);
+  assert.equal(readLocalState(r.project, 7).substitutes, undefined);
 });
 
 test('a subagent never runs aidrian pr file-residuals', (t) => {

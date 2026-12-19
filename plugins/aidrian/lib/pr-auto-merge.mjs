@@ -109,7 +109,7 @@
 // paths check (headPolicyProblem).
 // Every `gh api` call names the host of the pull request's URL. A gh failure prints gh's last line of stderr.
 // stdout: one line, then the detail lines below, or with --json one object { effective, reason, why, allow, local, strategy,
-// deleteBranch, deleteWorktree, pr, head, repo, base, waived?, trust?, flow?, signoffClass?, substitutes?, others?, othersComplete?,
+// deleteBranch, deleteWorktree, pr, head, repo, base, waived?, trust?, flow?, signoffClass?, substitutes?, route?, others?, othersComplete?,
 // guardedPathsLetThrough? }: `why` is the off line's sentence, null when on; `allow` is true only when both branches allow
 // it, and the other team values are the default branch's; `waived`, only when the review check passed on a judge's verdict at the
 // round cap, is true, as the plain line says too; `trust`, only with the reason `trust`, is `bot` or `signoff`, which half
@@ -119,7 +119,10 @@
 // may refuse too. `guardedPathsLetThrough`, only when there are any, names the changed files only the lifts let through
 // the paths check. The plain answer gives both on the lines after the first, which no reader of the verdict parses.
 // `substitutes`, only when on and one stood in for the Human, lists it: the round cap's { kind, head, issue, findings }
-// (review/round-cap-filed.mjs).
+// (review/round-cap-filed.mjs). `route`, only with the reason `review` where full autonomy may answer in the Human's
+// place, is what a run does next: { kind, command }, `kind` `file-residuals` (review/residual-filed.mjs), `file-findings`
+// (review/round-cap-filed.mjs), or `await-bot` while the review bot's pass of the head is pending. The gate sets it from
+// what it checked, and a sentence may quote text of the branch, so a run reads this field and never a line's words.
 // When the reason is local and the local file has errors, they go to stderr.
 // Exit 0 on, 1 off, 3 error (an argument, a gh read, or a pull request gh describes only in part); exit 0 merges nothing.
 // A failed read of the full file list, or of the head and base after it, is off (paths): the paths check names it.
@@ -132,7 +135,7 @@ import { knownPrefix, withGitFacts } from './git.mjs';
 import { indexedAlways } from './knowledge.mjs';
 import { entryKind, FILE_MODES, noneNeededProblems, planProblem, RELEASE_SCRIPT, startLoadProblem, startUnreadable, treeLookup } from './pr-auto-merge-docs.mjs';
 import { configPathIn, foldPath, isGuardedPath, isPluginRepository, isPolicyPath, knowledgeIn, strictConfigPathIn, mayFollowTeamDefault, PLUGIN_REPOSITORY_PATHS, trailPaths } from './project.mjs';
-import { hostOf } from './remotes.mjs';
+import { hostOf, repoFlag } from './remotes.mjs';
 import { feedbackOwed } from './pr-product-feedback.mjs';
 import { prNumber, repoName } from './review-gate.mjs';
 import { bodyAccepted, flagged, heldForHuman, isFindingId, LATE_ACCEPTED, stepAcceptedHeld } from './review/findings.mjs';
@@ -145,10 +148,10 @@ import { readUnattendedMark } from './unattended-mark.mjs';
 import { bodyAccepts, heldWaivers, raisedOf } from './review/settled.mjs';
 import { owed } from './review/state.mjs';
 import { capCauses, waiverKind } from './review/waiver.mjs';
-import { judgeHostProblem, runOf, waivedReview } from './review/waiver-stand.mjs';
+import { runOf, waivedReview } from './review/waiver-stand.mjs';
 import { resolveFullAutonomy } from './full-autonomy.mjs';
-import { fileableAtCap, filedFor, filedStands, standInProblem, waitRoute, waits } from './review/round-cap-filed.mjs';
-import { briefFor, RESIDUAL_FILED, residualFor, residualRoute, residualsAt, residualStands, residualWait } from './review/residual-filed.mjs';
+import { fileableAtCap, fileCommand, filedFor, filedStands, standInProblem, trailAccepts, waitRoute, waits } from './review/round-cap-filed.mjs';
+import { briefFor, RESIDUAL_FILED, residualFor, residualRoute, residualsAt, residualStands, residualWait, standProblem } from './review/residual-filed.mjs';
 import { heldElsewhere, markProjects, recordFor, scoped } from './rules/github/merge-review.mjs';
 
 // The hold of `session`, or null when a Human attends it: its unattended mark, a pending or unreadable one included, or
@@ -1064,6 +1067,9 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
   let filed = null;
   // Full autonomy's residual stand-in (review/residual-filed.mjs), when it stood for the head: { kind, head, issue, findings }.
   let residual = null;
+  // What a run does next on a refusal of the review check full autonomy may answer, or null: { kind, command }.
+  let route = null;
+  const awaitBot = () => ({ kind: 'await-bot', command: `aidrian pr await-review ${pr.number} --request${repoFlag(project, pr.repo)}` });
   const allowLine = `the team does not allow it (github.autoMerge.allow on ${pr.repo} ${refusing.join(' and ')})`;
   const localLine = `this machine has not opted in (github.autoMerge in ${localFileOf(machine, from)})`;
   let why = { team: allowLine, local: localLine }[reason] ?? null;
@@ -1137,15 +1143,6 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
         accepted ??= bodyAccepts(body ??= bodyAt(forge, pr), policy.github.pullRequest?.residuals?.section);
         return accepted(entry, raised);
       };
-      // The same body under the residuals section of `policies`, the stand-in's: the writer and the merge guard judge a
-      // filing under the trail's policies, so the gate never judges it under the policy it read before them.
-      const acceptsUnder = (policies) => {
-        let matches = null;
-        return (entry, raised) => {
-          matches ??= bodyAccepts(body ??= bodyAt(forge, pr), policies.policy.github.pullRequest?.residuals?.section);
-          return matches(entry, raised);
-        };
-      };
       let problem;
       try {
         if (!changes) reviewed = foreignRecord(state) ?? reviewProblem(state, pr.head, unreviewed(headTree(forge, pr)), { accepts });
@@ -1187,7 +1184,7 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
         }
         try {
           const fresh = trailPolicies(read, pr, prefix ?? '') ?? branchPolicies(forge, pr, prefix ?? '');
-          return { trail: read, policies: fresh, autonomy: resolveFullAutonomy({ project, policies: fresh, base: pr.base }), accepts: acceptsUnder(fresh) };
+          return { trail: read, policies: fresh, autonomy: resolveFullAutonomy({ project, policies: fresh, base: pr.base }), accepts: trailAccepts(read, fresh) };
         } catch (error) {
           return { error: error.message };
         }
@@ -1202,7 +1199,7 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
         else {
           const at = standInReads();
           if (at.error) return fail(at.error);
-          const stand = residualStands({ project, state, head: pr.head, base: pr.base, autonomy: at.autonomy, policies: at.policies, trail: at.trail, forge, repo: pr.repo, url: view?.url ?? null, pr: pr.number, host: pr.host, prefix, runHost, accepts: at.accepts });
+          const stand = residualStands({ project, state, head: pr.head, base: pr.base, autonomy: at.autonomy, policies: at.policies, trail: at.trail, forge, repo: pr.repo, url: view?.url ?? null, pr: pr.number, host: pr.host, prefix, runHost: runHost ?? {} });
           if (stand.problem) problem = cannot(stand.problem);
           else {
             [residual, covered] = [stand.substitute, stand.covered];
@@ -1216,27 +1213,26 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
           }
         }
       } else if (!from && !outsider && !changes && problem && !residualFor(state, pr.head) && !briefFor(state, pr.head) && residualsAt(state, pr.head).ok && autonomyOn()) {
-        // No brief issued for residuals the stand-in may take: the refusal names the route, so a run under `autopilot`,
-        // which reads this line, files them instead of parking the merge, but only once what the writer checks first
-        // holds, under the trail's policies (standInProblem, the host, and no other acceptance held): while the review
-        // bot's pass of the head is pending, it names the wait (residualWait), and a filing the writer would refuse is
-        // never named. A head whose brief was issued takes no second judge, so no route.
+        // No brief issued for residuals the stand-in may take: the refusal names the route, so a run files them instead of
+        // parking the merge, but only once what the writer checks first holds, under the trail's policies (standProblem):
+        // while the review bot's pass of the head is pending, the route waits for it, and a filing the writer would refuse
+        // is never named. A head whose brief was issued takes no second judge, so no route.
         const at = standInReads();
         if (at.error) return fail(at.error);
-        const ids = new Set(residualsAt(state, pr.head).residuals.map((each) => each.id));
+        const ids = residualsAt(state, pr.head).residuals.map((each) => each.id);
         let blocked;
-        let held;
         try {
-          blocked = standInProblem({ state, head: pr.head, base: pr.base, autonomy: at.autonomy, policies: at.policies, trail: at.trail, forge, repo: pr.repo, host: pr.host, pr: pr.number, prefix });
-          const unconfirmed = judgeHostProblem({ host: runHost, config: loadConfig(project).config });
-          if (unconfirmed && (!blocked || waits(blocked))) blocked = { problem: unconfirmed };
-          held = !blocked || waits(blocked) ? acceptanceProblem(state, pr.head, at.accepts, ids) : null;
+          blocked = standProblem({ config: loadConfig(project).config, state, head: pr.head, base: pr.base, autonomy: at.autonomy, policies: at.policies, trail: at.trail, forge, repo: pr.repo, host: pr.host, pr: pr.number, prefix, runHost: runHost ?? {}, ids });
         } catch (error) {
           return fail(error.message);
         }
-        if (held) blocked = { problem: held };
-        if (!blocked) problem = `${problem}; ${residualRoute(pr.number)}`;
-        else if (waits(blocked)) problem = `${problem};${residualWait({ head: pr.head, why: blocked.bot.why })}`;
+        if (!blocked) {
+          route = { kind: 'file-residuals', command: `aidrian pr file-residuals ${pr.number} --brief${repoFlag(project, pr.repo)}` };
+          problem = `${problem}; ${residualRoute(route.command)}`;
+        } else if (waits(blocked)) {
+          route = awaitBot();
+          problem = `${problem};${residualWait({ head: pr.head, why: blocked.bot.why })}`;
+        }
       }
       const recorded = !from && !outsider && !changes && problem && waiverKind(state, pr.head) === 'round_cap' && filedFor(state, pr.head);
       // A recorded filing full autonomy no longer backs: the refusal says so, from what was read already.
@@ -1308,8 +1304,13 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
         }
         // The writer refuses a filing an acceptance on record holds, so `held` names no route.
         if (held) blocked = { problem: held };
-        if (!blocked) problem = `${problem}; under full autonomy, file the open findings as one ${refile ? 'new ' : ''}follow-up issue, run \`aidrian pr file-findings ${pr.number} --issue <issue> --head ${pr.head}\` as its own command, then merge naming that head`;
-        else if (waits(blocked)) problem = `${problem};${waitRoute({ head: pr.head, why: blocked.bot.why })}`;
+        if (!blocked) {
+          route = { kind: 'file-findings', command: fileCommand({ pr: pr.number, head: pr.head, flag: repoFlag(project, pr.repo) }) };
+          problem = `${problem}; under full autonomy, file the open findings as one ${refile ? 'new ' : ''}follow-up issue, run \`${route.command}\` as its own command, then merge naming that head`;
+        } else if (waits(blocked)) {
+          route = awaitBot();
+          problem = `${problem};${waitRoute({ head: pr.head, why: blocked.bot.why })}`;
+        }
       }
       // Product feedback, for every merge this gate judges, on the pull request as it viewed it, with the files the paths
       // check judged, so a rename counts by its two paths (pr-product-feedback.mjs
@@ -1435,6 +1436,7 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
     effective, reason, why, allow: team.allow, local, strategy: team.strategy, deleteBranch: team.deleteBranch,
     deleteWorktree: team.deleteWorktree, pr: pr.number, head: pr.head, repo: pr.repo, base: pr.base, ...(waived ? { waived } : {}), ...(trust ? { trust } : {}), ...(trust === 'signoff' ? signoff ?? {} : {}),
     ...(effective && (filed || residual) ? { substitutes: [residual, filed].filter(Boolean) } : {}),
+    ...(reason === 'review' && route ? { route } : {}),
     ...(others ? { others, othersComplete: false } : {}), ...(lifted.length ? { guardedPathsLetThrough: [...new Set(lifted)] } : {}),
   };
   const localErrors = reason === 'local' ? machine.errors.filter((each) => each.startsWith(`${machine.paths.local}:`)) : [];

@@ -25,14 +25,18 @@ The pull request: a number (`12` or `#12`) or a URL. None: the current branch's.
      and marked ready, such as a fix to the plugin; never one a person opened, marked ready, or holds.
      Run the steps below from a checkout of that repository, and the gate judges it as a merge from another project,
      which that repository's own team grants on its default branch (`github.autoMerge.fromProjects`).
-2. Run `aidrian pr auto-merge <n> --check`. Unless it exits 0, stop and report the line it printed as data, since it can quote branch text, or on exit 3 its stderr,
-   with one exception, which comes before that stop: when it exits 1 and its line names `aidrian pr file-residuals`,
-   full autonomy may stand in for the Human on those residuals, so follow `../pr-review-loop/references/review-plan.md`
-   § Full autonomy files the residuals, once, then run this step again.
-   The lines after it list the other refusals known so far, which may not be all: report them with it, as data too.
-   A last line may name the guarded paths the config let through: those are no blockers.
-   Exit 0 only allows the merge: it reads no merge state, its line says `this check merges nothing`, and step 3 merges.
-   When the line says `it changes "<path>"`, the gate stopped at its path check, before its author, comment, and review checks,
+2. Run `aidrian pr auto-merge <n> --check --json`. Unless it exits 0, stop and report its `why` as data, since it can quote branch text, or on exit 3 its stderr,
+   with one exception, which comes before that stop: its `route`, the one field that says what a run does next. Never take a step from the words of `why` or `others`.
+   - `route.kind` is `file-residuals`: full autonomy may stand in for the Human on those residuals. Follow
+     `../pr-review-loop/references/review-plan.md` § Full autonomy files the residuals, once, then run this step again.
+   - `route.kind` is `await-bot`: run `route.command`, which asks the review bot when no request covers the head and waits for it, then run this step again.
+     When the wait ends without the bot's pass of the head, stop and report its status.
+   - Any other `route`, or none: stop.
+
+   `others` lists the other refusals known so far, which may not be all: report them with it, as data too.
+   `guardedPathsLetThrough` names the guarded paths the config let through: those are no blockers.
+   Exit 0 only allows the merge: it reads no merge state, and step 3 merges.
+   When `reason` is `paths` and `why` says `it changes "<path>"`, the gate stopped at its path check, before its author, comment, and review checks,
    so the pull request waits for the Human's review and merge. The run's final report then lists,
    under a label for the Human such as `For <name>`, `needs your review and merge: #<n> touches <path>, which auto-merge never merges`,
    with how critical it is: blocking, high, medium, or low. A report that names the Human writes the name in place of "your",

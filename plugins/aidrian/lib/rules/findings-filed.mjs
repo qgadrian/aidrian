@@ -8,10 +8,12 @@
 // substitution, `sh -c`, `eval`, or a heredoc fed to a shell, and a call whose `pr` subcommand the shell builds at run
 // time. A shell fed text the rule cannot read as commands, such as a pipe into `bash`, is refused when that text names
 // the command, and so is a program that runs its words as one, such as `xargs`, `find -exec`, or `npx`, as the delegate
-// rule reads it (review-delegate.mjs). A host that sends no `agent_id` for a subagent passes it, as lib/rules/decisions-set.mjs does.
+// rule reads it (review-delegate.mjs): where its words run the command (carriedFiling), not where one only names it, as a
+// search for a file of that name does. A host that sends no `agent_id` for a subagent passes it, as
+// lib/rules/decisions-set.mjs does.
 
 import { aidrianArgs, carriedText, walkCommands } from '../shell-lex.mjs';
-import { fillsSubcommand } from './review-delegate.mjs';
+import { AIDRIAN_WORD, fillsSubcommand } from './review-delegate.mjs';
 import { findProject } from '../project.mjs';
 
 export const REASON =
@@ -22,21 +24,47 @@ export const RESIDUAL_REASON =
   'Blocked: `aidrian pr file-residuals` records the stand-in for the Human\'s answer on a review\'s residuals, and a subagent never records it or dispatches its judge. ' +
   'Return the residuals in the handoff; the session that owns the pull request runs the command.';
 
+const FILING = /^file-(?:findings|residuals)$/u;
+const NAMED = /\bfile-(findings|residuals)\b/u;
+const reasonOf = (text) => ({ findings: REASON, residuals: RESIDUAL_REASON })[NAMED.exec(text)?.[1]] ?? null;
+
+// The deny reason for a program that runs its words as a command (shell-lex carriedText), as `xargs` or `npx`, or null.
+// A filing command is one of its words after `pr`, with aidrian before that; or after a word the shell builds at run
+// time, which may be either, the program word included. A word that is itself a command or code, as in `xargs sh -c '…'`
+// or `node -e '…'`, is refused when it names both aidrian and a filing command, however it joins them, and else read as
+// a command line of its own. A word that only names the command, such as a file to search for, runs nothing.
+function carriedFiling(invocation) {
+  if (carriedText(invocation) === null) return null;
+  const { program, dynamic = false, args } = invocation;
+  const tokens = [{ text: program ?? '', dynamic }, ...args];
+  for (const [i, { text }] of tokens.entries()) {
+    if (i === 0) continue;
+    const before = tokens[i - 1];
+    const runs = before.dynamic || (before.text === 'pr' && (tokens[i - 2]?.dynamic || AIDRIAN_WORD.test(tokens[i - 2]?.text ?? '')));
+    if (FILING.test(text) && runs) return reasonOf(text);
+    if (!/[\s'"`(]/u.test(text)) continue;
+    const reason = (/\b(?:aidrian|cli\.mjs)\b/u.test(text) ? reasonOf(text) : null) ?? filing(text);
+    if (reason) return reason;
+  }
+  return fillsSubcommand(program, args.map((token) => token.text)) ? REASON : null;
+}
+
+// The deny reason for the filing command `command` runs, or null.
+function filing(command) {
+  for (const { invocation, unread } of walkCommands(command, null)) {
+    if (unread !== undefined && NAMED.test(unread)) return reasonOf(unread);
+    const carried = invocation ? carriedFiling(invocation) : null;
+    if (carried) return carried;
+    const words = aidrianArgs(invocation);
+    if (words?.[0]?.text !== 'pr') continue;
+    if (words[1]?.dynamic) return REASON;
+    if (FILING.test(words[1]?.text ?? '')) return reasonOf(words[1].text);
+  }
+  return null;
+}
+
 // The deny reason for `command`, or null. On only inside a project, and only for a call with an `agent_id`.
 export function check(command, { cwd = process.cwd(), input = {} } = {}) {
   if (typeof input?.agent_id !== 'string' || input.agent_id === '' || !findProject(cwd)) return null;
-  for (const { invocation, unread } of walkCommands(command, null)) {
-    if (unread !== undefined && /\bfile-findings\b/u.test(unread)) return REASON;
-    if (unread !== undefined && /\bfile-residuals\b/u.test(unread)) return RESIDUAL_REASON;
-    // A program that runs its words as a command (shell-lex carriedText), as `xargs` or `npx`, carrying either command,
-    // or filling in the `pr` subcommand at run time (review-delegate.mjs fillsSubcommand), as the delegate rule reads it.
-    const carried = invocation ? carriedText(invocation) : null;
-    if (carried !== null && /\bfile-residuals\b/u.test(carried)) return RESIDUAL_REASON;
-    if (carried !== null && (/\bfile-findings\b/u.test(carried) || fillsSubcommand(invocation.program, invocation.args.map((token) => token.text)))) return REASON;
-    const words = aidrianArgs(invocation);
-    if (!words?.length) continue;
-    if (words[0].text === 'pr' && (words[1]?.dynamic || words[1]?.text === 'file-findings')) return REASON;
-    if (words[0].text === 'pr' && words[1]?.text === 'file-residuals') return RESIDUAL_REASON;
-  }
-  return null;
+  return filing(command);
 }

@@ -71,7 +71,7 @@ test('a dispatch row keeps names, counts, and a short description, and never the
     { env: { CLAUDE_CODE_AGENT: 'orchestrator' }, now: NOW },
   );
   assert.deepEqual({ ...row, description: row.description.length }, {
-    event: 'dispatch', ts: '2026-10-29T12:00:00.000Z', session_id: 's1', dispatcher: 'orchestrator', agent_id: 'a1', agent_type: 'Explore',
+    event: 'dispatch', ts: '2026-10-29T12:00:00.000Z', session_id: 's1', dispatcher: 'orchestrator', main_thread: true, agent_id: 'a1', agent_type: 'Explore',
     name: 'scout', description: 80, background: false, status: 'completed', duration_ms: 4200, tool_uses: 7,
     // The prompt's hash, never the prompt: a residual judge's brief is matched by it (review/residual-filed.mjs).
     prompt_sha256: '0a4fc3a546c9375bf711b54c3107febb919cf74dfbdd184843b92088dc90979b', brief_mark: null,
@@ -86,7 +86,7 @@ test('a subagent whose call names no agent is general-purpose on a dispatch, blo
   const call = { session_id: 's1', agent_id: 'child-1', tool_name: 'Agent', tool_input: { subagent_type: 'Explore' }, tool_response: {} };
   for (const type of [undefined, null, '']) {
     const input = { ...call, agent_type: type };
-    assert.equal(dispatchRow(input, { env, now: NOW }).dispatcher, 'general-purpose', String(type));
+    assert.deepEqual([dispatchRow(input, { env, now: NOW }).dispatcher, dispatchRow(input, { env, now: NOW }).main_thread], ['general-purpose', false], String(type));
     assert.equal(denyRow(input, 'agent-gates', 'x', { env, now: NOW }).agent_type, 'general-purpose', String(type));
     assert.equal(stopAgent(input).agent_type, 'general-purpose', String(type));
   }

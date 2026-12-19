@@ -11,7 +11,8 @@ Three hooks append the dispatch, stop, and session rows on Claude Code, the last
 (see [`session`](#session-when-a-session-ends)); on OpenCode the bridge's dispatch hook appends a dispatch row too,
 with a null `agent_id` ([its limits](providers/opencode.md#limits)), and no hook there appends a stop or session row.
 The plugin's blocking hooks append a `hook_deny` row,
-the review commands append a `review_extension` row, and `aidrian decisions` appends the decision rows,
+the review commands append a `review_extension` row, `aidrian pr file-residuals --brief` a `judge_brief` row, and
+`aidrian decisions` appends the decision rows,
 only inside a project folder, and only while config.json `telemetry.enabled` is on:
 [config.md](config.md#telemetry) has the switches.
 
@@ -29,12 +30,13 @@ A row holds names, counts, durations, costs, and file paths. It never holds a pr
 | --- | --- |
 | `ts`, `session_id` | When, and in which session. |
 | `dispatcher` | The agent that dispatched: the subagent's type inside a subagent, `general-purpose` for a subagent whose call names no agent, else the session's `--agent`, else `main`. |
+| `main_thread` | `true` when the session's main thread dispatched, `false` for a subagent: whether the hook's payload named no agent id, never the agent's type, which a subagent may share with the session. A row written before the field has none. |
 | `agent_id`, `agent_type`, `name` | The dispatched agent, as the host names it. `agent_type` is `general-purpose` when none was given. |
 | `description` | The task label the dispatcher gave, cut to 80 characters. |
 | `background`, `status` | Whether it runs in the background, and the tool's status, such as `completed` or `async_launched`. |
 | `duration_ms`, `tool_uses` | Wall time and tool calls, as the host reports them. A background dispatch reports neither. |
 | `prompt_sha256` | The sha256 of the prompt the dispatch sent, never the prompt. `null` when the call gave none. A row written before the field has none. |
-| `brief_mark` | The mark on the prompt's first line, `<!-- aidrian-brief: <mark> -->`, as a brief the plugin generates carries one, else `null`. [The residual floor](config.md#the-residual-floor) proves its judge from this row: one dispatch with the head's mark, ever, whose `prompt_sha256` is the brief's. A row written before the field has none. |
+| `brief_mark` | The mark on the prompt's first line, `<!-- aidrian-brief: <mark> -->`, as a brief the plugin generates carries one, else `null`. [The residual floor](config.md#the-residual-floor) proves its judge from this row: the one dispatch with the head's mark after the brief's [`judge_brief`](#judge_brief-when-a-residual-judges-brief-is-issued) row, whose `prompt_sha256` is the brief's and whose `main_thread` is `true`. A row written before the field has none. |
 
 ### `stop`: when a subagent ends
 
@@ -152,6 +154,17 @@ and the workspace or tool input value the tracker write guard refused.
 | `signals` | The signals that raised a red flag: `converging`, `looping`, `drifting`, `bloating`. |
 
 The judge's reason stays in the review record, not the row.
+
+### `judge_brief`: when a residual judge's brief is issued
+
+`aidrian pr file-residuals <PR> --brief` writes one before it prints the brief. [The residual floor](config.md#the-residual-floor)
+counts only the rows after it, by their place in the log, so a log that no longer holds it proves no judge.
+
+| Field | Meaning |
+| --- | --- |
+| `ts`, `session_id` | When, and the session that issued the brief, which must also dispatch the judge and record its verdict. |
+| `brief_mark` | The brief's mark, as on the judge's `dispatch` row: the repository, the pull request, and the head. |
+| `prompt_sha256` | The sha256 of the brief, never the brief. |
 
 ### `decision_made` and `decision_escalated`: when `resolve` answers
 

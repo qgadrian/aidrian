@@ -1,6 +1,6 @@
 // The dispatch log: `dispatch-log.jsonl` in the state folder, one row per subagent dispatch, per subagent stop, per
-// session end, per block by one of the plugin's own hooks, and per answer of `aidrian decisions`, appended unless
-// config.json `telemetry` turns them off;
+// session end, per block by one of the plugin's own hooks, per answer of `aidrian decisions`, and per residual judge's
+// brief issued (review/residual-filed.mjs), appended unless config.json `telemetry` turns them off;
 // `aidrian report` reads it. A row holds names, counts, durations, costs, and file paths; never a prompt, a command, or
 // tool output. docs/dispatch-log.md describes every field. Row keys are snake_case and config.json keys camelCase:
 // each layer keeps its own convention.
@@ -15,7 +15,8 @@ import { appendRow, endedSessions, latestRows as latest, LOCKED, readRows, withL
 import { stateDir } from './project.mjs';
 
 // `config` is the project's config when the caller has it; stateDir reads it otherwise.
-export const logPath = (project, config) => path.join(stateDir(project, { config }), 'dispatch-log.jsonl');
+// `read` gives each git read that finds the folder its options, such as a hook's bounded `timeout`.
+export const logPath = (project, config, read) => path.join(stateDir(project, { config, read }), 'dispatch-log.jsonl');
 // The log's previous part, which rotation keeps beside it.
 const rotatedPath = (file) => file.replace(/\.jsonl$/u, '.1.jsonl');
 
@@ -47,8 +48,9 @@ function rotate(file, maxBytes) {
 }
 
 // Every row of the log, its rotated part first: { file, rotated, rows, skipped }. `rotated` is null when there is none.
-export function readLog(project, config) {
-  const file = logPath(project, config);
+// `read` as logPath's.
+export function readLog(project, config, read) {
+  const file = logPath(project, config, read);
   const rotated = rotatedPath(file);
   const older = readRows(rotated);
   const newer = readRows(file);

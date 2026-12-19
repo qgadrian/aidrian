@@ -8,7 +8,7 @@ import test from 'node:test';
 // writer.
 
 import { fileableAtCap, guardFiled, ROUND_CAP_FILED } from '../plugins/aidrian/lib/review/round-cap-filed.mjs';
-import { guardResidual, RESIDUAL_FILED } from '../plugins/aidrian/lib/review/residual-filed.mjs';
+import { RESIDUAL_FILED } from '../plugins/aidrian/lib/review/residual-filed.mjs';
 import { emptyState, readLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 import { card, HEAD, repo } from './merge-trust-fixture.mjs';
 import { COMMENT, IDS, ISSUE, received, standIn, tableAccepted } from './residual-filed-fixture.mjs';
@@ -105,22 +105,4 @@ test('at the round cap, the cap`s stand-in files the rest once the residual stan
   const alone = readLocalState(r.project, 7);
   alone.substitutes = [ENTRY];
   assert.match(guardFiled({ project: on, state: alone, pr: 7, head: HEAD, named: true, forge, startedAt: at, now: () => at }).route, /the review step accepted a finding that only the Human lets merge/u);
-});
-
-test('the merge guard holds a merge no Human attends to the residual stand-in recorded for a received head', async (t) => {
-  const r = repo(t, team());
-  r.record(received());
-  const on = optIn(r, true);
-  await standIn(t, r, on, passedTrail(r, [card()]));
-  const forge = (comments, issue = ISSUE) => () => ({
-    change: () => ({ number: 7, headRefOid: HEAD, baseRefName: 'main', url: URL }),
-    reviewTrail: () => passedTrail(r, comments),
-    issue: (name, n) => (name === 'acme/notes' && n === 9 ? issue : null),
-  });
-  const held = (make) => {
-    const at = Date.now();
-    return guardResidual({ project: on, state: readLocalState(r.project, 7), pr: 7, head: HEAD, forge: make, startedAt: at, now: () => at });
-  };
-  assert.deepEqual(held(forge([card(), COMMENT])), { allow: true });
-  assert.match(held(forge([card(), COMMENT], { ...ISSUE, state: 'closed' })).why, /no residual stand-in stands for head abcdef1: issue acme\/notes#9 is closed/u);
 });

@@ -31,8 +31,6 @@ const GENERAL = 'general-purpose';
 // one with an `agent_id`, `general-purpose`, as a `stop` row names it (stopAgent); for the main thread's, the session's
 // --agent, else `main`. A subagent's call never takes the session's --agent, which names the main thread alone.
 const callerAgent = (input, env) => text(input.agent_type) ?? (text(input.agent_id) ? GENERAL : text(sessionIdentity(env).agent) ?? 'main');
-// The `dispatcher` a dispatch row names for a call of the session's main thread, under `env`.
-export const mainDispatcher = (env = process.env) => callerAgent({}, env);
 
 // A brief's mark, its first line when that line is `<!-- aidrian-brief: <mark> -->`, or null: a command that writes a
 // brief names it there, so the log can count a brief's dispatches without holding the brief (review/residual-filed.mjs).
@@ -40,8 +38,9 @@ const BRIEF_MARK = /^<!-- aidrian-brief: ([\w .:/#@-]{1,200}) -->(?:\r?\n|$)/u;
 export const briefMark = (prompt) => (typeof prompt === 'string' ? BRIEF_MARK.exec(prompt)?.[1] ?? null : null);
 const sha256 = (text) => createHash('sha256').update(text).digest('hex');
 
-// PostToolUse on the Agent tool. `dispatcher` is the agent that dispatched (callerAgent). `prompt_sha256` is the hash of
-// the prompt the call dispatched, never the prompt, and `brief_mark` its briefMark.
+// PostToolUse on the Agent tool. `dispatcher` is the agent that dispatched (callerAgent), and `main_thread` whether the
+// session's main thread did, by the payload's missing `agent_id` alone: a subagent may be of the main thread's type.
+// `prompt_sha256` is the hash of the prompt the call dispatched, never the prompt, and `brief_mark` its briefMark.
 export function dispatchRow(input, { env = process.env, now = Date.now() } = {}) {
   const toolInput = input.tool_input ?? {};
   const prompt = typeof toolInput.prompt === 'string' ? toolInput.prompt : null;
@@ -51,6 +50,7 @@ export function dispatchRow(input, { env = process.env, now = Date.now() } = {})
     ts: stamp(now),
     session_id: text(input.session_id),
     dispatcher: callerAgent(input, env),
+    main_thread: text(input.agent_id) === null,
     agent_id: text(response.agentId),
     agent_type: text(toolInput.subagent_type) ?? 'general-purpose',
     name: text(toolInput.name),

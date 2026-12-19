@@ -1937,22 +1937,27 @@ shows, such as a waiver's reason, has `<!--` and `-->` escaped, so no text can c
   by, session, at }`: the follow-up issue as `<owner>/<name>#<n>`, the ids of the findings it files, and the id of the
   pull request comment that names the stand-in ([The round cap floor](config.md#the-round-cap-floor)).
   `aidrian pr file-residuals` appends the residuals', `{ kind: "residual-filed", head, follow_up: { issue, url },
-  findings, residuals, record, brief, verdict, verdict_sha256, judge, dispatcher, comment, by, session, at }`:
+  findings, residuals, record, brief, verdict, verdict_sha256, judge, comment, by, session, at }`:
   `residuals` maps each finding id to the sha256 of its text, `record` and `brief` are sha256 hashes of the record's
   part and of the judge's brief, `verdict` is the judge's final report and `verdict_sha256` its hash as the judge's stop
-  row records it, and `judge` and `dispatcher` are the judge's agent id and the thread that dispatched it
-  ([The residual floor](config.md#the-residual-floor)). The posted copy also keeps `follow_up`, `residuals`, `record`,
-  and `brief`.
+  row records it, and `judge` is the judge's agent id ([The residual floor](config.md#the-residual-floor)).
+  On every repository, the posted copy leaves out `verdict`, `verdict_sha256`, `judge`, and `session`. Except on a
+  private repository read from inside the team, it keeps only `kind`, `head`, `flows`, `issue`, `url`, `findings`,
+  `comment`, `follow_up`, `residuals`, `record`, `brief`, and `at`, each in its shape, and leaves out `by`
+  ([The posted copy](#the-posted-copy)). A record without the list has none.
   The review step leaves every entry as its writer recorded it, and a write that read an older copy of the record keeps
-  every entry another write added since.
-- **Residual briefs.** `residualBriefs` lists each judge's brief `aidrian pr file-residuals --brief` issued, `{ head,
-  brief, base, decisions, folder, session, at }`: the brief's sha256, the base commit and the digest of its decision
-  records the judge reads, and the folder they were copied to. A head takes one brief, ever, so its judge's refusal is
-  final even once the dispatch log rotates. It stays on this machine: the posted copy leaves it out. Except on a private repository read from inside the
-  team, the posted copy keeps only `kind`, `head`, `flows`, `issue`, `url`, `findings`, `comment`, and `at`, each in
-  its shape, and leaves out `by` and `session` ([The posted copy](#the-posted-copy)). A record without the list has none.
+  every entry another write added since. A newer posted copy this machine adopts takes back what it left out from this
+  machine's own record.
   The merge guard and `aidrian pr auto-merge` take a round cap entry only for a merge that names its head, at or after
   the outcome, after reading it again on GitHub.
+- **Residual briefs.** `residualBriefs` lists each judge's brief `aidrian pr file-residuals --brief` issued, `{ head,
+  brief, base, decisions, folder, session, at }`: the brief's sha256, the base commit and the digest of its decision
+  records the judge reads, the folder they were copied to, and the session that issued it. A head takes one brief, ever.
+  Every posted copy keeps only `head` and `at` of each, so no other machine issues a second one for the head.
+- **Residual verdicts.** `residualVerdicts` lists what the judge of a head answered, `{ head, judge, report, refused,
+  session, at }`: its agent id, the sha256 of its final report, and, only when it accepted not every residual, why. The
+  second run writes it before it acts on the answer, so a refusal is final for the head whatever the dispatch log later
+  holds, and no other judge's report stands there. It stays on this machine: no posted copy holds it.
 
 ### Merge trust
 
@@ -2311,9 +2316,9 @@ which the review step alone writes, are kept from the comment.
     the stop on its own record so its merge guard keeps refusing the head, and every record command refuses, each
     naming the finding and the machine that wrote the copy's revision. If that machine is gone, the Human deletes the
     review summary comment, and the review restarts from this machine's record, or from round 1 with none. Otherwise
-    the machine restarts from its own record, or an empty one, with two floors from the copy: the round count, as the
-    copy's later rounds by head and time alone, so the round cap counts every round either machine spent, and the id
-    counter, so no id is minted twice. It takes the copy's revision, so its next write is the newer record, and the
+    the machine restarts from its own record, or an empty one, with three floors from the copy: the round count, as the
+    copy's later rounds by head and time alone, so the round cap counts every round either machine spent, the id
+    counter, so no id is minted twice, and the heads a residual judge's brief was issued for, so a head takes one. It takes the copy's revision, so its next write is the newer record, and the
     security mark of each finding of its own the copy marks. Nothing else of the copy is taken: every pass with no
     result of this machine's runs again.
 

@@ -47,7 +47,7 @@ import { sessionIdentity } from '../hosts/index.mjs';
 import { acceptanceProblem, branchPolicies, trailPolicies, wholeTrail } from '../pr-auto-merge.mjs';
 import { appendToRun } from '../project-run.mjs';
 import { mayFollowTeamDefault, trailPaths } from '../project.mjs';
-import { hostOf, mergeHint, pullUrl } from '../remotes.mjs';
+import { hostOf, mergeHint, pullUrl, repoFlag } from '../remotes.mjs';
 import { repoName } from '../review-gate.mjs';
 import { localRefSolo } from '../solo.mjs';
 import { cappedOn, followUp, issueRef, openAtCap, parseDelegate, readCurrent } from './delegation.mjs';
@@ -282,7 +282,7 @@ export async function runFileFindings(args, project, config, deps = {}) {
   // A sign-off the Human owes on the head, which the stand-in never decides: the merge would refuse the filing.
   const owed = standInProblem({ state, head: current, base: view.baseRefName, autonomy, policies, trail, forge, repo, host, pr, prefix, signoffs: deps.signoffs ?? null });
   if (owed) throw new Error(`the open findings cannot be filed in place of the Human: ${owed.problem}`);
-  const cover = residual ? residualStands({ project, config, state, head: current, base: view.baseRefName, autonomy, policies, trail, forge, repo, url: view.url, pr, host, prefix, signoffs: deps.signoffs ?? null, runHost: deps.host, reads: deps.reads ?? null }) : { covered: null };
+  const cover = residual ? residualStands({ project, config, state, head: current, base: view.baseRefName, autonomy, policies, trail, forge, repo, url: view.url, pr, host, prefix, signoffs: deps.signoffs ?? null, runHost: deps.host, reads: deps.reads }) : { covered: null };
   if (cover.problem) throw cannot(`the residuals filed for this head cannot stand in for the Human: ${cover.problem}`);
   const covered = cover.covered ?? null;
   const fileable = fileableAtCap(state, current, { covered });
@@ -351,10 +351,12 @@ export function guardFiled(args) {
   }
 }
 
+// The command that records the stand-in, `flag` its ` --repo` (remotes.mjs repoFlag) or ''.
+export const fileCommand = ({ pr, head, flag = '' }) => `aidrian pr file-findings ${pr} --issue <issue> --head ${head}${flag}`;
 // The route to record the stand-in, a new one when `again`.
-const fileRoute = ({ pr, head, ids, again = false }) => ` Under full autonomy (docs/config.md#full-autonomy), no answer of the Human is needed: file what the review left open as one ${again ? 'new ' : ''}open follow-up issue that names pull request #${pr} and every open finding's id (${ids.join(', ')}), run \`aidrian pr file-findings ${pr} --issue <issue> --head ${head}\` as its own command, and merge naming that head; it refuses, and records nothing, where full autonomy is off.`;
-// The phrase a refusal carries while the review bot's pass of the head is pending: the autopilot and pr-review-loop
-// skills match it to wait for the bot (`aidrian pr await-review`) and ask again, never to park the cap meanwhile.
+const fileRoute = ({ pr, head, ids, flag = '', again = false }) => ` Under full autonomy (docs/config.md#full-autonomy), no answer of the Human is needed: file what the review left open as one ${again ? 'new ' : ''}open follow-up issue that names pull request #${pr} and every open finding's id (${ids.join(', ')}), run \`${fileCommand({ pr, head, flag })}\` as its own command, and merge naming that head; it refuses, and records nothing, where full autonomy is off.`;
+// The phrase a refusal carries while the review bot's pass of the head is pending. The skills read the gate's `route`
+// (pr-auto-merge.mjs), never this text, to wait for the bot and ask again.
 export const BOT_WAIT = 'wait for the review bot\'s pass of head';
 // The route while the review bot's pass of the head is pending: no filing stands without that pass, so the session waits
 // for it. A bot that is unset, or whose review of the head did not pass, gets no route: no wait brings that pass.
@@ -362,7 +364,19 @@ export const waits = (blocked) => blocked?.bot?.kind === 'pending';
 export const waitRoute = ({ head, why }) => ` Under full autonomy (docs/config.md#full-autonomy), the open findings may be filed in place of the Human's answer only once the review bot passed this head, and ${why}: ${BOT_WAIT} ${short(head)}, then ask again.`;
 // The route a cap the stand-in may file gets from standInProblem's answer `blocked`, or none. `held`, an acceptance on
 // record the body no longer holds (acceptanceProblem), names none: the writer refuses that filing, and the merge too.
-const routeOf = ({ blocked, held = null, pr, head, ids }) => (held ? '' : blocked ? (waits(blocked) ? waitRoute({ head, why: blocked.bot.why }) : '') : fileRoute({ pr, head, ids }));
+const routeOf = ({ blocked, held = null, pr, head, ids, flag }) => (held ? '' : blocked ? (waits(blocked) ? waitRoute({ head, why: blocked.bot.why }) : '') : fileRoute({ pr, head, ids, flag: flag() }));
+
+// The local half of solo (full-autonomy.mjs resolveFullAutonomy's `localSolo`) for a hook, each git read within `limit`
+// (in-force.mjs boundedReads): null while this machine sets autonomy.full itself, so nothing is read, and false when a
+// read fails or runs out of time.
+export function boundedSolo(project, limit) {
+  if (project.localFullAutonomy !== 'unset') return null;
+  try {
+    return localRefSolo(project, limit) && mayFollowTeamDefault(project, limit());
+  } catch {
+    return false;
+  }
+}
 
 // The forge's reads of the merge for the stand-in, after the one start check: { reads, seen, base, host, home, prefix,
 // trail, policies }, { wrong } when gh found another pull request than the merge names or the trail reads another base,
@@ -405,7 +419,8 @@ function readFiled({ project, state, pr, head, named = false, repo = null, view 
   const entry = filedFor(state, head);
   const deadline = startedAt + WAIVER_DEADLINE_MS;
   const merge = { project, pr, repo, view, forge, startedAt, now, memo, destination, shared, deadline };
-  const coverOf = (read, autonomy) => (residual ? residualStands({ project, state, head, base: read.base, autonomy, policies: read.policies, trail: read.trail, forge: read.reads, repo: read.home, url: read.seen.url, pr, host: read.host, prefix: read.prefix }) : { covered: null });
+  const limit = boundedReads(deadline, now);
+  const coverOf = (read, autonomy) => (residual ? residualStands({ project, state, head, base: read.base, autonomy, policies: read.policies, trail: read.trail, forge: read.reads, repo: read.home, url: read.seen.url, pr, host: read.host, prefix: read.prefix, limit }) : { covered: null });
   // Named only where this machine turned full autonomy on itself, so a denial elsewhere reads as before, and only once
   // what the writer checks before filing holds: a filing the merge would refuse is never routed to.
   if (!entry) {
@@ -418,20 +433,14 @@ function readFiled({ project, state, pr, head, named = false, repo = null, view 
     if (!cap.ok) return none;
     const blocked = standInProblem({ state, head, base: read.base, autonomy, policies: read.policies, trail: read.trail, forge: read.reads, repo: read.home, host: read.host, pr, prefix: read.prefix });
     const held = !blocked || waits(blocked) ? acceptanceProblem(state, head, trailAccepts(read.trail, read.policies), covered) : null;
-    return { allow: false, route: routeOf({ blocked, held, pr, head, ids: cap.ids }) };
+    return { allow: false, route: routeOf({ blocked, held, pr, head, ids: cap.ids, flag: () => repoFlag(project, read.home, limit()) }) };
   }
   const cannot = (why) => ({ allow: false, route: ` The follow-up issue recorded for this head cannot stand in for the Human at the round cap: ${why}.` });
   if (!fileable.ok) return cannot(fileable.why);
   if (!named) return cannot(`it stands only for a merge that names its head: merge with \`${mergeHint({ pr, head })}\``);
   if (unattended && !destination) return cannot(`it stands only for a merge that names its host and repository in its own words: merge with \`${mergeHint({ pr, head })}\``);
-  let localSolo = null;
-  if (local === 'unset') {
-    const git = boundedReads(deadline, now);
-    try {
-      localSolo = localRefSolo(project, git) && mayFollowTeamDefault(project, git());
-    } catch {
-      localSolo = false;
-    }
+  const localSolo = boundedSolo(project, limit);
+  if (localSolo !== null) {
     if (shared) shared.localSolo = localSolo;
     if (!localSolo) return cannot(`full autonomy is off on this machine (autonomy.full in ${project.paths.local} is unset, and the project does not run solo here)`);
   }
@@ -446,7 +455,7 @@ function readFiled({ project, state, pr, head, named = false, repo = null, view 
   if (stands.problem) {
     const denied = cannot(stands.problem);
     // `refile` comes only once standInProblem held, so a new filing may stand.
-    return stands.refile && local === 'on' ? { ...denied, route: `${denied.route}${fileRoute({ pr, head, ids: fileable.ids, again: true })}` } : denied;
+    return stands.refile && local === 'on' ? { ...denied, route: `${denied.route}${fileRoute({ pr, head, ids: fileable.ids, flag: repoFlag(project, home, limit()), again: true })}` } : denied;
   }
   if (!memo || memo.run === undefined) return { allow: true, route: '' };
   const late = () => now() > deadline;

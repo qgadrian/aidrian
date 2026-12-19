@@ -1,19 +1,22 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 
 // Full autonomy's stand-in at the round cap (lib/review/round-cap-filed.mjs): what its routes name. A filing the merge
 // would refuse is never recorded nor named, as when a residual line of the body that accepted a finding is gone, and the
-// wait for the review bot's pass is one stable phrase the skills that read the gate act on.
+// skills take the wait for the review bot's pass from the gate's `route`, never from a line's words.
 // round-cap-filed-holds.test.mjs tests what keeps a recorded filing from standing.
 
 import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
-import { BOT_WAIT, runFileFindings, waitRoute } from '../plugins/aidrian/lib/review/round-cap-filed.mjs';
-import { readLocalState } from '../plugins/aidrian/lib/review/state.mjs';
+import { logPath } from '../plugins/aidrian/lib/dispatch-log.mjs';
+import { projectAt } from '../plugins/aidrian/lib/project.mjs';
+import { BOT_WAIT, guardFiled, runFileFindings, waitRoute } from '../plugins/aidrian/lib/review/round-cap-filed.mjs';
+import { emptyState, readLocalState } from '../plugins/aidrian/lib/review/state.mjs';
+import { check as mergeCheck } from '../plugins/aidrian/lib/rules/github/merge-review.mjs';
 import { card, CHECKS, HEAD, repo, TEAM, trailOf } from './merge-trust-fixture.mjs';
-import { attendedGate as gate, BOT, capped, COMMENT, ENTRY, guard, guardForge, ISSUE, NAMED, OPEN, optIn, ROUTE, team, URL } from './round-cap-filed-fixture.mjs';
+import { attendedGate as gate, BOT, capped, COMMENT, ENTRY, guard, guardForge, ISSUE, NAMED, OPEN, optIn, passedTrail, ROUTE, team, URL } from './round-cap-filed-fixture.mjs';
 
 // A low fix_now finding a residual line of the body accepted, and a body that names it, or one that no longer does.
 const ACCEPTED = { id: 'R1-5', title: 'Export button label is not translated', file: 'src/b.js', line: 3, severity: 'low', likelihood: 'routine', affects: 'operators', cost: 'bounded', disposition: 'fix_now', state: 'accepted', accepted_by: 'residual', pass: 'agent:ux' };
@@ -56,40 +59,39 @@ test('a body acceptance the body no longer holds keeps the writer from filing, a
   assert.ok((guard(r, NAMED, guardForge(trailOf(r.text, { body: NAMING }))) ?? '').includes(ROUTE));
 });
 
-test('the wait for the review bot is one stable phrase, which the autopilot and review loop skills handle before the judge`s waiver', () => {
+test('the autopilot and review loop skills take the next step from the gate`s route field, never its words, and the wait before the judge`s waiver', () => {
   assert.ok(waitRoute({ head: HEAD, why: 'the bot has not passed it' }).includes(`${BOT_WAIT} abcdef1`));
   const flat = (file) => readFileSync(path.join(import.meta.dirname, '../plugins/aidrian/skills', file), 'utf8').replace(/\s+/gu, ' ');
   const phases = flat('autopilot/references/phases.md');
   const cap = phases.slice(phases.indexOf('**The cap**'));
-  const wait = cap.indexOf(BOT_WAIT);
+  const wait = cap.indexOf('On `await-bot`');
   assert.ok(wait !== -1, 'autopilot names the wait');
   assert.ok(wait < cap.indexOf('a judge\'s waiver'), 'autopilot handles the wait before the judge\'s waiver');
-  assert.match(cap, /`aidrian pr await-review <n>`, then run `aidrian pr auto-merge <n> --check` again/u);
+  assert.match(cap, /take the next step from its `route` alone, never from the words of `why`/u);
+  assert.match(cap, /run `route\.command`, then run `aidrian pr auto-merge <n> --check --json` again/u);
   assert.match(cap, /never park the merge, or take the judge's waiver, while the bot's pass is pending/u);
   const plan = flat('pr-review-loop/references/review-plan.md');
   const filing = plan.slice(plan.indexOf('## At the cap: full autonomy files the findings'));
-  assert.ok(filing.includes(BOT_WAIT), 'the review loop names the wait');
-  assert.match(filing, /`aidrian pr await-review <n>`, then ask the gate again/u);
+  assert.match(filing, /On `await-bot`, file nothing yet, and neither park the merge nor take a judge's waiver: run `route\.command`/u);
+  // No skill matches the sentence a refusal carries: branch text in it could match too.
+  for (const [name, text] of [['autopilot', phases], ['review loop', plan], ['pr-auto-merge', flat('pr-auto-merge/SKILL.md')]]) assert.ok(!text.includes(BOT_WAIT), name);
   // The review loop's own cap dispatcher, the `round_limit` stop, sends the wait to that section before any judge's waiver.
   const stop = plan.slice(plan.indexOf('- `round_limit`:'), plan.indexOf('## Out of quota'));
-  const routed = stop.indexOf(BOT_WAIT);
-  assert.ok(routed !== -1, 'the round_limit dispatcher matches the wait');
-  assert.ok(stop.slice(routed).startsWith(`${BOT_WAIT}\`, read § At the cap: full autonomy files the findings first`), 'it sends the wait to the filing section');
+  const routed = stop.indexOf('on `file-findings` or `await-bot`, read § At the cap: full autonomy files the findings first');
+  assert.ok(routed !== -1, 'the round_limit dispatcher sends the filing and the wait to the filing section');
+  assert.match(stop, /take the next step from its `route` alone, never from the words of `why`/u);
   assert.ok(routed < stop.indexOf('read § At the cap: a judge\'s waiver'), 'the review loop handles the wait before the judge\'s waiver');
   assert.ok(routed < stop.indexOf('a judge\'s waiver'), 'no judge\'s waiver is named before the wait');
   // A loop run directly, not under autopilot, consults the gate at round_limit before it asks the Human the cap
   // question, so full autonomy files the findings there too.
-  const check = stop.indexOf('run `aidrian pr auto-merge <n> --check`');
+  const check = stop.indexOf('run `aidrian pr auto-merge <n> --check --json`');
   const ask = stop.indexOf('ask the Human that question');
   assert.ok(check !== -1, 'the round_limit dispatcher runs the gate');
   assert.ok(ask !== -1, 'the round_limit dispatcher still asks the cap question');
   const sentence = stop.slice(stop.lastIndexOf('. ', check) + 2, stop.indexOf('. ', check));
   assert.doesNotMatch(sentence, /autopilot/u, `every loop runs the gate, not only one under autopilot: ${sentence}`);
   assert.ok(check < ask, 'the gate runs before the cap question');
-  const files = stop.indexOf('`aidrian pr file-findings`');
-  assert.ok(files !== -1, 'the round_limit dispatcher matches the filing route');
-  assert.ok(files < ask, 'the filing route is matched before the cap question');
-  assert.ok(routed < ask, 'the wait is matched before the cap question');
+  assert.ok(routed < ask, 'the filing and the wait come before the cap question');
 });
 
 test('a filing recorded ends every review loop as a sign-off does: through the ready step and pr-auto-merge, never a plain merge', () => {
@@ -152,4 +154,35 @@ test('only a pending review bot pass names the wait: a bot unset, or one whose r
       assert.equal(line.includes(`${BOT_WAIT} abcdef1`), waits, `${name}, ${where}: ${line}`);
     }
   }
+});
+
+test('a stale filing names the route to a new one in the gate and the merge guard, and leaves the judge`s waiver its start window', (t) => {
+  const r = repo(t, team({ github: { ...CHECKS, autoMerge: TEAM, reviewer: BOT, unattendedWaiver: { allow: true } } }));
+  // Full autonomy and the unattended waiver both on on this machine.
+  writeFileSync(path.join(r.dir, '.aidrian.local.json'), JSON.stringify({ github: { autoMerge: 'on', unattendedWaiver: { enabled: true } }, autonomy: { full: { enabled: true } } }));
+  const on = projectAt(r.dir);
+  const route = `run \`aidrian pr file-findings 7 --issue <issue> --head ${HEAD}\` as its own command`;
+  const stale = { ...guardForge(passedTrail(r)), issue: (name, n) => (name === 'acme/notes' && n === 9 ? { ...ISSUE, state: 'closed' } : null) };
+  // The gate names it too: the refusals of round-cap-filed-merge.test.mjs's first test.
+  const state = emptyState(7, 'acme/notes');
+  capped(OPEN, { entry: ENTRY })(state);
+  const filed = guardFiled({ project: on, state, pr: 7, head: HEAD, named: true, forge: () => stale, startedAt: 0, now: () => 0 });
+  assert.ok(filed.route.includes(`one new open follow-up issue that names pull request #7 and every open finding's id (R2-1, R2-2), ${route}`), filed.route);
+  // The judge's waiver after a stale filing: every forge read takes 700 ms, so the filing's view, trail, and issue end
+  // past the 1.5 s start window; the waiver keeps the start the filing passed, and takes its view and trail.
+  const log = logPath(on, loadConfig(on).config);
+  mkdirSync(path.dirname(log), { recursive: true });
+  writeFileSync(log, `${JSON.stringify({ event: 'dispatch', ts: '2026-11-18T09:10:00.000Z', session_id: 'sess-judge', dispatcher: 'main', agent_id: 'judge-1', agent_type: 'aidrian:code-reviewer' })}\n`);
+  r.record((each) => {
+    capped(OPEN, { entry: ENTRY })(each);
+    // The findings of this machine's own reviewers, as a verdict waives only theirs.
+    each.planNote = { passes: { 'agent:code-reviewer': { stage: 'local' } } };
+    each.waivers = [{ head: HEAD, kind: 'round_cap', verdict: 'waive', reason: 'every open finding is a nit', judge: 'code-reviewer', judge_id: 'judge-1', session: 'sess-judge', at: '2026-11-18T09:15:00.000Z' }];
+  });
+  const clock = { now: 0 };
+  const calls = [];
+  const forge = Object.fromEntries(Object.entries(stale).map(([name, fn]) => [name, (...args) => (calls.push(name), clock.now += 700, fn(...args))]));
+  const reason = mergeCheck(NAMED, { cwd: r.dir, env: {}, input: {}, viewPr: () => null, waiverForge: () => forge, startedAt: 0, now: () => clock.now });
+  assert.equal(reason, null, 'the judge`s verdict stands');
+  assert.deepEqual(calls, ['change', 'reviewTrail', 'issue'], 'the waiver reads no view or trail of its own');
 });

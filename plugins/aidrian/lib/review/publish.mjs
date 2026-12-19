@@ -404,7 +404,8 @@ function namesBy(state, names) {
 // anything else withholds them on a reading that is not private (R5).
 // What stays on this machine on every repository never posts: an index entry's recording reviewer, the title of an
 // entry closed as fixed or not reported again, and the ids a dispatch note listed (Q2-A3).
-export function postedCopy(state, post = {}) {
+export function postedCopy(record, post = {}) {
+  const state = withoutEvidence(record);
   const checker = post.checker ?? plainChecker();
   const counter = { n: 0 };
   if (isPrivate(post.reading)) return { copy: privateCopy(withoutLocal(state), checker, counter), withheld: counter.n };
@@ -428,7 +429,7 @@ const FIXED_KEYS = new Set([
   'disposition', 'accepted_by', 'settled_severity', 'settled_by', 'ended', 'residual', 'ruled_id', 'aliases', 'mint',
   'already_ruled', 'round', 'pass', 'requested_head', 'index', 'closed_in', 'seen', 'placed', 'current', 'to',
   'thread', 'reviewId', 'commentId', 'fallbackId', 'replyId', 'replied', 'resolved', 'earlier', 'textless', 'resolvedByEngine',
-  'delegations', 'issue', 'answers', 'covered', 'recording', 'substitutes', 'comment', 'follow_up', 'residuals', 'record', 'brief',
+  'delegations', 'issue', 'answers', 'covered', 'recording', 'substitutes', 'comment', 'follow_up', 'residuals', 'record', 'brief', 'residualBriefs',
 ]);
 // The keys of a finding's thread that name a comment, as the delete's `textless` mark lists them.
 const THREAD_COMMENT_KEYS = new Set(['replyId', 'commentId', 'fallbackId']);
@@ -455,6 +456,20 @@ function withoutLocal(state) {
   }
   return view;
 }
+
+// The record less what full autonomy's residual stand-in rests on (residual-filed.mjs), which is this machine's alone on
+// every repository: the judge's answers, its brief, and its verdict's text and hash, agent id, and session. A copy keeps
+// only that a brief was issued for a head, and when, so no other machine issues a second one. A newer copy read back here
+// takes the rest from this machine's record (record-merge.mjs keepStandIns).
+function withoutEvidence(state) {
+  const { substitutes, residualBriefs } = state;
+  const view = { ...state };
+  delete view.residualVerdicts;
+  if (Array.isArray(residualBriefs)) view.residualBriefs = residualBriefs.filter(isObject).map(({ head, at }) => ({ head, at }));
+  if (Array.isArray(substitutes)) view.substitutes = substitutes.map((entry) => (isObject(entry) ? Object.fromEntries(Object.entries(entry).filter(([key]) => !EVIDENCE_KEYS.has(key))) : entry));
+  return view;
+}
+const EVIDENCE_KEYS = new Set(['verdict', 'verdict_sha256', 'judge', 'session']);
 const keyAllowed = (key, checker) => FIXED_KEYS.has(key) || checker.allows(key);
 
 // The whole record, less every string and every data-bearing key the full checks withhold (G2), each counted.
@@ -813,11 +828,12 @@ function allowlisted(state, post, counter) {
       kind: check((value) => typeof value === 'string' && SUBSTITUTE_KIND.test(value)), head: sha, flows: list(check((value) => typeof value === 'string' && FLOW_ID.test(value))),
       issue: check((value) => typeof value === 'string' && ISSUE_REF.test(value)), url: check((value) => typeof value === 'string' && URL.test(value)), findings: list(check(isFindingId)), comment: int, at: date,
       // The residual stand-in's (residual-filed.mjs): its follow-up issue, each residual's text hash, and the hashes of
-      // the record and the judge's brief. Its verdict, its hash, the judge, and its dispatcher stay here.
+      // the record and the judge's brief.
       follow_up: (value) => object(value, { issue: check((each) => typeof each === 'string' && ISSUE_REF.test(each)), url: check((each) => typeof each === 'string' && URL.test(each)) }),
       residuals: keyed(check((value) => typeof value === 'string' && SHA256.test(value)), isFindingId),
       record: check((value) => typeof value === 'string' && SHA256.test(value)), brief: check((value) => typeof value === 'string' && SHA256.test(value)),
     })),
+    residualBriefs: list((entry) => object(entry, { head: sha, at: date })),
     disputes: (value) => object(value, { head: sha, items: list(pairEntry({ carried_from: sha, ...unposted })) }),
     invariants: (value) => object(value, { head: sha, items: list(pairEntry({ state: word() })) }),
     captured: keyed(list(capture), (key) => SHA.test(key)),

@@ -101,7 +101,7 @@ test('a judge\'s stop on a fix no round reviewed grants the closing round; with 
   const off = await r.step();
   assert.deepEqual([off.status, off.round, off.max_rounds, off.unreviewed_head, r.reads], ['round_limit', 1, 1, true, []]);
   assert.match(off.raise, /--max-rounds 2 /u);
-  assert.equal(r.entries()[0].status, 'lapsed');
+  assert.equal(r.entries()[0].status, 'stopped');
   assert.match(summaryOf(r), /- fix head `[0-9a-f]{7}`, pushed after round 1 on `[0-9a-f]{7}`, is reviewed by no pass/u, 'the grant that stopped counting hides no unreviewed head');
 
   // The switch itself: read from the forge once, when first asked, and only where the base branch allows it.
@@ -131,7 +131,20 @@ test('the closing round: one for the plan and one a review bot, counted beside t
   assert.equal(cap(state, C, { policy: { mode: 'off', max: 2 }, closing: forbidden }).extension.status, 'off');
   assert.equal(cap(state, C).status, 'granted');
   assert.equal(cap(state, C).status, 'granted', 'asked again before its round opens, it stands');
-  for (const on of [false, true]) assert.equal(cap(state, C, { closing: () => on }).extension.status, on ? 'granted' : 'lapsed', 'it lapses with the switch, and comes back with it');
+  // Off before its round opens, the grant is a stop. With the switch back, a later push gets it on the new head, in the
+  // same check or in a later round's, and still only once.
+  const stopped = () => {
+    const made = emptyState(7, 'o/r');
+    cap(made, C);
+    assert.equal(cap(made, C, { closing: () => false }).extension.status, 'stopped');
+    return made;
+  };
+  for (const more of [{}, { round: 3, lastReviewed: () => C }]) {
+    const made = stopped();
+    assert.equal(cap(made, D, more).status, 'granted');
+    assert.equal(made.extensions.at(-1).head, D);
+    assert.equal(grantedRounds(made, 'plan', policy, null, () => true), 1);
+  }
   assert.deepEqual([true, false].map((on) => grantedRounds(state, 'plan', policy, null, () => on)), [1, 0]);
   assert.equal(grantedRounds(state, 'plan', { mode: 'ask', max: 0 }, null, () => true), 1);
   assert.equal(grantedRounds(state, 'plan', { mode: 'off', max: 2 }, null, forbidden), 0);
@@ -140,7 +153,8 @@ test('the closing round: one for the plan and one a review bot, counted beside t
   assert.match(next.raise, /--max-rounds 3 /u, 'the raise takes the closing round off');
   for (const reviewer of ['one[bot]', 'two[bot]']) {
     assert.equal(cap(state, C, { source: 'bot', reviewer }).status, 'granted', reviewer);
-    assert.equal(cap(state, C, { source: 'bot', reviewer, closing: () => false }).extension.status, 'lapsed', reviewer);
+    assert.equal(cap(state, C, { source: 'bot', reviewer, closing: () => false }).extension.status, 'stopped', reviewer);
+    assert.equal(cap(state, C, { source: 'bot', reviewer }).status, 'granted', reviewer);
     assert.equal(cap(state, D, { source: 'bot', reviewer, round: 3, lastReviewed: () => C }).status, 'round_limit', reviewer);
   }
 });

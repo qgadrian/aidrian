@@ -1138,7 +1138,7 @@ function outsideLines(copy, head, open) {
 
 const EXTRA_HEADING = '**Extra rounds:**';
 // The decisions after which the cap stands.
-const STOPS = new Set(['stopped', 'denied', 'lapsed']);
+const STOPS = new Set(['stopped', 'denied']);
 
 // Who decided a check, in words, where its `by` is not already one.
 const BY_WORDS = { mechanical: 'signals', catch_up: 'catch-up with the base branch', unattended: 'unattended rule', closing: 'closing-round rule' };

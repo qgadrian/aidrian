@@ -1617,7 +1617,7 @@ round of the whole plan on that head: it skips no pass, flow, or check, and what
 - A push before the round opens moves the grant to the new head, still one round, with no signal read again.
 - A head a round reviewed, and one that only [caught up with the base](#rounds) in `aidrian pr review`, are no such fix: nothing changes there.
 - It counts only while full autonomy is on: turned off later, or not readable, the cap is the one without it.
-  A grant whose round had not opened is then `lapsed`, with the fix head named as reviewed by no pass, until the switch is back.
+  A grant whose round had not opened is then `stopped`, with the fix head named as reviewed by no pass, and a cap after the switch is back grants one again.
 
 The entry is `granted` with `by: "closing"`, listed as `granted by the closing-round rule`. The switch is read from GitHub
 only when the cap asks it, and only when the base branch, as this checkout has it, allows full autonomy.

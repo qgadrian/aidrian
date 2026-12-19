@@ -2937,6 +2937,9 @@ for a failed call too and sends no exit status, is judged by its counts alone: p
 fail count of 0, failed with a fail count above 0, and `unjudged` when it printed no count. A counts-only verdict reads
 the runner's summary, not the command's exit, so a script that runs the tests and then fails a later step reads as
 passed there: an accepted limit until a host sends an exit status.
+OpenCode reports the completed command's exit code. A zero exit supports a pass under the same separator
+rules as Claude Code. A nonzero exit leaves passing counts `unjudged` because another step could have
+failed. The record retains the counts, and reported test failures still count as failures.
 The counts come from one family of summary lines, summed over every line of it and never added to another family's,
 since a script or a monorepo tool prints one summary a runner: the first of node's runner summary (`ℹ pass 12`,
 `# fail 0`); `Tests` lines, as vitest and jest print them, also behind a task prefix such as turbo's `web:test: `;

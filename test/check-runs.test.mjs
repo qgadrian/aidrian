@@ -347,6 +347,9 @@ test('a run in an unknown folder supports no claim held to a tree, whose refusal
   assert.match(claimProblem([claim], [{ ...placed, command: 'npm test' }], { where: 'the body' }), /holds no finished run of it/u);
 
   const facts = (runs) => claimFacts(claim, runs, { tree: 't9', commitOf: (tree) => (tree === 'tree of /x' ? 'abc' : null), named: () => 'named' });
+  const nonzero = facts([{ ...placed, status: 'unjudged', pass: 7, fail: 0 }]);
+  assert.match(nonzero, /unjudged, 7 pass, 0 fail; .*command exited nonzero despite passing counts/u);
+  assert.doesNotMatch(nonzero, /no count|exit status is unknown|Cite one finished run/u);
   assert.equal(facts([unknown]), 'the nearest recorded run is of `node --test`: passed, 12 pass, 0 fail; its folder could not be told from its command. Run it again with a literal absolute path, `env -C <path> ...`.');
   assert.match(facts([placed, unknown]), /at commit abc\. Cite one finished run/u, 'a pass in a known folder is the one to cite');
   assert.match(facts([{ ...unknown, status: 'failed', pass: 11, fail: 1 }]), /its folder could not be told from its command\. Report that outcome, or get a passing run\.$/u);

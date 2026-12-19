@@ -608,7 +608,8 @@ test('a Tests run deny states the nearest recorded run, and a claim written from
     [[run({ pass: 0 })], `passed, 0 pass, 0 fail; at commit ${head}; it recorded zero passes, which supports no pass.`],
     [[run({ status: 'failed', pass: 0 })], `failed, 0 pass, 0 fail; at commit ${head}; it recorded zero passes, which supports no pass.`],
     [[run({ status: 'failed', pass: 11, fail: 1 })], `failed, 11 pass, 1 fail; at commit ${head}.`],
-    [[run({ status: 'unjudged', pass: null, fail: null })], `unjudged, no counts; at commit ${head}; its output showed no count and its exit status is unknown.`],
+    [[run({ status: 'unjudged', pass: null, fail: null })], `unjudged, no counts; at commit ${head}; no counts or confirmed successful exit establish a pass.`],
+    [[run({ status: 'unjudged', pass: 7, fail: 0 })], `unjudged, 7 pass, 0 fail; at commit ${head}; the command exited nonzero despite passing counts.`],
   ]) {
     const reason = judge('- `npm test`: 12 pass', runs);
     assert.match(reason, /^Blocked: the `## Tests run` section says `npm test` passed, but no run of it/u, 'the first sentence the dispatch log keys on stays');

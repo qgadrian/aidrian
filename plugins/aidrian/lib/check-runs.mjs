@@ -11,11 +11,10 @@
 // null when git cannot say; and `status` `passed`, `failed`, or `unjudged`. A run whose folder the command does not tell,
 // as `env -C "$W"` or a `cd` after `;`, has `folder: 'unknown'` too, which no other row has: its trees are null, never
 // those of the session's own checkout, so it supports no claim held to a tree (unplaced).
-// On a host whose PostToolUse comes only for a call that exited 0, as Claude Code's, a run whose status is the line's
-// own (only `&&` before and after it) passed unless its counts show a failure.
-// Any other run, and every run on a host that sends the hook failed calls too, as Codex, is judged by its counts alone:
-// passed with a pass count above 0 and a fail count of 0, failed with a fail count above 0,
-// and `unjudged` when it printed no count, since its exit status is unknown. A call whose output the host kept in a file,
+// A known zero exit covers a run with only `&&` separators unless its counts show a failure.
+// Otherwise the counts decide: positive passes and zero failures support a pass, failures show a failure,
+// and missing counts leave the run unjudged. A known nonzero exit also leaves passing counts unjudged:
+// another step on the line could have failed. A call whose output the host kept in a file,
 // as Claude Code does with one too long for the payload, is read from the tail of that file (outputText).
 
 import { createHash } from 'node:crypto';
@@ -749,8 +748,10 @@ export function claimFacts({ key }, runs, { tree, commitOf = () => null, named =
     `the nearest recorded run is of \`${nearest.command}\`: ${nearest.status}, ${counts}`,
     commit ? `at commit ${commit}` : unfound,
     ...(nearest.pass === 0 ? ['it recorded zero passes, which supports no pass'] : []),
-    ...(nearest.status === 'unjudged' ? ['its output showed no count and its exit status is unknown'] : []),
   ];
+  if (nearest.status === 'unjudged') {
+    facts.push(held ? 'the command exited nonzero despite passing counts' : 'no counts or confirmed successful exit establish a pass');
+  }
   const uncited = unplaced(nearest) ? RUN_PLACED : NO_COMMIT;
   const cite = uncounted(nearest) ? CITE_UNCOUNTED : CITE;
   const citable = commit ? cite : uncited;

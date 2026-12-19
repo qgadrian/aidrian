@@ -6,7 +6,8 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { command, handoffCall, installLauncher, observeHook, postVerdict, verifyDelivery, verifyInstall } from '../scripts/opencode-install-proof.mjs';
+import { candidateRegistry, command, handoffCall, installLauncher, observeHook, postVerdict,
+  verifyCandidate, verifyDelivery, verifyInstall } from '../scripts/opencode-install-proof.mjs';
 
 const skills = ['skills/session-handoff/SKILL.md', 'skills/session-handoff/references/brief-template.md',
   'skills/session-handoff/references/brief-reread.md', 'skills/session-continue/SKILL.md'];
@@ -96,20 +97,66 @@ test('the launcher PID is the running hook that the bridge kills on timeout', { 
   assert.equal(readFileSync(path.join(dir, 'verdict'), 'utf8'), 'verified\n');
 });
 
-test('Git install requires successful production runs from one unmodified cached package', t => {
+function packagePair(t, scripts, extra = []) {
   const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'installed-')));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const source = path.join(dir, 'source/plugins/aidrian');
   const installed = path.join(dir, 'cache/opencode/npm/git-source-abc123/123/node_modules/aidrian');
-  const scripts = ['hook-session-start.mjs', 'hook-bash-post.mjs'];
   const files = scripts.map(name => `scripts/${name}`);
   for (const root of [source, installed]) {
-    for (const name of ['package.json', 'opencode/server.mjs', 'opencode/bridge.mjs', 'opencode/routes.generated.json', ...files, ...skills]) {
+    for (const name of ['package.json', 'opencode/server.mjs', 'opencode/bridge.mjs', 'opencode/routes.generated.json', ...files, ...skills, ...extra]) {
       mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
       writeFileSync(path.join(root, name), name);
     }
   }
   const paths = files.map(name => path.join(installed, name));
+  return { dir, source, installed, paths, files };
+}
+
+test('only the empty registry accepts the single fixture-backed Bash candidate', () => {
+  const load = name => readFileSync(new URL(`../plugins/aidrian/opencode/${name}`, import.meta.url), 'utf8');
+  const text = load('routes.mjs');
+  const routes = JSON.parse(load('routes.generated.json'));
+  const modified = candidateRegistry(text, routes);
+  const guard = '[{"event":"PreToolUse","script":"hook-bash.mjs","fixture":"bash"}]';
+  assert.ok(modified.includes(guard));
+  assert.equal(modified.replace(guard, '[]'), text);
+  assert.throws(() => candidateRegistry(modified, routes));
+  assert.throws(() => candidateRegistry(text + text, routes));
+  assert.throws(() => candidateRegistry(text, []));
+});
+
+test('candidate requires both effects, model delivery and ordered installed hook runs', t => {
+  const bash = 'hook-bash.mjs';
+  const scripts = ['hook-session-start.mjs', bash, bash, 'hook-bash-post.mjs'];
+  const { dir, installed, paths } = packagePair(t, scripts, ['opencode/routes.mjs', 'lib/rules/main-checkout.mjs']);
+  mkdirSync(path.join(dir, 'project'));
+  const tracked = path.join(dir, 'project/tracked.txt');
+  const control = path.join(dir, 'project/control.txt');
+  writeFileSync(tracked, 'original');
+  writeFileSync(control, 'changed');
+  const replies = [JSON.stringify({ error: { message: "Blocked: writes 'tracked.txt', a tracked file in the main checkout" } }), 'control-ok'];
+  const trace = [{ step: 'setup', status: 4 }, ...scripts.map((script, i) => ({ step: 'run', script, status: i === 1 ? 2 : 0 }))];
+  trace.splice(3, 0, { step: 'refuse', status: 'hook' });
+  const check = (results = replies, steps = trace, entries = paths) => verifyCandidate(dir, entries, steps, results);
+  check();
+  assert.throws(() => check(['{}', replies[1]]));
+  assert.throws(() => check([replies[0], 'other']));
+  assert.throws(() => check(replies, trace.toSpliced(3, 1)));
+  assert.throws(() => check(replies, trace, paths.with(1, '/other/hook-bash.mjs')));
+  writeFileSync(tracked, 'changed');
+  assert.throws(() => check());
+  writeFileSync(tracked, 'original');
+  writeFileSync(control, '');
+  assert.throws(() => check());
+  writeFileSync(control, 'changed');
+  writeFileSync(path.join(installed, 'opencode/routes.mjs'), 'changed');
+  assert.throws(() => check(), /installed opencode\/routes.mjs differs/u);
+});
+
+test('Git install requires successful production runs from one unmodified cached package', t => {
+  const scripts = ['hook-session-start.mjs', 'hook-bash-post.mjs'];
+  const { dir, source, installed, paths, files } = packagePair(t, scripts);
   const trace = [{ step: 'setup', status: 3 }, ...scripts.map(script => ({ step: 'run', script, status: 0 }))];
   const check = (entries = paths, steps = trace, result = ['installed-probe-ok']) => verifyInstall(dir, entries, steps, result);
   check();

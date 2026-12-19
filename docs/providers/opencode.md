@@ -428,12 +428,15 @@ server listed one child by `parentID` before deleting the root and none once the
 therefore keeps descendant IDs even when the parent read fails or its folder is unavailable. At the 256-root
 limit it evicts a root with no pending descendants. If all records have pending or uncertain descendants,
 this bridge instance leaves further cleanup to the sweep.
-A root deleted while one remains, or whose set exceeded 256, keeps its records for the sweep. Otherwise the bridge
+A root deleted while one remains, or whose set exceeded 256, keeps its records for the sweep. A child reaching
+a blocking tool route also leaves its root's records for the sweep, even if the child is deleted first.
+Deletion alone cannot confirm that the tool settled. This trades immediate cleanup for retention until the
+sweep even when the tool did finish. Otherwise the bridge
 asks `session.list` for one child of the root by `parentID`, under a two-second deadline. A nonempty or paginated
 answer skips cleanup with `children`. An unavailable API, timeout or unreadable answer skips it with `read`.
 Only a complete empty page permits cleanup. The bridge reads the event from OpenCode's event stream: if that stream fails or is absent, no
-`SessionEnd` runs for the rest of that setup, and no notice says so. Fixture only: no live OpenCode session has sent a
-`session.deleted` event to the bridge.
+`SessionEnd` runs for the rest of that setup, and no notice says so. The [live probe](#limits) covers child
+cancellation. A simulated child-first deletion tests retention before a guarded call settles.
 
 ### Session hooks and what reaches the model
 

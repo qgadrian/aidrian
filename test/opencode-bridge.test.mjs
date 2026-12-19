@@ -2600,7 +2600,7 @@ const ends = (calls) => calls.filter((call) => path.basename(call.args[0]) === '
 
 // The bridge with the SessionEnd route and a record-only shell route, whose calls make the bridge read each session:
 // `stream.send` delivers OpenCode events, and `fire` an execute.after event.
-async function endBridge(name, { sessions, trace }) {
+async function endBridge(name, { sessions, trace, guarded = false }) {
   const stream = eventStream();
   const context = fakeContext({ sessions, subscribe: () => stream.iterable });
   const spawn = fakeSpawn((child, call) => {
@@ -2608,13 +2608,38 @@ async function endBridge(name, { sessions, trace }) {
     hookCall(SESSION_END, { input: call.stdin, cwd: call.options.cwd, env: call.options.env }).then((result) => answers(child, result));
   });
   const routes = [END_ROUTE, bashRoute('hook-bash-post.mjs')];
+  if (guarded) routes.push(bashRoute('hook-bash.mjs', { event: 'PreToolUse' }));
   const scripts = scriptsFolder(`${name}-scripts`, routes.map((route) => route.script));
-  const events = { PostToolUse: EVENTS.PostToolUse, SessionEnd: EVENTS.SessionEnd };
+  const events = { PostToolUse: EVENTS.PostToolUse, SessionEnd: EVENTS.SessionEnd, ...(guarded ? BLOCKING : {}) };
   const made = await bridge({ context, spawn, env: { ...END_ENV, ...(trace ? { AIDRIAN_OPENCODE_TRACE: trace } : {}) }, scripts, routes: routesFile(`${name}.json`, routes), events });
   return { ...made, stream };
 }
 
 const ROOT_AND_CHILD = Object.freeze({ ses_end: { location: { directory: PROJECT_DIR } }, ses_kid: { parentID: 'ses_end', location: { directory: CHILD_DIR } } });
+
+test('a guarded root with no child still cleans up on deletion', async () => {
+  const { context, calls, stream } = await endBridge('guarded-root-only', { sessions: ROOT_AND_CHILD, guarded: true });
+  await context.hooks['execute.before'](shellEvent({ sessionID: 'ses_end' }));
+  writeEndFiles('ses_end');
+  context.session.list = async () => ({ data: [], cursor: {} });
+  await stream.send([{ type: 'session.deleted', data: { sessionID: 'ses_end' } }]);
+  assert.equal(ends(calls).length, 1);
+  assert.deepEqual(present('ses_end'), [false, false, false]);
+});
+
+test('a guarded child deletion before its tool settles leaves root records for the sweep', async () => {
+  const { context, calls, stream } = await endBridge('guarded-child-first', { sessions: ROOT_AND_CHILD, guarded: true });
+  const event = shellEvent({ sessionID: 'ses_kid' });
+  await context.hooks['execute.before'](event);
+  assert.equal(sent(calls[0]).agent_id, 'ses_kid');
+  writeEndFiles('ses_end');
+  context.session.list = async () => ({ data: [], cursor: {} });
+  for (const sessionID of ['ses_kid', 'ses_end']) {
+    await stream.send([{ type: 'session.deleted', data: { sessionID } }]);
+  }
+  assert.equal(ends(calls).length, 0);
+  assert.deepEqual(present('ses_end'), [true, true, true]);
+});
 
 test('a root delete preserves protection records while a child is listed or the child lookup is inconclusive', async () => {
   const cases = [

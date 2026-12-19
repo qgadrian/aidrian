@@ -32,7 +32,7 @@ import { folderOf, lastAssistantText, READ_MS } from '../plugins/aidrian/opencod
 import { nodeOf } from '../plugins/aidrian/opencode/environment.mjs';
 import { CAPTURE_BYTES, capture, CODEMODE_REFUSAL, settle as resolving, SPAWN_REFUSAL, transform } from '../plugins/aidrian/opencode/output.mjs';
 import { selectRoutes } from '../plugins/aidrian/opencode/route-select.mjs';
-import { EVENTS, HOOKS as OPENCODE_HOOKS } from '../plugins/aidrian/opencode/routes.mjs';
+import { admits, EVENTS, eventsFor, GUARDS, HOOKS as OPENCODE_HOOKS } from '../plugins/aidrian/opencode/routes.mjs';
 import server from '../plugins/aidrian/opencode/server.mjs';
 
 import { hookCall } from './hook-call.mjs';
@@ -186,14 +186,30 @@ const APP = Object.freeze({ name: 'opencode', version: '2.4.0', channel: 'latest
 const ENOENT = () => Object.assign(new Error('spawn node ENOENT'), { code: 'ENOENT' });
 const traceLines = (file) => (existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line)) : []);
 
-test('EVENTS is every event of HOOKS no hook can block on, by hook-result`s reading, frozen: no guard runs on OpenCode yet', () => {
+test('only registered guards add callbacks to the nonblocking events', () => {
+  assert.deepEqual(GUARDS, [], 'production guards await the documented prerequisites');
   assert.deepEqual(EVENTS, { SessionStart: 'context', SubagentStart: 'context', PostToolUse: 'execute.after', SessionEnd: 'session.deleted' });
-  assert.deepEqual(EVENTS, Object.fromEntries(Object.entries(OPENCODE_HOOKS).filter(([event]) => !canBlock(event))), 'hook-result is the one source');
+  assert.deepEqual(eventsFor([]), Object.fromEntries(Object.entries(OPENCODE_HOOKS).filter(([event]) => !canBlock(event))), 'hook-result is the one source');
   for (const event of ['PreToolUse', 'UserPromptSubmit', 'PreCompact', 'Stop']) {
     assert.ok(Object.hasOwn(OPENCODE_HOOKS, event) && !Object.hasOwn(EVENTS, event), `${event} has a hook and stays unrouted`);
   }
   assert.ok(Object.isFrozen(EVENTS) && Object.isFrozen(OPENCODE_HOOKS));
   assert.deepEqual(Object.keys(OPENCODE_HOOKS).filter((event) => !Object.hasOwn(HOOKS, event)), [], 'each event of HOOKS is a hooks.json event');
+});
+
+test('registering Bash alone excludes the wildcard agent guard on the same before callback', async () => {
+  const guards = [{ event: 'PreToolUse', script: 'hook-bash.mjs', fixture: 'bash' }];
+  const context = fakeContext();
+  const spawn = fakeSpawn();
+  const routes = GENERATED.filter((route) => route.event === 'PreToolUse');
+  assert.ok(routes.some((route) => route.matcher === '*'));
+  await setup(context, { spawn: spawn.spawn, env: ENV, node: '/opt/node22/bin/node', guards,
+    routes: routesFile('only-bash.json', routes) });
+  await context.hooks['execute.before'](beforeEvent());
+  assert.deepEqual(spawn.calls.map((call) => call.args[0]), [HOOK_BASH]);
+  assert.equal(admits(preRoute(), guards), true);
+  assert.equal(admits(preRoute({ event: 'Stop' }), guards), false);
+  assert.equal(admits(preRoute()), false);
 });
 
 test('a completed shell call runs hook-bash-post.mjs alone of the generated routes', async () => {
@@ -1309,9 +1325,10 @@ test('the ignore-file walk never lists a node_modules or evals results folder, o
 
 // The scripts the bridge can run: the generated routes it selects on each of its hooks for a name the leaf can return,
 // an MCP tool's among them, and each route of an event of EVENTS that names no tool, as the session start's.
+const ENABLED = GENERATED.filter((route) => admits(route));
 const DELIVERED = [...new Set([
-  ...Object.values(EVENTS).flatMap((hook) => [...STANDARD_NAMES, 'mcp__server__tool'].flatMap((name) => selectRoutes(GENERATED, EVENTS, hook, name))),
-  ...GENERATED.filter((route) => route.matcher === null && Object.hasOwn(EVENTS, route.event)),
+  ...Object.values(EVENTS).flatMap((hook) => [...STANDARD_NAMES, 'mcp__server__tool'].flatMap((name) => selectRoutes(ENABLED, EVENTS, hook, name))),
+  ...ENABLED.filter((route) => route.matcher === null && Object.hasOwn(EVENTS, route.event)),
 ].map((route) => route.script))].sort();
 
 // Whether a hooks.json matcher fires on the tool `name` as Claude Code reads it (code.claude.com/docs/en/hooks): "*", empty,

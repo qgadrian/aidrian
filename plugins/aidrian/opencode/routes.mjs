@@ -8,10 +8,7 @@
 // no hook either: it maps to OpenCode's `session.deleted` event (DELETED_EVENT), which the bridge reads from the event
 // stream and runs for a root session alone.
 //
-// EVENTS is the part of HOOKS no hook can block a call on, by lib/hook-result.mjs's reading of each event's answer
-// (canBlock), the one source of what Claude Code does with it. An event a hook can block on stays out until a live
-// OpenCode session shows that hook refuse a call and let a control call run (docs/providers/opencode.md#hooks): today
-// PreToolUse, UserPromptSubmit, PreCompact, and Stop. Tests reach those through the bridge's `events` seam.
+// EVENTS selects callbacks. admits selects individual scripts before any callback sees the generated list.
 
 import { canBlock } from '../lib/hook-result.mjs';
 
@@ -29,4 +26,18 @@ export const HOOKS = Object.freeze({
   SessionEnd: DELETED_EVENT,
 });
 
-export const EVENTS = Object.freeze(Object.fromEntries(Object.entries(HOOKS).filter(([event]) => !canBlock(event))));
+// Each entry needs { event, script, fixture } and the prerequisites in docs/providers/opencode.md#limits.
+// The build checks the fixture pair. Recording evidence alone never turns a guard on.
+export const GUARDS = Object.freeze([]);
+
+export function eventsFor(guards) {
+  return Object.freeze(Object.fromEntries(Object.entries(HOOKS).filter(([event]) =>
+    !canBlock(event) || guards.some((row) => row.event === event))));
+}
+
+export function admits(route, guards = GUARDS) {
+  return Object.hasOwn(HOOKS, route.event) && (!canBlock(route.event) || guards.some((row) =>
+    row.event === route.event && row.script === route.script && /^[a-z0-9-]+$/u.test(row.fixture ?? '')));
+}
+
+export const EVENTS = eventsFor(GUARDS);

@@ -69,12 +69,15 @@ async function bridgeRoutes(host) {
   const dir = path.join(ROOT, 'plugins/aidrian', host.id);
   const [events, generated, leaf] = [path.join(dir, 'routes.mjs'), path.join(dir, 'routes.generated.json'), path.join(ROOT, 'plugins/aidrian/lib/hosts', `${host.id}-names.mjs`)];
   if (![events, generated, leaf].every((file) => existsSync(file))) return null;
-  const { EVENTS } = await import(pathToFileURL(events).href);
+  const { EVENTS, admits, GUARDS = [] } = await import(pathToFileURL(events).href);
   const { STANDARD_NAMES, mcpToolName } = await import(pathToFileURL(leaf).href);
   const routes = JSON.parse(readFileSync(generated, 'utf8'));
   if (typeof EVENTS !== 'object' || EVENTS === null || !Array.isArray(STANDARD_NAMES) || !Array.isArray(routes)) return null;
   const names = [...STANDARD_NAMES, ...(typeof mcpToolName === 'function' ? ['mcp__server__tool'] : [])];
-  return routes.filter((route) => Object.hasOwn(EVENTS, route.event) && (route.matcher === null || names.some((name) => routeFires(route.matcher, name))));
+  return routes.filter((route) => Object.hasOwn(EVENTS, route.event) && (!admits || admits(route)) &&
+    (route.matcher === null || names.some((name) => routeFires(route.matcher, name)))).map((route) => ({
+    ...route, fixture: GUARDS.find((row) => row.event === route.event && row.script === route.script)?.fixture,
+  }));
 }
 const ROUTES = new Map(await Promise.all([...HOSTS, fakeHost].map(async (host) => [host.id, await bridgeRoutes(host)])));
 
@@ -90,12 +93,20 @@ function routeTableProblems(routes) {
 }
 
 // What a bridge's routes break. scripts/build.mjs writes each route from its hooks.json entry, with its matcher and
-// timeout, and `--check` fails a stale list, so what is left is what the build does not hold: no route of an event a
-// hook can block on (lib/hook-result.mjs canBlock), until a live session records its hook refusing a call; and its
-// script is a file in scripts/, since the bridge cannot run one that is not.
-function routeProblems(routes) {
+// timeout. Independently check that each delivered blocking script has its own live pair.
+function hasPair(host, route) {
+  if (!host || !/^[a-z0-9-]+$/u.test(route.fixture ?? '')) return false;
+  return ['refusal', 'control'].every((verdict) => {
+    const file = path.join(ROOT, 'test/fixtures/hosts', host.id, `${route.fixture}-${verdict}.json`);
+    if (!existsSync(file)) return false;
+    const data = JSON.parse(readFileSync(file, 'utf8'));
+    return data.live === true && data.verdict === verdict && data.script === route.script && data.pre?.hook_event_name === route.event;
+  });
+}
+
+function routeProblems(routes, host) {
   return routes.flatMap((route) => [
-    ...(canBlock(route.event) ? [`${route.script} runs under ${route.event}, and the bridge runs no blocking route`] : []),
+    ...(canBlock(route.event) && !hasPair(host, route) ? [`${route.script} under ${route.event} lacks a live pair`] : []),
     ...(existsSync(path.join(ROOT, 'plugins/aidrian/scripts', route.script)) ? [] : [`${route.script} is not in scripts/`]),
   ]);
 }
@@ -269,10 +280,10 @@ for (const host of [...HOSTS, fakeHost].filter((each) => each.delivery === 'hook
 }
 
 for (const host of HOSTS.filter((each) => each.delivery === 'bridge')) {
-  test(`host ${host.id}'s bridge runs only routes after a call, each a script on disk`, () => {
+  test(`host ${host.id}'s bridge has live evidence for blocking routes and each script on disk`, () => {
     const routes = ROUTES.get(host.id);
     assert.deepEqual(routeTableProblems(routes), []);
-    assert.deepEqual(routeProblems(routes), []);
+    assert.deepEqual(routeProblems(routes, host), []);
   });
 }
 
@@ -288,10 +299,12 @@ test('a bridge host that lacks its event map, route list, or leaf, or routes not
 test('a bridge route that blocks a call, or whose script is gone, is told apart', () => {
   const route = { event: 'PostToolUse', matcher: '^(?:Bash)$', script: 'hook-bash-post.mjs', args: [], timeoutMs: 5000 };
   assert.deepEqual(routeProblems([route]), []);
-  assert.deepEqual(routeProblems([{ ...route, event: 'PreToolUse', script: 'hook-bash.mjs' }]), ['hook-bash.mjs runs under PreToolUse, and the bridge runs no blocking route']);
+  const guard = { ...route, event: 'PreToolUse', script: 'hook-bash.mjs' };
+  assert.deepEqual(routeProblems([guard]), ['hook-bash.mjs under PreToolUse lacks a live pair']);
+  assert.deepEqual(routeProblems([{ ...guard, fixture: 'bash' }], { id: 'opencode' }), []);
   assert.deepEqual(routeProblems([{ ...route, event: 'SessionStart', matcher: null, script: 'hook-session-start.mjs' }]), [], 'no exit of a start hook blocks');
   for (const event of ['Stop', 'SubagentStop', 'UserPromptSubmit', 'PreCompact']) {
-    assert.deepEqual(routeProblems([{ ...route, event, matcher: null, script: 'hook-stop.mjs' }]), [`hook-stop.mjs runs under ${event}, and the bridge runs no blocking route`]);
+    assert.deepEqual(routeProblems([{ ...route, event, matcher: null, script: 'hook-stop.mjs' }]), [`hook-stop.mjs under ${event} lacks a live pair`]);
   }
   assert.deepEqual(routeProblems([{ ...route, script: 'hook-gone.mjs' }]), ['hook-gone.mjs is not in scripts/']);
 });

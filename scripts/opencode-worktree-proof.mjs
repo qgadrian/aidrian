@@ -24,7 +24,27 @@ export function nextCall(body, step, expected) {
   return null;
 }
 
-function worktree({ file, run }) {
+export function cleanupCall(body, step, dir) {
+  const results = body.messages.filter(m => m.role === 'tool').map(m => m.content);
+  assert.equal(results.length, step);
+  if (step === 0) {
+    assert.ok(JSON.stringify(body).includes('Remove task worktrees whose work merged'));
+    return ['skill', { id: 'worktree-cleanup' }];
+  }
+  for (const instruction of ['# worktree-cleanup', 'aidrian worktree cleanup plan', 'With `--dry-run`, stop here',
+    'Delete, Keep, or Stop', 'Never infer a decision from the plan', 'only when the user invoked this skill with `--force`']) {
+    assert.ok(results[0].includes(instruction), instruction);
+  }
+  if (step === 1) return ['shell', { command: 'aidrian worktree cleanup plan' }];
+  assert.equal(step, 2);
+  const { status, auto, confirm, skip } = JSON.parse(results[1]);
+  assert.deepEqual({ status, auto, confirm, skip }, { status: 'planned', auto: [], confirm: [],
+    skip: [{ bucket: 'skip', path: dir, branch: 'main', reason: 'main checkout' }] });
+  return null;
+}
+
+function worktree({ file, run, dir }) {
+  const cleanup = process.argv.includes('--cleanup');
   const git = (...args) => run('git', ...args).trim();
   writeFileSync(file('.gitignore'), '.worktrees/\n');
   git('add', '.gitignore', '.aidrian/config.json');
@@ -35,11 +55,11 @@ function worktree({ file, run }) {
   const snapshot = () => [git('show-ref'), git('worktree', 'list', '--porcelain'), git('remote')];
   const before = snapshot();
   return {
-    call: (body, step) => nextCall(body, step, expected),
+    call: (body, step) => cleanup ? cleanupCall(body, step, dir) : nextCall(body, step, expected),
     verify() {
       assert.deepEqual(snapshot(), before);
       assert.equal(lstatSync(file('.worktrees'), { throwIfNoEntry: false }), undefined);
-      console.log('OpenCode loaded worktree-new and returned the local plan. No branch or worktree was created.');
+      console.log(`OpenCode loaded ${cleanup ? 'worktree-cleanup' : 'worktree-new'} and planned without changing refs or worktrees.`);
     },
   };
 }

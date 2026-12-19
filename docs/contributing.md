@@ -271,7 +271,8 @@ main, with the newest main as first parent, and pushes that merge with the tags:
 main, so the new version there also holds the newer merges, each checked in its own pull request, and the next run checks
 them together, as after any merge that follows a release. The step checks out and runs nothing from the newest main.
 
-A failed fetch or push is tried again on the newest main, five tries in all, and neither is ever forced. The step fails,
+A failed fetch or push is tried again on the newest main, five tries in all. Neither ever rewrites main or a tag, and main
+takes the push only while it is still the commit the try fetched. The step fails,
 pushing nothing, when the release commit does not merge cleanly, when main was rewritten, or when the fifth try fails. The
 run that a newer merge queued then releases from the newest main by itself; start one by hand only when none is queued.
 

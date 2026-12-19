@@ -199,7 +199,8 @@ jobs:
               tip="$(git commit-tree "$tree" -p "$main" -p HEAD -m "$(git log -1 --format=%s HEAD), merged onto a newer main")"
             fi
             # Both or neither: a tag without its commit on main, or the reverse, would break the next release.
-            if remote_git push --atomic origin "$tip:refs/heads/main" "${tags[@]}"; then exit 0; fi
+            # The lease only refuses a main that is no longer the fetched one: the tip descends from it, so nothing is rewritten.
+            if remote_git push --atomic --force-with-lease="refs/heads/main:$main" origin "$tip:refs/heads/main" "${tags[@]}"; then exit 0; fi
           done
           echo "no fetch and push of main succeeded in $attempt tries, for the reasons above: nothing was pushed. $next" >&2
           exit 1

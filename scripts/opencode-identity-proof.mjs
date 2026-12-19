@@ -1,0 +1,115 @@
+// Opt in with node scripts/opencode-identity-proof.mjs. Only the private standalone server
+// sees the generated session ids. The proof prints a fixed projection after checking equality.
+import { execFile } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { checkParents } from './opencode-proof.mjs';
+
+const rootPrompt = 'Run root identity probe';
+const childPrompt = 'Run child identity probe';
+const rootCommand = 'printf %s "$OPENCODE_SESSION_ID" > root.id';
+const childCommand = 'printf %s "$OPENCODE_SESSION_ID" > child.id';
+const dispatch = { agent: 'general', description: 'Check child identity', prompt: childPrompt };
+
+function reply(body, res) {
+  const prompt = JSON.stringify(body.messages.findLast((m) => m.role === 'user')?.content);
+  const child = prompt?.includes(childPrompt);
+  const calls = child ? [['shell', { command: childCommand }]] :
+    [['shell', { command: rootCommand }], ['subagent', dispatch]];
+  const index = body.messages.filter((m) => m.role === 'tool').length;
+  const [name, input] = calls[index] ?? [];
+  const call = (child || prompt?.includes(rootPrompt)) && body.tools?.some((t) => t.function?.name === name);
+  const delta = call ? { role: 'assistant', tool_calls: [{ index: 0, id: `call_${child ? 'child' : 'root'}_${index}`,
+    type: 'function', function: { name, arguments: JSON.stringify(input) } }] } : { role: 'assistant', content: 'done' };
+  res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+  for (const [part, finish] of [[delta, null], [{}, call ? 'tool_calls' : 'stop']]) {
+    const chunk = { id: 'chatcmpl-test', model: 'probe', object: 'chat.completion.chunk', created: 1,
+      choices: [{ index: 0, delta: part, finish_reason: finish }] };
+    res.write(`data: ${JSON.stringify(chunk)}\n\n`);
+  }
+  res.end('data: [DONE]\n\n');
+}
+
+function configure(dir, port) {
+  const write = (name, value) => writeFileSync(path.join(dir, name), JSON.stringify(value));
+  write('opencode.json', { plugins: [dir], model: 'localprobe/probe', provider: { localprobe: {
+    npm: '@ai-sdk/openai-compatible', options: { baseURL: `http://127.0.0.1:${port}/v1`, apiKey: 'dummy' },
+    models: { probe: { name: 'probe', tool_call: true } },
+  } } });
+  write('package.json', { name: 'identity-proof', type: 'module', exports: { '.': './server.mjs' } });
+  writeFileSync(path.join(dir, 'server.mjs'), `
+    import { appendFileSync } from 'node:fs';
+    export default { id: 'identity-proof', async setup(ctx) {
+      await ctx.tool.hook('execute.before', async ({ sessionID, tool, agent, input }) => {
+        const session = await ctx.session.get({ sessionID });
+        const row = { version: ctx.app.version, sessionID, id: session.id, parentID: session.parentID,
+          tool, agent, target: input.agent, command: input.command };
+        appendFileSync(${JSON.stringify(path.join(dir, 'events'))}, JSON.stringify(row) + '\\n');
+      });
+    } };
+  `);
+}
+
+export function verifyIdentity(events, root, child) {
+  const valid = (id) => typeof id === 'string' && /^ses_[a-zA-Z0-9]+$/u.test(id);
+  if (!valid(root) || !valid(child) || root === child) throw new Error('Expected distinct shell session ids');
+  const expected = [
+    { tool: 'shell', agent: 'build', sessionID: root, command: rootCommand },
+    { tool: 'subagent', agent: 'build', sessionID: root, target: 'general' },
+    { tool: 'shell', agent: 'general', sessionID: child, parentID: root, command: childCommand },
+  ];
+  if (events.length !== expected.length) throw new Error('Expected two shells and one dispatch');
+  return expected.map(({ tool, agent, sessionID, parentID, target, command }, index) => {
+    const row = events[index];
+    if (row.version !== '2.6.4' || row.tool !== tool || row.agent !== agent || row.id !== sessionID ||
+        row.sessionID !== sessionID || row.parentID !== parentID || row.command !== command || row.target !== target) {
+      throw new Error(`Unexpected identity on ${agent} ${tool}`);
+    }
+    const label = sessionID === root ? 'root' : 'child';
+    return { version: '2.6.4', tool, agent, sessionID: label, parentID: parentID ? 'root' : null,
+      ...(target ? { target } : { OPENCODE_SESSION_ID: label }) };
+  });
+}
+
+async function run() {
+  const base = realpathSync(tmpdir());
+  checkParents(base);
+  const dir = mkdtempSync(path.join(base, 'aidrian-identity-'));
+  const server = createServer(async (req, res) => {
+    try {
+      let text = '';
+      for await (const chunk of req) text += chunk;
+      reply(JSON.parse(text), res);
+    } catch {
+      res.writeHead(400).end();
+    }
+  });
+  try {
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    configure(dir, server.address().port);
+    const env = { PATH: process.env.PATH, HOME: dir, TMPDIR: dir, XDG_STATE_HOME: path.join(dir, 'state'),
+      XDG_DATA_HOME: path.join(dir, 'data'), XDG_CACHE_HOME: path.join(dir, 'cache'), XDG_CONFIG_HOME: path.join(dir, 'config') };
+    await promisify(execFile)('opencode', ['run', '--standalone', '-m', 'localprobe/probe', rootPrompt],
+      { cwd: dir, env, timeout: 45000 });
+    const read = (name) => readFileSync(path.join(dir, name), 'utf8');
+    const events = read('events').trim().split('\n').map(JSON.parse);
+    console.log(JSON.stringify(verifyIdentity(events, read('root.id'), read('child.id')), null, 2));
+  } finally {
+    server.close();
+    server.closeAllConnections();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  run().catch(() => {
+    console.error('OpenCode identity proof failed. Check the private temporary directory and OpenCode version.');
+    process.exitCode = 1;
+  });
+}

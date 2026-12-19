@@ -756,7 +756,10 @@ when `review.record` posts the record there.
 ### Trust
 
 A verdict is the session's word, not proof: a session with a shell can record one and merge under both switches.
-The review record, the verdict, and the dispatch log all live in folders a project run's confined session can write.
+The review record and the verdict live in a folder a project run's confined session can write. The dispatch log does not:
+its sandbox [never grants that file](providers/claude-code.md#project-start), and only the plugin's hooks, outside the
+sandbox, write it there. The same holds for the `judged` folder, whose files keep a head to one stand-in judge there.
+A session with no such sandbox can write them all.
 Only the team switch and the review bot's pass of the head, both read from GitHub, are out of a session's reach.
 For proof, protect the default and base branches with a required review from a second account,
 as [Sign-off by the Human](review.md#sign-off-by-the-human) says.
@@ -1008,6 +1011,14 @@ a fresh `product-manager` judge accepts each of them. Two runs of `aidrian pr fi
    [`judge_brief`](dispatch-log.md#judge_brief-when-a-residual-judges-brief-is-issued) row to the dispatch log, marks
    the reservation printed, and prints the brief. A head takes one brief, ever, on any machine: a second is refused. The
    brief's first line is its mark.
+   A [project run](#project-run)'s confined issue session may not write that log, so there the command leaves the row out,
+   and the hook before the judge's dispatch writes it, once a head, after checking the prompt against the reservation.
+   "Once" rests on a file in the state folder's `judged/`, made by whichever of the two writes the row and never removed.
+   That file counts from the release that added it on: a head judged before, whose rows the log has since dropped, has none.
+   `--brief` refuses a head that has the file while the record holds no reservation for it, and in a confined session
+   any head that has it. The hook makes it only for the open pull request of the session's own issue, as the run's ledger
+   and the forge give it, so no session spends another pull request's judge. A dispatch whose forge read failed is
+   refused, spends nothing, and may run again.
    Before it reserves anything, it refuses a brief that could never be filed: a copy that does not hold each decision
    record byte for byte, as on a disk that keeps one file for two names that differ in case alone, a dispatch log with a
    row it cannot read, or a mark that log cannot keep.

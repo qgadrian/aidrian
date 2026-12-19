@@ -1,0 +1,70 @@
+// OpenCode V2 GET /api/session/{sessionID}/message, projected to just the JSON Lines that
+// session-length.mjs reads. session.context alone loses requests before the last compaction.
+// Never copy prompts, summaries, tool inputs or results, reasoning, or provider metadata.
+const PAGE = 100;
+const MAX_PAGES = 20;
+const MAX_BYTES = 8 * 1024 * 1024;
+const name = (value) => typeof value === 'string' && value.length > 0 && value.length <= 512;
+const count = (value) => Number.isSafeInteger(value) && value >= 0;
+
+function append(lines, message) {
+  if (message.type === 'compaction') {
+    if (!['running', 'failed', 'completed'].includes(message.status)) return false;
+    if (message.status === 'completed') lines.push('{"type":"system","subtype":"compact_boundary"}');
+  }
+  if (message.type !== 'assistant' || message.tokens === undefined) return true;
+  const { id, model, tokens } = message;
+  if (!name(model?.providerID) || !name(model.id) || !tokens ||
+      ![tokens.input, tokens.output, tokens.cache?.read, tokens.cache?.write].every(count)) return false;
+  // TokenUsage.Info does not distinguish cache write lifetimes. Keep the unsplit total.
+  const usage = {
+    input_tokens: tokens.input, output_tokens: tokens.output,
+    cache_read_input_tokens: tokens.cache.read, cache_creation_input_tokens: tokens.cache.write,
+  };
+  lines.push(JSON.stringify({ type: 'assistant', message: { id, model: `${model.providerID}/${model.id}`, usage } }));
+  return true;
+}
+
+// readPage({ sessionID, limit, order | cursor }, signal) returns the decoded SessionMessagesResponse.
+// Use a single deadline across pages. Return null on an incomplete read: a suffix would give the
+// reminder a false first request, and a prefix would give it a stale context size.
+export async function readTranscript({ sessionID, readPage, ms = 1000 }) {
+  if (!name(sessionID) || !/^ses_[a-zA-Z0-9]+$/u.test(sessionID)) return null;
+  const controller = new AbortController();
+  const deadline = performance.now() + ms;
+  let timer;
+  const late = new Promise((resolve) => {
+    timer = setTimeout(() => resolve(null), ms);
+  });
+  try {
+    const lines = [];
+    const ids = new Set();
+    const cursors = new Set();
+    let remaining = MAX_BYTES;
+    let page = { order: 'asc' };
+    for (let i = 0; i < MAX_PAGES; i += 1) {
+      const request = readPage({ sessionID, limit: PAGE, ...page }, controller.signal);
+      const response = await Promise.race([request, late]);
+      if (!Array.isArray(response?.data) || response.data.length > PAGE) return null;
+      remaining -= Buffer.byteLength(JSON.stringify(response));
+      if (remaining < 0) return null;
+      for (const message of response.data) {
+        if (!name(message?.id) || !name(message.type) || ids.has(message.id)) return null;
+        ids.add(message.id);
+        if (!append(lines, message)) return null;
+      }
+      if (performance.now() >= deadline) return null;
+      const cursor = response.cursor?.next;
+      if (cursor === null) return lines.length ? `${lines.join('\n')}\n` : '';
+      if (typeof cursor !== 'string' || !cursor || cursors.has(cursor)) return null;
+      cursors.add(cursor);
+      page = { cursor };
+    }
+    return null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+    controller.abort();
+  }
+}

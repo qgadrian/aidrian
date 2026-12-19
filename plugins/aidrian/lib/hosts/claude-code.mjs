@@ -457,8 +457,11 @@ export default {
     judgeDispatch: true,
     // What the Agent hook would add to a main session's calls, as [name, { model, effort }], for the start line that names
     // it: auto mode refuses a call a hook changed after its review. docs/providers/claude-code.md#models-and-effort.
-    agentCallValues: ({ env, models }) => Object.keys(models.claude.agents).map((name) => [name, agentOverrides(models, name, env)])
-      .filter(([, values]) => Object.keys(values).length),
+    agentCallValues: ({ env, models, name }) => {
+      const names = name === undefined ? Object.keys(models.claude.agents) : [name];
+      return names.map((agent) => [agent, agentOverrides(models, agent, env)])
+        .filter(([, values]) => Object.keys(values).length);
+    },
     // Whether the Agent tool takes `run_in_background`: not with background tasks off, which removes the field. While fork
     // mode is on an interactive host drops the field from the call, and passing it does no harm
     // (docs/providers/claude-code.md#background-agents).

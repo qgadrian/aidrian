@@ -58,7 +58,8 @@ export const reason = (tool) =>
   `Run \`command ${tool}\` with the same arguments: it skips the alias, runs the same program, and fails loudly. ` +
   'Write each `rm`, `mv`, and `cp` of the command that way.';
 
-const isFlag = (token) => !token.dynamic && /^-./u.test(token.text);
+// A word that may expand, such as `-[if]`, is no flag: the rule cannot tell which one it would be.
+const isFlag = (token) => !token.dynamic && !token.expands && /^-./u.test(token.text);
 
 // One argument list as { flags, operands }, read as macOS reads it: flags end at `--` or at the first word that is none, so
 // in `rm x -f` the `-f` is a file. GNU tools would take it as a flag, and the rule refuses that call too. Each letter of a

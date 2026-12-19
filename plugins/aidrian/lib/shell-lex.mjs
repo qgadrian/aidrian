@@ -37,15 +37,9 @@ function scanParen(command, open, limit, arithmetic) {
   const heredocs = [];
   for (let j = open; j < limit; j += 1) {
     const ch = command[j];
-    if (ch === '\\' || (ch === '$' && command[j + 1] === '$')) j += 1;
-    else if (ch === '$' && command[j + 1] === "'") {
-      // In `$'it\'s'`, unlike in plain single quotes, a backslash escapes the next character. The `$` of `\$'…'` and the
-      // second one of `$$'…'` open no such string: the line above has read past them.
-      for (j += 2; j < limit && command[j] !== "'"; j += 1) if (command[j] === '\\') j += 1;
-    } else if (ch === '$' && command[j + 1] === '(') j = closingParen(command, j + 1, limit);
-    else if (ch === '$' && command[j + 1] === '{') j = closingBrace(command, j + 1, limit, false);
+    const past = closingExpansion(command, j, limit, false);
+    if (past !== null) j = past;
     else if (ch === "'") j = indexOrLimit(command.indexOf(ch, j + 1), limit);
-    else if (ch === '`') j = closingBacktick(command, j, limit);
     else if (ch === '"') j = closingDoubleQuote(command, j, limit);
     else if (!arithmetic && ch === '#' && /[\s;&|(]/u.test(command[j - 1])) j = indexOrLimit(command.indexOf('\n', j), limit) - 1;
     else if (ch === '\n' && heredocs.length > 0) j = heredocBodiesEnd(command, j, heredocs.splice(0), limit);
@@ -103,13 +97,11 @@ function readDelimiter(command, from, limit) {
 function closingBrace(command, open, limit, quoted) {
   for (let k = open + 1; k < limit; k += 1) {
     const ch = command[k];
-    if (ch === '\\') k += 1;
+    const past = closingExpansion(command, k, limit, quoted);
+    if (past !== null) k = past;
     else if (ch === '}') return k;
     else if (ch === '"') k = closingDoubleQuote(command, k, limit);
     else if (ch === "'" && !quoted) k = indexOrLimit(command.indexOf(ch, k + 1), limit);
-    else if (ch === '`') k = closingBacktick(command, k, limit);
-    else if (ch === '$' && command[k + 1] === '(') k = closingParen(command, k + 1, limit);
-    else if (ch === '$' && command[k + 1] === '{') k = closingBrace(command, k + 1, limit, quoted);
   }
   return limit;
 }
@@ -129,14 +121,28 @@ const backtickBody = (body) => body.replace(/\\([$`\\])/gu, '$1');
 // Index of the `"` closing the one at `open`, or `limit`. A substitution inside it holds its own quotes.
 function closingDoubleQuote(command, open, limit) {
   for (let k = open + 1; k < limit; k += 1) {
-    const ch = command[k];
-    if (ch === '\\') k += 1;
-    else if (ch === '"') return k;
-    else if (ch === '`') k = closingBacktick(command, k, limit);
-    else if (ch === '$' && command[k + 1] === '(') k = closingParen(command, k + 1, limit);
-    else if (ch === '$' && command[k + 1] === '{') k = closingBrace(command, k + 1, limit, true);
+    const past = closingExpansion(command, k, limit, true);
+    if (past !== null) k = past;
+    else if (command[k] === '"') return k;
   }
   return limit;
+}
+
+// The index of the last character of the escape or expansion that starts at `at`, `limit` when it never ends, or null
+// when none starts there. `$$` is the process id, so what follows it opens nothing. `quoted` says the text is in double
+// quotes, where `$'` opens no string; elsewhere a backslash escapes in `$'it\'s'`, unlike in plain single quotes.
+function closingExpansion(command, at, limit, quoted) {
+  if (command[at] === '\\') return at + 1;
+  if (command[at] === '`') return closingBacktick(command, at, limit);
+  if (command[at] !== '$') return null;
+  const next = command[at + 1];
+  if (next === '$') return at + 1;
+  if (next === '(') return closingParen(command, at + 1, limit);
+  if (next === '{') return closingBrace(command, at + 1, limit, quoted);
+  if (next !== "'" || quoted) return null;
+  let k = at + 2;
+  while (k < limit && command[k] !== "'") k += command[k] === '\\' ? 2 : 1;
+  return Math.min(k, limit);
 }
 
 // Index of the newline that ends the last delimiter line of the heredoc bodies starting after `newline`, or `limit`
@@ -699,6 +705,17 @@ export function readInvocation(segment, depth = 0) {
       }
     }
     if (reset) environment.push(reset);
+    // `time` takes a whole pipeline: `time (rm x)`, `time { rm x; }`, `time ! rm x`.
+    while (wrapper === 'time' && index < usable.length) {
+      if (isArithmetic(usable[index])) aliased = false;
+      const { text } = usable[index];
+      if (text === '!') negated = true;
+      else if (text !== '{' && !/^\(+$/u.test(text)) {
+        retext(index, text.replace(/^\(+/u, ''));
+        break;
+      }
+      index += 1;
+    }
     // timeout's duration comes before the command; take it by position, since strtod accepts too many spellings.
     if (wrapper === 'timeout' && index < usable.length) index += 1;
     if (wrapper === 'flock' && index < usable.length) {

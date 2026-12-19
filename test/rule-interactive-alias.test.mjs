@@ -23,13 +23,13 @@ const allow = (table, commands) => {
 test('denies a bare rm wherever the shell looks up the alias', () => {
   deny('rm', { rm: 'rm -i' }, [
     'rm x', 'rm -r dir', 'cd /t && rm x', 'true; rm x', 'ls | rm x', '(rm x)', '( rm x )', '{ rm x; }', 'FOO=1 rm x', '! rm x',
-    'time rm x', 'nocorrect rm x', 'coproc rm x', 'coproc JOB { rm x; }', '((rm x); true)', '(( rm x ); true)', '(true; (rm x))', 'if true; then rm x; fi', 'for f in a b; do rm "$f"; done', 'y=$(rm x)', 'y="$(rm x)"', 'y=`rm x`',
+    'time rm x', 'nocorrect rm x', 'coproc rm x', 'coproc JOB { rm x; }', '((rm x); true)', 'time (rm x)', 'time -p ( rm x )', 'time { rm x; }', 'time ! rm x', '(( rm x ); true)', '(true; (rm x))', 'if true; then rm x; fi', 'for f in a b; do rm "$f"; done', 'y=$(rm x)', 'y="$(rm x)"', 'y=`rm x`',
     'f() { rm x; }; f', 'case $v in a) rm x;; esac', 'rm "$f"', 'rm $f', 'rm x 2>/dev/null', 'command rm a; rm b', 'true\nrm x',
   ]);
 });
 
 test('reads the flags in order: the last of asking and forcing wins, and none counts after -- or an operand', () => {
-  deny('rm', { rm: 'rm -i' }, ['rm -fi x', 'rm -f -i x', 'rm --interactive x', 'rm --force --interactive=always x', 'rm -- -f', 'rm $FLAGS x', 'rm - x', 'rm x -f']);
+  deny('rm', { rm: 'rm -i' }, ['rm -fi x', 'rm -f -i x', 'rm --interactive x', 'rm --force --interactive=always x', 'rm -- -f', 'rm $FLAGS x', 'rm - x', 'rm x -f', 'rm -[if] x']);
   allow({ rm: 'rm -i' }, ['rm -f x', 'rm -rf x', 'rm -r -f x', 'rm -if x', 'rm --force x', 'rm --interactive=never x', 'rm --interactive=no x', 'rm --interactive=none x', '(rm -rf x)']);
 });
 
@@ -53,7 +53,7 @@ test('a word that is no call runs: a case pattern, or an element of an array', (
 });
 
 test('mv and cp each have their own flags, and cp -f still asks', () => {
-  deny('mv', { mv: 'mv -i' }, ['mv a b', 'mv -v a b', 'mv -fi a b', 'mv -ni a b', 'mv -tfn a', 'mv -S -f a b', 'mv --suffix -f a b', 'mv a b -f']);
+  deny('mv', { mv: 'mv -i' }, ['mv a b', 'mv -v a b', 'mv -fi a b', 'mv -ni a b', 'mv -tfn a', 'mv -S -f a b', 'mv --suffix -f a b', 'mv a b -f', 'mv -[if] a b']);
   allow({ mv: 'mv -i' }, ['mv -f a b', 'mv -n a b', 'mv -vf a b', 'mv -ft dir a', 'mv -t dir -f a', 'mv -S .bak -f a b', 'mv -ftin a', 'mv --force a b', 'mv --no-clobber a b', 'command mv a b', 'rm x']);
   deny('cp', { cp: 'cp -i' }, ['cp a b', 'cp -f a b', 'cp -Rf a b', 'cp --force a b', 'cp -S -n a b']);
   allow({ cp: 'cp -i' }, ['cp -n a b', 'cp -Rn a b', 'cp --no-clobber a b', 'command cp a b']);
@@ -77,7 +77,7 @@ test('a call with no operand runs, as it acts on nothing', () => {
 });
 
 test('the variable of a loop is no call, and the loop\'s body is', () => {
-  allow({ rm: 'rm -i', cp: 'cp -i' }, ['for cp in a b; do echo "$cp"; done', 'for rm in a b\ndo echo "$rm"; done', 'select cp in a b; do echo "$cp"; done', 'rm=0; ((rm += 1))', '((cp = 1))', '(( rm += 1 ))', 'coproc ((rm += 1))']);
+  allow({ rm: 'rm -i', cp: 'cp -i' }, ['for cp in a b; do echo "$cp"; done', 'for rm in a b\ndo echo "$rm"; done', 'select cp in a b; do echo "$cp"; done', 'rm=0; ((rm += 1))', '((cp = 1))', 'time ((rm += 1))', '(( rm += 1 ))', 'coproc ((rm += 1))']);
   deny('rm', { rm: 'rm -i', cp: 'cp -i' }, ['for cp in a b; do rm "$cp"; done']);
 });
 

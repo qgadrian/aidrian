@@ -30,11 +30,10 @@ const indexOrLimit = (index, limit) => (index === -1 || index >= limit ? limit :
 // Index of the `)` closing the `(` at `open`, or `limit` when none does before it. A `)` does not count inside quotes,
 // after a backslash, in a comment, or in a heredoc body, so the `a)` of a commit message in `$(cat <<'EOF' … EOF)` does
 // not end the substitution early and leave the rest of the message to read as commands.
-function closingParen(command, open, limit) {
+// `arithmetic` says the text is read as arithmetic, where `<<` shifts and opens no heredoc. As in bash, a `((` is
+// arithmetic when its match closes as `))`, and else a subshell that opens another.
+function scanParen(command, open, limit, arithmetic) {
   let depth = 0;
-  // The depth a `((` opened at, 0 outside one: in arithmetic, as in `$((1 << 2))`, `<<` shifts.
-  // A substitution in it, or a subshell that starts as `((`, may still hold a heredoc: one whose last delimiter line is there.
-  let arithmetic = 0;
   const heredocs = [];
   for (let j = open; j < limit; j += 1) {
     const ch = command[j];
@@ -43,11 +42,13 @@ function closingParen(command, open, limit) {
       // In `$'it\'s'`, unlike in plain single quotes, a backslash escapes the next character. The `$` of `\$'…'` and the
       // second one of `$$'…'` open no such string: the line above has read past them.
       for (j += 2; j < limit && command[j] !== "'"; j += 1) if (command[j] === '\\') j += 1;
-    } else if (ch === "'") j = indexOrLimit(command.indexOf(ch, j + 1), limit);
+    } else if (ch === '$' && command[j + 1] === '(') j = closingParen(command, j + 1, limit);
+    else if (ch === "'") j = indexOrLimit(command.indexOf(ch, j + 1), limit);
     else if (ch === '`') j = closingBacktick(command, j, limit);
     else if (ch === '"') j = closingDoubleQuote(command, j, limit);
     else if (ch === '#' && /[\s;&|(]/u.test(command[j - 1])) j = indexOrLimit(command.indexOf('\n', j), limit) - 1;
     else if (ch === '\n' && heredocs.length > 0) j = heredocBodiesEnd(command, j, heredocs.splice(0), limit);
+    else if (arithmetic && ch === '<' && command[j + 1] === '<') j += 1;
     else if (ch === '<' && command[j + 1] === '<' && command[j + 2] === '<') j += 2; // a here-string; its word lexes as usual
     else if (ch === '<' && command[j + 1] === '<') {
       // The delimiter is the next word, read as the lexer reads it; its body starts after the next newline.
@@ -58,18 +59,28 @@ function closingParen(command, open, limit) {
       for (; k < limit && !/[\s;|&<>()]/u.test(command[k]); k += 1) {
         if (command[k] !== "'" && command[k] !== '"' && command[k] !== '\\') delimiter += command[k];
       }
-      if (delimiter && (arithmetic === 0 || heredocBodiesEnd(command, indexOrLimit(command.indexOf('\n', k), limit), [delimiter], limit) < limit)) heredocs.push(delimiter);
+      if (delimiter) heredocs.push(delimiter);
       j = k - 1;
     } else if (ch === '(') {
-      depth += 1;
-      if (arithmetic === 0 && command[j + 1] === '(') arithmetic = depth;
-    } else if (ch === ')') {
-      depth -= 1;
-      if (depth === 0) return j;
-      if (depth < arithmetic) arithmetic = 0;
-    }
+      const inner = !arithmetic && command[j + 1] === '(' ? closingParen(command, j + 1, limit, true) : limit;
+      if (inner + 1 < limit && command[inner + 1] === ')') {
+        j = inner + 1;
+        if (depth === 0) return j;
+      } else depth += 1;
+    } else if (ch === ')' && (depth -= 1) === 0) return j;
   }
   return limit;
+}
+
+// scanParen, each answer kept for the command read last: a `((` that proves no arithmetic is read twice, and nested ones
+// would double the work at each level.
+let parens = { command: null, ends: new Map() };
+function closingParen(command, open, limit, arithmetic = false) {
+  if (parens.command !== command) parens = { command, ends: new Map() };
+  const { ends } = parens;
+  const key = `${open} ${limit} ${arithmetic}`;
+  if (!ends.has(key)) ends.set(key, scanParen(command, open, limit, arithmetic));
+  return ends.get(key);
 }
 
 // Index of the backtick closing the one at `open`, or `limit`: one after a backslash opens or closes a nested body.

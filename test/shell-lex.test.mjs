@@ -134,6 +134,13 @@ test('a double-quoted string ends after the substitution it holds, not at a quot
   assert.deepEqual(sourceOf(lexCommand('a "$(b "c")"d')[0][1]), '"$(b "c")"d');
 });
 
+test('nested parentheses that prove no arithmetic are read in bounded work', () => {
+  const { user } = process.cpuUsage();
+  lexCommand(`a "${'$(( '.repeat(60)}x${') )'.repeat(60)}"; b`);
+  lexCommand(`a ${'$(( '.repeat(60)}x`);
+  assert.ok(process.cpuUsage().user - user < 1e6, 'under a second of processor time');
+});
+
 test('a backtick body ends at its own backtick, and the shell drops its backslashes before a nested one opens', () => {
   for (const word of ['"`b \\`c\\` `"', '`b \\`c\\` `', '"$(e `b \\`c\\` `)"']) {
     const command = `a ${word}; d`;

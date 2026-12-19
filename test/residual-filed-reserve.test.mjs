@@ -14,8 +14,10 @@ import { logPath, readLog } from '../plugins/aidrian/lib/dispatch-log.mjs';
 import { judgeEvidence } from '../plugins/aidrian/lib/review/residual-filed.mjs';
 import { HELD_LINE, isSummary, readLocalState, stateFromComment, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 import { card, HEAD, repo } from './merge-trust-fixture.mjs';
-import { acceptAll, BRIEFED, ENV, fileResiduals, ISSUE, judged, JUDGE, received, refuseAll, SESSION } from './residual-filed-fixture.mjs';
+import { acceptAll, answerGitOnce, BRIEFED, ENV, fileResiduals, ISSUE, judged, JUDGE, received, refuseAll, SESSION } from './residual-filed-fixture.mjs';
 import { attendedGate, optIn, passedTrail, team } from './round-cap-filed-fixture.mjs';
+
+answerGitOnce();
 
 // The pull request's conversation, which every machine of a test shares: its comments, and the forge methods over them.
 function conversation(visibility = 'PRIVATE') {
@@ -62,14 +64,17 @@ test('a brief is reserved on the pull request before it is printed, and no other
     const [{ at, printed }] = first.state().residualBriefs;
     assert.deepEqual(pr.briefs(), [{ head: HEAD, at }], visibility);
     assert.ok(printed, 'marked printed');
-    await assert.rejects(machine(t).brief(pr.over, OTHER), ISSUED, `${visibility}: issued`);
+    // A refused --brief writes nothing, so one other machine asks each time.
+    const other = machine(t);
+    const asked = JSON.stringify(other.state());
+    await assert.rejects(other.brief(pr.over, OTHER), ISSUED, `${visibility}: issued`);
     // The judge refuses, and the first machine files nothing: the head's reservation still holds every other one.
     await assert.rejects(first.judge(out.brief, refuseAll(out.brief))(pr.over), /its refusal is final/u);
-    await assert.rejects(machine(t).brief(pr.over, OTHER), ISSUED, `${visibility}: refused`);
-    // So does one whose own record is the newer one, as after posts of its own that failed.
-    const ahead = machine(t);
-    for (let i = 0; i < 5; i += 1) writeLocalState(ahead.project, ahead.state());
-    await assert.rejects(ahead.brief(pr.over, OTHER), ISSUED, `${visibility}: a newer record of its own`);
+    await assert.rejects(other.brief(pr.over, OTHER), ISSUED, `${visibility}: refused`);
+    assert.equal(JSON.stringify(other.state()), asked, `${visibility}: its own record names no brief`);
+    // So it does one whose own record is the newer one, as after posts of its own that failed.
+    for (let i = 0; i < 5; i += 1) writeLocalState(other.project, other.state());
+    await assert.rejects(other.brief(pr.over, OTHER), ISSUED, `${visibility}: a newer record of its own`);
   }
 });
 

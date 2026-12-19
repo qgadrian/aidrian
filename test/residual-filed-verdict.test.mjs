@@ -11,8 +11,10 @@ import test from 'node:test';
 
 import { readLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 import { repo, trailOf } from './merge-trust-fixture.mjs';
-import { acceptAll, fileResiduals, FILES, gitReads, judged, JUDGE, received, refuseAll, standIn } from './residual-filed-fixture.mjs';
+import { acceptAll, answerGitOnce, fileResiduals, FILES, gitReads, judged, JUDGE, received, refuseAll, standIn } from './residual-filed-fixture.mjs';
 import { optIn, passedTrail, team } from './round-cap-filed-fixture.mjs';
+
+answerGitOnce();
 
 // Through the command: a refusal, a brief changed on its way, and an acceptance the session hands in place of the
 // judge's own refusal. judgeEvidence's test above holds the other cases.

@@ -11,8 +11,10 @@ import test from 'node:test';
 import { logPath } from '../plugins/aidrian/lib/dispatch-log.mjs';
 import { readLocalState, takeRecorded } from '../plugins/aidrian/lib/review/state.mjs';
 import { HEAD, repo } from './merge-trust-fixture.mjs';
-import { acceptAll, ENV, fileResiduals, judged, JUDGE, received, refuseAll } from './residual-filed-fixture.mjs';
+import { acceptAll, answerGitOnce, ENV, fileResiduals, judged, JUDGE, received, refuseAll } from './residual-filed-fixture.mjs';
 import { optIn, passedTrail, team } from './round-cap-filed-fixture.mjs';
+
+answerGitOnce();
 
 // Through the command: the brief issued, the judge run, and the recording run, which `lose` may take the log from first.
 async function judgedOnce(t, { report = acceptAll, given = report, lose = () => {}, input = {}, env } = {}) {

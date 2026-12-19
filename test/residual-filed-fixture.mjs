@@ -3,6 +3,7 @@
 // accepted on its reviewer's axes, the base commit's decision records as git would give them, the judge's dispatch and
 // stop in the dispatch log, the verdict file, the follow-up issue, and the comment.
 
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -10,10 +11,24 @@ import path from 'node:path';
 import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
 import { appendEvent } from '../plugins/aidrian/lib/dispatch-log.mjs';
 import { dispatchRow, stopRow } from '../plugins/aidrian/lib/dispatch-rows.mjs';
+import { stubGitSpawn } from '../plugins/aidrian/lib/git.mjs';
 import { residualComment, runFileResiduals } from '../plugins/aidrian/lib/review/residual-filed.mjs';
 import { SUBSTITUTE_LABEL } from '../plugins/aidrian/lib/review/round-cap-filed.mjs';
 import { HEAD } from './merge-trust-fixture.mjs';
 import { CONFIRMS, ISSUE_URL, URL } from './round-cap-filed-fixture.mjs';
+
+// For a test file that changes no repository once merge-trust-fixture.mjs repo() made it: git itself answers each question
+// the plugin asks about a folder once, and the same answer is given after that, since every run of the command asks for
+// the same remotes, roots, and base config. It keeps the file within its child-process budget (docs/test-processes.md).
+export function answerGitOnce() {
+  const answers = new Map();
+  stubGitSpawn((program, args, options) => {
+    const key = JSON.stringify([options.cwd, args]);
+    const answer = answers.get(key) ?? spawnSync(program, args, options);
+    if (!answer.error) answers.set(key, answer);
+    return answer;
+  });
+}
 
 export const T0 = '2026-11-18T09:00:00.000Z';
 // When the brief is issued, the judge starts, stops, and its dispatch row is written, and the stand-in is filed.

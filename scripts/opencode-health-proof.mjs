@@ -36,26 +36,13 @@ export function nextCall(body, step, file) {
   return null;
 }
 
-function fixture(dir, port) {
-  const file = name => path.join(dir, name);
-  const bin = file('bin');
-  mkdirSync(bin);
-  symlinkSync(process.execPath, file('bin/node'));
+function health({ file, run, dir }) {
   writeFileSync(file('bin/gh'), `#!/bin/sh
 case "$1" in
   repo) echo '{"nameWithOwner":"probe/fixture"}' ;;
   pr) echo queried > "$HOME/forge-called"; echo '[]' ;;
   *) exit 1 ;;
 esac\n`, { mode: 0o700 });
-  const env = { PATH: `${bin}:/usr/bin:/bin`, HOME: dir, TMPDIR: dir, SHELL: '/bin/sh', GIT_CONFIG_NOSYSTEM: '1',
-    XDG_STATE_HOME: file('state'), XDG_DATA_HOME: file('data'), XDG_CACHE_HOME: file('cache'), XDG_CONFIG_HOME: file('config'),
-    OPENCODE_DISABLE_MODELS_FETCH: '1', OPENCODE_DISABLE_AUTOUPDATE: '1', OPENCODE_DISABLE_DEFAULT_PLUGINS: '1' };
-  const run = (...args) => execFileSync('/usr/bin/sandbox-exec', ['-p', policy, ...args], { cwd: dir, env, encoding: 'utf8' });
-  run('git', 'init', '-q');
-  mkdirSync(file('.aidrian'));
-  writeFileSync(file('.aidrian/config.json'), '{"version":1}');
-  writeFileSync(file('opencode.json'), JSON.stringify({ plugins: [plugin], provider: { localprobe: { npm: '@ai-sdk/openai-compatible',
-    options: { baseURL: `http://127.0.0.1:${port}/v1`, apiKey: 'dummy' }, models: { probe: { name: 'probe', tool_call: true } } } } }));
   const state = run(path.join(plugin, 'bin/aidrian'), 'state').trim();
   assert.ok(path.resolve(state).startsWith(`${dir}/`));
   mkdirSync(state, { recursive: true });
@@ -63,13 +50,37 @@ esac\n`, { mode: 0o700 });
   const rows = Array.from({ length: 10 }, (_, i) => JSON.stringify({ event: 'dispatch', ts: new Date().toISOString(),
     session_id: 'synthetic', agent_id: `probe-${i}`, agent_type: 'probe-agent', description: 'same task' }));
   writeFileSync(log, `${rows.join('\n')}\n`);
-  return { env, log };
+  return {
+    call: (body, step) => nextCall(body, step, log),
+    verify() {
+      assert.equal(readFileSync(file('forge-called'), 'utf8').trim(), 'queried');
+      console.log('OpenCode loaded harness-health and returned the real CLI report: 9 of 10 synthetic dispatches repeated.');
+    },
+  };
 }
 
-async function run() {
+function fixture(dir, port, prepare) {
+  const file = name => path.join(dir, name);
+  const bin = file('bin');
+  mkdirSync(bin);
+  symlinkSync(process.execPath, file('bin/node'));
+  const env = { PATH: `${bin}:/usr/bin:/bin`, HOME: dir, TMPDIR: dir, SHELL: '/bin/sh', GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: '/dev/null', GIT_ALLOW_PROTOCOL: 'file', GIT_CEILING_DIRECTORIES: path.dirname(dir),
+    XDG_STATE_HOME: file('state'), XDG_DATA_HOME: file('data'), XDG_CACHE_HOME: file('cache'), XDG_CONFIG_HOME: file('config'),
+    OPENCODE_DISABLE_MODELS_FETCH: '1', OPENCODE_DISABLE_AUTOUPDATE: '1', OPENCODE_DISABLE_DEFAULT_PLUGINS: '1' };
+  const run = (...args) => execFileSync('/usr/bin/sandbox-exec', ['-p', policy, ...args], { cwd: dir, env, encoding: 'utf8' });
+  run('git', 'init', '-q', '-b', 'main');
+  mkdirSync(file('.aidrian'));
+  writeFileSync(file('.aidrian/config.json'), '{"version":1}');
+  writeFileSync(file('opencode.json'), JSON.stringify({ plugins: [plugin], provider: { localprobe: { npm: '@ai-sdk/openai-compatible',
+    options: { baseURL: `http://127.0.0.1:${port}/v1`, apiKey: 'dummy' }, models: { probe: { name: 'probe', tool_call: true } } } } }));
+  return { env, ...prepare({ dir, file, run }) };
+}
+
+export async function runSkillProof(prepare) {
   const base = realpathSync(tmpdir());
   checkParents(base);
-  const dir = mkdtempSync(path.join(base, 'aidrian-health-proof-'));
+  const dir = mkdtempSync(path.join(base, 'aidrian-skill-proof-'));
   let step = 0;
   let failure;
   let project;
@@ -79,7 +90,7 @@ async function run() {
       for await (const chunk of req) text += chunk;
       const body = JSON.parse(text);
       if (!body.tools?.length) return stream(res, { role: 'assistant', content: 'done' });
-      const call = nextCall(body, step, project.log);
+      const call = project.call(body, step);
       step += 1;
       if (call) {
         const [name, input] = call;
@@ -95,14 +106,13 @@ async function run() {
   try {
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
-    project = fixture(dir, server.address().port);
+    project = fixture(dir, server.address().port, prepare);
     const binary = execFileSync('/usr/bin/which', ['opencode'], { encoding: 'utf8' }).trim();
     await promisify(execFile)('/usr/bin/sandbox-exec', ['-p', policy, binary, 'run', '--standalone', '-m', 'localprobe/probe', 'Run the probe'],
       { cwd: dir, env: project.env, timeout: 45000 });
     if (failure) throw failure;
     assert.equal(step, 3);
-    assert.equal(readFileSync(path.join(dir, 'forge-called'), 'utf8').trim(), 'queried');
-    console.log('OpenCode loaded harness-health and returned the real CLI report: 9 of 10 synthetic dispatches repeated.');
+    project.verify();
   } finally {
     server.close();
     server.closeAllConnections();
@@ -110,4 +120,4 @@ async function run() {
   }
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) await run();
+if (process.argv[1] === fileURLToPath(import.meta.url)) await runSkillProof(health);

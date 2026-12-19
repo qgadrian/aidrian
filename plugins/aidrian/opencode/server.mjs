@@ -14,6 +14,7 @@ const skills = {
   'harness-health': new URL('../skills/harness-health/SKILL.md', import.meta.url),
   'session-handoff': new URL('../skills/session-handoff/SKILL.md', import.meta.url),
   'session-continue': new URL('../skills/session-continue/SKILL.md', import.meta.url),
+  'worktree-new': new URL('../skills/worktree-new/SKILL.md', import.meta.url),
 };
 
 async function install(context) {

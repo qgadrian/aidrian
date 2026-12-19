@@ -3,7 +3,7 @@
 Every agent and skill the plugin ships, grouped, with what each does.
 To edit one of the plugin's own agents, see [agents.md](agent-sources.md).
 On [OpenCode](providers/opencode.md#limits), the plugin offers `knowledge`, `adr-writer`, `lesson`, `harness-health`,
-`session-handoff`, and `session-continue`. A person starts the fresh session to resume a brief.
+`session-handoff`, `session-continue`, and `worktree-new`. A person starts the fresh session to resume a brief.
 
 ## Agents
 
@@ -93,7 +93,7 @@ Claude Code runs each skill as `/aidrian:<skill>`. In Codex, select a skill from
 | `issue-implement` | Builds one issue to a draft pull request. A closure criterion proven by other tests changes without the Human. |
 | `plan-implement` | Builds a reviewed local plan to a draft pull request. A closure criterion proven by other tests changes without the Human. |
 | `design-import` | Turns a Claude Design export into a design import and plan. |
-| `worktree-new` | Creates a task worktree and runs the project's bootstrap. |
+| `worktree-new` | Shows the plan first. Creation and any branch reuse need approval for that exact plan. Creation runs the project's configured bootstrap. |
 | `worktree-integrate` | Lands slice branches in order onto one task branch. |
 | `worktree-cleanup` | Removes the task worktrees whose work merged. |
 

@@ -341,7 +341,14 @@ With `--write-guard`, the probe instead runs the shared write hook through the t
 the terms rule refused `organisation` and the model received the refusal. The refused file stayed absent.
 The control wrote `organization`. A refused edit preserved the original text. A rejected term in the
 second file of a two-file patch prevented both files from being created. The permitted edit and patch
-applied successfully. These checks cover direct root calls only.
+applied successfully.
+
+`node scripts/opencode-file-proof.mjs --write-guard --child` repeated those checks in direct `general` children
+on OpenCode 2.6.4. One `build` root dispatched the write and edit sequence, another the two-file patches.
+The probe checked each child's parent link, including on the reads before editing. Each write hook received
+its root's `session_id` and the child's `agent_id`. The child received the same refusals and successes as the
+root probe, with the same effects on disk. Nested and resumed file calls remain unverified. The installed
+bridge still runs no write guard.
 
 ### Attribution
 

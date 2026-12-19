@@ -938,6 +938,8 @@ run before plugins loaded. After startup, its shell event still lacked a session
 - On OpenCode 2.6.4, `node scripts/opencode-proof.mjs --start-context`
   loaded the production plugin in a temporary project and verified that the local model received the names
   from the project's session start hook in the system message alongside the probe's user request.
+  The local human name overrode the project value, the project AI name remained, and the same request
+  included the required knowledge document path and a warning naming the main checkout's current branch.
 - A hook's context, `hook-markdown-wrap.mjs`'s line-length feedback among them, is appended to a completed call's
   result ([Hook context in a tool result](#hook-context-in-a-tool-result)); no model turn has shown it read there.
   An errored call's context is dropped. A kept `PreToolUse` context is lost for a call with no event id and for one
@@ -957,8 +959,7 @@ run before plugins loaded. After startup, its shell event still lacked a session
   start lines.
 - If OpenCode's event stream fails or is absent, `SessionEnd` stops running for that setup, with no notice.
 - The start lines go into `system` with the values a project and its machine hold: those of `config.json` and the names
-  of `.aidrian.local.json` over them, doc paths, and the main checkout's branch name. The live probe verified the
-  project names only. Local overrides, doc paths and branch names still need live checks.
+  of `.aidrian.local.json` over them, doc paths, and the main checkout's branch name.
 - Through `skill.transform`, the plugin offers `knowledge`, `adr-writer`, `lesson`, `harness-health`, `session-handoff`, and `session-continue` from
   the shared skill files. Existing IDs win. Skills with extra frontmatter such as manual invocation rules stay out.
   On OpenCode 2.6.4, `node scripts/opencode-proof.mjs --knowledge` uses the isolated [live Bash probe](#live-bash-probe)

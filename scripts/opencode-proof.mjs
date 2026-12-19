@@ -68,10 +68,16 @@ function skillOffered(body, results) {
     'Write a handoff brief so a fresh session', 'Resume work in a fresh session from a session-handoff brief'].every((text) => prompt.includes(text));
 }
 
+export function startDelivered(messages) {
+  if (!messages.some(m => m.role === 'user' && JSON.stringify(m.content).includes('Run the probe'))) return false;
+  const system = messages.filter(m => m.role === 'system' && typeof m.content === 'string').map(m => m.content).join('\n');
+  return system.includes('Names: call the human "LocalHuman" and yourself "ProbeAssistant"') &&
+    !system.includes('Names: call the human "ProbeHuman"') && system.includes('Read now: docs/probe.md.') &&
+    system.includes('The main checkout is on probe-side, not main;');
+}
+
 function reply(body, response, observations) {
-  if (startContext && body.messages.some((m) => m.role === 'user' && JSON.stringify(m.content).includes('Run the probe')) &&
-    body.messages.some((m) => m.role === 'system' && typeof m.content === 'string' &&
-      m.content.includes('Names: call the human "ProbeHuman" and yourself "ProbeAssistant"'))) observations.push(true);
+  if (startContext && startDelivered(body.messages)) observations.push(true);
   const results = body.messages.filter((m) => m.role === 'tool').map((m) => m.content);
   const i = results.length;
   if (i === calls.length) observations.push(results);
@@ -99,8 +105,18 @@ function configure(dir, port, stop) {
     options: { baseURL: `http://127.0.0.1:${port}/v1`, apiKey: 'dummy' }, models: { probe: { name: 'probe', tool_call: true } } } } });
   if (knowledge) return;
   if (startContext) {
-    mkdirSync(path.join(dir, '.aidrian'));
-    write('.aidrian/config.json', { version: 1, names: { human: 'ProbeHuman', ai: 'ProbeAssistant' } });
+    mkdirSync(path.join(dir, '.aidrian/knowledge'), { recursive: true });
+    mkdirSync(path.join(dir, 'docs'));
+    writeFileSync(path.join(dir, 'docs/probe.md'), '# Probe\n');
+    write('.aidrian/knowledge/probe.json', { dir: 'docs', description: 'Probe', always: ['probe.md'],
+      docs: { 'probe.md': { summary: 'Probe guidance', tags: [] } } });
+    write('.aidrian/config.json', { version: 1, names: { human: 'ProbeHuman', ai: 'ProbeAssistant' }, git: { mainCheckout: { guard: true } } });
+    write('.aidrian.local.json', { names: { human: 'LocalHuman' } });
+    const git = (...args) => execFileSync('git', args, { cwd: dir, env: probeEnv(dir), timeout: 5000 });
+    git('init', '-q', '-b', 'main');
+    git('add', '.aidrian', 'docs');
+    git('-c', 'user.name=probe', '-c', 'user.email=probe@example.invalid', 'commit', '-qm', 'init');
+    git('switch', '-qc', 'probe-side');
     return;
   }
   if (stop) {
@@ -193,6 +209,10 @@ export async function run(stop) {
     if (guards) mkdirSync(dir);
     configure(dir, server.address().port, stop);
     const env = probeEnv(dir);
+    if (startContext) Object.assign(env, {
+      OPENCODE_DISABLE_MODELS_FETCH: '1', OPENCODE_DISABLE_AUTOUPDATE: '1', OPENCODE_DISABLE_DEFAULT_PLUGINS: '1',
+      HTTP_PROXY: 'http://127.0.0.1:1', HTTPS_PROXY: 'http://127.0.0.1:1', NO_PROXY: '127.0.0.1,localhost',
+    });
     if (stop) console.log(execFileSync('opencode', ['--version'], { cwd: dir, env, timeout: 5000, encoding: 'utf8' }).trim());
     if (guards) checkout(dir);
     await promisify(execFile)('opencode', ['run', '--standalone', '-m', 'localprobe/probe', 'Run the probe'],
@@ -210,8 +230,8 @@ export async function run(stop) {
       }
     }
     if (startContext) {
-      assert.ok(observations.includes(true), 'missing project names in the system message');
-      console.log('OpenCode delivered project names from the session start hook to the model.');
+      assert.ok(observations.includes(true), 'missing startup guidance in the system message');
+      console.log('OpenCode delivered local and project names, the required doc path and the branch warning.');
       return;
     }
     if (knowledge) {

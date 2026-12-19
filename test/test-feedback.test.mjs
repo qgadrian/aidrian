@@ -9,8 +9,10 @@ import test from 'node:test';
 import { selectFeedback } from '../scripts/local-feedback.mjs';
 
 test('Node test discovery skips command scripts and only picks up the test state preload', () => {
-  const files = readdirSync(new URL('../scripts/', import.meta.url));
-  assert.deepEqual(files.filter(name => /^(?:test-.+|test|.+[.-]test)\.[cm]?js$/u.test(name)), ['test-state.mjs']);
+  const files = readdirSync(new URL('../scripts/', import.meta.url), { recursive: true });
+  // Node's test, test/**/*, test-* and *[._-]test patterns, including versions with type stripping.
+  const discovered = /(?:^|\/)(?:test|test\/.*|test-[^/]*|[^/]*[._-]test)\.[cm]?[jt]s$/u;
+  assert.deepEqual(files.filter((file) => !file.split('/').includes('node_modules') && discovered.test(file)), ['test-state.mjs']);
 });
 
 const host = 'plugins/aidrian/lib/hosts/example.mjs';

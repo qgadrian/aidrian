@@ -264,6 +264,17 @@ The job then pushes the commit and the tags at once, with no git hook, and publi
 aidrian's release is marked the repository's latest. A plugin's notes list every pull request merged since that
 plugin's previous tag, the other plugin's too, since both share one history.
 
+A pull request that merges while that run works does not make it start over. The release commit stays on the commit the
+first job checked, so a tag on it never names a tree no check passed on; the exception is a plugin's first release, which
+tags the older commit that added its manifest. When main moved, the push step merges the release commit onto the newest
+main, with the newest main as first parent, and pushes that merge with the tags: both land, or neither. Hosts install from
+main, so the new version there also holds the newer merges, each checked in its own pull request, and the next run checks
+them together, as after any merge that follows a release. The step checks out and runs nothing from the newest main.
+
+A failed fetch or push is tried again on the newest main, five tries in all, and neither is ever forced. The step fails,
+pushing nothing, when the release commit does not merge cleanly, when main was rewritten, or when the fifth try fails. The
+run that a newer merge queued then releases from the newest main by itself; start one by hand only when none is queued.
+
 The commit subjects pick the level. Main takes squash merges, so each subject is a pull request's title, and the
 `PR title` workflow fails a title that is not a Conventional Commit subject, such as `fix(hooks): let a hook pass`.
 

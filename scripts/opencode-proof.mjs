@@ -31,8 +31,7 @@ function reply(body, response, observations) {
 
 function configure(dir, port) {
   const write = (name, data) => writeFileSync(path.join(dir, name), JSON.stringify(data));
-  const routes = json(new URL('routes.generated.json', bridge)).filter((r) => r.script === 'hook-bash.mjs');
-  assert.equal(routes.length, 1);
+  const routes = json(new URL('routes.generated.json', bridge)).filter((r) => r.event === 'PreToolUse');
   write('routes.json', routes);
   write('package.json', { name: 'proof', type: 'module', exports: { '.': './server.mjs' } });
   write('opencode.json', { plugins: [dir], provider: { localprobe: { npm: '@ai-sdk/openai-compatible',
@@ -51,7 +50,8 @@ function configure(dir, port) {
       return child;
     }
     export default { id: 'proof', setup: ctx => setup(ctx, { spawn: record,
-      events: { PreToolUse: 'execute.before' }, routes: ${JSON.stringify(path.join(dir, 'routes.json'))} }) };
+      guards: [{ event: 'PreToolUse', script: 'hook-bash.mjs', fixture: 'bash' }],
+      routes: ${JSON.stringify(path.join(dir, 'routes.json'))} }) };
   `);
 }
 
@@ -74,7 +74,7 @@ async function run() {
     const env = { PATH: process.env.PATH, HOME: dir, TMPDIR: dir, AIDRIAN_NODE: process.execPath,
       AIDRIAN_OPENCODE_TRACE: path.join(dir, 'trace'), XDG_STATE_HOME: path.join(dir, 'state'),
       XDG_DATA_HOME: path.join(dir, 'data'), XDG_CACHE_HOME: path.join(dir, 'cache'), XDG_CONFIG_HOME: path.join(dir, 'config') };
-    await promisify(execFile)('opencode', ['run', '--standalone', '--auto', '-m', 'localprobe/probe', 'Run the probe'],
+    await promisify(execFile)('opencode', ['run', '--standalone', '-m', 'localprobe/probe', 'Run the probe'],
       { cwd: dir, env, timeout: 45000 });
     const lines = (name) => readFileSync(path.join(dir, name), 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse);
     verify(lines('trace'), lines('calls'), observations, readFileSync(path.join(dir, 'probe.config'), 'utf8'), dir);

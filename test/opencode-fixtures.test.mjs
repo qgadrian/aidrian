@@ -15,9 +15,34 @@ import opencode from '../plugins/aidrian/lib/hosts/opencode.mjs';
 import { normalizeHookInput } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { check, REASON } from '../plugins/aidrian/lib/rules/git-hook-bypass.mjs';
 import { verify } from '../scripts/opencode-proof.mjs';
+import { checkGuards } from '../scripts/opencode-evidence.mjs';
 import { refusedKind } from '../plugins/aidrian/lib/review/publish.mjs';
 
 const DIR = path.join(import.meta.dirname, 'fixtures/hosts/opencode');
+
+test('guard registration requires a unique route and its own live refusal and control', () => {
+  const routes = JSON.parse(readFileSync(new URL('../plugins/aidrian/opencode/routes.generated.json', import.meta.url)));
+  const row = { event: 'PreToolUse', script: 'hook-bash.mjs', fixture: 'bash' };
+  checkGuards(routes);
+  checkGuards(routes, [row]);
+  assert.throws(() => checkGuards(routes, [row, row]), /ambiguous/u);
+  assert.throws(() => checkGuards(routes, [{ ...row, fixture: '' }]), /incomplete/u);
+  assert.throws(() => checkGuards(routes, [{ ...row, fixture: 'absent' }]), /ENOENT/u);
+  assert.throws(() => checkGuards(routes, [{ ...row, script: 'hook-agent-gates.mjs' }]), /live refusal/u);
+  assert.throws(() => checkGuards(routes, [row], (name) => {
+    const data = JSON.parse(readFileSync(path.join(DIR, `${name}.json`), 'utf8'));
+    data.pre.tool_input.command = 'same command, different call ids';
+    return data;
+  }), /distinct calls/u);
+  for (const verdict of ['refusal', 'control']) {
+    for (const change of [{ live: false }, { verdict: 'unknown' }, { pre: {} }, { provenance: '' }]) {
+      assert.throws(() => checkGuards(routes, [row], (name) => {
+        const data = JSON.parse(readFileSync(path.join(DIR, `${name}.json`), 'utf8'));
+        return data.verdict === verdict ? { ...data, ...change } : data;
+      }), new RegExp(`live ${verdict}`, 'u'));
+    }
+  }
+});
 
 test('the two live root shell calls normalize to Bash and reproduce the Git rule verdicts', () => {
   const calls = ['refusal', 'control'].map((name) => {
@@ -48,7 +73,7 @@ test('the live proof rejects an unloaded bridge, a missing refusal, a lost error
 
 // A fixture's own keys, as test/adapters.test.mjs reads recorded calls: its provenance, the hook's environment, the
 // values a test compares, and its payloads.
-const FIXTURE = new Set(['live', 'provenance', 'env', 'number', 'output_path', 'pre', 'post']);
+const FIXTURE = new Set(['live', 'provenance', 'env', 'number', 'output_path', 'pre', 'post', 'script', 'verdict']);
 // The fields of a payload the bridge sends (opencode/bridge.mjs toolPayload and stopPayload, opencode/session-hooks.mjs,
 // and SessionEnd's), each read by the adapter or a hook script (docs/providers/opencode.md#payload-fields).
 const PAYLOAD = new Set(['hook_event_name', 'opencode', 'session_id', 'agent_id', 'cwd', 'tool_name', 'tool_input',

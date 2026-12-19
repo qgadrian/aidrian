@@ -34,7 +34,7 @@ it: it was not run here, is not supported, and its case has no code yet. Check i
 | --- | --- |
 | `plugins/aidrian/lib/hosts/<id>.mjs` | The adapter, with the fields below |
 | `plugins/aidrian/lib/hosts/index.mjs` | The adapter in `HOSTS`. `detectHost` runs in two passes: first every adapter's `payloadMark`, in `HOSTS` order, so a hook's payload names its host whatever variables the process inherited; then each `detect` in `HOSTS` order. So the host a shell can start inside another comes first, and a host whose only environment mark another host's process can inherit, as OpenCode's `OPENCODE_SESSION_ID`, comes last |
-| `plugins/aidrian/<id>/routes.mjs` | For a `bridge` host: `EVENTS`, each standard event the bridge runs to the host's own hook or event, as OpenCode's `{ SessionStart: 'context', SubagentStart: 'context', PostToolUse: 'execute.after', SessionEnd: 'session.deleted' }`. An event entry, such as `session.deleted`, is read from the host's event stream, not registered as a hook. A hook runs on the host once its event is here and, for a tool event, its matcher fires on a name the host's leaf returns. A blocking event waits for a live session to record its route refusing a call, so the conformance suite refuses a route of any event `canBlock` (`lib/hook-result.mjs`) says a hook can block on |
+| `plugins/aidrian/<id>/routes.mjs` | For a `bridge` host: `EVENTS` maps standard events to host callbacks or stream events such as `session.deleted`. For a blocking event, `admits` also requires the exact script in `GUARDS`. Tool matchers run only on admitted routes. |
 | `plugins/aidrian/<id>/routes.generated.json` | For a `bridge` host: the generated route list, every `hooks.json` hook in its order as `{ event, matcher, script, args, timeoutMs }`, which `npm run build` writes and `--check` fails when stale. Never edit it; change `hooks.json` |
 | `plugins/aidrian/lib/hosts/<id>-names.mjs` | For a `bridge` host: the leaf that maps the host's tool names to the standard ones, importing nothing, read by both the adapter and the bridge, so both pick by the same name. `standardToolName` gives a call's standard name; `infoRead` the part of a tool's `info` it reads, which the bridge also sends in the payload's mark; `mcpToolName` the host's own name for a standard MCP tool name. `STANDARD_NAMES` is every built-in name it returns, beside the `mcp__<server>__<tool>` names; the conformance suite reads the routes a bridge host runs from it |
 | `plugins/aidrian/<id>/route-select.mjs` | For a `bridge` host: the route list half of the bridge, importing `node:` built-ins alone. `readRoutes` reads the generated list and leaves out an entry the bridge cannot spawn as it is; `selectRoutes(routes, events, hook, name)` gives the routes of a host hook whose matcher fires on a standard name, in order |
@@ -63,7 +63,11 @@ than 1 s past the longest guard budget a script gives itself, so the script's ow
 ### Before a bridge host routes a blocking event
 
 A blocking event, one `canBlock` (`lib/hook-result.mjs`) says a hook can block on, joins a bridge host's `EVENTS`
-only once each of these holds for every script that event routes:
+only once each of these holds for every script that event routes. On OpenCode, register one
+`{ event, script, fixture }` in `GUARDS` per script. The build checks that the generated route is unique and the
+two files in `test/fixtures/hosts/opencode/`, `<fixture>-refusal.json` and `<fixture>-control.json`, record that
+script and event, with `live: true`, provenance, the matching `verdict` and the input in `pre`. A test must also
+replay the verdicts: the build can check the labels and inputs alone.
 
 - Live evidence: a recorded session on the host where that hook refused a call, and a control call it let run.
   It is earned for each script, never by editing the list of events `canBlock` reads.

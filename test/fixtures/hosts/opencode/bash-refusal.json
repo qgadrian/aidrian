@@ -1,5 +1,7 @@
 {
   "live": true,
+  "script": "hook-bash.mjs",
+  "verdict": "refusal",
   "provenance": "OpenCode 2.6.4, 2026-12-19, standalone root session with a scripted loopback model. The bridge test entry routed only hook-bash.mjs before shell execution. Captured on script stdin, cwd and session id replaced. Exit 2; the model received the hook refusal and the setting was absent.",
   "pre": {
     "hook_event_name": "PreToolUse",

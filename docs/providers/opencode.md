@@ -132,14 +132,17 @@ OpenCode reads no `hooks.json`. `npm run build` writes every hook of it, in its 
 `plugins/aidrian/opencode/routes.generated.json`, and the bridge, `plugins/aidrian/opencode/bridge.mjs`, reads that
 list, through `plugins/aidrian/opencode/route-select.mjs`, when OpenCode loads it
 ([Adding a host](adding-a-host.md#delivery-comes-first)). `HOOKS` in `plugins/aidrian/opencode/routes.mjs` maps each
-standard event the bridge has an OpenCode hook for, and `EVENTS`, the events it runs, is the part of it no hook can
-block on, as `plugins/aidrian/lib/hook-result.mjs` reads each event's answer (`canBlock`, an exit 2 that blocks):
+standard event the bridge has an OpenCode hook for. `EVENTS` selects callbacks. With `GUARDS` empty, it includes only
+events that `plugins/aidrian/lib/hook-result.mjs` says cannot block (`canBlock`, an exit 2 that blocks):
 `SessionStart` and `SubagentStart`, whose lines reach the model on `context`, `PostToolUse` on `execute.after`, and
 `SessionEnd` on OpenCode's `session.deleted` event, which is no hook: the bridge reads it from the event stream
 ([Session end](#session-end)).
 The events a hook can block on, `PreToolUse`, `UserPromptSubmit`, `PreCompact`, and `Stop`, stay out until a live
 OpenCode session shows that hook refuse a call and let a control call run, so no guard runs and no route blocks a
-call in this version.
+call in this version. Adding a row to `GUARDS` requires the exact event, script and fixture name. The bridge filters
+the generated list by event and script before it registers callbacks, so a second guard sharing the same callback
+stays out. Both build and build check validate the pair of live fixtures. The [live Bash probe](#live-bash-probe)
+uses a temporary registration. Production registration also requires the checks in [Limits](#limits).
 On each call the bridge reads the tool's standard name from `plugins/aidrian/lib/hosts/opencode-names.mjs`, the one
 table the adapter reads too, and runs every route of that event whose matcher fires on the name, in parallel, as
 Claude Code runs matching hooks. A matcher fires as Claude Code reads it: a list of names, such as `Edit|Write`, on
@@ -259,7 +262,7 @@ fixture's `live` flag, its provenance line, and the pull request's review.
 ### Live Bash probe
 
 Run `node scripts/opencode-proof.mjs` from a trusted checkout with Git and OpenCode 2.6.4 on PATH.
-This optional check starts a standalone server with automatic approvals in a fresh temporary folder, with its own
+This optional check starts a standalone server in a fresh temporary folder, with its own
 home and XDG directories. A scripted model on loopback supplies two fixed shell commands without a model key.
 Only the test entry enables the Bash hook before a tool call. Neither command changes the checkout or Git's own
 configuration: both target `probe.config` in the temporary folder, removed after the run.
@@ -268,7 +271,7 @@ On 2026-12-19 the hook refused the `core.hooksPath` write and the model received
 then wrote `probe.control` successfully. The probe checks the trace, both script inputs, both model results and the
 file contents. It compares the inputs with `bash-refusal.json` and `bash-control.json` in `test/fixtures/hosts/opencode/`,
 allowing only the session id and folder to vary. A different OpenCode version therefore needs a fresh review.
-The normal suite replays the inputs against the adapter and Git rule without starting OpenCode.
+The fixture tests replay the inputs against the adapter and Git rule without starting OpenCode.
 This establishes nothing about children, Code Mode, scheduled shells, other Bash rules or the installed guard routes.
 
 ### Hook context in a tool result

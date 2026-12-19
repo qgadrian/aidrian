@@ -412,6 +412,13 @@ export const holdsMerge = (finding) => stepHeld(finding) || (finding.accepted_by
 export const heldId = (finding) => [finding?.ruled_id, finding?.id].find(isFindingId);
 const heldKey = (finding) => heldId(finding) ?? placeKey({ title: finding.already_ruled ?? finding.title, file: finding.file });
 const onceHeld = (seen = new Set()) => (finding) => !seen.has(heldKey(finding)) && Boolean(seen.add(heldKey(finding)));
+// The holds an attest kept in a pass result (recordResult). takeHolds gives `to` those of `from` that no attest kept in
+// it, as they stand: any other copy `to` has of one, such as a repeat, ends with a silent review, so it takes no hold's place.
+export const attestedHolds = (result) => listOf(result?.carried).filter((finding) => isObject(finding) && finding.attested && holdsMerge(finding));
+export function takeHolds(to, from) {
+  const taken = attestedHolds(from).filter(onceHeld(new Set(attestedHolds(to).map(heldKey))));
+  if (taken.length) to.carried = [...listOf(to.carried), ...taken];
+}
 
 // Stores the security mark on every finding `state` holds that is marked, critical or high, or a twin of one, in every
 // list that holds it and in the index (K1). The mark only widens. Every write of the record runs it (state.mjs

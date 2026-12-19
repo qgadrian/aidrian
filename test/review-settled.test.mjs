@@ -1032,6 +1032,38 @@ for (const [label, options, heads] of [
   });
 }
 
+test('a hold an attest kept in a slice outlives the push that repacks the slice and a silent review, until its release over the pass the gate names', async (t) => {
+  const file = 'src/deep/x.js';
+  const r = repo(t, body([]), { maxReviewRounds: 7 }, { rule: { depth: 'split' }, review: { split: { sliceLines: 800, maxSlices: 8 } } });
+  r.add(file, '1\n2\n3\n');
+  const { run } = scripted(t, r);
+  const { held, gate, attest } = holder(r);
+  const passes = () => readLocalState(r.project, 7).passes;
+  // One step for the slices and one for the cross pass.
+  const review = async (answer) => {
+    assert.equal((await run(answer)).result.status, 'running');
+    assert.equal((await run(answer)).result.status, 'received');
+  };
+  const raised = { ...TABLED, file };
+  await review((input) => (input.role === 'slice' && input.files.includes(file) ? [{ ...raised, already_ruled: '' }] : []));
+  const [id] = held();
+  const raisedAt = r.head();
+  const [slice] = Object.entries(passes()).find(([, result]) => result.list.some((each) => each.id === id));
+  attest([], { pass: slice });
+  // A package root above the folder changes the key of the file's slice, and so its id.
+  r.add('src/package.json', '{}\n');
+  await review([]);
+  assert.equal(slice in passes(), false, 'the old slice left the record');
+  assert.deepEqual([held(), Object.values(passes()).flatMap((result) => result.carried ?? []).map((each) => [each.id, each.attested])], [[id], [[id, raisedAt]]], 'nobody released it: held once, with its mark');
+  const pass = /for `aidrian pr attest` over (\S+), the pass that holds it/u.exec(gate() ?? '')?.[1];
+  assert.ok(readLocalState(r.project, 7).planNote.current.includes(pass), `${pass} is a pass of the head's plan`);
+  attest([{ ...raised, id, state: 'fixed' }], { pass });
+  assert.deepEqual([held(), gate()], [[], null], 'its release ends the hold');
+  r.add(file, '1\n2\n');
+  await review([]);
+  assert.deepEqual(held(), [], 'and it does not come back');
+});
+
 test('a release is refused while the review the head stands on reports the finding, after an empty attest and across clean base merges too', async (t) => {
   const r = repo(t, body([]), { maxReviewRounds: 7 });
   const { run, inputs } = scripted(t, r);

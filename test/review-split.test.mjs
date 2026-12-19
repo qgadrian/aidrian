@@ -61,6 +61,21 @@ test('prunePasses: the live halves of a half stay, and they go once a fix repack
   assert.deepEqual(Object.keys(prunePasses(record(), [{ key: 'src/a', files: ['z1'] }]).passes), [], 'no result of the old packing can count again');
 });
 
+test('prunePasses: a hold an attest kept in a slice that goes moves once to the plan`s cross pass, and the slice stays until that pass has a result', () => {
+  const hold = { id: 'R1-1', mint: '00000001', title: 'Held', severity: 'medium', state: 'accepted', accepted_by: 'table', attested: 'h1' };
+  const { attested: _attested, ...unmarked } = { ...hold, id: 'R1-2', mint: '00000002' };
+  const [old, cross] = splitPasses('codex-local', [{ key: 'src/a', files: ['a'] }]).map((pass) => pass.id);
+  const pruned = (carried, crossResult, keep = [cross]) => {
+    const state = { ...emptyState(3, 'o/r'), passes: { [old]: { head: 'h1', files: ['a'], list: [unmarked], carried }, ...(crossResult ? { [cross]: { head: 'h1', files: null, ...crossResult } } : {}) } };
+    return prunePasses(state, [{ key: 'src', files: ['a'] }], new Set(keep)).passes;
+  };
+  assert.deepEqual(pruned([hold, unmarked], { list: [] }), { [cross]: { head: 'h1', files: null, list: [], carried: [hold] } }, 'the marked one alone moves');
+  assert.deepEqual(pruned([hold], { carried: [hold] })[cross].carried, [hold], 'once');
+  assert.deepEqual(pruned([hold], { ruled: [{ ...unmarked, ruled_id: 'R1-1' }] })[cross].carried, [hold], 'a repeat there, which a silent review ends, takes no hold`s place');
+  assert.deepEqual(pruned([unmarked], { list: [] }), { [cross]: { head: 'h1', files: null, list: [] } }, 'an unmarked one goes with its slice');
+  assert.deepEqual([pruned([hold]), pruned([unmarked]), pruned([hold], { list: [] }, [])].map((passes) => Object.keys(passes)), [[old], [], [old, cross]], 'with no cross pass of the plan to take it, its slice stays');
+});
+
 test('dedupe: one finding per mistake across passes, at its highest severity', () => {
   const merged = dedupe([
     ['slice:a', [{ file: 'x.js', line: 10, title: 'Missing null check', severity: 'medium' }]],

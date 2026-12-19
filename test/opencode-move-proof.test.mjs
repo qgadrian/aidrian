@@ -1,14 +1,14 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { verify } from '../scripts/opencode-move-proof.mjs';
+import { prepare, verify } from '../scripts/opencode-move-proof.mjs';
 import { sessionMove } from '../plugins/aidrian/lib/hosts/opencode-move.mjs';
 import { standardToolName } from '../plugins/aidrian/lib/hosts/opencode-names.mjs';
-import { afterChanges } from '../plugins/aidrian/lib/rules/main-checkout/directory-change.mjs';
+import { findProject, stateDir } from '../plugins/aidrian/lib/project.mjs';
 
 const sessionID = 'ses_disposable';
 const native = { tool: 'opencode_session_move', sessionID, codemode: true,
@@ -37,15 +37,48 @@ test('only a verified self move can supply a literal directory change; no tool b
   }
 });
 
-test('a move has no guard route, but the next shell supplies the guarded destination', t => {
-  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'move-test-')));
+test('a link followed by .. cannot substitute a different existing destination', t => {
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'move-link-')));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const start = path.join(dir, 'start');
-  const target = path.join(dir, 'target');
-  mkdirSync(start);
-  execFileSync('git', ['init', '-q', target]);
-  mkdirSync(path.join(target, '.aidrian'));
-  writeFileSync(path.join(target, '.aidrian/config.json'), JSON.stringify({ version: 1, git: { mainCheckout: { guard: true } } }));
+  mkdirSync(path.join(dir, 'other/child'), { recursive: true });
+  symlinkSync('other/child', path.join(dir, 'link'));
+  const directory = 'link/..';
+  assert.equal(path.resolve(dir, directory), dir);
+  assert.equal(realpathSync.native(`${dir}/${directory}`), path.join(dir, 'other'));
+  assert.match(sessionMove({ ...native, input: { directory } }, sessionAt(dir)).refusal, /^Blocked:/u);
+});
+
+test('a symlinked session origin fails even for a canonical absolute target', t => {
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'move-origin-')));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const link = path.join(dir, 'link');
+  symlinkSync(dir, link);
+  const event = { ...native, input: { directory: dir } };
+  assert.ok(sessionMove(event, sessionAt(dir)).change);
+  assert.match(sessionMove(event, sessionAt(link)).refusal, /^Blocked:/u);
+});
+
+test('a private probe under a guarded checkout sees only its own destination as guarded', t => {
+  const parent = realpathSync(mkdtempSync(path.join(tmpdir(), 'move-test-')));
+  t.after(() => rmSync(parent, { recursive: true, force: true }));
+  execFileSync('git', ['init', '-q', parent], { cwd: parent, env: { PATH: process.env.PATH, HOME: parent, GIT_CONFIG_NOSYSTEM: '1' } });
+  mkdirSync(path.join(parent, '.aidrian'));
+  writeFileSync(path.join(parent, '.aidrian/config.json'), JSON.stringify({ version: 1, git: { mainCheckout: { guard: true } } }));
+  const dir = mkdtempSync(path.join(parent, 'private-'));
+  const inherited = { GIT_DIR: path.join(parent, '.git'), GIT_WORK_TREE: parent, GIT_CONFIG_COUNT: 'invalid' };
+  for (const [key, value] of Object.entries(inherited)) {
+    const previous = process.env[key];
+    t.after(() => {
+      if (previous === undefined) delete process.env[key];
+      else process.env[key] = previous;
+    });
+    process.env[key] = value;
+  }
+  const project = prepare(dir);
+  const { start, target, env } = project;
+  assert.equal(stateDir(findProject(start), { env }), path.join(dir, 'state/aidrian/probe'));
+  assert.equal(env.GIT_CEILING_DIRECTORIES, parent);
+  for (const key of Object.keys(inherited)) assert.equal(env[key], undefined);
 
   // OpenCode 2.6.4 standalone, 2026-12-19. Session id and both absolute paths replaced.
   const at = directory => ({ version: '2.6.4', sessionID, root: sessionID, agent: null,
@@ -65,21 +98,16 @@ test('a move has no guard route, but the next shell supplies the guarded destina
   for (const row of [rows[1], rows[4]]) {
     row.translation = sessionMove({ ...native, input: row.input }, sessionAt(row.directory));
   }
-  const inside = path.join(target, 'inside');
-  mkdirSync(inside);
-  const { change } = sessionMove({ ...native, input: { directory: 'inside' } }, sessionAt(target));
-  assert.deepEqual(afterChanges([change]), { at: [inside, target], cd: null,
-    last: { shown: 'session move', dests: [inside] } });
   const results = [{ tool_call_id: 'call_0', content: JSON.stringify({ sessionID, directory: target }) },
     { tool_call_id: 'call_1', content: `${target}\n` },
     { tool_call_id: 'call_2', content: JSON.stringify({ sessionID, directory: start }) },
     { tool_call_id: 'call_3', content: `${start}\n` }];
-  verify(rows, results, start, target);
+  verify(rows, results, project);
   for (const [index, change] of [[1, { namespace: 'opencode' }], [2, { root: 'ses_other' }], [2, { cwd: start }]]) {
     const changed = structuredClone(rows);
     Object.assign(changed[index], change);
-    assert.throws(() => verify(changed, results, start, target), assert.AssertionError);
+    assert.throws(() => verify(changed, results, project), assert.AssertionError);
   }
   results[1].content = start;
-  assert.throws(() => verify(rows, results, start, target), assert.AssertionError);
+  assert.throws(() => verify(rows, results, project), assert.AssertionError);
 });

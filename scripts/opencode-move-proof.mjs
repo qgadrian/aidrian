@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -7,15 +7,33 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { standardToolName } from '../plugins/aidrian/lib/hosts/opencode-names.mjs';
+import { sessionMove } from '../plugins/aidrian/lib/hosts/opencode-move.mjs';
+import { checkoutRoots } from '../plugins/aidrian/lib/git.mjs';
 import { check, checkTool } from '../plugins/aidrian/lib/rules/main-checkout.mjs';
 import { afterChanges } from '../plugins/aidrian/lib/rules/main-checkout/directory-change.mjs';
 import { checkParents } from './opencode-proof.mjs';
-import { scriptedModel } from './opencode-mcp-proof.mjs';
+import { isolateProject, scriptedModel } from './opencode-mcp-proof.mjs';
 
 const code = 'return await tools.opencode.session.move({directory:"../target"})';
 const back = 'return await tools.opencode.session.move({directory:"../start"})';
 
-export function verify(rows, results, start, target) {
+export function prepare(dir) {
+  const env = { PATH: process.env.PATH, HOME: dir, TMPDIR: dir, ...isolateProject(dir),
+    XDG_DATA_HOME: path.join(dir, 'data'), XDG_CACHE_HOME: path.join(dir, 'cache'), XDG_CONFIG_HOME: path.join(dir, 'config'),
+    GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null',
+    OPENCODE_DISABLE_MODELS_FETCH: '1', OPENCODE_DISABLE_AUTOUPDATE: '1', OPENCODE_DISABLE_DEFAULT_PLUGINS: '1',
+    HTTP_PROXY: 'http://127.0.0.1:1', HTTPS_PROXY: 'http://127.0.0.1:1', NO_PROXY: '127.0.0.1,localhost' };
+  const start = path.join(dir, 'start');
+  const target = path.join(dir, 'target');
+  mkdirSync(start);
+  mkdirSync(path.join(target, '.aidrian'), { recursive: true });
+  mkdirSync(path.join(target, 'inside'));
+  writeFileSync(path.join(target, '.aidrian/config.json'), JSON.stringify({ version: 1, git: { mainCheckout: { guard: true } } }));
+  execFileSync('git', ['init', '-q', target], { cwd: dir, env });
+  return { start, target, env };
+}
+
+export function verify(rows, results, { start, target, env }) {
   const sessionID = rows[0]?.sessionID;
   assert.match(sessionID, /^ses_[a-zA-Z0-9]+$/u);
   const at = directory => ({ version: '2.6.4', sessionID, root: sessionID, agent: null,
@@ -36,16 +54,35 @@ export function verify(rows, results, start, target) {
   assert.equal(results[1].content.trim(), target);
   assert.deepEqual(JSON.parse(results[2].content), { sessionID, directory: start });
   assert.equal(results[3].content.trim(), start);
+  // The shared rule's Git reads inherit process.env, independent of check's override options.
+  execFileSync(process.execPath, [fileURLToPath(import.meta.url), '--replay'], {
+    cwd: env.HOME, env, input: JSON.stringify(rows), timeout: 15000,
+  });
+}
+
+function replay(rows) {
+  const [, move, shell] = rows;
+  const start = move.cwd;
+  const target = shell.cwd;
+  assert.equal(checkoutRoots(start), null);
+  assert.deepEqual(checkoutRoots(target), { main: target, current: target });
   assert.equal(afterChanges([rows[1].translation.change]), null);
   assert.deepEqual(afterChanges([rows[4].translation.change]), { at: [target, start], cd: 'session move', last: null });
-  const [, move, shell] = rows;
+  const inside = path.join(target, 'inside');
+  const { change } = sessionMove({ ...rows[4], info: { name: rows[4].name, options: { namespace: rows[4].namespace } },
+    input: { directory: 'inside' } }, { id: move.sessionID, location: { directory: target } });
+  assert.deepEqual(afterChanges([change]), { at: [inside, target], cd: null,
+    last: { shown: 'session move', dests: [inside] } });
   assert.equal(standardToolName(move.tool, move), null);
   assert.equal(checkTool({ tool_name: move.tool, tool_input: move.input, cwd: move.cwd }, { env: {} }), null);
   assert.equal(check('touch probe', { cwd: move.cwd, env: {} }), null);
   assert.match(check('touch probe', { cwd: shell.cwd, env: {} }), /main checkout/u);
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) await run();
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  if (process.argv[2] === '--replay') replay(JSON.parse(readFileSync(0, 'utf8')));
+  else await run();
+}
 
 async function run() {
   const base = realpathSync(tmpdir());
@@ -62,9 +99,7 @@ async function run() {
   try {
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
-    mkdirSync(file('start'));
-    mkdirSync(file('target/.aidrian'), { recursive: true });
-    writeFileSync(file('target/.aidrian/config.json'), JSON.stringify({ version: 1, git: { mainCheckout: { guard: true } } }));
+    const project = prepare(dir);
     writeFileSync(file('package.json'), JSON.stringify({ name: 'move-proof', type: 'module', exports: { '.': './server.mjs' } }));
     writeFileSync(file('opencode.json'), JSON.stringify({ plugins: [dir], provider: { localprobe: {
       npm: '@ai-sdk/openai-compatible', options: { baseURL: `http://127.0.0.1:${server.address().port}/v1`, apiKey: 'dummy' },
@@ -86,12 +121,9 @@ async function run() {
         });
       } };
     `);
-    const env = { PATH: process.env.PATH, HOME: dir, TMPDIR: dir, XDG_STATE_HOME: file('state'),
-      XDG_DATA_HOME: file('data'), XDG_CACHE_HOME: file('cache'), XDG_CONFIG_HOME: file('config') };
-    await promisify(execFile)('git', ['init', '-q', file('target')], { cwd: dir, env });
     await promisify(execFile)('opencode', ['run', '--standalone', '-m', 'localprobe/probe', 'Run the probe'],
-      { cwd: file('start'), env, timeout: 45000 });
-    verify(readFileSync(file('rows'), 'utf8').trim().split('\n').map(JSON.parse), results, file('start'), file('target'));
+      { cwd: project.start, env: project.env, timeout: 45000 });
+    verify(readFileSync(file('rows'), 'utf8').trim().split('\n').map(JSON.parse), results, project);
     console.log('OpenCode 2.6.4: same session, unknown move, next shell in guarded main checkout.');
   } finally {
     server.close();

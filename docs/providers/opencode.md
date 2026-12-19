@@ -807,6 +807,12 @@ allows ten seconds total, 20 pages and 8 MiB of JSON. A failed page discards the
 The endpoint excludes inbox items. A live plugin has no verified way to bind this source to its own host
 or guarantee a stable history. No hook uses this adapter, and session context can omit earlier requests.
 
+On macOS, `node scripts/opencode-live-history-proof.mjs` demonstrates the difference on OpenCode 2.6.4.
+The plugin reads `session.context` twice at each idle. Both pairs agree, yet after compaction the context
+contains only the second primary request (17 of 59 input tokens). Matching reads cannot establish that the
+history is complete. The probe supplies a synthetic end cursor to measure the loss; it does not read the
+paginated history endpoint.
+
 ## Limits
 
 Work only in a task worktree. Never merge from OpenCode. A successful test in a disposable project

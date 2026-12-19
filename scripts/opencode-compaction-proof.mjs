@@ -76,7 +76,7 @@ function summary(prompt) {
   return template.match(/^##+ .+$/gmu).map(title => `${title}\n- Loopback probe marker`).join('\n\n');
 }
 
-function model(requests) {
+export function model(requests) {
   return createServer(async (req, res) => {
     try {
       let text = '';

@@ -57,7 +57,7 @@ import { callOf, endCall, forgetSession, lastAssistantText, markOf, sessionCall,
 import { absolute, addBin, nodeOf, tracer } from './environment.mjs';
 import { appendContext, BLOCKING_HOOK, isFile, run, settle, transform } from './output.mjs';
 import { readRoutes, selectRoutes } from './route-select.mjs';
-import { DELETED_EVENT, EVENTS } from './routes.mjs';
+import { admits, DELETED_EVENT, eventsFor, GUARDS } from './routes.mjs';
 import { addChecklist, addPromptPart, compactionHook, contextHook, promptFields, sessionRoutes, started } from './session-hooks.mjs';
 
 // The OpenCode session hook that runs before a session goes idle, where a Stop route can send it back.
@@ -102,9 +102,11 @@ export async function setup(context, seams) {
 async function registerAll(context, seams) {
   const { spawn = nodeSpawn, env = process.env, scripts = fileURLToPath(new URL('../scripts', import.meta.url)),
     bin = fileURLToPath(new URL('../bin', import.meta.url)), node = nodeOf(env),
-    routes: routesFile = fileURLToPath(new URL('./routes.generated.json', import.meta.url)), events = EVENTS, notices = [] } = seams ?? {};
+    routes: routesFile = fileURLToPath(new URL('./routes.generated.json', import.meta.url)), guards = GUARDS,
+    events = eventsFor(guards), notices = [] } = seams ?? {};
   const trace = tracer(env);
-  const routes = routesOf(routesFile, scripts, events, trace, notices);
+  // Only tests supplying a synthetic event map may exercise arbitrary scripts. server.mjs passes no seams.
+  const routes = routesOf(routesFile, scripts, events, trace, notices, seams?.events ? null : guards);
   // The environment of a start script: the service's, with bin/ on its PATH as a shell has it.
   const startEnv = { ...env };
   addBin({ env: startEnv }, bin);
@@ -195,13 +197,14 @@ function takeContext(runner, event) {
 // (output.mjs run), so a script restored after setup runs without a restart; until then its call meets the script's
 // absence as a script that does not start: a blocking route refuses a subagent's call, and a record-only one records
 // nothing.
-function routesOf(file, scripts, events, trace, notices) {
+function routesOf(file, scripts, events, trace, notices, guards) {
   const read = readRoutes(file);
   if (read === null) {
     trace('skip', { status: 'routes' });
     notices.push("aidrian could not read its route list, routes.generated.json, so no aidrian hook runs in this session.");
   }
-  const routes = (read ?? []).filter((route) => Object.hasOwn(events, route.event)).map((route) => ({ ...route, file: path.join(scripts, route.script) }));
+  const routes = (read ?? []).filter((route) => Object.hasOwn(events, route.event) && (guards === null || admits(route, guards)))
+    .map((route) => ({ ...route, file: path.join(scripts, route.script) }));
   const missing = [...new Set(routes.filter((route) => !isFile(route.file)).map((route) => route.script))];
   for (const script of missing) trace('unregistered', { script, status: 'missing' });
   if (missing.length > 0) notices.push(`aidrian's hook scripts not on disk at setup run nothing until restored, as each call checks again, and a script missing when its call checks it, or gone when it exits 1, refuses a subagent's call on a blocking route: ${missing.join(', ')}.`);

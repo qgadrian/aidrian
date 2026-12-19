@@ -28,6 +28,7 @@ import { isDeepStrictEqual } from 'node:util';
 
 import { parse as parseToml, stringify as stringifyToml } from 'smol-toml';
 import { parse as parseYaml } from 'yaml';
+import { checkGuards } from './opencode-evidence.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const PLUGIN = path.join(ROOT, 'plugins/aidrian');
@@ -444,6 +445,7 @@ function main(args) {
   const providers = readProviders({ agents });
   const outputs = PROVIDER_NAMES.map((provider) => ({ provider, ...GENERATORS[provider], files: renderAgents(provider, agents, providers[provider]) }));
   const routes = renderRoutes();
+  checkGuards(JSON.parse(routes));
   const counted = outputs.map(({ label, files }) => `${files.size} ${label} agents`).join(' and ');
   const routeCount = `${JSON.parse(routes).length} OpenCode hook routes`;
   if (args.includes('--check')) {

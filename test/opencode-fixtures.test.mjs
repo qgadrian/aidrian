@@ -12,13 +12,94 @@ import path from 'node:path';
 import test from 'node:test';
 
 import opencode from '../plugins/aidrian/lib/hosts/opencode.mjs';
+import { normalizeHookInput } from '../plugins/aidrian/lib/hosts/index.mjs';
+import { check, REASON } from '../plugins/aidrian/lib/rules/git-hook-bypass.mjs';
+import { checkParents, macAcl, verify } from '../scripts/opencode-proof.mjs';
+import { checkGuards } from '../scripts/opencode-evidence.mjs';
 import { refusedKind } from '../plugins/aidrian/lib/review/publish.mjs';
 
 const DIR = path.join(import.meta.dirname, 'fixtures/hosts/opencode');
 
+test('the macOS probe detects ACL entries even when extended attributes hide the plus sign', () => {
+  const inspect = (marker, entries = '') => macAcl('/parent', (command, args) => {
+    assert.equal(command, '/bin/ls');
+    assert.deepEqual(args, ['-lde', '/parent']);
+    return `drwx------${marker} 2 root wheel 64 Dec 19 10:00 /parent\n${entries}`;
+  }, 'darwin');
+  assert.equal(inspect(' '), false);
+  assert.equal(inspect('@'), false);
+  for (const marker of ['+', '@']) assert.equal(inspect(marker, ' 0: group:staff allow add_file\n'), true);
+});
+
+test('the probe refuses inherited configuration and writable or untrusted ancestors before launch', () => {
+  const safe = { isDirectory: () => true, uid: 0, mode: 0o755 };
+  const check = (entries, acl = () => false) => checkParents('/parent/private', (file, options) => entries[file] ?? (options ? undefined : safe), acl);
+  check({});
+  assert.throws(() => check({}, (dir) => dir === '/parent'), /Unsafe probe parent/u);
+  for (const name of ['.opencode', 'opencode.json', 'opencode.jsonc']) {
+    for (const dir of ['/', '/parent', '/parent/private']) {
+      assert.throws(() => check({ [path.join(dir, name)]: {} }), /OpenCode configuration/u);
+    }
+  }
+  for (const change of [{ mode: 0o1777 }, { mode: 0o775 }, { uid: process.getuid() + 1 }]) {
+    assert.throws(() => check({ '/parent': { ...safe, ...change } }), /Unsafe probe parent/u);
+  }
+});
+
+test('guard registration requires a unique route and its own live refusal and control', () => {
+  const routes = JSON.parse(readFileSync(new URL('../plugins/aidrian/opencode/routes.generated.json', import.meta.url)));
+  const row = { event: 'PreToolUse', script: 'hook-bash.mjs', fixture: 'bash' };
+  checkGuards(routes);
+  checkGuards(routes, [row]);
+  assert.throws(() => checkGuards(routes, [row, row]), /ambiguous/u);
+  assert.throws(() => checkGuards(routes, [{ ...row, fixture: '' }]), /incomplete/u);
+  assert.throws(() => checkGuards(routes, [{ ...row, fixture: 'absent' }]), /ENOENT/u);
+  assert.throws(() => checkGuards(routes, [{ ...row, script: 'hook-agent-gates.mjs' }]), /live refusal/u);
+  assert.throws(() => checkGuards(routes, [row], (name) => {
+    const data = JSON.parse(readFileSync(path.join(DIR, `${name}.json`), 'utf8'));
+    data.pre.tool_input.command = 'same command, different call ids';
+    return data;
+  }), /distinct calls/u);
+  for (const verdict of ['refusal', 'control']) {
+    for (const change of [{ live: false }, { verdict: 'unknown' }, { pre: {} }, { provenance: '' }]) {
+      assert.throws(() => checkGuards(routes, [row], (name) => {
+        const data = JSON.parse(readFileSync(path.join(DIR, `${name}.json`), 'utf8'));
+        return data.verdict === verdict ? { ...data, ...change } : data;
+      }), new RegExp(`live ${verdict}`, 'u'));
+    }
+  }
+});
+
+test('the two live root shell calls normalize to Bash and reproduce the Git rule verdicts', () => {
+  const calls = ['refusal', 'control'].map((name) => {
+    const data = JSON.parse(readFileSync(path.join(DIR, `bash-${name}.json`), 'utf8'));
+    assert.equal(data.live, true);
+    assert.ok(data.provenance.includes(data.pre.opencode.version));
+    const input = normalizeHookInput(data.pre, {});
+    assert.equal(input.tool_name, 'Bash');
+    assert.equal(input.agent_id, undefined);
+    return input.tool_input.command;
+  });
+  assert.deepEqual(calls.map((command) => check(command)), [REASON, null]);
+});
+
+test('the live proof rejects an unloaded bridge, a missing refusal, a lost error or a forbidden write', () => {
+  const calls = ['refusal', 'control'].map((name) => JSON.parse(readFileSync(path.join(DIR, `bash-${name}.json`), 'utf8')).pre);
+  const run = (status) => ({ step: 'run', script: 'hook-bash.mjs', status });
+  const trace = [{ step: 'setup', status: 2 }, run(2), { step: 'refuse', status: 'hook' }, run(0)];
+  const results = [[JSON.stringify({ error: { message: REASON } }), '(no output, exit code 0)']];
+  const config = '[probe]\n\tcontrol = test';
+  const proof = (steps, seen = results, file = config) => verify(steps, calls, seen, file, '<cwd>');
+  proof(trace);
+  assert.throws(() => proof([]), /registration/u);
+  assert.throws(() => proof(trace.filter(({ step }) => step !== 'refuse')), /registration/u);
+  assert.throws(() => proof(trace, []), assert.AssertionError);
+  assert.throws(() => proof(trace, results, `[core]\n\thooksPath = test\n${config}`), assert.AssertionError);
+});
+
 // A fixture's own keys, as test/adapters.test.mjs reads recorded calls: its provenance, the hook's environment, the
 // values a test compares, and its payloads.
-const FIXTURE = new Set(['live', 'provenance', 'env', 'number', 'output_path', 'pre', 'post']);
+const FIXTURE = new Set(['live', 'provenance', 'env', 'number', 'output_path', 'pre', 'post', 'script', 'verdict']);
 // The fields of a payload the bridge sends (opencode/bridge.mjs toolPayload and stopPayload, opencode/session-hooks.mjs,
 // and SessionEnd's), each read by the adapter or a hook script (docs/providers/opencode.md#payload-fields).
 const PAYLOAD = new Set(['hook_event_name', 'opencode', 'session_id', 'agent_id', 'cwd', 'tool_name', 'tool_input',

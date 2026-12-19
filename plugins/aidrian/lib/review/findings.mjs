@@ -383,8 +383,13 @@ export const heldForHuman = (finding) => severityOf(finding.severity) !== 'low' 
 // (LATE_ACCEPTED) that is marked security, by its reviewer, a security pass, or a twin since (recordFindings, tieTwins).
 // Each as a pass's listing, or a repeat a pass ruled on one or carries the ruling of. An ended entry aside. The review
 // passes on them, and `aidrian pr auto-merge` and a judge's waiver at the round cap wait for the Human while one stands.
-// `covered`, a Set of finding ids, leaves out a table acceptance of one of those ids: a reader passes it only once full
-// autonomy's residual stand-in stood for the head (residual-filed.mjs residualStands). A late low is never covered.
+// `covered` leaves out what full autonomy's stand-ins stood for on the head (residual-filed.mjs residualStands), and a
+// reader passes it only once they stood: a Set that holds the id of a table acceptance the residual stand-in covers, and
+// the securedKey of any finding the security stand-in does. A late low's plain id covers nothing.
+export const securedKey = (id) => `security:${id}`;
+export const isSecured = (covered, finding) => covered instanceof Set && covered.has(securedKey([finding?.ruled_id, finding?.id].find(isFindingId)));
+// Whether `covered` holds any security finding.
+export const anySecured = (covered) => covered instanceof Set && [...covered].some((key) => key.startsWith(securedKey('')));
 export function stepAcceptedHeld(state, { covered = null } = {}) {
   const seen = new Set();
   const above = (word) => word !== undefined && word !== null && severityOf(word) !== 'low';
@@ -392,7 +397,7 @@ export function stepAcceptedHeld(state, { covered = null } = {}) {
     .flatMap((result) => GROUPS.flatMap((key) => listOf(result[key])))
     .filter((finding) => isObject(finding) && finding.ended !== true && ((finding.accepted_by === TABLE_ACCEPTED && (above(finding.severity) || above(finding.settled_severity)))
       || (finding.accepted_by === LATE_ACCEPTED && flagged(finding.security))))
-    .filter((finding) => !(covered instanceof Set && finding.accepted_by === TABLE_ACCEPTED && covered.has([finding.ruled_id, finding.id].find(isFindingId))))
+    .filter((finding) => !isSecured(covered, finding) && !(covered instanceof Set && finding.accepted_by === TABLE_ACCEPTED && covered.has([finding.ruled_id, finding.id].find(isFindingId))))
     .filter((finding) => {
       const key = [finding.ruled_id, finding.id].find(isFindingId) ?? placeKey({ title: finding.already_ruled ?? finding.title, file: finding.file });
       if (seen.has(key)) return false;

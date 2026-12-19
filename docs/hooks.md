@@ -224,7 +224,7 @@ The compaction checklist steps aside whenever instructions are typed after `/com
 | Extra round approval | `aidrian pr extend <PR> --human approve` without the Human's answer in the session ([review.md](review.md#extra-rounds)) | none: the Human answers, or runs it in their own shell |
 | Round limit delegation | `aidrian pr delegate <PR>` without the Human's own answer to the merge guard's round-limit question in the session that leaves the ship decision to the session, and from a subagent ([Merge guard](#merge-guard)). Verified on Claude Code 2.1.295 to 2.1.328 in the terminal; in the desktop app, and on Codex, whose transcript the rule cannot read, the Human runs it | none: the Human answers, or runs it in their own shell |
 | Round cap stand-in | `aidrian pr file-findings <PR>` from a subagent, which records [full autonomy's](config.md#the-round-cap-floor) stand-in for the Human's answer at the round cap | none: the session that owns the pull request runs it |
-| Residual stand-in | `aidrian pr file-residuals <PR>` from a subagent, which prints the judge's brief or records [full autonomy's](config.md#the-residual-floor) stand-in for the Human on a table acceptance above low | none: the session that owns the pull request runs it |
+| Residual stand-in | `aidrian pr file-residuals <PR>` from a subagent, with `--security` or not, which prints the judge's brief or records [full autonomy's](config.md#the-residual-floor) stand-in for the Human on a table acceptance above low or [on a security finding](config.md#the-security-floor) | none: the session that owns the pull request runs it |
 | Quota fallback choice | `aidrian pr review <PR> --quota-fallback` without the Human's pick in the session ([review.md](review.md#out-of-quota)) | none: the Human answers, or runs it in their own shell |
 | Product feedback answer | `--by human` on a [product feedback](config.md#product-feedback) item without the Human's answer in the session | none: the Human answers, or runs it in their own shell |
 | Product feedback post | `aidrian pr product-feedback post` on a pull request from outside the team without the Human's answer in the session, and from a subagent | none: the Human answers, or runs `post` in their own shell |
@@ -873,10 +873,11 @@ Under [full autonomy](config.md#the-round-cap-floor), a follow-up issue recorded
 in for the Human's answer at `round_limit` on the merge's own head, nothing owed, before any judge's verdict is read,
 in a session a Human attends or not. It counts only for a merge that names its head, and, for a session no Human
 attends, its host and repository too; every open finding of the head is `medium` or lower at its peak and none a
-security finding; and, read again on GitHub, the review trail reads the base the policies were read for, full autonomy
+security finding that [the security floor](config.md#the-security-floor) does not stand for on it; and, read again on GitHub, the review trail reads the base the policies were read for, full autonomy
 is on, the review bot passed exactly that head, the Human owes no sign-off on it, recomputed from the changed files and
 both branches' `review.flows`, the issue is an open issue of the pull request's repository, not a pull request, filed
 at or after the review stopped, labelled `aidrian-substitute`, and names the pull request and every open finding's id,
+in [the fixed text](config.md#the-security-floor) when it files a security finding and the repository does not read as private,
 and the comment the entry names is on the pull request by the gh user, read by its id when the review trail's first
 page of comments does not hold it, and still exactly as the writer posted it. No
 acceptance on record may hold the merge either, read against the body the review trail gives at the head: a low finding
@@ -884,8 +885,8 @@ a residual line accepted passes only while the body still names it. Otherwise th
 holds an entry for the head and this machine's `autonomy.full` is not off, or holds none at a cap whose findings qualify
 and the switch is on in this machine's local file, so with the switch off it makes no call it did not make before; with
 the switch unset it reads git first, as for the waiver. Its reads, the view, git's
-project folder, the review trail (the waiver's when it read one), the issue, and the comment when the trail does not
-hold it, share the waiver's deadline above, and its one start check: a judge's verdict tried after a stand-in that no
+project folder, the review trail (the waiver's when it read one), the issue, the repository's visibility when the issue
+files a security finding, and the comment when the trail does not hold it, share the waiver's deadline above, and its one start check: a judge's verdict tried after a stand-in that no
 longer stands keeps the start the stand-in passed, and takes its view and review trail without reading them again.
 A project run's session writes a `substituted` row to the run's ledger once every other check of the merge passed, as a
 waived merge takes its budget; a row it cannot write refuses the merge. With no entry, or one whose issue or comment no
@@ -899,11 +900,13 @@ no route, since the command would refuse.
 Residuals recorded with `aidrian pr file-residuals` ([The residual floor](config.md#the-residual-floor)) cover the
 table acceptances they name, at `round_limit` as above, so the round cap's stand-in may file the rest, and on a
 `received` head for a session no Human attends, which the guard otherwise lets merge on the gate's word: there, while
-the review step holds any finding for the Human, the merge is refused unless residuals recorded for the head at or
-after its outcome cover every one and stand, read again with the same reads and deadline as the round cap's stand-in, each git read included,
-plus every other acceptance, the brief, the base's decision records when the base moved, and the dispatch log. A missing
+the review step holds any finding for the Human, or the body accepted one marked security since, the merge is refused
+unless residuals, and for a security finding the entry of [the security floor](config.md#the-security-floor), recorded
+for the head at or after its outcome cover every one and stand, read again with the same reads and deadline as the round cap's stand-in, each git read included,
+plus every other acceptance, the brief, the base's decision records when the base moved, the dispatch log, and a security
+finding's citation, flows, and the text of its issue against the repository's visibility. A missing
 or stale entry refuses. A project run's merge on them writes its `substituted` row under the ledger's lock, at most 3
-for the run, in one write with the round cap's row when both stand; a row it cannot write refuses the merge. A session
+of each kind for the run, in one write with the round cap's row when both stand; a row it cannot write refuses the merge. A session
 a Human attends merges a `received` head on the gate's word, as before.
 
 A session no Human attends, one whose [unattended mark](handoff.md#the-background-route) the hook reads by the host's own
@@ -1462,10 +1465,15 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   and no plan beside its clone, as Codex's, is not held so. And a session an unattended mark holds never runs a call
   that asks the host to run it outside its sandbox (`sandbox_escape`, Claude Code's `dangerouslyDisableSandbox`).
 - `aidrian project decision`, which prints a [decision the Human recorded](config.md#recorded-decisions) and, with
-  `--record` or `--forget`, writes the recorded-decision store, is held as `init` and `resume` are (`attendedProblem`, by
+  `--record` or `--forget`, writes the recorded-decision store, is held as `resume` is (`attendedProblem`, by
   `lib/project-run-guard.mjs`), in every form: a subagent, a session the background handoff route started, an issue
   session of a project run, and a session that drove one never run it, and the command checks the same.
-- `aidrian project resume` is held as `init` is, and refused to a session that drove the run or is the continuation
+- `aidrian project init` runs only in an attended main session (`starterOf`, by `lib/project-run-guard.mjs`), or in one the
+  background handoff route started while the local base ref and this machine's switch turn
+  [full autonomy](config.md#the-continuation-start-floor) on and that ref sets `session.handoff.mode` to `"auto"`
+  (`localStartProblem`). The hook reads no forge, so the command then asks the forge's copy of both too, and is the last word.
+  A subagent, an issue's session, a pending mark, and a store that cannot be read are refused either way.
+- `aidrian project resume` is held to an attended main session (`attendedProblem`), and refused to a session that drove the run or is the continuation
   custody would move to (`resumerProblem`). The exact words `aidrian project resume <run> --custody`, read with the
   command's own option parser, skip the attended check only for the session the host continued the driver as
   (`hostContinued`), where the local base ref sets [`projectRun.fullAuto`](config.md#full-auto), on a run that has not
@@ -2630,6 +2638,13 @@ not have to ask. A gap the work finds in its own scope is a defect to fix there,
 only a real choice the work opens, such as a product behavior or a cost the scope did not plan. The question tool's hook
 refuses the same question asked there, as the rule `ask-scope`, when an option's own label recommends yes, such as
 "Yes (Recommended)"; a description is not read.
+
+In a session the background handoff route started and no Human typed into since, this reason and the
+[merge hand-back check](#merge-hand-back-check)'s add one sentence: nobody may read the report, so each item that stays
+also goes in the [lesson inbox](lessons.md), where the maintainer's triage finds it. A final message there whose items are
+all rated, which passes elsewhere, is sent back once for that alone, as this check's one send-back of the turn. There the
+merge hand-back check sends each refusal back once, even when the report already hands it over.
+A project run's issue session is left out: its result reaches the run's driver, which reports it.
 
 The announce, review-loop, and merge hand-back checks run first; a stop any of them sends back is checked here at the
 stop that ends its continuation, unless this check sent the turn back already.

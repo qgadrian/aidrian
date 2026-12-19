@@ -17,6 +17,7 @@
 // Output: { authority, rule, reason, unattended, secondLook, base }, where `base` is the commit whose config was read, or
 // null when none was, and `secondLook` is that config's `decisions.secondLook`, or null with the rule `no-base`. `unattended`
 // says what an unattended run does with an `ask`, "park" or "safe-default", from that config, and is null under `decide`.
+// A `decide` that full autonomy let past its domain's pause adds `pastPause: true`.
 // Exit 0 on either answer; 1 on bad arguments or an invalid config. docs/config.md#decisions has the rules, and
 // docs/project-folder.md#decision-markers the marker. `list` exits 0 with problems: they are part of what it reports.
 // `list --added-since` in a repository with no project folder prints the empty result and exits 0: no folder, no markers.
@@ -45,6 +46,7 @@ import { appendEvent, stamp } from './dispatch-log.mjs';
 import { isObject } from './fs.mjs';
 import { forgeFor } from './forges/index.mjs';
 import { ADR_FOLDER, ageDays, blockOf, classDomain, consequenceLines, supersededAdr, DECISION_STATUSES, isClassName, judgeResiduals, loadVocab, pairResiduals, parseDecisions, recordAt, residualItems, resolveAuthority, setDecisionStatus, unattendedAnswer, undoDecision, wordingProblems } from './decisions.mjs';
+import { resolveFullAutonomy } from './full-autonomy.mjs';
 import { checkoutRoots, filesHolding, runGit } from './git.mjs';
 import { sessionIdentity } from './hosts/index.mjs';
 import { indexedPaths, loadKnowledge } from './knowledge.mjs';
@@ -100,8 +102,8 @@ export const commands = {
 // Who settles one decision, from the base branch's rules: what `decisions resolve` prints,
 // `{ authority, rule, reason, unattended, secondLook, base }`, with its one row in the dispatch log.
 // `decisions resolve` and `quorum route` both ask through here, so they cannot disagree, and the row's `key` counts one
-// question once, whichever asked. commandConfig stops it on an invalid config.
-export function resolveQuestion(project, { domain, class: kind, reversible, docs: named = [] }) {
+// question once, whichever asked. commandConfig stops it on an invalid config. `autonomy` reads full autonomy for pastPause.
+export function resolveQuestion(project, { domain, class: kind, reversible, docs: named = [] }, { autonomy = () => resolveFullAutonomy({ project }) } = {}) {
   const { decisions, base, autoMergeAllow } = decisionsInForce(project);
   const docs = named.flatMap((doc) => docReadings(project, doc));
   const pending = decisions === null || decisions.unreviewed.pauseDomainAt === null ? [] : pendingDecisions(project, base, decisions.classes);
@@ -112,16 +114,29 @@ export function resolveQuestion(project, { domain, class: kind, reversible, docs
     ? { authority: 'ask', rule: 'no-base', reason: 'git could not give the base branch\'s config, so the decision goes to the Human' }
     : pending === null
       ? { authority: 'ask', rule: 'no-base', reason: 'git could not give the unreviewed decisions, so the decision goes to the Human' }
-      : resolveAuthority({ decisions: block, github: { autoMerge: { allow: autoMergeAllow } } }, question);
+      : pastPause({ decisions: block, github: { autoMerge: { allow: autoMergeAllow } } }, question, autonomy);
   const unattended = out.authority === 'decide' ? null : out.rule === 'no-base' ? 'park' : unattendedAnswer(block, question);
   logDecision(project, resolveRow(out, question));
   return { ...out, unattended, secondLook: out.rule === 'no-base' ? null : decisions.secondLook, base };
 }
 
+// resolveAuthority's answer, where a domain's pause gives way to full autonomy (docs/config.md#the-decisions-pause): nobody
+// reviews decisions in a project that runs with no Human, so its pause would stop every later one for good. The pause is the
+// one rule set aside: every other rule is asked again without it, and only an answer of `decide` reads `autonomy`, the one
+// read of the forge here. That answer carries `pastPause: true`, for the log and the health view.
+function pastPause(config, question, autonomy) {
+  const out = resolveAuthority(config, question);
+  if (out.rule !== 'domain-paused') return out;
+  const { decisions } = config;
+  const open = resolveAuthority({ ...config, decisions: { ...decisions, unreviewed: { ...decisions.unreviewed, pauseDomainAt: null } } }, question);
+  if (open.authority !== 'decide' || !autonomy().on) return out;
+  return { ...open, reason: `${open.reason}; full autonomy sets the pause aside: ${out.reason}`, pastPause: true };
+}
+
 // What resolve logs: the rule, and the domain and class when each is a name. An argument is free text to the parser, and the
 // log holds names; so is the rule's `reason`, which can quote a doc, left out. `key` is one question, asked in one session
 // (or, with no session id, one day): the same words again carry the same key, and `aidrian report health` counts them once.
-function resolveRow({ authority, rule }, { domain, class: kind, reversible, docs }, { env = process.env, now = Date.now() } = {}) {
+function resolveRow({ authority, rule, pastPause: past }, { domain, class: kind, reversible, docs }, { env = process.env, now = Date.now() } = {}) {
   const asked = [sessionIdentity(env).session || stamp(now).slice(0, 10), domain, kind, questions().map((key) => reversible[key] ?? null), [...docs].sort()];
   return {
     event: authority === 'decide' ? 'decision_made' : 'decision_escalated',
@@ -129,6 +144,7 @@ function resolveRow({ authority, rule }, { domain, class: kind, reversible, docs
     domain: isClassName(domain) ? domain : null,
     class: isClassName(kind) ? kind : null,
     key: createHash('sha256').update(JSON.stringify(asked)).digest('hex').slice(0, 16),
+    ...(past ? { past_pause: true } : {}),
   };
 }
 

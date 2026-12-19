@@ -10,7 +10,7 @@
 //     it on record holds, its id's aliases included, and none a security finding: marked, or of a security pass, or the
 //     security reviewer's. A high or critical finding is marked security by its severity (findings.mjs tieTwins), so it
 //     never passes either. No accepted residual above low, no body acceptance, and no table acceptance the Human holds,
-//     except a table acceptance the residuals filed for the head cover (review/residual-filed.mjs, `covered`);
+//     except what the residuals and security findings filed for the head cover (review/residual-filed.mjs, `covered`);
 //   - full autonomy is on (full-autonomy.mjs resolveFullAutonomy), read from the forge on the default and base branches;
 //   - the review bot (github.reviewer, set on both branches) passed exactly that head on the forge (merge-trust.mjs
 //     botVerdict): no stand-in without the bot;
@@ -19,13 +19,16 @@
 //   - no acceptance on record is held against the body at the head (pr-auto-merge.mjs acceptanceProblem), as the merge
 //     reads it: a low finding a residual line accepted is filed only while the body still names it;
 //   - the issue is an open issue of the pull request's own repository, not a pull request, filed at or after the review
-//     stopped, whose title or body names the pull request and every open finding's id (delegation.mjs followUp).
+//     stopped, whose title or body names the pull request and every open finding's id (delegation.mjs followUp). Where the
+//     security stand-in covers a finding of the head, it holds exactly the text code builds, unless the repository reads
+//     as private (capIssue): every finding by its id alone, and every route to this command gives that text.
 // It then labels the pull request and the issue `aidrian-substitute`, posts a comment on the pull request that names the
 // stand-in, the issue, and the finding ids, and records the entry; a label or comment that fails records nothing.
 // A subagent never runs it (rules/findings-filed.mjs).
 //
 // At merge, `aidrian pr auto-merge --check` (filedStands) and the merge guard (guardFiled) take the entry for the head a
-// merge names, given at or after the outcome, only when everything above holds again on the forge, the issue carries the
+// merge names, given at or after the outcome, only when everything above holds again on the forge, the issue's text
+// against the repository's visibility as read then included, the issue carries the
 // label, and the comment the entry names is on the pull request, by the gh user the forge reads, still exactly as the
 // writer posted it: found in the review trail, or read by its id when the trail's first page of comments does not hold
 // it, a read that fails refusing as no stale filing. Both read on the base their policies were read for, attended or
@@ -51,12 +54,13 @@ import { hostOf, mergeHint, pullUrl, repoFlag } from '../remotes.mjs';
 import { repoName } from '../review-gate.mjs';
 import { localRefSolo } from '../solo.mjs';
 import { cappedOn, followUp, issueRef, openAtCap, parseDelegate, readCurrent } from './delegation.mjs';
-import { bodyAcceptedHeld, isFindingId, noHigher, recordedFindings, severityOf, stepAcceptedHeld } from './findings.mjs';
+import { anySecured, bodyAcceptedHeld, isFindingId, isSecured, noHigher, recordedFindings, severityOf, stepAcceptedHeld } from './findings.mjs';
 // A cycle (residual-filed.mjs imports this file), benign while neither uses the other's exports as it loads.
-import { RESIDUAL_MERGES, residualFor, residualStands } from './residual-filed.mjs';
+import { claimedFor, STAND_IN_MERGES, standInsCover } from './residual-filed.mjs';
 import { boundedReads } from './in-force.mjs';
 import { baseMovedProblem, botVerdict } from './merge-trust.mjs';
 import { bodyAccepts, heldWaiver } from './settled.mjs';
+import { fixedIssue, issueAsk, issueProblem, refusedIssue } from './security-filed.mjs';
 import { publishState, readLocalState, sameCommit, writeLocalState } from './state.mjs';
 // A cycle as above (waiver.mjs → pr-auto-merge.mjs → merge-review.mjs → this file), benign the same way.
 import { budgetedForge, runAt, signoffOwed, startOpen, trailKey, WAIVER_DEADLINE_MS } from './waiver.mjs';
@@ -73,39 +77,47 @@ const SECURITY_REVIEWER = /security-engineer/iu;
 const short = (sha) => String(sha).slice(0, 7);
 const firstLine = (error) => String(error?.message ?? error).split('\n')[0];
 
+// Every copy of finding `id` on record, by its id, a ruling, or an alias.
+export const copiesOf = (state, id) => recordedFindings(state).filter((each) => each.id === id || each.ruled_id === id || (Array.isArray(each.aliases) && each.aliases.includes(id)));
+// Whether a copy of finding `id` on record is a security finding: marked, or of a security pass, or the security reviewer's.
+export function isSecurityFinding(state, id) {
+  const securityPass = (pass) => state.planNote?.passes?.[pass]?.security === true || state.dispatched?.[pass]?.security === true;
+  return copiesOf(state, id).some((each) => each.security === true || securityPass(each.pass) || SECURITY_REVIEWER.test(String(each.reviewer ?? '')) || SECURITY_REVIEWER.test(String(each.pass ?? '')));
+}
+
 // Why finding `id` is no finding a stand-in may decide, or null: a copy of it on record, by its id, a ruling, or an alias,
 // was above `ceiling` at its peak, or of a severity of no known word, or it is a security finding: marked, or of a
-// security pass, or the security reviewer's. The residual stand-in (residual-filed.mjs) holds its residuals to it too.
-export function ceilingProblem(state, id, ceiling = FILED_CEILING) {
-  const securityPass = (pass) => state.planNote?.passes?.[pass]?.security === true || state.dispatched?.[pass]?.security === true;
-  const copies = recordedFindings(state).filter((each) => each.id === id || each.ruled_id === id || (Array.isArray(each.aliases) && each.aliases.includes(id)));
+// security pass, or the security reviewer's (isSecurityFinding), unless it is `secured`, as full autonomy's security
+// stand-in covers it. Both stand-ins of residual-filed.mjs hold their findings to it too.
+export function ceilingProblem(state, id, ceiling = FILED_CEILING, { secured = false } = {}) {
+  const copies = copiesOf(state, id);
   const above = (word) => word !== undefined && word !== null && !noHigher(word, ceiling);
   const peak = copies.find((each) => above(each.severity) || above(each.settled_severity));
   if (peak) {
     const word = above(peak.severity) ? peak.severity : peak.settled_severity;
     return `finding ${id} ${severityOf(word) ? `was ${severityOf(word)} at its peak` : 'has a severity of no known word on record'}, above ${ceiling}, which only the Human lets merge`;
   }
-  const security = copies.find((each) => each.security === true || securityPass(each.pass) || SECURITY_REVIEWER.test(String(each.reviewer ?? '')) || SECURITY_REVIEWER.test(String(each.pass ?? '')));
-  return security ? `finding ${id} is a security finding, which only the Human lets merge` : null;
+  return !secured && isSecurityFinding(state, id) ? `finding ${id} is a security finding, which only the Human lets merge` : null;
 }
 
 // Whether the review of `head` stopped at its round limit on open findings the stand-in may file: { ok: true, ids } or
-// { ok: false, why }. See the file's head for what it reads. `covered`, the finding ids full autonomy's residual stand-in
-// stood for on `head` (residual-filed.mjs residualStands), lets their table acceptances through: no other.
+// { ok: false, why }. See the file's head for what it reads. `covered`, what full autonomy's residual and
+// security stand-ins stood for on `head` (residual-filed.mjs standInsCover), lets those through: no other. A security
+// finding open at the cap is then filed with the rest.
 export function fileableAtCap(state, head, { covered = null } = {}) {
   const sha7 = short(head);
   if (!cappedOn(state, head) || state.outcome.status !== 'round_limit') return { ok: false, why: `the review of head ${sha7} is not stopped at its round limit with nothing owed` };
   const cap = isObject(state.outcome.cap) ? state.outcome.cap : null;
   if (cap?.past_cap === true || cap?.reconstructed === true) return { ok: false, why: `the record judged head ${sha7} past the cap without its flow checks, so what stopped the review cannot be told` };
   if (!Array.isArray(cap?.unsigned)) return { ok: false, why: `the record does not say whether a flow of head ${sha7} is left unsigned` };
-  const open = openAtCap(state, head, FILED_CEILING);
+  const open = openAtCap(state, head, FILED_CEILING, covered);
   if (!open.ok) return open;
   if (!open.ids.every(isFindingId)) return { ok: false, why: 'an open finding of the record has no id, so the follow-up issue cannot list it' };
   if (heldWaiver(state)) return { ok: false, why: 'an accepted residual waived a finding above low severity, which only the Human lets merge' };
   if (bodyAcceptedHeld(state)) return { ok: false, why: 'a residual line of the body accepted a fix_now finding above low severity or marked security, which only the Human lets merge' };
   if (stepAcceptedHeld(state, { covered }).length) return { ok: false, why: 'the review step accepted a finding that only the Human lets merge' };
   for (const id of open.ids) {
-    const why = ceilingProblem(state, id);
+    const why = ceilingProblem(state, id, FILED_CEILING, { secured: isSecured(covered, { id }) });
     if (why) return { ok: false, why };
   }
   const unlisted = Object.values(isObject(state.index) ? state.index : {}).find((entry) => isObject(entry) && entry.state === 'open' && !open.ids.includes(entry.id));
@@ -192,14 +204,19 @@ export function trailAccepts(trail, policies) {
   };
 }
 
+// The whole text of the cap's follow-up issue (security-filed.mjs fixedIssue, whose arguments `args` are), or null where
+// the session writes it: `covered`, what the stand-ins stood for on the head, holds no security finding, or the
+// repository reads as private.
+export const capIssue = (covered, args) => (anySecured(covered) ? fixedIssue(args) : null);
+
 // Whether the entry recorded for `head` stands at merge: { substitute } or { problem, refile }. `base` is the base the
 // pull request's view gives, `autonomy` resolveFullAutonomy's answer, `policies` branchPolicies' (or the trail's),
 // `trail` the forge's review trail, `forge` reads the issue, the comment, and a rename's old path, `repo`, `url`, `pr`,
 // and `host` are the pull request's, `prefix` the project's folder in the repository, `accepts` reads the body at `head`
 // (settled.mjs bodyAccepts), the trail's unless given, and `signoffs` replaces the sign-off store in tests. The stand-in
 // decides the round cap alone, so standInProblem's every check holds first, a sign-off the Human owes among them.
-// `covered`, the finding ids the residual stand-in stood for on `head` (residual-filed.mjs residualStands), lets their
-// table acceptances through (fileableAtCap, acceptanceProblem).
+// `covered`, what the residual and security stand-ins stood for on `head` (residual-filed.mjs standInsCover), lets those
+// through (fileableAtCap, acceptanceProblem).
 // `refile` is true when the recorded issue or its comment no longer stands and the cap is otherwise one the stand-in may
 // decide, so a new filing may. An issue, comment, or sign-off read that fails is a problem, never `refile`; only a body
 // read `accepts` makes may throw.
@@ -227,13 +244,19 @@ export function filedStands({ state, head, base, autonomy, policies, trail, forg
       throw error;
     }
   } };
+  const ids = Array.isArray(entry.findings) && entry.findings.every(isFindingId) ? entry.findings : null;
+  const fixed = capIssue(covered, { forge, repo, host, pr, ids: ids ?? fileable.ids });
+  const shown = (found) => {
+    const problem = issueProblem(found, fixed);
+    if (problem && !fixed.read) unread = true;
+    return problem;
+  };
   try {
-    issue = followUp(reading, { pr, issue: issueRef(entry.issue) }, { repo, url, since: state.outcome.at, ids: fileable.ids });
+    issue = followUp(reading, { pr, issue: issueRef(entry.issue) }, { repo, url, since: state.outcome.at, ids: fileable.ids, shown });
   } catch (error) {
     return unread ? { problem: firstLine(error) } : refile(firstLine(error));
   }
   if (!issue.labels.includes(SUBSTITUTE_LABEL)) return refile(`issue ${issue.ref} does not carry the ${SUBSTITUTE_LABEL} label`);
-  const ids = Array.isArray(entry.findings) && entry.findings.every(isFindingId) ? entry.findings : null;
   const posted = ids && typeof entry.issue === 'string' ? commentBody({ head, issue: entry.issue, url: typeof entry.url === 'string' ? entry.url : null, ids }) : null;
   const comment = commentProblem({ trail, entry, posted, forge, repo, host: host ?? (typeof url === 'string' ? hostOf(url) : null), pr });
   if (comment) return comment.unread ? { problem: comment.problem } : refile(comment.problem);
@@ -263,9 +286,8 @@ export async function runFileFindings(args, project, config, deps = {}) {
   const { view, current, state, local, comments, committed, onPr } = await readCurrent(project, config, { forge, repo, pr });
   const head = opts.head ?? current;
   if (!sameCommit(head, current)) throw new Error(`the pull request's head is ${short(current)}, not ${short(head)}: the stand-in binds to the current head`);
-  // The ids a residual stand-in recorded for the head claims (residual-filed.mjs), taken below only once it stood.
-  const residual = residualFor(state, current);
-  const claimed = residual && Array.isArray(residual.findings) ? new Set(residual.findings.filter(isFindingId)) : null;
+  // What a residual or security stand-in recorded for the head claims (residual-filed.mjs), taken below only once it stood.
+  const claimed = claimedFor(state, current);
   const cannot = (why) => new Error(`the open findings cannot be filed in place of the Human: ${why}. The Human decides at the cap, as the merge guard's denial says`);
   if (!fileableAtCap(state, current, { covered: claimed }).ok) throw cannot(fileableAtCap(state, current, { covered: claimed }).why);
   const host = typeof view.url === 'string' ? hostOf(view.url) : null;
@@ -282,16 +304,16 @@ export async function runFileFindings(args, project, config, deps = {}) {
   // A sign-off the Human owes on the head, which the stand-in never decides: the merge would refuse the filing.
   const owed = standInProblem({ state, head: current, base: view.baseRefName, autonomy, policies, trail, forge, repo, host, pr, prefix, signoffs: deps.signoffs ?? null });
   if (owed) throw new Error(`the open findings cannot be filed in place of the Human: ${owed.problem}`);
-  const cover = residual ? residualStands({ project, config, state, head: current, base: view.baseRefName, autonomy, policies, trail, forge, repo, url: view.url, pr, host, prefix, signoffs: deps.signoffs ?? null, runHost: deps.host, reads: deps.reads }) : { covered: null };
-  if (cover.problem) throw cannot(`the residuals filed for this head cannot stand in for the Human: ${cover.problem}`);
-  const covered = cover.covered ?? null;
+  const cover = standInsCover({ project, config, state, head: current, base: view.baseRefName, autonomy, policies, trail, forge, repo, url: view.url, pr, host, prefix, signoffs: deps.signoffs ?? null, runHost: deps.host, reads: deps.reads });
+  if (cover.problem) throw cannot(`the ${cover.kind.noun} filed for this head cannot stand in for the Human: ${cover.problem}`);
+  const { covered } = cover;
   const fileable = fileableAtCap(state, current, { covered });
   if (!fileable.ok) throw cannot(fileable.why);
   // An acceptance on record the body at the head no longer holds, as filedStands reads it at merge: the merge would
   // refuse the filing, so nothing is filed, labelled, or posted.
   const held = acceptanceProblem(state, current, trailAccepts(trail, policies), covered);
   if (held) throw new Error(`the open findings cannot be filed in place of the Human: ${held}. Nothing is filed`);
-  const issue = followUp(forge, { pr, issue: opts.issue }, { repo, url: view.url, since: state.outcome?.at ?? null, ids: fileable.ids });
+  const issue = followUp(forge, { pr, issue: opts.issue }, { repo, url: view.url, since: state.outcome?.at ?? null, ids: fileable.ids, shown: refusedIssue(capIssue(covered, { forge, repo, host, pr, ids: fileable.ids })) });
   const number = issueRef(issue.ref).number;
   try {
     forge.addLabels(repo, pr, [SUBSTITUTE_LABEL], { host });
@@ -353,8 +375,8 @@ export function guardFiled(args) {
 
 // The command that records the stand-in, `flag` its ` --repo` (remotes.mjs repoFlag) or ''.
 export const fileCommand = ({ pr, head, flag = '' }) => `aidrian pr file-findings ${pr} --issue <issue> --head ${head}${flag}`;
-// The route to record the stand-in, a new one when `again`.
-const fileRoute = ({ pr, head, ids, flag = '', again = false }) => ` Under full autonomy (docs/config.md#full-autonomy), no answer of the Human is needed: file what the review left open as one ${again ? 'new ' : ''}open follow-up issue that names pull request #${pr} and every open finding's id (${ids.join(', ')}), run \`${fileCommand({ pr, head, flag })}\` as its own command, and merge naming that head; it refuses, and records nothing, where full autonomy is off.`;
+// The route to record the stand-in, a new one when `again`, with the issue's whole text when `fixed` gives it (capIssue).
+const fileRoute = ({ pr, head, ids, flag = '', again = false, fixed = null }) => ` Under full autonomy (docs/config.md#full-autonomy), no answer of the Human is needed: file what the review left open as one ${again ? 'new ' : ''}open follow-up issue that names pull request #${pr} and every open finding's id (${ids.join(', ')})${issueAsk(fixed)}, run \`${fileCommand({ pr, head, flag })}\` as its own command, and merge naming that head; it refuses, and records nothing, where full autonomy is off.`;
 // The phrase a refusal carries while the review bot's pass of the head is pending. The skills read the gate's `route`
 // (pr-auto-merge.mjs), never this text, to wait for the bot and ask again.
 export const BOT_WAIT = 'wait for the review bot\'s pass of head';
@@ -364,7 +386,7 @@ export const waits = (blocked) => blocked?.bot?.kind === 'pending';
 export const waitRoute = ({ head, why }) => ` Under full autonomy (docs/config.md#full-autonomy), the open findings may be filed in place of the Human's answer only once the review bot passed this head, and ${why}: ${BOT_WAIT} ${short(head)}, then ask again.`;
 // The route a cap the stand-in may file gets from standInProblem's answer `blocked`, or none. `held`, an acceptance on
 // record the body no longer holds (acceptanceProblem), names none: the writer refuses that filing, and the merge too.
-const routeOf = ({ blocked, held = null, pr, head, ids, flag }) => (held ? '' : blocked ? (waits(blocked) ? waitRoute({ head, why: blocked.bot.why }) : '') : fileRoute({ pr, head, ids, flag: flag() }));
+const routeOf = ({ blocked, held = null, pr, head, ids, flag, fixed }) => (held ? '' : blocked ? (waits(blocked) ? waitRoute({ head, why: blocked.bot.why }) : '') : fileRoute({ pr, head, ids, flag: flag(), fixed: fixed() }));
 
 // The local half of solo (full-autonomy.mjs resolveFullAutonomy's `localSolo`) for a hook, each git read within `limit`
 // (in-force.mjs boundedReads): null while this machine sets autonomy.full itself, so nothing is read, and false when a
@@ -411,16 +433,14 @@ function readFiled({ project, state, pr, head, named = false, repo = null, view 
   const none = { allow: false, route: '' };
   const local = project.localFullAutonomy;
   if (local !== 'on' && local !== 'unset') return none;
-  // A residual stand-in recorded for the head (residual-filed.mjs) may cover the cap's table acceptances: the ids it
+  // A residual or security stand-in recorded for the head (residual-filed.mjs) may cover what holds the cap: the ids it
   // claims decide whether anything is read, and it covers them only once it stood, read below with the rest.
-  const residual = residualFor(state, head);
-  const claimed = residual && Array.isArray(residual.findings) ? new Set(residual.findings.filter(isFindingId)) : null;
-  const fileable = fileableAtCap(state, head, { covered: claimed });
+  const fileable = fileableAtCap(state, head, { covered: claimedFor(state, head) });
   const entry = filedFor(state, head);
   const deadline = startedAt + WAIVER_DEADLINE_MS;
   const merge = { project, pr, repo, view, forge, startedAt, now, memo, destination, shared, deadline };
   const limit = boundedReads(deadline, now);
-  const coverOf = (read, autonomy) => (residual ? residualStands({ project, state, head, base: read.base, autonomy, policies: read.policies, trail: read.trail, forge: read.reads, repo: read.home, url: read.seen.url, pr, host: read.host, prefix: read.prefix, limit }) : { covered: null });
+  const coverOf = (read, autonomy) => standInsCover({ project, state, head, base: read.base, autonomy, policies: read.policies, trail: read.trail, forge: read.reads, repo: read.home, url: read.seen.url, pr, host: read.host, prefix: read.prefix, limit });
   // Named only where this machine turned full autonomy on itself, so a denial elsewhere reads as before, and only once
   // what the writer checks before filing holds: a filing the merge would refuse is never routed to.
   if (!entry) {
@@ -433,7 +453,7 @@ function readFiled({ project, state, pr, head, named = false, repo = null, view 
     if (!cap.ok) return none;
     const blocked = standInProblem({ state, head, base: read.base, autonomy, policies: read.policies, trail: read.trail, forge: read.reads, repo: read.home, host: read.host, pr, prefix: read.prefix });
     const held = !blocked || waits(blocked) ? acceptanceProblem(state, head, trailAccepts(read.trail, read.policies), covered) : null;
-    return { allow: false, route: routeOf({ blocked, held, pr, head, ids: cap.ids, flag: () => repoFlag(project, read.home, limit()) }) };
+    return { allow: false, route: routeOf({ blocked, held, pr, head, ids: cap.ids, flag: () => repoFlag(project, read.home, limit()), fixed: () => capIssue(covered, { forge: read.reads, repo: read.home, host: read.host, pr, ids: cap.ids }) }) };
   }
   const cannot = (why) => ({ allow: false, route: ` The follow-up issue recorded for this head cannot stand in for the Human at the round cap: ${why}.` });
   if (!fileable.ok) return cannot(fileable.why);
@@ -450,20 +470,22 @@ function readFiled({ project, state, pr, head, named = false, repo = null, view 
   const { reads, seen, base, host, home, prefix, trail, policies } = read;
   const autonomy = resolveFullAutonomy({ project, policies, base, localSolo });
   const cover = coverOf(read, autonomy);
-  if (cover.problem) return cannot(`the review step accepted a finding that only the Human lets merge, and the residuals filed for this head cannot stand in for the Human: ${cover.problem}`);
-  const stands = filedStands({ state, head, base, autonomy, policies, trail, forge: reads, repo: home, url: seen.url, pr, host, prefix, covered: cover.covered ?? null });
+  if (cover.problem) return cannot(`the review left a finding that only the Human lets merge, and the ${cover.kind.noun} filed for this head cannot stand in for the Human: ${cover.problem}`);
+  const stands = filedStands({ state, head, base, autonomy, policies, trail, forge: reads, repo: home, url: seen.url, pr, host, prefix, covered: cover.covered });
   if (stands.problem) {
     const denied = cannot(stands.problem);
     // `refile` comes only once standInProblem held, so a new filing may stand.
-    return stands.refile && local === 'on' ? { ...denied, route: `${denied.route}${fileRoute({ pr, head, ids: fileable.ids, flag: repoFlag(project, home, limit()), again: true })}` } : denied;
+    if (!stands.refile || local !== 'on') return denied;
+    const fixed = capIssue(cover.covered, { forge: reads, repo: home, host, pr, ids: fileable.ids });
+    return { ...denied, route: `${denied.route}${fileRoute({ pr, head, ids: fileable.ids, flag: repoFlag(project, home, limit()), again: true, fixed })}` };
   }
   if (!memo || memo.run === undefined) return { allow: true, route: '' };
   const late = () => now() > deadline;
   const take = () => {
     if (late()) return 'the hook ran out of time to write the stand-in to the project run\'s ledger';
-    // The residual stand-in's row and the cap's together, in one locked write: the residual budget may refuse the merge,
-    // and a ledger with room for one row only writes neither.
-    const substitutes = [...(cover.substitute ? [{ ...cover.substitute, limit: RESIDUAL_MERGES }] : []), stands.substitute];
+    // The residual and security stand-ins' rows and the cap's together, in one locked write: a budget of theirs may refuse
+    // the merge, and a ledger without room for every row writes none.
+    const substitutes = [...cover.substitutes.map((each) => ({ ...each, limit: STAND_IN_MERGES })), stands.substitute];
     return substitutedRow({ home: memo.home ?? project, run: memo.run, pr, head, substitutes, waitMs: Math.max(0, Math.min(1000, Math.floor(deadline - now()))) });
   };
   return { allow: true, route: '', take };
@@ -471,7 +493,7 @@ function readFiled({ project, state, pr, head, named = false, repo = null, view 
 
 // Writes the `substituted` row of `substitute` for `pr` at `head` to project run `run`'s ledger, under its lock: why it
 // could not, or null. `home` is the run's main checkout, whose config names its state folders. With `limit`, the run's
-// budget of stand-ins of that kind (residual-filed.mjs RESIDUAL_MERGES), the pull requests other than `pr` with such a
+// budget of stand-ins of that kind (residual-filed.mjs STAND_IN_MERGES), the pull requests other than `pr` with such a
 // row are counted under the same lock, and at `limit` the row is refused, so parallel sessions never pass it together.
 // `substitutes`, in place of `substitute` and `limit`, writes a row for each, each with its own `limit`, in one locked
 // write: all, or none when one is refused or the ledger has no room for all.

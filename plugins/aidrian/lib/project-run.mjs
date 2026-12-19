@@ -35,7 +35,7 @@ import { defaultStateDir, stateDir, stateRoot } from './project.mjs';
 import { dropIssueReads, partialKeys, partialProblem, recordedTexts, sweepIssueReads, writeIssueTexts } from './project-issue-text.mjs';
 import { setupPointer } from './project-setup-doc.mjs';
 import { endedIn } from './run-driver.mjs';
-import { MARK_FOLDER, markDriver, readUnattendedMark } from './unattended-mark.mjs';
+import { MARK_FOLDER, markDriver, plainMark, readUnattendedMark } from './unattended-mark.mjs';
 
 // A run id: lower-case letters, digits, and dashes, starting with a letter or digit.
 export const RUN_ID = /^[a-z0-9][a-z0-9-]{0,63}$/u;
@@ -312,17 +312,25 @@ function folderProblem(dir, checkouts, uid) {
   return looseFolder(dir, uid);
 }
 
-// Why the session that runs init may not start a project run, or null. A run starts only from an attended main session:
+// Why the session may not act as one a person attends, for `resume` and `decision`, and for `init` but under full
+// autonomy (starterOf), or null. Only an attended main session passes:
 // never from a subagent (`input.agent_id`, as a hook's payload names it), a session the host names no id for, one a
 // pending start of the background handoff route still holds, one with an unattended mark (lib/unattended-mark.mjs), or one
 // whose chain floor says the background route started it (lib/handoff-guard.mjs startedUnattended). The floor fails
 // closed: when the continuation store of `state`, the run's state folder, is refused or cannot be read, so is the run.
 // A command cannot tell a subagent's shell from the main session's, which carries the same id: the project-init Bash rule
 // (lib/rules/project-init.mjs) denies `aidrian project init` to a call that carries an `agent_id`. `home` is for a test.
-export function attendedProblem({ input = {}, session, project, config, state, env = process.env, home, now = Date.now() }) {
-  if (typeof input.agent_id === 'string' && input.agent_id !== '') return 'a subagent may not start a project run; the attended main session runs init';
+export const attendedProblem = (given) => attendance(given)?.problem ?? null;
+
+// attendedProblem's answer as { problem, continuation }, or null when a person attends the session. `continuation` is
+// true only for a background continuation the handoff gate started and holds: a plain unattended mark, which names no
+// run, issue, or sandbox proof, and a chain floor of the background route too, in a store that can be read. The gate files
+// both, so one alone, as the custody waiver's mark (project-run-gate.mjs resumeRows), is no continuation.
+function attendance({ input = {}, session, project, config, state, env = process.env, home, now = Date.now() }) {
+  const refused = (problem, continuation = false) => ({ problem, continuation });
+  if (typeof input.agent_id === 'string' && input.agent_id !== '') return refused('a subagent may not start a project run; the attended main session runs init');
   if (typeof session !== 'string' || !SESSION_ID.test(session)) {
-    return 'this host tells the command no session id, so the run cannot record its driver; run init from the attended main session';
+    return refused('this host tells the command no session id, so the run cannot record its driver; run init from the attended main session');
   }
   let mark;
   try {
@@ -331,14 +339,57 @@ export function attendedProblem({ input = {}, session, project, config, state, e
     mark = { root: null };
   }
   if (mark?.pending) {
-    return 'another session\'s handoff gate is starting a background session, and until the host lists its id this session cannot be told apart from it; run init again in a few minutes';
+    return refused('another session\'s handoff gate is starting a background session, and until the host lists its id this session cannot be told apart from it; run init again in a few minutes');
   }
   const unattended = 'the background handoff route started this session, and no Human attends it; a person starts a project run from an attended session';
-  if (mark) return unattended;
+  if (mark && !plainMark(mark)) return refused(unattended);
   const store = storeProblem(project, config, state);
-  if (store) return `${store}, so whether the background handoff route started this session cannot be read`;
-  if (startedUnattended(project, config, session, home ? { home } : {})) return unattended;
-  return null;
+  if (store) return refused(`${store}, so whether the background handoff route started this session cannot be read`);
+  const floor = startedUnattended(project, config, session, home ? { home } : {});
+  return mark || floor ? refused(unattended, mark !== null && floor) : null;
+}
+
+// Who the session that runs init is, as { problem, unattended }: `problem` says why it may not start a run, or is null,
+// and `unattended` is true when no person attends the session that may. A person's session passes as attendedProblem
+// says. A background continuation (attendance) passes only while `autonomy()` gives null: it says which condition of
+// full autonomy fails, read from the local base ref by the hook (project-run-guard.mjs localStartProblem) and from the
+// forge too by the command (project-unattended-start.mjs). Every other refusal of attendedProblem stands.
+export function starterOf({ autonomy, ...given }) {
+  const held = attendance(given);
+  if (!held) return { problem: null, unattended: false };
+  if (!held.continuation) return { problem: held.problem, unattended: false };
+  const off = autonomy();
+  return off === null ? { problem: null, unattended: true }
+    : { problem: `the background handoff route started this session, and no Human attends it, so it starts a project run only under full autonomy with session.handoff.mode "auto": ${off}; or a person runs \`aidrian project init\` from an attended session`, unattended: false };
+}
+
+// Why an unattended init may start no run after those in `state`, other than `except`, or null: the newest one was
+// itself started unattended (its init row's `unattended`) and finished no issue, so another would likely park the same
+// work again, without end. A run a person started holds nothing back. An issue counts as finished once the run's ledger
+// records it done; one init took in as landed counts only once its report is recorded, since until then the next run's
+// init takes the same merge in again (resumedIssues). A run that cannot be read counts as one that finished nothing.
+export function stalledProblem(state, { except } = {}) {
+  let names;
+  try {
+    names = readdirSync(runsFolder(state));
+  } catch (error) {
+    return error.code === 'ENOENT' ? null : `the folder of the project runs, ${runsFolder(state)}, cannot be read`;
+  }
+  let newest = null;
+  for (const run of names.filter((each) => RUN_ID.test(each) && each !== except)) {
+    const found = readRun(state, run);
+    if (found.problem) return `the run ${run} cannot be read, so whether the last run finished an issue cannot be told; a person looks at ${runFolder(state, run)}, then starts the next run from an attended session`;
+    if (newest === null || found.init.at > newest.init.at) newest = found;
+  }
+  if (newest?.init.unattended !== true || finishedIssue(newest)) return null;
+  const { run } = newest.init;
+  return `the last run, ${run}, was started with no Human too and finished no issue, so another start with no Human would likely park the same issues again; a person reads \`aidrian project summary ${run}\`, clears what it waits on, and starts the next run from an attended session`;
+}
+
+// Whether the run `found` finished an issue, as stalledProblem counts one.
+function finishedIssue({ rows, states }) {
+  const has = (event, key) => rows.some((row) => row.event === event && row.key === key && row.kind !== 'started');
+  return [...states].some(([key, { state }]) => state === 'done' && (!has('landed', key) || has('recorded', key)));
 }
 
 // Why the continuation store of the state folder `state` cannot be read, or null: it is refused (handoff-markers.mjs
@@ -387,7 +438,9 @@ const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
 // Starts run `run` from the snapshot input at `file`, for `project`, whose working config is `config`, in the state
 // folder runPlace resolves, and returns { exitCode, out, err }. `session` is the driver's session id and `input` a hook's
-// payload when one is known; attendedProblem says who may run it. It refuses a run id or snapshot that fails its checks,
+// payload when one is known; starterOf says who may run it, asking `autonomy()` why a background continuation may not,
+// which refuses every one by default. A run one starts says so in its init row, `unattended: true`, and starts only when
+// stalledProblem finds nothing. It refuses a run id or snapshot that fails its checks,
 // a state folder runPlace refuses, a project whose origin names no forge repository, a run that exists already, and any
 // other run still active. Each issue's text is the tracker's own answer the session's reads recorded
 // (project-issue-text.mjs recordedTexts), never a file a session wrote; it refuses a run in which an issue that may start
@@ -397,15 +450,15 @@ const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 // `humanMerges({ resumed, startable, texts })` gives the lines that name each merge the run leaves to the Human that init
 // can see already (project-human-merges.mjs humanMergeLines), printed after the resumed and landed lines, none by
 // default. `home` is for a test.
-export function initRun({ project, config, run, file, session, input = {}, env = process.env, home, now = Date.now(), pullHead, landed: mergedSince, humanMerges = () => [] }) {
+export function initRun({ project, config, run, file, session, input = {}, env = process.env, home, now = Date.now(), pullHead, landed: mergedSince, humanMerges = () => [], autonomy = () => 'this command read no full autonomy' }) {
   // Recorded issue reads past their age go first, on every host, whatever init then answers.
   sweepIssueReads({ env, now });
   if (typeof run !== 'string' || !RUN_ID.test(run)) return refuse(`the run id ${quote(run)} is not lower-case letters, digits, and dashes, up to 64, starting with a letter or digit`);
   const place = runPlace(project, config, { env, home });
   if (place.problem) return refuse(place.problem);
   const { state } = place;
-  const attended = attendedProblem({ input, session, project, config, state, env, home, now });
-  if (attended) return refuse(attended);
+  const starter = starterOf({ input, session, project, config, state, env, home, now, autonomy });
+  if (starter.problem) return refuse(starter.problem);
   const read = readSnapshotInput(file, refNames(project, config));
   if (!read.snapshot) return { exitCode: 1, out: [], err: ['aidrian project init: the snapshot input has problems; fix them and run init again', ...read.problems.slice(0, 20).map((problem) => `  ${problem}`)] };
   const repository = pinnedRepository(project);
@@ -432,6 +485,8 @@ export function initRun({ project, config, run, file, session, input = {}, env =
     const active = activeRuns(state, { except: run });
     if (active.length && active[0].run === null) return refuse(`the folder of the project runs, ${runsFolder(state)}, cannot be read, so whether a run is still active cannot be told`);
     if (active.length) return refuse(`the run ${active[0].run} is still active in ${runFolder(state, active[0].run)}; finish it, or remove its folder, before another starts`);
+    const stalled = starter.unattended ? stalledProblem(state, { except: run }) : null;
+    if (stalled) return refuse(stalled);
     // `main`: the run's main checkout, by its real path, which an attempt clone of a confined host stands for
     // (lib/attempt-clone.mjs): its machine switches and decisions are read there.
     const main = resolvedPath(project.checkouts.at(-1)) ?? project.checkouts.at(-1);
@@ -448,7 +503,7 @@ export function initRun({ project, config, run, file, session, input = {}, env =
     const kept = writeIssueTexts(runFolder(state, run), texts);
     // The run keeps its own copy now: the session's recorded reads are not kept past it.
     dropIssueReads(session, { env, ...(home ? { home } : {}) });
-    const row = { event: 'init', run, at: new Date(now).toISOString(), session, repository, main, issues: read.snapshot.issues.length, sha256: sha256(Buffer.from(text)) };
+    const row = { event: 'init', run, at: new Date(now).toISOString(), session, ...(starter.unattended ? { unattended: true } : {}), repository, main, issues: read.snapshot.issues.length, sha256: sha256(Buffer.from(text)) };
     // The runs lock covers this first row: no other writer appends to a run whose ledger has no init row (appendToRun).
     appendRowsAtOnce(ledgerFile(state, run), [row, ...landedRows(landed, row.at)]);
     const teams = teamsNote(read.snapshot);

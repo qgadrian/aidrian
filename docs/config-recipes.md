@@ -64,7 +64,7 @@ keys more.
   "review": {
     "unattendedSignoff": { "allow": true },
     "visual": { "platform": "web", "targets": [{ "files": ["src/app/**"], "routes": ["/"] }], "viewports": [390, 1024, 1440] },
-    "productFeedback": { "auto": true }
+    "productFeedback": { "auto": true, "decidedBy": "product-manager" }
   },
   "decisions": {
     "mode": "decide-reversible",
@@ -83,7 +83,9 @@ waiver, `unattendedSignoff`, and `handoff.background`, on every machine whose lo
 A local `"off"`, or a local file that git tracks or that has an error, still wins on that machine.
 
 The recipe leaves out [`autonomy.full.allow`](config.md#full-autonomy), the opt-in that lets a recorded check stand in
-for the Human at a floor. So far one floor reads it, the round cap's; a team adds the key when it wants that.
+for the Human at a floor; a team adds the key when it wants that. Without it, a domain whose unreviewed decisions reach
+`decisions.unreviewed.pauseDomainAt`, 10 of them or one 7 days old by default, goes back to asking, so a long run with
+nobody to review them stops deciding. [Full autonomy sets that pause aside](config.md#the-decisions-pause).
 With it committed, `solo` turns on its machine switch too, as it does the three above.
 
 What it adds to full autonomy:
@@ -132,7 +134,7 @@ bodies, and the lesson inbox.
   "review": {
     "unattendedSignoff": { "allow": true },
     "visual": { "platform": "web", "targets": [{ "files": ["src/app/**"], "routes": ["/"] }], "viewports": [390, 1024, 1440] },
-    "productFeedback": { "auto": true }
+    "productFeedback": { "auto": true, "decidedBy": "product-manager" }
   },
   "decisions": {
     "mode": "decide-reversible",
@@ -172,6 +174,8 @@ What it turns on:
   tablet, and a desktop width only when the review runs a visual reviewer and the capture can reach the app; the
   recipe adds no flow that requires one, so add the review doc's flow to put one in the plan
   ([Screens checked on every device](#screens-checked-on-every-device)).
+- `decidedBy: "product-manager"` lets a `product-manager` agent's recorded verdict settle the feedback's product choices
+  ([Who decides](config.md#who-decides)). Without it, a draft with one open choice waits for the Human.
 
 What it still keeps for a person: a security verdict and a critical-flow sign-off, which no setting hands to an agent;
 a hard product call in a floor class, after its quorum; on Codex, resuming a handoff;
@@ -275,8 +279,8 @@ Full autonomy and autopilot merge with no person looking, so they turn on two ch
 - `review.productFeedback.auto` makes a user-facing pull request owe product feedback before it is marked ready: the
   `product-manager` agent's read, and a persona's walk of the change in the running app when the project has a usable
   persona. The feedback is no approval and no merge block; only the ready mark waits for it. A product choice in it
-  stays the Human's, so an unattended run leaves that draft; `review.productFeedback.decidedBy: "product-manager"` lets
-  a `product-manager` agent's verdict settle it instead ([Who decides](config.md#who-decides)).
+  stays the Human's, so an unattended run leaves that draft, unless `review.productFeedback.decidedBy` is
+  `"product-manager"`, as full autonomy sets it: a `product-manager` agent's verdict then settles it ([Who decides](config.md#who-decides)).
 
 A change that matches only `review.productFeedback.files`, and no target, gets feedback but no capture.
 Product feedback reads its list from the default branch and the base, never from the pull request: each branch gives

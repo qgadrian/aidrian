@@ -132,14 +132,17 @@ OpenCode reads no `hooks.json`. `npm run build` writes every hook of it, in its 
 `plugins/aidrian/opencode/routes.generated.json`, and the bridge, `plugins/aidrian/opencode/bridge.mjs`, reads that
 list, through `plugins/aidrian/opencode/route-select.mjs`, when OpenCode loads it
 ([Adding a host](adding-a-host.md#delivery-comes-first)). `HOOKS` in `plugins/aidrian/opencode/routes.mjs` maps each
-standard event the bridge has an OpenCode hook for, and `EVENTS`, the events it runs, is the part of it no hook can
-block on, as `plugins/aidrian/lib/hook-result.mjs` reads each event's answer (`canBlock`, an exit 2 that blocks):
+standard event the bridge has an OpenCode hook for. `EVENTS` selects callbacks. With `GUARDS` empty, it includes only
+events that `plugins/aidrian/lib/hook-result.mjs` says cannot block (`canBlock`, an exit 2 that blocks):
 `SessionStart` and `SubagentStart`, whose lines reach the model on `context`, `PostToolUse` on `execute.after`, and
 `SessionEnd` on OpenCode's `session.deleted` event, which is no hook: the bridge reads it from the event stream
 ([Session end](#session-end)).
 The events a hook can block on, `PreToolUse`, `UserPromptSubmit`, `PreCompact`, and `Stop`, stay out until a live
 OpenCode session shows that hook refuse a call and let a control call run, so no guard runs and no route blocks a
-call in this version.
+call in this version. Adding a row to `GUARDS` requires the exact event, script and fixture name. The bridge filters
+the generated list by event and script before it registers callbacks, so a second guard sharing the same callback
+stays out. Both build and build check validate the pair of live fixtures. The [live Bash probe](#live-bash-probe)
+uses a temporary registration. Production registration also requires the checks in [Limits](#limits).
 On each call the bridge reads the tool's standard name from `plugins/aidrian/lib/hosts/opencode-names.mjs`, the one
 table the adapter reads too, and runs every route of that event whose matcher fires on the name, in parallel, as
 Claude Code runs matching hooks. A matcher fires as Claude Code reads it: a list of names, such as `Edit|Write`, on
@@ -241,7 +244,7 @@ fixture's `live` flag, its provenance line, and the pull request's review.
 | `hook-prompt.mjs` | no | - | `UserPromptSubmit` can block, and no live session has shown what its refusal does on OpenCode; it also reads transcripts, which no OpenCode reader exists for |
 | `hook-agent-gates.mjs` | no | - | A guard: no route blocks a call until a live tool payload and its agent identity are recorded |
 | `hook-enter-worktree.mjs` | no | - | Claude Code's `EnterWorktree` tool, which OpenCode does not have |
-| `hook-bash.mjs` | no | - | The Bash rules and the merge guard block a call, which waits on a recorded live shell payload |
+| `hook-bash.mjs` | no | - | The [live probe](#live-bash-probe) covers one root shell rule. The [limits](#limits) still prevent routing it. |
 | `hook-write.mjs` | no | - | The write hook blocks a call, which waits on a recorded live refusal |
 | `hook-mcp-github.mjs` | no | - | The GitHub MCP rules block a call, which waits on a recorded live refusal |
 | `hook-tracker-pre.mjs` | no | - | The tracker guard blocks a call, which waits on a recorded live refusal |
@@ -255,6 +258,26 @@ fixture's `live` flag, its provenance line, and the pull request's review.
 | `hook-stop.mjs` | no | - | `Stop` is not in `EVENTS`: no live OpenCode session has recorded a send-back, and some of its checks read transcripts |
 | `hook-subagent-stop.mjs` | no | - | No agent of this plugin runs on OpenCode, and the checks must reach the model |
 | `hook-session-end.mjs` | yes | fixture only | |
+
+### Live Bash probe
+
+Run `node scripts/opencode-proof.mjs` from a trusted checkout with Git and OpenCode 2.6.4 on PATH.
+This optional check starts a standalone server in a fresh temporary folder, with its own
+home and XDG directories. OpenCode reads ancestor configuration. The probe checks the resolved temporary directory
+and every parent through the filesystem root before launch. Each must belong to the current account or root,
+have no group or other write bits, and contain no `.opencode`, `opencode.json` or `opencode.jsonc` entry.
+On macOS the probe also refuses any parent with an access control list, even one that only denies access.
+On a system with shared `/tmp`, set `TMPDIR` to a private directory meeting these conditions. The probe trusts
+the current account and its executables. A scripted model on loopback supplies two fixed shell commands without a model key.
+Only the test entry enables the Bash hook before a tool call. Neither command changes the checkout or Git's own
+configuration: both target `probe.config` in the temporary folder, removed after the run.
+
+On 2026-12-19 the hook refused the `core.hooksPath` write and the model received its reason. The same root session
+then wrote `probe.control` successfully. The probe checks the trace, both script inputs, both model results and the
+file contents. It compares the inputs with `bash-refusal.json` and `bash-control.json` in `test/fixtures/hosts/opencode/`,
+allowing only the session id and folder to vary. A different OpenCode version therefore needs a fresh review.
+The fixture tests replay the inputs against the adapter and Git rule without starting OpenCode.
+This establishes nothing about children, Code Mode, scheduled shells, other Bash rules or the installed guard routes.
 
 ### Hook context in a tool result
 
@@ -673,7 +696,7 @@ Never start OpenCode below the temporary folder: what any program wrote there lo
 ## Limits
 
 - No aidrian guard runs on an OpenCode session: not the agent gates, the Bash rules, the write hook, the merge guard,
-  nor the tracker guard. Each blocks a call, and no live OpenCode tool payload or agent identity has been recorded.
+  nor the tracker guard. The [live Bash probe](#live-bash-probe) records two root calls only, with no child agent identity.
   Where OpenCode is set up, `aidrian check` warns that no merge guard, Bash rule, or write guard holds an OpenCode
   session, so a session there works only in a task worktree and never merges. OpenCode is set up when its global
   config, the file `OPENCODE_CONFIG` names, or a config in the project's root or a folder above it names this plugin

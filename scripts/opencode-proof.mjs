@@ -1,0 +1,129 @@
+// Opt-in live check. The model emits only these two commands, never commands from a fixture or a request.
+import assert from 'node:assert/strict';
+import { execFile, execFileSync } from 'node:child_process';
+import { once } from 'node:events';
+import { lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import { fileURLToPath } from 'node:url';
+
+const commands = ['git config --file probe.config core.hooksPath test', 'git config --file probe.config probe.control test'];
+const bridge = new URL('../plugins/aidrian/opencode/bridge.mjs', import.meta.url);
+const json = (file) => JSON.parse(readFileSync(file, 'utf8'));
+
+function reply(body, response, observations) {
+  const results = body.messages.filter((m) => m.role === 'tool').map((m) => m.content);
+  const i = results.length;
+  if (i === 2) observations.push(results);
+  const call = i < commands.length && body.tools?.some((tool) => tool.function?.name === 'shell');
+  const delta = call ? { role: 'assistant', tool_calls: [{ index: 0, id: `call_${i}`, type: 'function',
+    function: { name: 'shell', arguments: JSON.stringify({ command: commands[i] }) } }] } : { role: 'assistant', content: 'done' };
+  response.writeHead(200, { 'Content-Type': 'text/event-stream' });
+  for (const [part, finish] of [[delta, null], [{}, call ? 'tool_calls' : 'stop']]) {
+    const chunk = { id: 'chatcmpl-test', model: 'probe', object: 'chat.completion.chunk', created: 1,
+      choices: [{ index: 0, delta: part, finish_reason: finish }] };
+    response.write(`data: ${JSON.stringify(chunk)}\n\n`);
+  }
+  response.end('data: [DONE]\n\n');
+}
+
+function configure(dir, port) {
+  const write = (name, data) => writeFileSync(path.join(dir, name), JSON.stringify(data));
+  const routes = json(new URL('routes.generated.json', bridge)).filter((r) => r.event === 'PreToolUse');
+  write('routes.json', routes);
+  write('package.json', { name: 'proof', type: 'module', exports: { '.': './server.mjs' } });
+  write('opencode.json', { plugins: [dir], provider: { localprobe: { npm: '@ai-sdk/openai-compatible',
+    options: { baseURL: `http://127.0.0.1:${port}/v1`, apiKey: 'dummy' }, models: { probe: { name: 'probe', tool_call: true } } } } });
+  writeFileSync(path.join(dir, 'server.mjs'), `
+    import { setup } from ${JSON.stringify(fileURLToPath(bridge))};
+    import { spawn } from 'node:child_process';
+    import { appendFileSync } from 'node:fs';
+    function record(...args) {
+      const child = spawn(...args);
+      const end = child.stdin.end.bind(child.stdin);
+      child.stdin.end = (data, ...rest) => {
+        appendFileSync(${JSON.stringify(path.join(dir, 'calls'))}, data + '\\n');
+        return end(data, ...rest);
+      };
+      return child;
+    }
+    export default { id: 'proof', setup: ctx => setup(ctx, { spawn: record,
+      guards: [{ event: 'PreToolUse', script: 'hook-bash.mjs', fixture: 'bash' }],
+      routes: ${JSON.stringify(path.join(dir, 'routes.json'))} }) };
+  `);
+}
+
+// OpenCode walks to the filesystem root even with a fresh HOME. Require a private or system-owned
+// chain so another account cannot plant configuration between this check and startup.
+export function macAcl(dir, run = execFileSync, platform = process.platform) {
+  if (platform !== 'darwin') return false;
+  // macOS prints each ACL entry on a separate line, even when extended attributes mask the "+" marker.
+  const listing = run('/bin/ls', ['-lde', dir], { encoding: 'utf8', env: { LC_ALL: 'C' } });
+  return !/^[^\n]+\n$/u.test(listing);
+}
+
+export function checkParents(base, inspect = lstatSync, hasAcl = macAcl) {
+  for (let dir = base; ; dir = path.dirname(dir)) {
+    const stat = inspect(dir);
+    if (!stat.isDirectory() || ![0, process.getuid()].includes(stat.uid) || (stat.mode & 0o022) || hasAcl(dir)) {
+      throw new Error(`Unsafe probe parent ${dir}; set TMPDIR to a private directory under trusted parents`);
+    }
+    for (const name of ['.opencode', 'opencode.json', 'opencode.jsonc']) {
+      if (inspect(path.join(dir, name), { throwIfNoEntry: false })) throw new Error(`OpenCode configuration in ${dir}: ${name}`);
+    }
+    if (path.dirname(dir) === dir) return;
+  }
+}
+
+async function run() {
+  const base = realpathSync(tmpdir());
+  checkParents(base);
+  const dir = mkdtempSync(path.join(base, 'aidrian-proof-'));
+  const observations = [];
+  const server = createServer(async (req, res) => {
+    try {
+      let text = '';
+      for await (const chunk of req) text += chunk;
+      reply(JSON.parse(text), res, observations);
+    } catch {
+      res.writeHead(400).end();
+    }
+  });
+  try {
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    configure(dir, server.address().port);
+    const env = { PATH: process.env.PATH, HOME: dir, TMPDIR: dir, AIDRIAN_NODE: process.execPath,
+      AIDRIAN_OPENCODE_TRACE: path.join(dir, 'trace'), XDG_STATE_HOME: path.join(dir, 'state'),
+      XDG_DATA_HOME: path.join(dir, 'data'), XDG_CACHE_HOME: path.join(dir, 'cache'), XDG_CONFIG_HOME: path.join(dir, 'config') };
+    await promisify(execFile)('opencode', ['run', '--standalone', '-m', 'localprobe/probe', 'Run the probe'],
+      { cwd: dir, env, timeout: 45000 });
+    const lines = (name) => readFileSync(path.join(dir, name), 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse);
+    verify(lines('trace'), lines('calls'), observations, readFileSync(path.join(dir, 'probe.config'), 'utf8'), dir);
+    console.log('OpenCode Bash refusal and control verified.');
+  } finally {
+    server.close();
+    server.closeAllConnections();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+export function verify(trace, calls, observations, config, dir) {
+  assert.deepEqual(trace.map(({ step, script, status }) => [step, script, status]), [
+    ['setup', undefined, 2], ['run', 'hook-bash.mjs', 2], ['refuse', undefined, 'hook'], ['run', 'hook-bash.mjs', 0],
+  ], 'expected bridge registration, refusal and control');
+  assert.equal(calls.length, 2);
+  assert.match(calls[0].session_id, /^ses_[a-zA-Z0-9]+$/u);
+  for (const [i, name] of ['refusal', 'control'].entries()) {
+    const { pre } = json(new URL(`../test/fixtures/hosts/opencode/bash-${name}.json`, import.meta.url));
+    assert.deepEqual(calls[i], { ...pre, cwd: dir, session_id: calls[0].session_id });
+  }
+  assert.equal(observations.length, 1);
+  assert.match(JSON.parse(observations[0][0]).error.message, /^Blocked: this skips a git hook\./u);
+  assert.match(observations[0][1], /exit code 0\)$/u);
+  assert.equal(config.trim(), '[probe]\n\tcontrol = test');
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) await run();

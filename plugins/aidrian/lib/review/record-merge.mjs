@@ -68,10 +68,11 @@ export function keepHuman(base, other, { lineage = false, extensions = true } = 
 // What stood in for the Human under full autonomy (review/round-cap-filed.mjs, review/residual-filed.mjs), and each judge's
 // brief and answer for a head, which keep that head to one judge and its refusal final: every entry of `other` that `base`
 // lacks, and each field an entry of `base` lacks, as one read back from a posted copy does (publish.mjs withoutEvidence).
-// Each names its own head and time, so no shared first round is asked: nothing here may be lost to a review that
+// Each names its own head and time, and its kind when it is not the residuals', so no shared first round is asked: nothing here may be lost to a review that
 // started over.
 export function keepStandIns(base, other) {
-  for (const [key, keys] of [['substitutes', ['kind', 'head', 'at']], ['residualBriefs', ['head', 'at']], ['residualVerdicts', ['head', 'at']]]) {
+  const keys = ['kind', 'head', 'at'];
+  for (const key of ['substitutes', 'residualBriefs', 'residualVerdicts']) {
     const held = new Map(list(other, key).map((entry) => [keyOf(entry, keys), entry]));
     if (held.size && Array.isArray(base[key])) base[key] = base[key].map((entry) => (isObject(entry) ? { ...held.get(keyOf(entry, keys)), ...entry } : entry));
     keepEach(base, other, key, keys);

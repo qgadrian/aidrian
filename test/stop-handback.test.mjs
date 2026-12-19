@@ -12,7 +12,7 @@ import { REVIEW_LOOP_LEAD } from '../plugins/aidrian/lib/stop-review-loop.mjs';
 import { callHook } from '../plugins/aidrian/lib/hook-io.mjs';
 import { turnActions } from '../plugins/aidrian/lib/transcript.mjs';
 import { markUnattended } from '../plugins/aidrian/lib/unattended-mark.mjs';
-import { handle } from '../plugins/aidrian/scripts/hook-stop.mjs';
+import { handle, noHumanReads } from '../plugins/aidrian/scripts/hook-stop.mjs';
 
 const HOOK = path.resolve(import.meta.dirname, '../plugins/aidrian/scripts/hook-stop.mjs');
 const HUMAN = 'Adrian';
@@ -210,6 +210,17 @@ test('in a session the background route started, the send-back also asks for eac
   assert.equal((await stop('attended-1')).stderr.trim(), plain);
   assert.doesNotMatch((await stop('issue-1')).stderr, /lesson inbox/u);
   assert.equal((await stop('started-1', 'Done. All 812 tests pass.')).status, 0, 'a report with no item is not sent back');
+  // Rated items pass every check, so in that session alone they are sent back for the inbox.
+  const rated = '**For Adrian**\n- High: rotate the deploy key, which no agent may read.';
+  assert.equal((await stop('started-1', rated)).stderr.trim(), `The last message lists an item under "For Adrian".${INBOX}`);
+  assert.equal((await stop('attended-1', rated)).status, 0);
+  assert.equal((await stop('issue-1', rated)).status, 0);
+  // The Human typed into it, and the turn made no tool call that would record so.
+  const file = path.join(base, 'typed.jsonl');
+  writeFileSync(file, `${JSON.stringify({ typed: true })}\n`);
+  const reads = (isHuman) => noHumanReads({ session_id: 'started-1' }, { env, home: base, prompts: { file, isHuman, still: () => true } });
+  assert.equal(reads(() => false), true);
+  assert.equal(reads((entry) => entry.typed === true), false);
 });
 
 test('each check`s reason starts with the lead the Stop hook knows its send-back by', () => {

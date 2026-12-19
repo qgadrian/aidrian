@@ -302,9 +302,18 @@ export const scopeAskReason = (lead, quoted, human, next = 'Then end the turn ag
 
 // What either hand-back reason adds in a session no Human attends (hook-stop.mjs noHumanReads): its report has no reader,
 // so each item it keeps goes to the lesson inbox as well, where the maintainer's triage finds it.
-export const INBOX = ' No Human attends this session, so nobody may read its report: also capture each item that stays in the lesson inbox, ' +
+export const INBOX = ' No Human attends this session, so nobody may read its report: also capture each item that stays in the lesson inbox, unless it is there already, ' +
   'with the `lesson` skill, as one lesson that says what is needed and why no agent can do it, tier P1 when it blocks the work, ' +
   "and target plugin when this plugin's own rule or command is what stops it. Wait for no answer.";
+
+// The reason, before INBOX, for a final message in such a session whose items for the Human are all rated, which no check
+// sends back by itself, or null when it lists none. It opens with HAND_BACK_LEAD, so a turn is asked once.
+export function inboxOwed(input, transcript, { human = 'the Human' } = {}) {
+  const lists = handBackLists(finalMessage(input, transcript), humanNames(human)).filter(({ items }) => items.length);
+  if (!lists.length) return null;
+  const count = lists.reduce((total, { items }) => total + items.length, 0);
+  return `${HAND_BACK_LEAD}${count === 1 ? 'an item' : `${count} items`} under "${lists[0].label}".`;
+}
 
 // Why the agent is sent back, or null. `message` is the final assistant message; `human` the name config.json
 // `names.human` gives (docs/config.md#names).

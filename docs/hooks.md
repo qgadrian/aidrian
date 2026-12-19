@@ -2616,7 +2616,8 @@ refuses the same question asked there, as the rule `ask-scope`, when an option's
 
 In a session the background handoff route started and no Human typed into since, this reason and the
 [merge hand-back check](#merge-hand-back-check)'s add one sentence: nobody may read the report, so each item that stays
-also goes in the [lesson inbox](lessons.md), where the maintainer's triage finds it. It adds no send-back of its own.
+also goes in the [lesson inbox](lessons.md), where the maintainer's triage finds it. A final message there whose items are
+all rated, which passes elsewhere, is sent back once for that alone, as this check's one send-back of the turn.
 A project run's issue session is left out: its result reaches the run's driver, which reports it.
 
 The announce, review-loop, and merge hand-back checks run first; a stop any of them sends back is checked here at the

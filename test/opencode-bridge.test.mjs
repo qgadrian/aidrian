@@ -2158,6 +2158,26 @@ const startAnswer = (call) => (call.args.includes('--subagent')
 const startSpawn = (other = () => ({ status: 0 })) => fakeSpawn((child, call) => answers(child, path.basename(call.args[0]) === 'hook-session-start.mjs' ? startAnswer(call) : other(call)));
 const startPart = (text, kind = 'start') => ({ type: 'text', text, metadata: { aidrian: kind } });
 const request = (sessionID) => ({ sessionID, system: [{ type: 'text', text: 'OpenCode' }], messages: [] });
+
+test('attribution follows model switches and the exact message that called the shell', async () => {
+  const model = { providerID: 'first', id: 'one' };
+  const next = { providerID: 'second', id: 'two' };
+  const context = fakeContext({ messages: { ses_main: [
+    { type: 'assistant', id: 'm1', model }, { type: 'assistant', id: 'm2', model: next },
+  ] } });
+  const spawn = fakeSpawn((child, call) => answers(child, { status: 0,
+    stdout: call.args[0].endsWith('hook-session-start.mjs') ? 'Agent-Model: CURRENT_MODEL' : '' }));
+  const { calls } = await startBridge('attribution', { context, spawn, routes: [preRoute()], events: { ...EVENTS, ...BLOCKING } });
+  for (const choice of [model, next]) {
+    const event = { ...request('ses_main'), model: choice };
+    await context.hooks.context(event);
+    assert.ok(event.system.at(-1).text.includes(`CURRENT_MODEL with ${choice.id}`));
+  }
+  await context.hooks['execute.before'](beforeEvent({ messageID: 'm1' }));
+  assert.deepEqual(sent(calls.at(-1)).opencode, { info: {}, model: 'one', provider: 'first' });
+  await context.hooks['execute.before'](beforeEvent({ messageID: 'gone' }));
+  assert.deepEqual(sent(calls.at(-1)).opencode, { info: {} });
+});
 const ran = (calls) => calls.map((call) => [path.basename(call.args[0]), ...call.args.slice(1)]);
 
 async function startBridge(name, { context = fakeContext(), spawn = startSpawn(), routes = [], events = EVENTS, env = ENV, notices = [], ...seams } = {}) {

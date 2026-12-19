@@ -268,6 +268,7 @@ export default {
   // are equal, so the thread's id stands in only where a Codex sets no CODEX_SESSION_ID. docs/providers/codex.md#session-ids.
   sessionId: (env) => env.CODEX_SESSION_ID || env.CODEX_THREAD_ID || null,
   agentName: () => null,
+  attribution: (input) => ({ model: input.model }),
   effort: () => null,
   // No payload or definition this adapter reads tells a subagent's effort.
   subagentEffort: () => null,

@@ -131,6 +131,8 @@ export default {
     || (typeof input?.hook_event_name !== 'string' && env.OPENCODE === '1' && Boolean(env.OPENCODE_SESSION_ID)),
   sessionId: (env) => env.OPENCODE_SESSION_ID || null,
   agentName: () => null,
+  attribution: (input) => ({ version: input.opencode?.version, provider: input.opencode?.provider, model: input.opencode?.model }),
+  attributionHint: { provider: 'CURRENT_PROVIDER', model: 'CURRENT_MODEL' },
   effort: () => null,
   subagentEffort: () => null,
   runEnv: () => null,

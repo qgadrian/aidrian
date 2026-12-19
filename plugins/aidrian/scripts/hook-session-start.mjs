@@ -44,6 +44,7 @@ import { ageDays, parseDecisions } from '../lib/decisions.mjs';
 import { saveGateSnapshot } from '../lib/gate-snapshot.mjs';
 import { gitFolders } from '../lib/git.mjs';
 import { isMain, print, runHook } from '../lib/hook-io.mjs';
+import { attributionHint } from '../lib/attribution.mjs';
 import { continueRoutes, detectHost } from '../lib/hosts/index.mjs';
 import { indexedPaths, indexRows, loadKnowledge } from '../lib/knowledge.mjs';
 import { inboxPath, nudge } from '../lib/lesson-inbox.mjs';
@@ -97,7 +98,7 @@ export async function handle(input) {
   const names = `Names: call the human ${human} and yourself ${JSON.stringify(ai)}, in replies and questions alike; never "I", "me", "my", "you", or "your".`;
   const footer = footerLine(project.root, process.env, input);
   const commands = commandsLine();
-  const lines = `${line}\n${names}\n${voiceLine(human)}${footer ? `\n${footer}` : ''}${commands ? `\n${commands}` : ''}${tokenLine ? `\n${tokenLine}` : ''}`;
+  const lines = [line, names, voiceLine(human), footer, commands, tokenLine, attributionHint(input, config)].filter(Boolean).join('\n');
 
   if (subagent) {
     const host = detectHost({ input });

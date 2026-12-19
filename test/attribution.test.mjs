@@ -7,7 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import {
-  agentName, branchCommits, carriedTrailers, currentAuthor, prAgents, prLines, prMissing, readTail, runEnv,
+  agentName, attributionHint, branchCommits, carriedTrailers, currentAuthor, prAgents, prLines, prMissing, readTail, runEnv,
 } from '../plugins/aidrian/lib/attribution.mjs';
 import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
 import { findProject } from '../plugins/aidrian/lib/project.mjs';
@@ -45,6 +45,34 @@ test('agentName drops the plugin prefix each host adds', () => {
   assert.equal(agentName('aidrian-backend-developer'), 'backend-developer');
   assert.equal(agentName('Explore'), 'Explore');
   assert.equal(agentName(''), null);
+});
+
+test('commit and pull request attribution uses the host identity outside tool arguments', (t) => {
+  const fields = ['tool', 'version', 'provider', 'model'];
+  const attribution = { commit: fields, pullRequest: fields };
+  const { run } = setup(t, attribution);
+  const payload = { opencode: { version: '2.6.4', provider: 'localprobe', model: 'probe' }, tool_input: { model: 'other' } };
+  const invoke = (command) => run(command, { payload, env: {} });
+  const trailers = 'Agent-Tool: OpenCode\nAgent-Tool-Version: 2.6.4\nAgent-Provider: localprobe\nAgent-Model: probe';
+  const footer = 'Authored-with: OpenCode 2.6.4 — localprobe/probe';
+  assert.match(invoke('git commit -m x'), /Agent-Provider: localprobe/u);
+  assert.equal(invoke(`git commit -m x -m '${trailers}'`), null);
+  assert.match(invoke(`git commit -m x -m '${trailers.replace('2.6.4', '2.0')}'`), /Agent-Tool-Version/u);
+  assert.equal(invoke(`gh pr create -t x --body 'body\n\n${footer}'`), null);
+  assert.match(invoke(`gh pr create -t x --body 'body'`), /localprobe\/probe/u);
+  assert.match(attributionHint(payload, { attribution }, {}), /OpenCode 2.6.4 — CURRENT_PROVIDER\/CURRENT_MODEL/u);
+  assert.equal(attributionHint(payload, { attribution: { commit: [], pullRequest: [] } }, {}), null);
+  assert.equal(currentAuthor({ turn_id: 't', model: 'codex-model' }, {}).model, 'codex-model');
+  assert.match(run('git commit -m x', { env: {}, payload: { turn_id: 't', model: 'codex-model' } }), /Agent-Model: codex-model/u);
+  assert.deepEqual(prLines(fields, currentAuthor({ opencode: {}, tool_input: payload }, {})), ['Authored-with: OpenCode']);
+});
+
+test('the Claude Code host version belongs to the last model request', (t) => {
+  const { input } = setup(t);
+  const entry = { ...JSON.parse(request('last', 'model-id')), version: '2.1.351' };
+  writeFileSync(input.transcript_path, `${JSON.stringify(entry)}\n{"version":"unrelated"}\n`);
+  const author = currentAuthor(input, { CLAUDECODE: '1' });
+  assert.deepEqual(prLines(['tool', 'version', 'provider', 'model'], author), ['Authored-with: Claude Code 2.1.351 — model-id']);
 });
 
 test('runEnv tells a cloud session, a CI runner, and a local one apart', () => {
@@ -129,7 +157,7 @@ test('a commit refused for an absent trailer keeps the lacks wording', (t) => {
   const reason = run("git commit -m 'fix: x' --trailer 'Agent: main' --trailer 'Agent-Model: claude-opus-5-5'");
   assert.equal(reason, 'Blocked: the commit lacks the attribution trailer(s) `Agent-Effort: high`. ' +
     "Add them to the message's last paragraph, or pass: --trailer 'Agent: main' --trailer 'Agent-Model: claude-opus-5-5' --trailer 'Agent-Effort: high'\n" +
-    "The values come from this session's transcript (config.json `attribution`). " +
+    "The values come from this session's hook payload and available transcript (config.json `attribution`). " +
     `To override for an explicit, user-confirmed reason, set ${OVERRIDE}=1 in your own shell before starting the session ` +
     "(agents must never set it on the user's behalf).");
   assert.doesNotMatch(reason, /found/u);

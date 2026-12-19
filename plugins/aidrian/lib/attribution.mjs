@@ -13,7 +13,8 @@ import { aggregateUsage } from './transcript.mjs';
 
 export { COMMIT_FIELDS, PR_FIELDS };
 
-export const TRAILERS = { agent: 'Agent', model: 'Agent-Model', effort: 'Agent-Effort', tool: 'Agent-Tool', env: 'Agent-Env' };
+export const TRAILERS = { agent: 'Agent', model: 'Agent-Model', effort: 'Agent-Effort', tool: 'Agent-Tool', env: 'Agent-Env',
+  provider: 'Agent-Provider', version: 'Agent-Tool-Version' };
 
 // The end of a transcript is enough for the last request; a whole long session could outlast the hook's timeout.
 const TAIL_BYTES = 1024 * 1024;
@@ -67,9 +68,12 @@ export function currentAuthor(input, env = process.env) {
   const transcript = file && host.capabilities.transcripts !== false ? readTail(file) : null;
   const usage = transcript ? aggregateUsage(transcript) : null;
   const last = usage ? [...usage.requests.values()].at(-1) : null;
+  const identity = host.attribution?.(input, transcript);
   return {
     agent: agentName(input.agent_type) ?? (subagent ? null : agentName(host.agentName(env)) ?? 'main'),
-    model: text(last?.model),
+    model: text(identity?.model) ?? text(last?.model),
+    ...(text(identity?.provider) && { provider: text(identity.provider) }),
+    ...(text(identity?.version) && { version: text(identity.version) }),
     effort: text(usage?.effort) ?? (subagent ? null : text(host.effort(env))),
     tool: host.name,
     env: runEnv(env),
@@ -79,6 +83,19 @@ export function currentAuthor(input, env = process.env) {
 // The trailer lines the configured `fields` ask for, as `Key: value`, for the values that are known.
 export function expectedTrailers(fields, author) {
   return fields.filter((field) => author[field] && SAFE.test(author[field])).map((field) => `${TRAILERS[field]}: ${author[field]}`);
+}
+
+// Hosts that know the model only at request time supply the values for these placeholders at each step.
+export function attributionHint(input, config, env = process.env) {
+  const { commit, pullRequest } = config.attribution;
+  if (!commit.length && !pullRequest.length) return null;
+  const hint = detectHost({ input, env }).attributionHint;
+  if (!hint) return null;
+  const author = { ...currentAuthor(input, env), ...hint };
+  const trailers = expectedTrailers(commit, author);
+  const footer = prLines(pullRequest, author);
+  return [trailers.length && `Commit trailers, one per line: ${trailers.join('; ')}`,
+    footer.length && `End each new pull request body with: ${footer[0]}`].filter(Boolean).join('\n') || null;
 }
 
 // The trailer lines a commit carries, as `Key: value`, read by git's defaults: each `--trailer` value, which git takes
@@ -144,7 +161,9 @@ export function branchCommits(cwd, base, head = 'HEAD') {
 // `Assisted-by: <agent> (<models>)` per agent. Only the configured, known parts; [] when none is.
 export function prLines(fields, author, agents = []) {
   const has = (field) => fields.includes(field) && author[field] && SAFE.test(author[field]);
-  const lead = [has('tool') && author.tool, has('model') && author.model].filter(Boolean).join(' — ');
+  const tool = [has('tool') && author.tool, has('version') && author.version].filter(Boolean).join(' ');
+  const model = [has('provider') && author.provider, has('model') && author.model].filter(Boolean).join('/');
+  const lead = [tool, model].filter(Boolean).join(' — ');
   const notes = [has('effort') && `${author.effort} effort`, has('env') && author.env].filter(Boolean).join(', ');
   const lines = [];
   if (lead || notes) lines.push(`Authored-with: ${[lead, notes && `(${notes})`].filter(Boolean).join(' ')}`);

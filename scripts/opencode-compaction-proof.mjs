@@ -73,7 +73,8 @@ export function verifyHistory(text, requests) {
     calls: 2, first: 42, last: 17, model: 'localprobe/probe', oneHourCache: false, compactions: 1,
   });
   const totals = aggregateUsage(text).perModel['localprobe/probe'];
-  assert.equal(totals.input + totals.cacheRead, 59);
+  assert.equal(totals.input, 41);
+  assert.equal(totals.cacheRead, 18);
   assert.equal(totals.output, 8);
 }
 

@@ -56,12 +56,12 @@ test('requires an ordinary request before compaction and rejects checklist leaka
 
 const resumed = { kind: 'primary', messages: [{ role: 'system', content: 'Loopback probe marker' }] };
 const turns = [primary, summary, resumed];
-const reply = (id, input, output) => JSON.stringify({ type: 'assistant', message: {
-  id, model: 'localprobe/probe', usage: { input_tokens: input, output_tokens: output },
+const reply = (id, input, output, cached = 0) => JSON.stringify({ type: 'assistant', message: {
+  id, model: 'localprobe/probe', usage: { input_tokens: input, output_tokens: output, cache_read_input_tokens: cached },
 } });
-const before = reply('a', 42, 3);
+const before = reply('a', 30, 3, 12);
 const boundary = JSON.stringify({ type: 'system', subtype: 'compact_boundary' });
-const after = reply('b', 17, 5);
+const after = reply('b', 11, 5, 6);
 
 test('requires a resumed primary request carrying the successful summary', () => {
   const text = [before, boundary, after].join('\n');
@@ -73,7 +73,8 @@ test('requires a resumed primary request carrying the successful summary', () =>
 
 test('both primary calls count in order and summary tokens stay outside assistant usage', () => {
   for (const rows of [[before, after], [boundary, after], [before, boundary], [after, boundary, before],
-    [boundary, before, after], [before, boundary, reply('b', 17, 16)], [before, reply('c', 91, 11), boundary, after]]) {
+    [reply('a', 42, 3), boundary, reply('b', 17, 5)],
+    [boundary, before, after], [before, boundary, reply('b', 11, 16, 6)], [before, reply('c', 91, 11), boundary, after]]) {
     assert.throws(() => verifyHistory(rows.join('\n'), turns));
   }
 });

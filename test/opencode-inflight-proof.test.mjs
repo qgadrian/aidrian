@@ -1,7 +1,31 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { verifyDeletion } from '../scripts/opencode-inflight-proof.mjs';
+import { EventEmitter } from 'node:events';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { startHost, stopHost, verifyDeletion } from '../scripts/opencode-inflight-proof.mjs';
+
+test('a missing server executable rejects startup', async (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'empty-bin-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  await assert.rejects(startHost(dir, { PATH: dir }), { code: 'ENOENT' });
+});
+
+test('a server ignoring termination gets a bounded forced shutdown', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const signals = [];
+  const host = Object.assign(new EventEmitter(), { exitCode: null, signalCode: null, kill(signal) {
+    signals.push(signal);
+    if (signal === 'SIGKILL') queueMicrotask(() => host.emit('exit'));
+    return true;
+  } });
+  const done = stopHost(host, 100);
+  t.mock.timers.tick(100);
+  await done;
+  assert.deepEqual(signals, ['SIGTERM', 'SIGKILL']);
+});
 
 const post = { script: 'hook-bash-post.mjs', step: 'skip', status: 'status' };
 const root = { script: 'hook-session-end.mjs', step: 'skip', status: 'children' };

@@ -114,6 +114,33 @@ async function exercise(url, dir, env, password) {
   verifyDeletion(rows, intact, cancelled);
 }
 
+export async function startHost(dir, env) {
+  const host = spawn('opencode', ['serve', '--hostname', '127.0.0.1', '--port', '0'], { cwd: dir, env });
+  await once(host, 'spawn');
+  return host;
+}
+
+export async function stopHost(host, ms = 3000) {
+  if (!host || host.exitCode !== null || host.signalCode !== null) return;
+  for (const signal of ['SIGTERM', 'SIGKILL']) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), ms);
+    try {
+      if (!host.kill(signal)) break;
+      await once(host, 'exit', { signal: controller.signal });
+      return;
+    } catch (error) {
+      if (error.name !== 'AbortError') throw error;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  host.unref();
+  host.stdout.destroy();
+  host.stderr.destroy();
+  throw new Error('Private server shutdown failed');
+}
+
 async function run() {
   const base = realpathSync(tmpdir());
   checkParents(base);
@@ -128,7 +155,7 @@ async function run() {
       AIDRIAN_OPENCODE_TRACE: path.join(dir, 'trace'), XDG_STATE_HOME: path.join(dir, 'state'),
       XDG_DATA_HOME: path.join(dir, 'data'), XDG_CACHE_HOME: path.join(dir, 'cache'), XDG_CONFIG_HOME: path.join(dir, 'config') };
     // serve starts its own listener. No --service flag or inherited service credentials.
-    host = spawn('opencode', ['serve', '--hostname', '127.0.0.1', '--port', '0'], { cwd: dir, env });
+    host = await startHost(dir, env);
     let output = '';
     host.stdout.on('data', chunk => { output += chunk; });
     host.stderr.on('data', chunk => { output += chunk; });
@@ -139,10 +166,13 @@ async function run() {
     assert.match(release, /^2\.\d+\.\d+$/u);
     console.log(`OpenCode ${release}: child shell cancelled and list empty before event delivery; bridge skipped both deletions and retained both root records.`);
   } finally {
-    if (host?.kill()) await once(host, 'exit');
-    model.close();
-    model.closeAllConnections();
-    rmSync(dir, { recursive: true, force: true });
+    try {
+      await stopHost(host);
+    } finally {
+      model.close();
+      model.closeAllConnections();
+      rmSync(dir, { recursive: true, force: true });
+    }
   }
 }
 

@@ -12,12 +12,13 @@ import { projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { passInput } from '../plugins/aidrian/lib/review/dispatch.mjs';
 import { reviewPrompt, runExec } from '../plugins/aidrian/lib/review/reviewers.mjs';
 import { lateResiduals, recordPass, reviewStep } from '../plugins/aidrian/lib/review/run.mjs';
-import { reviewProblem } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
+import { reviewProblem, stepProblems } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { capProblem } from '../plugins/aidrian/lib/review/waiver.mjs';
 import { bodyAccepts, contextFindings, heldWaiver as heldWaiverOf, MAX_RESIDUAL_CHARS, MAX_RESIDUALS, MAX_SETTLED, namedBy, offeredCarried, recordSettled, residualTexts, RULED_HEADING, ruledLines, settledBrief, settledEntries, splitRuled, withEndedWaivers } from '../plugins/aidrian/lib/review/settled.mjs';
-import { emptyState, readLocalState, summaryBody, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
-import { blocks, execReading, freshId, recordFindings, repeatStands } from '../plugins/aidrian/lib/review/findings.mjs';
-import { postedCopy } from '../plugins/aidrian/lib/review/publish.mjs';
+import { emptyState, prunePasses, readLocalState, summaryBody, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
+import { blocks, execReading, freshId, recordFindings, repeatStands, stepAcceptedHeld } from '../plugins/aidrian/lib/review/findings.mjs';
+import { releaseHolds } from '../plugins/aidrian/lib/review/holds.mjs';
+import { fillWithheld, postedCopy } from '../plugins/aidrian/lib/review/publish.mjs';
 
 const body = (items, section = 'Accepted residuals') => `## Summary\n\nWhy.\n\n## ${section}\n\n${items.map((item) => `- ${item}`).join('\n')}\n\n## Tests\n\n- npm test\n`;
 
@@ -357,7 +358,7 @@ function repo(t, firstBody, github = {}, { rule = { depth: 'single' }, review = 
     git('add', '-A');
     git('commit', '-q', '-m', file);
   };
-  return { dir, project, comments, step, push, add, head: () => git('rev-parse', 'HEAD'), setBody: (text) => (prBody = text) };
+  return { dir, git, project, comments, step, push, add, head: () => git('rev-parse', 'HEAD'), setBody: (text) => (prBody = text) };
 }
 
 test('the review step: codex-local reads the body\'s residuals, its waived repeat stays on the record as ruled, out of open, and shows in the summary comment', async (t) => {
@@ -621,21 +622,22 @@ test('passInput: an exec pass reads the anchored entry only while the body names
   assert.deepEqual(anchoredOf(passInput(context({ state, map, info: { body: body([RESIDUAL]) } }), { id: 'agent:code-reviewer', reviewer: 'code-reviewer', kind: 'agent', files: null }, { name: 'local', passes: [] })), []);
 });
 
-// A review step of `r` with codex-local swapped for a script that prints the findings `answer` writes, its inputs kept.
+// A review step of `r` with codex-local swapped for a script that prints the findings `run` is given, its inputs kept:
+// what every pass answers, or a function of a pass's input that gives its answer.
 function scripted(t, r, deps = {}) {
   const script = path.join(r.dir, '..', `${path.basename(r.dir)}-reviewer.mjs`);
-  const answers = `${script}.json`;
   t.after(() => rmSync(script, { force: true }));
-  t.after(() => rmSync(answers, { force: true }));
-  writeFileSync(script, `import fs from 'node:fs';process.stdin.resume();process.stdin.on('end',()=>console.log(JSON.stringify({findings:JSON.parse(fs.readFileSync(${JSON.stringify(answers)},'utf8')),verdicts:[],contracts:[],cross_notes:[]})))`);
+  writeFileSync(script, "process.stdin.resume();process.stdin.on('end',()=>console.log(JSON.stringify({findings:JSON.parse(process.argv[2]),verdicts:[],contracts:[],cross_notes:[]})))");
   const inputs = [];
+  let answer = [];
   const exec = (reviewer, input, opts) => {
     inputs.push(input);
-    return runExec({ ...reviewer, builtIn: undefined, command: [process.execPath, script], timeoutSec: 10 }, input, opts);
+    const findings = typeof answer === 'function' ? answer(input) : answer;
+    return runExec({ ...reviewer, builtIn: undefined, command: [process.execPath, script, JSON.stringify(findings)], timeoutSec: 10 }, input, opts);
   };
   const run = async (findings, text) => {
     if (text) r.push(text);
-    writeFileSync(answers, JSON.stringify(findings));
+    answer = findings;
     const result = await r.step(exec, deps);
     return { result, record: readLocalState(r.project, 7).passes['engine:codex-local'] };
   };
@@ -918,6 +920,331 @@ test('a pass record keeps its waivers when a result is attested over it', async 
   assert.equal(h4.result.status, 'received');
   assert.deepEqual(endedOn(h4.record), [], 'and a fixed listing leaves nothing to hold');
   assert.equal(hold(), null);
+});
+
+// A finding the table accepts above low, as the engine returns it, and what a test reads and attests on the record of r.
+const TABLED = { file: 'src/a.js', line: 2, title: 'Cache key collides', body: 'b', severity: 'medium', likelihood: 'contrived', affects: 'users', cost: 'bounded' };
+const PASS = 'engine:codex-local';
+const heldIn = (state) => stepAcceptedHeld(state).map((each) => each.ruled_id ?? each.id);
+const holder = (r) => ({
+  held: () => heldIn(readLocalState(r.project, 7)),
+  gate: () => reviewProblem(readLocalState(r.project, 7), r.head()),
+  attest: (list, { pass = PASS, head = r.head() } = {}) => recordPass(r.project, { pr: 7, repo: 'o/r', pass, head, reviewer: 'codex-local', ...(Array.isArray(list) ? { findingsText: JSON.stringify(list) } : list) }),
+});
+
+test('with no attest over the pass, a silent review of the fix ends the hold of a finding the table accepted', async (t) => {
+  const r = repo(t, body([]), { maxReviewRounds: 7 });
+  const { run } = scripted(t, r);
+  const { held, gate } = holder(r);
+  const [{ id }] = (await run([{ ...TABLED, already_ruled: '' }], '1\n2\n3\n')).record.list;
+  assert.deepEqual(held(), [id]);
+  const fixed = await run([], '1\n2\n3\n4\n');
+  assert.deepEqual([fixed.result.status, held(), gate(), fixed.record.carried], ['received', [], null, undefined]);
+});
+
+test('a finding the table accepted holds the merge through every attest that leaves it out and the silent step after, until its release', async (t) => {
+  const r = repo(t, body([]), { maxReviewRounds: 7 });
+  const { run, inputs } = scripted(t, r);
+  const { held, gate, attest } = holder(r);
+  const older = r.head();
+  const [{ id }] = (await run([{ ...TABLED, already_ruled: '' }], '1\n2\n3\n')).record.list;
+  const raisedAt = r.head();
+  const fixed = { ...TABLED, id, state: 'fixed' };
+  const refuses = (attempt, why) => {
+    const before = JSON.stringify(readLocalState(r.project, 7));
+    assert.throws(attempt, why);
+    assert.equal(JSON.stringify(readLocalState(r.project, 7)), before, 'a refused attest records nothing');
+  };
+  refuses(() => attest([fixed]), new RegExp(`finding ${id} holds the merge and cannot be recorded as fixed, so nothing was recorded: the review of this head reports it: push the fix`, 'u'));
+  refuses(() => attest([fixed], { pass: 'agent:code-reviewer' }), /agent:code-reviewer does not hold it: attest it over engine:codex-local/u);
+  for (const [label, list, head] of [['counts', { findings: 0, fixed: 0 }, older], ['an empty listing', []], ['its title, lower', [{ ...TABLED, severity: 'low', state: 'accepted' }]], ['a listing that blocks', [{ ...TABLED, likelihood: 'routine', state: 'open' }]], ['its title as fixed', [{ ...TABLED, state: 'fixed' }]], ['an empty listing again', []]]) {
+    const recorded = attest(list, { head });
+    assert.deepEqual([held(), recorded.carried.map((each) => [each.id, each.attested])], [[id], [[id, raisedAt]]], `${label}: held once`);
+    assert.deepEqual(lateResiduals([{ id: PASS }], () => recorded).map((each) => each.id), recorded.open ? [] : [id], `${label}: one residual row, none while it blocks`);
+  }
+  // Both copies another machine reads keep the mark and its head, so its next step keeps the hold too.
+  for (const visibility of ['PRIVATE', 'PUBLIC']) assert.equal(postedCopy(readLocalState(r.project, 7), { reading: { visibility, inside: true }, root: r.dir }).copy.passes[PASS].carried[0].attested, raisedAt, visibility);
+
+  const silent = await run([], '1\n2\n3\n4\n');
+  assert.deepEqual([silent.result.status, held(), silent.record.list], ['received', [id], []], 'the engine says nothing of it: the hold stays');
+  assert.match(gate() ?? '', new RegExp(`accepted finding ${id} as a residual .* so the merge waits for the Human, or, .* over ${PASS}, the pass that holds it, listing ${id} as fixed by its id$`, 'u'));
+  const asked = inputs.length;
+  assert.deepEqual([attest([fixed]).list[0].id, held(), gate(), readLocalState(r.project, 7).index[id].state], [id, [], null, 'fixed'], 'its release ends the hold');
+  assert.deepEqual([(await run([])).result.status, inputs.length], ['received', asked], 'and the review of the head stands');
+  await run([], '1\n2\n3\n4\n5\n');
+  assert.deepEqual([held(), settledEntries(inputs.at(-1))], [[], []], 'the next step neither offers it nor holds it again');
+});
+
+test('a hold kept as a ruling on the finding outlives an attest of its title and a silent step, and one reported again is held once', async (t) => {
+  const r = repo(t, body([]), { maxReviewRounds: 7 });
+  const { run } = scripted(t, r);
+  const { held, attest } = holder(r);
+  const [{ id }] = (await run([{ ...TABLED, already_ruled: '' }], '1\n2\n3\n')).record.list;
+  const h2 = await run([{ ...TABLED, title: 'Same key twice', already_ruled: TABLED.title }], '1\n2\n3\n4\n');
+  assert.deepEqual([h2.record.list, h2.record.ruled.map((each) => each.ruled_id)], [[], [id]], 'held only as a ruling');
+  attest([{ ...TABLED, state: 'fixed' }]);
+  const h3 = await run([], '1\n2\n3\n4\n5\n');
+  assert.deepEqual([h3.result.status, held()], ['received', [id]]);
+  const h4 = await run([{ ...TABLED, title: 'Same key twice', already_ruled: '' }], '1\n2\n3\n4\n5\n6\n');
+  assert.equal(h4.record.carried.filter((each) => each.ruled_id === id).length, 1);
+  attest([{ ...TABLED, id, state: 'fixed' }]);
+  assert.ok(!held().includes(id));
+});
+
+// `heads` is what the passes answer on each head that raises the finding and repeats it. In the split review the cross
+// pass repeats what the slice raises on the same head.
+const RAISE = { ...TABLED, already_ruled: '' };
+const REPEAT = { ...TABLED, title: 'Same key twice', already_ruled: TABLED.title };
+const inSplit = (input) => {
+  if (input.role === 'cross') return [REPEAT];
+  return input.files?.includes(TABLED.file) ? [RAISE] : [];
+};
+for (const [label, options, heads] of [
+  ['one reviewer', {}, [[RAISE], [REPEAT]]],
+  ['a split review', { rule: { depth: 'split' }, review: { split: { sliceLines: 20, maxSlices: 4 } } }, [inSplit]],
+]) {
+  test(`a repeat holds the finding raised anew under a released one's title and file, not the released one: ${label}`, async (t) => {
+    const r = repo(t, body([]), { maxReviewRounds: 9 }, options);
+    if (options.rule) for (const file of ['lib/b.js', 'web/c.js']) r.add(file, 'b\n'.repeat(15));
+    const { run } = scripted(t, r);
+    const { held, attest } = holder(r);
+    let lines = 15;
+    const review = async (answers) => {
+      for (const answer of answers) {
+        lines += 1;
+        let { result } = await run(answer, '1\n'.repeat(lines));
+        // A split review takes one step for its slices and one for its cross pass.
+        if (result.status === 'running') ({ result } = await run(answer));
+        assert.equal(result.status, 'received');
+      }
+    };
+    await review([...heads, []]);
+    const [first] = held();
+    const [pass] = Object.entries(readLocalState(r.project, 7).passes).find(([, each]) => each.carried?.some((hold) => hold.ruled_id === first));
+    attest([{ ...TABLED, id: first, state: 'fixed' }], { pass });
+    assert.deepEqual(held(), []);
+    await review(heads);
+    const second = held();
+    assert.equal(second.length, 1);
+    assert.notEqual(second[0], first);
+    await review([[], []]);
+    assert.deepEqual(held(), second, 'nobody released it');
+  });
+}
+
+// `during` runs once, while the slices of the step that repacks are reviewed.
+const CROSS = 'cross:codex-local';
+for (const [label, during] of [
+  ['with no other writer', null],
+  ['with an attest over the cross pass saved while the step that repacks runs', ({ attest }, head) => attest([], { pass: CROSS, head })],
+]) {
+  test(`a hold an attest kept in a slice outlives the push that repacks the slice, ${label}, until its release over the pass the gate names`, async (t) => {
+    const file = 'src/deep/x.js';
+    const r = repo(t, body([]), { maxReviewRounds: 7 }, { rule: { depth: 'split' }, review: { split: { sliceLines: 800, maxSlices: 8 } } });
+    r.add(file, '1\n2\n3\n');
+    const { run, inputs } = scripted(t, r);
+    const { held, gate, attest } = holder(r);
+    const passes = () => readLocalState(r.project, 7).passes;
+    // One step for the slices and one for the cross pass.
+    const review = async (answer) => {
+      assert.equal((await run(answer)).result.status, 'running');
+      const { result } = await run(answer);
+      assert.equal(result.status, 'received');
+      return result;
+    };
+    const raised = { ...TABLED, file };
+    await review((input) => (input.role === 'slice' && input.files.includes(file) ? [{ ...raised, already_ruled: '' }] : []));
+    const [id] = held();
+    const raisedAt = r.head();
+    const [slice] = Object.entries(passes()).find(([, result]) => result.list.some((each) => each.id === id));
+    const { at } = attest([], { pass: slice });
+    // A package root above the folder changes the key of the file's slice, and so its id.
+    r.add('src/package.json', '{}\n');
+    let todo = during;
+    const { residuals } = await review(() => {
+      todo?.({ attest }, raisedAt);
+      todo = null;
+      return [];
+    });
+    const { recording: _recording, ...kept } = passes()[slice] ?? {};
+    assert.deepEqual([held(), Object.keys(kept), kept.at, kept.carried?.map((each) => [each.id, each.attested])], [[id], ['head', 'at', 'files', 'carried'], at, [[id, raisedAt]]], 'nobody released it: the slice keeps it, with its mark, and nothing else');
+    assert.equal(residuals, undefined, 'and is judged as no pass of the plan');
+    if (during) {
+      // The slice's id comes back, with its file as the slice reviewed it.
+      r.git('rm', '-q', 'src/package.json');
+      r.git('commit', '-q', '-m', 'back');
+      const asked = inputs.length;
+      await review([]);
+      const again = inputs.slice(asked).filter((input) => input.role === 'slice' && input.files.includes(file));
+      assert.deepEqual([again.length, settledEntries(again[0]), passes()[slice].head, held()], [1, [], r.head(), [id]], 'the slice runs again, is offered nothing settled, and the hold stands');
+    }
+    assert.equal(/for `aidrian pr attest` over (\S+), the pass that holds it/u.exec(gate() ?? '')?.[1], slice);
+    attest([{ ...raised, id, state: 'fixed' }], { pass: slice });
+    assert.deepEqual([held(), gate()], [[], null], 'its release ends the hold');
+    if (during) return;
+    r.add(file, '1\n2\n');
+    await review([]);
+    assert.deepEqual([held(), slice in passes()], [[], false], 'it does not come back, and the slice leaves the record');
+  });
+}
+
+test('a release is refused while the review the head stands on reports the finding, after an empty attest and across clean base merges too', async (t) => {
+  const r = repo(t, body([]), { maxReviewRounds: 7 });
+  const { run, inputs } = scripted(t, r);
+  const { held, attest } = holder(r);
+  const [{ id }] = (await run([{ ...TABLED, already_ruled: '' }], '1\n2\n3\n')).record.list;
+  const refused = (label) => {
+    assert.throws(() => attest([{ ...TABLED, id, state: 'fixed' }]), /the review of this head reports it: push the fix/u, label);
+    assert.deepEqual(held(), [id], label);
+  };
+  const again = await run([{ ...TABLED, title: 'Same key twice', already_ruled: TABLED.title }], '1\n2\n3\n4\n');
+  assert.deepEqual([again.result.status, again.record.ruled.map((each) => each.ruled_id)], ['received', [id]]);
+  refused('a repeat on the fix head');
+  attest([]);
+  refused('after an empty attest');
+  const asked = inputs.length;
+  for (const file of ['one.txt', 'two.txt']) {
+    r.git('switch', '-q', 'main');
+    r.add(file, '1\n');
+    r.git('switch', '-q', 'feat');
+    r.git('merge', '-q', '--no-edit', 'main');
+    const merged = await run([]);
+    assert.deepEqual([merged.result.status, typeof merged.result.carried_from, inputs.length], ['received', 'string', asked], file);
+    refused(`a base merge that adds ${file}`);
+  }
+  await run([], '1\n2\n3\n4\n5\n');
+  attest([{ ...TABLED, id, state: 'fixed' }]);
+  assert.deepEqual(held(), [], 'a later head whose review says nothing of it takes the release');
+});
+
+const OLD = 'c'.repeat(40);
+// A record of pull request pr whose last step ended status on the head HEAD, where the passes hold the finding R1-1:
+// listed on the head `at`, or, with `hold.attested`, kept there by an attest.
+const heldRecord = (r, pr, { status = 'received', security = false, dispatched = {}, hold = {}, passes = [PASS], at = OLD }) => {
+  const HEAD = r.head();
+  const finding = { id: 'R1-1', mint: '00000001', title: TABLED.title, severity: 'medium', disposition: 'accepted_residual', state: 'accepted', accepted_by: 'table', ...hold };
+  const planNote = { head: HEAD, current: [PASS, 'agent:ux'], passes: { [PASS]: { reviewer: 'codex-local', stage: 'independent', security } } };
+  const first = hold.attested ? { list: [], carried: [finding] } : { list: [finding] };
+  const results = Object.fromEntries(passes.map((pass, i) => [pass, { head: at, open: 0, files: ['src/a.js'], verdicts: [{ flow: 'f', invariant: 'i', verdict: 'holds', evidence: 'src/a.js:1' }], ...(i ? { list: [], carried: [{ ...finding, id: `R1-${i + 1}`, mint: `0000000${i + 1}`, already_ruled: TABLED.title, ruled_id: 'R1-1', from: 'prior' }] } : first) }]));
+  writeLocalState(r.project, { ...emptyState(pr, 'o/r'), floored: true, idCounter: 9, rounds: [{ head: OLD }, { head: HEAD }], planNote, dispatched, passes: results, outcome: { status, head: HEAD } }, { repo: 'o/r' });
+  const read = () => readLocalState(r.project, pr);
+  return { read, held: () => heldIn(read()), release: (pass = PASS) => recordPass(r.project, { pr, repo: 'o/r', pass, head: HEAD, reviewer: 'x', findingsText: JSON.stringify([{ title: 'Gone', severity: 'medium', likelihood: 'contrived', affects: 'users', cost: 'bounded', id: 'R1-1', state: 'fixed' }]) }) };
+};
+
+test('a release is taken only once the step finished its review of the head or gave the pass to an agent there, and ends the hold in every pass', (t) => {
+  const r = repo(t, body([]));
+  for (const status of ['incomplete', 'running', 'fix_required', 'dispatch']) {
+    const { held, release } = heldRecord(r, 7, { status, dispatched: { 'agent:ux': { head: r.head() }, [PASS]: { head: OLD } } });
+    assert.throws(release, /no review of this head finished: run `aidrian pr review` until it does/u, status);
+    assert.deepEqual(held(), ['R1-1'], status);
+  }
+  const kept = { at: r.head(), hold: { attested: OLD } };
+  const given = { ...kept, dispatched: { [PASS]: { head: r.head() } } };
+  for (const [pr, record] of [[8, kept], [10, {}], [9, { ...given, status: 'dispatch' }], [11, { ...given, status: 'extension_check' }], [12, { ...given, status: 'round_limit' }]]) {
+    const { read, held, release } = heldRecord(r, pr, { ...record, passes: [PASS, 'slice:a', 'cross:a'] });
+    const { verdicts, files } = read().passes[PASS];
+    const recorded = release();
+    assert.deepEqual([held(), read().index['R1-1'].state], [[], 'fixed'], 'one release ends it in all three');
+    assert.deepEqual([recorded.verdicts, recorded.files], [verdicts, files], 'and what the pass judged on the head stays');
+  }
+  // Two findings two writers gave one id.
+  const twice = heldRecord(r, 13, { passes: [PASS, 'agent:ux'] }).read();
+  Object.assign(twice.passes['agent:ux'].carried[0], { id: 'R1-1', mint: '0000000b' });
+  assert.throws(() => releaseHolds(twice, PASS, r.head(), [{ returned_id: 'R1-1', state: 'fixed' }]), /the record holds two findings under that id/u);
+});
+
+test('a step that read the record before a release keeps it in every pass, with its own newer result and each recording', (t) => {
+  const r = repo(t, body([]));
+  const OTHERS = ['slice:a', 'cross:a'];
+  const { read, held, release } = heldRecord(r, 7, { passes: [PASS, ...OTHERS, 'agent:ux'] });
+  const recorded = read();
+  for (const id of [PASS, 'slice:a', 'agent:ux']) Object.assign(recorded.passes[id], { at: '2026-01-02T03:04:05.678Z', recording: id });
+  recorded.passes['agent:ux'].carried = [];
+  writeLocalState(r.project, recorded, { repo: 'o/r' });
+  const [step, rerun] = [read(), read()];
+  assert.equal(step.passes['cross:a'].at, undefined, 'as an older release recorded it');
+  release();
+  const after = read();
+  assert.deepEqual(after.passes['agent:ux'], step.passes['agent:ux'], 'a pass that held nothing is not touched');
+  assert.equal(after.passes['slice:a'].recording, 'slice:a', 'the rulings on its verdicts stand');
+  writeLocalState(r.project, step, { repo: 'o/r' });
+  assert.deepEqual([held(), OTHERS.map((id) => read().passes[id].carried)], [[], [[], []]], 'the hold stays ended');
+  const [hold] = rerun.passes['slice:a'].carried;
+  const newer = { ...rerun.passes['slice:a'], at: '2026-01-02T03:09:00.000Z', recording: 'rerun', carried: [{ ...hold, attested: OLD }], open: 1 };
+  rerun.passes['slice:a'] = newer;
+  writeLocalState(r.project, rerun, { repo: 'o/r' });
+  assert.deepEqual([held(), read().passes['slice:a']], [[], { ...newer, carried: [] }], 'a result recorded after the one the release changed is kept, without the hold it carried');
+  // Another finding a second writer gave the id, then a report of the released one that the release never read.
+  for (const [label, entry, group] of [['another finding', { id: 'R1-1', mint: '0000000b', ruled_id: undefined, attested: OLD }, 'carried'], ['a later report', {}, 'ruled']]) {
+    const state = read();
+    state.passes['slice:a'] = { ...newer, carried: [], [group]: [{ ...hold, ...entry }] };
+    writeLocalState(r.project, state, { repo: 'o/r' });
+    assert.deepEqual([held(), read().passes['slice:a'][group].length], [['R1-1'], 1], `${label} holds`);
+  }
+  assert.equal(read().index['R1-1'].released, undefined, 'and the report voids the release');
+});
+
+test('a step that repacks the slice that holds a finding saves over no attest made while it ran, and the slice goes once released', (t) => {
+  const r = repo(t, body([]));
+  // A record of its own each, since a write takes in a release the file before it holds.
+  let pr = 20;
+  const attest = (pass) => () => recordPass(r.project, { pr, repo: 'o/r', pass, head: r.head(), reviewer: 'codex-local', findingsText: '[]' });
+  const SLICE = 'slice:codex-local:0123456789';
+  const repacked = (state) => prunePasses(state, [{ key: 'src', files: ['src/a.js'] }], new Set([CROSS]));
+  const during = (change, hold = { attested: OLD }, passes = [SLICE]) => {
+    const record = heldRecord(r, pr += 1, { hold, passes });
+    const step = record.read();
+    change(record);
+    writeLocalState(r.project, repacked(step), { repo: 'o/r' });
+    return [record.held(), SLICE in repacked(record.read()).passes];
+  };
+  assert.deepEqual(during(attest(CROSS)), [['R1-1'], true], 'an attest over the cross pass');
+  assert.deepEqual(during(attest(SLICE)), [['R1-1'], true], 'an attest over the slice');
+  assert.deepEqual(during(attest(SLICE), {}), [['R1-1'], true], 'the first attest over the slice, which the step drops as unmarked');
+  assert.deepEqual(during(({ release }) => release(SLICE)), [[], false], 'a release over the slice');
+  assert.deepEqual(during(({ release }) => release(CROSS), { attested: OLD }, [SLICE, CROSS]), [[], false], 'a release over another pass that holds it');
+  // Once repacked, the slice takes the release of any finding but a security one.
+  for (const [hold, refused] of [[{}, null], [{ security: true }, /it is a security finding, and slice:codex-local:0123456789 is no security pass of this head's plan: the merge waits for the Human/u]]) {
+    const { read, held, release } = heldRecord(r, pr += 1, { hold: { attested: OLD, ...hold }, passes: [SLICE] });
+    writeLocalState(r.project, repacked(read()), { repo: 'o/r' });
+    if (refused) assert.throws(() => release(SLICE), refused);
+    else release(SLICE);
+    assert.deepEqual([held(), SLICE in repacked(read()).passes], refused ? [['R1-1'], true] : [[], false]);
+  }
+});
+
+test('a release stays on this machine: a newer copy of the record that still holds the finding holds the merge', (t) => {
+  const r = repo(t, body([]));
+  const { read, release } = heldRecord(r, 7, {});
+  const theirs = read();
+  release();
+  assert.ok(read().index['R1-1'].released);
+  for (const visibility of ['PRIVATE', 'PUBLIC']) {
+    const { copy } = postedCopy(read(), { reading: { visibility, inside: true }, root: r.dir });
+    assert.deepEqual([copy.index['R1-1'].state, copy.index['R1-1'].released, heldIn(copy)], ['fixed', undefined, []], visibility);
+  }
+  recordFindings(fillWithheld(theirs, read()), null, null);
+  assert.deepEqual(heldIn(theirs), ['R1-1']);
+});
+
+test('only a security pass of the head\'s plan releases a security finding, whatever an older dispatch said', (t) => {
+  const r = repo(t, body([]));
+  const hold = { severity: 'low', security: true, disposition: 'acceptable_as_is', accepted_by: 'late-round' };
+  const other = heldRecord(r, 7, { hold, dispatched: { [PASS]: { head: r.head(), security: true } } });
+  assert.throws(other.release, /it is a security finding, and engine:codex-local is no security pass of this head's plan/u);
+  assert.deepEqual(other.held(), ['R1-1']);
+  const planned = heldRecord(r, 7, { hold, security: true });
+  planned.release();
+  assert.deepEqual(planned.held(), []);
+});
+
+test('a hold with no id never multiplies when a write only gives ids to the result', () => {
+  const hold = { ...TABLED, disposition: 'accepted_residual', state: 'accepted', accepted_by: 'table' };
+  const state = { ...emptyState(7, 'o/r'), passes: { p: { head: 'h', open: 0, list: [hold] } } };
+  recordFindings(state, 'p', { head: 'h', open: 0, list: [] }, { released: new Set() });
+  assert.match([...stepProblems(state)].join(), /accepted a finding with no id as a residual .* so the merge waits for the Human$/u, 'with no id, no release to name');
+  for (let i = 0; i < 2; i += 1) recordFindings(state, 'p', state.passes.p, { mint: true, kept: true });
+  assert.deepEqual([heldIn(state), state.passes.p.carried.length], [['R1-1'], 1]);
 });
 
 test('withEndedWaivers: each waiver above low a pass was not offered, once, and nothing else', () => {

@@ -11,6 +11,7 @@ import { projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { reviewStep } from '../plugins/aidrian/lib/review/run.mjs';
 import { escapedFixes } from '../plugins/aidrian/lib/review/bench.mjs';
 import { dedupe, packageRoots, partition, sliceKey, splitPasses } from '../plugins/aidrian/lib/review/split.mjs';
+import { fillWithheld, postedCopy } from '../plugins/aidrian/lib/review/publish.mjs';
 import { emptyState, prunePasses, readLocalState, readRecord, recordFile, summaryBody, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 
 const change = (file, lines = 10) => ({ file, added: lines, removed: 0, status: 'M' });
@@ -59,6 +60,31 @@ test('prunePasses: the live halves of a half stay, and they go once a fix repack
   const record = () => ({ ...emptyState(7, 'o/r'), halved, passes: Object.fromEntries(live.map((pass) => [pass.id, { head: 'h', files: [...pass.files], findings: 0, open: 0 }])) });
   assert.deepEqual(Object.keys(prunePasses(record(), slices).passes).sort(), live.map((pass) => pass.id).sort());
   assert.deepEqual(Object.keys(prunePasses(record(), [{ key: 'src/a', files: ['z1'] }]).passes), [], 'no result of the old packing can count again');
+});
+
+test('prunePasses: a slice that goes stays with the holds an attest kept in it alone, as recorded when it was, and goes once it has none', () => {
+  const hold = { id: 'R1-1', mint: '00000001', title: 'Held', severity: 'medium', state: 'accepted', accepted_by: 'table', attested: 'h1' };
+  const { attested: _attested, ...unmarked } = { ...hold, id: 'R1-2', mint: '00000002' };
+  const [old, cross] = splitPasses('codex-local', [{ key: 'src/a', files: ['a'] }]).map((pass) => pass.id);
+  const crossed = { head: 'h1', files: null, list: [], carried: [hold] };
+  const prune = (passes) => prunePasses({ ...emptyState(3, 'o/r'), passes }, [{ key: 'src', files: ['a'] }], new Set([cross])).passes;
+  const pruned = (carried) => prune({ [old]: { head: 'h1', at: 't1', files: ['a'], findings: 1, open: 1, list: [unmarked], verdicts: [{}], carried }, [cross]: structuredClone(crossed) });
+  const kept = pruned([hold, unmarked, { ...hold, id: 'R1-3', severity: 'low' }]);
+  assert.deepEqual(kept, { [old]: { head: 'h1', at: 't1', files: null, carried: [hold] }, [cross]: crossed });
+  assert.deepEqual(prune(structuredClone(kept)), kept, 'the next step changes nothing');
+  assert.deepEqual([pruned([unmarked]), pruned([]), pruned(undefined)], [{ [cross]: crossed }, { [cross]: crossed }, { [cross]: crossed }]);
+});
+
+test('prunePasses: a slice cut down to its holds reviews no head on a machine whose older record has that slice whole at the same head', () => {
+  const head = 'a'.repeat(40);
+  const hold = { id: 'R1-1', mint: '00000001', title: 'Held', severity: 'medium', state: 'accepted', accepted_by: 'table', attested: head };
+  const slices = [{ key: 'src/a', files: ['a'] }];
+  const [{ id: old }] = splitPasses('codex-local', slices);
+  const whole = () => ({ ...emptyState(3, 'o/r'), passes: { [old]: { head, at: 't1', files: ['a'], findings: 1, open: 1, list: [], contracts: ['a()'], cross_notes: [], carried: [hold] } } });
+  const { copy } = postedCopy(prunePasses(whole(), [{ key: 'src', files: ['a'] }]), { reading: { visibility: 'PRIVATE', inside: true }, checker: { allows: () => true } });
+  const adopted = fillWithheld(structuredClone(copy), whole());
+  assert.equal(adopted.passes[old].files, null, 'the older record gives it no file list');
+  assert.deepEqual(prunePasses(adopted, slices).passes, { [old]: { head, at: 't1', files: null, carried: [hold] } }, 'so it is no result of the slice once its id is live again');
 });
 
 test('dedupe: one finding per mistake across passes, at its highest severity', () => {

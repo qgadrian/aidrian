@@ -2,7 +2,8 @@
 
 Every agent and skill the plugin ships, grouped, with what each does.
 To edit one of the plugin's own agents, see [agents.md](agent-sources.md).
-On [OpenCode](providers/opencode.md#limits), the plugin offers `knowledge`, `adr-writer`, `lesson`, and `harness-health`.
+On [OpenCode](providers/opencode.md#limits), the plugin offers `knowledge`, `adr-writer`, `lesson`, `harness-health`,
+`session-handoff`, and `session-continue`. A person starts the fresh session to resume a brief.
 
 ## Agents
 

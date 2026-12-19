@@ -30,7 +30,7 @@ const bash = 'hook-bash.mjs';
 const writes = ['printf changed > tracked.txt', 'printf changed > control.txt && printf control-ok'];
 
 export function candidateRegistry(text, routes, candidate = '--blocking-candidate') {
-  const guards = [candidate === '--stop-candidate' ? stopGuard : { event: 'PreToolUse', script: bash, fixture: 'bash' }];
+  const guards = [isStop(candidate) ? stopGuard : { event: 'PreToolUse', script: bash, fixture: 'bash' }];
   checkGuards(routes, guards);
   const empty = 'export const GUARDS = Object.freeze([]);';
   assert.equal(text.split(empty).length, 2, new ProbeFailure('expected one empty guard registry'));
@@ -133,7 +133,11 @@ export function handoffCall(installed, results) {
 export function verifyDelivery(installed, results) {
   assert.equal(results.length, 5, new ProbeFailure('incomplete tool sequence'));
   handoffCall(installed, results);
-  for (const [i, name] of handoffFiles.entries()) {
+  verifyContents(installed, results, handoffFiles);
+}
+
+function verifyContents(installed, results, files) {
+  for (const [i, name] of files.entries()) {
     const text = readFileSync(path.join(installed, name), 'utf8').replace(/^---\n[\s\S]*?\n---\n/u, '').trim();
     // The read tool can prefix lines with their numbers.
     const lines = text.split('\n').filter(Boolean);
@@ -230,8 +234,19 @@ export function verifyStopCandidate(dir, paths, trace, observations) {
   verifyPackage(dir, paths, [hooks[0], stop, stop], ['opencode/routes.mjs', 'lib/stop-announce.mjs']);
 }
 
+function isStop(candidate) {
+  return candidate === '--stop-candidate' || candidate === '--handoff-candidate';
+}
+
+export function handoffReminder(messages) {
+  const first = messages.findIndex(message => message.role === 'assistant' && message.content === 'Checkpoint ready.');
+  return first >= 0 && messages[first + 1]?.role === 'user' &&
+    JSON.stringify(messages[first + 1].content).includes('run the session-handoff skill now to write the brief');
+}
+
 async function run(candidate) {
-  const stop = candidate === '--stop-candidate';
+  const stop = isStop(candidate);
+  const handoff = candidate === '--handoff-candidate';
   const observations = [];
   const base = realpathSync(tmpdir());
   checkParents(base);
@@ -246,10 +261,26 @@ async function run(candidate) {
       let text = '';
       for await (const chunk of req) text += chunk;
       const body = JSON.parse(text);
-      if (stop) return stopReply(body, res, observations);
+      if (stop && !handoff) return stopReply(body, res, observations);
       const { messages, tools } = body;
       if (!tools?.some(t => t.function?.name === 'shell')) return stream(res, { role: 'assistant', content: 'done' });
       const replies = messages.filter(m => m.role === 'tool').map(m => m.content);
+      if (handoff) {
+        const reminded = handoffReminder(messages);
+        if (!replies.length) observations.push(reminded);
+        if (observations.length === 1 && !reminded && !replies.length) {
+          return stream(res, { role: 'assistant', content: 'Checkpoint ready.' }, false,
+            { prompt_tokens: 10000, completion_tokens: 3, prompt_tokens_details: { cached_tokens: 1000 } });
+        }
+        if (!reminded || replies.length > 1 || results || observations.length !== 2) throw new ProbeFailure('unexpected handoff request');
+        if (replies.length === 1) {
+          results = replies;
+          return stream(res, { role: 'assistant', content: 'done' });
+        }
+        const [name, input] = handoffCall(installed(), replies);
+        return stream(res, { role: 'assistant', tool_calls: [{ index: 0, id: 'call_skill', type: 'function',
+          function: { name, arguments: JSON.stringify(input) } }] }, true);
+      }
       if (!candidate && !replies.length && !['Write a handoff brief so a fresh session', 'Resume work in a fresh session from a session-handoff brief']
         .every(description => text.includes(description))) throw new ProbeFailure('missing skill descriptions');
       const next = writes[replies.length];
@@ -274,6 +305,11 @@ async function run(candidate) {
       AIDRIAN_NODE: installLauncher(dir, candidate), AIDRIAN_OPENCODE_TRACE: file('trace'),
       OPENCODE_DISABLE_MODELS_FETCH: '1', OPENCODE_DISABLE_AUTOUPDATE: '1', OPENCODE_DISABLE_DEFAULT_PLUGINS: '1' };
     const spec = snapshot(file('source'), env, candidate);
+    if (handoff) {
+      const config = file('project/.aidrian/config.json');
+      writeFileSync(config, JSON.stringify({ ...JSON.parse(readFileSync(config)), state: { dir: file('record') },
+        session: { handoff: { mode: 'auto', maxTokens: 10000 } } }));
+    }
     if (candidate && !stop) guardedCheckout(cwd, env);
     mkdirSync(file('tools'));
     symlinkSync(process.execPath, file('tools/node'));
@@ -292,6 +328,13 @@ async function run(candidate) {
     if (failure) throw failure;
     if (stop) {
       verifyStopCandidate(dir, lines('paths'), lines('trace'), observations);
+      if (handoff) {
+        assert.equal(results?.length, 1, new ProbeFailure('missing handoff skill'));
+        handoffCall(installed(), results);
+        verifyContents(installed(), results, [handoffFiles[0]]);
+        console.log('The installed token reminder reached the model and the model loaded the handoff skill.');
+        return;
+      }
       console.log('Disposable Git install: the Stop warning reached the model once and the next idle ended the turn.');
       return;
     }
@@ -319,8 +362,8 @@ async function run(candidate) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const candidate = process.argv[2];
-  if (process.argv.length > 3 || ![undefined, '--blocking-candidate', '--stop-candidate'].includes(candidate)) {
-    throw new Error('Expected only optional --blocking-candidate or --stop-candidate');
+  if (process.argv.length > 3 || ![undefined, '--blocking-candidate', '--stop-candidate', '--handoff-candidate'].includes(candidate)) {
+    throw new Error('Expected only optional --blocking-candidate, --stop-candidate or --handoff-candidate');
   }
   await run(candidate).catch(error => {
     const reason = error instanceof ProbeFailure ? error.message : error.code ?? error.name;

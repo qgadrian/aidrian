@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { candidateRegistry, command, handoffCall, installLauncher, observeHook, postVerdict,
+import { candidateRegistry, command, handoffCall, handoffReminder, installLauncher, observeHook, postVerdict,
   stopVerdict, verifyCandidate, verifyDelivery, verifyInstall, verifyStopCandidate } from '../scripts/opencode-install-proof.mjs';
 
 const skills = ['skills/session-handoff/SKILL.md', 'skills/session-handoff/references/brief-template.md',
@@ -155,6 +155,14 @@ test('only the empty registry accepts the single fixture-backed Bash candidate',
   assert.throws(() => candidateRegistry(modified, routes));
   assert.throws(() => candidateRegistry(text + text, routes));
   assert.throws(() => candidateRegistry(text, []));
+});
+
+test('the installed handoff probe requires a reminder after the completed checkpoint', () => {
+  const checkpoint = { role: 'assistant', content: 'Checkpoint ready.' };
+  const reminder = { role: 'user', content: 'Otherwise run the session-handoff skill now to write the brief.' };
+  assert.ok(handoffReminder([checkpoint, reminder]));
+  for (const messages of [[reminder], [reminder, checkpoint], [checkpoint, { ...reminder, role: 'system' }],
+    [checkpoint, { ...reminder, content: 'done' }]]) assert.equal(handoffReminder(messages), false);
 });
 
 test('both Stop calls require the recorded host version', () => {

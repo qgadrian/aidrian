@@ -283,10 +283,14 @@ Git snapshot. On OpenCode 2.6.4 the installed hook returned 2 for an announcemen
 received the warning in its next request, replied `done`, and the hook returned 0. The probe checks the
 installed scripts against the snapshot and requires exactly two model requests for the task.
 
+`node scripts/opencode-install-proof.mjs --handoff-candidate` sets a 10,000-token ceiling in a private
+project with automatic handoff. On OpenCode 2.6.4 the model received the reminder after a scripted
+10,000-token request and loaded `session-handoff` from the installed package. The probe checks the
+skill body and both reference paths. It stops before writing a brief or starting a fresh session.
+
 The installed server supplies no test overrides. Enabling Stop would run the whole script at root idle,
 including message checks even with the default token ceiling of zero. A send-back adds a synthetic message
-and can spend another model turn. Before activation, verify the installed session can act on its instructions.
-The scripted model ends the turn without executing `session-handoff` or `session-continue`.
+and can spend another model turn. Unscripted decisions and automatic continuation remain unverified.
 The pair also gives no evidence for checks that require a full conversation transcript.
 
 Tests can supply a V2 client for the session-length reminder. `@opencode/plugin` 2.6.4 omits
@@ -339,7 +343,7 @@ fixture's `live` flag, its provenance line, and the pull request's review.
 | `hook-plan-exit.mjs` | no | - | Claude Code's `ExitPlanMode` tool |
 | `hook-tracker-post.mjs` | yes | fixture only | |
 | `hook-compact.mjs` | no | - | `node scripts/opencode-compaction-proof.mjs` verified the full checklist reached the model during requested compaction on 2.6.4. Automatic compaction and refusal remain unverified. |
-| `hook-stop.mjs` | no | live on OpenCode 2.6.4 (root) | A disposable Git installation delivered the announcement warning. The test bridge delivered the token reminder. CI replays the threshold pair. Acting on the reminder and transcript-dependent checks remain unverified. |
+| `hook-stop.mjs` | no | live on OpenCode 2.6.4 (root) | Disposable Git installations delivered the announcement warning and token reminder. A scripted model loaded the handoff skill. CI replays the threshold pair. Transcript-dependent checks remain unverified. |
 | `hook-subagent-stop.mjs` | no | - | No agent of this plugin runs on OpenCode, and the checks must reach the model |
 | `hook-session-end.mjs` | yes | fixture only | |
 

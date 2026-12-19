@@ -92,7 +92,7 @@ import { readUnattendedMark } from '../unattended-mark.mjs';
 import { cappedOn, followUp, issueRef, readCurrent } from './delegation.mjs';
 import { bodyAccepted, flagged, heldForHuman, isFindingId, LATE_ACCEPTED, noHigher, securedKey, severityOf, stepAcceptedHeld } from './findings.mjs';
 import { boundedReads } from './in-force.mjs';
-import { takeJudged } from './judged-store.mjs';
+import { isJudged, takeJudged } from './judged-store.mjs';
 import { baseMovedProblem } from './merge-trust.mjs';
 import { BOT_WAIT, boundedSolo, ceilingProblem, commentProblem, copiesOf, fileableAtCap, isSecurityFinding, readMerge, standInProblem, SUBSTITUTE_LABEL, substitutedRow, trailAccepts } from './round-cap-filed.mjs';
 import { citationOf, fixedIssue, headProblem, issueAsk, issueProblem, refusedIssue, securityFlowProblem } from './security-filed.mjs';
@@ -794,6 +794,11 @@ export async function runFileResiduals(args, project, config, deps = {}) {
     if (unread) throw refuse(`the pull request's comments cannot be read (${unread}), so whether another machine issued the judge's brief of head ${short(current)} cannot be told`);
     const taken = briefTaken(state, current, session, kind);
     if (taken) throw refuse(`the judge's brief of head ${short(current)} was ${taken.session && !taken.printed ? 'reserved by another session' : 'issued already'}, at ${taken.at}, and a head takes one judge only`);
+    // The judge's one-time mark outlives the record. A head whose mark is taken with no reservation here had its judge,
+    // and this session's own unprinted one is the retry the mark allows, but for a confined session, whose hook would
+    // write no row past the mark.
+    const confined = confinedRun(readUnattendedMark(session)) !== null;
+    if ((!briefed || confined) && isJudged(project, config, mark)) throw refuse(`the one judge of head ${short(current)} was spent already, as this machine's judged store says, and a head takes one judge only`);
     const held = logOf({ project, config });
     if (held.problem) throw refuse(held.problem);
     if (held.log.rows.some((row) => row?.event === 'dispatch' && row.brief_mark === mark)) throw refuse(`a judge was dispatched with the brief of head ${short(current)} already, and a head takes one judge only`);
@@ -820,7 +825,7 @@ export async function runFileResiduals(args, project, config, deps = {}) {
     // A confined issue session leaves the row to the hook (judge-row.mjs). Anywhere else the command takes the judge's
     // one-time mark, so no session of a run has the head judged again, then appends, and a failure of either throws. A
     // mark taken already refuses nothing here: this session may be running its own unprinted brief again (briefTaken).
-    if (confinedRun(readUnattendedMark(session)) === null) {
+    if (!confined) {
       takeJudged(project, config, mark);
       appendEvent(project, config, { event: 'judge_brief', ts: at(), session_id: session, brief_mark: mark, prompt_sha256: hash });
     }

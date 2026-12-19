@@ -1015,6 +1015,10 @@ a fresh `product-manager` judge accepts each of them. Two runs of `aidrian pr fi
    and the hook before the judge's dispatch writes it, once a head, after checking the prompt against the reservation.
    "Once" rests on a file in the state folder's `judged/`, made by whichever of the two writes the row and never removed.
    That file counts from the release that added it on: a head judged before, whose rows the log has since dropped, has none.
+   `--brief` refuses a head that has the file while the record holds no reservation for it, and in a confined session
+   any head that has it. The hook makes it only for the open pull request of the session's own issue, as the run's ledger
+   and the forge give it, so no session spends another pull request's judge. A dispatch whose forge read failed is
+   refused, spends nothing, and may run again.
    Before it reserves anything, it refuses a brief that could never be filed: a copy that does not hold each decision
    record byte for byte, as on a disk that keeps one file for two names that differ in case alone, a dispatch log with a
    row it cannot read, or a mark that log cannot keep.

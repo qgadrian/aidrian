@@ -175,9 +175,14 @@ foreground judge's `stop` row comes ahead of its `dispatch` row. It writes one r
 - no one took the mark before: right before it appends, the hook creates `judged/<sha256 of the mark>` in the
   [state folder](project-folder.md#local-state), which that session can never write, and which no rotation or sweep
   removes. A command that writes the row itself creates the same file. An append that then fails leaves it there, so that
-  head's judge is spent.
+  head's judge is spent;
+- before it takes that file, the pull request is the issue's own: the run's ledger gives the issue's branch and the
+  repository, and the forge shows the pull request open, from that branch of that repository and no fork, at that head. It is one
+  read, the last check, and ends within 10 seconds of the hook's start, inside the 15 that `hooks.json` gives the hook.
 
-Otherwise it writes none, the dispatch goes on, and the log proves no judge, so the Human decides. Verified by `node --test`
+Otherwise it writes none, the dispatch goes on, and the log proves no judge, so the Human decides. One case refuses the
+dispatch instead: the forge did not answer that read. A judge that ran then would be spent with no proof, while nothing
+is spent yet, so the hook asks for the same dispatch again. Verified by `node --test`
 on fixtures, not in a live run.
 
 | Field | Meaning |

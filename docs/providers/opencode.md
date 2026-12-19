@@ -68,7 +68,8 @@ On the same run, a read-only observer registered before the bridge saw the synth
 on `create.before`'s `env.PATH` and no installed `aidrian/bin` yet. The running shell found the installed
 `bin` first on `PATH`, and `command -v aidrian` resolved to that copy.
 
-The launcher checked the root `PostToolUse` input in memory and forwarded the original bytes unchanged.
+A Node preload checks the root `PostToolUse` input against the probe project directory as the hook reads
+stdin. It returns the original value unchanged and runs in the same process the bridge stops on timeout.
 The `shell` call carried the expected command, call ID and project folder. `tool_response.output.output`
 and the single text item in `tool_response.content` both held the marker, `output.exitCode` was 0 and
 `metadata.status` was `completed`. The observers save only fixed verdicts and the script filenames with

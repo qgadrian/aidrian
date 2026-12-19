@@ -1,10 +1,12 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { command, forward, postVerdict, verifyInstall } from '../scripts/opencode-install-proof.mjs';
+import { command, installLauncher, observeHook, postVerdict, verifyInstall } from '../scripts/opencode-install-proof.mjs';
 
 const cwd = '/synthetic';
 const result = { output: { output: 'installed-probe-ok', exitCode: 0 }, metadata: { status: 'completed' },
@@ -26,24 +28,36 @@ test('the installed post-hook verdict binds the root shell call to both represen
   }
 });
 
-test('the launcher forwards original chunks byte for byte and records only the script path and fixed verdict', async t => {
+test('the in-process observer preserves stdin and checks the independently known project directory', t => {
   const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'post-launcher-')));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const script = path.join(dir, 'hook-bash-post.mjs');
   writeFileSync(script, '');
-  const valid = Buffer.from(`  ${JSON.stringify({ ...post, cwd: process.cwd() }, null, 2)}\r\n`);
-  for (const bytes of [valid, Buffer.from([0xff, 0, 10])]) {
-    const status = await forward(dir, [script], [bytes.subarray(0, 2), bytes.subarray(2)], (node, args, options) => {
-      assert.equal(node, process.execPath);
-      assert.deepEqual(args, [script]);
-      assert.deepEqual(options.input, bytes);
-      return { status: 7 };
-    });
-    assert.equal(status, 7);
+  const valid = `  ${JSON.stringify({ ...post, cwd: path.join(dir, 'project') }, null, 2)}\r\n`;
+  for (const bytes of [valid, JSON.stringify({ ...post, cwd: process.cwd() }), Buffer.from([0xff, 0, 10])]) {
+    const files = { readFileSync: () => bytes };
+    observeHook(dir, script, files);
+    assert.equal(files.readFileSync(0, 'utf8'), bytes);
   }
   assert.deepEqual(readdirSync(dir).sort(), ['hook-bash-post.mjs', 'paths', 'verdict']);
-  assert.equal(readFileSync(path.join(dir, 'paths'), 'utf8'), `${JSON.stringify(script)}\n`.repeat(2));
-  assert.equal(readFileSync(path.join(dir, 'verdict'), 'utf8'), 'verified\ninvalid\n');
+  assert.equal(readFileSync(path.join(dir, 'paths'), 'utf8'), `${JSON.stringify(script)}\n`.repeat(3));
+  assert.equal(readFileSync(path.join(dir, 'verdict'), 'utf8'), 'verified\nenvelope\ninvalid\n');
+});
+
+test('the launcher PID is the running hook that the bridge kills on timeout', { skip: process.platform === 'win32' }, async t => {
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'hook-lifetime-')));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const script = path.join(dir, 'hook-bash-post.mjs');
+  writeFileSync(script, 'console.log(process.pid); setInterval(() => {}, 1000);');
+  const child = spawn(installLauncher(dir), [script], {
+    env: { HOME: dir, PATH: path.dirname(process.execPath) }, timeout: 10000, killSignal: 'SIGKILL',
+  });
+  const closed = once(child, 'close');
+  child.stdout.once('data', () => child.kill('SIGKILL'));
+  let output = '';
+  child.stdout.on('data', chunk => { output += chunk; });
+  assert.deepEqual(await closed, [null, 'SIGKILL']);
+  assert.equal(Number(output), child.pid);
 });
 
 test('Git install requires successful production runs from one unmodified cached package', t => {

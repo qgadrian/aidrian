@@ -1,6 +1,8 @@
 // Opt-in macOS Git install proof. No plugin test seams or external network.
 import assert from 'node:assert/strict';
-import { execFile, execFileSync, spawnSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
+import fs from 'node:fs';
 import { once } from 'node:events';
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -75,17 +77,26 @@ export function postVerdict(bytes, cwd) {
   } catch { return 'invalid'; }
 }
 
-export async function forward(dir, args, stdin, launch = spawnSync) {
-  const script = realpathSync(args[0]);
+// Preload in the hook process itself so the bridge deadline terminates the hook directly.
+export function observeHook(dir, entry, files = fs) {
+  const script = realpathSync(entry);
   appendFileSync(path.join(dir, 'paths'), JSON.stringify(script) + '\n');
-  const chunks = [];
-  for await (const chunk of stdin) chunks.push(chunk);
-  const input = Buffer.concat(chunks);
-  if (path.basename(script) === hooks[1]) {
-    appendFileSync(path.join(dir, 'verdict'), postVerdict(input, process.cwd()) + '\n');
-  }
-  const child = launch(process.execPath, args, { input, stdio: ['pipe', 'inherit', 'inherit'] });
-  return child.status ?? 1;
+  if (path.basename(script) !== hooks[1]) return;
+  const read = files.readFileSync;
+  files.readFileSync = (fd, ...args) => {
+    const input = read(fd, ...args);
+    if (fd === 0) appendFileSync(path.join(dir, 'verdict'), postVerdict(input, path.join(dir, 'project')) + '\n');
+    return input;
+  };
+  if (files === fs) syncBuiltinESMExports();
+}
+
+export function installLauncher(dir) {
+  const launcher = path.join(dir, 'node-launcher');
+  writeFileSync(launcher, `#!/bin/sh\nexec node --import "$HOME/observe.mjs" "$@"\n`, { mode: 0o700 });
+  writeFileSync(path.join(dir, 'observe.mjs'), `import { observeHook } from ${JSON.stringify(import.meta.url)};
+    observeHook(import.meta.dirname, process.argv[1]);`);
+  return launcher;
 }
 
 function observePath(dir) {
@@ -130,12 +141,9 @@ async function run() {
     const env = { PATH: process.env.PATH, HOME: dir, TMPDIR: dir, ...isolateProject(cwd),
       GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_ALLOW_PROTOCOL: 'file',
       XDG_DATA_HOME: file('data'), XDG_CACHE_HOME: file('cache'), XDG_CONFIG_HOME: file('config'),
-      AIDRIAN_NODE: file('node-launcher'), AIDRIAN_OPENCODE_TRACE: file('trace'),
+      AIDRIAN_NODE: installLauncher(dir), AIDRIAN_OPENCODE_TRACE: file('trace'),
       OPENCODE_DISABLE_MODELS_FETCH: '1', OPENCODE_DISABLE_AUTOUPDATE: '1', OPENCODE_DISABLE_DEFAULT_PLUGINS: '1' };
     const spec = snapshot(file('source'), env);
-    writeFileSync(env.AIDRIAN_NODE, `#!/bin/sh\nexec node "$HOME/forward.mjs" "$@"\n`, { mode: 0o700 });
-    writeFileSync(file('forward.mjs'), `import { forward } from ${JSON.stringify(import.meta.url)};
-      process.exitCode = await forward(import.meta.dirname, process.argv.slice(2), process.stdin);`);
     mkdirSync(file('tools'));
     symlinkSync(process.execPath, file('tools/node'));
     const opencode = execFileSync('/usr/bin/which', ['opencode'], { encoding: 'utf8' }).trim();

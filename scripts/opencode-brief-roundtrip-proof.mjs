@@ -1,0 +1,168 @@
+// Opt-in macOS proof. Two separate standalone invocations share only a disposable project and home.
+import assert from 'node:assert/strict';
+import { execFile, execFileSync } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { checkedSha, openStore, readArmed } from '../plugins/aidrian/lib/handoff-markers.mjs';
+import { handoffCall } from './opencode-install-proof.mjs';
+import { checkParents, stream } from './opencode-proof.mjs';
+
+const plugin = fileURLToPath(new URL('../plugins/aidrian/', import.meta.url));
+const policy = '(version 1)(allow default)(deny network-outbound)(allow network-outbound (remote tcp "localhost:*") (remote unix-socket))';
+const name = '2026-12-19-roundtrip.md';
+const fallback = 'fallback: the clear route does not run on this host (OpenCode); a person resumes the brief';
+const state = 'state=$(aidrian state) && test "$state" = "$HOME/probe-state" && cd "$state/handoffs"';
+const identify = 'printf "%s\\n" "$OPENCODE_SESSION_ID"';
+
+export function syntheticBrief(marker) {
+  return `# Handoff: roundtrip
+Written: 2026-12-19 | Phase completed: plan | Supersedes: none | Chain: 0
+Advice from OpenCode, not a spec: check each claim against the docs and code before building on it.
+
+## Objective
+Read the synthetic marker ${marker}.
+
+## Current state
+- Worktree: none yet
+- Branch: to create
+
+## Still running
+None.
+
+## Decisions locked
+None.
+
+## Done
+- Prepared the probe.
+
+## Next steps
+1. Confirm the marker.
+
+## Open risks and questions
+None.
+
+## Key paths
+None.
+
+## Gotchas
+None.
+`;
+}
+
+// No command or path comes from tool output. The second session receives the slug alone.
+export function nextCall(reader, results, brief) {
+  const shell = command => ['shell', { command }];
+  if (reader) {
+    if (!results.length) return ['skill', { id: 'session-continue' }];
+    assert.match(results[0], /# session-continue[\s\S]*newest brief whose name contains it/u);
+    if (results.length === 1) return shell(`${state} && ${identify} && for file in *roundtrip*.md; do :; done && cat "./$file"`);
+    return null;
+  }
+  if (results.length < 3) return handoffCall(plugin, results);
+  assert.match(results[0], /# session-handoff[\s\S]*aidrian handoff check/u);
+  assert.match(results[1], /# Brief template/u);
+  assert.match(results[2], /# Reread the brief/u);
+  if (results.length === 3) return shell(`${identify} && aidrian handoff route --route clear`);
+  assert.ok(results[3].trim().endsWith(`route: none\n${fallback}`));
+  if (results.length === 4) return shell(`(${state} && cat > ${name} <<'END_BRIEF'\n${brief}END_BRIEF\n) && aidrian handoff check "$HOME/probe-state/handoffs/${name}"`);
+  assert.match(results[4].trim(), /handoff check: .*2026-12-19-roundtrip\.md[\s\S]*\nOK$/u);
+  if (results.length === 5) return shell(`aidrian handoff continue "$HOME/probe-state/handoffs/${name}" --route clear`);
+  assert.equal(results[5].trim(), `continue: none\n${fallback}`);
+  return null;
+}
+
+export function verifyRead(writer, result, brief) {
+  const [reader, ...lines] = result.split('\n');
+  for (const id of [writer, reader]) assert.match(id, /^ses_[a-zA-Z0-9]+$/u);
+  assert.notEqual(writer, reader);
+  const content = lines.join('\n');
+  assert.ok(content === brief || `${content}\n` === brief);
+}
+
+async function run() {
+  const base = realpathSync(tmpdir());
+  checkParents(base);
+  const home = mkdtempSync(path.join(base, 'aidrian-brief-'));
+  const cwd = path.join(home, 'project');
+  const storeDir = path.join(home, 'probe-state');
+  const folder = path.join(storeDir, 'handoffs');
+  const marker = randomUUID();
+  const brief = syntheticBrief(marker);
+  let reader = false;
+  let results;
+  let failure;
+  const server = createServer(async (req, res) => {
+    try {
+      let text = '';
+      for await (const chunk of req) text += chunk;
+      const { messages, tools } = JSON.parse(text);
+      if (!tools?.length) return stream(res, { role: 'assistant', content: 'done' });
+      const replies = messages.filter(m => m.role === 'tool').map(m => m.content);
+      if (reader && replies.length < 2) assert.ok(!text.includes(marker));
+      const call = nextCall(reader, replies, brief);
+      if (!call) results = replies;
+      else {
+        const [tool, input] = call;
+        assert.ok(tools.some(t => t.function.name === tool));
+        return stream(res, { role: 'assistant', tool_calls: [{ index: 0, id: `call_${replies.length}`, type: 'function',
+          function: { name: tool, arguments: JSON.stringify(input) } }] }, true);
+      }
+    } catch (error) {
+      failure ??= error;
+    }
+    stream(res, { role: 'assistant', content: 'done' });
+  });
+  try {
+    const bin = path.join(home, 'bin');
+    mkdirSync(bin);
+    symlinkSync(process.execPath, path.join(bin, 'node'));
+    mkdirSync(path.join(cwd, '.aidrian'), { recursive: true });
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
+    writeFileSync(path.join(cwd, '.aidrian/config.json'), JSON.stringify({ version: 1, state: { dir: storeDir } }));
+    const env = { PATH: `${bin}:/usr/bin:/bin`, HOME: home, TMPDIR: home, SHELL: '/bin/sh', GIT_CONFIG_NOSYSTEM: '1',
+      GIT_CEILING_DIRECTORIES: home, XDG_STATE_HOME: path.join(home, 'state'), XDG_DATA_HOME: path.join(home, 'data'),
+      XDG_CACHE_HOME: path.join(home, 'cache'), XDG_CONFIG_HOME: path.join(home, 'config'),
+      OPENCODE_DISABLE_MODELS_FETCH: '1', OPENCODE_DISABLE_AUTOUPDATE: '1', OPENCODE_DISABLE_DEFAULT_PLUGINS: '1' };
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    writeFileSync(path.join(cwd, 'opencode.json'), JSON.stringify({ plugins: [plugin], provider: { localprobe: {
+      npm: '@ai-sdk/openai-compatible', options: { baseURL: `http://127.0.0.1:${server.address().port}/v1`, apiKey: 'dummy' },
+      models: { probe: { name: 'probe', tool_call: true } },
+    } } }));
+    const binary = execFileSync('/usr/bin/which', ['opencode'], { encoding: 'utf8' }).trim();
+    assert.match(execFileSync('/usr/bin/sandbox-exec', ['-p', policy, binary, '--version'], { cwd, env, encoding: 'utf8' }), /\bv?2\.6\.4\b/u);
+    const start = async prompt => {
+      results = null;
+      await promisify(execFile)('/usr/bin/sandbox-exec', ['-p', policy, binary, 'run', '--standalone',
+        '-m', 'localprobe/probe', prompt], { cwd, env, timeout: 45000 });
+      if (failure) throw failure;
+      assert.equal(results?.length, reader ? 2 : 6);
+    };
+    await start('Write a synthetic session-handoff brief for roundtrip.');
+    const writer = results[3].split('\n')[0];
+    const store = openStore(storeDir, { checkouts: [cwd] });
+    assert.equal(readFileSync(path.join(folder, name), 'utf8'), brief);
+    assert.equal(checkedSha(store, name), createHash('sha256').update(brief).digest('hex'));
+    assert.equal(readArmed(store, writer), null);
+    for (const other of ['2026-12-18-roundtrip.md', '2026-12-20-unrelated.md']) writeFileSync(path.join(folder, other), 'decoy');
+    reader = true;
+    await start('Run session-continue with slug roundtrip.');
+    verifyRead(writer, results[1], brief);
+    console.log('Manual fallback verified. A distinct session loaded session-continue and read the checked brief by slug.');
+  } finally {
+    server.close();
+    server.closeAllConnections();
+    rmSync(home, { recursive: true, force: true });
+  }
+}
+
+if (process.argv[1] === import.meta.filename) run().catch(error => {
+  console.error('Manual handoff proof failed.', error.stack?.match(/opencode-brief-roundtrip-proof\.mjs:\d+/u)?.[0]);
+  process.exitCode = 1;
+});

@@ -1,7 +1,7 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { globSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -9,10 +9,10 @@ import test from 'node:test';
 import { selectFeedback } from '../scripts/local-feedback.mjs';
 
 test('Node test discovery skips command scripts and only picks up the test state preload', () => {
-  const files = readdirSync(new URL('../scripts/', import.meta.url), { recursive: true });
-  // Node's test, test/**/*, test-* and *[._-]test patterns, including versions with type stripping.
-  const discovered = /(?:^|\/)(?:test|test\/.*|test-[^/]*|[^/]*[._-]test)\.[cm]?[jt]s$/u;
-  assert.deepEqual(files.filter((file) => !file.split('/').includes('node_modules') && discovered.test(file)), ['test-state.mjs']);
+  // Node's default discovery glob, including extensions used with type stripping.
+  const pattern = '**/{test,test/**/*,test-*,*[._-]test}.{js,mjs,cjs,ts,mts,cts}';
+  const files = globSync(pattern, { cwd: path.join(import.meta.dirname, '../scripts'), exclude: (name) => path.basename(name) === 'node_modules' });
+  assert.deepEqual(files, ['test-state.mjs']);
 });
 
 const host = 'plugins/aidrian/lib/hosts/example.mjs';

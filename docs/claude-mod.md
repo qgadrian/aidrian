@@ -32,8 +32,10 @@ gives the snapshot's line without it.
   numbers, each in the color of its checks, and `+N` for the rest. When the numbers come from more than one
   repository, each carries its repository's letter, `PRs ✓1 ✗1 ⏳0 · a#42, b#42`: `a` is the first repository when
   their hosts and paths are sorted, so one name under two owners, or on two hosts, gets two letters, and a letter
-  changes only when the set of repositories does. A pull request with no number takes no letter. The summary is at
-  most 58 characters, which fits a 64-column band, and lists fewer numbers and a larger `+N` rather than cut one.
+  changes only when the set of repositories does. A pull request with no number takes no letter.
+  A merged or closed pull request leaves the row within about two minutes, since the snapshot runs each minute and
+  caches the forge's answer for one, with no model call; the pane still lists it with its state, and its repository
+  still counts for the letters. The summary is at most 58 characters, which fits a 64-column band, and lists fewer numbers and a larger `+N` rather than cut one.
   At 70% context or more, a context
   alert row follows it. Each part shows only when it holds something, in the words of the snapshot's `--line`, but
   for four: an armed chain above its limit draws `armed <n>` with no fraction; a `maxChain` of `unlimited` draws

@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, On, PluginOptions, SessionMeasureInput } from 'claude-code'
 
 import type { AgentRow, Effort, Issue, Repo, SnapshotResult, Usage } from '../types'
-import { bandSegments, changeRows, changesParts, COLORS, displayText, noticeOf, ticketRows, ticketsOf, ticketsSummary } from '../lib/format.mjs'
+import { bandSegments, changeRows, changesHeading, COLORS, displayText, noticeOf, ticketRows, ticketsOf, ticketsSummary } from '../lib/format.mjs'
 import type { Part, Row, Segment } from '../lib/format.mjs'
 import { agentRowParts, cacheTtlOf, cleanModel, dateMs, effortOf, formatDuration, issueOf, passResponse, repoOf } from '../lib/pane-data.mjs'
 import { ISSUE_TOOL, issueLookup, LINEAR_SERVERS } from '../lib/servers.mjs'
@@ -595,7 +595,7 @@ function changesCard(ui: Ui, prs: unknown) {
 
   return (
     <Box flexDirection="column" borderStyle="round" borderColor={COLOR.orange} paddingX={1}>
-      <Text bold>{drawParts(ui, changesParts(prs))}</Text>
+      <Text bold>{drawParts(ui, changesHeading(prs))}</Text>
       {rows.map((row: Row) => (
         <Box flexDirection="column">
           <Text wrap="truncate-end">{drawParts(ui, row.parts.flatMap((part: Part, index: number) => (index > 0 ? [{ text: ' · ', color: RULE }, part] : [part])))}</Text>

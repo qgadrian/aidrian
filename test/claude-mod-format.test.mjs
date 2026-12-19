@@ -5,7 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import {
-  alertText, bandSegments, changeRows, changesParts, COLORS, DISPLAY_CAPS, displayText, FORGES, handoffParts, harnessParts,
+  alertText, bandSegments, changeRows, changesHeading, changesParts, COLORS, DISPLAY_CAPS, displayText, FORGES, handoffParts, harnessParts,
   isIssueLink, LISTED_TICKETS, MAX_TICKETS, NOTICES, noticeOf, plainText, SUMMARY_BUDGET, ticketRow, ticketRows, ticketsOf,
   ticketsSummary,
 } from '../plugins/aidrian-claude-mod/lib/format.mjs';
@@ -115,6 +115,24 @@ test('the summary counts pull requests, not checks', () => {
   assert.equal(plainText(bandSegments(snap({ prs: rows }))), snapshotLine(snap({ prs: rows })));
   const colors = changesParts(rows).filter((each) => /[✓✗⏳]/u.test(each.text)).map((each) => each.color);
   assert.deepEqual(colors, [COLORS.passed, COLORS.failed, COLORS.pending]);
+});
+
+test('a merged or closed change leaves the counts, the numbers, and the +N, and stays in the pane', () => {
+  const failed = { checks: { passed: 1, failed: 2, pending: 0, skipped: 0 } };
+  const rows = [pull(1, { isDraft: true, ...failed }), pull(2), pull(3, { state: 'merged' }), pull(4, { state: 'merged', ...failed }), pull(5, { state: 'closed', ...failed })];
+  assert.equal(textsOf(changesParts(rows)), 'PRs ✓1 ✗1 ⏳0 · #1, #2');
+  assert.equal(plainText(bandSegments(snap({ prs: rows }))), snapshotLine(snap({ prs: rows })));
+  assert.equal(changeRows(rows).length, 5);
+  assert.deepEqual(changesHeading(rows), changesParts(rows));
+  const finished = rows.slice(2);
+  assert.deepEqual(bandSegments(snap({ prs: finished })), []);
+  assert.equal(snapshotLine(snap({ prs: finished })), '');
+  assert.equal(textsOf(changesHeading(finished)), 'PRs', 'the pane still heads its rows');
+  assert.deepEqual(changesHeading([]), []);
+  const spanning = [pull(7, { repo: 'acme/web' }), pull(7, { repo: 'acme/api', state: 'merged' })];
+  assert.equal(textsOf(changesParts(spanning)), 'PR ✓1 ✗0 ⏳0 · b#7', 'the letter of the pane`s row');
+  assert.equal(changeRows(spanning)[0].parts[0].text, 'PR b#7');
+  assert.equal(plainText(bandSegments(snap({ prs: spanning }))), snapshotLine(snap({ prs: spanning })));
 });
 
 test('the summary lists the first five numbers, each in the color of its checks, and counts the rest', () => {

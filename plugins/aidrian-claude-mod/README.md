@@ -17,7 +17,7 @@ It needs the `aidrian` plugin installed and enabled for the folder, and draws on
   Code reports it), the branch or worktree,
   the session's tickets, from its branch and the pull requests it touched (one with its title and state, more as the
   first three keys and `+N`), and running subagents.
-- From `aidrian session snapshot`: the handoff verdict the Stop hook would give, the pull requests the session
+- From `aidrian session snapshot`: the handoff verdict the Stop hook would give, the open pull requests the session
   touched on a row of their own (the check counts, then up to five numbers colored by their checks, then `+N`; when
   they span several repositories, each number carries its repository's letter, `a#42, b#42`),
   and the harness signals to act on: P1 lessons, provisional decisions, merged worktrees to

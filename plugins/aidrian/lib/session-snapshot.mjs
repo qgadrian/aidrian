@@ -296,7 +296,8 @@ export function snapshotLine({ handoff, prs, lessons: inbox, decisions, worktree
     const armed = handoff.continueArmed ? ` · armed ${handoff.chain}/${handoff.maxChain}` : '';
     segments.push(`${LEVEL_WORDS[handoff.level](`${handoff.ratio.toFixed(1)}x`, worth)}${armed}`);
   }
-  if (Array.isArray(prs) && prs.length) segments.push(changesSummary(prs));
+  const changes = Array.isArray(prs) ? changesSummary(prs) : '';
+  if (changes) segments.push(changes);
   const harness = [
     [inbox?.byTier?.P1, (n) => `📥 ${n} P1`],
     [decisions?.provisional, (n) => `⚖️ ${plural(n, 'decision')}`],

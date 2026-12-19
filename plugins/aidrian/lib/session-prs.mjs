@@ -530,12 +530,18 @@ function listedCount(count, textAt) {
   return listed;
 }
 
+const isFinished = ({ state }) => state === 'merged' || state === 'closed';
+
 // The pull request summary of a status line: `PRs ✓2 ✗0 ⏳1 · #12, #34, +1`, the counts first, then the labels of the
 // first LISTED_CHANGES numbered pull requests (changeLabels), as many as SUMMARY_BUDGET holds, and `+N` for the rest
 // and any with no number; with no number to list, `3 PRs · ✓2 ✗0 ⏳1`. A count is of pull requests: one with a failed
 // check, one with a pending check and none failed, or one with only passed or skipped checks. One with no check counts
-// in none.
-export function changesSummary(prs) {
+// in none. A merged or closed one needs nothing more, so it is in no count, number, or `+N`, and with none left the
+// summary is empty. The letters come from every row, so they match the mod's pane, which lists the finished ones too.
+export function changesSummary(changes) {
+  const everyLabel = changeLabels(changes);
+  const prs = changes.filter((row) => !isFinished(row));
+  if (prs.length === 0) return '';
   const states = prs.map(({ checks }) => {
     if (!checks) return null;
     if (checks.failed > 0) return 'failed';
@@ -545,7 +551,7 @@ export function changesSummary(prs) {
   const count = (state) => states.filter((each) => each === state).length;
   const counts = `✓${count('passed')} ✗${count('failed')} ⏳${count('pending')}`;
   const noun = `PR${prs.length === 1 ? '' : 's'}`;
-  const labels = changeLabels(prs).filter((label) => label !== null).slice(0, LISTED_CHANGES);
+  const labels = everyLabel.filter((label, index) => label !== null && !isFinished(changes[index])).slice(0, LISTED_CHANGES);
   const textAt = (listed) => `${noun} ${counts} · ${labels.slice(0, listed).join(', ')}${prs.length > listed ? `, +${prs.length - listed}` : ''}`;
   const listed = listedCount(labels.length, textAt);
   return listed === 0 ? `${prs.length} ${noun} · ${counts}` : textAt(listed);

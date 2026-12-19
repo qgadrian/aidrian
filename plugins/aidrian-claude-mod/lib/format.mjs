@@ -138,17 +138,23 @@ function listedCount(count, textAt) {
   return listed;
 }
 
+const isFinished = (row) => row.state === 'merged' || row.state === 'closed';
+
 // The changes summary, `PRs ✓2 ✗0 ⏳1 · #12, #34, +1`: the noun, the counts of changes, not checks (a change with no
 // check counts in none), then the labels of the first LISTED_CHANGES numbered rows (changeLabels), each in the color of
 // its checks, as many as SUMMARY_BUDGET holds, and `+N` for the rest and any row with no number. The counts come first
 // so a narrow terminal cuts numbers, never a failure. With no number to list, `3 PRs · ✓2 ✗0 ⏳1`.
+// A merged or closed change needs nothing more, so it is in no count, number, or `+N`, and with none left there is no
+// summary. The letters come from every row, so they match the pane's rows, which list the finished ones too.
 export function changesParts(prs) {
-  const rows = changeRowsOf(prs);
+  const every = changeRowsOf(prs);
+  const everyLabel = changeLabels(every);
+  const rows = every.filter((row) => !isFinished(row));
   if (rows.length === 0) return [];
   const words = summaryWords(rows);
   const states = rows.map((row) => checksState(row.checks));
   const count = (state) => states.filter((each) => each === state).length;
-  const labels = changeLabels(rows).map((label, index) => ({ label, state: states[index] })).filter(({ label }) => label !== null).slice(0, LISTED_CHANGES);
+  const labels = everyLabel.filter((_, index) => !isFinished(every[index])).map((label, index) => ({ label, state: states[index] })).filter(({ label }) => label !== null).slice(0, LISTED_CHANGES);
   const noun = rows.length === 1 ? words.one : words.many;
   const counts = [
     part(`✓${count('passed')}`, COLORS.passed), part(' '),
@@ -162,6 +168,15 @@ export function changesParts(prs) {
   ];
   const listed = listedCount(labels.length, (each) => partsAt(each).map(({ text }) => text).join(''));
   return listed === 0 ? [part(`${rows.length} ${noun}${SEPARATOR}`), ...counts] : partsAt(listed);
+}
+
+// The heading of the pane's changes card: the summary, or the noun alone when every change is merged or closed.
+export function changesHeading(prs) {
+  const summary = changesParts(prs);
+  const rows = changeRowsOf(prs);
+  if (summary.length > 0 || rows.length === 0) return summary;
+  const words = summaryWords(rows);
+  return [part(rows.length === 1 ? words.one : words.many)];
 }
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;

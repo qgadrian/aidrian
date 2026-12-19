@@ -1471,7 +1471,8 @@ when their hosts and paths are sorted, and a pull request with no number takes n
 characters, and lists fewer numbers and a larger `+N` rather than cut one), then
 `📥 1 P1 · ⚖️ 2 decisions · 🧹 1 worktree · 🔎 3 findings`, each part only above 0. The pull request summary counts pull
 requests, not checks: `✗` one with a failed check, `⏳` one with a pending check and none failed, `✓` one whose checks
-all passed or were skipped; one with no check counts in none.
+all passed or were skipped; one with no check counts in none. A merged or closed pull request is in no count, number,
+or `+N`, and the segment is gone once none is left; `--json` still lists it, and the letters still count its repository.
 Every string from a file name, a cache, the ledger, or a forge loses its control, format, separator, and surrogate characters and is
 cut by code point, and neither output writes an escape sequence or any C0, C1, or DEL character but the final line feed.
 

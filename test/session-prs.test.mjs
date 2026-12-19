@@ -231,4 +231,7 @@ test('the summary counts pull requests: failed, then pending, then passed or ski
     [[1, 2, 3, 4, 5, 6].map((n) => at(n % 2 ? 'a/b' : 'c/d', 12_340 + n)), 'PRs ✓6 ✗0 ⏳0 · a#12341, b#12342, a#12343, b#12344, +2'],
   ];
   for (const [rows, words] of cases) assert.equal(changesSummary(rows), words);
+  const finished = [{ ...at('acme/notes', 2, failed), state: 'merged' }, { ...at('acme/notes', 3), state: 'closed' }];
+  assert.equal(changesSummary([{ ...at('acme/notes', 1), state: 'open' }, ...finished]), 'PR ✓1 ✗0 ⏳0 · #1', 'a merged or closed one is in no count');
+  assert.equal(changesSummary(finished), '');
 });

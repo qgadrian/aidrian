@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
-import { lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -13,11 +13,15 @@ const commands = ['git config --file probe.config core.hooksPath test', 'git con
 const bridge = new URL('../plugins/aidrian/opencode/bridge.mjs', import.meta.url);
 const json = (file) => JSON.parse(readFileSync(file, 'utf8'));
 
+const startContext = process.argv.includes('--start-context');
 function reply(body, response, observations) {
+  if (startContext && body.messages.some((m) => m.role === 'user' && JSON.stringify(m.content).includes('Run the probe')) &&
+    body.messages.some((m) => m.role === 'system' && typeof m.content === 'string' &&
+    m.content.includes('Names: call the human "ProbeHuman" and yourself "ProbeAssistant"'))) observations.push(true);
   const results = body.messages.filter((m) => m.role === 'tool').map((m) => m.content);
   const i = results.length;
   if (i === 2) observations.push(results);
-  const call = i < commands.length && body.tools?.some((tool) => tool.function?.name === 'shell');
+  const call = !startContext && i < commands.length && body.tools?.some((tool) => tool.function?.name === 'shell');
   const delta = call ? { role: 'assistant', tool_calls: [{ index: 0, id: `call_${i}`, type: 'function',
     function: { name: 'shell', arguments: JSON.stringify({ command: commands[i] }) } }] } : { role: 'assistant', content: 'done' };
   response.writeHead(200, { 'Content-Type': 'text/event-stream' });
@@ -31,11 +35,17 @@ function reply(body, response, observations) {
 
 function configure(dir, port) {
   const write = (name, data) => writeFileSync(path.join(dir, name), JSON.stringify(data));
+  const plugin = startContext ? fileURLToPath(new URL('../', bridge)) : dir;
+  write('opencode.json', { plugins: [plugin], provider: { localprobe: { npm: '@ai-sdk/openai-compatible',
+    options: { baseURL: `http://127.0.0.1:${port}/v1`, apiKey: 'dummy' }, models: { probe: { name: 'probe', tool_call: true } } } } });
+  if (startContext) {
+    mkdirSync(path.join(dir, '.aidrian'));
+    write('.aidrian/config.json', { version: 1, names: { human: 'ProbeHuman', ai: 'ProbeAssistant' } });
+    return;
+  }
   const routes = json(new URL('routes.generated.json', bridge)).filter((r) => r.event === 'PreToolUse');
   write('routes.json', routes);
   write('package.json', { name: 'proof', type: 'module', exports: { '.': './server.mjs' } });
-  write('opencode.json', { plugins: [dir], provider: { localprobe: { npm: '@ai-sdk/openai-compatible',
-    options: { baseURL: `http://127.0.0.1:${port}/v1`, apiKey: 'dummy' }, models: { probe: { name: 'probe', tool_call: true } } } } });
   writeFileSync(path.join(dir, 'server.mjs'), `
     import { setup } from ${JSON.stringify(fileURLToPath(bridge))};
     import { spawn } from 'node:child_process';
@@ -100,6 +110,11 @@ async function run() {
       XDG_DATA_HOME: path.join(dir, 'data'), XDG_CACHE_HOME: path.join(dir, 'cache'), XDG_CONFIG_HOME: path.join(dir, 'config') };
     await promisify(execFile)('opencode', ['run', '--standalone', '-m', 'localprobe/probe', 'Run the probe'],
       { cwd: dir, env, timeout: 45000 });
+    if (startContext) {
+      assert.ok(observations.includes(true), 'missing project names in the system message');
+      console.log('OpenCode delivered project names from the session start hook to the model.');
+      return;
+    }
     const lines = (name) => readFileSync(path.join(dir, name), 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse);
     verify(lines('trace'), lines('calls'), observations, readFileSync(path.join(dir, 'probe.config'), 'utf8'), dir);
     console.log('OpenCode Bash refusal and control verified.');

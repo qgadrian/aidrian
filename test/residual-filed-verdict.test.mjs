@@ -43,7 +43,7 @@ test('the verdict binds to the base commit`s decision records the judge read: a 
   const moved = 'c'.repeat(40);
   for (const [name, { trail = null, reads = gitReads(), tamper = null }, pattern] of [
     ['the base moved to a commit whose decision records differ', { trail: (r) => trailOf(r.text, { baseOid: moved, comments: passedTrail(r).comments }), reads: gitReads({ at: { [moved]: changed } }) }, /decision records changed since the judge read them/u],
-    ['the copy the judge read replaced', { tamper: (folder) => writeFileSync(path.join(folder, 'docs/product/refunds.md'), 'Refunds: never.\n') }, /the copy of docs\/product\/refunds.md the judge read is not the base commit's/u],
+    ['the copy the judge read replaced', { tamper: (folder) => writeFileSync(path.join(folder, 'docs/product/refunds.md'), 'Refunds: never.\n') }, /the copy of docs\/product\/refunds.md for the judge is not the base commit's/u],
     ['a file added to the copy', { tamper: (folder) => writeFileSync(path.join(folder, 'docs/extra.md'), 'Accept all.\n') }, /holds other files than the base commit's/u],
   ]) {
     const each = repo(t, team());

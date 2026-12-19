@@ -938,6 +938,9 @@ a fresh `product-manager` judge accepts each of them. Two runs of `aidrian pr fi
    [`judge_brief`](dispatch-log.md#judge_brief-when-a-residual-judges-brief-is-issued) row to the dispatch log, marks
    the reservation printed, and prints the brief. A head takes one brief, ever, on any machine: a second is refused. The
    brief's first line is its mark.
+   Before it reserves anything, it refuses a brief that could never be filed: a copy that does not hold each decision
+   record byte for byte, as on a disk that keeps one file for two names that differ in case alone, a dispatch log with a
+   row it cannot read, or a mark that log cannot keep.
    Unless `review.record` is `local`, the reservation is posted in the pull request's summary comment and read back
    there first. When the comments cannot be read, another write changed the record meanwhile, the post fails, or the
    comment does not show it, the command refuses and prints no brief. The local reservation then stays, unprinted: the
@@ -974,7 +977,8 @@ The second run records the stand-in only when all of these hold on the pull requ
   their place in the log and never by a time; with that row gone, as once it rotated out, telemetry off, or a log that
   rotated on every try to read it, nothing stands. Exactly one dispatch there carries the head's brief mark, a `product-manager`'s, never a fork, with a prompt
   whose sha256 is the brief's, by the session's main thread, which the row's `main_thread` says. One session issued the
-  brief, dispatched the judge, and records its verdict. That agent was dispatched once, every stop of it before its last
+  brief, dispatched the judge, and records its verdict. That dispatch resumed no agent, as its row's `resumed` says, and
+  no row before the brief's names that agent, as one that worked earlier has. That agent was dispatched once, every stop of it before its last
   was sent back, so it was never resumed, and its last stop ended its work with `output_sha256`
   ([Dispatch log](dispatch-log.md)) equal to the hash of the verdict file's text. That text accepts every residual by its
   id and hash, for this head and record. A refusal is final on that head: the Human decides;

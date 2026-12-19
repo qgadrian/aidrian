@@ -72,7 +72,7 @@ export function gitReads({ files = FILES, at = {} } = {}) {
   return {
     tree: (rev) => Object.entries(of(rev)).map(([file, body]) => ({ path: file, oid: blobId(body), mode: '100644' })),
     mentions: (rev) => Object.entries(of(rev)).filter(([, body]) => body.includes('aidrian:decision')).map(([file]) => file),
-    show: (rev, file) => of(rev)[file],
+    show: (rev, file) => Buffer.from(of(rev)[file]),
   };
 }
 

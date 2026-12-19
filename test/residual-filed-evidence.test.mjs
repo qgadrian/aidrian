@@ -1,17 +1,18 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
-import { readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 
 // Full autonomy's residual stand-in (lib/review/residual-filed.mjs), through its command: a head takes one judge, whose
 // refusal is final whatever the dispatch log later holds, and one session issues its brief, dispatches it from its main
-// thread, and records its answer. residual-filed.test.mjs holds judgeEvidence's cases over a log alone.
+// thread, and records its answer. No brief is issued that could never be filed. residual-filed.test.mjs holds judgeEvidence's cases over a log alone.
 
 import { logPath } from '../plugins/aidrian/lib/dispatch-log.mjs';
+import { gitDecisionReads } from '../plugins/aidrian/lib/review/residual-filed.mjs';
 import { readLocalState, takeRecorded } from '../plugins/aidrian/lib/review/state.mjs';
 import { HEAD, repo } from './merge-trust-fixture.mjs';
-import { acceptAll, answerGitOnce, ENV, fileResiduals, judged, JUDGE, received, refuseAll } from './residual-filed-fixture.mjs';
+import { acceptAll, answerGitOnce, ENV, fileResiduals, gitReads, judged, JUDGE, received, refuseAll, standIn } from './residual-filed-fixture.mjs';
 import { optIn, passedTrail, team } from './round-cap-filed-fixture.mjs';
 
 answerGitOnce();
@@ -54,6 +55,62 @@ test('a recorded refusal is final for the head: with the log lost, and a second 
   const older = { revision: 1, updatedAt: '2026-11-18T09:00:00.000Z', rounds: [], passes: {} };
   takeRecorded(older, { ...state(), revision: 9, updatedAt: '2026-11-18T09:31:00.000Z' }, { read: { revision: 1, updatedAt: older.updatedAt, rounds: [] } });
   assert.deepEqual(older.residualVerdicts, state().residualVerdicts);
+});
+
+test('a product-manager that worked before the brief is no judge, whether its brief came by a dispatch or by a message', async (t) => {
+  const r = repo(t, team());
+  const trail = passedTrail(r);
+  const file = path.join(r.root, 'verdict.json');
+  for (const [name, keep, pattern] of [
+    ['a dispatch the log does not call a resume', () => true, /not known to be a fresh agent/u],
+    ['a message, which writes no dispatch row', (line) => !/"event":"dispatch".*"residual-judge /u.test(line), /holds no dispatch of a judge/u],
+  ]) {
+    r.record(received());
+    const project = optIn(r, true);
+    rmSync(logPath(project), { force: true });
+    judged(project, { brief: 'Read the product docs.', report: 'Read.' });
+    const { out } = await fileResiduals(t, project, ['--brief'], { trail });
+    judged(project, { brief: out.brief, report: acceptAll(out.brief) });
+    writeFileSync(logPath(project), readFileSync(logPath(project), 'utf8').split('\n').filter(keep).join('\n'));
+    writeFileSync(file, acceptAll(out.brief));
+    await assert.rejects(fileResiduals(t, project, ['--issue', '9', '--judge', JUDGE, '--verdict-file', file], { trail }), pattern, name);
+    assert.equal(readLocalState(r.project, 7).substitutes, undefined, name);
+  }
+});
+
+test('a decision folder`s binary file is copied byte for byte from a real git tree, so the judge`s verdict over it is filed', async (t) => {
+  const r = repo(t, team());
+  r.record(received());
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0xff, 0xfe, 0xc3, 0x28]);
+  mkdirSync(path.join(r.dir, 'docs/adr'), { recursive: true });
+  writeFileSync(path.join(r.dir, 'docs/adr/flow.png'), png);
+  r.git('add', 'docs/adr/flow.png');
+  r.git('-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'docs');
+  // The test's base and head commits read as the one just made.
+  const commit = r.git('rev-parse', 'HEAD');
+  const git = gitDecisionReads(r.project, '');
+  const reads = { tree: () => git.tree(commit), mentions: () => git.mentions(commit), show: (rev, file) => git.show(commit, file) };
+  const { folder, filed } = await standIn(t, r, optIn(r, true), passedTrail(r), { reads });
+  assert.deepEqual(readFileSync(path.join(folder, 'docs/adr/flow.png')), png);
+  assert.equal(filed.out.status, 'recorded');
+});
+
+test('a brief that could never be filed is not issued, and the head keeps its one: a copy this disk cannot hold, or a log with a row it cannot read', async (t) => {
+  const r = repo(t, team());
+  r.record(received());
+  const project = optIn(r, true);
+  const trail = passedTrail(r);
+  // Two names of one file: as a disk that ignores case leaves one for names that differ in case alone.
+  const plain = gitReads();
+  const twice = { ...plain, tree: (rev) => [...plain.tree(rev), ...plain.tree(rev).filter((each) => each.path.startsWith('docs/adr/'))] };
+  await assert.rejects(fileResiduals(t, project, ['--brief'], { trail, reads: twice }), /for the judge holds other files than the base commit's/u);
+  await assert.rejects(fileResiduals(t, project, ['--brief'], { trail, reads: { ...plain, show: (rev, file) => Buffer.concat([plain.show(rev, file), Buffer.from('\n')]) } }), /for the judge is not the base commit's/u);
+  mkdirSync(path.dirname(logPath(project)), { recursive: true });
+  writeFileSync(logPath(project), '{"event":"stop"\n');
+  await assert.rejects(fileResiduals(t, project, ['--brief'], { trail }), /holds 1 row it cannot read/u);
+  assert.equal(readLocalState(r.project, 7).residualBriefs, undefined, 'nothing reserved');
+  rmSync(logPath(project));
+  assert.equal((await fileResiduals(t, project, ['--brief'], { trail })).out.status, 'brief');
 });
 
 test('an answer that is not the judge`s is recorded as its attempt, so no other judge`s report may follow, and the judge`s own still may', async (t) => {

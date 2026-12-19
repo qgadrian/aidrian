@@ -64,13 +64,18 @@ test('the dispatch log keeps a brief`s mark and the hash of its prompt, never it
   assert.equal(briefMark('Judge these.\n<!-- aidrian-brief: x -->'), null, 'only the first line marks a brief');
   const nested = dispatchRow({ agent_id: 'sub-1', agent_type: 'aidrian:harness-mechanic', tool_input: { prompt: brief }, tool_response: {} }, { env: {} });
   assert.deepEqual([nested.dispatcher, nested.main_thread], ['aidrian:harness-mechanic', false], 'a subagent\'s dispatch names it');
+  const longest = `residual-judge ${'o'.repeat(39)}/${'r'.repeat(100)}#${Number.MAX_SAFE_INTEGER} ${'a'.repeat(64)}`;
+  assert.equal(briefMark(`<!-- aidrian-brief: ${longest} -->\nJudge these.`), longest, 'the longest mark of a repository');
+  const resumed = (input, response) => dispatchRow({ tool_input: { prompt: brief, ...input }, tool_response: { agentId: 'a1', ...response } }, { env: {} }).resumed;
+  assert.deepEqual([resumed(), resumed({ resume: 'a1' }), resumed({}, { resumedAgentId: 'a1' })], [false, true, true]);
 });
 
 test('judgeEvidence: one fresh product-manager of this head`s brief, by the main thread of the session that issued it, after the brief`s row, its last stop ended', () => {
   const brief = '<!-- aidrian-brief: m -->\nbrief';
   const hash = 'a'.repeat(64);
   const issued = { event: 'judge_brief', session_id: SESSION, brief_mark: 'm', prompt_sha256: sha256(brief) };
-  const dispatch = { event: 'dispatch', session_id: SESSION, main_thread: true, agent_id: JUDGE, agent_type: 'aidrian:product-manager', prompt_sha256: sha256(brief), brief_mark: 'm' };
+  const dispatch = { event: 'dispatch', session_id: SESSION, main_thread: true, resumed: false, agent_id: JUDGE, agent_type: 'aidrian:product-manager', prompt_sha256: sha256(brief), brief_mark: 'm' };
+  const earlier = { ...dispatch, prompt_sha256: sha256('other'), brief_mark: null };
   const stop = { event: 'stop', session_id: SESSION, agent_id: JUDGE, sent_back: false, output_sha256: hash };
   const evidence = (rows, over = {}, skipped = 0) => judgeEvidence({ log: { rows, skipped }, mark: 'm', brief, judge: JUDGE, session: SESSION, ...over });
   assert.deepEqual(evidence([issued, stop, dispatch]), { hash });
@@ -94,12 +99,19 @@ test('judgeEvidence: one fresh product-manager of this head`s brief, by the main
     ['a row of an older plugin, which says nothing of the thread', [issued, stop, { ...dispatch, main_thread: undefined }], {}, /dispatched by a subagent/u],
     ['a judge dispatched again under another prompt', [issued, stop, dispatch, { ...dispatch, brief_mark: null }], {}, /dispatched more than once/u],
     ['a resumed judge', [issued, stop, stop, dispatch], {}, /resumed/u],
+    ['a dispatch that resumed an agent', [issued, stop, { ...dispatch, resumed: true }], {}, /not known to be a fresh agent/u],
+    ['a row of an older plugin, which says nothing of a resume', [issued, stop, { ...dispatch, resumed: undefined }], {}, /not known to be a fresh agent/u],
+    ['a judge that worked before the brief', [stop, earlier, issued, stop, dispatch], {}, /not known to be a fresh agent/u],
+    ['a judge whose earlier dispatch rotated out, its stop kept', [stop, issued, stop, dispatch], {}, /not known to be a fresh agent/u],
+    ['a judge an earlier deny row alone names', [{ event: 'hook_deny', agent_id: JUDGE }, issued, stop, dispatch], {}, /not known to be a fresh agent/u],
+    ['an earlier agent resumed by a message, which writes no dispatch', [stop, earlier, issued, stop], {}, /holds no dispatch of a judge/u],
     ['a stop in another session', [issued, { ...stop, session_id: 'sess-2' }, dispatch], {}, /stopped in another session/u],
     ['a last stop sent back', [issued, { ...stop, sent_back: true, output_sha256: null }, dispatch], {}, /did not end its work/u],
     ['a last stop with no report', [issued, { ...stop, output_sha256: null }, dispatch], {}, /did not end its work/u],
     ['no stop', [issued, dispatch], {}, /holds no stop of the judge/u],
   ]) assert.match(evidence(rows, over).problem ?? '', pattern, name);
   assert.match(evidence([issued, stop, dispatch], {}, 1).problem, /holds 1 row it cannot read/u);
+  assert.deepEqual(evidence([{ ...stop, agent_id: 'other' }, issued, stop, dispatch]), { hash }, 'another agent`s earlier work');
 });
 
 test('verdictOf: every residual accepted by its id and hash, for this head and record; a refusal named', () => {

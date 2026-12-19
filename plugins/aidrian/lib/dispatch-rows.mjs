@@ -34,12 +34,22 @@ const callerAgent = (input, env) => text(input.agent_type) ?? (text(input.agent_
 
 // A brief's mark, its first line when that line is `<!-- aidrian-brief: <mark> -->`, or null: a command that writes a
 // brief names it there, so the log can count a brief's dispatches without holding the brief (review/residual-filed.mjs).
-const BRIEF_MARK = /^<!-- aidrian-brief: ([\w .:/#@-]{1,200}) -->(?:\r?\n|$)/u;
+// The bound fits the longest one written, 237 characters: `residual-judge `, a 39-character owner, a 100-character
+// repository name, a 16-digit number, a 64-character head, and 3 separators.
+const BRIEF_MARK = /^<!-- aidrian-brief: ([\w .:/#@-]{1,300}) -->(?:\r?\n|$)/u;
 export const briefMark = (prompt) => (typeof prompt === 'string' ? BRIEF_MARK.exec(prompt)?.[1] ?? null : null);
+// The line that carries `mark`, for a brief's writer. It throws on a mark briefMark would not read back, since the log
+// could then prove no dispatch of that brief.
+export function briefLine(mark) {
+  const line = `<!-- aidrian-brief: ${mark} -->`;
+  if (briefMark(line) !== mark) throw new Error(`the dispatch log cannot keep the brief's mark ${JSON.stringify(mark)}, so no brief is written`);
+  return line;
+}
 const sha256 = (text) => createHash('sha256').update(text).digest('hex');
 
 // PostToolUse on the Agent tool. `dispatcher` is the agent that dispatched (callerAgent), and `main_thread` whether the
 // session's main thread did, by the payload's missing `agent_id` alone: a subagent may be of the main thread's type.
+// `resumed` is whether the call went on with an agent that ran before, by its `resume` or the host's `resumedAgentId`.
 // `prompt_sha256` is the hash of the prompt the call dispatched, never the prompt, and `brief_mark` its briefMark.
 export function dispatchRow(input, { env = process.env, now = Date.now() } = {}) {
   const toolInput = input.tool_input ?? {};
@@ -52,6 +62,7 @@ export function dispatchRow(input, { env = process.env, now = Date.now() } = {})
     dispatcher: callerAgent(input, env),
     main_thread: text(input.agent_id) === null,
     agent_id: text(response.agentId),
+    resumed: Boolean(toolInput.resume || response.resumedAgentId),
     agent_type: text(toolInput.subagent_type) ?? 'general-purpose',
     name: text(toolInput.name),
     description: text(toolInput.description, DESCRIPTION_CHARS),

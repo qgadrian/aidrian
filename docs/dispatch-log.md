@@ -31,12 +31,13 @@ A row holds names, counts, durations, costs, and file paths. It never holds a pr
 | `ts`, `session_id` | When, and in which session. |
 | `dispatcher` | The agent that dispatched: the subagent's type inside a subagent, `general-purpose` for a subagent whose call names no agent, else the session's `--agent`, else `main`. |
 | `main_thread` | `true` when the session's main thread dispatched, `false` for a subagent: whether the hook's payload named no agent id, never the agent's type, which a subagent may share with the session. A row written before the field has none. |
+| `resumed` | `true` when the call went on with an agent that ran before, by its `resume` or the `resumedAgentId` the host answered, else `false`. An agent resumed by a message has no `dispatch` row. A row written before the field has none. |
 | `agent_id`, `agent_type`, `name` | The dispatched agent, as the host names it. `agent_type` is `general-purpose` when none was given. |
 | `description` | The task label the dispatcher gave, cut to 80 characters. |
 | `background`, `status` | Whether it runs in the background, and the tool's status, such as `completed` or `async_launched`. |
 | `duration_ms`, `tool_uses` | Wall time and tool calls, as the host reports them. A background dispatch reports neither. |
 | `prompt_sha256` | The sha256 of the prompt the dispatch sent, never the prompt. `null` when the call gave none. A row written before the field has none. |
-| `brief_mark` | The mark on the prompt's first line, `<!-- aidrian-brief: <mark> -->`, as a brief the plugin generates carries one, else `null`. [The residual floor](config.md#the-residual-floor) proves its judge from this row: the one dispatch with the head's mark after the brief's [`judge_brief`](#judge_brief-when-a-residual-judges-brief-is-issued) row, whose `prompt_sha256` is the brief's and whose `main_thread` is `true`. A row written before the field has none. |
+| `brief_mark` | The mark on the prompt's first line, `<!-- aidrian-brief: <mark> -->`, as a brief the plugin generates carries one, else `null`. [The residual floor](config.md#the-residual-floor) proves its judge from this row: the one dispatch with the head's mark after the brief's [`judge_brief`](#judge_brief-when-a-residual-judges-brief-is-issued) row, whose `prompt_sha256` is the brief's, whose `main_thread` is `true`, and whose `resumed` is `false`. A row written before the field has none. |
 
 ### `stop`: when a subagent ends
 
@@ -158,7 +159,8 @@ The judge's reason stays in the review record, not the row.
 ### `judge_brief`: when a residual judge's brief is issued
 
 `aidrian pr file-residuals <PR> --brief` writes one once the brief is reserved in the review record, before it prints it. [The residual floor](config.md#the-residual-floor)
-counts only the rows after it, by their place in the log, so a log that no longer holds it proves no judge.
+counts only the rows after it, by their place in the log, so a log that no longer holds it proves no judge. A row before
+it that names the judge's agent id shows an agent that worked before the brief, whose verdict never stands.
 
 | Field | Meaning |
 | --- | --- |

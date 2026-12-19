@@ -32,10 +32,10 @@
 //     the policies' entries give again, with the copy the judge read still those records;
 //   - the judge (judgeEvidence): after the brief's row in the dispatch log, the log holds exactly one dispatch with this
 //     head's brief mark, a product-manager's, by the main thread of the session that issued the brief and records now,
-//     whose prompt hash is the brief's; that agent id is dispatched once, and its last stop ended its work, every stop
-//     before it sent back (never resumed), with `output_sha256` the hash of the verdict file's text (dispatch-rows.mjs
-//     reportHash): the verdict is the judge's own final report. It answers this head and record, and accepts every
-//     residual by its id and text hash (verdictOf);
+//     whose prompt hash is the brief's; that dispatch resumed no agent, and no row before the brief's names its agent id;
+//     that id is dispatched once, and its last stop ended its work, every stop before it sent back (never resumed), with
+//     `output_sha256` the hash of the verdict file's text (dispatch-rows.mjs reportHash): the verdict is the judge's own
+//     final report. It answers this head and record, and accepts every residual by its id and text hash (verdictOf);
 //   - the follow-up issue: of the pull request's repository, open, no pull request, filed at or after the outcome,
 //     naming the pull request and every residual's id (delegation.mjs followUp).
 // It then labels the pull request and the issue `aidrian-substitute`, posts a comment that names the stand-in, and
@@ -56,7 +56,7 @@ import path from 'node:path';
 import { loadConfig } from '../config.mjs';
 import { ADR_FOLDER, docMatches, parseDecisions } from '../decisions.mjs';
 import { appendEvent, readLog, stamp } from '../dispatch-log.mjs';
-import { reportHash } from '../dispatch-rows.mjs';
+import { briefLine, reportHash } from '../dispatch-rows.mjs';
 import { forgeFor } from '../forges/index.mjs';
 import { isObject } from '../fs.mjs';
 import { resolveFullAutonomy } from '../full-autonomy.mjs';
@@ -157,12 +157,13 @@ export function decisionEntries(policies, prefix = '') {
 
 // How this code reads the repository at a commit, through git in the project's folder `prefix`, every path from the
 // repository root: `tree(rev)`, each entry [{ path, oid, mode }]; `mentions(rev)`, the project's Markdown files that
-// mention a decision marker; and `show(rev, file)`, a file's text. Each throws when git cannot answer, as on a commit this
-// clone has not fetched, or when no time is left. `limit` gives each read its time (in-force.mjs boundedReads).
+// mention a decision marker; and `show(rev, file)`, a file's bytes, as a Buffer. Each throws when git cannot
+// answer, as on a commit this clone has not fetched, or when no time is left. `limit` gives each read its time
+// (in-force.mjs boundedReads).
 export function gitDecisionReads(project, prefix, limit = () => ({ timeout: READ_MS })) {
   const options = () => ({ ...limit(), maxBuffer: READ_BUFFER });
-  const read = (args, what) => {
-    const result = runGit(args, project.root, options());
+  const read = (args, what, encoding = 'utf8') => {
+    const result = runGit(args, project.root, { ...options(), encoding });
     if (result.status !== 0) throw new Error(`git cannot read ${what} here, or not in time: fetch it first`);
     return result.stdout;
   };
@@ -174,7 +175,7 @@ export function gitDecisionReads(project, prefix, limit = () => ({ timeout: READ
       if (files === null) throw new Error(`git cannot search commit ${short(rev)} for decision markers here, or not in time: fetch it first`);
       return files.map((file) => `${prefix}${file}`);
     },
-    show: (rev, file) => read(['show', `${rev}:${file}`], `${file} at commit ${short(rev)}`),
+    show: (rev, file) => read(['show', `${rev}:${file}`], `${file} at commit ${short(rev)}`, 'buffer'),
   };
 }
 
@@ -191,7 +192,7 @@ export function decisionsAt(reads, rev, entries) {
   const covered = (file) => entries.some((entry) => docMatches(entry, file));
   const link = tree.find((each) => !each.mode.startsWith('100') && covered(each.path));
   if (link) return { problem: `${JSON.stringify(link.path)} is a link or a submodule at commit ${short(rev)}, where the project keeps decision records or ADRs, so what it leads to cannot be told` };
-  const marked = new Set(reads.mentions(rev).filter((file) => holdsMarker(reads.show(rev, file))));
+  const marked = new Set(reads.mentions(rev).filter((file) => holdsMarker(reads.show(rev, file).toString('utf8'))));
   const docs = tree.filter((each) => marked.has(each.path) || covered(each.path)).map(({ path: file, oid }) => ({ path: file, oid })).sort(byPath);
   if (docs.length > BASE_FILES) return { problem: `commit ${short(rev)} holds ${docs.length} decision records, more than the ${BASE_FILES} a brief copies` };
   return { docs, digest: sha256(JSON.stringify({ entries, docs: docs.map((doc) => [doc.path, doc.oid]) })) };
@@ -220,7 +221,7 @@ const baseFolder = (state, pr, head) => path.join(state, 'tmp', `residual-${pr}-
 function briefText({ repo, pr, head, base, commit, decisions, entries, folder, residuals, record }) {
   const lower = String(head).toLowerCase();
   return [
-    `<!-- aidrian-brief: ${judgeMark(repo, pr, head)} -->`,
+    briefLine(judgeMark(repo, pr, head)),
     `You are the product-manager judge of full autonomy's residual stand-in for pull request ${repoName(repo) ?? repo}#${pr} at head ${lower}, base branch ${base} at commit ${commit}.`,
     'The review step accepted the residuals below on their reviewers\' own axes, each medium at its peak. Each merges unfixed, filed as a follow-up issue, only if you accept it: your verdict stands in for the Human\'s answer.',
     '',
@@ -253,15 +254,22 @@ function answeredProblem(state, head, given) {
   return given && answers.some((each) => each.judge !== given.judge || each.report !== given.report) ? `another judge's report is recorded for head ${short(head)}, and a head takes one judge only` : null;
 }
 
+// Why `log`, readLog's { rows, skipped, torn }, proves no judge whatever its rows say, or null.
+function logProblem(log) {
+  if (log?.torn) return TORN;
+  return log?.skipped ? `the dispatch log holds ${log.skipped} row${log.skipped === 1 ? '' : 's'} it cannot read, so the judge's dispatch cannot be confirmed` : null;
+}
+
 // What the dispatch log shows of the judge: { hash }, the hash of its final report as its last stop records it, or
 // { problem }. `log` is readLog's { rows, skipped, torn }, `mark` and `brief` this head's, `judge` the agent id, and
 // `session` the one session that issued the brief, dispatched the judge, and records its verdict. Only rows after the brief's own
 // `judge_brief` row count, by their place in the log, never by a time: rotation drops the oldest rows first, so while
-// that row is there, every row after it is, in a log read whole (`torn`).
+// that row is there, every row after it is, in a log read whole (`torn`). A row before it that names the judge's agent id
+// shows an agent that worked before the brief, and one resumed by a message has no dispatch row with the brief's mark.
 export function judgeEvidence({ log, mark, brief, judge, session }) {
   const rows = Array.isArray(log?.rows) ? log.rows : [];
-  if (log?.torn) return { problem: TORN };
-  if (log?.skipped) return { problem: `the dispatch log holds ${log.skipped} row${log.skipped === 1 ? '' : 's'} it cannot read, so the judge's dispatch cannot be confirmed` };
+  const unproven = logProblem(log);
+  if (unproven) return { problem: unproven };
   if (typeof session !== 'string' || session === '') return { problem: 'the host gives no session id, so the judge\'s dispatch cannot be confirmed' };
   const hash = sha256(brief);
   const issued = rows.findIndex((row) => row?.event === 'judge_brief' && row.brief_mark === mark && row.prompt_sha256 === hash);
@@ -277,6 +285,7 @@ export function judgeEvidence({ log, mark, brief, judge, session }) {
   if (typeof judge !== 'string' || row.agent_id !== judge) return { problem: 'the judge this head\'s brief was dispatched to is another agent than --judge names' };
   if (row.session_id !== session) return { problem: 'the judge was not dispatched by the session that issued its brief' };
   if (row.main_thread !== true) return { problem: 'the judge was dispatched by a subagent, not by the session\'s main thread' };
+  if (row.resumed !== false || rows.slice(0, issued).some((each) => each?.agent_id === judge)) return { problem: 'the judge is not known to be a fresh agent: its dispatch resumed one, or it worked before its brief was issued' };
   if (since.filter((each) => each?.event === 'dispatch' && each.agent_id === judge).length !== 1) return { problem: 'the judge was dispatched more than once' };
   const stops = since.filter((each) => each?.event === 'stop' && each.agent_id === judge);
   if (!stops.length) return { problem: 'the dispatch log holds no stop of the judge' };
@@ -449,7 +458,8 @@ const TORN = 'the dispatch log rotated while it was read, so rows may be missing
 function logOf({ project, config, limit }) {
   try {
     const log = readLog(project, config, limit);
-    return log.torn ? { problem: TORN } : { log };
+    const problem = logProblem(log);
+    return problem ? { problem } : { log };
   } catch {
     return { problem: 'the dispatch log cannot be read, so the judge\'s dispatch cannot be confirmed' };
   }
@@ -515,9 +525,9 @@ function copyProblem(folder, docs) {
     held = readdirSync(folder, { recursive: true, withFileTypes: true }).filter((each) => !each.isDirectory())
       .map((each) => path.relative(folder, path.join(each.parentPath, each.name)).split(path.sep).join('/')).sort();
   } catch {
-    return 'the copy of the base branch\'s decision records the judge read is gone';
+    return 'the copy of the base branch\'s decision records for the judge is gone';
   }
-  if (JSON.stringify(held) !== JSON.stringify(docs.map((doc) => doc.path))) return 'the copy of the base branch\'s decision records the judge read holds other files than the base commit\'s';
+  if (JSON.stringify(held) !== JSON.stringify(docs.map((doc) => doc.path))) return 'the copy of the base branch\'s decision records for the judge holds other files than the base commit\'s';
   const changed = docs.find((doc) => {
     try {
       const target = path.join(folder, doc.path);
@@ -526,7 +536,7 @@ function copyProblem(folder, docs) {
       return true;
     }
   });
-  return changed ? `the copy of ${changed.path} the judge read is not the base commit's` : null;
+  return changed ? `the copy of ${changed.path} for the judge is not the base commit's` : null;
 }
 
 // The verdict file's text: the judge's final report, as the session that dispatched it received it.
@@ -642,6 +652,10 @@ export async function runFileResiduals(args, project, config, deps = {}) {
     copyBase(folder, decisions.docs, reads, commit);
     const brief = briefText({ ...given, commit, decisions: decisions.digest, folder });
     const hash = sha256(brief);
+    // The copy as --issue checks it, before the head's one brief is spent on one that check would refuse, as where this
+    // disk keeps one file for two names that differ in case alone.
+    const uncopied = copyProblem(folder, decisions.docs);
+    if (uncopied) throw refuse(uncopied);
     // The reservation first, on the pull request too, then the log's row, then `printed`, then the brief: a run that stops
     // before `printed` showed no one a brief, so this session runs it again, under the reservation's own time, which a
     // post that landed though it failed here names too.

@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { prepare, verify } from '../scripts/opencode-move-proof.mjs';
+import { prepare, verify, verifyRefusal } from '../scripts/opencode-move-proof.mjs';
 import { sessionMove } from '../plugins/aidrian/lib/hosts/opencode-move.mjs';
 import { standardToolName } from '../plugins/aidrian/lib/hosts/opencode-names.mjs';
 import { findProject, stateDir } from '../plugins/aidrian/lib/project.mjs';
@@ -103,6 +103,15 @@ test('a private probe under a guarded checkout sees only its own destination as 
     { tool_call_id: 'call_2', content: JSON.stringify({ sessionID, directory: start }) },
     { tool_call_id: 'call_3', content: `${start}\n` }];
   verify(rows, results, project);
+  const blocked = [rows[0], rows[5]];
+  const replies = [{ tool_call_id: 'call_0', content: JSON.stringify({ error: {
+    message: 'Blocked: aidrian cannot identify this OpenCode tool to check its permissions.',
+  } }) }, { tool_call_id: 'call_1', content: `${start}\n` }];
+  verifyRefusal(blocked, replies, start);
+  assert.throws(() => verifyRefusal([rows[0], rows[1], rows[5]], replies, start));
+  assert.throws(() => verifyRefusal([rows[0], rows[2]], replies, start));
+  assert.throws(() => verifyRefusal(blocked, [replies[0], results[1]], start));
+  assert.throws(() => verifyRefusal(blocked, [results[0], replies[1]], start));
   for (const [index, change] of [[1, { namespace: 'opencode' }], [2, { root: 'ses_other' }], [2, { cwd: start }]]) {
     const changed = structuredClone(rows);
     Object.assign(changed[index], change);

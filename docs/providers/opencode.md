@@ -1034,8 +1034,9 @@ run before plugins loaded. After startup, its shell event still lacked a session
     and calling session, refuses unresolved or cross-session targets, and records the destination as a literal
     directory change. Replaying those records through `afterChanges` left the unguarded start alone and kept
     both possible folders for the return from main, as for a `cd` outside the repository. This proves translation
-    only. The bridge still refuses the outer `execute` before the inner call can reach a blocking hook, and the
-    move itself still reads as unknown. Moves through the API remain unverified.
+    only. With `--enforce`, the test bridge refused the same outer `execute` request. The model received the
+    refusal, the observer saw no inner move, and `pwd -P` in the same session returned the starting folder.
+    This verifies wrapper refusal only. The move itself still reads as unknown. Moves through the API remain unverified.
   - A command in a child session's shell gets no session identity from the shell hook, since the shell's
     `create.before` event carries no session id: the hook cannot name the root session or mark the command a
     subagent's, so the command reads the child as its own session ([Session ids](#session-ids)).

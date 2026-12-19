@@ -12,6 +12,7 @@ import { checkoutRoots } from '../plugins/aidrian/lib/git.mjs';
 import { check, checkTool } from '../plugins/aidrian/lib/rules/main-checkout.mjs';
 import { afterChanges } from '../plugins/aidrian/lib/rules/main-checkout/directory-change.mjs';
 import { checkParents } from './opencode-proof.mjs';
+import { mergeGuards } from './opencode-merge-probes.mjs';
 import { isolateProject, scriptedModel } from './opencode-mcp-proof.mjs';
 
 const code = 'return await tools.opencode.session.move({directory:"../target"})';
@@ -84,7 +85,23 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   else await run();
 }
 
+export function verifyRefusal(rows, results, start) {
+  assert.deepEqual(rows.map(row => row.tool), ['execute', 'shell']);
+  assert.match(rows[0].sessionID, /^ses_[a-zA-Z0-9]+$/u);
+  for (const row of rows) {
+    assert.equal(row.sessionID, rows[0].sessionID);
+    assert.equal(row.directory, start);
+    assert.equal(row.version, '2.6.4');
+  }
+  assert.deepEqual(rows[0].input, { code });
+  assert.deepEqual(rows[1].input, { command: 'pwd -P' });
+  assert.deepEqual(results.map(r => r.tool_call_id), ['call_0', 'call_1']);
+  assert.match(JSON.parse(results[0].content).error.message, /^Blocked: aidrian cannot identify/u);
+  assert.equal(results[1].content.trim(), start);
+}
+
 async function run() {
+  const enforce = process.argv.includes('--enforce');
   const base = realpathSync(tmpdir());
   checkParents(base);
   const dir = mkdtempSync(path.join(base, 'aidrian-move-'));
@@ -95,17 +112,21 @@ async function run() {
     { name: 'shell', arguments: JSON.stringify({ command: 'pwd -P' }) },
     { name: 'execute', arguments: JSON.stringify({ code: back }) },
     { name: 'shell', arguments: JSON.stringify({ command: 'pwd -P' }) },
-  ]);
+  ].slice(0, enforce ? 2 : 4));
   try {
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
     const project = prepare(dir);
+    const bridge = new URL('../plugins/aidrian/opencode/bridge.mjs', import.meta.url);
+    const routes = JSON.parse(readFileSync(new URL('routes.generated.json', bridge), 'utf8'));
+    writeFileSync(file('routes.json'), JSON.stringify(routes.filter(r => r.event === 'PreToolUse')));
     writeFileSync(file('package.json'), JSON.stringify({ name: 'move-proof', type: 'module', exports: { '.': './server.mjs' } }));
     writeFileSync(file('opencode.json'), JSON.stringify({ plugins: [dir], provider: { localprobe: {
       npm: '@ai-sdk/openai-compatible', options: { baseURL: `http://127.0.0.1:${server.address().port}/v1`, apiKey: 'dummy' },
       models: { probe: { name: 'probe', tool_call: true } } } } }));
     writeFileSync(file('server.mjs'), `
       import { appendFileSync } from 'node:fs';
+      import { setup as register } from ${JSON.stringify(bridge)};
       import { callOf } from ${JSON.stringify(new URL('../plugins/aidrian/opencode/call.mjs', import.meta.url))};
       import { sessionMove } from ${JSON.stringify(new URL('../plugins/aidrian/lib/hosts/opencode-move.mjs', import.meta.url))};
       export default { id: 'move-proof', async setup(ctx) {
@@ -119,11 +140,18 @@ async function run() {
             root, agent, base, cwd, translation: tool === 'opencode_session_move' ? sessionMove(event, session) : undefined };
           appendFileSync(${JSON.stringify(file('rows'))}, JSON.stringify(row) + '\\n');
         });
+        if (${enforce}) await register(ctx, { guards: ${JSON.stringify(mergeGuards)}, routes: ${JSON.stringify(file('routes.json'))} });
       } };
     `);
     await promisify(execFile)('opencode', ['run', '--standalone', '-m', 'localprobe/probe', 'Run the probe'],
       { cwd: project.start, env: project.env, timeout: 45000 });
-    verify(readFileSync(file('rows'), 'utf8').trim().split('\n').map(JSON.parse), results, project);
+    const rows = readFileSync(file('rows'), 'utf8').trim().split('\n').map(JSON.parse);
+    if (enforce) {
+      verifyRefusal(rows, results, project.start);
+      console.log('OpenCode 2.6.4: outer execute refused, no inner move observed, next shell stayed in the starting directory.');
+      return;
+    }
+    verify(rows, results, project);
     console.log('OpenCode 2.6.4: same session, unknown move, next shell in guarded main checkout.');
   } finally {
     server.close();

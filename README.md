@@ -1,26 +1,27 @@
 # aidrian harness
 
-###### what is this (disclaimer)
-
-* Claude Code and Codex plugin; on OpenCode, the start lines, the hooks after a tool call, and a root session's end, with no guard (for now)
-* A team of agents, skills, and safety hooks
-* Very opinionated, it might be extended or not
-* Very opinionated, deterministic behavior preferred ("less AI" for some things)
-* Vibe coded and maintained _holistically_
-
 ###### what is this (concept)
 
 * Think this harness of a mini-team
-* Goal is to automate as much as possible (see below, read docs)
-* Very "product development" focus
+* Think of yourself of the product manager of such team
+* Goal is to automate as much as possible (for details see below/read docs/ask your LLM)
+* Goal is to loop engineer projects and make them feed themselves
+* Goal is to work on your projects "product driven" rather than "coding driven"
+
+###### what is this (disclaimer)
+
+* Supports Claude Code, Codex and OpenCode (agents, hooks, skills, side effects...)
+* Very opinionated, it might be extended or not
+* Very opinionated, deterministic behavior preferred ("less AI" for things that do not need it)
+* Vibe coded and maintained _holistically_
 
 ###### what is this (how it works)
 
-* You (your project) defines a set of rules (read the docs)
-  * a config to define harness behaviour
-  * a small `.aidrian/` folder that indexes them
-* agents/skills read your docs to know how they should work
-* think of `task -> (development -> review -> fix)+ -> submit`
+* You (your project) defines a set of "rules" (read the docs)
+  * a config to define harness behaviour (review cycle, merge logic, automation level, etc...
+* Knowledge is indexed inside the `.aidrian/` folder
+* Agents/skills read your docs to know how they should work
+* Think of `task -> (development -> review -> fix)+ -> release`
 
 ## Concepts
 

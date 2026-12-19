@@ -1513,9 +1513,9 @@ test('the README`s OpenCode entry says the plugin runs the start lines, the afte
   assert.match(entry, /docs\/providers\/opencode\.md/u);
 });
 
-test('the OpenCode page`s Limits say aidrian pr auto-merge reads an OpenCode session as attended and gh pr merge runs unchecked', () => {
+test('the OpenCode page distinguishes CLI refusal from direct merge enforcement', () => {
   const limits = (sectionLines(PAGE, 'Limits') ?? []).join(' ').replace(/\s+/gu, ' ');
-  assert.match(limits, /`aidrian pr auto-merge` run there reads the session as one a Human attends/u);
+  assert.match(limits, /`aidrian pr auto-merge` refuses a detected OpenCode session/u);
   assert.match(limits, /`gh pr merge` runs unchecked/u);
   assert.doesNotMatch(PAGE, /write guard holds every write/iu);
 });

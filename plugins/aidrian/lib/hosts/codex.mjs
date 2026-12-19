@@ -346,6 +346,7 @@ export default {
   // the worktree's own folders up to the project root, which instructionFiles covers.
   mainCheckoutPaths: { folders: [], settings: [] },
   capabilities: {
+    mergeGuard: true,
     // Codex keeps its own transcript format, which lib/transcript.mjs does not read.
     transcripts: false,
     trackerGuard: {

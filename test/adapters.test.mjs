@@ -84,6 +84,13 @@ const ROUTES = new Map(await Promise.all([...HOSTS, fakeHost].map(async (host) =
 // Whether the hook script `name` runs on `host`: every hook does on a hooks-json host, and on a bridge host the ones a route names.
 const delivers = (host, name) => host.delivery === 'hooks-json' || (ROUTES.get(host.id) ?? []).some((route) => route.script === name);
 
+test('every host claiming merge guard support delivers both shell and GitHub guards', () => {
+  for (const host of HOSTS) {
+    if (host.capabilities.mergeGuard !== true) continue;
+    for (const script of ['hook-bash.mjs', 'hook-mcp-github.mjs']) assert.ok(delivers(host, script), `${host.id}: ${script}`);
+  }
+});
+
 // What a bridge host's routes lack: its event map, generated route list, or names leaf, or a route among them. A bridge
 // that routes no hook runs nothing on its host, so it is no delivery.
 function routeTableProblems(routes) {

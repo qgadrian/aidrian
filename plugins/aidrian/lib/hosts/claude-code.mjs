@@ -423,6 +423,7 @@ export default {
   // session works in a fresh clone, which loads none of them, so they refuse no start.
   mainCheckoutPaths: MAIN_CHECKOUT_PATHS,
   capabilities: {
+    mergeGuard: true,
     // The session a session went on as, when the host continued it under a new id (hosts/claude-code-continuation.mjs),
     // as { id, at }, or null: a project run whose driver it continued is stranded (lib/project-run-gate.mjs strandedDriver).
     continuedIn: ({ session, cwd, env, home }) => continuedIn({ session, cwd, env, home }),

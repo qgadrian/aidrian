@@ -143,7 +143,7 @@ import { hostOf, repoFlag } from './remotes.mjs';
 import { feedbackOwed } from './pr-product-feedback.mjs';
 import { prNumber, repoName } from './review-gate.mjs';
 import { bodyAccepted, flagged, heldForHuman, isFindingId, isSecured, LATE_ACCEPTED, stepAcceptedHeld } from './review/findings.mjs';
-import { detectHost, sessionIdentity } from './hosts/index.mjs';
+import { detectHost, sessionIdentity, UNKNOWN_HOST } from './hosts/index.mjs';
 import { driverSource, fromProject, fromProjectsProblems, githubSpelling, isPluginTarget, noForeignRecord, policyLinkProblem } from './review/from-projects.mjs';
 import { baseMovedProblem, botProblem, KNOWN_CHANGES, mergeQueueProblem, readHumanSignoffs, signoffVerdict, trustVerdict } from './review/merge-trust.mjs';
 import { closingContextOf, closingTextsProblems, forgeClosingProblems, markOnce } from './closing-words.mjs';
@@ -1085,6 +1085,11 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
   const unlisted = from ? [...fromProjectsProblems(policies, pr.base, from)] : [];
   const foreign = from ? unlisted[0] ?? policyLinkProblem(headTree(forge, pr), policies, pr.base, pr.repo) : stray;
   if (foreign) [effective, reason, why] = [false, 'team', foreign];
+  // A standalone CLI invocation has no host. A detected agent needs a delivery path for the merge guard
+  // before the gate can recommend a command. This is separate from permission to run that command.
+  if (effective && runHost !== UNKNOWN_HOST && runHost?.capabilities?.mergeGuard !== true) {
+    [effective, reason, why] = [false, 'host', `${runHost?.name ?? 'the session host'} does not deliver the merge guard`];
+  }
   // The pull request with every changed file, once the paths check has read the whole list: the review check sorts it.
   let listed = pr;
   // What the start hook loads, read once the list is whole: the paths check and the review check both refuse on it.

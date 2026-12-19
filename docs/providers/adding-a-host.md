@@ -86,6 +86,7 @@ replay the verdicts: the build can check the labels and inputs alone.
 | Field | What it says |
 | --- | --- |
 | `id`, `name`, `ai` | Its id in the registries, what attribution records, and what the names line calls the AI |
+| `capabilities.mergeGuard` | Set to `true` only when both shell and GitHub merge calls reach the shared merge guard before execution. Without it the auto-merge gate refuses a detected session. |
 | `attribution(input, transcript)`, `attributionHint` | Optional host identity fields (`provider`, `model`, `version`) from trusted metadata, and placeholders for a host that supplies the current model at each step |
 | `delivery` | Which delivery case above it is |
 | `detect({ env, input })` | Whether this process runs under it. It is false on an empty environment and a plain payload. Detection asks it after every adapter's `payloadMark`, in `HOSTS` order |

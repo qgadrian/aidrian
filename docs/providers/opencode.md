@@ -289,6 +289,17 @@ the review request was never sent. The hook also refuses a branch switch and per
 The probe checks the model's results, hook outcomes and final branch. It makes no GitHub request.
 These Bash probes do not verify children, Code Mode, scheduled shells or the installed guard routes.
 
+### Direct child guard probe
+
+`node scripts/opencode-github-proof.mjs --child` runs a standalone `build` session with a scripted loopback
+model. On 2026-12-19, OpenCode 2.6.4 dispatched one `general` child. The shared Bash and GitHub hooks each
+exited 2 for a merge with a pending review request. The child received both reasons. Both controls exited 0:
+only `pr view 7` reached the local `./gh` recorder and only a comment reached the local GitHub MCP recorder.
+An independent before-call observer checked the child's `parentID` against the dispatch session. All four
+[hook inputs](../../test/fixtures/hosts/opencode/) carried the root as `session_id` and the
+child as `agent_id`. The probe replaces both IDs and the checkout path before printing the inputs.
+Production guards remain off. Nested and resumed children, Code Mode and scheduled calls remain unverified.
+
 ### Independent shell probe
 
 Run `node --test test/opencode-shell-create-proof.test.mjs` to check both startup outcomes without starting OpenCode.

@@ -1981,7 +1981,7 @@ function logJudge(r, rows = [{ event: 'dispatch', ts: '2026-11-03T14:30:00.000Z'
 
 // auto-merge over fakeForge with the default branch's config `config` and a review trail whose bot card passes `card`.
 // A host whose hook confirms a judge's dispatch, as Claude Code's does.
-const CONFIRMS = { name: 'claude-code', capabilities: { judgeDispatch: true } };
+const CONFIRMS = { name: 'claude-code', capabilities: { mergeGuard: true, judgeDispatch: true } };
 // `closing`, when given, is { context, title?, body? }: the pull request's title and body on the forge, and the issue
 // and teams its project run holds it to. `mark`, when given, is the one read of the session's mark that both the run's
 // budget and the closing words come from, in place of `run`.
@@ -2077,7 +2077,7 @@ test('auto-merge refuses round_limit unless every part of the waiver holds: the 
     ['the bot passed another head', { card: OLD }, (r) => r.record(capped()), /has not passed head abcdef1/u],
     ['a high finding open', {}, (r) => r.record(capped(HEAD, {}, { items: [{ id: 'R1-1', severity: 'high', stage: 'local', reviewer: 'self', pass: 'self:0' }], counted: 1 })), /finding R1-1 is high, above medium/u],
     ['a violated invariant behind the cap', {}, (r) => r.record(capped(HEAD, {}, { flows: ['payments', 'search'] })), /flow payments has an invariant violated, unverified, or unsigned/u],
-    ['a host that does not confirm a judge', { runHost: { name: 'codex', capabilities: {} } }, (r) => r.record(capped()), /this host \(codex\) does not confirm a judge's dispatch/u],
+    ['a host that does not confirm a judge', { runHost: { name: 'codex', capabilities: { mergeGuard: true } } }, (r) => r.record(capped()), /this host \(codex\) does not confirm a judge's dispatch/u],
     ['a refuse after the waive', {}, (r) => r.record((state) => (capped()(state), state.waivers.push({ ...state.waivers[0], verdict: 'refuse', at: '2026-11-03T14:50:00.000Z' }))), /no judge's `waive` verdict stands for head abcdef1/u],
     ['a verdict naming no judge', {}, (r) => r.record(capped(HEAD, { judge_id: undefined, session: undefined })), /the verdict names no judge agent and session/u],
     ['a judge the dispatch log does not show', {}, (r) => r.record(capped(HEAD, { judge_id: 'judge-9' })), /the dispatch log holds no dispatch of the code-reviewer judge-9 by session sess-1/u],

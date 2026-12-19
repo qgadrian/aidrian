@@ -64,7 +64,7 @@ export const ROUTE = `run \`aidrian pr file-findings 7 --issue <issue> --head ${
 
 // The gate over the fixture's forge, with config `text` on both branches, `trail` as the review trail, and `files` the
 // changed paths; `unattended` whether no Human attends. The host confirms a judge's dispatch, as Claude Code's does.
-export const CONFIRMS = { name: 'claude-code', capabilities: { judgeDispatch: true } };
+export const CONFIRMS = { name: 'claude-code', capabilities: { mergeGuard: true, judgeDispatch: true } };
 export function attendedGate(t, project, { text, trail, files = ['src/app.js'], unattended = false, comment = null, over = {} }) {
   const out = [];
   t.mock.method(console, 'log', (line) => out.push(line));

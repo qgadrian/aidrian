@@ -2,10 +2,10 @@
 // read from the forge on the default branch and on a pull request's base, never from the working copy, as the unattended
 // waiver's `allow` is (review/waiver.mjs waiverGate); and this machine's `autonomy.full` in the main checkout's local
 // file (project.mjs localFullAutonomy), which, left unset, follows the team's `solo` (config-local.mjs machineSwitch).
-// With both on, a recorded check stands in for the Human at a floor that reads it. One floor reads it so far: the round
-// cap's, where review/round-cap-filed.mjs lets a review stopped at its round limit merge once its open findings, each
-// medium or lower and none a security finding, are filed as one follow-up issue. Later releases cover the other floors
-// (docs/config.md#full-autonomy). Deterministic: the verdict comes from config and git, no model.
+// With both on, a recorded check stands in for the Human at a floor that reads it: the round cap's
+// (review/round-cap-filed.mjs), residuals above low and security findings (review/residual-filed.mjs), and a decision
+// domain's pause (decisions-cli.mjs pastPause). Later releases cover the other floors (docs/config.md#full-autonomy).
+// Deterministic: the verdict comes from config and git, no model.
 
 import { machineSwitch } from './config-local.mjs';
 import { forgeFor } from './forges/index.mjs';
@@ -88,9 +88,9 @@ export function resolveFullAutonomy({ project, forge = null, repo = null, host =
 }
 
 // The line `aidrian project preflight` prints while full autonomy is on for `project` (resolveFullAutonomy, with the
-// same arguments), and none while it is off: what the switch says, and that no floor reads it yet.
+// same arguments), and none while it is off: what the switch says, and which floors read it.
 export function fullAutonomyLines(args) {
   const resolved = resolveFullAutonomy(args);
   if (!resolved.on) return [];
-  return [`note full-autonomy: full autonomy is on: ${resolved.why}; the round cap reads it, so open findings of medium severity or lower, none a security finding, filed as one follow-up issue with aidrian pr file-findings, need no answer of the Human; every other floor that waits on the Human still does`];
+  return [`note full-autonomy: full autonomy is on: ${resolved.why}; open findings at the round cap, accepted residuals, and security findings, each medium or lower, need no answer of the Human once filed as a follow-up issue with aidrian pr file-findings or aidrian pr file-residuals, and a decision domain's pause stops no decision; every other floor that waits on the Human still does`];
 }

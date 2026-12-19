@@ -340,7 +340,8 @@ function decisionsSignal(rows, sinceMs, { decisionMinSample, decisionOverridePer
   // The share as the view prints it: a whole number, or a tenth where rounding up would read as reaching the threshold.
   const percent = share === null ? null : !reached && Math.round(share) >= decisionOverridePercent ? Math.floor(share * 10) / 10 : Math.round(share);
   const sample = { n: reviewed.length, of: 'decisions the Human reviewed' };
-  const base = { sample, overridden: overridden.length, percent, made: latestRows(inWindow, 'decision_made', 'key').length, escalated: latestRows(inWindow, 'decision_escalated', 'key').length };
+  const made = latestRows(inWindow, 'decision_made', 'key');
+  const base = { sample, overridden: overridden.length, percent, made: made.length, past_pause: made.filter((row) => row.past_pause === true).length, escalated: latestRows(inWindow, 'decision_escalated', 'key').length };
   if (sample.n < decisionMinSample) return { status: NOT_ENOUGH, ...base };
   if (!reached) return { status: OK, ...base };
   const byClass = new Map();
@@ -507,7 +508,8 @@ export function formatHealth({ thresholds, problems, signals }, { file, since, s
       `(${thresholds.health.denyHotSpot} or more by one rule is a hot spot)`);
   }
   const overrides = decisions.status === NOT_ENOUGH ? '' : `${decisions.percent}% overridden, `;
-  lines.push(`${head('Decisions', decisions)} (${n(decisions.sample.n, thresholds.health.decisionMinSample)} reviewed); ${overrides}${decisions.made} made alone, ` +
+  const past = decisions.past_pause ? ` (${decisions.past_pause} past a domain's pause, under full autonomy)` : '';
+  lines.push(`${head('Decisions', decisions)} (${n(decisions.sample.n, thresholds.health.decisionMinSample)} reviewed); ${overrides}${decisions.made} made alone${past}, ` +
     `${decisions.escalated} escalated (${thresholds.health.decisionOverridePercent}% overridden or more is a problem)`);
   const trend = cost.change_percent === null ? '' : `; ${money(cost.newer.avg_usd)} a session in the newer half against ${money(cost.older.avg_usd)}, ` +
     `${cost.change_percent >= 0 ? 'up' : 'down'} ${Math.abs(cost.change_percent)}% (threshold ${thresholds.health.costRisePercent}%)`;

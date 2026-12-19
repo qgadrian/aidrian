@@ -801,9 +801,16 @@ Never start OpenCode below the temporary folder: what any program wrote there lo
   the shared skill files. Existing IDs win. Skills with extra frontmatter such as manual invocation rules stay out.
   On OpenCode 2.6.4, `node scripts/opencode-proof.mjs --knowledge` uses the isolated [live Bash probe](#live-bash-probe)
   setup to check all four descriptions and bodies and read the code style and ADR template references.
-  This verifies delivery only. Running the skills can write decision records or local lessons. Other skills remain unavailable. A start line that names
+  This verifies delivery only. Running the skills can write decision records or local lessons.
+  Other skills remain unavailable. A start line that names
   `lesson-triage`, `decision-review`, `persona-audit-triage`, or `session-handoff`, names a skill an OpenCode session
   has only when something else installed it.
+- On macOS with OpenCode 2.6.4, `node scripts/opencode-health-proof.mjs` verifies the read step of `harness-health`.
+  In a disposable project and home, the scripted loopback model loads the advertised skill, checks its command,
+  requests `aidrian report health --json` through OpenCode's shell and receives the real report in the next request.
+  It checks the temporary log path, 30-day window, nine repeats in ten synthetic dispatches and zero reviewed pull
+  requests from a fake `gh`. The macOS sandbox restricts outbound connections to loopback and local sockets.
+  This checks CLI execution and transport. No paid model chooses the skill, judges the findings or captures lessons.
 - A compaction request carries the start lines and, once `PreCompact` runs, the checklist as system parts: the
   checklist's part comes after the start lines, so a provider whose prompt cache keys on the request's prefix reads none
   of the conversation from it for that request.

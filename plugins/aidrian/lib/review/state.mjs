@@ -32,7 +32,7 @@ import { isObject } from '../fs.mjs';
 import { withGitFacts } from '../git.mjs';
 import { recordsFolder, remoteStateDirs, stateDir } from '../project.mjs';
 import { originRepo, repoName } from '../remotes.mjs';
-import { attestedHolds, isClosed, isFindingId, isMint, normalizeFindings, recordedFindings, recordFindings, takeHolds } from './findings.mjs';
+import { holdsMerge, isClosed, isFindingId, isMint, listOf, normalizeFindings, recordedFindings, recordFindings } from './findings.mjs';
 import { keepHuman, keepRecorded, keepStandIns, keepWork, sameReview } from './record-merge.mjs';
 import { escapeLines, fillWithheld, findingsTable, flagName, isPostId, isPrivate, JUDGE_RULING, plainChecker, postedCopy, untextedBlocking, WITHHELD } from './publish.mjs';
 import { summaryLines as quotaLines } from './quota.mjs';
@@ -1268,8 +1268,9 @@ export function publishState(state, io, status, post = {}) {
 // record's halved slices, and a result whose id is not live, or whose files differ from the live slice's, goes. Cross
 // passes, every other pass, and every pass of the current plan (`keep`, its pass ids, such as a plan command's own
 // partitions) stay; each round's open findings stay on its round entry. With no `slices` (the plan is not split),
-// nothing goes. The holds an attest kept in a result that goes move to the plan's cross pass of that reviewer, which has
-// the slices' stage and every file, so it can take their release (holds.mjs); while it has no result, the slice's stays.
+// nothing goes. A result to go that has holds an attest kept (findings.mjs recordResult) stays with those alone until
+// their release: with no `files` it counts for no slice, one whose id comes back included. It keeps its `at`, since it is
+// no newer recording: what another command records over that slice while the step runs replaces it (record-merge.mjs).
 export function prunePasses(state, slices, keep = new Set()) {
   if (!Array.isArray(slices)) return state;
   const live = new Map();
@@ -1278,9 +1279,9 @@ export function prunePasses(state, slices, keep = new Set()) {
     if (!reviewer || keep.has(id)) continue;
     if (!live.has(reviewer)) live.set(reviewer, new Map(splitPasses(reviewer, slices, { halved: state.halved ?? {} }).filter((pass) => pass.role === 'slice').map((pass) => [pass.id, JSON.stringify([...pass.files].sort())])));
     if (live.get(reviewer).get(id) === JSON.stringify(result.files ?? null)) continue;
-    const cross = keep.has(`cross:${reviewer}`) ? state.passes[`cross:${reviewer}`] : null;
-    if (cross) takeHolds(cross, result);
-    if (cross || !attestedHolds(result).length) delete state.passes[id];
+    const carried = listOf(result.carried).filter((finding) => isObject(finding) && finding.attested && holdsMerge(finding));
+    if (carried.length) state.passes[id] = { head: result.head, at: result.at, carried };
+    else delete state.passes[id];
   }
   return state;
 }

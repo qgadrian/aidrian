@@ -61,19 +61,17 @@ test('prunePasses: the live halves of a half stay, and they go once a fix repack
   assert.deepEqual(Object.keys(prunePasses(record(), [{ key: 'src/a', files: ['z1'] }]).passes), [], 'no result of the old packing can count again');
 });
 
-test('prunePasses: a hold an attest kept in a slice that goes moves once to the plan`s cross pass, and the slice stays until that pass has a result', () => {
+test('prunePasses: a slice that goes stays with the holds an attest kept in it alone, as recorded when it was, and goes once it has none', () => {
   const hold = { id: 'R1-1', mint: '00000001', title: 'Held', severity: 'medium', state: 'accepted', accepted_by: 'table', attested: 'h1' };
   const { attested: _attested, ...unmarked } = { ...hold, id: 'R1-2', mint: '00000002' };
   const [old, cross] = splitPasses('codex-local', [{ key: 'src/a', files: ['a'] }]).map((pass) => pass.id);
-  const pruned = (carried, crossResult, keep = [cross]) => {
-    const state = { ...emptyState(3, 'o/r'), passes: { [old]: { head: 'h1', files: ['a'], list: [unmarked], carried }, ...(crossResult ? { [cross]: { head: 'h1', files: null, ...crossResult } } : {}) } };
-    return prunePasses(state, [{ key: 'src', files: ['a'] }], new Set(keep)).passes;
-  };
-  assert.deepEqual(pruned([hold, unmarked], { list: [] }), { [cross]: { head: 'h1', files: null, list: [], carried: [hold] } }, 'the marked one alone moves');
-  assert.deepEqual(pruned([hold], { carried: [hold] })[cross].carried, [hold], 'once');
-  assert.deepEqual(pruned([hold], { ruled: [{ ...unmarked, ruled_id: 'R1-1' }] })[cross].carried, [hold], 'a repeat there, which a silent review ends, takes no hold`s place');
-  assert.deepEqual(pruned([unmarked], { list: [] }), { [cross]: { head: 'h1', files: null, list: [] } }, 'an unmarked one goes with its slice');
-  assert.deepEqual([pruned([hold]), pruned([unmarked]), pruned([hold], { list: [] }, [])].map((passes) => Object.keys(passes)), [[old], [], [old, cross]], 'with no cross pass of the plan to take it, its slice stays');
+  const crossed = { head: 'h1', files: null, list: [], carried: [hold] };
+  const prune = (passes) => prunePasses({ ...emptyState(3, 'o/r'), passes }, [{ key: 'src', files: ['a'] }], new Set([cross])).passes;
+  const pruned = (carried) => prune({ [old]: { head: 'h1', at: 't1', files: ['a'], findings: 1, open: 1, list: [unmarked], verdicts: [{}], carried }, [cross]: structuredClone(crossed) });
+  const kept = pruned([hold, unmarked, { ...hold, id: 'R1-3', severity: 'low' }]);
+  assert.deepEqual(kept, { [old]: { head: 'h1', at: 't1', carried: [hold] }, [cross]: crossed });
+  assert.deepEqual(prune(structuredClone(kept)), kept, 'the next step changes nothing');
+  assert.deepEqual([pruned([unmarked]), pruned([]), pruned(undefined)], [{ [cross]: crossed }, { [cross]: crossed }, { [cross]: crossed }]);
 });
 
 test('dedupe: one finding per mistake across passes, at its highest severity', () => {

@@ -1365,7 +1365,8 @@ A review step that runs the pass again and returns nothing of it ends the hold o
 ([Findings one by one](#findings-one-by-one)). Each such entry of the result it replaces stays once in the new one's
 `carried`, marked `attested` with the last head the pass reported it on, and a later step keeps a marked entry unless its
 own result lists that finding, returns it as a repeat, or holds it. A copy of it only offered to the reviewer ends nothing.
-When a push repacks or halves the slice that holds it, the entry moves, mark kept, to the split review's cross pass.
+A slice that a push repacks or halves keeps its marked entries, and nothing else, until their release; it is no pass of
+the head's plan, so a security finding it holds waits for the Human.
 The Human ends such a hold, or a **release**: an attest over a pass that holds the finding, whose findings file lists it as
 `fixed` with its `id`. It ends the hold in every pass, and the verdicts recorded for the head stay when it brings none.
 It is refused whole, with the reason and the next thing to do, and records nothing, unless:

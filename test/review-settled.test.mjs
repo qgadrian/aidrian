@@ -15,7 +15,7 @@ import { lateResiduals, recordPass, reviewStep } from '../plugins/aidrian/lib/re
 import { reviewProblem, stepProblems } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { capProblem } from '../plugins/aidrian/lib/review/waiver.mjs';
 import { bodyAccepts, contextFindings, heldWaiver as heldWaiverOf, MAX_RESIDUAL_CHARS, MAX_RESIDUALS, MAX_SETTLED, namedBy, offeredCarried, recordSettled, residualTexts, RULED_HEADING, ruledLines, settledBrief, settledEntries, splitRuled, withEndedWaivers } from '../plugins/aidrian/lib/review/settled.mjs';
-import { emptyState, readLocalState, summaryBody, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
+import { emptyState, prunePasses, readLocalState, summaryBody, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 import { blocks, execReading, freshId, recordFindings, repeatStands, stepAcceptedHeld } from '../plugins/aidrian/lib/review/findings.mjs';
 import { releaseHolds } from '../plugins/aidrian/lib/review/holds.mjs';
 import { fillWithheld, postedCopy } from '../plugins/aidrian/lib/review/publish.mjs';
@@ -1032,37 +1032,61 @@ for (const [label, options, heads] of [
   });
 }
 
-test('a hold an attest kept in a slice outlives the push that repacks the slice and a silent review, until its release over the pass the gate names', async (t) => {
-  const file = 'src/deep/x.js';
-  const r = repo(t, body([]), { maxReviewRounds: 7 }, { rule: { depth: 'split' }, review: { split: { sliceLines: 800, maxSlices: 8 } } });
-  r.add(file, '1\n2\n3\n');
-  const { run } = scripted(t, r);
-  const { held, gate, attest } = holder(r);
-  const passes = () => readLocalState(r.project, 7).passes;
-  // One step for the slices and one for the cross pass.
-  const review = async (answer) => {
-    assert.equal((await run(answer)).result.status, 'running');
-    assert.equal((await run(answer)).result.status, 'received');
-  };
-  const raised = { ...TABLED, file };
-  await review((input) => (input.role === 'slice' && input.files.includes(file) ? [{ ...raised, already_ruled: '' }] : []));
-  const [id] = held();
-  const raisedAt = r.head();
-  const [slice] = Object.entries(passes()).find(([, result]) => result.list.some((each) => each.id === id));
-  attest([], { pass: slice });
-  // A package root above the folder changes the key of the file's slice, and so its id.
-  r.add('src/package.json', '{}\n');
-  await review([]);
-  assert.equal(slice in passes(), false, 'the old slice left the record');
-  assert.deepEqual([held(), Object.values(passes()).flatMap((result) => result.carried ?? []).map((each) => [each.id, each.attested])], [[id], [[id, raisedAt]]], 'nobody released it: held once, with its mark');
-  const pass = /for `aidrian pr attest` over (\S+), the pass that holds it/u.exec(gate() ?? '')?.[1];
-  assert.ok(readLocalState(r.project, 7).planNote.current.includes(pass), `${pass} is a pass of the head's plan`);
-  attest([{ ...raised, id, state: 'fixed' }], { pass });
-  assert.deepEqual([held(), gate()], [[], null], 'its release ends the hold');
-  r.add(file, '1\n2\n');
-  await review([]);
-  assert.deepEqual(held(), [], 'and it does not come back');
-});
+// `during` runs once, while the slices of the step that repacks are reviewed.
+const CROSS = 'cross:codex-local';
+for (const [label, during] of [
+  ['with no other writer', null],
+  ['with an attest over the cross pass saved while the step that repacks runs', ({ attest }, head) => attest([], { pass: CROSS, head })],
+]) {
+  test(`a hold an attest kept in a slice outlives the push that repacks the slice, ${label}, until its release over the pass the gate names`, async (t) => {
+    const file = 'src/deep/x.js';
+    const r = repo(t, body([]), { maxReviewRounds: 7 }, { rule: { depth: 'split' }, review: { split: { sliceLines: 800, maxSlices: 8 } } });
+    r.add(file, '1\n2\n3\n');
+    const { run, inputs } = scripted(t, r);
+    const { held, gate, attest } = holder(r);
+    const passes = () => readLocalState(r.project, 7).passes;
+    // One step for the slices and one for the cross pass.
+    const review = async (answer) => {
+      assert.equal((await run(answer)).result.status, 'running');
+      const { result } = await run(answer);
+      assert.equal(result.status, 'received');
+      return result;
+    };
+    const raised = { ...TABLED, file };
+    await review((input) => (input.role === 'slice' && input.files.includes(file) ? [{ ...raised, already_ruled: '' }] : []));
+    const [id] = held();
+    const raisedAt = r.head();
+    const [slice] = Object.entries(passes()).find(([, result]) => result.list.some((each) => each.id === id));
+    const { at } = attest([], { pass: slice });
+    // A package root above the folder changes the key of the file's slice, and so its id.
+    r.add('src/package.json', '{}\n');
+    let todo = during;
+    const { residuals } = await review(() => {
+      todo?.({ attest }, raisedAt);
+      todo = null;
+      return [];
+    });
+    const { recording: _recording, ...kept } = passes()[slice] ?? {};
+    assert.deepEqual([held(), Object.keys(kept), kept.at, kept.carried?.map((each) => [each.id, each.attested])], [[id], ['head', 'at', 'carried'], at, [[id, raisedAt]]], 'nobody released it: the slice keeps it, with its mark, and nothing else');
+    assert.equal(residuals, undefined, 'and is judged as no pass of the plan');
+    if (during) {
+      // The slice's id comes back, with its file as the slice reviewed it.
+      r.git('rm', '-q', 'src/package.json');
+      r.git('commit', '-q', '-m', 'back');
+      const asked = inputs.length;
+      await review([]);
+      const again = inputs.slice(asked).filter((input) => input.role === 'slice' && input.files.includes(file));
+      assert.deepEqual([again.length, settledEntries(again[0]), passes()[slice].head, held()], [1, [], r.head(), [id]], 'the slice runs again, is offered nothing settled, and the hold stands');
+    }
+    assert.equal(/for `aidrian pr attest` over (\S+), the pass that holds it/u.exec(gate() ?? '')?.[1], slice);
+    attest([{ ...raised, id, state: 'fixed' }], { pass: slice });
+    assert.deepEqual([held(), gate()], [[], null], 'its release ends the hold');
+    if (during) return;
+    r.add(file, '1\n2\n');
+    await review([]);
+    assert.deepEqual([held(), slice in passes()], [[], false], 'it does not come back, and the slice leaves the record');
+  });
+}
 
 test('a release is refused while the review the head stands on reports the finding, after an empty attest and across clean base merges too', async (t) => {
   const r = repo(t, body([]), { maxReviewRounds: 7 });
@@ -1158,6 +1182,35 @@ test('a step that read the record before a release keeps it in every pass, with 
     assert.deepEqual([held(), read().passes['slice:a'][group].length], [['R1-1'], 1], `${label} holds`);
   }
   assert.equal(read().index['R1-1'].released, undefined, 'and the report voids the release');
+});
+
+test('a step that repacks the slice that holds a finding saves over no attest made while it ran, and the slice goes once released', (t) => {
+  const r = repo(t, body([]));
+  // A record of its own each, since a write takes in a release the file before it holds.
+  let pr = 20;
+  const attest = (pass) => () => recordPass(r.project, { pr, repo: 'o/r', pass, head: r.head(), reviewer: 'codex-local', findingsText: '[]' });
+  const SLICE = 'slice:codex-local:0123456789';
+  const repacked = (state) => prunePasses(state, [{ key: 'src', files: ['src/a.js'] }], new Set([CROSS]));
+  const during = (change, hold = { attested: OLD }, passes = [SLICE]) => {
+    const record = heldRecord(r, pr += 1, { hold, passes });
+    const step = record.read();
+    change(record);
+    writeLocalState(r.project, repacked(step), { repo: 'o/r' });
+    return [record.held(), SLICE in repacked(record.read()).passes];
+  };
+  assert.deepEqual(during(attest(CROSS)), [['R1-1'], true], 'an attest over the cross pass');
+  assert.deepEqual(during(attest(SLICE)), [['R1-1'], true], 'an attest over the slice');
+  assert.deepEqual(during(attest(SLICE), {}), [['R1-1'], true], 'the first attest over the slice, which the step drops as unmarked');
+  assert.deepEqual(during(({ release }) => release(SLICE)), [[], false], 'a release over the slice');
+  assert.deepEqual(during(({ release }) => release(CROSS), { attested: OLD }, [SLICE, CROSS]), [[], false], 'a release over another pass that holds it');
+  // Once repacked, the slice takes the release of any finding but a security one.
+  for (const [hold, refused] of [[{}, null], [{ security: true }, /it is a security finding, and slice:codex-local:0123456789 is no security pass of this head's plan: the merge waits for the Human/u]]) {
+    const { read, held, release } = heldRecord(r, pr += 1, { hold: { attested: OLD, ...hold }, passes: [SLICE] });
+    writeLocalState(r.project, repacked(read()), { repo: 'o/r' });
+    if (refused) assert.throws(() => release(SLICE), refused);
+    else release(SLICE);
+    assert.deepEqual([held(), SLICE in repacked(read()).passes], refused ? [['R1-1'], true] : [[], false]);
+  }
 });
 
 test('a release stays on this machine: a newer copy of the record that still holds the finding holds the merge', (t) => {

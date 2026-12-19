@@ -100,7 +100,10 @@ function closeRound(state, entry, { head, closing, log = () => {}, now = () => n
   const standing = (each) => isClosing(each) && each.status === 'granted';
   if (!standing(entry) && entriesOf(state, entry.source, entry.reviewer).some(standing)) return false;
   if (!closing()) {
-    if (standing(entry)) Object.assign(entry, { status: 'stopped', reasons: ['full autonomy is off, so the closing round did not open'], decided_at: now() });
+    if (standing(entry)) {
+      Object.assign(entry, { status: 'stopped', reasons: ['full autonomy is off, so the closing round did not open'], decided_at: now() });
+      log(rowOf(entry));
+    }
     return false;
   }
   if (standing(entry)) return true;

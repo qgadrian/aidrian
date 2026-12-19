@@ -12,10 +12,11 @@ import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
 import { readLog } from '../plugins/aidrian/lib/dispatch-log.mjs';
 import { DEFAULT_REVIEWER, runAwaitReview } from '../plugins/aidrian/lib/pr-await-review.mjs';
 import { projectAt } from '../plugins/aidrian/lib/project.mjs';
+import { extensionSummary, formatExtensions } from '../plugins/aidrian/lib/report-reviews.mjs';
 import { runSettle } from '../plugins/aidrian/lib/review-gate.mjs';
 import * as extension from '../plugins/aidrian/lib/review/extension.mjs';
 import { recordOverrule, recordPass } from '../plugins/aidrian/lib/review/run.mjs';
-import { emptyState, readLocalState, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
+import { emptyState, readLocalState, summaryBody, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 import { clean, extend, holdsAll, repo, summaryOf } from './review-run-fixture.mjs';
 
 const { atCap, grantedRounds, revalidate } = extension;
@@ -157,6 +158,23 @@ test('the closing round: one for the plan and one a review bot, counted beside t
     assert.equal(cap(state, C, { source: 'bot', reviewer }).status, 'granted', reviewer);
     assert.equal(cap(state, D, { source: 'bot', reviewer, round: 3, lastReviewed: () => C }).status, 'round_limit', reviewer);
   }
+});
+
+test('a closing round that did not open is logged as a stop, and a later bot check takes its unreviewed-head line away', () => {
+  const state = emptyState(7, 'o/r');
+  const rows = [];
+  const bot = (head, more) => cap(state, head, { source: 'bot', reviewer: 'one[bot]', log: (row) => rows.push({ ...row, event: 'review_extension', ts: AT, repo: 'o/r', pr: 7 }), ...more });
+  bot(C);
+  bot(C, { closing: () => false });
+  assert.deepEqual(rows.map((row) => [row.outcome, row.by]).slice(-2), [['granted', 'closing'], ['stopped', 'closing']]);
+  const counts = extensionSummary(rows);
+  assert.deepEqual([counts.granted, counts.stopped_by_closing], [0, 1]);
+  assert.match(formatExtensions(counts), /; 1 closing round not opened, 0 stopped by the judge/u);
+  const unseen = () => summaryBody(state, null, 'round_limit').match(/- fix head `([0-9a-f]{7})`/gu) ?? [];
+  assert.deepEqual(unseen(), ['- fix head `ccccccc`']);
+  // The Human raised the cap, and the bot reviewed the fix.
+  bot(C, { round: 3, lastReviewed: () => C, closing: () => false });
+  assert.deepEqual(unseen(), []);
 });
 
 test('with the switch off, the cap on a fix no round reviewed is the one it was', () => {

@@ -1602,7 +1602,7 @@ reviewed by no pass, so the Human sees it before merging. A stop made earlier st
 same of the new head. The ceiling reads no history: it compares the head with the last round's head alone, from the
 record's rounds or the bot's last review, and says the same. `"off"` reads nothing and does not say it. Once a later
 `aidrian pr review` round reviews that head, the line goes away; a bot round's line stays until the next check at the
-bot's cap.
+bot's cap, in the same round or a later one.
 
 <a id="the-closing-round"></a>**The closing round.** Only a review pass on the head closes a finding, so a fix pushed past the cap stays open until a round
 reviews it. Under [full autonomy](config.md#the-closing-round), where the cap would stop with `round_limit`, or ask the

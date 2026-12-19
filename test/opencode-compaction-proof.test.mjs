@@ -1,7 +1,19 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { verify, verifyHistory } from '../scripts/opencode-compaction-proof.mjs';
+import { idleSample, verify, verifyHistory } from '../scripts/opencode-compaction-proof.mjs';
+
+test('idle size includes cache reads and writes but excludes output and reasoning', () => {
+  const tokens = { input: 30, output: 100, reasoning: 7, cache: { read: 12, write: 4 } };
+  const message = { type: 'assistant', id: 'reply', finish: 'stop', tokens };
+  assert.equal(idleSample(undefined), null);
+  assert.deepEqual(idleSample(message), { id: 'reply', context: 46 });
+  for (const change of [{ type: 'compaction', status: 'completed' }, { type: 'synthetic' }, { id: '' },
+    { finish: undefined }, { finish: 'tool-calls' }, { tokens: undefined }, { tokens: { input: 42 } },
+    { tokens: { ...tokens, input: Number.MAX_SAFE_INTEGER } }, { tokens: { ...tokens, cache: { read: -1, write: 0 } } }]) {
+    assert.equal(idleSample({ ...message, ...change }), null);
+  }
+});
 
 const trace = [{ step: 'run', script: 'hook-compact.mjs', status: 0 }];
 const primary = { kind: 'primary', messages: [{ role: 'user', content: 'probe' }] };

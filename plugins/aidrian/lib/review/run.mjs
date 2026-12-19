@@ -224,11 +224,12 @@ function capCause(s, extra) {
 
 // The round cap: round_limit, unless the base branch's github.extraRounds lets the check at the cap run
 // (lib/review/extension.mjs), which may return extension_check or extension_ask instead. A round_limit and an
-// extension_check carry the cap's cause (capCause) to the outcome.
+// extension_check carry the cap's cause (capCause) to the outcome. Full autonomy's closing round, granted on a head no
+// round reviewed, runs the stages again with the cap one past the rounds so far: no round had opened on the head, so no
+// pass had run, and the round opens in this same step.
 function capReached(s, extra) {
-  const { state, head, policy, n, repo, info, planHistory, extensionLog, repoArg = '', opts } = s;
+  const { state, head, policy, closing, n, repo, info, planHistory, extensionLog, repoArg = '', opts } = s;
   noteFindings(s, extra);
-  const cause = capCause(s, extra);
   // The result prints every violated verdict that counts on this head. The round keeps the stopping stage's alone,
   // as every round before it does, so the check at the cap compares like with like.
   const flows = capFlows(s, extra.flows);
@@ -237,8 +238,8 @@ function capReached(s, extra) {
   // retired in the same write (extension.mjs retireChecks). The Human may still raise the cap.
   if (s.catchUp && !sameCommit(state.rounds.at(-1)?.head, head)) {
     retireChecks(state, { source: 'plan', head, log: extensionLog });
-    const { raise } = raiseAsk({ pr: n, repo, source: 'plan', round: state.rounds.length, granted: grantedRounds(state, 'plan', policy), withBot: Boolean(opts?.withBot) });
-    return finish(s, 'round_limit', { ...extra, carried_from: s.catchUp.from, carried_base: s.catchUp.base, ...(raise ? { raise } : {}), cap: cause }, flows);
+    const { raise } = raiseAsk({ pr: n, repo, source: 'plan', round: state.rounds.length, granted: grantedRounds(state, 'plan', policy, null, closing), withBot: Boolean(opts?.withBot) });
+    return finish(s, 'round_limit', { ...extra, carried_from: s.catchUp.from, carried_base: s.catchUp.base, ...(raise ? { raise } : {}), cap: capCause(s, extra) }, flows);
   }
   // The bot's cap may be what stopped the step: the question then raises past the bot's rounds, with the bot.
   const botRounds = Number.isInteger(extra?.bot?.codex_rounds) ? extra.bot.codex_rounds : null;
@@ -249,8 +250,14 @@ function capReached(s, extra) {
     history: planHistory,
     lastReviewed: () => state.rounds.at(-1)?.head ?? null,
     log: extensionLog,
+    closing,
   });
   const { status, ...carried } = decision;
+  if (status === 'granted') {
+    s.maxRounds = state.rounds.length + 1;
+    return runStages(s);
+  }
+  const cause = capCause(s, extra);
   // A check waiting for its judge keeps the cause too: a judge's `land` (`aidrian pr extend --verdict land`) stops the
   // check, and the cap then stands with this cause, as the next step would return it.
   return finish(s, status, { ...extra, ...carried, ...(CAPPED.has(status) ? { cap: cause } : {}) }, flows);

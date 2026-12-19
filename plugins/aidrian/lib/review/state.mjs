@@ -1141,10 +1141,10 @@ const EXTRA_HEADING = '**Extra rounds:**';
 const STOPS = new Set(['stopped', 'denied']);
 
 // Who decided a check, in words, where its `by` is not already one.
-const BY_WORDS = { mechanical: 'signals', catch_up: 'catch-up with the base branch', unattended: 'unattended rule' };
+const BY_WORDS = { mechanical: 'signals', catch_up: 'catch-up with the base branch', unattended: 'unattended rule', closing: 'closing-round rule' };
 
-// Every check at the round cap, and who decided it: the signals, the judge, the Human, the ceiling, or the unattended
-// rule (a red flag under github.extraRounds "auto" and the unattended waiver). A blank line,
+// Every check at the round cap, and who decided it: the signals, the judge, the Human, the ceiling, the unattended
+// rule (a red flag under github.extraRounds "auto" and the unattended waiver), or full autonomy's closing round. A blank line,
 // the heading, and one line per check; nothing when there is none. Its reasons and the Human's name show only where the
 // copy holds them.
 function extensionLines(copy) {
@@ -1160,8 +1160,11 @@ function extensionLines(copy) {
     const flags = entry.status !== 'judging' && entry.red_flags?.length ? ` (over red flags: ${[...new Set(entry.red_flags.map(flagName))].join(', ')})` : '';
     lines.push(`- ${round}${at}: ${entry.status}${who ? ` by ${who}` : ''}${reasons.length ? `: ${reasons.join('; ')}` : ''}${flags}`);
     // The cap stood on a fix no round reviewed: the Human sees it before merging. A plan round on that head since, after
-    // a later grant, reviewed it.
-    const reviewed = entry.source !== 'bot' && (copy.rounds ?? []).some((each) => sameCommit(each.head, entry.unreviewed?.head));
+    // a later grant, reviewed it. A bot's rounds are not in the record: a check at a later round of the same bot says it
+    // reviewed since, and names the head it left unreviewed, if any, itself.
+    const reviewed = entry.source === 'bot'
+      ? extensions.some((each) => each.source === 'bot' && (each.reviewer ?? null) === (entry.reviewer ?? null) && each.round > entry.round)
+      : (copy.rounds ?? []).some((each) => sameCommit(each.head, entry.unreviewed?.head));
     if (entry.unreviewed?.head && STOPS.has(entry.status) && !reviewed) {
       lines.push(`- fix head \`${String(entry.unreviewed.head).slice(0, 7)}\`, pushed after ${round} on \`${String(entry.unreviewed.from).slice(0, 7)}\`, is reviewed by no pass: the cap stopped the review before it`);
     }

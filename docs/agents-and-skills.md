@@ -2,7 +2,7 @@
 
 Every agent and skill the plugin ships, grouped, with what each does.
 To edit one of the plugin's own agents, see [agents.md](agent-sources.md).
-On [OpenCode](providers/opencode.md#limits), only the `knowledge` skill is available from the plugin so far.
+On [OpenCode](providers/opencode.md#limits), the plugin offers `knowledge`, `adr-writer`, `lesson`, and `harness-health`.
 
 ## Agents
 

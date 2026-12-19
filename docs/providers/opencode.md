@@ -829,10 +829,11 @@ or guarantee a stable history. No hook uses this adapter, and session context ca
 - The start lines go into `system` with the values a project and its machine hold: those of `config.json` and the names
   of `.aidrian.local.json` over them, doc paths, and the main checkout's branch name. The live probe verified the
   project names only. Local overrides, doc paths and branch names still need live checks.
-- The plugin registers `knowledge` through `skill.transform` when available and preserves an existing skill of that ID.
-  On OpenCode 2.6.4, `node scripts/opencode-proof.mjs --knowledge` loads the package in the same temporary
-  setup as the [live Bash probe](#live-bash-probe), checks the advertised description, loads the skill and reads
-  its code style reference from the path OpenCode lists. Other skills remain unavailable. A start line that names
+- Through `skill.transform`, the plugin offers `knowledge`, `adr-writer`, `lesson`, and `harness-health` from
+  the shared skill files. Existing IDs win. Skills with extra frontmatter such as manual invocation rules stay out.
+  On OpenCode 2.6.4, `node scripts/opencode-proof.mjs --knowledge` uses the isolated [live Bash probe](#live-bash-probe)
+  setup to check all four descriptions and bodies and read the code style and ADR template references.
+  This verifies delivery only. Running the skills can write decision records or local lessons. Other skills remain unavailable. A start line that names
   `lesson-triage`, `decision-review`, `persona-audit-triage`, or `session-handoff`, names a skill an OpenCode session
   has only when something else installed it.
 - A compaction request carries the start lines and, once `PreCompact` runs, the checklist as system parts: the

@@ -24,8 +24,10 @@ test('every source has a current OpenCode V2 subagent with its prompt and tool r
     if (meta.deny?.includes('commands')) actions.push('shell');
     if (meta.deny?.includes('delegation')) actions.push('subagent');
     if (meta.access === 'read-only') actions.push('edit');
-    const expected = { description: meta.description, mode: 'subagent' };
-    if (actions.length) expected.permissions = actions.map((action) => ({ action, resource: '*', effect: 'deny' }));
+    const settings = agentSettings('opencode', agent, providers.opencode);
+    const expected = { description: meta.description, mode: 'subagent', ...settings };
+    if (actions.length) expected.permissions = [...(settings.permissions ?? []),
+      ...actions.map((action) => ({ action, resource: '*', effect: 'deny' }))];
     assert.deepEqual(fields, expected, meta.name);
     assert.ok(text.endsWith([body, addons.opencode].filter(Boolean).join('\n\n') + '\n'));
     for (const skill of meta.skills ?? []) assert.ok(text.includes(`\`${skill}\``));

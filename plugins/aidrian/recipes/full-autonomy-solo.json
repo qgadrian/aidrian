@@ -12,7 +12,7 @@
   "review": {
     "unattendedSignoff": { "allow": true },
     "visual": { "platform": "web", "targets": [{ "files": ["src/app/**"], "routes": ["/"] }], "viewports": [390, 1024, 1440] },
-    "productFeedback": { "auto": true }
+    "productFeedback": { "auto": true, "decidedBy": "product-manager" }
   },
   "decisions": {
     "mode": "decide-reversible",

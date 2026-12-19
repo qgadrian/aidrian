@@ -808,6 +808,13 @@ ended with a completed compaction and supplied no primary sample. The probe chec
 `maxTokens`. A suffix cannot establish the number of compactions needed to reset the reminder, the initial
 context for cost comparisons, or session totals. Cache writes have synthetic coverage only.
 
+The same probe resumes the session three more times. Across five primary calls and two requested compactions,
+the latest completed compaction ID in `session.context` was absent initially, then stayed the same through
+two standalone restarts after each compaction. The second compaction supplied a different ID. Both matched
+the raw history pages before the reader dropped boundary IDs. This gives a session-local marker for detecting
+a change between observations. It gives no count of intervening compactions. Automatic compaction, failed
+compaction and the meaning of an unexpectedly missing ID remain unverified.
+
 Each page starts a private server, so the caller must own a stopped host with a stable store. The reader
 allows ten seconds total, 20 pages and 8 MiB of JSON. A failed page discards the entire projection.
 The endpoint excludes inbox items. A live plugin has no verified way to bind this source to its own host

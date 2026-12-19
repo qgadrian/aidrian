@@ -1,7 +1,22 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { idleSample, verify, verifyHistory } from '../scripts/opencode-compaction-proof.mjs';
+import { idleSample, verify, verifyBoundaries, verifyHistory } from '../scripts/opencode-compaction-proof.mjs';
+
+test('completed boundary IDs persist across turns and change only at the next completed compaction', () => {
+  const history = ['a', 'first', 'b', 'c', 'second', 'd', 'e'].map(id =>
+    id.length === 1 ? { type: 'assistant', id } : { type: 'compaction', id, status: 'completed' });
+  const epochs = [null, 'first', 'first', 'first', 'second', 'second', 'second'];
+  const idle = history.map((row, i) => ({ ...row, sessionID: 'ses_probe', version: '2.6.4', boundary: epochs[i] }));
+  verifyBoundaries(idle, 'ses_probe', history);
+  for (const [i, change] of [[0, { boundary: 'first' }], [2, { boundary: null }], [3, { sessionID: 'other' }],
+    [4, { status: 'running' }], [5, { boundary: 'first' }], [6, { id: 'd' }]]) {
+    assert.throws(() => verifyBoundaries(idle.with(i, { ...idle[i], ...change }), 'ses_probe', history));
+  }
+  for (const change of [{ id: 'first' }, { id: 'unrelated' }, { status: 'failed' }]) {
+    assert.throws(() => verifyBoundaries(idle, 'ses_probe', history.with(4, { ...history[4], ...change })));
+  }
+});
 
 test('idle size includes cache reads and writes but excludes output and reasoning', () => {
   const tokens = { input: 30, output: 100, reasoning: 7, cache: { read: 12, write: 4 } };

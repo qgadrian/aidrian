@@ -48,6 +48,32 @@ test('live direct MCP fixtures reproduce both tracker decisions without using an
   assert.equal(existsSync(outside), false);
 });
 
+test('both direct tracker calls must carry the observed dispatch root and its general child', () => {
+  const dir = '/probe';
+  const root = 'ses_root';
+  const child = 'ses_child';
+  const calls = ['refusal', 'control'].map(verdict => {
+    const file = new URL(`./fixtures/hosts/opencode/tracker-${verdict}.json`, import.meta.url);
+    return { ...JSON.parse(readFileSync(file, 'utf8')).pre, cwd: dir, session_id: root, agent_id: child };
+  });
+  const sessions = [
+    { sessionID: root, id: root, tool: 'subagent', agent: 'build' },
+    ...calls.map(() => ({ sessionID: child, id: child, parentID: root, tool: 'linear_save_issue', agent: 'general' })),
+  ];
+  verifyCalls(calls, dir, sessions);
+  assert.throws(() => verifyCalls(calls, dir));
+  assert.throws(() => verifyCalls(calls, dir, sessions.slice(1)));
+  assert.throws(() => verifyCalls(calls, dir, sessions.with(0, { ...sessions[0], parentID: 'ses_other' })));
+  for (const [i, call] of calls.entries()) {
+    for (const change of [{ session_id: child }, { agent_id: undefined }, { agent_id: root }, { agent_id: 'ses_other' }]) {
+      assert.throws(() => verifyCalls(calls.with(i, { ...call, ...change }), dir, sessions));
+    }
+    for (const change of [{ parentID: 'ses_other' }, { id: root }, { agent: 'build' }]) {
+      assert.throws(() => verifyCalls(calls, dir, sessions.with(i + 1, { ...sessions[i + 1], ...change })));
+    }
+  }
+});
+
 test('direct MCP proof requires native identity, a policy refusal at the model and only the allowed dispatch', () => {
   const script = 'hook-tracker-pre.mjs';
   const message = 'aidrian: this tracker write is refused because workspace is "wrong", and tracker.workspace.expect is "probe".';

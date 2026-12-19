@@ -63,7 +63,8 @@ export function pointerProblem({ main, texts }, base = main) {
 // solo when the caller read it already: the default branch's local ref commits it and git tracks no local file.
 export function resolveFullAutonomy({ project, forge = null, repo = null, host = null, base = null, prefix, policies = null, localSolo = null }) {
   const local = project.localFullAutonomy;
-  const notIn = { on: false, reason: 'local', why: `this machine has not opted in (autonomy.full in ${project.paths.local})` };
+  const file = project.switchFile ?? project.paths.local;
+  const notIn = { on: false, reason: 'local', why: `this machine has not opted in (autonomy.full in ${file})` };
   if (local !== 'on' && local !== 'unset') return notIn;
   let read = policies;
   try {
@@ -83,7 +84,7 @@ export function resolveFullAutonomy({ project, forge = null, repo = null, host =
   if (refusing.length) return { on: false, reason: 'team', why: `the team does not allow it (autonomy.full.allow on ${refusing.join(' and ')})` };
   const machine = machineSwitch(local, () => soloOn(read) && (localSolo ?? localRefSolo(project)), project, localSolo ?? undefined);
   if (machine !== 'on') return notIn;
-  const how = local === 'on' ? `this machine's autonomy.full is on in ${project.paths.local}` : 'this machine leaves autonomy.full unset, and the team runs the project solo';
+  const how = local === 'on' ? `this machine's autonomy.full is on in ${file}` : 'this machine leaves autonomy.full unset, and the team runs the project solo';
   const where = branch === read.main ? read.main : `${read.main} and ${branch}`;
   return { on: true, reason: null, why: `the team allows it (autonomy.full.allow on ${where}), and ${how}` };
 }

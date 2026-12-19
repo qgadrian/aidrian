@@ -815,6 +815,9 @@ usable folder, or names one with no `config.json`: this opt-in never falls back 
 even under `includePolicyFiles`: the Human merges it.
 The machine switch reads off when git tracks the local file or the file has any error, even with `enabled: true`,
 read from a task worktree too, as the main checkout's file. A local `"enabled": false` always wins over `solo`.
+A project run's confined issue session, which its sandbox denies the main checkout, reads the switch its start row
+recorded, lowered by the run's `machine.json`, as it reads [the unattended waiver's](#unattended-waiver): a machine that
+turns full autonomy off stops it there from the driver's next wait read on ([Project run](#project-run)).
 A subagent, and a session the background route started, may not write it ([the config guard](hooks.md#agent-gates)).
 `aidrian check` warns when the machine switch is on and the team's is not.
 While both are on, `aidrian project preflight` prints one `note full-autonomy:` line that says so,
@@ -3038,15 +3041,15 @@ state folder the project does not name, reads every switch off. A confined sessi
 checkout, so its own commands, such as `aidrian pr auto-merge`, `stop-action`, `aidrian pr waive`, and the review
 step, cannot read that link: for them each machine switch the session reads is the one the start row records under
 `machine`, as the driver reads it in the main checkout: `autoMerge` ([`github.autoMerge`](#auto-merge)),
-`unattendedWaiver` ([`github.unattendedWaiver`](#unattended-waiver)), `unattendedSignoff`, and `reviewApprovals`.
+`unattendedWaiver` ([`github.unattendedWaiver`](#unattended-waiver)), `unattendedSignoff`, `reviewApprovals`, and
+`fullAutonomy` ([`autonomy.full`](#full-autonomy)).
 Each is `on`, `off`, or `unset`, and `unset` only for a local file git does not track, which then follows a team
 default of `"on"` or the team's [`solo`](#solo), read from the base branch as anywhere; a tracked file records `off`.
 `handoff.background` is not recorded and reads off there, since a confined issue session starts no continuation
-([handoff](handoff.md#the-background-route)). Nor is [`autonomy.full`](#full-autonomy): only the driver's
-`aidrian project preflight`, in the main checkout, reads it. A start row from an older plugin, which records only
-`autoMerge`, and any other value, read the missing switch off.
+([handoff](handoff.md#the-background-route)). A start row or a machine file from an older plugin, which lacks a switch,
+such as `fullAutonomy`, reads it off, and so does any other value.
 Each switch is then lowered by the run's machine file, `<state>/runs/<run>/machine.json`: the driver writes the same
-four switches there as the main checkout's `.aidrian.local.json` holds them, read afresh for every write, when the start
+switches there as the main checkout's `.aidrian.local.json` holds them, read afresh for every write, when the start
 launches the session and again on each read of `aidrian project wait`, owner-only, through a temporary file and a rename.
 The session reads a switch `on` only when the start row and the file both say `on`, `unset` when neither says less, and
 `off` otherwise, so a switch the machine turns off after the start, even in the middle of one wait, reads off there from

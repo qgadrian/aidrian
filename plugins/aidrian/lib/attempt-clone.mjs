@@ -146,9 +146,9 @@ function linkOf(at) {
 
 // The machine switches a start row records for the issue's session, as the main checkout reads them: what its own
 // commands and review step read there. `handoff.background` is none of them, since a confined session starts no
-// continuation (handoff.md), so it reads off in the clone. Nor is `autonomy.full`: only the driver's preflight, in the
-// main checkout, reads it (full-autonomy.mjs).
-export const RECORDED_SWITCHES = Object.freeze(['autoMerge', 'unattendedWaiver', 'unattendedSignoff', 'reviewApprovals']);
+// continuation (handoff.md), so it reads off in the clone. `autonomy.full` is one: the session's own commands ask it
+// (full-autonomy.mjs) at a decision domain's pause, and at the merge gate and the filings that stand in for the Human.
+export const RECORDED_SWITCHES = Object.freeze(['autoMerge', 'unattendedWaiver', 'unattendedSignoff', 'reviewApprovals', 'fullAutonomy']);
 const SWITCH_VALUES = Object.freeze(['on', 'off', 'unset']);
 // Each switch value by how much it lets through: "unset" may follow a team default or `solo`, "on" always holds.
 const SWITCH_RANK = Object.freeze({ off: 0, unset: 1, on: 2 });
@@ -232,7 +232,7 @@ function lowerSwitch(key, recorded, live) {
 }
 
 // The machine facts the start row of the attempt `at` recorded, { autoMerge, unattendedWaiver, unattendedSignoff,
-// reviewApprovals, feedbackAuto? }, for the anchored session, when the sandbox denies it the main checkout
+// reviewApprovals, fullAutonomy, feedbackAuto? }, for the anchored session, when the sandbox denies it the main checkout
 // (confinedStart), or null when the row records no valid `autoMerge`. Each switch is "on", "off", or "unset" for a local
 // file that sets none and that git tracks not, which may follow a team default of "on" or `solo`, lowered by the
 // driver's file of the main checkout's switches now (liveMachine), so one the machine turned off after the start reads

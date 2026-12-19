@@ -11,8 +11,8 @@ Three hooks append the dispatch, stop, and session rows on Claude Code, the last
 (see [`session`](#session-when-a-session-ends)); on OpenCode the bridge's dispatch hook appends a dispatch row too,
 with a null `agent_id` ([its limits](providers/opencode.md#limits)), and no hook there appends a stop or session row.
 The plugin's blocking hooks append a `hook_deny` row,
-the review commands append a `review_extension` row, `aidrian pr file-residuals --brief` a `judge_brief` row, and
-`aidrian decisions` appends the decision rows,
+the review commands append a `review_extension` row, `aidrian pr file-residuals --brief` a `judge_brief` row, or the hook before
+an Agent tool call does in a project run's issue session, and `aidrian decisions` appends the decision rows,
 only inside a project folder, and only while config.json `telemetry.enabled` is on:
 [config.md](config.md#telemetry) has the switches.
 
@@ -162,9 +162,24 @@ The judge's reason stays in the review record, not the row.
 counts only the rows after it, by their place in the log, so a log that no longer holds it proves no judge. A row before
 it that names the judge's agent id shows an agent that worked before the brief, whose verdict never stands.
 
+In a [project run](config.md#project-run)'s confined issue session the sandbox never lets the command write this log, so
+the command prints the brief with no row. The hook before the Agent tool call, which Claude Code runs outside the
+sandbox, writes the row when the session dispatches the judge (`lib/review/judge-row.mjs`). It writes it before the call, since a
+foreground judge's `stop` row comes ahead of its `dispatch` row. It writes one row, only when all of these hold:
+
+- the session's unattended mark names an issue of a project run, and its main thread dispatches;
+- the prompt's first line is the mark of a residual or security judge, for one pull request and full head;
+- the review record on this machine holds that head's brief of that kind, reserved and printed by this same session, with
+  the prompt's own sha256;
+- the log, with no row it cannot read, holds no `judge_brief` and no `dispatch` row with that mark, and dropped no row
+  in a rotation since the reservation.
+
+Otherwise it writes none, the dispatch goes on, and the log proves no judge, so the Human decides. Verified by `node --test`
+on fixtures, not in a live run.
+
 | Field | Meaning |
 | --- | --- |
-| `ts`, `session_id` | When, and the session that issued the brief, which must also dispatch the judge and record its verdict. |
+| `ts`, `session_id` | When the row was written, and the session that issued the brief, which must also dispatch the judge and record its verdict. |
 | `brief_mark` | The brief's mark, as on the judge's `dispatch` row: `residual-judge` or, for [the security floor](config.md#the-security-floor), `security-judge`, then the repository, the pull request, and the head. |
 | `prompt_sha256` | The sha256 of the brief, never the brief. |
 

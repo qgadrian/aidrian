@@ -10,7 +10,9 @@
 // where the record has one: no reservation there, no brief. It then appends a `judge_brief` row to the dispatch log, marks
 // the entry `printed`, and prints the brief. A head takes one brief, ever: a second is refused, whatever the dispatch log
 // still holds and whichever machine asks. An entry with no `printed` is a reservation whose brief nobody saw, as after a
-// post that failed, so the session that made it, and no other, may run `--brief` again (briefTaken).
+// post that failed, so the session that made it, and no other, may run `--brief` again (briefTaken). The sandbox of a
+// project run's issue session never lets it write that log, so there the hook before the judge's dispatch, which runs
+// outside the sandbox, writes the row in the command's place (judge-row.mjs).
 // `aidrian pr file-residuals <PR> --issue <REF> --judge <AGENT_ID> --verdict-file <PATH> [--head <SHA>] [--repo <OWNER/NAME>]`
 // is its one writer. Both are refused to subagents (rules/findings-filed.mjs). It records the judge's answer in
 // `residualVerdicts`, { head, judge, report, refused?, session, at }, before it acts on it, so a refusal is final for the
@@ -69,6 +71,7 @@ import { createHash } from 'node:crypto';
 import { lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
+import { confinedRun } from '../attempt-clone.mjs';
 import { loadConfig } from '../config.mjs';
 import { ADR_FOLDER, docMatches, parseDecisions } from '../decisions.mjs';
 import { appendEvent, readLog, stamp } from '../dispatch-log.mjs';
@@ -84,6 +87,7 @@ import { acceptanceProblem, branchPolicies, trailPolicies, wholeTrail } from '..
 import { stateDir, trailPaths } from '../project.mjs';
 import { givenRepo, hostOf, mergeHint, repoFlag } from '../remotes.mjs';
 import { prNumber, repoName } from '../review-gate.mjs';
+import { readUnattendedMark } from '../unattended-mark.mjs';
 import { cappedOn, followUp, issueRef, readCurrent } from './delegation.mjs';
 import { bodyAccepted, flagged, heldForHuman, isFindingId, LATE_ACCEPTED, noHigher, securedKey, severityOf, stepAcceptedHeld } from './findings.mjs';
 import { boundedReads } from './in-force.mjs';
@@ -272,7 +276,7 @@ function decisionsFor({ reads, forge, trail, repo, host, pr, entries, commit, he
 }
 
 // The brief's first line: the dispatch log keeps it as the row's `brief_mark` (dispatch-rows.mjs briefMark).
-const judgeMark = (kind, repo, pr, head) => `${kind.name}-judge ${String(repo).toLowerCase()}#${pr} ${String(head).toLowerCase()}`;
+export const judgeMark = (kind, repo, pr, head) => `${kind.name}-judge ${String(repo).toLowerCase()}#${pr} ${String(head).toLowerCase()}`;
 // The folder the base branch's decision records are copied to for the judge, in the state folder's `tmp/`.
 const baseFolder = (kind, state, pr, head) => path.join(state, 'tmp', `${kind.name}-${pr}-${short(head).toLowerCase()}-base`);
 
@@ -811,7 +815,8 @@ export async function runFileResiduals(args, project, config, deps = {}) {
       const problem = reservationProblem({ entry, kind, built: summaryComment(comments)?.body ?? null, pr, read: () => forge.conversationComments(repo, pr), publish: await publisher(`${kind.name} judge's brief issued`) });
       if (problem) throw refuse(`the head's one brief could not be reserved in the pull request's review record (${problem}), so no brief was printed: this session may run --brief again`);
     }
-    appendEvent(project, config, { event: 'judge_brief', ts: at(), session_id: session, brief_mark: mark, prompt_sha256: hash });
+    // A confined issue session leaves the row to the hook (judge-row.mjs); anywhere else a failed append still throws.
+    if (confinedRun(readUnattendedMark(session)) === null) appendEvent(project, config, { event: 'judge_brief', ts: at(), session_id: session, brief_mark: mark, prompt_sha256: hash });
     save(() => {
       briefFor(state, current, kind).printed = at();
     }, 'the brief');

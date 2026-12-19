@@ -487,7 +487,9 @@ through the `events` seam. None means no OpenCode hook or session read gives the
   command in a Claude Code or Codex shell started gives that host's variables to every OpenCode session it serves, so
   their shell commands read the outer host's session too; restarting the service from a plain terminal clears them.
   The snapshot command above still names the OpenCode session, since it passes `OPENCODE_SESSION_ID` itself.
-- Whether a subagent's child session carries `parentID` has not been checked on a live OpenCode.
+- `node scripts/opencode-identity-proof.mjs` verified a direct `general` child of `build` on OpenCode 2.6.4.
+  The child's `parentID` matched the root, and each shell's `OPENCODE_SESSION_ID` matched its own session.
+  Nested and resumed children still need verification.
 
 ## Troubleshooting
 
@@ -853,7 +855,7 @@ Never start OpenCode below the temporary folder: what any program wrote there lo
   paths are split at spaces.
 - The live probes cover root session names and the [Bash refusal and control](#live-bash-probe) before execution.
   Still unchecked on a live OpenCode: the shell payload after execution; whether the shell hook's environment holds `PATH`; whether a shell command gets
-  `OPENCODE_SESSION_ID`; whether a subagent's session carries `parentID`; the `edit` tool's path field; and that the
+  `OPENCODE_SESSION_ID` on nested or resumed children; the `edit` tool's path field; and that the
   Git-installed bridge runs `scripts/` from inside the installed package, which only a `run` line would show. Also
   not checked: a `semver:` range against a release that holds the package, what `plugin update` does against the
   background service itself, where that service sends a plugin's console output, whether it loads a project's

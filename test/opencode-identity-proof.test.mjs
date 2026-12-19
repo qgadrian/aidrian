@@ -1,0 +1,34 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+
+import { verifyIdentity } from '../scripts/opencode-identity-proof.mjs';
+
+const root = 'ses_root';
+const child = 'ses_child';
+const caller = { version: '2.6.4', sessionID: root, id: root, agent: 'build' };
+const events = [
+  { ...caller, tool: 'shell', command: 'printf %s "$OPENCODE_SESSION_ID" > root.id' },
+  { ...caller, tool: 'subagent', target: 'general' },
+  { version: '2.6.4', sessionID: child, id: child, parentID: root, agent: 'general', tool: 'shell',
+    command: 'printf %s "$OPENCODE_SESSION_ID" > child.id' },
+];
+
+test('only the sanitized identity relationships from the standalone run survive', () => {
+  const recorded = JSON.parse(readFileSync(new URL('./fixtures/opencode-identity.json', import.meta.url), 'utf8'));
+  assert.deepEqual(verifyIdentity(events.map((row) => ({ ...row, directory: '/private/example' })), root, child), recorded);
+});
+
+test('a missing dispatch, swapped shells or inconsistent claims fail without exposing ids', () => {
+  const fails = (rows, first = root, second = child) => assert.throws(() => verifyIdentity(rows, first, second),
+    (error) => !error.message.includes('ses_'));
+  fails([events[0], events[2]]);
+  fails(events, child, root);
+  fails(events, root, root);
+  fails(events, root, '');
+  for (const [index, change] of [
+    [0, { parentID: child }], [1, { target: 'explore' }], [1, { agent: 'general' }],
+    [2, { parentID: undefined }], [2, { parentID: child }], [2, { agent: 'build' }],
+    [2, { sessionID: root }], [2, { id: root }], [2, { command: events[0].command }],
+  ]) fails(events.map((row, i) => i === index ? { ...row, ...change } : row));
+});

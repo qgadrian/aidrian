@@ -684,7 +684,7 @@ Set it as `AIDRIAN_NODE` is set: `opencode service set env AIDRIAN_OPENCODE_TRAC
 
 | `step` | When | `status` |
 | --- | --- | --- |
-| `setup` | Once, when OpenCode loads the plugin | How many OpenCode hooks it registered besides `create.before`: 3 in this version, `execute.after`, `context`, and `compaction`, or 2, the last two, to give a notice, when it read no route list or found no Node |
+| `setup` | Once, when OpenCode loads the plugin | How many OpenCode hooks it registered besides `create.before`: 4 with the production routes (`execute.after`, `experimental.idle`, `context`, and `compaction`), or 2 (`context` and `compaction`) to give a notice when it read no route list or found no Node |
 | `off` | Once, at setup, when it found no Node, before `setup` | `node` |
 | `unregistered` | At setup, for each OpenCode hook that failed to register, and each route whose script is not on disk, before `setup` | The OpenCode hook, such as `execute.after`, with `script`, one line for each script it would have run (`create.before`, `context`, and `compaction` have no `script`), or `missing`, with the script not on disk at setup, whose route stays registered: each call checks again, as a `run` with `missing` until the script is restored |
 | `run` | Each time it ran a script, or found it gone | The exit code or signal, `timeout` when it killed the script at its time, a start error's code, such as `ENOENT`, or `missing`, a script not on disk when the call came, which it does not spawn, or gone when it exited 1, and it runs again on the first call after it is restored; each of the last two ends that call alone, and on a blocking route refuses a subagent's call |

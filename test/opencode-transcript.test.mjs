@@ -13,9 +13,14 @@ const assistant = {
   content: [{ type: 'reasoning', text: 'private' }, { type: 'tool', state: { input: { command: 'private' } } }],
   tokens: { input: 20, output: 4, reasoning: 1, cache: { read: 10, write: 2 } },
 };
+const functional = (title, run) => test(title, async (t) => {
+  t.mock.method(performance, 'now', () => 0);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  await run();
+});
 const read = (readPage) => readTranscript({ sessionID, readPage });
 
-test('the shared handoff fold sees the whole session in order, without message bodies', async () => {
+functional('the shared handoff fold sees the whole session in order, without message bodies', async () => {
   const requests = [];
   const text = await read((request) => {
     requests.push(request);
@@ -40,7 +45,7 @@ test('the shared handoff fold sees the whole session in order, without message b
 
 // OpenCode 2.6.4 standalone, scripted OpenAI-compatible model: even a short page ending
 // in idle had a next cursor. Only the following empty page returned next: null.
-test('a live-shaped short final page still leads to the empty terminal page', async () => {
+functional('a live-shaped short final page still leads to the empty terminal page', async () => {
   const reply = (id) => ({
     type: 'assistant', id, model: { id: 'probe', providerID: 'localprobe', variant: 'default' },
     tokens: { input: 90, output: 12, reasoning: 0, cache: { read: 30, write: 0 } },
@@ -57,7 +62,7 @@ test('a live-shaped short final page still leads to the empty terminal page', as
   });
 });
 
-test('invalid selection, malformed data and interrupted pagination never yield a partial transcript', async () => {
+functional('invalid selection, malformed data and interrupted pagination never yield a partial transcript', async () => {
   let called = false;
   assert.equal(await readTranscript({ sessionID: 'ses_../other', readPage: () => { called = true; } }), null);
   assert.equal(called, false);
@@ -71,11 +76,14 @@ test('invalid selection, malformed data and interrupted pagination never yield a
   assert.equal(await read(async () => { throw new Error('unavailable'); }), null);
 });
 
-test('page, byte and time limits bound the read even when the source keeps going', async () => {
+functional('page and byte limits bound the read even when the source keeps going', async () => {
   let calls = 0;
   assert.equal(await read(() => page([], String(++calls))), null);
   assert.equal(calls, 20);
   assert.equal(await read(() => page([{ type: 'user', id: 'msg_long', text: 'é'.repeat(4 * 1024 * 1024) }])), null);
+});
+
+test('the real deadline aborts an unresponsive source', async () => {
   let signal;
   const readPage = (_, current) => {
     signal = current;

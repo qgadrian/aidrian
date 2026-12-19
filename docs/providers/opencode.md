@@ -302,9 +302,9 @@ total or conversation history. The idle after a send-back supplies no sample.
 from the scripts the bridge can run, the generated routes of `EVENTS` whose matcher fires on a name the leaf returns.
 Its conformance test runs each OpenCode call the tests hold a payload of through the bridge, and checks that the
 scripts it ran are those `hooks.json` fires on the name the adapter reads from the payload. Fixture only means the
-real script ran in tests on a payload shaped as the bridge sends it, which no live OpenCode has sent: for
-`hook-bash-post.mjs`, `test/fixtures/hosts/opencode/bash-post.json`, built from the types of `@opencode/plugin@2.4.0`
-and the source embedded in the OpenCode 2.4.0 binary; for `hook-session-end.mjs`, the payload the bridge sends on a
+real script ran in tests on a synthetic payload. For `hook-bash-post.mjs` this applies only to pull request
+ledger and worktree link writes. The ledger fixture `test/fixtures/hosts/opencode/bash-post.json` comes from
+the types and embedded source of OpenCode 2.4.0. For `hook-session-end.mjs`, the test uses the payload for a
 root's `session.deleted`, run in process on the bridge's fake spawn; for the others, a payload
 `test/opencode-adapter.test.mjs` builds from the 2.4.1 source and runs in process, not through the bridge's spawn, for
 `hook-markdown-wrap.mjs` a `write` call alone: a `patch` carries no text that script reads. Script not run, on no row
@@ -318,7 +318,7 @@ fixture's `live` flag, its provenance line, and the pull request's review.
 
 | Script | Runs on OpenCode | Verified | Why not |
 | --- | --- | --- | --- |
-| `hook-bash-post.mjs` | yes | fixture only | |
+| `hook-bash-post.mjs` | yes | live on OpenCode 2.6.4 (root check records) | Pull request ledger and worktree links verified by fixtures only. |
 | `hook-session-start.mjs` | yes | live on OpenCode 2.6.4 (root session, project names) | |
 | `hook-prompt.mjs` | no | - | `node scripts/opencode-prompt-proof.mjs` verified on 2.6.4 that the resumed prompt carried the shared names reminder as a separate attachment. Refusal remains unverified. |
 | `hook-agent-gates.mjs` | no | - | Root and child writes verified in the test bridge only ([Session ids](#session-ids)) |
@@ -538,6 +538,11 @@ The ledger hook writes the ledger, worktree links and [check-run records](../hoo
 The adapter requires `metadata.status: completed`, text output and a nonnegative integer exit code
 for check evidence. A nonzero exit leaves otherwise passing counts unjudged. It reads a created pull
 request's link from the call's output, which the adapter's `shellOutput` takes from the shell result's `output.output`.
+
+On macOS, `node scripts/opencode-check-proof.mjs` runs the production plugin with a local scripted model
+and a private Git checkout. On OpenCode 2.6.4, both `node --test` calls reported one pass and zero failures.
+The session record marked the first `passed` and the second `unjudged` because `&& exit 1` followed the test.
+This verifies the root session's writer. The subagent stop evidence check remains disabled.
 
 The bridge sends the call's folder as `cwd`, for a shell call as OpenCode 2.4.1's shell tool resolves its `workdir`,
 which is read from no other tool's input: `~` and `~/` from the home

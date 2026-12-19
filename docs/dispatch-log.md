@@ -157,7 +157,7 @@ The judge's reason stays in the review record, not the row.
 
 ### `judge_brief`: when a residual judge's brief is issued
 
-`aidrian pr file-residuals <PR> --brief` writes one before it prints the brief. [The residual floor](config.md#the-residual-floor)
+`aidrian pr file-residuals <PR> --brief` writes one once the brief is reserved in the review record, before it prints it. [The residual floor](config.md#the-residual-floor)
 counts only the rows after it, by their place in the log, so a log that no longer holds it proves no judge.
 
 | Field | Meaning |
@@ -599,4 +599,5 @@ counted in the `Partial:` line. A table that drops a tier prices every token at 
 - **One lock, for rotation only.** Rows from concurrent processes never interleave, because each is one append.
   Only rotation renames the log, one process at a time, while it holds the log's lock, `dispatch-log.jsonl.lock.<n>`,
   the same lock as the [lesson inbox's](lessons.md); a process that finds it held appends without rotating, and never
-  waits. Nothing rewrites a row.
+  waits. Nothing rewrites a row. A reader takes no lock: it reads both parts again when the rotated one changed meanwhile,
+  at most 3 times, and after that a report shows what it read, while [the residual floor](config.md#the-residual-floor) refuses.

@@ -459,7 +459,7 @@ function withoutLocal(state) {
 
 // The record less what full autonomy's residual stand-in rests on (residual-filed.mjs), which is this machine's alone on
 // every repository: the judge's answers, its brief, and its verdict's text and hash, agent id, and session. A copy keeps
-// only that a brief was issued for a head, and when, so no other machine issues a second one. A newer copy read back here
+// only that a head's one brief was reserved, and when, so no other machine issues a second one. A newer copy read back here
 // takes the rest from this machine's record (record-merge.mjs keepStandIns).
 function withoutEvidence(state) {
   const { substitutes, residualBriefs } = state;

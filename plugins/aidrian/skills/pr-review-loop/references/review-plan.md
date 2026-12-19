@@ -317,9 +317,10 @@ finding. At the cap, do this before § At the cap: full autonomy files the findi
 gate's `route` is `file-findings` only once the residuals stand. Ask the Human nothing.
 Never from a subagent: the `findings-filed` rule refuses it there.
 
-- Run `route.command`, `aidrian pr file-residuals <n> --brief`, exactly as printed and as its own command. It records the head's one brief and prints `brief`
-  and `next`. A head takes one brief, ever: a second is refused. This session does every step below: the one that
-  issued the brief dispatches the judge and records its verdict.
+- Run `route.command`, `aidrian pr file-residuals <n> --brief`, exactly as printed and as its own command. It reserves the head's one brief on the pull request, then prints `brief`
+  and `next`. A head takes one brief, ever: a second is refused. When it says no brief was printed, run it once more from
+  this session; refused again, park the merge. This session does every step below: the one that issued the brief dispatches the
+  judge and records its verdict.
 - From this session's main thread, dispatch one fresh `product-manager` in the foreground with `brief` as its whole
   prompt, unchanged: never a fork, a resumed agent, a subagent's dispatch, or a second judge. Its refusal is final.
 - Write its final report, exactly as it returned it, to a file.

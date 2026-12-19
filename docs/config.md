@@ -933,11 +933,15 @@ a fresh `product-manager` judge accepts each of them. Two runs of `aidrian pr fi
    its id, title, file, line, peak severity, description, and the hash of those, the title and description quoted as
    data; the hash of the record's part they rest on; the
    exact head; the base commit; and the base commit's decision records, which the command copies into the state
-   folder's `tmp/` for the judge to read, with their digest. It appends a
-   [`judge_brief`](dispatch-log.md#judge_brief-when-a-residual-judges-brief-is-issued) row to the dispatch log, records
-   that the head's brief was issued, and by which session, in the review record's
-   [`residualBriefs`](review.md#the-record), and prints it. A head takes one brief, ever: a second is refused. The
+   folder's `tmp/` for the judge to read, with their digest. It reserves the head's one brief, for this session, in the
+   review record's [`residualBriefs`](review.md#the-record), appends a
+   [`judge_brief`](dispatch-log.md#judge_brief-when-a-residual-judges-brief-is-issued) row to the dispatch log, marks
+   the reservation printed, and prints the brief. A head takes one brief, ever, on any machine: a second is refused. The
    brief's first line is its mark.
+   Unless `review.record` is `local`, the reservation is posted in the pull request's summary comment and read back
+   there first. When the comments cannot be read, another write changed the record meanwhile, the post fails, or the
+   comment does not show it, the command refuses and prints no brief. The local reservation then stays, unprinted: the
+   same session runs `--brief` again, and any other session or machine that reads it is refused, so the Human decides.
 2. The session's main thread dispatches one fresh `product-manager` with that brief as its whole prompt, writes the
    judge's final report, exactly as it returned it, to a file, files the residuals as one follow-up issue, and runs
    the command the brief's `next` ends with, `aidrian pr file-residuals <PR> --issue <issue> --judge <agent id>
@@ -967,8 +971,8 @@ The second run records the stand-in only when all of these hold on the pull requ
 - the host records a judge's dispatch (its `judgeDispatch` capability) and telemetry is on, as for the
   [unattended waiver](#unattended-waiver);
 - the dispatch log, with no row it cannot read, proves the judge by the rows after the brief's own `judge_brief` row, by
-  their place in the log and never by a time; with that row gone, as once it rotated out, or telemetry off, nothing
-  stands. Exactly one dispatch there carries the head's brief mark, a `product-manager`'s, never a fork, with a prompt
+  their place in the log and never by a time; with that row gone, as once it rotated out, telemetry off, or a log that
+  rotated on every try to read it, nothing stands. Exactly one dispatch there carries the head's brief mark, a `product-manager`'s, never a fork, with a prompt
   whose sha256 is the brief's, by the session's main thread, which the row's `main_thread` says. One session issued the
   brief, dispatched the judge, and records its verdict. That agent was dispatched once, every stop of it before its last
   was sent back, so it was never resumed, and its last stop ended its work with `output_sha256`
@@ -990,7 +994,7 @@ moved; the judge's recorded answer; the dispatch log with the verdict the entry 
 it covers the table acceptances it names so [the round cap's stand-in](#the-round-cap-floor) may file the rest, and on
 a `received` head for a session no Human attends, which waits for the Human while the step holds any finding for them
 that no standing entry covers, a missing or stale one included. A new head voids it. With full autonomy off it stands
-for nothing. With none recorded, no brief issued for the head, and the residuals qualifying, the gate's refusal names
+for nothing. With none recorded, no brief of the head printed or reserved by another session, and the residuals qualifying, the gate's refusal names
 `aidrian pr file-residuals <PR> --brief` only once what the writer checks first holds, as the `route` `file-residuals`,
 and while the bot's pass of the head is pending the `route` is `await-bot` instead, on a `received` head as at the cap.
 Every git read of the merge guard for it fits the hook's one deadline: one that runs out of it refuses the merge.

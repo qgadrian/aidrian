@@ -5,9 +5,12 @@
 // git, and the forge, never from a model's word alone. Whatever it cannot read or tell refuses, and the Human decides.
 //
 // `aidrian pr file-residuals <PR> --brief [--head <SHA>] [--repo <OWNER/NAME>]` builds the judge's brief from the record,
-// copies the base branch's decision records for it, appends a `judge_brief` row to the dispatch log, records in the
-// review record's `residualBriefs` that the head's one brief was issued, { head, brief, base, decisions, folder, session,
-// at }, and prints it. A head takes one brief, ever: a second is refused, whatever the dispatch log still holds.
+// copies the base branch's decision records for it, and reserves the head's one brief in the review record's
+// `residualBriefs`, { head, brief, base, decisions, folder, session, at, printed }, in the pull request's posted copy too
+// where the record has one: no reservation there, no brief. It then appends a `judge_brief` row to the dispatch log, marks
+// the entry `printed`, and prints the brief. A head takes one brief, ever: a second is refused, whatever the dispatch log
+// still holds and whichever machine asks. An entry with no `printed` is a reservation whose brief nobody saw, as after a
+// post that failed, so the session that made it, and no other, may run `--brief` again (briefTaken).
 // `aidrian pr file-residuals <PR> --issue <REF> --judge <AGENT_ID> --verdict-file <PATH> [--head <SHA>] [--repo <OWNER/NAME>]`
 // is its one writer. Both are refused to subagents (rules/findings-filed.mjs). It records the judge's answer in
 // `residualVerdicts`, { head, judge, report, refused?, session, at }, before it acts on it, so a refusal is final for the
@@ -70,7 +73,7 @@ import { isFindingId, noHigher, recordedFindings, severityOf, stepAcceptedHeld, 
 import { boundedReads } from './in-force.mjs';
 import { baseMovedProblem } from './merge-trust.mjs';
 import { BOT_WAIT, boundedSolo, ceilingProblem, commentProblem, readMerge, standInProblem, SUBSTITUTE_LABEL, substitutedRow, trailAccepts } from './round-cap-filed.mjs';
-import { owed, publishState, readLocalState, sameCommit, SHA_REF, writeLocalState } from './state.mjs';
+import { owed, publishState, readLocalState, sameCommit, SHA_REF, stateFromComment, summaryComment, writeLocalState } from './state.mjs';
 // A cycle as above (waiver-stand.mjs → waiver.mjs → pr-auto-merge.mjs → ... → this file), benign the same way.
 import { WAIVER_DEADLINE_MS } from './waiver.mjs';
 import { judgeHostProblem } from './waiver-stand.mjs';
@@ -237,6 +240,9 @@ const entriesFor = (state, key, head) => (Array.isArray(state?.[key]) ? state[ke
 // The brief recorded for `head`: the last `residualBriefs` entry of that head, or null. One another machine issued holds
 // only its head and time here (publish.mjs withoutEvidence).
 export const briefFor = (state, head) => entriesFor(state, 'residualBriefs', head).at(-1) ?? null;
+// The recorded brief that keeps `session` from one for `head`, or null: any but its own reservation that printed none.
+export const briefTaken = (state, head, session) =>
+  entriesFor(state, 'residualBriefs', head).find((each) => each.printed !== undefined || typeof each.session !== 'string' || each.session !== session) ?? null;
 
 // Why the answers the record holds for `head` (`residualVerdicts`) let no stand-in stand, or null: a refusal is final, and
 // so is the one judge a head takes, `given` the judge's id and its report's hash, or null while the log proves none.
@@ -248,12 +254,13 @@ function answeredProblem(state, head, given) {
 }
 
 // What the dispatch log shows of the judge: { hash }, the hash of its final report as its last stop records it, or
-// { problem }. `log` is readLog's { rows, skipped }, `mark` and `brief` this head's, `judge` the agent id, and `session`
-// the one session that issued the brief, dispatched the judge, and records its verdict. Only rows after the brief's own
+// { problem }. `log` is readLog's { rows, skipped, torn }, `mark` and `brief` this head's, `judge` the agent id, and
+// `session` the one session that issued the brief, dispatched the judge, and records its verdict. Only rows after the brief's own
 // `judge_brief` row count, by their place in the log, never by a time: rotation drops the oldest rows first, so while
-// that row is there, every row after it is.
+// that row is there, every row after it is, in a log read whole (`torn`).
 export function judgeEvidence({ log, mark, brief, judge, session }) {
   const rows = Array.isArray(log?.rows) ? log.rows : [];
+  if (log?.torn) return { problem: TORN };
   if (log?.skipped) return { problem: `the dispatch log holds ${log.skipped} row${log.skipped === 1 ? '' : 's'} it cannot read, so the judge's dispatch cannot be confirmed` };
   if (typeof session !== 'string' || session === '') return { problem: 'the host gives no session id, so the judge\'s dispatch cannot be confirmed' };
   const hash = sha256(brief);
@@ -435,17 +442,46 @@ export function guardResidual({ project, state, pr, head, repo = null, view = nu
   }
 }
 
-// judgeEvidence over the project's dispatch log as it reads now, its folder's git reads within `limit`: a log telemetry
-// no longer writes, or one that cannot be read, proves no judge.
-function judgeOf({ project, config, limit, ...expected }) {
-  if (config?.telemetry?.enabled === false) return { problem: 'telemetry.enabled is false, so no dispatch log confirms the judge\'s dispatch' };
-  let log;
+const TORN = 'the dispatch log rotated while it was read, so rows may be missing: running this once more is safe';
+
+// The project's dispatch log as it reads now, its folder's git reads within `limit`: { log }, or { problem } when it
+// cannot be read whole.
+function logOf({ project, config, limit }) {
   try {
-    log = readLog(project, config, limit);
+    const log = readLog(project, config, limit);
+    return log.torn ? { problem: TORN } : { log };
   } catch {
     return { problem: 'the dispatch log cannot be read, so the judge\'s dispatch cannot be confirmed' };
   }
-  return judgeEvidence({ log, ...expected });
+}
+
+// judgeEvidence over that log: one telemetry no longer writes, or one that cannot be read, proves no judge.
+function judgeOf({ project, config, limit, ...expected }) {
+  if (config?.telemetry?.enabled === false) return { problem: 'telemetry.enabled is false, so no dispatch log confirms the judge\'s dispatch' };
+  const { log, problem } = logOf({ project, config, limit });
+  return problem ? { problem } : judgeEvidence({ log, ...expected });
+}
+
+// Why the pull request's review record does not hold `entry`, the reservation of a head's one brief, as that head's only
+// one once `publish(comments)` posted it, or null. `read()` reads the comments anew, and `built` is the summary comment's
+// body the record was built on: one that changed since may hold another machine's reservation, so nothing is posted over
+// it. The copy is read back, since a post that reports no error may still hold no record: one too large, one a text check
+// held back, or a comment by no member. Accepted residual: a comment edit has no compare-and-swap, so two machines whose
+// read, post, and read back interleave within seconds may both see their own, and a review step another machine started
+// before the post may end by posting its older copy over it, as over every entry of the record.
+function reservationProblem({ entry, built, pr, read, publish }) {
+  const failed = publish(() => {
+    const comments = read();
+    if ((summaryComment(comments)?.body ?? null) !== built) throw new Error('the pull request\'s review record changed meanwhile');
+    return comments;
+  });
+  if (failed) return firstLine(failed);
+  try {
+    const posted = entriesFor(stateFromComment(summaryComment(read())?.body, pr), 'residualBriefs', entry.head);
+    return posted.length && posted.every((each) => each.at === entry.at) ? null : 'the record the pull request shows does not hold it as the head\'s only one';
+  } catch (error) {
+    return firstLine(error);
+  }
 }
 
 // What the judge answered, read from `verdict`: { accepted: true }; { refused }, why, when its own final report, of the
@@ -547,17 +583,26 @@ export async function runFileResiduals(args, project, config, deps = {}) {
   const { pr } = opts;
   const env = deps.env ?? process.env;
   const at = () => stamp((deps.now ?? Date.now)());
-  const { view, current, state, local, comments, committed, onPr } = await readCurrent(project, config, { forge, repo, pr });
+  const { view, current, state, local, comments, unread, committed, onPr } = await readCurrent(project, config, { forge, repo, pr });
   if (!sameCommit(opts.head ?? current, current)) throw new Error(`the pull request's head is ${short(current)}, not ${short(opts.head)}: the stand-in binds to the current head`);
   const refuse = (why) => new Error(`the residuals cannot stand in for the Human: ${why}. The Human decides, as \`aidrian pr auto-merge --check\` says`);
-  // Appends `entry` to the record's list `key` and writes it, unless the record changed since it was read: a request or a
-  // review step written since would be lost under this write, so it is refused, and nothing written.
+  // Writes the record with `change()` made, unless it changed since it was read: a request or a review step written since
+  // would be lost under this write, so it is refused, and nothing written. `record` appends `entry` to its list `key`.
   let revision = local?.revision ?? null;
-  const record = (key, entry, what) => {
+  const save = (change, what) => {
     if ((readLocalState(project, pr, repo)?.revision ?? null) !== revision) throw new Error(`the review record of #${pr} changed while ${what} was recorded: run again`);
-    state[key] = [...(Array.isArray(state[key]) ? state[key] : []), entry];
+    change();
     writeLocalState(project, state, { repo });
     ({ revision } = state);
+  };
+  const record = (key, entry, what) => save(() => {
+    state[key] = [...(Array.isArray(state[key]) ? state[key] : []), entry];
+  }, what);
+  // Posts the record on the pull request under `status`, its summary comment found in `read()`: the error message, or null.
+  const publisher = async (status) => {
+    const { postContext } = await import('./dispatch.mjs');
+    const io = { post: (body) => forge.postComment(repo, pr, body), edit: (id, body) => forge.editComment(repo, id, body), viewer: () => forge.viewer() };
+    return (read) => publishState(state, { ...io, comments: read }, status, postContext({ forge, repo, n: pr, project, configs: [committed, config], env }));
   };
   const scope = residualsAt(state, current);
   if (!scope.ok) throw refuse(scope.why);
@@ -584,22 +629,39 @@ export async function runFileResiduals(args, project, config, deps = {}) {
   const mark = judgeMark(repo, pr, current);
   const briefed = briefFor(state, current);
   if (opts.brief) {
-    // One brief per head, ever, held in the review record, which rotation never drops.
-    if (briefed) throw refuse(`the judge's brief of head ${short(current)} was issued already, at ${briefed.at}, and a head takes one judge only`);
-    if (readLog(project, config).rows.some((row) => row?.event === 'dispatch' && row.brief_mark === mark)) throw refuse(`a judge was dispatched with the brief of head ${short(current)} already, and a head takes one judge only`);
+    // One brief per head, ever, held in the review record, which rotation never drops. A copy on the pull request that
+    // cannot be read may hold one another machine issued.
+    if (unread) throw refuse(`the pull request's comments cannot be read (${unread}), so whether another machine issued the judge's brief of head ${short(current)} cannot be told`);
+    const taken = briefTaken(state, current, session);
+    if (taken) throw refuse(`the judge's brief of head ${short(current)} was ${taken.session && !taken.printed ? 'reserved by another session' : 'issued already'}, at ${taken.at}, and a head takes one judge only`);
+    const held = logOf({ project, config });
+    if (held.problem) throw refuse(held.problem);
+    if (held.log.rows.some((row) => row?.event === 'dispatch' && row.brief_mark === mark)) throw refuse(`a judge was dispatched with the brief of head ${short(current)} already, and a head takes one judge only`);
     const folder = baseFolder(stateDir(project, { config }), pr, current);
     const commit = trail.baseOid;
     copyBase(folder, decisions.docs, reads, commit);
     const brief = briefText({ ...given, commit, decisions: decisions.digest, folder });
     const hash = sha256(brief);
-    // The log first: a brief with no row there proves no judge, and one the record then refuses is issued again.
+    // The reservation first, on the pull request too, then the log's row, then `printed`, then the brief: a run that stops
+    // before `printed` showed no one a brief, so this session runs it again, under the reservation's own time, which a
+    // post that landed though it failed here names too.
+    const entry = { head: current, brief: hash, base: commit, decisions: decisions.digest, folder, session, at: briefed?.at ?? at() };
+    save(() => {
+      state.residualBriefs = [...(Array.isArray(state.residualBriefs) ? state.residualBriefs : []).filter((each) => !entriesFor(state, 'residualBriefs', current).includes(each)), entry];
+    }, 'the brief');
+    if (onPr) {
+      const problem = reservationProblem({ entry, built: summaryComment(comments)?.body ?? null, pr, read: () => forge.conversationComments(repo, pr), publish: await publisher('residual judge\'s brief issued') });
+      if (problem) throw refuse(`the head's one brief could not be reserved in the pull request's review record (${problem}), so no brief was printed: this session may run --brief again`);
+    }
     appendEvent(project, config, { event: 'judge_brief', ts: at(), session_id: session, brief_mark: mark, prompt_sha256: hash });
-    record('residualBriefs', { head: current, brief: hash, base: commit, decisions: decisions.digest, folder, session, at: at() }, 'the brief');
+    save(() => {
+      briefFor(state, current).printed = at();
+    }, 'the brief');
     const next = `dispatch one fresh \`product-manager\` in the foreground from this session's main thread, never a fork, a resumed agent, or a second judge, with \`brief\` as its whole prompt, unchanged; write its final report, exactly as it returned it, to a file; file one open follow-up issue that names #${pr} and ${ids.join(', ')}; then run \`aidrian pr file-residuals ${pr} --issue <issue> --judge <its agent id> --verdict-file <that file> --head ${current}${repoFlag(project, repo)}\` as its own command, from this same session`;
     console.log(JSON.stringify({ status: 'brief', pr, head: current, base, base_commit: commit, decisions: decisions.digest, folder, sha256: hash, brief, next }, null, 2));
     return 0;
   }
-  if (!briefed) throw refuse(`no judge's brief was issued for head ${short(current)}: run \`aidrian pr file-residuals ${pr} --brief${repoFlag(project, repo)}\` first`);
+  if (!briefed || !briefTaken(state, current, session)) throw refuse(`no judge's brief was issued for head ${short(current)}: run \`aidrian pr file-residuals ${pr} --brief${repoFlag(project, repo)}\` first`);
   if (briefed.session !== session) throw refuse(`the judge's brief of head ${short(current)} was issued by another session, and one session issues it, dispatches the judge, and records its verdict`);
   const brief = briefText({ ...given, commit: briefed.base, decisions: briefed.decisions, folder: briefed.folder });
   if (sha256(brief) !== briefed.brief) throw refuse('the record or the decision settings changed since the judge\'s brief was issued, and a head takes one judge only');
@@ -640,11 +702,7 @@ export async function runFileResiduals(args, project, config, deps = {}) {
   };
   record('substitutes', entry, 'the stand-in');
   let summaryError = null;
-  if (onPr) {
-    const { postContext } = await import('./dispatch.mjs');
-    const io = { comments: () => comments, post: (body) => forge.postComment(repo, pr, body), edit: (id, body) => forge.editComment(repo, id, body), viewer: () => forge.viewer() };
-    summaryError = publishState(state, io, 'residuals filed', postContext({ forge, repo, n: pr, project, configs: [committed, config], env }));
-  }
+  if (onPr) summaryError = (await publisher('residuals filed'))(() => comments);
   const next = `merge with \`${mergeHint({ where: `${host}/${repoName(repo) ?? repo}`, pr, head: current })}\` once \`aidrian pr auto-merge --check\` allows it: it and the merge guard take this stand-in only after reading the judge, the issue, the comment, and the review bot's pass again`;
   const substitute = { kind: entry.kind, head: entry.head, follow_up: entry.follow_up, findings: ids, comment: entry.comment };
   console.log(JSON.stringify({ status: 'recorded', pr, substitute, next, ...(summaryError ? { summary_error: summaryError } : {}) }, null, 2));

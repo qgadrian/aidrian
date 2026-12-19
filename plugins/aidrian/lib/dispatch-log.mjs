@@ -7,7 +7,7 @@
 // This file writes, rotates, and reads the log, and holds what more than one view needs to read its rows.
 // dispatch-rows.mjs builds the rows the hooks write; report.mjs is the `aidrian report` command, and report-*.mjs its views.
 
-import { existsSync, renameSync } from 'node:fs';
+import { existsSync, renameSync, statSync } from 'node:fs';
 import path from 'node:path';
 
 import { fileBytes } from './fs.mjs';
@@ -47,14 +47,31 @@ function rotate(file, maxBytes) {
   }
 }
 
-// Every row of the log, its rotated part first: { file, rotated, rows, skipped }. `rotated` is null when there is none.
-// `read` as logPath's.
+// How many times readLog reads a log that rotates under it.
+const READS = 3;
+
+// Every row of the log, its rotated part first: { file, rotated, rows, skipped, torn }. `rotated` is null when there is
+// none. `read` as logPath's. A rotation between the two reads would drop every row of the part that moved, so a rotated
+// part that changed meanwhile has both read again, with no lock taken and no wait. `torn` is true when it changed on each
+// of READS tries: rows may be missing, which a report shows as it is and a proof of what is not there must refuse.
 export function readLog(project, config, read) {
   const file = logPath(project, config, read);
   const rotated = rotatedPath(file);
-  const older = readRows(rotated);
-  const newer = readRows(file);
-  return { file, rotated: existsSync(rotated) ? rotated : null, rows: [...older.rows, ...newer.rows], skipped: older.skipped + newer.skipped };
+  for (let tries = 1; ; tries += 1) {
+    const before = partId(rotated);
+    const older = readRows(rotated);
+    const newer = readRows(file);
+    const torn = partId(rotated) !== before;
+    if (torn && tries < READS) continue;
+    return { file, rotated: existsSync(rotated) ? rotated : null, rows: [...older.rows, ...newer.rows], skipped: older.skipped + newer.skipped, torn };
+  }
+}
+
+// What tells one rotated part from the next: its inode, size, and times, since a filesystem may give an inode again. Null
+// when there is none.
+function partId(file) {
+  const stat = statSync(file, { throwIfNoEntry: false });
+  return stat ? [stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs].join(' ') : null;
 }
 
 export const stamp = (now) => new Date(now).toISOString();

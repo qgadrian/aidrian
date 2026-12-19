@@ -1950,10 +1950,15 @@ shows, such as a waiver's reason, has `<!--` and `-->` escaped, so no text can c
   machine's own record.
   The merge guard and `aidrian pr auto-merge` take a round cap entry only for a merge that names its head, at or after
   the outcome, after reading it again on GitHub.
-- **Residual briefs.** `residualBriefs` lists each judge's brief `aidrian pr file-residuals --brief` issued, `{ head,
-  brief, base, decisions, folder, session, at }`: the brief's sha256, the base commit and the digest of its decision
-  records the judge reads, the folder they were copied to, and the session that issued it. A head takes one brief, ever.
-  Every posted copy keeps only `head` and `at` of each, so no other machine issues a second one for the head.
+- **Residual briefs.** `residualBriefs` lists each judge's brief `aidrian pr file-residuals --brief` reserved, `{ head,
+  brief, base, decisions, folder, session, at, printed }`: the brief's sha256, the base commit and the digest of its
+  decision records the judge reads, the folder they were copied to, the session that reserved it, and when it was printed.
+  A head takes one brief, ever. Every posted copy keeps only `head` and `at` of each, and the command prints no brief
+  before the pull request shows its own, so no other machine issues a second one for the head: one that reads the copy
+  takes its `residualBriefs` even when its own record is the newer. An entry with no `printed` is a brief nobody saw, as
+  after a post that failed, and only its own session may run `--brief` again. Two limits: a comment edit has no
+  compare-and-swap, so two machines that reserve within the same seconds may both see their own, and a review step
+  another machine started before the post may post its older copy over it.
 - **Residual verdicts.** `residualVerdicts` lists what the judge of a head answered, `{ head, judge, report, refused,
   session, at }`: its agent id, the sha256 of its final report, and, only when it accepted not every residual, why. The
   second run writes it before it acts on the answer, so a refusal is final for the head whatever the dispatch log later

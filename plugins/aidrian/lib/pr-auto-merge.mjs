@@ -151,7 +151,7 @@ import { capCauses, waiverKind } from './review/waiver.mjs';
 import { runOf, waivedReview } from './review/waiver-stand.mjs';
 import { resolveFullAutonomy } from './full-autonomy.mjs';
 import { fileableAtCap, fileCommand, filedFor, filedStands, standInProblem, trailAccepts, waitRoute, waits } from './review/round-cap-filed.mjs';
-import { briefFor, RESIDUAL_FILED, residualFor, residualRoute, residualsAt, residualStands, residualWait, standProblem } from './review/residual-filed.mjs';
+import { briefTaken, RESIDUAL_FILED, residualFor, residualRoute, residualsAt, residualStands, residualWait, standProblem } from './review/residual-filed.mjs';
 import { heldElsewhere, markProjects, recordFor, scoped } from './rules/github/merge-review.mjs';
 
 // The hold of `session`, or null when a Human attends it: its unattended mark, a pending or unreadable one included, or
@@ -1212,11 +1212,12 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
             problem = reviewed;
           }
         }
-      } else if (!from && !outsider && !changes && problem && !residualFor(state, pr.head) && !briefFor(state, pr.head) && residualsAt(state, pr.head).ok && autonomyOn()) {
+      } else if (!from && !outsider && !changes && problem && !residualFor(state, pr.head) && !briefTaken(state, pr.head, session) && residualsAt(state, pr.head).ok && autonomyOn()) {
         // No brief issued for residuals the stand-in may take: the refusal names the route, so a run files them instead of
         // parking the merge, but only once what the writer checks first holds, under the trail's policies (standProblem):
         // while the review bot's pass of the head is pending, the route waits for it, and a filing the writer would refuse
-        // is never named. A head whose brief was issued takes no second judge, so no route.
+        // is never named. A head whose brief was issued takes no second judge, so no route; a brief this session reserved
+        // and never printed, as after a failed post, it issues again.
         const at = standInReads();
         if (at.error) return fail(at.error);
         const ids = residualsAt(state, pr.head).residuals.map((each) => each.id);

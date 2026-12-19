@@ -887,7 +887,12 @@ export function readRecord(project, pr, comments, repo, reading = undefined, { i
   const held = remote ? null : heldRevision(body);
   if (held !== null && (local?.revision ?? 0) < held) return { held, why: heldWhy(body) };
   const chosen = newer(local, remote);
-  if (!chosen || chosen !== remote) return { state: noteRead(chosen ?? emptyState(pr, repo), written, text), local: read };
+  if (!chosen || chosen !== remote) {
+    // This machine's record is the newer one, and still takes the heads the copy says a residual judge's brief was
+    // issued for, so a head takes one whatever machine asks (residual-filed.mjs).
+    if (remote && chosen) keepStandIns(chosen, { residualBriefs: remote.residualBriefs });
+    return { state: noteRead(chosen ?? emptyState(pr, repo), written, text), local: read };
+  }
   if (reading !== undefined && !isPrivate(typeof reading === 'function' ? reading() : reading)) {
     const own = widenMarks(local ?? emptyState(pr, repo), remote);
     const current = Array.isArray(remote.planNote?.current) ? remote.planNote.current : null;

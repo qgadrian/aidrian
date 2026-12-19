@@ -33,7 +33,9 @@ test('reads the flags in order: the last of asking and forcing wins, and none co
   allow({ rm: 'rm -i' }, ['rm -f x', 'rm -rf x', 'rm -r -f x', 'rm -if x', 'rm x -f', 'rm --force x', 'rm --interactive=never x', 'rm --interactive=no x', 'rm --interactive=none x', '(rm -rf x)']);
 });
 
-test('an unalias in the same call changes nothing: the host parses the call whole', () => {
+// zsh reads the whole call before it runs any of it, so the alias still applies to the `rm`. bash reads it line by line, so
+// there the newline form does take effect; the rule refuses it in both, and `command rm` runs in both.
+test('an unalias in the same call does not lift the refusal', () => {
   deny('rm', { rm: 'rm -i' }, ['unalias rm; rm x', 'unalias rm\nrm x']);
 });
 
@@ -57,10 +59,32 @@ test('mv and cp each have their own flags, and cp -f still asks', () => {
   allow({ cp: 'cp -i' }, ['cp -n a b', 'cp -Rn a b', 'cp --no-clobber a b', 'command cp a b']);
 });
 
-test('rm -I asks once whatever follows it', () => {
-  deny('rm', { rm: 'rm -I' }, ['rm x', 'rm -rf x']);
-  deny('rm', { rm: 'rm --interactive=once' }, ['rm -rf x']);
-  allow({ rm: 'rm -I' }, ['command rm -rf x']);
+test('rm -I asks only for a recursive removal or more than three operands, and a later forcing flag clears it', () => {
+  for (const value of ['rm -I', 'rm --interactive=once']) {
+    deny('rm', { rm: value }, ['rm -r d', 'rm -R d', 'rm -vr d', 'rm --recursive d', 'rm d -r', 'rm a b c d', 'rm -- a b c -d', 'rm a b c $more', 'rm -f -I -r d', 'rm -i x']);
+    allow({ rm: value }, ['rm x', 'rm -v x', 'rm a b c', 'rm $list', 'rm -- a b -r', 'rm -rf d', 'rm -r --force d', 'rm -r --interactive=never d', 'rm -f a b c d', 'command rm -r d']);
+  }
+  deny('rm', { rm: 'rm -rI' }, ['rm d']);
+  deny('rm', { rm: 'rm -fI' }, ['rm -r d']);
+  allow({ rm: 'rm -rI' }, ['rm -f d']);
+  allow({ rm: 'rm -If' }, ['rm -r d']);
+  deny('rm', { rm: 'rm -iI' }, ['rm x']);
+  deny('rm', { rm: 'rm -i' }, ['rm -I x']);
+});
+
+test('a call with no operand runs, as it acts on nothing', () => {
+  allow({ rm: 'rm -i', mv: 'mv -i', cp: 'cp -i' }, ['cp --help', 'cp --version', 'rm --help', 'mv --help | head', 'rm -v', 'rm --']);
+  deny('rm', { rm: 'rm -i' }, ['rm -- -x', 'rm "$@"', 'rm -v x']);
+});
+
+test('the variable of a loop is no call, and the loop\'s body is', () => {
+  allow({ rm: 'rm -i', cp: 'cp -i' }, ['for cp in a b; do echo "$cp"; done', 'for rm in a b\ndo echo "$rm"; done', 'select cp in a b; do echo "$cp"; done']);
+  deny('rm', { rm: 'rm -i', cp: 'cp -i' }, ['for cp in a b; do rm "$cp"; done']);
+});
+
+test('text inside a double-quoted substitution is no call, and a substitution that runs is', () => {
+  allow({ rm: 'rm -i' }, ['git commit -m "$(cat <<\'EOF\'\nfix: say "no" first\n\nthen `rm x` runs\nEOF\n)"', 'echo "$(echo "a; rm b")"']);
+  deny('rm', { rm: 'rm -i' }, ['echo "$(rm x)"', 'echo "$(echo "$(rm x)")"', 'git commit -m "$(printf "it\'s")"; rm x', 'git commit -m "$(printf $\'it\\\'s\')"; rm x']);
 });
 
 test('an alias counts when it runs the tool with a flag that asks, in any spelling', () => {
@@ -97,7 +121,7 @@ test('the deny names the command that skips the alias, and quotes neither the al
   for (const [tool, action] of [['rm', 'removal'], ['mv', 'move'], ['cp', 'copy']]) {
     const text = judge(`${tool} secret-name other`, { [tool]: `${tool} -i --planted` });
     assert.ok(text.startsWith(`Blocked: \`${tool}\` is an alias that asks for confirmation in this session's shell, and an agent's command has no terminal to answer it. `), 'the first sentence groups the denies of a tool');
-    assert.ok(text.includes(`The ${action} is skipped with no error, or the call hangs until the host stops it.`));
+    assert.ok(text.includes(`The ${action} is skipped, often with no error, or the call hangs until the host stops it.`));
     assert.ok(text.includes(`Run \`command ${tool}\` with the same arguments`));
     assert.doesNotMatch(text, /secret-name|planted/u);
   }

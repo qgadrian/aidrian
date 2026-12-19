@@ -1,7 +1,7 @@
 // Bash rule: no bare `rm`, `mv`, or `cp` where the session's shell has it as an alias that asks for confirmation.
 // A host's tool shell may load the user's aliases, and an agent's command has no terminal: with `rm` as `rm -i`, the
-// removal is skipped with exit 0, or the call hangs. A skipped `rm <link>` once let the next steps of a cleanup delete the
-// real folder behind the link, 7.7 GB of project run state. The deny names `command <tool>`, which skips the alias.
+// removal is skipped, often with exit 0, or the call hangs. A skipped `rm <link>` once let the next steps of a cleanup
+// delete the real folder behind the link, 7.7 GB of project run state. The deny names `command <tool>`, which skips the alias.
 // The alias comes from the host's adapter (capabilities.shellAliases), which reads the file the host's shell itself
 // sources; a host that declares none, or an answer it cannot give, lets the command run. The adapter is asked only for a
 // command that holds such a call.
@@ -19,8 +19,12 @@ const MENTIONS = /\b(?:rm|mv|cp)\b/u;
 // The short options of GNU mv and cp that take a value, so the letters after one are no flags.
 const TARGET_OR_SUFFIX = new Set(['-t', '-S']);
 
-// Per tool: what it does, for the deny; the flags that make it ask (`ask`), the ones that clear that (`clear`), the ones
-// that ask once for the whole call, which nothing clears (`once`), and the short options that take a value (`values`).
+// `rm -I` asks once for the whole call, and only when it is recursive or has more operands than this.
+const RECURSIVE = new Set(['-r', '-R', '--recursive']);
+const UNASKED_OPERANDS = 3;
+
+// Per tool: what it does, for the deny; the flags that make it ask for each file (`ask`), the ones that make it ask once
+// (`once`), the ones that clear both (`clear`), and the short options that take a value (`values`).
 // `cp -f` clears nothing: on macOS and in GNU coreutils, `cp -i -f` still asks.
 const TOOLS = new Map([
   ['rm', {
@@ -50,27 +54,36 @@ const TOOLS = new Map([
 // alias's value nor the command.
 export const reason = (tool) =>
   `Blocked: \`${tool}\` is an alias that asks for confirmation in this session's shell, and an agent's command has no terminal to answer it. ` +
-  `The ${TOOLS.get(tool).action} is skipped with no error, or the call hangs until the host stops it. ` +
+  `The ${TOOLS.get(tool).action} is skipped, often with no error, or the call hangs until the host stops it. ` +
   `Run \`command ${tool}\` with the same arguments: it skips the alias, runs the same program, and fails loudly. ` +
   'Write each `rm`, `mv`, and `cp` of the command that way.';
 
-// The flags of one argument list, in order, up to its `--`: each letter of a short cluster, and a long option as written.
-function flagsOf(args, values) {
+const isFlag = (token) => !token.dynamic && /^-./u.test(token.text);
+
+// One argument list as { options, operands }: the flag words before its `--`, and every other word. A dynamic word counts
+// as one operand, and the value of an option such as `mv -t dir` counts too.
+function splitArgs(args) {
   const end = args.findIndex((token) => token.text === '--');
-  const words = (end === -1 ? args : args.slice(0, end)).filter((token) => !token.dynamic && /^-./u.test(token.text));
-  return words.flatMap(({ text }) => (text.startsWith('--') ? [text] : readShortOptions(text, values).options));
+  const before = end === -1 ? args : args.slice(0, end);
+  const after = end === -1 ? [] : args.slice(end + 1);
+  return { options: before.filter(isFlag), operands: [...before.filter((token) => !isFlag(token)), ...after] };
 }
 
-// Whether `tool`, given the flags in order, asks before it acts.
-function asks(tool, flags) {
+// The flags of one argument list, in order: each letter of a short cluster, and a long option as written.
+const flagsOf = (args, values) => splitArgs(args).options
+  .flatMap(({ text }) => (text.startsWith('--') ? [text] : readShortOptions(text, values).options));
+
+// How `tool`, given the flags in order, asks before it acts: for each file ('each'), once for the call ('once'), or null.
+// `rm -i -I` still asks for each file on macOS.
+function promptOf(tool, flags) {
   const { ask, once, clear } = TOOLS.get(tool);
-  let asking = false;
+  let prompt = null;
   for (const flag of flags) {
-    if (once.has(flag)) return true;
-    if (ask.has(flag)) asking = true;
-    else if (clear.has(flag)) asking = false;
+    if (ask.has(flag)) prompt = 'each';
+    else if (clear.has(flag)) prompt = null;
+    else if (once.has(flag)) prompt ??= 'once';
   }
-  return asking;
+  return prompt;
 }
 
 // Whether the alias `value` of `tool` asks, and still does with the command's own arguments after it. The alias may run
@@ -81,7 +94,11 @@ function aliasAsks(tool, value, args) {
     .filter(({ program }) => program === tool || program === `g${tool}`)
     .some((invocation) => {
       const own = flagsOf(invocation.args, values);
-      return asks(tool, own) && asks(tool, [...own, ...flagsOf(args, values)]);
+      if (promptOf(tool, own) === null) return false;
+      const flags = [...own, ...flagsOf(args, values)];
+      const prompt = promptOf(tool, flags);
+      if (prompt !== 'once') return prompt === 'each';
+      return flags.some((flag) => RECURSIVE.has(flag)) || splitArgs(args).operands.length > UNASKED_OPERANDS;
     });
 }
 
@@ -91,9 +108,10 @@ const hostAliases = (names, { env, input }) => detectHost({ env, input }).capabi
 // as [{ name, value }], or null when they are not known.
 export function check(command, { env = process.env, input = {}, aliases = hostAliases } = {}) {
   if (!MENTIONS.test(command)) return null;
-  // With no argument nothing is removed, moved, or copied, and the word may be no command: `case $x in rm|mv)`.
+  // With no operand, as in `cp --help`, nothing is removed, moved, or copied, and the word may be no command:
+  // `case $x in rm|mv)`.
   const calls = commandLines(command).flatMap((line) => lexCommand(line)).map((segment) => readInvocation(segment))
-    .filter(({ aliasWord, args }) => TOOLS.has(aliasWord) && args.length > 0);
+    .filter(({ aliasWord, args }) => TOOLS.has(aliasWord) && splitArgs(args).operands.length > 0);
   if (calls.length === 0) return null;
   const known = aliases([...new Set(calls.map(({ aliasWord }) => aliasWord))], { env, input });
   const values = new Map((known ?? []).map(({ name, value }) => [name, value]));

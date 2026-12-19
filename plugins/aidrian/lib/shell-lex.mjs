@@ -36,7 +36,10 @@ function closingParen(command, open, limit) {
   for (let j = open; j < limit; j += 1) {
     const ch = command[j];
     if (ch === '\\') j += 1;
-    else if (ch === "'" || ch === '`') j = indexOrLimit(command.indexOf(ch, j + 1), limit);
+    else if (ch === "'" && command[j - 1] === '$') {
+      // In `$'it\'s'`, unlike in plain single quotes, a backslash escapes the next character.
+      for (j += 1; j < limit && command[j] !== "'"; j += 1) if (command[j] === '\\') j += 1;
+    } else if (ch === "'" || ch === '`') j = indexOrLimit(command.indexOf(ch, j + 1), limit);
     else if (ch === '"') j = closingDoubleQuote(command, j, limit);
     else if (ch === '#' && /[\s;&|(]/u.test(command[j - 1])) j = indexOrLimit(command.indexOf('\n', j), limit) - 1;
     else if (ch === '\n' && heredocs.length > 0) j = heredocBodiesEnd(command, j, heredocs.splice(0), limit);
@@ -214,9 +217,11 @@ function lexSegments(command) {
     if (ch === "'" || ch === '"') {
       // Nothing escapes inside single quotes; inside double quotes `\"` does not close the string. There a backslash
       // escapes only `$`, a backtick, `"`, `\`, and a newline; before any other character, as in grep's `\|`, it stays.
+      // A substitution inside double quotes holds its own quotes, which do not close the string.
+      const closing = ch === '"' ? closingDoubleQuote(command, i, command.length) : indexOrLimit(command.indexOf(ch, i + 1), command.length);
       let j = i + 1;
       let body = '';
-      while (j < command.length && command[j] !== ch) {
+      while (j < closing) {
         if (ch === '"' && command[j] === '\\' && j + 1 < command.length) {
           const next = command[j + 1];
           if (next !== '\n') body += '$`"\\'.includes(next) ? next : `\\${next}`;
@@ -232,9 +237,9 @@ function lexSegments(command) {
       quoted.add(token);
       if (ch === '"' && /[$`]/u.test(body)) {
         token.dynamic = true;
-        collectSubstitutions(command, i + 1, j, command.length, substitutions);
+        collectSubstitutions(command, i + 1, closing, command.length, substitutions);
       }
-      i = j >= command.length ? command.length : j;
+      i = closing;
       continue;
     }
 
@@ -505,7 +510,7 @@ const isBareWord = (token) => token?.dynamic === false && sourceOf(token) !== nu
 // `command`, which in zsh runs no builtin (see WRAPPERS). `aliasWord` is the word the shell looks up as an alias, or null:
 // the command word as written, when it is bare (isBareWord) and nothing but shell words, parentheses, assignments, and a
 // bare `time` or `nocorrect` comes before it. Behind any other wrapper, such as `command`, `env`, or `sudo`, the shell
-// looks up no alias of it.
+// looks up no alias of it, nor of the variable's name after `for`.
 export function readInvocation(segment, depth = 0) {
   const targets = new Set();
   for (let i = 0; i < segment.length; i += 1) {
@@ -545,6 +550,8 @@ export function readInvocation(segment, depth = 0) {
     if (index < usable.length) retext(index, usable[index].text.replace(/^\(+/u, ''));
     const text = usable[index]?.text;
     if (text === '!') negated = true;
+    // The name after `for` is a variable. It is not skipped: the list's first item would be read as the command.
+    else if (text === 'for') aliased = false;
     // `function f`, `case x in`, and zsh's `repeat 3`: the word after the keyword is a name, a subject, or a count, never
     // the command.
     else if (text === 'function' || text === 'case') index += 1;

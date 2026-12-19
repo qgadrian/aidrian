@@ -55,6 +55,12 @@ test('any other spelling leaves the name out', (t) => {
   }
 });
 
+test('a value longer than 1,000 characters leaves the name out', (t) => {
+  const value = (length) => `rm -i ${'x'.repeat(length - 'rm -i '.length)}`;
+  assert.deepEqual(reads(t, `alias -- rm='${value(1000)}'\n`), [{ name: 'rm', value: value(1000) }]);
+  assert.deepEqual(reads(t, `alias -- rm='rm -i'\nalias -- rm='${value(1001)}'\nalias -- mv='mv -i'\n`), [{ name: 'mv', value: 'mv -i' }]);
+});
+
 test('the last line of a name wins, as in the shell, also one that cannot be read', (t) => {
   assert.deepEqual(reads(t, "alias -- rm='rm -i'\nalias -- rm='trash'\n"), [{ name: 'rm', value: 'trash' }]);
   assert.deepEqual(reads(t, "alias -- rm='rm -i'\nalias -- rm=$'trash'\n"), []);

@@ -17,6 +17,13 @@ test('denies --no-verify on every subcommand that runs a hook, and -n on commit,
   deny('git commit -nm "fix: thing"');
 });
 
+test('a double-quoted substitution ends at its own quote: its text is no command, and the command after it is read', () => {
+  allow('git commit -m "$(cat <<\'EOF\'\nfix: say "no" to it\n\nnever `git commit --no-verify`\nEOF\n)"');
+  deny('git commit -m "$(printf "it\'s")"; git commit --no-verify -m y');
+  deny('git commit -m "$(printf $\'it\\\'s\')"; git commit --no-verify -m y');
+  deny('echo "$(git commit --no-verify -m y)"');
+});
+
 test('denies the prefixes git takes for --no-verify, and allows other --no- options', () => {
   deny('git commit --no-veri -m "fix: thing"');
   deny('git commit -a --no-verif -m "fix: thing"');

@@ -122,6 +122,16 @@ test('a substitution ends at its own `)`, not at one in quotes, a comment, or a 
   assert.deepEqual(lexSubstitutions("x=$(cat <<'EOF'\nnever closed"), ["cat <<'EOF'\nnever closed"]);
 });
 
+test('a double-quoted string ends after the substitution it holds, not at a quote inside it', () => {
+  assert.deepEqual(texts('a "$(b "c; d")" e; f'), [['a', '$(b "c; d")', 'e'], ['f']]);
+  assert.deepEqual(texts('a "x `b "c; d"` y" e; f'), [['a', 'x `b "c; d"` y', 'e'], ['f']]);
+  assert.deepEqual(texts('a "$(b "it\'s")"; c'), [['a', '$(b "it\'s")'], ['c']]);
+  assert.deepEqual(texts('a "$(b $\'it\\\'s\')"; c').map(([word]) => word), ['a', 'c'], 'an escaped quote in $\'…\'');
+  assert.deepEqual(lexSubstitutions('a "$(b "$(c)")" $(d)'), ['b "$(c)"', 'd']);
+  assert.deepEqual(commandLines('a "$(b "$(c)")"'), ['a "$(b "$(c)")"', 'b "$(c)"', 'c']);
+  assert.deepEqual(sourceOf(lexCommand('a "$(b "c")"d')[0][1]), '"$(b "c")"d');
+});
+
 test('commandLines lists the line, then every substitution that runs, nested ones included', () => {
   assert.deepEqual(commandLines('a $(b `c`) "$(d)" <(e)'), ['a $(b `c`) "$(d)" <(e)', 'b `c`', 'c', 'd', 'e']);
   assert.deepEqual(commandLines("a '$(b)' # $(c)"), ["a '$(b)' # $(c)"]);
@@ -215,11 +225,12 @@ test('readInvocation names the word the shell looks up as an alias, where it loo
   const skipped = [
     "'rm' x", '"rm" x', '\\rm x', 'r\\m x', 'r""m x', '(\\rm x)', '("rm" x)', '$RM x', '$(which rm) x', 'command rm x', 'env rm x', 'env FOO=1 rm x', "env -S 'rm x'",
     'sudo rm x', 'doas rm x', 'exec rm x', 'builtin command rm x', 'noglob rm x', '- rm x', 'rtk rm x', 'rtk proxy rm x', 'nice rm x', 'nohup rm x', 'timeout 5 rm x',
-    'stdbuf -oL rm x', 'setsid rm x', 'caffeinate rm x', 'flock /l rm x', "flock /l -c 'rm x'", 'coproc rm x', '\\time rm x', "'nocorrect' rm x", 'time command rm x', 'tools=(cp rm mv)', 'FOO=1', '',
+    'for rm in a b', 'do for rm in a b', 'stdbuf -oL rm x', 'setsid rm x', 'caffeinate rm x', 'flock /l rm x', "flock /l -c 'rm x'", 'coproc rm x', '\\time rm x', "'nocorrect' rm x", 'time command rm x', 'tools=(cp rm mv)', 'FOO=1', '',
   ];
   for (const line of skipped) assert.ok(aliasWords(line).every((word) => word === null), line);
   assert.deepEqual(aliasWords('/bin/rm x; echo rm; xargs rm'), ['/bin/rm', 'echo', 'xargs'], 'the word as written, whatever it runs');
   assert.equal(readInvocation([{ text: 'rm', dynamic: false }]).aliasWord, null, 'a token with no known source');
+  assert.equal(programOf('for f in rm b'), 'f', 'the name stays the program, so no list item is one');
 });
 
 test('env -S carries a command line, and its later words are that command`s arguments', () => {

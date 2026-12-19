@@ -14,10 +14,12 @@ const MAX_BYTES = 8 * 1024 * 1024;
 const ALIAS_LINE = /^alias (?:-- )?([^\s=]+)=(.*)$/gmu;
 // The values read: one pair of single quotes with no quote inside, or a bare run of plain characters.
 const ALIAS_VALUE = /^(?:'([^']*)'|([A-Za-z0-9_@%+=:,./-]+))$/u;
+// An alias that only adds a flag is far shorter, and a rule reads the value with the lexer before a command runs.
+const MAX_VALUE = 1000;
 
 // The aliases among `names` in the newest snapshot, as [{ name, value }]: empty when it holds none of them, and null when
 // nothing says, as with no snapshot, one too large, or one it cannot read. A name's last line wins, as in the shell, and a
-// value in any other spelling leaves its name out.
+// value in any other spelling, or longer than MAX_VALUE characters, leaves its name out.
 export function shellAliases({ env = process.env, names }) {
   try {
     const folder = path.join(configDir(env), 'shell-snapshots');
@@ -34,8 +36,9 @@ export function shellAliases({ env = process.env, names }) {
     const found = new Map();
     for (const [, name, written] of readFileSync(newest.file, 'utf8').matchAll(ALIAS_LINE)) {
       if (!names.includes(name)) continue;
-      const value = ALIAS_VALUE.exec(written);
-      if (value) found.set(name, value[1] ?? value[2]);
+      const read = ALIAS_VALUE.exec(written);
+      const value = read?.[1] ?? read?.[2];
+      if (value !== undefined && value.length <= MAX_VALUE) found.set(name, value);
       else found.delete(name);
     }
     return [...found].map(([name, value]) => ({ name, value }));

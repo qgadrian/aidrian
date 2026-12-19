@@ -284,7 +284,7 @@ such an answer, and never change its words or add an option to it.
 
 Only when the `route` of `aidrian pr auto-merge <n> --check --json` is `file-findings` or `await-bot`. Its
 `command` files while full autonomy is on, the review bot passed the head, the Human owes no sign-off on it, and every
-open finding of the head is medium or lower at its peak, none a security finding, with no filing recorded or one whose
+open finding of the head is medium or lower at its peak, none a security finding no stand-in covers, with no filing recorded or one whose
 issue or comment no longer stands. Ask the Human nothing. On `await-bot`, file nothing yet, and neither park the merge
 nor take a judge's waiver: run `route.command`, which asks the review bot when no request covers the head and waits
 for it, then ask the gate again. Only a wait that ends without the bot's pass of the
@@ -306,33 +306,35 @@ Never from a subagent: the `findings-filed` rule refuses it there.
   `pr-auto-merge` skill checks the gate again, waits for the checks, and merges. A loop run directly goes on to its
   step 7: readiness and product feedback, `gh pr ready <n>` when that step allows it, then the `pr-auto-merge` skill.
   A loop another skill or agent runs returns there: marking it ready and merging stay the caller's steps.
-- A high, critical, or security finding, or a cap with anything else owed, still waits for the Human or a judge's
-  waiver: the gate gives no `file-findings` route then.
+- A high or critical finding, a security finding no stand-in recorded for the head covers, or a cap with anything else
+  owed, still waits for the Human or a judge's waiver: the gate gives no `file-findings` route then.
 
 ## Full autonomy files the residuals
 
 Only when the `route` of `aidrian pr auto-merge <n> --check --json` is `file-residuals`: full autonomy is on,
-and every finding the review step holds for the Human is a table acceptance, medium at its peak, none a security
-finding. At the cap, do this before § At the cap: full autonomy files the findings, which then covers the rest: the
+and the review left findings, medium or lower at their peak, that only the Human or a fresh judge lets merge: residuals
+the table accepted, or, when `route.command` holds `--security`, security findings. At the cap, do this before § At the cap: full autonomy files the findings, which then covers the rest: the
 gate's `route` is `file-findings` only once the residuals stand. Ask the Human nothing.
 Never from a subagent: the `findings-filed` rule refuses it there.
 
-- Run `route.command`, `aidrian pr file-residuals <n> --brief`, exactly as printed and as its own command. It reserves the head's one brief on the pull request, then prints `brief`
-  and `next`. A head takes one brief, ever: a second is refused. When it says no brief was printed, run it once more from
+- Run `route.command`, `aidrian pr file-residuals <n> --brief`, with `--security` when it has it, exactly as printed and as its own command. It reserves the head's one brief of that kind on the pull request, then prints `brief`
+  and `next`. A head takes one brief of a kind, ever: a second is refused. When it says no brief was printed, run it once more from
   this session; refused again, park the merge. This session does every step below: the one that issued the brief dispatches the
   judge and records its verdict.
-- From this session's main thread, dispatch one fresh `product-manager` in the foreground with `brief` as its whole
-  prompt, unchanged: never a fork, a resumed agent, a subagent's dispatch, or a second judge. Its refusal is final.
+- From this session's main thread, dispatch one fresh `product-manager`, or for `--security` one fresh `security-engineer`, as `next` says, in the
+  foreground with `brief` as its whole prompt, unchanged: never a fork, a resumed agent, a subagent's dispatch, or a second judge. Its refusal is final.
 - Write its final report, exactly as it returned it, to a file.
-- File the residuals as one new open follow-up issue in the pull request's own repository, naming the pull request
-  and each residual's id.
+- File the findings as one new open follow-up issue in the pull request's own repository, naming the pull request
+  and each finding's id. For `--security`, when `next` says the repository does not read as private, write only the pull request and the ids in it:
+  the command refuses an issue that shows a security finding's title, description, or file.
 - Run the command `next` ends with, `aidrian pr file-residuals <n> --issue <issue> --judge <the judge's agent id> --verdict-file <that file>`
   with its `--head`, and its `--repo` when it prints one, as its own command. It checks the judge in the dispatch log, whose stop recorded the hash of its final report, the base
   branch's decision records, the bot's pass, and the issue, labels the pull request and the issue `aidrian-substitute`,
-  and posts a comment that names the stand-in. It refuses, and records nothing, when any of that fails: report its
+  the issue of security findings `security` too, and posts a comment that names the stand-in. It refuses, and records nothing, when any of that fails: report its
   reason, and park the merge as a decision for the Human.
 - On `route` `await-bot` instead, run `route.command`, then ask the gate again: on a received review as at the cap.
-- Then ask `aidrian pr auto-merge <n> --check --json` again, and go on by its `route`: at the cap, it is
+- Then ask `aidrian pr auto-merge <n> --check --json` again, and go on by its `route`: another
+  `file-residuals` is the other kind's, with a judge and an issue of its own, done the same way. At the cap, it is
   `file-findings` next, and § At the cap: full autonomy files the findings follows.
 
 ## At the cap: a judge's waiver

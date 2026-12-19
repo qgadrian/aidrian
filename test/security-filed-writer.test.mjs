@@ -1,0 +1,136 @@
+import '../scripts/test-state.mjs';
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+// Full autonomy's security stand-in through `aidrian pr file-residuals <PR> --security` (lib/review/residual-filed.mjs):
+// what it records, what is final for the head, what it refuses before a brief is spent, and what it shows of a security
+// finding on a public repository and in the posted copy. security-filed.test.mjs tests each rule alone.
+
+import { postedCopy } from '../plugins/aidrian/lib/review/publish.mjs';
+import { keepStandIns } from '../plugins/aidrian/lib/review/record-merge.mjs';
+import { briefFor, residualFor, RESIDUALS, SECURITY } from '../plugins/aidrian/lib/review/residual-filed.mjs';
+import { SUBSTITUTE_LABEL } from '../plugins/aidrian/lib/review/round-cap-filed.mjs';
+import { readLocalState } from '../plugins/aidrian/lib/review/state.mjs';
+import { CHECKS, HEAD, repo, TEAM, trailOf } from './merge-trust-fixture.mjs';
+import { fileResiduals, gitReads, received, refuseAll, standIn, tableAccepted } from './residual-filed-fixture.mjs';
+import { optIn, passedTrail, team } from './round-cap-filed-fixture.mjs';
+import { answerHead, answering, CITATION, ISSUE, lateLow, secure, SECURITY_JUDGE } from './security-filed-fixture.mjs';
+
+const BRIEF = ['--security', '--brief'];
+const recordOf = (r) => readLocalState(r.project, 7);
+
+test('a security-engineer`s cited acceptance is recorded under its own kind, with the issue labelled security, beside the residuals` own judge', async (t) => {
+  answerHead(t);
+  const r = repo(t, team());
+  r.record(received([tableAccepted('R2-5'), lateLow()]));
+  const on = optIn(r, true);
+  const { brief, filed } = await secure(t, r, on, passedTrail(r));
+  assert.match(brief, /^<!-- aidrian-brief: security-judge acme\/notes#7 [0-9a-f]{40} -->\nYou are the security-engineer judge/u);
+  assert.match(brief, /- R2-1 \(hash [0-9a-f]{64}\): "issueR21" at "src\/a.js":10, low: "What R2-1 breaks\."/u);
+  assert.doesNotMatch(brief, /R2-5/u, 'the residual is another judge`s');
+  assert.ok(brief.includes(`${'b'.repeat(40)}...${HEAD}`), 'the range to read');
+  assert.deepEqual([filed.code, filed.out.substitute.kind, filed.out.substitute.findings], [0, 'security-filed', ['R2-1']]);
+  assert.deepEqual(filed.writes.labels, [[7, [SUBSTITUTE_LABEL]], [9, [SUBSTITUTE_LABEL, 'security']]]);
+  // The residuals keep a brief, a judge, and an entry of their own on the same head.
+  const other = await standIn(t, r, on, passedTrail(r), { issue: { ...ISSUE, body: 'From #7: R2-5.' } });
+  assert.deepEqual([other.filed.code, other.filed.out.substitute.findings], [0, ['R2-5']]);
+  const state = recordOf(r);
+  assert.deepEqual([SECURITY, RESIDUALS].map((kind) => residualFor(state, HEAD, kind).judge), [SECURITY_JUDGE, 'judge-1']);
+  assert.notEqual(briefFor(state, HEAD, SECURITY).brief, briefFor(state, HEAD).brief);
+  assert.deepEqual(state.residualVerdicts.map((each) => each.kind), ['security-filed', undefined]);
+  await assert.rejects(fileResiduals(t, on, BRIEF, { trail: passedTrail(r) }), /the judge's brief of head abcdef1 was issued already/u);
+});
+
+test('a refusal is final: the word, or a citation the head`s tree does not bear out; another agent`s acceptance proves nothing', async (t) => {
+  answerHead(t);
+  for (const [name, over, pattern, recorded] of [
+    ['a refusal', { report: refuseAll }, /the judge refused finding R2-1: a head takes one judge only, and its refusal is final/u, true],
+    ['a citation that does not check', { report: answering({ verdict: 'acceptable', citation: { ...CITATION, line: 2 } }) }, /does not hold its quote on line 2: a head takes one judge only, and its refusal is final/u, true],
+    ['a finding called fixed', { report: answering({ verdict: 'fixed', citation: CITATION }) }, /the judge refused finding R2-1/u, true],
+    ['a product-manager in its place', { agent: 'aidrian:product-manager' }, /no fresh security-engineer/u, false],
+  ]) {
+    const r = repo(t, team());
+    r.record(received([lateLow()]));
+    const on = optIn(r, true);
+    await assert.rejects(secure(t, r, on, passedTrail(r), over), pattern, name);
+    const state = recordOf(r);
+    assert.equal(state.substitutes, undefined, `${name}: nothing stands`);
+    assert.equal(state.residualVerdicts?.some((each) => each.kind === 'security-filed' && each.refused !== undefined) ?? false, recorded, name);
+  }
+});
+
+test('a tree git cannot read refuses for now, and leaves the judge`s acceptance to stand on the next run', async (t) => {
+  const r = repo(t, team());
+  r.record(received([lateLow()]));
+  const on = optIn(r, true);
+  const plain = gitReads();
+  let reads = 0;
+  const unread = { ...plain, show: (rev, file) => {
+    if (rev === HEAD && file === CITATION.file) {
+      reads += 1;
+      throw new Error('git cannot read it here, or not in time');
+    }
+    return plain.show(rev, file);
+  } };
+  await assert.rejects(secure(t, r, on, passedTrail(r), { reads: unread }), /git cannot read it here/u);
+  assert.equal(reads, 1);
+  assert.equal(recordOf(r).residualVerdicts, undefined, 'no refusal is recorded');
+});
+
+test('no brief is spent where the stand-in could not be recorded: no bot, full autonomy off, a security flow`s file, or a file that is no regular one', async (t) => {
+  answerHead(t);
+  const flows = { 'data-security': { files: ['src/a.js'], invariants: [{ id: 'd1', text: 'no row of another tenant' }] } };
+  const unbotted = JSON.stringify(team({ github: { ...CHECKS, autoMerge: TEAM, reviewer: 'none' } }));
+  const flowed = JSON.stringify(team({ review: { record: 'local', flows } }));
+  const r = repo(t, team());
+  for (const [name, { text = r.text, enabled = true, findings = [lateLow()] }, pattern] of [
+    ['no review bot', { text: unbotted }, /no review bot is set/u],
+    ['full autonomy off', { enabled: false }, /full autonomy is off/u],
+    ['a security flow`s file, by the policies the trail gives, which this checkout lacks', { text: flowed }, /finding R2-1 is in a file of security flow data-security/u],
+    ['a file gone at the head', { findings: [lateLow('R2-1', { file: 'src/gone.js' })] }, /the file of finding R2-1 is no regular file at this head/u],
+    ['a high finding', { findings: [lateLow('R2-1', { severity: 'high' })] }, /R2-1 was high at its peak/u],
+  ]) {
+    r.record(received(findings));
+    await assert.rejects(fileResiduals(t, optIn(r, enabled), BRIEF, { trail: trailOf(text) }), pattern, name);
+    assert.equal(recordOf(r).residualBriefs, undefined, `${name}: no brief recorded`);
+  }
+});
+
+test('on a public repository nothing the command writes or lets stand shows a security finding beyond its id', async (t) => {
+  answerHead(t);
+  const r = repo(t, team());
+  r.record(received([lateLow()]));
+  const on = optIn(r, true);
+  const over = { visibility: () => 'PUBLIC' };
+  const telling = { ...ISSUE, body: 'From #7: R2-1, issueR21 in src/a.js.' };
+  let labels = 0;
+  await assert.rejects(secure(t, r, on, passedTrail(r), { issue: telling, over: { ...over, addLabels: () => (labels += 1) } }), /issue acme\/notes#9 shows the title, description, or file of finding R2-1/u);
+  assert.deepEqual([labels, recordOf(r).substitutes], [0, undefined], 'nothing labelled or recorded');
+  // The same judge's verdict stands once the issue shows no more.
+  const filed = await fileResiduals(t, on, ['--security', '--issue', '9', '--judge', SECURITY_JUDGE, '--verdict-file', `${r.root}/verdict.json`], { trail: passedTrail(r), issue: ISSUE, over });
+  assert.equal(filed.code, 0);
+  for (const text of ['issueR21', 'What R2-1', 'src/a.js']) assert.ok(!filed.writes.comments[0].includes(text), text);
+  const told = /SECRET|issueR21|src\/a\.js|"verdict"|verdict_sha256|judge-sec|only an operator/u;
+  const { copy } = postedCopy(recordOf(r), { reading: { visibility: 'PUBLIC', inside: true }, names: [] });
+  assert.doesNotMatch(JSON.stringify([copy.substitutes, copy.residualBriefs, copy.residualVerdicts ?? null, copy.passes]), told);
+  assert.deepEqual(copy.residualBriefs.map(({ kind, head }) => [kind, head]), [['security-filed', HEAD]], 'another machine reads which judge was spent');
+});
+
+test('the brief`s next says to write only the ids where the repository does not read as private, and names the security command', async (t) => {
+  answerHead(t);
+  for (const [visibility, warns] of [['PUBLIC', true], ['PRIVATE', false]]) {
+    const r = repo(t, team());
+    r.record(received([lateLow()]));
+    const over = { visibility: () => visibility, change: () => ({ number: 7, headRefOid: HEAD, baseRefName: 'main', url: 'https://github.com/acme/notes/pull/7', isCrossRepository: false }) };
+    const { out } = await fileResiduals(t, optIn(r, true), BRIEF, { trail: passedTrail(r), over });
+    assert.equal(out.next.includes('write nothing else of a finding in it'), warns, visibility);
+    assert.match(out.next, /one fresh `security-engineer`.*`aidrian pr file-residuals 7 --security --issue/u);
+  }
+});
+
+test('two kinds reserved in the same second on one head are two entries when two copies of the record merge', () => {
+  const at = '2026-11-18T09:10:00.000Z';
+  const base = { residualBriefs: [{ head: HEAD, at }] };
+  keepStandIns(base, { residualBriefs: [{ kind: 'security-filed', head: HEAD, at, session: 's' }] });
+  assert.deepEqual(base.residualBriefs, [{ head: HEAD, at }, { kind: 'security-filed', head: HEAD, at, session: 's' }]);
+});

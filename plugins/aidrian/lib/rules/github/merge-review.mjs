@@ -65,10 +65,10 @@
 // pass of exactly the head, no acceptance held against the body at the head, and the issue and the stand-in's comment
 // read again on the forge, in the same deadline and start check as the waiver, which takes its view and trail. A
 // project run's session writes a `substituted` row to the run's ledger once every other check passed (takeWaived).
-// The residuals filed and judged for the head (lib/review/residual-filed.mjs) cover the table acceptances they name at
-// the cap. On a `received` head, which an attended session merges on the gate's word, a session no Human attends is
-// held to the step's findings for the Human too (guardResidual): while the step holds one, it merges only while the
-// residuals filed and judged for the head stand, read again, with every other acceptance; with no entry, or a stale one,
+// The residuals and the security findings filed and judged for the head (lib/review/residual-filed.mjs) no longer
+// hold the cap's stand-in back. On a `received` head, which an attended session merges on the gate's word, a session no Human attends is
+// held to the findings the record holds for the Human too (guardResidual): while it holds one, it merges only while the
+// entry of each kind filed and judged for the head stands, read again, with every other acceptance; with no entry, or a stale one,
 // it waits for the Human.
 // A session no Human attends (its unattended mark, lib/unattended-mark.mjs, read by the host's session id) may not take
 // the record's word alone, which a project run's confined session can write: a merge the checks above let through, with
@@ -803,9 +803,9 @@ export function judgeMerge({ project, pr = null, head = null, target = null, rep
         : `${ask}that was never sent: send it with \`aidrian pr await-review ${pr} --request\` and merge after it answers${cancel}`;
     }).join('; and ');
   } else if (onHead && FINISHED.has(outcome.status)) {
-    // Full autonomy's residual stand-in (review/residual-filed.mjs guardResidual): for a merge no Human attends of a head
-    // the step holds a finding for the Human of, the entry recorded for the head must stand, read again on the forge, and
-    // a project run's merge takes it from the run's budget.
+    // Full autonomy's residual and security stand-ins (review/residual-filed.mjs guardResidual): for a merge no Human
+    // attends of a head the record holds a finding for the Human of, the entry of each kind must stand, read again on the
+    // forge, and a project run's merge takes it from the run's budget.
     if (!unattended || from) return null;
     const destination = hostGiven === true && hosts.length === 1 && repoName(repo) ? { host: hosts[0], repo: repoName(repo), number: pr } : null;
     const held = guardResidual({ project, state, pr, head, repo, view, forge: waiverForge, startedAt, now, memo, destination });

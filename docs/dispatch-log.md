@@ -158,14 +158,14 @@ The judge's reason stays in the review record, not the row.
 
 ### `judge_brief`: when a residual judge's brief is issued
 
-`aidrian pr file-residuals <PR> --brief` writes one once the brief is reserved in the review record, before it prints it. [The residual floor](config.md#the-residual-floor)
+`aidrian pr file-residuals <PR> --brief`, with `--security` or not, writes one once the brief is reserved in the review record, before it prints it. [The residual floor](config.md#the-residual-floor)
 counts only the rows after it, by their place in the log, so a log that no longer holds it proves no judge. A row before
 it that names the judge's agent id shows an agent that worked before the brief, whose verdict never stands.
 
 | Field | Meaning |
 | --- | --- |
 | `ts`, `session_id` | When, and the session that issued the brief, which must also dispatch the judge and record its verdict. |
-| `brief_mark` | The brief's mark, as on the judge's `dispatch` row: the repository, the pull request, and the head. |
+| `brief_mark` | The brief's mark, as on the judge's `dispatch` row: `residual-judge` or, for [the security floor](config.md#the-security-floor), `security-judge`, then the repository, the pull request, and the head. |
 | `prompt_sha256` | The sha256 of the brief, never the brief. |
 
 ### `decision_made` and `decision_escalated`: when `resolve` answers

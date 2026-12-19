@@ -457,15 +457,15 @@ function withoutLocal(state) {
   return view;
 }
 
-// The record less what full autonomy's residual stand-in rests on (residual-filed.mjs), which is this machine's alone on
+// The record less what full autonomy's residual and security stand-ins rest on (residual-filed.mjs), which is this machine's alone on
 // every repository: the judge's answers, its brief, and its verdict's text and hash, agent id, and session. A copy keeps
-// only that a head's one brief was reserved, and when, so no other machine issues a second one. A newer copy read back here
+// only that a head's one brief of a kind was reserved, and when, so no other machine issues a second one. A newer copy read back here
 // takes the rest from this machine's record (record-merge.mjs keepStandIns).
 function withoutEvidence(state) {
   const { substitutes, residualBriefs } = state;
   const view = { ...state };
   delete view.residualVerdicts;
-  if (Array.isArray(residualBriefs)) view.residualBriefs = residualBriefs.filter(isObject).map(({ head, at }) => ({ head, at }));
+  if (Array.isArray(residualBriefs)) view.residualBriefs = residualBriefs.filter(isObject).map(({ kind, head, at }) => ({ ...(kind === undefined ? {} : { kind }), head, at }));
   if (Array.isArray(substitutes)) view.substitutes = substitutes.map((entry) => (isObject(entry) ? Object.fromEntries(Object.entries(entry).filter(([key]) => !EVIDENCE_KEYS.has(key))) : entry));
   return view;
 }
@@ -580,6 +580,7 @@ function allowlisted(state, post, counter) {
   const sha = check(isSha);
   const int = check(isInt);
   const postId = check(isPostId);
+  const substituteKind = check((value) => typeof value === 'string' && SUBSTITUTE_KIND.test(value));
   const date = check(isDate);
   const bool = check((value) => typeof value === 'boolean');
   const nullableBool = check((value) => value === null || typeof value === 'boolean');
@@ -825,7 +826,7 @@ function allowlisted(state, post, counter) {
     // ids; for the round cap's filed issue (round-cap-filed.mjs), the issue, the finding ids it files, and the comment that
     // names it. Who recorded it, and in which session, stay here.
     substitutes: list((entry) => object(entry, {
-      kind: check((value) => typeof value === 'string' && SUBSTITUTE_KIND.test(value)), head: sha, flows: list(check((value) => typeof value === 'string' && FLOW_ID.test(value))),
+      kind: substituteKind, head: sha, flows: list(check((value) => typeof value === 'string' && FLOW_ID.test(value))),
       issue: check((value) => typeof value === 'string' && ISSUE_REF.test(value)), url: check((value) => typeof value === 'string' && URL.test(value)), findings: list(check(isFindingId)), comment: int, at: date,
       // The residual stand-in's (residual-filed.mjs): its follow-up issue, each residual's text hash, and the hashes of
       // the record and the judge's brief.
@@ -833,7 +834,7 @@ function allowlisted(state, post, counter) {
       residuals: keyed(check((value) => typeof value === 'string' && SHA256.test(value)), isFindingId),
       record: check((value) => typeof value === 'string' && SHA256.test(value)), brief: check((value) => typeof value === 'string' && SHA256.test(value)),
     })),
-    residualBriefs: list((entry) => object(entry, { head: sha, at: date })),
+    residualBriefs: list((entry) => object(entry, { kind: substituteKind, head: sha, at: date })),
     disputes: (value) => object(value, { head: sha, items: list(pairEntry({ carried_from: sha, ...unposted })) }),
     invariants: (value) => object(value, { head: sha, items: list(pairEntry({ state: word() })) }),
     captured: keyed(list(capture), (key) => SHA.test(key)),

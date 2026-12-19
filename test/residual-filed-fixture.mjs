@@ -115,14 +115,15 @@ export async function fileResiduals(t, project, args, { trail, issue = ISSUE, ho
 
 // The judge's run, as the hooks log it: a fresh product-manager dispatched with `prompt` (the brief unless given) by
 // SESSION's main thread in the foreground, and its stop, through the stop row the hook writes, with `report` its final
-// message. `stops` adds stops before the last, each sent back or not; `input` adds to the dispatch hook's payload.
-export function judged(project, { brief, report, prompt = brief, stops = [], input = {}, started = STARTED, returned = RETURNED }) {
+// message. `stops` adds stops before the last, each sent back or not; `input` adds to the dispatch hook's payload, and
+// `agent` names another agent than the product-manager.
+export function judged(project, { brief, report, prompt = brief, stops = [], input = {}, agent = 'aidrian:product-manager', judge = JUDGE, started = STARTED, returned = RETURNED }) {
   const { config } = loadConfig(project);
   for (const [i, sentBack] of stops.entries()) {
-    appendEvent(project, config, stopRow({ session_id: SESSION, agent_id: JUDGE, agent_type: 'aidrian:product-manager', last_assistant_message: 'draft' }, project, { now: started + i + 1, sentBackFor: sentBack ? ['evidence'] : [] }));
+    appendEvent(project, config, stopRow({ session_id: SESSION, agent_id: judge, agent_type: agent, last_assistant_message: 'draft' }, project, { now: started + i + 1, sentBackFor: sentBack ? ['evidence'] : [] }));
   }
-  appendEvent(project, config, stopRow({ session_id: SESSION, agent_id: JUDGE, agent_type: 'aidrian:product-manager', last_assistant_message: report }, project, { now: returned - 1000 }));
-  appendEvent(project, config, dispatchRow({ session_id: SESSION, tool_name: 'Agent', tool_input: { subagent_type: 'aidrian:product-manager', description: 'Judge the residuals', prompt }, tool_response: { status: 'completed', agentId: JUDGE, totalDurationMs: returned - started }, ...input }, { env: ENV, now: returned }));
+  appendEvent(project, config, stopRow({ session_id: SESSION, agent_id: judge, agent_type: agent, last_assistant_message: report }, project, { now: returned - 1000 }));
+  appendEvent(project, config, dispatchRow({ session_id: SESSION, tool_name: 'Agent', tool_input: { subagent_type: agent, description: 'Judge the residuals', prompt }, tool_response: { status: 'completed', agentId: judge, totalDurationMs: returned - started }, ...input }, { env: ENV, now: returned }));
 }
 
 // The verdict the brief asks for, accepting every residual it lists, read off the brief's own template, as text.
@@ -133,12 +134,12 @@ export function acceptAll(brief) {
 export const refuseAll = (brief) => acceptAll(brief).replaceAll('"accept"', '"refuse"');
 
 // The brief printed, the judge run returning `report(brief)`, its report written to a verdict file (`given(brief)` when
-// the session hands another text), and the stand-in recorded: { brief, filed, file }.
-export async function standIn(t, r, project, trail, { report = acceptAll, given = report, commentId = 101, issue = ISSUE, reads = gitReads() } = {}) {
-  const { out } = await fileResiduals(t, project, ['--brief'], { trail, issue, reads });
-  judged(project, { brief: out.brief, report: report(out.brief) });
+// the session hands another text), and the stand-in recorded, of the kind `flags` names, by `agent`: { brief, filed, file }.
+export async function standIn(t, r, project, trail, { report = acceptAll, given = report, commentId = 101, issue = ISSUE, reads = gitReads(), flags = [], agent, judge = JUDGE, over } = {}) {
+  const { out } = await fileResiduals(t, project, [...flags, '--brief'], { trail, issue, reads, over });
+  judged(project, { brief: out.brief, report: report(out.brief), agent, judge });
   const file = path.join(r.root, 'verdict.json');
   writeFileSync(file, given(out.brief));
-  const filed = await fileResiduals(t, project, ['--issue', '9', '--judge', JUDGE, '--verdict-file', file], { trail, commentId, issue, reads });
-  return { brief: out.brief, folder: out.folder, filed, file };
+  const filed = await fileResiduals(t, project, [...flags, '--issue', '9', '--judge', judge, '--verdict-file', file], { trail, commentId, issue, reads, over });
+  return { brief: out.brief, next: out.next, folder: out.folder, filed, file };
 }

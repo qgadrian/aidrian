@@ -1325,26 +1325,45 @@ const machineFileOf = (fx) => path.join(runsFolder(fx.state), 'launch', MACHINE_
 
 // Every host's protected host files stay refused in the clone (lib/hosts/index.mjs protectedPaths), so the folder made
 // here is a plain one.
+// The calls of an issue session's first edit, command, and commit in its clone, each through the hook that guards it,
+// as fakeCodex runs them.
+const SCRIPTS = path.resolve(import.meta.dirname, '../plugins/aidrian/scripts');
+const FIRST_PATCH = '*** Begin Patch\n*** Update File: README.md\n@@\n-# widgets\n+# widgets, exported\n*** End Patch';
+const FIRST_CALLS = [
+  { script: path.join(SCRIPTS, 'hook-write.mjs'), input: { tool_name: 'apply_patch', tool_input: { command: FIRST_PATCH } } },
+  { script: path.join(SCRIPTS, 'hook-agent-gates.mjs'), input: { tool_name: 'apply_patch', tool_input: { command: FIRST_PATCH } } },
+  { script: path.join(SCRIPTS, 'hook-bash.mjs'), input: { tool_name: 'Bash', tool_input: { command: 'git commit -am "export"' } } },
+  { script: path.join(SCRIPTS, 'hook-agent-gates.mjs'), input: { tool_name: 'Bash', tool_input: { command: 'mkdir -p docs/x && echo x > docs/x/notes.md' } } },
+];
+
 test('an attempt clone is no shared main checkout: the main-checkout rule lets its session edit and commit there', (t) => {
-  const scripts = path.resolve(import.meta.dirname, '../plugins/aidrian/scripts');
-  const patch = '*** Begin Patch\n*** Update File: README.md\n@@\n-# widgets\n+# widgets, exported\n*** End Patch';
-  const fx = codexRun(t, {
-    project: { git: { mainCheckout: { guard: true } } },
-    mode: { event: 'thread', hook: true, hooks: [
-      { script: path.join(scripts, 'hook-write.mjs'), input: { tool_name: 'apply_patch', tool_input: { command: patch } } },
-      { script: path.join(scripts, 'hook-agent-gates.mjs'), input: { tool_name: 'apply_patch', tool_input: { command: patch } } },
-      { script: path.join(scripts, 'hook-bash.mjs'), input: { tool_name: 'Bash', tool_input: { command: 'git commit -am "export"' } } },
-      { script: path.join(scripts, 'hook-agent-gates.mjs'), input: { tool_name: 'Bash', tool_input: { command: 'mkdir -p docs/x && echo x > docs/x/notes.md' } } },
-    ] },
-  });
+  const fx = codexRun(t, { project: { git: { mainCheckout: { guard: true } } }, mode: { event: 'thread', hook: true, hooks: FIRST_CALLS } });
   const results = path.join(fx.bin, 'hook-results.json');
   const result = fx.cmd(['start', 'launch', 'ENG-1'], { wait: until(() => existsSync(results)) });
   assert.equal(result.exitCode, 0, result.err.join('\n'));
   for (let step = 0; step < 600 && !existsSync(results); step += 1) pauseSync(50);
   for (const [i, { status, stderr }] of JSON.parse(readFileSync(results, 'utf8')).entries()) assert.equal(status, 0, `hook ${i}: ${stderr}`);
   // The guard still holds the run's real main checkout.
-  const main = spawnSync(process.execPath, [path.join(scripts, 'hook-write.mjs')], { input: JSON.stringify({ session_id: DRIVER, cwd: fx.dir, tool_name: 'Write', tool_input: { file_path: path.join(fx.dir, 'README.md'), content: 'x' } }), cwd: fx.dir, env: { ...fx.env, HOME: fx.home }, encoding: 'utf8' });
+  const main = spawnSync(process.execPath, [path.join(SCRIPTS, 'hook-write.mjs')], { input: JSON.stringify({ session_id: DRIVER, cwd: fx.dir, tool_name: 'Write', tool_input: { file_path: path.join(fx.dir, 'README.md'), content: 'x' } }), cwd: fx.dir, env: { ...fx.env, HOME: fx.home }, encoding: 'utf8' });
   assert.equal(main.status, 2, main.stderr);
+});
+
+test('a session that edits its clone before the start has read its id, so only the pending mark holds it, is let write there', (t) => {
+  const fx = codexRun(t, { mode: { event: 'thread', hook: true, hooks: FIRST_CALLS } });
+  const results = path.join(fx.bin, 'hook-results.json');
+  // The start's first read of the launched process, before it reads the session's id, returns only once every hook ran.
+  let held = null;
+  const spawn = (program, args, options) => {
+    if (held === null && existsSync(fx.log())) {
+      for (let step = 0; step < 1200 && !existsSync(results); step += 1) pauseSync(25);
+      held = { ran: existsSync(results), own: existsSync(path.join(markFolder(fx.env), `${THREAD}.json`)), mark: readUnattendedMark(THREAD, { env: fx.env, home: fx.home }), start: fx.rows().filter((row) => row.event === 'start').map(({ outcome, pending }) => [outcome, pending]) };
+    }
+    return runCommand(program, args, options);
+  };
+  const result = fx.cmd(['start', 'launch', 'ENG-1'], { spawn });
+  assert.equal(result.exitCode, 0, result.err.join('\n'));
+  assert.deepEqual([held.ran, held.own, held.mark.pending, held.mark.issue, held.start], [true, false, true, undefined, [['uncertain', true]]], 'every hook ran under the pending mark alone, on the row written ahead');
+  for (const [i, { status, stderr }] of JSON.parse(readFileSync(results, 'utf8')).entries()) assert.equal(status, 0, `hook ${i}: ${stderr}`);
 });
 
 test('a program a session names in its clone\'s git config runs neither through the hooks nor through the call they let run', (t) => {

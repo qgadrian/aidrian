@@ -1,0 +1,108 @@
+// Opt-in live proof. Only this disposable plugin admits the generated PreCompact route.
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { callHook } from '../plugins/aidrian/lib/hook-io.mjs';
+import { handle } from '../plugins/aidrian/scripts/hook-compact.mjs';
+import { checkParents } from './opencode-proof.mjs';
+
+export function verify(trace, requests, checklist) {
+  assert.ok(checklist.trim(), 'empty hook output');
+  const runs = trace.filter(row => row.step === 'run' && row.script === 'hook-compact.mjs');
+  assert.deepEqual(runs.map(row => row.status), [0], 'expected one successful PreCompact run');
+  const index = requests.findIndex(row => row.kind === 'compaction');
+  assert.ok(index > 0 && requests.slice(0, index).some(row => row.kind === 'primary'), 'missing primary or compaction request');
+  for (const { kind, messages } of requests) {
+    const matches = messages.flatMap(({ role, content }) => {
+      const parts = Array.isArray(content) ? content.map(part => part.text) : [content];
+      return parts.filter(text => text?.includes(checklist)).map(() => role);
+    });
+    if (kind === 'compaction') assert.deepEqual(matches, ['system'], 'missing checklist in system');
+    else assert.equal(matches.length, 0, 'checklist outside compaction');
+  }
+}
+
+function configure(dir, port) {
+  const bridge = new URL('../plugins/aidrian/opencode/bridge.mjs', import.meta.url);
+  const write = (name, data) => writeFileSync(path.join(dir, name), JSON.stringify(data));
+  write('opencode.json', { plugins: [dir], model: 'localprobe/probe', provider: { localprobe: {
+    npm: '@ai-sdk/openai-compatible', options: { baseURL: `http://127.0.0.1:${port}/v1`, apiKey: 'dummy' },
+    models: { probe: { name: 'probe', tool_call: true } },
+  } } });
+  write('package.json', { name: 'compact-proof', type: 'module', exports: { '.': './server.mjs' } });
+  writeFileSync(path.join(dir, 'server.mjs'), `
+    import { setup } from ${JSON.stringify(fileURLToPath(bridge))};
+    export default { id: 'compact-proof', async setup(ctx) {
+      await setup(ctx, { guards: [{ event: 'PreCompact', script: 'hook-compact.mjs', fixture: 'compact' }] });
+      await ctx.session.hook('http.request', event => event.request.headers.set('x-proof-kind', event.kind));
+      let requested = false;
+      await ctx.session.hook('context', async ({ sessionID }) => {
+        if (requested) return;
+        requested = true;
+        await ctx.session.compact({ sessionID });
+      });
+    } };
+  `);
+}
+
+function model(requests) {
+  return createServer(async (req, res) => {
+    try {
+      let text = '';
+      for await (const chunk of req) text += chunk;
+      const { messages, stream } = JSON.parse(text);
+      requests.push({ kind: req.headers['x-proof-kind'], messages });
+      const message = { role: 'assistant', content: 'done' };
+      const common = { id: 'chatcmpl-test', model: 'probe', created: 1 };
+      if (!stream) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ ...common, object: 'chat.completion',
+          choices: [{ index: 0, message, finish_reason: 'stop' }] }));
+      }
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      for (const [delta, finish_reason] of [[message, null], [{}, 'stop']]) {
+        const chunk = { ...common, object: 'chat.completion.chunk',
+          choices: [{ index: 0, delta, finish_reason }] };
+        res.write(`data: ${JSON.stringify(chunk)}\n\n`);
+      }
+      res.end('data: [DONE]\n\n');
+    } catch {
+      res.writeHead(400).end();
+    }
+  });
+}
+
+async function run() {
+  const base = realpathSync(tmpdir());
+  checkParents(base);
+  const requests = [];
+  const server = model(requests);
+  const dir = mkdtempSync(path.join(base, 'aidrian-compact-'));
+  try {
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    configure(dir, server.address().port);
+    const env = { PATH: process.env.PATH, HOME: dir, TMPDIR: dir, AIDRIAN_NODE: process.execPath,
+      AIDRIAN_OPENCODE_TRACE: path.join(dir, 'trace'), XDG_STATE_HOME: path.join(dir, 'state'),
+      XDG_DATA_HOME: path.join(dir, 'data'), XDG_CACHE_HOME: path.join(dir, 'cache'), XDG_CONFIG_HOME: path.join(dir, 'config') };
+    await promisify(execFile)('opencode', ['run', '--standalone', '-m', 'localprobe/probe', 'Run the probe'],
+      { cwd: dir, env, timeout: 45000 });
+    const trace = readFileSync(env.AIDRIAN_OPENCODE_TRACE, 'utf8').trim().split('\n').map(JSON.parse);
+    console.log('OpenCode model requests:', requests.map(r => r.kind).join(', '));
+    const expected = await callHook(handle, { hook_event_name: 'PreCompact', opencode: {} }, { cwd: dir, env });
+    verify(trace, requests, expected.stdout.trim());
+    console.log('OpenCode delivered the complete PreCompact checklist in the compaction system message.');
+  } finally {
+    server.close();
+    server.closeAllConnections();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) await run();

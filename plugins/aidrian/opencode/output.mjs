@@ -5,7 +5,7 @@
 // call's result, once it completed (appendContext): the text a script printed is never written to the trace or to a
 // request's `system`.
 //
-// Only an execute.before callback ever rejects, and only for a refusal: a hook's block, two different rewrites of the
+// Only execute.before rejects: an unidentified tool before route selection, a hook's block, two different rewrites of the
 // input, and the two fail-closed refusals of a subagent's call, a script that did not start, one not on disk included,
 // and a call made in code mode. OpenCode 2.4.1's plugin adapter turns that rejection into a `Tool.Error` whose message
 // is the error's (`toolError` in @opencode/plugin's promise adapter), which fails that call alone, so the bridge
@@ -179,7 +179,7 @@ export function settle(step) {
 }
 
 // The callback of the OpenCode hook `hook`, from its steps, each a seam:
-//   select(event)              what it runs, { routes, ... }; none or no routes ends it
+//   select(event)              { refusal } before execution or { routes, ... }; otherwise no routes ends it
 //   call(event, selected)      what the routes are sent, { agent?, ... }, or { skip } to send nothing
 //   run(route, call)           one script's answer, { exit, signal, stdout, stderr, overflow }, or { failed: true }
 //                              when it did not start
@@ -246,6 +246,7 @@ function textOf(value) {
 async function answer(steps, event, blocking) {
   try {
     const selected = await steps.select(event);
+    if (blocking && selected?.refusal) return { refusal: selected.refusal };
     const routes = Array.isArray(selected?.routes) ? selected.routes : [];
     if (routes.length === 0) return null;
     const call = await steps.call(event, selected);

@@ -915,7 +915,9 @@ test('each host`s PostToolUse Bash payload of aidrian worktree new files a links
       const printed = `${JSON.stringify({ status: 'created', worktree_path: path.join(root, 'tree'), branch: 'feat/linked' })}\n`;
       const response = outputIn(fixture, printed);
       const input = { ...fixture.post, cwd: dir, tool_input: { ...fixture.post.tool_input, command: 'aidrian worktree new feat/linked' }, tool_response: response };
-      const ran = spawnSync(process.execPath, [hook], { input: JSON.stringify(input), encoding: 'utf8', env: { ...env, ...fixture.env, CLAUDECODE: fixture.env?.CLAUDECODE ?? '' } });
+      // Exercise host payloads independently of the link writer's one-second Git budget.
+      const clock = new URL('./fixtures/frozen-clock.mjs', import.meta.url).href;
+      const ran = spawnSync(process.execPath, ['--import', clock, hook], { input: JSON.stringify(input), encoding: 'utf8', env: { ...env, ...fixture.env, CLAUDECODE: fixture.env?.CLAUDECODE ?? '' } });
       assert.deepEqual([ran.status, ran.stdout, ran.stderr], [0, '', ''], host.id);
       const projects = path.join(state, 'aidrian/projects');
       const files = readdirSync(projects).map((id) => path.join(projects, id, 'sessions', fixture.post.session_id, 'links.jsonl')).filter((each) => existsSync(each));

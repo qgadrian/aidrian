@@ -38,8 +38,8 @@
 // count? }: `setup` once, `off` once at setup when it found no Node, `unregistered` for a hook OpenCode refused and for a
 // route whose script is not on disk, `run` for each script it ran or found `missing`, `skip` for a call it sent
 // nothing for, a start's included, `refuse` for a call it refused, and `send-back` for a session it sent back. A call
-// whose tool name the leaf cannot read, such as an MCP tool's with no `info`, runs nothing and is a `skip` with status
-// `unguarded`, whose `count` is how many such calls this setup has met. Each value is a script's file name, a word, or a number;
+// whose tool name the leaf cannot read runs no script. Before execution it gets `refuse` with status `unknown`;
+// after execution it gets `skip` with status `unguarded` and a running count. Each value is a script's file name, a word, or a number;
 // no command, path, payload, or output is ever written there. What the session should be told, that no hook runs, that
 // one did not register, or that a route file or script is missing, is kept in `notices`, which the context hook gives
 // the model.
@@ -237,6 +237,7 @@ function toolSteps(runner, hook, given) {
       const info = infoRead(event?.info);
       const name = standardToolName(event?.tool, info);
       if (name === null) {
+        if (blocking) return { refusal: { status: 'unknown', reason: 'Blocked: aidrian cannot identify this OpenCode tool to check its permissions.' } };
         runner.unguarded += 1;
         runner.trace('skip', { status: 'unguarded', count: runner.unguarded });
         return null;
@@ -318,13 +319,13 @@ function listen(runner) {
 
 // The steps of a session's end, on its `session.deleted` event: the SessionEnd routes of `events`, sent the deleted
 // session's id and its last known folder, for a root alone, by what the bridge kept of it (call.mjs endCall). The
-// session may no longer be readable, so no start runs and no session is read. Its payload carries no `reason`, since
+// session may no longer be readable, so no start runs and only its children are queried. Its payload carries no `reason`, since
 // the event gives none, and no `transcript_path`.
 function endSteps(runner) {
   return {
     select: () => ({ routes: runner.routes.filter((route) => route.event === 'SessionEnd' && runner.events[route.event] === DELETED_EVENT) }),
-    call(event, { routes }) {
-      const call = endCall(runner, event?.data?.sessionID);
+    async call(event, { routes }) {
+      const call = await endCall(runner, event?.data?.sessionID);
       if (call.skip) return skipped(runner, routes, call);
       const mark = markOf(runner.context, {});
       return { ...call, payload: (route) => ({ hook_event_name: route.event, opencode: mark, session_id: call.root, cwd: call.cwd }) };

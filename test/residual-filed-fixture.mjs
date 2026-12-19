@@ -101,12 +101,12 @@ export function writerForge(trail, { issue = ISSUE, commentId = 101 } = {}) {
 }
 
 // `aidrian pr file-residuals 7 ...args` in the test's process at `now`: { code, out, writes } with its printed JSON.
-// `over` replaces methods of its forge.
-export async function fileResiduals(t, project, args, { trail, issue = ISSUE, host = CONFIRMS, commentId = 101, reads = gitReads(), now = args.includes('--brief') ? BRIEFED : FILED_AT, env = ENV, over = {} } = {}) {
+// `over` replaces methods of its forge, and `autonomy` the answer full autonomy gives.
+export async function fileResiduals(t, project, args, { trail, issue = ISSUE, host = CONFIRMS, commentId = 101, reads = gitReads(), now = args.includes('--brief') ? BRIEFED : FILED_AT, env = ENV, autonomy, over = {} } = {}) {
   const { forge, writes } = writerForge(trail, { issue, commentId });
   const log = t.mock.method(console, 'log', () => {});
   try {
-    const code = await runFileResiduals(['7', ...args], project, loadConfig(project).config, { forge: { ...forge, ...over }, repo: 'acme/notes', prefix: '', env, host, reads, now: () => now });
+    const code = await runFileResiduals(['7', ...args], project, loadConfig(project).config, { forge: { ...forge, ...over }, repo: 'acme/notes', prefix: '', env, host, reads, autonomy, now: () => now });
     return { code, out: JSON.parse(log.mock.calls.at(-1).arguments[0]), writes };
   } finally {
     log.mock.restore();

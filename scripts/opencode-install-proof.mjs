@@ -164,16 +164,32 @@ export function postVerdict(bytes, cwd, script = hooks[1], candidate = false) {
   } catch { return 'invalid'; }
 }
 
+export function stopVerdict(bytes) {
+  try {
+    const input = JSON.parse(bytes);
+    if (input.hook_event_name !== 'Stop' || input.opencode?.version !== '2.6.4') return 'invalid';
+    if (input.stop_hook_active === false) return 'first';
+    if (input.stop_hook_active === true) return 'retry';
+  } catch {
+    // Let the hook read the original bytes even when the proof cannot validate them.
+  }
+  return 'invalid';
+}
+
 // Preload in the hook process itself so the bridge deadline terminates the hook directly.
 export function observeHook(dir, entry, files = fs, candidate = false) {
   const script = realpathSync(entry);
   appendFileSync(path.join(dir, 'paths'), JSON.stringify(script) + '\n');
   const name = path.basename(script);
-  if (name !== hooks[1] && !(candidate && name === bash)) return;
+  const stop = candidate && name === stopGuard.script;
+  if (!stop && name !== hooks[1] && !(candidate && name === bash)) return;
   const read = files.readFileSync;
   files.readFileSync = (fd, ...args) => {
     const input = read(fd, ...args);
-    if (fd === 0) appendFileSync(path.join(dir, 'verdict'), postVerdict(input, path.join(dir, 'project'), name, candidate) + '\n');
+    if (fd === 0) {
+      const verdict = stop ? stopVerdict(input) : postVerdict(input, path.join(dir, 'project'), name, candidate);
+      appendFileSync(path.join(dir, 'verdict'), verdict + '\n');
+    }
     return input;
   };
   if (files === fs) syncBuiltinESMExports();
@@ -205,6 +221,7 @@ function observePath(dir) {
 }
 
 export function verifyStopCandidate(dir, paths, trace, observations) {
+  assert.equal(readFileSync(path.join(dir, 'verdict'), 'utf8'), 'first\nretry\n', new ProbeFailure('unexpected Stop version or payload'));
   assert.deepEqual(observations, [false, true], new ProbeFailure('unexpected Stop delivery'));
   const stop = stopGuard.script;
   assert.deepEqual(trace.map(({ step, script, status }) => [step, script, status]), [

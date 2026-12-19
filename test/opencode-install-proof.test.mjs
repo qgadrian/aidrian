@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { candidateRegistry, command, handoffCall, installLauncher, observeHook, postVerdict,
-  verifyCandidate, verifyDelivery, verifyInstall, verifyStopCandidate } from '../scripts/opencode-install-proof.mjs';
+  stopVerdict, verifyCandidate, verifyDelivery, verifyInstall, verifyStopCandidate } from '../scripts/opencode-install-proof.mjs';
 
 const skills = ['skills/session-handoff/SKILL.md', 'skills/session-handoff/references/brief-template.md',
   'skills/session-handoff/references/brief-reread.md', 'skills/session-continue/SKILL.md'];
@@ -157,12 +157,27 @@ test('only the empty registry accepts the single fixture-backed Bash candidate',
   assert.throws(() => candidateRegistry(text, []));
 });
 
+test('both Stop calls require the recorded host version', () => {
+  const verdict = (version, active) => stopVerdict(Buffer.from(JSON.stringify({
+    hook_event_name: 'Stop', opencode: { version }, stop_hook_active: active,
+  })));
+  assert.equal(verdict('2.6.4', false), 'first');
+  assert.equal(verdict('2.6.4', true), 'retry');
+  for (const active of [false, true]) {
+    assert.equal(verdict('2.6.5', active), 'invalid');
+    assert.equal(verdict(undefined, active), 'invalid');
+  }
+});
+
 test('the installed Stop candidate requires one send-back followed by a clean idle', t => {
   const scripts = ['hook-session-start.mjs', 'hook-stop.mjs', 'hook-stop.mjs'];
   const { dir, paths } = packagePair(t, scripts, ['opencode/routes.mjs', 'lib/stop-announce.mjs']);
   const trace = [{ step: 'setup', status: 4 }, ...scripts.map((script, i) => ({ step: 'run', script, status: i === 1 ? 2 : 0 }))];
   trace.splice(3, 0, { step: 'send-back', status: 'stop' });
   const check = (steps = trace, seen = [false, true]) => verifyStopCandidate(dir, paths, steps, seen);
+  writeFileSync(path.join(dir, 'verdict'), 'first\ninvalid\n');
+  assert.throws(() => check(), /unexpected Stop version/u);
+  writeFileSync(path.join(dir, 'verdict'), 'first\nretry\n');
   check();
   for (const seen of [[false], [false, false], [false, true, true]]) assert.throws(() => check(trace, seen));
   assert.throws(() => check(trace.slice(0, -1)));

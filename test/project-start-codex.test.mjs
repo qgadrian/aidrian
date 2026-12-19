@@ -29,6 +29,7 @@ import { BEACON_GRACE, configFlags, FIRST_TOOL_WAIT, findProcesses, firstEvent, 
 import { mayFollowTeamDefault, projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { ATTEMPT_ENV, cacheVars } from '../plugins/aidrian/lib/project-registries.mjs';
 import { projectCommand } from '../plugins/aidrian/lib/project-run-cli.mjs';
+import { resolveFullAutonomy } from '../plugins/aidrian/lib/full-autonomy.mjs';
 import { recordedMachine, writeMachineFile } from '../plugins/aidrian/lib/project-run-gate.mjs';
 import { projectCommandDenial } from '../plugins/aidrian/lib/project-run-guard.mjs';
 import { recheckHalt } from '../plugins/aidrian/lib/project-recheck.mjs';
@@ -840,7 +841,7 @@ test('a clone denied the main checkout reads the auto-merge switch its start rec
   const fx = codexRun(t);
   assert.equal(fx.cmd(['start', 'launch', 'ENG-1'], { wait: fx.ready() }).exitCode, 0);
   const start = fx.rows().findLast((row) => row.event === 'start');
-  assert.deepEqual(start.machine, { autoMerge: 'unset', unattendedWaiver: 'unset', unattendedSignoff: 'unset', reviewApprovals: 'unset' }, 'the main checkout sets none, and git tracks no local file there');
+  assert.deepEqual(start.machine, { autoMerge: 'unset', unattendedWaiver: 'unset', unattendedSignoff: 'unset', reviewApprovals: 'unset', fullAutonomy: 'unset' }, 'the main checkout sets none, and git tracks no local file there');
   const work = path.join(fx.attempt(), 'work');
   const team = { autoMerge: { allow: true, default: 'on' } };
   // The auto-merge gate's read (lib/pr-auto-merge.mjs): the team default followed only where git tracks no local file.
@@ -859,13 +860,15 @@ test('a clone denied the main checkout reads the auto-merge switch its start rec
   };
   const inside = denied(() => projectAt(work));
   assert.equal(inside.localAutoMerge, 'unset');
-  assert.deepEqual([inside.localUnattendedWaiver, inside.localUnattendedSignoff, inside.localReviewApprovals], ['unset', 'unset', 'unset']);
+  assert.deepEqual([inside.localUnattendedWaiver, inside.localUnattendedSignoff, inside.localReviewApprovals, inside.localFullAutonomy], ['unset', 'unset', 'unset', 'unset']);
   assert.equal(inside.localHandoffBackground, 'off', 'a confined session starts no continuation, so its switch reads off');
   assert.equal(denied(() => gate(inside)), true, 'the session agrees with the main checkout');
   // The team's solo fills an unset waiver and sign-off from the record, as it does in the main checkout.
   assert.equal(denied(() => machineSwitch(inside.localUnattendedWaiver, true, inside)), 'on');
   assert.equal(denied(() => settleSwitch({ unattendedSignoff: { allow: true } }, inside, true)).on, true);
   assert.equal(denied(() => machineSwitch(inside.localUnattendedWaiver, false, inside)), 'unset', 'no solo, no switch');
+  // So does full autonomy, under the base branch's solo alone.
+  assert.deepEqual([true, false].map((solo) => denied(() => autonomy(inside, solo)).on), [true, false]);
   // An unset waiver follows solo though the row records auto-merge "on": the row records "unset" only for an untracked file.
   // The driver's file lowers each switch: "on" there keeps the row's "unset" unset, never raises it.
   rewriteStart(fx, { autoMerge: 'on', unattendedWaiver: 'unset' }, { autoMerge: 'on', unattendedWaiver: 'on', unattendedSignoff: 'on', reviewApprovals: 'on' });
@@ -875,7 +878,7 @@ test('a clone denied the main checkout reads the auto-merge switch its start rec
   // A file "unset" lowers the row's "on" to unset, which follows the team default only where git tracks no local file.
   rewriteStart(fx, { autoMerge: 'on' }, { autoMerge: 'unset' });
   assert.equal(denied(() => projectAt(work)).localAutoMerge, 'unset');
-  rewriteStart(fx, { autoMerge: 'unset' }, { autoMerge: 'unset', unattendedWaiver: 'unset', unattendedSignoff: 'unset', reviewApprovals: 'unset' });
+  rewriteStart(fx, { autoMerge: 'unset' }, { autoMerge: 'unset', unattendedWaiver: 'unset', unattendedSignoff: 'unset', reviewApprovals: 'unset', fullAutonomy: 'unset' });
   // Another session, or the session's mark naming another folder, reads it off.
   anchorClones({ session: DRIVER, env: fx.env, home: fx.home });
   assert.equal(denied(() => gate(projectAt(work))), false, 'another session');
@@ -895,12 +898,12 @@ test('a clone denied the main checkout reads the machine switches and feedback o
   }
   const fx = codexRun(t);
   const localFile = path.join(fx.dir, '.aidrian.local.json');
-  const switches = { github: { autoMerge: { enabled: true }, unattendedWaiver: { enabled: true } }, unattendedSignoff: 'on', reviewApprovals: 'on', review: { productFeedback: { auto: false } } };
+  const switches = { github: { autoMerge: { enabled: true }, unattendedWaiver: { enabled: true } }, unattendedSignoff: 'on', reviewApprovals: 'on', autonomy: { full: { enabled: true } }, review: { productFeedback: { auto: false } } };
   writeFileSync(localFile, JSON.stringify({ ...JSON.parse(readFileSync(localFile, 'utf8')), ...switches }));
   const started = fx.cmd(['start', 'launch', 'ENG-1'], { wait: fx.ready() });
   assert.equal(started.exitCode, 0, [...started.out, ...started.err].join('\n'));
   const start = fx.rows().findLast((row) => row.event === 'start');
-  assert.deepEqual(start.machine, { autoMerge: 'on', unattendedWaiver: 'on', unattendedSignoff: 'on', reviewApprovals: 'on', feedbackAuto: false });
+  assert.deepEqual(start.machine, { autoMerge: 'on', unattendedWaiver: 'on', unattendedSignoff: 'on', reviewApprovals: 'on', fullAutonomy: 'on', feedbackAuto: false });
   const work = path.join(fx.attempt(), 'work');
   anchorClones({ session: THREAD, env: fx.env, home: fx.home });
   t.after(() => anchorClones(null));
@@ -917,8 +920,9 @@ test('a clone denied the main checkout reads the machine switches and feedback o
   const waiver = (project) => waiverGate({ project, forge: null, repo: 'acme/widgets', host: 'github.com', base: 'main', prefix: '', policies: { main: 'main', policy: allowed, basePolicy: allowed } });
   const inside = denied(() => projectAt(work));
   assert.equal(inside.localFeedbackAuto, false, 'the session keeps the machine`s opt-out');
-  assert.deepEqual([inside.localUnattendedWaiver, inside.localUnattendedSignoff, inside.localReviewApprovals, inside.localHandoffBackground], ['on', 'on', 'on', 'off']);
+  assert.deepEqual([inside.localUnattendedWaiver, inside.localUnattendedSignoff, inside.localReviewApprovals, inside.localFullAutonomy, inside.localHandoffBackground], ['on', 'on', 'on', 'on', 'off']);
   assert.equal(denied(() => waiver(inside)).on, true, 'the waiver stands at the cap');
+  assert.equal(denied(() => autonomy(inside)).on, true, 'full autonomy stands in the session');
   assert.equal(settleSwitch({ unattendedSignoff: { allow: true } }, inside).on, true);
   assert.equal(approvalsSwitch({ approvals: { allow: true } }, inside).on, true);
   // Another session reads none, and its refusal names the main checkout's file, never the clone's own.
@@ -928,17 +932,20 @@ test('a clone denied the main checkout reads the machine switches and feedback o
   assert.match(denied(() => waiver(other)).why, /github\.unattendedWaiver in \.aidrian\.local\.json of the project run's main checkout, which this attempt clone cannot read/u);
   anchorClones({ session: THREAD, env: fx.env, home: fx.home });
   // An older start row, which records only auto-merge, and values no start writes, read off.
-  for (const machine of [{ autoMerge: 'on' }, { autoMerge: 'on', unattendedWaiver: 'yes', unattendedSignoff: true, reviewApprovals: { enabled: true } }]) {
+  for (const machine of [{ autoMerge: 'on' }, { autoMerge: 'on', unattendedWaiver: 'yes', unattendedSignoff: true, reviewApprovals: { enabled: true }, fullAutonomy: true }]) {
     rewriteStart(fx, machine);
     const old = denied(() => projectAt(work));
-    assert.deepEqual([old.localAutoMerge, old.localUnattendedWaiver, old.localUnattendedSignoff, old.localReviewApprovals], ['on', 'off', 'off', 'off'], JSON.stringify(machine));
+    assert.deepEqual([old.localAutoMerge, old.localUnattendedWaiver, old.localUnattendedSignoff, old.localReviewApprovals, old.localFullAutonomy], ['on', 'off', 'off', 'off', 'off'], JSON.stringify(machine));
+    const { on, why } = denied(() => autonomy(old, true));
+    assert.equal(on, false, 'solo cannot turn an older row on');
+    assert.match(why, /autonomy\.full in \.aidrian\.local\.json of the project run's main checkout, as this attempt's start row recorded it/u);
     assert.equal(denied(() => waiver(old)).on, false);
     assert.match(denied(() => waiver(old)).why, /of the project run's main checkout, as this attempt's start row recorded it/u);
     assert.equal(machineSwitch(old.localUnattendedWaiver, true, old), 'off', 'solo cannot turn a recorded off on');
   }
 
   // The driver's machine file, written at the start beside the ledger, owner-only, holds what the row holds.
-  const ALL_ON = { autoMerge: 'on', unattendedWaiver: 'on', unattendedSignoff: 'on', reviewApprovals: 'on' };
+  const ALL_ON = { autoMerge: 'on', unattendedWaiver: 'on', unattendedSignoff: 'on', reviewApprovals: 'on', fullAutonomy: 'on' };
   rewriteStart(fx, { ...ALL_ON, feedbackAuto: false });
   const file = machineFileOf(fx);
   const { at, ...written } = JSON.parse(readFileSync(file, 'utf8'));
@@ -948,60 +955,61 @@ test('a clone denied the main checkout reads the machine switches and feedback o
   const read = () => {
     anchorClones({ session: THREAD, env: fx.env, home: fx.home });
     const project = denied(() => projectAt(work));
-    return [project.localAutoMerge, project.localUnattendedWaiver, project.localUnattendedSignoff, project.localReviewApprovals];
+    return [project.localAutoMerge, project.localUnattendedWaiver, project.localUnattendedSignoff, project.localReviewApprovals, project.localFullAutonomy];
   };
-  assert.deepEqual(read(), ['on', 'on', 'on', 'on'], 'on where the row and the file both say on');
+  assert.deepEqual(read(), ['on', 'on', 'on', 'on', 'on'], 'on where the row and the file both say on');
   // The file holds only while a driver keeps it fresh: dated more than MACHINE_FRESH before the reader's clock, ahead of
   // it, or not at all, it reads every switch off, and the waiver no longer stands.
   const readAt = (now) => {
     anchorClones({ session: THREAD, env: fx.env, home: fx.home, now });
     try {
       const project = denied(() => projectAt(work));
-      return [project.localAutoMerge, project.localUnattendedWaiver, project.localUnattendedSignoff, project.localReviewApprovals, denied(() => waiver(project)).on];
+      return [project.localAutoMerge, project.localUnattendedWaiver, project.localUnattendedSignoff, project.localReviewApprovals, project.localFullAutonomy, denied(() => waiver(project)).on];
     } finally {
       anchorClones({ session: THREAD, env: fx.env, home: fx.home });
     }
   };
   const writtenAt = Date.parse(at);
-  assert.deepEqual(readAt(writtenAt + MACHINE_FRESH - 60_000), ['on', 'on', 'on', 'on', true], 'within the window');
-  assert.deepEqual(readAt(writtenAt + MACHINE_FRESH + 60_000), ['off', 'off', 'off', 'off', false], 'stale');
+  assert.deepEqual(readAt(writtenAt + MACHINE_FRESH - 60_000), ['on', 'on', 'on', 'on', 'on', true], 'within the window');
+  assert.deepEqual(readAt(writtenAt + MACHINE_FRESH + 60_000), ['off', 'off', 'off', 'off', 'off', false], 'stale');
   const fresh = readFileSync(file, 'utf8');
   for (const [stamp, label] of [[new Date(writtenAt + 10 * 60_000).toISOString(), 'ahead'], [undefined, 'missing'], ['yesterday', 'no time'], [Date.now(), 'a number']]) {
     writeFileSync(file, JSON.stringify({ run: 'launch', seq: 1, ...ALL_ON, at: stamp }));
-    assert.deepEqual(readAt(writtenAt), ['off', 'off', 'off', 'off', false], label);
+    assert.deepEqual(readAt(writtenAt), ['off', 'off', 'off', 'off', 'off', false], label);
   }
   // A fresh file with no valid version reads every switch off too.
   for (const seq of [undefined, 0, 1.5, '1']) {
     writeFileSync(file, JSON.stringify({ run: 'launch', at, ...ALL_ON, ...(seq === undefined ? {} : { seq }) }));
-    assert.deepEqual(readAt(writtenAt), ['off', 'off', 'off', 'off', false], `version ${String(seq)}`);
+    assert.deepEqual(readAt(writtenAt), ['off', 'off', 'off', 'off', 'off', false], `version ${String(seq)}`);
   }
   writeFileSync(file, fresh);
-  // The machine turns the waiver off after the start: the driver's next wait read rewrites the file, and the session
-  // reads it off, its other switches still on.
+  // The machine turns the waiver and full autonomy off after the start: the driver's next wait read rewrites the file,
+  // and the session reads them off, its other switches still on.
   const local = JSON.parse(readFileSync(localFile, 'utf8'));
-  writeFileSync(localFile, JSON.stringify({ ...local, github: { ...local.github, unattendedWaiver: { enabled: false } } }));
+  writeFileSync(localFile, JSON.stringify({ ...local, github: { ...local.github, unattendedWaiver: { enabled: false } }, autonomy: { full: { enabled: false } } }));
   assert.equal(fx.cmd(['wait', 'launch', '--max-wait', '0']).exitCode, 0);
   assert.equal(JSON.parse(readFileSync(file, 'utf8')).unattendedWaiver, 'off');
-  assert.deepEqual(read(), ['on', 'off', 'on', 'on'], 'the file says off');
+  assert.deepEqual(read(), ['on', 'off', 'on', 'on', 'off'], 'the file says off');
   assert.equal(denied(() => waiver(projectAt(work))).on, false, 'the waiver no longer stands');
+  assert.equal(denied(() => autonomy(projectAt(work))).on, false, 'full autonomy no longer stands');
   // A copy the session could write, in its clone, its drop folder, or its attempt's folder, is never read.
-  rewriteStart(fx, ALL_ON, { autoMerge: 'off', unattendedWaiver: 'off', unattendedSignoff: 'off', reviewApprovals: 'off' });
+  rewriteStart(fx, ALL_ON, { autoMerge: 'off', unattendedWaiver: 'off', unattendedSignoff: 'off', reviewApprovals: 'off', fullAutonomy: 'off' });
   const fake = JSON.stringify({ run: 'launch', at: new Date().toISOString(), seq: 1, ...ALL_ON });
   for (const folder of [work, path.join(fx.attempt(), 'drop'), fx.attempt(), path.join(runsFolder(fx.state), 'launch', 'attempts')]) writeFileSync(path.join(folder, MACHINE_FILE), fake);
-  assert.deepEqual(read(), ['off', 'off', 'off', 'off'], 'a session cannot fake it');
+  assert.deepEqual(read(), ['off', 'off', 'off', 'off', 'off'], 'a session cannot fake it');
   // A link in the file's place, to a file that says on, reads every switch off.
   rmSync(file);
   symlinkSync(path.join(fx.attempt(), 'drop', MACHINE_FILE), file);
-  assert.deepEqual(read(), ['off', 'off', 'off', 'off'], 'a link');
+  assert.deepEqual(read(), ['off', 'off', 'off', 'off', 'off'], 'a link');
   rmSync(file);
   // A missing, malformed, oversize, or other run's file reads every switch off; a missing or unknown value, that switch.
-  assert.deepEqual(read(), ['off', 'off', 'off', 'off'], 'missing');
+  assert.deepEqual(read(), ['off', 'off', 'off', 'off', 'off'], 'missing');
   for (const [text, expected] of [
-    ['{"run":"launch",', ['off', 'off', 'off', 'off']],
-    ['["on"]', ['off', 'off', 'off', 'off']],
-    [JSON.stringify({ run: 'other', at: new Date().toISOString(), seq: 1, ...ALL_ON }), ['off', 'off', 'off', 'off']],
-    [JSON.stringify({ run: 'launch', at: new Date().toISOString(), seq: 1, ...ALL_ON, pad: 'x'.repeat(5000) }), ['off', 'off', 'off', 'off']],
-    [JSON.stringify({ run: 'launch', at: new Date().toISOString(), seq: 1, autoMerge: 'yes', unattendedWaiver: true, unattendedSignoff: 'on' }), ['off', 'off', 'on', 'off']],
+    ['{"run":"launch",', ['off', 'off', 'off', 'off', 'off']],
+    ['["on"]', ['off', 'off', 'off', 'off', 'off']],
+    [JSON.stringify({ run: 'other', at: new Date().toISOString(), seq: 1, ...ALL_ON }), ['off', 'off', 'off', 'off', 'off']],
+    [JSON.stringify({ run: 'launch', at: new Date().toISOString(), seq: 1, ...ALL_ON, pad: 'x'.repeat(5000) }), ['off', 'off', 'off', 'off', 'off']],
+    [JSON.stringify({ run: 'launch', at: new Date().toISOString(), seq: 1, autoMerge: 'yes', unattendedWaiver: true, unattendedSignoff: 'on' }), ['off', 'off', 'on', 'off', 'off']],
   ]) {
     writeFileSync(file, text);
     assert.deepEqual(read(), expected, text.slice(0, 60));
@@ -1020,11 +1028,11 @@ test('a clone denied the main checkout reads every switch off once the driver ha
   const fx = codexRun(t, { projectRun: { allow: true, unverifiedHosts: true, maxParallel: 2 } });
   const localFile = path.join(fx.dir, '.aidrian.local.json');
   const local = JSON.parse(readFileSync(localFile, 'utf8'));
-  const waiverOn = (enabled) => writeFileSync(localFile, JSON.stringify({ ...local, github: { autoMerge: { enabled: true }, unattendedWaiver: { enabled } }, unattendedSignoff: 'on', reviewApprovals: 'on' }));
+  const waiverOn = (enabled) => writeFileSync(localFile, JSON.stringify({ ...local, github: { autoMerge: { enabled: true }, unattendedWaiver: { enabled } }, unattendedSignoff: 'on', reviewApprovals: 'on', autonomy: { full: { enabled: true } } }));
   waiverOn(true);
   assert.equal(fx.cmd(['start', 'launch', 'ENG-1'], { wait: fx.ready() }).exitCode, 0);
   const file = machineFileOf(fx);
-  const ALL_ON = { autoMerge: 'on', unattendedWaiver: 'on', unattendedSignoff: 'on', reviewApprovals: 'on' };
+  const ALL_ON = { autoMerge: 'on', unattendedWaiver: 'on', unattendedSignoff: 'on', reviewApprovals: 'on', fullAutonomy: 'on' };
   t.after(() => anchorClones(null));
   // The switches the issue's session reads in the clone `work`, as the sandbox denies it the main checkout.
   const read = (work) => {
@@ -1032,7 +1040,7 @@ test('a clone denied the main checkout reads every switch off once the driver ha
     chmodSync(fx.dir, 0o000);
     try {
       const project = projectAt(work);
-      return [project.localAutoMerge, project.localUnattendedWaiver, project.localUnattendedSignoff, project.localReviewApprovals];
+      return [project.localAutoMerge, project.localUnattendedWaiver, project.localUnattendedSignoff, project.localReviewApprovals, project.localFullAutonomy];
     } finally {
       chmodSync(fx.dir, 0o755);
     }
@@ -1063,21 +1071,21 @@ test('a clone denied the main checkout reads every switch off once the driver ha
   for (const { label, args, spawn, outcome } of cases) {
     waiverOn(true);
     refresh();
-    assert.deepEqual(read(work), ['on', 'on', 'on', 'on'], `${label}: the row and the file, rewritten after any halt, say on`);
+    assert.deepEqual(read(work), ['on', 'on', 'on', 'on', 'on'], `${label}: the row and the file, rewritten after any halt, say on`);
     // The machine turns the waiver off right before the refresh that fails.
     waiverOn(false);
     const result = fx.cmd(args, { machineIo: stuck, ...(spawn ? { spawn } : {}) });
     assert.equal(result.exitCode, 1, label);
     assert.ok(result.err.join('\n').includes(`every switch reads off in the run's attempt clones, and the run is halted until a person resumes it; ${outcome}`), `${label}: ${result.err.join('\n')}`);
     assert.equal(JSON.parse(readFileSync(file, 'utf8')).unattendedWaiver, 'on', `${label}: the stale file still says on`);
-    assert.deepEqual(read(work), ['off', 'off', 'off', 'off'], `${label}: the halt turns every switch off`);
+    assert.deepEqual(read(work), ['off', 'off', 'off', 'off', 'off'], `${label}: the halt turns every switch off`);
     // The driver's clock stepped back after it wrote the file it now cannot replace: the file is dated after the halt,
     // but no write followed the halt, so it stays revoked.
     const halted = fx.rows().findLast((row) => row.event === 'halt' && row.kind === 'machine');
     writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), at: new Date(Date.parse(halted.at) + 60_000).toISOString() }));
-    assert.deepEqual(read(work), ['off', 'off', 'off', 'off'], `${label}: a file dated after the halt, from before it`);
+    assert.deepEqual(read(work), ['off', 'off', 'off', 'off', 'off'], `${label}: a file dated after the halt, from before it`);
     resume();
-    assert.deepEqual(read(work), ['off', 'off', 'off', 'off'], `${label}: a person's resume, with the stale file still there, turns none on`);
+    assert.deepEqual(read(work), ['off', 'off', 'off', 'off', 'off'], `${label}: a person's resume, with the stale file still there, turns none on`);
   }
   // A later environment halt of ENG-1, which the driver's recheck lifts with no person, lifts no machine revocation.
   assert.equal(fx.cmd(['start', 'launch', 'ENG-4'], { machineIo: stuck }).exitCode, 1, 'the run halts over the file again');
@@ -1085,10 +1093,10 @@ test('a clone denied the main checkout reads every switch off once the driver ha
   const lifted = recheckHalt({ state: fx.state, run: 'launch', found: readRun(fx.state, 'launch'), session: DRIVER, key: 'ENG-1', recheck: () => ['ok access'] });
   assert.equal(lifted.lifted, true, lifted.lines.join('\n'));
   assert.equal(fx.rows().at(-1).via, 'recheck');
-  assert.deepEqual(read(work), ['off', 'off', 'off', 'off'], 'the recheck\'s resume turns none on');
+  assert.deepEqual(read(work), ['off', 'off', 'off', 'off', 'off'], 'the recheck\'s resume turns none on');
   // The driver's next write, a version past the halt, reads by the file again.
   refresh();
-  assert.deepEqual(read(work), ['on', 'on', 'on', 'on'], 'a file rewritten after the halt');
+  assert.deepEqual(read(work), ['on', 'on', 'on', 'on', 'on'], 'a file rewritten after the halt');
   assert.equal(JSON.parse(readFileSync(file, 'utf8')).seq, fx.rows().findLast((row) => row.event === 'halt' && row.kind === 'machine').seq + 1);
 });
 
@@ -1105,12 +1113,12 @@ test('a machine file write that overlaps a halt over a file the driver cannot re
   const fx = codexRun(t, { projectRun: { allow: true, unverifiedHosts: true, maxParallel: 2 } });
   const localFile = path.join(fx.dir, '.aidrian.local.json');
   const local = JSON.parse(readFileSync(localFile, 'utf8'));
-  const waiverOn = (enabled) => writeFileSync(localFile, JSON.stringify({ ...local, github: { autoMerge: { enabled: true }, unattendedWaiver: { enabled } }, unattendedSignoff: 'on', reviewApprovals: 'on' }));
+  const waiverOn = (enabled) => writeFileSync(localFile, JSON.stringify({ ...local, github: { autoMerge: { enabled: true }, unattendedWaiver: { enabled } }, unattendedSignoff: 'on', reviewApprovals: 'on', autonomy: { full: { enabled: true } } }));
   waiverOn(true);
   assert.equal(fx.cmd(['start', 'launch', 'ENG-1'], { wait: fx.ready() }).exitCode, 0);
   const file = machineFileOf(fx);
-  const ALL_ON = { autoMerge: 'on', unattendedWaiver: 'on', unattendedSignoff: 'on', reviewApprovals: 'on' };
-  const ALL_OFF = ['off', 'off', 'off', 'off'];
+  const ALL_ON = { autoMerge: 'on', unattendedWaiver: 'on', unattendedSignoff: 'on', reviewApprovals: 'on', fullAutonomy: 'on' };
+  const ALL_OFF = ['off', 'off', 'off', 'off', 'off'];
   t.after(() => anchorClones(null));
   const work = path.join(fx.attempt(), 'work');
   // The switches the issue's session reads in its clone, as the sandbox denies it the main checkout.
@@ -1119,7 +1127,7 @@ test('a machine file write that overlaps a halt over a file the driver cannot re
     chmodSync(fx.dir, 0o000);
     try {
       const project = projectAt(work);
-      return [project.localAutoMerge, project.localUnattendedWaiver, project.localUnattendedSignoff, project.localReviewApprovals];
+      return [project.localAutoMerge, project.localUnattendedWaiver, project.localUnattendedSignoff, project.localReviewApprovals, project.localFullAutonomy];
     } finally {
       chmodSync(fx.dir, 0o755);
     }
@@ -1157,7 +1165,7 @@ test('a machine file write that overlaps a halt over a file the driver cannot re
   waiverOn(false);
   assert.equal(fx.cmd(['wait', 'launch', '--max-wait', '0']).exitCode, 0);
   assert.equal(fileSeq(), 4);
-  assert.deepEqual(read(), ['on', 'off', 'on', 'on'], 'the waiver the machine turned off before that write reads off');
+  assert.deepEqual(read(), ['on', 'off', 'on', 'on', 'on'], 'the waiver the machine turned off before that write reads off');
 });
 
 // Another command of the driver, modelled by a worker thread: jsonl.mjs keeps the locks a process holds in that process's
@@ -1178,7 +1186,7 @@ async function otherCommand(t, state, op) {
   parentPort.postMessage('ready');
   Atomics.wait(flags, 0, 0);
   const result = op === 'refresh'
-    ? writeMachineFile({ state, run: 'launch', sample: () => ({ autoMerge: 'on', unattendedWaiver: 'off', unattendedSignoff: 'on', reviewApprovals: 'on' }) })
+    ? writeMachineFile({ state, run: 'launch', sample: () => ({ autoMerge: 'on', unattendedWaiver: 'off', unattendedSignoff: 'on', reviewApprovals: 'on', fullAutonomy: 'on' }) })
     : appendToRun(state, 'launch', (fresh) => ({ rows: [{ event: 'halt', kind: 'machine', cause: 'another command could not refresh the file', at: new Date().toISOString(), seq: nextMachineSeq(fresh.rows) }] }));
   Atomics.store(flags, 1, 1);
   Atomics.notify(flags, 1);
@@ -1211,10 +1219,10 @@ test('a machine file write and another command\'s refresh or machine halt never 
   const localFile = path.join(fx.dir, '.aidrian.local.json');
   const local = JSON.parse(readFileSync(localFile, 'utf8'));
   // The start row records every switch on, so the clone reads each by the machine file.
-  writeFileSync(localFile, JSON.stringify({ ...local, github: { autoMerge: { enabled: true }, unattendedWaiver: { enabled: true } }, unattendedSignoff: 'on', reviewApprovals: 'on' }));
+  writeFileSync(localFile, JSON.stringify({ ...local, github: { autoMerge: { enabled: true }, unattendedWaiver: { enabled: true } }, unattendedSignoff: 'on', reviewApprovals: 'on', autonomy: { full: { enabled: true } } }));
   assert.equal(fx.cmd(['start', 'launch', 'ENG-1'], { wait: fx.ready() }).exitCode, 0);
   const file = machineFileOf(fx);
-  const ALL_ON = { autoMerge: 'on', unattendedWaiver: 'on', unattendedSignoff: 'on', reviewApprovals: 'on' };
+  const ALL_ON = { autoMerge: 'on', unattendedWaiver: 'on', unattendedSignoff: 'on', reviewApprovals: 'on', fullAutonomy: 'on' };
   t.after(() => anchorClones(null));
   const work = path.join(fx.attempt(), 'work');
   const read = () => {
@@ -1222,7 +1230,7 @@ test('a machine file write and another command\'s refresh or machine halt never 
     chmodSync(fx.dir, 0o000);
     try {
       const project = projectAt(work);
-      return [project.localAutoMerge, project.localUnattendedWaiver, project.localUnattendedSignoff, project.localReviewApprovals];
+      return [project.localAutoMerge, project.localUnattendedWaiver, project.localUnattendedSignoff, project.localReviewApprovals, project.localFullAutonomy];
     } finally {
       chmodSync(fx.dir, 0o755);
     }
@@ -1240,7 +1248,7 @@ test('a machine file write and another command\'s refresh or machine halt never 
   assert.equal(overlapped, false, 'the refresh waits for A\'s write to finish');
   assert.equal(await refresh.result, null, 'the refresh then writes');
   assert.equal(onDisk().unattendedWaiver, 'off', 'the newer sample is the one on disk');
-  assert.deepEqual(read(), ['on', 'off', 'on', 'on'], 'the clone reads the newer sample');
+  assert.deepEqual(read(), ['on', 'off', 'on', 'on', 'on'], 'the clone reads the newer sample');
   // A halt tried while A writes waits for the write, then carries its version, so A's file reads every switch off.
   const halt = await otherCommand(t, fx.state, 'halt');
   overlapped = null;
@@ -1253,7 +1261,7 @@ test('a machine file write and another command\'s refresh or machine halt never 
   const [row] = (await halt.result).rows;
   assert.deepEqual([row.event, row.kind, row.seq], ['halt', 'machine', onDisk().seq], 'the halt after the write carries its version');
   assert.equal(fx.rows().at(-1).seq, row.seq, 'and is the ledger\'s last row');
-  assert.deepEqual(read(), ['off', 'off', 'off', 'off'], 'the halt revokes A\'s file');
+  assert.deepEqual(read(), ['off', 'off', 'off', 'off', 'off'], 'the halt revokes A\'s file');
 });
 
 // A command whose refresh meets the run's ledger lock held past its wait never touches the machine file, which the lock's
@@ -1289,10 +1297,17 @@ test('a machine file refresh that cannot take the ledger lock leaves the holder\
 
 // The gate records each switch as the main checkout reads it: unset only where git tracks no local file, else off.
 test('a start row records every switch the issue session reads, an unset one off for a tracked local file', () => {
-  const main = { localAutoMerge: 'unset', localUnattendedWaiver: 'on', localUnattendedSignoff: 'unset', localReviewApprovals: 'off', localHandoffBackground: 'on', localFeedbackAuto: undefined };
-  assert.deepEqual(recordedMachine({ ...main, recordedFollow: true }), { autoMerge: 'unset', unattendedWaiver: 'on', unattendedSignoff: 'unset', reviewApprovals: 'off' });
-  assert.deepEqual(recordedMachine({ ...main, recordedFollow: false, localFeedbackAuto: true }), { autoMerge: 'off', unattendedWaiver: 'on', unattendedSignoff: 'off', reviewApprovals: 'off', feedbackAuto: true });
+  const main = { localAutoMerge: 'unset', localUnattendedWaiver: 'on', localUnattendedSignoff: 'unset', localReviewApprovals: 'off', localFullAutonomy: 'unset', localHandoffBackground: 'on', localFeedbackAuto: undefined };
+  assert.deepEqual(recordedMachine({ ...main, recordedFollow: true }), { autoMerge: 'unset', unattendedWaiver: 'on', unattendedSignoff: 'unset', reviewApprovals: 'off', fullAutonomy: 'unset' });
+  assert.deepEqual(recordedMachine({ ...main, recordedFollow: false, localFeedbackAuto: true }), { autoMerge: 'off', unattendedWaiver: 'on', unattendedSignoff: 'off', reviewApprovals: 'off', fullAutonomy: 'off', feedbackAuto: true });
 });
+
+// Full autonomy as a command in `project` resolves it, with the team's switch on and `solo` what both branches commit.
+function autonomy(project, solo = false) {
+  const policy = { autonomy: { full: { allow: true } }, solo };
+  const texts = [{ branch: 'main', file: '.aidrian.json', text: null }, { branch: 'main', file: '.aidrian/config.json', text: '{}' }];
+  return resolveFullAutonomy({ project, policies: { main: 'main', policy, basePolicy: policy, texts }, localSolo: solo });
+}
 
 // Rewrites the machine facts of every start row of the run's ledger, as an older gate or a broken row would leave them,
 // and, given `live`, the switches of the driver's machine file beside it; then drops the clone answers this process kept,

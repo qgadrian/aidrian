@@ -256,6 +256,8 @@ With `github.extraRounds` on, the cap first checks whether one more round is wor
   as given, word for word. Record what the Human picked: `aidrian pr extend <n> --human approve` for the option that
   starts with "Approve", `--human deny` otherwise. The `review-extend` rule refuses an approval the Human did not give
   in this session. Under `autopilot`, nobody is there to ask: park it as a Decision for the Human.
+- When `next` of `aidrian pr extend` says a round is granted, run the step again, whatever the verdict was: under full
+  autonomy a fix no round reviewed gets one closing round, with no question.
 - A grant is one round: the step then returns `fix_required` for the same head. At the next cap the check runs again.
 
 ## At the cap: the Human leaves it to the session

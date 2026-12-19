@@ -1,7 +1,7 @@
 // The fixture of the tests of full autonomy's stand-in at the round cap (round-cap-filed, round-cap-filed-merge,
-// round-cap-filed-holds, round-cap-filed-routes): a review of #7 stopped at its round limit on HEAD with a medium and a
-// low finding open, the follow-up issue that files them, the comment that names the stand-in, and the gate and the merge
-// guard over a fake forge.
+// round-cap-filed-holds, round-cap-filed-routes, full-autonomy-run-cap): a review of #7 stopped at its round limit on HEAD
+// with a medium and a low finding open, the follow-up issue that files them, the comment that names the stand-in, and the
+// gate and the merge guard over a fake forge.
 
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -39,10 +39,18 @@ export const capped = (given = OPEN, { entry = null, earlier = [] } = {}) => (st
   state.signoffable = { head: HEAD, flows: [] };
   if (entry) state.substitutes = [entry];
 };
-export const ENTRY = { kind: ROUND_CAP_FILED, head: HEAD, issue: 'acme/notes#9', url: ISSUE_URL, findings: IDS, comment: 101, by: 't', session: null, at: LATER };
-export const ISSUE = { number: 9, state: 'open', title: 'Follow-up of the review', body: 'What the review of #7 left open: R2-1 and R2-2.', url: ISSUE_URL, change: false, created: FILED, labels: [SUBSTITUTE_LABEL] };
-// The stand-in's comment as the review trail gives it: by the gh user, as the writer posted it.
-export const COMMENT = { id: 101, login: 'adrian', bot: false, association: 'OWNER', at: LATER, editors: ['adrian'], editsComplete: true, body: commentBody({ head: HEAD, issue: 'acme/notes#9', url: ISSUE_URL, ids: IDS }) };
+// What files the findings `ids` of pull request `pr` of `repo` in the Human's place: `entry`, the record's; `issue`, the
+// follow-up issue #9; and `comment`, the one that names the stand-in, as the review trail gives it: by the gh user, as
+// the writer posted it.
+export function filing({ repo = 'acme/notes', pr = 7, ids = IDS } = {}) {
+  const [issue, url] = [`${repo}#9`, `https://github.com/${repo}/issues/9`];
+  return {
+    entry: { kind: ROUND_CAP_FILED, head: HEAD, issue, url, findings: ids, comment: 101, by: 't', session: null, at: LATER },
+    issue: { number: 9, state: 'open', title: 'Follow-up of the review', body: `What the review of #${pr} left open: ${ids.join(' and ')}.`, url, change: false, created: FILED, labels: [SUBSTITUTE_LABEL] },
+    comment: { id: 101, login: 'adrian', bot: false, association: 'OWNER', at: LATER, editors: ['adrian'], editsComplete: true, body: commentBody({ head: HEAD, issue, url, ids }) },
+  };
+}
+export const { entry: ENTRY, issue: ISSUE, comment: COMMENT } = filing();
 export const passedTrail = (r, comments = [card(), COMMENT]) => trailOf(r.text, { comments });
 
 export const optIn = (r, enabled) => {

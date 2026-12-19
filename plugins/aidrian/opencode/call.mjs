@@ -45,8 +45,10 @@ export async function callOf(runner, { blocking, name, event, info }) {
   if (typeof event.sessionID !== 'string' || event.sessionID === '') return { skip: 'session' };
   const reads = readsOf(runner.context, READ_MS);
   let session;
+  let identity;
   try {
-    session = await sessionOf(runner, reads.get, event.sessionID);
+    [session, identity] = await Promise.all([sessionOf(runner, reads.get, event.sessionID),
+      blocking && name === 'Bash' ? reads.identity(event) : undefined]);
   } finally {
     reads.end();
   }
@@ -64,7 +66,7 @@ export async function callOf(runner, { blocking, name, event, info }) {
   // record-only route never records a call under the plugin's folder or the service's in its place.
   const known = sessionFolder !== null || (typeof workdir === 'string' && path.isAbsolute(expandedOf(workdir, home)));
   if (!blocking && (cwd === null || !known)) return { skip: 'cwd' };
-  return { base, cwd: cwd ?? base, event, root: session.root, agent: session.agent, info };
+  return { base, cwd: cwd ?? base, event, root: session.root, agent: session.agent, info, identity };
 }
 
 // Traces a `skip` for each route of a call sent nothing, and gives that call.
@@ -242,5 +244,21 @@ function readsOf(context, ms) {
   });
   late.catch(() => {});
   const get = (sessionID) => Promise.race([Promise.resolve().then(() => context.session.get({ sessionID })), late]);
-  return { get, end: () => clearTimeout(timer) };
+  // Match the exact assistant request. A newer message, the parent's model or a tool argument cannot identify this call.
+  const identity = async ({ sessionID, messageID }) => {
+    if (typeof messageID !== 'string' || !messageID) return;
+    try {
+      const messages = await Promise.race([context.session.context({ sessionID }), late]);
+      const model = messages.find((m) => m?.type === 'assistant' && m.id === messageID)?.model;
+      return modelIdentity(model);
+    } catch {
+      return undefined;
+    }
+  };
+  return { get, identity, end: () => clearTimeout(timer) };
+}
+
+export function modelIdentity(model) {
+  const safe = (value) => typeof value === 'string' && /^[a-zA-Z0-9._:/@-]{1,256}$/u.test(value);
+  return { ...(safe(model?.id) && { model: model.id }), ...(safe(model?.providerID) && { provider: model.providerID }) };
 }

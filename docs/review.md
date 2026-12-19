@@ -1090,7 +1090,8 @@ on. When the checkout's branch tracks the pull request's branch, its pushed comm
 of, is the head the step reviews, so the first step after a push opens a new round instead of re-serving the last one.
 A local commit past that head returns `incomplete`, with `local_head` and `retry_recommended: true`: push, then run
 the step again. A checkout on any other branch reviews the head GitHub reports. The cap is `github.maxReviewRounds` as the base branch commits it, so an
-edit to the working copy's config cannot raise it. At the cap, [extra rounds](#extra-rounds) may grant one more;
+edit to the working copy's config cannot raise it. At the cap, [extra rounds](#extra-rounds) may grant one more, and under
+[full autonomy](config.md#the-closing-round) a fix pushed past the cap gets one closing round;
 raising the cap itself needs `AIDRIAN_ALLOW_EXTRA_ROUNDS=1`, on the Human's answer, typed grant, or own run of the raise
 ([Unattended rulings](#unattended-rulings)) or in their own shell. The `review-rounds` rule ([hooks.md](hooks.md#bash-rules)) refuses an
 agent command that sets it on any other ground, and a bot request posted any way but through `aidrian pr`. The last round runs the final stage first, so a pull request
@@ -1506,7 +1507,7 @@ So the session runs none and treats the answer as `ask`.
 Under `ask`, the Human answers, and an unattended run parks it with class `scope`, whatever `unattended` says.
 The stop changes neither the cap nor the rules below: an extra round over a red flag always needs the Human.
 
-1. `"off"`, or the ceiling reached: `round_limit`, as before.
+1. `"off"`, or the ceiling reached: `round_limit`, as before, but for [the closing round](#the-closing-round).
 2. **Signals.** The command reads the round history and computes four signals. A red flag is no dead end: it goes to
    the judge as evidence, in `extension.red_flags`, and an extra round over it always needs the Human, under `"auto"`
    too:
@@ -1594,14 +1595,32 @@ the new code, the last round's findings read as fixed, so the question changes. 
 is on another head, `extension.unreviewed_head` carries `{ head, from, fix }`: the head, the last round's head, and
 the fix between them, that push's own size even after a quiet push moved the round. The judge then decides whether the last round's findings were valid and at least medium, read at
 `from`, and the fix is small and answers them; `extend` means "review this fix". The red flags and
-`github.maxExtraRounds` still bound it, and nothing grants a round by itself. Under `"ask"` the `question` names the
+`github.maxExtraRounds` still bound it, and nothing but [the closing round](#the-closing-round) grants a round by itself. Under `"ask"` the `question` names the
 fix head, and keeps `#<PR>` and `round <N>` as the only pull request and round it names. When the cap still stands,
 `round_limit` carries `unreviewed_head: true`, and the summary comment's **Extra rounds** list says the fix head is
 reviewed by no pass, so the Human sees it before merging. A stop made earlier stands after a push too, and says the
 same of the new head. The ceiling reads no history: it compares the head with the last round's head alone, from the
 record's rounds or the bot's last review, and says the same. `"off"` reads nothing and does not say it. Once a later
 `aidrian pr review` round reviews that head, the line goes away; a bot round's line stays until the next check at the
-bot's cap.
+bot's cap, in the same round or a later one.
+
+<a id="the-closing-round"></a>**The closing round.** Only a review pass on the head closes a finding, so a fix pushed past the cap stays open until a round
+reviews it. Under [full autonomy](config.md#the-closing-round), where the cap would stop with `round_limit`, or ask the
+Human, on a head no round reviewed, it grants one more round instead, with no judge and no Human. It is one ordinary
+round of the whole plan on that head: it skips no pass, flow, or check, and what it leaves open caps again.
+
+- One a pull request for the plan's rounds, and one a review bot for `aidrian pr await-review --request`, ever, whatever head it names.
+- It stands outside `github.maxExtraRounds`, so it adds to the cap beside the extra rounds. `"off"` still grants none.
+- A check waiting for its judge goes first. After a `stop`, or an `extend` the Human would answer, `aidrian pr extend`
+  records the grant itself, and its `next` says to run the step again. The Human's own `deny` stands.
+- The step or the wait that meets the cap goes on with that round in the same call: it returns `dispatch`, or asks the bot.
+- A push before the round opens moves the grant to the new head, still one round, with no signal read again.
+- A head a round reviewed, and one that only [caught up with the base](#rounds) in `aidrian pr review`, are no such fix: nothing changes there.
+- It counts only while full autonomy is on: turned off later, or not readable, the cap is the one without it.
+  A grant whose round had not opened is then `stopped`, with the fix head named as reviewed by no pass, and a cap after the switch is back grants one again.
+
+The entry is `granted` with `by: "closing"`, listed as `granted by the closing-round rule`. The switch is read from GitHub
+only when the cap asks it, and only when the base branch, as this checkout has it, allows full autonomy.
 
 A bot's check, its question, and its grant are for the reviewer whose rounds it read: each bot entry names that
 reviewer, and another reviewer, such as the one a checkout with another `github.reviewer` waits on, never takes it, counts
@@ -1616,7 +1635,7 @@ A grant is exactly one round: the cap rises by one, and the next cap runs the ch
 force, the base branch's or an explicit `--max-rounds`, in both commands; a `--max-rounds` above the base branch's cap
 still needs `AIDRIAN_ALLOW_EXTRA_ROUNDS=1`, grant or not.
 
-Every open decision is bound to the head its signals were read on: a check waiting for the judge or the Human, and a
+Every open decision but the closing round is bound to the head its signals were read on: a check waiting for the judge or the Human, and a
 grant whose round has not opened yet. When the pull request moves, the next step reads the signals again on the new
 head. A new red flag sends it back to the judge, a grant or a Human's approval included, so a push after the verdict
 cannot carry a bloated fix into the extra round unseen. Without one, a grant stands, and so does a check waiting for

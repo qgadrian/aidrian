@@ -34,7 +34,8 @@
 //
 //   8. At that cap, with config.json `github.extraRounds` other than "off" on the base branch: the check at the cap
 //      (lib/review/extension.mjs) reads the bot's rounds and may end with `extension_check` (a judge to dispatch) or
-//      `extension_ask` (the Human to ask) instead of `round_limit`. Each round it grants raises the cap by one.
+//      `extension_ask` (the Human to ask) instead of `round_limit`. Each round it grants raises the cap by one. Under full
+//      autonomy, a head the bot never reviewed gets one closing round where the cap would stop, asked for in the same run.
 //
 // stdout: one JSON object. Exit 0 received | already_present | no_reviewer, 2 timed_out (re-run once without --request
 // when `retry_recommended` is true), 3 blocked_quota, 4 round_limit, 5 review_required, 10 extension_check,
@@ -542,7 +543,8 @@ async function reviewGate(project, config) {
 
 // The `github` and `review` config as the pull request's base branch commits it, so an edit to the working copy's
 // config cannot raise the round cap, loosen what happens at it, or hide files from the extra-rounds signals through
-// review.ignore, as `aidrian pr review` reads them: { github, review, repo, n, baseTip, pr }. The review record is read
+// review.ignore, as `aidrian pr review` reads them: { github, review, autonomy, repo, n, baseTip, pr }, with no
+// `autonomy` where the base could not be held to. The review record is read
 // after this, from the state.dir that base branch commits. GitHub always names the base; a response without one keeps
 // the loaded config, with no base tip, and with no hold nothing publishes (publishes).
 function committedBase(project, opts, forge, config) {
@@ -552,7 +554,7 @@ function committedBase(project, opts, forge, config) {
   const ref = pr?.base?.ref;
   if (typeof ref !== 'string' || ref === '') return { github: config.github, review: config.review, repo, n, baseTip: null, pr };
   const { committed, baseTip } = holdToBase(project, config, { repo, base: ref });
-  return { github: committed.github, review: committed.review, repo, n, baseTip, pr };
+  return { github: committed.github, review: committed.review, autonomy: committed.autonomy, repo, n, baseTip, pr };
 }
 
 // Whether the record goes on the pull request: only after the hold, and unless the base branch's `review.record` is "local".
@@ -588,8 +590,11 @@ async function saveRecord(record, { project, config = null, forge, base, status,
   const log = extensionLogger(project, config, { pr: Number(base.n), repo: base.repo, env });
   for (const row of record.events.splice(0)) log(row);
   if (!publishes(base)) return base.baseTip === null ? 'the forge named no base branch, so nothing was posted' : null;
+  // A later save in the same run reads the comments again, so it edits the summary the first one may have posted.
+  const again = record.saved === true;
+  record.saved = true;
   return publishState(record.state, {
-    comments: () => record.comments,
+    comments: () => (again ? forge.conversationComments(base.repo, base.n) ?? [] : record.comments),
     post: (body) => forge.postComment(base.repo, base.n, body),
     edit: (id, body) => forge.editComment(base.repo, id, body),
     viewer: () => forge.viewer(),
@@ -606,7 +611,7 @@ function botHistory(extension, { project, forge, base, reviewer, head }) {
 }
 
 // The check at the cap for the bot's rounds.
-async function botAtCap(result, { project, config, forge, base, record, policy, env }) {
+async function botAtCap(result, { project, config, forge, base, record, policy, closing, env }) {
   const extension = await import('./review/extension.mjs');
   const n = Number(base.n);
   const decision = extension.atCap({
@@ -624,8 +629,9 @@ async function botAtCap(result, { project, config, forge, base, record, policy, 
       }
     },
     log: (row) => record.events.push(row),
+    closing,
   });
-  const summaryError = await saveRecord(record, { project, config, forge, base, status: decision.status, env });
+  const summaryError = await saveRecord(record, { project, config, forge, base, status: decision.status === 'granted' ? 'extension granted' : decision.status, env });
   return { ...result, ...decision, ...(summaryError ? { summary_error: summaryError } : {}) };
 }
 
@@ -659,8 +665,10 @@ export async function runAwaitReview(args, config, project = null, deps = {}) {
     const base = project && opts.reviewer !== null && opts.request ? committedBase(project, opts, forge, config) : null;
     const cap = (base?.github ?? config.github).maxReviewRounds;
     // Each extra round the base branch's github.extraRounds granted the bot raises the cap by one.
-    const { grantedRounds, policyOf, roundCap } = await import('./review/extension.mjs');
+    const { closingSwitch, grantedRounds, policyOf, roundCap } = await import('./review/extension.mjs');
     const policy = policyOf(base?.github ?? config.github);
+    // Full autonomy's switch for the closing round past the cap, read only once the cap asks it.
+    const closing = closingSwitch({ project, committed: base, forge, repo: base?.repo, url: base?.pr?.html_url, base: base?.pr?.base?.ref });
     // A wait on another `--reviewer` than the configured one stays outside the check at the cap: the reruns it prints,
     // and the one `aidrian pr extend` prints, name no `--reviewer`, so they would wait on the configured one.
     const ownReviewer = !args.includes('--reviewer') || opts.reviewer === config.github.reviewer;
@@ -683,7 +691,7 @@ export async function runAwaitReview(args, config, project = null, deps = {}) {
     let moved = false;
     const allowFor = async (head) => {
       if (record && (await botRevalidate({ project, config, forge, base, record, reviewer: opts.reviewer, env, head }))) moved = true;
-      const granted = grantedRounds(record?.state, 'bot', policy, opts.reviewer);
+      const granted = grantedRounds(record?.state, 'bot', policy, opts.reviewer, closing);
       // A request past grantFloor uses a grant, and only for the head the grant was read on.
       ({ maxRounds: opts.maxRounds, grantFloor: opts.grantFloor } = roundCap({ baseline, granted }));
       opts.validHead = granted > 0 ? head : null;
@@ -698,23 +706,36 @@ export async function runAwaitReview(args, config, project = null, deps = {}) {
     const clock = deps.now ?? (() => Date.now());
     const started = clock();
     const budget = opts.timeoutSec;
-    let result = await awaitReview(opts, { gate, ...deps });
+    const ask = async () => {
+      opts.timeoutSec = Math.max(0, budget - (clock() - started) / 1000);
+      return awaitReview(opts, { gate, ...deps });
+    };
     // The pull request moved between the reads, or during the wait, before a request on a grant: read the grant again
     // on the head the request would be for, then ask again. A few moves in a row end the run without a request.
-    for (let tries = 0; result.status === 'head_moved'; tries += 1) {
-      if (tries === 3) {
-        result = { ...result, status: 'timed_out', retry_recommended: true, reason: 'the pull request kept moving before a request on an extra round: run it again' };
-        break;
+    const askSettled = async () => {
+      let answer = await ask();
+      for (let tries = 0; answer.status === 'head_moved'; tries += 1) {
+        if (tries === 3) return { ...answer, status: 'timed_out', retry_recommended: true, reason: 'the pull request kept moving before a request on an extra round: run it again' };
+        await allowFor(answer.head_sha);
+        answer = await ask();
       }
+      return answer;
+    };
+    let result = await askSettled();
+    // The check at the cap. The closing round it grants is asked for in this same run, one past the rounds so far.
+    while (result.status === 'round_limit' && record) {
+      const rounds = result.codex_rounds;
+      result = await botAtCap(result, { project, config, forge, base, record, policy, closing, env });
+      moved = false;
+      if (result.status !== 'granted') break;
       await allowFor(result.head_sha);
-      opts.timeoutSec = Math.max(0, budget - (clock() - started) / 1000);
-      result = await awaitReview(opts, { gate, ...deps });
+      opts.maxRounds = Math.max(opts.maxRounds, rounds + 1);
+      result = await askSettled();
     }
     result = { ...result, waited_sec: Math.round((clock() - started) / 1000) };
     // The raise a round_limit prints waits on the configured reviewer: a wait on another `--reviewer` gets none, since
     // its rounds are that reviewer's, and the review-rounds rule approves no `--reviewer`.
-    if (result.status === 'round_limit' && record) result = await botAtCap(result, { project, config, forge, base, record, policy, env });
-    else if (moved) await saveRecord(record, { project, config, forge, base, status: result.status, env });
+    if (moved) await saveRecord(record, { project, config, forge, base, status: result.status, env });
     else if (result.status === 'round_limit' && base && policy.mode === 'off') {
       const { raiseAsk } = await import('./review/extension.mjs');
       result = { ...result, extension: { status: 'off', mode: 'off' }, ...raiseAsk({ pr: Number(base.n), repo: base.repo, source: 'bot', round: result.codex_rounds }) };

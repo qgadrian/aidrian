@@ -1244,6 +1244,27 @@ test('each lib leaf the bridge may import imports node: built-ins alone', () => 
   assert.deepEqual(specifiersOf("import { x } from '../y.mjs';\nimport './side.mjs';\nawait import('z');"), ['../y.mjs', './side.mjs', 'z'], 'the scan sees each form');
 });
 
+test('the server offers knowledge with its own references, preserves existing skills and tolerates registration failures', async () => {
+  const context = fakeContext();
+  const skills = new Map();
+  const editor = { get: (name) => skills.get(name), add: (skill) => skills.set(skill.id, skill) };
+  context.skill = { transform: (apply) => apply(editor) };
+  await server.setup(context);
+  assert.deepEqual([...skills.keys()], ['knowledge']);
+  const skill = skills.get('knowledge');
+  assert.equal(skill.path, path.join(PLUGIN, 'skills/knowledge/SKILL.md'));
+  assert.match(skill.description, /project's rules/u);
+  assert.match(skill.content, /^# Project knowledge/u);
+  assert.ok(existsSync(path.join(path.dirname(skill.path), 'references/code-style.md')));
+  skills.set('knowledge', { name: 'existing' });
+  await server.setup({ ...fakeContext(), skill: context.skill });
+  assert.equal(skills.get('knowledge').name, 'existing');
+  const failed = fakeContext();
+  failed.skill = { transform: async () => { throw new Error('unavailable'); } };
+  await server.setup(failed);
+  assert.ok(failed.hooks.context);
+});
+
 test('server.mjs`s default export is { id: aidrian, setup }, whose setup hands the bridge the context alone', async () => {
   assert.deepEqual(Object.keys(server), ['id', 'setup']);
   assert.equal(server.id, 'aidrian');
@@ -2158,6 +2179,29 @@ const startAnswer = (call) => (call.args.includes('--subagent')
 const startSpawn = (other = () => ({ status: 0 })) => fakeSpawn((child, call) => answers(child, path.basename(call.args[0]) === 'hook-session-start.mjs' ? startAnswer(call) : other(call)));
 const startPart = (text, kind = 'start') => ({ type: 'text', text, metadata: { aidrian: kind } });
 const request = (sessionID) => ({ sessionID, system: [{ type: 'text', text: 'OpenCode' }], messages: [] });
+
+test('attribution follows model switches and the exact message that called the shell', async () => {
+  const model = { providerID: 'first', id: 'one' };
+  const next = { providerID: 'second', id: 'two' };
+  const context = fakeContext({ messages: { ses_main: [
+    { type: 'assistant', id: 'm1', model }, { type: 'assistant', id: 'm2', model: next },
+  ] } });
+  const spawn = fakeSpawn((child, call) => answers(child, { status: 0,
+    stdout: call.args[0].endsWith('hook-session-start.mjs') ? 'Agent-Model: CURRENT_MODEL' : '' }));
+  const { calls } = await startBridge('attribution', { context, spawn, routes: [preRoute()], events: { ...EVENTS, ...BLOCKING } });
+  for (const choice of [model, next]) {
+    const event = { ...request('ses_main'), model: choice };
+    await context.hooks.context(event);
+    assert.ok(event.system.at(-1).text.includes(`CURRENT_MODEL with ${choice.id}`));
+  }
+  const missing = request('ses_main');
+  await context.hooks.context(missing);
+  assert.match(missing.system.at(-1).text, /CURRENT_PROVIDER is unavailable; CURRENT_MODEL is unavailable/u);
+  await context.hooks['execute.before'](beforeEvent({ messageID: 'm1' }));
+  assert.deepEqual(sent(calls.at(-1)).opencode, { info: {}, model: 'one', provider: 'first' });
+  await context.hooks['execute.before'](beforeEvent({ messageID: 'gone' }));
+  assert.deepEqual(sent(calls.at(-1)).opencode, { info: {} });
+});
 const ran = (calls) => calls.map((call) => [path.basename(call.args[0]), ...call.args.slice(1)]);
 
 async function startBridge(name, { context = fakeContext(), spawn = startSpawn(), routes = [], events = EVENTS, env = ENV, notices = [], ...seams } = {}) {

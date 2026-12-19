@@ -1,4 +1,4 @@
-// Opt-in live check. The model emits only these two commands, never commands from a fixture or a request.
+// Opt-in live checks. Only fixed calls, never commands or file names from a fixture or a request.
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
@@ -10,16 +10,21 @@ import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 
 const commands = ['git config --file probe.config core.hooksPath test', 'git config --file probe.config probe.control test'];
+const knowledge = process.argv.includes('--knowledge');
 const bridge = new URL('../plugins/aidrian/opencode/bridge.mjs', import.meta.url);
+const reference = fileURLToPath(new URL('../skills/knowledge/references/code-style.md', bridge));
 const json = (file) => JSON.parse(readFileSync(file, 'utf8'));
 
 function reply(body, response, observations) {
   const results = body.messages.filter((m) => m.role === 'tool').map((m) => m.content);
   const i = results.length;
   if (i === 2) observations.push(results);
-  const call = i < commands.length && body.tools?.some((tool) => tool.function?.name === 'shell');
+  const name = knowledge ? ['skill', 'read'][i] : 'shell';
+  const input = knowledge ? [{ id: 'knowledge' }, { path: reference }][i] : { command: commands[i] };
+  const offered = !knowledge || (i === 0 ? JSON.stringify(body).includes("Load the project's rules from its .aidrian/ knowledge") : results[0].includes(reference));
+  const call = offered && i < commands.length && body.tools?.some((tool) => tool.function?.name === name);
   const delta = call ? { role: 'assistant', tool_calls: [{ index: 0, id: `call_${i}`, type: 'function',
-    function: { name: 'shell', arguments: JSON.stringify({ command: commands[i] }) } }] } : { role: 'assistant', content: 'done' };
+    function: { name, arguments: JSON.stringify(input) } }] } : { role: 'assistant', content: 'done' };
   response.writeHead(200, { 'Content-Type': 'text/event-stream' });
   for (const [part, finish] of [[delta, null], [{}, call ? 'tool_calls' : 'stop']]) {
     const chunk = { id: 'chatcmpl-test', model: 'probe', object: 'chat.completion.chunk', created: 1,
@@ -31,11 +36,12 @@ function reply(body, response, observations) {
 
 function configure(dir, port) {
   const write = (name, data) => writeFileSync(path.join(dir, name), JSON.stringify(data));
+  write('opencode.json', { plugins: [knowledge ? fileURLToPath(new URL('../', bridge)) : dir], provider: { localprobe: { npm: '@ai-sdk/openai-compatible',
+    options: { baseURL: `http://127.0.0.1:${port}/v1`, apiKey: 'dummy' }, models: { probe: { name: 'probe', tool_call: true } } } } });
+  if (knowledge) return;
   const routes = json(new URL('routes.generated.json', bridge)).filter((r) => r.event === 'PreToolUse');
   write('routes.json', routes);
   write('package.json', { name: 'proof', type: 'module', exports: { '.': './server.mjs' } });
-  write('opencode.json', { plugins: [dir], provider: { localprobe: { npm: '@ai-sdk/openai-compatible',
-    options: { baseURL: `http://127.0.0.1:${port}/v1`, apiKey: 'dummy' }, models: { probe: { name: 'probe', tool_call: true } } } } });
   writeFileSync(path.join(dir, 'server.mjs'), `
     import { setup } from ${JSON.stringify(fileURLToPath(bridge))};
     import { spawn } from 'node:child_process';
@@ -101,6 +107,13 @@ async function run() {
     await promisify(execFile)('opencode', ['run', '--standalone', '-m', 'localprobe/probe', 'Run the probe'],
       { cwd: dir, env, timeout: 45000 });
     const lines = (name) => readFileSync(path.join(dir, name), 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse);
+    if (knowledge) {
+      assert.equal(observations.length, 1);
+      assert.match(observations[0][0], /# Project knowledge/u);
+      assert.match(observations[0][1], /# Default code style/u);
+      console.log('OpenCode loaded the knowledge skill and its code style reference.');
+      return;
+    }
     verify(lines('trace'), lines('calls'), observations, readFileSync(path.join(dir, 'probe.config'), 'utf8'), dir);
     console.log('OpenCode Bash refusal and control verified.');
   } finally {

@@ -780,7 +780,7 @@ test('aidrian report reviews counts each check at the cap once, by its last deci
   const summary = extensionSummary(rows, { sinceMs: Date.parse(at(1)) });
   assert.deepEqual(summary, {
     checks: 6, over_flags: 3, granted_over_flags: 1, signals: { looping: 3, bloating: 1, unreadable: 1, drifting: 1 },
-    stopped_by_signals: 2, stopped_by_judge: 1, stopped_by_ceiling: 1, stopped_by_unattended: 0,
+    stopped_by_signals: 2, stopped_by_judge: 1, stopped_by_ceiling: 1, stopped_by_unattended: 0, stopped_by_closing: 0,
     granted: 1, granted_by_human: 1, denied: 0, waiting: 1,
   });
   assert.equal(formatExtensions(summary, { since: '7d' }),

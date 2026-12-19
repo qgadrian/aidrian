@@ -108,7 +108,7 @@ const PAYLOAD = new Set(['hook_event_name', 'opencode', 'session_id', 'agent_id'
 const TEXT = new Set(['prompt', 'last_assistant_message']);
 // The `opencode` mark (opencode/call.mjs markOf), its `info` as the name table reads it, and a completed call's result,
 // OpenCode's `Tool.Result`, which the bridge sends as it came.
-const MARK = new Set(['version', 'info', 'background']);
+const MARK = new Set(['version', 'info', 'background', 'provider', 'model']);
 const INFO = new Set(['name', 'namespace']);
 const RESULT = new Set(['output', 'content', 'metadata']);
 // Keys of a session's messages or system text, which no field the bridge sends holds at any depth.

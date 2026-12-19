@@ -254,7 +254,7 @@ fixture's `live` flag, its provenance line, and the pull request's review.
 | `hook-agent-post.mjs` | yes | fixture only | |
 | `hook-plan-exit.mjs` | no | - | Claude Code's `ExitPlanMode` tool |
 | `hook-tracker-post.mjs` | yes | fixture only | |
-| `hook-compact.mjs` | no | - | `PreCompact` can block, and no live session has shown what its refusal does on OpenCode |
+| `hook-compact.mjs` | no | - | `node scripts/opencode-compaction-proof.mjs` verified the full checklist reached the model during requested compaction on 2.6.4. Automatic compaction and refusal remain unverified. |
 | `hook-stop.mjs` | no | - | `Stop` is not in `EVENTS`: no live OpenCode session has recorded a send-back, and some of its checks read transcripts |
 | `hook-subagent-stop.mjs` | no | - | No agent of this plugin runs on OpenCode, and the checks must reach the model |
 | `hook-session-end.mjs` | yes | fixture only | |

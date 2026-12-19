@@ -2538,6 +2538,19 @@ test('resolving a missing middle session transfers its descendants to the root b
   assert.deepEqual(ends(calls), []);
 });
 
+test('resolving a missing middle session retains descendant overflow after the middle deletion', async () => {
+  const sessions = { ...ROOT_AND_CHILD, ses_kid: new Error('unavailable') };
+  const { calls, fire, stream } = await endBridge('end-middle-overflow', { sessions });
+  for (let n = 0; n < 257; n++) {
+    sessions[`ses_leaf${n}`] = { parentID: 'ses_kid', location: { directory: CHILD_DIR } };
+    await fire(shellEvent({ sessionID: `ses_leaf${n}` }));
+  }
+  sessions.ses_kid = ROOT_AND_CHILD.ses_kid;
+  await fire(shellEvent({ sessionID: 'ses_kid' }));
+  await stream.send(['ses_kid', 'ses_end'].map((sessionID) => ({ type: 'session.deleted', data: { sessionID } })));
+  assert.deepEqual(ends(calls), []);
+});
+
 test('saturating the cache with protected roots disables eager cleanup even after rediscovery', async () => {
   const sessions = { ...ROOT_AND_CHILD };
   const { calls, fire, stream } = await endBridge('end-saturated', { sessions });

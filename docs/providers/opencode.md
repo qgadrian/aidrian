@@ -1,9 +1,9 @@
 # OpenCode
 
 How the plugin installs and runs in OpenCode 2.0 and later.
-On OpenCode a bridge plugin runs each session's start, the hooks after a tool call, the
-[session ledger](../hooks.md#session-ledger) among them, and a root session's end ([Hooks](#hooks)), and no aidrian
-guard holds an OpenCode session ([Limits](#limits)). A live OpenCode 2.6.4 request confirmed delivery of project names at session start.
+The bridge runs session start hooks, hooks after tool calls (including the [session ledger](../hooks.md#session-ledger)),
+and a root session's [Stop and end hooks](#hooks). At root idle, Stop can request another model turn.
+Tool guards remain disabled ([Limits](#limits)). A live OpenCode 2.6.4 request confirmed delivery of project names at session start.
 OpenCode 1.x is not supported. The install command is also in the [README](../../README.md#opencode).
 
 ## Install
@@ -1074,7 +1074,7 @@ run before plugins loaded. After startup, its shell event still lacked a session
   - A plugin loaded after this one may change the event's `tool` or `input` once the guards answered, since both are
     mutable on `execute.before`.
   - `node scripts/opencode-move-proof.mjs` ran a disposable standalone session on 2.6.4 with a loopback model
-    and no guard route. Inside `execute`, `execute.before` saw `opencode_session_move` (`move` in
+    and no tool guard. Inside `execute`, `execute.before` saw `opencode_session_move` (`move` in
     `opencode.session`) with `directory: "../target"` in the old folder. On the next call the same session's
     location, plugin location, bridge base and cwd, and `pwd -P` all named the destination. Replaying a relative
     write against the shared rule allowed it at the start and refused it in the destination main checkout.

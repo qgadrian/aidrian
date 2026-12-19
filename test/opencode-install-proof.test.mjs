@@ -48,16 +48,21 @@ test('the launcher PID is the running hook that the bridge kills on timeout', { 
   const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'hook-lifetime-')));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const script = path.join(dir, 'hook-bash-post.mjs');
-  writeFileSync(script, 'console.log(process.pid); setInterval(() => {}, 1000);');
+  const input = `  ${JSON.stringify({ ...post, cwd: path.join(dir, 'project') })}\r\n`;
+  writeFileSync(script, `import { readFileSync } from 'node:fs';
+    if (readFileSync(0, 'utf8') !== ${JSON.stringify(input)}) process.exit(1);
+    console.log(process.pid); setInterval(() => {}, 1000);`);
   const child = spawn(installLauncher(dir), [script], {
     env: { HOME: dir, PATH: path.dirname(process.execPath) }, timeout: 10000, killSignal: 'SIGKILL',
   });
   const closed = once(child, 'close');
+  child.stdin.end(input);
   child.stdout.once('data', () => child.kill('SIGKILL'));
   let output = '';
   child.stdout.on('data', chunk => { output += chunk; });
   assert.deepEqual(await closed, [null, 'SIGKILL']);
   assert.equal(Number(output), child.pid);
+  assert.equal(readFileSync(path.join(dir, 'verdict'), 'utf8'), 'verified\n');
 });
 
 test('Git install requires successful production runs from one unmodified cached package', t => {

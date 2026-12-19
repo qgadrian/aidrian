@@ -14,7 +14,7 @@ import { touchedCitations } from './cited.mjs';
 import { buildPlan, classify, DEPTHS, detectFlows, HARNESS_FLOW, mergePlans, mergeStages, pathPattern } from './plan.mjs';
 import { flowsFloor, policyFilesLifted } from './merge-trust.mjs';
 import { botCommentsOf, BUILT_IN, confinedReason, resolveEngine, reviewerMap, satisfies } from './reviewers.mjs';
-import { buildHistory, extensionLogger, grantedRounds, policyOf, revalidate, roundCap } from './extension.mjs';
+import { buildHistory, closingSwitch, extensionLogger, grantedRounds, policyOf, revalidate, roundCap } from './extension.mjs';
 import { heldMessage, noteLocalOutcome, publishState, readLocalState, readRecord, recordFile, sameCommit, summaryToEdit } from './state.mjs';
 import { isObject } from '../fs.mjs';
 import { repoFlag } from '../remotes.mjs';
@@ -145,6 +145,8 @@ export async function prepareStep(s) {
   const policy = policyOf(committed.github);
   const capped = opts.maxRounds === undefined ? null : roundCapProblem(opts.maxRounds, cap, env, `aidrian pr review ${n}${opts.withBot ? ' --with-bot' : ''}`);
   if (capped) throw new Error(capped);
+  // Full autonomy's switch for the closing round past the cap, read only once a step asks it.
+  const closing = closingSwitch({ project, committed, forge, repo, url: info.url, base: info.baseRefName });
 
   // The config in force, and what in the change touches how the project is reviewed.
   // The head's review config is read from the head commit, not this checkout, which may be on another branch; only
@@ -243,7 +245,7 @@ export async function prepareStep(s) {
   try {
     botComments = botCommentsOf(onPr ? comments : conversation(), committed.github.reviewer ?? null);
   } catch {}
-  Object.assign(s, { root, cleanEnv, info, repo, repoArg, n, head, baseTip, base, policy, review, onPr, comments, summary, state, paths, post, botComments });
+  Object.assign(s, { root, cleanEnv, info, repo, repoArg, n, head, baseTip, base, policy, closing, review, onPr, comments, summary, state, paths, post, botComments });
 
   // A merge from the base branch onto the head whose review last came back `received` (diff.mjs baseMergeOf). That
   // head is the outcome's while it is on another head; on a later step for the same merge head, the one a carried
@@ -310,7 +312,7 @@ export async function prepareStep(s) {
     const carried = settle({
       ...(replies ? { replies } : {}),
       status: 'received', pr: n, repo, head, base, carried_from: reviewedHead, carried_base: mergedBase, round: state.rounds.length, depth: 'none',
-      max_rounds: roundCap({ baseline: opts.maxRounds ?? cap, granted: grantedRounds(state, 'plan', policy) }).maxRounds,
+      max_rounds: roundCap({ baseline: opts.maxRounds ?? cap, granted: grantedRounds(state, 'plan', policy, null, closing) }).maxRounds,
       plan: { depth: 'none', reasons: [`a clean merge from ${info.baseRefName}: the review of ${reviewedHead.slice(0, 7)} carries to this head`], flows: [], stages: [] },
     });
     // Published as the review step publishes, so another machine's merge guard reads the same record.
@@ -600,7 +602,7 @@ export async function prepareStep(s) {
   };
   const extensionLog = extensionLogger(project, config, { pr: n, repo, env });
   if (policy.mode !== 'off') revalidate({ state, source: 'plan', round: state.rounds.length, head, history: planHistory, log: extensionLog });
-  const { maxRounds, grantFloor } = roundCap({ baseline: opts.maxRounds ?? cap, granted: grantedRounds(state, 'plan', policy) });
+  const { maxRounds, grantFloor } = roundCap({ baseline: opts.maxRounds ?? cap, granted: grantedRounds(state, 'plan', policy, null, closing) });
 
   // At the id counter's limit, a step that may mint stops before any reviewer runs, rather than record a finding no id
   // can name: one with a pass still to run on this head, or a finding stored with no id. One whose every pass has its

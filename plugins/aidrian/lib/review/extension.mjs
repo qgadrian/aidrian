@@ -20,12 +20,16 @@
 //      and at a `round_limit` with no check one judge is dispatched for that alone (offerLand). `aidrian pr extend <PR>
 //      --verdict land --judge <agent id>` stops the check and records the waiver's `waive` verdict, through the gate and
 //      the writer `aidrian pr waive` uses (runLanding); `--verdict stop --judge` records its `refuse`.
+//   6. Under full autonomy (docs/config.md#the-closing-round), a cap that would stop, or ask the Human, on a head no round
+//      reviewed grants one more round, the closing round (closeRound), `by: "closing"`: one a pull request and source,
+//      outside github.maxExtraRounds, with no judge and no Human. A check still waiting for its judge goes first.
 //
 // Each decision is an entry in the review record (lib/review/state.mjs) and a `review_extension` row in the dispatch
 // log. docs/review.md#extra-rounds describes it.
 
 import { appendEvent, stamp } from '../dispatch-log.mjs';
 import { forgeFor } from '../forges/index.mjs';
+import { resolveFullAutonomy } from '../full-autonomy.mjs';
 import { knownPrefix, runGit } from '../git.mjs';
 import { sessionIdentity } from '../hosts/index.mjs';
 import { givenRepo, hostOf, repoFlag, repoName } from '../remotes.mjs';
@@ -66,11 +70,37 @@ export const sameReviewer = (entry, reviewer = null) => (entry.reviewer ?? null)
 const entriesOf = (state, source, reviewer = null) => (state.extensions ?? []).filter((entry) => entry.source === source && sameReviewer(entry, reviewer));
 
 // The extra rounds the base branch's policy lets count: each granted entry, once its mode allows it ("auto" takes the
-// judge's word, "ask" needs the Human's approval), up to the ceiling. "off" counts none.
-export function grantedRounds(state, source, policy, reviewer = null) {
+// judge's word, "ask" needs the Human's approval), up to the ceiling. "off" counts none. The closing round counts beside
+// the ceiling, while `closing()`, full autonomy's switch (closingSwitch), says it is on; it is asked only once one was granted.
+export function grantedRounds(state, source, policy, reviewer = null, closing = () => false) {
   if (!state || policy.mode === 'off') return 0;
-  const granted = entriesOf(state, source, reviewer).filter((entry) => entry.status === 'granted' && (policy.mode === 'auto' || entry.human?.answer === 'approve'));
-  return Math.min(granted.length, policy.max);
+  const granted = entriesOf(state, source, reviewer).filter((entry) => entry.status === 'granted');
+  const extra = granted.filter((entry) => !isClosing(entry) && (policy.mode === 'auto' || entry.human?.answer === 'approve'));
+  return Math.min(extra.length, policy.max) + (granted.some(isClosing) && closing() ? 1 : 0);
+}
+
+// The closing round's entry, whatever head it names now.
+const isClosing = (entry) => entry.by === 'closing';
+
+// Full autonomy's switch for the closing round of a pull request, read once, when first asked: only where `committed`, the
+// base branch's config as this checkout holds it, allows it is the forge read, on the default branch and `base`
+// (full-autonomy.mjs resolveFullAutonomy). A read that fails is off. `url` is any forge URL of the pull request, for its host.
+export function closingSwitch({ project, committed, forge, repo, url, base }) {
+  let on = null;
+  return () => (on ??= committed?.autonomy?.full?.allow === true && resolveFullAutonomy({ project, forge, repo, host: hostOf(url), base }).on);
+}
+
+// Grants the closing round on `entry`, the check at the cap, for `head`: only where no round reviewed `head` and the cap
+// would stop or ask the Human, never over a check waiting for its judge or the Human's own deny, and only once for the
+// entry's source and reviewer. Returns whether the closing round is granted there, by an earlier step included, whose
+// round has not opened.
+function closeRound(state, entry, { head, closing, log = () => {}, now = () => new Date().toISOString() }) {
+  if (entry.status === 'judging' || entry.status === 'denied' || !sameCommit(entry.unreviewed?.head, head)) return false;
+  if (isClosing(entry)) return entry.status === 'granted' && closing();
+  if (entriesOf(state, entry.source, entry.reviewer).some(isClosing) || !closing()) return false;
+  Object.assign(entry, { status: 'granted', by: 'closing', head, reasons: [`full autonomy grants the one closing round, to review ${String(head).slice(0, 7)}, which no round reviewed`], decided_at: now() });
+  log(rowOf(entry));
+  return true;
 }
 
 // The round cap in force, the same for `aidrian pr review` and `aidrian pr await-review`: the baseline (an explicit
@@ -421,10 +451,16 @@ export function retireChecks(state, { source, head, log = () => {}, now = () => 
 // sends it back to the judge, a grant or a check waiting for the Human included. With no new red flag, a grant stands,
 // as one round for the fix it was given for, and so does a check waiting for the Human, on the new head: the push is
 // most often the very fix the extra round would review, and the Human's answer, given or still to come, records with
-// no second judge run. Returns the entry, or null.
+// no second judge run. The closing round, which no signal and no judge decided, moves to the new head as it is. Returns
+// the entry, or null.
 export function revalidate({ state, source, round, head, history, reviewer = null, log = () => {}, now = () => new Date().toISOString() }) {
   const entry = (state?.extensions ?? []).find((each) => each.source === source && each.round === round && sameReviewer(each, reviewer) && PENDING.has(each.status));
   if (!entry || !head || sameCommit(entry.head, head)) return entry ?? null;
+  if (isClosing(entry)) {
+    entry.head = head;
+    noteUnreviewed(entry, { head: entry.unreviewed?.from }, head);
+    return entry;
+  }
   const read = history();
   const sig = signals(read);
   const before = entry.head;
@@ -458,8 +494,10 @@ export function revalidate({ state, source, round, head, history, reviewer = nul
 // no signals, the ceiling or one made on an earlier head, asks it whether the head now is one no round reviewed.
 // `log(row)` gets each new decision. `reviewer` is the bot whose rounds the check reads, for the bot's cap; null for the
 // plan's. `raise` overrides what the `round_limit` question is computed from (raiseAsk): the
-// rounds of the cap that stopped, when that is not `round`, and `withBot`.
-export function atCap({ state, source, round, head, policy, history: readHistory, lastReviewed = null, pr, repo = null, repoArg = '', goal = null, command, log = () => {}, now = () => new Date().toISOString(), raise = {}, reviewer = null }) {
+// rounds of the cap that stopped, when that is not `round`, and `withBot`. `closing` is full autonomy's switch
+// (closingSwitch), asked only where the closing round may be granted or was: the status is then `granted`, and the caller
+// opens round `round + 1` on this head in the same call.
+export function atCap({ state, source, round, head, policy, history: readHistory, lastReviewed = null, pr, repo = null, repoArg = '', goal = null, command, log = () => {}, now = () => new Date().toISOString(), raise = {}, reviewer = null, closing = () => false }) {
   if (policy.mode === 'off') return { status: 'round_limit', extension: { status: 'off', mode: 'off' }, ...raiseAsk({ pr, repo, source, round, ...raise }) };
   let cached = null;
   const history = () => (cached ??= readHistory());
@@ -492,7 +530,7 @@ export function atCap({ state, source, round, head, policy, history: readHistory
     if (!atCeiling()) decide('judging', null, []);
   }
   // A grant the policy does not count (the base branch moved from "auto" to "ask") waits for the Human again.
-  if (entry.status === 'granted' && policy.mode === 'ask' && entry.human?.answer !== 'approve') entry.status = 'asking';
+  if (entry.status === 'granted' && !isClosing(entry) && policy.mode === 'ask' && entry.human?.answer !== 'approve') entry.status = 'asking';
   // On "auto", a judge's extend needs no Human, unless a red flag stands.
   if (entry.status === 'asking' && policy.mode === 'auto' && !entry.red_flags?.length) decide('granted', 'judge', entry.reasons);
   let read = null;
@@ -506,12 +544,15 @@ export function atCap({ state, source, round, head, policy, history: readHistory
     // A red flag is evidence for the judge, never a stop with no way on.
     entry.red_flags = sig.reasons;
     if (entry.status === 'new') decide('judging', null, sig.reasons);
-  } else if (entry.status !== 'asking' && (entry.by === 'ceiling' ? lastReviewed : !sameCommit(entry.head, head))) {
+  } else if (entry.status !== 'asking' && (entry.by === 'ceiling' || isClosing(entry) ? lastReviewed : !sameCommit(entry.head, head))) {
     // The ceiling, or a stop made on an earlier head and a push since: the stop stands, and the head it ends on may be
     // one no round reviewed. The ceiling reads no signals, so it asks only `lastReviewed`.
     noteUnreviewed(entry, { head: lastReviewed ? lastReviewed() : history().rounds?.at(-1)?.head }, head);
   }
+  // A judge's grant that just came to count opens its own round on the next step, so it needs no closing round.
+  const closed = grantedRounds(state, source, policy, reviewer) <= granted && closeRound(state, entry, { head, closing, log, now });
   const summary = { round, status: entry.status, by: entry.by ?? null, reasons: entry.reasons ?? [], ...(entry.red_flags?.length ? { red_flags: entry.red_flags } : {}), mode: policy.mode, extra_granted: granted, max_extra: policy.max, signals: entry.signals ?? null, ...(entry.judge ? { judge: entry.judge } : {}) };
+  if (closed) return { status: 'granted', extension: summary };
   if (entry.status === 'judging') {
     return {
       status: 'extension_check',
@@ -544,7 +585,7 @@ export function atCap({ state, source, round, head, policy, history: readHistory
   // The cap stands on a head no round reviewed: said in the result, and in the summary comment's Extra rounds list.
   // A stop by the unattended rule asks no one, so it carries no question or options. It keeps `raise`, the Human's own
   // command for one more round, so a Human who attends later, or turns a switch off, still has it.
-  const ask = raiseAsk({ pr, repo, source, round, granted, ...raise });
+  const ask = raiseAsk({ pr, repo, source, round, granted: grantedRounds(state, source, policy, reviewer, closing), ...raise });
   if (entry.by === 'unattended' && entry.status === 'stopped') {
     delete ask.question;
     delete ask.options;
@@ -692,6 +733,12 @@ export async function runExtend(args, project, config, deps = {}) {
   } catch {}
   const held = view?.baseRefName ? holdToBase(project, config, { repo, base: view.baseRefName }) : null;
   const current = view?.headRefOid ?? null;
+  // A verdict that leaves the cap standing, or asks the Human, on a head no round reviewed: full autonomy's closing round,
+  // so the command's `next` runs the review step again.
+  const close = (entry) => {
+    if (!held || policyOf(held.committed.github).mode === 'off') return;
+    closeRound(state, entry, { head: entry.head, closing: closingSwitch({ project, committed: held.committed, forge, repo, url: view.url, base: view.baseRefName }) });
+  };
   const onPr = held !== null && held.committed.review.record !== 'local';
   let comments = [];
   if (onPr) {
@@ -703,10 +750,12 @@ export async function runExtend(args, project, config, deps = {}) {
   if (record.held !== undefined) throw new Error(heldMessage(opts.pr, record.held, record.why, record.finding));
   const { state } = record;
   const env = deps.env ?? process.env;
-  if (opts.judge !== null) return runLanding({ opts, project, config, forge, repo, view, held, onPr, comments, state, local: record.local, env, gate: deps.gate ?? {} });
+  if (opts.judge !== null) return runLanding({ opts, project, config, forge, repo, view, held, onPr, comments, state, local: record.local, env, gate: deps.gate ?? {}, close });
   let entry;
-  if (opts.verdict) entry = recordVerdict(state, { verdict: opts.verdict, reason: opts.reason, head: opts.head, current, check: opts.check, unattended: () => unattendedRule(project, forge, view) });
-  else {
+  if (opts.verdict) {
+    entry = recordVerdict(state, { verdict: opts.verdict, reason: opts.reason, head: opts.head, current, check: opts.check, unattended: () => unattendedRule(project, forge, view) });
+    if (entry.status !== 'granted') close(entry);
+  } else {
     const by = runGit(['config', 'user.name'], project.root).stdout.trim() || 'unknown';
     entry = recordHuman(state, { answer: opts.human, by, session: sessionIdentity(env).session, current, check: opts.check });
   }
@@ -744,7 +793,7 @@ function unattendedRule(project, forge, view) {
 // the judge: `waive` for `land`, only once the gate `aidrian pr waive --gate` runs (waiver-stand.mjs readGate) says a
 // judge may rule on this very record and head, and `refuse` for `stop`, so one judge rules per head. Any refusal writes
 // nothing.
-async function runLanding({ opts, project, config, forge, repo, view, held, onPr, comments, state, local, env, gate }) {
+async function runLanding({ opts, project, config, forge, repo, view, held, onPr, comments, state, local, env, gate, close }) {
   const current = view?.headRefOid ?? null;
   if (typeof current !== 'string' || !SHA_REF.test(current)) throw new Error('cannot read the pull request\'s head: a verdict binds to one head');
   if (opts.head !== null && !sameCommit(opts.head, current)) throw new Error(`the pull request's head is ${current.slice(0, 7)}, not ${opts.head.slice(0, 7)}: the verdict binds to the current head`);
@@ -761,6 +810,7 @@ async function runLanding({ opts, project, config, forge, repo, view, held, onPr
       throw new Error(`the review step's outcome on #${opts.pr} is ${outcome?.status ?? 'none'}${outcome?.head ? ` on ${String(outcome.head).slice(0, 7)}` : ''}, not the check at the cap on ${current.slice(0, 7)}: run the review step again`);
     }
     state.outcome = asLanded(state).outcome;
+    if (opts.verdict === 'stop') close(entry);
   }
   if (opts.verdict === 'land') {
     const said = readGate({ pr: opts.pr, repo }, project, { forge, config, ...gate, record: () => state });
@@ -780,7 +830,7 @@ async function runLanding({ opts, project, config, forge, repo, view, held, onPr
   }
   const next = opts.verdict === 'land'
     ? `${verdictNext(waiver, opts.pr, project.switchFile ?? project.paths.local, repo, typeof view?.url === 'string' ? hostOf(view.url) : null)}; run no review step on this head first: a new step's outcome comes after the verdict, and the verdict no longer stands`
-    : 'the cap stands: report round_limit, the judge\'s evidence, and the findings left open';
+    : entry?.status === 'granted' ? nextStep(entry, opts.pr, repo, repoFlag(project, repo)) : 'the cap stands: report round_limit, the judge\'s evidence, and the findings left open';
   const extension = entry ? { source: entry.source, round: entry.round, head: entry.head, status: entry.status, by: entry.by, reasons: entry.reasons } : null;
   console.log(JSON.stringify({ status: 'recorded', pr: opts.pr, extension, waiver, next, ...(summaryError ? { summary_error: summaryError } : {}) }, null, 2));
   return 0;

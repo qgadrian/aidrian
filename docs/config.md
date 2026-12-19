@@ -152,7 +152,7 @@ In a group such as `github`, set only the keys you change; the others keep their
 | `github.reviewer` | The login of the Codex review bot that `aidrian pr await-review` waits for. `null` or `"none"`: no bot ([below](#no-review-bot)). The harness asks the bot with an `@codex review` comment, so turn off Automatic reviews in Codex's code review settings, for the repository and in the personal preferences of the account that connected it: with them on, the bot also reviews a pull request when it opens or is marked ready, so a draft head it already reviewed on request gets a second review, which counts as one more round against `github.maxReviewRounds`. |
 | `github.maxReviewRounds` | The review rounds a pull request may get, 3 by default: the review loop and `aidrian pr await-review --request` stop there, unless `extraRounds` grants one more. They read it from the pull request's base branch, as the remote naming its repository has it ([The record](review.md#the-record)), so an edit to the working copy does not raise it; `aidrian pr await-review` without `--request` posts nothing and reads no base branch. A `--max-rounds` above it runs only with `AIDRIAN_ALLOW_EXTRA_ROUNDS=1`, and runs at exactly that count; a higher cap an earlier bot request recorded in its comment carries over only to a run with the variable set and no `--max-rounds`. The Human sets it in their own shell, or an agent sets it inline on the exact raise the Human approved by an answer, a typed grant, or the Human's own run of that raise in the session's prompt ([review.md](review.md#unattended-rulings)). The refusal names that run, and the answer and typed grant, only for a command the Bash rule accepts as a raise: `aidrian pr review`, or `aidrian pr await-review <PR> --request --max-rounds <N>` with at most one `--repo <owner>/<name>`. Any other form, such as a wait that requests nothing or one with `--reviewer`, `--head`, or `--timeout-sec`, is refused with the cap to report: the Human runs that command with the variable in their own shell. A wait with no reviewer reads no cap: it ends at once as `no_reviewer`. A Bash rule refuses it on any other ground, and any bot request made outside `aidrian pr`. |
 | `github.extraRounds` | What happens at that cap: [Extra rounds](review.md#extra-rounds). `"ask"`, the default: a read-only judge decides whether one more round is worth it, with any red flag of the round history (not converging, looping, drifting, bloating) as evidence, and the Human approves it. `"auto"`: the judge's word grants it, unless a red flag stands, when the Human approves it too, or, with the [unattended waiver](#unattended-waiver)'s switches on, the cap stands with no question. `"off"`: the cap stops, as `round_limit`. Read from the base branch, like the cap. |
-| `github.maxExtraRounds` | The most extra rounds `extraRounds` may grant one pull request, 2 by default; a hard ceiling, read from the base branch. `0` grants none. |
+| `github.maxExtraRounds` | The most extra rounds `extraRounds` may grant one pull request, 2 by default; a hard ceiling, read from the base branch. `0` grants none. Only [the closing round](#the-closing-round) of full autonomy stands outside it. |
 | `github.requiredChecks` | Parts of check names that must be present and pass before `aidrian pr checks` says ready. [Auto-merge](#auto-merge) stays off until the default branch names one. |
 | `github.ignoreCancelledChecks` | Parts of check names whose `CANCELLED` result is routine and not a failure. |
 | `github.conditionalChecks` | Parts of check names whose `SKIPPED` or `NEUTRAL` result is routine, such as a job a path filter turns off. |
@@ -835,6 +835,7 @@ custody with no person. `autonomy.full` is the opt-in for floor substitutes, and
 | A security finding at the merge gate or the round cap, in this release | Each `medium` or lower at its peak and in no file of a security flow, filed as a follow-up issue labelled `security`, and a fresh `security-engineer` judge's word that it is acceptable, with a citation the command finds in the head's code, that `aidrian pr file-residuals --security` records, then the merge ([below](#the-security-floor)). No verdict calls a finding fixed, and a high or critical one still waits. |
 | A table acceptance above `low`, in this release | Each `medium` at its peak and none a security finding, filed as one follow-up issue, and a fresh `product-manager` judge's acceptance, proven from the dispatch log, that `aidrian pr file-residuals` records, then the merge ([below](#the-residual-floor)). A high or critical finding still waits, and a security finding is the row above's. |
 | The round cap, in this release | The open findings, each `medium` or lower at its peak and none a security finding, filed as one follow-up issue that `aidrian pr file-findings` records, then the merge, with no question ([below](#the-round-cap-floor)). A high or critical finding still waits, and so does a security finding the row of security findings does not cover. |
+| A fix pushed past the round cap, in this release | None: one closing round reviews it, with no question ([below](#the-closing-round)). What that round leaves open meets the rows above. |
 | A policy file's pull request | None: the floor already holds with no Human where it can, and the Human signs where it cannot ([below](#the-policy-file-floor)). |
 | A continuation's start | A background continuation may start the run's sessions while `session.handoff.mode` is `auto`. |
 | The Stop hook's items for the Human | They go to a report for the maintainer session. |
@@ -923,6 +924,17 @@ policies the review trail gives, as the writer and the merge guard judge it, it 
 would refuse. With full autonomy off, an entry stands for nothing, no refusal names the route, and the cap waits for
 the Human as before: the gate then makes none of the stand-in's reads, so a review trail it cannot read leaves the
 plain capped refusal, and a recorded entry leaves the judge's waiver its turn.
+
+### The closing round
+
+A session often fixes the last round's findings after the round cap. Only a review pass on the head closes a finding, and
+past the cap no round opens, so without one more round that fix waits for the Human.
+With full autonomy on, a cap that would stop, or ask the Human, on a head no round reviewed grants one closing round, an
+ordinary round of the whole plan: one a pull request for `aidrian pr review`, and one a review bot for
+`aidrian pr await-review --request`. It stands outside `github.maxExtraRounds`, and `github.extraRounds` `"off"` on the
+base branch still grants none. It stands in for no answer of the Human's about a finding: what it leaves open caps again,
+and [the round cap floor](#the-round-cap-floor), [the residual floor](#the-residual-floor), or the Human takes it from there.
+[Extra rounds](review.md#the-closing-round) has its rules.
 
 ### The residual floor
 

@@ -1141,10 +1141,10 @@ const EXTRA_HEADING = '**Extra rounds:**';
 const STOPS = new Set(['stopped', 'denied']);
 
 // Who decided a check, in words, where its `by` is not already one.
-const BY_WORDS = { mechanical: 'signals', catch_up: 'catch-up with the base branch', unattended: 'unattended rule' };
+const BY_WORDS = { mechanical: 'signals', catch_up: 'catch-up with the base branch', unattended: 'unattended rule', closing: 'closing-round rule' };
 
-// Every check at the round cap, and who decided it: the signals, the judge, the Human, the ceiling, or the unattended
-// rule (a red flag under github.extraRounds "auto" and the unattended waiver). A blank line,
+// Every check at the round cap, and who decided it: the signals, the judge, the Human, the ceiling, the unattended
+// rule (a red flag under github.extraRounds "auto" and the unattended waiver), or full autonomy's closing round. A blank line,
 // the heading, and one line per check; nothing when there is none. Its reasons and the Human's name show only where the
 // copy holds them.
 function extensionLines(copy) {

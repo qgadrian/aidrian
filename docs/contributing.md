@@ -28,6 +28,14 @@ and each record's retention to those 30 days.
 
 Push a change once its touched tests pass, and let CI run the commands of `npm run check`: a full local run on a loaded machine once
 held a fix back for two hours. Run it locally only when CI cannot, once, before marking ready.
+
+For **advisory local feedback** while editing, run `node scripts/test-feedback.mjs plugins/aidrian/opencode/call.mjs`.
+Put `--list` before the paths to preview the selection. Supply explicit repository-relative paths: top-level
+`test/*.test.mjs` files run directly, and `.mjs` sources anywhere under `plugins/aidrian/` select top-level tests
+with a matching single-line static relative import. Use exact paths without links, `./`, `..` or repeated separators.
+This checks only the named inputs. Indirect imports, generated code, runtime
+loads and other edits can go untested. An unsupported or unmatched input stops the entire request with exit 2.
+Only executed cases provide evidence. Keep `aidrian test changed` before pushing and the full CI checks.
 This repository opts into [push first](hooks.md#push-first) and the [check-run record](hooks.md#check-runs):
 `.aidrian/config.json` sets
 `"testing": { "fullSuite": ["npm run check", "npm test", "npm run test", "node scripts/run-tests.mjs"], "pushFirstMinutes": 5 }`,

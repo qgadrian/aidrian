@@ -1,7 +1,7 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { verify } from '../scripts/opencode-compaction-proof.mjs';
+import { verify, verifyHistory } from '../scripts/opencode-compaction-proof.mjs';
 
 const trace = [{ step: 'run', script: 'hook-compact.mjs', status: 0 }];
 const primary = { kind: 'primary', messages: [{ role: 'user', content: 'probe' }] };
@@ -24,5 +24,29 @@ test('requires an ordinary request before compaction and rejects checklist leaka
   const leak = { ...summary, kind: 'primary' };
   for (const requests of [[summary], [summary, primary], [leak, summary], [primary, summary, leak]]) {
     assert.throws(() => verify(trace, requests, checklist));
+  }
+});
+
+const resumed = { kind: 'primary', messages: [{ role: 'system', content: 'Loopback probe marker' }] };
+const turns = [primary, summary, resumed];
+const reply = (id, input, output) => JSON.stringify({ type: 'assistant', message: {
+  id, model: 'localprobe/probe', usage: { input_tokens: input, output_tokens: output },
+} });
+const before = reply('a', 42, 3);
+const boundary = JSON.stringify({ type: 'system', subtype: 'compact_boundary' });
+const after = reply('b', 17, 5);
+
+test('requires a resumed primary request carrying the successful summary', () => {
+  const text = [before, boundary, after].join('\n');
+  verifyHistory(text, turns);
+  for (const wrong of [[primary, summary], [primary, summary, primary], [primary, resumed, summary]]) {
+    assert.throws(() => verifyHistory(text, wrong));
+  }
+});
+
+test('both primary calls count in order and summary tokens stay outside assistant usage', () => {
+  for (const rows of [[before, after], [boundary, after], [before, boundary], [after, boundary, before],
+    [boundary, before, after], [before, boundary, reply('b', 17, 16)], [before, reply('c', 91, 11), boundary, after]]) {
+    assert.throws(() => verifyHistory(rows.join('\n'), turns));
   }
 });

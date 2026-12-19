@@ -1160,9 +1160,9 @@ function extensionLines(copy) {
     const flags = entry.status !== 'judging' && entry.red_flags?.length ? ` (over red flags: ${[...new Set(entry.red_flags.map(flagName))].join(', ')})` : '';
     lines.push(`- ${round}${at}: ${entry.status}${who ? ` by ${who}` : ''}${reasons.length ? `: ${reasons.join('; ')}` : ''}${flags}`);
     // The cap stood on a fix no round reviewed: the Human sees it before merging. A plan round on that head since, after
-    // a later grant, reviewed it.
+    // a later grant, reviewed it. A closing round no round opened, as when full autonomy was turned off, says so too.
     const reviewed = entry.source !== 'bot' && (copy.rounds ?? []).some((each) => sameCommit(each.head, entry.unreviewed?.head));
-    if (entry.unreviewed?.head && STOPS.has(entry.status) && !reviewed) {
+    if (entry.unreviewed?.head && (STOPS.has(entry.status) || (entry.by === 'closing' && entry.source !== 'bot')) && !reviewed) {
       lines.push(`- fix head \`${String(entry.unreviewed.head).slice(0, 7)}\`, pushed after ${round} on \`${String(entry.unreviewed.from).slice(0, 7)}\`, is reviewed by no pass: the cap stopped the review before it`);
     }
   }

@@ -590,8 +590,11 @@ async function saveRecord(record, { project, config = null, forge, base, status,
   const log = extensionLogger(project, config, { pr: Number(base.n), repo: base.repo, env });
   for (const row of record.events.splice(0)) log(row);
   if (!publishes(base)) return base.baseTip === null ? 'the forge named no base branch, so nothing was posted' : null;
+  // A later save in the same run reads the comments again, so it edits the summary the first one may have posted.
+  const again = record.saved === true;
+  record.saved = true;
   return publishState(record.state, {
-    comments: () => record.comments,
+    comments: () => (again ? forge.conversationComments(base.repo, base.n) ?? [] : record.comments),
     post: (body) => forge.postComment(base.repo, base.n, body),
     edit: (id, body) => forge.editComment(base.repo, id, body),
     viewer: () => forge.viewer(),

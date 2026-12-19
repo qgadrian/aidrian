@@ -101,6 +101,7 @@ test('a judge\'s stop on a fix no round reviewed grants the closing round; with 
   const off = await r.step();
   assert.deepEqual([off.status, off.round, off.max_rounds, off.unreviewed_head, r.reads], ['round_limit', 1, 1, true, []]);
   assert.match(off.raise, /--max-rounds 2 /u);
+  assert.match(summaryOf(r), /- fix head `[0-9a-f]{7}`, pushed after round 1 on `[0-9a-f]{7}`, is reviewed by no pass/u, 'the grant that stopped counting hides no unreviewed head');
 
   // The switch itself: read from the forge once, when first asked, and only where the base branch allows it.
   const here = projectAt(r.dir);
@@ -166,21 +167,25 @@ test('a check waiting for its judge goes first, one waiting for the Human does n
   assert.equal(state.extensions.length, 1);
 });
 
-test('await-review at the bot\'s cap asks the bot about a fix it never reviewed in the same run', async (t) => {
+test('await-review at the bot\'s cap asks the bot about a fix it never reviewed in the same run, and keeps one summary when the head moves in it', async (t) => {
   const r = pastTheCap(t);
   const log = t.mock.method(console, 'log', () => {});
   const reviews = [{ id: 1, user: { login: DEFAULT_REVIEWER }, submitted_at: '2026-11-25T08:01:00Z', commit_id: r.last, state: 'COMMENTED' }];
   Object.assign(r.forge, {
-    pull: () => ({ author_association: 'MEMBER', html_url: URL, title: 't', body: 'b', base: { ref: 'main', repo: { fork: false } }, head: { sha: r.fix, ref: 'feat', repo: { full_name: 'o/r' } } }),
+    // The head moves once the grant is on the pull request, so the run saves the record twice.
+    pull: () => ({ author_association: 'MEMBER', html_url: URL, title: 't', body: 'b', base: { ref: 'main', repo: { fork: false } }, head: { sha: r.comments.length ? D : r.fix, ref: 'feat', repo: { full_name: 'o/r' } } }),
     commit: () => ({ commit: { committer: { date: AT } } }),
     reviews: () => reviews,
+    conversationComments: () => [...r.comments],
     reactions: () => [],
     postComment: (_repo, _n, body) => (r.comments.push({ id: r.comments.length + 1, body, author_association: 'MEMBER', user: { login: 'someone' }, created_at: '2026-11-25T08:02:00Z' }), r.comments.at(-1)),
+    editComment: (_repo, id, body) => Object.assign(r.comments.find((each) => each.id === id), { body }),
   });
   const at = projectAt(r.dir);
   await runAwaitReview(['7', '--request', '--timeout-sec', '0'], loadConfig(at).config, at, { forge: r.forge, git: { pushedHead: () => null, behind: () => false }, env: {}, now: () => Date.parse('2026-11-25T09:00:00Z'), sleep: async () => {} });
   const out = JSON.parse(log.mock.calls.at(-1).arguments[0]);
-  assert.deepEqual([out.status, out.requested, out.requested_head], ['timed_out', true, r.fix]);
+  assert.deepEqual([out.status, out.requested, out.requested_head], ['timed_out', true, D]);
   assert.equal(r.comments.filter((each) => each.body.startsWith('@codex review')).length, 1);
-  assert.deepEqual(r.entries().map((each) => [...closed(each), each.reviewer]), [['bot', 1, 'granted', 'closing', r.fix, DEFAULT_REVIEWER]]);
+  assert.deepEqual(r.entries().map((each) => [...closed(each), each.reviewer]), [['bot', 1, 'granted', 'closing', D, DEFAULT_REVIEWER]]);
+  assert.equal(r.comments.length, 2, 'the request and one summary');
 });

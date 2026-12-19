@@ -1,8 +1,25 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 import { replyWords } from '../plugins/aidrian/lib/names.mjs';
 import { verify } from '../scripts/opencode-prompt-proof.mjs';
+
+test('importing the live probe leaves the unvalidated temporary directory untouched', (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'prompt-import-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const probe = new URL('../scripts/opencode-prompt-proof.mjs', import.meta.url);
+  execFileSync(process.execPath, ['--input-type=module', '--eval', `
+    import { readdirSync } from 'node:fs';
+    import assert from 'node:assert/strict';
+    const dir = process.env.TMPDIR;
+    await import(${JSON.stringify(probe.href)});
+    assert.deepEqual(readdirSync(dir), []);
+  `], { env: { PATH: process.env.PATH, HOME: dir, TMPDIR: dir, TEMP: dir, TMP: dir } });
+});
 
 function evidence() {
   const prompts = ['Run the prompt probe', 'Finish the prompt probe'];

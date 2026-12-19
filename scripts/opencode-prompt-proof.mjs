@@ -1,5 +1,4 @@
 // Opt-in live proof. Only this temporary plugin enables the prompt route.
-import './test-state.mjs';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';

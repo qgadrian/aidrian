@@ -2173,6 +2173,9 @@ test('attribution follows model switches and the exact message that called the s
     await context.hooks.context(event);
     assert.ok(event.system.at(-1).text.includes(`CURRENT_MODEL with ${choice.id}`));
   }
+  const missing = request('ses_main');
+  await context.hooks.context(missing);
+  assert.match(missing.system.at(-1).text, /CURRENT_PROVIDER is unavailable; CURRENT_MODEL is unavailable/u);
   await context.hooks['execute.before'](beforeEvent({ messageID: 'm1' }));
   assert.deepEqual(sent(calls.at(-1)).opencode, { info: {}, model: 'one', provider: 'first' });
   await context.hooks['execute.before'](beforeEvent({ messageID: 'gone' }));

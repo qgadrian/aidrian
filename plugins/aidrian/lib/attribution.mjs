@@ -82,8 +82,9 @@ export function currentAuthor(input, env = process.env) {
 
 // The complete signature keeps its four fields across hosts. Partial configurations keep omitting unavailable data.
 const SIGNATURE = ['tool', 'version', 'provider', 'model'];
+const complete = (fields) => SIGNATURE.every((field) => fields.includes(field));
 function signature(fields, author) {
-  if (!SIGNATURE.every((field) => fields.includes(field))) return author;
+  if (!complete(fields)) return author;
   const result = { ...author };
   for (const field of SIGNATURE) {
     if (!text(result[field]) || !SAFE.test(result[field])) result[field] = 'unknown';
@@ -108,8 +109,9 @@ export function attributionHint(input, config, env = process.env) {
   const assistants = pullRequest.includes('agents') &&
     'Add one Assisted-by: <agent> (<known models>) line per distinct agent from branch Agent: trailers and session dispatches. Omit main and attribution.exclude; omit parentheses for unknown models.';
   const ending = [...footer, assistants].filter(Boolean).join('\n');
-  return [trailers.length && `Commit trailers, one per line: ${trailers.join('; ')}`,
-    ending && `End each new pull request body with: ${ending}`].filter(Boolean).join('\n') || null;
+  const missing = (fields) => complete(fields) ? 'write unknown for unavailable IDs' : 'omit unavailable IDs, unused separators and empty lines';
+  return [trailers.length && `Commit trailers, one per line (${missing(commit)}): ${trailers.join('; ')}`,
+    ending && `End each new pull request body with (${missing(pullRequest)}): ${ending}`].filter(Boolean).join('\n') || null;
 }
 
 // The trailer lines a commit carries, as `Key: value`, read by git's defaults: each `--trailer` value, which git takes
@@ -141,7 +143,7 @@ export function prAgents({ commits = [], rows = [], sessionId, exclude = [] }) {
     const key = agentName(name);
     if (!key || skip.has(key)) return;
     if (!agents.has(key)) agents.set(key, new Set());
-    if (text(model)) agents.get(key).add(text(model));
+    if (text(model) && text(model) !== 'unknown') agents.get(key).add(text(model));
   };
   for (const { agent, model } of commits) add(agent, model);
   for (const row of rows) {

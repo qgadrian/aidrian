@@ -61,6 +61,11 @@ test('commit and pull request attribution uses the host identity outside tool ar
   assert.equal(invoke(`gh pr create -t x --body 'body\n\n${footer}'`), null);
   assert.match(invoke(`gh pr create -t x --body 'body'`), /localprobe\/probe/u);
   assert.match(attributionHint(payload, { attribution }, {}), /OpenCode 2.6.4 — CURRENT_PROVIDER\/CURRENT_MODEL/u);
+  for (const [commit, pullRequest] of [[fields, ['model']], [['provider'], fields]]) {
+    const [trailersHint, footerHint] = attributionHint({ opencode: {} }, { attribution: { commit, pullRequest } }, {}).split('\n');
+    assert.match(trailersHint, commit === fields ? /write unknown/u : /omit unavailable/u);
+    assert.match(footerHint, pullRequest === fields ? /write unknown/u : /omit unavailable/u);
+  }
   assert.equal(attributionHint(payload, { attribution: { commit: [], pullRequest: [] } }, {}), null);
   for (const pullRequest of [['agents'], ['tool', 'agents']]) {
     const hint = attributionHint(payload, { attribution: { commit: [], pullRequest } }, {});
@@ -379,6 +384,7 @@ test('prAgents joins the branch commits and the session dispatches, without main
     { event: 'dispatch', session_id: 's2', agent_type: 'designer' },
   ];
   const commits = [{ agent: 'backend-developer', model: 'claude-sonnet-5-5' }, { agent: 'main', model: 'claude-opus-5-5' }];
+  commits.push({ agent: 'backend-developer', model: 'unknown' });
   assert.deepEqual(prAgents({ commits, rows, sessionId: 's1', exclude: ['Explore'] }), [
     { name: 'backend-developer', models: ['claude-sonnet-5-5'] },
     { name: 'code-reviewer', models: ['claude-opus-5-5'] },

@@ -81,7 +81,13 @@ function fakeCodex(t, bin, mode) {
 const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const mode = JSON.parse(fs.readFileSync(${JSON.stringify(path.join(bin, 'codex-mode.json'))}, 'utf8'));
-fs.writeFileSync(${JSON.stringify(record)}, JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(), pid: process.pid, inherited: [process.env.CODEX_SESSION_ID ?? null, process.env.CODEX_THREAD_ID ?? null], caches: Object.fromEntries(Object.entries(process.env).filter(([name]) => ${JSON.stringify(Object.keys(cacheVars('/c', {}, { registries: ['npm'] })))}.includes(name))) }));
+// Polling readers treat existence as readiness. Publish only complete JSON.
+function publish(file, value) {
+  const pending = file + '.' + process.pid;
+  fs.writeFileSync(pending, JSON.stringify(value));
+  fs.renameSync(pending, file);
+}
+publish(${JSON.stringify(record)}, { argv: process.argv.slice(2), cwd: process.cwd(), pid: process.pid, inherited: [process.env.CODEX_SESSION_ID ?? null, process.env.CODEX_THREAD_ID ?? null], caches: Object.fromEntries(Object.entries(process.env).filter(([name]) => ${JSON.stringify(Object.keys(cacheVars('/c', {}, { registries: ['npm'] })))}.includes(name))) });
 if (mode.reject) {
   console.error(mode.reject);
   process.exit(1);
@@ -101,7 +107,8 @@ setTimeout(() => {
     const ran = spawnSync(${JSON.stringify(process.execPath)}, [script], { input: JSON.stringify({ session_id: ${JSON.stringify(THREAD)}, turn_id: 'turn-2', hook_event_name: 'PreToolUse', cwd: process.cwd(), ...input }), cwd: process.cwd(), env: process.env, encoding: 'utf8' });
     return { status: ran.status, stderr: ran.stderr };
   });
-  fs.writeFileSync(${JSON.stringify(path.join(bin, 'hook-results.json'))}, JSON.stringify(results));
+  // Only callers requesting extra hooks wait for this file before removing bin.
+  if (results.length) publish(${JSON.stringify(path.join(bin, 'hook-results.json'))}, results);
 }, mode.slow);
 // The start runs it detached, so no test's cleanup reaches it by pid: it ends once the fixture's cleanup deletes \`bin\`,
 // and after ten minutes should a killed run leave the folder behind. Before this, every run left its fakes running.
@@ -302,6 +309,7 @@ test('the adapter runs codex exec with the sandbox pinned and each granted folde
   assert.deepEqual(findProcesses({ cwd }).map((each) => each.id), [result.id], 'found by the folder it runs in, as given or by its real path');
   assert.equal(stopProcess({ id: THREAD, started: result.id, wait: shortWait }), true, 'stopped by its process, the session id beside it');
   assert.ok(gone(pid));
+  assert.equal(existsSync(path.join(fx.bin, 'hook-results.json')), false, 'no late results file when no hooks were requested');
 });
 
 test('each failed proof stops the process at once and names the proof', (t) => {

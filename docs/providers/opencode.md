@@ -723,9 +723,9 @@ Never start OpenCode below the temporary folder: what any program wrote there lo
 - The rules on OpenCode's files and commands (`.opencode`, `.agents`, `opencode.json`, `opencode.jsonc`, and
   `opencode`'s own subcommands) hold Claude Code and Codex sessions no Human attends, in the places
   [above](#rules-for-the-other-hosts-sessions) names, and hold no session that runs on OpenCode.
-- No compaction checklist, prompt lines, or stop checks: `PreCompact`, `UserPromptSubmit`, and `Stop` can block, so
-  they stay out of `EVENTS` until a live session shows their refusal. Only tests enable those three events
-  ([Hooks](#hooks)).
+- No compaction checklist, prompt lines, or stop checks. `PreCompact` and `UserPromptSubmit` still need live
+  refusal checks. The live `Stop` probe verified the announcement warning. Transcript-dependent checks remain
+  unverified. Only tests enable those three events ([Hooks](#hooks)).
 - On OpenCode 2.6.4, `node scripts/opencode-proof.mjs --start-context`
   loaded the production plugin in a temporary project and verified that the local model received the names
   from the project's session start hook in the system message alongside the probe's user request.

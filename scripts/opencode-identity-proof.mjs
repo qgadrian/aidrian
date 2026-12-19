@@ -22,13 +22,14 @@ function reply(body, res, probe) {
   const calls = probe ? probe.calls(child, body.messages.filter(m => m.role === 'tool')) : child ? [['shell', { command: childCommand }]] :
     [['shell', { command: rootCommand }], ['subagent', dispatch]];
   const index = body.messages.filter((m) => m.role === 'tool').length;
+  probe?.observe?.(body, { child, index, root: prompt?.includes(rootPrompt) });
   const [name, input] = calls[index] ?? [];
   const call = (child || prompt?.includes(rootPrompt)) && body.tools?.some((t) => t.function?.name === name);
   const delta = call ? { role: 'assistant', tool_calls: [{ index: 0, id: `call_${child ? 'child' : 'root'}_${index}`,
     type: 'function', function: { name, arguments: JSON.stringify(input) } }] } : { role: 'assistant', content: 'done' };
   res.writeHead(200, { 'Content-Type': 'text/event-stream' });
   for (const [part, finish] of [[delta, null], [{}, call ? 'tool_calls' : 'stop']]) {
-    const chunk = { id: 'chatcmpl-test', model: 'probe', object: 'chat.completion.chunk', created: 1,
+    const chunk = { id: 'chatcmpl-test', model: body.model, object: 'chat.completion.chunk', created: 1,
       choices: [{ index: 0, delta: part, finish_reason: finish }] };
     res.write(`data: ${JSON.stringify(chunk)}\n\n`);
   }
@@ -39,7 +40,7 @@ function configure(dir, port, probe) {
   const write = (name, value) => writeFileSync(path.join(dir, name), JSON.stringify(value));
   write('opencode.json', { plugins: [dir], model: 'localprobe/probe', provider: { localprobe: {
     npm: '@ai-sdk/openai-compatible', options: { baseURL: `http://127.0.0.1:${port}/v1`, apiKey: 'dummy' },
-    models: { probe: { name: 'probe', tool_call: true } },
+    models: { probe: { name: 'probe', tool_call: true }, ...probe?.models },
   } } });
   write('package.json', { name: 'identity-proof', type: 'module', exports: { '.': './server.mjs' } });
   if (probe) return probe.configure(dir, write);
@@ -95,6 +96,8 @@ export async function run(probe) {
     await once(server, 'listening');
     configure(dir, server.address().port, probe);
     const env = { PATH: process.env.PATH, HOME: dir, TMPDIR: dir, AIDRIAN_NODE: process.execPath,
+      OPENCODE_DISABLE_MODELS_FETCH: '1', OPENCODE_DISABLE_AUTOUPDATE: '1', OPENCODE_DISABLE_DEFAULT_PLUGINS: '1',
+      HTTP_PROXY: 'http://127.0.0.1:1', HTTPS_PROXY: 'http://127.0.0.1:1', NO_PROXY: '127.0.0.1,localhost',
       AIDRIAN_OPENCODE_TRACE: path.join(dir, 'trace'), XDG_STATE_HOME: path.join(dir, 'state'),
       XDG_DATA_HOME: path.join(dir, 'data'), XDG_CACHE_HOME: path.join(dir, 'cache'), XDG_CONFIG_HOME: path.join(dir, 'config') };
     await promisify(execFile)('opencode', ['run', '--standalone', '-m', 'localprobe/probe', rootPrompt],

@@ -2527,6 +2527,30 @@ test('a failed parent read or missing directory still records descendants across
   }
 });
 
+test('resolving a missing middle session transfers its descendants to the root before the middle deletion', async () => {
+  const sessions = { ...ROOT_AND_CHILD, ses_kid: new Error('unavailable'),
+    ses_leaf: { parentID: 'ses_kid', location: { directory: CHILD_DIR } } };
+  const { calls, fire, stream } = await endBridge('end-middle', { sessions });
+  await fire(shellEvent({ sessionID: 'ses_leaf' }));
+  sessions.ses_kid = ROOT_AND_CHILD.ses_kid;
+  await fire(shellEvent({ sessionID: 'ses_kid' }));
+  await stream.send(['ses_kid', 'ses_end'].map((sessionID) => ({ type: 'session.deleted', data: { sessionID } })));
+  assert.deepEqual(ends(calls), []);
+});
+
+test('saturating the cache with protected roots disables eager cleanup even after rediscovery', async () => {
+  const sessions = { ...ROOT_AND_CHILD };
+  const { calls, fire, stream } = await endBridge('end-saturated', { sessions });
+  for (let n = 0; n < 256; n++) {
+    sessions[`ses_child${n}`] = { ...ROOT_AND_CHILD.ses_kid, parentID: `ses_root${n}` };
+    await fire(shellEvent({ sessionID: `ses_child${n}` }));
+  }
+  await fire(shellEvent({ sessionID: 'ses_end' }));
+  await fire(shellEvent({ sessionID: 'ses_root0' }));
+  await stream.send(['ses_end', 'ses_root0'].map((sessionID) => ({ type: 'session.deleted', data: { sessionID } })));
+  assert.deepEqual(ends(calls), []);
+});
+
 test('a descendant observed during the child query prevents cleanup, including through a grandchild', async () => {
   const sessions = { ...ROOT_AND_CHILD, ses_leaf: { parentID: 'ses_kid', location: { directory: CHILD_DIR } } };
   const { context, calls, fire, stream } = await endBridge('end-race', { sessions });

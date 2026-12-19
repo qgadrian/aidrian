@@ -114,8 +114,13 @@ async function sessionOf(runner, get, sessionID) {
     id = last.parent;
     last = links.length < PARENT_STEPS ? await readOf(get, id) : null;
   }
+  const descendants = [];
   for (const [child, parent] of links) {
     use(runner, child, parent);
+    // A previous walk may have stopped at this child before its parent was readable.
+    descendants.push(child);
+    const previous = runner.folders.get(child);
+    if (previous) descendants.push(...(previous.children ?? [null]));
     runner.folders.delete(child);
   }
   const finished = last !== null && !runner.roots.has(id);
@@ -125,7 +130,7 @@ async function sessionOf(runner, get, sessionID) {
     runner.roots.delete(oldest);
   }
   const dir = own?.dir ?? null;
-  remember(runner, root, finished ? last.dir : null, links);
+  remember(runner, root, finished ? last.dir : null, descendants);
   if (!finished) return { root, agent: sessionID, dir, rootDir: null, failed: true };
   return { root, agent: links.length === 0 ? null : sessionID, dir, rootDir: last.dir };
 }
@@ -164,8 +169,8 @@ function use(runner, child, parent) {
 
 // Keeps `dir`, the folder a finished walk gave the root session `root`, for its SessionEnd (endCall), which runs once the
 // session can no longer be read. Even an incomplete walk can identify descendants.
-function remember(runner, root, dir, links) {
-  if (runner.historyLost || (!absolute(dir) && !links.length)) return;
+function remember(runner, root, dir, descendants) {
+  if (runner.historyLost || (!absolute(dir) && !descendants.length)) return;
   if (runner.folders.size >= ROOTS_MAX && !runner.folders.has(root)) {
     const empty = [...runner.folders].find(([, record]) => record.children?.size === 0);
     if (!empty) {
@@ -178,9 +183,9 @@ function remember(runner, root, dir, links) {
   const record = runner.folders.get(root) ?? { children: new Set() };
   // The host can remove a whole tree from session.list before the bridge consumes the root's deletion.
   // Keep the observed descendants until their own deletion events. On overflow leave cleanup to the sweep.
-  for (const [child] of links) {
+  for (const child of descendants) {
     record.children?.add(child);
-    if (record.children?.size > ROOTS_MAX) record.children = null;
+    if (child === null || record.children?.size > ROOTS_MAX) record.children = null;
   }
   if (absolute(dir)) record.dir = dir;
   runner.folders.set(root, record);

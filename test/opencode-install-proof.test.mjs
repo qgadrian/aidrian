@@ -6,6 +6,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { sampleReminder } from '../plugins/aidrian/lib/session-length.mjs';
 import { candidateRegistry, command, handoffCall, handoffReminder, installLauncher, observeHook, postVerdict,
   stopVerdict, verifyCandidate, verifyDelivery, verifyInstall, verifyStopCandidate } from '../scripts/opencode-install-proof.mjs';
 
@@ -159,8 +160,13 @@ test('only the empty registry accepts the single fixture-backed Bash candidate',
 
 test('the installed handoff probe requires a reminder after the completed checkpoint', () => {
   const checkpoint = { role: 'assistant', content: 'Checkpoint ready.' };
-  const reminder = { role: 'user', content: 'Otherwise run the session-handoff skill now to write the brief.' };
+  const content = sampleReminder({ tokens: 10000, boundary: null }, { mode: 'auto', maxTokens: 10000 }, null).reason;
+  const reminder = { role: 'user', content };
   assert.ok(handoffReminder([checkpoint, reminder]));
+  for (const partial of ['Otherwise run the session-handoff skill now to write the brief.',
+    content.replace('10k tokens', '9k tokens'), content.replace('20k tokens', '30k tokens'), content.slice(0, -1)]) {
+    assert.equal(handoffReminder([checkpoint, { role: 'user', content: partial }]), false);
+  }
   for (const messages of [[reminder], [reminder, checkpoint], [checkpoint, { ...reminder, role: 'system' }],
     [checkpoint, { ...reminder, content: 'done' }]]) assert.equal(handoffReminder(messages), false);
 });

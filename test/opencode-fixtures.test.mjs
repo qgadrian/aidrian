@@ -25,16 +25,17 @@ test('probe setup isolates the checkout and pending review from inherited Git pa
   const root = mkdtempSync(path.join(os.tmpdir(), 'probe-isolation-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const dir = path.join(root, 'checkout');
-  const caller = path.join(root, 'caller');
+  const caller = path.join(root, 'outside', 'caller');
   mkdirSync(dir);
-  mkdirSync(caller);
-  const env = { PATH: process.env.PATH, HOME: caller, GIT_DIR: path.join(caller, '.git'), GIT_WORK_TREE: caller };
+  mkdirSync(caller, { recursive: true });
+  const env = { PATH: process.env.PATH, HOME: caller, GIT_CONFIG_NOSYSTEM: '1', GIT_DIR: path.join(caller, '.git'), GIT_WORK_TREE: caller };
   execFileSync('git', ['init', '-q', '-b', 'caller'], { cwd: caller, env });
   const before = readdirSync(caller, { recursive: true }).sort();
   const probe = new URL('../scripts/opencode-proof.mjs', import.meta.url);
   execFileSync(process.execPath, ['--input-type=module', '--eval',
     `import { checkout } from ${JSON.stringify(probe.href)}; checkout(process.argv[1]);`, dir], { cwd: caller, env });
   assert.deepEqual(readdirSync(caller, { recursive: true }).sort(), before);
+  assert.deepEqual(readdirSync(path.dirname(caller)), ['caller'], 'no probe-state beside the caller checkout');
   assert.equal(execFileSync('git', ['branch', '--show-current'], { cwd: caller, env, encoding: 'utf8' }).trim(), 'caller');
   const state = path.join(root, 'probe-state');
   const record = readdirSync(state, { recursive: true }).find((file) => /pr-7-review.*\.json$/u.test(file));

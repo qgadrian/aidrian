@@ -127,7 +127,7 @@ export function checkParents(base, inspect = lstatSync, hasAcl = macAcl) {
 }
 
 function probeEnv(dir) {
-  return { PATH: process.env.PATH, HOME: dir, TMPDIR: dir, AIDRIAN_NODE: process.execPath,
+  return { PATH: process.env.PATH, HOME: dir, TMPDIR: dir, AIDRIAN_NODE: process.execPath, GIT_CONFIG_NOSYSTEM: '1',
     AIDRIAN_OPENCODE_TRACE: path.join(dir, 'trace'), XDG_STATE_HOME: path.join(dir, 'state'),
     XDG_DATA_HOME: path.join(dir, 'data'), XDG_CACHE_HOME: path.join(dir, 'cache'), XDG_CONFIG_HOME: path.join(dir, 'config') };
 }

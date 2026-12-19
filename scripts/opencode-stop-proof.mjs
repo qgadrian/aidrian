@@ -1,5 +1,6 @@
 // Opt-in: exercise the dormant Stop route on a private standalone host.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { ANNOUNCE_LEAD } from '../plugins/aidrian/lib/stop-announce.mjs';
 import { sampleReminder } from '../plugins/aidrian/lib/session-length.mjs';
@@ -7,6 +8,7 @@ import { summary } from './opencode-compaction-proof.mjs';
 import { run, stream } from './opencode-proof.mjs';
 
 const announcement = 'Next, OpenCode writes the plan file. Starting now unless the Human says otherwise.';
+export const guard = { event: 'Stop', script: 'hook-stop.mjs', fixture: 'stop' };
 
 function contains({ content }, text) {
   if (typeof content === 'string') return content.includes(text);
@@ -70,9 +72,20 @@ export function verifyThreshold(trace, calls, observations) {
   ]);
 }
 
+function verifyLive(trace, calls, observations) {
+  verifyThreshold(trace, calls, observations);
+  for (const [index, verdict] of ['control', 'refusal'].entries()) {
+    const file = new URL(`../test/fixtures/hosts/opencode/stop-${verdict}.json`, import.meta.url);
+    const { pre } = JSON.parse(readFileSync(file, 'utf8'));
+    const call = calls[index];
+    assert.equal(call.last_assistant_message, 'done');
+    assert.deepEqual({ ...call, cwd: '<cwd>', session_id: 'ses_probe', last_assistant_message: '<reply>' }, pre);
+  }
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  await run({ reply, verify });
-  await run({ reply: thresholdReply, verify: verifyThreshold, session: { handoff },
+  await run({ guard, reply, verify });
+  await run({ guard, reply: thresholdReply, verify: verifyLive, session: { handoff },
     resume: [{ prompt: 'Reach ceiling' }, { prompt: 'Repeat ceiling', compact: true }, { prompt: 'After compaction' }] });
   console.log('The shared token reminder reached the model at the ceiling and after compaction only.');
 }

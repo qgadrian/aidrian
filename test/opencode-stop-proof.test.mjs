@@ -1,9 +1,49 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
+import { callHook } from '../plugins/aidrian/lib/hook-io.mjs';
+import { handle } from '../plugins/aidrian/scripts/hook-stop.mjs';
+import { admits, EVENTS } from '../plugins/aidrian/opencode/routes.mjs';
+import { checkGuards } from '../scripts/opencode-evidence.mjs';
 import { ANNOUNCE_LEAD } from '../plugins/aidrian/lib/stop-announce.mjs';
 import { sampleReminder } from '../plugins/aidrian/lib/session-length.mjs';
-import { delivered, reply, thresholdReply, verifyThreshold } from '../scripts/opencode-stop-proof.mjs';
+import { delivered, guard, reply, thresholdReply, verifyThreshold } from '../scripts/opencode-stop-proof.mjs';
+
+test('only the test guard admits the live Stop pair; project configuration drives the actual verdict', async t => {
+  const read = file => JSON.parse(readFileSync(new URL(file, import.meta.url)));
+  const routes = read('../plugins/aidrian/opencode/routes.generated.json');
+  checkGuards(routes, [guard]);
+  const route = routes.find(row => row.event === guard.event && row.script === guard.script);
+  assert.equal(admits(route, [guard]), true);
+  assert.equal(admits(route), false);
+  assert.equal(EVENTS.Stop, undefined);
+  const cwd = mkdtempSync(path.join(tmpdir(), 'stop-pair-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  mkdirSync(path.join(cwd, '.aidrian'));
+  const env = { PATH: process.env.PATH, HOME: cwd, XDG_STATE_HOME: path.join(cwd, 'state') };
+  const configure = session => writeFileSync(path.join(cwd, '.aidrian/config.json'), JSON.stringify({ version: 1, session }));
+  const replay = verdict => {
+    const { pre } = read(`fixtures/hosts/opencode/stop-${verdict}.json`);
+    const tokens = verdict === 'control' ? 9999 : 10000;
+    assert.deepEqual(pre, {
+      hook_event_name: 'Stop', opencode: { version: '2.6.4', background: [] }, session_id: 'ses_probe',
+      cwd: '<cwd>', stop_hook_active: false, last_assistant_message: '<reply>', context_sample: { tokens, boundary: null },
+    });
+    return callHook(handle, { ...pre, cwd, last_assistant_message: 'done' }, { cwd, env });
+  };
+  configure();
+  assert.equal((await replay('refusal')).status, 0, 'the default ceiling is disabled');
+  const handoff = { mode: 'ask', maxTokens: 10_000 };
+  configure({ handoff });
+  assert.equal((await replay('control')).status, 0);
+  const result = await replay('refusal');
+  assert.equal(result.status, 2);
+  assert.equal(result.stderr.trim(), sampleReminder({ tokens: 10_000, boundary: null }, handoff, null).reason);
+  assert.equal((await replay('refusal')).status, 0, 'the same context is below the re-armed ceiling');
+});
 
 test('a tool-free request containing the prompt cannot consume the announcement', () => {
   const messages = [{ role: 'user', content: 'Run the probe' }];

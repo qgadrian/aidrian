@@ -1,0 +1,15 @@
+{
+  "live": true,
+  "script": "hook-stop.mjs",
+  "verdict": "control",
+  "provenance": "OpenCode 2.6.4, 2026-12-19, standalone root with a scripted loopback model. Captured on hook-stop.mjs stdin through the test bridge; cwd, session id and reply replaced. With ask mode and maxTokens 10000, exit 0 ended the turn below the ceiling.",
+  "pre": {
+    "hook_event_name": "Stop",
+    "opencode": { "version": "2.6.4", "background": [] },
+    "session_id": "ses_probe",
+    "cwd": "<cwd>",
+    "stop_hook_active": false,
+    "last_assistant_message": "<reply>",
+    "context_sample": { "tokens": 9999, "boundary": null }
+  }
+}

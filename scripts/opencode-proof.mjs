@@ -106,7 +106,7 @@ function configure(dir, port, stop) {
   const routes = json(new URL('routes.generated.json', bridge)).filter((r) => r.event === event);
   write('routes.json', routes);
   write('package.json', { name: 'proof', type: 'module', exports: { '.': './server.mjs' } });
-  const seams = stop ? { events: { Stop: 'experimental.idle' } } :
+  const seams = stop ? { guards: [stop.guard] } :
     { guards: mergeGuards };
   writeFileSync(path.join(dir, 'server.mjs'), `
     import { setup } from ${JSON.stringify(fileURLToPath(bridge))};

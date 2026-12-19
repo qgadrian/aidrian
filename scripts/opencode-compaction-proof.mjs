@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { callHook } from '../plugins/aidrian/lib/hook-io.mjs';
 import { handle } from '../plugins/aidrian/scripts/hook-compact.mjs';
+import { readStandalone } from '../plugins/aidrian/lib/hosts/opencode-history.mjs';
 import { checkParents } from './opencode-proof.mjs';
 
 export function verify(trace, requests, checklist) {
@@ -37,6 +38,7 @@ function configure(dir, port) {
   } } });
   write('package.json', { name: 'compact-proof', type: 'module', exports: { '.': './server.mjs' } });
   writeFileSync(path.join(dir, 'server.mjs'), `
+    import { writeFileSync } from 'node:fs';
     import { setup } from ${JSON.stringify(fileURLToPath(bridge))};
     export default { id: 'compact-proof', async setup(ctx) {
       await setup(ctx, { guards: [{ event: 'PreCompact', script: 'hook-compact.mjs', fixture: 'compact' }] });
@@ -45,6 +47,7 @@ function configure(dir, port) {
       await ctx.session.hook('context', async ({ sessionID }) => {
         if (requested) return;
         requested = true;
+        writeFileSync(${JSON.stringify(path.join(dir, 'session'))}, sessionID);
         await ctx.session.compact({ sessionID });
       });
     } };
@@ -68,7 +71,7 @@ function model(requests) {
       res.writeHead(200, { 'Content-Type': 'text/event-stream' });
       for (const [delta, finish_reason] of [[message, null], [{}, 'stop']]) {
         const chunk = { ...common, object: 'chat.completion.chunk',
-          choices: [{ index: 0, delta, finish_reason }] };
+          usage: { prompt_tokens: 42, completion_tokens: 3 }, choices: [{ index: 0, delta, finish_reason }] };
         res.write(`data: ${JSON.stringify(chunk)}\n\n`);
       }
       res.end('data: [DONE]\n\n');
@@ -93,6 +96,13 @@ async function run() {
       XDG_DATA_HOME: path.join(dir, 'data'), XDG_CACHE_HOME: path.join(dir, 'cache'), XDG_CONFIG_HOME: path.join(dir, 'config') };
     await promisify(execFile)('opencode', ['run', '--standalone', '-m', 'localprobe/probe', 'Run the probe'],
       { cwd: dir, env, timeout: 45000 });
+    const sessionID = readFileSync(path.join(dir, 'session'), 'utf8');
+    const text = await readStandalone({ directory: dir, sessionID });
+    assert.ok(text, 'missing private session history');
+    const rows = text.trim().split('\n').map(JSON.parse);
+    const inputs = rows.filter(row => row.type === 'assistant').map(row => row.message.usage.input_tokens);
+    assert.deepEqual(inputs, [42]);
+    console.log('Private V2 history retained the primary request across the compaction attempt.');
     const trace = readFileSync(env.AIDRIAN_OPENCODE_TRACE, 'utf8').trim().split('\n').map(JSON.parse);
     console.log('OpenCode model requests:', requests.map(r => r.kind).join(', '));
     const expected = await callHook(handle, { hook_event_name: 'PreCompact', opencode: {} }, { cwd: dir, env });

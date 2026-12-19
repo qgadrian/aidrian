@@ -93,3 +93,41 @@ test('the real deadline aborts an unresponsive source', async () => {
   assert.equal(await readTranscript({ sessionID, readPage, ms: 10 }), null);
   assert.equal(signal.aborted, true);
 });
+
+functional('standalone V2 history uses only the named home and follows opaque cursors', async () => {
+  const { readStandalone } = await import('../plugins/aidrian/lib/hosts/opencode-history.mjs');
+  const directory = '/private/probe';
+  const calls = [];
+  const text = await readStandalone({ directory, sessionID }, (file, args, options) => {
+    calls.push({ file, args, options });
+    const response = calls.length === 1 ? page([assistant], '+/=') : page([{ id: 'c', type: 'compaction', status: 'completed' }]);
+    return { stdout: JSON.stringify(response) };
+  });
+  assert.match(text, /input_tokens.*compact_boundary/su);
+  assert.deepEqual(calls.map(call => call.args), [
+    ['api', '--standalone', 'get', '/api/session/ses_probe/message?limit=100&order=asc'],
+    ['api', '--standalone', 'get', '/api/session/ses_probe/message?limit=100&cursor=%2B%2F%3D'],
+  ]);
+  for (const { file, options } of calls) {
+    assert.equal(file, 'opencode');
+    assert.equal(options.cwd, directory);
+    assert.equal(options.env.HOME, directory);
+    assert.equal(options.env.XDG_DATA_HOME, `${directory}/data`);
+    assert.equal(options.maxBuffer, 8 * 1024 * 1024);
+    assert.ok(options.signal.aborted);
+  }
+});
+
+functional('standalone history refuses implicit homes and discards a prefix on CLI failure', async () => {
+  const { readStandalone } = await import('../plugins/aidrian/lib/hosts/opencode-history.mjs');
+  let calls = 0;
+  const run = () => {
+    calls += 1;
+    if (calls === 1) return { stdout: JSON.stringify(page([assistant], 'more')) };
+    throw new Error('private stderr');
+  };
+  assert.equal(await readStandalone({ sessionID }, run), null);
+  assert.equal(calls, 0);
+  assert.equal(await readStandalone({ directory: '/private/probe', sessionID }, run), null);
+  assert.equal(calls, 2);
+});

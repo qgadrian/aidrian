@@ -756,6 +756,19 @@ The residuals, each with its reason:
 
 Never start OpenCode below the temporary folder: what any program wrote there loads into that session.
 
+## Private history proof
+
+`node scripts/opencode-compaction-proof.mjs` also checks the usage reader on OpenCode 2.6.4.
+After the standalone run exits, the proof reopens only its disposable home with `opencode api --standalone`
+and follows `GET /api/session/{sessionID}/message` from ascending order through the final cursor.
+The local model supplied 42 input tokens. The reader recovered that request after a failed compaction attempt.
+Successful compaction across pages is covered by synthetic tests only.
+
+Each page starts a private server, so the caller must own a stopped host with a stable store. The reader
+allows ten seconds total, 20 pages and 8 MiB of JSON. A failed page discards the entire projection.
+The endpoint excludes inbox items. A live plugin has no verified way to bind this source to its own host
+or guarantee a stable history. No hook uses this adapter, and session context can omit earlier requests.
+
 ## Limits
 
 - No aidrian guard runs on an OpenCode session: not the agent gates, the Bash rules, the write hook, the merge guard,
@@ -819,7 +832,7 @@ Never start OpenCode below the temporary folder: what any program wrote there lo
   the Human's prompt from the transcript.
 - No check-run record: the adapter declares no `shellRun`, and the one reader of that record, the subagent stop's
   evidence check, does not run here.
-- No transcripts and no handoff route: no transcript reader exists for OpenCode, so no cost rows or reminders that read
+- No transcripts and no handoff route: no live hook reads OpenCode history, so no cost rows or reminders that read
   one, and `session.handoff.continue` falls back to `none`.
 - No background sessions: the harness starts none here, with no handoff route and no project start, so none can stay
   after its work. The adapter's `capabilities.backgroundSessions` declares `{ unsupported }` with that reason and

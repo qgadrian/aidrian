@@ -1821,7 +1821,8 @@ Assisted-by: code-reviewer (claude-opus-5-5)
   and those this session dispatched, with the models their `stop` rows name; `main` and `exclude` are left out.
 - The `Authored-with:` line must match as written. Each agent needs an `Assisted-by:` line, in any order, whatever models it names.
 - Only `gh pr create`, and its alias `gh pr new`, is checked; `gh pr edit`, `--web`, and `--dry-run` pass. A body the rule cannot read, such as `--body "$VAR"`, is refused.
-- A field with no known value is left out, never guessed.
+- For a consistent signature on every host set `commit` and `pullRequest` to `["tool", "version", "provider", "model"]`.
+  When all four fields are requested, an unavailable value is `unknown`. A partial list omits unavailable fields.
 - The commit names only the agent that runs `git commit`. When the main session commits a subagent's work,
   the subagent shows in the pull request's `Assisted-by:` lines, not as a co-author.
 - On Codex, `tool` and `env` are known, and `agent` and `model` when Codex sends them. The hook can carry a

@@ -80,8 +80,19 @@ export function currentAuthor(input, env = process.env) {
   };
 }
 
-// The trailer lines the configured `fields` ask for, as `Key: value`, for the values that are known.
+// The complete signature keeps its four fields across hosts. Partial configurations keep omitting unavailable data.
+const SIGNATURE = ['tool', 'version', 'provider', 'model'];
+function signature(fields, author) {
+  if (!SIGNATURE.every((field) => fields.includes(field))) return author;
+  const result = { ...author };
+  for (const field of SIGNATURE) {
+    if (!text(result[field]) || !SAFE.test(result[field])) result[field] = 'unknown';
+  }
+  return result;
+}
+
 export function expectedTrailers(fields, author) {
+  author = signature(fields, author);
   return fields.filter((field) => author[field] && SAFE.test(author[field])).map((field) => `${TRAILERS[field]}: ${author[field]}`);
 }
 
@@ -94,8 +105,11 @@ export function attributionHint(input, config, env = process.env) {
   const author = { ...currentAuthor(input, env), ...hint };
   const trailers = expectedTrailers(commit, author);
   const footer = prLines(pullRequest, author);
+  const assistants = pullRequest.includes('agents') &&
+    'Add one Assisted-by: <agent> (<known models>) line per distinct agent from branch Agent: trailers and session dispatches. Omit main and attribution.exclude; omit parentheses for unknown models.';
+  const ending = [...footer, assistants].filter(Boolean).join('\n');
   return [trailers.length && `Commit trailers, one per line: ${trailers.join('; ')}`,
-    footer.length && `End each new pull request body with: ${footer[0]}`].filter(Boolean).join('\n') || null;
+    ending && `End each new pull request body with: ${ending}`].filter(Boolean).join('\n') || null;
 }
 
 // The trailer lines a commit carries, as `Key: value`, read by git's defaults: each `--trailer` value, which git takes
@@ -160,6 +174,7 @@ export function branchCommits(cwd, base, head = 'HEAD') {
 // The lines a pull request body ends with: `Authored-with: <tool> — <model> (<effort> effort, <env>)`, then one
 // `Assisted-by: <agent> (<models>)` per agent. Only the configured, known parts; [] when none is.
 export function prLines(fields, author, agents = []) {
+  author = signature(fields, author);
   const has = (field) => fields.includes(field) && author[field] && SAFE.test(author[field]);
   const tool = [has('tool') && author.tool, has('version') && author.version].filter(Boolean).join(' ');
   const model = [has('provider') && author.provider, has('model') && author.model].filter(Boolean).join('/');

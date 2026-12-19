@@ -105,7 +105,7 @@ export function contextHook(runner) {
     const parts = await systemParts(runner, event?.sessionID);
     if (parts.some((part) => /CURRENT_(?:MODEL|PROVIDER)/u.test(part.text))) {
       const { provider, model } = modelIdentity(event.model);
-      parts.push(systemPart(`Attribution: replace CURRENT_PROVIDER with ${provider ?? '(unknown)'} and CURRENT_MODEL with ${model ?? '(unknown)'}. Omit unknown fields.`, 'attribution'));
+      parts.push(systemPart(`Attribution: replace CURRENT_PROVIDER with ${provider ?? 'unknown'} and CURRENT_MODEL with ${model ?? 'unknown'}.`, 'attribution'));
     }
     addParts(event, parts);
   });

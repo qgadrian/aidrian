@@ -3,8 +3,7 @@
   "requires": { "aidrian": "0.109.0" },
   "names": { "human": "the Human", "ai": "Aidrian" },
   "attribution": {
-    "commit": ["tool", "model"],
-    "pullRequest": ["tool", "model"]
+    "commit": ["tool", "model"]
   },
   "git": {
     "defaultBranch": "main",

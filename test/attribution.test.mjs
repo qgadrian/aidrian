@@ -7,7 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import {
-  agentName, attributionHint, branchCommits, carriedTrailers, currentAuthor, prAgents, prLines, prMissing, readTail, runEnv,
+  agentName, attributionHint, branchCommits, carriedTrailers, currentAuthor, expectedTrailers, prAgents, prLines, prMissing, readTail, runEnv,
 } from '../plugins/aidrian/lib/attribution.mjs';
 import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
 import { findProject } from '../plugins/aidrian/lib/project.mjs';
@@ -62,9 +62,17 @@ test('commit and pull request attribution uses the host identity outside tool ar
   assert.match(invoke(`gh pr create -t x --body 'body'`), /localprobe\/probe/u);
   assert.match(attributionHint(payload, { attribution }, {}), /OpenCode 2.6.4 — CURRENT_PROVIDER\/CURRENT_MODEL/u);
   assert.equal(attributionHint(payload, { attribution: { commit: [], pullRequest: [] } }, {}), null);
+  for (const pullRequest of [['agents'], ['tool', 'agents']]) {
+    const hint = attributionHint(payload, { attribution: { commit: [], pullRequest } }, {});
+    assert.match(hint, /Assisted-by: .*attribution\.exclude/u);
+    assert.equal(hint.includes('Authored-with: OpenCode'), pullRequest.includes('tool'));
+  }
   assert.equal(currentAuthor({ turn_id: 't', model: 'codex-model' }, {}).model, 'codex-model');
   assert.match(run('git commit -m x', { env: {}, payload: { turn_id: 't', model: 'codex-model' } }), /Agent-Model: codex-model/u);
-  assert.deepEqual(prLines(fields, currentAuthor({ opencode: {}, tool_input: payload }, {})), ['Authored-with: OpenCode']);
+  assert.deepEqual(prLines(fields, currentAuthor({ opencode: {}, tool_input: payload }, {})), ['Authored-with: OpenCode unknown — unknown/unknown']);
+  const codex = currentAuthor({ turn_id: 't', model: 'codex-model' }, {});
+  assert.deepEqual(expectedTrailers(fields, codex), ['Agent-Tool: Codex', 'Agent-Tool-Version: unknown', 'Agent-Provider: unknown', 'Agent-Model: codex-model']);
+  assert.deepEqual(expectedTrailers(['tool', 'version'], codex), ['Agent-Tool: Codex']);
 });
 
 test('the Claude Code host version belongs to the last model request', (t) => {
@@ -72,7 +80,7 @@ test('the Claude Code host version belongs to the last model request', (t) => {
   const entry = { ...JSON.parse(request('last', 'model-id')), version: '2.1.351' };
   writeFileSync(input.transcript_path, `${JSON.stringify(entry)}\n{"version":"unrelated"}\n`);
   const author = currentAuthor(input, { CLAUDECODE: '1' });
-  assert.deepEqual(prLines(['tool', 'version', 'provider', 'model'], author), ['Authored-with: Claude Code 2.1.351 — model-id']);
+  assert.deepEqual(prLines(['tool', 'version', 'provider', 'model'], author), ['Authored-with: Claude Code 2.1.351 — unknown/model-id']);
 });
 
 test('runEnv tells a cloud session, a CI runner, and a local one apart', () => {

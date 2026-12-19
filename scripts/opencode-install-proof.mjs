@@ -1,8 +1,8 @@
 // Opt-in macOS Git install proof. No plugin test seams or external network.
 import assert from 'node:assert/strict';
-import { execFile, execFileSync } from 'node:child_process';
+import { execFile, execFileSync, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -13,7 +13,8 @@ import { isolateProject } from './opencode-mcp-proof.mjs';
 
 const policy = '(version 1)(allow default)(deny network-outbound)';
 const sandbox = '/usr/bin/sandbox-exec';
-const command = 'printf installed-probe-ok';
+export const command = 'set -- "$XDG_CACHE_HOME"/opencode/npm/git-source-*/*/node_modules/aidrian/bin; ' +
+  'test "$#" = 1 && test "${PATH%%:*}" = "$1" && test "$(command -v aidrian)" = "$1/aidrian" && printf installed-probe-ok';
 
 function snapshot(source, env) {
   mkdirSync(source);
@@ -56,6 +57,54 @@ export function verifyInstall(dir, paths, trace, results) {
   }
 }
 
+// Only fixed verdicts cross the observer boundary. The installed script receives the original bytes.
+export function postVerdict(bytes, cwd) {
+  try {
+    const post = JSON.parse(bytes.toString('utf8'));
+    if (post.hook_event_name !== 'PostToolUse' || post.tool_name !== 'shell' || post.tool_use_id !== 'call_probe' ||
+        post.cwd !== cwd || post.agent_id !== undefined || typeof post.session_id !== 'string' ||
+        !/^ses_[a-zA-Z0-9]+$/u.test(post.session_id)) return 'envelope';
+    if (post.opencode?.version !== '2.6.4' || post.tool_input?.command !== command) return 'input';
+    const result = post.tool_response;
+    if (result?.output?.output !== 'installed-probe-ok') return 'output';
+    if (result.output.exitCode !== 0) return 'exit';
+    if (result.metadata?.status !== 'completed') return 'status';
+    if (!Array.isArray(result.content) || result.content.length !== 1 || result.content[0]?.type !== 'text' ||
+        result.content[0].text !== 'installed-probe-ok') return 'content';
+    return 'verified';
+  } catch { return 'invalid'; }
+}
+
+export async function forward(dir, args, stdin, launch = spawnSync) {
+  const script = realpathSync(args[0]);
+  appendFileSync(path.join(dir, 'paths'), JSON.stringify(script) + '\n');
+  const chunks = [];
+  for await (const chunk of stdin) chunks.push(chunk);
+  const input = Buffer.concat(chunks);
+  if (path.basename(script) === hooks[1]) {
+    appendFileSync(path.join(dir, 'verdict'), postVerdict(input, process.cwd()) + '\n');
+  }
+  const child = launch(process.execPath, args, { input, stdio: ['pipe', 'inherit', 'inherit'] });
+  return child.status ?? 1;
+}
+
+function observePath(dir) {
+  const observer = path.join(dir, 'observer');
+  mkdirSync(observer);
+  writeFileSync(path.join(observer, 'package.json'), JSON.stringify({ name: 'path-probe', type: 'module', exports: { '.': './server.mjs' } }));
+  writeFileSync(path.join(observer, 'server.mjs'), `
+    import { appendFileSync } from 'node:fs';
+    export default { id: 'path-probe', async setup(ctx) {
+      await ctx.shell.hook('create.before', event => {
+        const entries = event.env?.PATH?.split(':') ?? [];
+        const valid = event.command === ${JSON.stringify(command)} && entries.includes(process.env.HOME + '/tools') &&
+          !entries.some(entry => entry.endsWith('/node_modules/aidrian/bin'));
+        appendFileSync(new URL('../before', import.meta.url), valid ? 'present' : 'unexpected');
+      });
+    } };`);
+  return observer;
+}
+
 async function run() {
   const base = realpathSync(tmpdir());
   checkParents(base);
@@ -84,22 +133,30 @@ async function run() {
       AIDRIAN_NODE: file('node-launcher'), AIDRIAN_OPENCODE_TRACE: file('trace'),
       OPENCODE_DISABLE_MODELS_FETCH: '1', OPENCODE_DISABLE_AUTOUPDATE: '1', OPENCODE_DISABLE_DEFAULT_PLUGINS: '1' };
     const spec = snapshot(file('source'), env);
-    writeFileSync(env.AIDRIAN_NODE, `#!/bin/sh\nexec "$PROBE_NODE" --import "$PROBE_IMPORT" "$@"\n`, { mode: 0o700 });
-    env.PROBE_NODE = process.execPath;
-    env.PROBE_IMPORT = pathToFileURL(file('observe.mjs')).href;
-    writeFileSync(file('observe.mjs'), `import { appendFileSync, realpathSync } from 'node:fs';
-      appendFileSync(new URL('paths', import.meta.url), JSON.stringify(realpathSync(process.argv[1])) + '\\n');`);
+    writeFileSync(env.AIDRIAN_NODE, `#!/bin/sh\nexec node "$HOME/forward.mjs" "$@"\n`, { mode: 0o700 });
+    writeFileSync(file('forward.mjs'), `import { forward } from ${JSON.stringify(import.meta.url)};
+      process.exitCode = await forward(import.meta.dirname, process.argv.slice(2), process.stdin);`);
+    mkdirSync(file('tools'));
+    symlinkSync(process.execPath, file('tools/node'));
+    const opencode = execFileSync('/usr/bin/which', ['opencode'], { encoding: 'utf8' }).trim();
+    assert.ok(path.isAbsolute(opencode));
+    env.PATH = `${file('tools')}:/usr/bin:/bin:/usr/sbin:/sbin`;
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
-    writeFileSync(path.join(cwd, 'opencode.json'), JSON.stringify({ plugins: [spec], model: 'localprobe/probe',
+    writeFileSync(path.join(cwd, 'opencode.json'), JSON.stringify({ plugins: [observePath(dir), spec], model: 'localprobe/probe',
       provider: { localprobe: { npm: '@ai-sdk/openai-compatible', options: {
         baseURL: `http://127.0.0.1:${server.address().port}/v1`, apiKey: 'dummy' },
         models: { probe: { name: 'probe', tool_call: true } } } } }));
     const local = `${policy}(allow network-outbound (remote tcp "localhost:*") (remote unix-socket))`;
-    await promisify(execFile)(sandbox, ['-p', local, 'opencode', 'run', '--standalone',
+    await promisify(execFile)(sandbox, ['-p', local, opencode, 'run', '--standalone',
       '-m', 'localprobe/probe', 'Run the probe'], { cwd, env, timeout: 45000 });
     const lines = name => readFileSync(file(name), 'utf8').trim().split('\n').map(JSON.parse);
+    const before = readFileSync(file('before'), 'utf8');
+    const verdict = readFileSync(file('verdict'), 'utf8');
+    assert.equal(before, 'present', new ProbeFailure('shell PATH missing before bridge setup'));
+    assert.equal(verdict, 'verified\n', new ProbeFailure('unexpected shell post-hook payload'));
     verifyInstall(dir, lines('paths'), lines('trace'), results);
+    console.log('Shell PATH and installed aidrian lookup verified. PostToolUse command, result and completed status verified.');
     console.log('Git install verified: node_modules/aidrian/scripts/{hook-session-start,hook-bash-post}.mjs exited 0. No blocking hook ran.');
   } finally {
     server.close();

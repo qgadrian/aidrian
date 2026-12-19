@@ -1,10 +1,50 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { verifyInstall } from '../scripts/opencode-install-proof.mjs';
+import { command, forward, postVerdict, verifyInstall } from '../scripts/opencode-install-proof.mjs';
+
+const cwd = '/synthetic';
+const result = { output: { output: 'installed-probe-ok', exitCode: 0 }, metadata: { status: 'completed' },
+  content: [{ type: 'text', text: 'installed-probe-ok' }] };
+const post = { hook_event_name: 'PostToolUse', tool_name: 'shell', tool_use_id: 'call_probe', cwd,
+  opencode: { version: '2.6.4' }, session_id: 'ses_synthetic', tool_input: { command }, tool_response: result };
+
+test('the installed post-hook verdict binds the root shell call to both representations of its result', () => {
+  const check = changes => postVerdict(Buffer.from(JSON.stringify({ ...post, ...changes })), cwd);
+  assert.equal(check({}), 'verified');
+  for (const change of [{ hook_event_name: 'PreToolUse' }, { tool_name: 'other' }, { tool_use_id: 'other' },
+    { agent_id: 'ses_child' }, { session_id: null }, { cwd: '/other' }]) assert.equal(check(change), 'envelope');
+  assert.equal(check({ tool_input: { command: 'other' } }), 'input');
+  assert.equal(check({ opencode: {} }), 'input');
+  for (const [field, change] of [['output', { output: {} }], ['exit', { output: { ...result.output, exitCode: 1 } }],
+    ['status', { metadata: { status: 'failed' } }], ['content', { content: [] }],
+    ['content', { content: [{ type: 'text', text: 'other' }] }]]) {
+    assert.equal(check({ tool_response: { ...result, ...change } }), field);
+  }
+});
+
+test('the launcher forwards original chunks byte for byte and records only the script path and fixed verdict', async t => {
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'post-launcher-')));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const script = path.join(dir, 'hook-bash-post.mjs');
+  writeFileSync(script, '');
+  const valid = Buffer.from(`  ${JSON.stringify({ ...post, cwd: process.cwd() }, null, 2)}\r\n`);
+  for (const bytes of [valid, Buffer.from([0xff, 0, 10])]) {
+    const status = await forward(dir, [script], [bytes.subarray(0, 2), bytes.subarray(2)], (node, args, options) => {
+      assert.equal(node, process.execPath);
+      assert.deepEqual(args, [script]);
+      assert.deepEqual(options.input, bytes);
+      return { status: 7 };
+    });
+    assert.equal(status, 7);
+  }
+  assert.deepEqual(readdirSync(dir).sort(), ['hook-bash-post.mjs', 'paths', 'verdict']);
+  assert.equal(readFileSync(path.join(dir, 'paths'), 'utf8'), `${JSON.stringify(script)}\n`.repeat(2));
+  assert.equal(readFileSync(path.join(dir, 'verdict'), 'utf8'), 'verified\ninvalid\n');
+});
 
 test('Git install requires successful production runs from one unmodified cached package', t => {
   const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'installed-')));

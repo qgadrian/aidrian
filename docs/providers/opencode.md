@@ -55,14 +55,24 @@ On macOS, run `node scripts/opencode-install-proof.mjs` with a private temporary
 [Bash probe](#live-bash-probe). The probe archives `plugins/aidrian` from `HEAD` into a temporary local
 Git repository. A standalone project loads `git+file:` with `#main::path:plugins/aidrian`, using a fresh
 home, cache and project state. The macOS sandbox permits outbound connections only to loopback TCP and
-Unix sockets. A scripted loopback model requests one `printf` command.
+Unix sockets. A scripted loopback model requests one shell command that checks the installed `aidrian`
+lookup and prints a fixed marker without running `aidrian`.
 
 On OpenCode 2.6.4, the production bridge recorded successful `run` entries for `hook-session-start.mjs`
 and `hook-bash-post.mjs`. An `AIDRIAN_NODE` launcher recorded each script's real path at Node startup.
 Both ran from the same `git-source-…/…/node_modules/aidrian/scripts/` under the private OpenCode cache.
 The probe compares the installed package manifest, server entry, bridge, route list and both scripts
-byte for byte with the Git source. It checks the shell result without recording hook input.
-This verifies session start and delivery after a shell call. No blocking hook ran.
+byte for byte with the Git source. No blocking hook ran.
+
+On the same run, a read-only observer registered before the bridge saw the synthetic tools directory
+on `create.before`'s `env.PATH` and no installed `aidrian/bin` yet. The running shell found the installed
+`bin` first on `PATH`, and `command -v aidrian` resolved to that copy.
+
+The launcher checked the root `PostToolUse` input in memory and forwarded the original bytes unchanged.
+The `shell` call carried the expected command, call ID and project folder. `tool_response.output.output`
+and the single text item in `tool_response.content` both held the marker, `output.exitCode` was 0 and
+`metadata.status` was `completed`. The observers save only fixed verdicts and the script filenames with
+their installation paths. They save no hook payload, environment, `PATH` or session ID.
 
 ## Update
 
@@ -1044,9 +1054,9 @@ run before plugins loaded. After startup, its shell event still lacked a session
   under a home or XDG folder whose name has one, may not be normalized in full, since quoting is dropped before
   paths are split at spaces.
 - The live probes cover root session names and [root Bash](#live-bash-probe) and [direct, resumed and nested child Bash and GitHub](#child-guard-probes) refusals and controls before execution.
-  The [Git install probe](#verify-the-installed-scripts) confirmed execution from the installed package.
-  Still unchecked on a live OpenCode: the shell payload after execution and whether the shell hook's environment holds `PATH`. Also
-  not checked: a `semver:` range against a release that holds the package, what `plugin update` does against the
+  The [Git install probe](#verify-the-installed-scripts) confirmed execution from the installed package,
+  the successful shell payload after execution and `PATH` delivery for a local standalone shell.
+  Still unchecked: a `semver:` range against a release that holds the package, what `plugin update` does against the
   background service itself, where that service sends a plugin's console output, whether it loads a project's
   `.env`, and whether it answers a request with no credential.
 - Follow-ups: the guard routes, each with its own recorded live payload; phase 2, a handoff and transcript reader; and

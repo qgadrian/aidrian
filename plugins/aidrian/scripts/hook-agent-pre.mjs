@@ -22,9 +22,10 @@ export async function handle(input, { start = 0 } = {}) {
   const project = findProject(typeof input.cwd === 'string' ? input.cwd : process.cwd());
   if (!project) return;
   const { config } = loadConfig(project);
-  const modelled = agentCall(input.tool_input, config.models, process.env);
+  const host = detectHost({ input });
+  const modelled = agentCall(input.tool_input, config.models, process.env, host);
   // A host whose agent tool has no such field now (capabilities.foregroundFlag) gets none added.
-  const taken = detectHost({ input }).capabilities.foregroundFlag?.({ env: process.env }) ?? true;
+  const taken = host.capabilities.foregroundFlag?.({ env: process.env }) ?? true;
   const moved = taken ? foregroundDispatch(input, modelled ?? input.tool_input) : null;
   const updatedInput = moved ?? modelled;
   if (updatedInput) print(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', updatedInput } }));

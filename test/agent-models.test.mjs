@@ -10,7 +10,8 @@ import test from 'node:test';
 
 import { parse } from 'smol-toml';
 
-import { agentCall, codexRole } from '../plugins/aidrian/lib/agent-models.mjs';
+import { agentCall, agentCallLine, codexRole } from '../plugins/aidrian/lib/agent-models.mjs';
+import { UNKNOWN_HOST } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { CODEX_AGENTS, PREFIX } from '../scripts/build.mjs';
 import { hookCall } from './hook-call.mjs';
 
@@ -41,6 +42,37 @@ test('agentCall adds the chosen model and effort to a call to this plugin\'s age
     assert.equal(agentCall({ ...CALL, subagent_type: type }, MODELS), null, String(type));
   }
   assert.equal(agentCall(undefined, MODELS), null);
+});
+
+test('dispatch and start guidance use the same adapter and only infer an unambiguous prefix', () => {
+  const requests = [];
+  const host = {
+    pluginAgentPrefix: 'plugin/',
+    capabilities: {
+      agentCallValues({ name }) {
+        requests.push(name);
+        return [['other', { effort: 'low' }], ['explorer', { model: 'custom', effort: 'high' }]];
+      },
+    },
+  };
+  const call = { ...CALL, subagent_type: 'plugin/explorer', effort: 'explicit' };
+  const expected = { ...call, model: 'custom' };
+  assert.deepEqual(agentCall(call, {}, {}, host), expected);
+  assert.deepEqual(agentCall(call, {}, {}, UNKNOWN_HOST, [host]), expected);
+  assert.equal(agentCall(call, {}, {}, UNKNOWN_HOST, [host, { ...host, capabilities: {} }]), null);
+  assert.equal(agentCall(CALL, MODELS, {}, host), null);
+  assert.match(agentCallLine(host, { env: {}, models: {} }), /`plugin\/` agents.*explorer \(model custom, effort high\)/);
+  assert.deepEqual(requests, ['explorer', 'explorer', undefined]);
+});
+
+test('the Agent hook respects the payload host even under an inherited Claude Code environment', async (t) => {
+  const cwd = tempProject(t, { version: 1, models: { claude: MODELS.claude } });
+  for (const mark of [{ turn_id: 'turn' }, { opencode: {} }, {}]) {
+    const input = JSON.stringify({ ...mark, tool_name: 'Agent', cwd, tool_input: CALL });
+    const { stdout } = await hookCall(HOOK, { input, env: { ...process.env, CLAUDECODE: '1' } });
+    if (mark.turn_id || mark.opencode) assert.equal(stdout, '');
+    else assert.deepEqual(JSON.parse(stdout).hookSpecificOutput.updatedInput, { ...CALL, model: 'haiku', effort: 'low' });
+  }
 });
 
 // The value of `field` in the plugin's own file of the agent `name`.

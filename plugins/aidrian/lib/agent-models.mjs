@@ -6,17 +6,25 @@
 //   Codex: install-agents.mjs writes `model` and `model_reasoning_effort` into the role it installs into a project.
 // No dependencies: this file runs from the installed plugin.
 
-import { agentOverrides } from './hosts/claude-code-agents.mjs';
+import { detectHost, HOSTS, UNKNOWN_HOST } from './hosts/index.mjs';
 
-const PLUGIN = 'aidrian:';
-
-// The Agent tool input with the project's model and effort for this plugin's agent, or null when nothing changes.
-// A model or effort the call already carries was chosen for that one dispatch, so it stays, and one the agent's own file
-// already sets is not added (agentOverrides).
-export function agentCall(toolInput, models, env = {}) {
+// A standalone call has no host mark. Only a unique prefix can identify its adapter;
+// a detected host always owns the call, even when it declares no defaults.
+export function agentCall(toolInput, models, env = {}, host = detectHost({ env }), hosts = HOSTS) {
   const type = toolInput?.subagent_type;
-  if (typeof type !== 'string' || !type.startsWith(PLUGIN)) return null;
-  const added = Object.entries(agentOverrides(models, type.slice(PLUGIN.length), env)).filter(([field]) => toolInput[field] === undefined);
+  if (typeof type !== 'string') return null;
+  if (host === UNKNOWN_HOST) {
+    const matches = hosts.filter(({ pluginAgentPrefix }) => type.startsWith(pluginAgentPrefix));
+    if (matches.length !== 1) return null;
+    host = matches[0];
+  }
+  const prefix = host.pluginAgentPrefix;
+  if (!prefix || !type.startsWith(prefix) || type === prefix) return null;
+  const name = type.slice(prefix.length);
+  const agents = host.capabilities.agentCallValues?.({ env, models, name });
+  const values = agents?.find(([agent]) => agent === name)?.[1];
+  if (!values) return null;
+  const added = Object.entries(values).filter(([field]) => toolInput[field] === undefined);
   return added.length ? { ...toolInput, ...Object.fromEntries(added) } : null;
 }
 
@@ -30,7 +38,7 @@ export function agentCallLine(host, { env, models, again }) {
   if (!agents.length) return again ? 'Agent calls: no values to set; drop any an earlier start line named.' : null;
   const named = (values) => Object.entries(values).map(([field, value]) => `${field} ${value}`).join(', ');
   return 'Agent calls: set these, the whole list, on the call, since the host may refuse one a hook fills in: ' +
-    `for these \`${PLUGIN}\` agents, unless the call needs another value: ${agents.map(([name, values]) => `${name} (${named(values)})`).join('; ')}.`;
+    `for these \`${host.pluginAgentPrefix}\` agents, unless the call needs another value: ${agents.map(([name, values]) => `${name} (${named(values)})`).join('; ')}.`;
 }
 
 // A generated Codex role with the project's model and effort for its agent. scripts/build.mjs writes the lines this edits:

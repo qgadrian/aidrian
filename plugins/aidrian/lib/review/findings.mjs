@@ -615,18 +615,36 @@ function closeOmitted(state, plan, { head, complete, range }) {
 // and a body acceptance that mark ends blocks again (holdUnacceptable).
 export function recordFindings(state, passId, result, options = {}) {
   indexHeld(state, options.range ?? null);
+  for (const [id, released] of options.released ?? []) {
+    const entry = state.index[id] = { ...(state.index[id] ?? { id }), released };
+    if (!isClosed(entry)) closeEntry(entry, 'fixed', result.head, options.range);
+  }
   const recorded = typeof passId === 'string' && isObject(result) ? recordResult(state, passId, result, options) : null;
   if (Array.isArray(options.plan) && options.complete instanceof Set) closeOmitted(state, options.plan, options);
   normalizeFindings(state);
   return recorded;
 }
 
-// The part of recordFindings that a read runs too, with no index entry written: every twin of a marked finding takes the
-// mark (tieTwins), and a body acceptance that mark ends blocks again (holdUnacceptable). A merged read (state.mjs
-// mergeRecords) runs this alone and gives no id its index entry: a later write does. An attest's, or a step's once a
-// stage of its plan completes, names the range that closes a fixed finding; any other write closes the entry with no
-// range, which only its display reads.
+// Ends each hold an attest released: its finding's index entry keeps `released`, the `at` of every result that held it
+// (holds.mjs), on this machine alone. A copy of the hold that comes back with a step's older read of the record goes, in
+// a result that step recorded since too, where it is only `carried`. A result the release did not read that reports the
+// finding voids the release. Another finding under the same id, by its mint mark, keeps its hold.
+function endReleased(state) {
+  const passes = Object.entries(isObject(state.passes) ? state.passes : {});
+  for (const entry of Object.values(indexOf(state)).filter((each) => isObject(each?.released))) {
+    const ended = (finding) => isObject(finding) && holdsMerge(finding) && heldId(finding) === entry.id && (finding.id !== entry.id || finding.mint === entry.mint);
+    if (passes.some(([pass, result]) => reportedIn(result).some(ended) && (result.at ?? null) !== entry.released[pass])) delete entry.released;
+    else for (const [, result] of passes) for (const key of GROUPS) if (Array.isArray(result?.[key])) result[key] = result[key].filter((finding) => !ended(finding));
+  }
+}
+
+// The part of recordFindings that a read runs too, with no index entry added: each released hold ends (endReleased),
+// every twin of a marked finding takes the mark (tieTwins), and a body acceptance that mark ends blocks again
+// (holdUnacceptable). A merged read (state.mjs mergeRecords) runs this alone and gives no id its index entry: a later
+// write does. An attest's, or a step's once a stage of its plan completes, names the range that closes a fixed finding;
+// any other write closes the entry with no range, which only its display reads.
 export function normalizeFindings(state) {
+  endReleased(state);
   tieTwins(state);
   holdUnacceptable(state);
   return state;

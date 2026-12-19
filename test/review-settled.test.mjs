@@ -18,7 +18,7 @@ import { bodyAccepts, contextFindings, heldWaiver as heldWaiverOf, MAX_RESIDUAL_
 import { emptyState, readLocalState, summaryBody, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 import { blocks, execReading, freshId, recordFindings, repeatStands, stepAcceptedHeld } from '../plugins/aidrian/lib/review/findings.mjs';
 import { releaseHolds } from '../plugins/aidrian/lib/review/holds.mjs';
-import { postedCopy } from '../plugins/aidrian/lib/review/publish.mjs';
+import { fillWithheld, postedCopy } from '../plugins/aidrian/lib/review/publish.mjs';
 
 const body = (items, section = 'Accepted residuals') => `## Summary\n\nWhy.\n\n## ${section}\n\n${items.map((item) => `- ${item}`).join('\n')}\n\n## Tests\n\n- npm test\n`;
 
@@ -1071,10 +1071,33 @@ test('a step that read the record before a release keeps it in every pass, with 
   assert.equal(after.passes['slice:a'].recording, 'slice:a', 'the rulings on its verdicts stand');
   writeLocalState(r.project, step, { repo: 'o/r' });
   assert.deepEqual([held(), OTHERS.map((id) => read().passes[id].carried)], [[], [[], []]], 'the hold stays ended');
-  const newer = { ...rerun.passes['slice:a'], at: '2026-01-02T03:09:00.000Z', recording: 'rerun', carried: [], open: 1 };
+  const [hold] = rerun.passes['slice:a'].carried;
+  const newer = { ...rerun.passes['slice:a'], at: '2026-01-02T03:09:00.000Z', recording: 'rerun', carried: [{ ...hold, attested: OLD }], open: 1 };
   rerun.passes['slice:a'] = newer;
   writeLocalState(r.project, rerun, { repo: 'o/r' });
-  assert.deepEqual([held(), read().passes['slice:a']], [[], newer], 'a result recorded after the one the release changed is kept');
+  assert.deepEqual([held(), read().passes['slice:a']], [[], { ...newer, carried: [] }], 'a result recorded after the one the release changed is kept, without the hold it carried');
+  // Another finding a second writer gave the id, then a report of the released one that the release never read.
+  for (const [label, entry, group] of [['another finding', { id: 'R1-1', mint: '0000000b', ruled_id: undefined, attested: OLD }, 'carried'], ['a later report', {}, 'ruled']]) {
+    const state = read();
+    state.passes['slice:a'] = { ...newer, carried: [], [group]: [{ ...hold, ...entry }] };
+    writeLocalState(r.project, state, { repo: 'o/r' });
+    assert.deepEqual([held(), read().passes['slice:a'][group].length], [['R1-1'], 1], `${label} holds`);
+  }
+  assert.equal(read().index['R1-1'].released, undefined, 'and the report voids the release');
+});
+
+test('a release stays on this machine: a newer copy of the record that still holds the finding holds the merge', (t) => {
+  const r = repo(t, body([]));
+  const { read, release } = heldRecord(r, 7, {});
+  const theirs = read();
+  release();
+  assert.ok(read().index['R1-1'].released);
+  for (const visibility of ['PRIVATE', 'PUBLIC']) {
+    const { copy } = postedCopy(read(), { reading: { visibility, inside: true }, root: r.dir });
+    assert.deepEqual([copy.index['R1-1'].state, copy.index['R1-1'].released, heldIn(copy)], ['fixed', undefined, []], visibility);
+  }
+  recordFindings(fillWithheld(theirs, read()), null, null);
+  assert.deepEqual(heldIn(theirs), ['R1-1']);
 });
 
 test('only a security pass of the head\'s plan releases a security finding, whatever an older dispatch said', (t) => {

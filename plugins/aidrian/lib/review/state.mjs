@@ -625,8 +625,8 @@ function sinceRead(state, disk, read) {
 // local record it was read from), by mergeRecords' rule for two copies of one review, with `state` as the base, so this
 // write's own changes stand: every Human entry `state` lacks (keepHuman), the owed entries (mergePending), the passes
 // recorded after the read (keepRecorded), where a pass both hold counts as recorded last, each taken as written; each
-// finding index entry `state` lacks, such as one an `attest` minted; what `disk` closed, marked, or mapped in the index
-// (mergeIndex); and the higher id counter and revision, so the next write is past both. The extension checks are the
+// finding index entry `state` lacks, such as one an `attest` minted, and each release of a hold (findings.mjs
+// endReleased); what `disk` closed, marked, or mapped in the index (mergeIndex); and the higher id counter and revision, so the next write is past both. The extension checks are the
 // one exception, when the file's are not the ones `state` was read with (none, for a state no reader returned, such as
 // a new record's). A write that passes `decide`, the review step's or a ruling's, keeps the file's whole, a judge's verdict or
 // the Human's answer over the step's change, and `extensions` is among the ids taken, so the step saves the retry and
@@ -668,6 +668,7 @@ function mergeSince(state, disk, removed, read, step) {
   const index = isObject(state.index) ? state.index : (state.index = {});
   for (const [id, entry] of Object.entries(isObject(disk.index) ? disk.index : {})) {
     if (isFindingId(id) && isObject(entry) && !isObject(index[id])) index[id] = structuredClone(entry);
+    else if (isObject(entry?.released) && index[id]?.mint === entry.mint) index[id].released = entry.released;
   }
   mergeIndex(state, disk, removed);
   if (Number.isSafeInteger(disk.idCounter) && disk.idCounter > (Number.isSafeInteger(state.idCounter) ? state.idCounter : 0)) state.idCounter = disk.idCounter;

@@ -2277,8 +2277,10 @@ A pass's list still holds each of its findings in full; a re-recorded list and a
   it lacks, what the index merge above keeps, and the higher id counter and revision, the floor of its own write.
   Each pass result carries `at`, when it was recorded; of a pass both
   hold, the one recorded last counts, on any head, as two writes one after the other would leave it, and a pass taken
-  is taken as written. A release of a held finding moves the `at` of each pass it ends the hold in one millisecond on,
-  so a step that read the record before it takes the release in, and a result the step recorded itself still stands.
+  is taken as written. A release of a held finding stays on its index entry (`released`, on this machine alone, with the
+  `at` of each result that held it), so a step that read the record before the release takes it in: every copy of the
+  hold goes, one the step carried into a newer result included, and that result stands. A result the release did not read
+  that reports the finding voids the release, so the hold stays until the next one.
   A pass in the record it read that it dropped, such as a slice of a replaced packing, is not
   taken back. The extension checks are the one exception to that merge, when the file's are not the ones the writer
   read. The review step's write keeps the file's whole, so a judge's verdict or the Human's answer recorded meanwhile

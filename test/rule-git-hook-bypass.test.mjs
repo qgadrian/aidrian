@@ -29,6 +29,8 @@ test('a double-quoted substitution ends at its own quote: its text is no command
   deny('echo "$(printf %s "${value:-"it\'s"}")"; git commit --no-verify -m y');
   deny('echo "$(cat <<\'END HERE\'\nhello\nEND HERE\n)"; git commit --no-verify -m y');
   deny('echo "$(cat <<END\\ HERE\nhello\nEND HERE\n)"; git commit --no-verify -m y');
+  deny('echo "$(cat <<$\'EOF\'\nit\'s\nEOF\n)"; git commit --no-verify -m y');
+  deny('echo "$(cat <<\'\'\nit\'s\n\n)"; git commit --no-verify -m y');
   deny('cat <<\'END HERE\'\nhello\nEND HERE\ngit commit --no-verify -m y');
   deny('echo "$(printf %s ${value%$\'it\\\'s\'})"; git commit --no-verify -m y');
   deny('echo "$$("; git commit --no-verify -m y');

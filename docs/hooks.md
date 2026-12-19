@@ -275,10 +275,10 @@ What each rule matches:
   An `unalias rm` in the same call does not lift the refusal: zsh parses the call whole before it runs any of it.
   Verified on Claude Code 2.1.353, from its [shell snapshot](providers/claude-code.md#shell-aliases); Codex and OpenCode declare no
   aliases, so the rule lets every command run there, as it does when the aliases are not known.
-  Not seen: a call in a timed group, as in `time (rm x)`, a function named `rm`,
+  Not seen: a call in a timed group, as in `time (rm x)`, a flag in a variable after a forcing one, a function named `rm`,
   a global alias, the word after an alias whose value ends in a space, `eval`, and a script.
   Refused though it would run: a forcing flag in a spelling the rule does not read, such as an abbreviated `--forc` or one in a
-  variable, a call whose answers arrive on its input (`yes | cp -r a b`), and an `mv` or `cp` to a target that does not exist.
+  variable, a word named after a tool in `[[ a && rm ]]` or a `for ((…))` header, a call whose answers arrive on its input (`yes | cp -r a b`), and an `mv` or `cp` to a target that does not exist.
   `ln -i` and other tools are out of scope.
 - Pull request body: `gh pr create` or `gh pr edit` with a body that lacks a config.json `github.requiredSections` heading,
   or that carries the "Generated with [Claude Code]" footer; `gh pr create --fill`;

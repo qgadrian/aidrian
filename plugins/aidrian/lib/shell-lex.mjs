@@ -47,8 +47,8 @@ function scanParen(command, open, limit, arithmetic) {
     else if (ch === '<' && command[j + 1] === '<' && command[j + 2] === '<') j += 2; // a here-string; its word lexes as usual
     else if (ch === '<' && command[j + 1] === '<') {
       // The delimiter is the next word, read as the lexer reads it; its body starts after the next newline.
-      const { delimiter, end } = readDelimiter(command, j + 2, limit);
-      if (delimiter) heredocs.push(delimiter);
+      const { delimiter, quoted, end } = readDelimiter(command, j + 2, limit);
+      if (delimiter || quoted) heredocs.push(delimiter);
       j = end - 1;
     } else if (ch === '(') {
       const inner = !arithmetic && command[j + 1] === '(' ? closingParen(command, j + 1, limit, true) : limit;
@@ -80,6 +80,8 @@ function readDelimiter(command, from, limit) {
   let delimiter = '';
   let quoted = false;
   for (; at < limit && !/[\s;|&<>()]/u.test(command[at]); at += 1) {
+    // The `$` of `$'EOF'` and `$"EOF"` only opens the quote.
+    if (command[at] === '$' && /['"]/u.test(command[at + 1] ?? '')) at += 1;
     const ch = command[at];
     if (ch === "'" || ch === '"') {
       const close = indexOrLimit(command.indexOf(ch, at + 1), limit);

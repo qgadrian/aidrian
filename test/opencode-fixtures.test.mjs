@@ -141,8 +141,8 @@ const FIXTURE = new Set(['live', 'provenance', 'env', 'number', 'output_path', '
 // The fields of a payload the bridge sends (opencode/bridge.mjs toolPayload and stopPayload, opencode/session-hooks.mjs,
 // and SessionEnd's), each read by the adapter or a hook script (docs/providers/opencode.md#payload-fields).
 const PAYLOAD = new Set(['hook_event_name', 'opencode', 'session_id', 'agent_id', 'cwd', 'tool_name', 'tool_input',
-  'tool_response', 'tool_use_id', 'stop_hook_active', 'last_assistant_message', 'prompt']);
-// Payload fields of message text: a placeholder alone, until a prompt or stop fixture exists.
+  'tool_response', 'tool_use_id', 'stop_hook_active', 'last_assistant_message', 'prompt', 'context_sample']);
+// Payload fields of message text: a placeholder alone.
 const TEXT = new Set(['prompt', 'last_assistant_message']);
 // The `opencode` mark (opencode/call.mjs markOf), its `info` as the name table reads it, and a completed call's result,
 // OpenCode's `Tool.Result`, which the bridge sends as it came.
@@ -203,6 +203,13 @@ function fixtureProblems(fixture, { vars, homes }) {
     const payload = fixture[key];
     if (!isObject(payload)) continue;
     unsent(PAYLOAD, payload, `.${key}`);
+    if ('context_sample' in payload) {
+      const sample = payload.context_sample;
+      if (payload.hook_event_name !== 'Stop' || !isObject(sample) || Object.keys(sample).length !== 2 ||
+          !Number.isSafeInteger(sample.tokens) || sample.tokens <= 0 || sample.boundary !== null) {
+        problems.push(`.${key}.context_sample must hold only a positive token count and null boundary on Stop`);
+      }
+    }
     for (const field of TEXT) if (field in payload && !(typeof payload[field] === 'string' && PLACEHOLDER.test(payload[field]))) problems.push(`.${key}.${field} is message text`);
     session(payload.session_id, `.${key}.session_id`);
     session(payload.agent_id, `.${key}.agent_id`);
@@ -227,6 +234,14 @@ const homes = (() => {
   return [...new Set([home, real])];
 })();
 const settings = { vars: new Set([...opencode.identityVars, ...opencode.detectVars]), homes };
+
+test('Stop evidence excludes real compaction IDs, extra sample fields and nonnumeric usage', () => {
+  const fixture = JSON.parse(readFileSync(path.join(DIR, 'stop-control.json'), 'utf8'));
+  for (const change of [{ boundary: 'private' }, { extra: 'text' }, { tokens: 'private' }]) {
+    const pre = { ...fixture.pre, context_sample: { ...fixture.pre.context_sample, ...change } };
+    assert.ok(fixtureProblems({ ...fixture, pre }, settings).some(problem => problem.includes('context_sample')));
+  }
+});
 
 test('every committed OpenCode fixture holds no home path, unsent field, message text, environment, or public-text refusal', () => {
   const files = readdirSync(DIR).filter((file) => file.endsWith('.json'));

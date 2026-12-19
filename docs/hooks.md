@@ -2695,6 +2695,10 @@ Two hooks weigh what continuing the main session costs against a fresh session s
   It fires once, then again once the ratio doubles in `ask` mode, or climbs a step of `max(costRatio − 1, 1)` in `auto`:
   a marker in the hooks' counts folder, `<state root>/hook-counts`, holds the ratio of the last firing, and a compaction
   resets it.
+- A host declaring `capabilities.contextSample` can supply the current context size when no complete usage
+  history is available. Only `maxTokens` applies. The ceiling doubles after a firing, skipping thresholds
+  already reached. A new completed compaction ID resets the ceiling; a missing ID retains the last known
+  one. The sample supplies no conversation, resume measurement, cost estimate or compaction count.
 - When the Human approves a plan (Claude Code's `ExitPlanMode`), the plan hook tells the agent to offer the same handoff
   before its first build step, from halfway to `costRatio`: a cost ratio of 1.5 by default.
 - Both word the handoff for the [continue route](handoff.md#continue) the session's host can do. With `clear`, `auto`

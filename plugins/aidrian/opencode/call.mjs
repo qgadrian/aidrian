@@ -256,10 +256,9 @@ export async function sessionCall(runner, sessionID) {
   }
 }
 
-// The text of the session `sessionID`'s last assistant message, its text parts joined, or null when there is none or the
-// read fails or takes longer than `ms`. OpenCode 2.4.1's `session.context` gives every message since the latest
+// Read once for both the last reply and the current context size. OpenCode gives messages since the latest
 // compaction, with no cap of its own, so the bridge's cap is the read's only bound.
-export async function lastAssistantText(context, sessionID, ms = READ_MS) {
+export async function idleContext(context, sessionID, ms = READ_MS) {
   let timer = null;
   const late = new Promise((resolve) => {
     timer = setTimeout(() => resolve(null), ms);
@@ -267,15 +266,19 @@ export async function lastAssistantText(context, sessionID, ms = READ_MS) {
   try {
     const messages = await Promise.race([Promise.resolve().then(() => context.session.context({ sessionID })), late]);
     if (!Array.isArray(messages)) return null;
-    const last = messages.findLast((message) => isObject(message) && message.type === 'assistant');
-    const content = Array.isArray(last?.content) ? last.content : [];
-    const texts = content.filter((part) => isObject(part) && part.type === 'text' && typeof part.text === 'string').map((part) => part.text);
-    return texts.length > 0 ? texts.join('\n\n') : null;
+    return messages;
   } catch {
     return null;
   } finally {
     clearTimeout(timer);
   }
+}
+
+export function lastAssistantText(messages) {
+  const last = messages?.findLast((message) => isObject(message) && message.type === 'assistant');
+  const content = Array.isArray(last?.content) ? last.content : [];
+  const texts = content.filter((part) => isObject(part) && part.type === 'text' && typeof part.text === 'string').map((part) => part.text);
+  return texts.length > 0 ? texts.join('\n\n') : null;
 }
 
 // The session reads of one call under one timer of `ms`: `get(id)` gives what `context.session.get` gives, and throws,

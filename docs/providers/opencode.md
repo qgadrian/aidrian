@@ -280,7 +280,8 @@ passed to conversation checks. Production registers no Stop route and supplies n
 Without a client, the test bridge can check `maxTokens` from the last completed assistant response at
 root idle. It counts input, cache reads and cache writes. A changed completed compaction ID resets the
 reminder threshold. A missing ID preserves the previous one. When switching between samples and history,
-the first count or ID for an already observed compaction establishes a baseline without repeating the reminder.
+completed IDs identify the same compaction across sources. When old history lacks IDs, the first unmatched
+observation establishes a baseline. A compaction during that transition can go undetected.
 The sample supplies no cost ratio, session
 total or conversation history. The idle after a send-back supplies no sample.
 

@@ -234,6 +234,28 @@ test('switching between history and samples learns each compaction baseline with
   assert.equal(history(4).status, 2);
 });
 
+test('completed IDs distinguish genuine compactions across source changes and quiet history resets persist', (t) => {
+  const { stop, counts } = setup(t, { handoff: { maxTokens: 100_000 } });
+  const fields = { opencode: {}, transcript_path: undefined };
+  const sample = boundary => stop({ ...fields, context_sample: { tokens: 100_000, boundary } });
+  const history = (ids, tokens = 100_000) => stop({ ...fields, usage_lines: [
+    ...ids.map(boundary => JSON.stringify({ type: 'system', subtype: 'compact_boundary', boundary })),
+    call('last', tokens),
+  ].join('\n') });
+  assert.equal(history(['a']).status, 2);
+  assert.deepEqual(sample('a'), QUIET);
+  assert.equal(sample('b').status, 2);
+  assert.equal(history(['a', 'b', 'c']).status, 2);
+  assert.deepEqual(sample('c'), QUIET);
+  assert.deepEqual(history(['a', 'b', 'c', 'd'], 50_000), QUIET);
+  assert.equal(counts().tokens, 0);
+  assert.equal(sample(null).status, 2);
+  const legacy = setup(t, { handoff: { maxTokens: 100_000 } });
+  assert.equal(legacy.stop({ ...fields, usage_lines: call('first', 100_000) }).status, 2);
+  assert.deepEqual(legacy.stop({ ...fields, usage_lines: `${COMPACTION}\n${call('next', 50_000)}` }), QUIET);
+  assert.equal(legacy.counts().tokens, 0);
+});
+
 test('only opted-in settled stops use samples, behind transcripts and complete usage lines', (t) => {
   const fields = { opencode: {}, transcript_path: undefined, context_sample: { tokens: 300_000, boundary: 'opaque' } };
   const { stop, markers, transcript, counts } = setup(t, { handoff: { mode: 'auto', maxTokens: 100_000 } });

@@ -23,7 +23,7 @@ export function contextSample(messages) {
 function append(lines, message) {
   if (message.type === 'compaction') {
     if (!['running', 'failed', 'completed'].includes(message.status)) return false;
-    if (message.status === 'completed') lines.push('{"type":"system","subtype":"compact_boundary"}');
+    if (message.status === 'completed') lines.push(JSON.stringify({ type: 'system', subtype: 'compact_boundary', boundary: message.id }));
   }
   if (message.type !== 'assistant' || message.tokens === undefined) return true;
   const { id, model, tokens } = message;

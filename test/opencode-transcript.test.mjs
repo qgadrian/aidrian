@@ -37,6 +37,7 @@ functional('the shared handoff fold sees the whole session in order, without mes
     { sessionID, limit: 100, order: 'asc' }, { sessionID, limit: 100, cursor: 'opaque+/=' },
   ]);
   assert.doesNotMatch(text, /private/u);
+  assert.match(text, /"boundary":"msg_c"/u);
   assert.deepEqual(sessionUsage(text), {
     calls: 2, first: 32, last: 92, model: 'local/probe', oneHourCache: false, compactions: 1,
   });

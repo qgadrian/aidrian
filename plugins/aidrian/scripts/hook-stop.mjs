@@ -114,7 +114,7 @@ export async function handle(input) {
   const decide = history ? stopReminder : sampleReminder;
   const source = history ? usage : input.context_sample;
   // The route is read only on a stop that fires: on the background route it asks git for the base branch's config.
-  let reminder = decide(source, handoff, earlier);
+  let reminder = decide(source, handoff, earlier, {}, host.capabilities.contextSample === true);
   if (!reminder) return;
   if (reminder.reason) reminder = decide(source, handoff, earlier, await continuation(handoff, host, project, config, input.session_id));
   writeMarker(marker, `${JSON.stringify(reminder.marker)}\n`);

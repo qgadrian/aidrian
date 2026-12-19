@@ -53,7 +53,10 @@ export function foldUsage(fold, text) {
     if (!line.includes('compact_boundary')) continue;
     try {
       const entry = JSON.parse(line);
-      if (entry?.type === 'system' && entry.subtype === 'compact_boundary') fold.compactions += 1;
+      if (entry?.type === 'system' && entry.subtype === 'compact_boundary') {
+        fold.compactions += 1;
+        fold.boundary = boundaryID(entry.boundary) ? entry.boundary : null;
+      }
     } catch {
       // A line that is not JSON is no compaction.
     }
@@ -197,8 +200,11 @@ export function handoffStatus(usage, handoff, markerText) {
 }
 
 function statusFromCounts(usage, handoff, counts) {
-  if (counts.compactions === null) counts = { ...counts, compactions: usage.compactions };
-  else if (usage.compactions > counts.compactions) counts = { lastRatio: 0, tokens: 0, compactions: usage.compactions };
+  const changed = usage.boundary && counts.boundary && usage.boundary !== counts.boundary;
+  if (changed || (counts.compactions !== null && usage.compactions > counts.compactions)) {
+    counts = { lastRatio: 0, tokens: 0, compactions: usage.compactions };
+  } else if (counts.compactions === null) counts = { ...counts, compactions: usage.compactions };
+  if (usage.boundary && counts.boundary !== usage.boundary) counts = { ...counts, boundary: usage.boundary };
   const cost = handoffCost(usage, { resumeTokens: handoff.resumeTokens });
   const next = nextRatio(handoff.costRatio, counts.lastRatio, handoff.mode);
   const ceiling = handoff.maxTokens > 0 ? tokenCeiling(handoff.maxTokens, counts.tokens) : null;
@@ -217,13 +223,14 @@ function statusFromCounts(usage, handoff, counts) {
 // holds: the cost one records its ratio, the ceiling raises its count past every doubling it reached. `continuation` is
 // the hooks' { route, how, capped }: at the chain cap the firing is recorded with a null `reason`, so the hook sends no
 // turn back to ask for a handoff the gate would not continue, and the reminder backs off as after a skipped firing.
-export function stopReminder(text, handoff, markerText, continuation = {}) {
-  const usage = sessionUsage(text);
+export function stopReminder(text, handoff, markerText, continuation = {}, reconcileSamples = false) {
+  const fold = foldUsage(newUsageFold(), text);
+  const usage = { ...foldedUsage(fold), boundary: fold.boundary };
   if (!usage.calls) return null;
   const previous = readMarker(markerText, usage.compactions, handoff.costRatio);
   const { ratio, breakEven, byCost, byTokens, counts } = statusFromCounts(usage, handoff, previous);
   if (!byCost && !byTokens) {
-    if ('boundary' in previous && previous !== counts) return { marker: counts, reason: null };
+    if (reconcileSamples && markerText && previous !== counts) return { marker: counts, reason: null };
     return null;
   }
   const marker = {

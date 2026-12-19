@@ -22,7 +22,8 @@ export async function handle(input) {
   const out = [];
   out.push(...await handoffLines(input, project, host));
   const text = typeof input.transcript_path !== 'string' || host.capabilities.transcripts === false ? null : readText(input.transcript_path);
-  const words = text ? [...new Set(replyWords(lastReply(text)))] : [];
+  const reply = text ? lastReply(text) : host.capabilities.promptReply === true ? input.last_assistant_message : null;
+  const words = typeof reply === 'string' ? [...new Set(replyWords(reply))] : [];
   if (words.length) {
     const { names } = loadConfig(project).config;
     const ai = names.ai ?? host.ai;

@@ -950,9 +950,16 @@ or guarantee a stable history. No hook uses this adapter, and session context ca
     After the child finished, the root sent a follow-up with the `sessionID` from the completion notice.
     A second file read confirmed the same child and parent. The control used `localprobe/probe` on both turns.
     With rewriting enabled, the follow-up reached that child with the new prompt and `localprobe/second`,
-    switching away from `localprobe/alternate`. Model variants and the shared hook remain unverified in a live child.
-    `hook-agent-pre.mjs` stays off. The schema declares neither `effort` nor `run_in_background`; either field
+    switching away from `localprobe/alternate`. The schema declares neither `effort` nor `run_in_background`; either field
     in a replacement refuses the call, even when set to `false`.
+  - `node scripts/opencode-agent-defaults-proof.mjs` ran the real `hook-agent-pre.mjs` through a test-only
+    bridge route on OpenCode 2.6.4. Each standalone project copied the generated `aidrian-explorer` into
+    `.opencode/agents/` and used a scripted loopback provider. The `build` parent ran on `localprobe/probe`.
+    The child's first tool-capable request carried the generated instructions and the project default
+    `localprobe/alternate` when the dispatch omitted a model. An explicit `localprobe/second` reached the
+    provider unchanged in the control. A file read confirmed the explorer's session and parent in both runs.
+    This covers fresh calls only. Model variants, automatic catalog installation and follow-ups through the
+    shared hook remain unverified.
 - The production bridge leaves `hook-agent-pre.mjs` disabled and start lines give no model defaults.
   A test-only route runs the shared hook through the bridge for a fresh `subagent` call. It reads
   [`models.opencode.agents`](../config.md#models) only for names in the generated OpenCode catalog.

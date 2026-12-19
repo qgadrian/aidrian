@@ -879,8 +879,15 @@ Never start OpenCode below the temporary folder: what any program wrote there lo
   - `patch`, which can add a whole file, reads as `Edit`, so a gate that denies `Write` alone does not hold it.
   - In a machine's local settings file of mixed line endings, a `replaceAll` is replayed as written, while `edit` matches
     past the line endings.
-  - `hook-agent-pre.mjs` would return a rewritten `subagent` input with the `subagent_type` the adapter adds for the
-    hooks, a field OpenCode's tool does not declare. This is owed before that hook runs there.
+  - `node scripts/opencode-agent-input-proof.mjs` checked native `subagent` delivery on OpenCode 2.6.4 in two
+    isolated standalone projects with a scripted loopback provider. The tool schema offered to the root required
+    `agent`, `description` and `prompt`, allowed `model` and `sessionID`, and rejected extra fields by schema.
+    All five fields were strings. The control child received the original prompt and inherited `localprobe/probe`.
+    Replacing `event.input` in `execute.before` changed both the prompt and the model (`localprobe/alternate`)
+    in the child's first provider request. A fixed file read tied the `general` child to its `build` parent.
+    This covers a fresh dispatch only. A `sessionID` follow-up, model variants and the shared hook remain unverified.
+    `hook-agent-pre.mjs` stays off: a rewrite still needs to remove the adapter's `subagent_type` and send only
+    native fields. The schema declares neither `effort` nor `run_in_background`.
 - `models.opencode` is accepted in config.json and read by nothing ([Models](../config.md#models)).
 - A shell call whose `workdir` names no folder here, such as one on another machine, records nothing, since its folder
   is not known here; so does one whose session's folder is gone or could not be read, unless an absolute or `~`

@@ -1857,7 +1857,9 @@ and prints the exact lines to add. Both lists are empty by default, which turns 
 | Field | Value | Read from | Commit trailer |
 | --- | --- | --- | --- |
 | `agent` | `backend-developer`, or `main` | The subagent making the call, else the session's `--agent`; without the `aidrian:` prefix | `Agent:` |
-| `model` | `claude-opus-5-5` | The agent's last API request in its own transcript | `Agent-Model:` |
+| `model` | `claude-opus-5-5` | The model ID from the agent's request or host hook | `Agent-Model:` |
+| `provider` | `localprobe` | Provider ID from the OpenCode assistant message that made the call | `Agent-Provider:` |
+| `version` | `2.6.4` | Host application version from OpenCode or the Claude Code request's transcript entry | `Agent-Tool-Version:` |
 | `effort` | `high` | That request, else `CLAUDE_EFFORT` in the main session only: a subagent inherits it | `Agent-Effort:` |
 | `tool` | The host's name, such as `Claude Code` or `Codex`, or `unknown` | The [host adapter](providers/adding-a-host.md) that claims the process | `Agent-Tool:` |
 | `env` | `local`, `cloud`, or `ci` | `CLAUDE_CODE_REMOTE=true` is `cloud`; `GITHUB_ACTIONS` or `CI` is `ci` | `Agent-Env:` |
@@ -1872,7 +1874,9 @@ A message from stdin (`-F -`), an editor, or another commit (`-C`, `-c`) counts 
 The rule also reads `sh -c` and `bash -c` command lines and a script fed to a shell, such as `bash <<'EOF'`.
 The trailers are those `git interpret-trailers` reads in the commit's folder, with its `git -c` settings.
 
-`pullRequest` takes `tool`, `model`, `effort`, and `env` for one line, and `agents` for one line per agent:
+`pullRequest` takes `tool`, `version`, `provider`, `model`, `effort`, and `env` for one line, and `agents` for one line per agent.
+The host version follows the tool. A provider prefixes the model ID, as in `Authored-with: OpenCode 2.6.4 — localprobe/probe`.
+The version describes the host. A model revision appears only when the model ID includes it.
 
 ```text
 Authored-with: Claude Code — claude-opus-5-5 (high effort, local)
@@ -1885,11 +1889,14 @@ Assisted-by: code-reviewer (claude-opus-5-5)
   and those this session dispatched, with the models their `stop` rows name; `main` and `exclude` are left out.
 - The `Authored-with:` line must match as written. Each agent needs an `Assisted-by:` line, in any order, whatever models it names.
 - Only `gh pr create`, and its alias `gh pr new`, is checked; `gh pr edit`, `--web`, and `--dry-run` pass. A body the rule cannot read, such as `--body "$VAR"`, is refused.
-- A field with no known value is left out, never guessed.
+- For a consistent signature on every host set `commit` and `pullRequest` to `["tool", "version", "provider", "model"]`.
+  When all four fields are requested, an unavailable value is `unknown`. A partial list omits unavailable fields.
 - The commit names only the agent that runs `git commit`. When the main session commits a subagent's work,
   the subagent shows in the pull request's `Assisted-by:` lines, not as a co-author.
-- On Codex, `tool` and `env` are known, and `agent` when Codex sends it. `model`, `effort`, and the dispatched agents
-  are not: the transcript reader and the dispatch log read Claude Code's formats. Codex never reports `cloud`.
+- On Codex, `tool` and `env` are known, and `agent` and `model` when Codex sends them. The hook can carry a
+  `turn_id` with no transcript path. Provider, version, effort and dispatched agents are unavailable. Codex never reports `cloud`.
+- On OpenCode the bridge supplies [attribution instructions](providers/opencode.md#attribution) each model step.
+  The production bridge has no blocking route yet. Provider IDs are never inferred from model names on any host.
 
 The rule catches an agent that forgot or mistyped its attribution in an ordinary command. It is not a security
 boundary: a command built to hide its message from a static reader is out of scope, and where the rule cannot read a

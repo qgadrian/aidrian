@@ -279,6 +279,18 @@ allowing only the session id and folder to vary. A different OpenCode version th
 The fixture tests replay the inputs against the adapter and Git rule without starting OpenCode.
 This establishes nothing about children, Code Mode, scheduled shells, other Bash rules or the installed guard routes.
 
+### Attribution
+
+When a project requests commit or pull request attribution, the session start supplies the configured format.
+Each model request supplies its own provider and model IDs, so switching models updates the guidance.
+This is guidance only: the production bridge still runs no Bash guard.
+
+The [live Bash probe](#live-bash-probe) checks OpenCode 2.6.4's `app.version` and the `providerID` and `id`
+of the assistant message whose `id` matches the shell event's `messageID`. That lookup runs only for a
+before-call Bash route, under the existing session read deadline. It sends only those identifiers under
+`opencode.provider` and `opencode.model`. An unavailable message supplies neither. No message content goes
+to the attribution rule. This lookup supplies no general transcript reader for handoff.
+
 ### Hook context in a tool result
 
 OpenCode 2.4.1's `execute.after` event carries a completed call's `result`, a `Tool.Result` of `output`, `content`,

@@ -1,6 +1,6 @@
 // Bash rule: an agent's `git commit` carries the trailers config.json `attribution.commit` lists, and its `gh pr create`
 // body ends with the lines `attribution.pullRequest` asks for (docs/config.md#attribution). lib/attribution.mjs reads the
-// values. Off while both lists are empty; runs only inside a project, on a call whose payload names a transcript.
+// values. A transcript path or the host's own hook marker identifies an agent call.
 //
 // Scope: it catches an agent that forgot or mistyped its attribution in an ordinary command. It is not a security
 // boundary: a command built to hide its message from a static reader, such as text echoed to look like a heredoc, is out
@@ -16,6 +16,7 @@
 import path from 'node:path';
 
 import { branchCommits, carriedTrailers, currentAuthor, expectedTrailers, prAgents, prLines, prMissing } from '../attribution.mjs';
+import { detectHost } from '../hosts/index.mjs';
 import { loadConfig } from '../config.mjs';
 import { readLog } from '../dispatch-log.mjs';
 import { runGit } from '../git.mjs';
@@ -63,7 +64,8 @@ const staticText = (token) => (token && !token.dynamic && token.text ? token.tex
 
 // The deny reason for `command`, or null. `commits(cwd, base, head)` is the test seam for the branch's commit trailers.
 export function check(command, { cwd = process.cwd(), env = process.env, input, commits = branchCommits } = {}) {
-  if (env[OVERRIDE] === '1' || typeof input?.transcript_path !== 'string') return null;
+  if (env[OVERRIDE] === '1') return null;
+  if (typeof input?.transcript_path !== 'string' && !detectHost({ input, env }).payloadMark?.(input)) return null;
   const { gitCommits, prCreates } = readCalls(command, cwd);
   if (!gitCommits.length && !prCreates.length) return null;
   // Each call answers to the project it runs in, as its own folder finds it (`at`, shell-lex `chained`); in a folder the
@@ -304,7 +306,7 @@ function commitMessage(rest, dir, config = []) {
 }
 
 const hint = (problem) =>
-  `Blocked: ${problem}\nThe values come from this session's transcript (config.json \`attribution\`). ` +
+  `Blocked: ${problem}\nThe values come from this session's hook payload and available transcript (config.json \`attribution\`). ` +
   `To override for an explicit, user-confirmed reason, set ${OVERRIDE}=1 in your own shell before starting the session ` +
   "(agents must never set it on the user's behalf).";
 

@@ -156,8 +156,8 @@ export const HANDOFF_MODES = ['off', 'ask', 'auto'];
 export const CONTINUE_ROUTES = ['none', 'clear', 'compact', 'background'];
 
 // The fields config.json `attribution` may list (lib/attribution.mjs).
-export const COMMIT_FIELDS = ['agent', 'model', 'effort', 'tool', 'env'];
-export const PR_FIELDS = ['tool', 'model', 'effort', 'env', 'agents'];
+export const COMMIT_FIELDS = ['agent', 'model', 'effort', 'tool', 'env', 'provider', 'version'];
+export const PR_FIELDS = ['tool', 'model', 'effort', 'env', 'agents', 'provider', 'version'];
 
 // What `models` may set for one of this plugin's agents, per host; null takes any non-empty string.
 // Each host's adapter says what it takes (lib/hosts/); docs/config.md#models cites them.

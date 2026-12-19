@@ -309,6 +309,19 @@ export default {
   detect: ({ env }) => env.CLAUDECODE === '1' || MARKERS.some((name) => Boolean(env[name])),
   sessionId: (env) => env.CLAUDE_CODE_SESSION_ID || null,
   agentName,
+  attribution(_input, transcript) {
+    if (!transcript) return;
+    for (const line of transcript.split('\n').reverse()) {
+      try {
+        const entry = JSON.parse(line);
+        if (entry?.message?.usage && entry.message.model && entry.message.model !== '<synthetic>') {
+          return { version: entry.version };
+        }
+      } catch {
+        // A partial transcript line carries no identity.
+      }
+    }
+  },
   effort,
   // The effort a subagent runs at, from its SubagentStart payload, the environment, the project's `models`, and its
   // definition (claude-code-agents.mjs), or null: a hint for its commit trailers, never what the commit check reads.

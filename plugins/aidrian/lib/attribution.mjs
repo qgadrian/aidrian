@@ -13,7 +13,8 @@ import { aggregateUsage } from './transcript.mjs';
 
 export { COMMIT_FIELDS, PR_FIELDS };
 
-export const TRAILERS = { agent: 'Agent', model: 'Agent-Model', effort: 'Agent-Effort', tool: 'Agent-Tool', env: 'Agent-Env' };
+export const TRAILERS = { agent: 'Agent', model: 'Agent-Model', effort: 'Agent-Effort', tool: 'Agent-Tool', env: 'Agent-Env',
+  provider: 'Agent-Provider', version: 'Agent-Tool-Version' };
 
 // The end of a transcript is enough for the last request; a whole long session could outlast the hook's timeout.
 const TAIL_BYTES = 1024 * 1024;
@@ -67,18 +68,50 @@ export function currentAuthor(input, env = process.env) {
   const transcript = file && host.capabilities.transcripts !== false ? readTail(file) : null;
   const usage = transcript ? aggregateUsage(transcript) : null;
   const last = usage ? [...usage.requests.values()].at(-1) : null;
+  const identity = host.attribution?.(input, transcript);
   return {
     agent: agentName(input.agent_type) ?? (subagent ? null : agentName(host.agentName(env)) ?? 'main'),
-    model: text(last?.model),
+    model: text(identity?.model) ?? text(last?.model),
+    ...(text(identity?.provider) && { provider: text(identity.provider) }),
+    ...(text(identity?.version) && { version: text(identity.version) }),
     effort: text(usage?.effort) ?? (subagent ? null : text(host.effort(env))),
     tool: host.name,
     env: runEnv(env),
   };
 }
 
-// The trailer lines the configured `fields` ask for, as `Key: value`, for the values that are known.
+// The complete signature keeps its four fields across hosts. Partial configurations keep omitting unavailable data.
+const SIGNATURE = ['tool', 'version', 'provider', 'model'];
+const complete = (fields) => SIGNATURE.every((field) => fields.includes(field));
+function signature(fields, author) {
+  if (!complete(fields)) return author;
+  const result = { ...author };
+  for (const field of SIGNATURE) {
+    if (!text(result[field]) || !SAFE.test(result[field])) result[field] = 'unknown';
+  }
+  return result;
+}
+
 export function expectedTrailers(fields, author) {
+  author = signature(fields, author);
   return fields.filter((field) => author[field] && SAFE.test(author[field])).map((field) => `${TRAILERS[field]}: ${author[field]}`);
+}
+
+// Hosts that know the model only at request time supply the values for these placeholders at each step.
+export function attributionHint(input, config, env = process.env) {
+  const { commit, pullRequest } = config.attribution;
+  if (!commit.length && !pullRequest.length) return null;
+  const hint = detectHost({ input, env }).attributionHint;
+  if (!hint) return null;
+  const author = { ...currentAuthor(input, env), ...hint };
+  const trailers = expectedTrailers(commit, author);
+  const footer = prLines(pullRequest, author);
+  const assistants = pullRequest.includes('agents') &&
+    'Add one Assisted-by: <agent> (<known models>) line per distinct agent from branch Agent: trailers and session dispatches. Omit main and attribution.exclude; omit parentheses for unknown models.';
+  const ending = [...footer, assistants].filter(Boolean).join('\n');
+  const missing = (fields) => complete(fields) ? 'write unknown for unavailable IDs' : 'omit unavailable IDs, unused separators and empty lines';
+  return [trailers.length && `Commit trailers, one per line (${missing(commit)}): ${trailers.join('; ')}`,
+    ending && `End each new pull request body with (${missing(pullRequest)}): ${ending}`].filter(Boolean).join('\n') || null;
 }
 
 // The trailer lines a commit carries, as `Key: value`, read by git's defaults: each `--trailer` value, which git takes
@@ -110,7 +143,7 @@ export function prAgents({ commits = [], rows = [], sessionId, exclude = [] }) {
     const key = agentName(name);
     if (!key || skip.has(key)) return;
     if (!agents.has(key)) agents.set(key, new Set());
-    if (text(model)) agents.get(key).add(text(model));
+    if (text(model) && text(model) !== 'unknown') agents.get(key).add(text(model));
   };
   for (const { agent, model } of commits) add(agent, model);
   for (const row of rows) {
@@ -143,8 +176,11 @@ export function branchCommits(cwd, base, head = 'HEAD') {
 // The lines a pull request body ends with: `Authored-with: <tool> — <model> (<effort> effort, <env>)`, then one
 // `Assisted-by: <agent> (<models>)` per agent. Only the configured, known parts; [] when none is.
 export function prLines(fields, author, agents = []) {
+  author = signature(fields, author);
   const has = (field) => fields.includes(field) && author[field] && SAFE.test(author[field]);
-  const lead = [has('tool') && author.tool, has('model') && author.model].filter(Boolean).join(' — ');
+  const tool = [has('tool') && author.tool, has('version') && author.version].filter(Boolean).join(' ');
+  const model = [has('provider') && author.provider, has('model') && author.model].filter(Boolean).join('/');
+  const lead = [tool, model].filter(Boolean).join(' — ');
   const notes = [has('effort') && `${author.effort} effort`, has('env') && author.env].filter(Boolean).join(', ');
   const lines = [];
   if (lead || notes) lines.push(`Authored-with: ${[lead, notes && `(${notes})`].filter(Boolean).join(' ')}`);

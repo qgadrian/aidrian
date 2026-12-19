@@ -24,7 +24,7 @@
 import { Buffer } from 'node:buffer';
 import path from 'node:path';
 
-import { markOf, sessionCall, skipped } from './call.mjs';
+import { markOf, modelIdentity, sessionCall, skipped } from './call.mjs';
 import { answered, run, settle, transform } from './output.mjs';
 
 const START = 'SessionStart';
@@ -102,7 +102,13 @@ const addParts = (event, parts) => {
 export function contextHook(runner) {
   return settle(async (event) => {
     await started(runner, event?.sessionID);
-    addParts(event, await systemParts(runner, event?.sessionID));
+    const parts = await systemParts(runner, event?.sessionID);
+    if (parts.some((part) => /CURRENT_(?:MODEL|PROVIDER)/u.test(part.text))) {
+      const { provider, model } = modelIdentity(event.model);
+      const instruction = (key, value) => value ? `replace ${key} with ${value}` : `${key} is unavailable`;
+      parts.push(systemPart(`Attribution: ${instruction('CURRENT_PROVIDER', provider)}; ${instruction('CURRENT_MODEL', model)}.`, 'attribution'));
+    }
+    addParts(event, parts);
   });
 }
 

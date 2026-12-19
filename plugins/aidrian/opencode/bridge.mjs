@@ -319,13 +319,13 @@ function listen(runner) {
 
 // The steps of a session's end, on its `session.deleted` event: the SessionEnd routes of `events`, sent the deleted
 // session's id and its last known folder, for a root alone, by what the bridge kept of it (call.mjs endCall). The
-// session may no longer be readable, so no start runs and no session is read. Its payload carries no `reason`, since
+// session may no longer be readable, so no start runs and only its children are queried. Its payload carries no `reason`, since
 // the event gives none, and no `transcript_path`.
 function endSteps(runner) {
   return {
     select: () => ({ routes: runner.routes.filter((route) => route.event === 'SessionEnd' && runner.events[route.event] === DELETED_EVENT) }),
-    call(event, { routes }) {
-      const call = endCall(runner, event?.data?.sessionID);
+    async call(event, { routes }) {
+      const call = await endCall(runner, event?.data?.sessionID);
       if (call.skip) return skipped(runner, routes, call);
       const mark = markOf(runner.context, {});
       return { ...call, payload: (route) => ({ hook_event_name: route.event, opencode: mark, session_id: call.root, cwd: call.cwd }) };

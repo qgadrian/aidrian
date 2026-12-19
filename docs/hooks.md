@@ -212,6 +212,7 @@ The compaction checklist steps aside whenever instructions are typed after `/com
 | Shell startup file | `aidrian shell-init <shell> --install` or `--uninstall` from any agent, the main session's included, with `--wrap` or without: both write the Human's `~/.zshrc` or `~/.bashrc` ([Replacing the terminal](handoff.md#replacing-the-terminal)). It reads the command in a substitution, `sh -c`, `eval`, a heredoc or pipe fed to a shell, and carried by `xargs`, `find -exec`, `watch`, `script`, `parallel`, `arch`, or a shell the walk does not read, such as `fish -c`. Out of sight: a flag behind a variable, a script file or an interpreter (`python -c`, `node -e`) that runs it, and a shell alias or function that hides it | none: the deny says to hand the Human the command with the `!` prefix |
 | Counting grep in `&&` | A `grep -c` whose exit status an `&&` chain reads | `AIDRIAN_ALLOW_GREP_EXIT_CHAIN=1` |
 | Dependency link | An `ln` of a `node_modules` or `.venv` folder: a package manager run in the copy installs through the link and changes the original's packages. The deny sends the agent to install in its own task worktree, where `aidrian worktree new` already runs the project's bootstrap. For a worktree under review it names no install and no command: the reviewer installs nothing, there or in a copy, reviews read-only or reports that the run needs the pull request's own task worktree, and leaves that run to its owner. A pull request controls its tree, its bootstrap, and its package manager's hooks, so any install there runs its code | `AIDRIAN_ALLOW_DEPENDENCY_LINK=1` |
+| Interactive alias | A bare `rm`, `mv`, or `cp` that the session's shell has as an alias that asks for confirmation, such as `rm -i`, unless the call's own flags stop it from asking, as `rm -f` does. An agent's command has no terminal to answer, so the action is skipped, often with no error, or the call hangs. Claude Code only | none: the deny names `command rm`, which skips the alias |
 | Pull request body | A pull request body without the required sections, or with the footer; the [contract](config.md#pull-request-contract); a `## Tests run` line that says a test command passed with no [finished run](#check-runs) to show it | `AIDRIAN_ALLOW_PR_BODY=1` |
 | Public text, when turned on | An issue, pull request, or comment whose text matches [`github.publicText.patterns` or `.banned-terms.local`](config.md#public-text), or that the rule cannot read | `AIDRIAN_ALLOW_PUBLIC_TEXT=1` |
 | Attribution, when turned on | An agent's commit or new pull request without the [attribution](config.md#attribution) lines | `AIDRIAN_ALLOW_UNATTRIBUTED=1` |
@@ -259,6 +260,24 @@ What each rule matches:
   each such count wrapped as `{ grep -c x log || true; }`, which keeps the count and the chain.
 - Neither rule rewrites a segment that starts with a shell word (`if`, `while`, `!`), opens or closes a group or a `case`
   arm, or sits in a substitution whose text occurs twice in the line: that deny names the fixes in general.
+- Interactive alias: `rm`, `mv`, or `cp` with an operand, written with no quote or backslash, where the shell looks the word up as an alias:
+  after `;`, `&&`, or `|`, in a subshell, a substitution, a function body, or a `case` arm, and after an assignment, `!`,
+  `time`, or `nocorrect`. `command rm`, `/bin/rm`, `\rm`, and a call behind another wrapper, such as `env`, `sudo`, or `xargs`, run,
+  and so do a nested shell's, as in `sh -c 'rm x'`, which loads no alias, and a call with no operand, such as `cp --help`.
+  The alias comes from the host ([`capabilities.shellAliases`](providers/adding-a-host.md#the-adapters-fields)), and counts when its
+  value runs the tool with a flag that asks: `rm -i` and `nocorrect rm -i` do, `trash` and `rm -v` do not.
+  The alias's flags, then the command's, are read in order, each list up to its own `--`. For `rm`, `-i` asks, and `-f` and
+  `--interactive=never` stop it. For `mv`, `-i` asks, and `-f` and `-n` stop it. For `cp`, `-i` asks and only
+  `-n` stops it, since `cp -i -f` still asks. So with `rm` as `rm -i`, `rm -rf x` runs and `rm -fi x` is refused.
+  `rm -I` counts only with a recursive flag or more than three operands, and a later `-f` stops it; on macOS
+  `rm -I -rf x` still asks, and fails with exit 1.
+  An `unalias rm` in the same call does not lift the refusal: zsh parses the call whole before it runs any of it.
+  Verified on Claude Code 2.1.353, from its [shell snapshot](providers/claude-code.md#shell-aliases); Codex and OpenCode declare no
+  aliases, so the rule lets every command run there, as it does when the aliases are not known.
+  Not seen: a function named `rm`, a global alias, the word after an alias whose value ends in a space, `eval`, and a script.
+  Refused though it would run: a forcing flag in a spelling the rule does not read, such as an abbreviated `--forc` or one in a
+  variable, a call whose answers arrive on its input (`yes | cp -r a b`), and an `mv` or `cp` to a target that does not exist.
+  `ln -i` and other tools are out of scope.
 - Pull request body: `gh pr create` or `gh pr edit` with a body that lacks a config.json `github.requiredSections` heading,
   or that carries the "Generated with [Claude Code]" footer; `gh pr create --fill`;
   and, when sections are configured, a non-web `gh pr create` with no `--body` or `--body-file`.
@@ -646,8 +665,9 @@ Neither record waits on a lock, so a block stays well inside the host's 5-second
   The count does not depend on telemetry. A refusal because the guards or the project run rule ran out of their
   [time budget](#agent-gates) never counts: it is the machine's load, and its message already gives the retry steps.
 
-The rules are named in the rows and lessons as `git-hook-bypass`, `git-amend`, `dependency-link`, `process-kill` (both the kill and the listing rule),
-`shell-init-install`, `grep-exit-chain`, `pr-body`, `public-text`, `review-gate` (the Bash rule and the MCP hook), `review-rounds` (the Bash rule and the MCP hook), `review-signoff`,
+The rules are named in the rows and lessons as `git-hook-bypass`, `git-amend`, `dependency-link`, `interactive-alias`,
+`process-kill` (both the kill and the listing rule), `shell-init-install`, `grep-exit-chain`, `pr-body`, `public-text`,
+`review-gate` (the Bash rule and the MCP hook), `review-rounds` (the Bash rule and the MCP hook), `review-signoff`,
 `decisions-set`, `project-init`, `review-extend`, `review-delegate`, `findings-filed`, `review-fallback`, `merge-review` (the Bash rule and the MCP hook), `main-checkout`, `review-disposition`, `terms`, `agent-gates`,
 `config-guard`, `tracker-guard`, `ask-names`, `ask-scope`, and `resume-cost`.
 The hooks load the recorder only when they block, so a call they let run costs no more than before.

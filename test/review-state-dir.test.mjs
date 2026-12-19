@@ -61,7 +61,7 @@ function repo(t, { baseConfig, headConfig, files = {}, baseFiles = {}, links = {
   mkdirSync(dir);
   const given = (config) => (typeof config === 'function' ? config(dir) : config);
   const git = (...args) => {
-    const r = spawnSync('git', ['-c', 'commit.gpgsign=false', ...args], { cwd: dir, encoding: 'utf8' });
+    const r = spawnSync('git', ['-c', 'commit.gpgsign=false', '-c', 'user.email=t@example.com', '-c', 'user.name=Tester', ...args], { cwd: dir, encoding: 'utf8' });
     if (r.status !== 0) throw new Error(r.stderr);
     return r.stdout.trim();
   };
@@ -70,8 +70,6 @@ function repo(t, { baseConfig, headConfig, files = {}, baseFiles = {}, links = {
     writeFileSync(path.join(dir, file), text);
   };
   git('init', '-q', '-b', 'main');
-  git('config', 'user.email', 't@example.com');
-  git('config', 'user.name', 'Tester');
   if (baseConfig) write('.aidrian/config.json', JSON.stringify(given(baseConfig)));
   for (const [file, text] of Object.entries(baseFiles)) write(file, text);
   write('src/app.js', 'export const app = 1;\n');

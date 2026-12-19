@@ -2,9 +2,10 @@
 // acme/notes, its review record of #7, and the forge `aidrian pr auto-merge` reads, with the review bot's passing card.
 
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { after } from 'node:test';
 
 import { projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { signoffFolder } from '../plugins/aidrian/lib/review/merge-trust.mjs';
@@ -37,6 +38,32 @@ export const trailOf = (text, over = {}) => ({
   ...over,
 });
 
+const gitIn = (dir) => (...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
+
+// Keep one pristine repository per test file. Copies share the initial commit and its timestamp,
+// but each gets its own working tree, index, refs, objects and local settings.
+let seed;
+after(() => {
+  if (seed) rmSync(seed.dir, { recursive: true, force: true });
+});
+
+function seedFor(text) {
+  if (seed?.text === text) return seed;
+  if (seed) rmSync(seed.dir, { recursive: true, force: true });
+  const dir = mkdtempSync(path.join(tmpdir(), 'aidrian-trust-seed-'));
+  seed = { dir };
+  const git = gitIn(dir);
+  git('init', '-q', '-b', 'main');
+  git('remote', 'add', 'origin', 'git@github.com:acme/notes.git');
+  mkdirSync(path.join(dir, '.aidrian'));
+  writeFileSync(path.join(dir, '.aidrian/config.json'), text);
+  writeFileSync(path.join(dir, '.gitignore'), '.aidrian.local.json\n');
+  git('add', '.');
+  git('-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'config');
+  seed = { dir, text, commit: git('rev-parse', 'HEAD') };
+  return seed;
+}
+
 // A temporary git repository (never a real one, and no GIT_DIR) whose working copy commits `config`, with its origin on
 // GitHub, the machine's auto-merge switch on, and its state folder beside it.
 export function repo(t, config = configOf()) {
@@ -44,15 +71,9 @@ export function repo(t, config = configOf()) {
   t.after(() => rmSync(root, { recursive: true, force: true }));
   t.after(() => rmSync(signoffFolder(), { recursive: true, force: true }));
   const dir = path.join(root, 'repo');
-  mkdirSync(dir);
-  const git = (...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
-  git('init', '-q', '-b', 'main');
-  git('remote', 'add', 'origin', 'git@github.com:acme/notes.git');
-  mkdirSync(path.join(dir, '.aidrian'));
-  writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify(config));
-  writeFileSync(path.join(dir, '.gitignore'), '.aidrian.local.json\n');
-  git('add', '.');
-  git('-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'config');
+  const { dir: source, text, commit } = seedFor(JSON.stringify(config));
+  cpSync(source, dir, { recursive: true, verbatimSymlinks: true });
+  const git = gitIn(dir);
   writeFileSync(path.join(dir, '.aidrian.local.json'), JSON.stringify({ github: { autoMerge: 'on' } }));
   const project = projectAt(dir);
   const record = (edit, pr = 7) => {
@@ -60,7 +81,7 @@ export function repo(t, config = configOf()) {
     edit(state);
     writeLocalState(project, state);
   };
-  return { root, dir, git, project, record, text: JSON.stringify(config), commit: git('rev-parse', 'HEAD') };
+  return { root, dir, git, project, record, text, commit };
 }
 
 // A record a session wrote by hand: a finished `received` review of the head, and, with `flows`, the flows it names for

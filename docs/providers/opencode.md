@@ -49,6 +49,21 @@ From a checkout, to try a branch: an absolute path to the plugin folder, which m
 
 To turn it off for one project while the global configuration names it, add `"-aidrian"` to that project's `plugins`.
 
+### Verify the installed scripts
+
+On macOS, run `node scripts/opencode-install-proof.mjs` with a private temporary directory as for the
+[Bash probe](#live-bash-probe). The probe archives `plugins/aidrian` from `HEAD` into a temporary local
+Git repository. A standalone project loads `git+file:` with `#main::path:plugins/aidrian`, using a fresh
+home, cache and project state. The macOS sandbox permits outbound connections only to loopback TCP and
+Unix sockets. A scripted loopback model requests one `printf` command.
+
+On OpenCode 2.6.4, the production bridge recorded successful `run` entries for `hook-session-start.mjs`
+and `hook-bash-post.mjs`. An `AIDRIAN_NODE` launcher recorded each script's real path at Node startup.
+Both ran from the same `git-source-…/…/node_modules/aidrian/scripts/` under the private OpenCode cache.
+The probe compares the installed package manifest, server entry, bridge, route list and both scripts
+byte for byte with the Git source. It checks the shell result without recording hook input.
+This verifies session start and delivery after a shell call. No blocking hook ran.
+
 ## Update
 
 - A branch entry, such as `#main`, is checked at OpenCode's startup and every 24 hours.
@@ -1042,8 +1057,8 @@ run before plugins loaded. After startup, its shell event still lacked a session
   under a home or XDG folder whose name has one, may not be normalized in full, since quoting is dropped before
   paths are split at spaces.
 - The live probes cover root session names and [root Bash](#live-bash-probe) and [direct, resumed and nested child Bash and GitHub](#child-guard-probes) refusals and controls before execution.
-  Still unchecked on a live OpenCode: the shell payload after execution; whether the shell hook's environment holds `PATH`; and that the
-  Git-installed bridge runs `scripts/` from inside the installed package, which only a `run` line would show. Also
+  The [Git install probe](#verify-the-installed-scripts) confirmed execution from the installed package.
+  Still unchecked on a live OpenCode: the shell payload after execution and whether the shell hook's environment holds `PATH`. Also
   not checked: a `semver:` range against a release that holds the package, what `plugin update` does against the
   background service itself, where that service sends a plugin's console output, whether it loads a project's
   `.env`, and whether it answers a request with no credential.

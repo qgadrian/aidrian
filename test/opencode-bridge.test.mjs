@@ -1414,9 +1414,10 @@ test('the OpenCode page`s Hooks table has a row for each hooks.json script, and 
   assert.deepEqual(rows.filter((row) => row.runs === 'yes').map((row) => row.script).sort(), DELIVERED);
   // The scripts a test runs for real on a payload in the bridge's shape: hook-bash-post.mjs's fixture, the four of
   // test/opencode-adapter.test.mjs, and hook-session-end.mjs, run in this process on what the bridge sends on a root's
-  // `session.deleted`. Every other route is run with a fake spawn alone.
+  // `session.deleted`. The separate live probe checks the project names delivered at session start.
   assert.deepEqual(rows.filter((row) => row.verified === 'fixture only').map((row) => row.script).sort(),
-    ['hook-agent-post.mjs', 'hook-bash-post.mjs', 'hook-markdown-wrap.mjs', 'hook-session-end.mjs', 'hook-session-start.mjs', 'hook-tracker-post.mjs']);
+    ['hook-agent-post.mjs', 'hook-bash-post.mjs', 'hook-markdown-wrap.mjs', 'hook-session-end.mjs', 'hook-tracker-post.mjs']);
+  assert.match(rows.find((row) => row.script === 'hook-session-start.mjs').verified, /^live on OpenCode /u);
   for (const row of rows) {
     assert.ok(['yes', 'no'].includes(row.runs), row.script);
     assert.ok(row.verified === '-' || row.verified === 'fixture only' || row.verified === 'script not run' || /^live on OpenCode \d+\.\d+\.\d+/u.test(row.verified), `${row.script}: ${row.verified}`);

@@ -3,7 +3,7 @@
 How the plugin installs and runs in OpenCode 2.0 and later.
 On OpenCode a bridge plugin runs each session's start, the hooks after a tool call, the
 [session ledger](../hooks.md#session-ledger) among them, and a root session's end ([Hooks](#hooks)), and no aidrian
-guard holds an OpenCode session ([Limits](#limits)). No OpenCode session has run any of these hooks.
+guard holds an OpenCode session ([Limits](#limits)). A live OpenCode 2.6.4 request confirmed delivery of project names at session start.
 OpenCode 1.x is not supported. The install command is also in the [README](../../README.md#opencode).
 
 ## Install
@@ -240,7 +240,7 @@ fixture's `live` flag, its provenance line, and the pull request's review.
 | Script | Runs on OpenCode | Verified | Why not |
 | --- | --- | --- | --- |
 | `hook-bash-post.mjs` | yes | fixture only | |
-| `hook-session-start.mjs` | yes | fixture only | |
+| `hook-session-start.mjs` | yes | live on OpenCode 2.6.4 (root session, project names) | |
 | `hook-prompt.mjs` | no | - | `UserPromptSubmit` can block, and no live session has shown what its refusal does on OpenCode; it also reads transcripts, which no OpenCode reader exists for |
 | `hook-agent-gates.mjs` | no | - | A guard: no route blocks a call until a live tool payload and its agent identity are recorded |
 | `hook-enter-worktree.mjs` | no | - | Claude Code's `EnterWorktree` tool, which OpenCode does not have |
@@ -731,7 +731,8 @@ Never start OpenCode below the temporary folder: what any program wrote there lo
   start lines.
 - If OpenCode's event stream fails or is absent, `SessionEnd` stops running for that setup, with no notice.
 - The start lines go into `system` with the values a project and its machine hold: those of `config.json` and the names
-  of `.aidrian.local.json` over them, doc paths, and the main checkout's branch name. No OpenCode session has run this.
+  of `.aidrian.local.json` over them, doc paths, and the main checkout's branch name. The live probe verified the
+  project names only. Local overrides, doc paths and branch names still need live checks.
 - No skills: the bridge registers none of this plugin's skills, so a start line that names one, such as
   `lesson-triage`, `decision-review`, `persona-audit-triage`, or `session-handoff`, names a skill an OpenCode session
   has only when something else installed it. No OpenCode session has run this.
@@ -831,8 +832,8 @@ Never start OpenCode below the temporary folder: what any program wrote there lo
   store or reaches the port by itself, with the reach of a program's own write. A store path holding a space, as
   under a home or XDG folder whose name has one, may not be normalized in full, since quoting is dropped before
   paths are split at spaces.
-- Not checked on a live OpenCode, since no model turn ran: a shell call's payload, and with it the Verified column's
-  fixture only; whether the shell hook's environment holds `PATH`; whether a shell command gets
+- The live probes cover root session names and the [Bash refusal and control](#live-bash-probe) before execution.
+  Still unchecked on a live OpenCode: the shell payload after execution; whether the shell hook's environment holds `PATH`; whether a shell command gets
   `OPENCODE_SESSION_ID`; whether a subagent's session carries `parentID`; the `edit` tool's path field; and that the
   Git-installed bridge runs `scripts/` from inside the installed package, which only a `run` line would show. Also
   not checked: a `semver:` range against a release that holds the package, what `plugin update` does against the

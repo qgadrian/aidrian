@@ -388,6 +388,8 @@ export const heldForHuman = (finding) => severityOf(finding.severity) !== 'low' 
 // the securedKey of any finding the security stand-in does. A late low's plain id covers nothing.
 export const securedKey = (id) => `security:${id}`;
 export const isSecured = (covered, finding) => covered instanceof Set && covered.has(securedKey([finding?.ruled_id, finding?.id].find(isFindingId)));
+// Whether `covered` holds any security finding.
+export const anySecured = (covered) => covered instanceof Set && [...covered].some((key) => key.startsWith(securedKey('')));
 export function stepAcceptedHeld(state, { covered = null } = {}) {
   const seen = new Set();
   const above = (word) => word !== undefined && word !== null && severityOf(word) !== 'low';

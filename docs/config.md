@@ -477,7 +477,8 @@ does next: `{ "kind", "command" }`, with `kind` one of `file-residuals` ([The re
 `--security` in its command [the security floor](#the-security-floor)),
 `file-findings` ([The round cap floor](#the-round-cap-floor)), and `await-bot`, while the review bot's pass of the head is
 pending. `command` is the command to run, with `--repo` when a remote of the checkout names another repository; the one of
-`file-findings` leaves `<issue>` to fill in. The gate sets it from what it checked. A `why` may quote a path or a title of
+`file-findings` leaves `<issue>` to fill in, and its `route` adds `issue`, `{ "title", "body" }`, the issue's whole text,
+where it files a security finding on a repository that does not read as private. The gate sets it from what it checked. A `why` may quote a path or a title of
 the branch, so the skills take their next step from `route` alone, never from the words of a line.
 
 Each of these lines stays one line: a line break or control character in a name is printed escaped, such as `\u000a`.
@@ -1034,10 +1035,16 @@ command with `--security` stands in for that answer: `aidrian pr file-residuals 
   never through a link. A verdict with no citation, or one that does not check, is a refusal, and final as any. A git
   read that fails refuses for now, and records no verdict.
 - The follow-up issue takes the `security` label beside `aidrian-substitute`, and the merge needs both.
-- Where the repository does not read as private, the issue must show no title and no description of a finding, nor its
-  file unless `review.publish.publicSecurity` is `"full"`: write only the pull request and the ids, as the brief's
-  `next` says. The command refuses another issue and labels nothing. So does `aidrian pr file-findings` for the security
-  findings this floor covers. The comment it posts names only the ids and the issue.
+- Unless GitHub says the repository is `PRIVATE`, the issue's title and body are fixed: the command builds them from the
+  pull request and the ids alone, and an issue of any other text, line endings and outer whitespace aside, is refused,
+  with nothing labelled or recorded. The brief's `next` gives the text before the session files anything. On a head this
+  floor covers a finding of, the same holds for the issue of `aidrian pr file-findings`, which then names every open
+  finding by its id alone: the gate's `route` gives its text as `issue`, and the merge guard's denial gives it too.
+  Neither value of `review.publish.publicSecurity` changes it, since neither posts a finding's text, and a visibility
+  that cannot be read counts as not private. The comment the command posts names only the ids and the issue.
+- The merge reads the visibility and the issue again, for this floor's entry and for the round cap's, so an issue edited
+  after filing, or one with free text on a repository made public since, holds the merge. It cannot see what an issue
+  held before an edit, or a comment on it: a refusal says to file a new issue and have the Human delete the first.
 
 Its entry in the review record's `substitutes` is `security-filed`, and its `residualBriefs` and `residualVerdicts`
 entries name that kind, so one head takes one judge of each kind. Each entry covers only the findings it names. A head

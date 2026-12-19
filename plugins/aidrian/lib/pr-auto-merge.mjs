@@ -123,7 +123,8 @@
 // the paths check. The plain answer gives both on the lines after the first, which no reader of the verdict parses.
 // `substitutes`, only when on and one stood in for the Human, lists it: the round cap's { kind, head, issue, findings }
 // (review/round-cap-filed.mjs). `route`, only with the reason `review` where full autonomy may answer in the Human's
-// place, is what a run does next: { kind, command }, `kind` `file-residuals` (review/residual-filed.mjs), `file-findings`
+// place, is what a run does next: { kind, command, issue? }, `issue` the { title, body } the follow-up issue holds and nothing
+// else, where it files a security finding and the repository does not read as private, and `kind` `file-residuals` (review/residual-filed.mjs), `file-findings`
 // (review/round-cap-filed.mjs), or `await-bot` while the review bot's pass of the head is pending. The gate sets it from
 // what it checked, and a sentence may quote text of the branch, so a run reads this field and never a line's words.
 // When the reason is local and the local file has errors, they go to stderr.
@@ -153,7 +154,8 @@ import { owed } from './review/state.mjs';
 import { capCauses, waiverKind } from './review/waiver.mjs';
 import { runOf, waivedReview } from './review/waiver-stand.mjs';
 import { resolveFullAutonomy } from './full-autonomy.mjs';
-import { fileableAtCap, fileCommand, filedFor, filedStands, standInProblem, trailAccepts, waitRoute, waits } from './review/round-cap-filed.mjs';
+import { capIssue, fileableAtCap, fileCommand, filedFor, filedStands, standInProblem, trailAccepts, waitRoute, waits } from './review/round-cap-filed.mjs';
+import { issueAsk } from './review/security-filed.mjs';
 import { briefTaken, heldAt, residualFor, residualRoute, residualsAt, residualWait, STAND_INS, standInsCover, standProblem } from './review/residual-filed.mjs';
 import { heldElsewhere, markProjects, recordFor, scoped } from './rules/github/merge-review.mjs';
 
@@ -1321,8 +1323,9 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
         // The writer refuses a filing an acceptance on record holds, so `held` names no route.
         if (held) blocked = { problem: held };
         if (!blocked) {
-          route = { kind: 'file-findings', command: fileCommand({ pr: pr.number, head: pr.head, flag: repoFlag(project, pr.repo) }) };
-          problem = `${problem}; under full autonomy, file the open findings as one ${refile ? 'new ' : ''}follow-up issue, run \`${route.command}\` as its own command, then merge naming that head`;
+          const fixed = capIssue(covered, { forge, repo: pr.repo, host: pr.host, pr: pr.number, ids: fileableAtCap(state, pr.head, { covered }).ids });
+          route = { kind: 'file-findings', command: fileCommand({ pr: pr.number, head: pr.head, flag: repoFlag(project, pr.repo) }), ...(fixed ? { issue: { title: fixed.title, body: fixed.body } } : {}) };
+          problem = `${problem}; under full autonomy, file the open findings as one ${refile ? 'new ' : ''}follow-up issue${issueAsk(fixed)}, run \`${route.command}\` as its own command, then merge naming that head`;
         } else if (waits(blocked)) {
           route = awaitBot();
           problem = `${problem};${waitRoute({ head: pr.head, why: blocked.bot.why })}`;

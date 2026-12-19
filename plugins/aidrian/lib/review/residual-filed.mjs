@@ -58,8 +58,9 @@
 //     quote }, this code finds in the head's tree (security-filed.mjs headProblem): one that does not check is a refusal,
 //     final as any. No verdict declares a finding fixed: only a security pass closes one;
 //   - no finding in a file a security flow of either branch's config selects (security-filed.mjs securityFlowProblem);
-//   - the issue carries the `security` label too, and shows no title, description, or file of a finding where the
-//     repository does not read as private (security-filed.mjs shownProblem).
+//   - the issue carries the `security` label too, and where the repository does not read as private it holds exactly the
+//     text code builds, the pull request and the ids (security-filed.mjs fixedIssue), which `next` gives. The merge reads
+//     the visibility and the issue's text again, so an edit, or a repository made public since, voids the entry.
 // Its brief, its judge, and its entry are its own: a `residualBriefs` or `residualVerdicts` entry of it names the kind,
 // and its `substitutes` entry is `security-filed`. A head may hold both kinds; each covers its own findings alone, and the
 // merge goes on only once every finding held for the Human is covered.
@@ -87,9 +88,8 @@ import { cappedOn, followUp, issueRef, readCurrent } from './delegation.mjs';
 import { bodyAccepted, flagged, heldForHuman, isFindingId, LATE_ACCEPTED, noHigher, securedKey, severityOf, stepAcceptedHeld } from './findings.mjs';
 import { boundedReads } from './in-force.mjs';
 import { baseMovedProblem } from './merge-trust.mjs';
-import { isPrivate } from './publish.mjs';
 import { BOT_WAIT, boundedSolo, ceilingProblem, commentProblem, copiesOf, fileableAtCap, isSecurityFinding, readMerge, standInProblem, SUBSTITUTE_LABEL, substitutedRow, trailAccepts } from './round-cap-filed.mjs';
-import { citationOf, headProblem, securityFlowProblem, shownProblem } from './security-filed.mjs';
+import { citationOf, fixedIssue, headProblem, issueAsk, issueProblem, securityFlowProblem } from './security-filed.mjs';
 import { owed, publishState, readLocalState, sameCommit, SHA_REF, stateFromComment, summaryComment, writeLocalState } from './state.mjs';
 // A cycle as above (waiver-stand.mjs → waiver.mjs → pr-auto-merge.mjs → ... → this file), benign the same way.
 import { WAIVER_DEADLINE_MS } from './waiver.mjs';
@@ -521,6 +521,8 @@ export function residualStands({ kind = RESIDUALS, project, config = null, state
     const issue = followUp(forge, { pr, issue: issueRef(entry.follow_up?.issue) }, { repo, url, since: state.outcome.at, ids });
     const unlabelled = labelsOf(kind).find((label) => !issue.labels.includes(label));
     if (unlabelled) return { problem: `issue ${issue.ref} does not carry the ${unlabelled} label` };
+    const shown = kind === SECURITY ? issueProblem(issue, fixedIssue({ forge, repo, host, pr, ids })) : null;
+    if (shown) return { problem: shown };
     const posted = residualComment({ head, issue: entry.follow_up.issue, url: typeof entry.follow_up.url === 'string' ? entry.follow_up.url : null, ids, kind });
     const comment = commentProblem({ trail, entry, posted, forge, repo, host: host ?? (typeof url === 'string' ? hostOf(url) : null), pr });
     if (comment) return { problem: comment.problem };
@@ -776,8 +778,8 @@ export async function runFileResiduals(args, project, config, deps = {}) {
     const lost = headProblem({ reads, head: current, prefix, findings: residuals });
     if (lost) throw refuse(lost);
   }
-  // What the forge says of the repository now, which bounds what the issue may show of a security finding.
-  const reading = kind === SECURITY ? (await import('./dispatch.mjs')).readReading(forge, repo, pr) : null;
+  // The issue's whole text where the repository does not read as private now.
+  const fixed = kind === SECURITY ? fixedIssue({ forge, repo, host, pr, ids }) : null;
   const given = { kind, repo, pr, head: current, base, entries, residuals, record: recordHash(state, current, residuals) };
   const mark = judgeMark(kind, repo, pr, current);
   const briefed = briefFor(state, current, kind);
@@ -814,7 +816,7 @@ export async function runFileResiduals(args, project, config, deps = {}) {
     save(() => {
       briefFor(state, current, kind).printed = at();
     }, 'the brief');
-    const next = `dispatch one fresh \`${kind.judge}\` in the foreground from this session's main thread, never a fork, a resumed agent, or a second judge, with \`brief\` as its whole prompt, unchanged; write its final report, exactly as it returned it, to a file; file one open follow-up issue that names #${pr} and ${ids.join(', ')}${reading && !isPrivate(reading) ? ', and write nothing else of a finding in it, since the repository does not read as private' : ''}; then run \`aidrian pr file-residuals ${pr}${kind.flag} --issue <issue> --judge <its agent id> --verdict-file <that file> --head ${current}${repoFlag(project, repo)}\` as its own command, from this same session`;
+    const next = `dispatch one fresh \`${kind.judge}\` in the foreground from this session's main thread, never a fork, a resumed agent, or a second judge, with \`brief\` as its whole prompt, unchanged; write its final report, exactly as it returned it, to a file; file one open follow-up issue that names #${pr} and ${ids.join(', ')}${issueAsk(fixed)}; then run \`aidrian pr file-residuals ${pr}${kind.flag} --issue <issue> --judge <its agent id> --verdict-file <that file> --head ${current}${repoFlag(project, repo)}\` as its own command, from this same session`;
     console.log(JSON.stringify({ status: 'brief', pr, head: current, base, base_commit: commit, decisions: decisions.digest, folder, sha256: hash, brief, next }, null, 2));
     return 0;
   }
@@ -837,8 +839,8 @@ export async function runFileResiduals(args, project, config, deps = {}) {
   if (answer.refused) throw refuse(`${answer.refused}: a head takes one judge only, and its refusal is final`);
   if (answer.problem) throw refuse(answer.problem);
   const issue = followUp(forge, { pr, issue: opts.issue }, { repo, url: view.url, since: state.outcome.at, ids });
-  const shown = kind === SECURITY ? shownProblem({ issue, findings: residuals, reading, publicSecurity: committed.review.publish?.publicSecurity }) : null;
-  if (shown) throw new Error(`${shown}, then run this again. Nothing is recorded`);
+  const shown = issueProblem(issue, fixed);
+  if (shown) throw new Error(`${shown}. Nothing is recorded: run this again with the new issue`);
   const number = issueRef(issue.ref).number;
   try {
     forge.addLabels(repo, pr, [SUBSTITUTE_LABEL], { host });

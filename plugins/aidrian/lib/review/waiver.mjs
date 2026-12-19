@@ -403,6 +403,8 @@ export function budgetedForge(make, deadline, now = Date.now) {
     // The follow-up issue full autonomy's stand-in at the round cap names, and its comment when the review trail's first
     // page of comments does not hold it (round-cap-filed.mjs guardFiled).
     issue: call('issue', READ_TIMEOUT_MS), comment: call('comment', READ_TIMEOUT_MS),
+    // What an issue that files a security finding may hold (security-filed.mjs fixedIssue).
+    visibility: call('visibility', READ_TIMEOUT_MS),
   };
 }
 

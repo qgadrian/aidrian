@@ -14,7 +14,7 @@ import { readLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 import { CHECKS, HEAD, repo, TEAM, trailOf } from './merge-trust-fixture.mjs';
 import { fileResiduals, gitReads, received, refuseAll, standIn, tableAccepted } from './residual-filed-fixture.mjs';
 import { optIn, passedTrail, team } from './round-cap-filed-fixture.mjs';
-import { answerHead, answering, CITATION, ISSUE, lateLow, secure, SECURITY_JUDGE } from './security-filed-fixture.mjs';
+import { answerHead, answering, CITATION, fixedText, ISSUE, lateLow, secure, SECURITY_JUDGE } from './security-filed-fixture.mjs';
 
 const BRIEF = ['--security', '--brief'];
 const recordOf = (r) => readLocalState(r.project, 7);
@@ -45,7 +45,7 @@ test('a refusal is final: the word, or a citation the head`s tree does not bear 
   answerHead(t);
   for (const [name, over, pattern, recorded] of [
     ['a refusal', { report: refuseAll }, /the judge refused finding R2-1: a head takes one judge only, and its refusal is final/u, true],
-    ['a citation that does not check', { report: answering({ verdict: 'acceptable', citation: { ...CITATION, line: 2 } }) }, /does not hold its quote on line 2: a head takes one judge only, and its refusal is final/u, true],
+    ['a citation that does not check', { report: answering({ verdict: 'acceptable', citation: { ...CITATION, line: 2 } }) }, /does not hold the quote on the line it names: a head takes one judge only, and its refusal is final/u, true],
     ['a finding called fixed', { report: answering({ verdict: 'fixed', citation: CITATION }) }, /the judge refused finding R2-1/u, true],
     ['a product-manager in its place', { agent: 'aidrian:product-manager' }, /no fresh security-engineer/u, false],
   ]) {
@@ -102,12 +102,13 @@ test('on a public repository nothing the command writes or lets stand shows a se
   r.record(received([lateLow()]));
   const on = optIn(r, true);
   const over = { visibility: () => 'PUBLIC' };
-  const telling = { ...ISSUE, body: 'From #7: R2-1, issueR21 in src/a.js.' };
+  // Names what the judge is told of it in other words, which no search for its text finds.
+  const telling = { ...ISSUE, body: 'From #7: R2-1. Whoever guesses an id reads the notes of another tenant.' };
   let labels = 0;
-  await assert.rejects(secure(t, r, on, passedTrail(r), { issue: telling, over: { ...over, addLabels: () => (labels += 1) } }), /issue acme\/notes#9 shows the title, description, or file of finding R2-1/u);
+  await assert.rejects(secure(t, r, on, passedTrail(r), { issue: telling, over: { ...over, addLabels: () => (labels += 1) } }), /issue acme\/notes#9 files a security finding on a repository that is not private, and holds other text than it may: file one new open issue, with exactly the title "Follow-up/u);
   assert.deepEqual([labels, recordOf(r).substitutes], [0, undefined], 'nothing labelled or recorded');
-  // The same judge's verdict stands once the issue shows no more.
-  const filed = await fileResiduals(t, on, ['--security', '--issue', '9', '--judge', SECURITY_JUDGE, '--verdict-file', `${r.root}/verdict.json`], { trail: passedTrail(r), issue: ISSUE, over });
+  // The same judge's verdict stands once the issue holds the fixed text.
+  const filed = await fileResiduals(t, on, ['--security', '--issue', '9', '--judge', SECURITY_JUDGE, '--verdict-file', `${r.root}/verdict.json`], { trail: passedTrail(r), issue: { ...ISSUE, ...fixedText() }, over });
   assert.equal(filed.code, 0);
   for (const text of ['issueR21', 'What R2-1', 'src/a.js']) assert.ok(!filed.writes.comments[0].includes(text), text);
   const told = /SECRET|issueR21|src\/a\.js|"verdict"|verdict_sha256|judge-sec|only an operator/u;
@@ -116,14 +117,16 @@ test('on a public repository nothing the command writes or lets stand shows a se
   assert.deepEqual(copy.residualBriefs.map(({ kind, head }) => [kind, head]), [['security-filed', HEAD]], 'another machine reads which judge was spent');
 });
 
-test('the brief`s next says to write only the ids where the repository does not read as private, and names the security command', async (t) => {
+test('the brief`s next gives the issue`s whole text unless the repository reads as private, under publicSecurity "full" too, and names the security command', async (t) => {
   answerHead(t);
-  for (const [visibility, warns] of [['PUBLIC', true], ['PRIVATE', false]]) {
-    const r = repo(t, team());
+  const { title, body } = fixedText();
+  const given = `, with exactly the title ${JSON.stringify(title)} and the body ${JSON.stringify(body)}, and nothing of a finding there`;
+  const shown = { review: { record: 'local', publish: { publicSecurity: 'full' } } };
+  for (const [visibility, config, fixed] of [['PUBLIC', {}, true], ['PUBLIC', shown, true], [null, {}, true], ['PRIVATE', {}, false]]) {
+    const r = repo(t, team(config));
     r.record(received([lateLow()]));
-    const over = { visibility: () => visibility, change: () => ({ number: 7, headRefOid: HEAD, baseRefName: 'main', url: 'https://github.com/acme/notes/pull/7', isCrossRepository: false }) };
-    const { out } = await fileResiduals(t, optIn(r, true), BRIEF, { trail: passedTrail(r), over });
-    assert.equal(out.next.includes('write nothing else of a finding in it'), warns, visibility);
+    const { out } = await fileResiduals(t, optIn(r, true), BRIEF, { trail: passedTrail(r), over: { visibility: () => visibility } });
+    assert.equal(out.next.includes(given), fixed, `${visibility} ${JSON.stringify(config)}`);
     assert.match(out.next, /one fresh `security-engineer`.*`aidrian pr file-residuals 7 --security --issue/u);
   }
 });

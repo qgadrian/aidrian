@@ -296,6 +296,8 @@ Never from a subagent: the `findings-filed` rule refuses it there.
 
 - File what the review left open as one new open follow-up issue in the pull request's own repository, after the
   review stopped, naming the pull request as `#<n>` or by its URL and listing each open finding's id, such as `R2-1`.
+  When `route` has an `issue`, use exactly its `title` and `body`: the issue files a security finding and the repository
+  does not read as private. Write nothing of a finding in a comment on it either.
 - Run `route.command`, `aidrian pr file-findings <n> --issue <issue> --head <sha>` with its `--repo` when it prints one,
   as its own command, `<issue>` filled in. It checks the bot's pass of the
   head and the issue on the forge, labels the pull request and the issue `aidrian-substitute`, and posts a comment that
@@ -325,8 +327,8 @@ Never from a subagent: the `findings-filed` rule refuses it there.
   foreground with `brief` as its whole prompt, unchanged: never a fork, a resumed agent, a subagent's dispatch, or a second judge. Its refusal is final.
 - Write its final report, exactly as it returned it, to a file.
 - File the findings as one new open follow-up issue in the pull request's own repository, naming the pull request
-  and each finding's id. For `--security`, when `next` says the repository does not read as private, write only the pull request and the ids in it:
-  the command refuses an issue that shows a security finding's title, description, or file.
+  and each finding's id. For `--security`, when `next` gives the issue's title and body, use exactly those, and write nothing of a finding in a comment on it:
+  the command and the merge refuse any other text. Then file a new issue, never an edited one, and tell the Human to delete the first.
 - Run the command `next` ends with, `aidrian pr file-residuals <n> --issue <issue> --judge <the judge's agent id> --verdict-file <that file>`
   with its `--head`, and its `--repo` when it prints one, as its own command. It checks the judge in the dispatch log, whose stop recorded the hash of its final report, the base
   branch's decision records, the bot's pass, and the issue, labels the pull request and the issue `aidrian-substitute`,

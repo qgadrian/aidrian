@@ -193,7 +193,7 @@ function namesPr(text, { repo, pr, url }) {
 // The ids of `ids` that `text` does not name, each as a whole word: `R2-1` is not named by `R2-10`.
 const unnamed = (text, ids) => ids.filter((id) => !new RegExp(`(?<![\\w-])${escape(id)}(?![\\w-])`, 'u').test(text));
 
-// The follow-up issue, read through the forge and checked: { ref, url, labels, text }, `text` its title and body. It is in the pull request's own repository,
+// The follow-up issue, read through the forge and checked: { ref, url, labels, title, body }. It is in the pull request's own repository,
 // where the findings trace back to the pull request, names the pull request and every open finding by its id (`ids`),
 // and was filed at or after the review stopped (`since`, the outcome's time, to the second, as GitHub gives a time), so
 // it is not an older issue that predates what the review left open. Each failure throws.
@@ -232,7 +232,7 @@ export function followUp(forge, opts, { repo, url, since, ids }) {
   if (filed < Math.floor(stopped / 1000) * 1000) {
     throw new Error(`issue ${ref} was filed before the review stopped at ${since}: file a new follow-up issue for what this review left open`);
   }
-  return { ref, url: found.url, labels: Array.isArray(found.labels) ? found.labels : [], text };
+  return { ref, url: found.url, labels: Array.isArray(found.labels) ? found.labels : [], title: found.title, body: found.body };
 }
 
 // The ids of the open findings, when the session may ship `current` of `pr` on the Human's word: the review record is

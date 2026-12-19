@@ -857,6 +857,7 @@ security finding that [the security floor](config.md#the-security-floor) does no
 is on, the review bot passed exactly that head, the Human owes no sign-off on it, recomputed from the changed files and
 both branches' `review.flows`, the issue is an open issue of the pull request's repository, not a pull request, filed
 at or after the review stopped, labelled `aidrian-substitute`, and names the pull request and every open finding's id,
+in [the fixed text](config.md#the-security-floor) when it files a security finding and the repository does not read as private,
 and the comment the entry names is on the pull request by the gh user, read by its id when the review trail's first
 page of comments does not hold it, and still exactly as the writer posted it. No
 acceptance on record may hold the merge either, read against the body the review trail gives at the head: a low finding
@@ -864,8 +865,8 @@ a residual line accepted passes only while the body still names it. Otherwise th
 holds an entry for the head and this machine's `autonomy.full` is not off, or holds none at a cap whose findings qualify
 and the switch is on in this machine's local file, so with the switch off it makes no call it did not make before; with
 the switch unset it reads git first, as for the waiver. Its reads, the view, git's
-project folder, the review trail (the waiver's when it read one), the issue, and the comment when the trail does not
-hold it, share the waiver's deadline above, and its one start check: a judge's verdict tried after a stand-in that no
+project folder, the review trail (the waiver's when it read one), the issue, the repository's visibility when the issue
+files a security finding, and the comment when the trail does not hold it, share the waiver's deadline above, and its one start check: a judge's verdict tried after a stand-in that no
 longer stands keeps the start the stand-in passed, and takes its view and review trail without reading them again.
 A project run's session writes a `substituted` row to the run's ledger once every other check of the merge passed, as a
 waived merge takes its budget; a row it cannot write refuses the merge. With no entry, or one whose issue or comment no
@@ -883,7 +884,7 @@ the review step holds any finding for the Human, or the body accepted one marked
 unless residuals, and for a security finding the entry of [the security floor](config.md#the-security-floor), recorded
 for the head at or after its outcome cover every one and stand, read again with the same reads and deadline as the round cap's stand-in, each git read included,
 plus every other acceptance, the brief, the base's decision records when the base moved, the dispatch log, and a security
-finding's citation and flows. A missing
+finding's citation, flows, and the text of its issue against the repository's visibility. A missing
 or stale entry refuses. A project run's merge on them writes its `substituted` row under the ledger's lock, at most 3
 of each kind for the run, in one write with the round cap's row when both stand; a row it cannot write refuses the merge. A session
 a Human attends merges a `received` head on the gate's word, as before.

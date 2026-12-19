@@ -11,12 +11,12 @@ import { reviewProblem } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { securedKey, stepAcceptedHeld } from '../plugins/aidrian/lib/review/findings.mjs';
 import { residualHash, residualsAt, RESIDUALS, SECURITY, verdictOf } from '../plugins/aidrian/lib/review/residual-filed.mjs';
 import { fileableAtCap } from '../plugins/aidrian/lib/review/round-cap-filed.mjs';
-import { headProblem, securityFlowProblem, shownProblem } from '../plugins/aidrian/lib/review/security-filed.mjs';
+import { fixedIssue, headProblem, issueProblem, securityFlowProblem } from '../plugins/aidrian/lib/review/security-filed.mjs';
 import { emptyState } from '../plugins/aidrian/lib/review/state.mjs';
 import { HEAD } from './merge-trust-fixture.mjs';
 import { gitReads, received, tableAccepted } from './residual-filed-fixture.mjs';
 import { capped, finding } from './round-cap-filed-fixture.mjs';
-import { bodyMarked, CITATION, lateLow } from './security-filed-fixture.mjs';
+import { bodyMarked, CITATION, fixedText, lateLow } from './security-filed-fixture.mjs';
 
 const stateOf = (...edits) => {
   const state = emptyState(7, 'acme/notes');
@@ -93,15 +93,18 @@ test('a citation checks only where the quote stands on that line of a regular fi
   assert.equal(check({}), null);
   assert.equal(check({ quote: 'if (admin) return deny(user);' }), null, 'the whole line');
   for (const [name, citation, pattern] of [
-    ['another line', { line: 1 }, /"src\/a\.js" does not hold its quote on line 1/u],
-    ['a line past the end', { line: 40 }, /does not hold its quote on line 40/u],
-    ['text the file does not hold', { quote: 'return allow(user);' }, /does not hold its quote/u],
-    ['a file that is not there', { file: 'src/b.js' }, /"src\/b\.js" is no regular file at this head/u],
+    ['another line', { line: 1 }, /its file does not hold the quote on the line it names/u],
+    ['a line past the end', { line: 40 }, /does not hold the quote on the line it names/u],
+    ['text the file does not hold', { quote: 'return allow(user);' }, /does not hold the quote/u],
+    ['a file that is not there', { file: 'src/b.js' }, /its file is no regular file at this head/u],
     ['a path out of the project', { file: '../src/a.js' }, /is no regular file/u],
     ['a link', { file: 'link.js' }, /is no regular file/u],
-    ['a binary file', { file: 'blob.bin', line: 1, quote: 'deny(user)' }, /does not hold its quote/u],
+    ['a binary file', { file: 'blob.bin', line: 1, quote: 'deny(user)' }, /does not hold the quote/u],
     ['a quote too short to point anywhere', { quote: 'if' }, /fewer than 8 characters/u],
-  ]) assert.match(check(citation) ?? '', pattern, name);
+  ]) {
+    assert.match(check(citation) ?? '', pattern, name);
+    assert.doesNotMatch(check(citation), /\.js|\.bin|line \d/u, `${name}: a run may post this where it parks, so it shows no place`);
+  }
   assert.match(check(null, 'link.js'), /the file of finding R2-1 is no regular file at this head/u);
   assert.match(check(null, 'gone.js'), /the file of finding R2-1 is no regular file/u);
   assert.throws(() => headProblem({ reads: { tree: () => { throw new Error('git cannot read'); } }, head: HEAD, prefix: '', findings: [] }), /git cannot read/u);
@@ -124,13 +127,30 @@ test('never in a file a security flow selects, by either branch`s config, whoeve
   assert.equal(check(configOf(named), none, { ...moved, files: [{ path: 'app/src/auth/login.js', changeType: 'MODIFIED' }] }), null);
 });
 
-test('on a repository that does not read as private, the issue shows no title, description, or file of a finding', () => {
-  const findings = [{ id: 'R2-1', title: 'Token in the log', body: 'The token is logged.', file: 'src/a.js' }];
-  const check = (text, { reading = { visibility: 'PUBLIC', inside: true }, publicSecurity = 'counts' } = {}) => shownProblem({ issue: { ref: 'acme/notes#9', text }, findings, reading, publicSecurity });
-  assert.equal(check('From #7: R2-1.'), null);
-  for (const text of ['R2-1: token in the LOG', 'R2-1: The token is logged.', 'R2-1 in src/a.js']) assert.match(check(text), /issue acme\/notes#9 shows the title, description, or file of finding R2-1/u, text);
-  assert.equal(check('R2-1 in src/a.js', { publicSecurity: 'full' }), null, 'full shows the place');
-  assert.match(check('Token in the log', { publicSecurity: 'full' }), /shows/u, 'and nothing more');
-  assert.match(check('Token in the log', { reading: { visibility: null, inside: true } }), /shows/u, 'a visibility that could not be read');
-  assert.equal(check('Token in the log, src/a.js', { reading: { visibility: 'PRIVATE', inside: true } }), null);
+test('unless the repository reads as PRIVATE, the issue holds exactly the text code builds: the pull request, the ids, and fixed words', () => {
+  const asked = [];
+  const fixed = (answer, ids = ['R2-2', 'R2-1']) => fixedIssue({ forge: { visibility: (...args) => {
+    asked.push(args);
+    return answer();
+  } }, repo: 'acme/notes', host: 'github.com', pr: 7, ids });
+  const unread = () => {
+    throw new Error('no time left');
+  };
+  assert.equal(fixed(() => 'PRIVATE'), null);
+  assert.deepEqual(asked, [['acme/notes', { host: 'github.com' }]], 'read on the pull request`s host');
+  const text = fixedText(['R2-1', 'R2-2']);
+  for (const [answer, read] of [[() => 'PUBLIC', true], [() => 'INTERNAL', true], [() => null, false], [unread, false]]) assert.deepEqual(fixed(answer), { ...text, read });
+  const check = (issue, answer = () => 'PUBLIC') => issueProblem({ ref: 'acme/notes#9', ...text, ...issue }, fixed(answer));
+  assert.equal(check({}), null);
+  assert.equal(check({ title: ` ${text.title}`, body: `\r\n${text.body}\r\n` }), null, 'line endings and outer whitespace aside');
+  for (const [name, issue] of [
+    ['an excerpt', { body: `${text.body} The token is` }],
+    ['a paraphrase', { body: `${text.body}\nAnyone can read another tenant by guessing an id.` }],
+    ['a telling title', { title: 'Log leak of #7' }],
+    ['another finding', { body: text.body.replace('R2-2', 'R2-3') }],
+  ]) {
+    assert.match(check(issue), /^issue acme\/notes#9 files a security finding on a repository that is not private, .*file one new open issue, with exactly the title "Follow-up of the review of #7" and the body "The review of #7 left these findings unfixed: R2-1, R2-2\./u, name);
+    assert.match(check(issue, unread), /whether the repository is private could not be read/u, name);
+    assert.equal(check(issue, () => 'PRIVATE'), null, name);
+  }
 });

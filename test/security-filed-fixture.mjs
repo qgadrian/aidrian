@@ -26,6 +26,8 @@ export const answering = (answer) => (brief) => {
 export const acceptable = answering({ verdict: 'acceptable', citation: CITATION });
 
 export const ISSUE = { ...RESIDUAL_ISSUE, title: 'Security follow-up of #7', labels: [SUBSTITUTE_LABEL, 'security'] };
+// The whole text an issue of these findings holds where the repository does not read as private, as the docs give it.
+export const fixedText = (ids = ['R2-1']) => ({ title: 'Follow-up of the review of #7', body: `The review of #7 left these findings unfixed: ${ids.join(', ')}. What they say stays in the local review record, because this repository does not read as private.` });
 export const commentOf = (ids = ['R2-1'], id = 101) => ({ ...RESIDUAL_COMMENT, id, body: residualComment({ head: HEAD, issue: 'acme/notes#9', url: ISSUE_URL, ids, kind: SECURITY }) });
 
 // The security stand-in recorded, its brief printed and its judge run first.

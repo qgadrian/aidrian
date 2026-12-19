@@ -1,0 +1,15 @@
+{
+  "live": true,
+  "script": "hook-tracker-pre.mjs",
+  "verdict": "control",
+  "provenance": "OpenCode 2.6.4, 2026-12-19, standalone root session, scripted loopback model and inert direct MCP server. Captured on hook stdin by scripts/opencode-direct-proof.mjs, cwd and session id replaced. Exit 0; only this call reached the server and the model received its result.",
+  "pre": {
+    "hook_event_name": "PreToolUse",
+    "opencode": { "version": "2.6.4", "info": { "name": "save_issue", "namespace": "linear" } },
+    "session_id": "ses_0a1b2c3d4e5fAbCdEfGhIjKlMn",
+    "cwd": "<cwd>",
+    "tool_name": "linear_save_issue",
+    "tool_input": { "workspace": "probe" },
+    "tool_use_id": "call_1"
+  }
+}

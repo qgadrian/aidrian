@@ -245,7 +245,7 @@ fixture's `live` flag, its provenance line, and the pull request's review.
 | `hook-agent-gates.mjs` | no | - | A guard: no route blocks a call until a live tool payload and its agent identity are recorded |
 | `hook-enter-worktree.mjs` | no | - | Claude Code's `EnterWorktree` tool, which OpenCode does not have |
 | `hook-bash.mjs` | no | - | The [live probe](#live-bash-probe) covers one root shell rule. The [limits](#limits) still prevent routing it. |
-| `hook-write.mjs` | no | - | The [live probe](#live-file-tool-probe) covers a terms refusal and control on direct root `write` calls. Before routing, the bridge must keep root records until children stop and refuse calls whose tool names it cannot resolve ([Limits](#limits)). |
+| `hook-write.mjs` | no | - | The [live probe](#live-file-tool-probe) covers terms refusals and controls on direct root `write`, `edit` and `patch` calls. Child sessions and Code Mode remain unverified ([Limits](#limits)). |
 | `hook-mcp-github.mjs` | no | - | The GitHub MCP rules block a call, which waits on a recorded live refusal |
 | `hook-tracker-pre.mjs` | no | - | The tracker guard blocks a call, which waits on a recorded live refusal |
 | `hook-ask.mjs` | no | - | It runs before a question, and no route runs before a tool call |
@@ -289,7 +289,9 @@ The observer wraps native inputs for the shared path readers. No guard runs in t
 
 With `--write-guard`, the probe instead runs the shared write hook through the test bridge. On OpenCode 2.6.4
 the terms rule refused `organisation` and the model received the refusal. The refused file stayed absent.
-The control wrote `organization`. This covers direct root `write` calls only.
+The control wrote `organization`. A refused edit preserved the original text. A rejected term in the
+second file of a two-file patch prevented both files from being created. The permitted edit and patch
+applied successfully. These checks cover direct root calls only.
 
 ### Attribution
 

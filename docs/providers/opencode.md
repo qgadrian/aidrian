@@ -928,7 +928,7 @@ in the installed plugin.
 
 | Area | Available in the installed plugin | Verified separately or still missing |
 |---|---|---|
-| Startup and skills | Session start guidance and nine skills: `knowledge`, `adr-writer`, `lesson`, `harness-health`, `session-handoff`, `session-continue`, `worktree-new`, `worktree-cleanup`, `skill-writer` | A scripted model ran the health report and planned worktree creation and cleanup. Automatic continuation remains unavailable. |
+| Startup and skills | Session start guidance and eight skills: `knowledge`, `adr-writer`, `lesson`, `harness-health`, `session-handoff`, `session-continue`, `worktree-new`, `worktree-cleanup` | A scripted model ran the health report and planned worktree creation and cleanup. Automatic continuation remains unavailable. |
 | Guards | No tool guards | Tests verified refusals and allowed calls for [Bash and GitHub](#child-guard-probes), [file changes](#live-file-tool-probe), agent gates and direct tracker calls. |
 | Agents | Dispatch records for native agents | The build generates aidrian agents. The plugin does not install them or apply project model defaults. |
 | Prompt, compaction and stop | Root Stop checks can request another model turn, including a reminder at the configured token ceiling. | Prompt and compaction hooks remain disabled. |
@@ -980,9 +980,10 @@ run before plugins loaded. After startup, its shell event still lacked a session
 - If OpenCode's event stream fails or is absent, `SessionEnd` stops running for that setup, with no notice.
 - The start lines go into `system` with the values a project and its machine hold: those of `config.json` and the names
   of `.aidrian.local.json` over them, doc paths, and the main checkout's branch name.
-- `node scripts/opencode-skill-writer-proof.mjs` checks delivery of the full `skill-writer` instructions and
-  the required `knowledge` skill to a scripted model. It performs no audit or edits.
-- Through `skill.transform`, the plugin offers `knowledge`, `adr-writer`, `lesson`, `harness-health`, `session-handoff`, `session-continue`, `worktree-new`, `worktree-cleanup`, and `skill-writer` from
+- A scripted model loaded `skill-writer` and `knowledge` on OpenCode 2.6.4 in a trial. The plugin leaves
+  `skill-writer` out of the installed catalog: its case runner uses Claude and publishing calls `pr-write`,
+  which is unavailable here.
+- Through `skill.transform`, the plugin offers `knowledge`, `adr-writer`, `lesson`, `harness-health`, `session-handoff`, `session-continue`, `worktree-new`, and `worktree-cleanup` from
   the shared skill files. Existing IDs win. Skills with extra frontmatter such as manual invocation rules stay out.
   On OpenCode 2.6.4, `node scripts/opencode-proof.mjs --knowledge` uses the isolated [live Bash probe](#live-bash-probe)
   setup to check the first six descriptions and bodies and read the code style, ADR template, brief template and reread checklist.

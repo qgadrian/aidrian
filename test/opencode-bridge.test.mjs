@@ -1267,7 +1267,7 @@ test('a deferred skill transform survives a rejected entry and preserves a proje
     if (id === 'adr-writer') throw new Error('unavailable');
     added.push(id);
   } });
-  assert.deepEqual(added, ['knowledge', 'harness-health', 'session-handoff', 'session-continue', 'worktree-new', 'worktree-cleanup', 'skill-writer']);
+  assert.deepEqual(added, ['knowledge', 'harness-health', 'session-handoff', 'session-continue', 'worktree-new', 'worktree-cleanup']);
 });
 
 test('the server offers knowledge with its own references, preserves existing skills and tolerates registration failures', async () => {
@@ -1276,10 +1276,7 @@ test('the server offers knowledge with its own references, preserves existing sk
   const editor = { get: (name) => skills.get(name), add: (skill) => skills.set(skill.id, skill) };
   context.skill = { transform: (apply) => apply(editor) };
   await server.setup(context);
-  assert.deepEqual([...skills.keys()], ['knowledge', 'adr-writer', 'lesson', 'harness-health', 'session-handoff', 'session-continue', 'worktree-new', 'worktree-cleanup', 'skill-writer']);
-  for (const reference of ['checklist.md', 'running-cases.md']) {
-    assert.ok(existsSync(path.join(path.dirname(skills.get('skill-writer').path), 'references', reference)));
-  }
+  assert.deepEqual([...skills.keys()], ['knowledge', 'adr-writer', 'lesson', 'harness-health', 'session-handoff', 'session-continue', 'worktree-new', 'worktree-cleanup']);
   assert.equal(skills.has('worktree-integrate'), false);
   const manual = manualSkills();
   for (const [id, entry] of skills) {

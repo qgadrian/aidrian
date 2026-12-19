@@ -1,6 +1,7 @@
 // `aidrian project`: the record of a project run and the order of its issues (lib/project-run.mjs).
 //
-//   aidrian project init RUN --file PATH   # validate the driver's snapshot input and start run RUN; the attended main session only,
+//   aidrian project init RUN --file PATH   # validate the driver's snapshot input and start run RUN; the main session only, attended,
+//                                          # or a background continuation full autonomy lets start one,
 //                                          # keeping each issue's text the tracker's answers to this session recorded
 //                    [--check]             # only check the input and print its order and blockers, writing no run
 //   aidrian project next RUN [--json]      # the next issue or issues to start, `wait N running` (a session that runs on
@@ -57,6 +58,7 @@ import { belowTopProblem } from './project-start.mjs';
 import { haltOf, initRun, nextLines, pinnedRepository, planRun, readRun, runPlace, writeSummary } from './project-run.mjs';
 import { resumeWords, runStore } from './project-run-guard.mjs';
 import { stopAction } from './project-stops.mjs';
+import { unattendedStartProblem } from './project-unattended-start.mjs';
 import { endRun, recordHandoff, releaseMark, recordResult, resumeRun, RETRY_EXIT, runParallel, startIssue, WAIT_CEILING, WAIT_DEFAULT, waitRun } from './project-run-gate.mjs';
 import { usageLines } from './usage.mjs';
 
@@ -71,7 +73,7 @@ const POSITIONALS = { init: ['one run id'], next: ['one run id'], summary: ['one
 export const commands = {
   project: {
     usage: USAGE,
-    about: 'keep the record of a project run that works through a tracker project: init validates the snapshot input the driver session wrote from the tracker and starts run RUN, from the attended main session only; next prints the issue or issues to start, by blockers, then priority, then key, or done; summary writes the run\'s summary.md from its ledger; ' +
+    about: 'keep the record of a project run that works through a tracker project: init validates the snapshot input the driver session wrote from the tracker and starts run RUN, from the attended main session only, or a background continuation full autonomy lets start one; next prints the issue or issues to start, by blockers, then priority, then key, or done; summary writes the run\'s summary.md from its ledger; ' +
       'start, for the run\'s driver, starts the issue\'s own session in the background in a fresh clone of its own, under the caps; wait waits for an issue\'s session to end or record its result; result records it, from that session only, and refuses while the clone holds uncommitted work unless --uncommitted hands it over so; handoff records the brief the driver\'s background continuation takes the run on with; ' +
       'resume, from an attended session only, lifts the run\'s halt, such as a failed start proof\'s or a usage limit\'s, or takes custody of a run whose driver\'s sessions ended, and with --custody takes custody only, which under projectRun.fullAuto the host\'s continuation of the driver takes with no person; end, for the run\'s driver at the end of its loop, records the run\'s end, which releases the driver\'s hold; ' +
       'release-mark, for any session, releases the tracker hold of its own driver mark for the run when the run\'s folder does not exist, as behind a link to a volume that is not mounted, by the state folder that mark names, and ends nothing; ' +
@@ -163,7 +165,9 @@ function projectAction(args, { cwd = process.cwd(), env = process.env, home, for
     const landed = ({ pr, branch, repository, since }) => landedPull({ forge: forge ?? forgeFor(project.root), repository, pr, branch, since });
     // Each merge the run leaves to the Human that init can see already, named before any issue starts (lib/project-human-merges.mjs).
     const humanMerges = ({ resumed, startable, texts }) => humanMergeLines({ forge: forge ?? forgeFor(project.root), repository: pinnedRepository(project), prefix: () => knownPrefix(project.root), pluginRepository: isPluginRepository(project), resumed, startable, texts });
-    return initRun({ project, config, run, file: path.resolve(cwd, values.file), session: sessionIdentity(env).session, env, home, pullHead, landed, humanMerges });
+    // Whether full autonomy lets a background continuation, which no Human attends, start the run (lib/project-unattended-start.mjs).
+    const autonomy = () => unattendedStartProblem({ project, forge: forge ?? forgeFor(project.root) });
+    return initRun({ project, config, run, file: path.resolve(cwd, values.file), session: sessionIdentity(env).session, env, home, pullHead, landed, humanMerges, autonomy });
   }
   if (action === 'decision') {
     // A write goes only to the project --project names itself: a folder that is gone, or no project's root, such as a

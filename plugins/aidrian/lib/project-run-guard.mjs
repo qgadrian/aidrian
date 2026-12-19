@@ -17,6 +17,7 @@ import { parseArgs } from 'node:util';
 import { projectRuleReason } from './agent-gates.mjs';
 import { attemptOf, systemReal } from './attempt-clone.mjs';
 import { bashCall, opaqueTexts } from './config-guard.mjs';
+import { machineSwitch } from './config-local.mjs';
 import { loadConfig } from './config.mjs';
 import { DROP_FILE } from './drop-file.mjs';
 import { BACKGROUND_HOPS, baseBranchConfig } from './handoff-continue.mjs';
@@ -26,7 +27,7 @@ import { isWithin, resolvedPath } from './fs.mjs';
 import { indexFilesIn } from './index-edits.mjs';
 import { detectHost, opaqueShellCommand } from './hosts/index.mjs';
 import { findProject } from './project.mjs';
-import { activeRuns, attemptBranches, attendedProblem, ISSUE_KEY, issueBranch, readRun, RUN_ID, runPlace } from './project-run.mjs';
+import { activeRuns, attemptBranches, attendedProblem, ISSUE_KEY, issueBranch, readRun, RUN_ID, runPlace, starterOf } from './project-run.mjs';
 import { aidrianArgs, walkCommands } from './shell-lex.mjs';
 import { driverAfter, droveRun, endedIn, runDriver } from './run-driver.mjs';
 import { marksNaming, readUnattendedMark } from './unattended-mark.mjs';
@@ -186,6 +187,19 @@ const localFullAuto = (project) => {
   const base = baseBranchConfig(project, 'projectRun.fullAuto');
   return !base.why && base.config.projectRun?.fullAuto === true;
 };
+
+// Why this checkout does not let a background continuation start a project run, or null: the base branch's config.json, as
+// its git holds it, allows full autonomy (`autonomy.full.allow`) and sets `session.handoff.mode` to "auto", and this
+// machine's `autonomy.full` is on, or unset under that config's `solo`. As with localFullAuto, it only lets the call
+// reach the command, which asks this first and then the forge (project-unattended-start.mjs), so it is never the last word.
+export function localStartProblem(project) {
+  const base = baseBranchConfig(project, 'autonomy.full.allow');
+  if (base.why) return base.why;
+  if (base.config.autonomy?.full?.allow !== true) return 'the base branch\'s config.json does not set autonomy.full.allow to true';
+  if (base.config.session?.handoff?.mode !== 'auto') return 'the base branch\'s config.json does not set session.handoff.mode to "auto"';
+  if (machineSwitch(project.localFullAutonomy, base.config.solo === true, project) !== 'on') return `this machine has not opted in (autonomy.full in ${project.paths.local})`;
+  return null;
+}
 
 // The real path of the attempt folder a confined session works in, for the session whose unattended mark `mark` names
 // the run and issue: the folder of the drop the issue's latest start row names, started or written ahead, in a state folder of `project`
@@ -465,7 +479,7 @@ export function projectCalls(input) {
 // `next`. A subcommand word built from a variable is refused to every session; another hidden form (projectCalls) to a
 // subagent and to a session `unattended()` says no Human attends.
 // Every session's call is then authorized against the run's ledger by `input.session_id`, the host's own session id,
-// which no variable of the command moves: `init`, `resume`, and `decision` by attendedProblem with the hook's payload; `start`, `wait`, and
+// which no variable of the command moves: `init` by starterOf, and `resume` and `decision` by attendedProblem, with the hook's payload; `start`, `wait`, and
 // `handoff` only for the driver, or a continuation custody may move to; `result` only for a session of the issue's
 // chain; `stop-action` only for that session's newest one (stopActorProblem). A call whose run, issue, or project folder
 // is built from a variable is refused to all but `next` and
@@ -511,12 +525,12 @@ const driverOnly = ({ sub, found, store, session }) => {
 const RULES = Object.freeze({
   next: readOnly,
   summary: readOnly,
-  // Before the run exists: attendedProblem, with the hook's own payload.
+  // Before the run exists: starterOf, with the hook's own payload and the local half of full autonomy.
   init: ({ input, session, project, config, state, home }) => {
-    const problem = attendedProblem({ input, session, project, config, state, ...(home ? { home } : {}) });
+    const { problem } = starterOf({ input, session, project, config, state, autonomy: () => localStartProblem(project), ...(home ? { home } : {}) });
     return problem && `\`aidrian project init\` makes this session a project run's driver, and ${problem}`;
   },
-  // Lifts a halt: only an attended main session, by attendedProblem with the hook's own payload, as init. The exact words
+  // Lifts a halt: only an attended main session, by attendedProblem with the hook's own payload. The exact words
   // `aidrian project resume RUN --custody`, as resumeWords reads them, skip that check only for the session the host
   // continued the driver as, where the local base ref sets projectRun.fullAuto (custodyWaiverProblem); the command reads
   // the forge's half, and that form never lifts a halt.
@@ -544,7 +558,7 @@ const RULES = Object.freeze({
   // Reads every check a start would make, and starts nothing.
   preflight: readOnly,
   // Prints a decision the Human recorded and, with --record or --forget, writes this machine's recorded-decision store:
-  // only an attended main session, by attendedProblem with the hook's own payload, as init, and never one that drove a
+  // only an attended main session, by attendedProblem with the hook's own payload, as resume, and never one that drove a
   // project run (droveRun), which may run on with no Human, as the sign-off store's writer is held. Every form alike.
   decision: ({ input, session, project, config, state, home }) => {
     const problem = attendedProblem({ input, session, project, config, state, ...(home ? { home } : {}) });

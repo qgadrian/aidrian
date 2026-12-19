@@ -1445,10 +1445,15 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   and no plan beside its clone, as Codex's, is not held so. And a session an unattended mark holds never runs a call
   that asks the host to run it outside its sandbox (`sandbox_escape`, Claude Code's `dangerouslyDisableSandbox`).
 - `aidrian project decision`, which prints a [decision the Human recorded](config.md#recorded-decisions) and, with
-  `--record` or `--forget`, writes the recorded-decision store, is held as `init` and `resume` are (`attendedProblem`, by
+  `--record` or `--forget`, writes the recorded-decision store, is held as `resume` is (`attendedProblem`, by
   `lib/project-run-guard.mjs`), in every form: a subagent, a session the background handoff route started, an issue
   session of a project run, and a session that drove one never run it, and the command checks the same.
-- `aidrian project resume` is held as `init` is, and refused to a session that drove the run or is the continuation
+- `aidrian project init` runs only in an attended main session (`starterOf`, by `lib/project-run-guard.mjs`), or in one the
+  background handoff route started while the local base ref and this machine's switch turn
+  [full autonomy](config.md#the-continuation-start-floor) on and that ref sets `session.handoff.mode` to `"auto"`
+  (`localStartProblem`). The hook reads no forge, so the command then asks the forge's copy of both too, and is the last word.
+  A subagent, an issue's session, a pending mark, and a store that cannot be read are refused either way.
+- `aidrian project resume` is held to an attended main session (`attendedProblem`), and refused to a session that drove the run or is the continuation
   custody would move to (`resumerProblem`). The exact words `aidrian project resume <run> --custody`, read with the
   command's own option parser, skip the attended check only for the session the host continued the driver as
   (`hostContinued`), where the local base ref sets [`projectRun.fullAuto`](config.md#full-auto), on a run that has not
@@ -2613,6 +2618,13 @@ not have to ask. A gap the work finds in its own scope is a defect to fix there,
 only a real choice the work opens, such as a product behavior or a cost the scope did not plan. The question tool's hook
 refuses the same question asked there, as the rule `ask-scope`, when an option's own label recommends yes, such as
 "Yes (Recommended)"; a description is not read.
+
+In a session the background handoff route started and no Human typed into since, this reason and the
+[merge hand-back check](#merge-hand-back-check)'s add one sentence: nobody may read the report, so each item that stays
+also goes in the [lesson inbox](lessons.md), where the maintainer's triage finds it. A final message there whose items are
+all rated, which passes elsewhere, is sent back once for that alone, as this check's one send-back of the turn. There the
+merge hand-back check sends each refusal back once, even when the report already hands it over.
+A project run's issue session is left out: its result reaches the run's driver, which reports it.
 
 The announce, review-loop, and merge hand-back checks run first; a stop any of them sends back is checked here at the
 stop that ends its continuation, unless this check sent the turn back already.

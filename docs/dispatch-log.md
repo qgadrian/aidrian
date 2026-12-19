@@ -180,6 +180,7 @@ it that names the judge's agent id shows an agent that worked before the brief, 
 | `rule` | The rule that matched, as `resolve` prints it, such as `mode` or `escalate-doc`. |
 | `domain`, `class` | As the command was asked. Either is `null` when the argument is no name, so free text stays out. |
 | `key` | A hash of the question: its domain, class, answers, and docs, in that session, or on that day with no session id. |
+| `past_pause` | `true` on a `decision_made` row that [full autonomy](config.md#the-decisions-pause) let past its domain's pause, and absent on every other. |
 
 The row holds no reason, doc path, or doc text.
 The log has no way to take a row back, so a repeated `resolve` writes a second row, with the same `key`, and the report counts one decision per `key`.
@@ -488,7 +489,7 @@ Each signal names its sample and is judged by config.json [`telemetry.health`](c
   Fix: `deny-rule`.
 - **Decisions**, over the decisions the Human reviewed in the window, with a `decision_confirmed` or `decision_overridden` row:
   a problem when `decisionOverridePercent` of them or more were overridden, over at least `decisionMinSample`, which stands in for `minSample` here.
-  The line also counts the decisions made alone and escalated. Fix: `decision-authority`.
+  The line also counts the decisions made alone, with those made past a domain's pause under full autonomy, and escalated. Fix: `decision-authority`.
 - **Session cost**, over each half of the window's sessions, in the order they ended, each [at today's list prices](#prices-at-report-time),
   so a price change between the halves is no rise: a problem when the newer half costs over `costRisePercent` more a
   session than the older half. Only the sessions priced at today's tables compare: one that keeps the price it logged

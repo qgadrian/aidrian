@@ -255,7 +255,8 @@ function shippable({ state, local, current, pr }) {
 }
 
 // The pull request now, and its review record as the review step reads it: { view, current, state, local, comments,
-// committed, onPr }. Each failure throws.
+// unread, committed, onPr }, `unread` why its comments could not be read, the record then this machine's alone, or null.
+// Each other failure throws.
 export async function readCurrent(project, config, { forge, repo, pr }) {
   const { holdToBase } = await import('./in-force.mjs');
   const { readReading } = await import('./dispatch.mjs');
@@ -269,17 +270,20 @@ export async function readCurrent(project, config, { forge, repo, pr }) {
   const { committed } = holdToBase(project, config, { repo, base: view.baseRefName });
   const onPr = committed.review.record !== 'local';
   let comments = [];
+  let unread = null;
   if (onPr) {
     try {
       comments = forge.conversationComments(repo, pr);
-    } catch {}
+    } catch (error) {
+      unread = String(error?.message ?? error).split('\n')[0];
+    }
   }
   const local = readLocalState(project, pr, repo);
   const record = readRecord(project, pr, comments, repo, () => readReading(forge, repo, pr));
   if (record.held !== undefined) throw new Error(heldMessage(pr, record.held, record.why, record.finding));
   const { state } = record;
   state.pending = mergePending(local?.pending, state.pending);
-  return { view, current, state, local, comments, committed, onPr };
+  return { view, current, state, local, comments, unread, committed, onPr };
 }
 
 // The CLI body. It reads and writes the record where the review step does: this machine's state folder and, unless the

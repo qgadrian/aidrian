@@ -44,8 +44,8 @@ import { baseBranchTip, commandConfig, committedAuthority, committedDecisions, D
 import { appendEvent, stamp } from './dispatch-log.mjs';
 import { isObject } from './fs.mjs';
 import { forgeFor } from './forges/index.mjs';
-import { ageDays, blockOf, classDomain, consequenceLines, supersededAdr, DECISION_STATUSES, isClassName, judgeResiduals, loadVocab, pairResiduals, parseDecisions, recordAt, residualItems, resolveAuthority, setDecisionStatus, unattendedAnswer, undoDecision, wordingProblems } from './decisions.mjs';
-import { checkoutRoots, runGit } from './git.mjs';
+import { ADR_FOLDER, ageDays, blockOf, classDomain, consequenceLines, supersededAdr, DECISION_STATUSES, isClassName, judgeResiduals, loadVocab, pairResiduals, parseDecisions, recordAt, residualItems, resolveAuthority, setDecisionStatus, unattendedAnswer, undoDecision, wordingProblems } from './decisions.mjs';
+import { checkoutRoots, filesHolding, runGit } from './git.mjs';
 import { sessionIdentity } from './hosts/index.mjs';
 import { indexedPaths, loadKnowledge } from './knowledge.mjs';
 import { committedConfigFile, findProject, noProjectMessage, projectAt } from './project.mjs';
@@ -236,11 +236,7 @@ function gitReader(project, classes) {
     const shown = git('show', `${rev}:./${file}`);
     return shown.status === 0 ? shown.stdout : null;
   };
-  const markerFiles = (rev) => {
-    const listed = git('grep', '-l', '-z', '-F', 'aidrian:decision', ...(rev ? [rev] : []), '--', '*.md');
-    if (listed.status !== 0 && listed.status !== 1) return null;
-    return listed.stdout.split('\0').filter(Boolean).map((entry) => (rev ? entry.slice(rev.length + 1) : entry));
-  };
+  const markerFiles = (rev) => filesHolding('aidrian:decision', '*.md', project.root, rev, GIT_READ);
   const markersAt = (rev) => {
     const files = markerFiles(rev);
     if (files === null) return null;
@@ -436,7 +432,7 @@ function residuals(args) {
   // A marker whose class no list holds is still a decision on record, as `list` and the domain pause count it.
   const scanned = project ? scanDecisions(project) : null;
   const decisions = scanned ? [...scanned.decisions, ...scanned.unlisted] : [];
-  const adrDir = values.adr === undefined ? path.join(root, 'docs/adr') : path.resolve(values.adr);
+  const adrDir = values.adr === undefined ? path.join(root, ADR_FOLDER) : path.resolve(values.adr);
   const { folder, adrs, skipped, problems: adrProblems } = adrConsequences(adrDir, values.adr, root);
   if (folder === null && values.adr !== undefined) return fail(`no ADR folder at ${adrDir}`);
   // A broken index, a doc or an ADR that does not read, or a scan git could not finish leaves part of the record unknown:

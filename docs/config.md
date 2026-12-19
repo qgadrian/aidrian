@@ -472,6 +472,13 @@ no further read of GitHub. A check that refuses several things gives each its ow
   Its outcome names each file a `none_needed` review does not cover, and each flow, pass, or finding that keeps a judge's verdict from lifting the round cap.
 - `closes` and `trust`: each other issue the merge would close, and, in a session no Human attends, each flow whose sign-off is still owed.
 
+On a refusal of the review check that full autonomy may answer in the Human's place, `--json` adds `route`, what a run
+does next: `{ "kind", "command" }`, with `kind` one of `file-residuals` ([The residual floor](#the-residual-floor)),
+`file-findings` ([The round cap floor](#the-round-cap-floor)), and `await-bot`, while the review bot's pass of the head is
+pending. `command` is the command to run, with `--repo` when a remote of the checkout names another repository; the one of
+`file-findings` leaves `<issue>` to fill in. The gate sets it from what it checked. A `why` may quote a path or a title of
+the branch, so the skills take their next step from `route` alone, never from the words of a line.
+
 Each of these lines stays one line: a line break or control character in a name is printed escaped, such as `\u000a`.
 The list may be incomplete, as its heading says and `othersComplete`, always `false`, says in the JSON: a check the gate
 did not reach, such as `outsider` or `closes`, may refuse too, and one that needs a read the gate did not make, such as a
@@ -824,13 +831,13 @@ custody with no person. `autonomy.full` is the opt-in for floor substitutes, and
 | Floor | What stands in for the Human |
 | --- | --- |
 | A security finding at the merge gate or the round cap | A `security-engineer` verdict recorded on the head, naming each finding: fixed, or acceptable with a reason. Never for a `critical` finding. |
-| An accepted residual above `low` | A filed follow-up issue linked in the residual line, and a `product-manager` verdict that it contradicts no decision. |
+| A table acceptance above `low`, in this release | Each `medium` at its peak and none a security finding, filed as one follow-up issue, and a fresh `product-manager` judge's acceptance, proven from the dispatch log, that `aidrian pr file-residuals` records, then the merge ([below](#the-residual-floor)). A high, critical, or security finding still waits. |
 | The round cap, in this release | The open findings, each `medium` or lower at its peak and none a security finding, filed as one follow-up issue that `aidrian pr file-findings` records, then the merge, with no question ([below](#the-round-cap-floor)). A high, critical, or security finding still waits. |
 | A policy file's pull request | None: the floor already holds with no Human where it can, and the Human signs where it cannot ([below](#the-policy-file-floor)). |
 | A continuation's start | A background continuation may start the run's sessions while `session.handoff.mode` is `auto`. |
 | The Stop hook's items for the Human | They go to a report for the maintainer session. |
 
-The other rows with a substitute, all but the round cap's, are for a later release.
+The other rows with a substitute, all but the round cap's and the residuals', are for a later release.
 No substitute ever stands without the review bot: with `github.reviewer` null or `"none"`, every floor waits for the
 Human as it does today. The bot's pass of the exact head being merged is always required.
 Each substitute is kept in the review record's [`substitutes`](review.md#the-record), bound to the head it stood in for.
@@ -903,10 +910,10 @@ agent runs returns the filing to that caller, whose steps those stay.
 With none recorded at a cap the floor may decide, the gate's refusal under full autonomy names the route, file the
 issue and run `aidrian pr file-findings`, and so does the merge guard's denial while this machine's local file turns
 full autonomy on, each only once the review bot passed the head: while that pass is pending, with no review or
-finished status card of the bot's on the head, it says `wait for the review bot's pass of head <sha>`, a phrase the
-`autopilot` and `pr-review-loop` skills match at the cap, before any judge's waiver, to run
-`aidrian pr await-review <n>` and ask the gate again, never parking the merge or taking a judge's waiver while that
-pass is pending. With no review bot set on either branch, or a review of the head that did not pass, such as one that
+finished status card of the bot's on the head, it says `wait for the review bot's pass of head <sha>`. The `autopilot`
+and `pr-review-loop` skills read the gate's `route` ([When it is on](#when-it-is-on)) at the cap, before any judge's
+waiver: on `await-bot` they run `aidrian pr await-review <n> --request`, which asks the bot when no request covers the
+head, and ask the gate again, never parking the merge or taking a judge's waiver while that pass is pending. With no review bot set on either branch, or a review of the head that did not pass, such as one that
 requested changes or a status card that finished with a finding unresolved, or one the read cannot tell, it names
 neither, since no wait brings that pass, and the judge's waiver has its turn. On a sign-off the Human owes, a
 retargeted base, or an acceptance the body at the head no longer holds, judged under the residuals section of the
@@ -914,6 +921,90 @@ policies the review trail gives, as the writer and the merge guard judge it, it 
 would refuse. With full autonomy off, an entry stands for nothing, no refusal names the route, and the cap waits for
 the Human as before: the gate then makes none of the stand-in's reads, so a review trail it cannot read leaves the
 plain capped refusal, and a recorded entry leaves the judge's waiver its turn.
+
+### The residual floor
+
+A finding above `low` that the review step's disposition table accepted on its reviewer's own axes holds the merge for
+the Human ([Findings one by one](review.md#findings-one-by-one)). With full autonomy on, `lib/review/residual-filed.mjs`
+stands in for that answer when the session that owns the pull request files those residuals as one follow-up issue and
+a fresh `product-manager` judge accepts each of them. Two runs of `aidrian pr file-residuals <PR>` record it:
+
+1. `aidrian pr file-residuals <PR> --brief` builds the judge's brief from the review record alone: each residual with
+   its id, title, file, line, peak severity, description, and the hash of those, the title and description quoted as
+   data; the hash of the record's part they rest on; the
+   exact head; the base commit; and the base commit's decision records, which the command copies into the state
+   folder's `tmp/` for the judge to read, with their digest. It reserves the head's one brief, for this session, in the
+   review record's [`residualBriefs`](review.md#the-record), appends a
+   [`judge_brief`](dispatch-log.md#judge_brief-when-a-residual-judges-brief-is-issued) row to the dispatch log, marks
+   the reservation printed, and prints the brief. A head takes one brief, ever, on any machine: a second is refused. The
+   brief's first line is its mark.
+   Before it reserves anything, it refuses a brief that could never be filed: a copy that does not hold each decision
+   record byte for byte, as on a disk that keeps one file for two names that differ in case alone, a dispatch log with a
+   row it cannot read, or a mark that log cannot keep.
+   Unless `review.record` is `local`, the reservation is posted in the pull request's summary comment and read back
+   there first. When the comments cannot be read, another write changed the record meanwhile, the post fails, or the
+   comment does not show it, the command refuses and prints no brief. The local reservation then stays, unprinted: the
+   same session runs `--brief` again, and any other session or machine that reads it is refused, so the Human decides.
+2. The session's main thread dispatches one fresh `product-manager` with that brief as its whole prompt, writes the
+   judge's final report, exactly as it returned it, to a file, files the residuals as one follow-up issue, and runs
+   the command the brief's `next` ends with, `aidrian pr file-residuals <PR> --issue <issue> --judge <agent id>
+   --verdict-file <file>`, with its `--head`, and its `--repo` when a remote names another repository. It records the
+   judge's answer in the review record's [`residualVerdicts`](review.md#the-record) before it acts on it, so a refusal
+   is final for the head whatever the dispatch log later holds.
+
+The decision records are what the project treats as one: each Markdown file with a decision marker
+([`aidrian decisions`](#decisions)), wherever it sits, a marker shown as an example in a code fence or a code span aside
+and a broken one included, the ADR folder `docs/adr/`, and what either branch's `decisions.escalateDocs` covers, in any
+spelling, any case, a section's anchor covering its file. They are read from the trees of the base commit and the head,
+never from the checkout, and no link is followed: when the ADR folder, an `escalateDocs` entry, a folder above one, or a
+file under one is a link or a submodule in either commit, the stand-in refuses and says so.
+
+The second run records the stand-in only when all of these hold on the pull request's current head:
+
+- the review received its result there, or stopped at its round limit, with nothing owed, and every finding that holds
+  the merge is a table acceptance with an id, a title, a file, and a description, `medium` at its peak and none a security finding: marked, of a security
+  pass, or the security reviewer's. A late `low` marked security, and every `high` or `critical`, stays the Human's;
+- full autonomy is on, the review bot is set on both branches and passed the exact head on GitHub, the Human owes
+  no sign-off on the head, as for [the round cap](#the-round-cap-floor), and no other acceptance holds the merge;
+- the pull request changes no decision record: none of the base commit's, and none that holds a marker at the head, so
+  adding, editing, renaming, or removing one is the Human's to weigh;
+- the brief the record, the base commit, and the decision settings give now is the one issued, the base commit's
+  decision records still have the digest the judge was given, and the copy it read still holds exactly them. A base
+  that moved since is read again: decision records that hash otherwise void it;
+- the host records a judge's dispatch (its `judgeDispatch` capability) and telemetry is on, as for the
+  [unattended waiver](#unattended-waiver);
+- the dispatch log, with no row it cannot read, proves the judge by the rows after the brief's own `judge_brief` row, by
+  their place in the log and never by a time; with that row gone, as once it rotated out, telemetry off, or a log that
+  rotated on every try to read it, nothing stands. Exactly one dispatch there carries the head's brief mark, a `product-manager`'s, never a fork, with a prompt
+  whose sha256 is the brief's, by the session's main thread, which the row's `main_thread` says. One session issued the
+  brief, dispatched the judge, and records its verdict. That dispatch resumed no agent, as its row's `resumed` says, and
+  no row before the brief's names that agent, as one that worked earlier has. That agent was dispatched once, every stop of it before its last
+  was sent back, so it was never resumed, and its last stop ended its work with `output_sha256`
+  ([Dispatch log](dispatch-log.md)) equal to the hash of the verdict file's text. That text accepts every residual by its
+  id and hash, for this head and record. A refusal is final on that head: the Human decides;
+- the issue is an open issue of the pull request's own repository, not a pull request, filed at or after the review's
+  outcome, and names the pull request and every residual's id.
+
+It then labels the pull request and the issue `aidrian-substitute`, posts a comment on the pull request that names the
+stand-in, and keeps one `{ kind: "residual-filed", head, follow_up, findings, residuals, record, brief, verdict,
+verdict_sha256, judge, comment, by, session, at }` entry in the review record's `substitutes`. A label or
+comment that fails records nothing. A subagent never runs either form ([Bash rules](hooks.md#bash-rules)).
+
+`aidrian pr auto-merge --check` takes the entry only for its head, and only after reading all of it again: the
+residuals and the record's hash, recomputed; full autonomy, the bot's pass, the sign-offs, and every other acceptance
+under both branches' policies as the review trail gives them; the brief; the base's decision records when the base
+moved; the judge's recorded answer; the dispatch log with the verdict the entry holds; the issue and its label; and the comment. Its line names
+`residual-filed` and `--json` gives it in `substitutes`. The merge guard reads it the same way at the round cap, where
+it covers the table acceptances it names so [the round cap's stand-in](#the-round-cap-floor) may file the rest, and on
+a `received` head for a session no Human attends, which waits for the Human while the step holds any finding for them
+that no standing entry covers, a missing or stale one included. A new head voids it. With full autonomy off it stands
+for nothing. With none recorded, no brief of the head printed or reserved by another session, and the residuals qualifying, the gate's refusal names
+`aidrian pr file-residuals <PR> --brief` only once what the writer checks first holds, as the `route` `file-residuals`,
+and while the bot's pass of the head is pending the `route` is `await-bot` instead, on a `received` head as at the cap.
+Every git read of the merge guard for it fits the hook's one deadline: one that runs out of it refuses the merge.
+A project run takes at most 3 merges on it, counted under the ledger's lock from its `substituted` rows of the kind
+`residual-filed`, a budget of its own beside the waiver's 3 waived merges; a merge past it refuses. At the round cap,
+its row and the cap's are written in one locked write, so a ledger with room for one writes neither.
 
 ## Pull request contract
 

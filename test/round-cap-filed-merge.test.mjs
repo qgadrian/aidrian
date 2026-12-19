@@ -1,18 +1,13 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync } from 'node:fs';
-import path from 'node:path';
 import test from 'node:test';
 
 // Full autonomy's stand-in at the round cap (lib/review/round-cap-filed.mjs), read at merge: `aidrian pr auto-merge
 // --check` and the merge guard take the follow-up issue recorded for the capped head only while everything it rests on
-// holds again on the forge. round-cap-filed.test.mjs tests its writer.
+// holds again on the forge. round-cap-filed.test.mjs tests its writer, round-cap-filed-routes.test.mjs its routes.
 
-import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
-import { logPath } from '../plugins/aidrian/lib/dispatch-log.mjs';
 import { runAutoMerge } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
-import { projectAt } from '../plugins/aidrian/lib/project.mjs';
-import { filedStands, guardFiled, ROUND_CAP_FILED } from '../plugins/aidrian/lib/review/round-cap-filed.mjs';
+import { filedStands, ROUND_CAP_FILED } from '../plugins/aidrian/lib/review/round-cap-filed.mjs';
 import { emptyState } from '../plugins/aidrian/lib/review/state.mjs';
 import { check as mergeCheck } from '../plugins/aidrian/lib/rules/github/merge-review.mjs';
 import { card, CHECKS, cliForge, HEAD, OLD, repo, TEAM, trailOf } from './merge-trust-fixture.mjs';
@@ -195,35 +190,4 @@ test('a stale filing is one a new filing may replace: a closed or unlabelled iss
     ['an edited comment', { trail: { ...TRAIL, comments: [card(), { ...COMMENT, body: 'gone' }] } }],
   ]) assert.equal(stands(over).refile, true, name);
   assert.deepEqual([stands({ issue: new Error('HTTP 502') }).refile, stands({ trail: { ...TRAIL, comments: [COMMENT] } }).refile], [undefined, undefined]);
-});
-
-test('a stale filing names the route to a new one in the gate and the merge guard, and leaves the judge`s waiver its start window', (t) => {
-  const r = repo(t, team({ github: { ...CHECKS, autoMerge: TEAM, reviewer: BOT, unattendedWaiver: { allow: true } } }));
-  // Full autonomy and the unattended waiver both on on this machine.
-  writeFileSync(path.join(r.dir, '.aidrian.local.json'), JSON.stringify({ github: { autoMerge: 'on', unattendedWaiver: { enabled: true } }, autonomy: { full: { enabled: true } } }));
-  const on = projectAt(r.dir);
-  const route = `run \`aidrian pr file-findings 7 --issue <issue> --head ${HEAD}\` as its own command`;
-  const closed = { issue: { ...ISSUE, state: 'closed' } };
-  // The gate names it too: the first test's refusals.
-  const state = emptyState(7, 'acme/notes');
-  capped(OPEN, { entry: ENTRY })(state);
-  const filed = guardFiled({ project: on, state, pr: 7, head: HEAD, named: true, forge: () => guardForge(r, closed), startedAt: 0, now: () => 0 });
-  assert.ok(filed.route.includes(`one new open follow-up issue that names pull request #7 and every open finding's id (R2-1, R2-2), ${route}`), filed.route);
-  // The judge's waiver after a stale filing: every forge read takes 700 ms, so the filing's view, trail, and issue end
-  // past the 1.5 s start window; the waiver keeps the start the filing passed, and takes its view and trail.
-  const log = logPath(on, loadConfig(on).config);
-  mkdirSync(path.dirname(log), { recursive: true });
-  writeFileSync(log, `${JSON.stringify({ event: 'dispatch', ts: '2026-11-18T09:10:00.000Z', session_id: 'sess-judge', dispatcher: 'main', agent_id: 'judge-1', agent_type: 'aidrian:code-reviewer' })}\n`);
-  r.record((each) => {
-    capped(OPEN, { entry: ENTRY })(each);
-    // The findings of this machine's own reviewers, as a verdict waives only theirs.
-    each.planNote = { passes: { 'agent:code-reviewer': { stage: 'local' } } };
-    each.waivers = [{ head: HEAD, kind: 'round_cap', verdict: 'waive', reason: 'every open finding is a nit', judge: 'code-reviewer', judge_id: 'judge-1', session: 'sess-judge', at: '2026-11-18T09:15:00.000Z' }];
-  });
-  const clock = { now: 0 };
-  const calls = [];
-  const forge = Object.fromEntries(Object.entries(guardForge(r, closed)).map(([name, fn]) => [name, (...args) => (calls.push(name), clock.now += 700, fn(...args))]));
-  const reason = mergeCheck(`gh pr merge 7 --squash --match-head-commit ${HEAD}`, { cwd: r.dir, env: {}, input: {}, viewPr: () => null, waiverForge: () => forge, startedAt: 0, now: () => clock.now });
-  assert.equal(reason, null, 'the judge`s verdict stands');
-  assert.deepEqual(calls, ['change', 'reviewTrail', 'issue'], 'the waiver reads no view or trail of its own');
 });

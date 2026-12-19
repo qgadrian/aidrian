@@ -149,7 +149,8 @@ const holds = (outer, inner) => outer === '.' || inner === outer || inner.starts
 // file of its folder. An entry `file#section` covers that section, and the file with no section named, which may
 // include it; another section of the file is not covered. Paths compare in any case, so an entry asks alike on a disk
 // that ignores case and on one that does not; two docs that differ only by case both ask, which fails closed.
-function docMatches(listed, doc) {
+// Full autonomy's residual stand-in tells a project's decision records with it too (review/residual-filed.mjs).
+export function docMatches(listed, doc) {
   const entry = docParts(listed);
   const wanted = docParts(doc);
   const entryFile = entry.file.toLowerCase();
@@ -186,6 +187,9 @@ export function escalateDocWarnings(entries, tracked) {
     })
     .map((entry) => `decisions.escalateDocs: "${entry}" matches no tracked path, so it may escalate nothing; check its spelling and case`);
 }
+
+// The folder of the project's ADRs, from its root, that `aidrian decisions residuals` reads unless --adr names another.
+export const ADR_FOLDER = 'docs/adr';
 
 // What a decision on record can be. Only the Human moves it off "unconfirmed"; no time limit does.
 export const DECISION_STATUSES = ['unconfirmed', 'confirmed', 'rejected'];

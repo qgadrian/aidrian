@@ -65,6 +65,11 @@
 // pass of exactly the head, no acceptance held against the body at the head, and the issue and the stand-in's comment
 // read again on the forge, in the same deadline and start check as the waiver, which takes its view and trail. A
 // project run's session writes a `substituted` row to the run's ledger once every other check passed (takeWaived).
+// The residuals filed and judged for the head (lib/review/residual-filed.mjs) cover the table acceptances they name at
+// the cap. On a `received` head, which an attended session merges on the gate's word, a session no Human attends is
+// held to the step's findings for the Human too (guardResidual): while the step holds one, it merges only while the
+// residuals filed and judged for the head stand, read again, with every other acceptance; with no entry, or a stale one,
+// it waits for the Human.
 // A session no Human attends (its unattended mark, lib/unattended-mark.mjs, read by the host's session id) may not take
 // the record's word alone, which a project run's confined session can write: a merge the checks above let through, with
 // a record or none, the Human's answer, or a waiver, must also be `gh pr merge`, never `gh api` or the merge tool, name
@@ -96,6 +101,7 @@ import { remoteRepos, repoName } from '../../review-gate.mjs';
 import { baseProblem, boundedReads, recourse } from '../../review/in-force.mjs';
 import { delegationFor, lowOnly } from '../../review/delegation.mjs';
 import { guardFiled } from '../../review/round-cap-filed.mjs';
+import { guardResidual } from '../../review/residual-filed.mjs';
 import { driverSource, fromProject, fromProjectsProblem, githubSpelling, isPluginTarget, noForeignRecord, policyLinkProblem } from '../../review/from-projects.mjs';
 import { mergeQueueProblem, readHumanSignoffs, sameBot, trustProblem } from '../../review/merge-trust.mjs';
 import { bodyAccepts } from '../../review/settled.mjs';
@@ -796,7 +802,22 @@ export function judgeMerge({ project, pr = null, head = null, target = null, rep
         ? `${ask}that was sent and has no answer yet: wait for it with \`aidrian pr await-review ${pr}\`${cancel}`
         : `${ask}that was never sent: send it with \`aidrian pr await-review ${pr} --request\` and merge after it answers${cancel}`;
     }).join('; and ');
-  } else if (onHead && FINISHED.has(outcome.status)) return null;
+  } else if (onHead && FINISHED.has(outcome.status)) {
+    // Full autonomy's residual stand-in (review/residual-filed.mjs guardResidual): for a merge no Human attends of a head
+    // the step holds a finding for the Human of, the entry recorded for the head must stand, read again on the forge, and
+    // a project run's merge takes it from the run's budget.
+    if (!unattended || from) return null;
+    const destination = hostGiven === true && hosts.length === 1 && repoName(repo) ? { host: hosts[0], repo: repoName(repo), number: pr } : null;
+    const held = guardResidual({ project, state, pr, head, repo, view, forge: waiverForge, startedAt, now, memo, destination });
+    if (!held.allow) return `Blocked: no Human attends this session, and this merges pull request #${pr} at ${sha7}, but ${held.why}. Do not merge: report the pull request unmerged with this reason. Or the Human merges in their own shell.`;
+    if (held.take) {
+      memo.take = () => {
+        const why = held.take();
+        return why ? `Blocked: this merges pull request #${pr} at ${sha7}, and the residual stand-in cannot be recorded: ${why}.` : null;
+      };
+    }
+    return null;
+  }
   else if (outcome === null && !state.rounds.length) return null;
   else if (capped) {
     problem = `${statusText(outcome, sha7)}: stopped at its round limit${withOpen(count)}, and not running`;

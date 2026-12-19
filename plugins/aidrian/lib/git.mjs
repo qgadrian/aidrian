@@ -102,6 +102,14 @@ export function runGit(args, cwd, options = {}) {
   return result;
 }
 
+// The files of commit `rev`, or with none the tracked files of the working copy, that match `pathspec` under `cwd` and hold
+// the string `text`, as paths from `cwd`, or null when git fails; 1 is git saying there are none.
+export function filesHolding(text, pathspec, cwd, rev, options) {
+  const listed = runGit(['grep', '-l', '-z', '-F', text, ...(rev ? [rev] : []), '--', pathspec], cwd, options);
+  if (listed.status !== 0 && listed.status !== 1) return null;
+  return listed.stdout.split('\0').filter(Boolean).map((entry) => (rev ? entry.slice(rev.length + 1) : entry));
+}
+
 // The answer runGit gives without running git, or null: the stopped call's, while one stopped and `options` sets no
 // timeout, or the refusal of a call in an attempt clone git may not run in.
 function heldBack(cwd, options) {

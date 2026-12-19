@@ -1,13 +1,13 @@
 // The dispatch log: `dispatch-log.jsonl` in the state folder, one row per subagent dispatch, per subagent stop, per
-// session end, per block by one of the plugin's own hooks, and per answer of `aidrian decisions`, appended unless
-// config.json `telemetry` turns them off;
+// session end, per block by one of the plugin's own hooks, per answer of `aidrian decisions`, and per residual judge's
+// brief issued (review/residual-filed.mjs), appended unless config.json `telemetry` turns them off;
 // `aidrian report` reads it. A row holds names, counts, durations, costs, and file paths; never a prompt, a command, or
 // tool output. docs/dispatch-log.md describes every field. Row keys are snake_case and config.json keys camelCase:
 // each layer keeps its own convention.
 // This file writes, rotates, and reads the log, and holds what more than one view needs to read its rows.
 // dispatch-rows.mjs builds the rows the hooks write; report.mjs is the `aidrian report` command, and report-*.mjs its views.
 
-import { existsSync, renameSync } from 'node:fs';
+import { existsSync, renameSync, statSync } from 'node:fs';
 import path from 'node:path';
 
 import { fileBytes } from './fs.mjs';
@@ -15,7 +15,8 @@ import { appendRow, endedSessions, latestRows as latest, LOCKED, readRows, withL
 import { stateDir } from './project.mjs';
 
 // `config` is the project's config when the caller has it; stateDir reads it otherwise.
-export const logPath = (project, config) => path.join(stateDir(project, { config }), 'dispatch-log.jsonl');
+// `read` gives each git read that finds the folder its options, such as a hook's bounded `timeout`.
+export const logPath = (project, config, read) => path.join(stateDir(project, { config, read }), 'dispatch-log.jsonl');
 // The log's previous part, which rotation keeps beside it.
 const rotatedPath = (file) => file.replace(/\.jsonl$/u, '.1.jsonl');
 
@@ -46,13 +47,31 @@ function rotate(file, maxBytes) {
   }
 }
 
-// Every row of the log, its rotated part first: { file, rotated, rows, skipped }. `rotated` is null when there is none.
-export function readLog(project, config) {
-  const file = logPath(project, config);
+// How many times readLog reads a log that rotates under it.
+const READS = 3;
+
+// Every row of the log, its rotated part first: { file, rotated, rows, skipped, torn }. `rotated` is null when there is
+// none. `read` as logPath's. A rotation between the two reads would drop every row of the part that moved, so a rotated
+// part that changed meanwhile has both read again, with no lock taken and no wait. `torn` is true when it changed on each
+// of READS tries: rows may be missing, which a report shows as it is and a proof of what is not there must refuse.
+export function readLog(project, config, read) {
+  const file = logPath(project, config, read);
   const rotated = rotatedPath(file);
-  const older = readRows(rotated);
-  const newer = readRows(file);
-  return { file, rotated: existsSync(rotated) ? rotated : null, rows: [...older.rows, ...newer.rows], skipped: older.skipped + newer.skipped };
+  for (let tries = 1; ; tries += 1) {
+    const before = partId(rotated);
+    const older = readRows(rotated);
+    const newer = readRows(file);
+    const torn = partId(rotated) !== before;
+    if (torn && tries < READS) continue;
+    return { file, rotated: existsSync(rotated) ? rotated : null, rows: [...older.rows, ...newer.rows], skipped: older.skipped + newer.skipped, torn };
+  }
+}
+
+// What tells one rotated part from the next: its inode, size, and times, since a filesystem may give an inode again. Null
+// when there is none.
+function partId(file) {
+  const stat = statSync(file, { throwIfNoEntry: false });
+  return stat ? [stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs].join(' ') : null;
 }
 
 export const stamp = (now) => new Date(now).toISOString();

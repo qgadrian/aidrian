@@ -234,9 +234,8 @@ function uncovered(input, missing, files) {
 }
 
 // The subagent's final report: the message of its last handback call (transcript.mjs lastHandback), else its last
-// message; null when neither holds text.
-export function finalReport(input) {
-  const transcript = typeof input.agent_transcript_path === 'string' ? readText(input.agent_transcript_path) : null;
+// message; null when neither holds text. `transcript`, the agent's transcript a caller read already, spares a second read.
+export function finalReport(input, { transcript = typeof input.agent_transcript_path === 'string' ? readText(input.agent_transcript_path) : null } = {}) {
   const handback = transcript ? lastHandback(transcript) : null;
   const report = handback ?? input.last_assistant_message;
   return typeof report === 'string' && report.trim() !== '' ? report : null;

@@ -777,13 +777,14 @@ Never start OpenCode below the temporary folder: what any program wrote there lo
     `codemode` false. When enabled, the before-call hook refuses an unidentified MCP tool with `unknown`
     regardless of `codemode`. Production still permits the call. Its `execute.after` has both fields.
     Live checks still need to cover missing metadata, MCP tools with no standard name and plugin renames.
-  - `automation_create` with a shell action: its command later runs through `Shell.create`, which triggers only the
-    shell hook `create.before`, and the leaf has no standard name for the tool, so no Bash rule reads that command.
-    This is owed before `hook-bash.mjs` runs there.
+  - The before-call hook, when enabled, refuses `automation_create` as `unknown`. That prevents scheduling through
+    this tool. An existing job or one scheduled elsewhere can still run a command through `Shell.create`, which
+    triggers only the shell hook `create.before`. No Bash rule checks that independently scheduled command.
   - A plugin loaded after this one may change the event's `tool` or `input` once the guards answered, since both are
     mutable on `execute.before`.
-  - The `move` tool of `opencode_session_*` changes a session's folder, which a route before a tool call has to read
-    as a directory change for the main-checkout guard. This is owed before any such route runs.
+  - The before-call hook, when enabled, refuses `opencode_session_move` as `unknown`. A move through another
+    entry point, such as the session API, can still change the working folder. The main-checkout guard needs
+    live verification that the next call uses the new folder.
   - A command in a child session's shell gets no session identity from the shell hook, since the shell's
     `create.before` event carries no session id: the hook cannot name the root session or mark the command a
     subagent's, so the command reads the child as its own session ([Session ids](#session-ids)).

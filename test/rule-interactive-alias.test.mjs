@@ -59,15 +59,14 @@ test('mv and cp each have their own flags, and cp -f still asks', () => {
   allow({ cp: 'cp -i' }, ['cp -n a b', 'cp -Rn a b', 'cp --no-clobber a b', 'command cp a b']);
 });
 
-test('rm -I asks only for a recursive removal or more than three operands, and a later forcing flag clears it', () => {
+test('rm -I asks only for a recursive removal or more than three operands, and no forcing flag clears it', () => {
   for (const value of ['rm -I', 'rm --interactive=once']) {
-    deny('rm', { rm: value }, ['rm -r d', 'rm -R d', 'rm -vr d', 'rm --recursive d', 'rm d -r', 'rm a b c d', 'rm -- a b c -d', 'rm a b c $more', 'rm $list', 'rm *.log', 'rm {a..z}', 'rm -- a b -r', 'rm -f -I -r d', 'rm -i x']);
-    allow({ rm: value }, ['rm x', 'rm -v x', 'rm a b c', 'rm -- a b', 'rm -rf d', 'rm -r --force d', 'rm -r --interactive=never d', 'rm -f a b c d', 'command rm -r d']);
+    deny('rm', { rm: value }, ['rm -r d', 'rm -R d', 'rm -vr d', 'rm --recursive d', 'rm d -r', 'rm a b c d', 'rm -- a b c -d', 'rm a b c $more', 'rm $list', 'rm *.log', 'rm {a..z}', 'rm -- a b -r', 'rm -f -I -r d', 'rm -rf d', 'rm -r --force d', 'rm -f a b c d', 'rm -i x']);
+    allow({ rm: value }, ['rm x', 'rm -v x', 'rm a b c', 'rm -- a b', 'rm -f x', 'command rm -r d']);
   }
   deny('rm', { rm: 'rm -rI' }, ['rm d']);
   deny('rm', { rm: 'rm -fI' }, ['rm -r d']);
-  allow({ rm: 'rm -rI' }, ['rm -f d']);
-  allow({ rm: 'rm -If' }, ['rm -r d']);
+  deny('rm', { rm: 'rm -If' }, ['rm -r d']);
   deny('rm', { rm: 'rm -iI' }, ['rm x']);
   deny('rm', { rm: 'rm -i' }, ['rm -I x']);
 });

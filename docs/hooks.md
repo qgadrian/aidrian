@@ -271,7 +271,7 @@ What each rule matches:
   `--interactive=never` stop it. For `mv`, `-i` asks, and `-f` and `-n` stop it. For `cp`, `-i` asks and only
   `-n` stops it, since `cp -i -f` still asks. So with `rm` as `rm -i`, `rm -rf x` runs and `rm -fi x` is refused.
   `rm -I` counts only with a recursive flag, more than three operands, or one that may expand, such as `*.log` or `$list`,
-  and a later `-f` stops it; on macOS `rm -I -rf x` still asks, and fails with exit 1.
+  and `-f` does not stop it, as on macOS; GNU's `rm` would not ask then, and the call is refused there too.
   An `unalias rm` in the same call does not lift the refusal: zsh parses the call whole before it runs any of it.
   Verified on Claude Code 2.1.353, from its [shell snapshot](providers/claude-code.md#shell-aliases); Codex and OpenCode declare no
   aliases, so the rule lets every command run there, as it does when the aliases are not known.

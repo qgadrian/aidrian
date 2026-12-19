@@ -24,7 +24,7 @@ const RECURSIVE = new Set(['-r', '-R', '--recursive']);
 const UNASKED_OPERANDS = 3;
 
 // Per tool: what it does, for the deny; the flags that make it ask for each file (`ask`), the ones that make it ask once
-// (`once`), the ones that clear both (`clear`), and the options that take a value (`values`).
+// (`once`), the ones that clear the first (`clear`), and the options that take a value (`values`).
 // `cp -f` clears nothing: on macOS and in GNU coreutils, `cp -i -f` still asks.
 const TOOLS = new Map([
   ['rm', {
@@ -87,16 +87,12 @@ const mayAskOnce = ({ flags, operands }) => flags.some((flag) => RECURSIVE.has(f
   || operands.some((token) => token.dynamic || token.expands || isFlag(token));
 
 // How `tool`, given the flags in order, asks before it acts: for each file ('each'), once for the call ('once'), or null.
-// `rm -i -I` still asks for each file on macOS.
+// Nothing clears 'once': on macOS `rm -I -rf x` still asks. GNU's rm would not, and the rule refuses that call too.
 function promptOf(tool, flags) {
   const { ask, once, clear } = TOOLS.get(tool);
-  let prompt = null;
-  for (const flag of flags) {
-    if (ask.has(flag)) prompt = 'each';
-    else if (clear.has(flag)) prompt = null;
-    else if (once.has(flag)) prompt ??= 'once';
-  }
-  return prompt;
+  const last = flags.findLast((flag) => ask.has(flag) || clear.has(flag));
+  if (ask.has(last)) return 'each';
+  return flags.some((flag) => once.has(flag)) ? 'once' : null;
 }
 
 // Whether the alias `value` of `tool` asks, and still does with the command's own arguments after it, the two read as the

@@ -43,24 +43,19 @@ function scanParen(command, open, limit, arithmetic) {
       // second one of `$$'…'` open no such string: the line above has read past them.
       for (j += 2; j < limit && command[j] !== "'"; j += 1) if (command[j] === '\\') j += 1;
     } else if (ch === '$' && command[j + 1] === '(') j = closingParen(command, j + 1, limit);
+    else if (ch === '$' && command[j + 1] === '{') j = closingBrace(command, j + 1, limit, false);
     else if (ch === "'") j = indexOrLimit(command.indexOf(ch, j + 1), limit);
     else if (ch === '`') j = closingBacktick(command, j, limit);
     else if (ch === '"') j = closingDoubleQuote(command, j, limit);
-    else if (ch === '#' && /[\s;&|(]/u.test(command[j - 1])) j = indexOrLimit(command.indexOf('\n', j), limit) - 1;
+    else if (!arithmetic && ch === '#' && /[\s;&|(]/u.test(command[j - 1])) j = indexOrLimit(command.indexOf('\n', j), limit) - 1;
     else if (ch === '\n' && heredocs.length > 0) j = heredocBodiesEnd(command, j, heredocs.splice(0), limit);
     else if (arithmetic && ch === '<' && command[j + 1] === '<') j += 1;
     else if (ch === '<' && command[j + 1] === '<' && command[j + 2] === '<') j += 2; // a here-string; its word lexes as usual
     else if (ch === '<' && command[j + 1] === '<') {
       // The delimiter is the next word, read as the lexer reads it; its body starts after the next newline.
-      let k = j + 2;
-      if (command[k] === '-') k += 1;
-      while (command[k] === ' ' || command[k] === '\t') k += 1;
-      let delimiter = '';
-      for (; k < limit && !/[\s;|&<>()]/u.test(command[k]); k += 1) {
-        if (command[k] !== "'" && command[k] !== '"' && command[k] !== '\\') delimiter += command[k];
-      }
+      const { delimiter, end } = readDelimiter(command, j + 2, limit);
       if (delimiter) heredocs.push(delimiter);
-      j = k - 1;
+      j = end - 1;
     } else if (ch === '(') {
       const inner = !arithmetic && command[j + 1] === '(' ? closingParen(command, j + 1, limit, true) : limit;
       if (inner + 1 < limit && command[inner + 1] === ')') {
@@ -83,6 +78,42 @@ function closingParen(command, open, limit, arithmetic = false) {
   return ends.get(key);
 }
 
+// The delimiter word of a heredoc whose `<<` ends at `from`, as { delimiter, quoted, end }: its text without its quotes,
+// which may hold a space (`<<'END HERE'`), whether any of it is quoted, and the index after it.
+function readDelimiter(command, from, limit) {
+  let at = command[from] === '-' ? from + 1 : from;
+  while (command[at] === ' ' || command[at] === '\t') at += 1;
+  let delimiter = '';
+  let quoted = false;
+  for (; at < limit && !/[\s;|&<>()]/u.test(command[at]); at += 1) {
+    const ch = command[at];
+    if (ch === "'" || ch === '"') {
+      const close = indexOrLimit(command.indexOf(ch, at + 1), limit);
+      delimiter += command.slice(at + 1, close);
+      at = close;
+    } else if (ch === '\\') delimiter += command[at += 1] ?? '';
+    else delimiter += ch;
+    quoted ||= ch === "'" || ch === '"' || ch === '\\';
+  }
+  return { delimiter, quoted, end: Math.min(at, limit) };
+}
+
+// Index of the `}` closing the `${` whose `{` is at `open`, or `limit`. Its word holds quotes of its own, as in
+// `"${v:-"it's"}"`; in double quotes (`quoted`) a single quote there is a character.
+function closingBrace(command, open, limit, quoted) {
+  for (let k = open + 1; k < limit; k += 1) {
+    const ch = command[k];
+    if (ch === '\\') k += 1;
+    else if (ch === '}') return k;
+    else if (ch === '"') k = closingDoubleQuote(command, k, limit);
+    else if (ch === "'" && !quoted) k = indexOrLimit(command.indexOf(ch, k + 1), limit);
+    else if (ch === '`') k = closingBacktick(command, k, limit);
+    else if (ch === '$' && command[k + 1] === '(') k = closingParen(command, k + 1, limit);
+    else if (ch === '$' && command[k + 1] === '{') k = closingBrace(command, k + 1, limit, quoted);
+  }
+  return limit;
+}
+
 // Index of the backtick closing the one at `open`, or `limit`: one after a backslash opens or closes a nested body.
 function closingBacktick(command, open, limit) {
   for (let k = open + 1; k < limit; k += 1) {
@@ -103,6 +134,7 @@ function closingDoubleQuote(command, open, limit) {
     else if (ch === '"') return k;
     else if (ch === '`') k = closingBacktick(command, k, limit);
     else if (ch === '$' && command[k + 1] === '(') k = closingParen(command, k + 1, limit);
+    else if (ch === '$' && command[k + 1] === '{') k = closingBrace(command, k + 1, limit, true);
   }
   return limit;
 }
@@ -362,18 +394,9 @@ function lexSegments(command) {
       }
       if (operator === '<<') {
         // A heredoc: the delimiter is the next word, and any quote in it stops the body from expanding.
-        let j = i + 1;
-        if (command[j] === '-') j += 1;
-        while (j < command.length && (command[j] === ' ' || command[j] === '\t')) j += 1;
-        let delimiter = '';
-        let quoted = false;
-        while (j < command.length && !/[\s;|&]/u.test(command[j])) {
-          if (command[j] !== "'" && command[j] !== '"' && command[j] !== '\\') delimiter += command[j];
-          else quoted = true;
-          j += 1;
-        }
-        pendingHeredocs.push({ delimiter, expands: !quoted, segment: segments.length, ...named });
-        i = j - 1;
+        const { delimiter, quoted: literal, end } = readDelimiter(command, i + 1, command.length);
+        pendingHeredocs.push({ delimiter, expands: !literal, segment: segments.length, ...named });
+        i = end - 1;
         continue;
       }
       tokens.push({ text: operator, dynamic: false, operator: operator === '<' ? '<' : operator, ...named });

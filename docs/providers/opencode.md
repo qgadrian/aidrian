@@ -68,16 +68,7 @@ Both ran from the same `git-source-…/…/node_modules/aidrian/scripts/` under 
 The probe compares the installed package manifest, server entry, bridge, route list, both scripts, both skills and both references
 byte for byte with the Git source. No blocking hook ran.
 
-Run `node scripts/opencode-install-proof.mjs --blocking-candidate` separately to test a **disposable
-candidate**. The probe checks the live Bash fixture pair against the archived routes and changes only
-the empty guard registry in the temporary package. The installed server runs `hook-bash.mjs` before
-each shell call. With `git.mainCheckout.guard` enabled in a temporary Git project, OpenCode 2.6.4
-returned the tracked-file refusal to the loopback model and left `tracked.txt` unchanged. The ignored
-`control.txt` received the same write and the model received `control-ok`. The probe checks installed
-paths and bytes, hook inputs, the exit 2 and refusal trace, then exit 0 and the control's post-hook result.
-The shipped OpenCode guard registry remains empty.
-
-On the same run, a read-only observer registered before the bridge saw the synthetic tools directory
+On that unmodified installation, a read-only observer registered before the bridge saw the synthetic tools directory
 on `create.before`'s `env.PATH` and no installed `aidrian/bin` yet. The running shell found the installed
 `bin` first on `PATH`, and `command -v aidrian` resolved to that copy.
 
@@ -87,6 +78,15 @@ The `shell` call carried the expected command, call ID and project folder. `tool
 and the single text item in `tool_response.content` both held the marker, `output.exitCode` was 0 and
 `metadata.status` was `completed`. The observers save only fixed verdicts and the script filenames with
 their installation paths. They save no hook payload, environment, `PATH` or session ID.
+
+Run `node scripts/opencode-install-proof.mjs --blocking-candidate` separately to test a **disposable
+candidate**. The probe checks the live Bash fixture pair against the archived routes and changes only
+the empty guard registry in the temporary package. The installed server runs `hook-bash.mjs` before
+each shell call. With `git.mainCheckout.guard` enabled in a temporary Git project, OpenCode 2.6.4
+returned the tracked-file refusal to the loopback model and left `tracked.txt` unchanged. The ignored
+`control.txt` received the same write and the model received `control-ok`. The probe checks installed
+paths and bytes, hook inputs, the exit 2 and refusal trace, then exit 0 and the control's post-hook result.
+The shipped OpenCode guard registry remains empty.
 
 ## Update
 

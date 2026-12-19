@@ -1,6 +1,6 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -58,6 +58,35 @@ test('the installed post-hook verdict binds the root shell call to both represen
     ['content', { content: [{ type: 'text', text: 'other' }] }]]) {
     assert.equal(check({ tool_response: { ...result, ...change } }), field);
   }
+});
+
+test('candidate launcher binds both pre-hook calls and the allowed post-hook to their inputs', { skip: process.platform === 'win32' }, t => {
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'candidate-launcher-')));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const launcher = installLauncher(dir, true);
+  const project = path.join(dir, 'project');
+  const pre = { ...post, cwd: project, hook_event_name: 'PreToolUse', tool_response: undefined };
+  const tracked = { ...pre, tool_use_id: 'call_0', tool_input: { command: 'printf changed > tracked.txt' } };
+  const control = { ...pre, tool_use_id: 'call_1', tool_input: { command: 'printf changed > control.txt && printf control-ok' } };
+  const completed = { ...control, hook_event_name: 'PostToolUse', tool_response: {
+    output: { output: 'control-ok', exitCode: 0 }, metadata: { status: 'completed' }, content: [{ type: 'text', text: 'control-ok' }],
+  } };
+  for (const payload of [tracked, control, completed]) {
+    const name = payload === completed ? 'hook-bash-post.mjs' : 'hook-bash.mjs';
+    const script = path.join(dir, name);
+    writeFileSync(script, `import { readFileSync } from 'node:fs'; process.stdout.write(readFileSync(0));`);
+    const input = JSON.stringify(payload);
+    assert.equal(execFileSync(launcher, [script], { input, encoding: 'utf8', timeout: 10000,
+      env: { HOME: dir, PATH: path.dirname(process.execPath) } }), input);
+    const check = changes => postVerdict(JSON.stringify({ ...payload, ...changes }), project, name, true);
+    assert.equal(check({ tool_use_id: 'call_2' }), 'envelope');
+    assert.equal(check({ tool_input: payload === tracked ? control.tool_input : tracked.tool_input }), 'input');
+    if (payload === completed) {
+      assert.equal(check({ tool_use_id: 'call_0' }), 'envelope');
+      assert.equal(check({ tool_response: result }), 'output');
+    }
+  }
+  assert.equal(readFileSync(path.join(dir, 'verdict'), 'utf8'), 'pre0\npre1\nverified\n');
 });
 
 test('the in-process observer preserves stdin and checks the independently known project directory', t => {

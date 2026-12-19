@@ -269,7 +269,7 @@ export function markInStart(mark, cwd, { reread, home } = {}) {
 // host files over (lib/project-start.mjs prepareAttempt), from which no push may change one (null when none), with
 // `policyFiles`, the policy files the gate resolved then, and `startLoaded`, what the start hook loaded then, when the row keeps it whole,
 // none of which such a push may change either, and `indexFiles`, when the start gave any, the knowledge
-// index files such a push may change (index-edits.mjs), while the issue runs and its latest start row was written ahead or
+// index files such a push may change (index-edits.mjs), and `repository`, the one the run pinned, { host, owner, name }, while the issue runs and its latest start row was written ahead or
 // started, in a state folder of `project` (as ownAttemptFolder reads it), or null. The agent gate hook lets that session
 // push only that branch (lib/issue-forge-guard.mjs), and write by hand only the files named for its issue or branch in
 // the plans, tmp, and dispatch folders (lib/unattended-write.mjs).
@@ -286,7 +286,7 @@ export function ownIssue(project, config, mark, { base, home } = {}) {
     const policyFiles = overlay && Array.isArray(ahead.policyFiles) ? ahead.policyFiles.filter((each) => typeof each === 'string') : [];
     const startLoaded = overlay ? startLoadedIn(ahead.startLoaded) : null;
     const indexFiles = overlay ? indexFilesIn(start.indexFiles) : [];
-    if (typeof branch === 'string' && branch !== '') return { key: mark.issue, branch, pushUrl, overlay, policyFiles, ...(startLoaded ? { startLoaded } : {}), ...(indexFiles.length ? { indexFiles } : {}), ...slugsShared(found, mark.issue, branch) };
+    if (typeof branch === 'string' && branch !== '') return { key: mark.issue, branch, repository: found.init.repository, pushUrl, overlay, policyFiles, ...(startLoaded ? { startLoaded } : {}), ...(indexFiles.length ? { indexFiles } : {}), ...slugsShared(found, mark.issue, branch) };
   }
   return null;
 }

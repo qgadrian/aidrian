@@ -27,6 +27,7 @@ import { unattendedPlaces, unattendedWriteDenial } from '../plugins/aidrian/lib/
 import { shellWrites } from '../plugins/aidrian/lib/unattended-shell.mjs';
 import { findProject, projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { placeHolders } from '../plugins/aidrian/lib/project-start.mjs';
+import { JUDGED_FOLDER } from '../plugins/aidrian/lib/review/judged-store.mjs';
 import { markPending, markUnattended, readUnattendedMark } from '../plugins/aidrian/lib/unattended-mark.mjs';
 
 import { factReads, gitLog, tally } from './git-call-log.mjs';
@@ -613,7 +614,7 @@ test('a link a command makes is judged by the path it points at', (t) => {
   assert.equal(fx.ask(bash(`ln -s ${fx.temp}/x y`)), null, 'a link to the temporary folder');
 });
 
-test('a subagent\'s handoff file in the dispatch folder passes, and the dispatch log and a nested dispatch path are refused', (t) => {
+test('a subagent\'s handoff file in the dispatch folder passes, and the dispatch log, the judged store, and a nested dispatch path are refused', (t) => {
   const fx = fixture(t);
   const dispatch = path.join(fx.state, 'dispatch');
   mkdirSync(dispatch, { recursive: true });
@@ -624,6 +625,12 @@ test('a subagent\'s handoff file in the dispatch folder passes, and the dispatch
   }
   for (const input of [write(path.join(fx.state, 'dispatch-log.jsonl')), bash(`echo '{}' >> ${fx.state}/dispatch-log.jsonl`)]) {
     assert.match(fx.ask(input)?.reason ?? '', /the dispatch log/u, input.tool_name);
+  }
+  const judged = path.join(fx.state, JUDGED_FOLDER);
+  mkdirSync(judged, { recursive: true });
+  const mark = path.join(judged, 'a'.repeat(64));
+  for (const input of [write(mark), ...[`echo x > ${mark}`, `rm -f ${mark}`, `rm -rf ${judged}`, `mv ${judged} ${fx.temp}/judged`].map(bash)]) {
+    assert.match(fx.ask(input)?.reason ?? '', /the judged store/u, input.tool_input.command ?? mark);
   }
 });
 

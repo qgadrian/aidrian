@@ -1,0 +1,72 @@
+import '../scripts/test-state.mjs';
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
+import { findProject, stateDir, stateRoot } from '../plugins/aidrian/lib/project.mjs';
+import { directProject, verifyCalls, verifyDirect } from '../scripts/opencode-direct-proof.mjs';
+import { checkGuards } from '../scripts/opencode-evidence.mjs';
+
+test('live direct MCP fixtures reproduce both tracker decisions without using ancestor policy or state', () => {
+  const routes = JSON.parse(readFileSync(new URL('../plugins/aidrian/opencode/routes.generated.json', import.meta.url)));
+  checkGuards(routes, [{ event: 'PreToolUse', script: 'hook-tracker-pre.mjs', fixture: 'tracker' }]);
+  const parent = realpathSync(mkdtempSync(path.join(tmpdir(), 'ancestor-')));
+  const dir = mkdtempSync(path.join(parent, 'probe-'));
+  const outside = path.join(parent, 'ancestor-state');
+  mkdirSync(path.join(parent, '.aidrian'));
+  writeFileSync(path.join(parent, '.aidrian/config.json'), JSON.stringify({
+    version: 1, tracker: { enabled: false }, telemetry: { enabled: true }, state: { dir: outside },
+  }));
+  assert.equal(stateDir(findProject(dir)), outside);
+  const env = { PATH: process.env.PATH, HOME: dir, TMPDIR: dir, ...directProject(dir),
+    GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' };
+  const project = findProject(dir);
+  const { config, errors } = loadConfig(project);
+  assert.deepEqual(errors, []);
+  assert.equal(config.telemetry.enabled, false);
+  assert.equal(config.tracker.enabled, true);
+  assert.equal(stateRoot(env), path.join(dir, 'state', 'aidrian'));
+  assert.equal(stateDir(project, { env }), path.join(stateRoot(env), 'probe'));
+  const calls = ['refusal', 'control'].map(verdict => {
+    const file = new URL(`./fixtures/hosts/opencode/tracker-${verdict}.json`, import.meta.url);
+    const { pre } = JSON.parse(readFileSync(file, 'utf8'));
+    assert.equal(pre.cwd, '<cwd>');
+    return { ...pre, cwd: dir };
+  });
+  verifyCalls(calls, dir);
+  const hook = fileURLToPath(new URL('../plugins/aidrian/scripts/hook-tracker-pre.mjs', import.meta.url));
+  const [denied, allowed] = calls.map(call => spawnSync(process.execPath, [hook], {
+    cwd: dir, env, input: JSON.stringify(call), encoding: 'utf8', timeout: 10000,
+  }));
+  assert.equal(denied.status, 2, denied.stderr);
+  assert.match(denied.stderr, /workspace is "wrong", and tracker\.workspace\.expect is "probe"/u);
+  assert.equal(allowed.status, 0, allowed.stderr);
+  assert.equal(existsSync(outside), false);
+});
+
+test('direct MCP proof requires native identity, a policy refusal at the model and only the allowed dispatch', () => {
+  const script = 'hook-tracker-pre.mjs';
+  const message = 'aidrian: this tracker write is refused because workspace is "wrong", and tracker.workspace.expect is "probe".';
+  const proof = {
+    events: ['wrong', 'probe'].map(workspace => ({
+      tool: 'linear_save_issue', name: 'save_issue', namespace: 'linear', codemode: false, workspace,
+    })),
+    received: ['probe'],
+    trace: [{ step: 'setup', status: 2 }, { step: 'run', script, status: 2 },
+      { step: 'refuse', status: 'hook' }, { step: 'run', script, status: 0 }],
+    results: [{ tool_call_id: 'call_0', content: JSON.stringify({ error: { message } }) },
+      { tool_call_id: 'call_1', content: 'inert-probe-complete' }],
+  };
+  verifyDirect(proof);
+  for (const change of [
+    { received: [] }, { received: ['other', 'probe'] }, { trace: proof.trace.slice(1) },
+    { events: proof.events.map(event => ({ ...event, codemode: true })) },
+    { events: proof.events.map(event => ({ ...event, namespace: undefined })) },
+    { results: [{ tool_call_id: 'call_0', content: '{"error":{"message":"unknown tool"}}' }, proof.results[1]] },
+    { results: [proof.results[0], { tool_call_id: 'call_1', content: 'failed' }] },
+  ]) assert.throws(() => verifyDirect({ ...proof, ...change }), assert.AssertionError);
+});

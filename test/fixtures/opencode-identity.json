@@ -1,0 +1,5 @@
+[
+  { "version": "2.6.4", "tool": "shell", "agent": "build", "sessionID": "root", "parentID": null, "OPENCODE_SESSION_ID": "root" },
+  { "version": "2.6.4", "tool": "subagent", "agent": "build", "sessionID": "root", "parentID": null, "target": "general" },
+  { "version": "2.6.4", "tool": "shell", "agent": "general", "sessionID": "child", "parentID": "root", "OPENCODE_SESSION_ID": "child" }
+]

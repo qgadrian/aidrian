@@ -92,7 +92,7 @@ import { DECISION_SCOPE, recordedDecision, writeDecisionFile } from './project-d
 import { fenceFor, writeIssueFile } from './project-issue-text.mjs';
 import { keptLines, keptPrompt } from './project-kept.mjs';
 import { appendToRun, attendedProblem, haltOf, issueBranch, planRun, readCapped, readRun, recordedHead, runFolder, runPlace, runsFolder, RUN_ID, SERIAL, withRunLock } from './project-run.mjs';
-import { custody, custodyWaiverProblem, driverOf, endedIn, hostContinued, ISSUE_ATTEMPTS, latestStart, resultAuthorProblem, resumerProblem, runStore, spentAttempts, startRows, startsOf, timeOf, ATTEMPT_CEILING } from './project-run-guard.mjs';
+import { custody, custodyWaiverProblem, driverOf, endedIn, hostContinued, isStartClaimId, isStartRow, ISSUE_ATTEMPTS, latestStart, resultAuthorProblem, resumerProblem, runStore, spentAttempts, startRows, startsOf, timeOf, ATTEMPT_CEILING } from './project-run-guard.mjs';
 import { accessProblem, feedbackHeld, guardedFolders, haltAnswer, hostStartProblem, indexLinkProblem, linkTripwire, placeHolders, prepareAttempt, runLog, runLogFile, stateWorkFolders, sweepAttempts, unverifiedNote, writeShellVars } from './project-start.mjs';
 import { ancestorProblem, commitFiles, commitGitlinks, isGuarded, namedFiles, pushProblem, repositoryProblem, trustProblem } from './project-trust.mjs';
 import { holdsProblem } from './project-forge-holds.mjs';
@@ -575,10 +575,26 @@ function capProblem({ found, key, policy, today }) {
 // Only the latest attempt of a running issue can still need discovery. A later start row for the same
 // attempt supersedes the write-ahead row too, even when both outcomes are uncertain.
 function openOrphans(found) {
-  const latest = new Map(startRows(found).map((row) => [row.key, row]));
+  // Validate after selecting: a malformed final identity must not expose the pending row beneath it.
+  const latest = new Map(found.rows.filter((row) => row.event === 'start').map((row) => [row.key, row]));
   const settled = new Set(found.rows.filter((row) => row.event === 'orphan').map((row) => `${row.key}#${row.attempt}`));
-  return [...latest.values()].filter((row) => found.states.get(row.key)?.state === 'running'
+  return [...latest.values()].filter((row) => isStartRow(row) && found.states.get(row.key)?.state === 'running'
     && ['uncertain', 'unheld'].includes(row.outcome) && row.stopped !== true && !settled.has(`${row.key}#${row.attempt}`));
+}
+
+// A crash can leave the claim after the ledger commit. Only the driver's last start could still hold its
+// claim. Retry at most one exact cleanup per pass, never under the ledger lock or from a legacy orphan.
+function retryOrphanClaim(found, store, session) {
+  const index = found.rows.findLastIndex((row) => row.event === 'start' && row.session === session);
+  const row = found.rows[index];
+  if (!isStartRow(row) || !row.claimId || !['uncertain', 'unheld'].includes(row.outcome) || row.stopped === true) return;
+  const settled = found.rows.findLastIndex((each) => each.event === 'orphan' && each.key === row.key && each.attempt === row.attempt);
+  if (settled <= index) return;
+  const stop = found.rows[settled];
+  const issue = found.rows[settled + 1];
+  if (stop.action !== 'stopped' || stop.claimId !== row.claimId || issue?.event !== 'issue'
+    || issue.key !== row.key || issue.at !== stop.at || !['open', 'parked'].includes(issue.state)) return;
+  dropClaim(store, row.session, { claimId: row.claimId });
 }
 
 // Settles each start of the run whose outcome was unknown, or whose session could not be held or stopped, before the
@@ -587,10 +603,11 @@ function openOrphans(found) {
 // passed since it was written; a younger one may be a start still running, and waits. Each session found is stopped;
 // only a nonempty listing with every match ended or stopped lets the issue reopen or park. Silence is not a
 // settlement line: wait must still sleep between reads. Older orphan rows (including action none) stay final.
-function settleOrphans({ state, run, store, cap, env, spawn, now }) {
+function settleOrphans({ state, run, store, session, cap, env, spawn, now }) {
   const lines = [];
   const found = readRun(state, run);
   if (found.problem) return lines;
+  retryOrphanClaim(found, store, session);
   for (const row of openOrphans(found)) {
     if (row.pending === true && now - timeOf(row) <= PENDING_AGE) continue;
     const sessions = typeof cap.find === 'function' ? safely(() => cap.find({ cwd: row.cwd, name: row.name, env, run: spawn })) : null;
@@ -599,25 +616,21 @@ function settleOrphans({ state, run, store, cap, env, spawn, now }) {
     const stopped = sessions.every((each) => safely(() => cap.ended({ id: each.id, session: each.session, env, run: spawn })) === true
       || safely(() => cap.stop({ id: each.id, env, run: spawn })) === true);
     if (!stopped) continue;
-    // The host reads ran outside the lock. Only the writer settling this exact append-only start row may
-    // release its claim, before another writer can see the transition and reuse the driver.
+    // Host reads ran outside the lock. Revalidate this exact append-only row before recording the stop.
     const index = found.rows.indexOf(row);
-    const written = safely(() => withRunLock(state, run, () => {
-      const result = appendToRun(state, run, (fresh) => {
-        const current = fresh.rows[index];
-        if (!current || current.session !== row.session || current.key !== row.key || current.attempt !== row.attempt
-          || !openOrphans(fresh).includes(current)) return { rows: [] };
-        const newer = fresh.rows.slice(index + 1).some((each) => each.event === 'start' && each.session === row.session);
-        const at = iso(now);
-        return { newer, rows: [
-          { event: 'orphan', key: row.key, attempt: row.attempt, action: 'stopped', at },
-          { at, ...afterFailure(row.key, spentAttempts(fresh, row.key), row.attempt) },
-        ] };
-      });
-      if (result.rows?.length && !result.newer) dropClaim(store, row.session);
-      return result;
+    const written = safely(() => appendToRun(state, run, (fresh) => {
+      const current = fresh.rows[index];
+      if (!current || current.session !== row.session || current.key !== row.key || current.attempt !== row.attempt
+        || current.claimId !== row.claimId || !openOrphans(fresh).includes(current)) return { rows: [] };
+      const at = iso(now);
+      return { rows: [
+        { event: 'orphan', key: row.key, attempt: row.attempt, action: 'stopped', claimId: row.claimId, at },
+        { at, ...afterFailure(row.key, spentAttempts(fresh, row.key), row.attempt) },
+      ] };
     }));
-    if (written?.rows?.length) lines.push(`orphan ${row.key} attempt ${row.attempt} stopped ${sessions.length}`);
+    if (!written?.rows?.length) continue;
+    if (row.claimId) dropClaim(store, row.session, { claimId: row.claimId });
+    lines.push(`orphan ${row.key} attempt ${row.attempt} stopped ${sessions.length}`);
   }
   return lines;
 }
@@ -725,7 +738,7 @@ function startPlace(context) {
   // Only now the writes: orphans settled, lingering sessions settled, and the ledger read after them. A session that
   // runs on after its issue settled holds every start back until the host lists it ended, or `wait` stops it: a wait,
   // not a refusal (project-linger.mjs).
-  const orphans = settleOrphans({ state, run, store, cap, env, spawn, now: context.now });
+  const orphans = settleOrphans({ state, run, store, session, cap, env, spawn, now: context.now });
   settleLingering({ state, run, store, cap, env, spawn, now: context.now });
   const current = readRun(state, run);
   if (current.problem) return refuse(current.problem, orphans);
@@ -1211,7 +1224,12 @@ function launchStart(context, place) {
       },
       stop: (id) => cap.stop({ id, env, run: spawn }),
       ended: (earlier) => earlierEnded({ cap, store, earlier, env, spawn, state, run }),
-      intent: () => writeAhead({ state, run, base, held, session, now: Date.now(), found: context.found, env, parallel: parallelOf(policy), maxStarts: policy.maxStarts, refused: ahead }),
+      intent: ({ claimId }) => {
+        if (!isStartClaimId(claimId)) return false;
+        // Both the reservation and the final row derive from this same base.
+        base.claimId = claimId;
+        return writeAhead({ state, run, base, held, session, now: Date.now(), found: context.found, env, parallel: parallelOf(policy), maxStarts: policy.maxStarts, refused: ahead });
+      },
       store,
       root: context.main,
       floor: { slug: `project-${run}`, chain: 0, brief: null, route: 'background' },
@@ -1536,7 +1554,7 @@ const hoursOf = (policy, start) => (typeof policy.hoursOf === 'function' ? polic
 // (project-linger.mjs), and the sweep of ended attempts' folders: { lines, lingering, release }, with releaseAttempts'
 // answer in `release`, null when it asked no host.
 function waitPass({ project, state, run, store, cap, host, env, home, spawn, policy, forge, session, now }) {
-  const lines = settleOrphans({ state, run, store, cap, env, spawn, now });
+  const lines = settleOrphans({ state, run, store, session, cap, env, spawn, now });
   const dropped = readRun(state, run);
   if (!dropped.problem) lines.push(...ingestFeedback({ project, state, run, found: dropped, forge, env, now }), ...ingestDrops({ state, run, found: dropped, forge, now }));
   lines.push(...endedLines({ state, run, store, cap, env, home, spawn, policy, now }));

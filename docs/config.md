@@ -2692,9 +2692,14 @@ writable, then start again.
 
 If the host cannot confirm whether a session started, the issue stays running and can block the run indefinitely.
 After a write-ahead start's grace period, `aidrian project wait` and `aidrian project start` check the host again.
-They reopen or park the issue and release the start claim only when the host lists at least one match by folder and
+They reopen or park the issue only when the host lists at least one match by folder and
 name and every match has ended or can be stopped. An empty or unavailable listing proves nothing, however old the
 start. A confirmed non-start gives the attempt back immediately.
+
+The write-ahead and final start rows carry the same `claimId` (32 lowercase hexadecimal digits). After recording
+that ID on a stopped orphan, the gate releases only the matching claim, never a later start or handoff by the same
+driver. If interrupted after the write, the driver's next check retries cleanup for its latest start in that run.
+Older rows without an ID still settle, but cannot release a claim.
 
 A start that cannot go on safely halts: `aidrian project start` exits 1, its first line is `halt <cause>`, and no issue
 is parked. Most halts record nothing, such as a user the forge does not let push, a sandbox with no network, or a

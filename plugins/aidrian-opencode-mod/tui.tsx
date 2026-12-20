@@ -31,7 +31,7 @@ export default Plugin.define({
         let timer: ReturnType<typeof setTimeout>
         async function update() {
           try {
-            const value = await readSnapshot(target, signal)
+            const value = await readSnapshot(target, signal, context.options.ticketPrefixes)
             if (signal.aborted) return
             setData(value)
             setNotice("")

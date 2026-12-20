@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import { rows } from '../plugins/aidrian-opencode-mod/rows.mjs';
 import { localTarget, readSnapshot } from '../plugins/aidrian-opencode-mod/snapshot.mjs';
 import { fileURLToPath } from 'node:url';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -23,6 +24,16 @@ test('snapshot CLI outside a project returns no invented signals', async t => {
   const directory = mkdtempSync(join(tmpdir(), 'cockpit-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   assert.deepEqual(await readSnapshot({ binary, directory, session }), { summary: [], details: [] });
+});
+
+test('configured prefixes reach the snapshot CLI and identify branch tickets', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'cockpit-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  execFileSync('git', ['init', '-q', '-b', 'feat/eng-42-summary'], { cwd: directory });
+  mkdirSync(join(directory, '.aidrian'));
+  writeFileSync(join(directory, '.aidrian/config.json'), '{"version":1}');
+  const result = await readSnapshot({ binary, directory, session }, undefined, 'OPS|ENG');
+  assert.ok(result.summary.includes('Tickets: ENG-42'), JSON.stringify(result));
 });
 
 test('partial data and stale counts remain visible independently of handoff', () => {

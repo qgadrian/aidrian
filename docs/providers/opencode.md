@@ -112,6 +112,9 @@ on `PATH`. Use the same harness revision as the installed bridge for consistent 
 }
 ```
 
+For keys such as `ENG-42` and `OPS-7`, add `"ticketPrefixes": "ENG|OPS"` alongside `binary` in `options`.
+Numbered issues such as `#42` need no prefix setting.
+
 In a session, open the command palette with Ctrl+P and search for `Aidrian` to toggle the section,
 refresh it or open the scrollable cockpit. The sidebar shows up to three open changes, failures first.
 The panel includes closed changes, titles and review information. A refresh reads the snapshot again;

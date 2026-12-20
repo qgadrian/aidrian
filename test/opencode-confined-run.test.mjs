@@ -2,12 +2,45 @@ import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { closed, confirmRoot, correlate, groupEnded, profile, requestRoot, verify } from '../scripts/opencode-confined-run.mjs';
+import { checkCopiedNode, closed, confirmRoot, correlate, groupEnded, guardReady, profile, requestRoot, verify } from '../scripts/opencode-confined-run.mjs';
+
+test('copied Node must run JavaScript under the fixture launcher before guard checks', async () => {
+  const node = '/fixture/node';
+  await checkCopiedNode(async (...args) => {
+    assert.deepEqual(args, [node, '-p', 'process.version']);
+    return { stdout: `${process.version}\n` };
+  }, node);
+  const cause = new Error('Fixture exited with SIGABRT');
+  await assert.rejects(checkCopiedNode(async () => { throw cause; }, node),
+    { cause, message: /self-contained Node 22\+ binary from nodejs.org/u });
+  await assert.rejects(checkCopiedNode(async () => ({ stdout: '' }), node), /sandbox validation/u);
+});
+
+test('shell dispatch requires matching write replies, bridge trace and file effects', t => {
+  const task = mkdtempSync(join(tmpdir(), 'terms-'));
+  t.after(() => rmSync(task, { recursive: true, force: true }));
+  const message = 'Blocked: this write adds 1 banned term\nrefused.md:1: "organisation" -> use "organization"';
+  const results = [{ tool_call_id: 'call_0', content: JSON.stringify({ error: { message } }) },
+    { tool_call_id: 'call_1', content: 'Created file successfully: allowed.md' }];
+  const gate = { step: 'run', script: 'hook-agent-gates.mjs', status: 0 };
+  const write = { step: 'run', script: 'hook-write.mjs', status: 2 };
+  const trace = [{ step: 'setup', status: 6 }, gate, write, { step: 'refuse', status: 'hook' },
+    gate, { ...write, status: 0 }];
+  writeFileSync(join(task, 'allowed.md'), 'organization\n');
+  guardReady(results, task, trace);
+  assert.throws(() => guardReady(results, task, []));
+  assert.throws(() => guardReady(results.toReversed(), task, trace));
+  for (const i of [0, 1]) {
+    assert.throws(() => guardReady(results.with(i, { ...results[i], content: 'unexpected' }), task, trace));
+  }
+  writeFileSync(join(task, 'refused.md'), '');
+  assert.throws(() => guardReady(results, task, trace));
+});
 
 test('the provider requires a matching observation on the request itself', () => {
   const directory = '/task #é';
@@ -65,6 +98,30 @@ test('the first shell must match one host session and the physical launch direct
   }
   for (const record of ['', '\n/task\n', 'ses_other\n/task\n', 'ses_fixture\n', 'ses_fixture\n/other\n']) {
     assert.throws(() => check([start, call], record));
+  }
+});
+
+test('guarded correlation requires the ordered refusal and control before the shell', () => {
+  const sessionID = 'ses_fixture';
+  const start = { type: 'step_start', sessionID, part: { sessionID } };
+  const call = (id, status, tool = 'write') => ({ type: 'tool_use', sessionID,
+    part: { sessionID, id, tool, state: { status, output: '/task\n' } } });
+  const refusal = call('call_0', 'error');
+  const control = call('call_1', 'completed');
+  const shell = call('call_fixture', 'completed', 'shell');
+  const check = (...calls) => correlate([start, ...calls].map(event => JSON.stringify(event)).join('\n'),
+    `${sessionID}\n/task\n`, '/task', true);
+  assert.equal(check(refusal, control, shell), sessionID);
+  for (const calls of [[shell], [control, shell], [refusal, shell], [control, refusal, shell],
+    [refusal, shell, control], [refusal, control], [refusal, control, control, shell]]) {
+    assert.throws(() => check(...calls));
+  }
+  for (const [i, event] of [refusal, control].entries()) {
+    for (const change of [{ id: 'call_other' }, { state: { status: i ? 'error' : 'completed' } },
+      { tool: 'edit' }, { sessionID: 'ses_other' }]) {
+      const changed = { ...event, part: { ...event.part, ...change } };
+      assert.throws(() => check(...[refusal, control, shell].with(i, changed)));
+    }
   }
 });
 

@@ -22,9 +22,12 @@ function patch(prefix, term) {
 +${term}
 *** End Patch` }];
 }
-const guarded = [
+export const writePair = [
   ['write', { path: 'refused.md', content: 'organisation\n' }],
   ['write', { path: 'allowed.md', content: 'organization\n' }],
+];
+const guarded = [
+  ...writePair,
   ['read', { path: 'untouched.md' }],
   ['read', { path: 'edited.md' }],
   ['edit', { path: 'untouched.md', oldString: 'before', newString: 'organisation' }],

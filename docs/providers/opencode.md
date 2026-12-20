@@ -389,7 +389,11 @@ Checked on OpenCode 2.4.0 on 2026-11-23, in an isolated home:
 ### Standalone write isolation experiment
 
 On Apple silicon macOS with Command Line Tools Git and `/opt/homebrew/bin/opencode` 2.6.6, run
-`node scripts/opencode-confined-run.mjs` explicitly. The experiment refuses the test suite's
+`node scripts/opencode-confined-run.mjs` explicitly with a self-contained Node 22 or later.
+Before launching the guarded session, the trial runs the copied Node binary under the same
+sandbox and checks its version. Builds linked to external libraries such as Homebrew dependencies
+may fail here. Run the script with the official macOS binary from nodejs.org in that case.
+The experiment refuses the test suite's
 temporary state because that state is automatically removed at process exit.
 The fixture starts Git and OpenCode under `sandbox-exec`, with a disposable home, a fresh Git worktree
 and a scripted loopback provider. The shell and its `/bin/sh` child each wrote a task file. Each got
@@ -412,8 +416,14 @@ session with the `execute.before` record on the next request and the completed r
 plugin attaches these observations to primary loopback requests. The provider keeps them in
 memory outside the task directory. In separate fresh fixtures with a missing observer or a
 mismatched request session, the scripted provider withholds the shell call.
-These headers do not authenticate the sender, and the trial loads no aidrian plugin. It cannot certify
-production readiness or guard enforcement.
+The positive run copies Node and the local aidrian package runtime into the disposable root
+and enables `sessionGuards` there. Before shell dispatch, the same root attempts two Markdown
+writes. On 2.6.6 the provider received the spelling refusal for `organisation` and success for
+`organization`. `refused.md` was absent and `allowed.md` held the control text. The bridge
+trace showed setup status 6, successful agent gates and `hook-write.mjs` exit 2, hook refusal,
+then exit 0. Without aidrian both files appeared and the provider withheld the shell.
+The completed run matched both write events and the shell to one session. These headers do
+not authenticate the sender. The result covers this spelling rule and scripted sequence only.
 
 Restricting outbound TCP to the provider port gave `Transport: EPERM`: `--standalone` also connects to
 its private server on a dynamic port. The working profile permits **all loopback TCP ports**. The script

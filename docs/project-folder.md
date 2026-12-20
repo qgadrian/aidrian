@@ -156,7 +156,8 @@ only to that checkout.
       "env": { "METRICS_TOKEN": "{env:METRICS_TOKEN}" }
     },
     "docs": {
-      "url": "https://docs.example.com/mcp"
+      "url": "https://docs.example.com/mcp",
+      "opencodeDisabled": true
     }
   }
 }
@@ -170,6 +171,14 @@ Named credential values can use references too, for example `"Cookie": "session=
 Use `{env:NAME}` for secrets, including secrets embedded in arguments or URLs. Both clients expand references
 in their own environment; the sync command never resolves them. OAuth sign-ins and project approvals stay
 with each client.
+
+Set `"opencodeDisabled": true` on either transport to keep a server defined in OpenCode without
+auto-connecting. Omit it or set it to `false` for the default auto-connect behavior. This setting
+does not affect the generated Claude Code definition.
+
+For a remote OAuth server that requires a pre-registered OpenCode client, set `opencodeOAuth` to an
+object with `client_id` and `client_secret` as `{env:NAME}` references and the registered `callback_port`
+as an integer. This setting is emitted only in OpenCode and cannot be combined with `"auth": "headers"`.
 
 ```sh
 aidrian mcp preview

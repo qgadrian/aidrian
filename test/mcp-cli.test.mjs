@@ -58,6 +58,57 @@ test('generates native files, preserves legacy project config, and removes stale
   assert.doesNotMatch(get(overlay), /analytics/);
 });
 
+test('configures disabled local and remote servers only in OpenCode', async (t) => {
+  const { put, get, run } = fixture(t);
+  const targets = ['--claude', '--opencode'];
+  const manifest = { servers: {
+    ads: { ...servers.ads, opencodeDisabled: true },
+    database: { ...servers.database, opencodeDisabled: true },
+    staging: { ...servers.staging, opencodeDisabled: false },
+  } };
+  put('.aidrian/mcp.json', manifest);
+  const result = await run('sync', ...targets);
+  assert.equal(result.status, 0, result.stderr);
+  const claude = JSON.parse(get('.mcp.json')).mcpServers;
+  assert.deepEqual(claude.ads, { type: 'stdio', command: 'node', args: ['server.js'] });
+  assert.deepEqual(claude.database, { type: 'http', url: servers.database.url });
+  const opencode = JSON.parse(get(overlay).split('\n').slice(1).join('\n')).mcp.servers;
+  assert.deepEqual(opencode, {
+    ads: { type: 'local', command: servers.ads.command, disabled: true },
+    database: { type: 'remote', url: servers.database.url, disabled: true },
+    staging: { type: 'remote', url: servers.staging.url },
+  });
+  assert.equal((await run('sync', ...targets, '--check')).status, 0);
+  manifest.servers.ads.opencodeDisabled = 'true';
+  put('.aidrian/mcp.json', manifest);
+  const invalid = await run('sync', ...targets);
+  assert.equal(invalid.status, 1);
+  assert.match(invalid.stderr, /ads requires a boolean opencodeDisabled/);
+});
+
+test('emits pre-registered OAuth settings only in OpenCode and rejects literal credentials', async (t) => {
+  const { put, get, run } = fixture(t);
+  const targets = ['--claude', '--opencode'];
+  const opencodeOAuth = {
+    client_id: '{env:MCP_CLIENT_ID}',
+    client_secret: '{env:MCP_CLIENT_SECRET}',
+    callback_port: 19876,
+  };
+  const database = { ...servers.database, opencodeOAuth };
+  put('.aidrian/mcp.json', { servers: { database } });
+  const result = await run('sync', ...targets);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(JSON.parse(get('.mcp.json')).mcpServers.database, { type: 'http', url: database.url });
+  const opencode = JSON.parse(get(overlay).split('\n').slice(1).join('\n')).mcp.servers;
+  assert.deepEqual(opencode.database, { type: 'remote', url: database.url, oauth: opencodeOAuth });
+  database.opencodeOAuth.client_secret = 'literal-test-secret';
+  put('.aidrian/mcp.json', { servers: { database } });
+  const invalid = await run('sync', ...targets);
+  assert.equal(invalid.status, 1);
+  assert.match(invalid.stderr, /environment-backed client credentials/);
+  assert.doesNotMatch(invalid.stderr, /literal-test-secret/);
+});
+
 test('previews equivalents, conflicts and possible aliases without disclosing definitions', async (t) => {
   const { put, run } = fixture(t);
   put('.mcp.json', { mcpServers: {

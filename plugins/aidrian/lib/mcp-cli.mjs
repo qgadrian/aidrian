@@ -22,6 +22,7 @@ const strings = (value) => object(value) && Object.values(value).every(string);
 const names = (entries) => Object.keys(entries).sort();
 const credentialHeader = /^(?:authorization|proxy-authorization|cookie|set-cookie)$|(?:^|[-_])(?:token|secret|credentials?|api[-_]?key)$/i;
 const credentialReference = /^(?:[A-Za-z][A-Za-z0-9_-]* )?\{env:[A-Za-z_][A-Za-z0-9_]*\}$/;
+const environmentReference = /^\{env:[A-Za-z_][A-Za-z0-9_]*\}$/;
 const namedCredentialReference = /^[A-Za-z0-9_-]+=(?:\{env:[A-Za-z_][A-Za-z0-9_]*\}|"\{env:[A-Za-z_][A-Za-z0-9_]*\}")$/;
 const usesCredentialReferences = (value) => credentialReference.test(value)
   || value.split(/[;,]/).every((part) => namedCredentialReference.test(part.trim()));
@@ -102,11 +103,23 @@ function validateManifest(source, manifestConfig) {
     if (!/^[a-zA-Z0-9_-]+$/.test(name)) throw new Error(`${source}: invalid server name`);
     if (!object(server)) throw new Error(`${source}: expected a definition for ${name}`);
     const local = Object.hasOwn(server, 'command');
-    const fields = local ? ['command', 'env'] : ['url', 'headers', 'auth'];
+    const fields = local ? ['command', 'env'] : ['url', 'headers', 'auth', 'opencodeOAuth'];
     const valid = local
       ? Array.isArray(server.command) && server.command.every(string) && Boolean(server.command[0])
       : httpUrl(server.url) && (server.auth === undefined || (server.auth === 'headers' && strings(server.headers)));
-    if (!valid || Object.keys(server).some((key) => !fields.includes(key))
+    if (Object.hasOwn(server, 'opencodeDisabled') && typeof server.opencodeDisabled !== 'boolean') {
+      throw new Error(`${source}: ${name} requires a boolean opencodeDisabled setting`);
+    }
+    if (Object.hasOwn(server, 'opencodeOAuth')) {
+      const oauth = server.opencodeOAuth;
+      if (local || server.auth === 'headers' || !object(oauth)
+        || Object.keys(oauth).some((key) => !['client_id', 'client_secret', 'callback_port'].includes(key))
+        || ![oauth.client_id, oauth.client_secret].every((value) => string(value) && environmentReference.test(value))
+        || !Number.isInteger(oauth.callback_port) || oauth.callback_port < 1 || oauth.callback_port > 65535) {
+        throw new Error(`${source}: ${name} opencodeOAuth requires a remote OAuth server, environment-backed client credentials and a valid callback port`);
+      }
+    }
+    if (!valid || Object.keys(server).some((key) => key !== 'opencodeDisabled' && !fields.includes(key))
       || (Object.hasOwn(server, fields[1]) && !strings(server[fields[1]]))) {
       throw new Error(`${source}: ${name} requires command and optional env, or an HTTP URL and optional headers`);
     }

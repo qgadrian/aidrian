@@ -98,10 +98,13 @@ export async function handle(input) {
   const names = `Names: call the human ${human} and yourself ${JSON.stringify(ai)}, in replies and questions alike; never "I", "me", "my", "you", or "your".`;
   const footer = footerLine(project.root, process.env, input);
   const commands = commandsLine();
-  const lines = [line, names, voiceLine(human), footer, commands, tokenLine, attributionHint(input, config)].filter(Boolean).join('\n');
+  const host = detectHost({ input });
+  const manualMerge = host.capabilities.mergeGuard === false
+    ? 'Never merge a pull request on this host, even if a local merge skill is installed. Report the reviewed head for manual merge.'
+    : null;
+  const lines = [line, names, voiceLine(human), footer, commands, tokenLine, attributionHint(input, config), manualMerge].filter(Boolean).join('\n');
 
   if (subagent) {
-    const host = detectHost({ input });
     const foreground = host.capabilities.foregroundFlag?.({ env: process.env }) ? FOREGROUND_LINE : null;
     const additionalContext = [lines, longCommandLine(host), logsLine(), foreground, effortLine(input, project, config)].filter(Boolean).join('\n');
     print(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SubagentStart', additionalContext } }));

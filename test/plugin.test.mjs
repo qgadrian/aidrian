@@ -381,7 +381,7 @@ test('each skill that marks a pull request ready merges only through pr-auto-mer
     autopilot: between(skill('autopilot/references/phases.md'), '## 4. Stop at sign-off'),
   };
   for (const [name, step] of Object.entries(readySteps)) {
-    if (name === 'orchestration') assert.match(step, /If unavailable, report the reviewed head and leave the merge to the Human/);
+    if (name !== 'autopilot') assert.match(step, /host forbids merging or lacks `pr-auto-merge`, report the reviewed head and leave the merge to the Human/);
     assert.match(step, /gh pr ready <n>/, `${name} marks it ready in this step`);
     assert.match(step, /run the `pr-auto-merge` skill/, `${name} merges through the skill`);
     assert.doesNotMatch(step, /`pr-merge-when-green`|--unattended/, `${name} never starts the Human's merge skill`);
@@ -1852,7 +1852,10 @@ test('pr-review-loop skips the product feedback comment the gh user wrote, by th
 });
 
 test('pr-product-feedback walks before the product read, posts only through its command, and asks first when the change is from outside', () => {
-  const skill = flat('plugins/aidrian/skills/pr-product-feedback/SKILL.md');
+  const main = flat('plugins/aidrian/skills/pr-product-feedback/SKILL.md');
+  const link = '[references/post-and-ask.md](references/post-and-ask.md)';
+  assert.ok(main.includes(`Read and follow ${link} before posting or answering.`));
+  const skill = main.replace(link, () => flat('plugins/aidrian/skills/pr-product-feedback/references/post-and-ask.md'));
   const format = flat('plugins/aidrian/skills/pr-product-feedback/references/comment-format.md');
   const recheck = flat('plugins/aidrian/skills/pr-product-feedback/references/recheck-run.md');
   // The argument is checked as persona-audit checks it, with no way around the command.

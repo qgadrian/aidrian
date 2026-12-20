@@ -1325,7 +1325,7 @@ test('the server offers knowledge with its own references, preserves existing sk
   const feedback = skills.get('pr-product-feedback');
   assert.match(feedback.content, /read-only `product-manager`/u);
   assert.match(feedback.content, /never run `--by human` or post a limited comment/u);
-  for (const name of ['comment-format', 'recheck-run', 'in-a-flow']) {
+  for (const name of ['comment-format', 'recheck-run', 'in-a-flow', 'post-and-ask']) {
     assert.ok(existsSync(path.join(path.dirname(feedback.path), `references/${name}.md`)));
   }
   assert.equal(skills.has('pr-auto-merge'), false);

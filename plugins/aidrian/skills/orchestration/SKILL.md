@@ -73,8 +73,8 @@ requests land: the handoff file, decisions on record, pushes, logs, and landing 
    Human asked for that, and `aidrian pr checks <n>` says ready: run `aidrian pr product-feedback status <n>`, and the
    re-check when only that is owed, by that file's § Before `gh pr ready`. On exit 0, mark it ready with `gh pr ready <n>`;
    then push nothing more. Otherwise, or on any other exit, it stays a draft, and the report names what is owed.
-8. **Merge.** Once step 7 marked it ready in this run, run the `pr-auto-merge` skill if available and report any stop.
-   If unavailable, report the reviewed head and leave the merge to the Human.
+8. **Merge.** Once step 7 marked it ready in this run, if the host forbids merging or lacks `pr-auto-merge`,
+   report the reviewed head and leave the merge to the Human. Otherwise run the `pr-auto-merge` skill and report any stop.
    Merge only through this step, never otherwise.
 
 ## 4. Review findings

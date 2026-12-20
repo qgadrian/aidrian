@@ -105,6 +105,13 @@ function hookOptions({ input = '{}', args = [], cwd = ROOT, PATH = WITHOUT_BIN, 
   return { args, input, cwd, encoding: 'utf8', env };
 }
 
+test('a host without a merge guard reserves merges for the Human even with a local merge skill', () => {
+  const input = JSON.stringify({ hook_event_name: 'SessionStart', cwd: EXAMPLE, opencode: {} });
+  const { status, stdout } = hookProcess({ input, PLUGIN_ROOT: null });
+  assert.equal(status, 0);
+  assert.match(stdout, /Never merge a pull request on this host, even if a local merge skill is installed/u);
+});
+
 test('at session start, one plain line names the always docs and the commands, by full path when bin/ is not on PATH', () => {
   const { status, stdout, stderr } = hookProcess({ input: JSON.stringify({ hook_event_name: 'SessionStart', cwd: EXAMPLE }) });
   assert.deepEqual([status, stdout, stderr], [0, `${LINE(BY_PATH('aidrian-knowledge'))}\n${MAIN('Codex')}`, '']);

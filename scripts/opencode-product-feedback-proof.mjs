@@ -56,7 +56,7 @@ function installed({ dir, file }, text) {
   const root = file(paths[0]);
   const base = `skills/${skill}`;
   for (const name of ['opencode/server.mjs', 'bin/aidrian', `${base}/SKILL.md`, 'skills/persona-audit/SKILL.md',
-    'skills/knowledge/SKILL.md', ...['in-a-flow', 'recheck-run', 'comment-format'].map(ref => `${base}/references/${ref}.md`)]) {
+    'skills/knowledge/SKILL.md', ...['in-a-flow', 'recheck-run', 'comment-format', 'post-and-ask'].map(ref => `${base}/references/${ref}.md`)]) {
     const target = path.join(root, name);
     assert.equal(realpathSync(target), target);
     assert.equal(read(target), read(file(`plugins/aidrian/${name}`)));

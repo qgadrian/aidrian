@@ -1324,11 +1324,13 @@ one consistent host version throughout each run.
   and manual merge instructions. Missing required feedback leaves a draft open. The Human merges.
   For `issue-implement`, check tracker access first. The skill can update the issue and publish
   a draft. `plan-implement` uses the same implementation steps without tracker calls.
-  Keep both workflows attended. Neither grants merge permission.
+  Keep both workflows attended. The startup instructions reserve merges for the Human even
+  when a local skill offers merging. These instructions cannot enforce a direct forge call.
 - For attended `pr-product-feedback`, [export](#optional-agent-definitions) the read-only `aidrian-product-manager`
   first. The plugin supplies `knowledge` and `persona-audit`. A missing required role stops the run.
   OpenCode cannot verify answers, even with session guards. Review a limited comment and run its `post`
-  command in an independent shell. Run Human decisions there too. The CLI refuses these operations in
+  command in an independent shell. Run Human decisions there too, along with comment updates
+  after a re-check that retained an older record head. The CLI refuses these operations in
   OpenCode's shell and checks current authorship before posting an unrestricted comment. Shell markers
   help prevent mistakes; they cannot confine an arbitrary program or stop a direct forge call.
   On macOS, `node scripts/opencode-product-feedback-proof.mjs` uses a disposable Git install, a scripted

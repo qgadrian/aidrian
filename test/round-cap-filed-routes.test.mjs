@@ -98,7 +98,7 @@ test('a filing recorded ends every review loop as a sign-off does: through the r
   const plan = readFileSync(path.join(import.meta.dirname, '../plugins/aidrian/skills/pr-review-loop/references/review-plan.md'), 'utf8').replace(/\s+/gu, ' ');
   for (const title of ['the Human leaves it to the session', "a judge's waiver"]) {
     const section = plan.split(`## At the cap: ${title} `)[1]?.split('## ')[0];
-    assert.match(section, /^If the host lacks `pr-auto-merge`, stop here before .*?leave the merge to the Human\./u);
+    assert.match(section, /^If the host forbids merging or lacks `pr-auto-merge`, stop here before .*?leave the merge to the Human\./u);
     assert.ok(section.indexOf('leave the merge to the Human') < section.indexOf('gh pr merge'));
   }
   const start = plan.indexOf('## At the cap: full autonomy files the findings');
@@ -108,7 +108,7 @@ test('a filing recorded ends every review loop as a sign-off does: through the r
   const after = filing.slice(filing.indexOf('The recorded filing ends the loop as a sign-off does, in every loop'));
   assert.ok(after.length < filing.length, 'the filing ends every loop, not only one under autopilot');
   assert.match(after, /A loop run directly goes on to its step 7: readiness and product feedback, `gh pr ready <n>` when that step allows it, then the `pr-auto-merge` skill/u);
-  assert.match(after, /then the `pr-auto-merge` skill only if available\. If unavailable, report the reviewed head and leave the merge to the Human/u);
+  assert.match(after, /then the `pr-auto-merge` skill only if available and permitted\. Otherwise report the reviewed head and leave the merge to the Human/u);
   assert.match(after, /A loop another skill or agent runs returns there: marking it ready and merging stay the caller's steps/u);
 });
 

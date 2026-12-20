@@ -89,7 +89,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     },
   }).then(() => {
     console.log('OpenCode 2.6.6: session guards refused the first write, recorded the direct workspace read and allowed the retry.');
-  }).catch(() => {
+  }).catch(error => {
+    const location = error.stack?.match(/at [^\n]*opencode-tracker-read-proof\.mjs:(\d+):/u);
+    if (location) console.error(`Tracker probe failed at line ${location[1]}.`);
     console.error('Tracker read proof failed. Check OpenCode 2.6.6 and the private temporary directory.');
     process.exitCode = 1;
   });

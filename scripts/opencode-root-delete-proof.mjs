@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -96,6 +97,7 @@ async function run() {
       provider: { localprobe: { npm: '@ai-sdk/openai-compatible', models: { probe: { name: 'probe' } },
         options: { baseURL: `http://127.0.0.1:${model.address().port}/v1`, apiKey: 'dummy' } } },
     }));
+    assert.equal(execFileSync('opencode', ['--version'], { cwd: dir, env, encoding: 'utf8' }).trim(), 'opencode v2.6.6');
     host = await startHost(dir, env);
     await exercise(host, dir, env);
     assert.ok(prompted, 'Expected a scripted model request');

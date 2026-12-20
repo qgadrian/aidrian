@@ -22,8 +22,10 @@ export function nextCall(body, step) {
     const success = `Created file successfully: ${writes[index].path}`;
     if (index === 1) assert.equal(result.content, success);
     else {
-      assert.ok(result.content.startsWith(`${success}\nThe write to long.md succeeded; do not repeat it.`));
-      assert.ok(result.content.includes(`exceed 100 characters:\n  long.md:3: ${line.length} characters\nFix those lines with a follow-up edit:`));
+      assert.equal(result.content, `${success}
+The write to long.md succeeded; do not repeat it. 1 line(s) you wrote exceed 100 characters:
+  long.md:3: ${line.length} characters
+Fix those lines with a follow-up edit: break at sentence boundaries, one sentence per line, never inside a backtick span or a link.`);
     }
   }
   return writes[step] ? ['write', writes[step]] : null;

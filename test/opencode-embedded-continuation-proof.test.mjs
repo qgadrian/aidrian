@@ -43,12 +43,15 @@ test('eval importing the proof with its path as the first argument does not run 
 test('a symlinked proof validates conflicting flags before starting the SDK', t => {
   const dir = mkdtempSync(join(tmpdir(), 'proof-entry-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const alias = join(dir, 'scripts');
-  symlinkSync(new URL('../scripts/', import.meta.url), alias, 'dir');
-  const entry = join(alias, 'opencode-embedded-continuation-proof.mjs');
-  const result = invokeProof(entry);
-  assert.equal(result.status, 1, result.stderr);
-  assert.match(result.stderr, /--paginated requires the orderly completed turn/);
+  const alias = join(dir, 'checkout');
+  symlinkSync(new URL('../', import.meta.url), alias, 'dir');
+  const entry = join(alias, 'scripts', 'opencode-embedded-continuation-proof.mjs');
+  assert.equal(isProofEntry({ filename: entry }, entry, ['--preserve-symlinks-main']), true);
+  for (const options of [[], ['--preserve-symlinks-main']]) {
+    const result = invokeProof(...options, entry);
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /--paginated requires the orderly completed turn/);
+  }
 });
 
 test('paginated control requires two fresh SDK starts and follows each native cursor', async t => {

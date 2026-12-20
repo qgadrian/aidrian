@@ -130,7 +130,7 @@ export function isProofEntry(meta, entry = process.argv[1], options = process.ex
   // Before Node 22.18, eval and print can put an arbitrary argument in the script slot.
   if (!entry || options.some(arg => /^(?:-[ep]+$|--(?:eval|print)(?:=|$))/.test(arg))) return false;
   try {
-    return realpathSync(entry) === meta.filename;
+    return realpathSync(entry) === realpathSync(meta.filename);
   } catch {
     // An importer may supply an argv entry that is not a file.
     return false;

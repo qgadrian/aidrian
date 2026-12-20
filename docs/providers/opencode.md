@@ -1479,7 +1479,8 @@ does not establish snapshot consistency during writes, transcript trust, or clie
 hooks. No production hook uses the terminal client.
 
 The embedded history, Stop and continuation proofs also run through symlinked paths
-such as `/var` on macOS. Importing a proof does not start the SDK, even when
+such as `/var` on macOS, with or without Node's `--preserve-symlinks-main`.
+Importing a proof does not start the SDK, even when
 `node -e` receives the proof path as its first argument.
 
 On macOS, `node scripts/opencode-embedded-history-proof.mjs` tests an application that

@@ -100,6 +100,17 @@ test('direct MCP proof requires native identity, a policy refusal at the model a
       { tool_call_id: 'call_1', content: 'inert-probe-complete' }],
   };
   verifyDirect(proof);
+  const gate = { step: 'run', script: 'hook-agent-gates.mjs', status: 0 };
+  const combined = { ...proof, trace: [
+    { step: 'setup', status: 6 }, { step: 'run', script: 'hook-session-start.mjs', status: 0 },
+    gate, proof.trace[1], proof.trace[2], gate, proof.trace[3],
+    { step: 'run', script: 'hook-tracker-post.mjs', status: 0 }, { step: 'run', script: 'hook-stop.mjs', status: 0 },
+  ] };
+  verifyDirect(combined, true);
+  assert.throws(() => verifyDirect(proof, true));
+  for (const i of combined.trace.keys()) {
+    assert.throws(() => verifyDirect({ ...combined, trace: combined.trace.toSpliced(i, 1) }, true));
+  }
   const ambiguous = {
     events: [...proof.events, ...['linear_', 'linear__team'].map(namespace => ({
       ...proof.events[1], namespace, tool: `${namespace}_save_issue`,
@@ -121,5 +132,8 @@ test('direct MCP proof requires native identity, a policy refusal at the model a
     { events: proof.events.map(event => ({ ...event, namespace: undefined })) },
     { results: [{ tool_call_id: 'call_0', content: '{"error":{"message":"unknown tool"}}' }, proof.results[1]] },
     { results: [proof.results[0], { tool_call_id: 'call_1', content: 'failed' }] },
-  ]) assert.throws(() => verifyDirect({ ...proof, ...change }), assert.AssertionError);
+  ]) {
+    assert.throws(() => verifyDirect({ ...proof, ...change }), assert.AssertionError);
+    assert.throws(() => verifyDirect({ ...combined, ...change }, true), assert.AssertionError);
+  }
 });

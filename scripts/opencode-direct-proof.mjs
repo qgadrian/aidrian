@@ -1,4 +1,4 @@
-// Opt in with node scripts/opencode-direct-proof.mjs [--child|--nested|--resumed|--ambiguous]. Only the temporary plugin registers the guard.
+// Opt in with node scripts/opencode-direct-proof.mjs [--child|--nested|--resumed|--ambiguous|--combined].
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
@@ -45,12 +45,17 @@ export function verifyCalls(calls, dir, sessions = null, kind = '--child') {
   }
 }
 
-export function verifyDirect({ events, received, trace, results }) {
+export function verifyDirect({ events, received, trace, results }, combined = false) {
   assert.deepEqual(events, ['wrong', 'probe'].map(workspace => ({
     tool, name: 'save_issue', namespace: 'linear', codemode: false, workspace,
   })));
   assert.deepEqual(received, ['probe']);
-  assert.deepEqual(trace.map(row => [row.step, row.script, row.status]), [
+  const gate = ['run', 'hook-agent-gates.mjs', 0];
+  assert.deepEqual(trace.map(row => [row.step, row.script, row.status]), combined ? [
+    ['setup', undefined, 6], ['run', 'hook-session-start.mjs', 0],
+    gate, ['run', script, 2], ['refuse', undefined, 'hook'],
+    gate, ['run', script, 0], ['run', 'hook-tracker-post.mjs', 0], ['run', 'hook-stop.mjs', 0],
+  ] : [
     ['setup', undefined, 2], ['run', script, 2], ['refuse', undefined, 'hook'], ['run', script, 0],
   ]);
   assert.deepEqual(results.map(row => row.tool_call_id), ['call_0', 'call_1']);
@@ -92,7 +97,7 @@ const fake = `
   }
 `;
 
-function configure(dir, port, child, ambiguous) {
+function configure(dir, port, child, ambiguous, combined) {
   const file = name => path.join(dir, name);
   writeFileSync(file('fake.mjs'), fake);
   writeFileSync(file('received'), '');
@@ -126,14 +131,16 @@ function configure(dir, port, child, ambiguous) {
         const row = { tool, name: info?.name, namespace: info?.options?.namespace, codemode, workspace: input?.workspace };
         appendFileSync(${JSON.stringify(file('events'))}, JSON.stringify(row) + '\\n');
       });
-      await setup(ctx, { spawn: record, routes: ${JSON.stringify(file('routes.json'))},
+      if (!${combined}) await setup(ctx, { spawn: record, routes: ${JSON.stringify(file('routes.json'))},
         guards: [{ event: 'PreToolUse', script: '${script}', fixture: 'tracker' }] });
     } };
   `);
   const names = ambiguous ? ['linear', ...ambiguousServers] : ['linear'];
   const servers = Object.fromEntries(names.map(name => [name, { type: 'local', codemode: false, command: [process.execPath, file('fake.mjs')] }]));
+  const plugins = [dir];
+  if (combined) plugins.push({ package: fileURLToPath(new URL('../', bridge)), options: { sessionGuards: true } });
   writeFileSync(file('opencode.json'), JSON.stringify({
-    plugins: [dir], model: 'localprobe/probe', mcp: { servers },
+    plugins, model: 'localprobe/probe', mcp: { servers },
     provider: { localprobe: { npm: '@ai-sdk/openai-compatible', options: { baseURL: `http://127.0.0.1:${port}/v1` },
       models: { probe: { name: 'probe', tool_call: true } } } },
   }));
@@ -167,7 +174,8 @@ function model(results, kind, ambiguous) {
 
 async function run(mode) {
   const ambiguous = mode === '--ambiguous';
-  const kind = ambiguous ? undefined : mode;
+  const combined = mode === '--combined';
+  const kind = ambiguous || combined ? undefined : mode;
   assert.ok([undefined, '--child', '--nested', '--resumed'].includes(kind));
   const base = realpathSync(tmpdir());
   checkParents(base);
@@ -177,7 +185,7 @@ async function run(mode) {
   try {
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
-    configure(dir, server.address().port, Boolean(kind), ambiguous);
+    configure(dir, server.address().port, Boolean(kind), ambiguous, combined);
     const env = { PATH: process.env.PATH, HOME: dir, TMPDIR: dir, ...directProject(dir),
       GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null',
       XDG_DATA_HOME: path.join(dir, 'data'), XDG_CACHE_HOME: path.join(dir, 'cache'), XDG_CONFIG_HOME: path.join(dir, 'config'),
@@ -187,11 +195,13 @@ async function run(mode) {
     await promisify(execFile)('opencode', ['run', '--standalone', '-m', 'localprobe/probe', 'Run the probe'],
       { cwd: dir, env, timeout: 45000 });
     const lines = name => readFileSync(path.join(dir, name), 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse);
-    const verify = ambiguous ? verifyAmbiguous : verifyDirect;
-    verify({ events: lines('events'), results, received: lines('received'), trace: lines('trace') });
-    verifyCalls(lines('calls'), dir, kind ? lines('sessions') : null, kind);
+    const proof = { events: lines('events'), results, received: lines('received'), trace: lines('trace') };
+    if (ambiguous) verifyAmbiguous(proof);
+    else verifyDirect(proof, combined);
+    if (!combined) verifyCalls(lines('calls'), dir, kind ? lines('sessions') : null, kind);
     if (kind) console.log(`${kind}: both tracker calls carried the dispatch root and the calling agent.`);
     if (ambiguous) console.log('Both ambiguous namespaces and a plugin rename were refused before dispatch.');
+    if (combined) console.log('Session guards enabled: both calls passed the agent gate. Only the control ran the tracker post hook.');
     console.log('Direct MCP: tracker refused the wrong workspace. Only the control reached the inert server.');
   } finally {
     server.close();

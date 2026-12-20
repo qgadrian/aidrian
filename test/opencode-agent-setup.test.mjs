@@ -79,6 +79,7 @@ test('publication stays on the destination filesystem and survives interrupted c
   assert.equal(join(staged, '..'), join(root, 'agents'));
   assert.equal(run('sync'), 'unchanged');
   assert.equal(run('remove'), 'remove');
+  assert.deepEqual(readdirSync(join(root, 'agents')), []);
   assert.equal(run('install'), 'install');
   link(file, join(root, 'external'));
   assert.equal(run('remove'), 'preserve');

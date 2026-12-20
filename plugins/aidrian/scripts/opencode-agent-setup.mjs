@@ -33,7 +33,7 @@ const staging = /^\.aidrian-stage-[a-f0-9-]{36}\.tmp$/u;
 // An interrupted install can leave the staging name linked to the published file.
 function stagedLink(folder, entry) {
   if (entry.nlink !== 2) return false;
-  return readdirSync(folder).some(name => {
+  return readdirSync(folder).find(name => {
     if (!staging.test(name)) return false;
     const other = stat(join(folder, name));
     return other?.dev === entry.dev && other.ino === entry.ino;
@@ -87,6 +87,10 @@ function reserved(root, folder) {
 function change(folder, { path, id, before, after }) {
   if (!directory(folder)) mkdirSync(folder, { mode: 0o700 });
   if (snapshot(path, id) !== before) throw new Error(`Agent changed during setup: ${id}`);
+  if (before) {
+    const leftover = stagedLink(folder, stat(path));
+    if (leftover) unlinkSync(join(folder, leftover));
+  }
   if (!after) return unlinkSync(path);
   // Keep incomplete writes outside discovery. Install must never replace a new arrival.
   const temp = join(folder, `.aidrian-stage-${randomUUID()}.tmp`);

@@ -1,0 +1,153 @@
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import { checkParents, stream } from './opencode-proof.mjs';
+
+function configure(dir, url) {
+  const write = (name, data) => writeFileSync(path.join(dir, name), JSON.stringify(data));
+  write('package.json', { name: 'child-shell-proof', type: 'module', exports: { '.': './observer.mjs' } });
+  writeFileSync(path.join(dir, 'observer.mjs'), `
+    export default { id: 'child-shell-proof', async setup(ctx) {
+      await ctx.session.hook('http.request', event => {
+        event.request.headers.set('x-session', event.sessionID);
+        event.request.headers.set('x-kind', event.kind);
+      });
+      const record = data => fetch('${url}/event', { method: 'POST', body: JSON.stringify(data) });
+      await ctx.tool.hook('execute.after', async ({ sessionID, tool, status, result }) => {
+        if (tool === 'shell') await record({ sessionID, tool, status, task: result.metadata.status,
+          shellID: result.metadata.shellID, outputID: result.output.shellID, exit: result.output.exitCode });
+      });
+      await ctx.session.hook('experimental.idle', async ({ sessionID, background }) => {
+        const { parentID } = await ctx.session.get({ sessionID });
+        await record({ sessionID, parentID, background });
+      });
+    } };
+  `);
+  write('opencode.json', {
+    plugins: [dir],
+    provider: { localprobe: { npm: '@ai-sdk/openai-compatible',
+      options: { baseURL: `${url}/v1`, apiKey: 'dummy' },
+      models: { probe: { name: 'probe', tool_call: true } } } },
+  });
+}
+
+const shell = { command: 'sleep 2 && printf SHELL_FINISHED', background: true, timeout: 6000 };
+const dispatch = { agent: 'general', description: 'Check shell wake', prompt: 'CHILD_SHELL' };
+
+export function verifyShell(events) {
+  const root = events.find(e => e.role === 'ROOT')?.sessionID;
+  const first = events.find(e => e.role === 'CHILD');
+  const child = first?.sessionID;
+  for (const id of [root, child]) assert.match(id, /^ses_\w+$/u);
+  assert.notEqual(root, child);
+  const schemas = events.filter(e => e.schema);
+  assert.equal(schemas.length, 1);
+  const { required, properties } = schemas[0].schema;
+  assert.deepEqual(required, ['command']);
+  assert.equal(properties.command.type, 'string');
+  assert.equal(properties.background.type, 'boolean');
+  assert.equal(properties.timeout.type, 'integer');
+  assert.equal(properties.timeout.minimum, 0);
+  const shellID = events.find(e => e.tool)?.shellID;
+  assert.match(shellID, /^sh_\w+$/u);
+  const task = { kind: 'shell', sessionID: child, shellID, command: shell.command };
+  const running = `<background-result kind="subagent" sessionID="${child}" state="running" description="${dispatch.description}">
+CHILD_1
+
+Background work still running:
+- shell (${shellID}): ${shell.command}
+</background-result>`;
+  const wake = `<background-result kind="shell" id="${shellID}" state="completed" command="${shell.command}">
+SHELL_FINISHED
+</background-result>`;
+  const completed = `<background-result kind="subagent" sessionID="${child}" state="completed" description="${dispatch.description}">
+CHILD_2
+</background-result>`;
+  // Initial model calls can interleave. After root idle every notification has a unique recipient and order.
+  const sequence = events.filter(e => !e.schema && (!e.users || e.users.length > 1));
+  assert.deepEqual(sequence, [
+    { sessionID: root, background: [{ kind: 'subagent', sessionID: root, childSessionID: child,
+      agent: 'General', description: dispatch.description }] },
+    { sessionID: child, tool: 'shell', status: 'completed', task: 'running', shellID, outputID: shellID, exit: null },
+    { sessionID: child, parentID: root, background: [task] },
+    { sessionID: root, role: 'ROOT', users: ['ROOT', running] },
+    { sessionID: root, background: [task] },
+    { sessionID: child, role: 'CHILD', users: [first.users[0], wake] },
+    { sessionID: child, parentID: root, background: [] },
+    { sessionID: root, role: 'ROOT', users: ['ROOT', running, completed] },
+    { sessionID: root, background: [] },
+  ]);
+}
+
+function fixture(events) {
+  const seen = new Set();
+  const rootIdle = Promise.withResolvers();
+  let count = 0;
+  return createServer(async (req, res) => {
+    try {
+      if (++count > 24) return res.writeHead(400).end();
+      let text = '';
+      for await (const chunk of req.setEncoding('utf8')) text += chunk;
+      const body = JSON.parse(text);
+      if (req.url === '/event') {
+        events.push(body);
+        if (body.background && !body.parentID) rootIdle.resolve();
+        return res.end();
+      }
+      const answer = content => stream(res, { role: 'assistant', content });
+      if (req.headers['x-kind'] !== 'primary') return answer('TITLE');
+      const sessionID = req.headers['x-session'];
+      const users = body.messages.filter(m => m.role === 'user').map(m => m.content);
+      const child = users[0].endsWith(dispatch.prompt);
+      const role = child ? 'CHILD' : 'ROOT';
+      events.push({ sessionID, role, users });
+      if (seen.has(role)) return answer(`${role}_${users.length}`);
+      seen.add(role);
+      if (child) {
+        const schema = body.tools.find(t => t.function.name === 'shell').function.parameters;
+        events.push({ schema });
+        await rootIdle.promise;
+      }
+      const name = child ? 'shell' : 'subagent';
+      const args = child ? shell : dispatch;
+      stream(res, { role: 'assistant', tool_calls: [{ index: 0, id: name, type: 'function',
+        function: { name, arguments: JSON.stringify(args) } }] }, true);
+    } catch {
+      res.writeHead(400).end();
+    }
+  });
+}
+
+async function run() {
+  const base = realpathSync(tmpdir());
+  checkParents(base);
+  const dir = mkdtempSync(path.join(base, 'child-shell-proof-'));
+  const events = [];
+  const server = fixture(events);
+  try {
+    const env = { PATH: process.env.PATH, HOME: dir, TMPDIR: dir,
+      OPENCODE_DISABLE_MODELS_FETCH: '1', OPENCODE_DISABLE_AUTOUPDATE: '1', OPENCODE_DISABLE_DEFAULT_PLUGINS: '1',
+      XDG_STATE_HOME: path.join(dir, 'state'), XDG_DATA_HOME: path.join(dir, 'data'),
+      XDG_CACHE_HOME: path.join(dir, 'cache'), XDG_CONFIG_HOME: path.join(dir, 'config') };
+    const options = { cwd: dir, env, timeout: 30000, killSignal: 'SIGKILL' };
+    const exec = promisify(execFile);
+    assert.equal((await exec('opencode', ['--version'], options)).stdout.trim(), 'opencode v2.6.6');
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    configure(dir, `http://127.0.0.1:${server.address().port}`);
+    await exec('opencode', ['run', '--standalone', '-m', 'localprobe/probe', 'ROOT'], options);
+    verifyShell(events);
+    console.log('OpenCode 2.6.6: background shell completion woke its child owner, then the parent received the final child report.');
+  } finally {
+    server.close();
+    server.closeAllConnections();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+if (process.argv[1] === import.meta.filename) await run();

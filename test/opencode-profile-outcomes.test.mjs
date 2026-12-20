@@ -52,6 +52,42 @@ test('missing evidence stays unknown, including unavailable revert boundaries', 
   assert.throws(() => profileOutcomes([...records, records[0]]), /unique/u);
 });
 
+function comparison(options, observed) {
+  const root = { ...session, metadata: { ...metadata, ...options } };
+  const records = [{ session: root }, { session: child, messages: [{ ...reply, model: observed }] }];
+  return profileOutcomes(records)[0].runs[0].children[0].observed[0].comparison;
+}
+
+test('effort lists apply to the assigned provider, model and role only', () => {
+  const high = { ...model, variant: 'high' };
+  const options = { aidrianEfforts: { [agent]: ['low', 'high'] } };
+  assert.equal(comparison(options, model), 'match');
+  assert.equal(comparison(options, high), 'listed-variant');
+  assert.equal(comparison(options, { ...high, providerID: 'other' }), 'different-model');
+  assert.equal(comparison(options, { ...high, id: 'other' }), 'different-model');
+  assert.equal(comparison(options, { ...high, variant: 'medium' }), 'different-variant');
+  assert.equal(comparison({ aidrianEfforts: { other: ['low', 'high'] } }, high), 'different-variant');
+  for (const variants of [['medium', 'high'], ['low', 'high', 'high'], ['low', 'high', 'bogus'], 'low,high']) {
+    assert.equal(comparison({ aidrianEfforts: { [agent]: variants } }, high), 'different-variant');
+  }
+});
+
+test('model alternatives match exact recorded names; missing variants give no authorization evidence', () => {
+  const alternate = { providerID: 'second', id: 'group/probe', variant: 'high' };
+  const options = { modelAlternatives: { [agent]: 'second/group/probe#high' } };
+  assert.equal(comparison(options, alternate), 'listed-alternative');
+  assert.equal(comparison(options, { ...alternate, variant: 'low' }), 'different-model');
+  assert.equal(comparison(options, { ...alternate, providerID: 'local' }), 'different-model');
+  assert.equal(comparison(options, { ...alternate, variant: undefined }), 'unknown-variant');
+  assert.equal(comparison({ modelAlternatives: { other: 'second/group/probe#high' } }, alternate), 'different-model');
+  const both = { ...options, aidrianEfforts: { [agent]: ['low', 'high'] } };
+  assert.equal(comparison(both, { ...model, variant: 'high' }), 'different-variant');
+  const bare = { modelAlternatives: { [agent]: 'second/group/probe' } };
+  assert.equal(comparison(bare, { ...alternate, variant: 'default' }), 'listed-alternative');
+  assert.equal(comparison(bare, { ...alternate, variant: undefined }), 'unknown-variant');
+  assert.equal(comparison(bare, alternate), 'different-model');
+});
+
 test('snapshot command emits only projected evidence', () => {
   const input = JSON.stringify([{ session: { ...session, title: 'private title' }, messages: [reply] }]);
   const result = spawnSync(process.execPath, ['scripts/opencode-profile-outcomes.mjs'], { input, encoding: 'utf8' });

@@ -20,11 +20,30 @@ function requested(root, session) {
   }
 }
 
-function compare(expected, observed) {
+// Compare the recorded options only. A resumed child can reach the same model independently.
+function compare(expected, observed, metadata, agent) {
   if (!expected) return 'unknown';
-  if (expected.providerID !== observed.providerID || expected.id !== observed.id) return 'different-model';
-  if (!expected.variant || !observed.variant) return 'unknown-variant';
-  return expected.variant === observed.variant ? 'match' : 'different-variant';
+  const same = expected.providerID === observed.providerID && expected.id === observed.id;
+  const difference = same ? 'different-variant' : 'different-model';
+  if (same && (!expected.variant || !observed.variant)) return 'unknown-variant';
+  if (same && expected.variant === observed.variant) return 'match';
+  if (!metadata || !/^aidrian-[a-z][a-z0-9-]{0,79}$/u.test(agent) || agent === coordinator) return difference;
+  const model = `${observed.providerID}/${observed.id}`;
+  if (observed.providerID.includes('/') || !/^[a-zA-Z0-9][a-zA-Z0-9._-]*(?:\/[a-zA-Z0-9][a-zA-Z0-9._:-]*)+$/u.test(model) ||
+      model.length > 256) return difference;
+  const alternate = metadata.modelAlternatives?.[agent];
+  if (typeof alternate === 'string') {
+    if (same) return difference;
+    if (!observed.variant && (alternate === model || alternate.startsWith(`${model}#`))) return 'unknown-variant';
+    if (!/^[a-zA-Z0-9_-]{1,48}$/u.test(observed.variant ?? '')) return difference;
+    const name = observed.variant === 'default' ? model : `${model}#${observed.variant}`;
+    return alternate === name ? 'listed-alternative' : difference;
+  }
+  const options = metadata.aidrianEfforts?.[agent];
+  if (same && Array.isArray(options) && options.length >= 2 && options.length <= 3 &&
+      new Set(options).size === options.length && options.every(value => ['low', 'medium', 'high'].includes(value)) &&
+      options.includes(expected.variant) && options.includes(observed.variant)) return 'listed-variant';
+  return difference;
 }
 
 // Use Session.Info counters once, independently of how many messages the caller loaded.
@@ -53,7 +72,8 @@ function describe(root, { session, messages }) {
       continue;
     }
     const key = JSON.stringify(model);
-    const row = observations.get(key) ?? { ...model, comparison: compare(expected, model), messages: 0 };
+    const options = root === session ? null : root.metadata;
+    const row = observations.get(key) ?? { ...model, comparison: compare(expected, model, options, session.agent), messages: 0 };
     row.messages++;
     observations.set(key, row);
   }

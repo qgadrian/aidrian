@@ -126,8 +126,14 @@ child's profile assignment; neither establishes the original request after a swi
 the revert boundary. `unidentified` counts missing model identities. A missing
 message list or revert boundary gives `unidentified: null`; an empty observation
 list supplies no model evidence. A missing variant stays `null`. `comparison`
-checks exact provider, model and variant IDs against the selection. A difference
-can reflect an authorized override or resume.
+checks exact provider, model and variant IDs against the selection. `match` means
+the selection itself. For direct children, `listed-variant` matches that role's
+`aidrianEfforts` on the assigned model; `listed-alternative` matches its
+`modelAlternatives` entry including the variant. A bare alternative requires
+an observed `default` variant; missing variant evidence stays `unknown-variant`.
+`different-model` and `different-variant` flag differences without a matching
+recorded option. These labels describe the snapshot only. A resumed child can
+change models independently, so a match establishes no dispatch intent.
 
 Cost and tokens come from each session's own reported counters (input, output,
 reasoning, cache reads and writes), independently of message coverage. Missing

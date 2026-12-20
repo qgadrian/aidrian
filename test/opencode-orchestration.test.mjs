@@ -2,7 +2,7 @@ import '../scripts/test-state.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readCatalog } from '../plugins/aidrian/opencode/agents.mjs';
-import { coordinator, applyChoices, inspectRoles, launchPlan } from '../plugins/aidrian/opencode/orchestration.mjs';
+import { coordinator, applyChoices, inspectRoles, launchPlan, projectRoles } from '../plugins/aidrian/opencode/orchestration.mjs';
 
 const catalog = readCatalog();
 const worker = 'aidrian-explorer';
@@ -21,13 +21,15 @@ test('requires intact primary and child roles and keeps native overrides', () =>
     assert.throws(() => launchPlan(profile, {}, models, root), /specialist/);
   }
   const native = [agents[0], { ...agents[1], model: root }];
-  assert.deepEqual(inspectRoles(native, catalog, choices).roles[1].ref, root);
-  assert.deepEqual(inspectRoles(native, catalog, choices, choices).roles[1].ref, engineer);
+  const { roles } = inspectRoles(native, catalog);
+  assert.deepEqual(projectRoles(roles, choices)[1].ref, root);
+  assert.deepEqual(projectRoles(roles, choices, choices)[1].ref, engineer);
   assert.throws(() => launchPlan(inspectRoles([], catalog), {}, models, root), /Coordinator/);
 });
 
 test('checks every variant before launch and applies choices only on fresh direct dispatch', async () => {
-  const profile = inspectRoles(agents, catalog, choices);
+  const profile = inspectRoles(agents, catalog);
+  profile.roles = projectRoles(profile.roles, choices);
   assert.throws(() => launchPlan(profile, {}, [], root), /unavailable/);
   assert.throws(() => launchPlan(profile, { [worker]: { ...engineer, variant: 'low' } }, models, root), /unsupported/);
   const plan = launchPlan(profile, {}, models, root);

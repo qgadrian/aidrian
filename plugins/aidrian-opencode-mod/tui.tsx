@@ -4,7 +4,8 @@ import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "so
 import { localTarget, readSnapshot } from "./snapshot.mjs"
 import { snapshotLines } from "./rows.mjs"
 import { contextUsage, meter, tokenLabel } from "./meter.mjs"
-import { countdown, providerUsage, subscriptions, usageLabel, usageThresholds, windowLabel } from "./subscriptions.mjs"
+import { countdown, sessionUsage, subscriptions, usageLabel, usageThresholds, windowLabel } from "./subscriptions.mjs"
+import { settings } from "./settings.mjs"
 
 const panelName = "aidrian.cockpit"
 
@@ -12,6 +13,8 @@ export default Plugin.define({
   id: panelName,
   setup(context) {
     const sessions = context.data.session
+    const menu = settings(context)
+    const prefs = createMemo(menu.current)
     const [visible, setVisible] = createSignal(true)
     const [revision, refresh] = createSignal(0)
     function accent(value: RGBA) {
@@ -66,7 +69,13 @@ export default Plugin.define({
     }
     function Subscriptions(props: { id: string }) {
       const options = context.options.providerUsage ?? {}
-      const usage = createMemo(() => providerUsage(sessions.message.list(props.id), options, sessions.get(props.id)?.revert?.messageID))
+      const usage = createMemo(() => sessionUsage(sessions, props.id, options, prefs().family))
+      createEffect(() => {
+        if (!prefs().family) return
+        const root = sessions.root(props.id)
+        const missing = sessions.family(root).filter(id => id !== props.id && !sessions.message.list(id).length)
+        for (const id of missing) void sessions.message.sync(id).catch(() => undefined)
+      })
       const providers = createMemo(() => usage().map(row => row.id), undefined, {
         equals: (a, b) => a?.length === b.length && b.every((id, i) => id === a[i]),
       })
@@ -102,12 +111,12 @@ export default Plugin.define({
         const limits = group?.limits.filter(item => item.resetsAt > now() && now() - item.at < 600000) ?? []
         const provider = context.data.location.provider.list(sessions.get(props.id)?.location)?.find(p => p.id === row.id)
         const name = limits.length ? group?.name : provider?.name
-        return { name: name ?? row.id, usage: usageLabel(row, options.showNoSessionUsage), limits }
+        return { name: name ?? row.id, usage: usageLabel(row, prefs().showEmpty), limits }
       }).filter(group => group.usage || group.limits.length))
       return (
         <Show when={visibleGroups().length}>
           <box flexDirection="column">
-            <text fg={context.theme.text.base}><b>Provider usage</b></text>
+            <text fg={context.theme.text.base}><b>{prefs().family ? "Provider usage · family" : "Provider usage"}</b></text>
             <For each={visibleGroups()}>{group => <>
               <text fg={context.theme.text.base}>{group.name}</text>
               <Show when={group.usage}><text fg={context.theme.text.muted}>{group.usage}</text></Show>
@@ -134,11 +143,18 @@ export default Plugin.define({
       const [notice, setNotice] = createSignal("")
       const root = createMemo(() => sessions.root(props.id))
       const directory = createMemo(() => sessions.get(root())?.location?.directory)
-      const agents = () => sessions.family(root()).filter(id => id !== root() && sessions.status(id) === "running")
+      const agents = () => prefs().agents ? sessions.family(root()).filter(id => id !== root() && sessions.status(id) === "running") : []
+      const agentLabel = (id: string) => {
+        const session = sessions.get(id)
+        const model = session?.model
+        const suffix = model ? ` · ${model.providerID}/${model.id}` : ""
+        return `◐ ${session?.title || "Running agent"}${suffix}`
+      }
       const lines = createMemo(() => snapshotLines(data(), props.detail, Boolean(notice())))
       createEffect(() => {
         revision()
         const id = root()
+        const config = prefs()
         const target = localTarget(context.options.binary, directory(), id)
         setData(undefined)
         if (!target) {
@@ -150,7 +166,7 @@ export default Plugin.define({
         let timer: ReturnType<typeof setTimeout>
         async function update() {
           try {
-            const value = await readSnapshot(target, signal, context.options.ticketPrefixes)
+            const value = await readSnapshot(target, signal, config.ticketPrefixes, config)
             if (signal.aborted) return
             setData(value)
             setNotice("")
@@ -158,7 +174,7 @@ export default Plugin.define({
             if (signal.aborted) return
             setNotice(data() ? "Snapshot stale" : "Snapshot unavailable")
           }
-          timer = setTimeout(update, 60000)
+          timer = setTimeout(update, config.seconds * 1000)
         }
         setNotice("Loading…")
         void update()
@@ -170,7 +186,7 @@ export default Plugin.define({
       return (
         <box flexDirection="column">
           <text fg={context.theme.text.base}><b>Aidrian</b></text>
-          <For each={agents()}>{id => <text fg={accent(context.theme.text.feedback.info.base)}>{`◐ ${sessions.get(id)?.title || "Running agent"}`}</text>}</For>
+          <For each={agents()}>{id => <text fg={accent(context.theme.text.feedback.info.base)}>{agentLabel(id)}</text>}</For>
           <For each={lines()}>{line => (
             <text fg={context.theme.text.base}><For each={line}>{part => (
               <span style={{ fg: color(part.tone) }}>{part.bold ? <b>{part.text}</b> : part.text}</span>
@@ -190,7 +206,7 @@ export default Plugin.define({
             <Cockpit id={props.sessionID} />
           </Show>
           <Show when={context.options.contextMeter === true}><ContextMeter id={props.sessionID} /></Show>
-          <Show when={visible() && context.options.providerUsage?.enabled !== false}>
+          <Show when={visible() && prefs().providers}>
             <Subscriptions id={props.sessionID} />
           </Show>
         </>
@@ -210,6 +226,7 @@ export default Plugin.define({
         context.keymap.layer(() => ({
           mode: "global",
           commands: [
+            ...menu.commands,
             { id: panelName, palette: true, title: "Aidrian: Open cockpit", slash: { name: "cockpit" }, run: () => { context.ui.panel.open(panelName) } },
             { id: "aidrian.toggle", palette: true, title: "Aidrian: Toggle sidebar section", run: () => { setVisible(v => !v) } },
             { id: "aidrian.refresh", palette: true, title: "Aidrian: Refresh cockpit", run: () => { refresh(n => n + 1) } },

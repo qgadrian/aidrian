@@ -35,15 +35,9 @@ async function install(context) {
     await context.tool.hook('execute.before', event => applyChoices(context, event));
     await context.rpc.register(profileRpc, {
       inspect: async () => {
-        const { findProject } = await import('../lib/project.mjs');
-        const { loadConfig } = await import('../lib/config.mjs');
         const directory = context.location.directory;
-        const project = findProject(directory);
-        const loaded = project && loadConfig(project);
-        if (loaded?.errors.length) throw new Error('Check project settings with aidrian check.');
         const { data } = await context.agent.list({});
-        const roles = inspectRoles(data, catalog, loaded?.config.models.opencode.agents, project?.localModels?.opencode?.agents);
-        return { directory, ...roles, review: loaded?.config.review.engine ?? loaded?.config.reviewEngine ?? 'auto' };
+        return { directory, ...inspectRoles(data, catalog) };
       },
     });
   }

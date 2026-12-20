@@ -2,6 +2,7 @@
 export const coordinator = 'aidrian-coordinator';
 export const profileRpc = {
   id: 'aidrian.profile',
+  events: {},
   methods: { inspect: { input: { type: 'object', additionalProperties: false }, output: { type: 'object' } } },
 };
 const pair = /^[a-zA-Z0-9][\w-]{0,63}\/[a-zA-Z0-9][\w.-]{0,127}$/u;
@@ -35,7 +36,7 @@ export function available(ref, models, role) {
 }
 
 // Only offer intact packaged instructions and restrictions. Never replace a native role.
-export function inspectRoles(agents, catalog, defaults = {}, local = {}) {
+export function inspectRoles(agents, catalog) {
   const roles = [];
   const conflicts = [];
   for (const agent of agents) {
@@ -52,18 +53,21 @@ export function inspectRoles(agents, catalog, defaults = {}, local = {}) {
       conflicts.push(agent.id);
       continue;
     }
-    const name = id.slice('aidrian-'.length);
-    const choice = defaults[name];
-    let ref = agent.model;
-    let source = ref ? 'native' : 'inherit';
-    if (choice && (!ref || local[name])) {
-      const model = choice.model ?? (ref && `${ref.providerID}/${ref.id}`);
-      ref = reference({ model, effort: choice.effort }, agent.id);
-      source = local[name] ? 'personal project' : 'team';
-    }
-    roles.push({ id: agent.id, source, ...(ref && { ref }) });
+    const ref = agent.model;
+    roles.push({ id: agent.id, source: ref ? 'native' : 'inherit', ...(ref && { ref }) });
   }
   return { roles, conflicts };
+}
+
+export function projectRoles(roles, defaults = {}, local = {}) {
+  return roles.map(role => {
+    const name = role.id === coordinator ? 'orchestrator' : role.id.slice('aidrian-'.length);
+    const choice = defaults[name];
+    if (!choice || (role.ref && !local[name])) return role;
+    const model = choice.model ?? (role.ref && `${role.ref.providerID}/${role.ref.id}`);
+    const ref = reference({ model, effort: choice.effort }, role.id);
+    return { id: role.id, ref, source: local[name] ? 'personal project' : 'team' };
+  });
 }
 
 export function launchPlan(profile, overrides, models, selected) {

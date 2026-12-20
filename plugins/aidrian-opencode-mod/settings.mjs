@@ -1,0 +1,183 @@
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { fileURLToPath } from 'node:url';
+import { coordinator, launchPlan, nativeName, profileRpc } from '../aidrian/opencode/orchestration.mjs';
+
+const sections = {
+  prs: 'Pull requests', tickets: 'Tickets', agents: 'Running agents', lessons: 'Lessons',
+  worktrees: 'Worktrees', decisions: 'Decisions', audits: 'Audit findings', providers: 'Provider usage',
+  family: 'Include child usage', showEmpty: 'Show unused pinned providers',
+};
+const fields = { seconds: 'Refresh seconds (10–3600)', maximum: 'Sidebar PRs (1–10)', ticketPrefixes: 'Ticket prefixes (ENG|OPS)' };
+
+export function preferences(options, saved = {}) {
+  const defaults = Object.fromEntries(Object.keys(sections).map(key => [key, true]));
+  return {
+    ...defaults, seconds: 60, maximum: 3, ticketPrefixes: options.ticketPrefixes ?? '',
+    providers: options.providerUsage?.enabled !== false, showEmpty: options.providerUsage?.showNoSessionUsage !== false,
+    family: options.providerUsage?.family === true, ...saved,
+  };
+}
+
+export function parseField(key, input) {
+  const value = input.trim();
+  if (key === 'ticketPrefixes') {
+    const prefixes = value.split('|');
+    if (value && (prefixes.length > 32 || prefixes.some(p => !/^[a-z][a-z0-9]{0,15}$/iu.test(p)))) {
+      throw new Error('Use up to 32 prefixes separated by |, each beginning with a letter and containing up to 16 letters or digits.');
+    }
+    return value;
+  }
+  const [min, max] = key === 'seconds' ? [10, 3600] : [1, 10];
+  if (!/^\d+$/u.test(value) || +value < min || +value > max) throw new Error(`Enter a whole number from ${min} to ${max}.`);
+  return +value;
+}
+
+const option = (title, value, footer) => ({ title, value, footer });
+const save = option('Save changes', 'save');
+const reset = option('Restore inherited settings', 'reset');
+const cancel = option('Cancel', 'cancel');
+
+export async function configure(dialog, options, saved, persist) {
+  let draft = { ...saved };
+  while (true) {
+    const values = preferences(options, draft);
+    const key = await dialog.select({
+      title: 'Aidrian · Configure cockpit',
+      options: [
+        ...Object.entries(sections).map(([id, title]) => option(title, id, values[id] ? 'On' : 'Off')),
+        ...Object.entries(fields).map(([id, title]) => option(title, id, String(values[id]) || 'None')),
+        save, reset, cancel,
+      ],
+    });
+    if (!key || key === 'cancel') return;
+    if (key === 'save') return persist(draft);
+    if (key === 'reset') draft = {};
+    else if (Object.hasOwn(sections, key)) draft[key] = !values[key];
+    else {
+      const input = await dialog.prompt({ title: fields[key], value: String(values[key]) });
+      if (input === undefined) continue;
+      try {
+        draft[key] = parseField(key, input);
+      } catch (error) {
+        await dialog.alert({ title: 'Invalid setting', message: error.message });
+      }
+    }
+  }
+}
+
+async function chooseModel(dialog, models) {
+  const model = await dialog.select({
+    title: 'Select model',
+    options: [option('Use inherited model', 'inherit'), ...models.map(m => option(`${m.providerID}/${m.id}`, m))],
+  });
+  if (!model || model === 'inherit') return model;
+  const ref = { providerID: model.providerID, id: model.id };
+  if (!model.variants.length) return ref;
+  const variant = await dialog.select({
+    title: 'Model variant',
+    options: [option('Model default', 'default'), ...model.variants.map(v => option(v.id, v.id))],
+  });
+  if (!variant) return;
+  return variant === 'default' ? ref : { ...ref, variant };
+}
+
+async function inspect(context) {
+  const location = context.location ?? context.data.location.default();
+  if (location.directory !== process.cwd()) throw new Error('Open the trusted local project from its launch directory.');
+  const profile = await context.client.rpc(profileRpc).inspect({});
+  if (profile.directory !== location.directory) throw new Error('The bridge and terminal have different project directories.');
+  try {
+    const script = fileURLToPath(new URL('./project.mjs', import.meta.url));
+    const result = await promisify(execFile)('node', [script, JSON.stringify(profile.roles)], { timeout: 5000 });
+    Object.assign(profile, JSON.parse(result.stdout));
+  } catch {
+    throw new Error('Cannot resolve project models. Check the local checkout, model names and aidrian check.');
+  }
+  await context.data.location.model.sync(location);
+  const models = context.data.location.model.list(location) ?? [];
+  return { profile, location, models };
+}
+
+async function assignments(context, saved, persist) {
+  const { profile, models } = await inspect(context);
+  const dialog = context.ui.dialog;
+  let draft = { ...saved };
+  while (true) {
+    const choices = profile.roles.map(role => {
+      const ref = draft[role.id] ?? role.ref;
+      const source = draft[role.id] ? 'personal' : role.source;
+      return { title: role.id, value: role.id, description: `${ref ? nativeName(ref) : 'Parent model'} · ${source}` };
+    });
+    const key = await dialog.select({
+      title: 'Aidrian · Models for new sessions',
+      options: [...choices, option('Diagnostics & review policy', 'diagnostics'), save, reset, cancel],
+    });
+    if (!key || key === 'cancel') return;
+    if (key === 'save') return persist(draft);
+    if (key === 'reset') draft = {};
+    else if (key === 'diagnostics') {
+      await dialog.alert({ title: 'Effective profile', message: [
+        `Review engine: ${profile.review}`, `Available models: ${models.length}`,
+        `Registered roles: ${choices.length}`, `Conflicts skipped: ${profile.conflicts.join(', ') || 'none'}`,
+        'Only registered roles with matching instructions and restrictions are offered.',
+      ].join('\n') });
+    } else {
+      const ref = await chooseModel(dialog, models);
+      if (ref === 'inherit') delete draft[key];
+      else if (ref) draft[key] = ref;
+    }
+  }
+}
+
+async function start(context, overrides) {
+  const { profile, location, models } = await inspect(context);
+  const selected = context.ui.model.current();
+  const ref = selected && { providerID: selected.providerID, id: selected.modelID, variant: selected.variant };
+  if (!ref && !overrides[coordinator] && !profile.roles.find(r => r.id === coordinator)?.ref) {
+    throw new Error('Select a primary model first.');
+  }
+  const plan = launchPlan(profile, overrides, models, ref);
+  const summary = profile.roles.map(role => {
+    if (role.id === coordinator) return `Primary: ${nativeName(plan.model)}`;
+    const model = overrides[role.id] ?? role.ref ?? plan.model;
+    return `${role.id}: ${nativeName(model)}`;
+  });
+  const ok = await context.ui.dialog.confirm({ title: 'Start a new coordinated session?', message: summary.join('\n') });
+  if (!ok) return;
+  const session = await context.client.session.create({ ...plan, location });
+  if (session.agent !== coordinator || !session.model || nativeName(session.model) !== nativeName(plan.model)) {
+    throw new Error('The new session did not retain the selected agent and model. No prompt was sent.');
+  }
+  context.ui.router.navigate({ type: 'session', sessionID: session.id });
+}
+
+export function settings(context) {
+  const [state, update] = context.storage.store('preferences', { initial: { cockpit: {}, projects: {} } });
+  const dialog = context.ui.dialog;
+  const project = process.cwd();
+  const cockpit = () => configure(dialog, context.options, state.cockpit, draft => update(s => { s.cockpit = draft; }));
+  async function menu() {
+    const key = await dialog.select({ title: 'Aidrian settings', options: [
+      option('Cockpit', 'cockpit', 'Terminal'), option('Models & agents', 'models', 'Project'),
+      option('Start coordinated session', 'start', 'New session'),
+    ] });
+    if (key === 'cockpit') return cockpit();
+    if (key === 'models') return assignments(context, state.projects[project], draft => update(s => { s.projects[project] = draft; }));
+    if (key === 'start') return start(context, state.projects[project] ?? {});
+  }
+  const command = (id, title, action) => ({
+    id, title, palette: true,
+    run: async () => {
+      try {
+        await action();
+      } catch (error) {
+        await dialog.alert({ title: 'Aidrian settings', message: `${error.message}\nCheck the local bridge and orchestration profile.` });
+      }
+    },
+  });
+  return {
+    current: () => preferences(context.options, state.cockpit),
+    commands: [command('aidrian.settings', 'Aidrian: Settings', menu), command('aidrian.configure', 'Aidrian: Configure cockpit', cockpit)],
+  };
+}

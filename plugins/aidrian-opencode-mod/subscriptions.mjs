@@ -5,6 +5,25 @@ import { publish, recent, windows } from '../aidrian/lib/subscription-cache.mjs'
 
 export const usageThresholds = [40, 60, 85];
 
+export function sessionUsage(sessions, id, options, family) {
+  const root = sessions.root(id);
+  const ids = family ? new Set([root, ...sessions.family(root)]) : new Set([id]);
+  const totals = new Map();
+  for (const sessionID of ids) {
+    const messages = sessions.message.list(sessionID);
+    const boundary = sessions.get(sessionID)?.revert?.messageID;
+    for (const row of providerUsage(messages, options, boundary)) {
+      const current = totals.get(row.id);
+      if (!current) totals.set(row.id, row);
+      else {
+        current.tokens += row.tokens;
+        current.cost += row.cost;
+      }
+    }
+  }
+  return [...totals.values()];
+}
+
 export function providerUsage(messages, options, boundary) {
   const usage = new Map();
   const end = boundary ? messages.findIndex(m => m.id === boundary) : messages.length;

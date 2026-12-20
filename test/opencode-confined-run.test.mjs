@@ -8,7 +8,18 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { checkCopiedNode, closed, confirmRoot, correlate, groupEnded, guardReady, observeLeader,
-  profile, requestRoot, verify } from '../scripts/opencode-confined-run.mjs';
+  profile, requestRoot, saveReadiness, verify } from '../scripts/opencode-confined-run.mjs';
+
+test('the observer requires both a denied write and an unchanged exclusive readiness record', t => {
+  const root = mkdtempSync(join(tmpdir(), 'observer-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const check = saveReadiness(root, 'ses_one', '/task');
+  assert.throws(() => saveReadiness(root, 'ses_two', '/task'), { code: 'EEXIST' });
+  check('Operation not permitted');
+  assert.throws(() => check('No such file or directory'));
+  writeFileSync(join(root, 'readiness'), 'changed');
+  assert.throws(() => check('Operation not permitted'));
+});
 
 test('copied Node must run JavaScript under the fixture launcher before guard checks', async () => {
   const node = '/fixture/node';

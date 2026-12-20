@@ -120,6 +120,7 @@ async function registerAll(context, seams) {
     context, env, startEnv, node, spawn, trace, routes, events, notices, unguarded: 0,
     briefs: events.SubagentStop ? new Map() : null,
     observeShellCall: seams?.observeShellCall,
+    shellWakeTurn: seams?.shellWakeTurn,
     roots: new Map(), folders: new Map(), contexts: new Map(), stops: new Map(), starts: new Map(), listening: false,
   };
   const hooks = new Set(routes.map((route) => events[route.event]));
@@ -312,7 +313,7 @@ function idleSteps(runner, hook) {
     },
     async call({ sessionID, background }, { who, previous }) {
       const messages = await idleContext(runner.context, sessionID);
-      const turn = who.agent ? childTurn(messages) : null;
+      const turn = who.agent ? (childTurn(messages) ?? runner.shellWakeTurn?.(who, messages, background) ?? null) : null;
       // Only a verified new turn can supersede an interrupted child correction.
       const active = previous !== undefined && (!turn || previous === true || previous === turn);
       if (!active && previous !== undefined && runner.stops.get(sessionID) === previous) runner.stops.delete(sessionID);

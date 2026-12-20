@@ -2,7 +2,8 @@ import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { reportHash } from '../plugins/aidrian/lib/dispatch-rows.mjs';
-import { flushEvents, verifyShell } from '../scripts/opencode-child-shell-proof.mjs';
+import { flushEvents, parentDelivery, verifyShell } from '../scripts/opencode-child-shell-proof.mjs';
+import { claim, revised } from '../scripts/opencode-shell-evidence-proof.mjs';
 
 const root = 'ses_root';
 const child = 'ses_child';
@@ -20,6 +21,19 @@ SHELL_FINISHED
 const completed = `<background-result kind="subagent" sessionID="ses_child" state="completed" description="Check shell wake">
 CHILD_2
 </background-result>`;
+
+test('parent delivery requires the exact child, envelope and report', () => {
+  for (const matched of [true, false]) {
+    const key = matched ? 'accepted' : 'revised';
+    const report = matched ? claim : revised;
+    const final = completed.replace('CHILD_2', report);
+    assert.deepEqual(parentDelivery(final, child, matched), { [key]: true });
+    for (const altered of [final.replace(child, root), final.replace('completed', 'running'),
+      final.replace(report, `${report}\nContradictory result.`), final + final]) {
+      assert.deepEqual(parentDelivery(altered, child, matched), { [key]: false });
+    }
+  }
+});
 
 function trace() {
   const task = { kind: 'shell', sessionID: child, shellID, command };

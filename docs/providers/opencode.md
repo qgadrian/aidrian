@@ -1322,8 +1322,10 @@ one consistent host version throughout each run.
 - For attended coordination, install the required specialists first, including the integrator
   for parallel branches. Re-export the coordinator after updating to pick up the completion
   and manual merge instructions. Missing required feedback leaves a draft open. The Human merges.
-  Issue and plan implementation still require their own skills.
-- Through `skill.transform`, the plugin offers `knowledge`, `adr-writer`, `lesson`, `harness-health`, `session-handoff`, `session-continue`, `worktree-new`, `worktree-cleanup`, `challenge`, `persona-audit`, `planning-agent`, `initiative-agent`, `plan-review`, `specialist-review`, `issue-verify-ac`, `pr-write`, `pr-review-loop`, `worktree-integrate`, `pr-review`, `pr-review-fix`, and `orchestration` from
+  For `issue-implement`, check tracker access first. The skill can update the issue and publish
+  a draft. `plan-implement` uses the same implementation steps without tracker calls.
+  Keep both workflows attended. Neither grants merge permission.
+- Through `skill.transform`, the plugin offers `knowledge`, `adr-writer`, `lesson`, `harness-health`, `session-handoff`, `session-continue`, `worktree-new`, `worktree-cleanup`, `challenge`, `persona-audit`, `planning-agent`, `initiative-agent`, `plan-review`, `specialist-review`, `issue-verify-ac`, `pr-write`, `pr-review-loop`, `worktree-integrate`, `pr-review`, `pr-review-fix`, `orchestration`, `issue-implement`, and `plan-implement` from
   the shared skill files. On 2.6.6 `node scripts/opencode-skill-precedence-proof.mjs` checked
   two synthetic skills. The project definition won even though `editor.get` missed it during
   registration. The plugin-only skill also loaded. Skills with manual invocation rules stay out.
@@ -1504,7 +1506,8 @@ one consistent host version throughout each run.
   it. A separate reviewer inspected the uncommitted change and ran the suite. The original
   developer resumed and made the only commit. The main checkout stayed unchanged. A loopback
   provider scripted the decisions. The default experiment ends at the commit. With `--issue`,
-  the parent reads a simulated issue and the same developer pushes to a local bare repository.
+  the parent loads `issue-implement`, `knowledge` and `orchestration`, reads a simulated issue
+  and the same developer pushes to a local bare repository.
   After verifying the remote head the parent creates and reads back a simulated draft. The
   fixture loads `pr-write` from the checkout plugin. Autonomous implementation,
   hosted publication and real tracker updates remain unverified.

@@ -5,7 +5,7 @@ To edit one of the plugin's own agents, see [agents.md](agent-sources.md).
 On [OpenCode](providers/opencode.md#limits), the plugin offers `knowledge`, `adr-writer`, `lesson`, `harness-health`,
 `session-handoff`, `session-continue`, `worktree-new`, `worktree-cleanup`, `challenge`, `persona-audit`,
 `planning-agent`, `initiative-agent`, `plan-review`, `specialist-review`, `issue-verify-ac`, `pr-write`, `pr-review-loop`,
-`worktree-integrate`, `pr-review`, `pr-review-fix`, and `orchestration`.
+`worktree-integrate`, `pr-review`, `pr-review-fix`, `orchestration`, `issue-implement`, and `plan-implement`.
 For attended pull requests, export the required reviewers first. Also export `aidrian-doc-updater`
 when decision markers need the new pull request number. The Human merges on OpenCode.
 Specialist review needs a listed reviewer. For read-only acceptance checks, use `--writeback never`.

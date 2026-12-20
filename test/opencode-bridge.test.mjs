@@ -1307,7 +1307,8 @@ test('a deferred skill transform survives a rejected entry and preserves a proje
   } });
   assert.deepEqual(added, ['knowledge', 'harness-health', 'session-handoff', 'session-continue', 'worktree-new', 'worktree-cleanup',
     'challenge', 'persona-audit', 'planning-agent', 'initiative-agent', 'plan-review', 'specialist-review', 'issue-verify-ac',
-    'pr-write', 'pr-review-loop', 'worktree-integrate', 'pr-review', 'pr-review-fix', 'orchestration']);
+    'pr-write', 'pr-review-loop', 'worktree-integrate', 'pr-review', 'pr-review-fix', 'orchestration',
+    'issue-implement', 'plan-implement']);
 });
 
 test('the server offers knowledge with its own references, preserves existing skills and tolerates registration failures', async () => {
@@ -1319,7 +1320,7 @@ test('the server offers knowledge with its own references, preserves existing sk
   assert.deepEqual([...skills.keys()], ['knowledge', 'adr-writer', 'lesson', 'harness-health', 'session-handoff', 'session-continue',
     'worktree-new', 'worktree-cleanup', 'challenge', 'persona-audit', 'planning-agent', 'initiative-agent', 'plan-review',
     'specialist-review', 'issue-verify-ac', 'pr-write', 'pr-review-loop',
-    'worktree-integrate', 'pr-review', 'pr-review-fix', 'orchestration']);
+    'worktree-integrate', 'pr-review', 'pr-review-fix', 'orchestration', 'issue-implement', 'plan-implement']);
   assert.equal(skills.has('pr-auto-merge'), false);
   assert.equal(skills.has('pr-merge-when-green'), false);
   assert.match(skills.get('worktree-integrate').content, /Dispatch `integrator`/u);

@@ -636,14 +636,14 @@ test('a direct run of an implementing skill goes on into the review loop, and a 
   assert.match(phase8, /When no skill or agent above it runs the review loop, as on a direct run, the session owns what follows, and the run goes on after the report\./);
   assert.match(phase8, /config\.json `github\.reviewLoop` `"auto"`, the default, the session runs the `pr-review-loop` skill on the pull request right away/);
   assert.match(phase8, /as its own next step and not as a step of this skill/, 'the loop does not read itself as another skill\'s step');
-  assert.match(phase8, /marks the draft ready as `github\.markReady` says and, once it marked it ready, runs the `pr-auto-merge` skill, which merges only when `aidrian pr auto-merge <n> --check` exits 0/);
+  assert.match(phase8, /marks the draft ready as `github\.markReady` says and, once it marked it ready, follows `pr-review-loop` step 7\. If the host forbids merging or lacks the merge skill, report the reviewed head and leave the merge to the Human\. Otherwise run the `pr-auto-merge` skill, which merges only when `aidrian pr auto-merge <n> --check` exits 0/);
   assert.match(phase8, /Under `"ask"`, the session offers the loop and runs it when the Human asks\./);
   assert.match(phase8, /A caller that runs its own review loop keeps it, so the loop runs once\./);
 
   // plan-implement runs phase 8 and never forks the engine, so it cites the continuation instead of copying it.
   const plan = read('skills/plan-implement/SKILL.md');
   assert.match(section(plan, '## After the draft'),
-    /Phase 8's end holds here, with this skill as the one run: on a direct run under `github\.reviewLoop` `"auto"` the session goes on into the `pr-review-loop` skill, its ready step, and the `pr-auto-merge` skill, which merges only when `aidrian pr auto-merge <n> --check` exits 0\./);
+    /Phase 8's end holds here, with this skill as the one run: on a direct run under `github\.reviewLoop` `"auto"` the session goes on into the `pr-review-loop` skill and its ready step\. Follow phase 8's merge restrictions, including the handoff to the Human when merging is unavailable\./);
   assert.match(plan, /This skill writes to the pull request only through the `pr-write` step and phase 7's integration review/);
   assert.doesNotMatch(plan, /The run writes to the pull request only through/, 'plan-implement does not forbid the loop that follows');
 

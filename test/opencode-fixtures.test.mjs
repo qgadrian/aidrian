@@ -155,6 +155,7 @@ const FIXTURE = new Set(['live', 'provenance', 'env', 'number', 'output_path', '
 // and SessionEnd's), each read by the adapter or a hook script (docs/providers/opencode.md#payload-fields).
 const PAYLOAD = new Set(['hook_event_name', 'opencode', 'session_id', 'agent_id', 'cwd', 'tool_name', 'tool_input',
   'tool_response', 'tool_use_id', 'stop_hook_active', 'last_assistant_message', 'prompt', 'context_sample']);
+const CHILD_STOP = new Set([...PAYLOAD, 'agent_type', 'evidence_turn_id']);
 // Payload fields of message text: a placeholder alone.
 const TEXT = new Set(['prompt', 'last_assistant_message']);
 // The `opencode` mark (opencode/call.mjs markOf), its `info` as the name table reads it, and a completed call's result,
@@ -215,7 +216,11 @@ function fixtureProblems(fixture, { vars, homes }) {
   for (const key of ['pre', 'post']) {
     const payload = fixture[key];
     if (!isObject(payload)) continue;
-    unsent(PAYLOAD, payload, `.${key}`);
+    const childStop = payload.hook_event_name === 'SubagentStop';
+    unsent(childStop ? CHILD_STOP : PAYLOAD, payload, `.${key}`);
+    if (childStop && (payload.agent_type !== 'general' || payload.evidence_turn_id !== '<turn>')) {
+      problems.push(`.${key} must name the general child and replace its turn ID`);
+    }
     if ('context_sample' in payload) {
       const sample = payload.context_sample;
       if (payload.hook_event_name !== 'Stop' || !isObject(sample) || Object.keys(sample).length !== 2 ||
@@ -247,6 +252,14 @@ const homes = (() => {
   return [...new Set([home, real])];
 })();
 const settings = { vars: new Set([...opencode.identityVars, ...opencode.detectVars]), homes };
+
+test('child stop evidence excludes raw turn IDs and private agent names', () => {
+  const fixture = JSON.parse(readFileSync(path.join(DIR, 'subagent-stop-control.json'), 'utf8'));
+  for (const change of [{ evidence_turn_id: 'msg_private' }, { agent_type: 'private' }]) {
+    const pre = { ...fixture.pre, ...change };
+    assert.ok(fixtureProblems({ ...fixture, pre }, settings).some(problem => problem.includes('turn ID')));
+  }
+});
 
 test('Stop evidence excludes real compaction IDs, extra sample fields and nonnumeric usage', () => {
   const fixture = JSON.parse(readFileSync(path.join(DIR, 'stop-control.json'), 'utf8'));

@@ -16,16 +16,34 @@ const revised = 'CHILD_REVISED';
 
 const missing = 'docs/idle-proof-missing.md';
 
-export function verifyIdle(enabled, events, requests, rows) {
+const childScript = 'hook-subagent-stop.mjs';
+
+export function verifyBridge(enabled, events, requests, rows, trace) {
+  const child = events.find(event => event.parentID);
+  assert.ok(child);
+  const dispatches = rows.filter(row => row.event === 'dispatch');
+  assert.deepEqual(dispatches.map(row => [row.session_id, row.agent_id, row.agent_type, row.main_thread,
+    row.resumed, row.description, row.prompt_sha256]),
+  [[child.parentID, child.sessionID, 'general', true, false, 'Check idle delivery', reportHash(prompt)]]);
+  const actions = trace.filter(row => row.script === childScript || row.step === 'send-back');
+  assert.deepEqual(actions.map(row => [row.step, row.script, row.status]), [
+    ...(enabled ? [['run', childScript, 2], ['send-back', undefined, 'stop']] : []),
+    ['run', childScript, 0],
+  ]);
+  assert.ok(trace.some(row => row.step === 'run' && row.script === 'hook-stop.mjs' && row.status === 0));
+  verifyIdle(enabled, events, requests, rows.filter(row => row.event === 'stop'), true);
+}
+
+export function verifyIdle(enabled, events, requests, rows, bridge = false) {
   const children = events.filter(event => event.parentID);
   const { sessionID: child, parentID: root } = children[0] ?? {};
   for (const id of [child, root]) assert.match(id, /^ses_[a-zA-Z0-9]+$/u);
   assert.notEqual(root, child);
   assert.deepEqual(children, (enabled ? [true, false] : [false]).map(send =>
-    ({ sessionID: child, parentID: root, send })));
+    ({ sessionID: child, parentID: root, ...(!bridge && { send }) })));
   assert.ok(events.some(event => event.sessionID === root));
   for (const event of events.filter(event => !event.parentID)) {
-    assert.deepEqual(event, { sessionID: root, send: false });
+    assert.deepEqual(event, { sessionID: root, ...(!bridge && { send: false }) });
   }
   const turns = requests.filter(r => r.sessionID === child);
   assert.equal(turns.length, enabled ? 2 : 1);
@@ -48,6 +66,9 @@ export function verifyIdle(enabled, events, requests, rows) {
   const deliveries = requests.flatMap(r => r.users.filter(text => text.includes(marker)).map(() => r.sessionID));
   assert.deepEqual(deliveries, enabled ? [child] : []);
   assert.equal(requests.at(-1).sessionID, root);
+  const completion = requests.findIndex(r => r.users.some(text => text.includes('<background-result')));
+  assert.ok(completion > requests.findLastIndex(r => r.sessionID === child),
+    'Parent completion must follow the final child request');
   const results = requests.flatMap(r => r.users.filter(text => text.includes('<background-result'))
     .map(text => [r.sessionID, text]));
   assert.deepEqual(results, [[root, `<background-result kind="subagent" sessionID="${child}" state="completed" description="Check idle delivery">
@@ -55,7 +76,7 @@ ${enabled ? revised : initial}
 </background-result>`]]);
 }
 
-function configure(dir, port, enabled, shared) {
+function configure(dir, port, enabled, shared, bridge) {
   const write = (name, value) => writeFileSync(path.join(dir, name), JSON.stringify(value));
   if (shared) {
     mkdirSync(path.join(dir, '.aidrian'));
@@ -63,18 +84,15 @@ function configure(dir, port, enabled, shared) {
   }
   const plugin = path.resolve(import.meta.dirname, '../plugins/aidrian');
   write('package.json', { name: 'idle-proof', type: 'module', exports: { '.': './observer.mjs' } });
-  writeFileSync(path.join(dir, 'observer.mjs'), `
-    import { appendFileSync } from 'node:fs';
+  const modulePath = name => JSON.stringify(path.join(plugin, 'opencode', name));
+  const imports = bridge ? `
+    import * as bridge from ${modulePath('bridge.mjs')};
+    import { GUARDS } from ${modulePath('routes.mjs')};` : `
     import { spawnSync } from 'node:child_process';
-    ${shared ? `import { lastAssistantText } from ${JSON.stringify(path.join(plugin, 'opencode/call.mjs'))};` : ''}
-    export default { id: 'idle-proof', async setup(ctx) {
-      let sent = false;
-      await ctx.session.hook('http.request', event => {
-        event.request.headers.set('x-proof-session', event.sessionID);
-        event.request.headers.set('x-proof-kind', event.kind);
-      });
-      await ctx.session.hook('experimental.idle', async ({ sessionID }) => {
-        const { parentID } = await ctx.session.get({ sessionID });
+    ${shared ? `import { lastAssistantText } from ${modulePath('call.mjs')};` : ''}`;
+  const setup = bridge ? `await bridge.setup(ctx, { guards: [...GUARDS,
+        { event: 'SubagentStop', script: '${childScript}', fixture: 'subagent-stop' }] });` : 'let sent = false;';
+  const correction = bridge ? '' : `
         let text = parentID && !sent && ${enabled && !shared} ? '${reminder}' : '';
         if (${shared} && parentID) {
           const cwd = ${JSON.stringify(dir)};
@@ -93,8 +111,22 @@ function configure(dir, port, enabled, shared) {
           sent = true;
           await ctx.session.synthetic({ sessionID, text });
         }
+  `;
+  const fields = bridge ? 'sessionID, parentID' : 'sessionID, parentID, send';
+  writeFileSync(path.join(dir, 'observer.mjs'), `
+    import { appendFileSync } from 'node:fs';
+    ${imports}
+    export default { id: 'idle-proof', async setup(ctx) {
+      ${setup}
+      await ctx.session.hook('http.request', event => {
+        event.request.headers.set('x-proof-session', event.sessionID);
+        event.request.headers.set('x-proof-kind', event.kind);
+      });
+      await ctx.session.hook('experimental.idle', async ({ sessionID }) => {
+        const { parentID } = await ctx.session.get({ sessionID });
+        ${correction}
         appendFileSync(${JSON.stringify(path.join(dir, 'events'))},
-          JSON.stringify({ sessionID, parentID, send }) + '\\n');
+          JSON.stringify({ ${fields} }) + '\\n');
       });
     } };
   `);
@@ -106,7 +138,7 @@ function configure(dir, port, enabled, shared) {
   });
 }
 
-async function run(enabled, shared) {
+async function run(enabled, shared, bridge) {
   const base = realpathSync(tmpdir());
   checkParents(base);
   const dir = mkdtempSync(path.join(base, 'idle-proof-'));
@@ -135,16 +167,20 @@ async function run(enabled, shared) {
       OPENCODE_DISABLE_MODELS_FETCH: '1', OPENCODE_DISABLE_AUTOUPDATE: '1', OPENCODE_DISABLE_DEFAULT_PLUGINS: '1',
       XDG_STATE_HOME: path.join(dir, 'state'), XDG_DATA_HOME: path.join(dir, 'data'),
       XDG_CACHE_HOME: path.join(dir, 'cache'), XDG_CONFIG_HOME: path.join(dir, 'config') };
+    if (bridge) env.AIDRIAN_OPENCODE_TRACE = path.join(dir, 'trace');
     const options = { cwd: dir, env, timeout: 45000 };
     const exec = promisify(execFile);
     assert.equal((await exec('opencode', ['--version'], options)).stdout.trim(), 'opencode v2.6.6');
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
-    configure(dir, server.address().port, enabled, shared);
+    configure(dir, server.address().port, enabled, shared, bridge);
     await exec('opencode', ['run', '--standalone', '-m', 'localprobe/probe', 'Run the probe'], options);
     const lines = name => readFileSync(path.join(dir, name), 'utf8').trim().split('\n').map(JSON.parse);
-    verifyIdle(enabled, lines('events'), requests, shared ? lines('records/dispatch-log.jsonl') : undefined);
-    const mode = shared ? 'shared hook and dispatch log' : 'synthetic';
+    const rows = shared ? lines('records/dispatch-log.jsonl') : undefined;
+    if (bridge) verifyBridge(enabled, lines('events'), requests, rows, lines('trace'));
+    else verifyIdle(enabled, lines('events'), requests, rows);
+    let mode = shared ? 'shared hook and dispatch log' : 'synthetic';
+    if (bridge) mode = 'bridge';
     console.log(`OpenCode 2.6.6 (${mode}): ${enabled ? 'one child reminder and revised result' : 'clean child and initial result'} verified.`);
   } finally {
     server.close();
@@ -154,5 +190,6 @@ async function run(enabled, shared) {
 }
 
 if (process.argv[1] === import.meta.filename) {
-  for (const enabled of [true, false]) await run(enabled, process.argv.includes('--shared'));
+  const bridge = process.argv.includes('--bridge');
+  for (const enabled of [true, false]) await run(enabled, bridge || process.argv.includes('--shared'), bridge);
 }

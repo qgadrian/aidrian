@@ -2262,13 +2262,33 @@ test('lastAssistantText reads the last assistant message`s text parts, and null 
   assert.equal(await reading, null);
 });
 
+test('a failed first idle read suppresses startup and Stop until the next verified idle', async () => {
+  let first = true;
+  const context = fakeContext({ sessions: { ses_retry: () => {
+    if (!first) return { location: { directory: SESSION_DIR } };
+    first = false;
+    return new Error('temporary');
+  } } });
+  const spawn = fakeSpawn(child => answers(child, { status: 0 }));
+  await setup(context, { spawn: spawn.spawn, env: ENV, node: process.execPath });
+  const idle = () => context.hooks['experimental.idle']({ sessionID: 'ses_retry' });
+  await idle();
+  assert.deepEqual(context.reads, ['ses_retry']);
+  assert.equal(spawn.calls.length, 0);
+  await idle();
+  assert.deepEqual(spawn.calls.map(call => sent(call).hook_event_name), ['SessionStart', 'Stop']);
+});
+
 test('only an injected SubagentStop guard routes a verified child idle, with correction state per child', async () => {
+  const claim = 'root-only.md';
+  writeFileSync(path.join(SESSION_DIR, claim), '');
   const guard = { event: 'SubagentStop', script: 'hook-subagent-stop.mjs', fixture: 'subagent-stop' };
   for (const guards of [GUARDS, SESSION_GUARDS]) assert.equal(admits(guard, guards), false);
   const sessions = {
     ses_mid: { parentID: 'ses_main' },
     ses_leaf: { parentID: 'ses_mid', agent: 'worker', location: { directory: CHILD_DIR } },
     ses_peer: { parentID: 'ses_mid', location: { directory: CHILD_DIR } },
+    ses_gone: { parentID: 'ses_mid', location: { directory: path.join(CHILD_DIR, 'gone') } },
     ses_lost: { parentID: 'ses_bad' }, ses_bad: new Error('unreadable'),
   };
   const reply = [{ type: 'assistant', id: 'msg_reply', finish: 'stop', tokens: { input: 30, cache: { read: 0, write: 0 } },
@@ -2292,6 +2312,7 @@ test('only an injected SubagentStop guard routes a verified child idle, with cor
     await idle('ses_leaf');
     await idle('ses_bad');
     await idle('ses_lost');
+    await idle('ses_gone');
     assert.deepEqual(reads, []);
     assert.deepEqual(context.synthetics, [{ sessionID: 'ses_leaf', text: 'correct' }]);
     await idle('ses_main');
@@ -2300,9 +2321,10 @@ test('only an injected SubagentStop guard routes a verified child idle, with cor
       [guard.script, 'ses_leaf', false], [guard.script, 'ses_peer', false], [guard.script, 'ses_leaf', true],
       ['hook-stop.mjs', undefined, false],
     ]);
-    assert.equal(stops[0].options.cwd, SESSION_DIR);
+    assert.equal(stops[0].options.cwd, CHILD_DIR);
+    assert.equal(existsSync(path.join(sent(stops[0]).cwd, claim)), false);
     assert.deepEqual(sent(stops[0]), { hook_event_name: 'SubagentStop', session_id: 'ses_main', agent_id: 'ses_leaf',
-      agent_type: 'worker', cwd: SESSION_DIR, opencode: { background }, stop_hook_active: false, last_assistant_message: 'Child reply' });
+      agent_type: 'worker', cwd: CHILD_DIR, opencode: { background }, stop_hook_active: false, last_assistant_message: 'Child reply' });
     if (transcript) assert.ok(reads.length);
     else assert.equal(sent(stops.at(-1)).context_sample.tokens, 30);
   }

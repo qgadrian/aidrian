@@ -351,6 +351,14 @@ refused when a script does not start, one not on disk when the call checks it in
 mode (`codemode` true): no recorded OpenCode session shows this plugin's hooks reading a code-mode call as they read a
 direct one.
 
+Tests can inject a `SubagentStop` guard into the bridge. Neither installed guard list includes it.
+The bridge resolves the root and child together, sends the child's last reply and keeps corrections
+separate for each child. Relative claims use the child's own folder. Both folders must exist.
+A failed ancestry read skips startup and Stop for that idle. The next idle reads ancestry again.
+Only root sessions contribute usage samples. Without a child transcript,
+the shared hook cannot establish background task ownership, read handoff markers from the brief,
+or reliably separate earlier test runs from the current run of a resumed child.
+
 The production Stop route uses OpenCode's `experimental.idle` session hook. On a root session's idle
 it sends `hook-stop.mjs` the root session's own folder, `stop_hook_active`, `last_assistant_message`, the text of the
 last assistant message of `session.context`, which gives every message since the latest compaction, read under the
@@ -462,7 +470,7 @@ fixture's `live` flag, its provenance line, and the pull request's review.
 | `hook-tracker-post.mjs` | yes | live on OpenCode 2.6.6 | `node scripts/opencode-tracker-read-proof.mjs` verified that a direct read recorded the expected workspace and allowed an identical retry of a refused write against an inert tracker. |
 | `hook-compact.mjs` | no | - | Native compaction context supplies the same static checklist on 2.6.6. The test route delivered it on 2.6.4. Refusal remains unverified. |
 | `hook-stop.mjs` | yes | live on OpenCode 2.6.4 (root) | Disposable Git installations delivered the announcement warning and token reminder. A scripted model loaded the handoff skill. CI replays the threshold pair. Transcript-dependent checks remain unverified. |
-| `hook-subagent-stop.mjs` | no | live on OpenCode 2.6.6 (test plugin) | `node scripts/opencode-child-idle-proof.mjs --shared` verified one missing-file correction, the revised result delivered to the parent, dispatch records and a clean control. The installed bridge still skips child idle. |
+| `hook-subagent-stop.mjs` | no | live on OpenCode 2.6.6 (test plugin) | `node scripts/opencode-child-idle-proof.mjs --bridge` verified one missing-file correction before parent completion, the revised result, dispatch records and a clean control. `--shared` runs the hook directly. The installed bridge still skips child idle. |
 | `hook-session-end.mjs` | yes | live on OpenCode 2.6.6 | `node scripts/opencode-root-delete-proof.mjs` deleted a completed root without children. Its issue reads disappeared and a second root's records stayed byte-for-byte identical. |
 
 ### Live Bash probe

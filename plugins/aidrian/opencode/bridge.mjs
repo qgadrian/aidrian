@@ -297,7 +297,7 @@ function idleSteps(runner, hook) {
       const name = who.agent === null ? 'Stop' : 'SubagentStop';
       const routes = idle.filter((route) => route.event === name);
       if (!routes.length && who.agent !== null) return skipped(runner, idle, { skip: 'subagent' });
-      if (who.rootDir === null) return skipped(runner, routes, { skip: 'cwd' });
+      if (who.rootDir === null || who.dir === null) return skipped(runner, routes, { skip: 'cwd' });
       return { routes, who, active };
     },
     async call({ sessionID, background }, { who, active }) {
@@ -309,7 +309,7 @@ function idleSteps(runner, hook) {
       const message = lastAssistantText(messages);
       const sample = measure && !runner.message && contextSample(messages);
       if (!Array.isArray(background)) background = [];
-      const call = { base: who.rootDir, cwd: who.rootDir, root: who.root, agent: who.agent, dispatcher: who.dispatcher };
+      const call = { base: who.dir, cwd: who.dir, root: who.root, agent: who.agent, dispatcher: who.dispatcher };
       return { ...call, payload: (route) => stopPayload(runner.context, route, call, { active, message, background, usage, sample }) };
     },
     run: (route, call) => run(runner, route, call, route.timeoutMs),
@@ -380,7 +380,7 @@ function toolPayload(context, route, { cwd, event, root, agent, dispatcher, info
   };
 }
 
-// The standard envelope of a root session's stop: `stop_hook_active` the bridge's own state, the last assistant
+// The standard envelope of a session's stop: `stop_hook_active` the bridge's own state, the last assistant
 // message when the read gave one, and the idle hook's `background` under the mark, as OpenCode gives it, for the
 // adapter to map to `background_tasks`.
 function stopPayload(context, route, { cwd, root, agent, dispatcher }, { active, message, background, usage, sample }) {

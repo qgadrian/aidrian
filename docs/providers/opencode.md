@@ -674,7 +674,7 @@ fixture's `live` flag, its provenance line, and the pull request's review.
 | `hook-mcp-github.mjs` | opt-in | live on OpenCode 2.6.6 | `node scripts/opencode-github-proof.mjs` verified pending-review refusals and permitted comments for direct `github` and `plugin_github` calls, including [child sessions](#child-guard-probes). |
 | `hook-tracker-pre.mjs` | opt-in | live on OpenCode 2.6.6 | CI replays the direct workspace refusal and control through the tracker hook and checks child identity. |
 | `hook-ask.mjs` | no | - | No verified refusal and control pair |
-| `hook-agent-pre.mjs` | no | - | No agent of this plugin runs on OpenCode, so no model choice reaches one |
+| `hook-agent-pre.mjs` | no | - | Exported agents and [coordinated sessions](#coordinated-sessions-and-personal-settings) use native model choices independently of this hook |
 | `hook-markdown-wrap.mjs` | yes | live on OpenCode 2.6.6 | `node scripts/opencode-markdown-proof.mjs` verified a Git installation. Only the long line produced feedback. Both files retained their exact content. |
 | `hook-agent-post.mjs` | yes | live on OpenCode 2.6.6 | `node scripts/opencode-role-proof.mjs` verified the root, resumed and nested dispatch records. |
 | `hook-plan-exit.mjs` | no | - | Claude Code's `ExitPlanMode` tool |
@@ -1276,12 +1276,21 @@ in the installed plugin.
 |---|---|---|
 | Startup and skills | Session start guidance and [available skills](../agents-and-skills.md) | A scripted model ran the health report, revised local plans, resumed a specialist review and checked acceptance criteria. Automatic continuation remains unavailable. |
 | Guards | [Optional session guards](#optional-session-guards), off by default | Independent shells, plugin startup and subsequent changes by other plugins prevent unattended enforcement. |
-| Agents | Dispatch records and [manual JSON export](#optional-agent-definitions) | The plugin does not automatically register agents or apply project model defaults. |
+| Agents | Dispatch records, [manual JSON export](#optional-agent-definitions) and [project model defaults](#project-model-defaults) | Automatic registration stays off because registering a missing role can also restore a disabled role. |
+| Coordination | [Optional coordinator and cockpit](#coordinated-sessions-and-personal-settings) with model and effort settings | Starting a coordinated session opens a fresh root after confirmation. It sends no prompt and resumes no work. |
 | Prompt, compaction and stop | Native summary context includes the shared checklist. Root Stop can request another turn at the token ceiling. | Blocking prompt and compaction routes remain disabled. |
-| Handoff | No automatic continuation | The [private history proof](#private-history-proof) reads usage after shutdown. Live hooks still need a history source. |
+| Handoff | Write a brief and resume it manually with `session-continue` | No automatic continuation. Permission to write a brief does not authorize starting another session. |
+| History and usage | The token reminder measures the last completed input. The [terminal cockpit](#optional-terminal-cockpit) can sum loaded family messages. | Loaded messages can be incomplete. The [private history proof](#private-history-proof) reads usage after shutdown. Live server hooks lack verified complete history. |
+| Unattended work | No background project launch or automatic merge | The [standalone trial](#standalone-write-isolation-experiment) checks selected file writes. Production launch still needs independent isolation, verified readiness and reliable shutdown. |
 
-OpenCode itself also limits enforcement. On 2.6.4 an [independent shell](#independent-shell-probe) could
-run before plugins loaded. After startup, its shell event still lacked a session ID.
+**OpenCode constraints.** On 2.6.4 an [independent shell](#independent-shell-probe) could run
+before plugins loaded. After startup, its shell event still lacked a session ID. On 2.6.6 the
+active session context could omit earlier turns after compaction. These observations apply to the
+tested interfaces and versions.
+
+**Harness safeguards.** The harness keeps automatic continuation, project launch and merging
+disabled on this host. Enabling session guards, installing a merge skill or using `--standalone`
+does not enable these features. A person reviews and merges the pull request outside OpenCode.
 
 ### Details and verification
 
@@ -1408,7 +1417,7 @@ one consistent host version throughout each run.
   On macOS, `node scripts/opencode-product-feedback-proof.mjs` uses a disposable Git install, a scripted
   loopback provider and a simulated outside pull request. It checks skill delivery and CLI refusals with
   guards off. It tests neither a real post nor an unscripted review.
-- Through `skill.transform`, the plugin offers `knowledge`, `adr-writer`, `lesson`, `harness-health`, `session-handoff`, `session-continue`, `worktree-new`, `worktree-cleanup`, `challenge`, `persona-audit`, `planning-agent`, `initiative-agent`, `plan-review`, `specialist-review`, `issue-verify-ac`, `pr-write`, `pr-review-loop`, `worktree-integrate`, `pr-review`, `pr-review-fix`, `orchestration`, `issue-implement`, `plan-implement`, and `pr-product-feedback` from
+- Through `skill.transform`, the plugin offers the [OpenCode skills](../agents-and-skills.md) from
   the shared skill files. On 2.6.6 `node scripts/opencode-skill-precedence-proof.mjs` checked
   two synthetic skills. The project definition won even though `editor.get` missed it during
   registration. The plugin-only skill also loaded. Skills with manual invocation rules stay out.
@@ -1664,5 +1673,3 @@ one consistent host version throughout each run.
   Still unchecked: a `semver:` range against a release that holds the package, what `plugin update` does against the
   background service itself, where that service sends a plugin's console output, whether it loads a project's
   `.env`, and whether it answers a request with no credential.
-- Follow-ups: the guard routes, each with its own recorded live payload; phase 2, a handoff and transcript reader; and
-  phase 3, a mod for OpenCode's terminal interface.

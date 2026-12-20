@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { dispatch, run } from './opencode-identity-proof.mjs';
@@ -12,6 +13,22 @@ const expected = {
   [coordinator]: { ...catalog['aidrian-orchestrator'], mode: 'primary' },
   [explorer]: catalog[explorer],
 };
+
+function fingerprint(messages) {
+  return createHash('sha256').update(JSON.stringify(messages)).digest('hex');
+}
+
+export function primaryRequests(requests, observations) {
+  return requests.flatMap(({ key, ...request }) => {
+    const matches = observations.filter(row => row.key === key);
+    assert.equal(matches.length, 1, 'Expected one native request per observed message list');
+    const [{ kind, agent }] = matches;
+    if (kind === 'title') return [];
+    assert.equal(kind, 'primary');
+    assert.equal(agent, request.id);
+    return [request];
+  });
+}
 
 export function verify(agents, requests, disabled) {
   const ids = disabled ? [coordinator] : [coordinator, explorer];
@@ -44,8 +61,15 @@ function probe(disabled) {
       if (disabled) config.agents = { [explorer]: { disabled: true } };
       write('opencode.json', config);
       writeFileSync(join(dir, 'server.mjs'), `
-        import { writeFileSync } from 'node:fs';
+        import { appendFileSync, writeFileSync } from 'node:fs';
+        import { createHash } from 'node:crypto';
+        ${fingerprint}
         export default { id: 'identity-proof', async setup(ctx) {
+          await ctx.session.hook('http.request', async ({ request, kind, agent }) => {
+            const { messages } = await request.clone().json();
+            const row = { key: fingerprint(messages), kind, agent };
+            appendFileSync(${JSON.stringify(join(dir, 'kinds'))}, JSON.stringify(row) + '\\n');
+          });
           let recorded = false;
           await ctx.session.hook('prompt', async () => {
             if (recorded) return;
@@ -66,10 +90,12 @@ function probe(disabled) {
       const id = child ? explorer : coordinator;
       const instructions = messages.some(m => m.role === 'system' &&
         typeof m.content === 'string' && m.content.includes(expected[id].system));
-      requests.push({ id, model, instructions });
+      requests.push({ id, model, instructions, key: fingerprint(messages) });
     },
-    verify(_, [{ version, agents }]) {
-      verify(agents, requests, disabled);
+    verify(_, [{ version, agents }], load) {
+      const observations = load('kinds').trim().split('\n').map(JSON.parse);
+      console.log('Native request kinds:', observations.map(row => row.kind).join(', '));
+      verify(agents, primaryRequests(requests, observations), disabled);
       console.log(`OpenCode ${version}: managed roles verified (explorer disabled: ${disabled}).`);
     },
   };

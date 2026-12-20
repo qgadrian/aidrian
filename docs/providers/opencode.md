@@ -53,12 +53,11 @@ Use an existing global OpenCode directory. Setup leaves JSON settings untouched 
 IDs already present as keys in global `opencode.json`, including disabled roles. Use manual
 export for custom config paths, JSONC, legacy agent directories or unmanaged Markdown agents
 whose names could override other IDs. Avoid concurrent edits; changes apply one file at a time.
-Check project overrides and effective permissions separately before dispatch. Coverage is
-offline against the [OpenCode Markdown format](https://opencode.ai/docs/agents); live loading
-of these files remains unverified. To check a local installation, run
-`node scripts/opencode-agent-setup-proof.mjs` from the checkout. Two disposable standalone
-sessions use a scripted loopback provider to check the native definitions, coordinator dispatch,
-model inheritance and a project disable for the explorer.
+Check project overrides and effective permissions separately before dispatch.
+On OpenCode 2.6.6, `node scripts/opencode-agent-setup-proof.mjs` verified the
+[Markdown definitions](https://opencode.ai/docs/agents), effective deny rules, coordinator
+dispatch, model inheritance and a project disable for the explorer. The command runs two
+disposable standalone sessions against a scripted loopback provider.
 
 ### Project model defaults
 

@@ -1,7 +1,19 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { verify } from '../scripts/opencode-agent-setup-proof.mjs';
+import { primaryRequests, verify } from '../scripts/opencode-agent-setup-proof.mjs';
+
+test('only a confirmed title request can repeat the root prompt without instructions', () => {
+  const agent = 'aidrian-coordinator';
+  const request = { id: agent, model: 'parent', instructions: false };
+  const rows = [{ ...request, key: 'title' }, { ...request, key: 'root' }];
+  const kinds = [{ key: 'root', kind: 'primary', agent }, { key: 'title', kind: 'title', agent }];
+  assert.deepEqual(primaryRequests(rows, kinds), [request]);
+  assert.throws(() => primaryRequests(rows, kinds.slice(0, 1)), assert.AssertionError);
+  assert.throws(() => primaryRequests(rows, [...kinds, kinds[0]]), assert.AssertionError);
+  kinds[0].agent = 'build';
+  assert.throws(() => primaryRequests(rows, kinds), assert.AssertionError);
+});
 import { agentSnippet } from '../plugins/aidrian/opencode/agent-export.mjs';
 
 test('managed native proof detects changed roles, inheritance failures and revived disables', () => {

@@ -2,7 +2,7 @@ import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { reportHash } from '../plugins/aidrian/lib/dispatch-rows.mjs';
-import { verifyShell } from '../scripts/opencode-child-shell-proof.mjs';
+import { flushEvents, verifyShell } from '../scripts/opencode-child-shell-proof.mjs';
 
 const root = 'ses_root';
 const child = 'ses_child';
@@ -41,11 +41,48 @@ function trace() {
     { sessionID: child, parentID: root, background: [] },
     { sessionID: root, role: 'ROOT', users: ['ROOT', running, completed] },
     { sessionID: root, background: [] },
+    { type: 'shell.created', sessionID: child, shellID },
+    { type: 'shell.exited', shellID, status: 'exited', exit: 0 },
   ];
 }
 
+test('final idle includes delayed observations and requires acknowledgement before returning', async () => {
+  const pending = trace().slice(-2);
+  const delivered = [];
+  const late = { type: 'session.shell.ended' };
+  await flushEvents(pending, async event => {
+    await Promise.resolve();
+    delivered.push(event);
+  }, async () => pending.push(late));
+  assert.deepEqual(delivered, [...trace().slice(-2), late]);
+  await assert.rejects(flushEvents(pending, async () => { throw new Error('rejected'); }, async () => {}), /rejected/u);
+});
+
+test('subscription correlates both IDs independently of order and requires a numeric normal exit', () => {
+  const reordered = trace();
+  reordered.unshift(reordered.pop());
+  verifyShell(reordered);
+  for (const change of [
+    events => { events.at(-2).sessionID = root; },
+    events => { events.at(-2).shellID = 'sh_other'; },
+    events => { events.at(-1).shellID = 'sh_other'; },
+    events => { events.at(-1).status = 'timeout'; },
+    events => { events.at(-1).exit = '0'; },
+    events => { delete events.at(-1).exit; },
+    events => { events.push(events.at(-1)); },
+    events => { events.push({ type: 'session.shell.ended' }); },
+  ]) {
+    const events = trace();
+    change(events);
+    assert.throws(() => verifyShell(events), assert.AssertionError);
+  }
+});
+
 test('a bounded background shell wakes the owning child before its final report reaches the parent', () => {
   verifyShell(trace());
+  const delayedIdle = trace();
+  [delayedIdle[9], delayedIdle[10]] = [delayedIdle[10], delayedIdle[9]];
+  verifyShell(delayedIdle, 'success', bridgeLog());
 });
 
 function bridgeLog() {
@@ -100,6 +137,7 @@ test('rejects a changed schema, incorrect ownership, premature completion or los
     events => { events.splice(10, 1); },
     events => { events[12].users.splice(1, 1); },
     events => { events.splice(10, 0, events.splice(12, 1)[0]); },
+    events => { events.splice(13, 1); },
     events => { events.pop(); },
   ]) {
     const events = trace();
@@ -118,6 +156,15 @@ test('completed shell wakes retain the exit code or timeout and stay with the ow
     for (const e of events) {
       if (e.background?.[0]?.kind === 'shell') e.background[0].command = invocation;
       if (e.users) e.users = e.users.map(text => text.replace(command, invocation).replace('SHELL_FINISHED', result));
+    }
+    assert.throws(() => verifyShell(events, mode), assert.AssertionError);
+    if (mode === 'timeout') {
+      events.at(-1).status = 'timeout';
+      events.at(-1).exit = 143;
+      assert.throws(() => verifyShell(events, mode), assert.AssertionError);
+      delete events.at(-1).exit;
+    } else {
+      events.at(-1).exit = 7;
     }
     verifyShell(events, mode);
     verifyShell(events, mode, bridgeLog());

@@ -1448,7 +1448,7 @@ one consistent host version throughout each run.
   provider scripted the decisions. The default experiment ends at the commit. With `--issue`,
   the parent reads a simulated issue and the same developer pushes to a local bare repository.
   After verifying the remote head the parent creates and reads back a simulated draft. The
-  fixture registers `pr-write` only in its disposable plugin copy. Autonomous implementation,
+  fixture loads `pr-write` from the checkout plugin. Autonomous implementation,
   hosted publication and real tracker updates remain unverified.
 - `node scripts/opencode-agent-registration-proof.mjs` registered the generated explorer via
   `ctx.agent.transform` in a disposable plugin on 2.6.4. The child received the generated instructions

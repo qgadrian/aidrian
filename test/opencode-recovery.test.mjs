@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { firstTurnStatus } from '../plugins/aidrian/lib/hosts/opencode-recovery.mjs';
 
-test('only the exact prompt and a successful terminal reply establish first-turn success', async () => {
+test('only the exact prompt and a successful terminal reply establish first-turn success', async t => {
+  t.mock.method(performance, 'now', () => 0);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const prompt = 'Checked brief\nResume';
   const user = { id: 'a', type: 'user', text: prompt };
   const reply = { id: 'b', type: 'assistant', finish: 'stop', content: [{ type: 'text', text: 'done' }] };

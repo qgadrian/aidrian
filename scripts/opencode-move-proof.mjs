@@ -167,7 +167,7 @@ async function run() {
       return;
     }
     verify(rows, results, project);
-    console.log('OpenCode 2.6.4: same session, unknown move, next shell in guarded main checkout.');
+    console.log('OpenCode 2.6.4: unguarded move reached the main checkout. Guarded replay refused both directions.');
   } finally {
     server.close();
     server.closeAllConnections();

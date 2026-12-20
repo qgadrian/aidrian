@@ -29,9 +29,17 @@ export function receiptReady(file) {
   return existsSync(file) && readFileSync(file, 'utf8') === 'recorded';
 }
 
-export async function releaseShell(cwd, wait = delay, probe = pid => process.kill(pid, 0)) {
-  const pid = Number(readFileSync(join(cwd, 'shell-pid'), 'utf8'));
-  assert.ok(Number.isSafeInteger(pid) && pid > 1);
+export function shellPids(cwd, nested) {
+  const ids = readFileSync(join(cwd, 'shell-pid'), 'utf8').split(' ').map(Number);
+  assert.equal(ids.length, nested ? 2 : 1);
+  assert.equal(new Set(ids).size, ids.length);
+  assert.ok(ids.every(id => Number.isSafeInteger(id) && id > 1));
+  if (nested) assert.equal(ids[1], Number(readFileSync(join(cwd, 'parent-pid'), 'utf8')));
+  return ids;
+}
+
+export async function releaseShell(cwd, wait = delay, probe = pid => process.kill(pid, 0), nested = false) {
+  const ids = shellPids(cwd, nested);
   const after = join(cwd, 'after-exit');
   const checkTimeout = () => {
     if (existsSync(join(cwd, 'shell-timeout'))) throw Error('Shell timed out before release');
@@ -42,8 +50,13 @@ export async function releaseShell(cwd, wait = delay, probe = pid => process.kil
   for (let i = 0; i < 50; i++) {
     checkTimeout();
     if (existsSync(after) && readFileSync(after, 'utf8') === 'finished') return 'wrote';
-    try { probe(pid); } catch (error) {
-      if (error.code !== 'ESRCH') throw error;
+    const gone = ids.every(pid => {
+      try { probe(pid); return false; } catch (error) {
+        if (error.code !== 'ESRCH') throw error;
+        return true;
+      }
+    });
+    if (gone) {
       checkTimeout();
       if (!existsSync(after)) return 'gone';
     }
@@ -127,11 +140,9 @@ async function trial(host, idle, changed, valid, sourceText, suffix) {
       const request = host.sessions.prompt({ sessionID: id, text });
       const receipt = async () => {
         for (let i = 0; i < (stage === 'pending' ? 100 : 250); i++) {
-          if (existsSync(state + '/received') && (stage !== 'running' || receiptReady('tool-receipt'))) {
-            if (stage === 'running') {
-              const pid = Number(readFileSync('shell-pid', 'utf8'));
-              assert.ok(Number.isSafeInteger(pid) && pid > 1);
-              process.kill(pid, 0);
+          if (existsSync(state + '/received') && (!running || receiptReady('tool-receipt'))) {
+            if (running) {
+              for (const pid of shellPids(directory, stage === 'nested')) process.kill(pid, 0);
               assert.ok(!existsSync('released') && !existsSync('after-exit'));
             }
             writeFileSync(1, JSON.stringify({ ...snapshot, idle }));
@@ -163,11 +174,17 @@ export function verifyRecovery(actual, result, history = result.fresh) {
 function prepare(dir, cwd, interrupt, stage) {
   const pending = stage === 'pending';
   const before = stage === 'before-prompt';
-  const running = stage === 'running';
+  const nested = stage === 'nested';
+  const running = stage === 'running' || nested;
   const tool = stage === 'tool' || running;
-  const command = running ? 'sh receipt.sh' : writeReceipt;
+  const command = nested ? 'sh parent.sh' : running ? 'sh receipt.sh' : writeReceipt;
+  if (nested) writeFileSync(join(cwd, 'parent.sh'), `set -e
+printf '%s' "$$" > parent-pid
+sh receipt.sh
+exit 0
+`);
   if (running) writeFileSync(join(cwd, 'receipt.sh'), `set -e
-printf '%s' "$$" > shell-pid
+printf '%s' "${nested ? '$$ $PPID' : '$$'}" > shell-pid
 ${writeReceipt}
 for i in 1 2 3 4 5 6 7 8 9 10; do
   if test -f released; then
@@ -190,6 +207,9 @@ exit 1
     import { spawnSync } from 'node:child_process';
     import { writeFileSync, existsSync, readFileSync } from 'node:fs';
     const stage = ${JSON.stringify(stage)};
+    const running = ${running};
+    import { join } from 'node:path';
+    ${shellPids}
     if (${tool}) process.env.SHELL = '/bin/sh';
     import assert from 'node:assert/strict';
     import { claimStart, keepClaim, openStore, noteStarted, lookStarted, slugOf } from ${JSON.stringify(new URL('../plugins/aidrian/lib/handoff-markers.mjs', import.meta.url).href)};
@@ -202,7 +222,7 @@ exit 1
     const plugin = { id: 'embedded-continuation', async setup(ctx) {
       await ctx.session.hook('http.request', event => event.request.headers.set('x-proof-kind', event.kind));
       await ctx.session.hook('experimental.idle', ({ sessionID }) => { idle.push(sessionID); });
-      if (stage === 'running') await ctx.tool.hook('execute.before', event => {
+      if (running) await ctx.tool.hook('execute.before', event => {
         if (event.tool === 'shell' && event.input?.command === ${JSON.stringify(command)})
           writeFileSync(state + '/received', event.sessionID, { flag: 'wx' });
       });
@@ -279,15 +299,16 @@ exit 1
     checkReceipt(result);
     const store = openStore(join(dir, 'probe-state'), { checkouts: [cwd] });
     verifyStart(lookStarted(store, result.source), result.destination, cwd, valid);
-    if (running) console.log('After host exit, shell observation: ' + await releaseShell(cwd));
+    if (running) console.log('After host exit, shell observation: ' + await releaseShell(cwd, delay, undefined, nested));
   } };
 }
 
 if (process.argv[1] === import.meta.filename) {
-  const stage = ['before-prompt', 'pending', 'tool', 'running'].find(name => process.argv.includes('--' + name)) ?? 'completed';
+  const stage = ['before-prompt', 'pending', 'tool', 'running', 'nested'].find(name => process.argv.includes('--' + name)) ?? 'completed';
   const interrupt = stage !== 'completed' || process.argv.includes('--interrupt');
   await runEmbedded((dir, cwd) => prepare(dir, cwd, interrupt, stage));
-  if (stage === 'running') console.log('SDK 2.6.6: recovered a turn interrupted during shell execution.');
+  if (stage === 'nested') console.log('SDK 2.6.6: recovered a turn interrupted during nested shell execution.');
+  else if (stage === 'running') console.log('SDK 2.6.6: recovered a turn interrupted during shell execution.');
   else if (stage === 'tool') console.log('SDK 2.6.6: recovered after one shell write without replaying the tool.');
   else if (stage === 'before-prompt') console.log('SDK 2.6.6: recovered an empty destination without submitting a prompt.');
   else if (stage === 'pending') console.log('SDK 2.6.6: recovered a pending destination without resubmitting.');

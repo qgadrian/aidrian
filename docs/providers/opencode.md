@@ -1558,7 +1558,11 @@ for a second receipt or `gone` when the PID no longer exists without a second re
 The host waits for the full initial receipt. A shell timeout or unresolved observation
 fails the trial. Neither result proves that every descendant
 stopped. Recovery must still report `unknown` and make no further provider request.
-Machine failure remains untested.
+With `--nested`, a parent shell launches the receipt script. The script records
+its own PID and parent PID. The trial checks the parent against its own record
+and requires both PIDs to exist before host exit and both to disappear for `gone`.
+This covers one foreground child. PID reuse, detached descendants and machine
+failure remain untested.
 
 The recovery reader follows the same bounded message pages as usage collection. For a
 recorded root it reports `prompt-only` for the exact expected prompt alone, or `succeeded`

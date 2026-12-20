@@ -61,7 +61,8 @@ export function manualHandoff(context, cwd = process.cwd, now = Date.now) {
       writeFileSync(next.copy, next.bytes, { flag: 'wx', mode: 0o600 });
       if (!verifyKept(next.copy, next.sha).bytes?.equals(next.bytes)) throw new Error();
       await dialog.alert({ title: 'Local copy verified', message: `${next.summary}\n` +
-        'Review the verified brief locally. In a fresh trusted local session in this checkout, ask:\n' +
+        'Run aidrian handoff verify locally with the quoted copy path and SHA-256 above. Stop on failure. ' +
+        'Review its printed output before sharing. In a fresh trusted local session in this checkout, ask:\n' +
         `Run session-continue --checked ${next.sha}\nNo prompt was sent.` });
     } catch {
       const message = writing

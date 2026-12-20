@@ -44,6 +44,7 @@ test('explicit confirmation prepares only a local verified copy; no client or su
       assert.ok(alerts[0].message.includes(value));
     }
     assert.equal(alerts[0].title, 'Local copy verified');
+    assert.match(alerts[0].message, /aidrian handoff verify locally.*Stop on failure.*Review its printed output before sharing.*\nRun session-continue/u);
     assert.ok(alerts[0].message.includes(`Run session-continue --checked ${sha}\nNo prompt was sent.`));
     assert.equal(readFileSync(copy, 'utf8'), brief);
     assert.equal(statSync(copy).mode & 0o777, 0o600);

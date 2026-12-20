@@ -106,7 +106,7 @@ export async function applyChoices(context, event) {
   try {
     const session = await context.session.get({ sessionID: event.sessionID });
     if (!session || session.parentID || session.agent !== coordinator) return;
-    const choices = session.metadata?.aidrianModels;
+    const { aidrianModels: choices } = session.metadata ?? {};
     if (!choices || !Object.hasOwn(choices, input.agent)) return;
     const model = nativeName(reference(choices[input.agent], input.agent));
     event.input = { ...input, model };

@@ -1,12 +1,25 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { verify } from '../scripts/opencode-embedded-continuation-proof.mjs';
+import { verify, verifyStart } from '../scripts/opencode-embedded-continuation-proof.mjs';
 
 const directory = '/fixture';
 const brief = 'Synthetic brief.\n\n';
 const source = 'ses_a';
 const destination = 'ses_b';
+test('only the exact recorded destination and checked brief identify a start', () => {
+  const fixture = { file: '/state/2026-12-19-roundtrip.md', sha: 'a'.repeat(64) };
+  const value = { id: destination, session: destination, cwd: directory, name: null, at: 123,
+    slug: 'roundtrip', brief: fixture.file, sha256: fixture.sha, chain: 1 };
+  const check = (v, unread = false) => verifyStart({ value: v, unread }, destination, directory, fixture);
+  check(value);
+  assert.throws(() => check(null));
+  assert.throws(() => check(value, true));
+  for (const change of [{ id: source }, { session: source }, { cwd: '/' }, { chain: 2 },
+    { brief: '/other/2026-12-19-roundtrip.md' }, { sha256: 'b'.repeat(64) }]) {
+    assert.throws(() => check({ ...value, ...change }));
+  }
+});
 const original = 'Finish the synthetic source turn. Reply done without using tools.';
 const fresh = brief + 'Resume the synthetic fixture. Reply done without using tools.';
 const root = id => ({ id, parent: null, directory });

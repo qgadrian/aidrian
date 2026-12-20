@@ -1414,6 +1414,11 @@ It requires a second claim before root creation to report `running` and an immed
 retry after destination idle to report `kept`. These sequential checks cover a single
 process. They leave simultaneous starts, crash recovery and claim expiry unverified.
 
+Before prompting the fresh root, it writes and reads back the shared start record under
+the source ID. After the embedded host closes, the outer Node process checks the destination
+ID, directory, original brief path, slug, digest and first chain step again. The record
+identifies the created root. It cannot establish whether a prompt ran after an interruption.
+
 ## Limits
 
 Work only in a task worktree. Never merge from OpenCode. A successful test in a disposable project

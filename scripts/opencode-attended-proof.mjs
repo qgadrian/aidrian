@@ -33,7 +33,7 @@ export function prepareCopy(dir) {
   assert.match(sha, /^[a-f0-9]{64}$/u);
   const copy = keepBrief(store, Buffer.from(brief), sha);
   assert.ok(copy);
-  return { copy, sha, cli, node: process.execPath, env, brief };
+  return { copy, sha, cli, node: process.execPath, env, brief, file };
 }
 
 // Serialized into the disposable plugin. Never reopen the copy after verification.

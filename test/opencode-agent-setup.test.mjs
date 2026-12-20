@@ -60,6 +60,30 @@ test('a failed write leaves no partial role or staging file and install can retr
   assert.equal(run('install'), 'install');
 });
 
+test('publication stays on the destination filesystem and survives interrupted cleanup', t => {
+  const { root, run, file } = fixture(t);
+  const link = fs.linkSync;
+  let staged;
+  const mock = t.mock.method(fs, 'linkSync', (source, destination) => {
+    staged = source;
+    link(source, destination);
+    link(source, join(root, 'agents', '.aidrian-stage-12345678-1234-1234-1234-123456789abc.tmp'));
+  });
+  syncBuiltinESMExports();
+  try {
+    run('install');
+  } finally {
+    mock.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.equal(join(staged, '..'), join(root, 'agents'));
+  assert.equal(run('sync'), 'unchanged');
+  assert.equal(run('remove'), 'remove');
+  assert.equal(run('install'), 'install');
+  link(file, join(root, 'external'));
+  assert.equal(run('remove'), 'preserve');
+});
+
 test('coordinator keeps orchestrator instructions and restrictions as a separate primary', t => {
   const { root } = fixture(t);
   const primary = 'aidrian-coordinator';

@@ -1,8 +1,8 @@
-import { createHash } from 'node:crypto';
-import { linkSync, lstatSync, readFileSync, readdirSync, mkdirSync, mkdtempSync, renameSync,
-  rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import { closeSync, linkSync, lstatSync, readFileSync, readdirSync, mkdirSync, openSync, renameSync,
+  unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { isAbsolute, join } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { agentSnippet } from '../opencode/agent-export.mjs';
 import { coordinator } from '../opencode/orchestration.mjs';
@@ -28,10 +28,22 @@ ${system}
   return `---\n# aidrian-managed ${id} ${digest(body)}\n${body}`;
 }
 
+const staging = /^\.aidrian-stage-[a-f0-9-]{36}\.tmp$/u;
+
+// An interrupted install can leave the staging name linked to the published file.
+function stagedLink(folder, entry) {
+  if (entry.nlink !== 2) return false;
+  return readdirSync(folder).some(name => {
+    if (!staging.test(name)) return false;
+    const other = stat(join(folder, name));
+    return other?.dev === entry.dev && other.ino === entry.ino;
+  });
+}
+
 function snapshot(path, id) {
   const entry = stat(path);
   if (!entry) return null;
-  if (!entry.isFile() || entry.nlink !== 1) return false;
+  if (!entry.isFile() || (entry.nlink !== 1 && !stagedLink(dirname(path), entry))) return false;
   const bytes = readFileSync(path);
   const text = bytes.toString('utf8');
   const body = text.slice(text.indexOf('\n', 4) + 1);
@@ -48,6 +60,7 @@ function reserved(root, folder) {
   }
   if (directory(folder)) {
     for (const name of readdirSync(folder)) {
+      if (staging.test(name) && stat(join(folder, name))?.isFile()) continue;
       const id = name.slice(0, -3);
       if (!/^aidrian-[a-z0-9-]+\.md$/u.test(name) || !snapshot(join(folder, name), id)) {
         throw new Error('Unmanaged or edited global agent files; use manual export.');
@@ -76,15 +89,19 @@ function change(folder, { path, id, before, after }) {
   if (snapshot(path, id) !== before) throw new Error(`Agent changed during setup: ${id}`);
   if (!after) return unlinkSync(path);
   // Keep incomplete writes outside discovery. Install must never replace a new arrival.
-  const stage = mkdtempSync(join(folder, '..', '.aidrian-stage-'));
-  const temp = join(stage, 'role');
+  const temp = join(folder, `.aidrian-stage-${randomUUID()}.tmp`);
+  const fd = openSync(temp, 'wx', 0o600);
   try {
-    writeFileSync(temp, after, { flag: 'wx', mode: 0o600 });
+    try {
+      writeFileSync(fd, after);
+    } finally {
+      closeSync(fd);
+    }
     if (!before) return linkSync(temp, path);
     if (snapshot(path, id) !== before) throw new Error(`Agent changed during sync: ${id}`);
     renameSync(temp, path);
   } finally {
-    rmSync(stage, { recursive: true, force: true });
+    if (stat(temp)) unlinkSync(temp);
   }
 }
 

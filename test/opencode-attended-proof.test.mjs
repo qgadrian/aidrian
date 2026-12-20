@@ -1,11 +1,27 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { terminal, verifyTransition } from '../scripts/opencode-attended-proof.mjs';
+import { terminal, verifyTransition, withHome } from '../scripts/opencode-attended-proof.mjs';
+
+test('preserve the probe error and retain the home only when shutdown is uncertain', t => {
+  const base = mkdtempSync(join(tmpdir(), 'probe-cleanup-'));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const failure = new Error('original');
+  for (const stage of ['setup', 'launching', 'stopped']) {
+    let home;
+    assert.throws(() => withHome(base, dir => {
+      home = dir;
+      if (stage !== 'setup') writeFileSync(join(dir, 'launching'), '');
+      if (stage === 'stopped') writeFileSync(join(dir, 'stopped'), '');
+      throw failure;
+    }), error => stage === 'launching' ? error.cause === failure && error.message.includes(home) : error === failure);
+    assert.equal(existsSync(home), stage === 'launching');
+  }
+});
 
 function trace() {
   const source = () => ({ route: { type: 'session', sessionID: 'ses_a' }, ids: ['ses_a'] });

@@ -39,6 +39,7 @@ async function probe(ctx, record) {
 export const terminal = String.raw`
 import os, pty, re, signal, sys, termios, time
 seconds = int(sys.argv[1])
+open("launching", "x").close()
 pid, fd = pty.fork()
 if not pid:
     termios.tcsetwinsize(0, (42, 140))
@@ -93,11 +94,26 @@ export function verifyTransition(rows) {
   ]);
 }
 
+export function withHome(base, trial) {
+  const dir = mkdtempSync(join(base, 'attended-proof-'));
+  let failure;
+  try {
+    trial(dir);
+  } catch (error) {
+    failure = error;
+    throw error;
+  } finally {
+    if (existsSync(join(dir, 'launching')) && !existsSync(join(dir, 'stopped'))) {
+      throw new Error(`Shutdown unconfirmed; retained ${dir}`, { cause: failure });
+    }
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 function run() {
   const base = realpathSync(tmpdir());
   checkParents(base);
-  const dir = mkdtempSync(join(base, 'attended-proof-'));
-  try {
+  withHome(base, dir => {
     const plugin = join(dir, 'config/opencode/plugins/trial');
     mkdirSync(plugin, { recursive: true });
     const events = join(dir, 'events');
@@ -119,10 +135,7 @@ function run() {
       '12', 'opencode', '--standalone'], { cwd: dir, env });
     verifyTransition(readFileSync(events, 'utf8').trim().split('\n').map(JSON.parse));
     console.log('Scripted TUI transport passed. Human consent remains unverified.');
-  } finally {
-    assert.ok(existsSync(join(dir, 'stopped')), `Shutdown unconfirmed; retained ${dir}`);
-    rmSync(dir, { recursive: true, force: true });
-  }
+  });
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) run();

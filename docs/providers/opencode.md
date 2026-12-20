@@ -79,13 +79,15 @@ and the single text item in `tool_response.content` both held the marker, `outpu
 their installation paths. They save no hook payload, environment, `PATH` or session ID.
 
 Run `node scripts/opencode-install-proof.mjs --blocking-candidate` separately to test a **disposable
-candidate**. The probe checks the live Bash fixture pair against the archived routes and changes only
-the guard registry in the temporary package, keeping Stop enabled. The installed server runs `hook-bash.mjs` before
-each shell call. With `git.mainCheckout.guard` enabled in a temporary Git project, OpenCode 2.6.4
+candidate**. The probe checks the agent, Bash and write fixture pairs against the archived routes and changes only
+the guard registry in the temporary package, keeping Stop enabled. The agent gate runs alongside the Bash
+or file guard. With `git.mainCheckout.guard` enabled in a temporary Git project, OpenCode 2.6.4
 returned the tracked-file refusal to the loopback model and left `tracked.txt` unchanged. The ignored
 `control.txt` received the same write and the model received `control-ok`. The probe checks installed
-paths and bytes, hook inputs, the exit 2 and refusal trace, then exit 0 and the control's post-hook result.
-The shipped OpenCode guard registry admits only the root Stop hook. The Bash guard runs only in the candidate.
+paths and bytes, shell hook inputs, the exit 2 and refusal trace, then exit 0 and the control's post-hook result.
+An edit of the tracked file triggered both guards. The model received the agent denial then the file refusal regardless of completion
+order. A direct write to the tracked file triggered only the file guard's refusal. A write to ignored `allowed.md`
+succeeded and ran the Markdown post-hook. The shipped guard registry still admits only root Stop.
 
 ## Update
 

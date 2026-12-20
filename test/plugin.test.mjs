@@ -297,12 +297,25 @@ test('plugin content holds no project-specific paths or leftover template marker
   assert.deepEqual(hits, []);
 });
 
-// The repository names no project it came from, no person, and no third-party skill. The owner's GitHub slug appears only
-// where a user needs it to install the plugin: the README, the manifests' repository URLs, and the example's marketplace source.
+// The repository names no project it came from, no person, and no third-party skill. The owner's GitHub name
+// appears only in the license attribution and the repository slug where needed for installation.
 // Private words (source projects, their tracker keys, people) are never written here, where they would be public:
 // they live in the git-ignored `.banned-terms.local`, one case-insensitive regular expression per line, `#` for a comment.
 // Without that file only the public patterns run (scripts/banned-terms.mjs). The owner comes from the manifest, so this
 // file never names it.
+function outsideCopyright(file, text, owner) {
+  if (file !== 'LICENSE') return text;
+  return text.replace(`\n   Copyright 2026-present ${owner}\n`, '\n');
+}
+
+test('only the single license attribution may name the repository owner', () => {
+  const notice = '\n   Copyright 2026-present example\n';
+  assert.equal(outsideCopyright('LICENSE', notice, 'example'), '\n');
+  assert.equal(outsideCopyright('LICENSE', notice + notice, 'example'), '\n' + notice);
+  assert.equal(outsideCopyright('README.md', notice, 'example'), notice);
+  assert.equal(outsideCopyright('LICENSE', notice + 'example', 'example'), '\nexample');
+});
+
 test('no tracked file names a source project, its tracker keys, a person, or a third-party skill', () => {
   const { repository } = json('plugins/aidrian/plugin.json');
   const slug = new URL(repository).pathname.replace(/^\/|\.git$/g, '');
@@ -317,7 +330,7 @@ test('no tracked file names a source project, its tracker keys, a person, or a t
   for (const file of execFileSync('git', ['ls-files', '-z'], { cwd: ROOT, encoding: 'utf8' }).split('\0').filter(Boolean)) {
     const text = `${file}\n${readFileSync(path.join(ROOT, file), 'utf8')}`;
     for (const pattern of banned) if (pattern.test(text)) hits.push(`${file}: ${pattern}`);
-    const outsideInstall = installFiles.includes(file) ? text.replaceAll(slug, '') : text;
+    const outsideInstall = installFiles.includes(file) ? text.replaceAll(slug, '') : outsideCopyright(file, text, owner);
     if (outsideInstall.toLowerCase().includes(owner.toLowerCase())) hits.push(`${file}: the owner's GitHub name`);
   }
   assert.deepEqual(hits, []);

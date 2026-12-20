@@ -15,7 +15,7 @@ A plan has a **depth**, **stages**, and **flows**.
 - **Stages** run in order, and the passes inside a stage run in parallel. A stage starts only when every finding of
   the stage before it is fixed or dispositioned, and every flow it holds is signed. The defaults:
   1. `local`: the agents the plan requires, and the flow passes.
-  2. `independent`: a model other than the author's, such as `codex-local`.
+  2. `independent`: a separate review pass, such as `codex-local`.
   3. `remote`: the review bot on the pull request.
 - **Flows** are the project's critical use cases, below.
 
@@ -45,6 +45,12 @@ another.
   `unsatisfied`; it never falls back to a weaker reviewer. So does a flow whose only reviewer would be the review bot,
   which gives no verdicts. Only the Human picks a fallback, for a reviewer [out of quota](#out-of-quota), and none
   meets `independent-model`.
+
+When a plan requires `independent-model`, `aidrian pr review` reports `independence` in its JSON.
+`independent_execution` is `declared` when the plan includes an eligible reviewer marked independent
+and `undeclared` otherwise. This describes the plan, even before a pass runs. The gate uses that declaration.
+`model_identity` is `unverified`: the step lacks trusted runtime identities for the author and reviewer.
+Even `received` leaves open whether both used the same model.
 
 `review.ignore` lists files no review reads and no size counts: lockfiles, snapshots, generated, vendored, and
 minified files by default. `review.nonBehaviour` lists files that cannot change behaviour. By default it is Markdown,

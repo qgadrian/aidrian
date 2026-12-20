@@ -101,7 +101,9 @@ async function stepOnce(opts, { project, config, env = process.env, forge = forg
     quotaStop: (pass, stage, reason, extra) => quotaStop(s, pass, stage, reason, extra),
   });
   const ended = await prepareStep(s);
-  return withPosts(s, ended ?? await runStages(s));
+  const result = ended ?? await runStages(s);
+  if (s.independence) result.independence = s.independence();
+  return withPosts(s, result);
 }
 
 // What every result after the read of the marked posts says of them (lib/review/inline.mjs): the delete's outcome,

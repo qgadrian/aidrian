@@ -143,7 +143,7 @@ export function flowsInForce(baseFlows = {}, headFlows = {}) {
 }
 
 // The reviewer for a capability word, a `require` entry: `agent:<name>` is that agent; `independent-model` is the
-// machine's independent reviewer (a model other than the author's).
+// machine's reviewer declared independent.
 export function requirement(word) {
   if (word.startsWith('agent:')) return { kind: 'agent', name: word.slice('agent:'.length) };
   if (word === 'independent-model') return { kind: 'independent' };

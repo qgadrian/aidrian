@@ -144,8 +144,9 @@ Where no shell runs it, use `node <plugin folder>/lib/cli.mjs`, and `node <plugi
 
 ## Shared MCP servers
 
-Keep shared project MCP definitions in `.aidrian/mcp.json`. Run `aidrian mcp` anywhere in the Git checkout
-or worktree. The command writes only to that checkout.
+Keep shared project MCP definitions in `.aidrian/mcp.json`, or beside `config.json` when the project
+folder is relocated. Run `aidrian mcp` anywhere in the Git checkout or worktree. The command writes
+only to that checkout.
 
 ```json
 {

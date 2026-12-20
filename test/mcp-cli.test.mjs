@@ -123,3 +123,12 @@ test('rejects hand-written overlays and reports invalid manifest values without 
   assert.match(result.stderr, /ads requires/);
   assert.doesNotMatch(result.stderr, /literal-secret/);
 });
+
+test('reads the manifest from a relocated project folder', async (t) => {
+  const { cwd, put, get, run } = fixture(t);
+  mkdirSync(path.join(cwd, 'config', 'harness'), { recursive: true });
+  put('.aidrian.json', { dir: 'config/harness' });
+  put('config/harness/mcp.json', { servers: { onlyRelocated: servers.ads } });
+  assert.equal((await run('sync', '--claude')).status, 0);
+  assert.deepEqual(Object.keys(JSON.parse(get('.mcp.json')).mcpServers), ['onlyRelocated']);
+});

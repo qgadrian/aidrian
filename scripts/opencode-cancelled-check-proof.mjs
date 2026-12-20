@@ -21,12 +21,31 @@ export function target({ root, child, shellID, cwd }, launch, jobs, receipt) {
   assert.match(shellID, /^sh_[a-zA-Z0-9]+$/u);
   assert.equal(receipt, 'fixture started\n');
   assert.deepEqual(launch, { ...launch, root, agent: child, shellID, cwd, command, callID: 'fixture_shell' });
-  const expected = { id: shellID, kind: 'shell', sessionID: child, shellID, command, status: 'running' };
-  assert.deepEqual(jobs.map(identity), [expected]);
-  return expected;
+  const matches = jobs.filter(j => j.kind === 'shell' && j.sessionID === child &&
+    j.shellID === shellID && j.command === command && j.status === 'running');
+  assert.equal(matches.length, 1);
+  const job = identity(matches[0]);
+  assert.ok(typeof job.id === 'string' && job.id.trim() && !job.id.includes('\0'));
+  assert.equal(jobs.filter(j => j.id === job.id).length, 1);
+  return job;
 }
 
-export function verify({ job, ack, updates, exits, events }, cancel, rows) {
+function terminal(state) {
+  return state.exits.length && state.updates.some(u => u.status !== 'running');
+}
+
+// Only an empty root idle observed after both subscription events starts the window.
+// Once disturbed, another empty idle cannot hide the intervening work.
+export function activity(state, sessionID, background) {
+  if (state.finished && (background === undefined || background.length)) state.renewed = true;
+  if (sessionID !== state.root || background === undefined) return;
+  state.background = background;
+  if (!background.length && terminal(state)) state.finished = true;
+}
+
+export function verify({ job, ack, updates, exits, events, finished, renewed }, cancel, rows) {
+  assert.equal(finished, true, 'Missing post-terminal root idle');
+  assert.ok(!renewed, 'Activity resumed after final root idle');
   const { shellID, sessionID: child } = job;
   assert.equal(ack, cancel);
   const status = cancel ? 'cancelled' : 'completed';
@@ -50,7 +69,10 @@ export function verify({ job, ack, updates, exits, events }, cancel, rows) {
 function instrument(state, node) {
   const evidence = observer(state.cwd, node, state.events);
   const plugin = { id: 'cancelled-check', async setup(ctx) {
-    await ctx.session.hook('http.request', e => e.request.headers.set('x-proof-kind', e.kind));
+    await ctx.session.hook('http.request', e => {
+      if (e.kind === 'primary') activity(state, e.sessionID);
+      e.request.headers.set('x-proof-kind', e.kind);
+    });
     await setup(ctx, { node, observeShellCall: evidence.after, guards: [...GUARDS,
       { event: 'SubagentStop', script: 'hook-subagent-stop.mjs', fixture: 'subagent-stop' }] });
     void (async () => {
@@ -65,9 +87,7 @@ function instrument(state, node) {
       state.events.push({ type: 'subscription.closed' });
     })().catch(() => state.events.push({ type: 'subscription.error' }));
     await ctx.session.hook('experimental.idle', ({ sessionID, background }) => {
-      if (sessionID !== state.root) return;
-      if (background.some(task => task.kind === 'shell')) state.background = background;
-      if (state.background && !background.length) state.finished = true;
+      activity(state, sessionID, background);
     });
   } };
   return { plugin, evidence };
@@ -89,11 +109,11 @@ export async function trial(OpenCode, node, cancel) {
     const { id } = await host.sessions.create({ location: { directory: state.cwd } });
     state.root = id;
     await host.sessions.prompt({ sessionID: id, text: 'ROOT' });
-    await until(() => state.background && existsSync('started'), 'running fixture');
+    await until(() => state.background?.some(t => t.kind === 'shell') && existsSync('started'), 'running fixture');
     const [{ sessionID: child, shellID }] = state.background;
-    assert.deepEqual(state.background, [{ kind: 'shell', sessionID: child, shellID, command }]);
     await until(() => evidence.pending(shellID), 'matched shell creation and tool result');
-    const jobs = await host.experimental.job.list({ sessionID: child, kind: 'shell' });
+    const jobs = await host.experimental.job.list({ sessionID: child, kind: 'shell', status: 'running' });
+    assert.deepEqual(state.background, [{ kind: 'shell', sessionID: child, shellID, command }]);
     assert.deepEqual(state.updates.filter(u => u.status !== 'running'), []);
     assert.deepEqual(state.exits, []);
     assert.deepEqual(state.events.map(e => e.type), ['launch']);
@@ -102,8 +122,8 @@ export async function trial(OpenCode, node, cancel) {
     if (cancel) {
       assert.equal(await host.experimental.job.cancel({ id: state.job.id }), undefined);
       state.ack = true;
-    }
-    await until(() => state.exits.length && state.updates.some(u => u.status !== 'running'), 'terminal job and shell events');
+    } else writeFileSync('release', '', { flag: 'wx' });
+    await until(() => terminal(state), 'terminal job and shell events');
     await until(() => state.finished, 'final root idle');
     await delay(500);
     const events = await Promise.all(state.events);
@@ -124,15 +144,18 @@ function prepare(dir, cwd, cancel) {
   writeFileSync(join(cwd, '.aidrian/config.json'), JSON.stringify({
     version: 1, state: { dir: join(dir, 'records') }, telemetry: { enabled: true },
   }));
-  const duration = cancel ? 15000 : 4000;
   writeFileSync(join(cwd, 'fixture.test.mjs'), `
     import test from 'node:test';
-    import { writeFileSync } from 'node:fs';
+    import { existsSync, writeFileSync } from 'node:fs';
     import { setTimeout as delay } from 'node:timers/promises';
     test('isolated shell', async () => {
       writeFileSync('started', 'fixture started\\n', { flag: 'wx' });
-      await delay(${duration});
-      if (${cancel}) throw Error('fixture expired without cancellation');
+      const deadline = Date.now() + 15000;
+      while (Date.now() < deadline) {
+        if (!${cancel} && existsSync('release')) return;
+        await delay(50);
+      }
+      throw Error('fixture expired');
     });
   `);
   const program = `

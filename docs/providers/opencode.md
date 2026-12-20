@@ -731,9 +731,12 @@ and a cancellation trial in separate [embedded SDK](https://opencode.ai/docs/bui
 hosts with scripted loopback replies. Each Bun process has a 45-second deadline. The second fixture
 writes a start receipt and fails after 15 seconds if left alone. Only a matching running child shell
 in the root's background list, collector and `experimental.job.list` can reach `job.cancel({ id })`.
+The single matching running job supplies its own nonempty ID, not inferred from the shell ID.
+The passing control waits for the same checks before the host writes its release file.
 The pinned client returns an array from `list` and no value from `cancel`. Acknowledgement alone
 does not prove cancellation: the trial requires a matching `experimental.job.updated` with
-`cancelled`, a `shell.exited` with `killed`, no observer errors through 500 ms after final root idle,
+`cancelled`, a `shell.exited` with `killed`, then an empty root idle, no observer errors or renewed
+primary requests or background work through the next 500 ms,
 and zero check rows. The control requires one passing row. These are acceptance conditions, not
 live results or a guarantee about later events, surviving descendants or the installed bridge.
 

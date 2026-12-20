@@ -131,6 +131,9 @@ On 2.6.6 `node scripts/opencode-direct-proof.mjs --combined` and
 `node scripts/opencode-github-proof.mjs --combined` loaded the server entry with the option enabled.
 Only the configured workspace and the two permitted comment controls reached the inert servers.
 Both GitHub namespaces refused the pending merges.
+`node scripts/opencode-guarded-child-proof.mjs` checked `write`, `edit` and `patch` with the local
+package entry on 2.6.6. Direct and resumed children received the refusals, and only the permitted
+changes reached disk.
 
 ## Update
 
@@ -994,7 +997,7 @@ in the installed plugin.
 
 | Area | Available in the installed plugin | Verified separately or still missing |
 |---|---|---|
-| Startup and skills | Session start guidance and eight skills: `knowledge`, `adr-writer`, `lesson`, `harness-health`, `session-handoff`, `session-continue`, `worktree-new`, `worktree-cleanup` | A scripted model ran the health report and planned worktree creation and cleanup. Automatic continuation remains unavailable. |
+| Startup and skills | Session start guidance and nine skills: `knowledge`, `adr-writer`, `lesson`, `harness-health`, `session-handoff`, `session-continue`, `worktree-new`, `worktree-cleanup`, `challenge` | A scripted model ran the health report, revised a local plan and planned worktree creation and cleanup. Automatic continuation remains unavailable. |
 | Guards | [Optional session guards](#optional-session-guards), off by default | Independent shells, plugin startup and subsequent changes by other plugins prevent unattended enforcement. |
 | Agents | Dispatch records and [manual JSON export](#optional-agent-definitions) | The plugin does not automatically register agents or apply project model defaults. |
 | Prompt, compaction and stop | Native summary context includes the shared checklist. Root Stop can request another turn at the token ceiling. | Blocking prompt and compaction routes remain disabled. |
@@ -1061,7 +1064,11 @@ one consistent host version throughout each run.
 - A scripted model loaded `skill-writer` and `knowledge` on OpenCode 2.6.4 in a trial. The plugin leaves
   `skill-writer` out of the installed catalog: its case runner uses Claude and publishing calls `pr-write`,
   which is unavailable here.
-- Through `skill.transform`, the plugin offers `knowledge`, `adr-writer`, `lesson`, `harness-health`, `session-handoff`, `session-continue`, `worktree-new`, and `worktree-cleanup` from
+- On 2.6.6 `node scripts/opencode-manual-skill-proof.mjs` showed that `autoinvoke: false` hides
+  guidance but still permits loading a skill by ID. Manual-only skills remain excluded.
+- `node scripts/opencode-challenge-proof.mjs` verifies the complete skill and plan schema and a scripted
+  local plan change from `ready` to `open-questions`. Interactive questioning remains unverified.
+- Through `skill.transform`, the plugin offers `knowledge`, `adr-writer`, `lesson`, `harness-health`, `session-handoff`, `session-continue`, `worktree-new`, `worktree-cleanup`, and `challenge` from
   the shared skill files. Existing IDs win. Skills with extra frontmatter such as manual invocation rules stay out.
   On OpenCode 2.6.4, `node scripts/opencode-proof.mjs --knowledge` uses the isolated [live Bash probe](#live-bash-probe)
   setup to check the first six descriptions and bodies and read the code style, ADR template, brief template and reread checklist.

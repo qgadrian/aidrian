@@ -95,12 +95,6 @@ function challenge({ dir, file, run }) {
   const root = path.dirname(dir);
   const copy = path.join(root, 'plugin');
   cpSync(plugin, copy, { recursive: true });
-  const entry = path.join(copy, 'opencode/server.mjs');
-  const registry = 'const skills = {';
-  const original = read(entry);
-  assert.ok(original.includes(registry));
-  writeFileSync(entry, original.replace(registry, `${registry}
-  challenge: new URL('../skills/challenge/SKILL.md', import.meta.url),`));
   const config = JSON.parse(read(file('opencode.json')));
   config.plugins = [copy];
   writeFileSync(file('opencode.json'), JSON.stringify(config));
@@ -129,7 +123,7 @@ function challenge({ dir, file, run }) {
       assert.deepEqual(readdirSync(plans), ['export-plan.md']);
       assert.equal(readFileSync(plan, 'utf8'), revised);
       assert.deepEqual(snapshot(), before);
-      console.log('Temporary challenge registration delivered the skill and full sibling schema. Scripted local plan change verified.');
+      console.log('The packaged challenge skill and full sibling schema reached the model. Scripted local plan change verified.');
     },
   };
 }

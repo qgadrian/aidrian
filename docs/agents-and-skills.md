@@ -3,7 +3,7 @@
 Every agent and skill the plugin ships, grouped, with what each does.
 To edit one of the plugin's own agents, see [agents.md](agent-sources.md).
 On [OpenCode](providers/opencode.md#limits), the plugin offers `knowledge`, `adr-writer`, `lesson`, `harness-health`,
-`session-handoff`, `session-continue`, `worktree-new`, and `worktree-cleanup`. A person starts the fresh session to resume a brief.
+`session-handoff`, `session-continue`, `worktree-new`, `worktree-cleanup`, and `challenge`. A person starts the fresh session to resume a brief.
 
 ## Agents
 

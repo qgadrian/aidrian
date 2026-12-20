@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { completed, planChild, verifyDispatch } from './opencode-child-plan.mjs';
-import { setupTermsProject, verifyWrite } from './opencode-file-proof.mjs';
+import { setupTermsProject, verifyFileEffects } from './opencode-file-proof.mjs';
 import { checkParents, stream } from './opencode-proof.mjs';
 
 function pair(tool) {
@@ -28,7 +28,8 @@ export function verifyGuards(trace, count) {
   assert.ok(gates.length >= count);
   for (const gate of gates) assert.equal(gate.status, 0);
   const writes = trace.filter(row => row.script === 'hook-write.mjs' || row.step === 'refuse');
-  assert.deepEqual(writes.map(row => row.status), Array(count / 2).fill([2, 'hook', 0]).flat());
+  const pair = [['run', 'hook-write.mjs', 2], ['refuse', undefined, 'hook'], ['run', 'hook-write.mjs', 0]];
+  assert.deepEqual(writes.map(({ step, script, status }) => [step, script, status]), Array(count / 2).fill(pair).flat());
   return writes;
 }
 
@@ -89,18 +90,15 @@ async function run(kind) {
       XDG_CACHE_HOME: path.join(dir, 'cache'), XDG_CONFIG_HOME: path.join(dir, 'config') };
     const lines = file => readFileSync(file, 'utf8').trim().split('\n').map(JSON.parse);
     const events = path.join(dir, 'events');
-    const writes = [];
     for (const [model, calls] of Object.entries(sequences)) {
       writeFileSync(events, '');
       env.AIDRIAN_OPENCODE_TRACE = path.join(dir, model + '.trace');
       await promisify(execFile)('opencode', ['run', '--standalone', '-m', `localprobe/${model}`, 'Run the probe'],
         { cwd: dir, env, timeout: 45000 });
       verifyDispatch(lines(events), kind, calls.map(call => call.name));
-      // The shared file verifier expects the two-route bridge's setup marker.
-      writes.push({ step: 'setup', status: 2 }, ...verifyGuards(lines(env.AIDRIAN_OPENCODE_TRACE),
-        calls.filter(call => call.name !== 'read').length));
+      verifyGuards(lines(env.AIDRIAN_OPENCODE_TRACE), calls.filter(call => call.name !== 'read').length);
     }
-    verifyWrite(writes, observations, dir);
+    verifyFileEffects(observations, dir);
     console.log(`OpenCode ${kind === '--child' ? 'direct' : 'resumed'} child file guards verified.`);
   } finally {
     server.close();

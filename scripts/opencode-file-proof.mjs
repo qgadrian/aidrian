@@ -224,6 +224,10 @@ export function verifyWrite(trace, results, dir) {
   assert.deepEqual(trace.map(({ step, script, status }) => [step, script, status]), [
     setup, ...pair, ...pair, setup, ...pair,
   ]);
+  verifyFileEffects(results, dir);
+}
+
+export function verifyFileEffects(results, dir) {
   assert.deepEqual(results.map((session) => session.length), [6, 2]);
   const [direct, patched] = results;
   for (const [result, file] of [[direct[0], 'refused.md'], [direct[4], 'untouched.md'], [patched[0], 'blocked-second.md']]) {

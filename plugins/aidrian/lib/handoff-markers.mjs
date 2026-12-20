@@ -4,6 +4,7 @@
 //   checked-<brief name>.json  { sha256, at }                                       the brief that passed the check
 //   armed-<session>.json       { route, session, brief, slug, chain, sha256, armed_at }
 //   ready-<session>.json       the armed marker, plus ended_at and host_pid          after the session ended by a clear
+//   taken-<session>.json       the consumed ready marker; a receipt, never delivered again
 //   from-<session>.json        { slug, chain, brief, route, parent, at }              the chain floor of a session;
 //                              a background hop's adds { tree, done, stalls }, the progress it starts from;
 //                              `parent`, the session that handed off, is optional, and only the snapshot reads it
@@ -89,10 +90,10 @@ const MODE = /^[A-Za-z]{1,32}$/u;
 // The names of the files the store writes, and of its temporary files: the sweep deletes nothing else.
 const SESSION_PART = String.raw`[\w-]{1,128}`;
 const BRIEF_PART = String.raw`\d{4}-\d{2}-\d{2}-[A-Za-z0-9][A-Za-z0-9._-]{0,99}\.md`;
-const STORE_FILE = new RegExp(String.raw`^(?:(?:(?:armed|ready|tasks|started|claim|from|gone|ending|stopping|follow)-${SESSION_PART}|checked-${BRIEF_PART}|(?:taken-${SESSION_PART}\.\d+|worktree-${SESSION_PART})\.[0-9a-f]{12})\.json|continued-[0-9a-f]{64}\.md)$`, 'u');
+const STORE_FILE = new RegExp(String.raw`^(?:(?:(?:armed|ready|taken|tasks|started|claim|from|gone|ending|stopping|follow)-${SESSION_PART}|checked-${BRIEF_PART}|(?:taken-${SESSION_PART}\.\d+|worktree-${SESSION_PART})\.[0-9a-f]{12})\.json|continued-[0-9a-f]{64}\.md)$`, 'u');
 // The names of the files whose forgery would arm or deliver a continuation, or grant a session a worktree to write:
 // lib/handoff-guard.mjs refuses a subagent's write of one in any folder it cannot place.
-export const ARMING_FILE = new RegExp(String.raw`^(?:(?:(?:armed|ready|gone|started|claim)-${SESSION_PART}|checked-${BRIEF_PART}|(?:taken-${SESSION_PART}\.\d+|worktree-${SESSION_PART})\.[0-9a-f]{12})\.json|continued-[0-9a-f]{64}\.md)$`, 'u');
+export const ARMING_FILE = new RegExp(String.raw`^(?:(?:(?:armed|ready|taken|gone|started|claim)-${SESSION_PART}|checked-${BRIEF_PART}|(?:taken-${SESSION_PART}\.\d+|worktree-${SESSION_PART})\.[0-9a-f]{12})\.json|continued-[0-9a-f]{64}\.md)$`, 'u');
 const TEMPORARY = /^\.(.+)\.\d+\.[0-9a-f]{12}\.tmp$/u;
 // No read follows a symlink, and none waits on a FIFO or a device that has no writer.
 const NO_FOLLOW = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
@@ -374,30 +375,42 @@ export function readArmed(store, session, { now = Date.now() } = {}) {
 
 // Deletes the marker `session` armed, when its route is `route` or no route is given. Returns what it deleted, or null.
 export function cancelArmed(store, session, { route, now = Date.now() } = {}) {
-  const marker = readArmed(store, session, { now });
-  if (!marker || (route !== undefined && marker.route !== route)) return null;
-  remove(store, sessionFile('armed', session));
-  return marker;
+  return changeArmed(store, session, now, (marker) => {
+    if (route !== undefined && marker.route !== route) return null;
+    remove(store, sessionFile('armed', session));
+    return marker;
+  });
+}
+
+// Plain prompts and clears do not create a store. Recheck under the lock: cancellation and promotion
+// must never both act on the same armed marker.
+function changeArmed(store, session, now, change) {
+  if (!readArmed(store, session, { now })) return null;
+  return withLaunchLock(store, () => {
+    const marker = readArmed(store, session, { now });
+    return marker ? change(marker) : null;
+  });
 }
 
 // When `session` ends by a clear: its armed marker of route `clear` becomes its ready marker, with `ended_at` and
 // `host_pid`, the host process the ending hook ran under. Any other armed marker of the session is deleted, as is a
 // `clear` one with no host process to bind it to: the session is over. Returns the ready marker, or null.
 export function promote(store, session, { hostPid, now = Date.now() } = {}) {
-  const marker = readArmed(store, session, { now });
-  if (!marker) return null;
-  const ready = marker.route === 'clear' && isPid(hostPid) ? { ...marker, ended_at: now, host_pid: hostPid } : null;
-  if (ready) writeMarker(store, sessionFile('ready', session), ready);
-  remove(store, sessionFile('armed', session));
-  return ready;
+  return changeArmed(store, session, now, (marker) => {
+    if (claimBusy(store, session)) return null;
+    const ready = marker.route === 'clear' && isPid(hostPid) ? { ...marker, ended_at: now, host_pid: hostPid } : null;
+    if (ready) writeMarker(store, sessionFile('ready', session), ready);
+    remove(store, sessionFile('armed', session));
+    return ready;
+  });
 }
 
 // Claims the newest ready marker of the host process `hostPid` whose session ended at most READY_WINDOW ago, by
 // renaming it, so of two callers one gets it and the other null. Returns the marker, or null.
-export function takeReady(store, { hostPid, now = Date.now() } = {}) {
+export function takeReady(store, { hostPid, now } = {}) {
   if (store.refused || !isPid(hostPid)) return null;
   const read = (name) => {
-    const marker = readMarker(store, name, { now, field: 'ended_at', window: READY_WINDOW, shape: isReady });
+    const marker = readMarker(store, name, { now: now ?? Date.now(), field: 'ended_at', window: READY_WINDOW, shape: isReady });
     return marker?.host_pid === hostPid ? marker : null;
   };
   const candidates = listStore(store)
@@ -405,16 +418,18 @@ export function takeReady(store, { hostPid, now = Date.now() } = {}) {
     .map((name) => [name, read(name)])
     .filter(([name, marker]) => marker && name === sessionFile('ready', marker.session))
     .sort(([, a], [, b]) => b.ended_at - a.ended_at);
-  for (const [name] of candidates) {
-    const claimed = `taken-${name.slice('ready-'.length, -'.json'.length)}.${process.pid}.${randomBytes(6).toString('hex')}.json`;
+  for (const [name, candidate] of candidates) {
     try {
-      renameSync(path.join(store.dir, name), path.join(store.dir, claimed));
+      const marker = withLaunchLock(store, () => {
+        const current = read(name);
+        if (current?.session !== candidate.session || claimBusy(store, current.session)) return null;
+        renameSync(path.join(store.dir, name), path.join(store.dir, sessionFile('taken', current.session)));
+        return current;
+      });
+      if (marker) return marker;
     } catch {
-      continue;
+      return null;
     }
-    const marker = read(claimed);
-    remove(store, claimed);
-    if (marker) return marker;
   }
   return null;
 }
@@ -641,19 +656,38 @@ export const CLAIM_AGE = 10 * 60 * 1000;
 // How long a claim whose content cannot be read yet counts as one being written; older, it counts as kept.
 const CLAIM_WRITE = 5 * 1000;
 
-// One fixed lock for the store. Only the read and mutation run under it, never a host or ledger call.
+// One fixed lock for claim and clear transitions. Never run a host or ledger call under it.
+export function withLaunchLock(store, change) {
+  if (store.refused) return null;
+  const anchor = path.join(store.dir, '.launch-claims');
+  if (resolvedPath(store.dir) !== store.dir || looseFolder(store.dir, store.uid) || !absent(anchor)) return null;
+  mkdirSync(store.dir, { recursive: true, mode: 0o700 });
+  return withLocks([anchor], change, { waitMs: 500 });
+}
+
+// A gate can pause after cancelling the old marker. A clear published since then may already have
+// reached its successor. A receipt holds as long as a background start record, not just the delivery window.
+export function clearOwns(store, session, now) {
+  for (const kind of ['armed', 'ready', 'taken']) {
+    const armed = kind === 'armed';
+    const { value, unread } = lookMarker(store, sessionFile(kind, session), {
+      now, field: armed ? 'armed_at' : 'ended_at', shape: armed ? isArmed : isReady,
+      window: kind === 'ready' ? READY_WINDOW : DAY,
+    });
+    if (unread || value?.route === 'clear') return true;
+  }
+  return false;
+}
+
 function mutateClaim(store, session, now, change) {
   const name = sessionFile('claim', session);
   if (store.refused || !name) return null;
   try {
-    const anchor = path.join(store.dir, '.launch-claims');
-    if (resolvedPath(store.dir) !== store.dir || looseFolder(store.dir, store.uid) || !absent(anchor)) return null;
-    mkdirSync(store.dir, { recursive: true, mode: 0o700 });
-    return withLocks([anchor], () => {
+    return withLaunchLock(store, () => {
       const at = now ?? Date.now(); // After waiting, so a lease cannot be promoted on a stale clock.
       if (!Number.isSafeInteger(at) || at < 0) return null;
       return change(name, at, claimState(store, path.join(store.dir, name), at));
-    }, { waitMs: 500 });
+    });
   } catch {
     return null;
   }
@@ -663,6 +697,7 @@ function mutateClaim(store, session, now, change) {
 export function claimStart(store, session, { now } = {}) {
   return mutateClaim(store, session, now, (name, at, { busy }) => {
     if (busy) return { busy };
+    if (clearOwns(store, session, at)) return { busy: 'clear' };
     const claimId = randomBytes(16).toString('hex');
     writeMarker(store, name, { at, kept: false, claimId });
     return { claimed: true, claimId };

@@ -10,7 +10,8 @@ import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import fs, { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -20,7 +21,7 @@ import { checkBrief, chainOf, commands } from '../plugins/aidrian/lib/handoff-br
 import { BACKGROUND_HOPS, backgroundNotice, backgroundPrompt, continueBrief, deliverCleared, routeOf, STALL_HOPS, UNHOOKED, ownerLines, unattendedHere, unhookedLine } from '../plugins/aidrian/lib/handoff-continue.mjs';
 import { handoffEnvDenial } from '../plugins/aidrian/lib/handoff-guard.mjs';
 import claudeCode from '../plugins/aidrian/lib/hosts/claude-code.mjs';
-import { CHAIN_CEILING, chainOwner, CLAIM_AGE, claimStart, keepClaim, noteFollow, noteFrom, noteStarted, openStore, readArmed, readFrom, readHop, readStarted, startedInBackground, takeEnding } from '../plugins/aidrian/lib/handoff-markers.mjs';
+import { CHAIN_CEILING, chainOwner, CLAIM_AGE, claimStart, keepClaim, noteFollow, noteFrom, noteStarted, openStore, promote, readArmed, readFrom, readHop, readStarted, startedInBackground, takeEnding, takeReady } from '../plugins/aidrian/lib/handoff-markers.mjs';
 import { claudeOnPath, readAsked, sessionEnded, sessionMode, sessionModel, startBackground, startChoice, startIn } from '../plugins/aidrian/lib/hosts/claude-code-background.mjs';
 import { HOSTS } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { findProject, stateDir } from '../plugins/aidrian/lib/project.mjs';
@@ -1439,6 +1440,79 @@ test('only the initial claim expires after 10 minutes; kept and unreadable claim
   assert.deepEqual(claimStart(setting.store, SESSION), { busy: 'kept' });
   age(24 * 60 * 60 * 1000 + 1000);
   assert.deepEqual(claimStart(setting.store, SESSION), { busy: 'kept' });
+});
+
+test('clear published after background cancellation owns the handoff through promotion and delivery', t => {
+  for (const phase of ['armed', 'ready', 'taken']) {
+    const setting = setup(t);
+    passCheck(setting);
+    const fake = fakeRun({ own: setting.dir });
+    let clear;
+    const result = gate(setting, { run: (...args) => {
+      if (!clear) {
+        // The background gate is in its first host call, after cancellation but before its hold.
+        clear = gate(setting, { override: 'clear' });
+        if (phase !== 'armed') promote(setting.store, SESSION, { hostPid: 4242 });
+        if (phase === 'taken') takeReady(setting.store, { hostPid: 4242 });
+      }
+      return fake.run(...args);
+    } });
+    assert.equal(clear.out[0], 'continue: clear');
+    assert.equal(result.out[0], 'continue: none', phase);
+    assert.match(result.out[1], /clear continuation/u);
+    assert.deepEqual(bgCalls(fake.calls), []);
+    assert.equal(existsSync(claimFile(setting)), false);
+    if (phase === 'armed') {
+      assert.equal(readArmed(setting.store, SESSION)?.route, 'clear');
+      assert.equal(gate(setting, { run: fake.run }).out[0], 'continue: background', 'a later gate cancels before acquiring');
+      assert.equal(promote(setting.store, SESSION, { hostPid: 4242 }), null);
+    } else {
+      assert.equal(readArmed(setting.store, SESSION), null);
+      assert.equal(takeReady(setting.store, { hostPid: 4242 })?.session, phase === 'ready' ? SESSION : undefined);
+      assert.equal(gate(setting, { override: 'clear' }).out[0], 'continue: none');
+    }
+  }
+});
+
+test('a rival process cannot acquire between the clear eligibility check and publication', t => {
+  const setting = setup(t);
+  passCheck(setting);
+  const markers = new URL('../plugins/aidrian/lib/handoff-markers.mjs', import.meta.url);
+  const contender = `
+    import { claimStart, openStore } from ${JSON.stringify(markers.href)};
+    console.log(JSON.stringify(claimStart(openStore(process.argv[1], {}), process.argv[2])));
+  `;
+  const rename = fs.renameSync;
+  let rival;
+  t.mock.method(fs, 'renameSync', (from, to) => {
+    if (to === path.join(setting.store.dir, `armed-${SESSION}.json`)) {
+      const state = path.dirname(setting.store.handoffs);
+      rival = spawnSync(process.execPath, ['--input-type=module', '-e', contender, state, SESSION], { encoding: 'utf8', timeout: 15000 });
+    }
+    return rename(from, to);
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.equal(gate(setting, { override: 'clear' }).out[0], 'continue: clear');
+  } finally {
+    fs.renameSync.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.equal(rival.status, 0, rival.stderr);
+  assert.deepEqual(JSON.parse(rival.stdout), { busy: 'unknown' }, 'the rival times out on the publication lock');
+  assert.equal(claimStart(setting.store, SESSION).busy, 'clear', 'the published marker now holds');
+});
+
+test('a background acquisition after clear cancellation blocks publication', t => {
+  const setting = setup(t);
+  passCheck(setting);
+  const result = gate(setting, { override: 'clear', chainOf: text => {
+    assert.equal(claimStart(setting.store, SESSION).claimed, true);
+    return chainOf(text);
+  } });
+  assert.equal(result.out[0], 'continue: none');
+  assert.equal(readArmed(setting.store, SESSION), null);
+  assert.equal(promote(setting.store, SESSION, { hostPid: 4242 }), null);
 });
 
 test('after a successful launch neither direct clear nor a stalled chain fallback can bypass the owner', t => {

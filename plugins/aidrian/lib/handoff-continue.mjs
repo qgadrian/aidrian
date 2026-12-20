@@ -42,7 +42,7 @@ import { baseBranchTip, commandConfig, committedConfig, handoffModelErrors, load
 import { CONTINUE_ROUTES } from './config-schema.mjs';
 import { foldCase, resolvedPath } from './fs.mjs';
 import { treeOf } from './git.mjs';
-import { arm, cancelArmed, CHAIN_CEILING, chainLimit, chainOwner, checkedSha, claimBusy, clearPending, dropStopping, floorFits, floorProgress, fresh, hasControl, keepBrief, lookStarted, noteEnding, noteFollow, noteFrom, noteLastEnding, noteStopping, openStore, ownerOfStarted, PLAIN_NAME, promote, readContainedBrief, readFollow, readFrom, readStarted, SESSION_ID, SLUG, slugOf, startedInBackground, storePath, sweep, takeEnding, takeReady } from './handoff-markers.mjs';
+import { arm, cancelArmed, CHAIN_CEILING, chainLimit, chainOwner, checkedSha, claimBusy, clearOwns, clearPending, dropStopping, floorFits, floorProgress, fresh, hasControl, keepBrief, lookStarted, noteEnding, noteFollow, noteFrom, noteLastEnding, noteStopping, openStore, ownerOfStarted, PLAIN_NAME, promote, readContainedBrief, readFollow, readFrom, readStarted, SESSION_ID, SLUG, slugOf, startedInBackground, storePath, sweep, takeEnding, takeReady, withLaunchLock } from './handoff-markers.mjs';
 import { continueRoutes, detectHost, promptReader, sessionIdentity, trustedTranscript } from './hosts/index.mjs';
 import { branchOf } from './handoff-sections.mjs';
 import { sectionItems } from './markdown-sections.mjs';
@@ -336,15 +336,17 @@ function decide({ found, store, session, routed, host, chainOf, env, now, run, w
 // Arms `route` for `session` and returns its lines: `continue: <route>`, the `fallback:` line when the handoff asked for
 // another route, and the `say:` line.
 function armed({ host, found, slug, chain, hash, store, session, now, route, fallback, confirmedEnded }) {
-  if (route === 'clear') {
-    // Check the claim first: a launch publishes its start record before dropping the claim.
-    const busy = claimBusy(store, session);
-    if (busy) return refusedLines({ handoff: host.capabilities.handoffContinue, held: { busy }, slug });
+  const publish = () => arm(store, { route, session, brief: found.path, slug, chain, sha256: hash }, { now });
+  // Keep the ownership reads and publication together. Host-specific advice is formatted after unlocking.
+  const result = route !== 'clear' ? { file: publish() } : withLaunchLock(store, () => {
+    const busy = claimBusy(store, session) ?? (clearOwns(store, session, Date.now()) ? 'clear' : null);
+    if (busy) return { busy };
     const { earlier, unread } = priorStart(store, session);
-    if (unread) return unreadStart(unread, slug);
-    if (earlier && !isDeepStrictEqual(earlier, confirmedEnded)) return none(owner(host.capabilities.handoffContinue, earlier, slug));
-  }
-  if (!arm(store, { route, session, brief: found.path, slug, chain, sha256: hash }, { now })) {
+    if (unread || (earlier && !isDeepStrictEqual(earlier, confirmedEnded))) return { earlier, unread };
+    return { file: publish() };
+  });
+  if (result?.busy || result?.unread || result?.earlier) return refusedLines({ handoff: host.capabilities.handoffContinue, held: result, slug });
+  if (!result?.file) {
     return { exitCode: 2, out: [], err: [`could not arm the continuation of ${found.path}`] };
   }
   const steps = host.capabilities.handoffContinue.steps[route];
@@ -489,6 +491,7 @@ function unreadStart(reason, slug) {
 // `held.stopping` says the last hop's stop of this session is under way; `held.busy` names a claim it could not take;
 // else `held.earlier` is the live start record and `held.answer` what the host's listing said of it.
 function refusedLines({ handoff, held, slug }) {
+  if (held.busy === 'clear') return none('a clear continuation may already own the work, so no other continuation starts');
   if (held.unread) return unreadStart(held.unread, slug);
   if (held.stopping) {
     return none(`this session is being stopped as the last hop of its chain, after its turn ended with \`aidrian handoff end\`, so it starts no background session; a person resumes the brief ${slug} by hand`);
@@ -874,7 +877,7 @@ export async function takeCleared(store, hostPid) {
     // Read before the take: a session end writes its ready marker before it deletes the armed one.
     const { listed, armed } = clearPending(store, { now: Date.now() });
     if (!listed) return null;
-    const marker = takeReady(store, { hostPid, now: Date.now() });
+    const marker = takeReady(store, { hostPid });
     if (marker || !armed || look >= CLEAR_WAIT / CLEAR_STEP) return marker;
     await sleep(CLEAR_STEP);
   }

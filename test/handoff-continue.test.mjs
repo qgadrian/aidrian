@@ -14,6 +14,7 @@ import {
   BRIEF_CAP,
   cancelArmed,
   checkedSha,
+  claimStart,
   noteFrom,
   openStore,
   promote,
@@ -78,7 +79,9 @@ test('the store: armed, then ready at a clear, then taken once, and only by the 
   assert.equal(takeReady(store, { hostPid: 4343 }), null, 'another host process never takes it');
   assert.equal(takeReady(store, { hostPid: 4242 }).session, 'session-1');
   assert.equal(takeReady(store, { hostPid: 4242 }), null, 'taken once');
-  assert.deepEqual(readdirSync(store.dir), [], 'the claimed file goes');
+  assert.deepEqual(readdirSync(store.dir).sort(), ['.launch-claims.lock.3', '.launch-claims.lock.3.released', 'taken-session-1.json'],
+    'no armed or ready file remains, only the released lock and the single delivery receipt');
+  assert.deepEqual(JSON.parse(readFileSync(path.join(store.dir, 'taken-session-1.json'), 'utf8')), ready);
 
   arm(store, marker(setting, { route: 'compact' }));
   assert.equal(promote(store, 'session-1', { hostPid: 4242 }), null, 'another route is not promoted at a clear');
@@ -99,6 +102,21 @@ test('a ready marker is taken only within ten seconds after its session ended, n
   assert.equal(takeReady(store, { hostPid: 4242, now: now + 11_000 }), null, 'too old');
   assert.equal(takeReady(store, { hostPid: 4242, now: now - 5_000 }), null, 'ended in the future');
   assert.equal(takeReady(store, { hostPid: 4242, now: now + 9_000 }).slug, 'widget');
+});
+
+test('a late launch waits ten seconds for an untaken clear and a day for a delivered one', t => {
+  const setting = setup(t);
+  const { store } = setting;
+  for (const [session, window] of [['pending', 10_000], ['delivered', 24 * HOUR]]) {
+    arm(store, marker(setting, { session }));
+    const hostPid = session === 'delivered' ? 4242 : 4343;
+    const ready = promote(store, session, { hostPid });
+    if (session === 'delivered') assert.equal(takeReady(store, { hostPid }).session, session);
+    const now = ready.ended_at + window;
+    assert.deepEqual(claimStart(store, session, { now }), { busy: 'clear' });
+    assert.equal(claimStart(store, session, { now: now + 1 }).claimed, true);
+    assert.equal(takeReady(store, { hostPid, now: ready.ended_at + 1 }), null, 'a stale take cannot deliver beside a launch');
+  }
 });
 
 test('of two ready markers of one host process, the newest is taken', (t) => {

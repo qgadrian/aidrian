@@ -274,8 +274,10 @@ whatever the config says, and `background` only when the config says `"backgroun
    A session whose unattended mark names another project's main checkout, or none the gate can read, starts no
    background session: its chain floor lives in that project's store.
 
-The latest run decides: once the brief resolves and the session is known, any continuation the session armed before is
-gone, whatever the exit, so a clear never delivers an earlier brief.
+Once the brief resolves and the session is known, a later gate cancels the session's earlier armed marker,
+whatever the exit. It cannot cancel a clear already promoted for delivery. If two gates overlap after cancellation,
+the first to acquire the launch claim or publish clear holds the work. A delayed launch checks again for clear
+at acquisition, even if the successor already took the brief.
 The pass is a stamp the check writes when it exits 0 on a brief inside `<state>/handoffs/`, with the sha256 of its bytes:
 an edit after the check needs a new check. The 15 minutes fit a check and fix round in the turn that wrote the brief.
 Only the main session runs the gate: the [agent gates](hooks.md#agent-gates) hook refuses it to a subagent, whose shell
@@ -286,7 +288,7 @@ worktree and clone of the project. Every write is a temporary file and a rename.
 or a brief another user owns, a marker of the wrong shape, and a time outside its window, in the past or the future.
 A store whose state, handoffs, or store folder another user owns, or every user may write, is neither written nor read,
 where the system has user ids (not on Windows, where Node reports every writable folder as writable by others);
-a folder its group may write passes, since a umask of 002 is common. A sweep deletes the armed, ready, started, and
+a folder its group may write passes, since a umask of 002 is common. A sweep deletes the armed, ready, taken, started, and
 stamp files after 24 hours, and the chain floors, the kept briefs of the background route, and the records of the task
 worktrees `aidrian worktree new` made in a session ([agent gates](hooks.md#agent-gates)) after 30 days.
 
@@ -300,7 +302,8 @@ Once no gate or successor can still run, the Human can remove just `handoffs/.co
 under the folder `aidrian state` prints, using the **launching** session's id, not the successor's.
 Never clear the whole store. A subagent or background session must not do this.
 
-Claim changes share a short lock in the continuation store. A writer that cannot get it within 500 ms refuses the
+Claim changes, clear eligibility and publication, cancellation, promotion and take share a short lock in the
+continuation store. A writer that cannot get it within 500 ms refuses the
 change. The lock covers neither host calls nor ledger writes. This assumes one local filesystem with exclusive
 creation and atomic rename, not independent copies or a network filesystem with delayed visibility.
 Stop older gates and upgrade every writer before retrying: old versions can ignore ownership or expire a kept
@@ -434,7 +437,9 @@ judged.
 4. The session the clear starts takes the ready continuation of its own host process, ended at most 10 seconds before.
    A session in another terminal runs under another host process, so it never takes it. While a `clear` continuation
    is armed but none is ready yet, the hook looks again every 100 ms for at most 600 ms, for a session end that has
-   not finished; a plain clear pays one directory listing.
+   not finished; a plain clear pays one directory listing. Taking renames the marker to `taken-<session>.json`.
+   This receipt cannot deliver again. It blocks another continuation from the old session for 24 hours after
+   the clear. A ready marker nobody took stops blocking after its 10-second delivery window.
 5. It holds the brief to the gate's checks again and to the sha256 it armed. When they pass, it records the chain
    floor of the new session, shows a banner that names the brief and says to send any message, and adds to the start
    context the brief's path, its slug, and the continuation's number, never the brief's text. The first message, unless

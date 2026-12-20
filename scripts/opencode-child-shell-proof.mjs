@@ -157,9 +157,7 @@ Background work still running:
   const wake = `<background-result kind="shell" id="${shellID}" state="completed" command="${shell.command}">
 ${shell.result}
 </background-result>`;
-  const completed = `<background-result kind="subagent" sessionID="${child}" state="completed" description="${dispatch.description}">
-CHILD_2
-</background-result>`;
+  const completed = completion(child, 'CHILD_2');
   // Initial calls can interleave. Check every retained history before comparing the order of wakes.
   assert.ok(first.users[0].endsWith(dispatch.prompt));
   assert.ok(!first.users[0].includes('<background-result'));
@@ -187,6 +185,17 @@ CHILD_2
     { sessionID: root, background: [] },
   ]);
   if (bridge) verifyBridge(bridge, root, child);
+}
+
+function completion(child, report) {
+  return `<background-result kind="subagent" sessionID="${child}" state="completed" description="${dispatch.description}">
+${report}
+</background-result>`;
+}
+
+export function parentDelivery(final, child, matched) {
+  const exact = Boolean(child) && final === completion(child, matched ? claim : revised);
+  return matched ? { accepted: exact } : { revised: exact };
 }
 
 function fixture(events, mode, onRunning, evidence, stopMode) {
@@ -221,11 +230,8 @@ function fixture(events, mode, onRunning, evidence, stopMode) {
         return answer(claim);
       }
       if (stopMode && !child && users.length > 2) {
-        const final = users.at(-1);
-        const completed = final.includes('state="completed"') && final.includes(revised) && !final.includes(claim);
-        if (stopMode === 'matched') events.push({ final: sessionID,
-          accepted: final.includes('state="completed"') && final.includes(claim) && !final.includes(revised) });
-        else events.push({ final: sessionID, revised: completed });
+        const owner = events.find(e => e.role === 'CHILD')?.sessionID;
+        events.push({ final: sessionID, ...parentDelivery(users.at(-1), owner, stopMode === 'matched') });
       }
       if (seen.has(role)) return answer(`${role}_${users.length}`);
       seen.add(role);

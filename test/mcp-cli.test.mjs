@@ -209,6 +209,7 @@ test('imports Claude project servers without changing either client, then sync a
   const preview = await run('init', '--from', 'claude', '--dry-run');
   assert.equal(preview.status, 0, preview.stderr);
   assert.match(preview.stdout, /would create.*google-ads, posthog, supabase, supabase-staging/);
+  assert.match(preview.stdout, /review HTTP authentication for supabase-staging/);
   assert.doesNotMatch(preview.stdout, /sentry|example\.test|ANALYTICS_TOKEN/);
   assert.throws(() => get(destination), { code: 'ENOENT' });
 
@@ -229,9 +230,14 @@ test('imports Claude project servers without changing either client, then sync a
   assert.match((await run('init', '--from', 'claude')).stderr, /already exists/);
   assert.equal(get(destination), manifest);
 
+  imported['supabase-staging'].auth = 'headers';
+  put(destination, { servers: imported });
   const synced = await run('sync', '--claude', '--opencode', '--adopt-claude');
   assert.equal(synced.status, 0, synced.stderr);
   assert.equal((await run('sync', '--claude', '--opencode', '--check')).status, 0);
+  const { mcp: { servers: generated } } = JSON.parse(get(overlay).split('\n').slice(1).join('\n'));
+  assert.equal(generated['supabase-staging'].oauth, false);
+  assert.equal(Object.hasOwn(generated.supabase, 'oauth'), false);
   assert.equal(get('opencode.json'), opencode);
 });
 

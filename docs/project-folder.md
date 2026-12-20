@@ -187,14 +187,21 @@ To start from an existing project `.mcp.json`, import its servers before adoptin
 ```sh
 aidrian mcp init --from claude --dry-run
 aidrian mcp init --from claude
-aidrian mcp sync --claude --opencode --adopt-claude --dry-run
-aidrian mcp sync --claude --opencode --adopt-claude
 ```
 
 Init creates only the manifest and refuses to replace an existing one. It imports stdio and HTTP servers,
 converting `${NAME}` to `{env:NAME}` without expanding it, and stops if any definition cannot be translated.
 It reads only the checkout's `.mcp.json`, with no import from OpenCode or user settings. Review literal arguments,
 environment values, URLs, and headers for credentials before committing the new files.
+
+Before syncing to OpenCode, review each HTTP server that sends headers. Init cannot tell whether a server
+uses only header credentials or also needs OAuth. Set `"auth": "headers"` in the manifest for header-only
+servers. Leave it unset for OAuth servers that happen to send headers.
+
+```sh
+aidrian mcp sync --claude --opencode --adopt-claude --dry-run
+aidrian mcp sync --claude --opencode --adopt-claude
+```
 
 Sync owns `.mcp.json` for Claude Code and `.opencode/opencode.jsonc` for OpenCode. Adoption requires
 equivalent definitions for every existing entry and refuses extra settings. Move Claude Code-only

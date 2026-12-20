@@ -139,6 +139,10 @@ function init(root, importer, dryRun) {
   validateManifest(source, manifestConfig);
   if (!dryRun) writeOutput(root, { file: source, text: json(manifestConfig) });
   console.log(`${source}: ${dryRun ? 'would create' : 'created'} from ${claudeFile} (${names(servers).join(', ')})`);
+  const withHeaders = imported.filter(([, entry]) => Object.keys(entry.headers ?? {}).length).map(([name]) => name);
+  if (withHeaders.length) {
+    console.log(`For OpenCode, review HTTP authentication for ${withHeaders.join(', ')}; set "auth": "headers" for header-only servers.`);
+  }
   return 0;
 }
 

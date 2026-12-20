@@ -110,7 +110,7 @@ export async function runEmbedded(prepare, { primaryTokens } = {}) {
     const run = expectExit => probeResult(exec('/usr/bin/sandbox-exec', ['-p', policy, 'bun', '--no-install', 'probe.mjs'],
       { cwd, env, timeout: 45000, killSignal: 'SIGKILL' }), expectExit);
     const result = await run(interrupt);
-    check(result, requests);
+    await check(result, requests);
     if (reopen) {
       const count = requests.length;
       const recovery = reopen(result);

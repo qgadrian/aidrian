@@ -609,7 +609,15 @@ directory verified at launch. It checks the owner, shell and tool call IDs, proc
 command. It retains no output. Duplicate or conflicting observations invalidate pending
 evidence. Session deletion discards matching launches. A collector admits at most 256 shell
 IDs, including consumed IDs to prevent replay, and stops after 256 session deletions.
-Live end-to-end verification is still required before enabling delivery.
+
+`node scripts/opencode-child-shell-proof.mjs --evidence` exercises the collector through
+a test-only bridge callback on OpenCode 2.6.6. The disposable project runs a fixed
+`node --test` fixture. The proof compares the bridge's launch turn with the original child
+user message and checks every session's `checks.jsonl` after the real Bash post hook runs.
+Exit 0 produced one `passed` row and exit 1 one `unjudged` row, both without counts.
+The timed-out Node runner also returned 1, with `status: "timeout"`, and produced no row.
+The observer sends only the fixed fixture command and an empty output string to the hook.
+It waits for hook completion and recorder acknowledgement before reporting final root idle.
 
 Explicit cancellation remains unverified. A shell still running at `execute.after` supplies no
 test record. Even a successful later notification cannot support a test claim in the shared hook.

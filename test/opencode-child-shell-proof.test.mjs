@@ -55,6 +55,14 @@ test('final idle includes delayed observations and requires acknowledgement befo
     delivered.push(event);
   }, async () => pending.push(late));
   assert.deepEqual(delivered, [...trace().slice(-2), late]);
+  const hook = Promise.withResolvers();
+  const snapshot = [hook.promise];
+  const flushed = flushEvents(snapshot, async event => delivered.push(event), async () => {});
+  await Promise.resolve();
+  snapshot.push(late);
+  hook.resolve({ type: 'delivery' });
+  await flushed;
+  assert.deepEqual(delivered.slice(3), [{ type: 'delivery' }]);
   await assert.rejects(flushEvents(pending, async () => { throw new Error('rejected'); }, async () => {}), /rejected/u);
 });
 

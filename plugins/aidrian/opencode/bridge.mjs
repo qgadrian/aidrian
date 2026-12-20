@@ -119,6 +119,7 @@ async function registerAll(context, seams) {
     historyClient: typeof seams?.client?.message?.list === 'function' ? seams.client : null,
     context, env, startEnv, node, spawn, trace, routes, events, notices, unguarded: 0,
     briefs: events.SubagentStop ? new Map() : null,
+    observeShellCall: seams?.observeShellCall,
     roots: new Map(), folders: new Map(), contexts: new Map(), stops: new Map(), starts: new Map(), listening: false,
   };
   const hooks = new Set(routes.map((route) => events[route.event]));
@@ -274,6 +275,7 @@ function toolSteps(runner, hook, given) {
     async call(event, { routes, name, info }) {
       const call = await callOf(runner, { blocking, name, event, info });
       if (call.skip) return skipped(runner, routes, call);
+      if (!blocking && event.tool === 'shell') runner.observeShellCall?.(call);
       if (runner.briefs && !blocking && name === 'Agent' && event.tool === 'subagent') {
         await rememberBrief(runner, call).catch(() => {});
       }

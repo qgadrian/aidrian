@@ -1291,7 +1291,10 @@ one consistent host version throughout each run.
   to stay, then open a distinct root session. Only the last choice opens another session.
   The new root opens in the fixture directory. Its first prompt reaches a loopback model
   exactly once and the original session stays empty. This tests a fixed synthetic instruction.
-  Human consent, delivery of a checked brief and automatic continuation remain unverified.
+  Add `--checked` to send a synthetic brief from the output of `aidrian handoff verify`
+  with that instruction. The terminal history and loopback request must match the full prompt.
+  A changed copy leaves the new root open but empty, with no model request. Scripted keys
+  cannot establish human consent. Automatic continuation remains disabled.
   Other skills remain unavailable. A start line that names
   `lesson-triage`, `decision-review`, or `persona-audit-triage` names a skill an OpenCode session
   has only when something else installed it.

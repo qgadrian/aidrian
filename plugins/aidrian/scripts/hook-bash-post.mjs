@@ -86,7 +86,7 @@ async function recordCheckRuns(input, command) {
   const record = (project, keep, lineRuns) => {
     const { config } = loadConfig(project);
     const rows = checkRows({ command, cwd: input.cwd, output: run.output, persisted: run.persisted ?? null,
-      exitZero: run.exitZero, exitNonzero: run.exitNonzero, testing: config.testing, agentId, turnId: input.turn_id, keep, lineRuns });
+      exitZero: run.exitZero, exitNonzero: run.exitNonzero, testing: config.testing, agentId, turnId: input.evidence_turn_id, keep, lineRuns });
     const folder = rows.length ? sessionFolder(stateDir(project, { config }), input.session_id, { checkouts: projectCheckouts(project) }) : null;
     if (folder) appendCheckRuns(folder, rows);
   };

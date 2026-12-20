@@ -105,10 +105,10 @@ function unsupportedReport(input, project, config) {
   if (all === null) return [];
   const since = startedAt(input);
   // Only an absent turn keeps the legacy agent-and-time scope. A malformed turn cannot match any row.
-  const scoped = Object.hasOwn(input, 'turn_id');
-  const validScope = validTurnId(input.turn_id) && typeof input.agent_id === 'string' && input.agent_id.trim() !== '';
+  const scoped = Object.hasOwn(input, 'evidence_turn_id');
+  const validScope = validTurnId(input.evidence_turn_id) && typeof input.agent_id === 'string' && input.agent_id.trim() !== '';
   const runs = all.filter((run) => run.agentId === input.agent_id &&
-    (!scoped || (validScope && run.turnId === input.turn_id)) &&
+    (!scoped || (validScope && run.turnId === input.evidence_turn_id)) &&
     (since === null || !(Date.parse(run.at) < since)));
   return unsupportedClaims(claims, runs).map((claim) => ({ ...claim, runs }));
 }

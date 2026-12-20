@@ -54,7 +54,7 @@ import { HELD_BUDGET_MS } from '../lib/deadline.mjs';
 import { sessionMove } from '../lib/hosts/opencode-move.mjs';
 import { infoRead, standardToolName } from '../lib/hosts/opencode-names.mjs';
 import { contextSample, readTranscript } from '../lib/hosts/opencode-transcript.mjs';
-import { callOf, endCall, forgetSession, idleContext, lastAssistantText, markOf, sessionCall, skipped } from './call.mjs';
+import { callOf, childTurn, endCall, forgetSession, idleContext, lastAssistantText, markOf, sessionCall, skipped } from './call.mjs';
 import { absolute, addBin, nodeOf, tracer } from './environment.mjs';
 import { appendContext, BLOCKING_HOOK, isFile, run, settle, transform } from './output.mjs';
 import { readRoutes, selectRoutes } from './route-select.mjs';
@@ -310,7 +310,8 @@ function idleSteps(runner, hook) {
       const sample = measure && !runner.message && contextSample(messages);
       if (!Array.isArray(background)) background = [];
       const call = { base: who.dir, cwd: who.dir, root: who.root, agent: who.agent, dispatcher: who.dispatcher };
-      return { ...call, payload: (route) => stopPayload(runner.context, route, call, { active, message, background, usage, sample }) };
+      const turn = who.agent ? childTurn(messages) : null;
+      return { ...call, payload: (route) => stopPayload(runner.context, route, call, { active, message, background, usage, sample, turn }) };
     },
     run: (route, call) => run(runner, route, call, route.timeoutMs),
     async apply(event, verdict) {
@@ -369,7 +370,7 @@ function endSteps(runner) {
 // The standard envelope of the call for `route`: a subagent's call carries its root as session_id and its own id as
 // agent_id, so its records land in the root session's folder, as a subagent's do on a host that reads hooks.json.
 // `tool_name` is OpenCode's own, which the adapter maps through the same leaf, reading `opencode.info`.
-function toolPayload(context, route, { cwd, event, root, agent, dispatcher, info, identity }) {
+function toolPayload(context, route, { cwd, event, root, agent, dispatcher, info, identity, turn }) {
   const callId = typeof event.id === 'string' ? { tool_use_id: event.id } : {};
   // Naming a caller for an agent gate would narrow its restrictions. Only the dispatch log gets a role.
   const attribution = dispatcher && route.event === 'PostToolUse' && route.script === 'hook-agent-post.mjs'
@@ -377,16 +378,17 @@ function toolPayload(context, route, { cwd, event, root, agent, dispatcher, info
   return {
     hook_event_name: route.event, opencode: markOf(context, { info, ...identity }), session_id: root, ...(agent ? { agent_id: agent } : {}), cwd,
     tool_name: event.tool, tool_input: event.input, tool_response: event.result, ...callId, ...attribution,
+    ...(turn && route.script === 'hook-bash-post.mjs' ? { evidence_turn_id: turn } : {}),
   };
 }
 
 // The standard envelope of a session's stop: `stop_hook_active` the bridge's own state, the last assistant
 // message when the read gave one, and the idle hook's `background` under the mark, as OpenCode gives it, for the
 // adapter to map to `background_tasks`.
-function stopPayload(context, route, { cwd, root, agent, dispatcher }, { active, message, background, usage, sample }) {
+function stopPayload(context, route, { cwd, root, agent, dispatcher }, { active, message, background, usage, sample, turn }) {
   return {
     hook_event_name: route.event, opencode: markOf(context, { background }), session_id: root, cwd, stop_hook_active: active,
-    ...(agent === null ? {} : { agent_id: agent, agent_type: dispatcher }),
+    ...(agent === null ? {} : { agent_id: agent, agent_type: dispatcher, evidence_turn_id: turn }),
     ...(message === null ? {} : { last_assistant_message: message }),
     ...(usage ? { usage_lines: usage } : {}),
     ...(sample ? { context_sample: sample } : {}),

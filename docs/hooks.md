@@ -2908,6 +2908,10 @@ command line's top level that the call finished (`lib/check-runs.mjs`): its comm
 (`agentId`), two git trees of the checkout's files as they are when the run ends, one with the untracked files git does
 not ignore and one with the tracked files alone, each null when git cannot read it, the untracked code and test files
 beside the run (20 at most), its pass and fail counts, and `passed`, `failed`, or `unjudged`.
+When a host supplies `evidence_turn_id` on a child run, the row also records `turnId`.
+A child stop with that field accepts only rows for the same child and turn. An invalid identifier
+matches no rows. Hosts that omit the field keep the existing agent and transcript checks.
+
 A test run is a command of config.json [`testing.fullSuite`](config.md#testing) or `testing.changedCommand`, `npm test`
 and its pnpm, yarn, and bun forms, `node --test`, vitest, jest, pytest, `go test`, `cargo test`, `mix test`, rspec,
 `make test`, `make check`, or `aidrian test changed`, read through wrappers such as `rtk`, `timeout`, and `npx`, with

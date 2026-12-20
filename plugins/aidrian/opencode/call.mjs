@@ -46,9 +46,13 @@ export async function callOf(runner, { blocking, name, event, info }) {
   const reads = readsOf(runner.context, READ_MS);
   let session;
   let identity;
+  let turn;
   try {
     [session, identity] = await Promise.all([sessionOf(runner, reads.get, event.sessionID, blocking),
       blocking && name === 'Bash' ? reads.identity(event) : undefined]);
+    if (!blocking && name === 'Bash' && session.agent && !session.failed && runner.events?.SubagentStop) {
+      turn = await reads.turn(event);
+    }
   } finally {
     reads.end();
   }
@@ -67,7 +71,7 @@ export async function callOf(runner, { blocking, name, event, info }) {
   const known = sessionFolder !== null || (typeof workdir === 'string' && path.isAbsolute(expandedOf(workdir, home)));
   if (!blocking && (cwd === null || !known)) return { skip: 'cwd' };
   const dispatcher = !blocking && name === 'Agent' ? session.dispatcher : undefined;
-  return { base, cwd: cwd ?? base, event, root: session.root, agent: session.agent, dispatcher, info, identity };
+  return { base, cwd: cwd ?? base, event, root: session.root, agent: session.agent, dispatcher, info, identity, turn };
 }
 
 // Traces a `skip` for each route of a call sent nothing, and gives that call.
@@ -278,6 +282,25 @@ export async function idleContext(context, sessionID, ms = READ_MS) {
   }
 }
 
+// A tool ID can repeat across resumes. Scope it to the assistant message that made the call.
+// Never cross a compaction boundary or attribute an older reply to a newer prompt.
+export function childTurn(messages, event) {
+  if (!Array.isArray(messages)) return null;
+  const index = messages.findLastIndex(m => m?.type === 'assistant');
+  if (index < 0) return null;
+  const assistant = messages[index];
+  if (event) {
+    if (!event.id || !event.messageID || assistant.id !== event.messageID ||
+        messages.filter(m => m?.id === event.messageID).length !== 1) return null;
+    const parts = Array.isArray(assistant.content) ? assistant.content.filter(p => p?.type === 'tool' && p.id === event.id) : [];
+    if (parts.length !== 1 || parts[0].name !== event.tool) return null;
+  }
+  const boundary = messages.findLast(m => m?.type === 'user' || m?.type === 'compaction');
+  if (boundary?.type !== 'user' || messages.lastIndexOf(boundary) >= index ||
+      typeof boundary.id !== 'string' || !/^msg_[a-zA-Z0-9]{1,128}$/u.test(boundary.id)) return null;
+  return messages.filter(m => m?.id === boundary.id).length === 1 ? boundary.id : null;
+}
+
 export function lastAssistantText(messages) {
   const last = messages?.findLast((message) => isObject(message) && message.type === 'assistant');
   const content = Array.isArray(last?.content) ? last.content : [];
@@ -305,7 +328,14 @@ function readsOf(context, ms) {
       return undefined;
     }
   };
-  return { get, identity, end: () => clearTimeout(timer) };
+  const turn = async event => {
+    try {
+      return childTurn(await Promise.race([context.session.context({ sessionID: event.sessionID }), late]), event);
+    } catch {
+      return null;
+    }
+  };
+  return { get, identity, turn, end: () => clearTimeout(timer) };
 }
 
 export function modelIdentity(model) {

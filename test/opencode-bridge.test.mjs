@@ -30,7 +30,7 @@ import { summaryContext } from '../plugins/aidrian/lib/summary-context.mjs';
 import { ANNOUNCE_LEAD } from '../plugins/aidrian/lib/stop-announce.mjs';
 import { snapshotPath } from '../plugins/aidrian/lib/gate-snapshot.mjs';
 import { BLOCKING_KILL_MS, CONTEXTS_MAX, setup } from '../plugins/aidrian/opencode/bridge.mjs';
-import { folderOf, idleContext, lastAssistantText, READ_MS } from '../plugins/aidrian/opencode/call.mjs';
+import { childTurn, folderOf, idleContext, lastAssistantText, READ_MS } from '../plugins/aidrian/opencode/call.mjs';
 import { nodeOf } from '../plugins/aidrian/opencode/environment.mjs';
 import { normalizeHookInput } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { CAPTURE_BYTES, capture, CODEMODE_REFUSAL, settle as resolving, SPAWN_REFUSAL, transform } from '../plugins/aidrian/opencode/output.mjs';
@@ -2279,6 +2279,38 @@ test('a failed first idle read suppresses startup and Stop until the next verifi
   assert.deepEqual(spawn.calls.map(call => sent(call).hook_event_name), ['SessionStart', 'Stop']);
 });
 
+test('child evidence needs an unambiguous user message and the exact assistant tool call', () => {
+  const prompt = { type: 'user', id: 'msg_user' };
+  const part = { type: 'tool', name: 'shell', id: 'print' };
+  const reply = { type: 'assistant', id: 'msg_reply', content: [part] };
+  const event = { tool: 'shell', messageID: reply.id, id: part.id };
+  assert.equal(childTurn([prompt, reply], event), prompt.id);
+  assert.equal(childTurn([prompt, reply]), prompt.id);
+  for (const messages of [null, [], [reply], [prompt, prompt, reply], [prompt, reply, reply],
+    [prompt, { type: 'compaction' }, reply], [prompt, reply, { type: 'user', id: 'msg_new' }],
+    [prompt, { ...reply, content: [part, part] }], [prompt, { ...reply, id: 'msg_other' }]]) {
+    assert.equal(childTurn(messages, event), null);
+  }
+  assert.equal(childTurn([prompt, reply], { ...event, tool: 'write' }), null);
+});
+
+test('only child shell records with the injected guard carry the user message ID', async () => {
+  const guard = { event: 'SubagentStop', script: 'hook-subagent-stop.mjs', fixture: 'subagent-stop' };
+  const event = shellEvent({ sessionID: 'ses_child', messageID: 'msg_reply' });
+  const messages = { ses_child: [{ type: 'user', id: 'msg_start' }, { type: 'assistant', id: event.messageID,
+    content: [{ type: 'tool', name: event.tool, id: event.id }] }] };
+  for (const guards of [GUARDS, SESSION_GUARDS, [...GUARDS, guard]]) {
+    const sessions = { ses_child: { parentID: 'ses_main', location: { directory: CHILD_DIR } } };
+    const context = fakeContext({ sessions, messages });
+    const spawn = fakeSpawn();
+    await setup(context, { guards, spawn: spawn.spawn, env: ENV, node: process.execPath });
+    await context.hooks['execute.after']({ ...event });
+    const row = sent(spawn.calls.find(call => path.basename(call.args[0]) === 'hook-bash-post.mjs'));
+    assert.equal(row.evidence_turn_id, guards.includes(guard) ? 'msg_start' : undefined);
+    assert.equal(Object.hasOwn(row, 'turn_id'), false);
+  }
+});
+
 test('only an injected SubagentStop guard routes a verified child idle, with correction state per child', async () => {
   const claim = 'root-only.md';
   writeFileSync(path.join(SESSION_DIR, claim), '');
@@ -2293,7 +2325,7 @@ test('only an injected SubagentStop guard routes a verified child idle, with cor
   };
   const reply = [{ type: 'assistant', id: 'msg_reply', finish: 'stop', tokens: { input: 30, cache: { read: 0, write: 0 } },
     content: [{ type: 'text', text: 'Child reply' }] }];
-  const messages = { ses_leaf: reply, ses_main: reply };
+  const messages = { ses_leaf: [{ type: 'user', id: 'msg_user' }, ...reply], ses_main: reply };
   const background = [{ kind: 'shell', sessionID: 'ses_leaf', shellID: 'sh_1' }];
   for (const transcript of [false, true]) {
     const context = fakeContext({ sessions, messages });
@@ -2324,7 +2356,7 @@ test('only an injected SubagentStop guard routes a verified child idle, with cor
     assert.equal(stops[0].options.cwd, CHILD_DIR);
     assert.equal(existsSync(path.join(sent(stops[0]).cwd, claim)), false);
     assert.deepEqual(sent(stops[0]), { hook_event_name: 'SubagentStop', session_id: 'ses_main', agent_id: 'ses_leaf',
-      agent_type: 'worker', cwd: CHILD_DIR, opencode: { background }, stop_hook_active: false, last_assistant_message: 'Child reply' });
+      agent_type: 'worker', evidence_turn_id: 'msg_user', cwd: CHILD_DIR, opencode: { background }, stop_hook_active: false, last_assistant_message: 'Child reply' });
     if (transcript) assert.ok(reads.length);
     else assert.equal(sent(stops.at(-1)).context_sample.tokens, 30);
   }

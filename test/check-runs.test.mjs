@@ -926,12 +926,12 @@ test('a resumed child needs a finished check from the same child and turn', asyn
   const { dir } = repo();
   const session = 'ev-turn';
   const call = (script, payload) => hookCall(path.join(SCRIPTS, script), { input: JSON.stringify(payload), env: ENV });
-  const post = (agent, turn_id) => call('hook-bash-post.mjs', {
-    ...postPayload('npm run check', { cwd: dir, session, agent, response: 'ℹ pass 7\nℹ fail 0\n' }), turn_id,
+  const post = (agent, evidence_turn_id) => call('hook-bash-post.mjs', {
+    ...postPayload('npm run check', { cwd: dir, session, agent, stdout: 'ℹ pass 7\nℹ fail 0\n' }), evidence_turn_id,
   });
-  const stop = async (turn_id) => (await call('hook-subagent-stop.mjs', {
+  const stop = async (evidence_turn_id) => (await call('hook-subagent-stop.mjs', {
     session_id: session, cwd: dir, agent_id: 'a1', agent_type: 'aidrian:backend-developer',
-    last_assistant_message: '`npm run check`: 7/7 pass.', stop_hook_active: false, turn_id,
+    last_assistant_message: '`npm run check`: 7/7 pass.', stop_hook_active: false, evidence_turn_id,
   })).status;
   await call('hook-bash-post.mjs', postPayload('npm run check', { cwd: dir, session, agent: 'a1', stdout: 'ℹ pass 7\nℹ fail 0\n' }));
   assert.equal(await stop(), 0, 'legacy unscoped claim');

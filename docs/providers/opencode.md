@@ -356,15 +356,17 @@ The bridge resolves the root and child together, sends the child's last reply an
 separate for each child. Relative claims use the child's own folder. Both folders must exist.
 A failed ancestry read skips startup and Stop for that idle. The next idle reads ancestry again.
 Only root sessions contribute usage samples. Without a child transcript,
-the shared hook cannot establish background task ownership, read handoff markers from the brief,
-or reliably separate earlier test runs from the current run of a resumed child.
+the shared hook cannot establish background task ownership or read handoff markers from the brief.
 
 On OpenCode 2.6.6, `node scripts/opencode-child-turn-proof.mjs` observed the same user message
 ID and creation time through a synthetic correction and a new pair on resume of the same child.
-Check-run records lack that ID. A timestamp alone cannot resolve clock changes or ties.
+With the test guard injected, the bridge uses the user message ID as `evidence_turn_id`
+on child shell records and child stops. A timestamp alone cannot resolve clock changes or ties.
 Two identical shell calls reused the same tool ID. At `execute.after` and idle, the assistant
 message ID and tool ID together identified each call and its preceding user message.
 The tool event itself has no direct user ID. This probe covers sequential turns without compaction.
+If the current user message cannot be identified, a scoped stop accepts no earlier test results.
+The installed guard lists leave shell records unchanged.
 
 `node scripts/opencode-child-background-proof.mjs` held a nested dispatch open on 2.6.6.
 Both root and child saw the same task with the child as owner. Completion woke the idle child,

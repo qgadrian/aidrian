@@ -990,7 +990,7 @@ const CHANGES_DIRECTORY = new Set(['cd', 'pushd', 'popd']);
 // `unread` is the text of the commands a shell or `eval` runs that the walk could not read as command lines: what a pipe
 // feeds a shell (`echo 'git push' | bash`) with the shell itself, a shell's script or unreadable options, or a body
 // nested past SUBSTITUTION_DEPTH_LIMIT. A rule that must not miss a command fails closed on it when it names one.
-export function walkCommands(command, cwd, { enters = null } = {}) {
+export function walkCommands(command, cwd, { enters = null, physicalOverrides = false } = {}) {
   const out = [];
   const walk = (line, start, depth, chainStart = start) => {
     const { segments, separators, substitutions, ends, heredocs, spans } = lexSegments(line);
@@ -1034,14 +1034,14 @@ export function walkCommands(command, cwd, { enters = null } = {}) {
         moved = true;
         return;
       }
-      let folder = invocation.chdir ? folderAfter(here, { program: 'cd', args: [invocation.chdir] }) : here;
-      let chained = invocation.chdir ? folderAfter(chain, { program: 'cd', args: [invocation.chdir] }) : chain;
+      let folder = invocation.chdir ? folderAfter(here, { program: 'cd', args: [invocation.chdir] }, physicalOverrides) : here;
+      let chained = invocation.chdir ? folderAfter(chain, { program: 'cd', args: [invocation.chdir] }, physicalOverrides) : chain;
       if (invocation.program === 'git') {
         const { args } = invocation;
         for (let i = 0; i < args.length && args[i].text.startsWith('-'); i += 1) {
           if (args[i].text === '-C') {
-            folder = folderAfter(folder, { program: 'cd', args: [args[i + 1]] });
-            chained = folderAfter(chained, { program: 'cd', args: [args[i + 1]] });
+            folder = folderAfter(folder, { program: 'cd', args: [args[i + 1]] }, physicalOverrides);
+            chained = folderAfter(chained, { program: 'cd', args: [args[i + 1]] }, physicalOverrides);
           }
           if (GIT_VALUE_GLOBALS.has(args[i].text)) i += 1;
         }
@@ -1100,7 +1100,7 @@ function plainCd(line) {
 // expands, more than one operand (zsh's `cd old new` replaces old with new), or a relative name under its own `CDPATH=`.
 // It is the physical folder, as the kernel resolves a file's `..` from it: `cd link && cat ../f` reads beside the link's
 // target. A folder that does not exist is returned as written; a rule that needs it to exist checks.
-function folderAfter(here, { program, args, environment = [] }) {
+function folderAfter(here, { program, args, environment = [] }, physical = false) {
   if (program === 'popd') return null;
   const operands = args.filter((token) => !token || token.dynamic || !token.text.startsWith('-'));
   if (operands.length !== 1) return null;
@@ -1108,6 +1108,14 @@ function folderAfter(here, { program, args, environment = [] }) {
   if (!to || to.dynamic || to.expands || to.text.startsWith('~')) return null;
   if (environment.some((each) => each.name === 'CDPATH') && !/^(?:\/|\.\.?(?:\/|$))/u.test(to.text)) return null;
   if (!path.isAbsolute(to.text) && here === null) return null;
+  if (physical) {
+    try {
+      // Join without normalizing: the filesystem must follow a symlink before evaluating a subsequent `..`.
+      return realpathSync.native(path.isAbsolute(to.text) ? to.text : `${here}${path.sep}${to.text}`);
+    } catch {
+      return null;
+    }
+  }
   const reached = path.resolve(here ?? '/', to.text);
   try {
     return realpathSync(reached);

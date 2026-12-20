@@ -1,0 +1,42 @@
+import '../scripts/test-state.mjs';
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { verify } from '../scripts/opencode-profile-proof.mjs';
+
+const frozen = 'localprobe/alternate';
+const metadata = { coordinatorProfile: 'fixture', aidrianModels: { 'aidrian-explorer': { model: frozen } } };
+const base = { tool: 'subagent', agent: 'aidrian-coordinator', sessionID: 'ses_root', metadata, target: 'aidrian-explorer' };
+const read = { tool: 'read', agent: 'aidrian-explorer', sessionID: 'ses_child', parentID: 'ses_root',
+  model: { providerID: 'localprobe', id: 'alternate' } };
+const resume = { ...base, resume: 'ses_child', resumeAfter: 'ses_child' };
+const requests = Array(4).fill({ model: 'alternate', explorer: true });
+const adaptive = { ...metadata, aidrianEfforts: { 'aidrian-explorer': ['high'] } };
+
+test('frozen profile reaches the same child and leaves the resume untouched', () => {
+  const first = { ...base, after: frozen };
+  const events = [first, read, resume, read];
+  verify('default', events, requests);
+  verify('matching', [{ ...first, before: frozen }, read, resume, read], requests);
+  assert.throws(() => verify('matching', events, requests), assert.AssertionError);
+  assert.throws(() => verify('default', events, requests.slice(1)), assert.AssertionError);
+  assert.throws(() => verify('default', [first, read, { ...resume, after: frozen }, read], requests), assert.AssertionError);
+  assert.throws(() => verify('default', [first, read, resume, { ...read, sessionID: 'ses_other' }], requests), assert.AssertionError);
+});
+
+test('a rejected model or effort cannot reach the child provider', () => {
+  const denied = { ...base, before: 'localprobe/second', rejected: 'Model differs from the confirmed profile.' };
+  verify('mismatch', [denied], []);
+  verify('forbidden', [{ ...denied, metadata: adaptive, before: `${frozen}#low` }], []);
+  assert.throws(() => verify('mismatch', [denied], [{ model: 'second', explorer: true }]), assert.AssertionError);
+  assert.throws(() => verify('mismatch', [denied, { unexpectedRequest: true }], []), assert.AssertionError);
+  assert.throws(() => verify('mismatch', [{ ...denied, rejected: 'unrelated error' }], []), assert.AssertionError);
+});
+
+test('allowed effort survives native dispatch and resume', () => {
+  const model = `${frozen}#high`;
+  const first = { ...base, metadata: adaptive, before: model, after: model };
+  const child = { ...read, model: { ...read.model, variant: 'high' } };
+  const follow = { ...resume, metadata: adaptive };
+  verify('allowed', [first, child, follow, child], requests);
+  assert.throws(() => verify('allowed', [first, child, follow, read], requests), assert.AssertionError);
+});

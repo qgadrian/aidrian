@@ -205,13 +205,13 @@ function decisionsLine(root, buckets, config) {
   if (!unconfirmed.length) return null;
   const oldest = Math.max(...unconfirmed.map(({ date }) => ageDays(date)));
   return `Decisions to review: ${unconfirmed.length} (oldest ${oldest} day${oldest === 1 ? '' : 's'}). ` +
-    `Tell ${config.names.human} once, then go on with the task: the decision-review skill goes through them, and only a person starts it.`;
+    `Tell ${config.names.human} once, then go on with the task. \`${binCommand('aidrian')} decisions list\` shows decision statuses. Only a person starts review.`;
 }
 
 // The audit inbox line, or '': like auditNudge itself, a state folder it cannot find costs the line, never the session.
 function auditLine(project, config) {
   try {
-    return auditNudge(path.join(stateDir(project, { config }), 'audits'));
+    return auditNudge(path.join(stateDir(project, { config }), 'audits'), binCommand('aidrian'));
   } catch {
     return '';
   }

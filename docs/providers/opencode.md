@@ -1776,9 +1776,9 @@ one consistent host version throughout each run.
   with that instruction. The terminal history and loopback request must match the full prompt.
   A changed copy leaves the new root open but empty, with no model request. Scripted keys
   cannot establish human consent. Automatic continuation remains disabled.
-  Other skills remain unavailable. A start line that names
-  `lesson-triage`, `decision-review`, or `persona-audit-triage` names a skill an OpenCode session
-  has only when something else installed it.
+  Other skills, including `lesson-triage`, `decision-review`, and `persona-audit-triage`, remain unavailable
+  unless installed separately. [Startup reminders](../hooks.md) instead give read-only commands:
+  `aidrian lesson list`, `aidrian decisions list`, and `aidrian audits list`. Listing starts no triage or review.
 - `worktree-new` shows the planned path and branch mode. Ask before creation unless the caller already approved
   that exact plan. An existing branch requires explicit reuse approval before adding `--reuse-existing`.
   On macOS with OpenCode 2.6.4, `node scripts/opencode-worktree-proof.mjs` checks discovery and delivery of

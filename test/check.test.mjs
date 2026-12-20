@@ -253,14 +253,13 @@ test('check warns of OpenCode\'s unguarded tracker route once the project\'s Ope
   writeFileSync(path.join(dir, 'opencode.json'), JSON.stringify({ plugins: ['github:acme/aidrian#main::path:plugins/aidrian'] }));
   const { status, stderr } = await run(['check'], dir);
   assert.equal(status, 0, stderr);
-  assert.match(stderr, /^warning: tracker\.enabled: on OpenCode, a write through any MCP tool passes unchecked: the bridge runs no route before a tool call in this version$/mu);
+  assert.match(stderr, /^warning: tracker\.enabled: on OpenCode, a write through any MCP tool without active session guards passes unchecked: the sessionGuards plugin option defaults to false$/mu);
   assert.match(stderr, /^warning: tracker\.enabled: nobody has verified the guard on OpenCode/mu);
 });
 
-// No aidrian guard holds an OpenCode session, which the tracker's one route understates: the check names that gap
-// wherever OpenCode is set up, with no tracker on.
-const UNGUARDED = /^warning: OpenCode is set up here, and no merge guard, Bash rule, or write guard holds an OpenCode session\. An independent shell can run before plugins load: work there only in a task worktree, and never merge from it \(docs\/providers\/opencode\.md#limits\)$/mu;
-test('check warns that no guard holds an OpenCode session once OpenCode is set up, with no tracker too', async (t) => {
+// Config alone cannot confirm that session guards run.
+const UNGUARDED = /^warning: OpenCode is set up here, and tool guards are off by default\. The plugin option sessionGuards: true enables agent gates and checks on Bash, files, direct GitHub calls and tracker writes after setup\. Independent shells, later plugins and setup failures can bypass checks\. Never run unattended: work there only in a task worktree, and never merge from it \(docs\/providers\/opencode\.md#limits\)$/mu;
+test('check warns about OpenCode defaults and limits even with session guards requested and no tracker', async (t) => {
   const dir = exampleRepo(t);
   writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1 }));
   assert.deepEqual(await run(['check'], dir).then(({ status, stderr }) => [status, stderr]), [0, ''], 'no OpenCode config');
@@ -270,6 +269,8 @@ test('check warns that no guard holds an OpenCode session once OpenCode is set u
   assert.equal(status, 0, stderr);
   assert.match(stderr, UNGUARDED);
   assert.equal(stderr.match(new RegExp(UNGUARDED.source, 'gmu'))?.length, 1, 'once');
+  writeFileSync(path.join(dir, '.opencode/opencode.jsonc'), JSON.stringify({ plugins: [{ package: 'aidrian', options: { sessionGuards: true } }] }));
+  assert.match((await run(['check'], dir)).stderr, UNGUARDED);
 });
 
 // OpenCode reads the config of every folder above the one a session starts in, so a project nested below a folder

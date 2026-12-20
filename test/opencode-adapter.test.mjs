@@ -144,14 +144,15 @@ test('the registry finds its file edits by its tool names', () => {
   assert.equal(fileEditOf({ tool_name: 'write', tool_input: { path: 'a.md', content: 'x' } }).file, 'a.md');
 });
 
-test('its capabilities: no transcripts, no handoff route, a push it cannot judge, and a tracker guard that holds no write', () => {
+test('its capabilities: no transcripts, no handoff route, a push it cannot judge, and optional tracker checks and no merge guarantee', () => {
   const { capabilities } = opencode;
   assert.equal(capabilities.transcripts, false);
   assert.deepEqual(capabilities.handoffContinue, { routes: [] });
   assert.deepEqual(capabilities.pushPermission(), { answer: 'unknown' });
   assert.equal(capabilities.trackerGuard.verified, 'none');
-  assert.match(capabilities.trackerGuard.evidence, /runs no route before an MCP tool call/u);
-  assert.deepEqual(capabilities.trackerGuard.unguardedRoutes, [{ name: 'any MCP tool', reason: 'the bridge runs no route before a tool call in this version' }]);
+  assert.equal(capabilities.mergeGuard, false);
+  assert.match(capabilities.trackerGuard.evidence, /checking tracker writes requires sessionGuards: true and successful guard setup/u);
+  assert.deepEqual(capabilities.trackerGuard.unguardedRoutes, [{ name: 'any MCP tool without active session guards', reason: 'the sessionGuards plugin option defaults to false' }]);
 });
 
 test('only completed shell results with text and a numeric exit status supply check evidence', () => {

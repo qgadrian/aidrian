@@ -296,7 +296,7 @@ for (const host of HOSTS.filter((each) => delivers(each, 'hook-tracker-pre.mjs')
 }
 
 for (const host of HOSTS.filter((each) => !delivers(each, 'hook-tracker-pre.mjs'))) {
-  test(`host ${host.id} delivers no tracker hook, and says its tracker writes pass unguarded`, () => {
+  test(`host ${host.id} delivers no tracker hook by default and names unguarded writes`, () => {
     assert.deepEqual(unguardedTrackerProblems(host), []);
   });
 }
@@ -786,7 +786,7 @@ test('a host\'s unguarded routes are told only where that host is set up, so ano
   const project = path.join(root, 'project');
   mkdirSync(config);
   mkdirSync(project);
-  const route = /on OpenCode, a write through any MCP tool passes unchecked: the bridge runs no route before a tool call in this version/u;
+  const route = /on OpenCode, a write through any MCP tool without active session guards passes unchecked: the sessionGuards plugin option defaults to false/u;
   const told = (env, ask = {}) => trackerWarnings(tracker, { env: { OPENCODE_CONFIG_DIR: config, ...env }, hosts: [opencode], root: project, ...ask });
   const there = told({ OPENCODE: '1', OPENCODE_SESSION_ID: 'ses_x' });
   assert.ok(there.some((line) => route.test(line)), 'the check runs under OpenCode');

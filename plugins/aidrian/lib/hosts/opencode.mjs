@@ -255,17 +255,18 @@ export default {
     agentCallValues,
     foregroundFlag: () => false,
     transcripts: false,
+    mergeGuard: false,
     trackerGuard: {
       verified: 'none',
-      evidence: 'the bridge runs no route before an MCP tool call, so no tracker write is judged on OpenCode; the record after a read runs',
-      unguardedRoutes: [{ name: 'any MCP tool', reason: 'the bridge runs no route before a tool call in this version' }],
+      evidence: 'the bridge records tracker reads by default; checking tracker writes requires sessionGuards: true and successful guard setup',
+      unguardedRoutes: [{ name: 'any MCP tool without active session guards', reason: 'the sessionGuards plugin option defaults to false' }],
     },
     // Whether OpenCode is set up to run this plugin here, `setUp({ env, root })`, from its config files alone
     // (opencode-setup.mjs): `aidrian check` names OpenCode's unguarded routes, and the gap below, only then
     // (lib/tracker-check.mjs).
     setUp,
-    // The bridge runs no tool guards, so `aidrian check` names these gaps where OpenCode is set up.
-    unguarded: { what: 'no merge guard, Bash rule, or write guard holds an OpenCode session. An independent shell can run before plugins load', doc: 'docs/providers/opencode.md#limits' },
+    // Setup detection cannot confirm which guards run in a session.
+    unguarded: { what: 'tool guards are off by default. The plugin option sessionGuards: true enables agent gates and checks on Bash, files, direct GitHub calls and tracker writes after setup. Independent shells, later plugins and setup failures can bypass checks. Never run unattended', doc: 'docs/providers/opencode.md#limits' },
     // Nothing here says whether OpenCode would let a session push to the remote.
     pushPermission: () => ({ answer: 'unknown' }),
     // No handoff continue route runs here, so no start carries a model or an effort on, and session.handoff.models.opencode

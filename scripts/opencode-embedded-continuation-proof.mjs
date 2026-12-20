@@ -29,6 +29,12 @@ export function receiptReady(file) {
   return existsSync(file) && readFileSync(file, 'utf8') === 'recorded';
 }
 
+export function verifyGroup(child, spawned, probe = pid => process.kill(pid, 0)) {
+  assert.ok(Number.isSafeInteger(child) && child > 1);
+  assert.equal(child, spawned);
+  probe(-child);
+}
+
 export function shellPids(cwd, nested) {
   const ids = readFileSync(join(cwd, 'shell-pid'), 'utf8').split(' ').map(Number);
   assert.equal(ids.length, nested ? 2 : 1);
@@ -140,9 +146,14 @@ async function trial(host, idle, changed, valid, sourceText, suffix) {
       const request = host.sessions.prompt({ sessionID: id, text });
       const receipt = async () => {
         for (let i = 0; i < (stage === 'pending' ? 100 : 250); i++) {
-          if (existsSync(state + '/received') && (!running || receiptReady('tool-receipt'))) {
+          if (existsSync(state + '/received') && (!running || receiptReady('tool-receipt')) &&
+              (stage !== 'detached' || existsSync('spawned-pid'))) {
             if (running) {
-              for (const pid of shellPids(directory, stage === 'nested')) process.kill(pid, 0);
+              const ids = shellPids(directory, nested);
+              for (const pid of ids) process.kill(pid, 0);
+              if (stage === 'detached') {
+                verifyGroup(ids[0], Number(readFileSync('spawned-pid', 'utf8')));
+              }
               assert.ok(!existsSync('released') && !existsSync('after-exit'));
             }
             writeFileSync(1, JSON.stringify({ ...snapshot, idle }));
@@ -174,11 +185,21 @@ export function verifyRecovery(actual, result, history = result.fresh) {
 function prepare(dir, cwd, interrupt, stage) {
   const pending = stage === 'pending';
   const before = stage === 'before-prompt';
-  const nested = stage === 'nested';
+  const detached = stage === 'detached';
+  const nested = stage === 'nested' || detached;
   const running = stage === 'running' || nested;
   const tool = stage === 'tool' || running;
-  const command = nested ? 'sh parent.sh' : running ? 'sh receipt.sh' : writeReceipt;
-  if (nested) writeFileSync(join(cwd, 'parent.sh'), `set -e
+  const command = detached ? 'node parent.mjs' : nested ? 'sh parent.sh' : running ? 'sh receipt.sh' : writeReceipt;
+  if (detached) writeFileSync(join(cwd, 'parent.mjs'), `
+    import { spawn } from 'node:child_process';
+    import { renameSync, writeFileSync } from 'node:fs';
+    writeFileSync('parent-pid', String(process.pid));
+    const child = spawn('/bin/sh', ['receipt.sh'], { detached: true, stdio: 'ignore' });
+    writeFileSync('spawned-pid.tmp', String(child.pid));
+    renameSync('spawned-pid.tmp', 'spawned-pid');
+    child.once('exit', code => { process.exitCode = code ?? 1; });
+  `);
+  else if (nested) writeFileSync(join(cwd, 'parent.sh'), `set -e
 printf '%s' "$$" > parent-pid
 sh receipt.sh
 exit 0
@@ -208,6 +229,8 @@ exit 1
     import { writeFileSync, existsSync, readFileSync } from 'node:fs';
     const stage = ${JSON.stringify(stage)};
     const running = ${running};
+    const nested = ${nested};
+    ${verifyGroup}
     import { join } from 'node:path';
     ${shellPids}
     if (${tool}) process.env.SHELL = '/bin/sh';
@@ -304,10 +327,11 @@ exit 1
 }
 
 if (process.argv[1] === import.meta.filename) {
-  const stage = ['before-prompt', 'pending', 'tool', 'running', 'nested'].find(name => process.argv.includes('--' + name)) ?? 'completed';
+  const stage = ['before-prompt', 'pending', 'tool', 'running', 'nested', 'detached'].find(name => process.argv.includes('--' + name)) ?? 'completed';
   const interrupt = stage !== 'completed' || process.argv.includes('--interrupt');
   await runEmbedded((dir, cwd) => prepare(dir, cwd, interrupt, stage));
-  if (stage === 'nested') console.log('SDK 2.6.6: recovered a turn interrupted during nested shell execution.');
+  if (stage === 'detached') console.log('SDK 2.6.6: recovered a turn interrupted with a detached child.');
+  else if (stage === 'nested') console.log('SDK 2.6.6: recovered a turn interrupted during nested shell execution.');
   else if (stage === 'running') console.log('SDK 2.6.6: recovered a turn interrupted during shell execution.');
   else if (stage === 'tool') console.log('SDK 2.6.6: recovered after one shell write without replaying the tool.');
   else if (stage === 'before-prompt') console.log('SDK 2.6.6: recovered an empty destination without submitting a prompt.');

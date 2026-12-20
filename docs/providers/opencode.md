@@ -1152,7 +1152,8 @@ run before plugins loaded. After startup, its shell event still lacked a session
   `ctx.agent.transform` in a disposable plugin on 2.6.4. The child received the generated instructions
   and read a local file. Appending restrictions to the default permissions denied shell, delegation and
   editing in permission checks. A same-name project agent retained its own instructions and permissions.
-  The installed plugin does not yet register the catalog.
+  The probe uses the package's registration helper and generated metadata. The installed plugin does
+  not yet register the catalog.
 - The production bridge leaves `hook-agent-pre.mjs` disabled and start lines give no model defaults.
   A test-only route runs the shared hook through the bridge for fresh and resumed `subagent` calls. It reads
   [`models.opencode.agents`](../config.md#models) only for names in the generated OpenCode catalog.

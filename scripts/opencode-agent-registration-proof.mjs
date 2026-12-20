@@ -25,7 +25,7 @@ export function generated() {
   return { ...fields, system };
 }
 
-function configure(dir, write, definition, existing) {
+function configure(dir, write, existing) {
   if (existing) {
     mkdirSync(path.join(dir, '.opencode'), { recursive: true });
     write('.opencode/opencode.json', { agents: { [agent]: project } });
@@ -33,17 +33,10 @@ function configure(dir, write, definition, existing) {
   writeFileSync(path.join(dir, read.path), 'registration marker');
   writeFileSync(path.join(dir, 'server.mjs'), `
     import { appendFileSync } from 'node:fs';
+    import { readCatalog, registerAgents } from '${new URL('../plugins/aidrian/opencode/agents.mjs', import.meta.url).href}';
     export default { id: 'identity-proof', async setup(ctx) {
       const agentID = ${JSON.stringify(agent)};
-      await ctx.agent.transform(editor => {
-        if (editor.get(agentID)) return;
-        editor.update(agentID, target => {
-          const { permissions, ...fields } = ${JSON.stringify(definition)};
-          Object.assign(target, fields);
-          // Replacing the default rules makes even a local file read ask for permission.
-          target.permissions = [...target.permissions, ...permissions];
-        });
-      });
+      await registerAgents(ctx, { [agentID]: readCatalog()[agentID] });
       await ctx.tool.hook('execute.before', async ({ sessionID, tool, agent, input }) => {
         const session = await ctx.session.get({ sessionID });
         const row = { version: ctx.app.version, id: session.id, sessionID, parentID: session.parentID, tool, agent, input };
@@ -75,7 +68,7 @@ export function probe(existing) {
   const expected = existing ? project : definition;
   const requests = [];
   return {
-    configure: (dir, write) => configure(dir, write, definition, existing),
+    configure: (dir, write) => configure(dir, write, existing),
     calls: child => child ? [['read', read]] : [['subagent', input]],
     observe({ model, messages, tools }, { child, index }) {
       if (!child || !tools?.some(t => t.function?.name === 'read')) return;

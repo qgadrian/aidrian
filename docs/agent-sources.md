@@ -12,8 +12,12 @@ A project keeps its own agents in its own folders, such as `.claude/agents/`, an
 | `plugins/aidrian/agents/<name>.md` | The Claude Code agent | no, generated |
 | `plugins/aidrian/codex/agents/aidrian-<name>.toml` | The Codex role | no, generated |
 | `plugins/aidrian/opencode/agents/aidrian-<name>.md` | OpenCode V2 subagent, built only | no, generated |
+| `plugins/aidrian/opencode/agents.generated.json` | OpenCode registration fields from the generated Markdown | no, generated |
 
 OpenCode's catalog stays outside `.opencode/agents/`. The plugin does not register it while guards and handoff await verification.
+The build parses each generated agent's YAML once and checks the resulting JSON for drift.
+The registration helper reads the prompt from Markdown and the fields from JSON without a YAML dependency.
+It preserves existing agents and appends generated permissions after native defaults.
 With a temporary project on OpenCode 2.6.4, `GET /api/agent` listed all 31 subagents and their expected permissions
 once discovery finished. That check did not run any agent.
 

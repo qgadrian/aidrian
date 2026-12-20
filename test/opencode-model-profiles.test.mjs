@@ -1,5 +1,8 @@
 import '../scripts/test-state.mjs';
 import test from 'node:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import { coordinator, projectRoles, launchPlan, applyChoices } from '../plugins/aidrian/opencode/orchestration.mjs';
 import { lookup, selection, withProfile } from '../plugins/aidrian-opencode-mod/profiles.mjs';
@@ -21,15 +24,20 @@ test('personal effort overrides a matching native assignment without masking a d
   assert.throws(() => plan(models[1]), /native/);
 });
 
-test('project can select inheritance before choosing a primary model', async () => {
+test('project can select inheritance and clear preferences offline', async t => {
+  const cwd = process.cwd();
+  const fixture = mkdtempSync(join(tmpdir(), 'profiles-'));
+  t.after(() => { process.chdir(cwd); rmSync(fixture, { recursive: true, force: true }); });
+  process.chdir(fixture);
   const state = { personal: 'openai', projects: {}, cockpit: {} };
-  const keys = ['profiles', 'inherit', 'project'];
+  const keys = ['profiles', 'inherit', 'project', 'profiles', 'clear-project', 'profiles', 'clear-personal'];
+  let online = true;
   const directory = process.cwd();
   const menu = settings({
     location: { directory },
     storage: { store: () => [state, fn => fn(state)] },
     data: { location: { model: { sync: async () => {}, list: () => [] } } },
-    client: { rpc: () => ({ inspect: async () => ({ directory, roles: [{ id: coordinator }, { id: worker }] }) }) },
+    client: { rpc: () => { assert.ok(online); return { inspect: async () => ({ directory, roles: [{ id: coordinator }, { id: worker }] }) }; } },
     ui: { model: { current: () => undefined }, dialog: {
       select: () => keys.shift(), confirm: () => true, alert: ({ message }) => assert.fail(message),
     } },
@@ -37,6 +45,21 @@ test('project can select inheritance before choosing a primary model', async () 
   await menu.commands[0].run();
   assert.deepEqual(Object.values(state.selections), ['inherit']);
   assert.equal(state.personal, 'openai');
+  online = false;
+  await menu.commands[0].run();
+  assert.deepEqual(state.selections, {});
+  await menu.commands[0].run();
+  assert.equal(state.personal, undefined);
+});
+
+test('invalid saved profile data leaves native dispatch intact', async () => {
+  for (const aidrianModels of [undefined, {}, [], { [worker]: null }, { [worker]: { model: 'bad' } }]) {
+    const get = async () => ({ agent: coordinator, metadata: { coordinatorProfile: 'openai', aidrianModels } });
+    const input = { agent: worker };
+    const event = { agent: coordinator, tool: 'subagent', input };
+    await applyChoices({ session: { get } }, event);
+    assert.equal(event.input, input);
+  }
 });
 
 test('personal and project profile selections remain independent and default to inheritance', () => {

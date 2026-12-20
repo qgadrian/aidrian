@@ -141,8 +141,17 @@ export async function applyChoices(context, event) {
   if (!session || session.parentID || session.agent !== coordinator) return;
   if (session.metadata?.coordinatorProfile) {
     const { aidrianModels } = session.metadata;
-    if (!aidrianModels || !Object.hasOwn(aidrianModels, input.agent)) throw new Error('Specialist outside the confirmed profile.');
-    const model = nativeName(reference(aidrianModels[input.agent], input.agent));
+    if (!aidrianModels || typeof aidrianModels !== 'object' || Array.isArray(aidrianModels) || !Object.keys(aidrianModels).length) return;
+    let model;
+    try {
+      for (const [id, choice] of Object.entries(aidrianModels)) {
+        const name = nativeName(reference(choice, id));
+        if (id === input.agent) model = name;
+      }
+    } catch {
+      return;
+    }
+    if (!model) throw new Error('Specialist outside the confirmed profile.');
     if (input.model !== undefined && input.model !== model) throw new Error('Model differs from the confirmed profile.');
     event.input = { ...input, model };
     return;

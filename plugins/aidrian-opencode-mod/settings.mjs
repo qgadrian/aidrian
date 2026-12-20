@@ -186,11 +186,9 @@ export function settings(context) {
   const dialog = context.ui.dialog;
   const project = process.cwd();
   async function profiles() {
-    const { profile, models } = await inspect(context);
-    const id = profile.identity;
     const names = ['inherit', ...Object.keys(templates), ...Object.keys(state.profiles ?? {})];
     const name = await dialog.select({
-      title: `Model profiles · ${selection(state, id)}`,
+      title: 'Model profiles',
       options: [
         ...names.map(key => option(key === 'inherit' ? 'Native inheritance' : key, key)),
         option('Clear project selection', 'clear-project', state.personal ?? 'inherit'),
@@ -198,8 +196,17 @@ export function settings(context) {
       ],
     });
     if (!name) return;
-    if (name === 'clear-project') return update(s => { if (s.selections) delete s.selections[id]; });
     if (name === 'clear-personal') return update(s => { delete s.personal; });
+    if (name === 'clear-project') {
+      const location = context.location ?? context.data.location.default();
+      if (location.directory !== project) throw new Error('Open the project from its launch directory.');
+      const script = fileURLToPath(new URL('./project.mjs', import.meta.url));
+      const result = await promisify(execFile)('node', [script, '--identity'], { timeout: 5000 });
+      const { identity } = JSON.parse(result.stdout);
+      return update(s => { if (s.selections) delete s.selections[identity]; });
+    }
+    const { profile, models } = await inspect(context);
+    const id = profile.identity;
     const preview = active(profile, state, name);
     const overrides = state.projects[project] ?? {};
     const selected = currentModel(context);

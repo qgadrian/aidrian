@@ -5,12 +5,14 @@ import { verify } from '../scripts/opencode-profile-proof.mjs';
 
 const frozen = 'localprobe/alternate';
 const metadata = { coordinatorProfile: 'fixture', aidrianModels: { 'aidrian-explorer': { model: frozen } } };
-const base = { tool: 'subagent', agent: 'aidrian-coordinator', sessionID: 'ses_root', metadata, target: 'aidrian-explorer' };
+const base = { tool: 'subagent', agent: 'aidrian-coordinator', storedAgent: 'aidrian-coordinator',
+  sessionID: 'ses_root', metadata, target: 'aidrian-explorer' };
 const read = { tool: 'read', agent: 'aidrian-explorer', sessionID: 'ses_child', parentID: 'ses_root',
-  model: { providerID: 'localprobe', id: 'alternate' } };
+  model: { providerID: 'localprobe', id: 'alternate', variant: 'default' } };
 const resume = { ...base, resume: 'ses_child', resumeAfter: 'ses_child' };
 const requests = Array(4).fill({ model: 'alternate', explorer: true });
-const adaptive = { ...metadata, aidrianEfforts: { 'aidrian-explorer': ['high'] } };
+const adaptive = { ...metadata, aidrianModels: { 'aidrian-explorer': { model: frozen, effort: 'medium' } },
+  aidrianEfforts: { 'aidrian-explorer': ['medium', 'high'] } };
 
 test('frozen profile reaches the same child and leaves the resume untouched', () => {
   const first = { ...base, after: frozen };

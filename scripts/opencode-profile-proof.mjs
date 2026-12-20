@@ -19,7 +19,10 @@ const scenarios = {
 
 function metadataFor(scenario) {
   const metadata = { coordinatorProfile: 'fixture', aidrianModels: { [explorer]: { model: frozen } } };
-  if (scenario.adaptive) metadata.aidrianEfforts = { [explorer]: ['high'] };
+  if (scenario.adaptive) {
+    metadata.aidrianModels[explorer].effort = 'medium';
+    metadata.aidrianEfforts = { [explorer]: ['medium', 'high'] };
+  }
   return metadata;
 }
 
@@ -41,11 +44,13 @@ async function observe(ctx, metadata, applyChoices, record) {
     }
     if (tool !== 'subagent') return;
     if (!root) {
+      // default_agent selects the tool caller but leaves session.agent unset.
+      await ctx.session.switchAgent({ sessionID, agent });
       await ctx.session.update({ sessionID, metadata });
       root = sessionID;
     }
     const session = await ctx.session.get({ sessionID });
-    const row = { tool, agent, sessionID, metadata: session.metadata, target: input.agent,
+    const row = { tool, agent, sessionID, storedAgent: session.agent ?? null, metadata: session.metadata, target: input.agent,
       before: input.model, resume: input.sessionID };
     try {
       await applyChoices(ctx, event);
@@ -62,7 +67,7 @@ export function verify(name, events, requests) {
   const scenario = scenarios[name];
   const root = events[0]?.sessionID;
   assert.match(root, /^ses_[a-zA-Z0-9]+$/u);
-  const base = { tool: 'subagent', agent: coordinator, sessionID: root,
+  const base = { tool: 'subagent', agent: coordinator, storedAgent: coordinator, sessionID: root,
     metadata: metadataFor(scenario), target: explorer };
   const first = { ...base };
   if (scenario.explicit) first.before = scenario.explicit;
@@ -75,8 +80,7 @@ export function verify(name, events, requests) {
   const child = events[1]?.sessionID;
   assert.match(child, /^ses_[a-zA-Z0-9]+$/u);
   assert.notEqual(root, child);
-  const model = { providerID: 'localprobe', id: 'alternate' };
-  if (scenario.variant) model.variant = scenario.variant;
+  const model = { providerID: 'localprobe', id: 'alternate', variant: scenario.variant ?? 'default' };
   const read = { tool: 'read', agent: explorer, sessionID: child, parentID: root, model };
   assert.deepEqual(events, [
     { ...first, after: scenario.explicit ?? frozen }, read,
@@ -91,7 +95,7 @@ function probe(name) {
   const { turn, models } = dialogue(false);
   const requests = [];
   const catalog = agentSnippet(['aidrian-orchestrator', explorer]).agents;
-  models.alternate.variants = { high: {}, low: {} };
+  models.alternate.variants = { high: {}, medium: {}, low: {} };
   return {
     models,
     configure(dir, write) {

@@ -2262,6 +2262,52 @@ test('lastAssistantText reads the last assistant message`s text parts, and null 
   assert.equal(await reading, null);
 });
 
+test('only an injected SubagentStop guard routes a verified child idle, with correction state per child', async () => {
+  const guard = { event: 'SubagentStop', script: 'hook-subagent-stop.mjs', fixture: 'subagent-stop' };
+  for (const guards of [GUARDS, SESSION_GUARDS]) assert.equal(admits(guard, guards), false);
+  const sessions = {
+    ses_mid: { parentID: 'ses_main' },
+    ses_leaf: { parentID: 'ses_mid', agent: 'worker', location: { directory: CHILD_DIR } },
+    ses_peer: { parentID: 'ses_mid', location: { directory: CHILD_DIR } },
+    ses_lost: { parentID: 'ses_bad' }, ses_bad: new Error('unreadable'),
+  };
+  const reply = [{ type: 'assistant', id: 'msg_reply', finish: 'stop', tokens: { input: 30, cache: { read: 0, write: 0 } },
+    content: [{ type: 'text', text: 'Child reply' }] }];
+  const messages = { ses_leaf: reply, ses_main: reply };
+  const background = [{ kind: 'shell', sessionID: 'ses_leaf', shellID: 'sh_1' }];
+  for (const transcript of [false, true]) {
+    const context = fakeContext({ sessions, messages });
+    const reads = [];
+    const client = transcript ? { session: { message: { list: async page => { reads.push(page); return {}; } } } } : undefined;
+    const spawn = fakeSpawn((child, call) => {
+      const input = sent(call);
+      answers(child, input.hook_event_name === 'SubagentStop' && input.agent_id === 'ses_leaf' && !input.stop_hook_active
+        ? { status: 2, stderr: 'correct' } : { status: 0 });
+    });
+    await setup(context, { guards: [...GUARDS, guard], spawn: spawn.spawn, env: ENV, node: process.execPath, client });
+    const idle = (sessionID) => context.hooks['experimental.idle']({ sessionID, background });
+    await idle('ses_leaf');
+    assert.deepEqual(context.reads, ['ses_leaf', 'ses_mid', 'ses_main']);
+    await idle('ses_peer');
+    await idle('ses_leaf');
+    await idle('ses_bad');
+    await idle('ses_lost');
+    assert.deepEqual(reads, []);
+    assert.deepEqual(context.synthetics, [{ sessionID: 'ses_leaf', text: 'correct' }]);
+    await idle('ses_main');
+    const stops = spawn.calls.filter(call => sent(call).hook_event_name.endsWith('Stop'));
+    assert.deepEqual(stops.map(call => [path.basename(call.args[0]), sent(call).agent_id, sent(call).stop_hook_active]), [
+      [guard.script, 'ses_leaf', false], [guard.script, 'ses_peer', false], [guard.script, 'ses_leaf', true],
+      ['hook-stop.mjs', undefined, false],
+    ]);
+    assert.equal(stops[0].options.cwd, SESSION_DIR);
+    assert.deepEqual(sent(stops[0]), { hook_event_name: 'SubagentStop', session_id: 'ses_main', agent_id: 'ses_leaf',
+      agent_type: 'worker', cwd: SESSION_DIR, opencode: { background }, stop_hook_active: false, last_assistant_message: 'Child reply' });
+    if (transcript) assert.ok(reads.length);
+    else assert.equal(sent(stops.at(-1)).context_sample.tokens, 30);
+  }
+});
+
 test('Stop samples only a completed assistant tail and the latest completed compaction', async () => {
   const messages = [{ type: 'compaction', id: 'msg_old', status: 'completed' },
     { type: 'compaction', id: 'msg_new', status: 'completed' },

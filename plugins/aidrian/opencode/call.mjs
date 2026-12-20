@@ -252,7 +252,7 @@ export async function sessionCall(runner, sessionID) {
     const session = await sessionOf(runner, reads.get, sessionID);
     if (session.failed) return { skip: 'read' };
     const folder = (dir) => (isFolder(dir) ? dir : null);
-    return { root: session.root, agent: session.agent, dir: folder(session.dir), rootDir: folder(session.rootDir) };
+    return { root: session.root, agent: session.agent, dispatcher: session.dispatcher, dir: folder(session.dir), rootDir: folder(session.rootDir) };
   } catch {
     return { skip: 'read' };
   } finally {

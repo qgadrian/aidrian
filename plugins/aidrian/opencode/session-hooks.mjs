@@ -41,7 +41,7 @@ const startRoutes = (runner, event) => runner.routes.filter((route) => route.eve
 // Runs the start of the session `sessionID`'s root, then, for a child, the child's own `--subagent` start, each once for
 // the setup, and resolves once both ran; it never rejects. Two callbacks that name a new session at once run one
 // start. A child's start waits for its root's, so a root whose folder is not on disk holds both back.
-export async function started(runner, sessionID) {
+export async function started(runner, sessionID, resolved) {
   try {
     if (!path.isAbsolute(runner.node ?? '') || startRoutes(runner, START).length + startRoutes(runner, SUBAGENT_START).length === 0) return;
     if (typeof sessionID !== 'string' || sessionID === '') return;
@@ -49,7 +49,7 @@ export async function started(runner, sessionID) {
       await runner.starts.get(sessionID);
       return;
     }
-    const who = await sessionCall(runner, sessionID);
+    const who = resolved ?? await sessionCall(runner, sessionID);
     const held = who.skip ?? (who.rootDir === null && !runner.starts.has(who.root) ? 'cwd' : null);
     if (held) {
       skipped(runner, startRoutes(runner, START), { skip: held });

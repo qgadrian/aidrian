@@ -1,8 +1,8 @@
 import { spawn } from 'node:child_process';
 import { constants } from 'node:fs';
-import { access } from 'node:fs/promises';
+import { access, realpath, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { delimiter, isAbsolute, join } from 'node:path';
+import { delimiter, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { publish, recent, windows } from '../aidrian/lib/subscription-cache.mjs';
 
 export const usageThresholds = [40, 60, 85];
@@ -119,12 +119,35 @@ export function readCodex(binary, signal) {
   });
 }
 
-export async function findCodex(path = process.env.PATH ?? '') {
+async function localProject(directory) {
+  for (let dir = directory; dir !== dirname(dir); dir = dirname(dir)) {
+    try {
+      await stat(join(dir, '.git'));
+      return dir;
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+  }
+  if (directory !== await realpath(homedir())) return directory;
+}
+
+function isWithin(directory, path) {
+  if (!directory) return false;
+  const rel = relative(directory, path);
+  return rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
+}
+
+export async function findCodex(path = process.env.PATH ?? '', directory = process.cwd()) {
+  const project = await localProject(await realpath(directory));
   for (const dir of path.split(delimiter).filter(isAbsolute)) {
     const binary = join(dir, 'codex');
     try {
-      await access(binary, constants.X_OK);
-      return binary;
+      const target = await realpath(binary);
+      if (isWithin(project, await realpath(dir)) || isWithin(project, target)) continue;
+      const info = await stat(target);
+      if (!info.isFile() || (info.mode & 0o022) !== 0 || ![0, process.getuid?.()].includes(info.uid)) continue;
+      await access(target, constants.X_OK);
+      return target;
     } catch {
       // Continue through PATH in the shell's search order.
     }

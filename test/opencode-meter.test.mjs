@@ -37,6 +37,7 @@ test('agent rows prefer the actual reply model and effort, with selection as a f
   const observed = { ...reply, id: 'reply', model: { ...model, variant: 'high' } };
   assert.equal(agentModel([], selected).variant, 'low');
   assert.equal(agentModel([observed], selected).variant, 'high');
+  assert.equal(agentModel([observed, { type: 'compaction', status: 'completed' }], selected).variant, 'high');
   assert.equal(agentModel([observed], { ...selected, revert: { messageID: 'reply' } }).variant, 'low');
 });
 
@@ -47,7 +48,8 @@ test('prompt cache countdown needs a measured reply and an explicit lifetime for
   const now = 241000;
   assert.deepEqual(promptCache([measured], {}, lifetimes, now), { ttl: 3600000, left: 3360000 });
   assert.equal(promptCache([measured], child, { root: lifetimes.root }, now), undefined);
-  assert.equal(promptCache([measured, { type: 'assistant', model }], child, lifetimes, now), undefined);
+  assert.deepEqual(promptCache([measured, { type: 'assistant', model }], child, lifetimes, now), { ttl: 300000, left: 60000 });
+  assert.equal(promptCache([measured, { type: 'assistant', model: { ...model, id: 'other' } }], child, lifetimes, now), undefined);
   assert.equal(promptCache([measured, { type: 'compaction', status: 'completed' }], child, lifetimes, now), undefined);
   const { left, ttl } = promptCache([measured], child, lifetimes, now);
   assert.equal(cacheWords(left, 'unknown', ' left'), '1m left');

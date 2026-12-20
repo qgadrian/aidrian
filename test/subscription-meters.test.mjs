@@ -1,12 +1,12 @@
 import '../scripts/test-state.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { delimiter, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { publish, recent, windows } from '../plugins/aidrian/lib/subscription-cache.mjs';
-import { codexWindows, countdown, providerUsage, subscriptions, usageLabel, usageThresholds, windowLabel } from '../plugins/aidrian-opencode-mod/subscriptions.mjs';
+import { codexWindows, countdown, findCodex, providerUsage, subscriptions, usageLabel, usageThresholds, windowLabel } from '../plugins/aidrian-opencode-mod/subscriptions.mjs';
 import { meter } from '../plugins/aidrian-opencode-mod/meter.mjs';
 
 test('Codex windows are identified by duration even on weekly-only plans', () => {
@@ -41,6 +41,21 @@ test('disabled sources do no work and unavailable providers leave Go visible', a
   const groups = await subscriptions({ codexBinary: 'relative', goLimits: true }, go, signal, ['openai', 'opencode-go']);
   assert.equal(groups.length, 1);
   assert.equal(groups[0].limits[0].kind, 'five_hour');
+});
+
+test('Codex discovery skips directories, project executables and symlinks into the project', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'codex-path-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const [project, cwd, fake, link, good] = ['project', 'project/nested', 'fake', 'link', 'good'].map(part => join(dir, part));
+  for (const path of [project, cwd, fake, link, good]) await mkdir(path);
+  await writeFile(join(project, '.git'), 'worktree marker');
+  await mkdir(join(fake, 'codex'));
+  await writeFile(join(project, 'codex'), '', { mode: 0o700 });
+  await symlink(join(project, 'codex'), join(link, 'codex'));
+  await writeFile(join(good, 'codex'), '', { mode: 0o700 });
+  const unsafe = [fake, project, link];
+  assert.equal(await findCodex(unsafe.join(delimiter), cwd), undefined);
+  assert.equal(await findCodex([...unsafe, good].join(delimiter), cwd), await realpath(join(good, 'codex')));
 });
 
 test('active session providers accumulate measured tokens and cost; pins add no invented limits', () => {

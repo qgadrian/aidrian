@@ -277,7 +277,7 @@ Subscription meters are independent of the Context meter:
 - **OpenCode Go**: reported limits appear automatically, even before the first model reply. Set
   `goLimits: false` inside `providerUsage` to turn this off.
 - **Codex**: open Ctrl+P and choose **Aidrian: Show Codex limits**. The cockpit finds Codex on
-  `PATH`, runs `codex app-server` in the home directory and reads `account/rateLimits/read` for
+  `PATH` outside the project, runs `codex app-server` in the home directory and reads `account/rateLimits/read` for
   the CLI's signed-in account. Use **Aidrian: Hide Codex limits** to turn it off. For managed
   setup, set `codexLimits: true` inside `providerUsage`; `codexBinary` can still specify an
   absolute executable path and enables reads unless explicitly disabled.

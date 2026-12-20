@@ -116,6 +116,11 @@ test('a private probe under a guarded checkout sees only its own destination as 
     message: 'Blocked: aidrian cannot identify this OpenCode tool to check its permissions.',
   } }) }, { tool_call_id: 'call_1', content: `${start}\n` }];
   verifyRefusal(blocked, replies, start);
+  const current = row => ({ ...row, version: '2.6.6' });
+  verify(rows.map(current), results, project);
+  verifyRefusal(blocked.map(current), replies, start);
+  assert.throws(() => verify(rows.with(1, current(rows[1])), results, project));
+  assert.throws(() => verifyRefusal(blocked.with(1, current(blocked[1])), replies, start));
   assert.throws(() => verifyRefusal([rows[0], rows[1], rows[5]], replies, start));
   assert.throws(() => verifyRefusal([rows[0], rows[2]], replies, start));
   assert.throws(() => verifyRefusal(blocked, [replies[0], results[1]], start));

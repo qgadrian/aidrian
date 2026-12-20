@@ -38,6 +38,9 @@ test('live direct MCP fixtures reproduce both tracker decisions without using an
     return { ...pre, cwd: dir };
   });
   verifyCalls(calls, dir);
+  const current = calls.map(row => ({ ...row, opencode: { ...row.opencode, version: '2.6.6' } }));
+  verifyCalls(current, dir);
+  assert.throws(() => verifyCalls(current.with(1, calls[1]), dir));
   const hook = fileURLToPath(new URL('../plugins/aidrian/scripts/hook-tracker-pre.mjs', import.meta.url));
   const [denied, allowed] = calls.map(call => spawnSync(process.execPath, [hook], {
     cwd: dir, env, input: JSON.stringify(call), encoding: 'utf8', timeout: 10000,

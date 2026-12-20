@@ -12,6 +12,11 @@ import { completed, planChild, verifyDispatch } from './opencode-child-plan.mjs'
 import { checkParents, stream } from './opencode-proof.mjs';
 import { isolateProject } from './opencode-mcp-proof.mjs';
 
+function proofVersion(version) {
+  assert.ok(version === '2.6.4' || version === '2.6.6');
+  return version;
+}
+
 const bridge = new URL('../plugins/aidrian/opencode/bridge.mjs', import.meta.url);
 const script = 'hook-tracker-pre.mjs';
 const tool = 'linear_save_issue';
@@ -28,6 +33,7 @@ export function directProject(dir) {
 export function verifyCalls(calls, dir, sessions = null, kind = '--child') {
   assert.equal(calls.length, 2);
   assert.match(calls[0].session_id, /^ses_[a-zA-Z0-9]+$/u);
+  const version = proofVersion(calls[0].opencode.version);
   const root = calls[0].session_id;
   const agent = {};
   if (sessions !== null) {
@@ -38,7 +44,7 @@ export function verifyCalls(calls, dir, sessions = null, kind = '--child') {
   for (const [i, verdict] of ['refusal', 'control'].entries()) {
     const file = new URL(`../test/fixtures/hosts/opencode/tracker-${verdict}.json`, import.meta.url);
     const { pre } = JSON.parse(readFileSync(file, 'utf8'));
-    assert.deepEqual(calls[i], { ...pre, cwd: dir, session_id: root, ...agent });
+    assert.deepEqual(calls[i], { ...pre, opencode: { ...pre.opencode, version }, cwd: dir, session_id: root, ...agent });
   }
 }
 

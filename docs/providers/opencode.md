@@ -626,6 +626,21 @@ The timed-out Node runner also returned 1, with `status: "timeout"`, and produce
 The observer sends only the fixed fixture command and an empty output string to the hook.
 It waits for hook completion and recorder acknowledgement before reporting final root idle.
 
+`--child-stop` checks whether that row supports an uncounted pass claim at the real
+child Stop on OpenCode 2.6.6. **The claim was corrected even with a passing row already
+on disk.** The running Stop had the verified launch turn. After the shell wake, the history
+included `idle` and `synthetic` entries between the user message and the final reply.
+`childTurn` accepts only assistant messages after the user boundary, so the claim and
+revision reached the hook with `evidence_turn_id: null`. The original row could not match.
+
+The disposable observer checked the rows just before forwarding the unchanged Stop input.
+It waited up to 6.5 seconds for delivery or a timeout event. A separate success control
+held delivery until the claim's Stop process closed, with the same deadline. A missed
+deadline fails the proof. Early success, late success, exit 1 and timeout each triggered
+one evidence correction; only the revised final report reached the parent as completed.
+These controlled timings establish no natural delivery order. Waiting for delivery alone
+cannot establish turn continuity, and production delivery remains disabled.
+
 Explicit cancellation remains unverified. A shell still running at `execute.after` supplies no
 test record. Even a successful later notification cannot support a test claim in the shared hook.
 

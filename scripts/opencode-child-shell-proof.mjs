@@ -8,7 +8,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { reportHash } from '../plugins/aidrian/lib/dispatch-rows.mjs';
 import { checkParents, stream } from './opencode-proof.mjs';
-import { checks, command as testCommand, verifyEvidence } from './opencode-shell-evidence-proof.mjs';
+import { checks, claim, revised, command as testCommand, verifyChildStop, verifyEvidence } from './opencode-shell-evidence-proof.mjs';
 
 const script = 'hook-subagent-stop.mjs';
 
@@ -23,7 +23,7 @@ export async function flushEvents(events, record, wait = () => new Promise(resol
   }
 }
 
-function configure(dir, url, bridge, evidence) {
+function configure(dir, url, bridge, evidence, stopMode) {
   const write = (name, data) => writeFileSync(path.join(dir, name), JSON.stringify(data));
   if (bridge) {
     mkdirSync(path.join(dir, '.aidrian'));
@@ -35,8 +35,8 @@ function configure(dir, url, bridge, evidence) {
     import { setup } from ${plugin('bridge.mjs')};
     import { GUARDS } from ${plugin('routes.mjs')};` : '';
   const proof = path.resolve(import.meta.dirname, 'opencode-shell-evidence-proof.mjs');
-  const seam = evidence ? `observer(${JSON.stringify(dir)}, ${JSON.stringify(process.execPath)}, events)` : 'null';
-  const setup = bridge ? `await setup(ctx, { observeShellCall: evidence?.after, guards: [...GUARDS,
+  const seam = evidence ? `observer(${JSON.stringify(dir)}, ${JSON.stringify(process.execPath)}, events, ${JSON.stringify(stopMode)})` : 'null';
+  const setup = bridge ? `await setup(ctx, { ${stopMode ? 'spawn: evidence.spawn,' : ''} observeShellCall: evidence?.after, guards: [...GUARDS,
         { event: 'SubagentStop', script: '${script}', fixture: 'subagent-stop' }] });` : '';
   write('package.json', { name: 'child-shell-proof', type: 'module', exports: { '.': './observer.mjs' } });
   writeFileSync(path.join(dir, 'observer.mjs'), `
@@ -45,6 +45,7 @@ function configure(dir, url, bridge, evidence) {
     export default { id: 'child-shell-proof', async setup(ctx) {
       const events = [];
       const evidence = ${seam};
+      ${stopMode ? `await ctx.session.hook('experimental.idle', event => evidence.beforeIdle(event, ctx.session));` : ''}
       ${setup}
       await ctx.session.hook('http.request', event => {
         event.request.headers.set('x-session', event.sessionID);
@@ -105,15 +106,20 @@ Exit code: 143 (SIGTERM)` },
 };
 const dispatch = { agent: 'general', description: 'Check shell wake', prompt: 'CHILD_SHELL' };
 
-function verifyBridge({ pending, rows, trace }, root, child) {
+function verifyBridge({ pending, rows, trace }, root, child, correction = false) {
   const stops = log => log.filter(row => row.event === 'stop').map(row => [
     row.session_id, row.agent_id, row.running, row.sent_back, row.sent_back_for, row.output_sha256,
   ]);
   const running = [root, child, 1, false, [], null];
   assert.deepEqual(stops(pending), [running]);
-  assert.deepEqual(stops(rows), [running, [root, child, 0, false, [], reportHash('CHILD_2')]]);
+  const expected = [running];
+  if (correction) expected.push([root, child, 0, true, ['evidence'], null]);
+  expected.push([root, child, 0, false, [], reportHash(correction ? revised : 'CHILD_2')]);
+  assert.deepEqual(stops(rows), expected);
   const actions = trace.filter(row => row.script === script || row.step === 'send-back');
-  assert.deepEqual(actions.map(row => [row.step, row.status]), [['run', 0], ['run', 0]]);
+  assert.deepEqual(actions.map(row => [row.step, row.status]), [
+    ['run', 0], ...(correction ? [['run', 2], ['send-back', 'stop']] : []), ['run', 0],
+  ]);
 }
 
 export function verifyShell(trace, mode = 'success', bridge) {
@@ -183,13 +189,14 @@ CHILD_2
   if (bridge) verifyBridge(bridge, root, child);
 }
 
-function fixture(events, mode, onRunning, evidence) {
+function fixture(events, mode, onRunning, evidence, stopMode) {
   const seen = new Set();
   const rootIdle = Promise.withResolvers();
   let count = 0;
   return createServer(async (req, res) => {
     try {
-      if (++count > 24) return res.writeHead(400).end();
+      // The Stop trial also records three hook inputs, two histories and the pre-claim rows.
+      if (++count > (stopMode ? 36 : 24)) return res.writeHead(400).end();
       let text = '';
       for await (const chunk of req.setEncoding('utf8')) text += chunk;
       const body = JSON.parse(text);
@@ -206,6 +213,18 @@ function fixture(events, mode, onRunning, evidence) {
       const role = child ? 'CHILD' : 'ROOT';
       events.push(evidence ? { sessionID, role } : { sessionID, role, users });
       if (!child && users.length === 2) onRunning();
+      if (stopMode && child && users.length > 1) {
+        if (users.at(-1).includes('Correct the report') && users.at(-1).includes(testCommand)) {
+          events.push({ correction: sessionID });
+          return answer(revised);
+        }
+        return answer(claim);
+      }
+      if (stopMode && !child && users.length > 2) {
+        const final = users.at(-1);
+        const completed = final.includes('state="completed"') && final.includes(revised) && !final.includes(claim);
+        events.push({ final: sessionID, revised: completed });
+      }
       if (seen.has(role)) return answer(`${role}_${users.length}`);
       seen.add(role);
       if (child) {
@@ -224,7 +243,7 @@ function fixture(events, mode, onRunning, evidence) {
   });
 }
 
-async function run(mode, bridge, evidence) {
+async function run(mode, bridge, evidence, stopMode) {
   const base = realpathSync(tmpdir());
   checkParents(base);
   const sandbox = mkdtempSync(path.join(base, 'child-shell-proof-'));
@@ -235,7 +254,7 @@ async function run(mode, bridge, evidence) {
   let pending;
   const server = fixture(events, mode, () => {
     if (bridge) pending = rows();
-  }, evidence);
+  }, evidence, stopMode);
   try {
     if (evidence) {
       mkdirSync(dir);
@@ -259,12 +278,17 @@ async function run(mode, bridge, evidence) {
     assert.equal((await exec('opencode', ['--version'], options)).stdout.trim(), 'opencode v2.6.6');
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
-    configure(dir, `http://127.0.0.1:${server.address().port}`, bridge, evidence);
+    configure(dir, `http://127.0.0.1:${server.address().port}`, bridge, evidence, stopMode);
     await exec('opencode', ['run', '--standalone', '-m', 'localprobe/probe', 'ROOT'], options);
     if (evidence) {
-      verifyEvidence(events, mode, checks(sandbox));
+      verifyEvidence(events.filter(e => e.type !== 'stop'), mode, checks(sandbox));
       verifyBridge({ pending, rows: rows(), trace: lines('trace') },
-        events.find(e => e.role === 'ROOT').sessionID, events.find(e => e.role === 'CHILD').sessionID);
+        events.find(e => e.role === 'ROOT').sessionID, events.find(e => e.role === 'CHILD').sessionID, Boolean(stopMode));
+      if (stopMode) {
+        verifyChildStop(events, stopMode);
+        console.log(`OpenCode 2.6.6 (${stopMode}): child Stop received a null turn after wake and corrected the claim once.`);
+        return;
+      }
       console.log(`OpenCode 2.6.6 (${mode}): verified child turn and ${mode === 'timeout' ? 'no check row' : 'one exit-only check row'}.`);
       return;
     }
@@ -280,7 +304,9 @@ async function run(mode, bridge, evidence) {
 }
 
 if (process.argv[1] === import.meta.filename) {
-  const evidence = process.argv.includes('--evidence');
+  const stop = process.argv.includes('--child-stop');
+  const evidence = stop || process.argv.includes('--evidence');
   const bridge = evidence || process.argv.includes('--bridge');
-  for (const mode of Object.keys(cases)) await run(mode, bridge, evidence);
+  for (const mode of Object.keys(cases)) await run(mode, bridge, evidence, stop && mode);
+  if (stop) await run('success', true, true, 'late');
 }

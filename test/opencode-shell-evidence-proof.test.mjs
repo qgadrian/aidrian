@@ -1,12 +1,39 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { command, payload, verifyEvidence } from '../scripts/opencode-shell-evidence-proof.mjs';
+import { command, payload, verifyChildStop, verifyEvidence } from '../scripts/opencode-shell-evidence-proof.mjs';
 
 const root = 'ses_root';
 const child = 'ses_child';
 const turn = 'msg_start';
 const shellID = 'sh_job';
+
+test('child Stop distinguishes delivery timing from a missing turn and requires one revision', () => {
+  const wake = ['user', 'assistant', 'assistant', 'idle', 'synthetic', 'assistant'];
+  const stop = { type: 'stop', child, root, active: false };
+  for (const [mode, status] of [['success', 'passed'], ['nonzero', 'unjudged'], ['late', null], ['timeout', null]]) {
+    const observations = [
+      { type: 'launch', root, child, turn },
+      { ...stop, report: 'running', turn },
+      { type: 'stop', history: wake },
+      { type: 'stop', delivered: Boolean(status), available: status ? [[child, turn, status]] : [] },
+      { ...stop, report: 'claim', turn: null },
+      { type: 'stop', history: [...wake, 'synthetic', 'assistant'] },
+      { ...stop, report: 'revision', turn: null, active: true },
+      { correction: child }, { final: root, revised: true },
+    ];
+    verifyChildStop(observations, mode);
+    for (const [index, changes] of [
+      [1, { turn: null }], [2, { history: ['user', 'assistant'] }], [3, { delivered: !status }],
+      [3, { available: [[child, 'msg_other', 'passed']] }], [4, { turn }], [4, { active: true }],
+      [6, { active: false }], [7, { correction: root }], [8, { revised: false }],
+    ]) {
+      const altered = observations.with(index, { ...observations[index], ...changes });
+      assert.throws(() => verifyChildStop(altered, mode), assert.AssertionError);
+    }
+    assert.throws(() => verifyChildStop([...observations, { correction: child }], mode), assert.AssertionError);
+  }
+});
 
 function trial(mode) {
   const exit = mode === 'success' ? 0 : 1;

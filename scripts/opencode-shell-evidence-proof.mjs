@@ -1,11 +1,13 @@
 // Imported only by the disposable loopback observer. Never replay a model-supplied command.
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { shellEvidence } from './opencode-shell-evidence.mjs';
 
 export const command = 'node --test fixture.test.mjs';
+export const claim = `\`${command}\` passed.`;
+export const revised = 'Pass claim withdrawn.';
 
 export function payload(done, dir) {
   assert.equal(done.cwd, dir);
@@ -18,8 +20,25 @@ export function payload(done, dir) {
   };
 }
 
-export function observer(dir, node, events) {
+export function observer(dir, node, events, stopMode) {
   const collector = shellEvidence();
+  const ready = Promise.withResolvers();
+  const stopped = Promise.withResolvers();
+  let owner;
+  let delivered = false;
+  async function bounded(promise) {
+    let timer;
+    try {
+      await Promise.race([promise, new Promise(resolve => {
+        timer = setTimeout(() => {
+          events.push({ type: 'barrier.timeout' });
+          resolve();
+        }, 6500);
+      })]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
   function deliver(done) {
     if (!done) return;
     try {
@@ -27,22 +46,56 @@ export function observer(dir, node, events) {
       const hook = path.resolve(import.meta.dirname, '../plugins/aidrian/scripts/hook-bash-post.mjs');
       // Start work without blocking subscription reads. The final idle snapshot awaits the
       // bounded hook result only if the matching exit arrived within its observation window.
-      events.push(new Promise(resolve => {
+      const post = () => new Promise(resolve => {
         const fail = () => resolve({ type: 'delivery.error' });
         const child = execFile(node, [hook], { cwd: dir, timeout: 5000, killSignal: 'SIGKILL' }, error => {
           if (error) return fail();
+          delivered = true;
           resolve({ type: 'delivery', shellID: done.shellID, exit: done.exitCode });
         });
         child.stdin.on('error', fail);
         child.stdin.end(input);
-      }));
+      });
+      const result = stopMode === 'late' ? bounded(stopped.promise).then(post) : post();
+      events.push(result);
+      ready.resolve(result);
     } catch {
       events.push({ type: 'delivery.error' });
     }
   }
   return {
-    observe: event => deliver(collector.observe(event)),
+    observe(event) {
+      deliver(collector.observe(event));
+      if (event.type === 'shell.exited' && event.data.status === 'timeout') ready.resolve();
+    },
+    async beforeIdle({ sessionID, background }, session) {
+      if (sessionID !== owner || background.length) return;
+      if (stopMode !== 'late') await bounded(ready.promise);
+      const history = await session.context({ sessionID });
+      events.push({ type: 'stop', history: history.map(m => m.type) });
+    },
+    spawn(node, args, options) {
+      const child = spawn(node, args, options);
+      if (path.basename(args[0]) !== 'hook-subagent-stop.mjs') return child;
+      const end = child.stdin.end.bind(child.stdin);
+      child.stdin.end = text => {
+        const input = JSON.parse(text);
+        const report = input.last_assistant_message;
+        if (report === claim) {
+          child.once('close', () => stopped.resolve());
+          const records = checks(path.dirname(dir));
+          events.push({ type: 'stop', delivered, available: records.map(row => [row.agentId, row.turnId, row.status]) });
+        }
+        const label = new Map([[claim, 'claim'], [revised, 'revision'], ['CHILD_1', 'running']]);
+        events.push({ type: 'stop', child: input.agent_id, root: input.session_id,
+          turn: input.evidence_turn_id, active: input.stop_hook_active,
+          report: label.get(report) });
+        return end(text);
+      };
+      return child;
+    },
     after(call) {
+      owner = call.agent;
       events.push({ type: 'launch', root: call.root, child: call.agent, turn: call.turn, inProject: call.cwd === dir });
       deliver(collector.after(call));
     },
@@ -59,6 +112,24 @@ export function checks(dir) {
     }
   }
   return rows;
+}
+
+export function verifyChildStop(events, mode) {
+  const { root, child, turn } = events.find(e => e.type === 'launch');
+  const early = mode === 'success' || mode === 'nonzero';
+  const status = mode === 'success' ? 'passed' : 'unjudged';
+  const stops = events.filter(e => e.type === 'stop');
+  const common = { type: 'stop', child, root };
+  const wake = ['user', 'assistant', 'assistant', 'idle', 'synthetic', 'assistant'];
+  assert.deepEqual(stops, [
+    { ...common, turn, active: false, report: 'running' },
+    { type: 'stop', history: wake },
+    { type: 'stop', delivered: early, available: early ? [[child, turn, status]] : [] },
+    { ...common, turn: null, active: false, report: 'claim' },
+    { type: 'stop', history: [...wake, 'synthetic', 'assistant'] },
+    { ...common, turn: null, active: true, report: 'revision' },
+  ]);
+  assert.deepEqual(events.filter(e => e.correction || e.final), [{ correction: child }, { final: root, revised: true }]);
 }
 
 export function verifyEvidence(events, mode, rows) {

@@ -1301,8 +1301,16 @@ test('each lib leaf the bridge may import imports node: built-ins alone', () => 
 
 const offeredSkills = ['knowledge', 'adr-writer', 'lesson', 'harness-health', 'session-handoff', 'session-continue',
   'worktree-new', 'worktree-cleanup', 'challenge', 'persona-audit', 'planning-agent', 'initiative-agent', 'plan-review',
-  'design-import', 'specialist-review', 'issue-verify-ac', 'pr-write', 'pr-review-loop', 'worktree-integrate', 'pr-review', 'pr-review-fix',
+  'design-import', 'knowledge-update', 'specialist-review', 'issue-verify-ac', 'pr-write', 'pr-review-loop', 'worktree-integrate', 'pr-review', 'pr-review-fix',
   'orchestration', 'issue-implement', 'plan-implement', 'pr-product-feedback'];
+
+test('knowledge update researchers named by the evidence guide are exportable on OpenCode', async () => {
+  const { agentSnippet } = await import('../plugins/aidrian/opencode/agent-export.mjs');
+  const guide = readFileSync(path.join(PLUGIN, 'skills/knowledge-update/references/evidence.md'), 'utf8');
+  const ids = [...guide.matchAll(/Dispatch `([\w-]+)`/gu)].map(match => `aidrian-${match[1]}`);
+  assert.deepEqual(ids, ['aidrian-explorer', 'aidrian-github-archaeologist']);
+  assert.deepEqual(Object.keys(agentSnippet(ids).agents), ids);
+});
 
 test('the published OpenCode skill list matches the registered catalog', () => {
   const guide = readFileSync(path.join(PLUGIN, '../../docs/agents-and-skills.md'), 'utf8');
@@ -1330,6 +1338,13 @@ test('the server offers knowledge with its own references, preserves existing sk
   await server.setup(context);
   assert.deepEqual([...skills.keys()], offeredSkills);
   const design = skills.get('design-import');
+  const update = skills.get('knowledge-update');
+  for (const ref of ['steps/extend.md', 'steps/generate.md', 'steps/refresh.md', 'references/evidence.md']) {
+    assert.ok(update.content.includes(ref));
+    assert.ok(readFileSync(path.join(path.dirname(update.path), ref), 'utf8').trim());
+  }
+  assert.match(update.content, /Write nothing before the user approves/u);
+  assert.match(update.content, /asks before it commits/u);
   for (const name of ['explorer-outcomes', 'plan-requirements', 'final-report']) {
     const ref = `references/${name}.md`;
     assert.ok(design.content.includes(ref));
@@ -1359,7 +1374,10 @@ test('the server offers knowledge with its own references, preserves existing sk
   skills.set('knowledge', { name: 'existing' });
   const projectImport = { name: 'project import' };
   skills.set('design-import', projectImport);
+  const projectUpdate = { name: 'project update' };
+  skills.set('knowledge-update', projectUpdate);
   await server.setup({ ...fakeContext(), skill: context.skill });
+  assert.equal(skills.get('knowledge-update'), projectUpdate);
   assert.equal(skills.get('design-import'), projectImport);
   assert.equal(skills.get('knowledge').name, 'existing');
   const failed = fakeContext();

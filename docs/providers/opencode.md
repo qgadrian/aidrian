@@ -1785,6 +1785,14 @@ one consistent host version throughout each run.
 - `node scripts/opencode-planning-proof.mjs` verifies local plan and initiative blueprint creation,
   a status update through `aidrian plan`, and a scripted stop when a required architect is unavailable.
   The provider supplies the decisions. The probe publishes nothing to a tracker.
+- For `knowledge-update`, [export](#optional-agent-definitions) `aidrian-explorer` for local evidence
+  and `aidrian-github-archaeologist` for pull requests and issues. `generate` needs both.
+  In an attended session, approve the proposal before any write, then approve the commit separately.
+  Neither approval requests a push. On macOS, `node scripts/opencode-knowledge-update-proof.mjs`
+  checks a disposable Git install of HEAD: a scripted local `extend` reads the installed step and evidence
+  guide, dispatches the offered explorer and waits for its findings before proposing an edit without writing.
+  This tests transport, not autonomous judgment or approval enforcement. `generate`, `refresh`, remote sources,
+  tracker access and post-approval actions remain unverified.
 - For `design-import`, [export](#optional-agent-definitions) `aidrian-design-source-explorer` and
   `aidrian-planning-agent` before starting. If either is unavailable, the skill names the missing roles
   and stops before creating a worktree or dispatching the explorer. Otherwise it stops after one local commit for plan review.

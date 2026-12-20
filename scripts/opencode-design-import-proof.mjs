@@ -19,13 +19,13 @@ const roles = ['aidrian-design-source-explorer', 'aidrian-planning-agent'];
 const labels = ['Import card', 'Plan card'];
 const report = `Review ${output}/plan.md before implementation.`;
 
-export function missingRoles(tools) {
+export function missingRoles(tools, required = roles) {
   const catalog = tools.find(t => t.function.name === 'subagent')?.function.description ?? '';
   const offered = new Set([...catalog.matchAll(/^- ([\w-]+):/gmu)].map(match => match[1]));
-  return roles.filter(role => !offered.has(role));
+  return required.filter(role => !offered.has(role));
 }
 
-function prepare({ dir, file, run, env }, exported) {
+export function installWithAgents({ dir, file, run, env }, exported) {
   const repo = path.join(path.dirname(dir), 'source');
   const config = JSON.parse(read(file('opencode.json')));
   config.plugins = [install(repo, env)];
@@ -35,6 +35,12 @@ function prepare({ dir, file, run, env }, exported) {
   assert.deepEqual(Object.keys(agents), exported);
   mkdirSync(file('config/opencode'), { recursive: true });
   writeFileSync(file('config/opencode/opencode.json'), snippet);
+  return agents;
+}
+
+function prepare(project, exported) {
+  const { dir, file, run } = project;
+  const agents = installWithAgents(project, exported);
   mkdirSync(file('bundle'));
   writeFileSync(file('bundle/card.html'), source);
   const expectStop = exported.length === 1;

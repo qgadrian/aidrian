@@ -28,7 +28,7 @@ function candidate(context, cwd) {
   const { bytes, path } = readContainedBrief(store, join(store.handoffs, name));
   if (!bytes || createHash('sha256').update(bytes).digest('hex') !== sha) throw new Error();
   const copy = join(state, `continued-${sha}.md`);
-  const summary = `Source: ${session.id}\nBrief: ${path}\nSHA-256: ${sha}\nLocal copy: ${copy}\nIntended new local session: ${directory}`;
+  const summary = `Active session: ${session.id}\nNewest project brief: ${path}\nSHA-256: ${sha}\nLocal copy: ${copy}\nIntended new local session: ${directory}`;
   return { summary, bytes, copy, sha };
 }
 

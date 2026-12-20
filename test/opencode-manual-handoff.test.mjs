@@ -1,6 +1,6 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -39,7 +39,10 @@ test('explicit confirmation prepares only a local verified copy; no client or su
     };
     await command.run();
     assert.equal(confirmations.length, 1);
-    for (const value of [file, sha, copy, directory, 'ses_source']) assert.ok(confirmations[0].includes(value));
+    for (const value of [`Newest project brief: ${file}`, sha, copy, directory, 'Active session: ses_source']) {
+      assert.ok(confirmations[0].includes(value));
+      assert.ok(alerts[0].message.includes(value));
+    }
     assert.equal(alerts[0].title, 'Local copy verified');
     assert.equal(readFileSync(copy, 'utf8'), brief);
     assert.equal(statSync(copy).mode & 0o777, 0o600);
@@ -74,6 +77,24 @@ test('fresh confirmation cannot outlive its root, directory, brief, or deadline'
     await command.run();
     assert.equal(confirmed, false);
     assert.equal(alerts.pop()?.title, 'Manual handoff stopped');
+  });
+});
+
+test('a newer unchecked project brief during confirmation stops the copy', async () => {
+  await withHome(realpathSync(tmpdir()), async dir => {
+    const { copy, dialog, alerts, command, file, brief } = fixture(dir);
+    const newer = join(dir, 'probe-state', 'handoffs', '2026-12-20-another-session.md');
+    const now = Math.floor(Date.now() / 1000);
+    utimesSync(file, now - 60, now - 60);
+    dialog.confirm = () => {
+      writeFileSync(newer, brief);
+      utimesSync(newer, now, now);
+      return true;
+    };
+    await command.run();
+    assert.ok(statSync(newer).mtimeMs > statSync(file).mtimeMs);
+    assert.equal(alerts.at(-1).title, 'Manual handoff stopped');
+    assert.equal(existsSync(copy), false);
   });
 });
 

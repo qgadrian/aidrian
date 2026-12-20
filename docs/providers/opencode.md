@@ -243,8 +243,10 @@ paths locally. Remove this option to hide the command.
 ```
 
 In the root session, open the command palette and choose **Aidrian: Prepare checked brief
-for manual handoff**. Review the source session, newest brief, SHA-256, copy path and intended
-local directory. **Save Local Copy** rechecks the active root, paths, latest brief and its
+for manual handoff**. **Active session** identifies the root where the command runs.
+The newest project brief is selected by modification time across all sessions and may
+come from another session. Review its path, SHA-256, copy path and intended local directory.
+**Save Local Copy** rechecks the active root, paths, latest brief and its
 `aidrian handoff check` stamp. The dialog expires after one minute. A missing or expired
 stamp, changed bytes or a newer unchecked brief stops preparation. Review the brief and
 run `aidrian handoff check` again if needed.
@@ -257,7 +259,7 @@ checking its path. These manual copies remain until removed; delete them after u
 Open a fresh session manually in the confirmed trusted local directory. Run
 `aidrian handoff verify "<absolute-copy-path>" <sha256>` locally with the digest from the
 confirmation. Stop on failure. Review the printed brief and supply only the verified text
-to the new session. The command leaves the source alone and sends no prompt.
+to the new session. The command leaves the active session unchanged and sends no prompt.
 
 [CLI plugins](https://opencode.ai/docs/build/plugins/cli) also run against remote servers.
 The documented client and server information cannot authenticate a local connection from

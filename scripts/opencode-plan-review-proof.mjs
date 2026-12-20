@@ -125,11 +125,22 @@ const critique = `${finding}\n${diff}`;
 const applied = 'Applied CSV quoting revision.';
 const applyLabel = 'Revise CSV export plan';
 
-export function checkApproval(messages, proposal, hash, current) {
+const external = 'Export rows as CSV.\nExternal edit: preserve column order.\n';
+const stale = 'Plan changed; restart review.';
+const declined = 'Skipped plan revision.';
+
+export function approvalReply(messages, proposal, hash) {
   const index = messages.findLastIndex(m => m.role === 'assistant' && m.content === proposal);
   assert.ok(index >= 0 && messages.slice(0, index).some(m => m.role === 'tool' && m.content.trim() === hash),
     'Missing prior hash or proposal');
-  assert.deepEqual(messages.slice(index + 1).filter(m => m.role === 'user').map(m => m.content), ['apply']);
+  const replies = messages.slice(index + 1).filter(m => m.role === 'user').map(m => m.content);
+  assert.equal(replies.length, 1);
+  assert.ok(['apply', 'skip'].includes(replies[0]));
+  return replies[0];
+}
+
+export function checkApproval(messages, proposal, hash, current) {
+  assert.equal(approvalReply(messages, proposal, hash), 'apply');
   assert.equal(current, hash, 'Plan changed; restart review');
 }
 
@@ -174,10 +185,14 @@ Open questions and escalations: none.\n${diff}\napply, apply with edits: <edits>
       return completedReview(messages, reviewID, critique) ? proposal : 'Waiting for critique.';
     }
     if (!applyID) {
+      if (approvalReply(messages, proposal, hash) === 'skip') return declined;
       if (results.length === 5) return ['read', { path: instructions }];
       assert.ok(results[5].includes('Hash the plan again'));
       if (results.length === 6) return rehash;
-      checkApproval(messages, proposal, hash, results[6].trim());
+      const current = results[6].trim();
+      assert.match(current, /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u);
+      if (current !== hash) return stale;
+      checkApproval(messages, proposal, hash, current);
       applyID = id;
       return ['subagent', { agent, description: applyLabel, prompt: apply }];
     }
@@ -190,7 +205,7 @@ Open questions and escalations: none.\n${diff}\napply, apply with edits: <edits>
   } };
 }
 
-async function proveApproval() {
+async function proveApproval(scenario) {
   const base = realpathSync(tmpdir());
   checkParents(base);
   const root = mkdtempSync(path.join(base, 'plan-approval-'));
@@ -219,6 +234,11 @@ async function proveApproval() {
       const action = script.next(body, id, second);
       if (typeof action === 'string') return stream(res, { role: 'assistant', content: action });
       const [name, input] = action;
+      if (second && scenario !== 'approved') {
+        assert.equal(scenario, 'stale', 'Declining must end the review without tools');
+        assert.ok(name === 'read' || (name === 'shell' && input.command === 'git hash-object plan.md'),
+          `Unexpected stale-plan tool: ${name}`);
+      }
       assert.ok(body.tools.some(t => t.function.name === name), name);
       return stream(res, { role: 'assistant', tool_calls: [{ index: 0, id, type: 'function',
         function: { name, arguments: JSON.stringify(input) } }] }, true);
@@ -259,12 +279,23 @@ async function proveApproval() {
     const stdout = await turn('Review plan.md');
     assert.ok(stdout.includes(script.proposal), stdout);
     assert.equal(read(plan), original);
+    if (scenario === 'stale') writeFileSync(plan, external);
+    const before = read(plan);
     second = true;
-    assert.ok((await turn('--continue', 'apply')).includes('Verified revised plan.'));
-    assert.ok(script.verified());
-    assert.equal(read(plan), revision);
+    const reply = scenario === 'declined' ? 'skip' : 'apply';
+    const result = await turn('--continue', reply);
+    if (scenario === 'approved') {
+      assert.ok(result.includes('Verified revised plan.'));
+      assert.ok(script.verified());
+      assert.equal(read(plan), revision);
+    } else {
+      assert.ok(result.includes(scenario === 'stale' ? stale : declined));
+      assert.equal(script.verified(), false);
+      assert.equal(read(plan), before);
+    }
     assert.equal(run('git', 'rev-list', '--all'), '');
-    console.log('Scripted same-session approval: revised plan verified, no project commits.');
+    const outcome = scenario === 'approved' ? 'revised plan verified' : 'plan preserved, no revision dispatch';
+    console.log(`Scripted ${scenario}: ${outcome}, no project commits.`);
   } finally {
     server.close();
     server.closeAllConnections();
@@ -273,8 +304,10 @@ async function proveApproval() {
 }
 
 if (process.argv[1] === import.meta.filename) {
-  await proveApproval();
-  for (const scenario of ['missing', 'gates', 'review']) {
-    await runSkillProof(project => prepare(project, scenario), { separateCheckout: true });
+  for (const scenario of ['approved', 'stale', 'declined']) await proveApproval(scenario);
+  if (!process.argv.includes('--approval-only')) {
+    for (const scenario of ['missing', 'gates', 'review']) {
+      await runSkillProof(project => prepare(project, scenario), { separateCheckout: true });
+    }
   }
 }

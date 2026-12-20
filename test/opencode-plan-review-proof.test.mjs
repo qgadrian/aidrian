@@ -1,7 +1,7 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { checkApproval, completedReview as checkReview, verifyReport } from '../scripts/opencode-plan-review-proof.mjs';
+import { approvalReply, checkApproval, completedReview as checkReview, verifyReport } from '../scripts/opencode-plan-review-proof.mjs';
 
 const completedReview = messages => checkReview(messages, 'call_5');
 
@@ -42,6 +42,16 @@ test('only an explicit reply after the hashed proposal approves the unchanged pl
     assert.throws(() => check(history));
   }
   assert.throws(() => check([hash, proposal, apply], 'def'), /Plan changed/u);
+});
+
+test('a decline must be the sole user reply to the proposal', () => {
+  const history = [{ role: 'tool', content: 'abc' }, { role: 'assistant', content: 'diff' }];
+  const reply = (...answers) => approvalReply([...history, ...answers.map(content => ({ role: 'user', content }))],
+    'diff', 'abc');
+  assert.equal(reply('skip'), 'skip');
+  assert.throws(() => reply('skip', 'apply'));
+  assert.throws(() => reply('apply', 'skip'));
+  assert.throws(() => reply('maybe'));
 });
 
 test('a critique cannot stand in for the revision receipt', () => {

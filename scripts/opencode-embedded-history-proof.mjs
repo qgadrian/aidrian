@@ -82,13 +82,16 @@ export async function runEmbedded(prepare) {
   checkParents(base);
   const dir = mkdtempSync(path.join(base, 'aidrian-embedded-'));
   const requests = [];
-  const server = model(requests, { cached: true });
+  let withhold;
+  const server = model(requests, { cached: true, withhold: (kind, rows) => withhold?.(kind, rows) });
   try {
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
     const cwd = path.join(dir, 'project');
     mkdirSync(cwd);
-    const { program, check, reopen, interrupt } = prepare(dir, cwd);
+    const trial = prepare(dir, cwd);
+    const { program, check, reopen, interrupt } = trial;
+    withhold = trial.withhold;
     writeFileSync(path.join(cwd, 'probe.mjs'), program);
     const baseURL = `http://127.0.0.1:${server.address().port}/v1`;
     writeFileSync(path.join(cwd, 'opencode.json'), JSON.stringify({

@@ -142,7 +142,7 @@ export function summary(prompt) {
   return template.match(/^##+ .+$/gmu).map(title => `${title}\n- Loopback probe marker`).join('\n\n');
 }
 
-export function model(requests, { cached = false, primaryTokens, failCompact } = {}) {
+export function model(requests, { cached = false, primaryTokens, failCompact, withhold } = {}) {
   return createServer(async (req, res) => {
     try {
       let text = '';
@@ -162,6 +162,7 @@ export function model(requests, { cached = false, primaryTokens, failCompact } =
       if (cached && kind === 'primary') usage.prompt_tokens_details = { cached_tokens: resumed ? 6 : 12 };
       if (compact) usage = { prompt_tokens: 91, completion_tokens: 11 };
       requests.push({ kind, messages });
+      if (withhold?.(kind, requests)) return;
       const message = { role: 'assistant', content };
       const common = { id: 'chatcmpl-test', model: 'probe', created: 1, usage };
       if (!stream) {

@@ -33,6 +33,23 @@ const result = {
 const request = content => ({ kind: 'primary', messages: [{ role: 'user', content }] });
 const requests = [request(original), request([{ type: 'text', text: fresh }])];
 
+test('a pending request reached the provider but has no destination idle or completion claim', () => {
+  const { afterCompletion, fresh: completed, ...rest } = result;
+  const pending = { ...rest, idle: [source] };
+  verify(pending, requests, directory, brief, true);
+  const recovered = { roots: result.roots, destination, history: [['user', fresh]] };
+  verifyRecovery(recovered, pending, fresh);
+  for (const history of [[], [['user', original]], completed.slice(0, 2), completed, [...recovered.history, ...recovered.history]]) {
+    assert.throws(() => verifyRecovery({ ...recovered, history }, pending, fresh));
+  }
+  for (const change of [{ afterCompletion }, { fresh: completed }, { idle: result.idle }]) {
+    assert.throws(() => verify({ ...pending, ...change }, requests, directory, brief, true));
+  }
+  for (const rows of [requests.slice(0, 1), [...requests, requests[1]]]) {
+    assert.throws(() => verify(pending, rows, directory, brief, true));
+  }
+});
+
 test('a fresh process must find the same roots and exact completed destination prompt', () => {
   const actual = { roots: result.roots, destination, history: result.fresh };
   verifyRecovery(actual, result);

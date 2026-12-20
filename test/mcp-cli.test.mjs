@@ -1,3 +1,4 @@
+import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -139,6 +140,7 @@ test('preserves static headers and only disables OAuth for explicit header authe
   put('.aidrian/mcp.json', { servers: {
     protocol,
     token: { ...protocol, auth: 'headers', headers: { ...protocol.headers, Authorization: 'Bearer {env:API_TOKEN}' } },
+    cookie: { ...protocol, auth: 'headers', headers: { Cookie: 'session={env:SESSION_ID}; other={env:OTHER_ID}' } },
   } });
   assert.equal((await run('sync', '--claude', '--opencode')).status, 0);
   const claude = JSON.parse(get('.mcp.json')).mcpServers;
@@ -148,7 +150,11 @@ test('preserves static headers and only disables OAuth for explicit header authe
   assert.equal(opencode.token.headers['X-Version'], 'stable');
   assert.equal(opencode.token.oauth, false);
   assert.equal(Object.hasOwn(opencode.protocol, 'oauth'), false);
-  assert.match((await run('preview')).stdout, /token: equivalent definitions; OpenCode uses header authentication/);
+  assert.equal(claude.cookie.headers.Cookie, 'session=${SESSION_ID}; other=${OTHER_ID}');
+  assert.equal(opencode.cookie.headers.Cookie, 'session={env:SESSION_ID}; other={env:OTHER_ID}');
+  const preview = (await run('preview')).stdout;
+  assert.match(preview, /token: equivalent definitions; OpenCode uses header authentication/);
+  assert.match(preview, /cookie: equivalent definitions; OpenCode uses header authentication/);
 
   put('.aidrian/mcp.json', { servers: { token: {
     ...protocol,
@@ -159,6 +165,11 @@ test('preserves static headers and only disables OAuth for explicit header authe
   assert.match(rejected.stderr, /credential headers must use/);
   assert.doesNotMatch(rejected.stderr, /literal-secret/);
   assert.deepEqual(JSON.parse(get('.mcp.json')).mcpServers, claude);
+  put('.aidrian/mcp.json', { servers: { cookie: {
+    ...protocol,
+    headers: { Cookie: 'session={env:SESSION_ID}; other=literal-secret' },
+  } } });
+  assert.match((await run('sync', '--claude')).stderr, /credential headers must use/);
 });
 
 test('preview distinguishes valid host-specific environment syntax from literal lookalikes', async (t) => {

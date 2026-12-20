@@ -21,6 +21,9 @@ const strings = (value) => object(value) && Object.values(value).every(string);
 const names = (entries) => Object.keys(entries).sort();
 const credentialHeader = /^(?:authorization|proxy-authorization|cookie|set-cookie)$|(?:^|[-_])(?:token|secret|credentials?|api[-_]?key)$/i;
 const credentialReference = /^(?:[A-Za-z][A-Za-z0-9_-]* )?\{env:[A-Za-z_][A-Za-z0-9_]*\}$/;
+const namedCredentialReference = /^[A-Za-z0-9_-]+=(?:\{env:[A-Za-z_][A-Za-z0-9_]*\}|"\{env:[A-Za-z_][A-Za-z0-9_]*\}")$/;
+const usesCredentialReferences = (value) => credentialReference.test(value)
+  || value.split(/[;,]/).every((part) => namedCredentialReference.test(part.trim()));
 
 function httpUrl(value) {
   if (!string(value) || /\s/.test(value)) return false;
@@ -60,11 +63,11 @@ function checkDirectory(root, directory) {
 
 function validateCredentials(headers, auth, label) {
   for (const [name, value] of Object.entries(headers)) {
-    if (credentialHeader.test(name) && !credentialReference.test(value)) {
+    if (credentialHeader.test(name) && !usesCredentialReferences(value)) {
       throw new Error(`${label}: credential headers must use {env:NAME}`);
     }
   }
-  if (auth === 'headers' && !Object.values(headers).some((value) => credentialReference.test(value))) {
+  if (auth === 'headers' && !Object.values(headers).some(usesCredentialReferences)) {
     throw new Error(`${label}: header authentication needs an environment-backed header`);
   }
 }
@@ -194,7 +197,7 @@ function comparison(claude, opencode) {
   const expected = fromClaude(claude);
   const actual = comparableOpencodeMcp(opencode);
   if (!expected || !object(actual)) return 'review unsupported definitions';
-  const headerAuth = actual.oauth === false && Object.values(expected.headers ?? {}).some((value) => credentialReference.test(value));
+  const headerAuth = actual.oauth === false && Object.values(expected.headers ?? {}).some(usesCredentialReferences);
   const differences = changedNames(actual, headerAuth ? { ...expected, oauth: false } : expected, (value) => value);
   if (!differences.length) return headerAuth ? 'equivalent definitions; OpenCode uses header authentication' : 'equivalent definitions';
   return `review conflicting definitions; fields differ: ${differences.join(', ')}`;

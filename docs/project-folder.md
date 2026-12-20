@@ -178,7 +178,10 @@ does not affect the generated Claude Code definition.
 
 For a remote OAuth server that requires a pre-registered OpenCode client, set `opencodeOAuth` to an
 object with `client_id` and `client_secret` as `{env:NAME}` references and the registered `callback_port`
-as an integer. This setting is emitted only in OpenCode and cannot be combined with `"auth": "headers"`.
+as an integer. Set `redirect_uri` when the registered HTTP loopback URI differs from the client default;
+its port must match `callback_port`. This setting is emitted only in OpenCode and cannot be combined
+with `"auth": "headers"`. Set `"opencodeOnly": true` when a server belongs in OpenCode but the equivalent
+Claude Code setup is managed separately, for example by a Claude connector.
 
 ```sh
 aidrian mcp preview

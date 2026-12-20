@@ -79,6 +79,9 @@ test('configures disabled local and remote servers only in OpenCode', async (t) 
     staging: { type: 'remote', url: servers.staging.url },
   });
   assert.equal((await run('sync', ...targets, '--check')).status, 0);
+  const preview = await run('preview');
+  assert.match(preview.stdout, /ads: equivalent definitions; OpenCode-specific settings match the manifest/);
+  assert.match(preview.stdout, /database: equivalent definitions; OpenCode-specific settings match the manifest/);
   manifest.servers.ads.opencodeDisabled = 'true';
   put('.aidrian/mcp.json', manifest);
   const invalid = await run('sync', ...targets);
@@ -86,23 +89,33 @@ test('configures disabled local and remote servers only in OpenCode', async (t) 
   assert.match(invalid.stderr, /ads requires a boolean opencodeDisabled/);
 });
 
-test('emits pre-registered OAuth settings only in OpenCode and rejects literal credentials', async (t) => {
+test('emits pre-registered OAuth settings and respects OpenCode-only servers', async (t) => {
   const { put, get, run } = fixture(t);
   const targets = ['--claude', '--opencode'];
   const opencodeOAuth = {
     client_id: '{env:MCP_CLIENT_ID}',
     client_secret: '{env:MCP_CLIENT_SECRET}',
     callback_port: 19876,
+    redirect_uri: 'http://127.0.0.1:19876/callback',
   };
   const database = { ...servers.database, opencodeOAuth };
-  put('.aidrian/mcp.json', { servers: { database } });
+  const serversWithOAuth = { database, staging: { ...servers.staging, opencodeOAuth, opencodeOnly: true } };
+  put('.aidrian/mcp.json', { servers: serversWithOAuth });
   const result = await run('sync', ...targets);
   assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(JSON.parse(get('.mcp.json')).mcpServers.database, { type: 'http', url: database.url });
+  assert.deepEqual(JSON.parse(get('.mcp.json')).mcpServers, { database: { type: 'http', url: database.url } });
   const opencode = JSON.parse(get(overlay).split('\n').slice(1).join('\n')).mcp.servers;
   assert.deepEqual(opencode.database, { type: 'remote', url: database.url, oauth: opencodeOAuth });
+  assert.deepEqual(opencode.staging, { type: 'remote', url: servers.staging.url, oauth: opencodeOAuth });
+  const preview = await run('preview');
+  assert.match(preview.stdout, /database: equivalent definitions; OpenCode-specific settings match the manifest/);
+  assert.match(preview.stdout, /staging: .*OpenCode-only as set in the manifest/);
+  database.opencodeOAuth.redirect_uri = 'http://example.test:19876/callback';
+  put('.aidrian/mcp.json', { servers: serversWithOAuth });
+  assert.match((await run('sync', ...targets)).stderr, /matching HTTP loopback redirect URI/);
+  database.opencodeOAuth.redirect_uri = 'http://127.0.0.1:19876/callback';
   database.opencodeOAuth.client_secret = 'literal-test-secret';
-  put('.aidrian/mcp.json', { servers: { database } });
+  put('.aidrian/mcp.json', { servers: serversWithOAuth });
   const invalid = await run('sync', ...targets);
   assert.equal(invalid.status, 1);
   assert.match(invalid.stderr, /environment-backed client credentials/);

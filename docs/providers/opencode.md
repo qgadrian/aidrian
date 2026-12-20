@@ -1066,7 +1066,9 @@ run before plugins loaded. After startup, its shell event still lacked a session
   skipped only the outer `execute` callback: the shared tracker hook returned success for the identified
   control and the repaired call stayed blocked. The disposable project disables tracker policy and telemetry.
   This verifies dispatch only. An allowed call through the outer wrapper remains unverified.
-  MCP tools with ambiguous names and plugin renames also need live checks.
+  `node scripts/opencode-direct-proof.mjs --ambiguous` checked two direct MCP namespaces on 2.6.4:
+  `linear_` and `linear__team`. Both calls reached the model as unidentified-tool refusals. Only the
+  unambiguous `linear` control reached the inert server. Plugin renames still need live checks.
 - `node scripts/opencode-direct-proof.mjs` sets `codemode: false` on a disposable local MCP server.
   On OpenCode 2.6.4 the model called the tool directly. The shared tracker hook refused a wrong workspace
   and allowed the configured workspace. Only the allowed call reached the server. Run with `--child` to

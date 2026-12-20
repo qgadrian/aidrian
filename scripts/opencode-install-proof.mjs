@@ -28,15 +28,24 @@ const handoffFiles = ['skills/session-handoff/SKILL.md', ...references, 'skills/
 
 const registry = 'plugins/aidrian/opencode/routes.mjs';
 const bash = 'hook-bash.mjs';
+const gate = 'hook-agent-gates.mjs';
+const fileGuard = 'hook-write.mjs';
 const writes = ['printf changed > tracked.txt', 'printf changed > control.txt && printf control-ok'];
+const guardedCalls = [
+  ...writes.map(command => ['shell', { command }]),
+  ['edit', { path: 'tracked.txt', oldString: 'original', newString: 'changed' }],
+  ['write', { path: 'tracked.txt', content: 'changed' }],
+  ['write', { path: 'allowed.md', content: 'allowed\n' }],
+];
 
 export function candidateRegistry(text, routes) {
-  const guard = { event: 'PreToolUse', script: bash, fixture: 'bash' };
-  checkGuards(routes, [stopGuard, guard]);
+  const guards = [[gate, 'agent-gates'], [bash, 'bash'], [fileGuard, 'write']]
+    .map(([script, fixture]) => ({ event: 'PreToolUse', script, fixture }));
+  checkGuards(routes, [stopGuard, ...guards]);
   const line = 'export const GUARDS = Object.freeze([\n';
   assert.equal(text.split(line).length, 2, new ProbeFailure('expected one guard registry'));
-  assert.ok(!text.includes(bash), new ProbeFailure('Bash already registered'));
-  return text.replace(line, `${line}  Object.freeze(${JSON.stringify(guard)}),\n`);
+  for (const { script } of guards) assert.ok(!text.includes(script), new ProbeFailure(`${script} already registered`));
+  return text.replace(line, line + guards.map(guard => `  Object.freeze(${JSON.stringify(guard)}),\n`).join(''));
 }
 
 function snapshot(source, env, candidate) {
@@ -96,28 +105,54 @@ function verifyPackage(dir, paths, scripts, extra = []) {
 
 function guardedCheckout(cwd, env) {
   const config = path.join(cwd, '.aidrian/config.json');
-  writeFileSync(config, JSON.stringify({ ...JSON.parse(readFileSync(config)), git: { mainCheckout: { guard: true } } }));
+  writeFileSync(config, JSON.stringify({ ...JSON.parse(readFileSync(config)), git: { mainCheckout: { guard: true } },
+    agents: { main: { deny: ['Edit'] } } }));
   writeFileSync(path.join(cwd, 'tracked.txt'), 'original');
-  writeFileSync(path.join(cwd, '.gitignore'), '/control.txt\n');
+  writeFileSync(path.join(cwd, '.gitignore'), '/control.txt\n/allowed.md\n');
   const git = (...args) => execFileSync(sandbox, ['-p', policy, 'git', ...args], { cwd, env, timeout: 10000 });
   git('init', '-q', '-b', 'main');
   git('add', 'tracked.txt', '.gitignore', '.aidrian/config.json');
   git('-c', 'user.name=probe', '-c', 'user.email=probe@example.invalid', 'commit', '-qm', 'fixture');
 }
 
+// Only the two parallel before-hooks of one call can swap order. Startup paths and
+// completion traces are independent; neither may cross a refusal or a post-hook.
+function gateFirst(rows, name) {
+  const ordered = rows.slice();
+  let index = 1; // SessionStart precedes the first pair.
+  for (const [tool] of guardedCalls) {
+    if (ordered[index + 1] && name(ordered[index + 1]) === gate) {
+      [ordered[index], ordered[index + 1]] = [ordered[index + 1], ordered[index]];
+    }
+    index += 2;
+    if (ordered[index] && name(ordered[index]) === (tool === 'shell' ? hooks[1] : 'hook-markdown-wrap.mjs')) index++;
+  }
+  return ordered;
+}
+
 export function verifyCandidate(dir, paths, trace, results) {
-  assert.equal(results.length, 2, new ProbeFailure('incomplete candidate replies'));
+  assert.equal(results.length, guardedCalls.length, new ProbeFailure('incomplete candidate replies'));
   assert.match(JSON.parse(results[0]).error?.message ?? '', /'tracked\.txt', a tracked file in the main checkout/u,
     new ProbeFailure('missing main checkout refusal'));
   assert.equal(results[1], 'control-ok', new ProbeFailure('missing control reply'));
-  for (const [file, expected] of [['tracked.txt', 'original'], ['control.txt', 'changed']]) {
+  assert.match(JSON.parse(results[2]).error?.message ?? '', /agents\.main\.deny has "Edit"/u, new ProbeFailure('missing agent refusal'));
+  assert.match(JSON.parse(results[3]).error?.message ?? '', /tracked\.txt.*main checkout/su, new ProbeFailure('missing write refusal'));
+  assert.equal(results[4], 'Created file successfully: allowed.md', new ProbeFailure('missing write control'));
+  for (const [file, expected] of [['tracked.txt', 'original'], ['control.txt', 'changed'], ['allowed.md', 'allowed\n']]) {
     assert.equal(readFileSync(path.join(dir, 'project', file), 'utf8'), expected, new ProbeFailure(`unexpected ${file} contents`));
   }
-  assert.deepEqual(trace.map(({ step, script, status }) => [step, script, status]), [
-    ['setup', undefined, 5], ['run', hooks[0], 0], ['run', bash, 2], ['refuse', undefined, 'hook'],
-    ['run', bash, 0], ['run', hooks[1], 0], ['run', hooks[2], 0],
+  const runs = gateFirst(trace.filter(row => row.step === 'run'), row => row.script);
+  let index = 0;
+  const ordered = trace.map(row => row.step === 'run' ? runs[index++] : row);
+  assert.deepEqual(ordered.map(({ step, script, status }) => [step, script, status]), [
+    ['setup', undefined, 5], ['run', hooks[0], 0], ['run', gate, 0], ['run', bash, 2], ['refuse', undefined, 'hook'],
+    ['run', gate, 0], ['run', bash, 0], ['run', hooks[1], 0],
+    ['run', gate, 2], ['run', fileGuard, 2], ['refuse', undefined, 'hook'],
+    ['run', gate, 0], ['run', fileGuard, 2], ['refuse', undefined, 'hook'],
+    ['run', gate, 0], ['run', fileGuard, 0], ['run', 'hook-markdown-wrap.mjs', 0], ['run', hooks[2], 0],
   ], new ProbeFailure('unexpected candidate trace'));
-  verifyPackage(dir, paths, [hooks[0], bash, bash, hooks[1], hooks[2]], ['opencode/routes.mjs', 'lib/rules/main-checkout.mjs']);
+  verifyPackage(dir, gateFirst(paths, entry => path.basename(entry)), runs.map(row => row.script),
+    ['opencode/routes.mjs', 'lib/rules/main-checkout.mjs', 'lib/agent-gates.mjs']);
 }
 
 // Only reference paths constructed from the installed start hook can become read calls.
@@ -291,8 +326,7 @@ async function run(candidate) {
       }
       if (!candidate && !replies.length && !['Write a handoff brief so a fresh session', 'Resume work in a fresh session from a session-handoff brief']
         .every(description => text.includes(description))) throw new ProbeFailure('missing skill descriptions');
-      const next = writes[replies.length];
-      const [name, input] = candidate ? (next ? ['shell', { command: next }] : []) : handoffCall(installed(), replies) ?? [];
+      const [name, input] = (candidate ? guardedCalls[replies.length] : handoffCall(installed(), replies)) ?? [];
       const call = name && tools.some(t => t.function?.name === name);
       if (!call) results = replies;
       const id = !candidate && name === 'shell' ? 'call_probe' : `call_${replies.length}`;
@@ -349,7 +383,7 @@ async function run(candidate) {
     if (candidate) {
       verifyCandidate(dir, lines('paths'), lines('trace'), results ?? []);
       assert.equal(readFileSync(file('verdict'), 'utf8'), 'pre0\npre1\nverified\n', new ProbeFailure('unexpected candidate payloads'));
-      console.log('Disposable candidate only: installed Bash guard refused the tracked write and allowed the ignored write. Model replies verified.');
+      console.log('Disposable candidate: agent, Bash and write guards verified in order, including model replies and file effects.');
       return;
     }
     verifyDelivery(installed(), results ?? []);

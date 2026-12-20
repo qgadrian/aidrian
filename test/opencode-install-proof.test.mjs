@@ -143,12 +143,13 @@ function packagePair(t, scripts, extra = []) {
   return { dir, source, installed, paths, files };
 }
 
-test('adding the disposable Bash candidate preserves the production Stop route', () => {
+test('adding the three disposable guards preserves the production Stop route', () => {
   const load = name => readFileSync(new URL(`../plugins/aidrian/opencode/${name}`, import.meta.url), 'utf8');
   const text = load('routes.mjs');
   const routes = JSON.parse(load('routes.generated.json'));
   const modified = candidateRegistry(text, routes);
-  const guard = '  Object.freeze({"event":"PreToolUse","script":"hook-bash.mjs","fixture":"bash"}),\n';
+  const guard = ['agent-gates', 'bash', 'write'].map(id =>
+    `  Object.freeze({"event":"PreToolUse","script":"hook-${id}.mjs","fixture":"${id}"}),\n`).join('');
   assert.ok(modified.includes(guard));
   assert.equal(modified.replace(guard, ''), text);
   assert.throws(() => candidateRegistry(modified, routes));
@@ -199,20 +200,28 @@ test('the installed Stop candidate requires one send-back followed by a clean id
 
 test('candidate requires both effects, model delivery and ordered installed hook runs', t => {
   const bash = 'hook-bash.mjs';
-  const scripts = ['hook-session-start.mjs', bash, bash, 'hook-bash-post.mjs', 'hook-stop.mjs'];
-  const { dir, installed, paths } = packagePair(t, scripts, ['opencode/routes.mjs', 'lib/rules/main-checkout.mjs']);
+  const gate = 'hook-agent-gates.mjs';
+  const write = 'hook-write.mjs';
+  const scripts = ['hook-session-start.mjs', gate, bash, gate, bash, 'hook-bash-post.mjs',
+    gate, write, gate, write, gate, write, 'hook-markdown-wrap.mjs', 'hook-stop.mjs'];
+  const { dir, installed, paths } = packagePair(t, scripts, ['opencode/routes.mjs', 'lib/rules/main-checkout.mjs', 'lib/agent-gates.mjs']);
   mkdirSync(path.join(dir, 'project'));
   const tracked = path.join(dir, 'project/tracked.txt');
   const control = path.join(dir, 'project/control.txt');
   writeFileSync(tracked, 'original');
   writeFileSync(control, 'changed');
-  const replies = [JSON.stringify({ error: { message: "Blocked: writes 'tracked.txt', a tracked file in the main checkout" } }), 'control-ok'];
-  const trace = [{ step: 'setup', status: 5 }, ...scripts.map((script, i) => ({ step: 'run', script, status: i === 1 ? 2 : 0 }))];
-  trace.splice(3, 0, { step: 'refuse', status: 'hook' });
+  writeFileSync(path.join(dir, 'project/allowed.md'), 'allowed\n');
+  const blocked = JSON.stringify({ error: { message: "Blocked: writes 'tracked.txt', a tracked file in the main checkout" } });
+  const replies = [blocked, 'control-ok', JSON.stringify({ error: { message: 'agents.main.deny has "Edit"' } }),
+    blocked, 'Created file successfully: allowed.md'];
+  const trace = [{ step: 'setup', status: 5 }, ...scripts.map((script, i) => ({ step: 'run', script, status: [2, 6, 7, 9].includes(i) ? 2 : 0 }))];
+  for (const index of [11, 9, 4]) trace.splice(index, 0, { step: 'refuse', status: 'hook' });
   const check = (results = replies, steps = trace, entries = paths) => verifyCandidate(dir, entries, steps, results);
   check();
-  assert.throws(() => check(['{}', replies[1]]));
-  assert.throws(() => check([replies[0], 'other']));
+  check(replies, trace.toSpliced(2, 2, trace[3], trace[2]), paths.toSpliced(6, 2, paths[7], paths[6]));
+  for (const i of replies.keys()) assert.throws(() => check(replies.with(i, '{}')));
+  assert.throws(() => check(replies, trace.toSpliced(4, 1)));
+  assert.throws(() => check(replies, trace.with(8, { ...trace[8], status: 0 })));
   assert.throws(() => check(replies, trace.toSpliced(3, 1)));
   assert.throws(() => check(replies, trace, paths.with(1, '/other/hook-bash.mjs')));
   writeFileSync(tracked, 'changed');

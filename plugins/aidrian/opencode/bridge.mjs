@@ -16,8 +16,8 @@
 // script missing when its call checks it, or gone when it exits 1, is a script that does not start: its route stays
 // registered, and it refuses a subagent's call on a blocking route, while a root's runs. `setup` never throws. Only an
 // execute.before callback rejects, for a refusal (output.mjs); every other callback resolves, and a hook that cannot
-// run leaves the call as it would be without the plugin. EVENTS names the events no hook can block on (routes.mjs);
-// tests reach the blocking, stop, prompt, and compaction paths through the `events` seam. Every callback that runs
+// run leaves the call as it would be without the plugin. EVENTS includes the registered root Stop route (routes.mjs);
+// tests reach tool guards, prompt, and compaction paths through the `events` seam. Every callback that runs
 // routes runs the session's start first (session-hooks.mjs started); the shell's callback, an execute.after registered
 // only to deliver a kept PreToolUse context, and a session's end run none.
 //

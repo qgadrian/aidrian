@@ -6,8 +6,9 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { candidateRegistry, command, handoffCall, installLauncher, observeHook, postVerdict,
-  verifyCandidate, verifyDelivery, verifyInstall } from '../scripts/opencode-install-proof.mjs';
+import { sampleReminder } from '../plugins/aidrian/lib/session-length.mjs';
+import { candidateRegistry, command, handoffCall, handoffReminder, installLauncher, observeHook, postVerdict,
+  stopVerdict, verifyCandidate, verifyDelivery, verifyInstall, verifyStopCandidate } from '../scripts/opencode-install-proof.mjs';
 
 const skills = ['skills/session-handoff/SKILL.md', 'skills/session-handoff/references/brief-template.md',
   'skills/session-handoff/references/brief-reread.md', 'skills/session-continue/SKILL.md'];
@@ -142,22 +143,63 @@ function packagePair(t, scripts, extra = []) {
   return { dir, source, installed, paths, files };
 }
 
-test('only the empty registry accepts the single fixture-backed Bash candidate', () => {
+test('adding the disposable Bash candidate preserves the production Stop route', () => {
   const load = name => readFileSync(new URL(`../plugins/aidrian/opencode/${name}`, import.meta.url), 'utf8');
   const text = load('routes.mjs');
   const routes = JSON.parse(load('routes.generated.json'));
   const modified = candidateRegistry(text, routes);
-  const guard = '[{"event":"PreToolUse","script":"hook-bash.mjs","fixture":"bash"}]';
+  const guard = '  Object.freeze({"event":"PreToolUse","script":"hook-bash.mjs","fixture":"bash"}),\n';
   assert.ok(modified.includes(guard));
-  assert.equal(modified.replace(guard, '[]'), text);
+  assert.equal(modified.replace(guard, ''), text);
   assert.throws(() => candidateRegistry(modified, routes));
   assert.throws(() => candidateRegistry(text + text, routes));
   assert.throws(() => candidateRegistry(text, []));
 });
 
+test('the installed handoff probe requires a reminder after the completed checkpoint', () => {
+  const checkpoint = { role: 'assistant', content: 'Checkpoint ready.' };
+  const content = sampleReminder({ tokens: 10000, boundary: null }, { mode: 'auto', maxTokens: 10000 }, null).reason;
+  const reminder = { role: 'user', content };
+  assert.ok(handoffReminder([checkpoint, reminder]));
+  for (const partial of ['Otherwise run the session-handoff skill now to write the brief.',
+    content.replace('10k tokens', '9k tokens'), content.replace('20k tokens', '30k tokens'), content.slice(0, -1)]) {
+    assert.equal(handoffReminder([checkpoint, { role: 'user', content: partial }]), false);
+  }
+  for (const messages of [[reminder], [reminder, checkpoint], [checkpoint, { ...reminder, role: 'system' }],
+    [checkpoint, { ...reminder, content: 'done' }]]) assert.equal(handoffReminder(messages), false);
+});
+
+test('both Stop calls require the recorded host version', () => {
+  const verdict = (version, active) => stopVerdict(Buffer.from(JSON.stringify({
+    hook_event_name: 'Stop', opencode: { version }, stop_hook_active: active,
+  })));
+  assert.equal(verdict('2.6.4', false), 'first');
+  assert.equal(verdict('2.6.4', true), 'retry');
+  for (const active of [false, true]) {
+    assert.equal(verdict('2.6.5', active), 'invalid');
+    assert.equal(verdict(undefined, active), 'invalid');
+  }
+});
+
+test('the installed Stop candidate requires one send-back followed by a clean idle', t => {
+  const scripts = ['hook-session-start.mjs', 'hook-stop.mjs', 'hook-stop.mjs'];
+  const { dir, paths } = packagePair(t, scripts, ['opencode/routes.mjs', 'lib/stop-announce.mjs']);
+  const trace = [{ step: 'setup', status: 4 }, ...scripts.map((script, i) => ({ step: 'run', script, status: i === 1 ? 2 : 0 }))];
+  trace.splice(3, 0, { step: 'send-back', status: 'stop' });
+  const check = (steps = trace, seen = [false, true]) => verifyStopCandidate(dir, paths, steps, seen);
+  writeFileSync(path.join(dir, 'verdict'), 'first\ninvalid\n');
+  assert.throws(() => check(), /unexpected Stop version/u);
+  writeFileSync(path.join(dir, 'verdict'), 'first\nretry\n');
+  check();
+  for (const seen of [[false], [false, false], [false, true, true]]) assert.throws(() => check(trace, seen));
+  assert.throws(() => check(trace.slice(0, -1)));
+  assert.throws(() => check(trace.with(2, { ...trace[2], status: 0 })));
+  assert.throws(() => check(trace.with(3, { step: 'refuse', status: 'hook' })));
+});
+
 test('candidate requires both effects, model delivery and ordered installed hook runs', t => {
   const bash = 'hook-bash.mjs';
-  const scripts = ['hook-session-start.mjs', bash, bash, 'hook-bash-post.mjs'];
+  const scripts = ['hook-session-start.mjs', bash, bash, 'hook-bash-post.mjs', 'hook-stop.mjs'];
   const { dir, installed, paths } = packagePair(t, scripts, ['opencode/routes.mjs', 'lib/rules/main-checkout.mjs']);
   mkdirSync(path.join(dir, 'project'));
   const tracked = path.join(dir, 'project/tracked.txt');
@@ -165,7 +207,7 @@ test('candidate requires both effects, model delivery and ordered installed hook
   writeFileSync(tracked, 'original');
   writeFileSync(control, 'changed');
   const replies = [JSON.stringify({ error: { message: "Blocked: writes 'tracked.txt', a tracked file in the main checkout" } }), 'control-ok'];
-  const trace = [{ step: 'setup', status: 4 }, ...scripts.map((script, i) => ({ step: 'run', script, status: i === 1 ? 2 : 0 }))];
+  const trace = [{ step: 'setup', status: 5 }, ...scripts.map((script, i) => ({ step: 'run', script, status: i === 1 ? 2 : 0 }))];
   trace.splice(3, 0, { step: 'refuse', status: 'hook' });
   const check = (results = replies, steps = trace, entries = paths) => verifyCandidate(dir, entries, steps, results);
   check();
@@ -184,9 +226,9 @@ test('candidate requires both effects, model delivery and ordered installed hook
 });
 
 test('Git install requires successful production runs from one unmodified cached package', t => {
-  const scripts = ['hook-session-start.mjs', 'hook-bash-post.mjs'];
+  const scripts = ['hook-session-start.mjs', 'hook-bash-post.mjs', 'hook-stop.mjs'];
   const { dir, source, installed, paths, files } = packagePair(t, scripts);
-  const trace = [{ step: 'setup', status: 3 }, ...scripts.map(script => ({ step: 'run', script, status: 0 }))];
+  const trace = [{ step: 'setup', status: 4 }, ...scripts.map(script => ({ step: 'run', script, status: 0 }))];
   const check = (entries = paths, steps = trace, result = ['installed-probe-ok']) => verifyInstall(dir, entries, steps, result);
   check();
   assert.throws(() => check(paths, trace, ['private output']), { message: 'unexpected shell result' });

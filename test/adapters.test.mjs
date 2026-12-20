@@ -464,7 +464,7 @@ test('a bridge host`s routes are its generated routes of its events that fire on
   assert.deepEqual(ROUTES.get('opencode').map((route) => [route.event, route.script]),
     [['SessionStart', 'hook-session-start.mjs'], ['SubagentStart', 'hook-session-start.mjs'],
       ['PostToolUse', 'hook-markdown-wrap.mjs'], ['PostToolUse', 'hook-agent-post.mjs'], ['PostToolUse', 'hook-tracker-post.mjs'], ['PostToolUse', 'hook-bash-post.mjs'],
-      ['SessionEnd', 'hook-session-end.mjs']]);
+      ['Stop', 'hook-stop.mjs'], ['SessionEnd', 'hook-session-end.mjs']]);
   assert.equal(routeFires('^(?:Edit|Write)$', 'edit'), false, 'a matcher fires on the standard name alone, never on OpenCode`s own');
   assert.equal(routeFires(null, 'Bash'), false, 'a route of an event with no matcher fires on no tool');
   assert.equal(routeFires('*', 'Bash'), true);

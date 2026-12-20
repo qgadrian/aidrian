@@ -12,14 +12,16 @@ import { ANNOUNCE_LEAD } from '../plugins/aidrian/lib/stop-announce.mjs';
 import { sampleReminder } from '../plugins/aidrian/lib/session-length.mjs';
 import { delivered, guard, reply, thresholdReply, verifyThreshold } from '../scripts/opencode-stop-proof.mjs';
 
-test('only the test guard admits the live Stop pair; project configuration drives the actual verdict', async t => {
+test('production admits the live Stop pair; project configuration drives the actual verdict', async t => {
   const read = file => JSON.parse(readFileSync(new URL(file, import.meta.url)));
   const routes = read('../plugins/aidrian/opencode/routes.generated.json');
   checkGuards(routes, [guard]);
+  checkGuards(routes);
   const route = routes.find(row => row.event === guard.event && row.script === guard.script);
   assert.equal(admits(route, [guard]), true);
-  assert.equal(admits(route), false);
-  assert.equal(EVENTS.Stop, undefined);
+  assert.equal(admits(route, []), false);
+  assert.equal(admits(route), true);
+  assert.equal(EVENTS.Stop, 'experimental.idle');
   const cwd = mkdtempSync(path.join(tmpdir(), 'stop-pair-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   mkdirSync(path.join(cwd, '.aidrian'));

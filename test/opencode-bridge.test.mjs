@@ -190,10 +190,10 @@ const ENOENT = () => Object.assign(new Error('spawn node ENOENT'), { code: 'ENOE
 const traceLines = (file) => (existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line)) : []);
 
 test('only registered guards add callbacks to the nonblocking events', () => {
-  assert.deepEqual(GUARDS, [], 'production guards await the documented prerequisites');
-  assert.deepEqual(EVENTS, { SessionStart: 'context', SubagentStart: 'context', PostToolUse: 'execute.after', SessionEnd: 'session.deleted' });
+  assert.deepEqual(GUARDS, [{ event: 'Stop', script: 'hook-stop.mjs', fixture: 'stop' }]);
+  assert.deepEqual(EVENTS, { SessionStart: 'context', SubagentStart: 'context', PostToolUse: 'execute.after', Stop: 'experimental.idle', SessionEnd: 'session.deleted' });
   assert.deepEqual(eventsFor([]), Object.fromEntries(Object.entries(OPENCODE_HOOKS).filter(([event]) => !canBlock(event))), 'hook-result is the one source');
-  for (const event of ['PreToolUse', 'UserPromptSubmit', 'PreCompact', 'Stop']) {
+  for (const event of ['PreToolUse', 'UserPromptSubmit', 'PreCompact']) {
     assert.ok(Object.hasOwn(OPENCODE_HOOKS, event) && !Object.hasOwn(EVENTS, event), `${event} has a hook and stays unrouted`);
   }
   assert.ok(Object.isFrozen(EVENTS) && Object.isFrozen(OPENCODE_HOOKS));
@@ -1306,7 +1306,7 @@ test('server.mjs`s default export is { id: aidrian, setup }, whose setup hands t
   const spawn = fakeSpawn();
   const notices = [];
   assert.equal(await server.setup(context, { spawn: spawn.spawn, node: null, routes: path.join(ROOT, 'no-routes.json'), events: BLOCKING, notices }), undefined);
-  assert.deepEqual(Object.keys(context.hooks).sort(), ['compaction', 'context', 'create.before', 'execute.after'], 'a second argument is no seam: the plugin`s own routes and events register');
+  assert.deepEqual(Object.keys(context.hooks).sort(), ['compaction', 'context', 'create.before', 'execute.after', 'experimental.idle'], 'a second argument is no seam: the plugin`s own routes and events register');
   assert.deepEqual(notices, []);
 });
 
@@ -1438,7 +1438,7 @@ test('the bridge runs on each OpenCode call the scripts hooks.json fires on the 
 
 // The OpenCode page (docs/providers/opencode.md) says which hooks run there: its Hooks table has one row for each
 // script hooks.json runs, and its yes rows are the scripts the bridge can run (DELIVERED), so a route or a hook added
-// without the page fails here. The README's entry and the page's Limits say no guard holds an OpenCode session.
+// without the page fails here. Root Stop can request another turn; no tool guard holds an OpenCode session.
 const PAGE = readFileSync(path.join(REPO, 'docs/providers/opencode.md'), 'utf8');
 const hooksJsonScripts = () => {
   const { hooks } = JSON.parse(readFileSync(path.join(PLUGIN, 'hooks/hooks.json'), 'utf8'));
@@ -1459,7 +1459,7 @@ function hookRows(page) {
 }
 
 test('the bridge can run the session start and the after-hooks of the tools the leaf names alone on OpenCode', () => {
-  assert.deepEqual(DELIVERED, ['hook-agent-post.mjs', 'hook-bash-post.mjs', 'hook-markdown-wrap.mjs', 'hook-session-end.mjs', 'hook-session-start.mjs', 'hook-tracker-post.mjs']);
+  assert.deepEqual(DELIVERED, ['hook-agent-post.mjs', 'hook-bash-post.mjs', 'hook-markdown-wrap.mjs', 'hook-session-end.mjs', 'hook-session-start.mjs', 'hook-stop.mjs', 'hook-tracker-post.mjs']);
 });
 
 test('the OpenCode page`s Hooks table has a row for each hooks.json script, and its yes rows are the scripts the bridge can run', () => {
@@ -1535,13 +1535,14 @@ test('every plain tool name of a hooks.json matcher is mapped by the leaf, anoth
   assert.deepEqual(unaccounted(plainAlternatives, noEquivalentNames(PAGE).filter((name) => name !== 'ExitPlanMode')), ['ExitPlanMode']);
 });
 
-test('the README`s OpenCode entry says the plugin runs the start lines, the after-hooks, and a root`s end, and that no guard holds an OpenCode session', () => {
+test('the README distinguishes root Stop and other installed hooks from disabled tool guards', () => {
   const readme = readFileSync(path.join(REPO, 'README.md'), 'utf8');
   const entry = /^### OpenCode\n([\s\S]*?)(?=^#{2,3} )/mu.exec(readme)?.[1] ?? '';
   const flat = entry.replace(/\s+/gu, ' ');
   assert.match(flat, /runs each session's start lines, the hooks after a tool call, the session ledger among them, and a root session's end/u);
   assert.doesNotMatch(flat, /session ledger (?:only|alone)/u, 'the ledger is not all that runs there');
-  assert.match(flat, /no aidrian guard holds an OpenCode session/u);
+  assert.match(flat, /Stop hook can request another model turn/u);
+  assert.match(flat, /No aidrian tool guard holds an OpenCode session/u);
   assert.match(entry, /docs\/providers\/opencode\.md#limits/u);
   // The repository's slug comes from the manifest, so this file never names its owner (test/plugin.test.mjs).
   const slug = new URL(JSON.parse(readFileSync(path.join(PLUGIN, 'plugin.json'), 'utf8')).repository).pathname.replace(/^\/|\.git$/gu, '');
@@ -1608,7 +1609,7 @@ test('end to end: a removed folder skips its call, and a completed gh pr create 
   await fire(shellEvent({ sessionID: 'ses_child', input: { command, workdir: project }, result }));
   // The root's session read names no folder, so no start runs, and each callback asks again.
   assert.deepEqual(traceLines(trace).map(({ step, script, status }) => [step, script, status]), [
-    ['setup', undefined, 3], ['skip', 'hook-session-start.mjs', 'cwd'], ['skip', 'hook-bash-post.mjs', 'cwd'],
+    ['setup', undefined, 4], ['skip', 'hook-session-start.mjs', 'cwd'], ['skip', 'hook-bash-post.mjs', 'cwd'],
     ['skip', 'hook-session-start.mjs', 'cwd'], ['run', 'hook-bash-post.mjs', 0],
   ]);
 

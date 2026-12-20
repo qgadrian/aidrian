@@ -1,4 +1,4 @@
-// Opt-in: exercise the dormant Stop route on a private standalone host.
+// Opt-in: isolate the Stop route on a private standalone host.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';

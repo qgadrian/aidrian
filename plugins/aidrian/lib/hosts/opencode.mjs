@@ -236,8 +236,8 @@ export default {
   // Its background service, which runs sessions and shell commands as the user for any caller that holds the password
   // in `service.json` of its state folder, one of credentialStores: the port 2.4.0's source gives it on the release
   // channel, on the loopback address. The agent gate hook refuses a session no Human attends a shell command that names
-  // the port or a credential store, since a session the service starts meets no guard (lib/handoff-guard.mjs
-  // hostServiceDenial).
+  // the port or a credential store, since root Stop checks cannot guard tool calls in a session the service starts
+  // (lib/handoff-guard.mjs hostServiceDenial).
   localService: { ports: [49374] },
   projectFolders: {},
   // The host files of a checkout a session no Human attends never writes, from its root: `.opencode/plugins/` loads code
@@ -264,7 +264,7 @@ export default {
     // (opencode-setup.mjs): `aidrian check` names OpenCode's unguarded routes, and the gap below, only then
     // (lib/tracker-check.mjs).
     setUp,
-    // What no hook holds on it: the bridge runs no guard, so `aidrian check` names this where OpenCode is set up.
+    // The bridge runs no tool guards, so `aidrian check` names these gaps where OpenCode is set up.
     unguarded: { what: 'no merge guard, Bash rule, or write guard holds an OpenCode session. An independent shell can run before plugins load', doc: 'docs/providers/opencode.md#limits' },
     // Nothing here says whether OpenCode would let a session push to the remote.
     pushPermission: () => ({ answer: 'unknown' }),

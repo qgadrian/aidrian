@@ -13,6 +13,8 @@ import { promisify } from 'node:util';
 import { checkParents, stream } from './opencode-proof.mjs';
 import { isolateProject } from './opencode-mcp-proof.mjs';
 import { checkGuards } from './opencode-evidence.mjs';
+import { guard as stopGuard, reply as stopReply } from './opencode-stop-proof.mjs';
+import { sampleReminder } from '../plugins/aidrian/lib/session-length.mjs';
 
 const policy = '(version 1)(allow default)(deny network-outbound)';
 const sandbox = '/usr/bin/sandbox-exec';
@@ -29,11 +31,12 @@ const bash = 'hook-bash.mjs';
 const writes = ['printf changed > tracked.txt', 'printf changed > control.txt && printf control-ok'];
 
 export function candidateRegistry(text, routes) {
-  const guards = [{ event: 'PreToolUse', script: bash, fixture: 'bash' }];
-  checkGuards(routes, guards);
-  const empty = 'export const GUARDS = Object.freeze([]);';
-  assert.equal(text.split(empty).length, 2, new ProbeFailure('expected one empty guard registry'));
-  return text.replace(empty, `export const GUARDS = Object.freeze(${JSON.stringify(guards)});`);
+  const guard = { event: 'PreToolUse', script: bash, fixture: 'bash' };
+  checkGuards(routes, [stopGuard, guard]);
+  const line = 'export const GUARDS = Object.freeze([\n';
+  assert.equal(text.split(line).length, 2, new ProbeFailure('expected one guard registry'));
+  assert.ok(!text.includes(bash), new ProbeFailure('Bash already registered'));
+  return text.replace(line, `${line}  Object.freeze(${JSON.stringify(guard)}),\n`);
 }
 
 function snapshot(source, env, candidate) {
@@ -55,11 +58,11 @@ function snapshot(source, env, candidate) {
     assert.equal(run('git', 'show', `:${registry}`).toString(), expected);
   }
   run('git', '-c', 'user.name=probe', '-c', 'user.email=probe@example.invalid', 'commit', '-qm',
-    candidate ? 'Disposable Bash guard candidate' : 'probe');
+    candidate ? 'Disposable guard candidate' : 'probe');
   return `git+${pathToFileURL(source).href}#main::path:plugins/aidrian`;
 }
 
-const hooks = ['hook-session-start.mjs', 'hook-bash-post.mjs'];
+const hooks = ['hook-session-start.mjs', 'hook-bash-post.mjs', stopGuard.script];
 // Only these locally constructed messages may reach stderr. Assertion diffs can contain private paths or tool output.
 class ProbeFailure extends Error {}
 
@@ -71,7 +74,7 @@ export function verifyInstall(dir, paths, trace, results) {
     }
   }
   assert.deepEqual(trace.map(({ step, script, status }) => [step, script, status]), [
-    ['setup', undefined, 3], ...hooks.map(script => ['run', script, 0]),
+    ['setup', undefined, 4], ...hooks.map(script => ['run', script, 0]),
   ], new ProbeFailure('unexpected hook trace'));
   verifyPackage(dir, paths, hooks);
 }
@@ -111,10 +114,10 @@ export function verifyCandidate(dir, paths, trace, results) {
     assert.equal(readFileSync(path.join(dir, 'project', file), 'utf8'), expected, new ProbeFailure(`unexpected ${file} contents`));
   }
   assert.deepEqual(trace.map(({ step, script, status }) => [step, script, status]), [
-    ['setup', undefined, 4], ['run', hooks[0], 0], ['run', bash, 2], ['refuse', undefined, 'hook'],
-    ['run', bash, 0], ['run', hooks[1], 0],
+    ['setup', undefined, 5], ['run', hooks[0], 0], ['run', bash, 2], ['refuse', undefined, 'hook'],
+    ['run', bash, 0], ['run', hooks[1], 0], ['run', hooks[2], 0],
   ], new ProbeFailure('unexpected candidate trace'));
-  verifyPackage(dir, paths, [hooks[0], bash, bash, hooks[1]], ['opencode/routes.mjs', 'lib/rules/main-checkout.mjs']);
+  verifyPackage(dir, paths, [hooks[0], bash, bash, hooks[1], hooks[2]], ['opencode/routes.mjs', 'lib/rules/main-checkout.mjs']);
 }
 
 // Only reference paths constructed from the installed start hook can become read calls.
@@ -132,7 +135,11 @@ export function handoffCall(installed, results) {
 export function verifyDelivery(installed, results) {
   assert.equal(results.length, 5, new ProbeFailure('incomplete tool sequence'));
   handoffCall(installed, results);
-  for (const [i, name] of handoffFiles.entries()) {
+  verifyContents(installed, results, handoffFiles);
+}
+
+function verifyContents(installed, results, files) {
+  for (const [i, name] of files.entries()) {
     const text = readFileSync(path.join(installed, name), 'utf8').replace(/^---\n[\s\S]*?\n---\n/u, '').trim();
     // The read tool can prefix lines with their numbers.
     const lines = text.split('\n').filter(Boolean);
@@ -163,26 +170,42 @@ export function postVerdict(bytes, cwd, script = hooks[1], candidate = false) {
   } catch { return 'invalid'; }
 }
 
+export function stopVerdict(bytes) {
+  try {
+    const input = JSON.parse(bytes);
+    if (input.hook_event_name !== 'Stop' || input.opencode?.version !== '2.6.4') return 'invalid';
+    if (input.stop_hook_active === false) return 'first';
+    if (input.stop_hook_active === true) return 'retry';
+  } catch {
+    // Let the hook read the original bytes even when the proof cannot validate them.
+  }
+  return 'invalid';
+}
+
 // Preload in the hook process itself so the bridge deadline terminates the hook directly.
-export function observeHook(dir, entry, files = fs, candidate = false) {
+export function observeHook(dir, entry, files = fs, candidate = false, observeStop = false) {
   const script = realpathSync(entry);
   appendFileSync(path.join(dir, 'paths'), JSON.stringify(script) + '\n');
   const name = path.basename(script);
-  if (name !== hooks[1] && !(candidate && name === bash)) return;
+  const stop = observeStop && name === stopGuard.script;
+  if (!stop && name !== hooks[1] && !(candidate && name === bash)) return;
   const read = files.readFileSync;
   files.readFileSync = (fd, ...args) => {
     const input = read(fd, ...args);
-    if (fd === 0) appendFileSync(path.join(dir, 'verdict'), postVerdict(input, path.join(dir, 'project'), name, candidate) + '\n');
+    if (fd === 0) {
+      const verdict = stop ? stopVerdict(input) : postVerdict(input, path.join(dir, 'project'), name, candidate);
+      appendFileSync(path.join(dir, 'verdict'), verdict + '\n');
+    }
     return input;
   };
   if (files === fs) syncBuiltinESMExports();
 }
 
-export function installLauncher(dir, candidate = false) {
+export function installLauncher(dir, candidate = false, observeStop = false) {
   const launcher = path.join(dir, 'node-launcher');
   writeFileSync(launcher, `#!/bin/sh\nexec node --import "$HOME/observe.mjs" "$@"\n`, { mode: 0o700 });
   writeFileSync(path.join(dir, 'observe.mjs'), `import { observeHook } from ${JSON.stringify(import.meta.url)};
-    observeHook(import.meta.dirname, process.argv[1], undefined, ${Boolean(candidate)});`);
+    observeHook(import.meta.dirname, process.argv[1], undefined, ${Boolean(candidate)}, ${Boolean(observeStop)});`);
   return launcher;
 }
 
@@ -203,7 +226,35 @@ function observePath(dir) {
   return observer;
 }
 
+export function verifyStopCandidate(dir, paths, trace, observations) {
+  assert.equal(readFileSync(path.join(dir, 'verdict'), 'utf8'), 'first\nretry\n', new ProbeFailure('unexpected Stop version or payload'));
+  assert.deepEqual(observations, [false, true], new ProbeFailure('unexpected Stop delivery'));
+  const stop = stopGuard.script;
+  assert.deepEqual(trace.map(({ step, script, status }) => [step, script, status]), [
+    ['setup', undefined, 4], ['run', hooks[0], 0], ['run', stop, 2], ['send-back', undefined, 'stop'], ['run', stop, 0],
+  ], new ProbeFailure('unexpected Stop trace'));
+  verifyPackage(dir, paths, [hooks[0], stop, stop], ['opencode/routes.mjs', 'lib/stop-announce.mjs']);
+}
+
+function isStop(candidate) {
+  return candidate === '--stop-candidate' || candidate === '--handoff-candidate';
+}
+
+const handoffSettings = { mode: 'auto', maxTokens: 10000 };
+const expectedReminder = sampleReminder({ tokens: 10000, boundary: null }, handoffSettings, null).reason;
+
+export function handoffReminder(messages) {
+  const first = messages.findIndex(message => message.role === 'assistant' && message.content === 'Checkpoint ready.');
+  const next = messages[first + 1];
+  if (first < 0 || next?.role !== 'user') return false;
+  const parts = Array.isArray(next.content) ? next.content : [{ type: 'text', text: next.content }];
+  return parts.some(part => part.type === 'text' && typeof part.text === 'string' && part.text.includes(expectedReminder));
+}
+
 async function run(candidate) {
+  const stop = isStop(candidate);
+  const handoff = candidate === '--handoff-candidate';
+  const observations = [];
   const base = realpathSync(tmpdir());
   checkParents(base);
   const dir = mkdtempSync(path.join(base, 'aidrian-install-'));
@@ -217,9 +268,26 @@ async function run(candidate) {
       let text = '';
       for await (const chunk of req) text += chunk;
       const body = JSON.parse(text);
+      if (stop && !handoff) return stopReply(body, res, observations);
       const { messages, tools } = body;
       if (!tools?.some(t => t.function?.name === 'shell')) return stream(res, { role: 'assistant', content: 'done' });
       const replies = messages.filter(m => m.role === 'tool').map(m => m.content);
+      if (handoff) {
+        const reminded = handoffReminder(messages);
+        if (!replies.length) observations.push(reminded);
+        if (observations.length === 1 && !reminded && !replies.length) {
+          return stream(res, { role: 'assistant', content: 'Checkpoint ready.' }, false,
+            { prompt_tokens: 10000, completion_tokens: 3, prompt_tokens_details: { cached_tokens: 1000 } });
+        }
+        if (!reminded || replies.length > 1 || results || observations.length !== 2) throw new ProbeFailure('unexpected handoff request');
+        if (replies.length === 1) {
+          results = replies;
+          return stream(res, { role: 'assistant', content: 'done' });
+        }
+        const [name, input] = handoffCall(installed(), replies);
+        return stream(res, { role: 'assistant', tool_calls: [{ index: 0, id: 'call_skill', type: 'function',
+          function: { name, arguments: JSON.stringify(input) } }] }, true);
+      }
       if (!candidate && !replies.length && !['Write a handoff brief so a fresh session', 'Resume work in a fresh session from a session-handoff brief']
         .every(description => text.includes(description))) throw new ProbeFailure('missing skill descriptions');
       const next = writes[replies.length];
@@ -241,10 +309,15 @@ async function run(candidate) {
     const env = { PATH: process.env.PATH, HOME: dir, TMPDIR: dir, ...isolateProject(cwd),
       GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_ALLOW_PROTOCOL: 'file',
       XDG_DATA_HOME: file('data'), XDG_CACHE_HOME: file('cache'), XDG_CONFIG_HOME: file('config'),
-      AIDRIAN_NODE: installLauncher(dir, candidate), AIDRIAN_OPENCODE_TRACE: file('trace'),
+      AIDRIAN_NODE: installLauncher(dir, candidate, stop), AIDRIAN_OPENCODE_TRACE: file('trace'),
       OPENCODE_DISABLE_MODELS_FETCH: '1', OPENCODE_DISABLE_AUTOUPDATE: '1', OPENCODE_DISABLE_DEFAULT_PLUGINS: '1' };
-    const spec = snapshot(file('source'), env, candidate);
-    if (candidate) guardedCheckout(cwd, env);
+    const spec = snapshot(file('source'), env, candidate === '--blocking-candidate');
+    if (handoff) {
+      const config = file('project/.aidrian/config.json');
+      writeFileSync(config, JSON.stringify({ ...JSON.parse(readFileSync(config)), state: { dir: file('record') },
+        session: { handoff: handoffSettings } }));
+    }
+    if (candidate && !stop) guardedCheckout(cwd, env);
     mkdirSync(file('tools'));
     symlinkSync(process.execPath, file('tools/node'));
     const opencode = execFileSync('/usr/bin/which', ['opencode'], { encoding: 'utf8' }).trim();
@@ -260,6 +333,18 @@ async function run(candidate) {
     await promisify(execFile)(sandbox, ['-p', local, opencode, 'run', '--standalone',
       '-m', 'localprobe/probe', 'Run the probe'], { cwd, env, timeout: 45000 });
     if (failure) throw failure;
+    if (stop) {
+      verifyStopCandidate(dir, lines('paths'), lines('trace'), observations);
+      if (handoff) {
+        assert.equal(results?.length, 1, new ProbeFailure('missing handoff skill'));
+        handoffCall(installed(), results);
+        verifyContents(installed(), results, [handoffFiles[0]]);
+        console.log('The installed token reminder reached the model and the model loaded the handoff skill.');
+        return;
+      }
+      console.log('Disposable Git install: the Stop warning reached the model once and the next idle ended the turn.');
+      return;
+    }
     if (candidate) {
       verifyCandidate(dir, lines('paths'), lines('trace'), results ?? []);
       assert.equal(readFileSync(file('verdict'), 'utf8'), 'pre0\npre1\nverified\n', new ProbeFailure('unexpected candidate payloads'));
@@ -274,7 +359,7 @@ async function run(candidate) {
     verifyInstall(dir, lines('paths'), lines('trace'), results.slice(4));
     console.log('Both handoff skills, both packaged brief references and the manual route fallback verified.');
     console.log('Shell PATH and installed aidrian lookup verified. PostToolUse command, result and completed status verified.');
-    console.log('Git install verified: node_modules/aidrian/scripts/{hook-session-start,hook-bash-post}.mjs exited 0. No blocking hook ran.');
+    console.log('Git install verified: session start, Bash post and Stop exited 0. No tool guard ran.');
   } finally {
     server.close();
     server.closeAllConnections();
@@ -283,8 +368,10 @@ async function run(candidate) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const candidate = process.argv[2] === '--blocking-candidate';
-  if (process.argv.length !== (candidate ? 3 : 2)) throw new Error('Expected only optional --blocking-candidate');
+  const candidate = process.argv[2];
+  if (process.argv.length > 3 || ![undefined, '--blocking-candidate', '--stop-candidate', '--handoff-candidate'].includes(candidate)) {
+    throw new Error('Expected only optional --blocking-candidate, --stop-candidate or --handoff-candidate');
+  }
   await run(candidate).catch(error => {
     const reason = error instanceof ProbeFailure ? error.message : error.code ?? error.name;
     console.error(`Git install proof failed (${reason}). Requires macOS sandbox-exec and OpenCode 2.6.4.`);

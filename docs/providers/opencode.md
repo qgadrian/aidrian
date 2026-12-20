@@ -1,9 +1,9 @@
 # OpenCode
 
 How the plugin installs and runs in OpenCode 2.0 and later.
-On OpenCode a bridge plugin runs each session's start, the hooks after a tool call, the
-[session ledger](../hooks.md#session-ledger) among them, and a root session's end ([Hooks](#hooks)), and no aidrian
-guard holds an OpenCode session ([Limits](#limits)). A live OpenCode 2.6.4 request confirmed delivery of project names at session start.
+The bridge runs session start hooks, hooks after tool calls (including the [session ledger](../hooks.md#session-ledger)),
+and a root session's [Stop and end hooks](#hooks). At root idle, Stop can request another model turn.
+Tool guards remain disabled ([Limits](#limits)). A live OpenCode 2.6.4 request confirmed delivery of project names at session start.
 OpenCode 1.x is not supported. The install command is also in the [README](../../README.md#opencode).
 
 ## Install
@@ -62,11 +62,10 @@ One shell command checks the installed `aidrian` lookup and runs the read-only `
 It prints a fixed marker only on success with `route: none` and the OpenCode fallback to manual resumption.
 No brief is written, resumed or handed to a background session.
 
-On OpenCode 2.6.4, the production bridge recorded successful `run` entries for `hook-session-start.mjs`
-and `hook-bash-post.mjs`. An `AIDRIAN_NODE` launcher recorded each script's real path at Node startup.
-Both ran from the same `git-source-…/…/node_modules/aidrian/scripts/` under the private OpenCode cache.
-The probe compares the installed package manifest, server entry, bridge, route list, both scripts, both skills and both references
-byte for byte with the Git source. No blocking hook ran.
+On OpenCode 2.6.4 the production bridge runs `hook-session-start.mjs`, `hook-bash-post.mjs` and `hook-stop.mjs`.
+An `AIDRIAN_NODE` launcher records each script's real path under the private OpenCode cache.
+The probe compares the installed package manifest, server entry, bridge, route list, all three scripts, both skills and both references
+byte for byte with the Git source. No tool guard runs.
 
 On that unmodified installation, a read-only observer registered before the bridge saw the synthetic tools directory
 on `create.before`'s `env.PATH` and no installed `aidrian/bin` yet. The running shell found the installed
@@ -81,12 +80,12 @@ their installation paths. They save no hook payload, environment, `PATH` or sess
 
 Run `node scripts/opencode-install-proof.mjs --blocking-candidate` separately to test a **disposable
 candidate**. The probe checks the live Bash fixture pair against the archived routes and changes only
-the empty guard registry in the temporary package. The installed server runs `hook-bash.mjs` before
+the guard registry in the temporary package, keeping Stop enabled. The installed server runs `hook-bash.mjs` before
 each shell call. With `git.mainCheckout.guard` enabled in a temporary Git project, OpenCode 2.6.4
 returned the tracked-file refusal to the loopback model and left `tracked.txt` unchanged. The ignored
 `control.txt` received the same write and the model received `control-ok`. The probe checks installed
 paths and bytes, hook inputs, the exit 2 and refusal trace, then exit 0 and the control's post-hook result.
-The shipped OpenCode guard registry remains empty.
+The shipped OpenCode guard registry admits only the root Stop hook. The Bash guard runs only in the candidate.
 
 ## Update
 
@@ -171,14 +170,13 @@ OpenCode reads no `hooks.json`. `npm run build` writes every hook of it, in its 
 `plugins/aidrian/opencode/routes.generated.json`, and the bridge, `plugins/aidrian/opencode/bridge.mjs`, reads that
 list, through `plugins/aidrian/opencode/route-select.mjs`, when OpenCode loads it
 ([Adding a host](adding-a-host.md#delivery-comes-first)). `HOOKS` in `plugins/aidrian/opencode/routes.mjs` maps each
-standard event the bridge has an OpenCode hook for. `EVENTS` selects callbacks. With `GUARDS` empty, it includes only
+standard event the bridge has an OpenCode hook for. `EVENTS` selects callbacks. It includes Stop at root idle and the
 events that `plugins/aidrian/lib/hook-result.mjs` says cannot block (`canBlock`, an exit 2 that blocks):
 `SessionStart` and `SubagentStart`, whose lines reach the model on `context`, `PostToolUse` on `execute.after`, and
 `SessionEnd` on OpenCode's `session.deleted` event, which is no hook: the bridge reads it from the event stream
 ([Session end](#session-end)).
-The events a hook can block on, `PreToolUse`, `UserPromptSubmit`, `PreCompact`, and `Stop`, stay out until a live
-OpenCode session shows that hook refuse a call and let a control call run, so no guard runs and no route blocks a
-call in this version. Adding a row to `GUARDS` requires the exact event, script and fixture name. The bridge filters
+`PreToolUse`, `UserPromptSubmit` and `PreCompact` remain disabled. Only `hook-stop.mjs` has a production
+entry in `GUARDS`. Each entry requires the exact event, script and fixture name. The bridge filters
 the generated list by event and script before it registers callbacks, so a second guard sharing the same callback
 stays out. Both build and build check validate the pair of live fixtures. When one script has multiple matchers,
 `additionalFixtures` lists the other fixture names. Each pair must identify exactly one matcher, and every
@@ -249,8 +247,7 @@ refused when a script does not start, one not on disk when the call checks it in
 mode (`codemode` true): no recorded OpenCode session shows this plugin's hooks reading a code-mode call as they read a
 direct one.
 
-The stop route, `Stop` on OpenCode's `experimental.idle` session hook, which `EVENTS` does not name either, is built
-the same way and reached through the same seam, as are the `prompt` and `compaction` routes. On a root session's idle
+The production Stop route uses OpenCode's `experimental.idle` session hook. On a root session's idle
 it sends `hook-stop.mjs` the root session's own folder, `stop_hook_active`, `last_assistant_message`, the text of the
 last assistant message of `session.context`, which gives every message since the latest compaction, read under the
 same 2 s cap, and the idle hook's `background` as it came, as `opencode.background`. A child session's idle runs no
@@ -262,7 +259,7 @@ it, and on its `session.deleted` event, which the bridge listens for once it rou
 or not `context` registered, or registered the idle hook. A
 turn interrupted after a send-back leaves it for the next turn's first idle, which then sends nothing back.
 
-`node scripts/opencode-stop-proof.mjs` enables the Stop route only in a temporary test bridge. On OpenCode
+`node scripts/opencode-stop-proof.mjs` isolates the Stop route in a temporary test bridge. On OpenCode
 2.6.4 the scripted model received the announcement warning in its second request. The next idle carried
 `stop_hook_active: true` and ended the turn. This probe does not exercise transcript-dependent checks.
 
@@ -278,19 +275,28 @@ with `test/fixtures/hosts/opencode/stop-control.json` and `stop-refusal.json`, r
 folder and reply. CI replays them with the shared hook and a disposable project config. The test plugin
 records hook input and supplies scripted usage; it injects no history client or hook verdict.
 
-The installed server supplies no test overrides. Enabling Stop would run the whole script at root idle,
+`node scripts/opencode-install-proof.mjs --stop-candidate` tests the unmodified Git snapshot.
+On OpenCode 2.6.4 the installed hook returned 2 for an announcement. The scripted model
+received the warning in its next request, replied `done`, and the hook returned 0. The probe checks the
+installed scripts against the snapshot and requires exactly two model requests for the task.
+
+`node scripts/opencode-install-proof.mjs --handoff-candidate` sets a 10,000-token ceiling in a private
+project with automatic handoff. On OpenCode 2.6.4 the model received the reminder after a scripted
+10,000-token request and loaded `session-handoff` from the installed package. The probe checks the
+skill body and both reference paths. It stops before writing a brief or starting a fresh session.
+
+The installed server supplies no test overrides. Stop runs the whole script at root idle,
 including message checks even with the default token ceiling of zero. A send-back adds a synthetic message
-and can spend another model turn. Before activation, verify the installed session can act on its instructions.
-The scripted model ends the turn without executing `session-handoff` or `session-continue`.
+and can spend another model turn. Unscripted decisions and automatic continuation remain unverified.
 The pair also gives no evidence for checks that require a full conversation transcript.
 
 Tests can supply a V2 client for the session-length reminder. `@opencode/plugin` 2.6.4 omits
 `session.message.list` from the server plugin context. On a root idle with no send-back active, the bridge
 reads up to 20 pages of 100 messages (8 MiB of decoded pages, one second total). Only request ids, model names, token counts and
 compaction boundaries reach the shared reminder as `usage_lines`. An incomplete read supplies nothing. No history is saved or
-passed to conversation checks. Production registers no Stop route and supplies no client.
+passed to conversation checks. Production supplies no history client.
 
-Without a client, the test bridge can check `maxTokens` from the last completed assistant response at
+The production bridge checks `maxTokens` from the last completed assistant response at
 root idle. It counts input, cache reads and cache writes. A changed completed compaction ID resets the
 reminder threshold. A missing ID preserves the previous one. When switching between samples and history,
 completed IDs identify the same compaction across sources. When old history lacks IDs, the first unmatched
@@ -334,7 +340,7 @@ fixture's `live` flag, its provenance line, and the pull request's review.
 | `hook-plan-exit.mjs` | no | - | Claude Code's `ExitPlanMode` tool |
 | `hook-tracker-post.mjs` | yes | fixture only | |
 | `hook-compact.mjs` | no | - | `node scripts/opencode-compaction-proof.mjs` verified the full checklist reached the model during requested compaction on 2.6.4. Automatic compaction and refusal remain unverified. |
-| `hook-stop.mjs` | no | live on OpenCode 2.6.4 (root) | The test bridge delivered the announcement warning and token reminder. CI replays the threshold pair. Handoff skill delivery and transcript-dependent checks remain unverified. |
+| `hook-stop.mjs` | yes | live on OpenCode 2.6.4 (root) | Disposable Git installations delivered the announcement warning and token reminder. A scripted model loaded the handoff skill. CI replays the threshold pair. Transcript-dependent checks remain unverified. |
 | `hook-subagent-stop.mjs` | no | - | No agent of this plugin runs on OpenCode, and the checks must reach the model |
 | `hook-session-end.mjs` | yes | fixture only | |
 
@@ -380,7 +386,7 @@ On OpenCode 2.6.4, two more runs of the same script reproduced the six hook inpu
   `parentID` links. Every hook received the original `build` session as `session_id` and the grandchild as `agent_id`.
 
 All three child probes also checked the view recorder's `OPENCODE_SESSION_ID` against the calling child's ID.
-Production guards remain off. These runs cover one follow-up within the same process and one level of nesting.
+Production tool guards remain off. These runs cover one follow-up within the same process and one level of nesting.
 They leave restarts, deeper trees, Code Mode and scheduled calls unverified.
 
 ### Independent shell probe
@@ -589,8 +595,8 @@ takes it from on OpenCode. By the types of `@opencode/plugin@2.4.1`, a tool even
 `messageID`, `id`, and `codemode`, `info` when OpenCode has the tool's, and the tool's `input`; after a call, also
 `status`, and `result` when the call completed. The idle hook, `experimental.idle`, carries `sessionID` and
 `background` alone, and the `session.deleted` event `sessionID` alone. The bridge sends the `PostToolUse`,
-`SessionStart`, `SubagentStart`, and `SessionEnd` fields on the routes of
-`EVENTS`, and the `PreToolUse`, `UserPromptSubmit`, `PreCompact`, and `Stop` fields on the routes its tests reach
+`SessionStart`, `SubagentStart`, `Stop` and `SessionEnd` fields on the routes of
+`EVENTS`, and the `PreToolUse`, `UserPromptSubmit` and `PreCompact` fields on the routes its tests reach
 through the `events` seam. None means no OpenCode hook or session read gives the field, and the checks that need it are in
 [Limits](#limits).
 
@@ -678,7 +684,7 @@ Set it as `AIDRIAN_NODE` is set: `opencode service set env AIDRIAN_OPENCODE_TRAC
 
 | `step` | When | `status` |
 | --- | --- | --- |
-| `setup` | Once, when OpenCode loads the plugin | How many OpenCode hooks it registered besides `create.before`: 3 in this version, `execute.after`, `context`, and `compaction`, or 2, the last two, to give a notice, when it read no route list or found no Node |
+| `setup` | Once, when OpenCode loads the plugin | How many OpenCode hooks it registered besides `create.before`: 4 with the production routes (`execute.after`, `experimental.idle`, `context`, and `compaction`), or 2 (`context` and `compaction`) to give a notice when it read no route list or found no Node |
 | `off` | Once, at setup, when it found no Node, before `setup` | `node` |
 | `unregistered` | At setup, for each OpenCode hook that failed to register, and each route whose script is not on disk, before `setup` | The OpenCode hook, such as `execute.after`, with `script`, one line for each script it would have run (`create.before`, `context`, and `compaction` have no `script`), or `missing`, with the script not on disk at setup, whose route stays registered: each call checks again, as a `run` with `missing` until the script is restored |
 | `run` | Each time it ran a script, or found it gone | The exit code or signal, `timeout` when it killed the script at its time, a start error's code, such as `ENOENT`, or `missing`, a script not on disk when the call came, which it does not spawn, or gone when it exited 1, and it runs again on the first call after it is restored; each of the last two ends that call alone, and on a blocking route refuses a subagent's call |
@@ -725,7 +731,7 @@ These rules hold Claude Code and Codex sessions, the hosts whose hooks run the g
 either is refused a write of OpenCode's host files in the places below, and the OpenCode commands below; a subagent
 and a session the background handoff route started are also refused a start of an OpenCode session. They do not
 cover every place an OpenCode session loads from ([Limits](#limits)), and they hold no session that runs on OpenCode,
-where no guard runs.
+where no tool guard runs.
 
 **Host files at a checkout's root.** `.opencode` and `.agents`, folders refused with all they hold, and
 `opencode.json` and `opencode.jsonc`, files, also met through a hard link: `.opencode/plugins/` loads code into the
@@ -923,9 +929,9 @@ in the installed plugin.
 | Area | Available in the installed plugin | Verified separately or still missing |
 |---|---|---|
 | Startup and skills | Session start guidance and eight skills: `knowledge`, `adr-writer`, `lesson`, `harness-health`, `session-handoff`, `session-continue`, `worktree-new`, `worktree-cleanup` | A scripted model ran the health report and planned worktree creation and cleanup. Automatic continuation remains unavailable. |
-| Guards | No blocking routes | Tests verified refusals and allowed calls for [Bash and GitHub](#child-guard-probes), [file changes](#live-file-tool-probe), agent gates and direct tracker calls. |
+| Guards | No tool guards | Tests verified refusals and allowed calls for [Bash and GitHub](#child-guard-probes), [file changes](#live-file-tool-probe), agent gates and direct tracker calls. |
 | Agents | Dispatch records for native agents | The build generates aidrian agents. The plugin does not install them or apply project model defaults. |
-| Prompt, compaction and stop | These hooks are disabled | Tests verified prompt delivery, the requested compaction checklist, the announcement warning and the token reminder. |
+| Prompt, compaction and stop | Root Stop checks can request another model turn, including a reminder at the configured token ceiling. | Prompt and compaction hooks remain disabled. |
 | Handoff | No automatic continuation | The [private history proof](#private-history-proof) reads usage after shutdown. Live hooks still need a history source. |
 
 OpenCode itself also limits enforcement. On 2.6.4 an [independent shell](#independent-shell-probe) could
@@ -933,7 +939,7 @@ run before plugins loaded. After startup, its shell event still lacked a session
 
 ### Details and verification
 
-- No aidrian guard runs on an OpenCode session: not the agent gates, the Bash rules, the write hook, the merge guard,
+- No aidrian tool guard runs on an OpenCode session: not the agent gates, the Bash rules, the write hook, the merge guard,
   nor the tracker guard. The [child probes](#child-guard-probes) verified Bash and GitHub merge checks only in a disposable project.
   Where OpenCode is set up, `aidrian check` warns that no merge guard, Bash rule, or write guard holds an OpenCode
   session and that an independent shell can run before plugins load. Work only in a task worktree and never merge
@@ -942,13 +948,13 @@ run before plugins loaded. After startup, its shell event still lacked a session
   ([the probe](adding-a-host.md#the-adapters-fields)). The probe reads at most 64 folders, the root among them, while
   OpenCode reads up to `/`, so a config deeper above than that loads in OpenCode with no warning from `aidrian check`.
 - `aidrian pr auto-merge` refuses a detected OpenCode session because the bridge lacks merge guard delivery.
-  No unattended mark or blocking hook holds the session yet, so a direct `gh pr merge` runs unchecked.
+  The root Stop hook cannot block tool calls, so a direct `gh pr merge` runs unchecked.
 - The rules on OpenCode's files and commands (`.opencode`, `.agents`, `opencode.json`, `opencode.jsonc`, and
   `opencode`'s own subcommands) hold Claude Code and Codex sessions no Human attends, in the places
   [above](#rules-for-the-other-hosts-sessions) names, and hold no session that runs on OpenCode.
-- No compaction checklist, prompt lines, or stop checks. `PreCompact` and `UserPromptSubmit` still need live
+- No compaction checklist or prompt lines. `PreCompact` and `UserPromptSubmit` still need live
   refusal checks. The live `Stop` probe verified the announcement warning and token reminder. Transcript-dependent checks remain
-  unverified. Only tests enable those three events ([Hooks](#hooks)).
+  unverified. Only tests enable the prompt and compaction routes ([Hooks](#hooks)).
 - On OpenCode 2.6.4, `node scripts/opencode-proof.mjs --start-context`
   loaded the production plugin in a temporary project and verified that the local model received the names
   from the project's session start hook in the system message alongside the probe's user request.
@@ -974,6 +980,9 @@ run before plugins loaded. After startup, its shell event still lacked a session
 - If OpenCode's event stream fails or is absent, `SessionEnd` stops running for that setup, with no notice.
 - The start lines go into `system` with the values a project and its machine hold: those of `config.json` and the names
   of `.aidrian.local.json` over them, doc paths, and the main checkout's branch name.
+- A scripted model loaded `skill-writer` and `knowledge` on OpenCode 2.6.4 in a trial. The plugin leaves
+  `skill-writer` out of the installed catalog: its case runner uses Claude and publishing calls `pr-write`,
+  which is unavailable here.
 - Through `skill.transform`, the plugin offers `knowledge`, `adr-writer`, `lesson`, `harness-health`, `session-handoff`, `session-continue`, `worktree-new`, and `worktree-cleanup` from
   the shared skill files. Existing IDs win. Skills with extra frontmatter such as manual invocation rules stay out.
   On OpenCode 2.6.4, `node scripts/opencode-proof.mjs --knowledge` uses the isolated [live Bash probe](#live-bash-probe)
@@ -1010,10 +1019,10 @@ run before plugins loaded. After startup, its shell event still lacked a session
 - A compaction request carries the start lines and, once `PreCompact` runs, the checklist as system parts: the
   checklist's part comes after the start lines, so a provider whose prompt cache keys on the request's prefix reads none
   of the conversation from it for that request.
-- Checks that need a field no OpenCode hook gives ([Payload fields](#payload-fields)), which stay off even once the
-  prompt and stop hooks run there: the review-loop check and the merge hand-back check,
-  which read the turn from the transcript; the session-length reminder, which reads the session's cost from the
-  transcript; the subagent stop's running-children check, which tells the subagent's own tasks from the others by its
+- Checks that need a field no OpenCode hook gives ([Payload fields](#payload-fields)) remain unavailable:
+  the review-loop check and the merge hand-back check, which read the turn from the transcript;
+  the cost trigger for the session-length reminder, which needs historical usage (the token ceiling works at root idle);
+  the subagent stop's running-children check, which tells the subagent's own tasks from the others by its
   transcript; and the delivery check's handoff file, whose brief it reads from the subagent's transcript.
   The announce, hand-back, and delivery checks read the last message from `session.context`, read at idle.
 - Once the Bash rules run there, a rule that needs an answer the Human gave through the question tool, such as the
@@ -1057,7 +1066,7 @@ run before plugins loaded. After startup, its shell event still lacked a session
   and allowed the configured workspace. Only the allowed call reached the server. Run with `--child` to
   repeat both calls in a `general` child of `build`. The child received the refusal and the control result.
   A separate session read at each call confirmed that both hook inputs carried the dispatch root as
-  `session_id` and the child as `agent_id`. These test bridge runs leave production guards off and the
+  `session_id` and the child as `agent_id`. These test bridge runs leave production tool guards off and the
   refusal of `execute` intact. Run with `--resumed` to repeat both calls after the first child turn finishes,
   or `--nested` to dispatch through an intermediate child. Both runs verified the original root and the
   calling agent on both hook inputs. Only the configured workspace reached the inert server.
@@ -1068,7 +1077,7 @@ run before plugins loaded. After startup, its shell event still lacked a session
   - A plugin loaded after this one may change the event's `tool` or `input` once the guards answered, since both are
     mutable on `execute.before`.
   - `node scripts/opencode-move-proof.mjs` ran a disposable standalone session on 2.6.4 with a loopback model
-    and no guard route. Inside `execute`, `execute.before` saw `opencode_session_move` (`move` in
+    and no tool guard. Inside `execute`, `execute.before` saw `opencode_session_move` (`move` in
     `opencode.session`) with `directory: "../target"` in the old folder. On the next call the same session's
     location, plugin location, bridge base and cwd, and `pwd -P` all named the destination. Replaying a relative
     write against the shared rule allowed it at the start and refused it in the destination main checkout.

@@ -27,7 +27,8 @@ test('installed reset needs two clean corrections around a silent repeat and com
   const sessionID = 'ses_root';
   const idle = Array.from({ length: 6 }, (_, i) => ({
     sessionID, version: '2.6.6', id: `m${i}`, boundary: i < 3 ? null : 'm3',
-    type: 'assistant', finish: 'stop', tokens: { input: 9994, cache: { read: 6, write: 0 } },
+    type: 'assistant', finish: 'stop',
+    tokens: i < 3 ? { input: 9988, cache: { read: 12, write: 0 } } : { input: 9994, cache: { read: 6, write: 0 } },
   }));
   Object.assign(idle[3], { type: 'compaction', status: 'completed' });
   const run = (script, status = 0) => ({ step: 'run', script, status });
@@ -39,6 +40,10 @@ test('installed reset needs two clean corrections around a silent repeat and com
   const proof = { sessionID, idle, requests, trace, verdict };
   verifyReset(proof);
   const reject = change => assert.throws(() => verifyReset({ ...proof, ...change }));
+  for (const i of [0, 1, 2, 4, 5]) {
+    const tokens = { input: 10000, cache: { read: 0, write: 0 } };
+    reject({ idle: idle.with(i, { ...idle[i], tokens }) });
+  }
   for (const [i, change] of [[0, { tokens: {} }], [2, { sessionID: 'ses_other' }], [3, { status: 'failed' }],
     [3, { id: '' }], [4, { boundary: null }], [5, { id: 'm4' }]]) reject({ idle: idle.with(i, { ...idle[i], ...change }) });
   for (const i of [1, 6]) {

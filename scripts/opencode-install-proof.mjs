@@ -365,6 +365,11 @@ export function verifyReset({ sessionID, idle, requests, trace, verdict }) {
   assert.deepEqual(idle.map(row => row.boundary), [null, null, null, boundary, boundary, boundary]);
   assert.equal(new Set(idle.map(row => row.id)).size, idle.length);
   assert.deepEqual(idle.map(row => idleSample(row)?.context), [10000, 10000, 10000, undefined, 10000, 10000]);
+  for (const { type, tokens, boundary } of idle) {
+    if (type !== 'assistant') continue;
+    const expected = boundary === null ? [9988, 12, 0] : [9994, 6, 0];
+    assert.deepEqual([tokens.input, tokens.cache.read, tokens.cache.write], expected);
+  }
 
   const turns = requests.filter(row => row.kind !== 'title');
   const summaries = turns.filter(row => row.kind === 'compaction');

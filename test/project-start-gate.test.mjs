@@ -1588,6 +1588,24 @@ test('an unknown start stays running through empty and unavailable listings at a
   assert.ok(!existsSync(claim));
 });
 
+test('wait discovers an unknown start during the final eight-second pause and settles it by the deadline', (t) => {
+  const fx = runFixture(t);
+  const claude = fakeClaude({ dir: fx.dir, start: () => ({ status: 1, stdout: '', stderr: 'timed out', listed: false }) });
+  fx.cmd(['start', 'launch', 'ENG-1'], { spawn: claude.run });
+  const { name, cwd } = fx.rows().at(-1);
+  const now = Date.now();
+  let clock = now;
+  const pause = (ms) => {
+    assert.equal(ms, 8_000);
+    clock += ms;
+    claude.sessions.push({ id: STARTED[0].id, sessionId: STARTED[0].session, name, cwd, kind: 'background' });
+  };
+  const waited = fx.cmd(['wait', 'launch', '--max-wait', '10'], { spawn: claude.run, now, clock: () => clock, pause });
+  assert.equal(clock - now, 8_000);
+  assert.deepEqual(waited.out, ['orphan ENG-1 attempt 1 stopped 1', 'idle']);
+  assert.equal(fx.run().states.get('ENG-1').state, 'open');
+});
+
 test('a stale orphan stop cannot settle a newer attempt or drop its claim', (t) => {
   const fx = runFixture(t);
   const claude = fakeClaude({ dir: fx.dir, start: () => ({ status: 1, stdout: '', stderr: 'timed out', listed: false }) });

@@ -1456,8 +1456,8 @@ export function waitRun({ project, config, run, maxWait = WAIT_DEFAULT, env = pr
   let released = [];
   for (let pass = 0; ; pass += 1) {
     const began = time();
-    // At equality there is no pause left. A zero-cost read could otherwise repeat at the same instant.
-    if (last && until - began <= slowest + WAIT_MARGIN) return last;
+    // At equality one last read fits. The delay check below prevents a zero-cost read from spinning.
+    if (last && until - began < slowest + WAIT_MARGIN) return last;
     const at = pass === 0 ? now : began;
     // Each read first writes the switches the run's main checkout holds now, read afresh, which lower a confined
     // session's own. A file that can be neither replaced nor removed may still say on for a switch the machine turned

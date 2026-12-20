@@ -691,10 +691,12 @@ test('wait holds --max-wait as best effort under slow reads: it starts no read t
   assert.deepEqual(waited.out, ['running ENG-1']);
   assert.ok(clock - start <= 150_000, `it returned within its budget, at ${(clock - start) / 1000} s`);
   assert.ok(pauses.length > 1, 'it read more than once');
-  // It returned, with no read after its last pause, only once the slowest read and the margin no longer fit.
+  // The final positive pause leaves exactly one read and the margin, with no zero-length pause after it.
   const slowest = Math.max(...reads);
   assert.ok(slowest >= 20_000, `the reads were slow: ${reads}`);
-  assert.equal(clock, resumed, 'no read after the last pause');
+  assert.ok(pauses.every((ms) => ms > 0));
+  assert.equal(start + 150_000 - resumed, slowest + WAIT_MARGIN);
+  assert.equal(clock - resumed, slowest, 'exactly one read after the final positive pause');
   assert.ok(clock - start >= 150_000 - slowest - WAIT_MARGIN, `it used its budget, at ${(clock - start) / 1000} s, reads of ${reads}`);
   // A wait that sees the issue settle returns after its first read, as before.
   fx.result({ status: 'failed', stop: 'x' });

@@ -22,17 +22,6 @@ export function catalog() {
   return agents;
 }
 
-// Stand-in for the runtime registration helper, serialized into the private plugin.
-export function register(editor, agents, configured) {
-  for (const [id, { permissions = [], ...fields }] of Object.entries(agents)) {
-    if (Object.hasOwn(configured, id) || editor.get(id)) continue;
-    editor.update(id, target => {
-      Object.assign(target, fields);
-      target.permissions = [...target.permissions, ...permissions];
-    });
-  }
-}
-
 const project = {
   description: 'Project explorer', mode: 'primary', system: 'Project instructions.',
   permissions: [{ action: 'shell', resource: '*', effect: 'allow' }],
@@ -66,12 +55,10 @@ export function probe(collision) {
       write('.opencode/opencode.json', { agents: { control, ...overrides } });
       write('marker.txt', 'registration');
       writeFileSync(path.join(dir, 'server.mjs'), `
-        import { appendFileSync, readFileSync } from 'node:fs';
+        import { appendFileSync } from 'node:fs';
+        import { registerAgents } from '${new URL('../plugins/aidrian/opencode/agents.mjs', import.meta.url).href}';
         export default { id: 'identity-proof', async setup(ctx) {
-          const definitions = ${JSON.stringify(agents)};
-          const file = ctx.location.directory + '/.opencode/opencode.json';
-          const configured = JSON.parse(readFileSync(file, 'utf8')).agents;
-          await ctx.agent.transform(editor => (${register})(editor, definitions, configured));
+          await registerAgents(ctx, ${JSON.stringify(overrides)});
           await ctx.tool.hook('execute.before', async ({ tool, agent }) => {
             if (tool !== 'read' || agent !== 'build') throw new Error('Unexpected tool call');
             const { data } = await ctx.agent.list({});

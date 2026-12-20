@@ -2,7 +2,8 @@ import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { renderAgents } from '../scripts/build.mjs';
-import { catalog, register, verify } from '../scripts/opencode-registration-matrix.mjs';
+import { catalog, verify } from '../scripts/opencode-registration-matrix.mjs';
+import { registerAgents } from '../plugins/aidrian/opencode/agents.mjs';
 
 const definitions = catalog();
 const base = { action: '*', resource: '*', effect: 'allow' };
@@ -21,8 +22,9 @@ test('registration covers every rendered file once and preserves both sources of
       agents.set(id, target);
     },
   };
-  register(editor, definitions, {});
-  register(editor, definitions, {});
+  const ctx = { agent: { transform: fn => fn(editor) } };
+  registerAgents(ctx, {});
+  registerAgents(ctx, {});
   for (const [file, text] of files) {
     const id = file.slice(0, -3);
     const definition = definitions[id];
@@ -32,7 +34,7 @@ test('registration covers every rendered file once and preserves both sources of
   agents.clear();
   const [existing, configured] = Object.keys(definitions);
   agents.set(existing, { system: 'Existing agent' });
-  register(editor, definitions, { [configured]: {} });
+  registerAgents(ctx, { [configured]: {} });
   assert.deepEqual(agents.get(existing), { system: 'Existing agent' });
   assert.ok(!agents.has(configured));
   assert.equal(agents.size, files.size - 1);

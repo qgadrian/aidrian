@@ -32,7 +32,7 @@ test('a partial catalog fails before registration and preserves prompt separator
 test('a project override leaves other entries available and transform replays independent', () => {
   const rule = { action: 'edit', resource: '*', effect: 'deny' };
   const catalog = { local: {}, generated: { permissions: [rule] } };
-  const apply = registerAgents({ agent: { transform: fn => fn } }, catalog);
+  const apply = registerAgents({ agent: { transform: fn => fn } }, {}, catalog);
   const run = () => {
     const target = { permissions: [] };
     apply({ get: id => id === 'local', update(id, fn) {

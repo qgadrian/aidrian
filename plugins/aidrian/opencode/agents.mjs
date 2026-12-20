@@ -16,10 +16,10 @@ export function readCatalog(directory = new URL('./', import.meta.url)) {
   }));
 }
 
-export function registerAgents(ctx, catalog = readCatalog()) {
+export function registerAgents(ctx, configured, catalog = readCatalog()) {
   return ctx.agent.transform(editor => {
     for (const [id, definition] of Object.entries(catalog)) {
-      if (editor.get(id)) continue;
+      if (Object.hasOwn(configured, id) || editor.get(id)) continue;
       editor.update(id, target => {
         const { permissions, ...fields } = structuredClone(definition);
         Object.assign(target, fields);

@@ -36,7 +36,7 @@ function configure(dir, write, existing) {
     import { readCatalog, registerAgents } from '${new URL('../plugins/aidrian/opencode/agents.mjs', import.meta.url).href}';
     export default { id: 'identity-proof', async setup(ctx) {
       const agentID = ${JSON.stringify(agent)};
-      await registerAgents(ctx, { [agentID]: readCatalog()[agentID] });
+      await registerAgents(ctx, ${existing} ? { [agentID]: true } : {}, { [agentID]: readCatalog()[agentID] });
       await ctx.tool.hook('execute.before', async ({ sessionID, tool, agent, input }) => {
         const session = await ctx.session.get({ sessionID });
         const row = { version: ctx.app.version, id: session.id, sessionID, parentID: session.parentID, tool, agent, input };

@@ -1151,9 +1151,11 @@ run before plugins loaded. After startup, its shell event still lacked a session
 - `node scripts/opencode-agent-registration-proof.mjs` registered the generated explorer via
   `ctx.agent.transform` in a disposable plugin on 2.6.4. The child received the generated instructions
   and read a local file. Appending restrictions to the default permissions denied shell, delegation and
-  editing in permission checks. A same-name project agent retained its own instructions and permissions.
-  The probe uses the package's registration helper and generated metadata. The installed plugin does
-  not yet register the catalog.
+  editing in permission checks. `node scripts/opencode-registration-matrix.mjs` checked all 31 generated
+  agents, including exact permission order. Both probes explicitly exclude the fixture's project agent
+  from registration. Without that exclusion, neither `editor.get` nor `ctx.agent.list` during setup
+  prevented generated denials from surviving on a project agent with partial permission overrides.
+  Automatic discovery of all such overrides remains unresolved. The installed plugin leaves registration off.
 - The production bridge leaves `hook-agent-pre.mjs` disabled and start lines give no model defaults.
   A test-only route runs the shared hook through the bridge for fresh and resumed `subagent` calls. It reads
   [`models.opencode.agents`](../config.md#models) only for names in the generated OpenCode catalog.

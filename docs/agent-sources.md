@@ -17,7 +17,8 @@ A project keeps its own agents in its own folders, such as `.claude/agents/`, an
 OpenCode's catalog stays outside `.opencode/agents/`. The plugin does not register it while guards and handoff await verification.
 The build parses each generated agent's YAML once and checks the resulting JSON for drift.
 The registration helper reads the prompt from Markdown and the fields from JSON without a YAML dependency.
-It preserves existing agents and appends generated permissions after native defaults.
+It skips agents visible in the editor or supplied as explicit exclusions and appends generated permissions
+after native defaults. Project agents can load after the transform, so the editor alone cannot detect every override.
 With a temporary project on OpenCode 2.6.4, `GET /api/agent` listed all 31 subagents and their expected permissions
 once discovery finished. That check did not run any agent.
 

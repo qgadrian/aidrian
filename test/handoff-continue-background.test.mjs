@@ -1164,11 +1164,17 @@ test('one run of a session at a time: a run that starts while another holds the 
   const { env } = ownMarks(t, setting);
   const starts = [];
   let inner = null;
+  let owner;
   const outer = startHeld(heldArgs(setting, env, {
+    intent: ({ claimId }) => {
+      owner = claimId;
+      return true;
+    },
     launch: (hold) => {
       assert.equal(hold({ cwd: setting.dir, known: [] }), true);
       // Kept from the hold on, so a gate killed from here fails closed.
       assert.equal(JSON.parse(readFileSync(claimFile(setting), 'utf8')).kept, true);
+      assert.equal(JSON.parse(readFileSync(claimFile(setting), 'utf8')).claimId, owner);
       // A second run of the same session reaches its hold before the first recorded its start.
       inner = startHeld(heldArgs(setting, env, { launch: holdingLaunch(setting, starts, { id: 'feed0000', session: null, name: null, cwd: setting.dir, mode: 'auto' }), ended: () => true }));
       assert.equal(JSON.parse(readFileSync(claimFile(setting), 'utf8')).kept, true, 'the refused run leaves the holder\'s claim in place');
@@ -1178,9 +1184,34 @@ test('one run of a session at a time: a run that starts while another holds the 
     ended: () => true,
   }));
   assert.equal(outer.outcome, 'started');
+  assert.match(owner, /^[a-f0-9]{32}$/u);
+  assert.equal(outer.intended, true);
   assert.deepEqual(inner, { outcome: 'refused', busy: 'running' });
   assert.deepEqual(starts, ['abcd1234'], 'the second run started nothing');
   assert.equal(readdirSync(setting.store.dir).filter((name) => name.startsWith('claim-')).length, 0, 'the claim is gone once the start is recorded');
+});
+
+test('a gate overtaken during the host listing cannot promote or drop the replacement claim', t => {
+  const setting = setup(t);
+  const { env } = ownMarks(t, setting);
+  recordStart(setting);
+  const starts = [];
+  let replacement;
+  const held = startHeld(heldArgs(setting, env, {
+    launch: holdingLaunch(setting, starts),
+    ended: () => {
+      utimesSync(claimFile(setting), 1, 1);
+      replacement = claimStart(setting.store, SESSION);
+      return true;
+    },
+    intent: () => { starts.push('intent'); return true; },
+  }));
+  assert.equal(replacement.claimed, true);
+  assert.deepEqual(held, { outcome: 'refused', busy: 'unknown', intended: false });
+  assert.deepEqual(starts, []);
+  const current = JSON.parse(readFileSync(claimFile(setting), 'utf8'));
+  assert.equal(current.claimId, replacement.claimId);
+  assert.equal(current.kept, false);
 });
 
 test('the start record is read at the hold\'s own time: one written after the gate\'s time still refuses', (t) => {
@@ -1378,19 +1409,22 @@ test('only the initial claim expires after 10 minutes; kept and unreadable claim
     const when = (Date.now() - ms) / 1000;
     utimesSync(file, when, when);
   };
-  assert.deepEqual(claimStart(setting.store, SESSION), { claimed: true });
+  const initial = claimStart(setting.store, SESSION);
+  assert.equal(initial.claimed, true);
   assert.deepEqual(claimStart(setting.store, SESSION), { busy: 'running' });
   age(CLAIM_AGE + 1000);
-  assert.deepEqual(claimStart(setting.store, SESSION), { claimed: true }, 'a run\'s claim past CLAIM_AGE is taken again');
+  const replacement = claimStart(setting.store, SESSION);
+  assert.equal(replacement.claimed, true, 'a run\'s claim past CLAIM_AGE is taken again');
+  assert.notEqual(initial.claimId, replacement.claimId);
 
-  keepClaim(setting.store, SESSION);
+  assert.ok(keepClaim(setting.store, SESSION, replacement));
   age(CLAIM_AGE + 1000);
   assert.deepEqual(claimStart(setting.store, SESSION), { busy: 'kept' }, 'a kept claim outlives CLAIM_AGE');
   age(24 * 60 * 60 * 1000 + 1000);
   assert.deepEqual(claimStart(setting.store, SESSION), { busy: 'kept' });
 
   // The claim a hold keeps as its start begins: a run's for CLAIM_AGE, then kept, so a gate killed mid-start holds.
-  keepClaim(setting.store, SESSION, { starting: true });
+  assert.ok(keepClaim(setting.store, SESSION, { claimId: replacement.claimId, starting: true }));
   assert.deepEqual(claimStart(setting.store, SESSION), { busy: 'running' });
   age(CLAIM_AGE + 1000);
   assert.deepEqual(claimStart(setting.store, SESSION), { busy: 'kept' });

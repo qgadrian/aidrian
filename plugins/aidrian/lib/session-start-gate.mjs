@@ -11,7 +11,7 @@
 //    call, wherever it runs. No pending mark, no start. The checks run at the hold, just before the start, so a start
 //    the adapter refuses earlier says why as it always did.
 //    Once the claim is kept, a stop of `session` as the last hop of its chain under way (handoff-markers.mjs
-//    stoppingNow) refuses the start, and `intent()`, the caller's write-ahead record of the start, runs before the host
+//    stoppingNow) refuses the start, and `intent({ claimId })`, the caller's write-ahead record, runs before the host
 //    starts anything: one that fails starts nothing. The claim, there from before the start until after the start
 //    record, tells that helper a start is under way (docs/handoff.md#ending-the-last-hop).
 // 2. start: `launch(hold, identify)`, the caller's call into its host adapter, which knows the prompt, the name, and
@@ -61,13 +61,13 @@ export function safely(act) {
 // beside the started session's own, { sha256, slug, brief, chain, project }, as noteStarted takes them. `tags`, the
 // unattended mark's { project, issue } or null, are written into the new session's mark. `now` dates what it writes;
 // every read of the claim and the start record takes the time afresh, so a record written after `now` holds.
-// `intent()`, when given, is the caller's write-ahead record, which must return true for the start to go on; each
+// `intent({ claimId })`, when given, writes the launch owner and must return true for the start to go on; each
 // outcome then says, as `intended`, whether it ran, so the caller knows whether a record of the start is there to settle.
 // The background handoff route gives none, and its outcomes are as they were. `driver`, { run, root, state }, is the
 // driver mark of `session` when it drives a project run: the new session gets the same mark with its own, or it counts
 // as unheld and is stopped, so a driver's continuation is held as a driver from its first call.
 export function startHeld({ session, launch, stop, ended, store, root, floor, record, tags = null, driver = null, env, now, intent }) {
-  const state = { pending: null, claimed: false, refusal: null, ended: false, intended: false, identified: null, cwd: null };
+  const state = { pending: null, claimId: null, refusal: null, ended: false, intended: false, identified: null, cwd: null };
   const answer = held({ session, launch, stop, ended, store, root, floor, record, tags, driver, env, now, intent }, state);
   return typeof intent === 'function' ? { ...answer, intended: state.intended } : answer;
 }
@@ -75,8 +75,8 @@ export function startHeld({ session, launch, stop, ended, store, root, floor, re
 function held({ session, launch, stop, ended, store, root, floor, record, tags, driver, env, now, intent }, state) {
   const release = () => state.pending && safely(() => dropPending(state.pending));
   const settle = (result, keep = false) => {
-    if (keep) safely(() => keepClaim(store, session, { now: Date.now() }));
-    else if (state.claimed) dropClaim(store, session);
+    if (keep) keepClaim(store, session, { claimId: state.claimId });
+    else if (state.claimId) dropClaim(store, session, { claimId: state.claimId });
     return result;
   };
   let started;
@@ -136,12 +136,12 @@ export function priorStart(store, session) {
 // outcome that knows no session runs unheld.
 function holdFor({ session, ended, store, root, env, intent }, state) {
   return ({ cwd, known } = {}) => {
-    const claim = safely(() => claimStart(store, session, { now: Date.now() })) ?? { busy: 'unknown' };
+    const claim = safely(() => claimStart(store, session)) ?? { busy: 'unknown' };
     if (claim.busy) {
       state.refusal = { busy: claim.busy };
       return false;
     }
-    state.claimed = true;
+    state.claimId = claim.claimId;
     const { earlier, unread } = priorStart(store, session);
     if (unread) {
       state.refusal = { unread };
@@ -162,14 +162,14 @@ function holdFor({ session, ended, store, root, env, intent }, state) {
     // is under way (stoppingNow) refuses the start: its helper may have read the store before this claim was there, and
     // would stop the session beside what this start makes. A helper that notes after this read reads the claim after it
     // too, and stops nothing (lib/handoff-continue.mjs startedNext), so one of the two always yields.
-    if (safely(() => keepClaim(store, session, { now: Date.now(), starting: true })) !== null) {
+    if (keepClaim(store, session, { claimId: state.claimId, starting: true })) {
       if (stoppingNow(store, session, { now: Date.now() })) {
         state.refusal = { stopping: true };
       } else {
-        state.intended = typeof intent !== 'function' || safely(() => intent()) === true;
+        state.intended = typeof intent !== 'function' || safely(() => intent({ claimId: state.claimId })) === true;
         if (state.intended) return true;
       }
-    }
+    } else state.refusal = { busy: 'unknown' };
     safely(() => dropPending(state.pending));
     state.pending = null;
     return false;

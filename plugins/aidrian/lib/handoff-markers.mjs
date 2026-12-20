@@ -12,7 +12,7 @@
 //                              `readAsked` reads it: it never decides whether the record holds
 // A project run's start (lib/project-run-gate.mjs) starts a session from no brief: its floor's `brief` is null, and its
 // start record has `sha256` and `brief` null and `project`, { run, issue, attempt }, in their place.
-//   claim-<session>.json       { at, kept, starting }   a gate run's claim on starting a session for it (claimStart),
+//   claim-<session>.json       { at, kept, starting, claimId }   a gate run's claim on starting a session for it (claimStart),
 //                              written before the host starts anything and removed once the start record is there
 //   continued-<sha256>.md      the bytes of a brief that passed, as the background session it started reads them
 //   ending-<session>.json      { shell, id, next, host_pid | own, at }   a session that ends itself once its turn ends,
@@ -43,6 +43,7 @@ import path from 'node:path';
 import { CONTINUE_ROUTES } from './config-schema.mjs';
 import { checkDeadline } from './deadline.mjs';
 import { checkoutHolding, foldCase, isObject, processUid, resolvedPath } from './fs.mjs';
+import { withLocks } from './jsonl.mjs';
 
 // A session id that may name a file.
 export const SESSION_ID = /^[\w-]{1,128}$/u;
@@ -640,30 +641,32 @@ export const CLAIM_AGE = 10 * 60 * 1000;
 // How long a claim whose content cannot be read yet counts as one being written; older, it counts as kept.
 const CLAIM_WRITE = 5 * 1000;
 
-// Takes the claim of `session` on starting a session, as one file made only when none is there: { claimed: true }, or
-// { busy } when it cannot: `running` while another run's claim holds, `kept` while a claim kept after a start whose
-// outcome is unknown holds (keepClaim), and `unknown` when the store is refused or the claim cannot be made or read.
-// Only a pre-launch claim lapses, CLAIM_AGE from its file's modification time. The sweep never reaps claims;
-// a lapsed one is removed and the claim taken again once. The caller removes it with dropClaim.
-// Removing a lapsed claim is not atomic: two runs that find the same lapsed claim in the same instant may each remove
-// the other's new one. That is accepted: it needs a run that died 10 minutes ago, and the start record still holds.
-export function claimStart(store, session, { now = Date.now() } = {}) {
+// One fixed lock for the store. Only the read and mutation run under it, never a host or ledger call.
+function mutateClaim(store, session, now, change) {
   const name = sessionFile('claim', session);
-  if (store.refused || !name) return { busy: 'unknown' };
-  const file = path.join(store.dir, name);
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    try {
-      mkdirSync(store.dir, { recursive: true, mode: 0o700 });
-      writeFileSync(file, `${JSON.stringify({ at: now, kept: false })}\n`, { flag: 'wx', mode: 0o600 });
-      return { claimed: true };
-    } catch (error) {
-      if (error.code !== 'EEXIST') return { busy: 'unknown' };
-    }
-    const held = claimHeld(store, file, now);
-    if (held) return { busy: held };
-    rmSync(file, { force: true });
+  if (store.refused || !name) return null;
+  try {
+    const anchor = path.join(store.dir, '.launch-claims');
+    if (resolvedPath(store.dir) !== store.dir || looseFolder(store.dir, store.uid) || !absent(anchor)) return null;
+    mkdirSync(store.dir, { recursive: true, mode: 0o700 });
+    return withLocks([anchor], () => {
+      const at = now ?? Date.now(); // After waiting, so a lease cannot be promoted on a stale clock.
+      if (!Number.isSafeInteger(at) || at < 0) return null;
+      return change(name, at, claimState(store, path.join(store.dir, name), at));
+    }, { waitMs: 500 });
+  } catch {
+    return null;
   }
-  return { busy: 'running' };
+}
+
+// Publish by rename, replacing only an expired pre-launch claim, never unlinking it first.
+export function claimStart(store, session, { now } = {}) {
+  return mutateClaim(store, session, now, (name, at, { busy }) => {
+    if (busy) return { busy };
+    const claimId = randomBytes(16).toString('hex');
+    writeMarker(store, name, { at, kept: false, claimId });
+    return { claimed: true, claimId };
+  }) ?? { busy: 'unknown' };
 }
 
 // Whether the claim of `session` holds now, without taking it: 'kept', 'running', or 'unknown', as claimStart's `busy`,
@@ -673,7 +676,7 @@ export function claimStart(store, session, { now = Date.now() } = {}) {
 export function claimBusy(store, session, { now = Date.now(), unread = false } = {}) {
   const name = sessionFile('claim', session);
   if (store.refused || !name) return 'unknown';
-  return claimHeld(store, path.join(store.dir, name), now, unread);
+  return claimState(store, path.join(store.dir, name), now, unread).busy;
 }
 
 // Whether the claim file `file` still holds: 'kept', 'running', 'unknown' for one that is no regular file of this user,
@@ -681,46 +684,56 @@ export function claimBusy(store, session, { now = Date.now(), unread = false } =
 // a kept one after that, so a claim no read can check fails closed: a file of MARKER_CAP bytes or more, text
 // that is no JSON, and a value that is not a plain object whose `kept` is a boolean, and whose `starting`, when there,
 // is one too, such as `null` or a list.
-function claimHeld(store, file, now, unread = false) {
+function claimState(store, file, now, unread = false) {
   let stat;
   try {
     stat = lstatSync(file);
   } catch (error) {
-    return error.code === 'ENOENT' ? null : 'unknown';
+    return { busy: error.code === 'ENOENT' ? null : 'unknown' };
   }
-  if (!stat.isFile() || foreign(stat, store.uid)) return 'unknown';
-  const age = now - Math.floor(stat.mtimeMs);
+  if (!stat.isFile() || foreign(stat, store.uid)) return { busy: 'unknown' };
+  // A preflight can race a replacement. Never pair the previous owner's mtime with the new owner's bytes.
+  const found = readOwnFile(file, { uid: store.uid, cap: MARKER_CAP - 1 });
+  const age = now - Math.floor((found?.stat ?? stat).mtimeMs);
   let value;
   try {
-    value = stat.size < MARKER_CAP ? JSON.parse(readFileSync(file, 'utf8')) : undefined;
+    value = found ? JSON.parse(found.text) : undefined;
   } catch {
     value = undefined;
   }
-  if (!isClaim(value) && unread) return age <= CLAIM_AGE ? 'unknown' : null;
-  if (!isClaim(value)) return age > CLAIM_WRITE ? 'kept' : 'running';
-  if (value.kept !== true) return age <= CLAIM_AGE ? 'running' : null;
-  if (value.starting === true && age <= CLAIM_AGE) return 'running';
-  return 'kept';
+  if (!isClaim(value)) {
+    if (unread) return { busy: age <= CLAIM_AGE ? 'unknown' : null };
+    return { busy: age > CLAIM_WRITE ? 'kept' : 'running' };
+  }
+  if (!value.kept && age > CLAIM_AGE) return { busy: null };
+  const running = !value.kept || (value.starting && age <= CLAIM_AGE);
+  return { busy: running ? 'running' : 'kept', claimId: value.claimId };
 }
 
-// Whether `value` is a claim as claimStart and keepClaim write it.
+// Legacy claims still block starts but no caller can prove ownership of one.
+export const isStartClaimId = (id) => typeof id === 'string' && /^[a-f0-9]{32}$/u.test(id);
 const isClaim = (value) => isObject(value) && Number.isSafeInteger(value.at) && value.at >= 0 &&
+  (value.claimId === undefined || isStartClaimId(value.claimId)) &&
   typeof value.kept === 'boolean' && (value.starting === undefined || (value.kept && typeof value.starting === 'boolean'));
 
 // Keeps the claim of `session` until settlement: after a start whose outcome is unknown, or a session that started and could not
 // be held or stopped, so no later run of `session` starts another beside it. `starting` marks one kept as the start
 // begins, which reads as a run's claim for CLAIM_AGE and as kept after it. Returns the file, or null.
-export function keepClaim(store, session, { now = Date.now(), starting = false } = {}) {
-  return writeMarker(store, sessionFile('claim', session), { at: now, kept: true, ...(starting ? { starting: true } : {}) });
+export function keepClaim(store, session, { claimId, now, starting = false } = {}) {
+  if (!isStartClaimId(claimId)) return null;
+  return mutateClaim(store, session, now, (name, at, current) => current.claimId === claimId
+    ? writeMarker(store, name, { at, claimId, kept: true, ...(starting ? { starting: true } : {}) })
+    : null);
 }
 
-// Removes the claim of `session`. Never throws.
-export function dropClaim(store, session) {
-  try {
-    remove(store, sessionFile('claim', session));
-  } catch {
-    // A kept claim left on disk still blocks retries.
-  }
+// True only when this owner removed its claim. A stale settlement cannot release another launch.
+export function dropClaim(store, session, { claimId } = {}) {
+  if (!isStartClaimId(claimId)) return false;
+  return mutateClaim(store, session, undefined, (name, at, current) => {
+    if (current.claimId !== claimId) return false;
+    remove(store, name);
+    return true;
+  }) === true;
 }
 
 const idOrNull = (value) => value === null || (typeof value === 'string' && SESSION_ID.test(value));

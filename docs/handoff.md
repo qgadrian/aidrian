@@ -245,9 +245,10 @@ whatever the config says, and `background` only when the config says `"backgroun
    The gate checks this at its hold, just before the host would start a session, so a start that cannot run for
    another reason, such as no host command on PATH, still names that reason, and arms no clear while the record lives.
    To prevent duplicate starts, the hold first takes the session's claim in the
-   continuation store, `claim-<session>.json`, a file made only when none is there, and a run that finds another's
-   live claim starts nothing. Only a valid pre-launch claim lapses after 10 minutes. Replacing an expired claim takes separate
-   removal and creation steps, so simultaneous retries can both acquire it. The gate also checks the start record.
+   continuation store, `claim-<session>.json`. A run that finds another's live claim starts nothing.
+   Only a valid pre-launch claim lapses after 10 minutes. Each acquisition writes a fresh random 128-bit `claimId`.
+   A retry replaces an expired claim by atomic rename. A delayed gate cannot promote an expired claim or change
+   or remove a replacement: the owner must match on every write and removal. The gate also checks the start record.
    If the record cannot be read or validated, the shared gate refuses a new background
    or project start. The handoff gate leaves the clear route unarmed. Check the host's
    session list for earlier work before resuming the brief.
@@ -299,8 +300,13 @@ Once no gate or successor can still run, the Human can remove just `handoffs/.co
 under the folder `aidrian state` prints, using the **launching** session's id, not the successor's.
 Never clear the whole store. A subagent or background session must not do this.
 
-Existing claims need no conversion. Upgrade every writer: an older gate can still expire a claim, and the upgrade
-cannot recover one already removed. Check earlier unresolved starts by hand before retrying.
+Claim changes share a short lock in the continuation store. A writer that cannot get it within 500 ms refuses the
+change. The lock covers neither host calls nor ledger writes. This assumes one local filesystem with exclusive
+creation and atomic rename, not independent copies or a network filesystem with delayed visibility.
+Stop older gates and upgrade every writer before retrying: old versions can ignore ownership or expire a kept
+claim. Claims without an id retain their previous running or kept classification, but a new gate cannot prove
+ownership to release one. A malformed id never authorizes replacement. An upgrade cannot recover deleted claims;
+check earlier unresolved starts by hand.
 The claim protects one launching session in one store, not other sessions or projects. A project run separately
 checks uncertain issue attempts through `aidrian project wait`. That reconciliation depends on the host's listing
 and the run ledger. Check the recorded outcome rather than assuming the claim was released. It cannot settle an

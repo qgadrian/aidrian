@@ -449,6 +449,11 @@ test('the folder of a call comes from an absolute cd, git -C, or env -C, and the
   assert.deepEqual(await rows(`cd ${path.join(ROOT, 'gone')}; gh pr view 3`), [], 'a cd that failed, so the call ran in the old folder');
   assert.deepEqual(await rows('gh pr view 3'), [touched('acme/widgets', { number: 3 })]);
   assert.deepEqual(await rows(`env -C ${OTHER} gh pr view 3`), [touched('acme/other', { number: 3 }, OTHER)]);
+  const relative = path.relative(OWN, OTHER);
+  const stdout = `${URL_OF('acme/other', 12)}\n`;
+  assert.deepEqual(await rows(`env -C ${relative} gh pr create --draft 2>/dev/null`, { stdout }),
+    [created('acme/other', 12, OTHER)]);
+  assert.deepEqual(await rows(`env -C ${relative} gh pr create --draft && cd ${OTHER}`, { stdout }), []);
   assert.deepEqual(await rows("bash -c 'cd sub && gh pr view 3'"), [], 'a relative cd in a shell the line runs');
   assert.deepEqual(await rows('echo "$(pwd)" && gh pr view 3'), [touched('acme/widgets', { number: 3 })]);
 });

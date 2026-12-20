@@ -1026,16 +1026,34 @@ export function checkedSha(store, name, { now = Date.now() } = {}) {
 // nothing else. Never throws.
 export function sweep(store, now = Date.now()) {
   if (store.refused) return;
+  const expiredClears = [];
   for (const name of listStore(store)) {
     const temporary = TEMPORARY.exec(name)?.[1];
     if (!STORE_FILE.test(temporary ?? name)) continue;
     const age = temporary ? DAY : AGES[KIND.exec(name)[1]];
     try {
       const file = path.join(store.dir, name);
-      if (now - Math.floor(lstatSync(file).mtimeMs) > age) unlinkSync(file);
+      if (now - Math.floor(lstatSync(file).mtimeMs) <= age) continue;
+      if (/^(?:armed|ready|taken)-[\w-]+\.json$/u.test(name)) expiredClears.push({ file, age });
+      else unlinkSync(file);
     } catch {
       // Gone already, or another sweep got it.
     }
+  }
+  // One bounded wait for the whole batch. A gate may have replaced any candidate since the listing.
+  if (!expiredClears.length) return;
+  try {
+    withLaunchLock(store, () => {
+      for (const { file, age } of expiredClears) {
+        try {
+          if (now - Math.floor(lstatSync(file).mtimeMs) > age) unlinkSync(file);
+        } catch {
+          // A missing or unwritable marker does not prevent checking the rest.
+        }
+      }
+    });
+  } catch {
+    // A busy store leaves the candidates for the next sweep.
   }
 }
 

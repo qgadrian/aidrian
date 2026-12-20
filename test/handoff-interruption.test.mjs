@@ -116,10 +116,21 @@ test('a busy store lock refuses claim mutations without disturbing the current o
   assert.ok(owner.claimed);
   const lock = join(store.dir, '.launch-claims.lock.2');
   writeFileSync(lock, JSON.stringify({ host: hostname(), pid: process.pid }));
+  const clear = ['armed', 'ready', 'taken'].map(kind => join(store.dir, `${kind}-old.json`));
+  const unrelated = join(store.dir, 'tasks-old.json');
+  for (const file of [...clear, unrelated]) {
+    writeFileSync(file, 'old');
+    utimesSync(file, 1, 1);
+  }
+  sweep(store);
+  for (const file of clear) assert.equal(readFileSync(file, 'utf8'), 'old');
+  assert.throws(() => statSync(unrelated), { code: 'ENOENT' });
   assert.deepEqual(claimStart(store, 'ses_other'), { busy: 'unknown' });
   assert.equal(keepClaim(store, 'ses_owner', owner), null);
   assert.equal(dropClaim(store, 'ses_owner', owner), false);
   rmSync(lock);
+  sweep(store);
+  for (const file of clear) assert.throws(() => statSync(file), { code: 'ENOENT' });
   assert.ok(keepClaim(store, 'ses_owner', owner));
   assert.ok(dropClaim(store, 'ses_owner', owner));
 });

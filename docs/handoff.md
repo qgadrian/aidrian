@@ -302,7 +302,9 @@ Once no gate or successor can still run, the Human can remove just `handoffs/.co
 under the folder `aidrian state` prints, using the **launching** session's id, not the successor's.
 Never clear the whole store. A subagent or background session must not do this.
 
-Claim changes, clear eligibility and publication, cancellation, promotion and take share a short lock in the
+The sweep rechecks expired armed, ready and taken markers under one lock before deleting them. If the lock
+is busy, it leaves those markers for the next sweep. Other cleanup proceeds independently.
+Claim changes, clear eligibility and publication, cancellation, promotion and take share that short lock in the
 continuation store. A writer that cannot get it within 500 ms refuses the
 change. The lock covers neither host calls nor ledger writes. This assumes one local filesystem with exclusive
 creation and atomic rename, not independent copies or a network filesystem with delayed visibility.

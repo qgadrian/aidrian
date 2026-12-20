@@ -2,7 +2,8 @@ import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import fs, { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -227,8 +228,46 @@ test('the sweep removes markers past a day and floors past thirty days, and leav
   for (const name of ['armed-session-1.json', 'from-session-1.json', '.armed-x.json.1.0123456789ab.tmp', 'notes.txt']) age(path.join(store.dir, name), 25 * HOUR);
   age(path.join(store.dir, 'from-session-2.json'), 31 * 24 * HOUR);
   sweep(store);
-  assert.deepEqual(readdirSync(store.dir).sort(), ['from-session-1.json', 'notes.txt']);
+  assert.deepEqual(readdirSync(store.dir).sort(), ['.launch-claims.lock.1', '.launch-claims.lock.1.released', 'from-session-1.json', 'notes.txt']);
   sweep(openStore(path.join(setting.root, 'nowhere'), { maxChain: 3 }));
+});
+
+test('one sweep lock protects fresh replacements of expired armed, ready and taken markers', t => {
+  const { store } = setup(t);
+  mkdirSync(store.dir, { recursive: true });
+  const fresh = new Set();
+  for (const kind of ['armed', 'ready', 'taken']) {
+    for (const session of ['replace', 'expired']) {
+      const file = path.join(store.dir, `${kind}-${session}.json`);
+      writeFileSync(file, 'old');
+      age(file, 25 * HOUR);
+      if (session === 'replace') fresh.add(file);
+    }
+  }
+  // Publish immediately after the sweep observes each old mtime, before it acts on that observation.
+  const stat = fs.lstatSync;
+  const replaced = new Set();
+  t.mock.method(fs, 'lstatSync', (file, ...args) => {
+    const result = stat(file, ...args);
+    if (fresh.has(file) && !replaced.has(file)) {
+      replaced.add(file);
+      writeFileSync(`${file}.new`, 'fresh');
+      fs.renameSync(`${file}.new`, file);
+    }
+    return result;
+  });
+  syncBuiltinESMExports();
+  try {
+    sweep(store);
+  } finally {
+    fs.lstatSync.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.deepEqual(replaced, fresh);
+  for (const file of fresh) assert.equal(readFileSync(file, 'utf8'), 'fresh');
+  assert.deepEqual(readdirSync(store.dir).sort(), [
+    '.launch-claims.lock.1', '.launch-claims.lock.1.released', 'armed-replace.json', 'ready-replace.json', 'taken-replace.json',
+  ]);
 });
 
 test('a store inside a checkout is never written or read', (t) => {
@@ -555,7 +594,7 @@ test('the sweep deletes only the file names the store writes', (t) => {
   writeFileSync(path.join(store.dir, '.armed-s.json.12.0123456789ab.tmp'), '');
   for (const name of readdirSync(store.dir)) age(path.join(store.dir, name), 2 * 24 * HOUR);
   sweep(store);
-  assert.deepEqual(readdirSync(store.dir).sort(), [...foreign].sort());
+  assert.deepEqual(readdirSync(store.dir).sort(), [...foreign, '.launch-claims.lock.1', '.launch-claims.lock.1.released'].sort());
 });
 
 test('a store the disk will not write exits 2 with the error code, not a stack trace', { skip: process.getuid?.() === 0 && 'root writes anywhere' }, (t) => {

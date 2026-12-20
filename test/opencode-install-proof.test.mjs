@@ -212,7 +212,10 @@ test('candidate requires both effects, model delivery and ordered installed hook
   writeFileSync(control, 'changed');
   writeFileSync(path.join(dir, 'project/allowed.md'), 'allowed\n');
   const blocked = JSON.stringify({ error: { message: "Blocked: writes 'tracked.txt', a tracked file in the main checkout" } });
-  const replies = [blocked, 'control-ok', JSON.stringify({ error: { message: 'agents.main.deny has "Edit"' } }),
+  const refusal = message => JSON.stringify({ error: { message } });
+  const agent = 'agents.main.deny has "Edit"';
+  const trackedReason = JSON.parse(blocked).error.message;
+  const replies = [blocked, 'control-ok', refusal(`${agent}\n${trackedReason}`),
     blocked, 'Created file successfully: allowed.md'];
   const trace = [{ step: 'setup', status: 5 }, ...scripts.map((script, i) => ({ step: 'run', script, status: [2, 6, 7, 9].includes(i) ? 2 : 0 }))];
   for (const index of [11, 9, 4]) trace.splice(index, 0, { step: 'refuse', status: 'hook' });
@@ -220,6 +223,9 @@ test('candidate requires both effects, model delivery and ordered installed hook
   check();
   check(replies, trace.toSpliced(2, 2, trace[3], trace[2]), paths.toSpliced(6, 2, paths[7], paths[6]));
   for (const i of replies.keys()) assert.throws(() => check(replies.with(i, '{}')));
+  for (const partial of [agent, trackedReason, `${trackedReason}\n${agent}`]) {
+    assert.throws(() => check(replies.with(2, refusal(partial))), /combined refusal/u);
+  }
   assert.throws(() => check(replies, trace.toSpliced(4, 1)));
   assert.throws(() => check(replies, trace.with(8, { ...trace[8], status: 0 })));
   assert.throws(() => check(replies, trace.toSpliced(3, 1)));

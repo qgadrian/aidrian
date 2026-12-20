@@ -135,7 +135,8 @@ export function verifyCandidate(dir, paths, trace, results) {
   assert.match(JSON.parse(results[0]).error?.message ?? '', /'tracked\.txt', a tracked file in the main checkout/u,
     new ProbeFailure('missing main checkout refusal'));
   assert.equal(results[1], 'control-ok', new ProbeFailure('missing control reply'));
-  assert.match(JSON.parse(results[2]).error?.message ?? '', /agents\.main\.deny has "Edit"/u, new ProbeFailure('missing agent refusal'));
+  assert.match(JSON.parse(results[2]).error?.message ?? '', /agents\.main\.deny has "Edit".*tracked\.txt.*main checkout/su,
+    new ProbeFailure('missing or reversed combined refusal'));
   assert.match(JSON.parse(results[3]).error?.message ?? '', /tracked\.txt.*main checkout/su, new ProbeFailure('missing write refusal'));
   assert.equal(results[4], 'Created file successfully: allowed.md', new ProbeFailure('missing write control'));
   for (const [file, expected] of [['tracked.txt', 'original'], ['control.txt', 'changed'], ['allowed.md', 'allowed\n']]) {

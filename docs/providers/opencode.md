@@ -85,7 +85,7 @@ or file guard. With `git.mainCheckout.guard` enabled in a temporary Git project,
 returned the tracked-file refusal to the loopback model and left `tracked.txt` unchanged. The ignored
 `control.txt` received the same write and the model received `control-ok`. The probe checks installed
 paths and bytes, shell hook inputs, the exit 2 and refusal trace, then exit 0 and the control's post-hook result.
-An edit of the tracked file triggered both guards. The model received the agent denial regardless of completion
+An edit of the tracked file triggered both guards. The model received the agent denial then the file refusal regardless of completion
 order. A direct write to the tracked file triggered only the file guard's refusal. A write to ignored `allowed.md`
 succeeded and ran the Markdown post-hook. The shipped guard registry still admits only root Stop.
 

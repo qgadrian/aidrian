@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { profileOutcomes } from '../plugins/aidrian-opencode-mod/profile-outcomes.mjs';
+import { launchPlan } from '../plugins/aidrian/opencode/orchestration.mjs';
 
 const model = { providerID: 'local', id: 'probe', variant: 'low' };
 const tokens = { input: 10, output: 5, reasoning: 2, cache: { read: 3, write: 1 } };
@@ -57,6 +58,16 @@ function comparison(options, observed) {
   const records = [{ session: root }, { session: child, messages: [{ ...reply, model: observed }] }];
   return profileOutcomes(records)[0].runs[0].children[0].observed[0].comparison;
 }
+
+test('launch plans omit default child effort; only the observed variant can remain unknown', () => {
+  const ref = { ...model, variant: 'default' };
+  const roles = [{ id: session.agent, ref }, { id: agent, ref }];
+  const plan = launchPlan({ roles, name: 'example' }, {}, [{ ...ref, variants: [] }]);
+  assert.deepEqual(plan.metadata.aidrianModels[agent], { model: 'local/probe' });
+  assert.equal(comparison(plan.metadata, ref), 'match');
+  assert.equal(comparison(plan.metadata, model), 'different-variant');
+  assert.equal(comparison(plan.metadata, { ...model, variant: undefined }), 'unknown-variant');
+});
 
 test('effort lists apply to the assigned provider, model and role only', () => {
   const high = { ...model, variant: 'high' };

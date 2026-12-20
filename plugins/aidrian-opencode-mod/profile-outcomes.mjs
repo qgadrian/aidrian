@@ -14,7 +14,8 @@ function requested(root, session) {
   const choices = root.metadata.aidrianModels;
   if (!choices || !Object.hasOwn(choices, session.agent)) return null;
   try {
-    return identity(reference(choices[session.agent], session.agent));
+    // launchPlan omits effort when the child uses its model's default.
+    return identity({ variant: 'default', ...reference(choices[session.agent], session.agent) });
   } catch {
     return null;
   }

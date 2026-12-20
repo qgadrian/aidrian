@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import { assignment, available, coordinator, launchPlan, nativeName, profileRpc, profileVersion } from '../aidrian/opencode/orchestration.mjs';
+import { adaptiveEfforts, assignment, available, coordinator, launchPlan, nativeName, profileRpc, profileVersion } from '../aidrian/opencode/orchestration.mjs';
 import { selection, templates, lookup, withProfile } from './profiles.mjs';
 import { editProfiles, previewSelection } from './profile-editor.mjs';
 import { isDeepStrictEqual } from 'node:util';
@@ -120,7 +120,7 @@ export function assignmentOptions(roles, draft, selected) {
 }
 
 function active(profile, state, name = selection(state, profile.identity)) {
-  if (name !== 'inherit' && profile.profileVersion !== profileVersion) throw new Error('Update the Aidrian server plugin before using named profiles.');
+  if (name !== 'inherit' && ![1, profileVersion].includes(profile.profileVersion)) throw new Error('Update the Aidrian server plugin before using named profiles.');
   return withProfile(profile, name, lookup(state, name));
 }
 
@@ -152,18 +152,28 @@ async function assignments(context, saved, persist, state) {
   }
 }
 
-async function start(context, overrides, state, name) {
+async function start(context, overrides, state, name, adaptive = false) {
   const { profile: raw, location, models } = await inspect(context);
   const profile = active(raw, state, name);
   const plan = launchPlan(profile, overrides, models, currentModel(context));
+  if (adaptive) plan.metadata.aidrianEfforts = adaptiveEfforts(raw, overrides, models, plan.metadata);
+  return confirmSession(context, plan, location, profile);
+}
+
+export async function confirmSession(context, plan, location, profile) {
+  const adaptive = plan.metadata.aidrianEfforts;
   const summary = profile.roles.map(role => {
     if (role.id === coordinator) return `Primary: ${nativeName(plan.model)}`;
     const choice = plan.metadata.aidrianModels[role.id];
+    const variants = plan.metadata.aidrianEfforts?.[role.id];
+    if (variants) return `${role.id}: ${variants.map(value => `${choice.model}#${value}`).join(', ')} (default: ${choice.effort})`;
     const name = choice ? choice.model + (choice.effort ? `#${choice.effort}` : '') : nativeName(plan.model);
     return `${role.id}: ${name}`;
   });
   if (profile.name) summary.unshift(`${profile.name} · permitted providers: ${profile.providers.join(', ')}`);
-  const ok = await context.ui.dialog.confirm({ title: 'Start a new coordinated session?', message: summary.join('\n') });
+  if (adaptive) summary.unshift('Authorize the coordinator to choose the listed variants for each new specialist in this session only. Higher effort may cost more.');
+  const title = adaptive ? 'Authorize these model variants and start one session?' : 'Start a new coordinated session?';
+  const ok = await context.ui.dialog.confirm({ title, message: summary.join('\n') });
   if (!ok) return;
   await openSession(context, plan, location);
 }
@@ -172,6 +182,7 @@ export async function openSession(context, plan, location) {
   const created = await context.client.session.create({ ...plan, location });
   const session = await context.client.session.get({ sessionID: created.id });
   if (session.metadata?.coordinatorProfile !== plan.metadata.coordinatorProfile ||
+      !isDeepStrictEqual(session.metadata?.aidrianEfforts, plan.metadata.aidrianEfforts) ||
       !isDeepStrictEqual(session.metadata?.aidrianModels, plan.metadata.aidrianModels)) {
     throw new Error('The session did not retain the confirmed specialist models. No prompt was sent.');
   }
@@ -230,9 +241,11 @@ export function settings(context) {
     const scope = await dialog.select({ title: `Use ${name}`, options: [
       option('Start one session', 'once'), option('Set project default', 'project'),
       option('Set personal default', 'personal'),
+      ...(name === 'inherit' ? [] : [option('Start one session with adaptive effort', 'adaptive')]),
     ] });
     if (!scope) return;
     if (scope === 'once') return start(context, overrides, state, name);
+    if (scope === 'adaptive') return start(context, overrides, state, name, true);
     await update(s => saveSelection(s, scope));
   }
   const cockpit = () => configure(dialog, context.options, state.cockpit, draft => update(s => { s.cockpit = draft; }));

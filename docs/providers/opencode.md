@@ -119,6 +119,15 @@ available. Resumes, nested calls, separate review engines, other plugins and unr
 session metadata remain outside this check. Profiles are routing preferences, not
 provider isolation. Use native provider controls for mandatory restrictions.
 
+**Start one session with adaptive effort** appears after previewing a named profile.
+The confirmation authorizes the listed `provider/model#variant` choices per specialist
+for that session only. Higher effort may cost more. The bridge must support profile
+version 2. Only unpinned roles with a profile default among `low`, `medium`, `high`
+and at least two of those variants advertised can vary. Native, team, personal project
+and terminal overrides stay fixed. Omitting the model keeps the profile default.
+The choices apply to fresh direct dispatches. Native variant transport was checked
+with a loopback provider on OpenCode 2.6.6; autonomous selection remains unverified.
+
 ## Install
 
 The plugin installs as a package from this repository, by a Git specifier whose `::path:` selector names the plugin

@@ -5,7 +5,7 @@ export const profileRpc = {
   events: {},
   methods: { inspect: { input: { type: 'object', additionalProperties: false }, output: { type: 'object' } } },
 };
-export const profileVersion = 1;
+export const profileVersion = 2;
 const segment = /^[^\s\p{C}#/\\]+$/u;
 const valid = value => typeof value === 'string' && segment.test(value) && value !== '.' && value !== '..';
 
@@ -127,6 +127,56 @@ export function launchPlan(profile, overrides, models, selected) {
   return { agent: coordinator, model, metadata };
 }
 
+const efforts = ['low', 'medium', 'high'];
+const specialist = id => typeof id === 'string' && /^aidrian-[a-z][a-z-]{0,79}$/u.test(id) && id !== coordinator;
+const safeModel = model => typeof model === 'string' && model.length <= 256 &&
+  /^[a-zA-Z0-9][a-zA-Z0-9._-]*(?:\/[a-zA-Z0-9][a-zA-Z0-9._:-]*)+$/u.test(model);
+
+// Inspect the roles before profile defaults are filled in: even an effort-only project pin wins.
+export function adaptiveEfforts(raw, overrides, models, metadata) {
+  if (raw.profileVersion !== profileVersion) throw new Error('Update the Aidrian server plugin before using adaptive effort.');
+  if (!metadata.coordinatorProfile) throw new Error('Select a named profile for adaptive effort.');
+  const allowed = {};
+  for (const { id, ref, effort } of raw.roles) {
+    if (!specialist(id) || ref || effort || Object.hasOwn(overrides, id)) continue;
+    const choice = metadata.aidrianModels[id];
+    if (!safeModel(choice?.model) || !efforts.includes(choice.effort)) continue;
+    const resolved = reference(choice, id);
+    const model = models.find(m => m.providerID === resolved.providerID && m.id === resolved.id);
+    const variants = efforts.filter(value => model?.variants.some(v => v.id === value));
+    if (variants.length > 1 && variants.includes(choice.effort)) allowed[id] = variants;
+  }
+  if (!Object.keys(allowed).length) throw new Error('No unpinned specialist has multiple supported effort levels.');
+  return allowed;
+}
+
+function permittedModels(metadata, id) {
+  const allowed = metadata.aidrianEfforts;
+  if (!specialist(id) || !allowed || !Object.hasOwn(allowed, id)) return [];
+  const variants = allowed[id];
+  const choice = metadata.aidrianModels?.[id];
+  if (!safeModel(choice?.model) || !Array.isArray(variants) || variants.length < 2 || variants.length > efforts.length ||
+      new Set(variants).size !== variants.length ||
+      !variants.includes(choice.effort) || !variants.every(value => efforts.includes(value))) return [];
+  return variants.map(value => `${choice.model}#${value}`);
+}
+
+export function effortGuidance(session) {
+  const metadata = session?.metadata;
+  if (session?.agent !== coordinator || session.parentID || !metadata?.coordinatorProfile || !metadata.aidrianEfforts) return '';
+  const rows = [];
+  for (const id of Object.keys(metadata.aidrianEfforts)) {
+    const choices = permittedModels(metadata, id);
+    if (choices.length) rows.push(`${id}: ${choices.join(', ')}`);
+  }
+  if (!rows.length) return '';
+  return [
+    'For this session only, the Human authorized these subagent.model choices for fresh direct dispatches.',
+    'Omit model for the profile default. When permitted, choose low for routine work, medium for standard work or high for complex work.',
+    ...rows,
+  ].join('\n');
+}
+
 // Only a fresh direct dispatch from an explicitly configured coordinator receives its frozen choices.
 export async function applyChoices(context, event) {
   if (event.tool !== 'subagent' || event.agent !== coordinator) return;
@@ -152,7 +202,10 @@ export async function applyChoices(context, event) {
       return;
     }
     if (!model) throw new Error('Specialist outside the confirmed profile.');
-    if (input.model !== undefined && input.model !== model) throw new Error('Model differs from the confirmed profile.');
+    if (input.model !== undefined && input.model !== model) {
+      if (permittedModels(session.metadata, input.agent).includes(input.model)) return;
+      throw new Error('Model differs from the confirmed profile.');
+    }
     event.input = { ...input, model };
     return;
   }

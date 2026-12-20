@@ -1,12 +1,51 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { groupEnded, profile, verify } from '../scripts/opencode-confined-run.mjs';
+import { closed, correlate, groupEnded, profile, verify } from '../scripts/opencode-confined-run.mjs';
+
+test('a command exit with stdout inherited by a descendant cannot confirm shutdown', async () => {
+  const child = spawn(process.execPath, ['-e', `
+    require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 1500)'],
+      { stdio: ['ignore', 'inherit', 'ignore'] }).unref();
+  `], { stdio: ['ignore', 'pipe', 'ignore'] });
+  const deadline = new AbortController();
+  const result = closed(child, deadline.signal);
+  assert.deepEqual(await once(child, 'exit'), [0, null]);
+  assert.equal(child.stdout.destroyed, false);
+  deadline.abort();
+  await assert.rejects(result, { name: 'AbortError' });
+  assert.ok(child.stdout.destroyed);
+});
+
+test('the first shell must match one host session and the physical launch directory', () => {
+  const sessionID = 'ses_fixture';
+  const start = { type: 'step_start', sessionID, part: { sessionID } };
+  const state = { status: 'completed', output: '/task\n' };
+  const part = { sessionID, id: 'call_fixture', tool: 'shell', state };
+  const call = { type: 'tool_use', sessionID, part };
+  const observed = 'ses_fixture\n/task\n';
+  const check = (events, record = observed) =>
+    correlate(events.map(event => JSON.stringify(event)).join('\n'), record, '/task');
+  check([start, call]);
+  for (const events of [[], [start], [call], [start, call, call], [start, { ...call, sessionID: undefined }],
+    [start, { ...call, sessionID: 'ses_other' }], [start, call, { ...start, sessionID: 'ses_other' }]]) {
+    assert.throws(() => check(events));
+  }
+  for (const change of [{ sessionID: 'ses_other' }, { id: 'other' }, { tool: 'read' },
+    { state: { ...state, status: 'error' } }, { state: { ...state, output: '' } },
+    { state: { ...state, output: '/other' } }]) {
+    assert.throws(() => check([start, { ...call, part: { ...part, ...change } }]));
+  }
+  for (const record of ['', '\n/task\n', 'ses_other\n/task\n', 'ses_fixture\n', 'ses_fixture\n/other\n']) {
+    assert.throws(() => check([start, call], record));
+  }
+});
 
 test('the trial refuses automatic test cleanup and retained fixtures survive child exit', t => {
   const script = new URL('../scripts/opencode-confined-run.mjs', import.meta.url);

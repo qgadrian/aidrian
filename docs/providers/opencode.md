@@ -376,6 +376,15 @@ tree (including Git metadata) and `/dev/null`.
 Each launch uses a separate process group. A failed launch or an unconfirmed group exit leaves
 the fixture in place and prints its path. This check cannot account for descendants that leave the group.
 
+On 2.6.6, `opencode run --help` lists `--standalone` and `--format json` and has no `--dir`.
+The fixture launches in the physical task directory. The first and only scripted shell records
+`OPENCODE_SESSION_ID` and `pwd -P` before the write checks. The trial requires one session ID
+across the JSON events and their parts matching the shell record. Both the recorded directory
+and `pwd -P` in the completed shell event's output must match the launch directory.
+The events supplied no independent host directory field. The shell controls both observations,
+and the completed event arrives after execution. This correlation cannot establish trustworthy
+readiness before the first tool runs or prove plugin guard enforcement. The trial loads no aidrian plugin.
+
 Restricting outbound TCP to the provider port gave `Transport: EPERM`: `--standalone` also connects to
 its private server on a dynamic port. The working profile permits **all loopback TCP ports**. The script
 targets only the fixture, but the profile cannot isolate other local listeners. This checks ordinary writes

@@ -63,6 +63,14 @@ test('review rejects a withdrawn alternative variant before consent or session c
   assert.equal(created, 0);
 });
 
+test('a same-model alternative cannot authorize a different effort', async () => {
+  const model = 'deepseek/flash#high';
+  const session = { agent: coordinator, metadata: { ...metadata, modelAlternatives: { [id]: model } } };
+  assert.equal(effortGuidance(session), '');
+  const event = { agent: coordinator, tool: 'subagent', input: { agent: id, model } };
+  await assert.rejects(applyChoices({ session: { get: async () => session } }, event), /differs/);
+});
+
 test('mixed authorization cannot introduce unlisted variants', async () => {
   const session = { agent: coordinator, metadata: { ...metadata, modelAlternatives: { [id]: choice },
     aidrianEfforts: { [id]: ['low', 'high'] } } };

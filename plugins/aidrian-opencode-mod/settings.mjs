@@ -285,7 +285,8 @@ export function settings(context) {
       return update(s => { if (s.selections) delete s.selections[id]; });
     }
     const { profile, models } = await inspect(context);
-    if (name === 'manage') return editProfiles(dialog, state, update, models, chooseModel);
+    if (name === 'manage') return editProfiles(dialog, state, update, models, chooseModel,
+      async () => (await inspect(context)).models);
     const id = profile.identity;
     const preview = active(profile, state, name);
     const saveSelection = previewSelection(state, name, id);

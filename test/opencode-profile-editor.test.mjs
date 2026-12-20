@@ -37,8 +37,19 @@ test('unchanged custom profiles, templates and inheritance can become defaults',
 
 function run(state, ...keys) {
   const next = () => keys.shift();
-  return editProfiles({ select: next, prompt: next, confirm: next }, state, fn => fn(state), models, next);
+  return editProfiles({ select: next, prompt: next, confirm: next }, state, fn => fn(state), models, next, () => models);
 }
+
+test('a withdrawn variant cannot replace the active profile during editing', async () => {
+  const state = { profiles: { trial: structuredClone(base) }, personal: 'trial' };
+  const keys = ['trial', 'edit', 'default', ':save', ':cancel'];
+  const alerts = [];
+  const dialog = { select: () => keys.shift(), alert: value => alerts.push(value.title) };
+  await editProfiles(dialog, state, fn => fn(state), models, () => high,
+    async () => [{ ...models[0], variants: [{ id: 'low' }] }]);
+  assert.deepEqual(alerts, ['Profile not saved']);
+  assert.deepEqual(state, { profiles: { trial: base }, personal: 'trial' });
+});
 
 test('duplicate creates a separate draft and cancellation keeps the saved selection', async () => {
   const state = {};

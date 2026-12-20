@@ -180,7 +180,8 @@ function permittedModels({ modelAlternatives, aidrianEfforts: allowed, aidrianMo
   const alternate = modelAlternatives?.[id];
   if (specialist(id) && typeof alternate === 'string' && aidrianModels?.[id]) {
     const [model, variant, ...extra] = alternate.split('#');
-    if (!extra.length && safeModel(model) && (variant === undefined || /^[a-zA-Z0-9_-]{1,48}$/u.test(variant))) {
+    if (model !== aidrianModels[id].model && !extra.length && safeModel(model) &&
+        (variant === undefined || /^[a-zA-Z0-9_-]{1,48}$/u.test(variant))) {
       return [alternate];
     }
   }

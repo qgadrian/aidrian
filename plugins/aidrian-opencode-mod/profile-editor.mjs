@@ -67,7 +67,7 @@ async function promptName(dialog, state, original, value = '') {
   return name;
 }
 
-export async function editProfiles(dialog, state, update, models, chooseModel) {
+export async function editProfiles(dialog, state, update, models, chooseModel, refreshModels) {
   const custom = Object.keys(state.profiles ?? {});
   const source = await dialog.select({ title: 'Manage model profiles', options: [
     option('Create profile', ':new'),
@@ -104,6 +104,7 @@ export async function editProfiles(dialog, state, update, models, chooseModel) {
     try {
       if (selected === ':rename') name = await promptName(dialog, state, original, name) ?? name;
       else if (selected === ':save') {
+        models = await refreshModels();
         await update(s => saveProfile(s, { original, before, name, draft }, models));
         return;
       } else {

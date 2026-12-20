@@ -9,7 +9,7 @@ import { promisify } from 'node:util';
 import { model, verifyHistory } from './opencode-compaction-proof.mjs';
 import { checkParents } from './opencode-proof.mjs';
 
-export function verify({ id, rows }, requests) {
+export function verify({ id, rows, resumed }, requests) {
   assert.equal(rows.length, 2);
   const [first, last] = rows;
   assert.deepEqual(rows.map(row => row.sessionID), [id, id]);
@@ -18,6 +18,7 @@ export function verify({ id, rows }, requests) {
   assert.equal(first.text, `${lines[0]}\n${lines[1]}\n`);
   assert.equal(first.boundary, JSON.parse(lines[1]).boundary);
   assert.equal(last.boundary, first.boundary);
+  assert.equal(resumed, last.text);
 }
 
 const reader = new URL('../plugins/aidrian/lib/hosts/opencode-transcript.mjs', import.meta.url);
@@ -25,6 +26,7 @@ const probe = `
   import { OpenCode } from '@opencode/sdk';
   import { readClientUsage } from ${JSON.stringify(reader.href)};
   const rows = [];
+  let firstPage, resumed;
   const done = Promise.withResolvers();
   let requested = false;
   const plugin = { id: 'embedded-history', async setup(ctx) {
@@ -38,8 +40,16 @@ const probe = `
       const text = await readClientUsage(host, sessionID);
       const context = await ctx.session.context({ sessionID });
       rows.push({ sessionID, text, boundary: context[0]?.id });
-      if (rows.length === 1) await ctx.session.synthetic({ sessionID, text: 'Continue the probe' });
-      else done.resolve();
+      if (rows.length === 1) {
+        firstPage = await host.message.list({ sessionID, order: 'asc', limit: 100 });
+        if (!firstPage.cursor?.next) throw new Error('No continuation cursor');
+        await ctx.session.synthetic({ sessionID, text: 'Continue the probe' });
+      } else {
+        resumed = await readClientUsage({ message: { list(query, options) {
+          return query.cursor ? host.message.list(query, options) : firstPage;
+        } } }, sessionID);
+        done.resolve();
+      }
     });
   }};
   const host = await OpenCode.create({ plugins: [plugin] });
@@ -49,7 +59,7 @@ const probe = `
     // Prompt submission can return before the first idle callback.
     const timer = setTimeout(() => done.reject(new Error('Missing idle history')), 30000);
     await done.promise.finally(() => clearTimeout(timer));
-    console.log(JSON.stringify({ id, rows }));
+    console.log(JSON.stringify({ id, rows, resumed }));
   } finally {
     await host.close();
   }

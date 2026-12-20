@@ -1344,9 +1344,12 @@ The registered `experimental.idle` callback captures the host by closure. `readC
 calls `host.message.list` inside that callback. The first idle read included the 42-token input
 and completed boundary. After a synthetic continuation, the second retained both and added
 the 17-token input. Both boundary IDs matched session context. Prompt submission can return
-before either observation, so the proof waits for the second callback. This verifies usage
-for one synthetic root across one compaction. It gives no snapshot guarantee during concurrent
-writes and supplies no host reference to the installed server plugin.
+before either observation, so the proof waits for the second callback.
+
+The proof also saves the first page before continuation and follows its cursor after the second
+turn. That read included the new request and matched a fresh read of both turns. A cursor can
+therefore include later appends. It does not freeze history at the first page. This experiment
+does not cover edits to earlier messages or supply a host reference to the installed server plugin.
 
 On macOS, `node scripts/opencode-embedded-continuation-proof.mjs` uses the same disposable
 SDK 2.6.6 setup. After the source root's idle callback and stored idle message, the application

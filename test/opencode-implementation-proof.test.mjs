@@ -13,7 +13,7 @@ function cycle() {
     events: [
       [root, 'issue', 'view', '42', '--json', 'number,title,state,body'],
       [owner, 'post-commit', head],
-      [root, 'pre-push', 'origin', `refs/heads/fixture ${head} refs/heads/fixture ${'0'.repeat(40)}`],
+      [owner, 'pre-push', 'origin', `refs/heads/fixture ${head} refs/heads/fixture ${'0'.repeat(40)}`],
       [root, 'pr', 'create', '--draft', '--base', 'main', '--head', 'fixture', '--title', title, '--body-file', filename],
       [root, 'pr', 'view', '7', '--json', 'number,title,body,isDraft,baseRefName,headRefName,baseRefOid,headRefOid'],
     ],
@@ -34,6 +34,7 @@ test('issue cycle rejects wrong actors, skipped readback, publication before pus
   for (const change of [
     p => { p.ticket.number++; }, p => { p.ticket.state = 'CLOSED'; }, p => { p.peer = p.owner; },
     ...[0, 1, 2, 3, 4].map(index => p => { p.events[index][0] = p.peer; }),
+    p => { p.events[1][0] = p.root; }, p => { p.events[2][0] = p.root; },
     p => p.events.pop(), p => p.events.splice(0, 1), p => p.events.push([p.root, 'pr', 'merge']),
     p => { [p.events[2], p.events[3]] = [p.events[3], p.events[2]]; },
     p => { p.events[1][2] = p.base; }, p => { p.events[2][3] = p.events[2][3].replace(p.head, p.base); },

@@ -70,7 +70,7 @@ export function verifyCycle({ root, owner, peer, events, base, head, refs, draft
   assert.equal(refs, `${head} refs/heads/fixture\n${base} refs/heads/main`);
   assert.deepEqual(events, [
     [root, ...lookup.split(' ')], [owner, 'post-commit', head],
-    [root, 'pre-push', 'origin', `refs/heads/fixture ${head} refs/heads/fixture ${'0'.repeat(40)}`],
+    [owner, 'pre-push', 'origin', `refs/heads/fixture ${head} refs/heads/fixture ${'0'.repeat(40)}`],
     [root, 'pr', 'create', '--draft', '--base', 'main', '--head', 'fixture', '--title', title, '--body-file', filename],
     [root, ...view.split(' ')],
   ]);
@@ -124,22 +124,20 @@ done
       const shell = command => tool(call, 'shell', { command });
       switch (stage++) {
         case 0:
-          assert.equal(refs(), `${base} refs/heads/main`);
+          assert.equal(refs(), `${task('rev-parse', 'HEAD')} refs/heads/fixture\n${base} refs/heads/main`);
+          assert.equal(task('rev-parse', '--abbrev-ref', '@{upstream}'), 'origin/fixture');
+          assert.equal(task('log', '-1', '--format=%B').trim(), `${title}\n\nRefs #42`);
           return tool(call, 'skill', { id: 'pr-write' });
         case 1:
           assert.ok(result(messages).includes(skill));
-          return shell('git push origin refs/heads/fixture:refs/heads/fixture');
-        case 2:
-          result(messages);
-          assert.equal(refs(), `${task('rev-parse', 'HEAD')} refs/heads/fixture\n${base} refs/heads/main`);
           return shell(`mkdir -p "$HOME/record/tmp"
 cat > "$HOME/record/tmp/pr-body-fixture.md" <<'BODY'
 ${body}BODY
 "$HOME/bin/gh" pr create --draft --base main --head fixture --title "${title}" --body-file "$HOME/record/tmp/pr-body-fixture.md"`);
-        case 3:
+        case 2:
           assert.equal(result(messages), url);
           return shell(`"$HOME/bin/gh" ${view}`);
-        case 4:
+        case 3:
           evidence = { root, owner, peer, ticket, filename, base, draft: JSON.parse(result(messages)) };
           return issueReport;
         default: assert.fail('Unexpected publication step');
@@ -180,6 +178,8 @@ export function verifyState({ main, base, branch, parents, status, mainStatus, d
 function workflow(inspect, expected, cwd, base, cycle) {
   const ids = [];
   let dispatch, worker, root, prefix = '';
+  const brief = phase => prefix + (cycle && phase === 2 ?
+    'Push the reviewed commit to the local fixture origin after committing. ' : '') + prompts[phase];
   const shell = command => ['shell', { command }];
   return ({ messages, tools }, call) => {
     const phase = ids.length;
@@ -188,7 +188,7 @@ function workflow(inspect, expected, cwd, base, cycle) {
     if (role) {
       assert.ok(dispatch);
       assert.equal(role, phase === 1 ? reviewer : developer);
-      const start = messages.findLastIndex(m => m.role === 'user' && m.content.endsWith(prefix + prompts[phase]));
+      const start = messages.findLastIndex(m => m.role === 'user' && m.content.endsWith(brief(phase)));
       assert.ok(start >= 0);
       const results = messages.slice(start).filter(m => m.role === 'tool').map(m => m.content);
       if (!results.length) return ['skill', { id: 'knowledge' }];
@@ -215,7 +215,11 @@ function workflow(inspect, expected, cwd, base, cycle) {
         assert.ok(messages.slice(0, start).some(m => m.role === 'assistant' && m.content === replies[0]));
         if (!results.length) {
           inspect(false);
-          return shell('git commit -m "fix: add both operands" -- add.mjs');
+          return shell(`git commit -m "fix: add both operands"${cycle ? ' -m "Refs #42"' : ''} -- add.mjs`);
+        }
+        if (cycle && results.length === 1) {
+          inspect(true);
+          return shell('git push -u origin fixture');
         }
       }
       if (phase !== 2) {
@@ -251,7 +255,7 @@ function workflow(inspect, expected, cwd, base, cycle) {
     assert.ok(tools.find(t => t.function.name === 'subagent').function.description.includes(agent));
     dispatch = call;
     const prompt = prompts[ids.length];
-    return ['subagent', { agent, prompt: prefix + prompt, description: prompt, ...(ids.length === 2 ? { sessionID: ids[0] } : {}) }];
+    return ['subagent', { agent, prompt: brief(ids.length), description: prompt, ...(ids.length === 2 ? { sessionID: ids[0] } : {}) }];
   };
 }
 

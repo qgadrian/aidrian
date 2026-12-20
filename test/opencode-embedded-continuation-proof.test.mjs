@@ -13,11 +13,18 @@ const root = id => ({ id, parent: null, directory });
 const history = text => [['user', text], 'assistant', 'idle'];
 const result = {
   source, destination, refused: true, afterRefusal: [root(source)],
+  duringLaunch: 'running', afterCompletion: 'kept',
   roots: [root(source), root(destination)], idle: [source, destination],
   original: history(original), fresh: history(fresh),
 };
 const request = content => ({ kind: 'primary', messages: [{ role: 'user', content }] });
 const requests = [request(original), request([{ type: 'text', text: fresh }])];
+
+test('duplicate attempts must encounter the shared claim at both stages', () => {
+  for (const change of [{ duringLaunch: 'unknown' }, { afterCompletion: 'running' }, { afterCompletion: undefined }]) {
+    assert.throws(() => verify({ ...result, ...change }, requests, directory, brief), assert.AssertionError);
+  }
+});
 
 test('changed copy leaves only the original root; both completed turns stay in the project', () => {
   verify(result, requests, directory, brief);

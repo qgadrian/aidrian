@@ -17,6 +17,7 @@ export function verify(result, requests, directory, brief) {
   const expected = brief + instruction;
   assert.deepEqual(result, {
     source, destination, refused: true, afterRefusal: [root(source)],
+    duringLaunch: 'running', afterCompletion: 'kept',
     roots: [source, destination].sort().map(root), idle: [source, destination],
     original: history(sourcePrompt), fresh: history(expected),
   });
@@ -54,19 +55,29 @@ async function trial(host, idle, changed, valid, sourceText, suffix) {
   }
   const source = await create();
   await turn(source, sourceText);
-  async function resume(fixture) {
+  const store = () => openStore(state, { checkouts: [directory] });
+  let duringLaunch;
+  async function resume(fixture, replay = false) {
     const text = verifiedText(fixture, suffix);
     if (text === null) return null;
+    const claim = claimStart(store(), source);
+    if (!claim.claimed) return { busy: claim.busy };
+    if (replay) throw new Error('Duplicate continuation admitted');
+    if (!keepClaim(store(), source, { starting: true })) throw new Error('Missing launch claim');
+    duringLaunch = claimStart(store(), source).busy;
+    if (duringLaunch !== 'running') throw new Error('Duplicate launch admitted');
     const id = await create();
     if (id === source || (await history(id)).length) throw new Error('Expected fresh root');
     await turn(id, text);
+    if (!keepClaim(store(), source)) throw new Error('Missing completion claim');
     return id;
   }
   const refused = await resume(changed) === null;
   const afterRefusal = await roots();
   if (!refused || afterRefusal.length !== 1 || afterRefusal[0].id !== source) throw new Error('Unexpected continuation');
   const destination = await resume(valid);
-  return { source, destination, refused, afterRefusal, roots: await roots(), idle,
+  const afterCompletion = (await resume(valid, true)).busy;
+  return { source, destination, refused, afterRefusal, duringLaunch, afterCompletion, roots: await roots(), idle,
     original: await history(source), fresh: await history(destination) };
 }
 
@@ -78,6 +89,8 @@ function prepare(dir, cwd) {
   const program = `
     import { OpenCode } from '@opencode/sdk';
     import { spawnSync } from 'node:child_process';
+    import { claimStart, keepClaim, openStore } from ${JSON.stringify(new URL('../plugins/aidrian/lib/handoff-markers.mjs', import.meta.url).href)};
+    const state = ${JSON.stringify(join(dir, 'probe-state'))};
     ${verifiedText}
     ${trial}
     const idle = [];

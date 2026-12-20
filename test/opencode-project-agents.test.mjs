@@ -1,12 +1,14 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import fs, { mkdirSync, mkdtempSync, realpathSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { agentSnippet } from '../plugins/aidrian/opencode/agent-export.mjs';
+import { projectAgentSnippet } from '../plugins/aidrian/scripts/opencode-project-agents.mjs';
 
 const plugin = fileURLToPath(new URL('../plugins/aidrian/', import.meta.url));
 const script = path.join(plugin, 'scripts/opencode-project-agents.mjs');
@@ -72,6 +74,37 @@ test('missing, malformed, redirected and invalid team settings fail without part
   const broken = project();
   writeFileSync(path.join(broken, '.aidrian/config.json'), 'private-marker');
   assert.doesNotMatch(refused(broken, explorer), /private-marker/);
+});
+
+test('a replaced pointer, team file or enclosing directory invalidates the export', (t) => {
+  const original = fs.lstatSync;
+  for (const kind of ['pointer', 'file', 'directory']) {
+    const root = project({ version: 1 }, 'team');
+    const target = path.join(root, kind === 'pointer' ? '.aidrian.json' : 'team/config.json');
+    let replaced = false;
+    const mock = t.mock.method(fs, 'lstatSync', (file, options) => {
+      const stat = original(file, options);
+      if (!replaced && file === target) {
+        replaced = true;
+        if (kind === 'directory') {
+          renameSync(path.join(root, 'team'), path.join(root, 'moved'));
+          symlinkSync('moved', path.join(root, 'team'));
+        } else {
+          renameSync(target, `${target}.old`);
+          writeFileSync(target, JSON.stringify(kind === 'pointer' ? { dir: 'team' } : { version: 1 }));
+        }
+      }
+      return stat;
+    });
+    syncBuiltinESMExports();
+    try {
+      assert.throws(() => projectAgentSnippet(root, [explorer]), /invalid team project configuration/u);
+      assert.equal(replaced, true);
+    } finally {
+      mock.mock.restore();
+      syncBuiltinESMExports();
+    }
+  }
 });
 
 test('invalid selections and unsupported selected defaults fail as a unit', () => {

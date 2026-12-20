@@ -1,4 +1,4 @@
-import { lstatSync, readFileSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { agentCall } from '../lib/agent-models.mjs';
@@ -7,22 +7,45 @@ import opencode from '../lib/hosts/opencode.mjs';
 import { strictConfigPathIn } from '../lib/project.mjs';
 import { agentSnippet } from '../opencode/agent-export.mjs';
 
-// Project discovery also loads machine settings. Read only the explicit root's
-// team pointer and config, refusing links even when they stay in the project.
+// Check the opened file and its path before consuming bytes. Keep the same
+// descriptor through the read, then reject a changed path before returning.
+function checkedText(root, file) {
+  const entries = [];
+  let target = root;
+  for (const part of file.split('/')) {
+    target = path.join(target, part);
+    const stat = lstatSync(target, { bigint: true, throwIfNoEntry: false });
+    if (!stat) return null;
+    if (stat.isSymbolicLink()) throw new Error('Unexpected config link');
+    entries.push({ target, stat });
+  }
+  const expected = entries.at(-1).stat;
+  if (!expected.isFile()) throw new Error('Expected a config file');
+  const same = (a, b) => a.dev === b.dev && a.ino === b.ino && a.mode === b.mode;
+  const checkPath = () => {
+    for (const entry of entries) {
+      if (!same(entry.stat, lstatSync(entry.target, { bigint: true }))) throw new Error('Changed config path');
+    }
+  };
+  const fd = openSync(target, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const actual = fstatSync(fd, { bigint: true });
+    if (!actual.isFile() || !same(expected, actual)) throw new Error('Changed config file');
+    checkPath();
+    const text = readFileSync(fd, 'utf8');
+    checkPath();
+    return text;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+// Project discovery also loads machine settings. Read only the explicit root's team files.
 function teamModels(root) {
   const files = new Map();
   function read(file) {
     if (files.has(file)) return files.get(file);
-    let target = root;
-    let stat;
-    for (const part of file.split('/')) {
-      target = path.join(target, part);
-      stat = lstatSync(target, { throwIfNoEntry: false });
-      if (!stat) return null;
-      if (stat.isSymbolicLink()) throw new Error('Unexpected config link');
-    }
-    if (!stat.isFile()) throw new Error('Expected a config file');
-    const text = readFileSync(target, 'utf8');
+    const text = checkedText(root, file);
     files.set(file, text);
     return text;
   }

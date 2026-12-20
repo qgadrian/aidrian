@@ -88,7 +88,7 @@ async function chooseModel(dialog, models) {
 async function inspect(context) {
   const location = context.location ?? context.data.location.default();
   if (location.directory !== process.cwd()) throw new Error('Open the trusted local project from its launch directory.');
-  const profile = await context.client.rpc(profileRpc).inspect({});
+  const profile = await context.client.rpc(profileRpc).inspect({}, { location: { directory: location.directory } });
   if (profile.directory !== location.directory) throw new Error('The bridge and terminal have different project directories.');
   try {
     const script = fileURLToPath(new URL('./project.mjs', import.meta.url));

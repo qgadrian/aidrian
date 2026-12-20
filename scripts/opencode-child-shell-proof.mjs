@@ -36,10 +36,20 @@ function configure(dir, url) {
   });
 }
 
-const shell = { command: 'sleep 2 && printf SHELL_FINISHED', background: true, timeout: 6000 };
+const cases = {
+  success: { command: 'sleep 2 && printf SHELL_FINISHED', timeout: 6000, result: 'SHELL_FINISHED' },
+  nonzero: { command: 'sleep 2 && printf SHELL_FAILED && exit 7', timeout: 6000,
+    result: 'SHELL_FAILED\n\nExit code: 7' },
+  timeout: { command: 'printf SHELL_STARTED && sleep 5 && printf TOO_LATE', timeout: 2000,
+    result: `SHELL_STARTED
+
+Command timed out after 2 seconds. If it needs longer and isn't waiting for input, rerun with a larger timeout.
+Exit code: 143 (SIGTERM)` },
+};
 const dispatch = { agent: 'general', description: 'Check shell wake', prompt: 'CHILD_SHELL' };
 
-export function verifyShell(events) {
+export function verifyShell(events, mode = 'success') {
+  const shell = cases[mode];
   const root = events.find(e => e.role === 'ROOT')?.sessionID;
   const first = events.find(e => e.role === 'CHILD');
   const child = first?.sessionID;
@@ -63,12 +73,19 @@ Background work still running:
 - shell (${shellID}): ${shell.command}
 </background-result>`;
   const wake = `<background-result kind="shell" id="${shellID}" state="completed" command="${shell.command}">
-SHELL_FINISHED
+${shell.result}
 </background-result>`;
   const completed = `<background-result kind="subagent" sessionID="${child}" state="completed" description="${dispatch.description}">
 CHILD_2
 </background-result>`;
-  // Initial model calls can interleave. After root idle every notification has a unique recipient and order.
+  // Initial calls can interleave. Check every retained history before comparing the order of wakes.
+  assert.ok(first.users[0].endsWith(dispatch.prompt));
+  const requests = events.filter(e => e.users);
+  const histories = (sessionID, role) => requests.filter(e => e.sessionID === sessionID && e.role === role).map(e => e.users);
+  const initial = [first.users[0]];
+  assert.equal(requests.length, 7);
+  assert.deepEqual(histories(root, 'ROOT'), [['ROOT'], ['ROOT'], ['ROOT', running], ['ROOT', running, completed]]);
+  assert.deepEqual(histories(child, 'CHILD'), [initial, initial, [...initial, wake]]);
   const sequence = events.filter(e => !e.schema && (!e.users || e.users.length > 1));
   assert.deepEqual(sequence, [
     { sessionID: root, background: [{ kind: 'subagent', sessionID: root, childSessionID: child,
@@ -84,7 +101,7 @@ CHILD_2
   ]);
 }
 
-function fixture(events) {
+function fixture(events, mode) {
   const seen = new Set();
   const rootIdle = Promise.withResolvers();
   let count = 0;
@@ -114,7 +131,8 @@ function fixture(events) {
         await rootIdle.promise;
       }
       const name = child ? 'shell' : 'subagent';
-      const args = child ? shell : dispatch;
+      const { command, timeout } = cases[mode];
+      const args = child ? { command, timeout, background: true } : dispatch;
       stream(res, { role: 'assistant', tool_calls: [{ index: 0, id: name, type: 'function',
         function: { name, arguments: JSON.stringify(args) } }] }, true);
     } catch {
@@ -123,12 +141,12 @@ function fixture(events) {
   });
 }
 
-async function run() {
+async function run(mode) {
   const base = realpathSync(tmpdir());
   checkParents(base);
   const dir = mkdtempSync(path.join(base, 'child-shell-proof-'));
   const events = [];
-  const server = fixture(events);
+  const server = fixture(events, mode);
   try {
     const env = { PATH: process.env.PATH, HOME: dir, TMPDIR: dir,
       OPENCODE_DISABLE_MODELS_FETCH: '1', OPENCODE_DISABLE_AUTOUPDATE: '1', OPENCODE_DISABLE_DEFAULT_PLUGINS: '1',
@@ -141,8 +159,8 @@ async function run() {
     await once(server, 'listening');
     configure(dir, `http://127.0.0.1:${server.address().port}`);
     await exec('opencode', ['run', '--standalone', '-m', 'localprobe/probe', 'ROOT'], options);
-    verifyShell(events);
-    console.log('OpenCode 2.6.6: background shell completion woke its child owner, then the parent received the final child report.');
+    verifyShell(events, mode);
+    console.log(`OpenCode 2.6.6 (${mode}): background shell completion woke its child owner, then the parent received the final child report.`);
   } finally {
     server.close();
     server.closeAllConnections();
@@ -150,4 +168,6 @@ async function run() {
   }
 }
 
-if (process.argv[1] === import.meta.filename) await run();
+if (process.argv[1] === import.meta.filename) {
+  for (const mode of Object.keys(cases)) await run(mode);
+}

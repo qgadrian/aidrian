@@ -69,8 +69,10 @@ const AFTER_HOOK = 'execute.after';
 const TOOL_HOOKS = new Set([BLOCKING_HOOK, AFTER_HOOK]);
 // How many calls' PreToolUse contexts the bridge keeps at most before it forgets them all.
 export const CONTEXTS_MAX = 256;
-// The session hooks the plugin's text reaches the model on, registered after the others (registerAll).
-export const SESSION_HOOKS = Object.freeze(['context', 'compaction']);
+// Context and compaction always have dedicated handlers. An explicit prompt
+// route takes precedence over the native names reminder.
+const dedicated = ['context', 'compaction'];
+export const SESSION_HOOKS = Object.freeze([...dedicated, 'prompt']);
 // A blocking route's script is killed no sooner than this long after its spawn: 1 s past the longest guard budget a
 // script gives itself from its start (lib/deadline.mjs), so its own "could not finish in time" refusal comes first.
 export const BLOCKING_KILL_MS = HELD_BUDGET_MS + 1000;
@@ -135,7 +137,7 @@ async function registerAll(context, seams) {
     notices.push('aidrian found no Node program (Node 22 on the PATH of the OpenCode service, or AIDRIAN_NODE as an absolute path), so no aidrian hook runs in this session.');
   } else {
     if (hooks.has('context') || hooks.has(DELETED_EVENT)) listen(runner);
-    for (const hook of [...hooks].filter((each) => !SESSION_HOOKS.includes(each) && each !== DELETED_EVENT)) {
+    for (const hook of [...hooks].filter((each) => !dedicated.includes(each) && each !== DELETED_EVENT)) {
       const only = hook === AFTER_HOOK && scriptsOf(hook).length === 0 ? "the context aidrian's hooks give before a tool call does not reach the model" : undefined;
       await add(TOOL_HOOKS.has(hook) ? context.tool : context.session, hook, callbackOf(runner, hook), only);
     }

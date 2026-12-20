@@ -468,6 +468,7 @@ function sameFolder(one, other) {
 // `held.stopping` says the last hop's stop of this session is under way; `held.busy` names a claim it could not take;
 // else `held.earlier` is the live start record and `held.answer` what the host's listing said of it.
 function refusedLines({ handoff, held, slug }) {
+  if (held.unread) return none(`${held.unread}. Check the host’s session list before resuming the brief ${slug}`);
   if (held.stopping) {
     return none(`this session is being stopped as the last hop of its chain, after its turn ended with \`aidrian handoff end\`, so it starts no background session; a person resumes the brief ${slug} by hand`);
   }

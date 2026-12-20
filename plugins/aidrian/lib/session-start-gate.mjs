@@ -28,7 +28,7 @@
 // absolute brief path and a sha256, or, for a session started from no brief, a null brief and, in the record, the
 // project run's `project`.
 
-import { claimStart, dropClaim, keepClaim, noteFrom, noteStarted, readStarted, stoppingNow } from './handoff-markers.mjs';
+import { claimStart, dropClaim, keepClaim, lookStarted, noteFrom, noteStarted, stoppingNow } from './handoff-markers.mjs';
 import { dropPending, markDriver, markPending, markUnattended } from './unattended-mark.mjs';
 
 // What `act` returns, or null when it throws: a store write the disk refuses.
@@ -41,7 +41,8 @@ export function safely(act) {
 }
 
 // Starts a session for `session`, the one that runs the gate, and holds it: one of
-//   { outcome: 'refused', busy, earlier, answer, stopping }  the hold refused, and nothing was filed or started:
+//   { outcome: 'refused', busy, earlier, answer, stopping, unread }  the hold refused, and nothing was filed or started:
+//                                    `unread` explains why an earlier start cannot be ruled out;
 //                                    `busy` names a claim it could not take (claimStart), `stopping` is true when a
 //                                    stop of `session` as the last hop is under way, or `earlier` is the live start
 //                                    record of `session` and `answer` what `ended` said of it, false or null;
@@ -133,7 +134,12 @@ function holdFor({ session, ended, store, root, env, intent }, state) {
       return false;
     }
     state.claimed = true;
-    const earlier = safely(() => readStarted(store, session, { now: Date.now() }));
+    const record = safely(() => lookStarted(store, session, { now: Date.now() }));
+    if (!record || record.unread) {
+      state.refusal = { unread: 'the gate could not read this session’s start record; an earlier session may still be running' };
+      return false;
+    }
+    const earlier = record.value;
     const answer = earlier ? safely(() => ended?.(earlier)) : true;
     if (answer !== true) {
       state.refusal = { earlier, answer: answer === false ? false : null };

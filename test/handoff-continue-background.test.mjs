@@ -521,22 +521,45 @@ test('a launch whose outcome is unknown keeps its pending mark, arms nothing, an
   assert.match(result.out[1], /since `claude --bg` exited 1: lost the supervisor\./u);
 });
 
+test('an unreadable start record blocks launch and clear fallback until repaired', t => {
+  const setting = setup(t);
+  passCheck(setting);
+  const file = path.join(setting.store.dir, `started-${SESSION}.json`);
+  mkdirSync(setting.store.dir, { recursive: true });
+  writeFileSync(file, '{', { mode: 0o600 });
+  const { run, calls } = fakeRun({ own: setting.dir });
+  const result = gate(setting, { run });
+  assert.deepEqual(bgCalls(calls), []);
+  assert.equal(result.out[0], 'continue: none');
+  assert.match(result.out[1], /could not read.*start record/);
+  assert.equal(readArmed(setting.store, SESSION), null);
+  assert.equal(readFileSync(file, 'utf8'), '{');
+  rmSync(file);
+  gate(setting, { run });
+  assert.equal(bgCalls(calls).length, 1);
+});
+
 test('a start the gate cannot record is stopped and falls back; one it cannot stop arms nothing and stays held', (t) => {
   const setting = setup(t);
   passCheck(setting);
   const xdg = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-marks-')));
   t.after(() => rmSync(xdg, { recursive: true, force: true }));
   const env = { ...setting.env, XDG_STATE_HOME: xdg };
-  // A folder where the start record goes: the write fails, after the floor and the mark.
-  mkdirSync(path.join(setting.store.dir, `started-${SESSION}.json`, 'x'), { recursive: true });
-  const { run, calls } = fakeRun({ own: setting.dir });
+  // Introduce the write failure after the hold has checked for an earlier start.
+  const file = path.join(setting.store.dir, `started-${SESSION}.json`);
+  const start = () => {
+    mkdirSync(path.join(file, 'x'), { recursive: true });
+    return { status: 0, stdout: 'backgrounded · abcd1234 · test\n', stderr: '' };
+  };
+  const { run, calls } = fakeRun({ own: setting.dir, start });
   const result = gate(setting, { run, env });
   assert.deepEqual(result.out.slice(0, 2), ['continue: clear', 'fallback: the background session abcd1234 started, but its chain floor, unattended mark, and start record could not all be recorded, so it was stopped; this handoff goes on by the clear route']);
   assert.deepEqual(calls.filter((call) => call.args[0] === 'stop').map((call) => call.args), [['stop', 'abcd1234']]);
   assert.equal(readArmed(setting.store, SESSION)?.route, 'clear', 'the clear route is armed in its place');
   assert.ok(!readdirSync(path.join(xdg, 'aidrian', 'unattended')).some((name) => name.startsWith('pending.')), 'a stopped session needs no pending mark');
 
-  const unstoppable = gate(setting, { run: fakeRun({ own: setting.dir, stop: { status: 1 } }).run, env });
+  rmSync(file, { recursive: true });
+  const unstoppable = gate(setting, { run: fakeRun({ own: setting.dir, start, stop: { status: 1 } }).run, env });
   assert.deepEqual(unstoppable.out, [
     'continue: none',
     'fallback: the background session abcd1234 started, but its chain floor, unattended mark, and start record could not all be recorded, and it could not be stopped, so it is still running: `claude stop abcd1234` stops it. Stop it before anything else resumes the brief widget; then a person resumes the brief',

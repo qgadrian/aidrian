@@ -2421,8 +2421,14 @@ test('a resumed child can receive a new correction after an interrupted send-bac
   history.push({ type: 'user', id: 'msg_resume' }, { type: 'assistant', id: 'msg_next' });
   await idle();
   await idle();
+  await idle();
+  const worker = sessions.ses_worker;
+  sessions.ses_worker = new Error('temporarily unavailable');
+  await idle();
+  sessions.ses_worker = worker;
+  await idle();
   assert.deepEqual(spawn.calls.map(sent).filter(row => row.hook_event_name === 'SubagentStop')
-    .map(row => row.stop_hook_active), [false, false, true]);
+    .map(row => row.stop_hook_active), [false, false, true, true, true]);
   assert.equal(context.synthetics.length, 2);
 });
 

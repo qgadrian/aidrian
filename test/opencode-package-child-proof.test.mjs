@@ -2,16 +2,15 @@ import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { reportHash } from '../plugins/aidrian/lib/dispatch-rows.mjs';
-import { candidateRoutes, verifyPackageChild } from '../scripts/opencode-package-child-proof.mjs';
+import { verifyPackageChild } from '../scripts/opencode-package-child-proof.mjs';
+import { GUARDS, SESSION_GUARDS } from '../plugins/aidrian/opencode/routes.mjs';
 
-test('candidate injection is confined to optional session guards and refuses a second insertion', () => {
-  const defaults = 'export const GUARDS = Object.freeze([]);\n';
-  const source = `${defaults}export const SESSION_GUARDS = Object.freeze([\n  ...GUARDS,\n]);`;
-  const updated = candidateRoutes(source);
-  assert.equal(updated, source.replace('\n  ...GUARDS',
-    "\n  Object.freeze({ event: 'SubagentStop', script: 'hook-subagent-stop.mjs', fixture: 'subagent-stop' }),\n  ...GUARDS"));
-  assert.throws(() => candidateRoutes(updated));
-  assert.throws(() => candidateRoutes(defaults));
+test('only the optional package registry admits exactly one child stop guard', () => {
+  const child = row => row.event === 'SubagentStop';
+  assert.deepEqual(GUARDS.filter(child), []);
+  assert.deepEqual(SESSION_GUARDS.filter(child), [
+    { event: 'SubagentStop', script: 'hook-subagent-stop.mjs', fixture: 'subagent-stop' },
+  ]);
 });
 
 function sample(guarded, clean) {

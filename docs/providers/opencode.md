@@ -148,6 +148,11 @@ succeeded and ran the Markdown post-hook. The same session then read the origina
 by `glob` and `grep`, and loaded the full installed `session-handoff` skill. Each of those four calls
 ran the agent gate successfully. The default guard registry still admits only root Stop.
 
+`node scripts/opencode-package-child-proof.mjs` installs the committed plugin from a local Git
+repository on macOS. On OpenCode 2.6.6 the default skipped child Stop. With session guards,
+a missing file claim triggered one child correction and a clean report passed immediately.
+The parent received the final result and root Stop passed in all three cases.
+
 On 2.6.6 `node scripts/opencode-direct-proof.mjs --combined` and
 `node scripts/opencode-github-proof.mjs --combined` loaded the server entry with the option enabled.
 Only the configured workspace and the two permitted comment controls reached the inert servers.

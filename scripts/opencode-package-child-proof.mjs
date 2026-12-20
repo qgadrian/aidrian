@@ -15,25 +15,14 @@ import { checkParents, stream } from './opencode-proof.mjs';
 const missing = 'docs/idle-proof-missing.md';
 const claim = `Wrote \`${missing}\`.`;
 const childScript = 'hook-subagent-stop.mjs';
-const route = `Object.freeze({ event: 'SubagentStop', script: '${childScript}', fixture: 'subagent-stop' })`;
 const policy = '(version 1)(allow default)(deny network-outbound)(allow network-outbound (remote tcp "localhost:*") (remote unix-socket))';
 const sandbox = '/usr/bin/sandbox-exec';
 
-// Before promotion only, --candidate changes the archived package in the temporary Git source.
-export function candidateRoutes(source) {
-  const anchor = 'export const SESSION_GUARDS = Object.freeze([';
-  assert.equal(source.split(anchor).length, 2);
-  assert.ok(!source.includes(childScript), 'Run without --candidate after promotion');
-  return source.replace(anchor, `${anchor}\n  ${route},`);
-}
-
-function install(source, env, candidate) {
+function install(source, env) {
   mkdirSync(source);
   const run = (...args) => execFileSync(sandbox, ['-p', policy, ...args], { cwd: source, env, timeout: 15000 });
   run('git', '-C', path.dirname(import.meta.dirname), 'archive', '-o', path.join(source, 'plugin.tar'), 'HEAD', 'plugins/aidrian');
   run('tar', '-xf', 'plugin.tar');
-  const routes = path.join(source, 'plugins/aidrian/opencode/routes.mjs');
-  if (candidate) writeFileSync(routes, candidateRoutes(readFileSync(routes, 'utf8')));
   run('git', 'init', '-q', '-b', 'main');
   run('git', 'add', '-f', 'plugins/aidrian');
   run('git', '-c', 'user.name=probe', '-c', 'user.email=probe@example.invalid', 'commit', '-qm', 'probe');
@@ -78,7 +67,7 @@ ${claim}
   assert.equal(requests.at(-1).sessionID, root);
 }
 
-async function run(guarded, clean, candidate) {
+async function run(guarded, clean) {
   const base = realpathSync(tmpdir());
   checkParents(base);
   const home = mkdtempSync(path.join(base, 'package-child-'));
@@ -119,7 +108,7 @@ async function run(guarded, clean, candidate) {
     const binary = execFileSync('/usr/bin/which', ['opencode'], { encoding: 'utf8' }).trim();
     const exec = (...args) => promisify(execFile)(sandbox, ['-p', policy, binary, ...args], { cwd, env, timeout: 45000 });
     assert.equal((await exec('--version')).stdout.trim(), 'opencode v2.6.6');
-    const spec = install(file('source'), env, candidate);
+    const spec = install(file('source'), env);
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
     const write = (name, value) => writeFileSync(path.join(cwd, name), JSON.stringify(value));
@@ -159,6 +148,6 @@ async function run(guarded, clean, candidate) {
 
 if (process.argv[1] === import.meta.filename) {
   for (const [guarded, clean] of [[false, false], [true, false], [true, true]]) {
-    await run(guarded, clean, process.argv.includes('--candidate'));
+    await run(guarded, clean);
   }
 }

@@ -296,7 +296,9 @@ function idleSteps(runner, hook) {
     async select(event) {
       const sessionID = event?.sessionID;
       const previous = runner.stops.get(sessionID);
-      runner.stops.delete(sessionID);
+      // Root and unscoped corrections apply once. A verified child turn survives
+      // repeated idle notifications, including a failed ancestry read.
+      if (previous === true) runner.stops.delete(sessionID);
       const who = await sessionCall(runner, sessionID);
       await started(runner, sessionID, who);
       if (who.skip) return skipped(runner, idle, { skip: who.skip === 'read' ? 'subagent' : who.skip });
@@ -311,6 +313,7 @@ function idleSteps(runner, hook) {
       const turn = who.agent ? childTurn(messages) : null;
       // Only a verified new turn can supersede an interrupted child correction.
       const active = previous !== undefined && (!turn || previous === true || previous === turn);
+      if (!active && previous !== undefined && runner.stops.get(sessionID) === previous) runner.stops.delete(sessionID);
       const measure = who.agent === null && !active;
       const usage = measure && runner.message && await readTranscript({
         sessionID, readPage: (page, signal) => runner.message.list(page, { signal }),

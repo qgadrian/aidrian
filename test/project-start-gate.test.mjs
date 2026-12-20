@@ -17,6 +17,7 @@ import { ownIssue, runDriver } from '../plugins/aidrian/lib/project-run-guard.mj
 import { CLAIM_AGE, claimStart, MARKER_CAP, noteStarted, readFrom, readStarted } from '../plugins/aidrian/lib/handoff-markers.mjs';
 import { stubGitSpawn } from '../plugins/aidrian/lib/git.mjs';
 import codex from '../plugins/aidrian/lib/hosts/codex.mjs';
+import { DETECT_VARS, detectHost } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { indexFilesOf } from '../plugins/aidrian/lib/index-edits.mjs';
 import { CEILINGS, HOST_FILE_REASON, HOST_FILE_RESIDUAL, INDEX_EDITS_LINE, ISSUE_ATTEMPTS, machineStopText, POLICY_FILES_LINE, PROJECT_PARALLEL, PROJECT_STARTS, PROJECT_STARTS_PER_DAY, policyFilesAt, projectPrompt, reviewedProblem, spellingAt, startDocsAt, startGuards, teamPolicy } from '../plugins/aidrian/lib/project-run-gate.mjs';
 import { pushCheckoutProblem } from '../plugins/aidrian/lib/issue-push-checkout.mjs';
@@ -1796,6 +1797,26 @@ test('the host\'s own user memory in a home folder above the state folder refuse
   const refused = home.cmd(['start', 'launch', 'ENG-1'], { env: homeEnv, home: home.root, spawn: fakeClaude({ dir: home.dir, env: homeEnv }).run });
   assert.equal(refused.exitCode, 1);
   assert.ok(refused.err[0].includes(`the host loads ${path.join(home.root, 'CLAUDE.md')}, in a folder above the attempt's clone, and it lies outside the main checkout`), refused.err[0]);
+});
+
+test('OpenCode refuses project starts even with unverified hosts allowed and session guards configured', (t) => {
+  const fx = runFixture(t, { projectRun: { allow: true, unverifiedHosts: true } });
+  const env = { ...fx.env };
+  for (const name of DETECT_VARS) delete env[name];
+  Object.assign(env, { OPENCODE: '1', OPENCODE_SESSION_ID: DRIVER });
+  const host = detectHost({ env });
+  assert.equal(host.id, 'opencode');
+  const before = fx.rows();
+  for (const sessionGuards of [false, true]) {
+    const plugins = [{ package: 'aidrian', options: { sessionGuards } }];
+    writeFileSync(path.join(fx.dir, 'opencode.json'), JSON.stringify({ plugins }));
+    assert.equal(host.capabilities.setUp({ env: { HOME: fx.home }, root: fx.dir }), true);
+    const result = fx.cmd(['start', 'launch', 'ENG-1'], { env });
+    assert.equal(result.exitCode, 1);
+    assert.deepEqual(result.err, ['aidrian project start: this host declares no way to start a project run\'s session (capabilities.projectStart)']);
+    assert.deepEqual(fx.rows(), before);
+    assert.deepEqual(fx.claude.calls, []);
+  }
 });
 
 test('start refuses a host that declares no project start', (t) => {

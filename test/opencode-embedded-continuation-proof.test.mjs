@@ -6,6 +6,21 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { receiptReady, releaseShell, verify, verifyRecovery, verifyStart, verifyToolReceipt } from '../scripts/opencode-embedded-continuation-proof.mjs';
 
+test('nested shell disappearance requires both distinct, related PIDs to be gone', async t => {
+  const check = (ids, live) => {
+    const cwd = mkdtempSync(join(tmpdir(), 'nested-release-'));
+    t.after(() => rmSync(cwd, { recursive: true, force: true }));
+    writeFileSync(join(cwd, 'shell-pid'), ids);
+    writeFileSync(join(cwd, 'parent-pid'), '222');
+    return releaseShell(cwd, async () => {}, pid => {
+      if (pid !== live) throw Object.assign(Error('gone'), { code: 'ESRCH' });
+    }, true);
+  };
+  assert.equal(await check('111 222'), 'gone');
+  for (const live of [111, 222]) await assert.rejects(check('111 222', live), /Shell outcome unknown/);
+  for (const ids of ['111', '111 333', '222 222', '0 222']) await assert.rejects(check(ids), assert.AssertionError);
+});
+
 test('only a new receipt after release proves a shell write after host exit', async t => {
   const dir = () => {
     const cwd = mkdtempSync(join(tmpdir(), 'shell-release-'));

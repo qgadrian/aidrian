@@ -1510,8 +1510,15 @@ With `--tool`, a shell command appends one receipt in the disposable project. Th
 first process exits while the shell's `execute.after` hook is waiting. The second
 process must find the receipt exactly once and classify the turn as `unknown`,
 without another provider request. This covers the gap after a write and before
-the hook returns. Machine failure and interruption while the command itself runs
-remain untested.
+the hook returns.
+
+With `--running`, a bounded shell script writes its PID and one receipt, then waits
+for a release file. The SDK process checks that the PID exists before exiting. Only
+after that process exits does the trial create the release file. It reports `wrote`
+for a second receipt or `gone` when the PID no longer exists without a second receipt.
+An unresolved observation fails the trial. Neither result proves that every descendant
+stopped. Recovery must still report `unknown` and make no further provider request.
+Machine failure remains untested.
 
 The recovery reader follows the same bounded message pages as usage collection. For a
 recorded root it reports `prompt-only` for the exact expected prompt alone, or `succeeded`

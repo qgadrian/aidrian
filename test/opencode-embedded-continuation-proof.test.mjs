@@ -1,7 +1,30 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { verify, verifyRecovery, verifyStart, verifyToolReceipt } from '../scripts/opencode-embedded-continuation-proof.mjs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { releaseShell, verify, verifyRecovery, verifyStart, verifyToolReceipt } from '../scripts/opencode-embedded-continuation-proof.mjs';
+
+test('only a new receipt after release proves a shell write after host exit', async t => {
+  const dir = () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'shell-release-'));
+    writeFileSync(join(cwd, 'shell-pid'), '123');
+    t.after(() => rmSync(cwd, { recursive: true, force: true }));
+    return cwd;
+  };
+  const cwd = dir();
+  const alive = pid => assert.equal(pid, 123);
+  assert.equal(await releaseShell(cwd, async () => {
+    assert.ok(existsSync(join(cwd, 'released')));
+    writeFileSync(join(cwd, 'after-exit'), 'finished');
+  }, alive), 'wrote');
+  await assert.rejects(releaseShell(cwd, async () => {}, alive), assert.AssertionError);
+  await assert.rejects(releaseShell(dir(), async () => {}, alive), /Shell outcome unknown/);
+  const fail = code => () => { throw Object.assign(Error(code), { code }); };
+  assert.equal(await releaseShell(dir(), async () => {}, fail('ESRCH')), 'gone');
+  await assert.rejects(releaseShell(dir(), async () => {}, fail('EPERM')), /EPERM/);
+});
 
 const directory = '/fixture';
 const brief = 'Synthetic brief.\n\n';

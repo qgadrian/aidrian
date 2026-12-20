@@ -1,6 +1,7 @@
 // Opt-in macOS trial. The application owns the host and both synthetic roots.
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { setTimeout as delay } from 'node:timers/promises';
 import { stream } from './opencode-proof.mjs';
 import { join } from 'node:path';
 import { prepareCopy, verifiedText } from './opencode-attended-proof.mjs';
@@ -17,11 +18,28 @@ export function verifyStart(record, destination, cwd, fixture) {
 
 const sourcePrompt = 'Finish the synthetic source turn. Reply done without using tools.';
 const instruction = 'Resume the synthetic fixture. Reply done without using tools.';
-const command = 'printf recorded >> tool-receipt';
+const writeReceipt = 'printf recorded >> tool-receipt';
 
 export function verifyToolReceipt(destination, owner, contents) {
   assert.equal(owner, destination);
   assert.equal(contents, 'recorded');
+}
+
+export async function releaseShell(cwd, wait = delay, probe = pid => process.kill(pid, 0)) {
+  const pid = Number(readFileSync(join(cwd, 'shell-pid'), 'utf8'));
+  assert.ok(Number.isSafeInteger(pid) && pid > 1);
+  const after = join(cwd, 'after-exit');
+  assert.equal(existsSync(after), false);
+  writeFileSync(join(cwd, 'released'), '', { flag: 'wx' });
+  for (let i = 0; i < 50; i++) {
+    if (existsSync(after) && readFileSync(after, 'utf8') === 'finished') return 'wrote';
+    try { probe(pid); } catch (error) {
+      if (error.code !== 'ESRCH') throw error;
+      if (!existsSync(after)) return 'gone';
+    }
+    await wait(100);
+  }
+  throw Error('Shell outcome unknown');
 }
 
 export function verify(result, requests, directory, brief, stage = 'completed') {
@@ -98,8 +116,14 @@ async function trial(host, idle, changed, valid, sourceText, suffix) {
       }
       const request = host.sessions.prompt({ sessionID: id, text });
       const receipt = async () => {
-        for (let i = 0; i < (stage === 'tool' ? 250 : 100); i++) {
-          if (existsSync(state + '/received')) {
+        for (let i = 0; i < (stage === 'pending' ? 100 : 250); i++) {
+          if (existsSync(state + '/received') && (stage !== 'running' || existsSync('tool-receipt'))) {
+            if (stage === 'running') {
+              const pid = Number(readFileSync('shell-pid', 'utf8'));
+              assert.ok(Number.isSafeInteger(pid) && pid > 1);
+              process.kill(pid, 0);
+              assert.ok(!existsSync('released') && !existsSync('after-exit'));
+            }
             writeFileSync(1, JSON.stringify({ ...snapshot, idle }));
             process.exit(17);
           }
@@ -129,7 +153,21 @@ export function verifyRecovery(actual, result, history = result.fresh) {
 function prepare(dir, cwd, interrupt, stage) {
   const pending = stage === 'pending';
   const before = stage === 'before-prompt';
-  const tool = stage === 'tool';
+  const running = stage === 'running';
+  const tool = stage === 'tool' || running;
+  const command = running ? 'sh receipt.sh' : writeReceipt;
+  if (running) writeFileSync(join(cwd, 'receipt.sh'), `set -e
+printf '%s' "$$" > shell-pid
+${writeReceipt}
+for i in 1 2 3 4 5 6 7 8 9 10; do
+  if test -f released; then
+    printf finished >> after-exit
+    exit 0
+  fi
+  sleep 1
+done
+exit 1
+`);
   const expectedStatus = before || tool ? 'unknown' : pending ? 'prompt-only' : 'succeeded';
   const database = JSON.stringify({ path: join(dir, 'sessions.sqlite') });
   const { brief, ...valid } = prepareCopy(dir);
@@ -139,9 +177,9 @@ function prepare(dir, cwd, interrupt, stage) {
   const program = `
     import { OpenCode } from '@opencode/sdk';
     import { spawnSync } from 'node:child_process';
-    import { writeFileSync, existsSync } from 'node:fs';
+    import { writeFileSync, existsSync, readFileSync } from 'node:fs';
     const stage = ${JSON.stringify(stage)};
-    if (stage === 'tool') process.env.SHELL = '/bin/sh';
+    if (${tool}) process.env.SHELL = '/bin/sh';
     import assert from 'node:assert/strict';
     import { claimStart, keepClaim, openStore, noteStarted, lookStarted, slugOf } from ${JSON.stringify(new URL('../plugins/aidrian/lib/handoff-markers.mjs', import.meta.url).href)};
     const state = ${JSON.stringify(join(dir, 'probe-state'))};
@@ -152,6 +190,10 @@ function prepare(dir, cwd, interrupt, stage) {
     const plugin = { id: 'embedded-continuation', async setup(ctx) {
       await ctx.session.hook('http.request', event => event.request.headers.set('x-proof-kind', event.kind));
       await ctx.session.hook('experimental.idle', ({ sessionID }) => { idle.push(sessionID); });
+      if (stage === 'running') await ctx.tool.hook('execute.before', event => {
+        if (event.tool === 'shell' && event.input?.command === ${JSON.stringify(command)})
+          writeFileSync(state + '/received', event.sessionID, { flag: 'wx' });
+      });
       if (stage === 'tool') await ctx.tool.hook('execute.after', async event => {
         if (event.tool !== 'shell' || event.input?.command !== ${JSON.stringify(command)} ||
             event.status !== 'completed' || event.result?.output?.exitCode !== 0) return;
@@ -220,19 +262,21 @@ function prepare(dir, cwd, interrupt, stage) {
     return true;
   }
   const permissions = tool ? [{ action: 'shell', resource: command, effect: 'allow' }] : undefined;
-  return { program, reopen, interrupt, withhold, permissions, check(result, requests) {
+  return { program, reopen, interrupt, withhold, permissions, async check(result, requests) {
     verify(result, requests, cwd, brief, stage);
     checkReceipt(result);
     const store = openStore(join(dir, 'probe-state'), { checkouts: [cwd] });
     verifyStart(lookStarted(store, result.source), result.destination, cwd, valid);
+    if (running) console.log('After host exit, shell observation: ' + await releaseShell(cwd));
   } };
 }
 
 if (process.argv[1] === import.meta.filename) {
-  const stage = ['before-prompt', 'pending', 'tool'].find(name => process.argv.includes('--' + name)) ?? 'completed';
+  const stage = ['before-prompt', 'pending', 'tool', 'running'].find(name => process.argv.includes('--' + name)) ?? 'completed';
   const interrupt = stage !== 'completed' || process.argv.includes('--interrupt');
   await runEmbedded((dir, cwd) => prepare(dir, cwd, interrupt, stage));
-  if (stage === 'tool') console.log('SDK 2.6.6: recovered after one shell write without replaying the tool.');
+  if (stage === 'running') console.log('SDK 2.6.6: recovered a turn interrupted during shell execution.');
+  else if (stage === 'tool') console.log('SDK 2.6.6: recovered after one shell write without replaying the tool.');
   else if (stage === 'before-prompt') console.log('SDK 2.6.6: recovered an empty destination without submitting a prompt.');
   else if (stage === 'pending') console.log('SDK 2.6.6: recovered a pending destination without resubmitting.');
   else console.log(`SDK 2.6.6: recovered the completed destination after ${interrupt ? 'exit before host.close' : 'orderly shutdown'}.`);

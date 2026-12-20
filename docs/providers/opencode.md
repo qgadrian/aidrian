@@ -736,11 +736,17 @@ The passing control waits for the same checks before the host writes its release
 The pinned client returns an array from `list` and no value from `cancel`. Acknowledgement alone
 does not prove cancellation: the trial requires a matching `experimental.job.updated` with
 `cancelled`, a `shell.exited` with `killed`, then an empty root idle, no observer errors or renewed
-primary requests or background work through the next 500 ms,
-and zero check rows. The control requires one passing row. These are acceptance conditions, not
-live results or a guarantee about later events, surviving descendants or the installed bridge.
+primary requests or background work through the next 500 ms, and zero check rows.
 
-`--child-stop` checks whether that row supports an uncounted pass claim at the real
+On macOS with Bun 1.4.4 the default PTY startup retried without a fixture receipt inside the
+deadline. The disposable host sets `SHELL=/bin/sh` and points `OPENCODE_PTY_BIN` at an absent
+file. It requires the SDK warning confirming direct process spawn before cancellation.
+With that fallback, the control reported `completed`, `exited` and exit 0 with one `passed` row.
+The cancellation request returned, the job reported `cancelled` and the shell reported `killed`
+with exit 1. No check row appeared. Both trials reached the required empty root idle.
+This does not verify the persistent daemon, later events, surviving descendants or the installed bridge.
+
+`node scripts/opencode-child-shell-proof.mjs --child-stop` checks whether a passing row supports an uncounted pass claim at the real
 child Stop on OpenCode 2.6.6. **The claim was corrected even with a passing row already
 on disk.** The running Stop had the verified launch turn. After the shell wake, the history
 included `idle` and `synthetic` entries between the user message and the final reply.

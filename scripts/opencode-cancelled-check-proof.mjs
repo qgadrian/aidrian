@@ -79,6 +79,7 @@ function instrument(state, node) {
       for await (const event of ctx.event.subscribe()) {
         evidence.observe(event);
         const { type, data } = event;
+        if (type === 'permission.asked' || type === 'session.error') state.events.push({ type });
         if (type === 'shell.exited') state.exits.push(data);
         if (type === 'experimental.job.updated' && data.info.kind === 'shell') {
           state.updates.push(identity(data.info));
@@ -87,14 +88,15 @@ function instrument(state, node) {
       state.events.push({ type: 'subscription.closed' });
     })().catch(() => state.events.push({ type: 'subscription.error' }));
     await ctx.session.hook('experimental.idle', ({ sessionID, background }) => {
+      if (sessionID === state.root && background.some(t => t.kind === 'subagent')) writeFileSync('root-ready', '');
       activity(state, sessionID, background);
     });
   } };
   return { plugin, evidence };
 }
 
-async function until(ready, label) {
-  for (let i = 0; i < 150; i++) {
+async function until(ready, label, attempts = 150) {
+  for (let i = 0; i < attempts; i++) {
     if (ready()) return;
     await delay(50);
   }
@@ -102,14 +104,19 @@ async function until(ready, label) {
 }
 
 export async function trial(OpenCode, node, cancel) {
-  const state = { cwd: process.cwd(), events: [], exits: [], updates: [], ack: false };
+  const state = { cwd: process.cwd(), events: [], exits: [], updates: [], ack: false, fallback: false };
   const { plugin, evidence } = instrument(state, node);
-  const host = await OpenCode.create({ plugins: [plugin] });
+  const host = await OpenCode.create({
+    log: { level: 'warn', emit({ message }) {
+      if (message === 'process daemon unavailable; spawning shell command instead') state.fallback = true;
+    } },
+    database: { path: join(state.cwd, '../sessions.sqlite') }, plugins: [plugin],
+  });
   try {
     const { id } = await host.sessions.create({ location: { directory: state.cwd } });
     state.root = id;
     await host.sessions.prompt({ sessionID: id, text: 'ROOT' });
-    await until(() => state.background?.some(t => t.kind === 'shell') && existsSync('started'), 'running fixture');
+    await until(() => state.background?.some(t => t.kind === 'shell') && existsSync('started'), 'running fixture', 300);
     const [{ sessionID: child, shellID }] = state.background;
     await until(() => evidence.pending(shellID), 'matched shell creation and tool result');
     const jobs = await host.experimental.job.list({ sessionID: child, kind: 'shell', status: 'running' });
@@ -117,6 +124,7 @@ export async function trial(OpenCode, node, cancel) {
     assert.deepEqual(state.updates.filter(u => u.status !== 'running'), []);
     assert.deepEqual(state.exits, []);
     assert.deepEqual(state.events.map(e => e.type), ['launch']);
+    assert.ok(state.fallback, 'Expected the SDK direct-spawn fallback');
     state.job = target({ ...state, child, shellID }, evidence.pending(shellID), jobs, readFileSync('started', 'utf8'));
     for (const update of state.updates) assert.deepEqual(update, state.job);
     if (cancel) {
@@ -130,7 +138,8 @@ export async function trial(OpenCode, node, cancel) {
     assert.equal(events.length, state.events.length);
     console.log(JSON.stringify({ ...state, events }));
   } catch (error) {
-    console.error(JSON.stringify({ ack: state.ack, jobs: state.updates.map(u => u.status),
+    console.error(JSON.stringify({ fallback: state.fallback, started: existsSync('started'),
+      ack: state.ack, jobs: state.updates.map(u => u.status),
       exits: state.exits, events: state.events.map(e => e.type) }));
     throw error;
   } finally {
@@ -161,26 +170,35 @@ function prepare(dir, cwd, cancel) {
   const program = `
     import { OpenCode } from '@opencode/sdk';
     import { trial } from ${JSON.stringify(import.meta.url)};
+    process.env.SHELL = '/bin/sh';
+    // Keep the private host off the persistent daemon path, including its startup retries.
+    process.env.OPENCODE_PTY_BIN = process.cwd() + '/no-pty';
     await trial(OpenCode, ${JSON.stringify(process.execPath)}, ${cancel});
   `;
   const sent = new Set();
   function withhold(kind, requests, response) {
     if (kind !== 'primary') return false;
     const first = requests.at(-1).messages.find(m => m.role === 'user');
-    const child = first.content.endsWith('FIXTURE_CHILD');
+    const text = Array.isArray(first.content) ? first.content.map(p => p.text).join('') : first.content;
+    const child = text.endsWith('FIXTURE_CHILD');
     const name = child ? 'shell' : 'subagent';
     if (sent.has(name)) return false;
     sent.add(name);
     const args = child ? { command, background: true, timeout: 20000 }
       : { agent: 'general', description: 'Check fixture', prompt: 'FIXTURE_CHILD' };
-    stream(response, { role: 'assistant', tool_calls: [{ index: 0, id: `fixture_${name}`, type: 'function',
+    const reply = () => stream(response, { role: 'assistant', tool_calls: [{ index: 0, id: `fixture_${name}`, type: 'function',
       function: { name, arguments: JSON.stringify(args) } }] }, true);
+    if (!child) reply();
+    else void until(() => existsSync(join(cwd, 'root-ready')), 'first root idle').then(reply, () => response.destroy());
     return true;
   }
-  return { program, withhold, permissions: [{ action: 'shell', resource: command, effect: 'allow' }],
+  return { program, withhold, permissions: [{ action: 'shell', resource: command, effect: 'allow' },
+    { action: 'subagent', resource: 'general', effect: 'allow' }],
     check(result) {
-      verify(result, cancel, checks(dir));
-      console.log(JSON.stringify({ ack: result.ack, final: result.updates.at(-1).status, shell: result.exits[0] }));
+      const rows = checks(dir);
+      verify(result, cancel, rows);
+      console.log(JSON.stringify({ fallback: result.fallback, ack: result.ack, final: result.updates.at(-1).status,
+        shell: result.exits[0], checks: rows.map(row => row.status) }));
     } };
 }
 

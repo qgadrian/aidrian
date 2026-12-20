@@ -10,6 +10,7 @@ import path from 'node:path';
 
 import { foldPath } from '../fs.mjs';
 import { mcpToolName, NATIVE_NAMES, RAW_NAMES, standardToolName } from './opencode-names.mjs';
+import { dispatchedChild, sessionId } from './opencode-dispatch.mjs';
 import { setUp } from './opencode-setup.mjs';
 import { patchEdit } from './patch.mjs';
 import { responseObjects } from './response.mjs';
@@ -87,17 +88,14 @@ function backgroundTasks(entries, owner) {
 // the call gives; an input that names no agent stays as it is.
 const agentInput = (given) => (isObject(given) && text(given.agent) !== null ? { ...given, subagent_type: given.agent } : given);
 
-const sessionId = value => typeof value === 'string' && /^ses_[a-zA-Z0-9]+$/u.test(value);
-
 // The bridge forwards completed dispatches only. Both native IDs must agree
 // with each other and, on a follow-up, with the requested child.
 function dispatchResult(input, args) {
   const native = { ...input.tool_response };
   delete native.agentId;
   delete native.resumedAgentId;
-  const id = native.output?.sessionID;
-  if (sessionId(id) && native.metadata?.sessionID === id && id !== input.session_id && id !== input.agent_id &&
-      (args?.sessionID === undefined || args.sessionID === id)) native.agentId = id;
+  const id = dispatchedChild(native, args, input.session_id, input.agent_id);
+  if (id) native.agentId = id;
   return native;
 }
 
@@ -276,21 +274,23 @@ export default {
   nestedGlobs: ['**/.opencode', '**/.opencode/**', '**/opencode.json', '**/opencode.jsonc', '**/.agents', '**/.agents/**'],
   mainCheckoutPaths: { folders: [], settings: [] },
   capabilities: {
-    wakesOnChildReport: { taskTypes: ['subagent'] },
+    // Both results arrive in a new turn, including shell failures and timeouts.
+    wakesOnChildReport: { taskTypes: ['subagent', 'shell'] },
     taskOwnerCheck(input) {
-      const owned = new Set();
+      const owned = new Map();
       const seen = new Set();
       if (input.hook_event_name === 'SubagentStop' && sessionId(input.agent_id) && sessionId(input.session_id) &&
           input.session_id !== input.agent_id && Array.isArray(input.opencode?.background)) {
         for (const entry of input.opencode.background) {
-          if (entry?.kind !== 'subagent' || !sessionId(entry.childSessionID)) continue;
-          const id = entry.childSessionID;
+          if (entry?.kind !== 'subagent' && entry?.kind !== 'shell') continue;
+          const id = entry[BACKGROUND_IDS[entry.kind]];
+          if (entry.kind === 'subagent' ? !sessionId(id) : typeof id !== 'string' || !/^sh_[a-zA-Z0-9]+$/u.test(id)) continue;
           if (seen.has(id)) owned.delete(id);
-          else if (entry.sessionID === input.agent_id && id !== input.session_id) owned.add(id);
+          else if (entry.sessionID === input.agent_id && id !== input.session_id) owned.set(id, entry.kind);
           seen.add(id);
         }
       }
-      return task => task.type === 'subagent' && owned.has(task.id);
+      return task => owned.has(task.id) && owned.get(task.id) === task.type;
     },
     promptReply: true,
     contextSample: true,

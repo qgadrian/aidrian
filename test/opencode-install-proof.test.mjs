@@ -212,7 +212,7 @@ test('the opt-in registry preserves Stop and every session guard needs live evid
   const routes = JSON.parse(load('routes.generated.json'));
   assert.deepEqual(SESSION_GUARDS.slice(0, GUARDS.length), GUARDS);
   assert.deepEqual(SESSION_GUARDS.slice(GUARDS.length).map(g => g.fixture),
-    ['agent-gates', 'bash', 'write', 'github', 'tracker']);
+    ['agent-gates', 'bash', 'write', 'github', 'tracker', 'subagent-stop']);
   checkGuards(routes);
   for (const guard of SESSION_GUARDS) {
     assert.throws(() => checkGuards(routes.filter(r => r.script !== guard.script)));

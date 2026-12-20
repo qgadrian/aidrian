@@ -1,0 +1,17 @@
+{
+  "live": true,
+  "script": "hook-subagent-stop.mjs",
+  "verdict": "refusal",
+  "provenance": "OpenCode 2.6.6, 2026-12-20. node scripts/opencode-child-idle-proof.mjs --bridge --capture recorded the first general child stop on hook-subagent-stop.mjs stdin in a standalone loopback session with the candidate route injected. Replaced cwd, session IDs, turn ID and scripted reply. The missing file claim caused exit 2, one child correction and a revised result at the parent.",
+  "pre": {
+    "hook_event_name": "SubagentStop",
+    "opencode": { "version": "2.6.6", "background": [] },
+    "session_id": "ses_root",
+    "cwd": "<cwd>",
+    "stop_hook_active": false,
+    "agent_id": "ses_child",
+    "agent_type": "general",
+    "evidence_turn_id": "<turn>",
+    "last_assistant_message": "<missing_report>"
+  }
+}

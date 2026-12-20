@@ -56,6 +56,7 @@ import { infoRead, standardToolName } from '../lib/hosts/opencode-names.mjs';
 import { contextSample, readTranscript } from '../lib/hosts/opencode-transcript.mjs';
 import { callOf, childTurn, endCall, forgetSession, idleContext, lastAssistantText, markOf, sessionCall, skipped } from './call.mjs';
 import { absolute, addBin, nodeOf, tracer } from './environment.mjs';
+import { briefFor, dropBriefs, rememberBrief } from './briefs.mjs';
 import { appendContext, BLOCKING_HOOK, isFile, run, settle, transform } from './output.mjs';
 import { readRoutes, selectRoutes } from './route-select.mjs';
 import { admits, DELETED_EVENT, eventsFor, GUARDS } from './routes.mjs';
@@ -117,6 +118,7 @@ async function registerAll(context, seams) {
     // V2's server plugin SessionDomain lacks the client's session.message API.
     message: seams?.client?.session.message,
     context, env, startEnv, node, spawn, trace, routes, events, notices, unguarded: 0,
+    briefs: events.SubagentStop ? new Map() : null,
     roots: new Map(), folders: new Map(), contexts: new Map(), stops: new Map(), starts: new Map(), listening: false,
   };
   const hooks = new Set(routes.map((route) => events[route.event]));
@@ -272,6 +274,9 @@ function toolSteps(runner, hook, given) {
     async call(event, { routes, name, info }) {
       const call = await callOf(runner, { blocking, name, event, info });
       if (call.skip) return skipped(runner, routes, call);
+      if (runner.briefs && !blocking && name === 'Agent' && event.tool === 'subagent') {
+        await rememberBrief(runner, call).catch(() => {});
+      }
       return { ...call, payload: (route) => toolPayload(runner.context, route, call) };
     },
     run: (route, call) => run(runner, route, call, blocking ? Math.max(route.timeoutMs, BLOCKING_KILL_MS) : route.timeoutMs),
@@ -290,7 +295,10 @@ function idleSteps(runner, hook) {
   return {
     async select(event) {
       const sessionID = event?.sessionID;
-      const active = typeof sessionID === 'string' && runner.stops.delete(sessionID);
+      const previous = runner.stops.get(sessionID);
+      // Root and unscoped corrections apply once. A verified child turn survives
+      // repeated idle notifications, including a failed ancestry read.
+      if (previous === true) runner.stops.delete(sessionID);
       const who = await sessionCall(runner, sessionID);
       await started(runner, sessionID, who);
       if (who.skip) return skipped(runner, idle, { skip: who.skip === 'read' ? 'subagent' : who.skip });
@@ -298,10 +306,14 @@ function idleSteps(runner, hook) {
       const routes = idle.filter((route) => route.event === name);
       if (!routes.length && who.agent !== null) return skipped(runner, idle, { skip: 'subagent' });
       if (who.rootDir === null || who.dir === null) return skipped(runner, routes, { skip: 'cwd' });
-      return { routes, who, active };
+      return { routes, who, previous };
     },
-    async call({ sessionID, background }, { who, active }) {
+    async call({ sessionID, background }, { who, previous }) {
       const messages = await idleContext(runner.context, sessionID);
+      const turn = who.agent ? childTurn(messages) : null;
+      // Only a verified new turn can supersede an interrupted child correction.
+      const active = previous !== undefined && (!turn || previous === true || previous === turn);
+      if (!active && previous !== undefined && runner.stops.get(sessionID) === previous) runner.stops.delete(sessionID);
       const measure = who.agent === null && !active;
       const usage = measure && runner.message && await readTranscript({
         sessionID, readPage: (page, signal) => runner.message.list(page, { signal }),
@@ -310,14 +322,14 @@ function idleSteps(runner, hook) {
       const sample = measure && !runner.message && contextSample(messages);
       if (!Array.isArray(background)) background = [];
       const call = { base: who.dir, cwd: who.dir, root: who.root, agent: who.agent, dispatcher: who.dispatcher };
-      const turn = who.agent ? childTurn(messages) : null;
-      return { ...call, payload: (route) => stopPayload(runner.context, route, call, { active, message, background, usage, sample, turn }) };
+      const brief = who.agent ? briefFor(runner, who) : {};
+      return { ...call, turn, payload: (route) => ({ ...stopPayload(runner.context, route, call, { active, message, background, usage, sample, turn }), ...brief }) };
     },
     run: (route, call) => run(runner, route, call, route.timeoutMs),
-    async apply(event, verdict) {
+    async apply(event, verdict, call) {
       if (!verdict.block) return;
       await runner.context.session.synthetic({ sessionID: event.sessionID, text: verdict.reason });
-      runner.stops.set(event.sessionID, true);
+      runner.stops.set(event.sessionID, call.turn ?? true);
       runner.trace('send-back', { status: 'stop' });
     },
     trace: runner.trace,
@@ -342,6 +354,7 @@ function listen(runner) {
     await end(event);
     runner.stops.delete(sessionID);
     runner.starts.delete(sessionID);
+    dropBriefs(runner, sessionID);
     forgetSession(runner, sessionID);
   });
   (async () => {

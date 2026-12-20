@@ -22,6 +22,8 @@ const skills = {
   'planning-agent': new URL('../skills/planning-agent/SKILL.md', import.meta.url),
   'initiative-agent': new URL('../skills/initiative-agent/SKILL.md', import.meta.url),
   'plan-review': new URL('../skills/plan-review/SKILL.md', import.meta.url),
+  'specialist-review': new URL('../skills/specialist-review/SKILL.md', import.meta.url),
+  'issue-verify-ac': new URL('../skills/issue-verify-ac/SKILL.md', import.meta.url),
 };
 
 async function install(context) {

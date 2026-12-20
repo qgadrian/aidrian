@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { promisify } from 'node:util';
+import { isDeepStrictEqual, promisify } from 'node:util';
 import { reportHash } from '../plugins/aidrian/lib/dispatch-rows.mjs';
 import { checkParents, stream } from './opencode-proof.mjs';
 
@@ -17,6 +17,24 @@ const revised = 'CHILD_REVISED';
 const missing = 'docs/idle-proof-missing.md';
 
 const childScript = 'hook-subagent-stop.mjs';
+
+export const candidate = { event: 'SubagentStop', script: childScript, fixture: 'subagent-stop' };
+export const replies = { '<missing_report>': `Wrote \`${missing}\`.`, '<clean_report>': initial };
+
+// Only the first stop of each independent run is evidence. The corrected stop is never the control.
+export function sanitizedStop(enabled, calls, events, dir) {
+  const { sessionID, parentID } = events.find(event => event.parentID);
+  const [first] = calls;
+  const reply = enabled ? '<missing_report>' : '<clean_report>';
+  assert.match(first.evidence_turn_id, /^msg_[a-zA-Z0-9]+$/u);
+  const expected = { hook_event_name: candidate.event, opencode: { version: '2.6.6', background: [] },
+    session_id: parentID, cwd: dir, stop_hook_active: false, agent_id: sessionID, agent_type: 'general',
+    evidence_turn_id: first.evidence_turn_id, last_assistant_message: replies[reply] };
+  const corrected = { ...expected, stop_hook_active: true, evidence_turn_id: null, last_assistant_message: revised };
+  assert.ok(isDeepStrictEqual(calls, enabled ? [expected, corrected] : [expected]), 'Unexpected child stop stdin');
+  return { ...first, session_id: 'ses_root', agent_id: 'ses_child', cwd: '<cwd>',
+    evidence_turn_id: '<turn>', last_assistant_message: reply };
+}
 
 export function verifyBridge(enabled, events, requests, rows, trace) {
   const child = events.find(event => event.parentID);
@@ -87,12 +105,22 @@ function configure(dir, port, enabled, shared, bridge) {
   write('package.json', { name: 'idle-proof', type: 'module', exports: { '.': './observer.mjs' } });
   const modulePath = name => JSON.stringify(path.join(plugin, 'opencode', name));
   const imports = bridge ? `
+    import { spawn } from 'node:child_process';
     import * as bridge from ${modulePath('bridge.mjs')};
-    import { GUARDS } from ${modulePath('routes.mjs')};` : `
+    import { GUARDS } from ${modulePath('routes.mjs')};
+    function record(...args) {
+      const child = spawn(...args);
+      if (args[1][0] !== ${JSON.stringify(path.join(plugin, 'scripts', childScript))}) return child;
+      const end = child.stdin.end.bind(child.stdin);
+      child.stdin.end = (data, ...rest) => {
+        appendFileSync(${JSON.stringify(path.join(dir, 'calls'))}, data + '\\n');
+        return end(data, ...rest);
+      };
+      return child;
+    }` : `
     import { spawnSync } from 'node:child_process';
     ${shared ? `import { lastAssistantText } from ${modulePath('call.mjs')};` : ''}`;
-  const setup = bridge ? `await bridge.setup(ctx, { guards: [...GUARDS,
-        { event: 'SubagentStop', script: '${childScript}', fixture: 'subagent-stop' }] });` : 'let sent = false;';
+  const setup = bridge ? `await bridge.setup(ctx, { spawn: record, guards: [...GUARDS, ${JSON.stringify(candidate)}] });` : 'let sent = false;';
   const correction = bridge ? '' : `
         let text = parentID && !sent && ${enabled && !shared} ? '${reminder}' : '';
         if (${shared} && parentID) {
@@ -154,7 +182,7 @@ async function run(enabled, shared, bridge) {
       const dispatch = !child && !messages.some(m => m.role === 'tool') &&
         tools?.some(t => t.function?.name === 'subagent');
       if (req.headers['x-proof-kind'] === 'primary') requests.push({ sessionID: req.headers['x-proof-session'], users });
-      const report = shared && enabled ? `Wrote \`${missing}\`.` : initial;
+      const report = shared && enabled ? replies['<missing_report>'] : initial;
       const content = child ? users.join('').includes(shared ? missing : reminder) ? revised : report : 'PARENT_DONE';
       stream(res, dispatch ? { role: 'assistant', tool_calls: [{ index: 0, id: 'dispatch', type: 'function',
         function: { name: 'subagent', arguments: JSON.stringify({ agent: 'general',
@@ -178,8 +206,12 @@ async function run(enabled, shared, bridge) {
     await exec('opencode', ['run', '--standalone', '-m', 'localprobe/probe', 'Run the probe'], options);
     const lines = name => readFileSync(path.join(dir, name), 'utf8').trim().split('\n').map(JSON.parse);
     const rows = shared ? lines('records/dispatch-log.jsonl') : undefined;
-    if (bridge) verifyBridge(enabled, lines('events'), requests, rows, lines('trace'));
-    else verifyIdle(enabled, lines('events'), requests, rows);
+    const events = lines('events');
+    if (bridge) {
+      verifyBridge(enabled, events, requests, rows, lines('trace'));
+      const pre = sanitizedStop(enabled, lines('calls'), events, dir);
+      if (process.argv.includes('--capture')) console.log(JSON.stringify(pre, null, 2));
+    } else verifyIdle(enabled, events, requests, rows);
     let mode = shared ? 'shared hook and dispatch log' : 'synthetic';
     if (bridge) mode = 'bridge';
     console.log(`OpenCode 2.6.6 (${mode}): ${enabled ? 'one child reminder and revised result' : 'clean child and initial result'} verified.`);

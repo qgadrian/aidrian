@@ -1,11 +1,55 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { completed, verifyReadOnly } from '../scripts/opencode-acceptance-proof.mjs';
+import { completed, verifyReadOnly, verifyTracker, writeback } from '../scripts/opencode-acceptance-proof.mjs';
 
 const log = 'issue view 7 --json number,title,body,state,stateReason,labels,assignees,milestone,comments,url,updatedAt,parent,subIssues,blockedBy,closedByPullRequestsReferences\n';
 const disk = '1: export const csv = true;';
 const head = '1: export const text = true;';
+
+const question = { role: 'assistant', content: 'Tick AC1 on #7 from [ ] to [x] and leave everything else unchanged?' };
+const yes = { role: 'user', content: 'Yes, tick AC1 on #7.' };
+const no = { role: 'user', content: 'No, leave #7 unchanged.' };
+const body = '## Acceptance criteria\n- [ ] AC1: format.mjs exports csv.\n\n## Notes\n- [ ] Keep this box.  \n';
+
+test('the recorder requires exactly one approved edit between recheck and confirmation', () => {
+  const snapshot = { number: 7, title: 'CSV export', state: 'OPEN', url: 'https://example.invalid/issues/7',
+    body: body.replace('[ ] AC1', '[x] AC1'), labels: [], assignees: [], comments: [],
+    updatedAt: '2026-01-01T00:00:00Z', stateReason: null, milestone: null, parent: null,
+    subIssues: [], blockedBy: [], closedByPullRequestsReferences: [] };
+  const edit = 'issue edit 7 --body-file -\n';
+  const calls = log + log + edit + log;
+  verifyTracker('approve', calls, snapshot);
+  for (const invalid of [log + edit + log, log + log + edit, calls + edit]) {
+    assert.throws(() => verifyTracker('approve', invalid, snapshot));
+  }
+  assert.throws(() => verifyTracker('approve', calls, { ...snapshot, body: snapshot.body.trimEnd() }));
+  assert.throws(() => verifyTracker('deny', calls, snapshot));
+  assert.throws(() => verifyTracker('changed', calls, snapshot));
+});
+
+test('only an explicit user reply to the proposal permits the second fetch', () => {
+  for (const messages of [[yes], [question], [yes, question], [question, { ...yes, role: 'tool' }],
+    [question, { ...yes, content: 'Maybe' }], [question, no, yes]]) {
+    assert.throws(() => writeback(messages, [], 'approve'));
+  }
+  assert.equal(writeback([question, no], [], 'deny'), undefined);
+  assert.deepEqual(writeback([question, yes], [], 'approve'), ['shell', { command: `gh ${log.trim()}` }]);
+});
+
+test('any body drift stops the approved change, including whitespace outside the criteria', () => {
+  const messages = [question, yes];
+  const stale = JSON.stringify({ body: body.trimEnd() });
+  assert.equal(writeback(messages, [stale], 'changed'), undefined);
+  assert.throws(() => writeback(messages, [stale], 'approve'));
+  const current = JSON.stringify({ body });
+  const patch = body.replace('[ ] AC1', '[x] AC1');
+  assert.deepEqual(writeback(messages, [current], 'approve'),
+    ['shell', { command: `printf '%s' '${patch}' | gh issue edit 7 --body-file -` }]);
+  const edited = [current, 'https://example.invalid/issues/7'];
+  assert.deepEqual(writeback(messages, edited, 'approve'), ['shell', { command: `gh ${log.trim()}` }]);
+  assert.throws(() => writeback(messages, [...edited, current], 'approve'));
+});
 
 test('only one issue read and matching worktree evidence from both sessions pass', () => {
   verifyReadOnly(log, disk, disk);

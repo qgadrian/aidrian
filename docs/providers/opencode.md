@@ -1213,7 +1213,9 @@ one consistent host version throughout each run.
   Reuse requires matching dispatch history in the same parent session.
 - `node scripts/opencode-acceptance-proof.mjs` exercises `issue-verify-ac --against worktree --writeback never`
   with an exported explorer and a simulated tracker. The scripted parent and child check uncommitted
-  evidence. Real tracker edits, independent judgment and implementation remain unverified.
+  evidence. A separate scripted approval produced one simulated checkbox edit after a fresh read.
+  A denial or changed description produced no edit. Real tracker edits, independent judgment
+  and implementation remain unverified.
 - Through `skill.transform`, the plugin offers `knowledge`, `adr-writer`, `lesson`, `harness-health`, `session-handoff`, `session-continue`, `worktree-new`, `worktree-cleanup`, `challenge`, `persona-audit`, `planning-agent`, `initiative-agent`, `plan-review`, `specialist-review`, and `issue-verify-ac` from
   the shared skill files. On 2.6.6 `node scripts/opencode-skill-precedence-proof.mjs` checked
   two synthetic skills. The project definition won even though `editor.get` missed it during

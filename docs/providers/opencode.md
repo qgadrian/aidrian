@@ -1163,6 +1163,10 @@ one consistent host version throughout each run.
 - If OpenCode's event stream fails or is absent, `SessionEnd` stops running for that setup, with no notice.
 - The start lines go into `system` with the values a project and its machine hold: those of `config.json` and the names
   of `.aidrian.local.json` over them, doc paths, and the main checkout's branch name.
+- On macOS, `node scripts/opencode-draft-proof.mjs` registered `pr-write` in a disposable Git
+  installation on OpenCode 2.6.6. A scripted model created one draft through a local recorder
+  and read back its title, body, attribution and draft status. The probe never contacted GitHub.
+  The installed catalog still omits `pr-write`.
 - A scripted model loaded `skill-writer` and `knowledge` on OpenCode 2.6.4 in a trial. The plugin leaves
   `skill-writer` out of the installed catalog: its case runner uses Claude and publishing calls `pr-write`,
   which is unavailable here.

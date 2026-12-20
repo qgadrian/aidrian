@@ -1,12 +1,12 @@
 import { Plugin } from "@opencode/plugin/tui"
 import { RGBA } from "@opentui/core"
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js"
+import { manualHandoff } from "./manual-handoff.mjs"
 import { localTarget, readSnapshot } from "./snapshot.mjs"
 import { snapshotLines } from "./rows.mjs"
 import { contextUsage, meter, tokenLabel } from "./meter.mjs"
 import { countdown, sessionUsage, subscriptions, usageLabel, usageThresholds, windowLabel } from "./subscriptions.mjs"
 import { settings } from "./settings.mjs"
-import { manualHandoff } from "./manual-handoff.mjs"
 
 const panelName = "aidrian.cockpit"
 
@@ -233,10 +233,10 @@ export default Plugin.define({
           mode: "global",
           commands: [
             ...menu.commands,
-            ...manual,
             { id: panelName, palette: true, title: "Aidrian: Open cockpit", slash: { name: "cockpit" }, run: () => { context.ui.panel.open(panelName) } },
             { id: "aidrian.toggle", palette: true, title: "Aidrian: Toggle sidebar section", run: () => { setVisible(v => !v) } },
             { id: "aidrian.refresh", palette: true, title: "Aidrian: Refresh cockpit", run: () => { refresh(n => n + 1) } },
+            ...manual,
           ],
         }))
         return null

@@ -157,7 +157,8 @@ machine whose name does not resolve each clone, checkout, or commit waits about 
   Its agent tables match the [group folders](agent-sources.md#groups) of the agent sources.
 - No project-specific path leaks into the plugin.
 - No tracked file names a person.
-  The owner's GitHub name appears only where a user installs: the README, the example's settings, and the manifests.
+  The owner's GitHub name is allowed once in the copyright attribution in `LICENSE` and in the repository
+  slug where needed for installation.
 - Every agent and skill description fits in 160 characters. Hosts can exclude manual-only skills from implicit prompts.
 - No skill, agent source, host add-on, or brief template asks for `git commit --amend`, which the amend rule refuses.
 - Every host and tracker adapter passes the conformance suite, `test/adapters.test.mjs`, which iterates the registries.

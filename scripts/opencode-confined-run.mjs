@@ -54,7 +54,13 @@ export function groupEnded(pid, signal = process.kill) {
   }
 }
 
+export function finishFixture(root, removable) {
+  if (removable) rmSync(root, { recursive: true, force: true });
+  else console.error(`Launch failed or shutdown unconfirmed. Retained fixture: ${root}`);
+}
+
 async function run() {
+  assert.ok(!process.env.AIDRIAN_TEST_STATE, 'Run without test-state so retained fixtures survive exit');
   assert.equal(process.platform, 'darwin');
   const base = realpathSync(tmpdir());
   checkParents(base);
@@ -119,8 +125,7 @@ async function run() {
   } finally {
     server.close();
     server.closeAllConnections();
-    if (removable) rmSync(root, { recursive: true, force: true });
-    else console.error(`Launch failed or shutdown unconfirmed. Retained fixture: ${root}`);
+    finishFixture(root, removable);
   }
 }
 

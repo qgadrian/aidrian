@@ -366,7 +366,8 @@ Checked on OpenCode 2.4.0 on 2026-11-23, in an isolated home:
 ### Standalone write isolation experiment
 
 On Apple silicon macOS with Command Line Tools Git and `/opt/homebrew/bin/opencode` 2.6.6, run
-`node --import ./scripts/test-state.mjs scripts/opencode-confined-run.mjs` explicitly.
+`node scripts/opencode-confined-run.mjs` explicitly. The experiment refuses the test suite's
+temporary state because that state is automatically removed at process exit.
 The fixture starts Git and OpenCode under `sandbox-exec`, with a disposable home, a fresh Git worktree
 and a scripted loopback provider. The shell and its `/bin/sh` child each wrote a task file. Each got
 `Operation not permitted` replacing a sibling file and a file under the protected task directory.

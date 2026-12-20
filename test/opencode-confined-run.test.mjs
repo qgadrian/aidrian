@@ -1,7 +1,30 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { groupEnded, profile, verify } from '../scripts/opencode-confined-run.mjs';
+
+test('the trial refuses automatic test cleanup and retained fixtures survive child exit', t => {
+  const script = new URL('../scripts/opencode-confined-run.mjs', import.meta.url);
+  const blocked = spawnSync(process.execPath, [fileURLToPath(script)], { encoding: 'utf8' });
+  assert.equal(blocked.status, 1);
+  assert.match(blocked.stderr, /Run without test-state/u);
+  const root = mkdtempSync(join(tmpdir(), 'retention-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  for (const removable of [false, true]) {
+    const code = `import { finishFixture } from ${JSON.stringify(script.href)};
+      finishFixture(process.argv[1], ${removable});`;
+    const child = spawnSync(process.execPath, ['--input-type=module', '-e', code, root],
+      { env: { TMPDIR: root }, encoding: 'utf8' });
+    assert.equal(child.status, 0, child.stderr);
+    assert.equal(existsSync(root), !removable);
+    if (!removable) assert.ok(child.stderr.includes(root));
+  }
+});
 
 test('only an absent fixture group permits cleanup after a successful launch', () => {
   const missing = (pid, signal) => {

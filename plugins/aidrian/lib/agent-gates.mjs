@@ -50,11 +50,11 @@ export function gateDenial(input, { agents, names: { human } }, paths, { started
   const tool = input.tool_name;
   if (typeof tool !== 'string' || tool === '') return null;
   const called = toolNames(input);
-  const denied = deniedNames(input);
   const unread = opaqueShellCommand(input) !== null;
   const caller = callerNames(input);
   const strictest = strictestSubagent(input);
   const entries = Object.entries(agents).filter(([name]) => strictest || caller.has(name));
+  const denied = entries.some(([, entry]) => entry.deny?.length) ? deniedNames(input) : [];
   const where = { human, paths, started };
   // Why an entry that does not name the caller applies to it.
   const meets = (name) => (caller.has(name) ? '' : STRICTEST_WHY);
@@ -93,6 +93,7 @@ function coveredWhy(input, hit, called, unread) {
   const tool = calledName(input);
   if (unread) return `; a Bash deny covers ${tool} too, since the gate cannot read its command to tell what it runs`;
   const under = input.permission_tool_name;
+  if (!under || !nameMatches(hit, under)) return `; the denial covers ${tool} because the patch adds a file`;
   return `; a ${under} deny covers ${tool} too, since the host runs it under ${under}'s permission rules`;
 }
 

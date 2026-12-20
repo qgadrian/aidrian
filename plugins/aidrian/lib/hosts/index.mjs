@@ -130,8 +130,12 @@ export const toolNames = ({ tool_name: name, raw_tool_name: raw }) => [name, raw
 // Claude Code turns its PowerShell tool off for a Bash deny only on Windows with Git Bash installed
 // (code.claude.com/docs/en/tools-reference#bash-deny-rules-also-turn-off-the-powershell-tool). lib/agent-gates.mjs
 // reads such a call as matching every Bash(<prefix>) pattern.
-export const deniedNames = (input) => [...toolNames(input), input.permission_tool_name, opaqueShellCommand(input) === null ? null : 'Bash']
-  .filter((each, i, all) => typeof each === 'string' && each !== '' && all.indexOf(each) === i);
+// A mixed patch still needs its own permission. Only a denial also sees the file creation.
+export function deniedNames(input) {
+  const names = [...toolNames(input), input.permission_tool_name, opaqueShellCommand(input) === null ? null : 'Bash'];
+  if (fileEditOf(input)?.operations?.some(operation => operation.kind === 'add')) names.push('Write');
+  return names.filter((each, i, all) => typeof each === 'string' && each !== '' && all.indexOf(each) === i);
+}
 
 // The command of a call that runs one in a shell the shared lexer cannot read, from an adapter's `opaqueShellTools`, or null.
 // The guards read it as opaque text, never as Bash, and fail closed for a subagent (lib/config-guard.mjs opaqueWords).

@@ -26,6 +26,23 @@ const agentCall = (type, tool, toolInput = {}) => ({ tool_name: tool, tool_input
 const bash = (command) => ({ command });
 const verdict = (agents, input) => gateDenial(input, { agents, names }, paths)?.reason ?? null;
 
+test('a Write denial covers file additions in a patch without expanding allow lists', () => {
+  const agents = { '*': { deny: ['Write'], allow: ['Edit', 'apply_patch'] } };
+  const update = '*** Update File: old.txt\n@@\n-old\n+new\n';
+  for (const patch of [
+    text => ({ ...mainCall('Edit', { patchText: text }), raw_tool_name: 'patch', opencode: {} }),
+    text => ({ ...mainCall('apply_patch', { input: text }), turn_id: 'turn' }),
+  ]) {
+    const call = body => patch(`*** Begin Patch\n${body}*** End Patch\n`);
+    const added = call(`${update}*** Add File: new.txt\n+data\n`);
+    assert.match(verdict(agents, added), /deny has "Write".*adds a file/u);
+    assert.match(verdict({ main: { deny: ['Wr*'] } }, added), /deny has "Wr\*".*adds a file/u);
+    assert.match(verdict({ main: { allow: ['Write'] } }, added), /allow does not list/u);
+    assert.equal(verdict(agents, call(update)), null);
+    assert.equal(verdict(agents, call('*** Delete File: old.txt\n')), null);
+  }
+});
+
 test('deny blocks the tools it names and names the rule; any other tool runs', () => {
   const agents = { explorer: { deny: ['Bash', 'WebFetch'] } };
   const reason = verdict(agents, agentCall('aidrian:explorer', 'Bash', bash('ls')));

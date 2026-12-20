@@ -31,6 +31,7 @@ test('project can select inheritance and clear preferences offline', async t => 
   process.chdir(fixture);
   const state = { personal: 'openai', projects: {}, cockpit: {} };
   const keys = ['profiles', 'inherit', 'project', 'profiles', 'clear-project', 'profiles', 'clear-personal'];
+  const titles = [];
   let online = true;
   const directory = process.cwd();
   const menu = settings({
@@ -39,7 +40,8 @@ test('project can select inheritance and clear preferences offline', async t => 
     data: { location: { model: { sync: async () => {}, list: () => [] } } },
     client: { rpc: () => { assert.ok(online); return { inspect: async () => ({ directory, roles: [{ id: coordinator }, { id: worker }] }) }; } },
     ui: { model: { current: () => undefined }, dialog: {
-      select: () => keys.shift(), confirm: () => true, alert: ({ message }) => assert.fail(message),
+      select: ({ title }) => { titles.push(title); return keys.shift(); },
+      confirm: () => true, alert: ({ message }) => assert.fail(message),
     } },
   });
   await menu.commands[0].run();
@@ -50,6 +52,11 @@ test('project can select inheritance and clear preferences offline', async t => 
   assert.deepEqual(state.selections, {});
   await menu.commands[0].run();
   assert.equal(state.personal, undefined);
+  assert.deepEqual(titles.filter(title => title.startsWith('Model profiles')), [
+    'Model profiles · Active: openai',
+    'Model profiles · Active: Native inheritance',
+    'Model profiles · Active: openai',
+  ]);
 });
 
 test('invalid saved profile data leaves native dispatch intact', async () => {

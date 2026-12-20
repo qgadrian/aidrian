@@ -185,10 +185,20 @@ export function settings(context) {
   const [state, update] = context.storage.store('preferences', { initial: { cockpit: {}, projects: {} } });
   const dialog = context.ui.dialog;
   const project = process.cwd();
+  async function localIdentity() {
+    const location = context.location ?? context.data.location.default();
+    if (location.directory !== project) throw new Error('Open the project from its launch directory.');
+    const script = fileURLToPath(new URL('./project.mjs', import.meta.url));
+    const result = await promisify(execFile)('node', [script, '--identity'], { timeout: 5000 });
+    return JSON.parse(result.stdout).identity;
+  }
   async function profiles() {
     const names = ['inherit', ...Object.keys(templates), ...Object.keys(state.profiles ?? {})];
+    const identity = await localIdentity().catch(() => undefined);
+    const selectedName = identity === undefined ? undefined : selection(state, identity);
+    const label = selectedName === 'inherit' ? 'Native inheritance' : selectedName;
     const name = await dialog.select({
-      title: 'Model profiles',
+      title: `Model profiles · Active: ${label ?? 'unknown'}`,
       options: [
         ...names.map(key => option(key === 'inherit' ? 'Native inheritance' : key, key)),
         option('Clear project selection', 'clear-project', state.personal ?? 'inherit'),
@@ -198,12 +208,8 @@ export function settings(context) {
     if (!name) return;
     if (name === 'clear-personal') return update(s => { delete s.personal; });
     if (name === 'clear-project') {
-      const location = context.location ?? context.data.location.default();
-      if (location.directory !== project) throw new Error('Open the project from its launch directory.');
-      const script = fileURLToPath(new URL('./project.mjs', import.meta.url));
-      const result = await promisify(execFile)('node', [script, '--identity'], { timeout: 5000 });
-      const { identity } = JSON.parse(result.stdout);
-      return update(s => { if (s.selections) delete s.selections[identity]; });
+      const id = identity ?? await localIdentity();
+      return update(s => { if (s.selections) delete s.selections[id]; });
     }
     const { profile, models } = await inspect(context);
     const id = profile.identity;

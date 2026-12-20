@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import { verifyIdentity } from '../scripts/opencode-identity-proof.mjs';
+import { proofVersion } from '../scripts/opencode-proof-version.mjs';
 
 const root = 'ses_root';
 const child = 'ses_child';
@@ -18,6 +19,15 @@ const events = [
 test('only the sanitized identity relationships from the standalone run survive', () => {
   const recorded = JSON.parse(readFileSync(new URL('./fixtures/opencode-identity.json', import.meta.url), 'utf8'));
   assert.deepEqual(verifyIdentity(events.map((row) => ({ ...row, directory: '/private/example' })), root, child), recorded);
+});
+
+test('identity preserves one exact supported host version throughout the run', () => {
+  const rows = events.map(row => ({ ...row, version: '2.6.6' }));
+  assert.deepEqual(verifyIdentity(rows, root, child).map(row => row.version), rows.map(row => row.version));
+  assert.throws(() => verifyIdentity([events[0], ...rows.slice(1)], root, child));
+  for (const version of ['2.6.5', '2.6.6-beta', '2.6.4\n', undefined, ['2.6.6']]) {
+    assert.throws(() => proofVersion(version), assert.AssertionError);
+  }
 });
 
 test('a missing dispatch, swapped shells or inconsistent claims fail without exposing ids', () => {

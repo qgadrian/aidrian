@@ -8,6 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { checkParents } from './opencode-proof.mjs';
+import { proofVersion } from './opencode-proof-version.mjs';
 
 const rootPrompt = 'Run root input probe';
 const original = { agent: 'general', description: 'Check input', prompt: 'Original child marker' };
@@ -98,7 +99,7 @@ export function verify({ schema, requests }, events, rewrite) {
   const child = events[1].sessionID;
   for (const id of [root, child]) assert.match(id, /^ses_[a-zA-Z0-9]+$/u);
   assert.notEqual(root, child);
-  const version = '2.6.4';
+  const version = proofVersion(events[0].version);
   assert.deepEqual(events, [
     { version, sessionID: root, id: root, tool: 'subagent', agent: 'build', input: original },
     { version, sessionID: child, id: child, parentID: root, tool: 'read', agent: 'general', input: { path: 'marker.txt' } },
@@ -134,12 +135,15 @@ async function run(rewrite) {
     await once(server, 'listening');
     configure(dir, server.address().port, rewrite);
     const env = { PATH: process.env.PATH, HOME: dir, TMPDIR: dir, XDG_STATE_HOME: path.join(dir, 'state'),
+      OPENCODE_DISABLE_MODELS_FETCH: '1', OPENCODE_DISABLE_AUTOUPDATE: '1', OPENCODE_DISABLE_DEFAULT_PLUGINS: '1',
+      HTTP_PROXY: 'http://127.0.0.1:1', HTTPS_PROXY: 'http://127.0.0.1:1', NO_PROXY: '127.0.0.1,localhost',
       XDG_DATA_HOME: path.join(dir, 'data'), XDG_CACHE_HOME: path.join(dir, 'cache'), XDG_CONFIG_HOME: path.join(dir, 'config') };
     await promisify(execFile)('opencode', ['run', '--standalone', '-m', 'localprobe/probe', rootPrompt],
       { cwd: dir, env, timeout: 45000 });
     const read = (name) => readFileSync(path.join(dir, name), 'utf8');
     const events = read('events').trim().split('\n').map(JSON.parse);
     verify(evidence, events, rewrite);
+    return events[0].version;
   } finally {
     server.close();
     server.closeAllConnections();
@@ -149,9 +153,9 @@ async function run(rewrite) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   try {
-    await run(false);
-    await run(true);
-    console.log('OpenCode 2.6.4: native subagent schema, child identity, prompts and models verified on dispatch and follow-up.');
+    const version = await run(false);
+    assert.equal(await run(true), version);
+    console.log(`OpenCode ${version}: native subagent schema, child identity, prompts and models verified on dispatch and follow-up.`);
   } catch {
     console.error('OpenCode input proof failed. Check the private temporary directory and OpenCode version.');
     process.exitCode = 1;

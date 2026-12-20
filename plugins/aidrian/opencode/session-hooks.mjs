@@ -1,3 +1,5 @@
+import { summaryContext } from '../lib/summary-context.mjs';
+
 // The OpenCode bridge's session hooks: the start a session runs once, and what the plugin's text gives the model. Each
 // text goes through the one mutable hook OpenCode 2.4.1 has for the moment it must reach the model:
 //
@@ -118,7 +120,10 @@ export function compactionHook(runner, checklist) {
   return settle(async (event) => {
     await started(runner, event?.sessionID);
     addParts(event, await systemParts(runner, event?.sessionID));
-    await checklist?.(event);
+    // Native system text has no verdict. A routed PreCompact hook owns the
+    // whole checklist when present, including a decision to supply no text.
+    if (checklist) await checklist(event);
+    else if (runner.starts.has(event?.sessionID)) addChecklist(event, summaryContext());
   });
 }
 

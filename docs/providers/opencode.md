@@ -279,7 +279,11 @@ A scripted response reported 63,000 input tokens against a 64,000-token context.
 summaries without an explicit compact call. The test bridge delivered the checklist to each summary
 request. One completed boundary matched private history and persisted through two standalone restarts.
 The 10,000-token reminder fired once before that boundary and once after, with no repeat at the same
-threshold. Production still leaves the checklist off.
+threshold. On 2.6.6 both probes also verified the production bridge's native summary context.
+The shared checklist reached each summary request once and no primary request. The trace showed no
+`hook-compact.mjs` execution. Add `--routed` to exercise the disposable hook route instead.
+`node scripts/opencode-install-proof.mjs --summary` also verified delivery from the Git-installed
+server entry on 2.6.6, with no checklist on either surrounding primary request.
 
 The same probe returned HTTP 400 for summary requests. Private history recorded a failed compaction,
 no idle reported a completed boundary, and two more 10,000-token replies produced no new reminder.
@@ -356,7 +360,7 @@ fixture's `live` flag, its provenance line, and the pull request's review.
 | `hook-agent-post.mjs` | yes | fixture only | |
 | `hook-plan-exit.mjs` | no | - | Claude Code's `ExitPlanMode` tool |
 | `hook-tracker-post.mjs` | yes | fixture only | |
-| `hook-compact.mjs` | no | - | The test bridge delivered the full checklist during requested and automatic compaction on 2.6.4. Refusal remains unverified. |
+| `hook-compact.mjs` | no | - | Native compaction context supplies the same static checklist on 2.6.6. The test route delivered it on 2.6.4. Refusal remains unverified. |
 | `hook-stop.mjs` | yes | live on OpenCode 2.6.4 (root) | Disposable Git installations delivered the announcement warning and token reminder. A scripted model loaded the handoff skill. CI replays the threshold pair. Transcript-dependent checks remain unverified. |
 | `hook-subagent-stop.mjs` | no | - | No agent of this plugin runs on OpenCode, and the checks must reach the model |
 | `hook-session-end.mjs` | yes | fixture only | |
@@ -951,13 +955,19 @@ in the installed plugin.
 | Startup and skills | Session start guidance and eight skills: `knowledge`, `adr-writer`, `lesson`, `harness-health`, `session-handoff`, `session-continue`, `worktree-new`, `worktree-cleanup` | A scripted model ran the health report and planned worktree creation and cleanup. Automatic continuation remains unavailable. |
 | Guards | No tool guards | Tests verified refusals and allowed calls for [Bash and GitHub](#child-guard-probes), [file changes](#live-file-tool-probe), agent gates and direct tracker calls. |
 | Agents | Dispatch records for native agents | The build generates aidrian agents. The plugin does not install them or apply project model defaults. |
-| Prompt, compaction and stop | Root Stop checks can request another model turn, including a reminder at the configured token ceiling. | Prompt and compaction hooks remain disabled. |
+| Prompt, compaction and stop | Native summary context includes the shared checklist. Root Stop can request another turn at the token ceiling. | Blocking prompt and compaction routes remain disabled. |
 | Handoff | No automatic continuation | The [private history proof](#private-history-proof) reads usage after shutdown. Live hooks still need a history source. |
 
 OpenCode itself also limits enforcement. On 2.6.4 an [independent shell](#independent-shell-probe) could
 run before plugins loaded. After startup, its shell event still lacked a session ID.
 
 ### Details and verification
+
+The 2.6.6 loopback runs repeated the 2.6.4 checks for agent identity and model selection, all 31
+catalog entries with explicit exclusions, two standalone restarts, GitHub and direct tracker calls
+from root and child sessions, write and patch gates, and outer session-move refusal. Two identical
+idle context reads still omitted the first primary request after compaction. These probes require
+one consistent host version throughout each run.
 
 - No aidrian tool guard runs on an OpenCode session: not the agent gates, the Bash rules, the write hook, the merge guard,
   nor the tracker guard. The [child probes](#child-guard-probes) verified Bash and GitHub merge checks only in a disposable project.
@@ -972,7 +982,8 @@ run before plugins loaded. After startup, its shell event still lacked a session
 - The rules on OpenCode's files and commands (`.opencode`, `.agents`, `opencode.json`, `opencode.jsonc`, and
   `opencode`'s own subcommands) hold Claude Code and Codex sessions no Human attends, in the places
   [above](#rules-for-the-other-hosts-sessions) names, and hold no session that runs on OpenCode.
-- No compaction checklist or prompt lines. `PreCompact` and `UserPromptSubmit` still need live
+- Native summary context supplies the checklist for started sessions. Prompt lines remain unavailable.
+  The blocking `PreCompact` and `UserPromptSubmit` routes still need live
   refusal checks. The live `Stop` probe verified the announcement warning and token reminder. Transcript-dependent checks remain
   unverified. Only tests enable the prompt and compaction routes ([Hooks](#hooks)).
 - On OpenCode 2.6.4, `node scripts/opencode-proof.mjs --start-context`
@@ -1036,7 +1047,7 @@ run before plugins loaded. After startup, its shell event still lacked a session
   It checks the temporary log path, 30-day window, nine repeats in ten synthetic dispatches and zero reviewed pull
   requests from a fake `gh`. The macOS sandbox restricts outbound connections to loopback and local sockets.
   This checks CLI execution and transport. No paid model chooses the skill, judges the findings or captures lessons.
-- A compaction request carries the start lines and, once `PreCompact` runs, the checklist as system parts: the
+- A compaction request carries the start lines and the shared checklist as system parts: the
   checklist's part comes after the start lines, so a provider whose prompt cache keys on the request's prefix reads none
   of the conversation from it for that request.
 - Checks that need a field no OpenCode hook gives ([Payload fields](#payload-fields)) remain unavailable:

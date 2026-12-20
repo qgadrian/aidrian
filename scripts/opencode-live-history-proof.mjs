@@ -8,6 +8,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { checkParents } from './opencode-proof.mjs';
 import { model } from './opencode-compaction-proof.mjs';
+import { proofVersion } from './opencode-proof-version.mjs';
 import { readTranscript } from '../plugins/aidrian/lib/hosts/opencode-transcript.mjs';
 import { sessionUsage } from '../plugins/aidrian/lib/session-length.mjs';
 
@@ -15,11 +16,12 @@ export async function verify(rows, kinds) {
   assert.deepEqual(kinds.filter(kind => kind !== 'title'), ['primary', 'compaction', 'primary']);
   assert.equal(rows.length, 4);
   const [first, repeat, last, again] = rows;
+  const version = proofVersion(first.version);
   assert.deepEqual(first, repeat);
   assert.deepEqual(last, again);
   assert.equal(first.sessionID, last.sessionID);
   for (const row of rows) {
-    assert.equal(row.version, '2.6.4');
+    assert.equal(row.version, version);
     assert.equal(row.id, row.sessionID);
     assert.deepEqual(row.data.map(m => m.type), row === first || row === repeat ?
       ['compaction'] : ['compaction', 'synthetic', 'assistant']);
@@ -86,7 +88,7 @@ async function run() {
       '-m', 'localprobe/probe', 'Run the probe'], { cwd: dir, env, timeout: 45000 });
     const rows = readFileSync(file('rows'), 'utf8').trim().split('\n').map(JSON.parse);
     await verify(rows, requests.map(r => r.kind));
-    console.log('OpenCode 2.6.4: both idle read pairs agreed; context omitted the first of two primary requests.');
+    console.log(`OpenCode ${rows[0].version}: both idle read pairs agreed; context omitted the first of two primary requests.`);
   } finally {
     server.close();
     server.closeAllConnections();

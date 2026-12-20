@@ -1,6 +1,7 @@
 // Opt in with node scripts/opencode-identity-proof.mjs. Only the private standalone server
 // sees the generated session ids. The proof prints a fixed projection after checking equality.
 import { execFile } from 'node:child_process';
+import { proofVersion } from './opencode-proof-version.mjs';
 import { once } from 'node:events';
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -72,14 +73,15 @@ export function verifyIdentity(events, root, child) {
     { tool: 'shell', agent: 'general', sessionID: child, parentID: root, command: childCommand },
   ];
   if (events.length !== expected.length) throw new Error('Expected two shells and one dispatch');
+  const version = proofVersion(events[0].version);
   return expected.map(({ tool, agent, sessionID, parentID, target, command }, index) => {
     const row = events[index];
-    if (row.version !== '2.6.4' || row.tool !== tool || row.agent !== agent || row.id !== sessionID ||
+    if (row.version !== version || row.tool !== tool || row.agent !== agent || row.id !== sessionID ||
         row.sessionID !== sessionID || row.parentID !== parentID || row.command !== command || row.target !== target) {
       throw new Error(`Unexpected identity on ${agent} ${tool}`);
     }
     const label = sessionID === root ? 'root' : 'child';
-    return { version: '2.6.4', tool, agent, sessionID: label, parentID: parentID ? 'root' : null,
+    return { version, tool, agent, sessionID: label, parentID: parentID ? 'root' : null,
       ...(target ? { target } : { OPENCODE_SESSION_ID: label }) };
   });
 }

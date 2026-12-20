@@ -4,6 +4,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { parse } from 'yaml';
 import { renderAgents } from './build.mjs';
+import { proofVersion } from './opencode-proof-version.mjs';
 import { run } from './opencode-identity-proof.mjs';
 
 export function catalog() {
@@ -29,7 +30,7 @@ const project = {
 const marker = { action: 'read', resource: 'matrix-control.txt', effect: 'deny' };
 
 export function verify(expected, { version, agents, defaults }) {
-  assert.equal(version, '2.6.4');
+  proofVersion(version);
   assert.deepEqual(agents.map(a => a.id).sort(), Object.keys(expected).sort());
   // The control marks where V2 inserts agent rules among host defaults.
   const index = defaults.findIndex(rule => rule.resource === marker.resource);
@@ -73,11 +74,13 @@ export function probe(collision) {
     verify(_, events) {
       assert.equal(events.length, 1);
       verify({ ...agents, ...overrides }, events[0]);
+      return events[0].version;
     },
   };
 }
 
 if (process.argv[1] === import.meta.filename) {
-  for (const collision of [false, true]) await run(probe(collision));
-  console.log(`OpenCode 2.6.4: verified ${Object.keys(catalog()).length} agents and project precedence.`);
+  const version = await run(probe(false));
+  assert.equal(await run(probe(true)), version);
+  console.log(`OpenCode ${version}: verified ${Object.keys(catalog()).length} agents and project precedence.`);
 }

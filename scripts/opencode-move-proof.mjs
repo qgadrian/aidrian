@@ -16,6 +16,8 @@ import { checkParents } from './opencode-proof.mjs';
 import { mergeGuards } from './opencode-merge-probes.mjs';
 import { isolateProject, scriptedModel } from './opencode-mcp-proof.mjs';
 
+import { proofVersion } from './opencode-proof-version.mjs';
+
 const code = 'return await tools.opencode.session.move({directory:"../target"})';
 const back = 'return await tools.opencode.session.move({directory:"../start"})';
 
@@ -38,7 +40,8 @@ export function prepare(dir) {
 export function verify(rows, results, { start, target, env }) {
   const sessionID = rows[0]?.sessionID;
   assert.match(sessionID, /^ses_[a-zA-Z0-9]+$/u);
-  const at = directory => ({ version: '2.6.4', sessionID, root: sessionID, agent: null,
+  const version = proofVersion(rows[0].version);
+  const at = directory => ({ version, sessionID, root: sessionID, agent: null,
     location: directory, directory, base: directory, cwd: directory });
   const translated = (from, text) => ({ change: { program: 'cd', from: [from], to: { text, dynamic: false }, shown: 'session move' } });
   assert.deepEqual(rows, [
@@ -103,10 +106,11 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
 export function verifyRefusal(rows, results, start) {
   assert.deepEqual(rows.map(row => row.tool), ['execute', 'shell']);
   assert.match(rows[0].sessionID, /^ses_[a-zA-Z0-9]+$/u);
+  const version = proofVersion(rows[0].version);
   for (const row of rows) {
     assert.equal(row.sessionID, rows[0].sessionID);
     assert.equal(row.directory, start);
-    assert.equal(row.version, '2.6.4');
+    assert.equal(row.version, version);
   }
   assert.deepEqual(rows[0].input, { code });
   assert.deepEqual(rows[1].input, { command: 'pwd -P' });
@@ -163,11 +167,11 @@ async function run() {
     const rows = readFileSync(file('rows'), 'utf8').trim().split('\n').map(JSON.parse);
     if (enforce) {
       verifyRefusal(rows, results, project.start);
-      console.log('OpenCode 2.6.4: outer execute refused, no inner move observed, next shell stayed in the starting directory.');
+      console.log(`OpenCode ${rows[0].version}: outer execute refused, no inner move observed, next shell stayed in the starting directory.`);
       return;
     }
     verify(rows, results, project);
-    console.log('OpenCode 2.6.4: unguarded move reached the main checkout. Guarded replay refused both directions.');
+    console.log(`OpenCode ${rows[0].version}: unguarded move reached the main checkout. Guarded replay refused both directions.`);
   } finally {
     server.close();
     server.closeAllConnections();

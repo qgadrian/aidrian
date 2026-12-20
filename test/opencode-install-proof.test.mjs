@@ -7,8 +7,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { sampleReminder } from '../plugins/aidrian/lib/session-length.mjs';
+import { summaryContext } from '../plugins/aidrian/lib/summary-context.mjs';
 import { candidateRegistry, command, handoffCall, handoffReminder, installLauncher, observeHook, postVerdict,
-  stopVerdict, verifyCandidate, verifyDefaultAgents, verifyDelivery, verifyInstall, verifyStopCandidate } from '../scripts/opencode-install-proof.mjs';
+  stopVerdict, verifyCandidate, verifyDefaultAgents, verifyDelivery, verifyInstall, verifyStopCandidate, verifySummary } from '../scripts/opencode-install-proof.mjs';
 
 const skills = ['skills/session-handoff/SKILL.md', 'skills/session-handoff/references/brief-template.md',
   'skills/session-handoff/references/brief-reread.md', 'skills/session-continue/SKILL.md'];
@@ -145,6 +146,33 @@ function packagePair(t, scripts, extra = []) {
   const paths = files.map(name => path.join(installed, name));
   return { dir, source, installed, paths, files };
 }
+
+test('installed summary context reaches each summary attempt once and neither primary request', t => {
+  const scripts = ['hook-session-start.mjs', 'hook-stop.mjs'];
+  const extra = ['opencode/session-hooks.mjs', 'lib/summary-context.mjs'];
+  const { dir, paths, installed } = packagePair(t, scripts, extra);
+  const trace = scripts.map(script => ({ step: 'run', script, status: 0 }));
+  const checklist = summaryContext();
+  const request = (kind, content, role = 'system') => ({ kind, messages: [{ role, content }] });
+  const first = request('primary', 'start');
+  const resumed = request('primary', 'Loopback probe marker');
+  const compact = request('compaction', checklist);
+  const turns = [first, compact, request('compaction', [{ text: checklist }]), resumed];
+  const check = (requests = turns, steps = trace, entries = paths) => verifySummary(dir, entries, steps, requests);
+  check();
+  check([first, compact, resumed]);
+  for (const bad of [checklist.slice(1), checklist.repeat(2), [{ text: checklist }, { text: checklist }]]) {
+    assert.throws(() => check(turns.with(2, request('compaction', bad))));
+  }
+  assert.throws(() => check(turns.with(1, request('compaction', checklist, 'user'))));
+  for (const i of [0, 3]) assert.throws(() => check(turns.with(i, request('primary', `Loopback probe marker ${checklist}`))));
+  assert.throws(() => check([first, resumed]));
+  assert.throws(() => check([first, compact, first]));
+  assert.throws(() => check(turns, [...trace, { step: 'run', script: 'hook-compact.mjs', status: 0 }]));
+  assert.throws(() => check(turns, trace, [...paths, 'hook-compact.mjs']));
+  writeFileSync(path.join(installed, extra[1]), 'changed');
+  assert.throws(() => check(), /differs from Git/u);
+});
 
 test('adding the three disposable guards preserves the production Stop route', () => {
   const load = name => readFileSync(new URL(`../plugins/aidrian/opencode/${name}`, import.meta.url), 'utf8');

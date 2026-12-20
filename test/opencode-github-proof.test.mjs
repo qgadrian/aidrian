@@ -30,6 +30,11 @@ test('each GitHub matcher has a distinct live pair with sanitized identifiers', 
   const recorded = namespaces.flatMap(pair);
   const sent = recorded.map((pre) => ({ ...pre, cwd: '/private/example', session_id: 'ses_private' }));
   assert.deepEqual(verifyGithub(trace, sent, results, received, sent[0].cwd), recorded);
+  const current = sent.map(row => ({ ...row, opencode: { ...row.opencode, version: '2.6.6' } }));
+  const check = rows => verifyGithub(trace, rows, results, received, sent[0].cwd);
+  check(current);
+  assert.throws(() => check(current.with(1, sent[1])));
+  assert.throws(() => check(sent.map(row => ({ ...row, opencode: { ...row.opencode, version: '2.6.5' } }))));
 });
 
 for (const namespace of namespaces) {
@@ -106,6 +111,9 @@ for (const kind of ['--child', '--resumed', '--nested']) {
     const run = (rows = events, calls = sent, log = steps, replies = seen, mcp = received, shell = 'pr view 7\n') =>
       verifyChild(rows, log, calls, [replies], mcp, shell, sent[0].cwd, kind);
     assert.deepEqual(run(), recorded);
+    const current = sent.map(row => ({ ...row, opencode: { ...row.opencode, version: '2.6.6' } }));
+    run(events, current);
+    assert.throws(() => run(events, current.with(-1, sent.at(-1))));
     assert.throws(() => run(events.with(-1, { ...events.at(-1), parentID: 'ses_other' })));
     if (kind === '--resumed') assert.throws(() => run(events.with(1, { ...root, resume: 'ses_new' })));
     if (kind === '--nested') {

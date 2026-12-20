@@ -4,6 +4,8 @@ import { lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { dispatch, run } from './opencode-identity-proof.mjs';
 
+import { proofVersion } from './opencode-proof-version.mjs';
+
 const lib = new URL('../plugins/aidrian/', import.meta.url);
 export const guard = { event: 'PreToolUse', script: 'hook-agent-gates.mjs', fixture: 'agent-gates' };
 export const denial = /blocked for a subagent.*agents\.reviewer\.deny has "Write".*held to the gates of every agents entry/su;
@@ -51,12 +53,14 @@ export function verifyIdentity(events, rows, cwd) {
     { sessionID: child, session: child, parent: root, tool: 'write', agent: 'general', id: 'call_child_0' },
   ]);
   assert.equal(rows.length, 3);
+  const version = proofVersion(rows[0].opencode.version);
+  assert.equal(rows[1].opencode.version, version);
   assert.equal(rows[1].tool_name, 'subagent');
   assert.equal(rows[1].session_id, root);
   for (const [index, verdict] of [[0, 'control'], [2, 'refusal']]) {
     const file = new URL(`../test/fixtures/hosts/opencode/agent-gates-${verdict}.json`, import.meta.url);
     const { pre } = JSON.parse(readFileSync(file));
-    assert.deepEqual(rows[index], { ...pre, cwd, session_id: root, ...(index ? { agent_id: child } : {}) });
+    assert.deepEqual(rows[index], { ...pre, opencode: { ...pre.opencode, version }, cwd, session_id: root, ...(index ? { agent_id: child } : {}) });
   }
 }
 
@@ -98,6 +102,9 @@ function patchProbe() {
         ['patch', { patchText: `*** Begin Patch\n${update}${change}\n*** End Patch` }]);
     },
     verify(dir, events, read) {
+      const rows = read('calls').trim().split('\n').map(JSON.parse);
+      assert.equal(rows.length, 2);
+      assert.equal(rows[1].opencode.version, proofVersion(rows[0].opencode.version));
       assert.deepEqual(events.map(event => event.tool), ['patch', 'patch']);
       assert.deepEqual(read('trace').trim().split('\n').map(JSON.parse).map(({ step, script, status }) => [step, script, status]), [
         ['setup', undefined, 2], ['run', guard.script, 2], ['refuse', undefined, 'hook'], ['run', guard.script, 0],

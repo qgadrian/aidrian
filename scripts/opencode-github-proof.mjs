@@ -11,6 +11,8 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { checkParents, checkout, stream } from './opencode-proof.mjs';
 
+import { proofVersion } from './opencode-proof-version.mjs';
+
 const script = 'hook-mcp-github.mjs';
 const bridge = new URL('../plugins/aidrian/opencode/bridge.mjs', import.meta.url);
 const target = { owner: 'acme', repo: 'notes' };
@@ -110,7 +112,7 @@ function sanitize(sent, dir) {
   assert.equal(sent.length, calls.length);
   const { session_id: session, opencode: { version } } = sent[0];
   assert.match(session, /^ses_[a-zA-Z0-9]+$/u);
-  assert.match(version, /^2\.\d+\.\d+$/u);
+  proofVersion(version);
   return calls.map(({ namespace, name, arguments: input }, i) => {
     const pre = { hook_event_name: 'PreToolUse', opencode: { version, info: { namespace, name } },
       tool_name: `${namespace}_${name}`, tool_input: input, tool_use_id: `call_${i}` };
@@ -159,10 +161,11 @@ export function verifyChild(events, trace, sent, observations, received, shell, 
   assert.match(results[1], /exit code 0\)$/u);
   for (const [i, namespace] of namespaces.entries()) assert.equal(results[3 + i * 2], `recorded locally: ${namespace}`);
   assert.equal(sent.length, childCalls.length);
+  const version = proofVersion(sent[0].opencode.version);
   return childCalls.map((call, i) => {
     const { namespace, name } = call;
-    const opencode = namespace ? { version: '2.6.4', info: { namespace, name } } :
-      { version: '2.6.4', info: {}, provider: 'localprobe', model: 'probe' };
+    const opencode = namespace ? { version, info: { namespace, name } } :
+      { version, info: {}, provider: 'localprobe', model: 'probe' };
     assert.deepEqual(sent[i], { hook_event_name: 'PreToolUse', opencode, session_id: root, agent_id: child,
       cwd: dir, tool_name: toolName(call), tool_input: call.arguments, tool_use_id: `call_${i}` });
     return { ...sent[i], cwd: '<cwd>', session_id: 'ses_root', agent_id: 'ses_child' };
@@ -232,7 +235,7 @@ async function run() {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (process.argv[2] === '--fake') await fakeGithub();
   else if (childMode) await run().catch(() => {
-    console.error('Child guard proof failed. Check OpenCode 2.6.4 and the private temporary directory.');
+    console.error('Child guard proof failed. Check the OpenCode version and the private temporary directory.');
     process.exitCode = 1;
   });
   else await run();

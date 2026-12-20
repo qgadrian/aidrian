@@ -9,6 +9,8 @@ test('completed boundary IDs persist across turns and change only at the next co
   const epochs = [null, 'first', 'first', 'first', 'second', 'second', 'second'];
   const idle = history.map((row, i) => ({ ...row, sessionID: 'ses_probe', version: '2.6.4', boundary: epochs[i] }));
   verifyBoundaries(idle, 'ses_probe', history);
+  verifyBoundaries(idle.map(row => ({ ...row, version: '2.6.6' })), 'ses_probe', history);
+  assert.throws(() => verifyBoundaries(idle.with(1, { ...idle[1], version: '2.6.6' }), 'ses_probe', history));
   for (const [i, change] of [[0, { boundary: 'first' }], [2, { boundary: null }], [3, { sessionID: 'other' }],
     [4, { status: 'running' }], [5, { boundary: 'first' }], [6, { id: 'd' }]]) {
     assert.throws(() => verifyBoundaries(idle.with(i, { ...idle[i], ...change }), 'ses_probe', history));
@@ -34,6 +36,14 @@ const trace = [{ step: 'run', script: 'hook-compact.mjs', status: 0 }];
 const primary = { kind: 'primary', messages: [{ role: 'user', content: 'probe' }] };
 const checklist = 'Keep:\n- task\nDiscard:\n- noise';
 const summary = { kind: 'compaction', messages: [{ role: 'system', content: checklist }] };
+
+test('native summary context needs one full checklist and zero script runs', () => {
+  verify([], [primary, summary], checklist, 0);
+  assert.throws(() => verify(trace, [primary, summary], checklist, 0));
+  const doubled = { role: 'system', content: `${checklist}\n${checklist}` };
+  assert.throws(() => verify([], [primary, { ...summary, messages: [doubled] }], checklist, 0));
+  assert.throws(() => verify([], [primary, { ...summary, messages: summary.messages.concat(summary.messages) }], checklist, 0));
+});
 
 test('requires a successful shared hook and the entire checklist in the compaction system message', () => {
   verify(trace, [primary, summary], checklist);

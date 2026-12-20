@@ -1,5 +1,4 @@
 // Opt-in macOS proof using only inert skills and the scripted loopback provider.
-import './test-state.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { runSkillProof } from './opencode-health-proof.mjs';

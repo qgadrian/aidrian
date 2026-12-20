@@ -1,5 +1,6 @@
 // Compare a package directory with an explicit install in the isolated global agent directory.
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -102,17 +103,31 @@ export function probe() {
   };
 }
 
-function dispatchProbe() {
-  const { turn } = dialogue(false);
+function dispatchProbe(project = false, explicit = false, override = false) {
+  const { turn, models } = dialogue(explicit, override);
   const snippet = agentSnippet(['aidrian-explorer']);
   const requests = [];
+  const selected = [];
   return {
+    models,
     configure(dir, write) {
-      mkdirSync(path.join(dir, 'config/opencode'), { recursive: true });
-      write('config/opencode/opencode.json', snippet);
       mkdirSync(path.join(dir, '.aidrian'), { recursive: true });
-      write('.aidrian/config.json', { version: 1, state: { dir: path.join(dir, 'records') }, telemetry: { enabled: true } });
+      const settings = { version: 1, state: { dir: path.join(dir, 'records') }, telemetry: { enabled: true } };
+      if (project) settings.models = { opencode: { agents: { explorer: { model: 'localprobe/alternate' } } } };
+      write('.aidrian/config.json', settings);
       const config = JSON.parse(readFileSync(path.join(dir, 'opencode.json')));
+      if (project) {
+        const cli = fileURLToPath(new URL('../plugins/aidrian/scripts/opencode-project-agents.mjs', import.meta.url));
+        const output = execFileSync(process.execPath, [cli, dir, 'aidrian-explorer'], {
+          cwd: dir, env: { HOME: dir, PATH: process.env.PATH }, encoding: 'utf8', timeout: 5000,
+        });
+        const exported = JSON.parse(output);
+        assert.deepEqual(exported, { agents: { 'aidrian-explorer': { ...snippet.agents['aidrian-explorer'], model: 'localprobe/alternate' } } });
+        config.agents = exported.agents;
+      } else {
+        mkdirSync(path.join(dir, 'config/opencode'), { recursive: true });
+        write('config/opencode/opencode.json', snippet);
+      }
       config.plugins.push(fileURLToPath(new URL('../plugins/aidrian/', import.meta.url)));
       write('opencode.json', config);
       for (const name of ['marker.txt', 'second.txt']) writeFileSync(path.join(dir, name), 'ok');
@@ -128,6 +143,7 @@ function dispatchProbe() {
     },
     turn(body, rootPrompt) {
       const call = turn(body, rootPrompt);
+      if (call) selected.push(body.model);
       if (call) requests.push(body.messages.some(m => m.role === 'system' &&
         typeof m.content === 'string' && m.content.includes(snippet.agents['aidrian-explorer'].system)));
       return call;
@@ -139,6 +155,8 @@ function dispatchProbe() {
       const read = [child, 'read', 'aidrian-explorer', null];
       assert.deepEqual(events, [[root, 'subagent', 'build', null], read, [root, 'subagent', 'build', child], read]);
       assert.deepEqual(requests, [false, true, false, true]);
+      const initial = explicit ? 'second' : project ? 'alternate' : 'probe';
+      assert.deepEqual(selected, ['probe', initial, 'probe', override ? 'second' : initial]);
       const rows = load('records/dispatch-log.jsonl').trim().split('\n').map(JSON.parse).filter(row => row.event === 'dispatch');
       assert.deepEqual(rows.map(row => [row.session_id, row.agent_type, row.main_thread, row.resumed]),
         [false, true].map(resumed => [root, 'aidrian-explorer', true, resumed]));
@@ -149,6 +167,10 @@ function dispatchProbe() {
 if (process.argv[1] === import.meta.filename) {
   await run(probe());
   await run(dispatchProbe());
+  if (process.argv.includes('--project')) {
+    for (const args of [[true], [true, true], [true, false, true]]) await run(dispatchProbe(...args));
+    console.log('Team defaults, dispatch overrides and resume overrides reached the local provider.');
+  }
   console.log('The exported explorer received its instructions on dispatch and resume.');
   console.log('OpenCode 2.6.6: explicit JSON respected project overrides and disables; global Markdown revived a global disable.');
 }

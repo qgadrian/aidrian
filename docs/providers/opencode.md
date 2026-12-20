@@ -394,8 +394,14 @@ session with the `execute.before` record on the next request and the completed r
 plugin attaches these observations to primary loopback requests. The provider keeps them in
 memory outside the task directory. In separate fresh fixtures with a missing observer or a
 mismatched request session, the scripted provider withholds the shell call.
-These headers do not authenticate the sender, and the trial loads no aidrian plugin. It cannot certify
-production readiness or guard enforcement.
+The positive run copies Node and the local aidrian package runtime into the disposable root
+and enables `sessionGuards` there. Before shell dispatch, the same root attempts two Markdown
+writes. On 2.6.6 the provider received the spelling refusal for `organisation` and success for
+`organization`. `refused.md` was absent and `allowed.md` held the control text. The bridge
+trace showed setup status 6, successful agent gates and `hook-write.mjs` exit 2, hook refusal,
+then exit 0. Without aidrian both files appeared and the provider withheld the shell.
+The completed run matched both write events and the shell to one session. These headers do
+not authenticate the sender. The result covers this spelling rule and scripted sequence only.
 
 Restricting outbound TCP to the provider port gave `Transport: EPERM`: `--standalone` also connects to
 its private server on a dynamic port. The working profile permits **all loopback TCP ports**. The script

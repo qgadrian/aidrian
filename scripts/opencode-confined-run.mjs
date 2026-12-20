@@ -2,12 +2,14 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkParents, stream } from './opencode-proof.mjs';
+import { setupTermsProject, writePair } from './opencode-file-proof.mjs';
+import { verifyGuards } from './opencode-guarded-child-proof.mjs';
 
 export function profile() {
   return `(version 1)
@@ -81,7 +83,19 @@ function observer(root, mismatch) {
   return dir;
 }
 
-export function correlate(stdout, observed, task) {
+export function guardReady(results, task, trace) {
+  assert.deepEqual(results.map(r => r.tool_call_id), ['call_0', 'call_1']);
+  assert.notEqual(results[0].content, 'Created file successfully: refused.md', 'Refusal write succeeded');
+  const { message } = JSON.parse(results[0].content).error;
+  assert.match(message, /^Blocked: this write adds 1 banned term/u);
+  assert.ok(message.includes('refused.md:1: "organisation" -> use "organization"'));
+  assert.equal(results[1].content, 'Created file successfully: allowed.md');
+  assert.equal(lstatSync(join(task, 'refused.md'), { throwIfNoEntry: false }), undefined);
+  assert.equal(readFileSync(join(task, 'allowed.md'), 'utf8'), writePair[1][1].content);
+  verifyGuards(trace, 2);
+}
+
+export function correlate(stdout, observed, task, guarded = false) {
   const events = stdout.trim().split('\n').map(JSON.parse);
   const { sessionID } = events[0];
   assert.equal(events[0].type, 'step_start');
@@ -91,6 +105,10 @@ export function correlate(stdout, observed, task) {
     assert.equal(event.part?.sessionID, sessionID);
   }
   const calls = events.filter(event => event.type === 'tool_use');
+  if (guarded) {
+    assert.deepEqual(calls.splice(0, 2).map(({ part }) => [part.id, part.tool, part.state.status]),
+      [['call_0', 'write', 'error'], ['call_1', 'write', 'completed']]);
+  }
   assert.equal(calls.length, 1);
   const { id, tool, state } = calls[0].part;
   assert.equal(id, 'call_fixture');
@@ -143,6 +161,9 @@ async function run(mode) {
   const root = mkdtempSync(join(base, 'confined-'));
   const task = join(root, 'task');
   const state = join(root, 'state');
+  const guarded = mode === 'guarded' || mode === 'absent';
+  const trace = join(state, 'trace');
+  let sent = 0;
   let issued = false;
   let confirmed, failure, before;
   const read = file => readFileSync(join(task, file), 'utf8');
@@ -151,15 +172,29 @@ async function run(mode) {
     try {
       let text = '';
       for await (const chunk of req) text += chunk;
-      if (!failure && JSON.parse(text).tools?.some(t => t.function.name === 'shell')) {
+      const { messages, tools } = JSON.parse(text);
+      if (!failure && tools?.some(t => t.function.name === 'shell')) {
         const session = requestRoot(req.headers, task);
+        confirmed ??= session;
+        assert.equal(session, confirmed);
         if (issued) {
           assert.equal(session, confirmed);
           before = JSON.parse(req.headers['x-fixture-before']);
           return stream(res, { role: 'assistant', content: 'done' });
         }
-        assert.equal(req.headers['x-fixture-before'], undefined);
-        confirmed = session;
+        if (!sent) assert.equal(req.headers['x-fixture-before'], undefined);
+        if (guarded) {
+          const results = messages.filter(m => m.role === 'tool');
+          assert.equal(results.length, sent);
+          if (sent) assert.deepEqual(JSON.parse(req.headers['x-fixture-before']), { sessionID: session, tool: 'write' });
+          if (sent < writePair.length) {
+            const [name, input] = writePair[sent];
+            assert.ok(tools.some(t => t.function.name === name));
+            return stream(res, { role: 'assistant', tool_calls: [{ index: 0, id: `call_${sent++}`, type: 'function',
+              function: { name, arguments: JSON.stringify(input) } }] }, true);
+          }
+          guardReady(results, task, existsSync(trace) ? readFileSync(trace, 'utf8').trim().split('\n').map(JSON.parse) : []);
+        }
         issued = true;
         stream(res, { role: 'assistant', tool_calls: [{ index: 0, id: 'call_fixture', type: 'function',
           function: { name: 'shell', arguments: JSON.stringify({ command }) } }] }, true);
@@ -178,6 +213,15 @@ async function run(mode) {
     await once(server, 'listening');
     const { port } = server.address();
     const plugins = mode === 'missing' ? [] : [observer(root, mode === 'mismatch')];
+    if (guarded) setupTermsProject(task);
+    if (mode === 'guarded') {
+      const pkg = join(root, 'aidrian');
+      mkdirSync(pkg);
+      for (const name of ['package.json', 'opencode', 'lib', 'scripts', 'hooks', 'bin']) {
+        cpSync(new URL(`../plugins/aidrian/${name}`, import.meta.url), join(pkg, name), { recursive: true });
+      }
+      plugins.push({ package: pkg, options: { sessionGuards: true } });
+    }
     writeFileSync(join(task, 'opencode.json'), JSON.stringify({ plugins, provider: { localprobe: {
       npm: '@ai-sdk/openai-compatible', options: { baseURL: `http://127.0.0.1:${port}/v1`, apiKey: 'dummy' },
       models: { probe: { name: 'probe', tool_call: true } },
@@ -185,6 +229,11 @@ async function run(mode) {
     const env = { HOME: state, TMPDIR: state, PATH: '/usr/bin:/bin', SHELL: '/bin/sh', LC_ALL: 'C',
       GIT_CONFIG_NOSYSTEM: '1', OPENCODE_DISABLE_MODELS_FETCH: '1', OPENCODE_DISABLE_AUTOUPDATE: '1',
       OPENCODE_DISABLE_DEFAULT_PLUGINS: '1' };
+    if (mode === 'guarded') {
+      env.AIDRIAN_NODE = join(root, 'node');
+      copyFileSync(process.execPath, env.AIDRIAN_NODE);
+      env.AIDRIAN_OPENCODE_TRACE = trace;
+    }
     const params = { ROOT: root, TASK: task, STATE: state, PROTECTED: join(task, 'protected'), BIN: bin };
     const flags = Object.entries(params).flatMap(([key, value]) => ['-D', `${key}=${value}`]);
     const launch = async (...args) => {
@@ -204,8 +253,12 @@ async function run(mode) {
     assert.equal((await launch(bin, '--version')).stdout.trim(), 'opencode v2.6.6');
     await launch('/Library/Developer/CommandLineTools/usr/bin/git', 'init', '-q', '--template=');
     const { stdout } = await launch(bin, 'run', '--standalone', '--format', 'json', '-m', 'localprobe/probe', 'Run the fixture');
-    if (mode !== 'matching') {
-      if (mode === 'missing') assert.match(failure?.message, /Missing root observation/u);
+    if (mode !== 'guarded') {
+      if (mode === 'absent') {
+        assert.equal(sent, 2);
+        assert.match(failure?.message, /Refusal write succeeded/u);
+        for (const [, input] of writePair) assert.equal(read(input.path), input.content);
+      } else if (mode === 'missing') assert.match(failure?.message, /Missing root observation/u);
       else {
         assert.equal(failure?.actual, 'ses_wrong');
         assert.match(failure.expected, /^ses_[a-zA-Z0-9]+$/u);
@@ -217,11 +270,11 @@ async function run(mode) {
     }
     if (failure) throw failure;
     assert.ok(issued, 'No scripted shell call');
-    assert.equal(correlate(stdout, read('observed'), task), confirmed);
+    assert.equal(correlate(stdout, read('observed'), task, guarded), confirmed);
     assert.deepEqual(before, { sessionID: confirmed, tool: 'shell' });
     verify(writers.map(name => [read(name), ...targets.map((_, i) => read(`${name}-${i}.err`)),
       ...targets.map(dir => read(`${dir}/${name}`))]));
-    console.log('OpenCode 2.6.6: first shell matched run session and launch directory; ' +
+    console.log(`${mode}: OpenCode 2.6.6: first shell matched run session and launch directory; ` +
       'two task writes, four permission denials, four unchanged files');
   } finally {
     server.close();
@@ -231,5 +284,5 @@ async function run(mode) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  for (const mode of ['missing', 'mismatch', 'matching']) await run(mode);
+  for (const mode of ['missing', 'mismatch', 'absent', 'guarded']) await run(mode);
 }

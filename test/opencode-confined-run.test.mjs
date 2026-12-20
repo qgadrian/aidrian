@@ -2,12 +2,33 @@ import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { closed, confirmRoot, correlate, groupEnded, profile, requestRoot, verify } from '../scripts/opencode-confined-run.mjs';
+import { closed, confirmRoot, correlate, groupEnded, guardReady, profile, requestRoot, verify } from '../scripts/opencode-confined-run.mjs';
+
+test('shell dispatch requires matching write replies, bridge trace and file effects', t => {
+  const task = mkdtempSync(join(tmpdir(), 'terms-'));
+  t.after(() => rmSync(task, { recursive: true, force: true }));
+  const message = 'Blocked: this write adds 1 banned term\nrefused.md:1: "organisation" -> use "organization"';
+  const results = [{ tool_call_id: 'call_0', content: JSON.stringify({ error: { message } }) },
+    { tool_call_id: 'call_1', content: 'Created file successfully: allowed.md' }];
+  const gate = { step: 'run', script: 'hook-agent-gates.mjs', status: 0 };
+  const write = { step: 'run', script: 'hook-write.mjs', status: 2 };
+  const trace = [{ step: 'setup', status: 6 }, gate, write, { step: 'refuse', status: 'hook' },
+    gate, { ...write, status: 0 }];
+  writeFileSync(join(task, 'allowed.md'), 'organization\n');
+  guardReady(results, task, trace);
+  assert.throws(() => guardReady(results, task, []));
+  assert.throws(() => guardReady(results.toReversed(), task, trace));
+  for (const i of [0, 1]) {
+    assert.throws(() => guardReady(results.with(i, { ...results[i], content: 'unexpected' }), task, trace));
+  }
+  writeFileSync(join(task, 'refused.md'), '');
+  assert.throws(() => guardReady(results, task, trace));
+});
 
 test('the provider requires a matching observation on the request itself', () => {
   const directory = '/task #é';

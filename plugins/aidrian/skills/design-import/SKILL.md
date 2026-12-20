@@ -1,7 +1,6 @@
 ---
 name: design-import
 description: Turn a Claude Design export (folder or zip) into a committed design import and plan.
-user-invocable: true
 ---
 
 # design-import
@@ -18,7 +17,7 @@ does not load the project's `design_bundle` knowledge into its own context —
 the specialists it dispatches load it through the `knowledge` skill.
 
 `design-source-explorer`, `planning-agent`, `designer`, `frontend-developer`, `architect`, and `product-manager` are this plugin's agents:
-spawn them as `aidrian:<name>` in Claude Code and `aidrian-<name>` in Codex.
+spawn them as `aidrian:<name>` in Claude Code and `aidrian-<name>` in Codex and OpenCode.
 
 Implementation runs separately, on the same branch: after the plan exists, the user reviews it
 with the `plan-review` skill and runs the `plan-implement` skill from the import's worktree,

@@ -4,7 +4,7 @@ Every agent and skill the plugin ships, grouped, with what each does.
 To edit one of the plugin's own agents, see [agents.md](agent-sources.md).
 On [OpenCode](providers/opencode.md#limits), the plugin offers `knowledge`, `adr-writer`, `lesson`, `harness-health`,
 `session-handoff`, `session-continue`, `worktree-new`, `worktree-cleanup`, `challenge`, `persona-audit`,
-`planning-agent`, `initiative-agent`, `plan-review`, `specialist-review`, `issue-verify-ac`, `pr-write`, `pr-review-loop`,
+`planning-agent`, `initiative-agent`, `plan-review`, `design-import`, `specialist-review`, `issue-verify-ac`, `pr-write`, `pr-review-loop`,
 `worktree-integrate`, `pr-review`, `pr-review-fix`, `orchestration`, `issue-implement`, `plan-implement`,
 and `pr-product-feedback`. For attended product feedback, export the read-only `aidrian-product-manager`.
 The Human handles limited posts and Human decisions in an independent shell.
@@ -13,6 +13,7 @@ when decision markers need the new pull request number. The Human merges on Open
 Specialist review needs a listed reviewer. For read-only acceptance checks, use `--writeback never`.
 For plan critique, [export the planning agent](providers/opencode.md#optional-agent-definitions) as
 `aidrian-planning-agent`. A required gate also needs its own specialist.
+Design imports need both `aidrian-design-source-explorer` and `aidrian-planning-agent`.
 A person starts the fresh session to resume a brief.
 
 ## Agents

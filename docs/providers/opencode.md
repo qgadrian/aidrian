@@ -1289,7 +1289,9 @@ one consistent host version throughout each run.
   On macOS with Python 3.11 or later, `node scripts/opencode-attended-proof.mjs` exercises
   the OpenCode 2.6.6 terminal dialog in isolation. Scripted keys dismiss the dialog, choose
   to stay, then open a distinct root session. Only the last choice opens another session.
-  This verifies navigation. It supplies no evidence of human consent or brief delivery.
+  The new root opens in the fixture directory. Its first prompt reaches a loopback model
+  exactly once and the original session stays empty. This tests a fixed synthetic instruction.
+  Human consent, delivery of a checked brief and automatic continuation remain unverified.
   Other skills remain unavailable. A start line that names
   `lesson-triage`, `decision-review`, or `persona-audit-triage` names a skill an OpenCode session
   has only when something else installed it.

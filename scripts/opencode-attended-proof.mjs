@@ -1,38 +1,66 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
+import { once } from 'node:events';
+import { promisify } from 'node:util';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkParents } from './opencode-proof.mjs';
+import { scriptedModel } from './opencode-mcp-proof.mjs';
 
-// Runs inside the disposable CLI. No model calls, permission replies or harness state.
-async function probe(ctx, record) {
+const instruction = 'Resume the synthetic fixture. Reply done without using tools.';
+
+// Runs inside the disposable CLI. No permission replies or harness state.
+async function probe(ctx, record, directory, text) {
   const location = ctx.location ?? ctx.data.location.default();
+  if (location.directory !== directory) throw new Error('Unexpected fixture location');
   async function open(title) {
     const data = await ctx.client.session.create({ location, title });
+    if (data.location.directory !== directory || data.parentID != null) throw new Error('Unexpected root');
     record({ id: data.id, parent: data.parentID ?? null, title: data.title });
     ctx.ui.router.navigate({ type: 'session', sessionID: data.id });
     await ctx.data.session.sync(data.id);
     await new Promise(resolve => setTimeout(resolve, 500));
+    return data.id;
   }
   async function snapshot() {
     // One more than the maximum expected count exposes any extra session.
     const page = await ctx.client.session.list({ limit: 3 });
+    if (page.data.some(s => s.location.directory !== directory)) throw new Error('Root moved');
     record({ route: ctx.ui.router.current(), ids: page.data.map(session => session.id).sort() });
+    return page.data;
+  }
+  async function history(sessionID) {
+    await ctx.data.session.message.sync(sessionID);
+    return ctx.data.session.message.list(sessionID).map(m => m.type === 'user' ? [m.type, m.text] : m.type);
   }
   record(ctx.app.version);
   if (ctx.app.version !== '2.6.6') throw new Error('Expected OpenCode 2.6.6');
-  await open('SourceRoot');
+  const source = await open('SourceRoot');
+  let destination;
   await snapshot();
   for (const title of ['CancelTrial', 'StayTrial', 'SwitchTrial']) {
     const choice = await ctx.ui.dialog.select({ title, options: [
       { title: 'Stay', value: 'stay' }, { title: 'FreshRoot', value: 'fresh' },
     ] });
     record(choice ?? 'dismissed');
-    if (choice === 'fresh') await open('DestinationRoot');
+    if (choice === 'fresh') destination = await open('DestinationRoot');
     await snapshot();
+    if ((await history(source)).length) throw new Error('Source received messages');
   }
+  if (!destination || destination === source || ctx.ui.router.current().sessionID !== destination ||
+      (await history(destination)).length) throw new Error('Expected selected empty destination');
+  await ctx.client.session.prompt({ sessionID: destination, text });
+  let messages;
+  for (let i = 0; i < 80; i++) {
+    messages = await history(destination);
+    if (messages.includes('idle')) break;
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  record({ source: await history(source), destination: messages });
+  const roots = await snapshot();
+  record(roots.find(root => root.id === destination).location.directory);
   ctx.ui.toast.show({ message: 'TrialComplete', variant: 'success' });
 }
 
@@ -94,11 +122,19 @@ export function verifyTransition(rows) {
   ]);
 }
 
-export function withHome(base, trial) {
+export function verifyDelivery(rows, requests, directory) {
+  verifyTransition(rows.slice(0, 10));
+  assert.deepEqual(rows.slice(10), [
+    { source: [], destination: [['user', instruction], 'assistant', 'idle'] }, rows[9], directory,
+  ]);
+  assert.deepEqual(requests, [[instruction]]);
+}
+
+export async function withHome(base, trial) {
   const dir = mkdtempSync(join(base, 'attended-proof-'));
   let failure;
   try {
-    trial(dir);
+    await trial(dir);
   } catch (error) {
     failure = error;
     throw error;
@@ -110,10 +146,11 @@ export function withHome(base, trial) {
   }
 }
 
-function run() {
-  const base = realpathSync(tmpdir());
-  checkParents(base);
-  withHome(base, dir => {
+async function launch(dir, port, requests) {
+    writeFileSync(join(dir, 'opencode.json'), JSON.stringify({ model: 'localprobe/probe',
+      provider: { localprobe: { npm: '@ai-sdk/openai-compatible',
+        options: { baseURL: `http://127.0.0.1:${port}/v1`, apiKey: 'dummy' },
+        models: { probe: { name: 'probe', tool_call: true } } } } }));
     const plugin = join(dir, 'config/opencode/plugins/trial');
     mkdirSync(plugin, { recursive: true });
     const events = join(dir, 'events');
@@ -122,7 +159,8 @@ function run() {
       const record = row => appendFileSync(${JSON.stringify(events)}, JSON.stringify(row) + '\\n');
       ${probe.toString()}
       export default { id: 'trial', setup(ctx) {
-        setTimeout(() => probe(ctx, record).catch(error => record(String(error))), 1000);
+        setTimeout(() => probe(ctx, record, ${JSON.stringify(dir)}, ${JSON.stringify(instruction)})
+          .catch(error => { record(String(error)); ctx.ui.toast.show({ message: 'TrialComplete' }); }), 1000);
       } };
     `);
     const env = { PATH: process.env.PATH, HOME: dir, TMPDIR: dir, TERM: 'xterm-256color',
@@ -131,11 +169,40 @@ function run() {
       OPENCODE_DISABLE_MODELS_FETCH: '1', OPENCODE_DISABLE_AUTOUPDATE: '1' };
     const policy = `(version 1)(allow default)(deny network-outbound)
       (allow network-outbound (remote tcp "localhost:*"))`;
-    execFileSync('/usr/bin/sandbox-exec', ['-p', policy, 'python3', '-c', terminal,
+    await promisify(execFile)('/usr/bin/sandbox-exec', ['-p', policy, 'python3', '-c', terminal,
       '12', 'opencode', '--standalone'], { cwd: dir, env });
-    verifyTransition(readFileSync(events, 'utf8').trim().split('\n').map(JSON.parse));
-    console.log('Scripted TUI transport passed. Human consent remains unverified.');
-  });
+    verifyDelivery(readFileSync(events, 'utf8').trim().split('\n').map(JSON.parse), requests, dir);
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) run();
+async function run() {
+  const base = realpathSync(tmpdir());
+  checkParents(base);
+  const requests = [];
+  const model = scriptedModel([], []);
+  model.on('request', req => {
+    const request = [];
+    requests.push(request);
+    let body = '';
+    req.on('data', chunk => { body += chunk; });
+    req.on('end', () => {
+      if (req.method !== 'POST' || req.url !== '/v1/chat/completions') return;
+      try {
+        const { messages } = JSON.parse(body);
+        request.push(...messages.filter(m => m.role === 'user').map(m => m.content));
+      } catch {
+        // An unreadable request stays empty and fails the exact comparison.
+      }
+    });
+  });
+  model.listen(0, '127.0.0.1');
+  await once(model, 'listening');
+  try {
+    await withHome(base, dir => launch(dir, model.address().port, requests));
+  } finally {
+    model.close();
+    model.closeAllConnections();
+  }
+  console.log('Scripted TUI navigation and first prompt passed. Human consent remains unverified.');
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) await run();

@@ -1492,6 +1492,11 @@ the exact destination prompt, an assistant message and idle, without another mod
 Each process has its own 45-second limit. By default the first host closes normally.
 With `--interrupt`, the first process exits with status 17 after destination idle and
 the duplicate checks, before calling `host.close()`. Recovery must pass the same checks.
+With `--before-prompt`, the first process exits after verifying the start record and
+before submitting the destination prompt. The second process must find the recorded
+root with empty history and report `unknown`. Only the source request may reach the
+scripted provider. Empty history alone cannot authorize a retry.
+
 With `--pending`, the loopback provider records the destination request and withholds
 the response. The first process exits on receipt of that signal. The second must find
 only the exact user prompt in the destination history and make no further model request.

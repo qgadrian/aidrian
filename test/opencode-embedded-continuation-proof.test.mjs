@@ -33,20 +33,34 @@ const result = {
 const request = content => ({ kind: 'primary', messages: [{ role: 'user', content }] });
 const requests = [request(original), request([{ type: 'text', text: fresh }])];
 
+test('exit before submission leaves an empty destination and only the source request', () => {
+  const { afterCompletion, fresh: completed, ...rest } = result;
+  const snapshot = { ...rest, idle: [source] };
+  const check = rows => verify(snapshot, rows, directory, brief, 'before-prompt');
+  check([requests[0]]);
+  assert.throws(() => check(requests));
+  assert.throws(() => check([requests[1]]));
+  const recovered = { roots: result.roots, destination, history: [] };
+  verifyRecovery(recovered, snapshot, []);
+  for (const history of [completed.slice(0, 1), completed]) {
+    assert.throws(() => verifyRecovery({ ...recovered, history }, snapshot, []));
+  }
+});
+
 test('a pending request reached the provider but has no destination idle or completion claim', () => {
   const { afterCompletion, fresh: completed, ...rest } = result;
   const pending = { ...rest, idle: [source] };
-  verify(pending, requests, directory, brief, true);
+  verify(pending, requests, directory, brief, 'pending');
   const recovered = { roots: result.roots, destination, history: [['user', fresh]] };
-  verifyRecovery(recovered, pending, fresh);
+  verifyRecovery(recovered, pending, [['user', fresh]]);
   for (const history of [[], [['user', original]], completed.slice(0, 2), completed, [...recovered.history, ...recovered.history]]) {
-    assert.throws(() => verifyRecovery({ ...recovered, history }, pending, fresh));
+    assert.throws(() => verifyRecovery({ ...recovered, history }, pending, [['user', fresh]]));
   }
   for (const change of [{ afterCompletion }, { fresh: completed }, { idle: result.idle }]) {
-    assert.throws(() => verify({ ...pending, ...change }, requests, directory, brief, true));
+    assert.throws(() => verify({ ...pending, ...change }, requests, directory, brief, 'pending'));
   }
   for (const rows of [requests.slice(0, 1), [...requests, requests[1]]]) {
-    assert.throws(() => verify(pending, rows, directory, brief, true));
+    assert.throws(() => verify(pending, rows, directory, brief, 'pending'));
   }
 });
 

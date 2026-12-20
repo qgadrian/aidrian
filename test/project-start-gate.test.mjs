@@ -14,7 +14,7 @@ import test from 'node:test';
 
 import { isStartRow, ownIssue, runDriver } from '../plugins/aidrian/lib/project-run-guard.mjs';
 
-import { CLAIM_AGE, claimStart, dropClaim, keepClaim, MARKER_CAP, noteStarted, readFrom, readStarted } from '../plugins/aidrian/lib/handoff-markers.mjs';
+import { arm, CLAIM_AGE, claimStart, dropClaim, keepClaim, MARKER_CAP, noteStarted, readFrom, readStarted } from '../plugins/aidrian/lib/handoff-markers.mjs';
 import { stubGitSpawn } from '../plugins/aidrian/lib/git.mjs';
 import codex from '../plugins/aidrian/lib/hosts/codex.mjs';
 import { DETECT_VARS, detectHost } from '../plugins/aidrian/lib/hosts/index.mjs';
@@ -1722,6 +1722,25 @@ test('a legacy start can settle but never releases a claim; malformed identities
   assert.deepEqual(fx.wait(), ['orphan ENG-1 attempt 1 stopped 1', 'idle']);
   assert.deepEqual(fx.wait(), ['idle']);
   assert.deepEqual(readFileSync(fx.file), saved);
+});
+
+test('a clear published during the project start listing refuses the launch before write-ahead', (t) => {
+  const fx = runFixture(t);
+  let marker;
+  const spawn = (cmd, args, options) => {
+    if (!marker && args[0] === 'agents' && existsSync(work(fx))) {
+      marker = arm(fx.store, { route: 'clear', session: DRIVER, slug: 'widget', chain: 0,
+        brief: path.join(fx.state, 'handoffs', '2026-11-15-widget.md'), sha256: 'a'.repeat(64) });
+    }
+    return fx.claude.run(cmd, args, options);
+  };
+  const refused = fx.cmd(['start', 'launch', 'ENG-1'], { spawn });
+  assert.ok(marker && existsSync(marker));
+  assert.equal(refused.exitCode, 1);
+  assert.match(refused.err[0], /clear continuation may already own the work/u);
+  assert.deepEqual(fx.claude.starts(), []);
+  assert.deepEqual(fx.rows(), []);
+  assert.deepEqual(claimStart(fx.store, DRIVER), { busy: 'clear' });
 });
 
 test('a confirmed non-start gives the attempt back immediately', (t) => {

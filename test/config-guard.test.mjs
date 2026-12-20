@@ -1138,6 +1138,7 @@ test('a subagent may not write in the handoff continuation store, with or withou
         // A marker's name in a folder no path gives, in any case, and a bracket glob the shell expands.
         'cd "$X/handoffs/.continue" && echo {} > armed-s1.json',
         'cd "$X" && echo {} > READY-s1.json',
+        'cd "$X" && rm taken-s1.json',
         `rm -rf ${handoffs}/[.]continue`,
         `rm -rf ${handoffs}/[.]cont*`,
         `rm -rf ${state}/handoff[s]/.continue`,

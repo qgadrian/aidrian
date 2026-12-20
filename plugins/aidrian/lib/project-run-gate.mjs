@@ -1311,12 +1311,17 @@ function writeAhead({ state, run, base, held, session, now, found, env, parallel
   return done;
 }
 
+function busyReason(busy) {
+  if (busy === 'clear') return 'a clear continuation may already own the work, so no issue session starts';
+  return `the start claim of this session is busy (${busy}); a start from it may still run`;
+}
+
 // Why startHeld would refuse a start for `session` now, or null: its claim on a start holds (claimBusy), unless `claim`
 // is false, or its earlier start record names a session that holds the next start back (earlierEnded). startHeld asks
 // both again under its claim. Reads only.
 function heldProblem({ store, session, cap, env, spawn, state, run, claim = true }) {
   const busy = claim ? safely(() => claimBusy(store, session, { now: Date.now() })) : null;
-  if (busy) return `the start claim of this session is busy (${busy}); a start from it may still run`;
+  if (busy) return busyReason(busy);
   const earlier = safely(() => readStarted(store, session, { now: Date.now() }));
   if (!earlier) return null;
   if (earlierEnded({ cap, store, earlier, env, spawn, state, run }) === true) return null;
@@ -1396,7 +1401,7 @@ function startLines({ result, state, run, key, attempt, session, base: ahead, pr
   }
   if (proof && result.outcome !== 'started') return haltAnswer(`the start of ${key} attempt ${attempt} failed its proof: ${proof}`, { lines: orphans, lift: RESUME(run) });
   const why = {
-    refused: result.unread ?? (result.stopping ? 'this session is being stopped as the last hop of its chain, so it starts nothing' : result.busy ? `the start claim of this session is busy (${result.busy}); a start from it may still run` : `this session's earlier start, ${result.earlier?.id}, has not ended as the host lists it`),
+    refused: result.unread ?? (result.stopping ? 'this session is being stopped as the last hop of its chain, so it starts nothing' : result.busy ? busyReason(result.busy) : `this session's earlier start, ${result.earlier?.id}, has not ended as the host lists it`),
     none: `no session started: ${result.problem}`,
     uncertain: `a session may have started that the gate cannot name (${result.problem}); \`aidrian project wait ${run}\` checks again, but the issue can stay blocked indefinitely`,
     unheld: result.stopped ? 'a session started that could not be held, and it was stopped' : `a session started that could not be held or stopped; \`aidrian project wait ${run}\` retries the stop, but the issue can stay blocked indefinitely`,

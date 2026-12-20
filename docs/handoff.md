@@ -433,7 +433,7 @@ judged.
    `say:` line tells the Human to type the clear command and then any message.
 2. A prompt in the session before the clear cancels the continuation, with one line in the turn that says so; the
    skill arms a new one at the next handoff. The host's own clear and compact commands cancel nothing.
-   So a continuation stays armed until the session goes on, however long the Human is away.
+   An armed continuation expires after 24 hours if the session does not go on.
 3. The clear ends the session: the session-end hook makes its continuation ready, bound to the host process the hook
    runs under. An exit or any other end does nothing here.
 4. The session the clear starts takes the ready continuation of its own host process, ended at most 10 seconds before.
@@ -659,7 +659,8 @@ chain goes on from the hop that ran `init`.
   continuation, with a chain floor of 0 under the slug `project-<run>`, so it carries neither the driver's count nor
   another issue's. What bounds the sessions a run starts is the run's own caps in code: 1,000 starts a run and 4 at
   once, each also under the base branch's `projectRun.maxStarts` and `maxParallel`, 200 starts a day for a project,
-  and 3 attempts an issue.
+  and 3 attempts an issue. If a clear continuation already holds the driver's work, even one published while
+  the host lists sessions, the start refuses before recording an attempt. It leaves the clear marker intact.
 - **An issue's session starts no continuation.** Every host starts it confined, in a fresh clone under its sandbox,
   and a continuation would start outside both. It writes no brief either: the agent gate hook refuses it the handoffs
   folder ([hooks.md](hooks.md#agent-gates)). `aidrian handoff route` prints `route: none` for it, and

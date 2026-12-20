@@ -453,6 +453,11 @@ test('the folder of a call comes from an absolute cd, git -C, or env -C, and the
   const stdout = `${URL_OF('acme/other', 12)}\n`;
   assert.deepEqual(await rows(`env -C ${relative} gh pr create --draft 2>/dev/null`, { stdout }),
     [created('acme/other', 12, OTHER)]);
+  const nested = path.join(OTHER, 'relative-override-target');
+  mkdirSync(nested);
+  symlinkSync(nested, path.join(OWN, 'relative-override-link'));
+  assert.deepEqual(await rows('env -C relative-override-link/.. gh pr create --draft', { stdout }),
+    [created('acme/other', 12, OTHER)]);
   assert.deepEqual(await rows(`env -C ${relative} gh pr create --draft && cd ${OTHER}`, { stdout }), []);
   assert.deepEqual(await rows("bash -c 'cd sub && gh pr view 3'"), [], 'a relative cd in a shell the line runs');
   assert.deepEqual(await rows('echo "$(pwd)" && gh pr view 3'), [touched('acme/widgets', { number: 3 })]);

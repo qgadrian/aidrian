@@ -206,9 +206,10 @@ const enters = (folder) => {
 export function knownFolders(command, cwd, fromCwd) {
   const named = walkCommands(command, null, { enters });
   const moved = changesDirectory([...new Set([command, ...fromCwd.map((entry) => entry.line)])].flatMap(commandLines));
+  const based = moved ? [] : walkCommands(command, cwd, { physicalOverrides: true });
   return named.map((entry, at) => {
     if (entry.folder !== null) return entry.folder;
-    return moved ? null : fromCwd[at]?.folder ?? null;
+    return moved ? null : based[at]?.folder ?? null;
   });
 }
 

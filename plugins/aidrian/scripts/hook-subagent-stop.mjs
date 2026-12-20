@@ -2,13 +2,13 @@
 // for five causes the row's `sent_back_for` names (lib/dispatch-log.mjs SEND_BACK_CAUSES):
 // - `background`: a background task it started still runs (the background check);
 // - `missing_file`: its last message names a file as written that does not exist (the delivery check);
-// - `handoff`: a handoff file its brief asked for is not written, with no report to write there (the delivery check);
+// - `handoff`: a requested handoff is missing and the hook cannot supply it (the delivery check);
 // - `marker`: its brief's `Handoff file:` marker names a path the hook cannot fill (the marker check);
 // - `evidence`: its report claims a test run passed with no finished run of its own to show it (the evidence check).
 // The delivery check: every .md or .json path the subagent's last message names must exist; when one does not, it is sent
 // back once, on the first stop of its turn, to write it or correct its report, and the send-back is recorded as a lesson
 // for that agent type (lib/lesson-signals.mjs). A handoff file its brief asked it to write and it did not (unwrittenHandoffs)
-// is the record its dispatcher reads, since a handback can reach another session or none: the hook writes the agent's
+// is the record its dispatcher reads. A transcript-free request only reports missing files. For transcript briefs the hook writes the agent's
 // final report there (deliverHandoffs), and sends it back for the file only when it has no report to write. While a
 // background task of its own still runs and a later stop is sure, the file is not due: the host wakes the agent when that
 // task ends (wakingChildren: on Claude Code a shell's end notice or an agent's report), or the background check sends it
@@ -66,6 +66,10 @@ const handoffReason = (files) =>
   'a handback can reach another session than the one that dispatched you, or none once it has ended. ' +
   'An agent with neither a file tool nor a shell ends its turn with the handoff as its last message, and this hook writes it there; ' +
   'if the path belongs to another agent, say so.';
+
+const reportOnlyReason = (files) =>
+  `The brief requests a handoff for this run at ${files.map((file) => `\`${file}\``).join(', ')}, but no current regular file was found. ` +
+  'Return the machine handoff in the final message and identify any file still missing. The hook will not write it.';
 
 // What the subagent is told when its brief's `Handoff file:` markers name a file the hook cannot fill, each `rejected`
 // as { value, problem } (lib/delivery-check.mjs briefHandoffs): told once, so its report carries the mistake back. It is
@@ -185,7 +189,10 @@ export async function handle(input) {
           'If you meant to write it, write it now; if the path is wrong, correct your report; if you removed it on purpose, say so.',
       );
     }
-    if (unwritten.length) reasons.push(handoffReason(unwritten));
+    if (unwritten.length) {
+      const reason = input.agent_transcript_path ? handoffReason : reportOnlyReason;
+      reasons.push(reason(unwritten));
+    }
   }
   if (forMarker) reasons.push(rejectedReason(checked.rejected));
   if (forChildren) reasons.push(childrenReason(detectHost({ input }), children, made + 1));

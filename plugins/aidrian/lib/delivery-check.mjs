@@ -7,7 +7,8 @@
 // The check also reads the subagent's brief: a handoff file the brief names on a `Handoff file: <path>` line, an absolute
 // `<state>/dispatch/*.json` path whose name holds the agent's own, must exist when it stops. A handback can reach another
 // session than the one that dispatched it, or none once that one has ended, so the file is the record its dispatcher reads.
-// When the agent stops without it, with none of its own background tasks running, and is not sent back for another reason,
+// Only a transcript can authorize a write. Markers supplied without one are checked for reporting alone.
+// When the agent stops without a transcript-requested file, with none of its own background tasks running, and is not sent back for another reason,
 // the stop hook writes its final report there (deliverHandoffs): a brief can name the file for an agent with no file tool or shell, or make it optional,
 // and the report is the handoff either way. The agent is sent back for it only when it has no report to write.
 // A handoff file counts as written only when it is a regular file changed at or after the subagent's transcript began,
@@ -62,9 +63,23 @@ export function checkDelivery(input, project, places = {}) {
   return { claims, missing, unwritten, rejected, since };
 }
 
-// When the subagent's run began: the timestamp of its transcript's first entry, in milliseconds, or null when the
-// transcript holds none.
+// Accept the whole request or none of it. Even an unreadable transcript precludes a second source of markers.
+function reportRequest(input) {
+  if (Object.hasOwn(input, 'agent_transcript_path') || Object.hasOwn(input, 'transcript_path')) return null;
+  const request = input.handoff_request;
+  if (!Number.isSafeInteger(request?.started_at) || request.started_at <= 0) return null;
+  const { markers } = request;
+  if (!Array.isArray(markers) || markers.length > CLAIMED_PATHS) return null;
+  for (const value of markers) {
+    if (typeof value !== 'string' || value.length > 4096 || /[\0\r\n]/u.test(value)) return null;
+  }
+  return request;
+}
+
+// When the subagent's run began: the report-only request's start or the transcript's first timestamp.
 export function handoffSince(input) {
+  const request = reportRequest(input);
+  if (request) return request.started_at;
   const transcript = typeof input.agent_transcript_path === 'string' ? readText(input.agent_transcript_path) : null;
   const first = transcript?.split('\n').find((line) => line.trim() !== '');
   if (!first) return null;
@@ -105,9 +120,10 @@ export function unwrittenHandoffs(input, project, places = {}) {
 // agent's handoff, for this one to read.
 export function briefHandoffs(input, project, places = {}) {
   const agent = typeof input.agent_type === 'string' ? input.agent_type.split(':').pop() : '';
-  const transcript = agent && typeof input.agent_transcript_path === 'string' ? readText(input.agent_transcript_path) : null;
-  const brief = transcript ? firstPrompt(transcript) : null;
-  if (!brief) return { owed: [], refused: [], rejected: [] };
+  if (!agent.trim()) return { owed: [], refused: [], rejected: [] };
+  const transcript = typeof input.agent_transcript_path === 'string' ? readText(input.agent_transcript_path) : null;
+  const marked = transcript ? handoffMarkers(firstPrompt(transcript)) : reportRequest(input)?.markers;
+  if (!marked?.length) return { owed: [], refused: [], rejected: [] };
   let folder;
   try {
     folder = path.join(stateDir(project), 'dispatch');
@@ -118,9 +134,6 @@ export function briefHandoffs(input, project, places = {}) {
   // The agent's name as the file name's last word, or the one before a last word such as `result`: a branch that holds
   // the name, as in `fix-code-reviewer-S1-backend-developer.json`, does not make the file this agent's.
   const word = new RegExp(`(?:^|[-_.])${escapeRegExp(agent)}(?:[-_.]\\w+)?\\.json$`, 'u');
-  // A CRLF brief's line keeps its `\r` after the split: it is dropped before the marker is matched.
-  const marked = brief.split('\n').flatMap((line) => markerPieces(line.replace(/\r$/u, '')))
-    .map((piece) => HANDOFF_MARKER.exec(piece)).filter(Boolean).map(markedPath);
   const problemOf = (file) => {
     if (!file) return 'names no path';
     return wholePath.test(file) ? null : `is not an absolute \`.json\` path in \`${folder}/\``;
@@ -177,6 +190,13 @@ const HANDOFF_MARKER = new RegExp(String.raw`^\s*(?:[-*]\s+)?${MARKER_WORDS}(?<v
 // A marker that opens a sentence later in a line, as in `Under 4 KB. Handoff file: <path> (...)`.
 const SENTENCE_MARKER = new RegExp(String.raw`[.!?;]\s+(?=${MARKER_WORDS})`, 'giu');
 
+// Keep empty and invalid paths: the delivery check reports them to the dispatcher.
+export function handoffMarkers(brief) {
+  if (typeof brief !== 'string') return [];
+  return brief.split('\n').flatMap((line) => markerPieces(line.replace(/\r$/u, '')))
+    .map((piece) => HANDOFF_MARKER.exec(piece)).filter(Boolean).map(markedPath);
+}
+
 // The pieces of a line a marker may open: the line itself, and the rest of it from each marker that opens a later
 // sentence with no backtick before it on the line. Inside a sentence, as in `Read the earlier handoff file: <path>`,
 // a marker names a file to read, never one owed. After a backtick, a marker may sit in inline code, an example the
@@ -218,7 +238,8 @@ export function deliverHandoffs(input, delivery, { running = false, write = true
     const named = { claims: uncovered(input, delivery.claims, owed), missing: uncovered(input, delivery.missing, owed) };
     return { ...delivery, ...named, unwritten: [], pending: owed, written: [] };
   }
-  const report = owed.length ? finalReport(input) : null;
+  // Report-only markers stay owed even in the preview that decides whether to send a correction.
+  const report = owed.length && typeof input.agent_transcript_path === 'string' && input.agent_transcript_path ? finalReport(input) : null;
   if (report === null) return { ...delivery, written: [] };
   const written = write ? writeHandoffs(owed, report, { since: delivery.since ?? null }) : [];
   const covered = write ? written : owed;

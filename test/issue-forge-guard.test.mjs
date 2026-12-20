@@ -819,7 +819,11 @@ test('the subagent stop delivery hands an issue session only its own unshared ha
     const transcript = path.join(fx.root, `${session}-${name}.jsonl`);
     writeFileSync(transcript, `${JSON.stringify({ type: 'user', message: { role: 'user', content: `Map the flow.\nHandoff file: ${file}` } })}\n`);
     const input = { session_id: session, agent_type: 'aidrian:explorer', agent_transcript_path: transcript, last_assistant_message: 'Done.' };
-    return unwrittenHandoffs(input, fx.project, { env: fx.env, home: fx.home }).map((each) => path.basename(each));
+    const places = { env: fx.env, home: fx.home };
+    const expected = unwrittenHandoffs(input, fx.project, places);
+    const request = { session_id: session, agent_type: input.agent_type, handoff_request: { markers: [file], started_at: 1 } };
+    assert.deepEqual(unwrittenHandoffs(request, fx.project, places), expected, 'report-only markers follow the same ownership checks');
+    return expected.map((each) => path.basename(each));
   };
   const own = issueFixture(t);
   assert.deepEqual(owed(own, 'feat-eng-1-export-S1-explorer.json'), ['feat-eng-1-export-S1-explorer.json'], 'its own branch, spelled by no other issue');

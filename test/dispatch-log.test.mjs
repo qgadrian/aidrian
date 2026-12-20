@@ -8,6 +8,7 @@ import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 
 import { coverage, coverageLines, SEND_BACK_CAUSES } from '../plugins/aidrian/lib/dispatch-log.mjs';
+import { deliverHandoffs, handoffMarkers, handoffSince } from '../plugins/aidrian/lib/delivery-check.mjs';
 import { briefLine, briefMark, claimedPaths, denyRow, dispatchRow, sessionRow, stopAgent } from '../plugins/aidrian/lib/dispatch-rows.mjs';
 import { formatReport, summarize } from '../plugins/aidrian/lib/report-agents.mjs';
 import { formatDocs, summarizeDocs } from '../plugins/aidrian/lib/report-docs.mjs';
@@ -222,6 +223,95 @@ test('the delivery check finds a claimed path under the state folder, the plugin
   const sent = await stop('Wrote plans/never-written.md and tmp/never-written.md.');
   assert.equal(sent.status, 2, 'a path under no root is still sent back');
   assert.match(sent.stderr, /^Your report names `plans\/never-written\.md`, `tmp\/never-written\.md`, which does not exist\./u);
+});
+
+test('brief parsing preserves invalid and empty markers for report-only checks', () => {
+  const brief = 'Read the earlier handoff file: ignored.json\r\n- **Handoff file:** `/a b/file.json`\r\n' +
+    'Done. Handoff file: relative.json. Handoff file: <state>/file.json\r\nHandoff file:\r\n';
+  assert.deepEqual(handoffMarkers(brief), ['/a b/file.json', 'relative.json', '<state>/file.json', '']);
+  assert.deepEqual(handoffMarkers(null), []);
+});
+
+test('report-only handoffs remain owed in preview and on the final stop, including stale files and links', async (t) => {
+  const { dir, state, hook, log } = project(t);
+  const dispatch = path.join(state(), 'dispatch');
+  const file = path.join(dispatch, 'task-reviewer.json');
+  const input = { cwd: dir, agent_id: 'a1', agent_type: 'aidrian:reviewer', last_assistant_message: '{"status":"done"}',
+    stop_hook_active: false, handoff_request: { markers: [file, file], started_at: 1 } };
+  const stop = (extra = {}) => hook('hook-subagent-stop.mjs', { ...input, ...extra });
+  const delivery = { claims: [], missing: [], unwritten: [file], since: 1 };
+  for (const write of [false, true]) {
+    assert.deepEqual(deliverHandoffs(input, delivery, { write }), { ...delivery, written: [] });
+  }
+  assert.deepEqual(deliverHandoffs(input, delivery, { running: true }),
+    { ...delivery, unwritten: [], pending: [file], written: [] });
+  const sent = await stop();
+  assert.equal(sent.status, 2);
+  assert.ok(sent.stderr.includes(file));
+  assert.doesNotMatch(sent.stderr, /hook writes|hook will write/iu);
+  assert.equal((await stop({ stop_hook_active: true })).status, 0);
+  assert.throws(() => lstatSync(file), { code: 'ENOENT' });
+  mkdirSync(dispatch, { recursive: true });
+  writeFileSync(file, 'original');
+  assert.equal((await stop()).status, 0);
+  const started_at = Math.floor(statSync(file).ctimeMs) + 1;
+  const stale = { handoff_request: { markers: [file], started_at } };
+  assert.equal((await stop(stale)).status, 2);
+  assert.equal((await stop({ ...stale, stop_hook_active: true })).status, 0);
+  assert.equal(readFileSync(file, 'utf8'), 'original');
+  const link = path.join(dispatch, 'linked-reviewer.json');
+  symlinkSync(file, link);
+  assert.equal((await stop({ handoff_request: { markers: [link], started_at: 1 } })).status, 2);
+  assert.ok(lstatSync(link).isSymbolicLink());
+  assert.deepEqual(log().map(row => [row.handoffs_written, row.sent_back_for]), [
+    [0, ['handoff']], [0, []], [0, []], [0, ['handoff']], [0, []], [0, ['handoff']],
+  ]);
+});
+
+test('report-only requests reject malformed arrays atomically and leave foreign handoffs alone', async (t) => {
+  const { dir, state, hook, log } = project(t);
+  const dispatch = path.join(state(), 'dispatch');
+  const own = path.join(dispatch, 'task-reviewer.json');
+  const other = path.join(dispatch, 'task-critic.json');
+  const stop = (markers, extra = {}) => hook('hook-subagent-stop.mjs', {
+    cwd: dir, agent_id: 'a2', agent_type: 'reviewer', last_assistant_message: 'Done.', stop_hook_active: false,
+    handoff_request: { markers, started_at: 1 }, ...extra,
+  });
+  const invalid = await stop(['', '../outside.json', other]);
+  assert.equal(invalid.status, 2);
+  assert.match(invalid.stderr, /names no path/u);
+  assert.match(invalid.stderr, /outside\.json/u);
+  assert.ok(!invalid.stderr.includes(other));
+  assert.equal((await stop([other])).status, 0);
+  assert.equal((await stop([own], { agent_type: '' })).status, 0);
+  for (const markers of [null, own, [own, null], [own, {}], [own, '\0'], [own, 'a\nb'], Array(21).fill(own), [own, 'a'.repeat(4097)]]) {
+    assert.equal((await stop(markers)).status, 0);
+  }
+  for (const started_at of [undefined, 0, -1, 1.5, '1', Number.MAX_SAFE_INTEGER + 1]) {
+    assert.equal(handoffSince({ handoff_request: { markers: [own], started_at } }), null);
+  }
+  assert.equal(handoffSince({ handoff_request: { markers: Array(20).fill('a'.repeat(4096)), started_at: 1 } }), 1);
+  assert.deepEqual(log()[0].sent_back_for, ['marker']);
+  for (const file of [own, other]) assert.throws(() => lstatSync(file), { code: 'ENOENT' });
+});
+
+test('an optional request cannot add targets or change freshness when a transcript is supplied', async (t) => {
+  const { base, dir, state, hook } = project(t);
+  const dispatch = path.join(state(), 'dispatch');
+  const requested = path.join(dispatch, 'extra-reviewer.json');
+  const original = path.join(dispatch, 'original-reviewer.json');
+  const transcript = path.join(base, 'agent.jsonl');
+  const input = { cwd: dir, agent_id: 'a3', agent_type: 'reviewer', stop_hook_active: false,
+    last_assistant_message: 'Done.', handoff_request: { markers: [requested], started_at: Number.MAX_SAFE_INTEGER } };
+  for (const extra of [{ agent_transcript_path: transcript }, { agent_transcript_path: null }, { transcript_path: transcript }]) {
+    assert.equal((await hook('hook-subagent-stop.mjs', { ...input, ...extra })).status, 0);
+  }
+  writeFileSync(transcript, JSON.stringify({ type: 'user', message: { content: `Handoff file: ${original}` } }));
+  const both = { ...input, agent_transcript_path: transcript };
+  assert.equal(handoffSince(both), null);
+  assert.equal((await hook('hook-subagent-stop.mjs', both)).status, 0);
+  assert.deepEqual(readdirSync(dispatch), [path.basename(original)]);
+  assert.equal(JSON.parse(readFileSync(original, 'utf8')).report, 'Done.');
 });
 
 test('the delivery check sends a subagent back once for a handoff file its brief asked for, when it has no report to write there', async (t) => {

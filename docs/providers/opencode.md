@@ -359,6 +359,16 @@ Only root sessions contribute usage samples. Without a child transcript,
 the shared hook cannot establish background task ownership, read handoff markers from the brief,
 or reliably separate earlier test runs from the current run of a resumed child.
 
+On OpenCode 2.6.6, `node scripts/opencode-child-turn-proof.mjs` observed the same user message
+ID and creation time through a synthetic correction and a new pair on resume of the same child.
+Check-run records lack that ID. A timestamp alone cannot resolve clock changes or ties.
+This probe covers sequential turns without compaction.
+
+`node scripts/opencode-child-background-proof.mjs` held a nested dispatch open on 2.6.6.
+Both root and child saw the same task with the child as owner. Completion woke the idle child,
+which then delivered its final report to the root. This covers one nested agent, not shell jobs.
+The shared ownership check still requires a transcript.
+
 The production Stop route uses OpenCode's `experimental.idle` session hook. On a root session's idle
 it sends `hook-stop.mjs` the root session's own folder, `stop_hook_active`, `last_assistant_message`, the text of the
 last assistant message of `session.context`, which gives every message since the latest compaction, read under the

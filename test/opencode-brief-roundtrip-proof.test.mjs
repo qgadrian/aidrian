@@ -1,7 +1,30 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { nextCall, syntheticBrief, verifyRead } from '../scripts/opencode-brief-roundtrip-proof.mjs';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { installedRoots, installedSkill, nextCall, syntheticBrief, verifyRead } from '../scripts/opencode-brief-roundtrip-proof.mjs';
+
+test('installation discovery treats brackets in the temporary home literally', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'handoff-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const home = join(dir, 'home[1]');
+  const relative = 'cache/opencode/npm/git-source-probe/version/node_modules/aidrian';
+  for (const base of [home, join(dir, 'home1')]) mkdirSync(join(base, relative), { recursive: true });
+  assert.deepEqual(installedRoots(home), [join(home, relative)]);
+});
+
+test('all handoff sessions must load the requested skill from one installation', () => {
+  const root = import.meta.dirname;
+  const skill = 'session-continue';
+  const reply = `Base directory for this skill: ${root}/skills/${skill}\n`;
+  assert.equal(installedSkill([root], undefined, skill, reply), root);
+  assert.equal(installedSkill([root], root, skill, reply), root);
+  for (const roots of [[], [root, root]]) assert.throws(() => installedSkill(roots, root, skill, reply));
+  assert.throws(() => installedSkill([root], '/other', skill, reply));
+  assert.throws(() => installedSkill([root], root, 'session-handoff', reply));
+});
 
 const brief = syntheticBrief('synthetic-marker');
 const fallback = 'fallback: the clear route does not run on this host (OpenCode); a person resumes the brief';

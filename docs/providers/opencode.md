@@ -1581,7 +1581,8 @@ one consistent host version throughout each run.
   its slug rule. The provider receives the checked brief despite an older match and a newer unrelated file.
   Two further sessions receive the digest alone. The first reads the verified output. After the copy
   changes, the second receives a refusal and no brief content, even with the original still present.
-  This verifies scripted retrieval through the checkout plugin. It does not exercise automatic continuation
+  Each session loads its skill from the same disposable Git installation. This verifies scripted retrieval.
+  It does not exercise automatic continuation
   or demonstrate that an unscripted model follows the instructions.
   On macOS with Python 3.11 or later, `node scripts/opencode-attended-proof.mjs` exercises
   the OpenCode 2.6.6 terminal dialog in isolation. Scripted keys dismiss the dialog, choose

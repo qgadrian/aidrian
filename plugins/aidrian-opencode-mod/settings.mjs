@@ -191,9 +191,15 @@ export function settings(context) {
     const names = ['inherit', ...Object.keys(templates), ...Object.keys(state.profiles ?? {})];
     const name = await dialog.select({
       title: `Model profiles · ${selection(state, id)}`,
-      options: names.map(key => option(key === 'inherit' ? 'Native inheritance' : key, key)),
+      options: [
+        ...names.map(key => option(key === 'inherit' ? 'Native inheritance' : key, key)),
+        option('Clear project selection', 'clear-project', state.personal ?? 'inherit'),
+        option('Clear personal default', 'clear-personal'),
+      ],
     });
     if (!name) return;
+    if (name === 'clear-project') return update(s => { if (s.selections) delete s.selections[id]; });
+    if (name === 'clear-personal') return update(s => { delete s.personal; });
     const preview = active(profile, state, name);
     const overrides = state.projects[project] ?? {};
     const selected = currentModel(context);
@@ -204,13 +210,12 @@ export function settings(context) {
     if (!ok) return;
     const scope = await dialog.select({ title: `Use ${name}`, options: [
       option('Start one session', 'once'), option('Set project default', 'project'),
-      option('Set personal default', 'personal'), option('Clear project selection', 'clear'),
+      option('Set personal default', 'personal'),
     ] });
     if (!scope) return;
     if (scope === 'once') return start(context, overrides, state, name);
     await update(s => {
       s.selections ??= {};
-      if (scope === 'clear') delete s.selections[id];
       if (scope === 'personal') s.personal = name;
       if (scope === 'project') s.selections[id] = name;
     });

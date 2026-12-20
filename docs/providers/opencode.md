@@ -1234,6 +1234,9 @@ one consistent host version throughout each run.
   loaded `pr-review-loop` from the Git-installed plugin on OpenCode 2.6.6. The shared CLI requested
   a reviewer, recorded a scripted clean result and returned `received` for the same commit.
   The simulated draft stayed open and unchanged. This verifies local review recording only.
+  With `--fix`, a scripted finding triggers `fix_required`. The parent commits a local correction
+  and the fixture updates the simulated draft head. A second review reads the new diff and
+  returns `received` on that commit. This mode exercises neither a developer push nor GitHub.
 - `aidrian pr auto-merge` refuses a detected OpenCode session because the bridge lacks merge guard delivery.
   By default `gh pr merge` runs unchecked. The optional checks cannot guarantee coverage of every merge path.
 - The rules on OpenCode's files and commands (`.opencode`, `.agents`, `opencode.json`, `opencode.jsonc`, and

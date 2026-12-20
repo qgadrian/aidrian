@@ -343,8 +343,8 @@ In a session, open the command palette with Ctrl+P and search for `Aidrian` to t
 refresh it or open the scrollable cockpit. The sidebar shows up to three open changes, with failures
 and known merge conflicts first. `⚠ conflict` is shown separately from the check counts.
 Both views use the terminal theme to highlight the linked branch, ticket keys, running agents and check results.
-Check symbols remain visible without colour. Stale results are muted, and a skipped check prevents a
-pull request number from showing as fully passing.
+The state label uses green for open, blue for merged, and muted text for draft and closed.
+Check results are coloured separately and their symbols remain visible without colour. Stale results are muted.
 For GitHub Actions, a cancelled job is left out of the failure count when the snapshot sees a later
 success for the same job, workflow, and event on the same commit.
 The panel includes closed changes, titles and review information. A refresh reads the snapshot again;

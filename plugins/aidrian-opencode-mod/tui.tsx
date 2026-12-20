@@ -214,7 +214,7 @@ export default Plugin.define({
       function color(tone: string) {
         const text = context.theme.text
         if (tone === "ticket") return accent(context.theme.syntax.keyword)
-        if (tone === "success" || tone === "warning" || tone === "error") return accent(text.feedback[tone].base)
+        if (tone === "success" || tone === "warning" || tone === "error" || tone === "info") return accent(text.feedback[tone].base)
         return tone === "muted" ? text.muted : text.base
       }
       const [notice, setNotice] = createSignal("")

@@ -13,20 +13,17 @@ function hasConflict(pr) {
   return pr.state === 'open' && pr.mergeable === false && !pr.unsupported;
 }
 
-function changeTone(pr) {
+function stateTone(pr) {
   if (pr.stale || pr.unsupported) return 'muted';
-  if (hasConflict(pr)) return 'error';
-  if (!pr.checks) return 'muted';
-  const { passed, failed, pending, skipped } = pr.checks;
-  if (failed) return 'error';
-  if (pending) return 'warning';
-  if (passed && !skipped) return 'success';
+  if (pr.isDraft || pr.state === 'closed') return 'muted';
+  if (pr.state === 'merged') return 'info';
+  if (pr.state === 'open') return 'success';
   return 'base';
 }
 
 function changeRows(pr, detail) {
   const { passed, failed, pending, skipped } = pr.checks ?? {};
-  const tone = changeTone(pr);
+  const tone = stateTone(pr);
   const counts = [
     span(`  ✓${passed}`, passed ? 'success' : 'muted'),
     span(` ✗${failed}`, failed ? 'error' : 'muted', failed > 0),
@@ -38,8 +35,8 @@ function changeRows(pr, detail) {
     for (const count of checks) count.tone = 'muted';
   }
   const state = [pr.stale && 'stale', pr.unsupported && 'unsupported', pr.isDraft && 'draft', pr.state].filter(Boolean).join(' ');
-  const heading = [span(`#${pr.number}`, tone, tone === 'error'), span(` ${state}`)];
-  if (hasConflict(pr)) heading.push(span(' · ⚠ conflict', tone, tone === 'error'));
+  const heading = [span(`#${pr.number}`, pr.stale || pr.unsupported ? 'muted' : 'base', true), span(` ${state}`, tone)];
+  if (hasConflict(pr)) heading.push(span(' · ⚠ conflict', pr.stale ? 'muted' : 'error', !pr.stale));
   heading.push(span(` · ${pr.repo}`, 'muted'));
   const rows = [heading, checks];
   if (detail) {

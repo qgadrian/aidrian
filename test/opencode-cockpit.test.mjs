@@ -71,11 +71,11 @@ test('a failed refresh mutes retained results until recovery in both views', () 
   const data = { summary: rows(snapshot), details: rows(snapshot, true) };
   for (const detail of [false, true]) {
     const fresh = snapshotLines(data, detail, false);
-    assert.equal(fresh[0][0].tone, 'success');
+    assert.equal(fresh[0][1].tone, 'success');
     const retained = snapshotLines(data, detail, true);
     assert.deepEqual(plain(retained), plain(fresh));
     assert.ok(retained.flat().every(part => part.tone === 'muted' && !part.bold));
-    assert.equal(snapshotLines(data, detail, false)[0][0].tone, 'success');
+    assert.equal(snapshotLines(data, detail, false)[0][1].tone, 'success');
   }
 });
 
@@ -84,7 +84,7 @@ test('known PR conflicts rank with failures and are separate from CI counts', ()
   const makePr = (number, mergeable, state = 'open') => ({ number, repo: 'org/repo', state, mergeable, checks });
   const prs = [makePr(1, null), makePr(2, false), makePr(3, false, 'closed')];
   const overview = rows({ prs }, false, { maximum: 1 });
-  assert.equal(overview[0][0].tone, 'error');
+  assert.equal(overview[0][2].tone, 'error');
   assert.deepEqual(plain(overview), ['#2 open · ⚠ conflict · org/repo', '  ✓13 ✗0 …0 skip 0', '+1 more · /cockpit']);
   const details = plain(rows({ prs, worktrees: { mergedNotCleaned: 5 } }, true));
   assert.ok(details.includes('#1 open · org/repo'));
@@ -92,23 +92,27 @@ test('known PR conflicts rank with failures and are separate from CI counts', ()
   assert.ok(details.includes('🧹 Merged worktrees: 5'));
 });
 
-test('both views highlight values and reserve passing status for fresh complete checks', () => {
+test('both views distinguish PR state from check results', () => {
   const checks = { passed: 1, failed: 0, pending: 0, skipped: 0 };
   for (const detail of [false, true]) {
     const [branch, tickets] = rows({ links: { branch: 'main' }, tickets: [{ key: '#12' }] }, detail);
     assert.deepEqual(branch[1], { text: 'main', tone: 'warning', bold: true });
     assert.deepEqual(tickets.map(p => p.tone), ['base', 'ticket']);
     for (const [extra, expected] of [
-      [{}, 'success'], [{ skipped: 1 }, 'base'], [{ passed: 0 }, 'base'],
-      [{ pending: 1 }, 'warning'], [{ pending: 1, failed: 1 }, 'error'],
+      [{}, 'success'], [{ isDraft: true }, 'muted'], [{ state: 'merged' }, 'info'], [{ state: 'closed' }, 'muted'],
     ]) {
-      const pr = { number: 42, checks: { ...checks, ...extra } };
+      const pr = { number: 42, state: 'open', checks: { ...checks, failed: 1 }, ...extra };
+      if (!detail && pr.state !== 'open') {
+        assert.deepEqual(rows({ prs: [pr] }), []);
+        continue;
+      }
       const [heading, counts] = rows({ prs: [pr] }, detail);
-      assert.equal(heading[0].tone, expected);
-      assert.equal(heading[0].bold, expected === 'error');
-      assert.equal(counts[1].tone, extra.failed ? 'error' : 'muted');
+      assert.equal(heading[0].tone, 'base');
+      assert.equal(heading[1].tone, expected);
+      assert.equal(counts[1].tone, 'error');
       const stale = rows({ prs: [{ ...pr, stale: true }] }, detail);
       assert.equal(stale[0][0].tone, 'muted');
+      assert.equal(stale[0][1].tone, 'muted');
       assert.ok(stale[1].every(part => part.tone === 'muted'));
     }
   }

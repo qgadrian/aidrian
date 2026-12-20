@@ -1572,14 +1572,16 @@ input tokens with `localprobe/probe`, including 12 cache reads apiece, without c
 With no resume samples, the ratio was 90,000 / (1,000 + 44,000) = 2. No token ceiling applied.
 With `aidrian/embedded`, two bridge history reads produced Stop exits 0, 2, 0. Only the
 third primary request carried the shared cost question, once. The default `aidrian` entry
-had no reader, two primary requests, exits 0, 0 and no reminder. Both ended at a successful
-stored idle. This SDK 2.6.6 comparison checks delivery, not model prices or a model's response
-to the question. Before sending the second prompt, the proof now requires a successful stored
-idle, one Stop exit of 0 and one bridge read (none for the default entry). Before closing the host,
-it checks the root's actual Stop marker for `lastRatio: 2` and `tokens: 0`. The default entry
-must leave no marker; a read error fails the proof.
-The run used npm's `--before=2026-12-20T23:00:00Z` for dependency resolution
-after a newly published dependency returned HTTP 404.
+had no reader, two primary requests, exits 0, 0 and no reminder.
+
+Before the second prompt, both roots had a successful stored idle and one Stop exit of 0.
+The embedded reader had made one history read; the default entry had made none. Both roots
+ended at a successful stored idle. Before host shutdown, the embedded root's Stop marker
+recorded `lastRatio: 2` and `tokens: 0`. The default entry left no marker. A read error fails
+the proof rather than counting as absence.
+
+All five SDK 2.6.6 trials passed with npm's default dependency resolution. They check reminder
+delivery, not model prices or a model's response to the question.
 
 On macOS, `node scripts/opencode-embedded-continuation-proof.mjs` uses the same disposable
 SDK 2.6.6 setup. After the source root's idle callback and stored idle message, the application

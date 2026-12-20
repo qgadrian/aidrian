@@ -726,6 +726,17 @@ The timed-out Node runner also returned 1, with `status: "timeout"`, and produce
 The observer sends only the fixed fixture command and an empty output string to the hook.
 It waits for hook completion and recorder acknowledgement before reporting final root idle.
 
+On macOS, `nice -n 19 node scripts/opencode-cancelled-check-proof.mjs` runs a passing control
+and a cancellation trial in separate [embedded SDK](https://opencode.ai/docs/build/sdk) 2.6.6
+hosts with scripted loopback replies. Each Bun process has a 45-second deadline. The second fixture
+writes a start receipt and fails after 15 seconds if left alone. Only a matching running child shell
+in the root's background list, collector and `experimental.job.list` can reach `job.cancel({ id })`.
+The pinned client returns an array from `list` and no value from `cancel`. Acknowledgement alone
+does not prove cancellation: the trial requires a matching `experimental.job.updated` with
+`cancelled`, a `shell.exited` with `killed`, no observer errors through 500 ms after final root idle,
+and zero check rows. The control requires one passing row. These are acceptance conditions, not
+live results or a guarantee about later events, surviving descendants or the installed bridge.
+
 `--child-stop` checks whether that row supports an uncounted pass claim at the real
 child Stop on OpenCode 2.6.6. **The claim was corrected even with a passing row already
 on disk.** The running Stop had the verified launch turn. After the shell wake, the history

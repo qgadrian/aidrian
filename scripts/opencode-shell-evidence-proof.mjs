@@ -86,6 +86,7 @@ export function observer(dir, node, events, stopMode) {
     }
   }
   return {
+    pending: collector.pending,
     observe(event) {
       deliver(collector.observe(event));
       if (event.type === 'shell.exited' && event.data.status === 'timeout') ready.resolve();

@@ -1423,9 +1423,11 @@ therefore include later appends. It does not freeze history at the first page. T
 does not cover edits to earlier messages or supply a host reference to the installed server plugin.
 
 On macOS, `node scripts/opencode-embedded-stop-proof.mjs` supplies the owned SDK host's
-message reader to the bridge. At the configured 10,000-token threshold the real Stop hook
-sent the shared handoff reminder to the second model request. The two idle callbacks
-belonged to the same root and only the first started a history read. The model replies
+message reader to the bridge. Each mode uses a separate disposable project. At the
+10,000-token threshold, `ask` and `auto` must deliver their respective shared reminders
+exactly once in the second request. Stop must exit 2 and then 0 for the same root.
+With `off`, Stop must exit 0 on the first idle without a second request. Each mode
+must start exactly one history read. The model replies
 are scripted. This verifies reminder delivery only. The installed server plugin still
 lacks that reader.
 

@@ -1,6 +1,7 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { reportHash } from '../plugins/aidrian/lib/dispatch-rows.mjs';
 import { verifyIdle } from '../scripts/opencode-child-idle-proof.mjs';
 
 const root = { sessionID: 'ses_root', send: false };
@@ -17,6 +18,23 @@ const revised = result('CHILD_REVISED');
 const initial = result('CHILD_INITIAL');
 const events = [root, sent, child];
 const requests = [first, second, revised];
+
+test('shared hook must identify the child, correct only the missing file and log the delivered report', () => {
+  const stop = { event: 'stop', session_id: root.sessionID, agent_id: child.sessionID,
+    delivered: 'chat', paths: [], sent_back: false, sent_back_for: [], output_sha256: reportHash('CHILD_REVISED') };
+  const blocked = { ...stop, delivered: 'missing', paths: ['docs/idle-proof-missing.md'],
+    sent_back: true, sent_back_for: ['missing_file'], output_sha256: null };
+  const correction = { ...first, users: [...first.users, 'Report names `docs/idle-proof-missing.md`, which does not exist.'] };
+  const turns = [first, correction, revised];
+  verifyIdle(false, [root, child], [first, initial], [{ ...stop, output_sha256: reportHash('CHILD_INITIAL') }]);
+  verifyIdle(true, events, turns, [blocked, stop]);
+  assert.throws(() => verifyIdle(true, events, requests, [blocked, stop]));
+  for (const rows of [
+    [], [blocked, blocked, stop], [blocked, { ...stop, agent_id: root.sessionID }],
+    [{ ...blocked, session_id: child.sessionID }, stop], [{ ...blocked, sent_back_for: ['handoff'] }, stop],
+    [blocked, { ...stop, output_sha256: reportHash('CHILD_INITIAL') }],
+  ]) assert.throws(() => verifyIdle(true, events, turns, rows));
+});
 
 test('only the reminded child takes another turn before the parent receives completion', () => {
   verifyIdle(true, events, requests);

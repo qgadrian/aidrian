@@ -1800,6 +1800,13 @@ one consistent host version throughout each run.
   local plan change from `ready` to `open-questions`. Interactive questioning remains unverified.
 - `node scripts/opencode-persona-proof.mjs` verifies a scripted audit of a local guide. The report
   and sidecar passed `aidrian audits check` with an unavailable owner. Browser walks remain unverified.
+- `agent-issue-writer` makes the shared drafting **and creation** instructions available unless a definition already exists.
+  Registration neither installs the named writer nor grants tracker access or enforces draft mode.
+  For a draft, [export](#optional-agent-definitions) `aidrian-agent-issue-writer` and request `draft_only` without tracker access.
+  On macOS, `node scripts/opencode-issue-draft-proof.mjs` uses committed HEAD, a disposable Git install and a scripted
+  loopback provider. It checks the exported role against the install, skill and reference reads, tracked source inspection
+  before sizing, and delivery of a GitHub draft to the parent without fixture changes or new commits.
+  The provider supplies the draft. Model judgment, native creation and updates on either tracker are unverified.
 - `node scripts/opencode-planning-proof.mjs` verifies local plan and initiative blueprint creation,
   a status update through `aidrian plan`, and a scripted stop when a required architect is unavailable.
   The provider supplies the decisions. The probe publishes nothing to a tracker.

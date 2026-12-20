@@ -4,7 +4,7 @@ Every agent and skill the plugin ships, grouped, with what each does.
 To edit one of the plugin's own agents, see [agents.md](agent-sources.md).
 On [OpenCode](providers/opencode.md#limits), the plugin offers `knowledge`, `adr-writer`, `lesson`, `harness-health`,
 `session-handoff`, `session-continue`, `worktree-new`, `worktree-cleanup`, `challenge`, `persona-audit`,
-`planning-agent`, `initiative-agent`, `plan-review`, `quorum`, `design-import`, `knowledge-update`, `specialist-review`, `issue-verify-ac`, `pr-write`, `pr-review-loop`,
+`planning-agent`, `initiative-agent`, `agent-issue-writer`, `plan-review`, `quorum`, `design-import`, `knowledge-update`, `specialist-review`, `issue-verify-ac`, `pr-write`, `pr-review-loop`,
 `worktree-integrate`, `pr-review`, `pr-review-fix`, `orchestration`, `issue-implement`, `plan-implement`,
 and `pr-product-feedback`. For attended product feedback, export the read-only `aidrian-product-manager`.
 The Human handles limited posts and Human decisions in an independent shell.
@@ -15,6 +15,7 @@ For plan critique, [export the planning agent](providers/opencode.md#optional-ag
 `aidrian-planning-agent`. A required gate also needs its own specialist.
 For [supervised plan quorum](providers/opencode.md#supervised-plan-quorum), configure B as an agent and export both adversaries and a separate judge.
 Design imports need both `aidrian-design-source-explorer` and `aidrian-planning-agent`.
+For delegated issue drafts, export `aidrian-agent-issue-writer` separately. Native issue creation is unverified.
 Knowledge updates use `aidrian-explorer` for local docs and code, and `aidrian-github-archaeologist` for GitHub history.
 A person starts the fresh session to resume a brief.
 

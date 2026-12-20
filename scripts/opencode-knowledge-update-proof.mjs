@@ -21,12 +21,15 @@ const files = {
   }),
 };
 
-export function checkExplorer(tools, agents, base) {
-  assert.deepEqual(missingRoles(tools, [agent]), []);
+export function checkInstalledRole(tools, agents, base, id) {
+  assert.deepEqual(missingRoles(tools, [id]), []);
   // Read the installed export inputs without executing code from the cache.
   const installed = readCatalog(new URL('../../opencode/', pathToFileURL(`${base}/`)));
-  assert.deepEqual(installed[agent], agents[agent], 'Installed explorer differs from the offered export');
+  assert.ok(agents[id]);
+  assert.deepEqual(installed[id], agents[id], `Installed ${id.slice('aidrian-'.length)} differs from the offered export`);
 }
+
+export const checkExplorer = (tools, agents, base) => checkInstalledRole(tools, agents, base, agent);
 
 function prepare(project) {
   const { file, run } = project;

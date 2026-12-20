@@ -1300,7 +1300,7 @@ test('each lib leaf the bridge may import imports node: built-ins alone', () => 
 });
 
 const offeredSkills = ['knowledge', 'adr-writer', 'lesson', 'harness-health', 'session-handoff', 'session-continue',
-  'worktree-new', 'worktree-cleanup', 'challenge', 'persona-audit', 'planning-agent', 'initiative-agent', 'plan-review', 'quorum',
+  'worktree-new', 'worktree-cleanup', 'challenge', 'persona-audit', 'planning-agent', 'initiative-agent', 'agent-issue-writer', 'plan-review', 'quorum',
   'design-import', 'knowledge-update', 'specialist-review', 'issue-verify-ac', 'pr-write', 'pr-review-loop', 'worktree-integrate', 'pr-review', 'pr-review-fix',
   'orchestration', 'issue-implement', 'plan-implement', 'pr-product-feedback'];
 
@@ -1337,6 +1337,11 @@ test('the server offers knowledge with its own references, preserves existing sk
   context.skill = { transform: (apply) => apply(editor) };
   await server.setup(context);
   assert.deepEqual([...skills.keys()], offeredSkills);
+  const writer = skills.get('agent-issue-writer');
+  assert.match(writer.content, /draft_only/u);
+  for (const ref of ['issue-body.md', 'action-plan.md', 'linear.md']) {
+    assert.ok(readFileSync(path.join(path.dirname(writer.path), 'references', ref), 'utf8').trim());
+  }
   const quorum = skills.get('quorum');
   for (const ref of ['modes/plan.md', 'references/briefs.md', 'references/ledger.md']) {
     assert.ok(quorum.content.includes(ref));

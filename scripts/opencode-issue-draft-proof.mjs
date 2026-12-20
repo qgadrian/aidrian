@@ -74,6 +74,8 @@ ${JSON.stringify(plan)}
 
 function prepare(project) {
   const { file, run } = project;
+  // HOME is the checkout. Keep npm's install cache outside the fixture status check.
+  project.env.npm_config_cache = file('../npm-cache');
   const agents = installWithAgents(project, [agent]);
   mkdirSync(file('src'));
   writeFileSync(file(source), code);

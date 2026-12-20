@@ -22,6 +22,7 @@ const strings = (value) => object(value) && Object.values(value).every(string);
 const names = (entries) => Object.keys(entries).sort();
 const credentialHeader = /^(?:authorization|proxy-authorization|cookie|set-cookie)$|(?:^|[-_])(?:token|secret|credentials?|api[-_]?key)$/i;
 const credentialReference = /^(?:[A-Za-z][A-Za-z0-9_-]* )?\{env:[A-Za-z_][A-Za-z0-9_]*\}$/;
+const environmentReference = /^\{env:[A-Za-z_][A-Za-z0-9_]*\}$/;
 const namedCredentialReference = /^[A-Za-z0-9_-]+=(?:\{env:[A-Za-z_][A-Za-z0-9_]*\}|"\{env:[A-Za-z_][A-Za-z0-9_]*\}")$/;
 const usesCredentialReferences = (value) => credentialReference.test(value)
   || value.split(/[;,]/).every((part) => namedCredentialReference.test(part.trim()));
@@ -94,6 +95,16 @@ function manifestPath(root) {
   return source;
 }
 
+function validOpenCodeOAuth(oauth) {
+  if (!object(oauth) || Object.keys(oauth).some((key) => !['client_id', 'client_secret', 'callback_port', 'redirect_uri'].includes(key))
+    || ![oauth.client_id, oauth.client_secret].every((value) => string(value) && environmentReference.test(value))
+    || !Number.isInteger(oauth.callback_port) || oauth.callback_port < 1 || oauth.callback_port > 65535) return false;
+  if (!Object.hasOwn(oauth, 'redirect_uri')) return true;
+  const redirect = string(oauth.redirect_uri) && !/[\s?#]/.test(oauth.redirect_uri) && URL.parse(oauth.redirect_uri);
+  return Boolean(redirect && redirect.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(redirect.hostname)
+    && redirect.port === String(oauth.callback_port) && !redirect.username && !redirect.password && !redirect.search && !redirect.hash);
+}
+
 function validateManifest(source, manifestConfig) {
   if (!manifestConfig || !object(manifestConfig.servers) || Object.keys(manifestConfig).length !== 1) {
     throw new Error(`${source}: expected an object with a servers map`);
@@ -102,11 +113,19 @@ function validateManifest(source, manifestConfig) {
     if (!/^[a-zA-Z0-9_-]+$/.test(name)) throw new Error(`${source}: invalid server name`);
     if (!object(server)) throw new Error(`${source}: expected a definition for ${name}`);
     const local = Object.hasOwn(server, 'command');
-    const fields = local ? ['command', 'env'] : ['url', 'headers', 'auth'];
+    const fields = local ? ['command', 'env'] : ['url', 'headers', 'auth', 'opencodeOAuth'];
     const valid = local
       ? Array.isArray(server.command) && server.command.every(string) && Boolean(server.command[0])
       : httpUrl(server.url) && (server.auth === undefined || (server.auth === 'headers' && strings(server.headers)));
-    if (!valid || Object.keys(server).some((key) => !fields.includes(key))
+    for (const key of ['disabled', 'opencodeOnly']) {
+      if (Object.hasOwn(server, key) && typeof server[key] !== 'boolean') {
+        throw new Error(`${source}: ${name} requires a boolean ${key} setting`);
+      }
+    }
+    if (Object.hasOwn(server, 'opencodeOAuth') && (local || server.auth === 'headers' || !validOpenCodeOAuth(server.opencodeOAuth))) {
+      throw new Error(`${source}: ${name} opencodeOAuth requires a remote OAuth server, environment-backed client credentials, a valid callback port and, if specified, a matching HTTP loopback redirect URI`);
+    }
+    if (!valid || Object.keys(server).some((key) => !['disabled', 'opencodeOnly', ...fields].includes(key))
       || (Object.hasOwn(server, fields[1]) && !strings(server[fields[1]]))) {
       throw new Error(`${source}: ${name} requires command and optional env, or an HTTP URL and optional headers`);
     }
@@ -162,7 +181,8 @@ function changedNames(actual, expected, comparable) {
 
 function claudeOutput(root, servers, adopt) {
   const current = read(root, claudeFile);
-  const expected = render(servers, claudeMcpServer);
+  const shared = Object.fromEntries(Object.entries(servers).filter(([, server]) => !server.disabled && !server.opencodeOnly));
+  const expected = render(shared, claudeMcpServer);
   const existing = claudeServers(current.config);
   const managed = current.config?.$comment === marker;
   if (current.config && !managed) {
@@ -211,10 +231,15 @@ function fromClaude(server) {
   return definition && opencodeMcpServer(definition);
 }
 
-function comparison(claude, opencode) {
+function comparison(claude, opencode, manifestServer) {
   const expected = fromClaude(claude);
   const actual = comparableOpencodeMcp(opencode);
   if (!expected || !object(actual)) return 'review unsupported definitions';
+  if (manifestServer?.opencodeOAuth && !manifestServer.disabled && !manifestServer.opencodeOnly
+    && isDeepStrictEqual(comparableClaudeMcp(claude), comparableClaudeMcp(claudeMcpServer(manifestServer)))
+    && isDeepStrictEqual(actual, opencodeMcpServer(manifestServer))) {
+    return 'equivalent definitions; OpenCode-specific settings match the manifest';
+  }
   const headerAuth = actual.oauth === false && Object.values(expected.headers ?? {}).some(usesCredentialReferences);
   const differences = changedNames(actual, headerAuth ? { ...expected, oauth: false } : expected, (value) => value);
   if (!differences.length) return headerAuth ? 'equivalent definitions; OpenCode uses header authentication' : 'equivalent definitions';
@@ -224,6 +249,14 @@ function comparison(claude, opencode) {
 function preview(root) {
   const claude = claudeServers(read(root, claudeFile).config);
   const files = opencodeInventory(root);
+  let manifest;
+  try {
+    const source = manifestPath(root);
+    const { config } = read(root, source);
+    if (config) manifest = validateManifest(source, config);
+  } catch {
+    console.warn('Cannot validate the MCP manifest; previewing client definitions without manifest annotations');
+  }
   const opencode = Object.fromEntries(files.flatMap(({ servers }) => Object.entries(servers)));
   const all = [...new Set([...names(claude), ...names(opencode)])].sort();
   for (const name of all) {
@@ -233,9 +266,15 @@ function preview(root) {
       console.log(`${name}: defined in multiple OpenCode files; review which definition should win (${locations.join(', ')})`);
     } else if (!inClaude || !locations.length) {
       const location = inClaude ? claudeFile : locations.join(', ');
-      console.log(`${name}: ${location} only; keep tool-specific or explicitly share`);
+      const definition = manifest?.[name];
+      let note = 'keep tool-specific or explicitly share';
+      if (!inClaude && locations[0] === opencodeFile && (definition?.disabled === true || definition?.opencodeOnly === true)
+        && isDeepStrictEqual(comparableOpencodeMcp(opencode[name]), opencodeMcpServer(definition))) {
+        note = definition.disabled ? 'disabled as set in the manifest' : 'OpenCode-only as set in the manifest';
+      }
+      console.log(`${name}: ${location} only; ${note}`);
     } else {
-      console.log(`${name}: ${comparison(claude[name], opencode[name])} (${claudeFile}, ${locations.join(', ')})`);
+      console.log(`${name}: ${comparison(claude[name], opencode[name], manifest?.[name])} (${claudeFile}, ${locations.join(', ')})`);
     }
   }
   for (const [name, server] of Object.entries(claude)) {

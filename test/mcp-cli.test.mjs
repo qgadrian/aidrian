@@ -58,8 +58,78 @@ test('generates native files, preserves legacy project config, and removes stale
   assert.doesNotMatch(get(overlay), /analytics/);
 });
 
+test('omits disabled servers in Claude Code and keeps them disabled in OpenCode', async (t) => {
+  const { put, get, run } = fixture(t);
+  const targets = ['--claude', '--opencode'];
+  const manifest = { servers: {
+    ads: { ...servers.ads, disabled: true },
+    database: { ...servers.database, disabled: true },
+    staging: { ...servers.staging, disabled: false },
+  } };
+  put('.aidrian/mcp.json', manifest);
+  const result = await run('sync', ...targets);
+  assert.equal(result.status, 0, result.stderr);
+  const claude = JSON.parse(get('.mcp.json')).mcpServers;
+  assert.deepEqual(claude, { staging: { type: 'http', url: servers.staging.url } });
+  const opencode = JSON.parse(get(overlay).split('\n').slice(1).join('\n')).mcp.servers;
+  assert.deepEqual(opencode, {
+    ads: { type: 'local', command: servers.ads.command, disabled: true },
+    database: { type: 'remote', url: servers.database.url, disabled: true },
+    staging: { type: 'remote', url: servers.staging.url },
+  });
+  assert.equal((await run('sync', ...targets, '--check')).status, 0);
+  const preview = await run('preview');
+  assert.match(preview.stdout, /ads: .*disabled as set in the manifest/);
+  assert.match(preview.stdout, /database: .*disabled as set in the manifest/);
+  manifest.servers.ads.disabled = false;
+  put('.aidrian/mcp.json', manifest);
+  assert.equal((await run('sync', ...targets)).status, 0);
+  assert.deepEqual(JSON.parse(get('.mcp.json')).mcpServers.ads, { type: 'stdio', command: 'node', args: ['server.js'] });
+  assert.doesNotMatch(get(overlay), /"ads": \{[^}]*"disabled"/s);
+  manifest.servers.ads.disabled = 'true';
+  put('.aidrian/mcp.json', manifest);
+  const invalid = await run('sync', ...targets);
+  assert.equal(invalid.status, 1);
+  assert.match(invalid.stderr, /ads requires a boolean disabled/);
+});
+
+test('emits pre-registered OAuth settings and respects OpenCode-only servers', async (t) => {
+  const { put, get, run } = fixture(t);
+  const targets = ['--claude', '--opencode'];
+  const opencodeOAuth = {
+    client_id: '{env:MCP_CLIENT_ID}',
+    client_secret: '{env:MCP_CLIENT_SECRET}',
+    callback_port: 19876,
+    redirect_uri: 'http://127.0.0.1:19876/callback',
+  };
+  const database = { ...servers.database, opencodeOAuth };
+  const serversWithOAuth = { database, staging: { ...servers.staging, opencodeOAuth, opencodeOnly: true } };
+  put('.aidrian/mcp.json', { servers: serversWithOAuth });
+  const result = await run('sync', ...targets);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(JSON.parse(get('.mcp.json')).mcpServers, { database: { type: 'http', url: database.url } });
+  const opencode = JSON.parse(get(overlay).split('\n').slice(1).join('\n')).mcp.servers;
+  assert.deepEqual(opencode.database, { type: 'remote', url: database.url, oauth: opencodeOAuth });
+  assert.deepEqual(opencode.staging, { type: 'remote', url: servers.staging.url, oauth: opencodeOAuth });
+  const preview = await run('preview');
+  assert.match(preview.stdout, /database: equivalent definitions; OpenCode-specific settings match the manifest/);
+  assert.match(preview.stdout, /staging: .*OpenCode-only as set in the manifest/);
+  for (const redirect of ['http://example.test:19876/callback', 'http://127.0.0.1:19876/callback#', ' http://127.0.0.1:19876/callback']) {
+    database.opencodeOAuth.redirect_uri = redirect;
+    put('.aidrian/mcp.json', { servers: serversWithOAuth });
+    assert.match((await run('sync', ...targets)).stderr, /matching HTTP loopback redirect URI/);
+  }
+  database.opencodeOAuth.redirect_uri = 'http://127.0.0.1:19876/callback';
+  database.opencodeOAuth.client_secret = 'literal-test-secret';
+  put('.aidrian/mcp.json', { servers: serversWithOAuth });
+  const invalid = await run('sync', ...targets);
+  assert.equal(invalid.status, 1);
+  assert.match(invalid.stderr, /environment-backed client credentials/);
+  assert.doesNotMatch(invalid.stderr, /literal-test-secret/);
+});
+
 test('previews equivalents, conflicts and possible aliases without disclosing definitions', async (t) => {
-  const { put, run } = fixture(t);
+  const { cwd, put, run } = fixture(t);
   put('.mcp.json', { mcpServers: {
     ads: { command: 'node', args: ['server.js'] },
     database: { type: 'http', url: 'https://example.test/mcp' },
@@ -75,6 +145,11 @@ test('previews equivalents, conflicts and possible aliases without disclosing de
   assert.match(result.stdout, /database: review conflicting/);
   assert.match(result.stdout, /database and alias: possible duplicate/);
   assert.doesNotMatch(result.stdout, /example\.test|server\.js/);
+  writeFileSync(path.join(cwd, '.aidrian/mcp.json'), '{"servers":');
+  const invalid = await run('preview');
+  assert.equal(invalid.status, 0);
+  assert.match(invalid.stderr, /Cannot validate the MCP manifest/);
+  assert.equal(invalid.stdout, result.stdout);
 });
 
 test('adopts Claude only when definitions match and preflights both targets before writing', async (t) => {

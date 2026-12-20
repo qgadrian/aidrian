@@ -3,9 +3,13 @@ export function opencodeMcpServers(config) {
   return { ...legacy, ...servers };
 }
 
-export function opencodeMcpServer({ command, env, url, headers, auth }) {
-  if (command) return { type: 'local', command, ...(env && { environment: env }) };
-  return { type: 'remote', url, ...(headers && { headers }), ...(auth === 'headers' && { oauth: false }) };
+export function opencodeMcpServer({ command, env, url, headers, auth, disabled, opencodeOAuth }) {
+  const server = command
+    ? { type: 'local', command, ...(env && { environment: env }) }
+    : { type: 'remote', url, ...(headers && { headers }), ...(auth === 'headers' && { oauth: false }) };
+  if (disabled) server.disabled = true;
+  if (opencodeOAuth) server.oauth = opencodeOAuth;
+  return server;
 }
 
 export function comparableOpencodeMcp(server) {

@@ -209,6 +209,7 @@ async function start(context, overrides, state, name, adaptive) {
 }
 
 export async function confirmSession(context, plan, location, profile) {
+  const { directory } = location;
   const adaptive = plan.metadata.aidrianEfforts;
   const summary = profile.roles.map(role => {
     if (role.id === coordinator) return `Primary: ${nativeName(plan.model)}`;
@@ -226,7 +227,11 @@ export async function confirmSession(context, plan, location, profile) {
   if (plan.metadata.modelAlternatives) title = 'Authorize these model alternatives and start one session?';
   const ok = await context.ui.dialog.confirm({ title, message: summary.join('\n') });
   if (!ok) return;
-  await openSession(context, plan, location);
+  const current = context.location ?? context.data.location.default();
+  if (current?.directory !== directory || process.cwd() !== directory) {
+    throw new Error('The terminal project changed. Preview the profile again.');
+  }
+  await openSession(context, plan, { directory });
 }
 
 export async function openSession(context, plan, location) {
@@ -241,6 +246,9 @@ export async function openSession(context, plan, location) {
   if (session.agent !== coordinator || !session.model || nativeName(session.model) !== nativeName(plan.model)) {
     const actual = session.model ? nativeName(session.model) : 'no model';
     throw new Error(`Expected ${coordinator} · ${nativeName(plan.model)}, received ${session.agent} · ${actual}. No prompt was sent.`);
+  }
+  if (session.id !== created.id || !location?.directory || session.location?.directory !== location.directory) {
+    throw new Error('The returned session does not match the confirmed project. No prompt was sent.');
   }
   context.ui.router.navigate({ type: 'session', sessionID: session.id });
 }

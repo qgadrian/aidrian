@@ -41,7 +41,9 @@ for (const [failure, change] of Object.entries({
   });
 }
 
-test('timeout stops the private PTY group including a descendant', { skip: process.platform !== 'darwin' }, () => {
+test('timeout stops the private PTY group including a descendant', { skip: process.platform !== 'darwin' }, t => {
+  const probe = spawnSync('python3', ['-I', '-c', 'from termios import tcsetwinsize'], { timeout: 5000 });
+  if (probe.status !== 0) return t.skip('Requires python3 with termios.tcsetwinsize');
   const dir = mkdtempSync(join(tmpdir(), 'pty-timeout-'));
   const stub = `
 import os, signal, time

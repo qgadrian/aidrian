@@ -5,14 +5,16 @@ export const profileRpc = {
   events: {},
   methods: { inspect: { input: { type: 'object', additionalProperties: false }, output: { type: 'object' } } },
 };
-const pair = /^[a-zA-Z0-9][\w-]{0,63}\/[a-zA-Z0-9][\w.-]{0,127}$/u;
+const pair = /^[a-zA-Z0-9][\w-]{0,63}(?:\/[a-zA-Z0-9][\w.:-]{0,127})+$/u;
 const variant = /^[a-zA-Z0-9][\w.-]{0,63}$/u;
 
 export function reference({ model, effort }, role) {
   if (typeof model !== 'string' || !pair.test(model) || model.includes('..')) {
     throw new Error(`${role}: expected provider/model. Set effort separately.`);
   }
-  const [providerID, id] = model.split('/');
+  const slash = model.indexOf('/');
+  const providerID = model.slice(0, slash);
+  const id = model.slice(slash + 1);
   if (effort === undefined) return { providerID, id };
   if (typeof effort !== 'string' || !variant.test(effort) || effort.includes('..')) {
     throw new Error(`${role}: invalid variant`);
@@ -66,7 +68,8 @@ export function projectRoles(roles, defaults = {}, local = {}) {
     if (!choice || (role.ref && !local[name])) return role;
     const native = role.ref && `${role.ref.providerID}/${role.ref.id}`;
     const model = local[name]?.model ?? native ?? choice.model;
-    const ref = reference({ model, effort: choice.effort }, role.id);
+    const effort = local[name]?.effort ?? (native ? role.ref.variant : choice.effort);
+    const ref = reference({ model, effort }, role.id);
     return { id: role.id, ref, source: local[name] ? 'personal project' : 'team' };
   });
 }

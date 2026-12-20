@@ -26,7 +26,18 @@ test('requires intact primary and child roles and keeps native overrides', () =>
   assert.deepEqual(projectRoles(roles, choices, choices)[1].ref, engineer);
   assert.deepEqual(projectRoles(roles, choices, { explorer: { effort: 'high' } })[1].ref,
     { ...root, variant: 'high' });
+  assert.deepEqual(projectRoles(roles, choices, { explorer: { model: 'b/worker' } })[1].ref,
+    { ...engineer, variant: 'low' });
   assert.throws(() => launchPlan(inspectRoles([], catalog), {}, models, root), /Coordinator/);
+});
+
+test('namespaced model IDs survive launch and direct dispatch', async () => {
+  const ref = { ...engineer, id: 'vendor/worker:free' };
+  const plan = launchPlan(inspectRoles(agents, catalog), { [worker]: ref },
+    [...models, { ...ref, variants: [{ id: 'high' }] }], root);
+  const event = { agent: coordinator, tool: 'subagent', input: { agent: worker } };
+  await applyChoices({ session: { get: async () => plan } }, event);
+  assert.equal(event.input.model, 'b/vendor/worker:free#high');
 });
 
 test('unreadable coordinator metadata leaves native dispatch untouched', async () => {

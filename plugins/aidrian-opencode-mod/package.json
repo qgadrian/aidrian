@@ -1,0 +1,6 @@
+{
+  "name": "aidrian-opencode-mod",
+  "private": true,
+  "type": "module",
+  "exports": { "./tui": "./tui.tsx" }
+}

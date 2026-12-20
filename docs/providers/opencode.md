@@ -135,6 +135,42 @@ Both GitHub namespaces refused the pending merges.
 package entry on 2.6.6. Direct and resumed children received the refusals, and only the permitted
 changes reached disk.
 
+## Optional terminal cockpit
+
+The [cockpit](../../plugins/aidrian-opencode-mod/) adds a section above the native sidebar content.
+It reads the [session snapshot](../handoff.md#the-snapshot) from the root session and lists running
+child sessions from OpenCode. It needs no transcript or automatic handoff support.
+
+For a local terminal, add this entry to `plugins` in `~/.config/opencode/cli.json`, preserving existing entries.
+Replace both paths with absolute paths in a trusted, stable checkout. The binary runs locally with Node 22 or later
+on `PATH`. Use the same harness revision as the installed bridge for consistent ledger data.
+
+```json
+{
+  "plugins": [
+    {
+      "package": "/absolute/path/to/aidrian-harness/plugins/aidrian-opencode-mod",
+      "options": { "binary": "/absolute/path/to/aidrian-harness/plugins/aidrian/bin/aidrian" }
+    }
+  ]
+}
+```
+
+For keys such as `ENG-42` and `OPS-7`, add `"ticketPrefixes": "ENG|OPS"` alongside `binary` in `options`.
+Numbered issues such as `#42` need no prefix setting.
+
+In a session, open the command palette with Ctrl+P and search for `Aidrian` to toggle the section,
+refresh it or open the scrollable cockpit. The sidebar shows up to three open changes, failures first.
+The panel includes closed changes, titles and review information. A refresh reads the snapshot again;
+the snapshot's forge cache still applies. A mounted view refreshes every minute. Partial and stale results
+are marked. Remove the entry to uninstall.
+
+Use only with local servers in trusted projects. CLI plugins also run on remote connections and the cockpit
+cannot distinguish a remote directory from a local one with the same path. It skips the snapshot when the
+root session directory differs from the terminal launch directory. Launch from the desired checkout.
+Live checks on OpenCode 2.6.6 covered the local sidebar, project counts, partial data and opening the panel.
+Populated change lists have fixture coverage; live subagent display remains unverified.
+
 ## Update
 
 - A branch entry, such as `#main`, is checked at OpenCode's startup and every 24 hours.

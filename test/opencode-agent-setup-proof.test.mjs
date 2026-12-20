@@ -1,7 +1,33 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { primaryRequests, verify } from '../scripts/opencode-agent-setup-proof.mjs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { installFixture, primaryRequests, setupEnv, verify } from '../scripts/opencode-agent-setup-proof.mjs';
+
+test('public setup CLI stays in the fixture and removes only unedited roles', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'managed-roles-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const previous = process.env.OPENCODE_CONFIG_CONTENT;
+  t.after(() => {
+    if (previous === undefined) delete process.env.OPENCODE_CONFIG_CONTENT;
+    else process.env.OPENCODE_CONFIG_CONTENT = previous;
+  });
+  process.env.OPENCODE_CONFIG_CONTENT = '{}';
+  assert.deepEqual(setupEnv(dir), {
+    HOME: dir, TMPDIR: dir, XDG_CONFIG_HOME: join(dir, 'config'),
+    XDG_CACHE_HOME: join(dir, 'cache'), XDG_STATE_HOME: join(dir, 'state'), XDG_DATA_HOME: join(dir, 'data'),
+  });
+  const remove = installFixture(dir);
+  const folder = join(dir, 'config/opencode/agents');
+  const path = join(folder, 'aidrian-explorer.md');
+  const before = readFileSync(path, 'utf8');
+  assert.deepEqual(readdirSync(folder).sort(), ['aidrian-coordinator.md', 'aidrian-explorer.md']);
+  remove();
+  assert.deepEqual(readdirSync(folder), ['aidrian-explorer.md']);
+  assert.equal(readFileSync(path, 'utf8'), `${before}\nFixture edit.\n`);
+});
 
 test('only a confirmed title request can repeat the root prompt without instructions', () => {
   const agent = 'aidrian-coordinator';

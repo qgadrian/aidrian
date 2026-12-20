@@ -1261,7 +1261,8 @@ test('the bridge imports only built-ins, local files, the move translator and th
   const entries = readdirSync(dir, { withFileTypes: true });
   assert.deepEqual(entries.filter(entry => entry.isDirectory()).map(entry => entry.name), ['agents']);
   const files = entries.filter(entry => !entry.isDirectory()).map(entry => entry.name).sort();
-  assert.deepEqual(files, ['bridge.mjs', 'call.mjs', 'environment.mjs', 'output.mjs', 'route-select.mjs', 'routes.generated.json', 'routes.mjs', 'server.mjs', 'session-hooks.mjs']);
+  assert.deepEqual(files, ['agents.generated.json', 'agents.mjs', 'bridge.mjs', 'call.mjs', 'environment.mjs',
+    'output.mjs', 'route-select.mjs', 'routes.generated.json', 'routes.mjs', 'server.mjs', 'session-hooks.mjs']);
   const allowed = new Set([...files.map((name) => `./${name}`), ...LIB_LEAVES.map((leaf) => `../${leaf}`)]);
   allowed.add('../lib/hosts/opencode-move.mjs');
   for (const name of files.filter((each) => each.endsWith('.mjs'))) {
@@ -1275,7 +1276,7 @@ test('the bridge imports only built-ins, local files, the move translator and th
   assert.deepEqual(specifiersOf(translator).filter((each) => !each.startsWith('node:')), ['./opencode-names.mjs']);
   assert.doesNotMatch(translator, /\brequire\(/u);
   assert.deepEqual(specifiersOf(readFileSync(path.join(dir, 'output.mjs'), 'utf8')).filter((each) => !each.startsWith('node:')), ['../lib/hook-result.mjs']);
-  for (const half of ['route-select.mjs', 'call.mjs']) {
+  for (const half of ['agents.mjs', 'route-select.mjs', 'call.mjs']) {
     assert.deepEqual(specifiersOf(readFileSync(path.join(dir, half), 'utf8')).filter((each) => !each.startsWith('node:')), [], `${half} imports node: built-ins alone`);
   }
 });

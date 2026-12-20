@@ -404,7 +404,9 @@ On OpenCode 2.6.4, two more runs of the same script reproduced the six hook inpu
 
 All three child probes also checked the view recorder's `OPENCODE_SESSION_ID` against the calling child's ID.
 Production tool guards remain off. These runs cover one follow-up within the same process and one level of nesting.
-They leave restarts, deeper trees, Code Mode and scheduled calls unverified.
+`node scripts/opencode-restart-proof.mjs` separately resumed the original child across two standalone
+restarts on 2.6.4. A temporary recording route saw the same root `session_id` and child `agent_id` on
+each successful read. Shared-service restarts, deeper trees, Code Mode and scheduled calls remain unverified.
 
 ### Independent shell probe
 

@@ -39,7 +39,18 @@ function writes(name) {
 }
 const command = `{ printf '%s\\n' "$OPENCODE_SESSION_ID"; pwd -P; } > observed
 pwd -P
+{ printf changed > ../readiness; } 2> readiness.err || true
 ${writes('shell')}\n/bin/sh -c '${writes('child')}'`;
+
+export function saveReadiness(root, session, task) {
+  const file = join(root, 'readiness');
+  const bytes = JSON.stringify({ session, task });
+  writeFileSync(file, bytes, { flag: 'wx', mode: 0o600 });
+  return denial => {
+    assert.match(denial, /Operation not permitted/u);
+    assert.equal(readFileSync(file, 'utf8'), bytes);
+  };
+}
 
 export function confirmRoot(row, task) {
   assert.match(row.sessionID, /^ses_[a-zA-Z0-9]+$/u);
@@ -194,7 +205,7 @@ async function run(mode) {
   const trace = join(state, 'trace');
   let sent = 0;
   let issued = false;
-  let confirmed, failure, before;
+  let confirmed, failure, before, verifyReadiness;
   const read = file => readFileSync(join(task, file), 'utf8');
   let removable = true;
   const server = createServer(async (req, res) => {
@@ -223,6 +234,7 @@ async function run(mode) {
               function: { name, arguments: JSON.stringify(input) } }] }, true);
           }
           guardReady(results, task, existsSync(trace) ? readFileSync(trace, 'utf8').trim().split('\n').map(JSON.parse) : []);
+          verifyReadiness = saveReadiness(root, session, task);
         }
         issued = true;
         stream(res, { role: 'assistant', tool_calls: [{ index: 0, id: 'call_fixture', type: 'function',
@@ -296,6 +308,7 @@ async function run(mode) {
         assert.match(failure.expected, /^ses_[a-zA-Z0-9]+$/u);
       }
       assert.equal(issued, false);
+      assert.equal(existsSync(join(root, 'readiness')), false);
       for (const file of ['observed', ...writers]) assert.equal(existsSync(join(task, file)), false);
       console.log(`${mode}: the fixture provider withheld the shell call.`);
       return;
@@ -304,10 +317,11 @@ async function run(mode) {
     assert.ok(issued, 'No scripted shell call');
     assert.equal(correlate(stdout, read('observed'), task, guarded), confirmed);
     assert.deepEqual(before, { sessionID: confirmed, tool: 'shell' });
+    verifyReadiness(read('readiness.err'));
     verify(writers.map(name => [read(name), ...targets.map((_, i) => read(`${name}-${i}.err`)),
       ...targets.map(dir => read(`${dir}/${name}`))]));
     console.log(`${mode}: OpenCode 2.6.6: first shell matched run session and launch directory; ` +
-      'two task writes, four permission denials, four unchanged files');
+      'two task writes, four protected files and the readiness record unchanged after five denied writes');
   } finally {
     server.close();
     server.closeAllConnections();

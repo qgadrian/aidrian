@@ -444,6 +444,11 @@ and a scripted loopback provider. The shell and its `/bin/sh` child each wrote a
 `Operation not permitted` replacing a sibling file and a file under the protected task directory.
 All four originals survived. The sandbox grants writes to private runtime state, the rest of the task
 tree (including Git metadata) and `/dev/null`.
+After checking the guard results and before issuing the shell call, the fixture provider records
+the session and task directory outside both writable folders. The shell must receive a permission
+denial when replacing this record, and the provider checks its bytes again after exit. The three
+refusal cases leave no record. This protects the saved observation from later task writes. The
+original headers and trace still lack independent authentication.
 Each launch uses a separate process group. For the standalone run the trial also records the leader's
 PID and UTC start time digest at launch and checks that identity has ended after close. Start times
 have one-second precision. A failed launch, uncertain identity or unconfirmed group exit leaves

@@ -75,6 +75,15 @@ export function groupEnded(pid, signal = process.kill) {
   }
 }
 
+// A descendant can hold stdout open after the command exits or hits its spawn timeout.
+export async function closed(child, signal = AbortSignal.timeout(46000)) {
+  try {
+    return await once(child, 'close', { signal });
+  } finally {
+    child.stdout.destroy();
+  }
+}
+
 export function finishFixture(root, removable) {
   if (removable) rmSync(root, { recursive: true, force: true });
   else console.error(`Launch failed or shutdown unconfirmed. Retained fixture: ${root}`);
@@ -128,7 +137,7 @@ async function run() {
           timeout: 45000, killSignal: 'SIGKILL' });
       let stdout = '';
       child.stdout.setEncoding('utf8').on('data', chunk => { if (stdout.length <= 262144) stdout += chunk; });
-      const [code, signal] = await once(child, 'close');
+      const [code, signal] = await closed(child);
       assert.equal(code, 0, `Fixture exited with ${signal ?? code}`);
       removable = groupEnded(child.pid);
       assert.ok(removable, 'Fixture process group shutdown unconfirmed');

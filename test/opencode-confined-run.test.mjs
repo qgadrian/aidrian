@@ -1,12 +1,27 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { correlate, groupEnded, profile, verify } from '../scripts/opencode-confined-run.mjs';
+import { closed, correlate, groupEnded, profile, verify } from '../scripts/opencode-confined-run.mjs';
+
+test('a command exit with stdout inherited by a descendant cannot confirm shutdown', async () => {
+  const child = spawn(process.execPath, ['-e', `
+    require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 1500)'],
+      { stdio: ['ignore', 'inherit', 'ignore'] }).unref();
+  `], { stdio: ['ignore', 'pipe', 'ignore'] });
+  const deadline = new AbortController();
+  const result = closed(child, deadline.signal);
+  assert.deepEqual(await once(child, 'exit'), [0, null]);
+  assert.equal(child.stdout.destroyed, false);
+  deadline.abort();
+  await assert.rejects(result, { name: 'AbortError' });
+  assert.ok(child.stdout.destroyed);
+});
 
 test('the first shell must match one host session and the physical launch directory', () => {
   const sessionID = 'ses_fixture';

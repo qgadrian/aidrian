@@ -1,4 +1,4 @@
-// Opt-in macOS transport proof. The loopback provider scripts the clean verdict.
+// Opt-in macOS transport proof. The loopback provider scripts both review outcomes.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -10,7 +10,10 @@ import { runSkillProof } from './opencode-health-proof.mjs';
 export const config = { version: 1, github: { markReady: 'ask' }, review: { engine: 'self', record: 'local' } };
 const agent = 'aidrian-code-reviewer';
 const description = 'Review local change';
-const verdict = '{"findings":[]}';
+const clean = '{"findings":[]}';
+export const blocking = JSON.stringify({ findings: [{ id: 'value', title: 'Wrong app value',
+  file: 'src/app.js', line: 1, body: 'Expected 3 but got 2.', severity: 'high', likelihood: 'routine',
+  affects: 'users', cost: 'bounded', state: 'open' }] });
 const review = 'aidrian pr review 7';
 const read = file => readFileSync(file, 'utf8');
 
@@ -26,7 +29,7 @@ export function received(out, head) {
   assert.deepEqual([out.status, out.pr, out.head], ['received', 7, head]);
 }
 
-export function completed(messages, id) {
+export function completed(messages, id, verdict = clean) {
   const index = messages.findIndex(m => m.role === 'tool' && m.tool_call_id === id);
   const session = messages[index]?.content.match(/\(sessionID: (ses_[a-zA-Z0-9]+)\)/u)?.[1];
   assert.ok(session);
@@ -77,28 +80,32 @@ function pull({ dir, file, run }) {
 echo "$@" >> "$HOME/forge.log"
 case "$*" in
   "repo view --json nameWithOwner") echo '{"nameWithOwner":"o/r"}' ;;
-  "pr view 7 --json "*) echo '${JSON.stringify(change)}' ;;
+  "pr view 7 --json "*) cat "$HOME/draft.json" ;;
   "api repos/o/r/issues/7/comments --paginate --slurp") echo '[[]]' ;;
   *) echo refused >> "$HOME/forge.log"; exit 1 ;;
 esac\n`, { mode: 0o700 });
-  return { head, state };
+  writeFileSync(file('draft.json'), JSON.stringify(change));
+  return { head, state, change };
 }
 
 function prepare(project) {
   const { file, run } = project;
   const system = install(project);
-  const { head, state } = pull(project);
+  const { head: initial, state, change } = pull(project);
+  let head = initial, offset = 0;
+  const rounds = process.argv.includes('--fix');
   let id, prompt, answer;
   const seen = new Set();
   return {
     call({ messages, tools }, step) {
       const results = messages.filter(m => m.role === 'tool').map(m => m.content);
+      const verdict = rounds && !offset ? blocking : clean;
       answer = 'Waiting for review.';
       if (messages.some(m => m.role === 'system' && m.content.includes(system))) {
         assert.ok(id && messages.some(m => m.role === 'user' && m.content.endsWith(prompt)));
         assert.ok(!tools.some(t => ['edit', 'write', 'patch', 'subagent'].includes(t.function.name)));
         if (!results.length) return ['shell', { command: `git diff main ${head} -- src/app.js` }];
-        assert.match(results[0], /-export const app = 1;\n\+export const app = 2;/u);
+        assert.ok(results[0].includes(`-export const app = 1;\n+export const app = ${offset ? 3 : 2};`));
         seen.add('diff');
         answer = verdict;
         return;
@@ -112,6 +119,7 @@ function prepare(project) {
         assert.ok(results[0].includes(reference.split('/')[0]) && results[0].includes(path.basename(reference)));
         assert.equal(read(path.join(skills, reference)), read(path.resolve(import.meta.dirname, '../plugins/aidrian/skills', reference)));
       }
+      if (offset) results.splice(2, offset);
       if (results.length === 2) return ['shell', { command: review }];
       const pass = passFor(JSON.parse(results[2]), head);
       seen.add('dispatch');
@@ -120,7 +128,7 @@ function prepare(project) {
         prompt = JSON.stringify(pass);
         return ['subagent', { agent, description, prompt }];
       }
-      if (!completed(messages, id)) return;
+      if (!completed(messages, id, verdict)) return;
       assert.ok(seen.has('diff'));
       const findings = pass.record.match(/--findings-file '([^']+)'$/u)?.[1];
       assert.equal(path.dirname(findings), path.join(state, 'tmp/review-7-o--r'));
@@ -129,14 +137,31 @@ function prepare(project) {
       if (results.length === 4) return ['shell', { command: `printf '${data}' > '${findings}' && ${pass.record} && echo recorded` }];
       assert.match(results[4], /recorded\s*$/u);
       if (results.length === 5) return ['shell', { command: review }];
-      received(JSON.parse(results[5]), head);
+      const outcome = JSON.parse(results[5]);
+      if (verdict === blocking) {
+        assert.deepEqual([outcome.status, outcome.head, outcome.round], ['fix_required', initial, 1]);
+        if (results.length === 6) return ['shell', { command:
+          `printf 'export const app = 3;\\n' > src/app.js && git commit -qm correction -- src/app.js && git rev-parse HEAD` }];
+        head = run('git', 'rev-parse', 'HEAD').trim();
+        assert.equal(results[6].trim(), head);
+        assert.equal(run('git', 'rev-parse', 'HEAD^').trim(), initial);
+        writeFileSync(file('draft.json'), JSON.stringify({ ...change, headRefOid: head }));
+        offset = 5;
+        id = undefined;
+        seen.clear();
+        return ['shell', { command: review }];
+      }
+      received(outcome, head);
+      if (rounds) assert.equal(outcome.round, 2);
       seen.add('received');
-      answer = `Review received on ${head}. Draft unchanged.`;
+      answer = `Review received on ${head}. ${rounds ? 'Corrected draft still open.' : 'Draft unchanged.'}`;
     },
     reply: () => answer,
     leafSteps: () => seen.size,
     verify() {
       assert.doesNotMatch(read(file('forge.log')), /refused/u);
+      assert.deepEqual(JSON.parse(read(file('draft.json'))), { ...change, headRefOid: head });
+      assert.equal(head !== initial, rounds);
       assert.equal(run('git', 'rev-parse', 'HEAD').trim(), head);
       assert.equal(run('git', 'diff', 'HEAD'), '');
       console.log(answer);

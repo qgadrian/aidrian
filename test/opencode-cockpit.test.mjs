@@ -1,7 +1,7 @@
 import '../scripts/test-state.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { rows } from '../plugins/aidrian-opencode-mod/rows.mjs';
+import { rows, snapshotLines } from '../plugins/aidrian-opencode-mod/rows.mjs';
 import { localTarget, readSnapshot } from '../plugins/aidrian-opencode-mod/snapshot.mjs';
 import { fileURLToPath } from 'node:url';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -63,6 +63,20 @@ test('failure first in compact view; details preserve ledger order, closed chang
   assert.equal(details[0], '#1 open · org/repo');
   assert.ok(details.includes('2 unresolved threads'));
   assert.ok(details.includes('#5 merged · org/repo'));
+});
+
+test('a failed refresh mutes retained results until recovery in both views', () => {
+  const snapshot = { prs: [{ number: 7, title: 'Example', repo: 'org/repo', state: 'open',
+    checks: { passed: 1, failed: 0, pending: 0, skipped: 0 } }] };
+  const data = { summary: rows(snapshot), details: rows(snapshot, true) };
+  for (const detail of [false, true]) {
+    const fresh = snapshotLines(data, detail, false);
+    assert.equal(fresh[0][0].tone, 'success');
+    const retained = snapshotLines(data, detail, true);
+    assert.deepEqual(plain(retained), plain(fresh));
+    assert.ok(retained.flat().every(part => part.tone === 'muted' && !part.bold));
+    assert.equal(snapshotLines(data, detail, false)[0][0].tone, 'success');
+  }
 });
 
 test('both views highlight values and reserve passing status for fresh complete checks', () => {

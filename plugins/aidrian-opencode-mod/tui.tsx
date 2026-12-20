@@ -2,6 +2,7 @@ import { Plugin } from "@opencode/plugin/tui"
 import { RGBA } from "@opentui/core"
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js"
 import { localTarget, readSnapshot } from "./snapshot.mjs"
+import { snapshotLines } from "./rows.mjs"
 
 const panelName = "aidrian.cockpit"
 
@@ -33,7 +34,7 @@ export default Plugin.define({
       const root = createMemo(() => sessions.root(props.id))
       const directory = createMemo(() => sessions.get(root())?.location?.directory)
       const agents = () => sessions.family(root()).filter(id => id !== root() && sessions.status(id) === "running")
-      const lines = () => props.detail ? data()?.details : data()?.summary
+      const lines = createMemo(() => snapshotLines(data(), props.detail, Boolean(notice())))
       createEffect(() => {
         revision()
         const id = root()

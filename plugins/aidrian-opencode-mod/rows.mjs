@@ -3,6 +3,12 @@ function span(text, tone = 'base', bold = false) {
   return { text, tone, bold };
 }
 
+export function snapshotLines(data, detail, stale) {
+  const lines = detail ? data?.details : data?.summary;
+  if (!stale) return lines;
+  return lines?.map(line => line.map(part => span(part.text, 'muted')));
+}
+
 function changeTone(pr) {
   if (pr.stale || pr.unsupported || !pr.checks) return 'muted';
   const { passed, failed, pending, skipped } = pr.checks;

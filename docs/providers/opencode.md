@@ -830,14 +830,28 @@ including message checks even with the default token ceiling of zero. A send-bac
 and can spend another model turn. Unscripted decisions and automatic continuation remain unverified.
 The pair also gives no evidence for checks that require a full conversation transcript.
 
-Tests can supply a V2 terminal client for the session-length reminder. The OpenCode 2.6.6
+An application that owns an embedded SDK host can supply a message reader for the session-length reminder.
+Register this plugin instead of the default entry, with `aidrian` installed as a package:
+
+```js
+import { OpenCode } from '@opencode/sdk';
+import { createEmbeddedPlugin } from 'aidrian/embedded';
+
+const plugin = createEmbeddedPlugin((query, { signal }) => host.message.list(query, { signal }));
+const host = await OpenCode.create({ plugins: [plugin] });
+// Run sessions, then await host.close() when finished.
+```
+
+The callback runs at Stop, not during setup. Pass a function, not a host or options object.
+It receives only the root `sessionID`, page `limit`, ascending `order` or next `cursor`, and an abort signal.
+This does not launch a host, enable transcript trust, or change guards, routes or skills. The OpenCode 2.6.6
 server probe found no `message.list`, `client.message.list` or `session.message.list` on the
 server plugin context. With a supplied client, on a root idle with no send-back active, the bridge
 reads up to 20 pages of 100 messages (8 MiB of decoded pages, one second total). Only request ids, model names, token counts and
 compaction boundaries reach the shared reminder as `usage_lines`. An incomplete read supplies nothing. No history is saved or
-passed to conversation checks. Production supplies no history client.
+passed to conversation checks. A failed or timed-out reader does not fall back to a context sample.
 
-The production bridge checks `maxTokens` from the last completed assistant response at
+The default server entry has no reader and checks `maxTokens` from the last completed assistant response at
 root idle. It counts input, cache reads and cache writes. A changed completed compaction ID resets the
 reminder threshold. A missing ID preserves the previous one. When switching between samples and history,
 completed IDs identify the same compaction across sources. When old history lacks IDs, the first unmatched
@@ -1496,7 +1510,8 @@ therefore include later appends. It does not freeze history at the first page. T
 does not cover edits to earlier messages or supply a host reference to the installed server plugin.
 
 On macOS, `node scripts/opencode-embedded-stop-proof.mjs` supplies the owned SDK host's
-message reader to the bridge. Each mode uses a separate disposable project. At the
+message reader through `aidrian/embedded` and checks Stop exits in the bridge trace.
+Each mode uses a separate disposable project. At the
 10,000-token threshold, `ask` and `auto` must deliver their respective shared reminders
 exactly once in the second request. Stop must exit 2 and then 0 for the same root.
 With `off`, Stop must exit 0 on the first idle without a second request. Each mode

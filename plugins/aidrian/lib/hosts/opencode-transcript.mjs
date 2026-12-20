@@ -7,7 +7,7 @@ const MAX_BYTES = 8 * 1024 * 1024;
 const name = (value) => typeof value === 'string' && value.length > 0 && value.length <= 512;
 const count = (value) => Number.isSafeInteger(value) && value >= 0;
 
-// Supplied V2 terminal client only. The caller owns the session selection.
+// Supplied V2 message client only. The caller owns the session selection.
 export function readClientUsage(client, sessionID) {
   return readTranscript({ sessionID, readPage: (query, signal) =>
     client.message.list(query, { signal }) });

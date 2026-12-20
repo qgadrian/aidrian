@@ -141,7 +141,7 @@ function packagePair(t, scripts, extra = []) {
   const installed = path.join(dir, 'cache/opencode/npm/git-source-abc123/123/node_modules/aidrian');
   const files = scripts.map(name => `scripts/${name}`);
   for (const root of [source, installed]) {
-    for (const name of ['package.json', 'opencode/server.mjs', 'opencode/bridge.mjs', 'opencode/routes.generated.json', ...files, ...skills, ...extra]) {
+    for (const name of ['package.json', 'opencode/server.mjs', 'opencode/embedded.mjs', 'opencode/install.mjs', 'opencode/bridge.mjs', 'opencode/routes.generated.json', ...files, ...skills, ...extra]) {
       mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
       writeFileSync(path.join(root, name), name);
     }
@@ -338,7 +338,7 @@ test('Git install requires successful production runs from one unmodified cached
   assert.throws(() => check(paths, [...trace, { step: 'run', script: 'hook-bash.mjs', status: 0 }]));
   assert.throws(() => check(files.map(name => path.join(source, name))));
   assert.throws(() => check(paths.with(1, path.join(source, files[1]))));
-  for (const name of [...skills, ...Object.keys(catalog)]) {
+  for (const name of ['opencode/embedded.mjs', 'opencode/install.mjs', ...skills, ...Object.keys(catalog)]) {
     const original = readFileSync(path.join(source, name));
     writeFileSync(path.join(installed, name), original.subarray(0, -1));
     assert.throws(() => check(), { message: `installed ${name} differs from Git` });

@@ -9,7 +9,7 @@
 
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import childProcess, { spawnSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import fs, { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
@@ -38,6 +38,7 @@ import { CAPTURE_BYTES, capture, CODEMODE_REFUSAL, settle as resolving, SPAWN_RE
 import { selectRoutes } from '../plugins/aidrian/opencode/route-select.mjs';
 import { admits, EVENTS, eventsFor, GUARDS, SESSION_GUARDS, HOOKS as OPENCODE_HOOKS } from '../plugins/aidrian/opencode/routes.mjs';
 import server from '../plugins/aidrian/opencode/server.mjs';
+import { createEmbeddedPlugin } from '../plugins/aidrian/opencode/embedded.mjs';
 
 import { hookCall } from './hook-call.mjs';
 
@@ -1265,7 +1266,7 @@ test('the bridge imports only built-ins, local files, the move translator and th
   const entries = readdirSync(dir, { withFileTypes: true });
   assert.deepEqual(entries.filter(entry => entry.isDirectory()).map(entry => entry.name), ['agents']);
   const files = entries.filter(entry => !entry.isDirectory()).map(entry => entry.name).sort();
-  assert.deepEqual(files, ['agent-export.mjs', 'agents.generated.json', 'agents.mjs', 'bridge.mjs', 'briefs.mjs', 'call.mjs', 'environment.mjs',
+  assert.deepEqual(files, ['agent-export.mjs', 'agents.generated.json', 'agents.mjs', 'bridge.mjs', 'briefs.mjs', 'call.mjs', 'embedded.mjs', 'environment.mjs', 'install.mjs',
     'orchestration.mjs', 'output.mjs', 'route-select.mjs', 'routes.generated.json', 'routes.mjs', 'server.mjs', 'session-hooks.mjs']);
   const allowed = new Set([...files.map((name) => `./${name}`), ...LIB_LEAVES.map((leaf) => `../${leaf}`)]);
   allowed.add('../lib/hosts/opencode-move.mjs');
@@ -1398,7 +1399,10 @@ test('the plugin folder`s package.json is private, aidrian`s version, and export
   assert.equal(manifest.version, JSON.parse(readFileSync(path.join(PLUGIN, 'plugin.json'), 'utf8')).version);
   assert.match(manifest.description, /OpenCode 2\.0 and later/u);
   assert.equal(manifest.license, 'Apache-2.0');
-  assert.deepEqual(Object.keys(manifest.exports), ['.']);
+  assert.deepEqual(manifest.exports, { '.': './opencode/server.mjs', './embedded': './opencode/embedded.mjs' });
+  const embedded = await import(path.join(PLUGIN, manifest.exports['./embedded']));
+  assert.deepEqual(Object.keys(embedded), ['createEmbeddedPlugin']);
+  assert.equal(embedded.createEmbeddedPlugin, createEmbeddedPlugin);
   const entry = path.join(PLUGIN, manifest.exports['.']);
   assert.ok(existsSync(entry), entry);
   const loaded = (await import(entry)).default;
@@ -2583,6 +2587,69 @@ test('an idle whose last message announces work sends the session back with the 
   assert.deepEqual(context.synthetics[0], { sessionID: 'ses_main', text: results[0].stderr.trim() });
   await idle('ses_main');
   assert.deepEqual([sent(calls[1]).stop_hook_active, results[1].status, context.synthetics.length], [true, 0, 1]);
+});
+
+test('embedded entry limits the reader to root usage and keeps the ordinary entry context-only', async t => {
+  for (const invalid of [undefined, null, {}, { message: { list() {} } }, { listMessages() {} }]) {
+    assert.throws(() => createEmbeddedPlugin(invalid), TypeError);
+  }
+  const requests = [];
+  const reply = { type: 'assistant', id: 'msg_a', finish: 'stop', model: { providerID: 'local', id: 'model' },
+    tokens: { input: 12000, output: 4, cache: { read: 0, write: 0 } } };
+  function read(...args) {
+    requests.push(args);
+    if (requests.length === 1) return { data: [{ id: 'msg_user', type: 'user', text: 'private-body' }], cursor: { next: 'next' } };
+    if (requests.length === 2) return { data: [reply], cursor: { next: null } };
+    if (requests.length === 3) throw Error('private-error');
+    return new Promise(() => {});
+  }
+  const stops = [];
+  const spawn = fakeSpawn((child, call) => {
+    if (call.args[0].endsWith('hook-stop.mjs')) {
+      stops.push(sent(call));
+      if (stops.length === 1) return answers(child, { status: 2, stderr: 'correct' });
+    }
+    answers(child, { status: 0 });
+  });
+  const original = childProcess.spawn;
+  t.after(() => { childProcess.spawn = original; syncBuiltinESMExports(); });
+  childProcess.spawn = spawn.spawn;
+  syncBuiltinESMExports();
+  const injected = { message: { list: read }, spawn: assert.fail, node: null, routes: 'missing', events: {}, env: {} };
+  const plugin = createEmbeddedPlugin(read, injected);
+  for (const entry of [plugin, server]) {
+    const location = { directory: OWN_DIR };
+    const context = fakeContext({ sessions: { ses_root: { location }, ses_child: { location, parentID: 'ses_root' } },
+      messages: { ses_root: [reply] } });
+    context.options = { ...injected, client: injected, listMessages: read };
+    const skills = [];
+    context.skill = { transform: apply => apply({ get: () => false, add: skill => skills.push(skill.id) }) };
+    assert.equal(entry.setup.length, 1);
+    await entry.setup(context, injected);
+    assert.deepEqual(skills, offeredSkills);
+    const idle = sessionID => context.hooks['experimental.idle']({ sessionID, background: [] });
+    await idle('ses_child');
+    await idle('ses_root');
+    if (entry === server) break;
+    assert.equal(requests.length, 2);
+    assert.equal(JSON.parse(stops[0].usage_lines).message.usage.input_tokens, 12000);
+    await idle('ses_root');
+    assert.equal(requests.length, 2);
+    await idle('ses_root');
+    await idle('ses_root');
+  }
+  const first = { sessionID: 'ses_root', limit: 100, order: 'asc' };
+  assert.deepEqual(requests.map(([page]) => page), [first, { sessionID: 'ses_root', limit: 100, cursor: 'next' }, first, first]);
+  for (const args of requests) {
+    assert.equal(args.length, 2);
+    assert.deepEqual(Object.keys(args[1]), ['signal']);
+    assert.ok(args[1].signal instanceof AbortSignal && args[1].signal.aborted);
+  }
+  assert.equal(stops.length, 5);
+  assert.doesNotMatch(JSON.stringify(stops), /private-body|private-error|transcript_path/u);
+  for (const stop of stops.slice(1)) assert.equal(stop.usage_lines, undefined);
+  for (const stop of stops.slice(0, 4)) assert.equal(stop.context_sample, undefined);
+  assert.equal(stops[4].context_sample.tokens, 12000);
 });
 
 test('root idle without a client re-arms the real token reminder after compaction', { skip: process.platform === 'win32' }, async () => {

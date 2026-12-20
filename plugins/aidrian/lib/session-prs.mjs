@@ -204,7 +204,7 @@ const enters = (folder) => {
 // ended by `&&`, or by `;` or a newline when it cannot fail (enters). If no command changes the shell's directory,
 // the payload's `cwd` also resolves per-command relative directory overrides such as `env -C`; else null.
 export function knownFolders(command, cwd, fromCwd) {
-  const named = walkCommands(command, null, { enters });
+  const named = walkCommands(command, null, { enters, physicalOverrides: true });
   const moved = changesDirectory([...new Set([command, ...fromCwd.map((entry) => entry.line)])].flatMap(commandLines));
   const based = moved ? [] : walkCommands(command, cwd, { physicalOverrides: true });
   return named.map((entry, at) => {

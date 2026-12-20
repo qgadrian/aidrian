@@ -458,6 +458,10 @@ test('the folder of a call comes from an absolute cd, git -C, or env -C, and the
   symlinkSync(nested, path.join(OWN, 'relative-override-link'));
   assert.deepEqual(await rows('env -C relative-override-link/.. gh pr create --draft', { stdout }),
     [created('acme/other', 12, OTHER)]);
+  assert.deepEqual(await rows(`cd ${OWN} && env -C relative-override-link/.. gh pr create --draft`, { stdout }),
+    [created('acme/other', 12, OTHER)]);
+  assert.deepEqual(await rows(`env -C ${OWN}/relative-override-link/.. gh pr create --draft`, { stdout }),
+    [created('acme/other', 12, OTHER)]);
   assert.deepEqual(await rows(`env -C ${relative} gh pr create --draft && cd ${OTHER}`, { stdout }), []);
   assert.deepEqual(await rows("bash -c 'cd sub && gh pr view 3'"), [], 'a relative cd in a shell the line runs');
   assert.deepEqual(await rows('echo "$(pwd)" && gh pr view 3'), [touched('acme/widgets', { number: 3 })]);
@@ -545,8 +549,12 @@ test('a row`s cwd is absolute within 1,024 bytes', () => {
 
 test('one call has git read at most MAX_FOLDERS folders and writes at most MAX_ROWS rows', () => {
   const { read, calls } = fakeGit(ORIGIN, 'feat', [], pushedCommon(['origin/feat']));
-  const many = Array.from({ length: 20 }, (_, at) => `git -C /w/${at} push origin feat`).join(' && ');
-  const recorded = unit(many, '/w', read);
+  const many = Array.from({ length: 20 }, (_, at) => {
+    const directory = path.join(ROOT, `push-budget-${at}`);
+    mkdirSync(directory);
+    return `git -C "${directory}" push origin feat`;
+  }).join(' && ');
+  const recorded = unit(many, ROOT, read);
   assert.ok(new Set(calls).size <= MAX_FOLDERS, `${new Set(calls).size} folders`);
   assert.equal(recorded.length, MAX_FOLDERS);
   const common = pushedCommon(Array.from({ length: 40 }, (_, at) => `origin/b${at}`));

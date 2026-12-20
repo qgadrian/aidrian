@@ -148,6 +148,17 @@ test('preserves static headers and only disables OAuth for explicit header authe
   assert.equal(opencode.token.headers['X-Version'], 'stable');
   assert.equal(opencode.token.oauth, false);
   assert.equal(Object.hasOwn(opencode.protocol, 'oauth'), false);
+  assert.match((await run('preview')).stdout, /token: equivalent definitions; OpenCode uses header authentication/);
+
+  put('.aidrian/mcp.json', { servers: { token: {
+    ...protocol,
+    headers: { AUTHORIZATION: 'Bearer literal-secret' },
+  } } });
+  const rejected = await run('sync', '--claude', '--opencode');
+  assert.equal(rejected.status, 1);
+  assert.match(rejected.stderr, /credential headers must use/);
+  assert.doesNotMatch(rejected.stderr, /literal-secret/);
+  assert.deepEqual(JSON.parse(get('.mcp.json')).mcpServers, claude);
 });
 
 test('preview distinguishes valid host-specific environment syntax from literal lookalikes', async (t) => {

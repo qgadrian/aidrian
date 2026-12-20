@@ -7,7 +7,19 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { closed, confirmRoot, correlate, groupEnded, guardReady, profile, requestRoot, verify } from '../scripts/opencode-confined-run.mjs';
+import { checkCopiedNode, closed, confirmRoot, correlate, groupEnded, guardReady, profile, requestRoot, verify } from '../scripts/opencode-confined-run.mjs';
+
+test('copied Node must run JavaScript under the fixture launcher before guard checks', async () => {
+  const node = '/fixture/node';
+  await checkCopiedNode(async (...args) => {
+    assert.deepEqual(args, [node, '-p', 'process.version']);
+    return { stdout: `${process.version}\n` };
+  }, node);
+  const cause = new Error('Fixture exited with SIGABRT');
+  await assert.rejects(checkCopiedNode(async () => { throw cause; }, node),
+    { cause, message: /self-contained Node 22\+ binary from nodejs.org/u });
+  await assert.rejects(checkCopiedNode(async () => ({ stdout: '' }), node), /sandbox validation/u);
+});
 
 test('shell dispatch requires matching write replies, bridge trace and file effects', t => {
   const task = mkdtempSync(join(tmpdir(), 'terms-'));
@@ -86,6 +98,30 @@ test('the first shell must match one host session and the physical launch direct
   }
   for (const record of ['', '\n/task\n', 'ses_other\n/task\n', 'ses_fixture\n', 'ses_fixture\n/other\n']) {
     assert.throws(() => check([start, call], record));
+  }
+});
+
+test('guarded correlation requires the ordered refusal and control before the shell', () => {
+  const sessionID = 'ses_fixture';
+  const start = { type: 'step_start', sessionID, part: { sessionID } };
+  const call = (id, status, tool = 'write') => ({ type: 'tool_use', sessionID,
+    part: { sessionID, id, tool, state: { status, output: '/task\n' } } });
+  const refusal = call('call_0', 'error');
+  const control = call('call_1', 'completed');
+  const shell = call('call_fixture', 'completed', 'shell');
+  const check = (...calls) => correlate([start, ...calls].map(event => JSON.stringify(event)).join('\n'),
+    `${sessionID}\n/task\n`, '/task', true);
+  assert.equal(check(refusal, control, shell), sessionID);
+  for (const calls of [[shell], [control, shell], [refusal, shell], [control, refusal, shell],
+    [refusal, shell, control], [refusal, control], [refusal, control, control, shell]]) {
+    assert.throws(() => check(...calls));
+  }
+  for (const [i, event] of [refusal, control].entries()) {
+    for (const change of [{ id: 'call_other' }, { state: { status: i ? 'error' : 'completed' } },
+      { tool: 'edit' }, { sessionID: 'ses_other' }]) {
+      const changed = { ...event, part: { ...event.part, ...change } };
+      assert.throws(() => check(...[refusal, control, shell].with(i, changed)));
+    }
   }
 });
 

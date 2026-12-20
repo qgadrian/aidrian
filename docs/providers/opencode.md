@@ -371,7 +371,11 @@ Checked on OpenCode 2.4.0 on 2026-11-23, in an isolated home:
 ### Standalone write isolation experiment
 
 On Apple silicon macOS with Command Line Tools Git and `/opt/homebrew/bin/opencode` 2.6.6, run
-`node scripts/opencode-confined-run.mjs` explicitly. The experiment refuses the test suite's
+`node scripts/opencode-confined-run.mjs` explicitly with a self-contained Node 22 or later.
+Before launching the guarded session, the trial runs the copied Node binary under the same
+sandbox and checks its version. Builds linked to external libraries such as Homebrew dependencies
+may fail here. Run the script with the official macOS binary from nodejs.org in that case.
+The experiment refuses the test suite's
 temporary state because that state is automatically removed at process exit.
 The fixture starts Git and OpenCode under `sandbox-exec`, with a disposable home, a fresh Git worktree
 and a scripted loopback provider. The shell and its `/bin/sh` child each wrote a task file. Each got

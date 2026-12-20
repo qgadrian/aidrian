@@ -152,6 +152,16 @@ export function finishFixture(root, removable) {
   else console.error(`Launch failed or shutdown unconfirmed. Retained fixture: ${root}`);
 }
 
+export async function checkCopiedNode(launch, node) {
+  try {
+    const { stdout } = await launch(node, '-p', 'process.version');
+    assert.equal(stdout.trim(), process.version);
+  } catch (cause) {
+    throw new Error('Copied Node failed sandbox validation. External runtime libraries may be unavailable. ' +
+      'Run scripts/opencode-confined-run.mjs with a self-contained Node 22+ binary from nodejs.org.', { cause });
+  }
+}
+
 async function run(mode) {
   assert.ok(!process.env.AIDRIAN_TEST_STATE, 'Run without test-state so retained fixtures survive exit');
   assert.equal(process.platform, 'darwin');
@@ -250,6 +260,7 @@ async function run(mode) {
       assert.ok(stdout.length <= 262144, 'Fixture output too large');
       return { stdout };
     };
+    if (env.AIDRIAN_NODE) await checkCopiedNode(launch, env.AIDRIAN_NODE);
     assert.equal((await launch(bin, '--version')).stdout.trim(), 'opencode v2.6.6');
     await launch('/Library/Developer/CommandLineTools/usr/bin/git', 'init', '-q', '--template=');
     const { stdout } = await launch(bin, 'run', '--standalone', '--format', 'json', '-m', 'localprobe/probe', 'Run the fixture');

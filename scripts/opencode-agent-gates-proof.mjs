@@ -80,7 +80,39 @@ function verify(dir, events, read) {
   console.log('OpenCode agent gates: root write permitted, child write refused.');
 }
 
-if (process.argv[1] === import.meta.filename) run({ configure, calls, verify }).catch(() => {
+// The local gpt-5 model name selects OpenCode's patch tool instead of edit and write.
+function patchProbe() {
+  const replies = [];
+  const update = '*** Update File: existing.md\n@@\n-before\n+';
+  return {
+    rootModel: 'gpt-5', models: { 'gpt-5': { name: 'gpt-5', tool_call: true } },
+    configure(dir, write) {
+      configure(dir, write);
+      write('.aidrian/config.json', { version: 1, agents: { main: { deny: ['Write'] } } });
+      writeFileSync(path.join(dir, 'existing.md'), 'before\n');
+    },
+    calls(child, tools) {
+      assert.equal(child, false);
+      if (tools.length === 2) replies.push(...tools.map(tool => tool.content));
+      return ['blocked\n*** Add File: refused.md\n+blocked', 'allowed'].map(change =>
+        ['patch', { patchText: `*** Begin Patch\n${update}${change}\n*** End Patch` }]);
+    },
+    verify(dir, events, read) {
+      assert.deepEqual(events.map(event => event.tool), ['patch', 'patch']);
+      assert.deepEqual(read('trace').trim().split('\n').map(JSON.parse).map(({ step, script, status }) => [step, script, status]), [
+        ['setup', undefined, 2], ['run', guard.script, 2], ['refuse', undefined, 'hook'], ['run', guard.script, 0],
+      ]);
+      assert.equal(replies.length, 2);
+      assert.match(JSON.parse(replies[0]).error.message, /agents\.main\.deny has "Write".*adds a file/su);
+      assert.match(replies[1], /Success.*existing\.md/su);
+      assert.equal(read('existing.md'), 'allowed\n');
+      assert.equal(lstatSync(path.join(dir, 'refused.md'), { throwIfNoEntry: false }), undefined);
+      console.log('OpenCode agent gates: mixed patch refused, update alone permitted.');
+    },
+  };
+}
+
+if (process.argv[1] === import.meta.filename) run(process.argv.includes('--patch') ? patchProbe() : { configure, calls, verify }).catch(() => {
   console.error('OpenCode agent gate proof failed.');
   process.exitCode = 1;
 });

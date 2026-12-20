@@ -38,7 +38,7 @@ function reply(body, res, probe) {
 
 function configure(dir, port, probe) {
   const write = (name, value) => writeFileSync(path.join(dir, name), JSON.stringify(value));
-  write('opencode.json', { plugins: [dir], model: 'localprobe/probe', provider: { localprobe: {
+  write('opencode.json', { plugins: [dir], model: `localprobe/${probe?.rootModel ?? 'probe'}`, provider: { localprobe: {
     npm: '@ai-sdk/openai-compatible', options: { baseURL: `http://127.0.0.1:${port}/v1`, apiKey: 'dummy' },
     models: { probe: { name: 'probe', tool_call: true }, ...probe?.models },
   } } });
@@ -100,7 +100,7 @@ export async function run(probe) {
       HTTP_PROXY: 'http://127.0.0.1:1', HTTPS_PROXY: 'http://127.0.0.1:1', NO_PROXY: '127.0.0.1,localhost',
       AIDRIAN_OPENCODE_TRACE: path.join(dir, 'trace'), XDG_STATE_HOME: path.join(dir, 'state'),
       XDG_DATA_HOME: path.join(dir, 'data'), XDG_CACHE_HOME: path.join(dir, 'cache'), XDG_CONFIG_HOME: path.join(dir, 'config') };
-    await promisify(execFile)('opencode', ['run', '--standalone', '-m', 'localprobe/probe', rootPrompt],
+    await promisify(execFile)('opencode', ['run', '--standalone', '-m', `localprobe/${probe?.rootModel ?? 'probe'}`, rootPrompt],
       { cwd: dir, env, timeout: 45000 });
     const read = (name) => readFileSync(path.join(dir, name), 'utf8');
     const events = read('events').trim().split('\n').map(JSON.parse);

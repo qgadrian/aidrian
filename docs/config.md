@@ -2076,6 +2076,8 @@ An entry has `deny`, `allow`, or both, each a list of tool patterns:
   of a subagent, a main session no Human attends, or a project run's driver, are refused too, as the guards read no more
   ([hooks](hooks.md#agent-gates)).
 - `deny` wins: a call that matches a `deny` pattern is blocked, whatever `allow` says.
+  A `Write` denial blocks the entire patch if any operation adds a file. An `allow` entry for `Write`
+  alone does not grant permission to run an `Edit` patch.
 - An `allow` or `deny` that is not a list, or a `deny` with an invalid pattern, leaves the gates unknown: a subagent may then
   only read files until the file is fixed.
 - With `allow` set, a call that matches none of its patterns is blocked; `"allow": []` blocks every tool.

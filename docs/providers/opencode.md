@@ -1093,7 +1093,10 @@ run before plugins loaded. After startup, its shell event still lacked a session
     subagent's, so the command reads the child as its own session ([Session ids](#session-ids)).
   - `read` of a path that does not exist opens the one file of that folder whose name differs only in Unicode
     normalization, no-break spaces, or curly single quotes, so a gate reads the path as written, not the file opened.
-  - `patch`, which can add a whole file, reads as `Edit`, so a gate that denies `Write` alone does not hold it.
+  - `patch` reads as `Edit`. The shared agent gate also checks a `Write` denial when a patch adds a file.
+    On OpenCode 2.6.4, `node scripts/opencode-agent-gates-proof.mjs --patch` verified that a disposable
+    bridge refused a combined update and addition, then allowed the update alone. The installed bridge
+    still runs no agent gate.
   - In a machine's local settings file of mixed line endings, a `replaceAll` is replayed as written, while `edit` matches
     past the line endings.
   - `node scripts/opencode-agent-input-proof.mjs` checked native `subagent` delivery on OpenCode 2.6.4 in two

@@ -449,7 +449,7 @@ test('the pane`s notice for each result that holds no snapshot', () => {
 
 test('no file of the Claude mod`s lib imports a Node built-in or uses process', () => {
   const files = readdirSync(MOD_LIB).filter((name) => name.endsWith('.mjs'));
-  assert.deepEqual(files.sort(), ['format.mjs', 'pane-data.mjs', 'servers.mjs', 'snapshot-client.mjs']);
+  assert.deepEqual(files.sort(), ['cache-clock.mjs', 'format.mjs', 'pane-data.mjs', 'servers.mjs', 'snapshot-client.mjs']);
   for (const name of files) {
     const text = readFileSync(path.join(MOD_LIB, name), 'utf8');
     const code = text.split('\n').filter((line) => !/^\s*\/\//u.test(line)).join('\n');

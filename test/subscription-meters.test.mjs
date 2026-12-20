@@ -36,7 +36,7 @@ test('disabled sources do no work and unavailable providers leave Go visible', a
     calls++;
     return { rolling: { percent: 23, resetsAt: Date.now() + 60000 } };
   };
-  assert.deepEqual(await subscriptions({ goLimits: true }, go, signal, ['deepseek']), []);
+  assert.deepEqual(await subscriptions({ goLimits: false }, go, signal, ['deepseek']), []);
   assert.equal(calls, 0);
   const groups = await subscriptions({ codexBinary: 'relative', goLimits: true }, go, signal, ['openai', 'opencode-go']);
   assert.equal(groups.length, 1);
@@ -55,7 +55,7 @@ test('active session providers accumulate measured tokens and cost; pins add no 
   assert.equal(usageLabel(pinned[2]), 'No session usage');
   assert.equal(usageLabel(pinned[2], false), '');
   assert.equal(usageLabel(rows[0], false), '40 tokens · $0.0060');
-  assert.deepEqual(providerUsage([], { codexBinary: '/bin/example', alwaysShowProviders: true }).map(row => row.id), ['openai']);
+  assert.deepEqual(providerUsage([], { codexBinary: '/bin/example', alwaysShowProviders: true }).map(row => row.id), ['openai', 'opencode-go']);
 });
 
 test('local exchange returns only recent windows and strips unrelated data in both directions', async t => {

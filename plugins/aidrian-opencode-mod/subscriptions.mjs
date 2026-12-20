@@ -1,9 +1,15 @@
 import { spawn } from 'node:child_process';
+import { constants } from 'node:fs';
+import { access } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { isAbsolute } from 'node:path';
+import { delimiter, isAbsolute, join } from 'node:path';
 import { publish, recent, windows } from '../aidrian/lib/subscription-cache.mjs';
 
 export const usageThresholds = [40, 60, 85];
+
+export function codexEnabled(options) {
+  return options.codexLimits === true || (options.codexLimits !== false && Boolean(options.codexBinary));
+}
 
 export function sessionUsage(sessions, id, options, family) {
   const root = sessions.root(id);
@@ -40,10 +46,11 @@ export function providerUsage(messages, options, boundary) {
   }
   const always = options.alwaysShowProviders;
   const pins = new Set(Array.isArray(always) ? always : []);
+  if (options.codexLimits === true) pins.add('openai');
   if (always === true) {
-    if (options.codexBinary) pins.add('openai');
+    if (codexEnabled(options)) pins.add('openai');
     if (options.shareLimits === true) pins.add('anthropic');
-    if (options.goLimits === true) pins.add('opencode-go');
+    if (options.goLimits !== false) pins.add('opencode-go');
   }
   for (const id of pins) {
     if (typeof id === 'string' && id && !usage.has(id)) usage.set(id, { id, tokens: 0, cost: 0 });
@@ -112,10 +119,24 @@ export function readCodex(binary, signal) {
   });
 }
 
+export async function findCodex(path = process.env.PATH ?? '') {
+  for (const dir of path.split(delimiter).filter(isAbsolute)) {
+    const binary = join(dir, 'codex');
+    try {
+      await access(binary, constants.X_OK);
+      return binary;
+    } catch {
+      // Continue through PATH in the shell's search order.
+    }
+  }
+}
+
 export async function subscriptions(options, go, signal, ids) {
   const jobs = [];
-  if (ids.includes('openai') && options.codexBinary) jobs.push(async () => {
-    const limits = await readCodex(options.codexBinary, signal);
+  if (ids.includes('openai') && codexEnabled(options)) jobs.push(async () => {
+    const binary = options.codexBinary ?? await findCodex();
+    if (!binary) return { id: 'openai', name: 'OpenAI · Codex', limits: [] };
+    const limits = await readCodex(binary, signal);
     const at = Date.now();
     if (options.shareLimits === true && !signal.aborted) await publish('openai', limits, at).catch(() => {});
     return { id: 'openai', name: 'OpenAI · Codex', limits: limits.map(item => ({ ...item, at })) };
@@ -123,7 +144,7 @@ export async function subscriptions(options, go, signal, ids) {
   if (ids.includes('anthropic') && options.shareLimits === true) jobs.push(async () => ({
     id: 'anthropic', name: 'Anthropic · Claude', limits: await recent('anthropic', Date.now()),
   }));
-  if (ids.includes('opencode-go') && options.goLimits === true) jobs.push(async () => {
+  if (options.goLimits !== false) jobs.push(async () => {
     const info = await go();
     const at = Date.now();
     const limits = windows([{ ...info?.rolling, kind: 'five_hour' }, { ...info?.weekly, kind: 'seven_day' }], at);

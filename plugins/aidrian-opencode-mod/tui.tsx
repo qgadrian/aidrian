@@ -3,9 +3,10 @@ import { RGBA } from "@opentui/core"
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js"
 import { localTarget, readSnapshot } from "./snapshot.mjs"
 import { snapshotLines } from "./rows.mjs"
-import { contextUsage, meter, tokenLabel } from "./meter.mjs"
-import { countdown, sessionUsage, subscriptions, usageLabel, usageThresholds, windowLabel } from "./subscriptions.mjs"
+import { agentModel, contextUsage, meter, promptCache, tokenLabel } from "./meter.mjs"
+import { codexEnabled, countdown, sessionUsage, subscriptions, usageLabel, usageThresholds, windowLabel } from "./subscriptions.mjs"
 import { settings } from "./settings.mjs"
+import { cacheTone, cacheWords } from "../aidrian-claude-mod/lib/cache-clock.mjs"
 
 const panelName = "aidrian.cockpit"
 
@@ -17,6 +18,13 @@ export default Plugin.define({
     const prefs = createMemo(menu.current)
     const [visible, setVisible] = createSignal(true)
     const [revision, refresh] = createSignal(0)
+    const [account, updateAccount] = context.storage.store("account-limits", { initial: { codex: null as boolean | null } })
+    const [now, setNow] = createSignal(Date.now())
+    const clock = setInterval(() => setNow(Date.now()), 5000)
+    const providerOptions = () => ({
+      ...context.options.providerUsage,
+      codexLimits: account.codex ?? context.options.providerUsage?.codexLimits,
+    })
     function accent(value: RGBA) {
       // Bright feedback colours can disappear against a light sidebar.
       if (context.themeMode !== "light") return value
@@ -26,6 +34,21 @@ export default Plugin.define({
         value.g * 0.55 + ink.g * 0.45,
         value.b * 0.55 + ink.b * 0.45,
       )
+    }
+    function CacheClock(props: { id: string }) {
+      const cache = createMemo(() => promptCache(
+        sessions.message.list(props.id), sessions.get(props.id), context.options.cacheTtlSeconds, now(),
+      ))
+      const color = () => {
+        const value = cache()
+        const theme = context.theme.text
+        if (!value) return theme.muted
+        const tone = cacheTone(value.left, value.ttl)
+        if (tone === "cold") return accent(theme.feedback.info.base)
+        if (tone === "warm") return accent(context.theme.syntax.keyword)
+        return accent(theme.feedback[tone].base)
+      }
+      return <text fg={color()}>{cache() ? `Cache · est. ${cacheWords(cache()!.left, "", " left")}` : "Cache · TTL unknown"}</text>
     }
     function Gauge(props: { percent: number, thresholds?: number[] }) {
       const bar = createMemo(() => meter(props.percent, props.thresholds))
@@ -57,9 +80,10 @@ export default Plugin.define({
             <Show when={usage()}>{value => <>
               <text fg={context.theme.text.base}>{tokenLabel(value())}</text>
               <Show when={value().percent !== undefined}><Gauge percent={value().percent!} /></Show>
-              <Show when={value().cached !== undefined}>
-                <text fg={context.theme.text.muted}>{value().cold ? "Cold start · 0% cached" : `${value().cached}% cached`}</text>
-              </Show>
+            <Show when={value().cached !== undefined}>
+              <text fg={context.theme.text.muted}>{value().cold ? "Cold start · 0% cached" : `${value().cached}% cached`}</text>
+            </Show>
+            <CacheClock id={props.id} />
             </>}</Show>
             <Show when={cost() > 0}><text fg={context.theme.text.muted}>{`$${cost().toFixed(2)} spent`}</text></Show>
             <Show when={children() > 0}><text fg={context.theme.text.muted}>{`$${children().toFixed(2)} subagents`}</text></Show>
@@ -68,8 +92,7 @@ export default Plugin.define({
       )
     }
     function Subscriptions(props: { id: string }) {
-      const options = context.options.providerUsage ?? {}
-      const usage = createMemo(() => sessionUsage(sessions, props.id, options, prefs().family))
+      const usage = createMemo(() => sessionUsage(sessions, props.id, providerOptions(), prefs().family))
       const requested = new Set<string>()
       createEffect(() => {
         if (!prefs().family) return
@@ -84,13 +107,15 @@ export default Plugin.define({
         equals: (a, b) => a?.length === b.length && b.every((id, i) => id === a[i]),
       })
       const [groups, setGroups] = createSignal<Awaited<ReturnType<typeof subscriptions>>>([])
-      const [now, setNow] = createSignal(Date.now())
+      const [loaded, setLoaded] = createSignal(false)
       createEffect(() => {
         revision()
         const location = sessions.get(props.id)?.location
         const ids = providers()
+        const options = providerOptions()
         setGroups([])
-        if (location?.directory !== process.cwd() || !ids.length) return
+        setLoaded(false)
+        if (location?.directory !== process.cwd()) return
         const controller = new AbortController()
         let timer: ReturnType<typeof setTimeout>
         async function refreshLimits() {
@@ -98,25 +123,32 @@ export default Plugin.define({
           const go = async () => (await context.client.experimental.usage.limits({ location }, { signal })).data?.go
           const next = await subscriptions(options, go, signal, ids)
           if (controller.signal.aborted) return
-          setNow(Date.now())
           setGroups(next)
+          setLoaded(true)
           timer = setTimeout(refreshLimits, 120000)
         }
         void refreshLimits()
-        const clock = setInterval(() => setNow(Date.now()), 15000)
         onCleanup(() => {
           controller.abort()
           clearTimeout(timer)
-          clearInterval(clock)
         })
       })
-      const visibleGroups = createMemo(() => usage().map(row => {
+      const visibleGroups = createMemo(() => [
+        ...usage().map(row => ({ ...row, discovered: false })),
+        ...groups().filter(g => !usage().some(row => row.id === g.id))
+          .map(g => ({ id: g.id, tokens: 0, cost: 0, discovered: true })),
+      ].map(row => {
         const group = groups().find(g => g.id === row.id)
         const limits = group?.limits.filter(item => item.resetsAt > now() && now() - item.at < 600000) ?? []
         const provider = context.data.location.provider.list(sessions.get(props.id)?.location)?.find(p => p.id === row.id)
         const name = limits.length ? group?.name : provider?.name
-        return { name: name ?? row.id, usage: usageLabel(row, prefs().showEmpty), limits }
-      }).filter(group => group.usage || group.limits.length))
+        const options = providerOptions()
+        const configured = row.id === "openai" && codexEnabled(options)
+          || row.id === "anthropic" && options.shareLimits
+          || row.id === "opencode-go" && options.goLimits !== false
+        const unavailable = loaded() && configured && !limits.length
+        return { name: name ?? row.id, usage: usageLabel(row, prefs().showEmpty && !row.discovered), limits, unavailable }
+      }).filter(group => group.usage || group.limits.length || group.unavailable))
       return (
         <Show when={visibleGroups().length}>
           <box flexDirection="column">
@@ -124,6 +156,7 @@ export default Plugin.define({
             <For each={visibleGroups()}>{group => <>
               <text fg={context.theme.text.base}>{group.name}</text>
               <Show when={group.usage}><text fg={context.theme.text.muted}>{group.usage}</text></Show>
+              <Show when={group.unavailable}><text fg={context.theme.text.muted}>No account limit reading</text></Show>
               <For each={group.limits}>{item => (
                 <box flexDirection="row" flexWrap="wrap">
                   <text fg={context.theme.text.base}>{`${windowLabel(item.kind)} `}</text>
@@ -135,6 +168,26 @@ export default Plugin.define({
           </box>
         </Show>
       )
+    }
+    function AgentRow(props: { id: string }) {
+      const session = () => sessions.get(props.id)
+      const messages = () => sessions.message.list(props.id)
+      const model = createMemo(() => agentModel(messages(), session()))
+      const percent = createMemo(() => contextUsage(
+        messages(), context.data.location.model.list(session()?.location), session()?.revert?.messageID,
+      )?.percent)
+      if (!messages().length) void sessions.message.sync(props.id).catch(() => {})
+      return <>
+        <text fg={accent(context.theme.text.feedback.info.base)}>{`◐ ${session()?.title || "Running agent"}`}</text>
+        <Show when={model()}>{ref => (
+          <text fg={context.theme.text.muted}>{`${ref().providerID}/${ref().id}`}</text>
+        )}</Show>
+        <text fg={context.theme.text.muted}>{[
+          percent() === undefined ? "Context unknown" : `${Math.round(percent()!)}% context`,
+          model()?.variant ? `Effort: ${model()!.variant}` : "Effort unknown",
+        ].join(" · ")}</text>
+        <CacheClock id={props.id} />
+      </>
     }
     function Cockpit(props: { id: string, detail?: boolean }) {
       const [data, setData] = createSignal<Awaited<ReturnType<typeof readSnapshot>>>()
@@ -148,12 +201,6 @@ export default Plugin.define({
       const root = createMemo(() => sessions.root(props.id))
       const directory = createMemo(() => sessions.get(root())?.location?.directory)
       const agents = () => prefs().agents ? sessions.family(root()).filter(id => id !== root() && sessions.status(id) === "running") : []
-      const agentLabel = (id: string) => {
-        const session = sessions.get(id)
-        const model = session?.model
-        const suffix = model ? ` · ${model.providerID}/${model.id}` : ""
-        return `◐ ${session?.title || "Running agent"}${suffix}`
-      }
       const lines = createMemo(() => snapshotLines(data(), props.detail, Boolean(notice())))
       createEffect(() => {
         revision()
@@ -190,7 +237,7 @@ export default Plugin.define({
       return (
         <box flexDirection="column">
           <text fg={context.theme.text.base}><b>Aidrian</b></text>
-          <For each={agents()}>{id => <text fg={accent(context.theme.text.feedback.info.base)}>{agentLabel(id)}</text>}</For>
+          <For each={agents()}>{id => <AgentRow id={id} />}</For>
           <For each={lines()}>{line => (
             <text fg={context.theme.text.base}><For each={line}>{part => (
               <span style={{ fg: color(part.tone) }}>{part.bold ? <b>{part.text}</b> : part.text}</span>
@@ -208,6 +255,7 @@ export default Plugin.define({
         <>
           <Show when={visible() && context.ui.panel.current()?.name !== panelName}>
             <Cockpit id={props.sessionID} />
+            <Show when={context.options.contextMeter !== true}><CacheClock id={props.sessionID} /></Show>
           </Show>
           <Show when={context.options.contextMeter === true}><ContextMeter id={props.sessionID} /></Show>
           <Show when={visible() && prefs().providers}>
@@ -231,6 +279,14 @@ export default Plugin.define({
           mode: "global",
           commands: [
             ...menu.commands,
+            {
+              id: "aidrian.codex-limits", palette: true,
+              title: codexEnabled(providerOptions())
+                ? "Aidrian: Hide Codex limits" : "Aidrian: Show Codex limits",
+              run: () => updateAccount(state => {
+                state.codex = !codexEnabled(providerOptions())
+              }),
+            },
             { id: panelName, palette: true, title: "Aidrian: Open cockpit", slash: { name: "cockpit" }, run: () => { context.ui.panel.open(panelName) } },
             { id: "aidrian.toggle", palette: true, title: "Aidrian: Toggle sidebar section", run: () => { setVisible(v => !v) } },
             { id: "aidrian.refresh", palette: true, title: "Aidrian: Refresh cockpit", run: () => { refresh(n => n + 1) } },
@@ -239,5 +295,6 @@ export default Plugin.define({
         return null
       },
     })
+    return () => clearInterval(clock)
   },
 })

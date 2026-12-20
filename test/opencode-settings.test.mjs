@@ -2,7 +2,7 @@ import '../scripts/test-state.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { configure, preferences, parseField, openSession } from '../plugins/aidrian-opencode-mod/settings.mjs';
-import { sessionUsage } from '../plugins/aidrian-opencode-mod/subscriptions.mjs';
+import { providerUsage, sessionUsage, subscriptions } from '../plugins/aidrian-opencode-mod/subscriptions.mjs';
 import { nativeName } from '../plugins/aidrian/opencode/orchestration.mjs';
 
 test('only navigate after confirming stored child assignments', async () => {
@@ -53,4 +53,20 @@ test('OpenCode default readback matches an omitted variant', () => {
   const ref = { providerID: 'local', id: 'probe' };
   assert.equal(nativeName(ref), nativeName({ ...ref, variant: 'default' }));
   assert.notEqual(nativeName(ref), nativeName({ ...ref, variant: 'low' }));
+});
+
+test('Go limits load before any usage and can be turned off', async () => {
+  const resetsAt = Date.now() + 3600000;
+  let requests = 0;
+  const go = async () => {
+    requests++;
+    return { weekly: { percent: 42, resetsAt } };
+  };
+  const { signal } = new AbortController();
+  const result = await subscriptions({}, go, signal, []);
+  assert.deepEqual(result.map(group => [group.id, ...group.limits.map(window => window.kind)]), [['opencode-go', 'seven_day']]);
+  assert.deepEqual(await subscriptions({ goLimits: false }, go, signal, []), []);
+  assert.equal(requests, 1);
+  assert.deepEqual(providerUsage([], { codexLimits: true }).map(row => row.id), ['openai']);
+  assert.deepEqual(providerUsage([], { codexBinary: '/bin/codex', codexLimits: false, goLimits: false, alwaysShowProviders: true }), []);
 });

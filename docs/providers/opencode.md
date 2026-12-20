@@ -422,11 +422,11 @@ last assistant message of `session.context`, which gives every message since the
 same 2 s cap, and the idle hook's `background` as it came, as `opencode.background`. Child idle runs no
 stop route by default. An unknown caller ([Session ids](#session-ids)) or missing root folder skips
 both stop routes. A stop route's block sends the session back with a
-`session.synthetic` message holding the hook's reason. The bridge keeps `stop_hook_active` for each session: false on
-a turn's first idle, set once the session admitted a send-back, and dropped at that session's next idle, which reads
-it, and on its `session.deleted` event, which the bridge listens for once it routes a start or `SessionEnd`, whether
-or not `context` registered, or registered the idle hook. A
-turn interrupted after a send-back leaves it for the next turn's first idle, which then sends nothing back.
+`session.synthetic` message holding the hook's reason. After delivery, the bridge sets `stop_hook_active`
+for that session. For a root or a child without a verified turn ID, the next idle consumes the flag.
+An interrupted correction can therefore suppress the next turn's first correction. For a verified
+child turn the flag survives repeated idle events and failed ancestry reads until a different turn
+is verified. Session deletion clears either kind of correction.
 
 `node scripts/opencode-stop-proof.mjs` isolates the Stop route in a temporary test bridge. On OpenCode
 2.6.4 the scripted model received the announcement warning in its second request. The next idle carried

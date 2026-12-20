@@ -12,6 +12,7 @@ test('only a verified architect on the same branch and base can receive the chan
   assert.deepEqual(route({ ...saved }, saved, 'second'), { sessionID: 'ses_ABC' });
   for (const field of Object.keys(saved)) {
     assert.deepEqual(route({ ...saved, [field]: 'ses_other' }, saved, 'second'), {});
+    assert.deepEqual(route(saved, { ...saved, [field]: 'ses_other' }, 'second'), {});
   }
 });
 

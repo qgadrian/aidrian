@@ -26,6 +26,7 @@ export function route(saved, verified, head, stop) {
   if (!saved || !/^ses_[a-zA-Z0-9]+$/u.test(verified?.agent_id) ||
       saved.agent_id !== verified.agent_id || saved.head_sha !== verified.head_sha ||
       saved.head_sha === head || saved.branch !== 'fixture' || saved.agent !== 'architect' ||
+      verified.branch !== saved.branch || verified.agent !== saved.agent ||
       saved.base_sha !== verified.base_sha) return {};
   return { sessionID: verified.agent_id };
 }

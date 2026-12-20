@@ -100,10 +100,10 @@ test('direct MCP proof requires native identity, a policy refusal at the model a
   const ambiguous = {
     events: [...proof.events, ...['linear_', 'linear__team'].map(namespace => ({
       ...proof.events[1], namespace, tool: `${namespace}_save_issue`,
-    }))],
-    trace: [...proof.trace, ...[2, 3].map(() => ({ step: 'refuse', status: 'unknown' }))],
+    })), { ...proof.events[1], tool: 'renamed_save_issue', workspace: 'rename' }],
+    trace: [...proof.trace, ...[2, 3, 4].map(() => ({ step: 'refuse', status: 'unknown' }))],
     received: proof.received,
-    results: [...proof.results, ...[2, 3].map(i => ({ tool_call_id: `call_${i}`, content: JSON.stringify({
+    results: [...proof.results, ...[2, 3, 4].map(i => ({ tool_call_id: `call_${i}`, content: JSON.stringify({
       error: { message: 'Blocked: aidrian cannot identify this OpenCode tool to check its permissions.' },
     }) }))],
   };

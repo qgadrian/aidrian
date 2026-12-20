@@ -1075,7 +1075,9 @@ run before plugins loaded. After startup, its shell event still lacked a session
   This verifies dispatch only. An allowed call through the outer wrapper remains unverified.
   `node scripts/opencode-direct-proof.mjs --ambiguous` checked two direct MCP namespaces on 2.6.4:
   `linear_` and `linear__team`. Both calls reached the model as unidentified-tool refusals. Only the
-  unambiguous `linear` control reached the inert server. Plugin renames still need live checks.
+  unambiguous `linear` control reached the inert server. An earlier plugin callback also renamed a call
+  to `renamed_save_issue` while its metadata still identified `linear`. The bridge refused that mismatch.
+  This does not cover changes made by later callbacks.
 - `node scripts/opencode-direct-proof.mjs` sets `codemode: false` on a disposable local MCP server.
   On OpenCode 2.6.4 the model called the tool directly. The shared tracker hook refused a wrong workspace
   and allowed the configured workspace. Only the allowed call reached the server. Run with `--child` to

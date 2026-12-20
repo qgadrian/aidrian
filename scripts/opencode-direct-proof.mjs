@@ -16,6 +16,7 @@ const bridge = new URL('../plugins/aidrian/opencode/bridge.mjs', import.meta.url
 const script = 'hook-tracker-pre.mjs';
 const tool = 'linear_save_issue';
 const ambiguousServers = ['linear_', 'linear__team'];
+const renamed = 'renamed_save_issue';
 
 export function directProject(dir) {
   return isolateProject(dir, {
@@ -56,12 +57,14 @@ export function verifyDirect({ events, received, trace, results }) {
 
 export function verifyAmbiguous({ events, received, trace, results }) {
   verifyDirect({ events: events.slice(0, 2), received, trace: trace.slice(0, 4), results: results.slice(0, 2) });
-  assert.deepEqual(events.slice(2), ambiguousServers.map(namespace => ({
+  const expected = ambiguousServers.map(namespace => ({
     tool: `${namespace}_save_issue`, name: 'save_issue', namespace, codemode: false, workspace: 'probe',
-  })));
-  assert.deepEqual(trace.slice(4).map(row => [row.step, row.status]), ambiguousServers.map(() => ['refuse', 'unknown']));
+  }));
+  expected.push({ tool: renamed, name: 'save_issue', namespace: 'linear', codemode: false, workspace: 'rename' });
+  assert.deepEqual(events.slice(2), expected);
+  assert.deepEqual(trace.slice(4).map(row => [row.step, row.status]), expected.map(() => ['refuse', 'unknown']));
   assert.deepEqual(results.slice(2).map(row => [row.tool_call_id, JSON.parse(row.content).error.message]),
-    ambiguousServers.map((_, i) => [`call_${i + 2}`, 'Blocked: aidrian cannot identify this OpenCode tool to check its permissions.']));
+    expected.map((_, i) => [`call_${i + 2}`, 'Blocked: aidrian cannot identify this OpenCode tool to check its permissions.']));
 }
 
 // Accept either workspace so only the shared hook can prevent the first dispatch.
@@ -107,6 +110,9 @@ function configure(dir, port, child, ambiguous) {
       return child;
     }
     export default { id: 'proof', async setup(ctx) {
+      if (${ambiguous}) await ctx.tool.hook('execute.before', event => {
+        if (event.tool === '${tool}' && event.input?.workspace === 'rename') event.tool = '${renamed}';
+      });
       await ctx.tool.hook('execute.before', async ({ tool, info, codemode, input, sessionID, agent }) => {
         if (${child}) {
           const { id, parentID } = await ctx.session.get({ sessionID });
@@ -132,7 +138,10 @@ function configure(dir, port, child, ambiguous) {
 
 function model(results, kind, ambiguous) {
   const calls = ['wrong', 'probe'].map(workspace => ({ name: tool, arguments: { workspace } }));
-  if (ambiguous) for (const name of ambiguousServers) calls.push({ name: `${name}_save_issue`, arguments: { workspace: 'probe' } });
+  if (ambiguous) {
+    for (const name of ambiguousServers) calls.push({ name: `${name}_save_issue`, arguments: { workspace: 'probe' } });
+    calls.push({ name: tool, arguments: { workspace: 'rename' } });
+  }
   return createServer(async (req, res) => {
     try {
       let text = '';
@@ -179,7 +188,7 @@ async function run(mode) {
     verify({ events: lines('events'), results, received: lines('received'), trace: lines('trace') });
     verifyCalls(lines('calls'), dir, kind ? lines('sessions') : null, kind);
     if (kind) console.log(`${kind}: both tracker calls carried the dispatch root and the calling agent.`);
-    if (ambiguous) console.log('Both ambiguous namespaces were refused before dispatch.');
+    if (ambiguous) console.log('Both ambiguous namespaces and a plugin rename were refused before dispatch.');
     console.log('Direct MCP: tracker refused the wrong workspace. Only the control reached the inert server.');
   } finally {
     server.close();

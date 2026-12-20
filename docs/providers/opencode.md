@@ -594,7 +594,7 @@ events that `plugins/aidrian/lib/hook-result.mjs` says cannot block (`canBlock`,
 `SessionEnd` on OpenCode's `session.deleted` event, which is no hook: the bridge reads it from the event stream
 ([Session end](#session-end)).
 `UserPromptSubmit` and `PreCompact` remain disabled. `GUARDS` contains only `hook-stop.mjs`.
-`SESSION_GUARDS` adds five `PreToolUse` scripts for [optional session guards](#optional-session-guards).
+`SESSION_GUARDS` adds five `PreToolUse` scripts and `SubagentStop` for [optional session guards](#optional-session-guards).
 Each entry requires the exact event, script and fixture name. The bridge filters
 the generated list by event and script before it registers callbacks, so a second guard sharing the same callback
 stays out. Both build and build check validate the pair of live fixtures. When one script has multiple matchers,
@@ -774,8 +774,9 @@ The production Stop route uses OpenCode's `experimental.idle` session hook. On a
 it sends `hook-stop.mjs` the root session's own folder, `stop_hook_active`, `last_assistant_message`, the text of the
 last assistant message of `session.context`, which gives every message since the latest compaction, read under the
 same 2 s cap, and the idle hook's `background` as it came, as `opencode.background`. Child idle runs no
-stop route by default. An unknown caller ([Session ids](#session-ids)) or missing root folder skips
-both stop routes. A stop route's block sends the session back with a
+stop route by default. With `sessionGuards: true`, child idle runs `SubagentStop` instead of root Stop.
+Unreadable ancestry skips both routes. A selected route needs both the session and root folders.
+A stop route's block sends the session back with a
 `session.synthetic` message holding the hook's reason. After delivery, the bridge sets `stop_hook_active`
 for that session. For a root or a child without a verified turn ID, the next idle consumes the flag.
 An interrupted correction can therefore suppress the next turn's first correction. For a verified
@@ -1160,7 +1161,7 @@ through the `events` seam. None means no OpenCode hook or session read gives the
 | `permission_tool_name` | `hook-agent-gates.mjs` | None: the adapter sets none, as no OpenCode tool is known to run under another tool's permission rules |
 | `sandbox_escape` | `hook-agent-gates.mjs`, through its sandbox escape guard (`lib/confine-guard.mjs`) | None: OpenCode's shell tool input asks for no sandbox escape, and the adapter maps none |
 | `tool_input.command` | `hook-bash.mjs`, `hook-bash-post.mjs`, `hook-agent-gates.mjs` and the guards it calls | The shell tool's input, which names it `command` too, so it needs no mapping. Its `workdir` is read by the bridge alone, as `cwd` |
-| A file edit's path and text | `hook-write.mjs`, `hook-markdown-wrap.mjs`, `hook-agent-gates.mjs`, each through `fileEditOf` alone | The adapter's `fileEdit`, from the `edit`, `write`, and `patch` tools' input; only `hook-markdown-wrap.mjs`, after the edit, is routed |
+| A file edit's path and text | `hook-write.mjs`, `hook-markdown-wrap.mjs`, `hook-agent-gates.mjs`, each through `fileEditOf` alone | The adapter's `fileEdit` reads `edit`, `write` and `patch` inputs. By default only `hook-markdown-wrap.mjs` runs after the edit. Session guards add `hook-agent-gates.mjs` and `hook-write.mjs` before the edit. |
 | A file read's path | `hook-agent-gates.mjs`, through `fileReadOf` alone | The adapter's `fileRead`: `path` of the `read`, `grep`, and `glob` tools' input, the call's folder when unset |
 | An MCP tool's input | `hook-mcp-github.mjs`, `hook-tracker-pre.mjs` | The event's `input`, as the server takes it, once a route runs before a tool call |
 | The input of `Agent`, `AskUserQuestion`, and `EnterWorktree` | `hook-agent-pre.mjs`, `hook-agent-post.mjs`, `hook-ask.mjs`, `hook-enter-worktree.mjs` | OpenCode has no `EnterWorktree`. The adapter maps a native `subagent` call's `agent` to `subagent_type`. After dispatch, a child `sessionID` in the input marks a resume. A returned ID alone does not. |
@@ -1230,11 +1231,11 @@ Set it as `AIDRIAN_NODE` is set: `opencode service set env AIDRIAN_OPENCODE_TRAC
 
 | `step` | When | `status` |
 | --- | --- | --- |
-| `setup` | Once, when OpenCode loads the plugin | How many OpenCode hooks it registered besides `create.before`: 5 with the production routes (`execute.after`, `experimental.idle`, `context`, `prompt` and `compaction`), or 2 (`context` and `compaction`) to give a notice when it read no route list or found no Node |
+| `setup` | Once, when OpenCode loads the plugin | Successful callback registrations excluding `create.before`. Default: 5 (`execute.after`, `experimental.idle`, `context`, `prompt` and `compaction`). Session guards: 6 (adds `execute.before`; both stop routes share idle). No Node or unreadable route list: 2 (`context` and `compaction` for notices). |
 | `off` | Once, at setup, when it found no Node, before `setup` | `node` |
 | `unregistered` | At setup, for each OpenCode hook that failed to register, and each route whose script is not on disk, before `setup` | The OpenCode hook, such as `execute.after`, with `script`, one line for each script it would have run (`create.before`, `context`, and `compaction` have no `script`), or `missing`, with the script not on disk at setup, whose route stays registered: each call checks again, as a `run` with `missing` until the script is restored |
 | `run` | Each time it ran a script, or found it gone | The exit code or signal, `timeout` when it killed the script at its time, a start error's code, such as `ENOENT`, or `missing`, a script not on disk when the call came, which it does not spawn, or gone when it exited 1, and it runs again on the first call after it is restored; each of the last two ends that call alone, and on a blocking route refuses a subagent's call |
-| `skip` | A call, or a session's start, stop, prompt, compaction, or end, it sent nothing for, and once at setup for a route list it could not read | `status` (after a call that did not complete), `command` (after a shell call whose `command` is no text), `session` (no session id, a session's end included), `cwd` (after a shell call whose `workdir` names no folder here, such as one on another machine, or whose session's folder is gone or could not be read while its `workdir` is neither absolute nor `~`, before a start, stop, prompt, or compaction route whose session's folder is not on disk, and at the end of a root whose last folder is not on disk), `unguarded` (a tool whose name the leaf does not read, such as an MCP tool with no `info`, with `count`, how many such calls this setup has met), `read` (a walk that did not finish ([Session ids](#session-ids)), before a start or a prompt or compaction route, and the end of a session the bridge cannot tell is a root ([Session end](#session-end))), `subagent` (a child session's idle, or one whose caller could not be read ([Session ids](#session-ids)), which runs no stop route, and a child session's end, which runs no `SessionEnd`), or `routes` (at setup: `routes.generated.json` is missing or no JSON list, so no tool hook is registered) |
+| `skip` | A call, or a session's start, stop, prompt, compaction, or end, it sent nothing for, and once at setup for a route list it could not read | `status` (after a call that did not complete), `command` (after a shell call whose `command` is no text), `session` (no session id, a session's end included), `cwd` (after a shell call whose `workdir` names no folder here, such as one on another machine, or whose session's folder is gone or could not be read while its `workdir` is neither absolute nor `~`, before a start, stop, prompt, or compaction route whose session's folder is not on disk, and at the end of a root whose last folder is not on disk), `unguarded` (a tool whose name the leaf does not read, such as an MCP tool with no `info`, with `count`, how many such calls this setup has met), `read` (a walk that did not finish ([Session ids](#session-ids)), before a start or a prompt or compaction route, and the end of a session the bridge cannot tell is a root ([Session end](#session-end))), `subagent` (child idle without `SubagentStop`, idle with unreadable ancestry even with guards on, or child end since only roots run `SessionEnd`), or `routes` (at setup: `routes.generated.json` is missing or no JSON list, so no tool hook is registered) |
 | `refuse` | A call the before-call hook refused | `unknown` (unidentified tool, before route selection), `move` (direct session move), `hook` (a script's exit 2), `rewrite` (conflicting rewrites or an unsupported `subagent` replacement), `spawn` (a subagent's call whose script did not start), or `codemode` (a subagent's call in code mode) |
 | `send-back` | A session a stop route sent back, once the session admitted the message | `stop` |
 
@@ -1601,7 +1602,7 @@ in the installed plugin.
 |---|---|---|
 | Startup and skills | Session start guidance and [available skills](../agents-and-skills.md) | A scripted model ran the health report, revised local plans, resumed a specialist review and checked acceptance criteria. Automatic continuation remains unavailable. |
 | Guards | [Optional session guards](#optional-session-guards), off by default | Independent shells, plugin startup and subsequent changes by other plugins prevent unattended enforcement. |
-| Agents | Dispatch records, [manual JSON export](#optional-agent-definitions) and [project model defaults](#project-model-defaults) | Automatic registration stays off because registering a missing role can also restore a disabled role. |
+| Agents | Dispatch records, [manual JSON export](#optional-agent-definitions), [managed global setup](#managed-global-setup) and [project model defaults](#project-model-defaults) | The bridge leaves automatic registration off because registering a missing role can also restore a disabled role. |
 | Coordination | [Optional coordinator and cockpit](#coordinated-sessions-and-personal-settings) with model and effort settings | Starting a coordinated session opens a fresh root after confirmation. It sends no prompt and resumes no work. |
 | Prompt, compaction and stop | Native summary context includes the shared checklist. Root Stop can request another turn at the token ceiling. | Blocking prompt and compaction routes remain disabled. |
 | Handoff | Write a brief and resume it manually with `session-continue` | No automatic continuation. Permission to write a brief does not authorize starting another session. |
@@ -1610,7 +1611,7 @@ in the installed plugin.
 
 **OpenCode constraints.** On 2.6.4 an [independent shell](#independent-shell-probe) could run
 before plugins loaded. After startup, its shell event still lacked a session ID. On 2.6.6 the
-active session context could omit earlier turns after compaction. These observations apply to the
+active session context could omit earlier turns after compaction, and agent discovery omitted disabled IDs. These observations apply to the
 tested interfaces and versions.
 
 **Harness safeguards.** The harness keeps automatic continuation, project launch and merging
@@ -1648,7 +1649,7 @@ one consistent host version throughout each run.
   With `--fix`, a scripted finding triggers `fix_required`. The parent commits a local correction
   and the fixture updates the simulated draft head. A second review reads the new diff and
   returns `received` on that commit. This mode exercises neither a developer push nor GitHub.
-- `aidrian pr auto-merge` refuses a detected OpenCode session because the bridge lacks merge guard delivery.
+- `aidrian pr auto-merge` refuses a detected OpenCode session even with session guards enabled.
   By default `gh pr merge` runs unchecked. The optional checks cannot guarantee coverage of every merge path.
 - The rules on OpenCode's files and commands (`.opencode`, `.agents`, `opencode.json`, `opencode.jsonc`, and
   `opencode`'s own subcommands) hold Claude Code and Codex sessions no Human attends, in the places
@@ -1824,7 +1825,8 @@ one consistent host version throughout each run.
   Each attempt must verify its writable paths, protected state and network policy before work starts.
   The supervisor must identify the session, confirm shutdown of the server and its descendants, and
   retain ownership when termination is uncertain. Session guards alone cannot supply those guarantees.
-- The plugin does not install its generated agents. A `subagent` call of OpenCode's own agents still writes
+- The bridge does not register generated agents automatically. [Managed global setup](#managed-global-setup)
+  installs selected roles only on explicit request with `--apply`. A `subagent` call of OpenCode's own agents still writes
   a dispatch row.
   Its agent type is the agent the call named, or `general-purpose` when its input names none.
   Its dispatcher is `main` in a root session and the calling child's role when available, otherwise `general-purpose`.
@@ -1954,7 +1956,7 @@ one consistent host version throughout each run.
   advertised a disabled agent. The installed plugin leaves registration off.
   `node scripts/opencode-agent-opt-in-proof.mjs` verified that project JSON disables apply to global
   JSON definitions. Partial overrides inherit omitted fields and restrictions. Global Markdown could
-  recreate a disabled agent, so the plugin does not install agents that way.
+  recreate a disabled agent. Check project disables before installing global Markdown roles.
 
   On 2.6.6 the Git installation probe compared the registration helper, metadata and every prompt byte
   with the source package and saw no aidrian agent advertised. All four installation scenarios passed.

@@ -1517,6 +1517,22 @@ test('the bridge runs on each OpenCode call the scripts hooks.json fires on the 
 // script hooks.json runs, and its yes rows are the scripts the bridge can run (DELIVERED), so a route or a hook added
 // without the page fails here. The optional registry must match the opt-in rows separately.
 const PAGE = readFileSync(path.join(REPO, 'docs/providers/opencode.md'), 'utf8');
+
+test('the OpenCode page reports setup counts from the bridge trace', async () => {
+  const row = PAGE.split('\n').find((line) => line.startsWith('| `setup` |'));
+  const degraded = 'No Node or unreadable route list';
+  for (const [index, [label, options]] of [
+    ['Default', {}],
+    ['Session guards', { guards: SESSION_GUARDS }],
+    [degraded, { node: null }],
+    [degraded, { routes: path.join(ROOT, 'absent-routes.json') }],
+  ].entries()) {
+    const trace = path.join(ROOT, `guide-setup-${index}.jsonl`);
+    await setup(fakeContext(), { node: process.execPath, env: { ...ENV, AIDRIAN_OPENCODE_TRACE: trace }, ...options });
+    const { status } = traceLines(trace).find((line) => line.step === 'setup');
+    assert.match(row, new RegExp(`${label}: ${status}\\b`, 'iu'));
+  }
+});
 const hooksJsonScripts = () => {
   const { hooks } = JSON.parse(readFileSync(path.join(PLUGIN, 'hooks/hooks.json'), 'utf8'));
   const commands = Object.values(hooks).flat().flatMap((entry) => entry.hooks.map((hook) => hook.command));

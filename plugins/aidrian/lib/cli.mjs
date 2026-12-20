@@ -25,6 +25,7 @@ const COMMANDS = {
   quorum: './quorum.mjs',
   decisions: './decisions-cli.mjs',
   plan: './plan-cli.mjs',
+  mcp: './mcp-cli.mjs',
   report: './report.mjs',
   project: './project-run-cli.mjs',
   'shell-init': './shell-init.mjs',

@@ -142,6 +142,54 @@ Where no shell runs it, use `node <plugin folder>/lib/cli.mjs`, and `node <plugi
 
 `aidrian lint skills <folder>` and `aidrian lint agents <folder>` check other folders.
 
+## Shared MCP servers
+
+Keep shared project MCP definitions in `.aidrian/mcp.json`. Run `aidrian mcp` anywhere in the Git checkout
+or worktree. The command writes only to that checkout.
+
+```json
+{
+  "servers": {
+    "metrics": {
+      "command": ["node", "tools/metrics.mjs"],
+      "env": { "METRICS_TOKEN": "{env:METRICS_TOKEN}" }
+    },
+    "docs": {
+      "url": "https://docs.example.com/mcp"
+    }
+  }
+}
+```
+
+Local servers use stdio and take a `command` array and optional `env` map. Remote servers use HTTP and
+take a `url` and optional `headers` map. A server with headers uses header authentication in OpenCode.
+Use `{env:NAME}` for secrets, including secrets embedded in arguments or URLs. Both clients expand references
+in their own environment; the sync command never resolves them. OAuth sign-ins and project approvals stay
+with each client.
+
+```sh
+aidrian mcp preview
+aidrian mcp sync --claude --opencode --dry-run
+aidrian mcp sync --claude --opencode
+aidrian mcp sync --claude --opencode --check
+```
+
+Select one or both clients. Preview inventories existing project definitions even without a manifest. It reports
+equivalent entries, same-name conflicts, and potential aliases without printing definitions. Decide which
+servers belong in the manifest; the command never merges or imports definitions automatically.
+
+Sync owns `.mcp.json` for Claude Code and `.opencode/opencode.jsonc` for OpenCode. For an existing
+`.mcp.json`, translate the shared entries into the manifest and run
+`aidrian mcp sync --claude --adopt-claude --dry-run` first. Drop `--dry-run` to adopt. Adoption requires
+equivalent definitions for every existing entry and refuses extra settings. Move Claude Code-only
+entries to local or user scope before adopting. OpenCode-only entries can stay in a separate project
+OpenCode config. Remove matching names from those files before generating the shared overlay; sync
+reports collisions and refuses to replace a hand-written `.opencode/opencode.jsonc`.
+
+Commit the manifest and the generated files together. Edit the manifest and regenerate when the
+shared list changes. `--check` exits nonzero on drift without writing. User, managed, and other
+directories' settings remain outside the command's scope.
+
 ## Local state
 
 The plugin writes plans, session handoff briefs, agents' machine handoffs, review state, quorum ledgers, persona audits, pull request body drafts, the lesson inbox,

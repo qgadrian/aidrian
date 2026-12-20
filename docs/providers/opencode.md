@@ -1504,7 +1504,14 @@ With `--pending`, the loopback provider records the destination request and with
 the response. The first process exits on receipt of that signal. The second must find
 only the exact user prompt in the destination history and make no further model request.
 The provider already received the prompt, so a missing assistant entry cannot justify
-resending it. Machine failure and interruption during tool execution remain untested.
+resending it.
+
+With `--tool`, a shell command appends one receipt in the disposable project. The
+first process exits while the shell's `execute.after` hook is waiting. The second
+process must find the receipt exactly once and classify the turn as `unknown`,
+without another provider request. This covers the gap after a write and before
+the hook returns. Machine failure and interruption while the command itself runs
+remain untested.
 
 The recovery reader follows the same bounded message pages as usage collection. For a
 recorded root it reports `prompt-only` for the exact expected prompt alone, or `succeeded`

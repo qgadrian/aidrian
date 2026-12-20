@@ -1,7 +1,7 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { verify, verifyRecovery, verifyStart } from '../scripts/opencode-embedded-continuation-proof.mjs';
+import { verify, verifyRecovery, verifyStart, verifyToolReceipt } from '../scripts/opencode-embedded-continuation-proof.mjs';
 
 const directory = '/fixture';
 const brief = 'Synthetic brief.\n\n';
@@ -32,6 +32,24 @@ const result = {
 };
 const request = content => ({ kind: 'primary', messages: [{ role: 'user', content }] });
 const requests = [request(original), request([{ type: 'text', text: fresh }])];
+
+test('a shell write interrupted before tool acknowledgement cannot count as completed', () => {
+  verifyToolReceipt(destination, destination, 'recorded');
+  for (const [owner, contents] of [[source, 'recorded'], [destination, ''], [destination, 'recordedrecorded']]) {
+    assert.throws(() => verifyToolReceipt(destination, owner, contents));
+  }
+  const { afterCompletion, fresh: completed, ...rest } = result;
+  const snapshot = { ...rest, idle: [source] };
+  verify(snapshot, requests, directory, brief, 'tool');
+  assert.throws(() => verify(result, requests, directory, brief, 'tool'));
+  assert.throws(() => verify(snapshot, [...requests, requests[1]], directory, brief, 'tool'));
+  const expected = completed.slice(0, 2);
+  const recovered = { roots: result.roots, destination, history: expected };
+  verifyRecovery(recovered, snapshot, expected);
+  for (const history of [[], completed.slice(0, 1), completed]) {
+    assert.throws(() => verifyRecovery({ ...recovered, history }, snapshot, expected));
+  }
+});
 
 test('exit before submission leaves an empty destination and only the source request', () => {
   const { afterCompletion, fresh: completed, ...rest } = result;

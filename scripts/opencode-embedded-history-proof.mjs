@@ -83,7 +83,7 @@ export async function runEmbedded(prepare, { primaryTokens } = {}) {
   const dir = mkdtempSync(path.join(base, 'aidrian-embedded-'));
   const requests = [];
   let withhold;
-  const server = model(requests, { cached: true, primaryTokens, withhold: (kind, rows) => withhold?.(kind, rows) });
+  const server = model(requests, { cached: true, primaryTokens, withhold: (...args) => withhold?.(...args) });
   try {
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
@@ -95,6 +95,7 @@ export async function runEmbedded(prepare, { primaryTokens } = {}) {
     writeFileSync(path.join(cwd, 'probe.mjs'), program);
     const baseURL = `http://127.0.0.1:${server.address().port}/v1`;
     writeFileSync(path.join(cwd, 'opencode.json'), JSON.stringify({
+      permissions: trial.permissions,
       model: 'localprobe/probe', small_model: 'localprobe/probe', provider: { localprobe: {
         npm: '@ai-sdk/openai-compatible', options: { baseURL, apiKey: 'dummy' },
         models: { probe: { name: 'probe', tool_call: true } },

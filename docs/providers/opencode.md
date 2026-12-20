@@ -54,7 +54,8 @@ IDs already present as keys in global `opencode.json`, including disabled roles.
 export for custom config paths, JSONC, legacy agent directories or unmanaged Markdown agents
 whose names could override other IDs. Avoid concurrent edits; changes apply one file at a time.
 After an interruption, `--apply` also cleans up complete temporary definitions for selected
-roles once the writer has exited. Partial `.tmp` files stay outside OpenCode's Markdown discovery
+roles when the operating system confirms the writer's process ID is unused. If another process
+has reused that ID, cleanup waits for a later apply. Partial `.tmp` files stay outside OpenCode's Markdown discovery
 because setup cannot verify their contents.
 Check project overrides and effective permissions separately before dispatch.
 On OpenCode 2.6.6, `node scripts/opencode-agent-setup-proof.mjs` verified the

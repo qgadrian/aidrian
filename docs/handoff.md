@@ -248,6 +248,9 @@ whatever the config says, and `background` only when the config says `"backgroun
    continuation store, `claim-<session>.json`, a file made only when none is there, and a run that finds another's
    live claim starts nothing. A run's claim lapses after 10 minutes. Replacing an expired claim takes separate
    removal and creation steps, so simultaneous retries can both acquire it. The gate also checks the start record.
+   If the record cannot be read or validated, the shared gate refuses a new background
+   or project start. The handoff gate leaves the clear route unarmed. Check the host's
+   session list for earlier work before resuming the brief.
    Once the hold files its pending mark, it keeps the
    claim for 24 hours before the host starts anything, so a gate killed mid-start still holds the session; the gate
    drops it again once it knows no session runs unheld. After a start whose outcome is unknown, or a started session

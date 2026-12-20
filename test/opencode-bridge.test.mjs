@@ -2390,7 +2390,7 @@ test('only the original dispatch supplies markers to its verified child after re
   assert.equal(await idle(), undefined);
 });
 
-test('only child shell records with the injected guard carry the user message ID', async () => {
+test('only child shell records with the child stop guard carry the user message ID', async () => {
   const guard = { event: 'SubagentStop', script: 'hook-subagent-stop.mjs', fixture: 'subagent-stop' };
   const event = shellEvent({ sessionID: 'ses_child', messageID: 'msg_reply' });
   const messages = { ses_child: [{ type: 'user', id: 'msg_start' }, { type: 'assistant', id: event.messageID,
@@ -2402,16 +2402,36 @@ test('only child shell records with the injected guard carry the user message ID
     await setup(context, { guards, spawn: spawn.spawn, env: ENV, node: process.execPath });
     await context.hooks['execute.after']({ ...event });
     const row = sent(spawn.calls.find(call => path.basename(call.args[0]) === 'hook-bash-post.mjs'));
-    assert.equal(row.evidence_turn_id, guards.includes(guard) ? 'msg_start' : undefined);
+    assert.equal(row.evidence_turn_id, guards === GUARDS ? undefined : 'msg_start');
     assert.equal(Object.hasOwn(row, 'turn_id'), false);
   }
 });
 
-test('only an injected SubagentStop guard routes a verified child idle, with correction state per child', async () => {
+test('a resumed child can receive a new correction after an interrupted send-back', async () => {
+  const guard = { event: 'SubagentStop', script: 'hook-subagent-stop.mjs', fixture: 'subagent-stop' };
+  const sessionID = 'ses_worker';
+  const sessions = { ses_worker: { parentID: 'ses_main', location: { directory: CHILD_DIR } } };
+  const history = [{ type: 'user', id: 'msg_start' }, { type: 'assistant', id: 'msg_reply' }];
+  const context = fakeContext({ sessions, messages: { ses_worker: history } });
+  const spawn = fakeSpawn((child, call) => answers(child, sent(call).hook_event_name === 'SubagentStop' &&
+    !sent(call).stop_hook_active ? { status: 2, stderr: 'correct' } : { status: 0 }));
+  await setup(context, { guards: [...GUARDS, guard], spawn: spawn.spawn, env: ENV, node: process.execPath });
+  const idle = () => context.hooks['experimental.idle']({ sessionID });
+  await idle();
+  history.push({ type: 'user', id: 'msg_resume' }, { type: 'assistant', id: 'msg_next' });
+  await idle();
+  await idle();
+  assert.deepEqual(spawn.calls.map(sent).filter(row => row.hook_event_name === 'SubagentStop')
+    .map(row => row.stop_hook_active), [false, false, true]);
+  assert.equal(context.synthetics.length, 2);
+});
+
+test('opt-in SubagentStop routes a verified child idle, with correction state per child', async () => {
   const claim = 'root-only.md';
   writeFileSync(path.join(SESSION_DIR, claim), '');
   const guard = { event: 'SubagentStop', script: 'hook-subagent-stop.mjs', fixture: 'subagent-stop' };
-  for (const guards of [GUARDS, SESSION_GUARDS]) assert.equal(admits(guard, guards), false);
+  assert.equal(admits(guard, GUARDS), false);
+  assert.equal(admits(guard, SESSION_GUARDS), true);
   const sessions = {
     ses_mid: { parentID: 'ses_main' },
     ses_leaf: { parentID: 'ses_mid', agent: 'worker', location: { directory: CHILD_DIR } },
@@ -2432,7 +2452,7 @@ test('only an injected SubagentStop guard routes a verified child idle, with cor
       answers(child, input.hook_event_name === 'SubagentStop' && input.agent_id === 'ses_leaf' && !input.stop_hook_active
         ? { status: 2, stderr: 'correct' } : { status: 0 });
     });
-    await setup(context, { guards: [...GUARDS, guard], spawn: spawn.spawn, env: ENV, node: process.execPath, client });
+    await setup(context, { guards: SESSION_GUARDS, spawn: spawn.spawn, env: ENV, node: process.execPath, client });
     const idle = (sessionID) => context.hooks['experimental.idle']({ sessionID, background });
     await idle('ses_leaf');
     assert.deepEqual(context.reads, ['ses_leaf', 'ses_mid', 'ses_main']);

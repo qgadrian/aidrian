@@ -24,6 +24,7 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 
 import { checkoutRoots, repositoryCheckouts } from './git.mjs';
+import { pluginAgentName } from './hosts/index.mjs';
 import { loadConfig } from './config.mjs';
 import { stateDir } from './project.mjs';
 import { ownIssue, ownsHandoff } from './project-run-guard.mjs';
@@ -107,7 +108,8 @@ export function unwrittenHandoffs(input, project, places = {}) {
 // reported, never skipped in silence. A dispatch file named for another agent is no mistake to report: it may be that
 // agent's handoff, for this one to read.
 export function briefHandoffs(input, project, places = {}) {
-  const agent = typeof input.agent_type === 'string' ? input.agent_type.split(':').pop() : '';
+  const role = typeof input.agent_type === 'string' ? input.agent_type.split(':').pop() : '';
+  const agent = reportRequest(input) ? pluginAgentName(role) : role;
   if (!agent.trim()) return { owed: [], refused: [], rejected: [] };
   const transcript = typeof input.agent_transcript_path === 'string' ? readText(input.agent_transcript_path) : null;
   const marked = transcript ? handoffMarkers(firstPrompt(transcript)) : reportRequest(input)?.markers;

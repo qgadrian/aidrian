@@ -283,6 +283,8 @@ test('report-only requests reject malformed arrays atomically and leave foreign 
   assert.match(invalid.stderr, /outside\.json/u);
   assert.ok(!invalid.stderr.includes(other));
   assert.equal((await stop([other])).status, 0);
+  assert.equal((await stop([own], { agent_type: 'aidrian-reviewer' })).status, 2);
+  assert.equal((await stop([other], { agent_type: 'aidrian-reviewer' })).status, 0);
   assert.equal((await stop([own], { agent_type: '' })).status, 0);
   for (const markers of [null, own, [own, null], [own, {}], [own, '\0'], [own, 'a\nb'], Array(21).fill(own), [own, 'a'.repeat(4097)]]) {
     assert.equal((await stop(markers)).status, 0);

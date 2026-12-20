@@ -295,7 +295,8 @@ function idleSteps(runner, hook) {
   return {
     async select(event) {
       const sessionID = event?.sessionID;
-      const active = typeof sessionID === 'string' && runner.stops.delete(sessionID);
+      const previous = runner.stops.get(sessionID);
+      runner.stops.delete(sessionID);
       const who = await sessionCall(runner, sessionID);
       await started(runner, sessionID, who);
       if (who.skip) return skipped(runner, idle, { skip: who.skip === 'read' ? 'subagent' : who.skip });
@@ -303,10 +304,13 @@ function idleSteps(runner, hook) {
       const routes = idle.filter((route) => route.event === name);
       if (!routes.length && who.agent !== null) return skipped(runner, idle, { skip: 'subagent' });
       if (who.rootDir === null || who.dir === null) return skipped(runner, routes, { skip: 'cwd' });
-      return { routes, who, active };
+      return { routes, who, previous };
     },
-    async call({ sessionID, background }, { who, active }) {
+    async call({ sessionID, background }, { who, previous }) {
       const messages = await idleContext(runner.context, sessionID);
+      const turn = who.agent ? childTurn(messages) : null;
+      // Only a verified new turn can supersede an interrupted child correction.
+      const active = previous !== undefined && (!turn || previous === true || previous === turn);
       const measure = who.agent === null && !active;
       const usage = measure && runner.message && await readTranscript({
         sessionID, readPage: (page, signal) => runner.message.list(page, { signal }),
@@ -315,15 +319,14 @@ function idleSteps(runner, hook) {
       const sample = measure && !runner.message && contextSample(messages);
       if (!Array.isArray(background)) background = [];
       const call = { base: who.dir, cwd: who.dir, root: who.root, agent: who.agent, dispatcher: who.dispatcher };
-      const turn = who.agent ? childTurn(messages) : null;
       const brief = who.agent ? briefFor(runner, who) : {};
-      return { ...call, payload: (route) => ({ ...stopPayload(runner.context, route, call, { active, message, background, usage, sample, turn }), ...brief }) };
+      return { ...call, turn, payload: (route) => ({ ...stopPayload(runner.context, route, call, { active, message, background, usage, sample, turn }), ...brief }) };
     },
     run: (route, call) => run(runner, route, call, route.timeoutMs),
-    async apply(event, verdict) {
+    async apply(event, verdict, call) {
       if (!verdict.block) return;
       await runner.context.session.synthetic({ sessionID: event.sessionID, text: verdict.reason });
-      runner.stops.set(event.sessionID, true);
+      runner.stops.set(event.sessionID, call.turn ?? true);
       runner.trace('send-back', { status: 'stop' });
     },
     trace: runner.trace,

@@ -10,15 +10,16 @@ const direct = 'Check direct role';
 const resumed = 'Dispatch nested role';
 const nested = 'Check nested role';
 
-function turn({ messages, tools }, root) {
+function turn({ messages, tools }, root, dir) {
   const at = messages.findLastIndex(m => m.role === 'user');
   const text = JSON.stringify(messages[at]?.content) ?? '';
   if (!tools?.length || messages.slice(at + 1).some(m => m.role === 'tool')) return;
   const send = (agent, prompt, sessionID) => ['subagent', { agent, prompt, description: prompt, sessionID }, `call_${agent}_${sessionID ? 2 : 1}`];
   if (text.includes('<background-result')) {
     const calls = messages.filter(m => m.role === 'tool');
-    const id = /sessionID: (ses_[a-zA-Z0-9]+)/u.exec(calls[0]?.content)?.[1];
-    if (id && calls.length === 1 && messages.some(m => m.role === 'user' && JSON.stringify(m.content).includes(root))) {
+    if (calls.length === 1 && messages.some(m => m.role === 'user' && JSON.stringify(m.content).includes(root))) {
+      // Resume from the child's own read, independently of the dispatch result.
+      const { id } = JSON.parse(readFileSync(path.join(dir, 'events'), 'utf8').split('\n')[1]);
       return send('general', resumed, id);
     }
     return;
@@ -43,6 +44,12 @@ function configure(dir, write) {
         const row = { version: ctx.app.version, sessionID, id: session.id, parentID: session.parentID,
           role: session.agent, agent, tool, target: input.agent, resume: input.sessionID };
         appendFileSync(${JSON.stringify(path.join(dir, 'events'))}, JSON.stringify(row) + '\\n');
+      });
+      await ctx.tool.hook('execute.after', async ({ tool, sessionID, input, status, result }) => {
+        if (tool !== 'subagent') return;
+        const row = { sessionID, target: input.agent, resume: input.sessionID, status,
+          outputID: result?.output?.sessionID, metadataID: result?.metadata?.sessionID };
+        appendFileSync(${JSON.stringify(path.join(dir, 'results'))}, JSON.stringify(row) + '\\n');
       });
     } };
   `);
@@ -71,10 +78,22 @@ export function verify(events) {
 
 class RoleError extends Error {}
 
+export function verifyResults(events, results) {
+  const [root, child, , , leaf] = events;
+  const expected = (caller, target) => ({ sessionID: caller.id, target: target.agent,
+    status: 'completed', outputID: target.id, metadataID: target.id });
+  assert.deepEqual(results, [expected(root, child), { ...expected(root, child), resume: child.id }, expected(child, leaf)]);
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   try {
-    const { version, rootRole } = await run({ configure, turn, verify(_, events, load) {
+    let project;
+    const { version, rootRole } = await run({ configure(dir, write) {
+      project = dir;
+      configure(dir, write);
+    }, turn: (body, root) => turn(body, root, project), verify(_, events, load) {
       const observed = verify(events);
+      verifyResults(events, load('results').trim().split('\n').map(JSON.parse));
       const rows = load('records/dispatch-log.jsonl').trim().split('\n').map(JSON.parse).filter(row => row.event === 'dispatch');
       assert.ok(rows.every(row => row.session_id === events[0].sessionID));
       assert.deepEqual(rows.map(row => [row.dispatcher, row.agent_type, row.main_thread, row.resumed]).sort(), [
@@ -82,7 +101,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       ]);
       return observed;
     } });
-    console.log(`OpenCode ${version}: session.get IDs verified. Root event build → general twice (root session.agent: ${rootRole}). Direct and resumed session.agent: general → nested explore (session.agent: explore).`);
+    console.log(`OpenCode ${version}: execute.after result.output.sessionID and result.metadata.sessionID matched session.get for fresh, resumed and nested dispatches. Root event build → general twice (root session.agent: ${rootRole}). Direct and resumed session.agent: general → nested explore (session.agent: explore).`);
   } catch (error) {
     console.error(error instanceof RoleError ? error.message : 'OpenCode standalone role proof failed before role comparison.');
     process.exitCode = 1;

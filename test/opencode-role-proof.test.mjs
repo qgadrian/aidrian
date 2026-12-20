@@ -1,7 +1,7 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { verify } from '../scripts/opencode-role-proof.mjs';
+import { verify, verifyResults } from '../scripts/opencode-role-proof.mjs';
 
 const root = 'ses_root';
 const child = 'ses_child';
@@ -23,6 +23,21 @@ test('session roles match callers independently of dispatch targets', () => {
     assert.throws(() => verify(events.with(index, { ...events[index], ...change })));
   }
   assert.throws(() => verify(events.slice(0, 4)));
+});
+
+test('completed dispatch results identify the observed child on fresh, resumed and nested calls', () => {
+  const fresh = { sessionID: root, target: 'general', status: 'completed', outputID: child, metadataID: child };
+  const results = [fresh, { ...fresh, resume: child },
+    { sessionID: child, target: 'explore', status: 'completed', outputID: leaf, metadataID: leaf }];
+  verifyResults(events, results);
+  for (const [index, result] of results.entries()) {
+    for (const change of [{ outputID: undefined }, { metadataID: root }, { status: 'error' },
+      { outputID: result.sessionID, metadataID: result.sessionID }]) {
+      assert.throws(() => verifyResults(events, results.with(index, { ...result, ...change })));
+    }
+  }
+  assert.throws(() => verifyResults(events, results.with(1, fresh)));
+  assert.throws(() => verifyResults(events, results.slice(0, 2)));
 });
 
 test('unavailable session roles are reported without printing session ids', () => {

@@ -1361,7 +1361,7 @@ function startLines({ result, state, run, key, attempt, session, base: ahead, pr
   }
   if (proof && result.outcome !== 'started') return haltAnswer(`the start of ${key} attempt ${attempt} failed its proof: ${proof}`, { lines: orphans, lift: RESUME(run) });
   const why = {
-    refused: result.stopping ? 'this session is being stopped as the last hop of its chain, so it starts nothing' : result.busy ? `the start claim of this session is busy (${result.busy}); a start from it may still run` : `this session's earlier start, ${result.earlier?.id}, has not ended as the host lists it`,
+    refused: result.unread ?? (result.stopping ? 'this session is being stopped as the last hop of its chain, so it starts nothing' : result.busy ? `the start claim of this session is busy (${result.busy}); a start from it may still run` : `this session's earlier start, ${result.earlier?.id}, has not ended as the host lists it`),
     none: `no session started: ${result.problem}`,
     uncertain: `a session may have started that the gate cannot name (${result.problem}); \`aidrian project wait ${run}\` settles it`,
     unheld: result.stopped ? 'a session started that could not be held, and it was stopped' : `a session started that could not be held or stopped; \`aidrian project wait ${run}\` stops it`,

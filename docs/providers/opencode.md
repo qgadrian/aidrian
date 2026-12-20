@@ -24,6 +24,45 @@ in a private global configuration and checked their instructions and last matchi
 Separate test entries verified project overrides and disables. A scripted dispatch and resume
 delivered the exported explorer instructions to the same child on both turns.
 
+### Managed global setup
+
+From a checkout, preview selected roles, then repeat with `--apply` to write them:
+
+```sh
+setup=plugins/aidrian/scripts/opencode-agent-setup.mjs
+node "$setup" install aidrian-coordinator aidrian-explorer
+node "$setup" --apply install aidrian-coordinator aidrian-explorer
+node "$setup" sync aidrian-coordinator aidrian-explorer
+node "$setup" remove aidrian-coordinator aidrian-explorer
+```
+
+`sync` previews updates after a plugin upgrade. `remove` previews deletion. Add `--apply`
+before either verb to proceed. Install adds missing files only; sync leaves missing files alone.
+Each file in `$XDG_CONFIG_HOME/opencode/agents` (default `~/.config/opencode/agents`)
+contains the packaged prompt, description, mode and deny rules. The example installs a primary
+`aidrian-coordinator` with the orchestrator's instructions and restrictions, plus one explorer
+subagent. The separate `aidrian-orchestrator` subagent stays untouched. Setup sets no model.
+For coordinated launch, enable `orchestration: true` in the server plugin options as described
+under [Coordinated sessions](#coordinated-sessions-and-personal-settings). Skip the project
+JSON export for roles already installed globally.
+
+A comment records the role and checksum; changing the file ends automatic
+management. Removal checks that comment even for roles dropped from the catalog.
+
+Use an existing global OpenCode directory. Setup leaves JSON settings untouched and skips
+IDs already present as keys in global `opencode.json`, including disabled roles. Use manual
+export for custom config paths, JSONC, legacy agent directories or unmanaged Markdown agents
+whose names could override other IDs. Avoid concurrent edits; changes apply one file at a time.
+After an interruption, `--apply` also cleans up complete temporary definitions for selected
+roles when the operating system confirms the writer's process ID is unused. If another process
+has reused that ID, cleanup waits for a later apply. Partial `.tmp` files stay outside OpenCode's Markdown discovery
+because setup cannot verify their contents.
+Check project overrides and effective permissions separately before dispatch.
+On OpenCode 2.6.6, `node scripts/opencode-agent-setup-proof.mjs` verified the
+[Markdown definitions](https://opencode.ai/docs/agents), effective deny rules, coordinator
+dispatch, model inheritance and a project disable for the explorer. The command runs two
+disposable standalone sessions against a scripted loopback provider.
+
 ### Project model defaults
 
 For project-specific roles, run this command from the harness checkout with the target project's root:
@@ -138,6 +177,40 @@ and at least two of those variants advertised can vary. Native, team, personal p
 and terminal overrides stay fixed. Omitting the model keeps the profile default.
 The choices apply to fresh direct dispatches. Native variant transport was checked
 with a loopback provider on OpenCode 2.6.6; autonomous selection remains unverified.
+
+### Compare profile outcomes
+
+From a checkout, run `node scripts/opencode-profile-outcomes.mjs < snapshots.json`.
+The command reads only the supplied JSON array. Each entry has `session` (OpenCode V2
+`Session.Info`) and optionally `messages` (that session's messages in ascending order).
+For a local integration, call `profileOutcomes(records)` from
+`plugins/aidrian-opencode-mod/profile-outcomes.mjs` with explicitly selected session
+records and their `session.message.list(id)` arrays. Include direct children separately.
+Keep snapshots private. Message `id`, `type` and `model` suffice; omit content.
+
+Each named coordinator profile lists root outcome counts and individual runs with
+their direct children. `requested` is the root's current session selection or the
+child's profile assignment; neither establishes the original request after a switch.
+`observed` counts supplied assistant messages by provider, model and variant before
+the revert boundary. `unidentified` counts missing model identities. A missing
+message list or revert boundary gives `unidentified: null`; an empty observation
+list supplies no model evidence. Omitted effort in a child assignment means
+`default`. A missing observed variant stays `null`. `comparison`
+checks exact provider, model and variant IDs against the selection. `match` means
+the selection itself. For direct children, `listed-variant` matches that role's
+`aidrianEfforts` on the assigned model; `listed-alternative` matches its
+`modelAlternatives` entry including the variant. A bare alternative requires
+an observed `default` variant; missing variant evidence stays `unknown-variant`.
+`different-model` and `different-variant` flag differences without a matching
+recorded option. These labels describe the snapshot only. A resumed child can
+change models independently, so a match establishes no dispatch intent.
+
+Cost and tokens come from each session's own reported counters (input, output,
+reasoning, cache reads and writes), independently of message coverage. Missing
+counters stay `null`. Only explicit session outcomes count; a stopped reply alone
+leaves the outcome unknown. Samples may be incomplete, profile definitions may
+change, and the figures establish neither savings nor work quality. Checked with
+OpenCode V2 fixtures only.
 
 ## Install
 
@@ -1452,6 +1525,16 @@ turn. That read included the new request and matched a fresh read of both turns.
 therefore include later appends. It does not freeze history at the first page. This experiment
 does not cover edits to earlier messages or supply a host reference to the installed server plugin.
 
+On macOS, `node scripts/opencode-embedded-stop-proof.mjs` supplies the owned SDK host's
+message reader to the bridge. Each mode uses a separate disposable project. At the
+10,000-token threshold, `ask` and `auto` must deliver their respective shared reminders
+exactly once in the second request. Stop must exit 2 and then 0 for the same root.
+With `off`, Stop must exit 0 on the first idle without a second request. Each mode
+must start exactly one bridge history read. The trial separately checks that the
+SDK recorded a successful final idle after the expected assistant replies. The model replies
+are scripted. This verifies reminder delivery only. The installed server plugin still
+lacks that reader.
+
 On macOS, `node scripts/opencode-embedded-continuation-proof.mjs` uses the same disposable
 SDK 2.6.6 setup. After the source root's idle callback and stored idle message, the application
 runs `aidrian handoff verify` on a changed synthetic copy. The trial confirmed refusal with
@@ -1481,11 +1564,42 @@ the exact destination prompt, an assistant message and idle, without another mod
 Each process has its own 45-second limit. By default the first host closes normally.
 With `--interrupt`, the first process exits with status 17 after destination idle and
 the duplicate checks, before calling `host.close()`. Recovery must pass the same checks.
+With `--before-prompt`, the first process exits after verifying the start record and
+before submitting the destination prompt. The second process must find the recorded
+root with empty history and report `unknown`. Only the source request may reach the
+scripted provider. Empty history alone cannot authorize a retry.
+
 With `--pending`, the loopback provider records the destination request and withholds
 the response. The first process exits on receipt of that signal. The second must find
 only the exact user prompt in the destination history and make no further model request.
 The provider already received the prompt, so a missing assistant entry cannot justify
-resending it. Machine failure and interruption during tool execution remain untested.
+resending it.
+
+With `--tool`, a shell command appends one receipt in the disposable project. The
+first process exits while the shell's `execute.after` hook is waiting. The second
+process must find the receipt exactly once and classify the turn as `unknown`,
+without another provider request. This covers the gap after a write and before
+the hook returns.
+
+With `--running`, a bounded shell script writes its PID and one receipt, then waits
+for a release file. The SDK process checks that the PID exists before exiting. Only
+after that process exits does the trial create the release file. It reports `wrote`
+for a second receipt or `gone` when the PID no longer exists without a second receipt.
+The host waits for the full initial receipt. A shell timeout or unresolved observation
+fails the trial. Neither result proves that every descendant
+stopped. Recovery must still report `unknown` and make no further provider request.
+With `--nested`, a parent shell launches the receipt script. The script records
+its own PID and parent PID. The trial checks the parent against its own record
+and requires both PIDs to exist before host exit and both to disappear for `gone`.
+This covers one foreground child. PID reuse, detached descendants and machine
+failure remain untested.
+
+The recovery reader follows the same bounded message pages as usage collection. For a
+recorded root it reports `prompt-only` for the exact expected prompt alone, or `succeeded`
+when that prompt is followed by a text-only assistant reply with finish reason `stop`
+and an idle event with outcome `succeeded`. Other histories and incomplete reads return
+`unknown`. These observations describe the first turn in a quiet, application-owned host.
+None authorizes another prompt or establishes that work outside the session succeeded.
 
 ## Limits
 

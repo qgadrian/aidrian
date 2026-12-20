@@ -77,13 +77,13 @@ export async function probeResult(execution, expectExit = false) {
   return JSON.parse(output.stdout);
 }
 
-export async function runEmbedded(prepare) {
+export async function runEmbedded(prepare, { primaryTokens } = {}) {
   const base = realpathSync(tmpdir());
   checkParents(base);
   const dir = mkdtempSync(path.join(base, 'aidrian-embedded-'));
   const requests = [];
   let withhold;
-  const server = model(requests, { cached: true, withhold: (kind, rows) => withhold?.(kind, rows) });
+  const server = model(requests, { cached: true, primaryTokens, withhold: (...args) => withhold?.(...args) });
   try {
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
@@ -95,6 +95,7 @@ export async function runEmbedded(prepare) {
     writeFileSync(path.join(cwd, 'probe.mjs'), program);
     const baseURL = `http://127.0.0.1:${server.address().port}/v1`;
     writeFileSync(path.join(cwd, 'opencode.json'), JSON.stringify({
+      permissions: trial.permissions,
       model: 'localprobe/probe', small_model: 'localprobe/probe', provider: { localprobe: {
         npm: '@ai-sdk/openai-compatible', options: { baseURL, apiKey: 'dummy' },
         models: { probe: { name: 'probe', tool_call: true } },
@@ -109,7 +110,7 @@ export async function runEmbedded(prepare) {
     const run = expectExit => probeResult(exec('/usr/bin/sandbox-exec', ['-p', policy, 'bun', '--no-install', 'probe.mjs'],
       { cwd, env, timeout: 45000, killSignal: 'SIGKILL' }), expectExit);
     const result = await run(interrupt);
-    check(result, requests);
+    await check(result, requests);
     if (reopen) {
       const count = requests.length;
       const recovery = reopen(result);

@@ -1,7 +1,60 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { verify, verifyRecovery, verifyStart } from '../scripts/opencode-embedded-continuation-proof.mjs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { receiptReady, releaseShell, verify, verifyRecovery, verifyStart, verifyToolReceipt } from '../scripts/opencode-embedded-continuation-proof.mjs';
+
+test('nested shell disappearance requires both distinct, related PIDs to be gone', async t => {
+  const check = (ids, live) => {
+    const cwd = mkdtempSync(join(tmpdir(), 'nested-release-'));
+    t.after(() => rmSync(cwd, { recursive: true, force: true }));
+    writeFileSync(join(cwd, 'shell-pid'), ids);
+    writeFileSync(join(cwd, 'parent-pid'), '222');
+    return releaseShell(cwd, async () => {}, pid => {
+      if (pid !== live) throw Object.assign(Error('gone'), { code: 'ESRCH' });
+    }, true);
+  };
+  assert.equal(await check('111 222'), 'gone');
+  for (const live of [111, 222]) await assert.rejects(check('111 222', live), /Shell outcome unknown/);
+  for (const ids of ['111', '111 333', '222 222', '0 222']) await assert.rejects(check(ids), assert.AssertionError);
+});
+
+test('only a new receipt after release proves a shell write after host exit', async t => {
+  const dir = () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'shell-release-'));
+    writeFileSync(join(cwd, 'shell-pid'), '123');
+    t.after(() => rmSync(cwd, { recursive: true, force: true }));
+    return cwd;
+  };
+  const cwd = dir();
+  const receipt = join(cwd, 'tool-receipt');
+  assert.equal(receiptReady(receipt), false);
+  for (const contents of ['', 'rec', 'recordedrecorded', 'recorded']) {
+    writeFileSync(receipt, contents);
+    assert.equal(receiptReady(receipt), contents === 'recorded');
+  }
+  const alive = pid => assert.equal(pid, 123);
+  assert.equal(await releaseShell(cwd, async () => {
+    assert.ok(existsSync(join(cwd, 'released')));
+    writeFileSync(join(cwd, 'after-exit'), 'finished');
+  }, alive), 'wrote');
+  await assert.rejects(releaseShell(cwd, async () => {}, alive), assert.AssertionError);
+  await assert.rejects(releaseShell(dir(), async () => {}, alive), /Shell outcome unknown/);
+  const fail = code => () => { throw Object.assign(Error(code), { code }); };
+  assert.equal(await releaseShell(dir(), async () => {}, fail('ESRCH')), 'gone');
+  const late = dir();
+  await assert.rejects(releaseShell(late, async () => {}, () => {
+    writeFileSync(join(late, 'shell-timeout'), 'timeout');
+    fail('ESRCH')();
+  }), /Shell timed out/);
+  const expired = dir();
+  writeFileSync(join(expired, 'shell-timeout'), 'timeout');
+  await assert.rejects(releaseShell(expired, async () => {}, fail('ESRCH')), /Shell timed out/);
+  assert.equal(existsSync(join(expired, 'released')), false);
+  await assert.rejects(releaseShell(dir(), async () => {}, fail('EPERM')), /EPERM/);
+});
 
 const directory = '/fixture';
 const brief = 'Synthetic brief.\n\n';
@@ -33,20 +86,52 @@ const result = {
 const request = content => ({ kind: 'primary', messages: [{ role: 'user', content }] });
 const requests = [request(original), request([{ type: 'text', text: fresh }])];
 
+test('a shell write interrupted before tool acknowledgement cannot count as completed', () => {
+  verifyToolReceipt(destination, destination, 'recorded');
+  for (const [owner, contents] of [[source, 'recorded'], [destination, ''], [destination, 'recordedrecorded']]) {
+    assert.throws(() => verifyToolReceipt(destination, owner, contents));
+  }
+  const { afterCompletion, fresh: completed, ...rest } = result;
+  const snapshot = { ...rest, idle: [source] };
+  verify(snapshot, requests, directory, brief, 'tool');
+  assert.throws(() => verify(result, requests, directory, brief, 'tool'));
+  assert.throws(() => verify(snapshot, [...requests, requests[1]], directory, brief, 'tool'));
+  const expected = completed.slice(0, 2);
+  const recovered = { roots: result.roots, destination, history: expected };
+  verifyRecovery(recovered, snapshot, expected);
+  for (const history of [[], completed.slice(0, 1), completed]) {
+    assert.throws(() => verifyRecovery({ ...recovered, history }, snapshot, expected));
+  }
+});
+
+test('exit before submission leaves an empty destination and only the source request', () => {
+  const { afterCompletion, fresh: completed, ...rest } = result;
+  const snapshot = { ...rest, idle: [source] };
+  const check = rows => verify(snapshot, rows, directory, brief, 'before-prompt');
+  check([requests[0]]);
+  assert.throws(() => check(requests));
+  assert.throws(() => check([requests[1]]));
+  const recovered = { roots: result.roots, destination, history: [] };
+  verifyRecovery(recovered, snapshot, []);
+  for (const history of [completed.slice(0, 1), completed]) {
+    assert.throws(() => verifyRecovery({ ...recovered, history }, snapshot, []));
+  }
+});
+
 test('a pending request reached the provider but has no destination idle or completion claim', () => {
   const { afterCompletion, fresh: completed, ...rest } = result;
   const pending = { ...rest, idle: [source] };
-  verify(pending, requests, directory, brief, true);
+  verify(pending, requests, directory, brief, 'pending');
   const recovered = { roots: result.roots, destination, history: [['user', fresh]] };
-  verifyRecovery(recovered, pending, fresh);
+  verifyRecovery(recovered, pending, [['user', fresh]]);
   for (const history of [[], [['user', original]], completed.slice(0, 2), completed, [...recovered.history, ...recovered.history]]) {
-    assert.throws(() => verifyRecovery({ ...recovered, history }, pending, fresh));
+    assert.throws(() => verifyRecovery({ ...recovered, history }, pending, [['user', fresh]]));
   }
   for (const change of [{ afterCompletion }, { fresh: completed }, { idle: result.idle }]) {
-    assert.throws(() => verify({ ...pending, ...change }, requests, directory, brief, true));
+    assert.throws(() => verify({ ...pending, ...change }, requests, directory, brief, 'pending'));
   }
   for (const rows of [requests.slice(0, 1), [...requests, requests[1]]]) {
-    assert.throws(() => verify(pending, rows, directory, brief, true));
+    assert.throws(() => verify(pending, rows, directory, brief, 'pending'));
   }
 });
 

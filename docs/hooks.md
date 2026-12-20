@@ -2769,9 +2769,9 @@ a leading `cd <folder> &&`, `git -C`, or `env -C` names, as `lib/shell-lex.mjs` 
 after any blank or comment lines, with spaces or tabs, `cd`, and one unquoted absolute folder of plain characters with no `.` or `..` part, then `;`, or a
 newline after an optional comment, so no option, redirection, heredoc, wrapper, or other character stands in it, and that folder
 is a directory the hook may search just after the call, so the `cd` cannot have failed: after a failed one the
-commands ran in the folder the line started in, which no row then names; the payload's `cwd` only on a
-line where no command, a nested one included, runs `cd`, `pushd`, or `popd`, plain or through `builtin`, and nothing
-else moves the call; and
+commands ran in the folder the line started in, which no row then names; or, on a line where no command, a nested
+one included, runs `cd`, `pushd`, or `popd`, plain or through `builtin`, the payload's `cwd` and any literal relative
+per-command override such as `env -C ../worktree`; and
 otherwise none, so the call records nothing. `cd sub && gh pr create`, `cd /gone; gh pr create`, `cd <folder> & gh pr view`,
 and `git push && cd /other` record nothing.
 The current branch is read with `git symbolic-ref`, the remotes' `url` and `pushurl` and branches' `merge` with one `git config --get-regexp`, and, on a line that runs `git push`, the git common dir with one `git rev-parse --git-common-dir` and the HEAD commit with one `git rev-parse HEAD`, in that folder: no word of the line or value of the ledger reaches git's arguments.

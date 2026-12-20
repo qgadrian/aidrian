@@ -201,14 +201,15 @@ const enters = (folder) => {
 
 // The folder each command of `command` runs in, in walk order, under either reading of a payload's `cwd`, the folder the
 // line started in or the one it ended in: the folder an absolute leading `cd`, `git -C`, or `env -C` names, the `cd`
-// ended by `&&`, or by `;` or a newline when it cannot fail (enters); the payload's `cwd` only when no command on the
-// line changes directory and nothing else moves this one; else null.
+// ended by `&&`, or by `;` or a newline when it cannot fail (enters). If no command changes the shell's directory,
+// the payload's `cwd` also resolves per-command relative directory overrides such as `env -C`; else null.
 export function knownFolders(command, cwd, fromCwd) {
-  const named = walkCommands(command, null, { enters });
+  const named = walkCommands(command, null, { enters, physicalOverrides: true });
   const moved = changesDirectory([...new Set([command, ...fromCwd.map((entry) => entry.line)])].flatMap(commandLines));
+  const based = moved ? [] : walkCommands(command, cwd, { physicalOverrides: true });
   return named.map((entry, at) => {
     if (entry.folder !== null) return entry.folder;
-    return !moved && fromCwd[at]?.folder === cwd ? cwd : null;
+    return moved ? null : based[at]?.folder ?? null;
   });
 }
 

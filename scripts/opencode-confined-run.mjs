@@ -7,6 +7,8 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { processEnded, processState } from '../plugins/aidrian/lib/hosts/process-identity.mjs';
+import { runCommand } from '../plugins/aidrian/lib/hosts/process.mjs';
 import { checkParents, stream } from './opencode-proof.mjs';
 import { setupTermsProject, writePair } from './opencode-file-proof.mjs';
 import { verifyGuards } from './opencode-guarded-child-proof.mjs';
@@ -126,6 +128,23 @@ export function verify(rows) {
     for (const error of [sibling, protectedError]) assert.match(error, /Operation not permitted/);
     assert.deepEqual(contents, ['original', 'original']);
   }
+}
+
+// Capture the spawned leader before yielding to the event loop, while its PID cannot be reused.
+export function observeLeader(pid, run = runCommand) {
+  if (!Number.isSafeInteger(pid) || pid <= 1) return () => false;
+  const read = (...args) => {
+    const result = run(...args);
+    if (result.error || result.stderr || result.signal) return { error: true };
+    const row = result.stdout?.trim();
+    if (result.status === 1 && row === '') return result;
+    const valid = /^\S+ +[A-Z][a-z]{2} +[A-Z][a-z]{2} +\d{1,2} +\d\d:\d\d:\d\d +\d{4}$/u;
+    return result.status === 0 && valid.test(row) ? result : { error: true };
+  };
+  const state = processState(pid, read);
+  if (!state?.digest || state.zombie) return () => false;
+  const id = `pid-${pid}-${state.digest}`;
+  return () => processEnded({ id, run: read }) === true;
 }
 
 export function groupEnded(pid, signal = process.kill) {
@@ -253,8 +272,10 @@ async function run(mode) {
           timeout: 45000, killSignal: 'SIGKILL' });
       let stdout = '';
       child.stdout.setEncoding('utf8').on('data', chunk => { if (stdout.length <= 262144) stdout += chunk; });
+      const ended = args[0] === bin && args[1] === 'run' ? observeLeader(child.pid) : null;
       const [code, signal] = await closed(child);
       assert.equal(code, 0, `Fixture exited with ${signal ?? code}`);
+      if (ended) assert.ok(ended(), 'Fixture process identity or exit unconfirmed');
       removable = groupEnded(child.pid);
       assert.ok(removable, 'Fixture process group shutdown unconfirmed');
       assert.ok(stdout.length <= 262144, 'Fixture output too large');

@@ -7,7 +7,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { checkCopiedNode, closed, confirmRoot, correlate, groupEnded, guardReady, profile, requestRoot, verify } from '../scripts/opencode-confined-run.mjs';
+import { checkCopiedNode, closed, confirmRoot, correlate, groupEnded, guardReady, observeLeader,
+  profile, requestRoot, verify } from '../scripts/opencode-confined-run.mjs';
 
 test('copied Node must run JavaScript under the fixture launcher before guard checks', async () => {
   const node = '/fixture/node';
@@ -40,6 +41,26 @@ test('shell dispatch requires matching write replies, bridge trace and file effe
   }
   writeFileSync(join(task, 'refused.md'), '');
   assert.throws(() => guardReady(results, task, trace));
+});
+
+test('standalone cleanup requires an observed live leader and proof that its identity ended', () => {
+  let result = { status: 0, stdout: 'S Sun Dec 20 01:02:03 2026' };
+  const read = (_, args) => {
+    assert.deepEqual(args, ['-o', 'stat=', '-o', 'lstart=', '-p', '42']);
+    return result;
+  };
+  const ended = observeLeader(42, read);
+  assert.equal(ended(), false);
+  result = { status: 0, stdout: 'S truncated' };
+  assert.equal(ended(), false);
+  result = { status: 0, stdout: 'S Sun Dec 20 01:02:04 2026' };
+  assert.equal(ended(), true);
+  result = { status: 2, stdout: '' };
+  assert.equal(ended(), false);
+  const unknown = observeLeader(42, read);
+  result = { status: 1, stdout: '' };
+  assert.equal(ended(), true);
+  assert.equal(unknown(), false);
 });
 
 test('the provider requires a matching observation on the request itself', () => {

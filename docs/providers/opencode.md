@@ -444,7 +444,9 @@ and a scripted loopback provider. The shell and its `/bin/sh` child each wrote a
 `Operation not permitted` replacing a sibling file and a file under the protected task directory.
 All four originals survived. The sandbox grants writes to private runtime state, the rest of the task
 tree (including Git metadata) and `/dev/null`.
-Each launch uses a separate process group. A failed launch or an unconfirmed group exit leaves
+Each launch uses a separate process group. For the standalone run the trial also records the leader's
+PID and UTC start time digest at launch and checks that identity has ended after close. Start times
+have one-second precision. A failed launch, uncertain identity or unconfirmed group exit leaves
 the fixture in place and prints its path. This check cannot account for descendants that leave the group.
 
 On 2.6.6, `opencode run --help` lists `--standalone` and `--format json` and has no `--dir`.

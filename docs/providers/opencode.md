@@ -737,6 +737,8 @@ The pinned client returns an array from `list` and no value from `cancel`. Ackno
 does not prove cancellation: the trial requires a matching `experimental.job.updated` with
 `cancelled`, a `shell.exited` with `killed`, then an empty root idle, no observer errors or renewed
 primary requests or background work through the next 500 ms, and zero check rows.
+A `session.execution.failed` event from either session invalidates the trial even when the
+job and shell match. The observer retains only the event type, not the error details.
 
 On macOS with Bun 1.4.4 the default PTY startup retried without a fixture receipt inside the
 deadline. The disposable host sets `SHELL=/bin/sh` and points `OPENCODE_PTY_BIN` at an absent

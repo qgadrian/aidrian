@@ -66,6 +66,14 @@ export function verify({ job, ack, updates, exits, events, finished, renewed }, 
     cancel ? [] : [[`sessions/${root}/checks.jsonl`, child, turn, command, 'passed']]);
 }
 
+export function observe(state, { type, data }) {
+  if (type === 'permission.asked' || type === 'session.execution.failed') state.events.push({ type });
+  if (type === 'shell.exited') state.exits.push(data);
+  if (type === 'experimental.job.updated' && data.info.kind === 'shell') {
+    state.updates.push(identity(data.info));
+  }
+}
+
 function instrument(state, node) {
   const evidence = observer(state.cwd, node, state.events);
   const plugin = { id: 'cancelled-check', async setup(ctx) {
@@ -78,12 +86,7 @@ function instrument(state, node) {
     void (async () => {
       for await (const event of ctx.event.subscribe()) {
         evidence.observe(event);
-        const { type, data } = event;
-        if (type === 'permission.asked' || type === 'session.error') state.events.push({ type });
-        if (type === 'shell.exited') state.exits.push(data);
-        if (type === 'experimental.job.updated' && data.info.kind === 'shell') {
-          state.updates.push(identity(data.info));
-        }
+        observe(state, event);
       }
       state.events.push({ type: 'subscription.closed' });
     })().catch(() => state.events.push({ type: 'subscription.error' }));

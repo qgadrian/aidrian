@@ -1,7 +1,7 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { activity, target, verify } from '../scripts/opencode-cancelled-check-proof.mjs';
+import { activity, observe, target, verify } from '../scripts/opencode-cancelled-check-proof.mjs';
 import { command } from '../scripts/opencode-shell-evidence-proof.mjs';
 
 const root = 'ses_root';
@@ -62,6 +62,13 @@ test('ack, cancelled job and killed shell are independent requirements, not infe
   const events = [{ type: 'launch', root, child, turn: 'msg_turn', inProject: true }];
   const trial = { job, ack: true, finished: true, updates: [job, cancelled], exits: [killed], events };
   verify(trial, true, []);
+  for (const sessionID of [root, child]) {
+    const failed = structuredClone(trial);
+    observe(failed, { type: 'session.execution.failed',
+      data: { sessionID, error: { type: 'fixture', message: 'private failure details' } } });
+    assert.deepEqual(failed.events.at(-1), { type: 'session.execution.failed' });
+    assert.throws(() => verify(failed, true, []), assert.AssertionError);
+  }
   verify({ ...trial, exits: [{ ...killed, exit: 0 }] }, true, []);
   for (const change of [{ finished: false }, { renewed: true }, { ack: false }, { updates: [job] }, { updates: [completed, cancelled] },
     { updates: [{ ...cancelled, id: shellID }] }, { updates: [{ ...cancelled, sessionID: root }] },

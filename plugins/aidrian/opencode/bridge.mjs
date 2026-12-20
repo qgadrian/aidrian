@@ -251,12 +251,12 @@ function toolSteps(runner, hook, given) {
     async select(event) {
       // A context kept for an earlier call of the same key, whose execute.after never came, never reaches this one.
       if (blocking) takeContext(runner, event);
-      if (blocking && event?.tool === 'opencode_session_move') return refuseMove(runner, event);
       await started(runner, event?.sessionID);
       // One read of info, which picks the routes and reaches the scripts, so the adapter reads the name the bridge picked.
       const info = infoRead(event?.info);
       const name = standardToolName(event?.tool, info);
       if (name === null) {
+        if (blocking && event?.tool === 'opencode_session_move') return refuseMove(runner, event);
         if (blocking) return { refusal: { status: 'unknown', reason: 'Blocked: aidrian cannot identify this OpenCode tool to check its permissions.' } };
         runner.unguarded += 1;
         runner.trace('skip', { status: 'unguarded', count: runner.unguarded });

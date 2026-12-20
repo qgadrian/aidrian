@@ -1077,6 +1077,7 @@ run before plugins loaded. After startup, its shell event still lacked a session
   `linear_` and `linear__team`. Both calls reached the model as unidentified-tool refusals. Only the
   unambiguous `linear` control reached the inert server. An earlier plugin callback also renamed a call
   to `renamed_save_issue` while its metadata still identified `linear`. The bridge refused that mismatch.
+  The name mapper also rejects a built-in spelling paired with an unrelated MCP namespace.
   This does not cover changes made by later callbacks.
 - `node scripts/opencode-direct-proof.mjs` sets `codemode: false` on a disposable local MCP server.
   On OpenCode 2.6.4 the model called the tool directly. The shared tracker hook refused a wrong workspace

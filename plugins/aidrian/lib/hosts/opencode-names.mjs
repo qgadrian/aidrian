@@ -33,8 +33,13 @@ const normalized = (name) => name.replace(/[^a-zA-Z0-9_-]/gu, '_');
 // read as the standard name of another tool, and a call a plugin renamed to another tool than its info describes.
 export function standardToolName(tool, info) {
   if (typeof tool !== 'string') return null;
-  if (TABLE.has(tool)) return TABLE.get(tool);
   const { name, namespace } = info ?? {};
+  if (TABLE.has(tool)) {
+    // A prior callback can rename a namespaced tool. A built-in spelling alone
+    // cannot override conflicting metadata from the registry.
+    if (namespace && !(namespace === 'opencode' && tool === `opencode_${name}`)) return null;
+    return TABLE.get(tool);
+  }
   if (typeof name !== 'string' || name === '' || typeof namespace !== 'string' || !SERVER.test(namespace)) return null;
   if (OWN_NAMESPACES.has(namespace) || namespace.includes('__') || namespace.endsWith('_') || tool.startsWith('mcp__')) return null;
   if (tool !== `${namespace}_${normalized(name)}`) return null;

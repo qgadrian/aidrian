@@ -253,6 +253,14 @@ test('before execution an unidentified tool is refused even without a matching r
   assert.equal(calls.length, 0);
 });
 
+test('a direct MCP tool sharing the move spelling reaches its own permission route', async () => {
+  const route = preRoute({ matcher: '^mcp__opencode_session__move$', script: 'hook-agent-gates.mjs' });
+  const { context, calls } = await bridge({ events: BLOCKING, routes: routesFile('move-mcp.json', [route]) });
+  await context.hooks['execute.before'](beforeEvent({ tool: 'opencode_session_move', codemode: false,
+    info: { name: 'move', options: { namespace: 'opencode_session' } }, input: {} }));
+  assert.equal(calls.length, 1);
+});
+
 test('direct moves require a verified caller and destination and still lack permission', async () => {
   const context = fakeContext({ sessions: { ses_lost: new Error('gone'), ses_wrong: { id: 'ses_other' } } });
   const { calls } = await bridge({ context, events: BLOCKING, routes: routesFile('move-before.json', [preRoute()]) });

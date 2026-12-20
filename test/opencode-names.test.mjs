@@ -20,7 +20,10 @@ const BUILT_IN = [
 ];
 const CASES = [
   ...BUILT_IN.map(([tool, standard]) => [tool, undefined, standard]),
-  ['shell', LINEAR, 'Bash'],
+  ['shell', LINEAR, null],
+  ['read', LINEAR, null],
+  ['opencode_read_mcp_resource', LINEAR, null],
+  ['opencode_read_mcp_resource', { name: 'read_mcp_resource', namespace: 'opencode' }, 'ReadMcpResourceTool'],
   [MCP, LINEAR, 'mcp__linear__save_issue'],
   ['linear-server_get_workspace', { name: 'get_workspace', namespace: 'linear-server' }, 'mcp__linear-server__get_workspace'],
   ['my_srv_do_it', { name: 'do_it', namespace: 'my_srv' }, 'mcp__my_srv__do_it'],

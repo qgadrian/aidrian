@@ -572,35 +572,52 @@ function capProblem({ found, key, policy, today }) {
   return { attempt };
 }
 
+// Only the latest attempt of a running issue can still need discovery. A later start row for the same
+// attempt supersedes the write-ahead row too, even when both outcomes are uncertain.
+function openOrphans(found) {
+  const latest = new Map(startRows(found).map((row) => [row.key, row]));
+  const settled = new Set(found.rows.filter((row) => row.event === 'orphan').map((row) => `${row.key}#${row.attempt}`));
+  return [...latest.values()].filter((row) => found.states.get(row.key)?.state === 'running'
+    && ['uncertain', 'unheld'].includes(row.outcome) && row.stopped !== true && !settled.has(`${row.key}#${row.attempt}`));
+}
+
 // Settles each start of the run whose outcome was unknown, or whose session could not be held or stopped, before the
 // gate or `wait` goes on: the host's listing of sessions in its folder under its exact name (`find`) says what it made.
 // A start written ahead (`pending`) that no later row settled is one a gate killed mid-start left, once PENDING_AGE has
 // passed since it was written; a younger one may be a start still running, and waits. Each session found is stopped;
-// once all are, or none is listed PENDING_AGE after the start, the start is settled: an `orphan` row, the issue open
-// again or parked, and the claim the start kept for its driver dropped. A listing that gives no answer, or a session that
-// cannot be stopped, leaves it for the next call. Returns the lines.
+// only a nonempty listing with every match ended or stopped lets the issue reopen or park. Silence is not a
+// settlement line: wait must still sleep between reads. Older orphan rows (including action none) stay final.
 function settleOrphans({ state, run, store, cap, env, spawn, now }) {
   const lines = [];
   const found = readRun(state, run);
   if (found.problem) return lines;
-  const settled = new Set(found.rows.filter((row) => row.event === 'orphan').map((row) => `${row.key}#${row.attempt}`));
-  const open = startRows(found).filter((row) => ['uncertain', 'unheld'].includes(row.outcome) && row.stopped !== true && !settled.has(`${row.key}#${row.attempt}`));
-  for (const row of open) {
+  for (const row of openOrphans(found)) {
     if (row.pending === true && now - timeOf(row) <= PENDING_AGE) continue;
     const sessions = typeof cap.find === 'function' ? safely(() => cap.find({ cwd: row.cwd, name: row.name, env, run: spawn })) : null;
-    if (sessions === null) continue;
-    if (sessions.length === 0 && now - timeOf(row) <= PENDING_AGE) continue;
+    if (!Array.isArray(sessions) || !sessions.length) continue;
     // Ended as the adapter reads it (done, stopped, or failed), or stopped now.
     const stopped = sessions.every((each) => safely(() => cap.ended({ id: each.id, session: each.session, env, run: spawn })) === true
       || safely(() => cap.stop({ id: each.id, env, run: spawn })) === true);
     if (!stopped) continue;
-    const written = safely(() => appendToRun(state, run, (fresh) => {
-      if (fresh.rows.some((each) => each.event === 'orphan' && each.key === row.key && each.attempt === row.attempt)) return { rows: [] };
-      return { rows: [{ event: 'orphan', key: row.key, attempt: row.attempt, action: sessions.length ? 'stopped' : 'none', at: iso(now) }, afterFailure(row.key, spentAttempts(fresh, row.key), row.attempt)].map((each) => ({ at: iso(now), ...each })) };
+    // The host reads ran outside the lock. Only the writer settling this exact append-only start row may
+    // release its claim, before another writer can see the transition and reuse the driver.
+    const index = found.rows.indexOf(row);
+    const written = safely(() => withRunLock(state, run, () => {
+      const result = appendToRun(state, run, (fresh) => {
+        const current = fresh.rows[index];
+        if (!current || current.session !== row.session || current.key !== row.key || current.attempt !== row.attempt
+          || !openOrphans(fresh).includes(current)) return { rows: [] };
+        const newer = fresh.rows.slice(index + 1).some((each) => each.event === 'start' && each.session === row.session);
+        const at = iso(now);
+        return { newer, rows: [
+          { event: 'orphan', key: row.key, attempt: row.attempt, action: 'stopped', at },
+          { at, ...afterFailure(row.key, spentAttempts(fresh, row.key), row.attempt) },
+        ] };
+      });
+      if (result.rows?.length && !result.newer) dropClaim(store, row.session);
+      return result;
     }));
-    if (!written || written.problem) continue;
-    dropClaim(store, row.session);
-    lines.push(`orphan ${row.key} attempt ${row.attempt} ${sessions.length ? `stopped ${sessions.length}` : 'none listed'}`);
+    if (written?.rows?.length) lines.push(`orphan ${row.key} attempt ${row.attempt} stopped ${sessions.length}`);
   }
   return lines;
 }
@@ -1363,8 +1380,8 @@ function startLines({ result, state, run, key, attempt, session, base: ahead, pr
   const why = {
     refused: result.unread ?? (result.stopping ? 'this session is being stopped as the last hop of its chain, so it starts nothing' : result.busy ? `the start claim of this session is busy (${result.busy}); a start from it may still run` : `this session's earlier start, ${result.earlier?.id}, has not ended as the host lists it`),
     none: `no session started: ${result.problem}`,
-    uncertain: `a session may have started that the gate cannot name (${result.problem}); \`aidrian project wait ${run}\` settles it`,
-    unheld: result.stopped ? 'a session started that could not be held, and it was stopped' : `a session started that could not be held or stopped; \`aidrian project wait ${run}\` stops it`,
+    uncertain: `a session may have started that the gate cannot name (${result.problem}); \`aidrian project wait ${run}\` checks again, but the issue can stay blocked indefinitely`,
+    unheld: result.stopped ? 'a session started that could not be held, and it was stopped' : `a session started that could not be held or stopped; \`aidrian project wait ${run}\` retries the stop, but the issue can stay blocked indefinitely`,
   }[result.outcome];
   if (result.outcome === 'none' && !result.intended) return haltAnswer(`the host's start ran nothing: ${result.problem}`, { lines: orphans });
   return { exitCode: 1, out: orphans, err: [`aidrian project start: ${why}`] };
@@ -1439,7 +1456,8 @@ export function waitRun({ project, config, run, maxWait = WAIT_DEFAULT, env = pr
   let released = [];
   for (let pass = 0; ; pass += 1) {
     const began = time();
-    if (last && until - began < slowest + WAIT_MARGIN) return last;
+    // At equality there is no pause left. A zero-cost read could otherwise repeat at the same instant.
+    if (last && until - began <= slowest + WAIT_MARGIN) return last;
     const at = pass === 0 ? now : began;
     // Each read first writes the switches the run's main checkout holds now, read afresh, which lower a confined
     // session's own. A file that can be neither replaced nor removed may still say on for a switch the machine turned
@@ -1469,7 +1487,9 @@ export function waitRun({ project, config, run, maxWait = WAIT_DEFAULT, env = pr
     if (lines.length || (!busy && !paused) || time() >= until) return last;
     const pauseLeft = paused && !busy ? Date.parse(paused.until) - time() : WAIT_STEP;
     // The last pause ends where the next read, as slow as the slowest, still ends by the deadline.
-    pause(Math.max(0, Math.min(WAIT_STEP, pauseLeft, until - time() - slowest - WAIT_MARGIN)));
+    const delay = Math.min(WAIT_STEP, pauseLeft, until - time() - slowest - WAIT_MARGIN);
+    if (delay <= 0) return last;
+    pause(delay);
   }
 }
 

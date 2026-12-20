@@ -1203,9 +1203,11 @@ test('a start of one issue that settles another\'s orphan keeps its own outcome,
     { event: 'issue', key: 'ENG-1', state: 'open', at },
   ]) }));
   assert.equal(fx.cmd(['start', 'launch', 'ENG-1'], { spawn: lost.run, now: Date.parse(at) }).exitCode, 1);
+  const { name, cwd } = fx.rows().at(-1);
+  fx.claude.sessions.push({ id: STARTED[0].id, sessionId: STARTED[0].session, name, cwd, kind: 'background' });
   const start = fx.cmd(['start', 'launch', 'ENG-4']);
   assert.equal(start.exitCode, 0, start.err.join('\n'));
-  assert.ok(start.out.includes('orphan ENG-1 attempt 3 none listed') && start.out.some((line) => /^started ENG-4 attempt 1 session /u.test(line)), start.out.join('\n'));
+  assert.ok(start.out.includes('orphan ENG-1 attempt 3 stopped 1') && start.out.some((line) => /^started ENG-4 attempt 1 session /u.test(line)), start.out.join('\n'));
   assert.deepEqual(runWriter({ session: DRIVER, env: fx.env, home: fx.home }).started.map((each) => each.key), ['ENG-4'], 'its started status is still to set');
   const next = fx.cmd(['next', 'launch']).out;
   assert.ok(next.includes('running ENG-4') && next.at(-1) === 'owed ENG-1', next.join('\n'));

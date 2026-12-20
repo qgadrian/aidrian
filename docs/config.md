@@ -2690,11 +2690,17 @@ elsewhere `/bin/ps` is not there, so install procps or mount `/proc`; or the loc
 5 seconds, or the plan cannot be written in the attempt's folder, so check that `node` runs and the state folder is
 writable, then start again.
 
+If the host cannot confirm whether a session started, the issue stays running and can block the run indefinitely.
+After a write-ahead start's grace period, `aidrian project wait` and `aidrian project start` check the host again.
+They reopen or park the issue and release the start claim only when the host lists at least one match by folder and
+name and every match has ended or can be stopped. An empty or unavailable listing proves nothing, however old the
+start. A confirmed non-start gives the attempt back immediately.
+
 A start that cannot go on safely halts: `aidrian project start` exits 1, its first line is `halt <cause>`, and no issue
 is parked. Most halts record nothing, such as a user the forge does not let push, a sandbox with no network, or a
 repository whose git config could run a program; fix the cause and start again. A start whose proof failed, as a
 session that never named itself, whose hooks never ran, or whose sandbox proof failed
-([Claude Code](providers/claude-code.md#the-sandbox-proof)), gives its attempt back (a `void` start row, the issue open
+([Claude Code](providers/claude-code.md#the-sandbox-proof)), if confirmed stopped, gives its attempt back (a `void` start row, the issue open
 again) and writes a `halt` row: every later start refuses, however long ago it was written, until the Human's own shell,
 or another session a person attends that never drove the run, runs `aidrian project resume RUN`, which writes a `resume`
 row. The driver never runs it, and the hooks and the command refuse it to every session of the run's custody; the

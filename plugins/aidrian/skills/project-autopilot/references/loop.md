@@ -11,6 +11,9 @@ timeout of 170 s (170000 ms), and returns in the foreground. `start` runs with a
 the host answers that it moved it to the background, end the turn, and when its notice comes, read the output file it
 named and go on from that output as step 2 says.
 
+An unconfirmed launch can leave the issue running indefinitely. An empty or unavailable listing never clears it.
+Report the blocked issue to the Human; use the bounded wait below to check again, not a tight retry loop.
+
 ## Each pass
 
 1. `aidrian project next <run>`:

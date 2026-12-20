@@ -1560,13 +1560,70 @@ test('a start whose outcome is unknown keeps the issue running until wait finds 
   assert.equal(claimStart(fx.store, DRIVER).claimed, true, 'the claim the start kept is dropped');
 });
 
-test('an unknown start the host never lists is settled once its pending mark has lapsed', (t) => {
+test('an unknown start stays running through empty and unavailable listings at any age, until delayed discovery', (t) => {
   const fx = runFixture(t);
   const claude = fakeClaude({ dir: fx.dir, start: () => ({ status: 1, stdout: '', stderr: 'timed out', listed: false }) });
   fx.cmd(['start', 'launch', 'ENG-1'], { spawn: claude.run });
-  const later = Date.now() + PENDING_AGE + 60_000;
-  const settled = fx.cmd(['wait', 'launch', '--max-wait', '0'], { spawn: claude.run, now: later });
-  assert.deepEqual(settled.out, ['orphan ENG-1 attempt 1 none listed', 'idle']);
+  const now = Date.now() + 7 * 86400_000;
+  const rows = fx.rows();
+  const claim = path.join(fx.store.dir, `claim-${DRIVER}.json`);
+  const blind = () => ({ status: 1, stdout: '', stderr: 'unavailable' });
+  for (const spawn of [blind, claude.run]) {
+    assert.deepEqual(fx.cmd(['wait', 'launch', '--max-wait', '0'], { spawn, now }).out, ['running ENG-1']);
+    assert.notEqual(fx.cmd(['start', 'launch', 'ENG-4'], { spawn, now }).exitCode, 0);
+    assert.deepEqual(fx.rows(), rows);
+    assert.ok(existsSync(claim));
+  }
+  let clock = now;
+  const pause = (ms) => {
+    assert.ok(ms > 0, 'no busy loop at the deadline margin');
+    clock += ms;
+  };
+  const waited = fx.cmd(['wait', 'launch', '--max-wait', '10'], { spawn: claude.run, now, clock: () => clock, pause });
+  assert.deepEqual(waited.out, ['running ENG-1']);
+  assert.ok(clock > now, 'no progress still waits between reads');
+  const { name, cwd } = rows.at(-1);
+  claude.sessions.push({ id: STARTED[0].id, sessionId: STARTED[0].session, name, cwd, kind: 'background' });
+  assert.deepEqual(fx.cmd(['wait', 'launch', '--max-wait', '0'], { spawn: claude.run, now }).out, ['orphan ENG-1 attempt 1 stopped 1', 'idle']);
+  assert.ok(!existsSync(claim));
+});
+
+test('a stale orphan stop cannot settle a newer attempt or drop its claim', (t) => {
+  const fx = runFixture(t);
+  const claude = fakeClaude({ dir: fx.dir, start: () => ({ status: 1, stdout: '', stderr: 'timed out', listed: false }) });
+  fx.cmd(['start', 'launch', 'ENG-1'], { spawn: claude.run });
+  const row = fx.rows().at(-1);
+  claude.sessions.push({ id: STARTED[0].id, sessionId: STARTED[0].session, name: row.name, cwd: row.cwd, kind: 'background' });
+  const spawn = (cmd, args, options) => {
+    if (args[0] === 'stop') appendToRun(fx.state, 'launch', () => ({ rows: [{ ...row, attempt: 2, pending: true }] }));
+    return claude.run(cmd, args, options);
+  };
+  assert.deepEqual(fx.cmd(['wait', 'launch', '--max-wait', '0'], { spawn }).out, ['running ENG-1']);
+  assert.equal(fx.rows().at(-1).attempt, 2);
+  assert.ok(existsSync(path.join(fx.store.dir, `claim-${DRIVER}.json`)));
+});
+
+test('settling an orphan preserves a newer claim by the same driver on another issue', (t) => {
+  const fx = runFixture(t);
+  const claude = fakeClaude({ dir: fx.dir, start: () => ({ status: 1, stdout: '', stderr: 'timed out', listed: false }) });
+  fx.cmd(['start', 'launch', 'ENG-1'], { spawn: claude.run });
+  const row = fx.rows().at(-1);
+  claude.sessions.push({ id: STARTED[0].id, sessionId: STARTED[0].session, name: row.name, cwd: row.cwd, kind: 'background' });
+  appendToRun(fx.state, 'launch', () => ({ rows: [
+    { ...row, key: 'ENG-4', name: 'launch · ENG-4 · 1', cwd: path.join(fx.root, 'eng-4'), pending: true },
+    { event: 'issue', key: 'ENG-4', state: 'running', at: row.at },
+  ] }));
+  assert.deepEqual(fx.cmd(['wait', 'launch', '--max-wait', '0'], { spawn: claude.run }).out,
+    ['orphan ENG-1 attempt 1 stopped 1', 'running ENG-4']);
+  assert.ok(existsSync(path.join(fx.store.dir, `claim-${DRIVER}.json`)));
+});
+
+test('a confirmed non-start gives the attempt back immediately', (t) => {
+  const fx = runFixture(t);
+  const claude = fakeClaude({ dir: fx.dir, start: () => ({ error: { code: 'ENOENT' }, stdout: '', stderr: '' }) });
+  assert.equal(fx.cmd(['start', 'launch', 'ENG-1'], { spawn: claude.run }).exitCode, 1);
+  assert.equal(fx.rows().at(-2).outcome, 'void');
+  assert.equal(fx.run().states.get('ENG-1').state, 'open');
   assert.ok(!existsSync(path.join(fx.store.dir, `claim-${DRIVER}.json`)));
 });
 
@@ -1591,9 +1648,11 @@ test('a policy the forge cannot answer now retries the start with no row written
   assert.ok(existsSync(claim), 'no claim dropped');
   assert.deepEqual(claude.calls.slice(listed), [], 'no session listed or stopped');
   // Once the forge answers, the start settles the orphan first.
+  const { name, cwd } = fx.rows().at(-1);
+  claude.sessions.push({ id: STARTED[0].id, sessionId: STARTED[0].session, name, cwd, kind: 'background' });
   fx.forge.contents = contents;
   const settled = fx.cmd(['start', 'launch', 'ENG-4'], { spawn: claude.run, now: later });
-  assert.ok(settled.out.includes('orphan ENG-1 attempt 1 none listed'), settled.out.join('\n'));
+  assert.ok(settled.out.includes('orphan ENG-1 attempt 1 stopped 1'), settled.out.join('\n'));
 });
 
 // The forge's read of the default branch's head inside the pin: an outage is a retry, as the policy read's is.

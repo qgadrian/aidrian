@@ -114,9 +114,11 @@ test('emits pre-registered OAuth settings and respects OpenCode-only servers', a
   const preview = await run('preview');
   assert.match(preview.stdout, /database: equivalent definitions; OpenCode-specific settings match the manifest/);
   assert.match(preview.stdout, /staging: .*OpenCode-only as set in the manifest/);
-  database.opencodeOAuth.redirect_uri = 'http://example.test:19876/callback';
-  put('.aidrian/mcp.json', { servers: serversWithOAuth });
-  assert.match((await run('sync', ...targets)).stderr, /matching HTTP loopback redirect URI/);
+  for (const redirect of ['http://example.test:19876/callback', 'http://127.0.0.1:19876/callback#', ' http://127.0.0.1:19876/callback']) {
+    database.opencodeOAuth.redirect_uri = redirect;
+    put('.aidrian/mcp.json', { servers: serversWithOAuth });
+    assert.match((await run('sync', ...targets)).stderr, /matching HTTP loopback redirect URI/);
+  }
   database.opencodeOAuth.redirect_uri = 'http://127.0.0.1:19876/callback';
   database.opencodeOAuth.client_secret = 'literal-test-secret';
   put('.aidrian/mcp.json', { servers: serversWithOAuth });
@@ -127,7 +129,7 @@ test('emits pre-registered OAuth settings and respects OpenCode-only servers', a
 });
 
 test('previews equivalents, conflicts and possible aliases without disclosing definitions', async (t) => {
-  const { put, run } = fixture(t);
+  const { cwd, put, run } = fixture(t);
   put('.mcp.json', { mcpServers: {
     ads: { command: 'node', args: ['server.js'] },
     database: { type: 'http', url: 'https://example.test/mcp' },
@@ -143,6 +145,11 @@ test('previews equivalents, conflicts and possible aliases without disclosing de
   assert.match(result.stdout, /database: review conflicting/);
   assert.match(result.stdout, /database and alias: possible duplicate/);
   assert.doesNotMatch(result.stdout, /example\.test|server\.js/);
+  writeFileSync(path.join(cwd, '.aidrian/mcp.json'), '{"servers":');
+  const invalid = await run('preview');
+  assert.equal(invalid.status, 0);
+  assert.match(invalid.stderr, /Cannot validate the MCP manifest/);
+  assert.equal(invalid.stdout, result.stdout);
 });
 
 test('adopts Claude only when definitions match and preflights both targets before writing', async (t) => {

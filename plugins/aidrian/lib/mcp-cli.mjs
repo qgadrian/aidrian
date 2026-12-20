@@ -100,7 +100,7 @@ function validOpenCodeOAuth(oauth) {
     || ![oauth.client_id, oauth.client_secret].every((value) => string(value) && environmentReference.test(value))
     || !Number.isInteger(oauth.callback_port) || oauth.callback_port < 1 || oauth.callback_port > 65535) return false;
   if (!Object.hasOwn(oauth, 'redirect_uri')) return true;
-  const redirect = string(oauth.redirect_uri) && URL.parse(oauth.redirect_uri);
+  const redirect = string(oauth.redirect_uri) && !/[\s?#]/.test(oauth.redirect_uri) && URL.parse(oauth.redirect_uri);
   return Boolean(redirect && redirect.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(redirect.hostname)
     && redirect.port === String(oauth.callback_port) && !redirect.username && !redirect.password && !redirect.search && !redirect.hash);
 }
@@ -249,7 +249,14 @@ function comparison(claude, opencode, manifestServer) {
 function preview(root) {
   const claude = claudeServers(read(root, claudeFile).config);
   const files = opencodeInventory(root);
-  const manifest = read(root, manifestPath(root)).config?.servers;
+  let manifest;
+  try {
+    const source = manifestPath(root);
+    const { config } = read(root, source);
+    if (config) manifest = validateManifest(source, config);
+  } catch {
+    console.warn('Cannot validate the MCP manifest; previewing client definitions without manifest annotations');
+  }
   const opencode = Object.fromEntries(files.flatMap(({ servers }) => Object.entries(servers)));
   const all = [...new Set([...names(claude), ...names(opencode)])].sort();
   for (const name of all) {

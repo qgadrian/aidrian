@@ -24,6 +24,8 @@ const skills = {
   'plan-review': new URL('../skills/plan-review/SKILL.md', import.meta.url),
   'specialist-review': new URL('../skills/specialist-review/SKILL.md', import.meta.url),
   'issue-verify-ac': new URL('../skills/issue-verify-ac/SKILL.md', import.meta.url),
+  'pr-write': new URL('../skills/pr-write/SKILL.md', import.meta.url),
+  'pr-review-loop': new URL('../skills/pr-review-loop/SKILL.md', import.meta.url),
 };
 
 async function install(context) {

@@ -44,10 +44,6 @@ function install({ dir, file, run }) {
   const archive = path.join(source, 'plugin.tar');
   run('git', '-C', path.resolve(import.meta.dirname, '..'), 'archive', '-o', archive, 'HEAD', 'plugins/aidrian');
   run('tar', '-C', source, '-xf', archive);
-  // Register only in the throwaway Git snapshot.
-  const server = path.join(source, 'plugins/aidrian/opencode/server.mjs');
-  writeFileSync(server, read(server).replace('const skills = {', `const skills = {
-  'pr-review-loop': new URL('../skills/pr-review-loop/SKILL.md', import.meta.url),`));
   const git = (...args) => run('git', '-C', source, ...args);
   git('init', '-q', '-b', 'main');
   git('add', 'plugins/aidrian');

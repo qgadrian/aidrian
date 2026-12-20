@@ -1306,7 +1306,8 @@ test('a deferred skill transform survives a rejected entry and preserves a proje
     added.push(id);
   } });
   assert.deepEqual(added, ['knowledge', 'harness-health', 'session-handoff', 'session-continue', 'worktree-new', 'worktree-cleanup',
-    'challenge', 'persona-audit', 'planning-agent', 'initiative-agent', 'plan-review', 'specialist-review', 'issue-verify-ac']);
+    'challenge', 'persona-audit', 'planning-agent', 'initiative-agent', 'plan-review', 'specialist-review', 'issue-verify-ac',
+    'pr-write', 'pr-review-loop']);
 });
 
 test('the server offers knowledge with its own references, preserves existing skills and tolerates registration failures', async () => {
@@ -1317,7 +1318,9 @@ test('the server offers knowledge with its own references, preserves existing sk
   await server.setup(context);
   assert.deepEqual([...skills.keys()], ['knowledge', 'adr-writer', 'lesson', 'harness-health', 'session-handoff', 'session-continue',
     'worktree-new', 'worktree-cleanup', 'challenge', 'persona-audit', 'planning-agent', 'initiative-agent', 'plan-review',
-    'specialist-review', 'issue-verify-ac']);
+    'specialist-review', 'issue-verify-ac', 'pr-write', 'pr-review-loop']);
+  assert.equal(skills.has('pr-auto-merge'), false);
+  assert.equal(skills.has('pr-merge-when-green'), false);
   assert.equal(skills.has('worktree-integrate'), false);
   const manual = manualSkills();
   for (const [id, entry] of skills) {

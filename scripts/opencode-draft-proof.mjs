@@ -48,11 +48,6 @@ function install({ dir, file, run }) {
   assert.equal(run(binary, '--version').trim(), 'opencode v2.6.6');
   run('git', '-C', path.dirname(import.meta.dirname), 'archive', '-o', file('plugin.tar'), 'HEAD', 'plugins/aidrian');
   run('tar', '-xf', 'plugin.tar');
-  const server = file('plugins/aidrian/opencode/server.mjs');
-  const source = read(server);
-  const entry = "  'pr-write': new URL('../skills/pr-write/SKILL.md', import.meta.url),";
-  assert.ok(!source.includes(entry));
-  writeFileSync(server, source.replace('const skills = {', `const skills = {\n${entry}`));
   run('git', 'add', '-f', 'plugins/aidrian');
   run('git', '-c', 'user.name=probe', '-c', 'user.email=probe@example.invalid', 'commit', '-qm', 'probe');
   run('git', 'switch', '-qc', 'docs/export');

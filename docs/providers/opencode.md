@@ -1190,8 +1190,7 @@ one consistent host version throughout each run.
   ([the probe](adding-a-host.md#the-adapters-fields)). The probe reads at most 64 folders, the root among them, while
   OpenCode reads up to `/`, so a config deeper above than that loads in OpenCode with no warning from `aidrian check`.
 - On macOS, `node --import ./scripts/test-state.mjs scripts/opencode-review-receipt-proof.mjs`
-  registered `pr-review-loop` only in a disposable OpenCode 2.6.6 installation. The released
-  plugin omits this skill from its OpenCode catalog. The shared CLI requested
+  loaded `pr-review-loop` from the Git-installed plugin on OpenCode 2.6.6. The shared CLI requested
   a reviewer, recorded a scripted clean result and returned `received` for the same commit.
   The simulated draft stayed open and unchanged. This verifies local review recording only.
 - `aidrian pr auto-merge` refuses a detected OpenCode session because the bridge lacks merge guard delivery.
@@ -1234,13 +1233,14 @@ one consistent host version throughout each run.
 - If OpenCode's event stream fails or is absent, `SessionEnd` stops running for that setup, with no notice.
 - The start lines go into `system` with the values a project and its machine hold: those of `config.json` and the names
   of `.aidrian.local.json` over them, doc paths, and the main checkout's branch name.
-- On macOS, `node scripts/opencode-draft-proof.mjs` registered `pr-write` in a disposable Git
+- On macOS, `node scripts/opencode-draft-proof.mjs` loaded `pr-write` from a disposable Git
   installation on OpenCode 2.6.6. A scripted model created one draft through a local recorder
   and read back its title, body, attribution and draft status. The probe never contacted GitHub.
-  The installed catalog still omits `pr-write`.
+  For attended work, check the target repository and branch first. The real skill can publish a draft
+  and start review. Required product feedback that cannot run leaves the draft open. OpenCode
+  offers neither merge skill. The Human handles merging after review and checks pass.
 - A scripted model loaded `skill-writer` and `knowledge` on OpenCode 2.6.4 in a trial. The plugin leaves
-  `skill-writer` out of the installed catalog: its case runner uses Claude and publishing calls `pr-write`,
-  which is unavailable here.
+  `skill-writer` out of the installed catalog because its case runner uses Claude.
 - On 2.6.6 `node scripts/opencode-manual-skill-proof.mjs` showed that `autoinvoke: false` hides
   guidance but still permits loading a skill by ID. Manual-only skills remain excluded.
 - `node scripts/opencode-challenge-proof.mjs` verifies the complete skill and plan schema and a scripted
@@ -1270,7 +1270,7 @@ one consistent host version throughout each run.
   evidence. A separate scripted approval produced one simulated checkbox edit after a fresh read.
   A denial or changed description produced no edit. Real tracker edits, independent judgment
   and implementation remain unverified.
-- Through `skill.transform`, the plugin offers `knowledge`, `adr-writer`, `lesson`, `harness-health`, `session-handoff`, `session-continue`, `worktree-new`, `worktree-cleanup`, `challenge`, `persona-audit`, `planning-agent`, `initiative-agent`, `plan-review`, `specialist-review`, and `issue-verify-ac` from
+- Through `skill.transform`, the plugin offers `knowledge`, `adr-writer`, `lesson`, `harness-health`, `session-handoff`, `session-continue`, `worktree-new`, `worktree-cleanup`, `challenge`, `persona-audit`, `planning-agent`, `initiative-agent`, `plan-review`, `specialist-review`, `issue-verify-ac`, `pr-write`, and `pr-review-loop` from
   the shared skill files. On 2.6.6 `node scripts/opencode-skill-precedence-proof.mjs` checked
   two synthetic skills. The project definition won even though `editor.get` missed it during
   registration. The plugin-only skill also loaded. Skills with manual invocation rules stay out.

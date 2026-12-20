@@ -1408,8 +1408,8 @@ runs `aidrian handoff verify` on a changed synthetic copy. The trial confirmed r
 only the source root present. For a second, intact checked copy, the application takes the brief
 from verification stdout, appends the resume instruction and starts a distinct parentless root
 in the same directory. Both histories ended in idle, and the destination user message and
-loopback provider request matched the full prompt exactly. The host closes before reporting;
-the Bun process has a 45-second limit including shutdown. This tests application-controlled
+loopback provider request matched the full prompt exactly. In the default mode, the host
+closes before reporting. This tests application-controlled
 continuation only. It neither switches a terminal session nor enables automatic continuation
 in the installed plugin.
 
@@ -1419,7 +1419,7 @@ retry after destination idle to report `kept`. These sequential checks cover a s
 process. They leave simultaneous starts, crash recovery and claim expiry unverified.
 
 Before prompting the fresh root, it writes and reads back the shared start record under
-the source ID. After the embedded host closes, the outer Node process checks the destination
+the source ID. After the first Bun process exits in either mode, Node checks the destination
 ID, directory, original brief path, slug, digest and first chain step again. The record
 identifies the created root. It cannot establish whether a prompt ran after an interruption.
 

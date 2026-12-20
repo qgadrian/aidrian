@@ -54,6 +54,15 @@ ${final}
   assert.deepEqual(files, Array(stops.length + 1).fill([]));
 }
 
+export function checkedPrompt(messages, expected) {
+  const users = messages.filter(m => m.role === 'user').map(m => m.content);
+  const instructions = users.flatMap(text => text.match(/Write no file at that path|The hook will not write it\./gu) ?? []);
+  const last = users.at(-1);
+  assert.equal(instructions.length, expected ? 1 : 0);
+  if (expected) assert.ok(last.includes(instructions[0]));
+  return last;
+}
+
 function configure(home, cwd, port) {
   const write = (name, value) => writeFileSync(path.join(cwd, name), JSON.stringify(value));
   mkdirSync(path.join(cwd, '.aidrian'), { recursive: true });
@@ -92,9 +101,11 @@ async function run(cause) {
       for await (const chunk of req.setEncoding('utf8')) body += chunk;
       const { messages } = JSON.parse(body);
       const answer = content => stream(res, { role: 'assistant', content });
-      if (req.headers['x-kind'] !== 'primary' || messages.at(-1).role === 'tool') return answer('DONE');
+      if (req.headers['x-kind'] !== 'primary') return answer('DONE');
       const session = req.headers['x-session'];
-      const text = messages.findLast(m => m.role === 'user').content;
+      const tool = messages.at(-1).role === 'tool';
+      const text = checkedPrompt(messages, !tool && cause && requests.length === 2 && session === requests[1].session);
+      if (tool) return answer('DONE');
       requests.push({ session, text });
       if (requests.length === 1) {
         const args = { agent: 'general', description, prompt: brief(target) };

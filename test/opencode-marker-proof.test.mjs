@@ -2,7 +2,19 @@ import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { reportHash } from '../plugins/aidrian/lib/dispatch-rows.mjs';
-import { verifyMarker } from '../scripts/opencode-marker-proof.mjs';
+import { checkedPrompt, verifyMarker } from '../scripts/opencode-marker-proof.mjs';
+
+test('each primary request contains only the expected correction and only at the end', () => {
+  for (const cause of ['handoff', 'marker']) {
+    const message = { role: 'user', content: sample(cause).requests[2].text };
+    assert.equal(checkedPrompt([message], true), message.content);
+    assert.throws(() => checkedPrompt([message], false), assert.AssertionError);
+    for (const messages of [[message, message], [{ ...message, content: message.content.repeat(2) }],
+      [message, { role: 'user', content: 'decoy' }]]) {
+      assert.throws(() => checkedPrompt(messages, true), assert.AssertionError);
+    }
+  }
+});
 
 function sample(cause) {
   const missing = cause === 'handoff';

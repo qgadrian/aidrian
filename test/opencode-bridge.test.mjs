@@ -1300,7 +1300,7 @@ test('each lib leaf the bridge may import imports node: built-ins alone', () => 
 });
 
 const offeredSkills = ['knowledge', 'adr-writer', 'lesson', 'harness-health', 'session-handoff', 'session-continue',
-  'worktree-new', 'worktree-cleanup', 'challenge', 'persona-audit', 'planning-agent', 'initiative-agent', 'plan-review',
+  'worktree-new', 'worktree-cleanup', 'challenge', 'persona-audit', 'planning-agent', 'initiative-agent', 'plan-review', 'quorum',
   'design-import', 'knowledge-update', 'specialist-review', 'issue-verify-ac', 'pr-write', 'pr-review-loop', 'worktree-integrate', 'pr-review', 'pr-review-fix',
   'orchestration', 'issue-implement', 'plan-implement', 'pr-product-feedback'];
 
@@ -1337,6 +1337,11 @@ test('the server offers knowledge with its own references, preserves existing sk
   context.skill = { transform: (apply) => apply(editor) };
   await server.setup(context);
   assert.deepEqual([...skills.keys()], offeredSkills);
+  const quorum = skills.get('quorum');
+  for (const ref of ['modes/plan.md', 'references/briefs.md', 'references/ledger.md']) {
+    assert.ok(quorum.content.includes(ref));
+    assert.ok(readFileSync(path.join(path.dirname(quorum.path), ref), 'utf8').trim());
+  }
   const design = skills.get('design-import');
   const update = skills.get('knowledge-update');
   for (const ref of ['steps/extend.md', 'steps/generate.md', 'steps/refresh.md', 'references/evidence.md']) {

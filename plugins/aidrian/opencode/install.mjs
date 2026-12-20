@@ -22,6 +22,7 @@ const skills = {
   'planning-agent': new URL('../skills/planning-agent/SKILL.md', import.meta.url),
   'initiative-agent': new URL('../skills/initiative-agent/SKILL.md', import.meta.url),
   'plan-review': new URL('../skills/plan-review/SKILL.md', import.meta.url),
+  quorum: new URL('../skills/quorum/SKILL.md', import.meta.url),
   'design-import': new URL('../skills/design-import/SKILL.md', import.meta.url),
   'knowledge-update': new URL('../skills/knowledge-update/SKILL.md', import.meta.url),
   'specialist-review': new URL('../skills/specialist-review/SKILL.md', import.meta.url),

@@ -1697,6 +1697,22 @@ tested interfaces and versions.
 disabled on this host. Enabling session guards, installing a merge skill or using `--standalone`
 does not enable these features. A person reviews and merges the pull request outside OpenCode.
 
+### Supervised plan quorum
+
+The catalog offers the shared `quorum` skill. For an attended `quorum plan <path>` without external Codex,
+set `quorum.plan.b.provider` to `agent` in `.aidrian/config.json`. Check `aidrian quorum roles plan` and
+[export](#optional-agent-definitions) the named roles. With the other defaults, these are `aidrian-code-reviewer`,
+`aidrian-product-manager` and a separate `aidrian-architect`. Stop before dispatch if any is missing.
+Both adversaries use the agent runner, so the ledger records `same_model: true`. The judge rules on cited objections
+and checks accepted changes for proportionality. A ruling is not permission to edit the plan or commit.
+
+On macOS with OpenCode 2.6.6, run `nice -n 19 node scripts/opencode-quorum-proof.mjs` from a committed checkout.
+The probe installs `HEAD` from a disposable local Git source and uses a loopback provider. It checks a missing judge
+and one full acceptance, including child receipts, `aidrian quorum check`, and the ledger name and hash against
+`git hash-object`. The project has no commits and the probe removes its state on exit.
+Routing, answers and the stop are scripted, not production guards or a test of model judgment. This does not verify
+external Codex, rebuttals, escalation, decide or product mode, automatic starts, or unattended decisions.
+
 ### Details and verification
 
 The 2.6.6 loopback runs repeated the 2.6.4 checks for agent identity and model selection, all 31

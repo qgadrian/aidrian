@@ -4,21 +4,25 @@ import test from 'node:test';
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { draft, fixtureVerifier } from '../scripts/opencode-issue-draft-proof.mjs';
+import { execFileSync } from 'node:child_process';
+import { draft } from '../scripts/opencode-issue-draft-proof.mjs';
+import { fixtureVerifier } from '../scripts/opencode-proof-checkout.mjs';
 
 test('issue draft rejects an in-place change to the untracked writer config', t => {
   const root = mkdtempSync(path.join(tmpdir(), 'issue-draft-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const file = name => path.join(root, name);
+  const run = (cmd, ...args) => execFileSync(cmd, args, { cwd: root, encoding: 'utf8' });
+  run('git', 'init', '-q');
   mkdirSync(file('config/opencode'), { recursive: true });
   mkdirSync(file('bin'));
   symlinkSync(process.execPath, file('bin/node'));
   const config = file('config/opencode/opencode.json');
   writeFileSync(config, '{"agents":{}}');
-  const verify = fixtureVerifier(file);
+  const verify = fixtureVerifier({ file, run });
   verify();
   writeFileSync(config, '{"agents":{}}\n');
-  assert.throws(verify, /Exported writer config changed/u);
+  assert.throws(verify, /Fixture changed: config\/opencode\/opencode.json/u);
   writeFileSync(config, '{"agents":{}}');
   rmSync(file('bin/node'));
   symlinkSync('other', file('bin/node'));

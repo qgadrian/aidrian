@@ -1828,6 +1828,8 @@ one consistent host version throughout each run.
   checks a disposable Git install of HEAD: a scripted local `extend` reads the installed step and evidence
   guide, checks the offered explorer against the installed catalog (including permissions and instructions),
   then dispatches it and waits for its findings before proposing an edit without writing.
+  The proof compares checkout status, fixture file contents, symlink targets and Git history, excluding
+  OpenCode's runtime cache, data, state and temporary Bun libraries. npm caches outside the checkout.
   This tests transport, not autonomous judgment or approval enforcement. `generate`, `refresh`, remote sources,
   tracker access and post-approval actions remain unverified.
 - For `design-import`, [export](#optional-agent-definitions) `aidrian-design-source-explorer` and

@@ -1,7 +1,8 @@
 // Opt-in macOS transport proof. Only the scripted provider chooses calls and draft content.
 import assert from 'node:assert/strict';
-import { globSync, mkdirSync, readFileSync, readlinkSync, writeFileSync } from 'node:fs';
-import { checkInstalledRole, installWithAgents } from './opencode-design-import-proof.mjs';
+import { globSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { checkInstalledRole } from './opencode-design-import-proof.mjs';
+import { fixtureVerifier, installForReadOnlyProof } from './opencode-proof-checkout.mjs';
 import { runSkillProof } from './opencode-health-proof.mjs';
 import { completedReview } from './opencode-plan-review-proof.mjs';
 
@@ -71,30 +72,14 @@ ${JSON.stringify(plan)}
 \`\`\``;
 }
 
-export function fixtureVerifier(file) {
-  const config = file('config/opencode/opencode.json');
-  const original = readFileSync(config);
-  return () => {
-    assert.ok(readFileSync(config).equals(original), 'Exported writer config changed');
-    assert.equal(readlinkSync(file('bin/node')), process.execPath);
-  };
-}
-
 function prepare(project) {
   const { file, run } = project;
-  // HOME is the checkout. Keep npm's install cache outside the fixture status check.
-  project.env.npm_config_cache = file('../npm-cache');
-  const agents = installWithAgents(project, [agent]);
-  const verifyFixture = fixtureVerifier(file);
+  const agents = installForReadOnlyProof(project, agent);
   mkdirSync(file('src'));
   writeFileSync(file(source), code);
   run('git', 'add', source, '.aidrian/config.json', 'opencode.json');
   run('git', '-c', 'user.name=probe', '-c', 'user.email=probe@example.invalid', 'commit', '-qm', 'fixture');
-  const snapshot = () => [
-    run('git', 'rev-list', '--all', '--reflog'),
-    run('git', 'status', '--porcelain', '-uall', '--', '.', ':!cache/', ':!data/', ':!state/', ':!.bun-*.node', ':!.bun-*.dylib'),
-  ];
-  const before = snapshot();
+  const verifyFixture = fixtureVerifier(project);
   const checked = new Set();
   let dispatch;
   let payload;
@@ -143,8 +128,6 @@ function prepare(project) {
     verifyOutput: stdout => assert.ok(stdout.includes(payload)),
     verify() {
       verifyFixture();
-      assert.deepEqual(snapshot(), before);
-      assert.equal(run('git', 'remote'), '');
       run('git', 'diff', '--exit-code', 'HEAD');
       console.log('Named writer returned the scripted draft; fixture and history unchanged.');
     },

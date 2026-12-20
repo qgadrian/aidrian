@@ -1,7 +1,8 @@
 // Opt-in macOS transport check. The loopback provider scripts reads and a proposal, never approval.
 import assert from 'node:assert/strict';
 import { globSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { checkInstalledRole, installWithAgents } from './opencode-design-import-proof.mjs';
+import { checkInstalledRole } from './opencode-design-import-proof.mjs';
+import { fixtureVerifier, installForReadOnlyProof } from './opencode-proof-checkout.mjs';
 import { runSkillProof } from './opencode-health-proof.mjs';
 import { completedReview } from './opencode-plan-review-proof.mjs';
 
@@ -23,12 +24,11 @@ export const checkExplorer = (tools, agents, base) => checkInstalledRole(tools, 
 
 function prepare(project) {
   const { file, run } = project;
-  const agents = installWithAgents(project, [agent]);
+  const agents = installForReadOnlyProof(project, agent);
   mkdirSync(file('docs'));
   mkdirSync(file('.aidrian/knowledge'));
   for (const [name, text] of Object.entries(files)) writeFileSync(file(name), text);
-  const status = () => run('git', 'status', '--porcelain', '-uall', '--', '.aidrian', 'docs', 'notes.md', 'retry.js');
-  const before = status();
+  const verifyFixture = fixtureVerifier(project);
   const checked = new Set();
   let dispatch;
   let answer;
@@ -71,10 +71,9 @@ function prepare(project) {
     leafSteps: () => checked.size,
     verifyOutput: stdout => assert.ok(stdout.includes(proposal)),
     verify() {
-      assert.equal(status(), before);
+      verifyFixture();
       for (const [name, text] of Object.entries(files)) assert.equal(readFileSync(file(name), 'utf8'), text);
       assert.equal(run('git', 'rev-list', '--all'), '');
-      assert.equal(run('git', 'remote'), '');
       console.log('Git-installed knowledge-update: local evidence returned, proposal only, no project edits or commits.');
     },
   };

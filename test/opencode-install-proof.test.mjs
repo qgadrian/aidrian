@@ -10,8 +10,9 @@ import { sampleReminder } from '../plugins/aidrian/lib/session-length.mjs';
 import { summaryContext } from '../plugins/aidrian/lib/summary-context.mjs';
 import { GUARDS, SESSION_GUARDS } from '../plugins/aidrian/opencode/routes.mjs';
 import { checkGuards } from '../scripts/opencode-evidence.mjs';
+import { reminder } from '../scripts/opencode-prompt-proof.mjs';
 import { command, handoffCall, handoffReminder, installLauncher, observeHook, postVerdict,
-  stopVerdict, verifyCandidate, verifyDefaultAgents, verifyDelivery, verifyInstall, verifyStopCandidate, verifySummary } from '../scripts/opencode-install-proof.mjs';
+  stopVerdict, verifyCandidate, verifyDefaultAgents, verifyDelivery, verifyInstall, verifyPrompt, verifyStopCandidate, verifySummary } from '../scripts/opencode-install-proof.mjs';
 
 const skills = ['skills/session-handoff/SKILL.md', 'skills/session-handoff/references/brief-template.md',
   'skills/session-handoff/references/brief-reread.md', 'skills/session-continue/SKILL.md'];
@@ -148,6 +149,36 @@ function packagePair(t, scripts, extra = []) {
   const paths = files.map(name => path.join(installed, name));
   return { dir, source, installed, paths, files };
 }
+
+test('installed names reminder appears once on the resumed prompt only after a pronoun', t => {
+  const start = 'hook-session-start.mjs';
+  const stop = 'hook-stop.mjs';
+  const helper = 'names-reminder.mjs';
+  const scripts = [start, stop, start, helper, stop, start, helper, stop];
+  const { dir, paths, installed } = packagePair(t, scripts,
+    ['opencode/session-hooks.mjs', 'lib/names-reminder.mjs', 'lib/names.mjs']);
+  const trace = scripts.map(script => ({ step: 'run', script, status: 0 }));
+  const user = content => ({ role: 'user', content });
+  const first = [user('Start the probe')];
+  const second = [...first, { role: 'assistant', content: 'First step complete.' }, user('Continue the probe')];
+  const history = [...second, { role: 'assistant', content: 'I finished the second step.' }];
+  const text = `Finish the probe\n\nAttached file: aidrian\nDescription: aidrian hook context\n\n${reminder}`;
+  const last = [...history, user(text)];
+  const turns = [first, second, last];
+  const check = (requests = turns, steps = trace, entries = paths) => verifyPrompt(dir, entries, steps, requests);
+  check();
+  for (const bad of ['Finish the probe', text.slice(1), text + reminder, text.replace('ProbeHuman', 'Human'),
+    text.replace('ProbeAssistant', 'Assistant')]) {
+    assert.throws(() => check([first, second, [...history, user(bad)]]));
+  }
+  assert.throws(() => check([first, [...second, user(reminder)], last]));
+  assert.throws(() => check([first, second, [{ role: 'system', content: reminder }, ...last]]));
+  assert.throws(() => check([first, second, [user(text)]]));
+  assert.throws(() => check(turns, [...trace, { step: 'run', script: 'hook-prompt.mjs', status: 0 }]));
+  assert.throws(() => check(turns, trace, [...paths, 'hook-prompt.mjs']));
+  writeFileSync(path.join(installed, 'scripts', helper), 'changed');
+  assert.throws(() => check(), /differs from Git/u);
+});
 
 test('installed summary context reaches each summary attempt once and neither primary request', t => {
   const scripts = ['hook-session-start.mjs', 'hook-stop.mjs'];

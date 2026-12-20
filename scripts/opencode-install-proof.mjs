@@ -11,6 +11,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { checkParents, stream } from './opencode-proof.mjs';
+import { reminder } from './opencode-prompt-proof.mjs';
 import { model, verify as verifyCompaction } from './opencode-compaction-proof.mjs';
 import { summaryContext } from '../plugins/aidrian/lib/summary-context.mjs';
 import { isolateProject } from './opencode-mcp-proof.mjs';
@@ -286,6 +287,29 @@ export function verifySummary(dir, paths, trace, requests) {
   verifyPackage(dir, paths, runs.map(row => row.script), ['opencode/session-hooks.mjs', 'lib/summary-context.mjs']);
 }
 
+const prompts = ['Start the probe', 'Continue the probe', 'Finish the probe'];
+const promptReplies = ['First step complete.', 'I finished the second step.', 'Done.'];
+
+export function verifyPrompt(dir, paths, trace, turns) {
+  const helper = 'names-reminder.mjs';
+  const scripts = [hooks[0], hooks[2], hooks[0], helper, hooks[2], hooks[0], helper, hooks[2]];
+  assert.deepEqual(trace.filter(row => row.step === 'run').map(({ script, status }) => [script, status]),
+    scripts.map(script => [script, 0]), new ProbeFailure('unexpected prompt hook sequence'));
+  verifyPackage(dir, paths, scripts, ['opencode/session-hooks.mjs', 'lib/names-reminder.mjs', 'lib/names.mjs']);
+  assert.equal(turns.length, prompts.length, new ProbeFailure('unexpected prompt turn count'));
+  const history = [];
+  for (const [i, messages] of turns.entries()) {
+    const attachment = i === 2 ? `\n\nAttached file: aidrian\nDescription: aidrian hook context\n\n${reminder}` : '';
+    history.push(['user', prompts[i] + attachment]);
+    const actual = messages.filter(m => m.role !== 'system').map(({ role, content }) =>
+      [role, typeof content === 'string' ? content : content.map(part => part.text).join('')]);
+    assert.deepEqual(actual, history, new ProbeFailure('unexpected resumed prompt or names attachment'));
+    assert.equal(JSON.stringify(messages).split('Names: the last reply said').length - 1, i === 2 ? 1 : 0,
+      new ProbeFailure('unexpected names reminder count'));
+    history.push(['assistant', promptReplies[i]]);
+  }
+}
+
 function observePath(dir) {
   const observer = path.join(dir, 'observer');
   mkdirSync(observer);
@@ -329,6 +353,7 @@ export function handoffReminder(messages) {
 }
 
 async function run(candidate) {
+  const prompt = candidate === '--prompt';
   const summary = candidate === '--summary';
   const stop = isStop(candidate);
   const handoff = candidate === '--handoff-candidate';
@@ -350,6 +375,10 @@ async function run(candidate) {
         'Confirmed **#12 merged into `main`**.\n\nNext priority: closing the remaining production tool-guard gaps.');
       const { messages, tools } = body;
       if (!tools?.some(t => t.function?.name === 'shell')) return stream(res, { role: 'assistant', content: 'done' });
+      if (prompt) {
+        observations.push(messages);
+        return stream(res, { role: 'assistant', content: promptReplies[observations.length - 1] ?? 'done' });
+      }
       const replies = messages.filter(m => m.role === 'tool').map(m => m.content);
       if (!candidate) verifyDefaultAgents(tools);
       if (handoff) {
@@ -391,10 +420,11 @@ async function run(candidate) {
       AIDRIAN_OPENCODE_TRACE: file('trace'),
       OPENCODE_DISABLE_MODELS_FETCH: '1', OPENCODE_DISABLE_AUTOUPDATE: '1', OPENCODE_DISABLE_DEFAULT_PLUGINS: '1' };
     const spec = snapshot(file('source'), env);
-    if (handoff) {
+    if (prompt || handoff) {
       const config = file('project/.aidrian/config.json');
-      writeFileSync(config, JSON.stringify({ ...JSON.parse(readFileSync(config)), state: { dir: file('record') },
-        session: { handoff: handoffSettings } }));
+      const settings = prompt ? { names: { human: 'ProbeHuman', ai: 'ProbeAssistant' } }
+        : { state: { dir: file('record') }, session: { handoff: handoffSettings } };
+      writeFileSync(config, JSON.stringify({ ...JSON.parse(readFileSync(config)), ...settings }));
     }
     if (candidate === '--blocking-candidate') guardedCheckout(cwd, env);
     mkdirSync(file('tools'));
@@ -416,11 +446,18 @@ async function run(candidate) {
         baseURL: `http://127.0.0.1:${server.address().port}/v1`, apiKey: 'dummy' },
         models: { probe: { name: 'probe', tool_call: true } } } } }));
     const local = `${policy}(allow network-outbound (remote tcp "localhost:*") (remote unix-socket))`;
-    const turn = (...args) => promisify(execFile)(sandbox, ['-p', local, opencode, 'run', '--standalone', ...args,
-      '-m', 'localprobe/probe', 'Run the probe'], { cwd, env, timeout: 45000 });
+    const turn = (text = 'Run the probe', ...args) => promisify(execFile)(sandbox, ['-p', local, opencode, 'run', '--standalone', ...args,
+      '-m', 'localprobe/probe', text], { cwd, env, timeout: 45000 });
+    if (prompt) {
+      for (const [i, text] of prompts.entries()) await turn(text, ...(i ? ['--continue'] : []));
+      if (failure) throw failure;
+      verifyPrompt(dir, lines('paths'), lines('trace'), observations);
+      console.log('Git install: one native names reminder after a pronoun, none after an ordinary reply. Prompts preserved. No blocking prompt script ran.');
+      return;
+    }
     await turn();
     if (summary) {
-      await turn('-s', readFileSync(file('session'), 'utf8'));
+      await turn(undefined, '-s', readFileSync(file('session'), 'utf8'));
       verifySummary(dir, lines('paths'), lines('trace'), observations);
       console.log('Git install: one native checklist per summary, none on primary requests. No PreCompact script ran.');
       return;
@@ -441,7 +478,7 @@ async function run(candidate) {
     if (candidate) {
       verifyCandidate(dir, lines('paths'), lines('trace'), results ?? []);
       assert.equal(readFileSync(file('verdict'), 'utf8'), 'pre0\npre1\nverified\n', new ProbeFailure('unexpected candidate payloads'));
-      console.log('Disposable candidate: combined guard verdicts, file effects, read, glob, grep and handoff skill delivery verified.');
+      console.log('Installed session guards: combined verdicts, file effects, read, glob, grep and handoff skill delivery verified.');
       return;
     }
     verifyDelivery(installed(), results ?? []);
@@ -463,8 +500,8 @@ async function run(candidate) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const candidate = process.argv[2];
-  if (process.argv.length > 3 || ![undefined, '--blocking-candidate', '--stop-candidate', '--handoff-candidate', '--summary'].includes(candidate)) {
-    throw new Error('Expected only optional --blocking-candidate, --stop-candidate, --handoff-candidate or --summary');
+  if (process.argv.length > 3 || ![undefined, '--blocking-candidate', '--stop-candidate', '--handoff-candidate', '--summary', '--prompt'].includes(candidate)) {
+    throw new Error('Expected only optional --blocking-candidate, --stop-candidate, --handoff-candidate, --summary or --prompt');
   }
   await run(candidate).catch(error => {
     const reason = error instanceof ProbeFailure ? error.message : error.code ?? error.name;

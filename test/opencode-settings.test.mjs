@@ -1,9 +1,22 @@
 import '../scripts/test-state.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { configure, preferences, parseField } from '../plugins/aidrian-opencode-mod/settings.mjs';
+import { configure, preferences, parseField, openSession } from '../plugins/aidrian-opencode-mod/settings.mjs';
 import { sessionUsage } from '../plugins/aidrian-opencode-mod/subscriptions.mjs';
 import { nativeName } from '../plugins/aidrian/opencode/orchestration.mjs';
+
+test('only navigate after confirming stored child assignments', async () => {
+  const plan = { agent: 'aidrian-coordinator', model: { providerID: 'p', id: 'm' },
+    metadata: { aidrianModels: { 'aidrian-explorer': { model: 'p/m' } } } };
+  const routes = [];
+  const session = { create: async () => ({ id: 'new' }), get: async () => ({ ...plan, metadata: {} }) };
+  const context = { client: { session }, ui: { router: { navigate: route => routes.push(route) } } };
+  await assert.rejects(openSession(context, plan), /specialist models/);
+  assert.deepEqual(routes, []);
+  session.get = async () => ({ ...structuredClone(plan), id: 'new' });
+  await openSession(context, plan);
+  assert.equal(routes[0].sessionID, 'new');
+});
 
 test('cockpit persists only saved changes and reset restores CLI options', async () => {
   const options = { ticketPrefixes: 'ENG', providerUsage: { enabled: false } };

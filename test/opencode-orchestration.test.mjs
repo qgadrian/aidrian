@@ -41,12 +41,20 @@ test('requires intact primary and child roles and keeps native overrides', () =>
 });
 
 test('namespaced model IDs survive launch and direct dispatch', async () => {
-  const ref = { ...engineer, id: 'vendor/worker:free' };
+  const ref = { ...engineer, id: 'vendor/@worker:free' };
   const plan = launchPlan(inspectRoles(agents, catalog), { [worker]: ref },
     [...models, { ...ref, variants: [{ id: 'high' }] }], root);
   const event = { agent: coordinator, tool: 'subagent', input: { agent: worker } };
   await applyChoices({ session: { get: async () => plan } }, event);
-  assert.equal(event.input.model, 'b/vendor/worker:free#high');
+  assert.equal(event.input.model, 'b/vendor/@worker:free#high');
+});
+
+test('additional scoped denies preserve restrictions while allows conflict', () => {
+  for (const effect of ['deny', 'allow']) {
+    const permissions = [...agents[1].permissions, { action: 'edit', resource: 'src/*', effect }];
+    const profile = inspectRoles([{ ...agents[1], permissions }], catalog);
+    assert.equal(profile.roles.length, effect === 'deny' ? 1 : 0);
+  }
 });
 
 test('unreadable coordinator metadata leaves native dispatch untouched', async () => {

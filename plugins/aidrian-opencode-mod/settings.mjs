@@ -1,7 +1,8 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import { coordinator, launchPlan, nativeName, profileRpc } from '../aidrian/opencode/orchestration.mjs';
+import { available, coordinator, launchPlan, nativeName, profileRpc } from '../aidrian/opencode/orchestration.mjs';
+import { isDeepStrictEqual } from 'node:util';
 
 const sections = {
   prs: 'Pull requests', tickets: 'Tickets', agents: 'Running agents', lessons: 'Lessons',
@@ -126,7 +127,7 @@ async function assignments(context, saved, persist) {
     } else {
       const ref = await chooseModel(dialog, models);
       if (ref === 'inherit') delete draft[key];
-      else if (ref) draft[key] = ref;
+      else if (ref) draft[key] = available(ref, models, key);
     }
   }
 }
@@ -147,8 +148,15 @@ async function start(context, overrides) {
   });
   const ok = await context.ui.dialog.confirm({ title: 'Start a new coordinated session?', message: summary.join('\n') });
   if (!ok) return;
+  await openSession(context, plan, location);
+}
+
+export async function openSession(context, plan, location) {
   const created = await context.client.session.create({ ...plan, location });
   const session = await context.client.session.get({ sessionID: created.id });
+  if (!isDeepStrictEqual(session.metadata?.aidrianModels, plan.metadata.aidrianModels)) {
+    throw new Error('The session did not retain the confirmed specialist models. No prompt was sent.');
+  }
   if (session.agent !== coordinator || !session.model || nativeName(session.model) !== nativeName(plan.model)) {
     const actual = session.model ? nativeName(session.model) : 'no model';
     throw new Error(`Expected ${coordinator} · ${nativeName(plan.model)}, received ${session.agent} · ${actual}. No prompt was sent.`);

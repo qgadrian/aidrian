@@ -5,18 +5,18 @@ export const profileRpc = {
   events: {},
   methods: { inspect: { input: { type: 'object', additionalProperties: false }, output: { type: 'object' } } },
 };
-const pair = /^[a-zA-Z0-9][\w-]{0,63}(?:\/[a-zA-Z0-9][\w.:-]{0,127})+$/u;
-const variant = /^[a-zA-Z0-9][\w.-]{0,63}$/u;
+const segment = /^[^\s\p{C}#/\\]+$/u;
+const valid = value => typeof value === 'string' && segment.test(value) && value !== '.' && value !== '..';
 
 export function reference({ model, effort }, role) {
-  if (typeof model !== 'string' || !pair.test(model) || model.includes('..')) {
+  if (typeof model !== 'string' || !model.includes('/') || !model.split('/').every(valid)) {
     throw new Error(`${role}: expected provider/model. Set effort separately.`);
   }
   const slash = model.indexOf('/');
   const providerID = model.slice(0, slash);
   const id = model.slice(slash + 1);
   if (effort === undefined) return { providerID, id };
-  if (typeof effort !== 'string' || !variant.test(effort) || effort.includes('..')) {
+  if (!valid(effort)) {
     throw new Error(`${role}: invalid variant`);
   }
   return { providerID, id, variant: effort };
@@ -28,6 +28,8 @@ export function nativeName(ref) {
 }
 
 export function available(ref, models, role) {
+  if (!valid(ref.providerID)) throw new Error(`${role}: invalid provider`);
+  reference({ model: `${ref.providerID}/${ref.id}`, effort: ref.variant }, role);
   const model = models.find(m => m.providerID === ref.providerID && m.id === ref.id);
   if (!model) throw new Error(`${role}: ${nativeName(ref)} unavailable. Check the connected provider.`);
   const choices = model.variants.map(v => v.id);
@@ -48,8 +50,9 @@ export function inspectRoles(agents, catalog) {
     const expected = catalog[id];
     const mode = primary ? 'primary' : 'subagent';
     const restricted = expected.permissions.every(rule => {
-      const last = agent.permissions.findLast(p => p.action === rule.action || p.action === '*');
-      return last?.effect === rule.effect && last.resource === rule.resource;
+      const relevant = agent.permissions.filter(p => p.action === rule.action || p.action === '*');
+      const broad = relevant.findLastIndex(p => p.resource === rule.resource);
+      return broad >= 0 && relevant.slice(broad).every(p => p.effect === rule.effect);
     });
     if (agent.mode !== mode || agent.system !== expected.system || !restricted) {
       conflicts.push(agent.id);

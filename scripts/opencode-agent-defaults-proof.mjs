@@ -8,10 +8,13 @@ const plugin = new URL('../plugins/aidrian/', import.meta.url);
 const script = 'hook-agent-pre.mjs';
 const agent = 'aidrian-explorer';
 const read = { path: 'marker.txt' };
+const nextRead = { path: 'second.txt' };
+const followPrompt = 'Check resumed explorer';
 const definition = new URL(`opencode/agents/${agent}.md`, plugin);
 const instructions = readFileSync(definition, 'utf8').split('\n---\n')[1].trim();
 assert.ok(instructions.length > 0);
 const input = explicit => ({ ...dispatch, agent, ...(explicit ? { model: 'localprobe/second' } : {}) });
+const follow = (override, sessionID) => ({ ...input(override), sessionID, prompt: followPrompt });
 
 function configure(dir, write) {
   mkdirSync(path.join(dir, '.opencode/agents'), { recursive: true });
@@ -19,6 +22,7 @@ function configure(dir, write) {
   mkdirSync(path.join(dir, '.aidrian'));
   write('.aidrian/config.json', { version: 1, models: { opencode: { agents: { explorer: { model: 'localprobe/alternate' } } } } });
   writeFileSync(path.join(dir, read.path), 'ok');
+  writeFileSync(path.join(dir, nextRead.path), 'ok');
   const routes = JSON.parse(readFileSync(new URL('opencode/routes.generated.json', plugin)));
   write('routes.json', routes.filter(route => route.script === script && route.event === 'PreToolUse'));
   writeFileSync(path.join(dir, 'server.mjs'), `
@@ -35,7 +39,7 @@ function configure(dir, write) {
   `);
 }
 
-export function verify(explicit, events, requests, trace) {
+export function verify(explicit, events, requests, trace, override = false) {
   const root = events[0].sessionID;
   const child = events[1].sessionID;
   for (const id of [root, child]) assert.match(id, /^ses_[a-zA-Z0-9]+$/u);
@@ -44,30 +48,50 @@ export function verify(explicit, events, requests, trace) {
   assert.deepEqual(events, [
     { version, sessionID: root, id: root, tool: 'subagent', agent: 'build', input: input(explicit) },
     { version, sessionID: child, id: child, parentID: root, tool: 'read', agent, input: read },
+    { version, sessionID: root, id: root, tool: 'subagent', agent: 'build', input: follow(override, child) },
+    { version, sessionID: child, id: child, parentID: root, tool: 'read', agent, input: nextRead },
   ]);
-  assert.deepEqual(trace.filter(row => row.step === 'run').map(row => [row.script, row.status]), [[script, 0]]);
+  assert.deepEqual(trace.filter(row => row.step === 'run').map(row => [row.script, row.status]), [[script, 0], [script, 0]]);
+  // OpenCode prefixes the first prompt with a child-session notice.
+  assert.ok(requests[1].prompt.endsWith(dispatch.prompt));
+  assert.ok(!requests[1].prompt.includes(followPrompt));
   assert.deepEqual(requests, [
     { caller: 'root', model: 'probe', generated: false },
-    { caller: 'child', model: explicit ? 'second' : 'alternate', generated: true },
+    { caller: 'child', model: explicit ? 'second' : 'alternate', generated: true, prompt: requests[1].prompt },
+    { caller: 'root', model: 'probe', generated: false },
+    { caller: 'child', model: explicit || override ? 'second' : 'alternate', generated: true, prompt: followPrompt },
   ]);
 }
 
-export function probe(explicit) {
+export function probe(explicit, override = false) {
   const requests = [];
   return {
     configure,
     models: { alternate: { name: 'alternate', tool_call: true }, second: { name: 'second', tool_call: true } },
-    calls: child => child ? [['read', read]] : [['subagent', input(explicit)]],
-    observe({ model, messages, tools }, { root, child, index }) {
-      if (index || (!root && !child)) return;
-      // The title request can carry the same prompt without the caller's tools.
-      const tool = child ? 'read' : 'subagent';
-      if (!tools?.some(t => t.function?.name === tool)) return;
+    turn({ model, messages, tools }, rootPrompt) {
+      const at = messages.findLastIndex(m => m.role === 'user');
+      if (at < 0 || messages.slice(at + 1).some(m => m.role === 'tool')) return;
+      const text = messages[at].content;
+      const has = name => tools?.some(t => t.function?.name === name);
       const generated = messages.some(m => m.role === 'system' && typeof m.content === 'string' && m.content.includes(instructions));
-      requests.push({ caller: child ? 'child' : 'root', model, generated });
+      const index = requests.length;
+      if (index === 0 || index === 2) {
+        const notice = JSON.stringify(text);
+        const marker = index ? '<background-result' : rootPrompt;
+        if (!has('subagent') || !notice.includes(marker)) return;
+        const sessionID = notice.match(/ses_[a-zA-Z0-9]+/u)?.[0];
+        if (index && !sessionID) return;
+        requests.push({ caller: 'root', model, generated });
+        const args = index ? follow(override, sessionID) : input(explicit);
+        return ['subagent', args, `call_${index}`];
+      }
+      if (index > 3 || !has('read') || typeof text !== 'string') return;
+      requests.push({ caller: 'child', model, generated, prompt: text });
+      const file = index === 1 ? read : nextRead;
+      return ['read', file, `call_${index}`];
     },
     verify(_, events, load) {
-      verify(explicit, events, requests, load('trace').trim().split('\n').map(JSON.parse));
+      verify(explicit, events, requests, load('trace').trim().split('\n').map(JSON.parse), override);
     },
   };
 }
@@ -75,7 +99,8 @@ export function probe(explicit) {
 if (process.argv[1] === import.meta.filename) {
   try {
     for (const explicit of [false, true]) await run(probe(explicit));
-    console.log('OpenCode 2.6.4: generated explorer identity, configured model and explicit override verified.');
+    await run(probe(false, true));
+    console.log('OpenCode 2.6.4: explorer identity, instructions, prompts and models verified on dispatch and resume.');
   } catch {
     console.error('OpenCode agent defaults proof failed.');
     process.exitCode = 1;

@@ -1423,6 +1423,13 @@ the source ID. After the embedded host closes, the outer Node process checks the
 ID, directory, original brief path, slug, digest and first chain step again. The record
 identifies the created root. It cannot establish whether a prompt ran after an interruption.
 
+With the default SDK settings, a second Bun process using the same private home and project
+received `SessionNotFoundError` for the recorded destination. The trial sets `database.path`
+to the same disposable SQLite file in both processes. After the first process exits, the
+second reads the destination ID from the start record. It must find the same two roots,
+the exact destination prompt, an assistant message and idle, without another model request.
+Each process has its own 45-second limit. This checks orderly shutdown only.
+
 ## Limits
 
 Work only in a task worktree. Never merge from OpenCode. A successful test in a disposable project

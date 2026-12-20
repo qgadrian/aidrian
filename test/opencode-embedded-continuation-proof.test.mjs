@@ -1,7 +1,7 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { verify, verifyStart } from '../scripts/opencode-embedded-continuation-proof.mjs';
+import { verify, verifyRecovery, verifyStart } from '../scripts/opencode-embedded-continuation-proof.mjs';
 
 const directory = '/fixture';
 const brief = 'Synthetic brief.\n\n';
@@ -32,6 +32,15 @@ const result = {
 };
 const request = content => ({ kind: 'primary', messages: [{ role: 'user', content }] });
 const requests = [request(original), request([{ type: 'text', text: fresh }])];
+
+test('a fresh process must find the same roots and exact completed destination prompt', () => {
+  const actual = { roots: result.roots, destination, history: result.fresh };
+  verifyRecovery(actual, result);
+  for (const change of [{ roots: [] }, { roots: [...actual.roots, root('ses_extra')] },
+    { destination: source }, { history: result.original }, { history: result.fresh.slice(0, 2) }]) {
+    assert.throws(() => verifyRecovery({ ...actual, ...change }, result), assert.AssertionError);
+  }
+});
 
 test('duplicate attempts must encounter the shared claim at both stages', () => {
   for (const change of [{ duringLaunch: 'unknown' }, { afterCompletion: 'running' }, { afterCompletion: undefined }]) {

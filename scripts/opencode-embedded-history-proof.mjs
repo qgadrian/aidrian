@@ -76,7 +76,7 @@ export async function runEmbedded(prepare) {
     await once(server, 'listening');
     const cwd = path.join(dir, 'project');
     mkdirSync(cwd);
-    const { program, check } = prepare(dir, cwd);
+    const { program, check, reopen } = prepare(dir, cwd);
     writeFileSync(path.join(cwd, 'probe.mjs'), program);
     const baseURL = `http://127.0.0.1:${server.address().port}/v1`;
     writeFileSync(path.join(cwd, 'opencode.json'), JSON.stringify({
@@ -91,9 +91,20 @@ export async function runEmbedded(prepare) {
     await exec('npm', ['install', '--prefix', dir, '--ignore-scripts', '--no-audit', '--no-fund', '@opencode/sdk@2.6.6'],
       { cwd: dir, env, timeout: 300000 });
     const policy = '(version 1)(allow default)(deny network-outbound)(allow network-outbound (remote tcp "localhost:*"))';
-    const { stdout } = await exec('/usr/bin/sandbox-exec', ['-p', policy, 'bun', '--no-install', 'probe.mjs'],
-      { cwd, env, timeout: 45000, killSignal: 'SIGKILL' });
-    check(JSON.parse(stdout), requests);
+    const run = async () => {
+      const { stdout } = await exec('/usr/bin/sandbox-exec', ['-p', policy, 'bun', '--no-install', 'probe.mjs'],
+        { cwd, env, timeout: 45000, killSignal: 'SIGKILL' });
+      return JSON.parse(stdout);
+    };
+    const result = await run();
+    check(result, requests);
+    if (reopen) {
+      const count = requests.length;
+      const recovery = reopen(result);
+      writeFileSync(path.join(cwd, 'probe.mjs'), recovery.program);
+      recovery.check(await run());
+      assert.equal(requests.length, count);
+    }
   } finally {
     server.close();
     server.closeAllConnections();

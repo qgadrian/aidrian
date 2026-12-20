@@ -94,7 +94,12 @@ async function trial(host, idle, changed, valid, sourceText, suffix) {
     original: await history(source), fresh: await history(destination) };
 }
 
+export function verifyRecovery(actual, result) {
+  assert.deepEqual(actual, { roots: result.roots, destination: result.destination, history: result.fresh });
+}
+
 function prepare(dir, cwd) {
+  const database = JSON.stringify({ path: join(dir, 'sessions.sqlite') });
   const { brief, ...valid } = prepareCopy(dir);
   const changed = prepareCopy(join(dir, 'changed'));
   writeFileSync(changed.copy, brief + 'Changed after check.\n');
@@ -113,7 +118,7 @@ function prepare(dir, cwd) {
       await ctx.session.hook('http.request', event => event.request.headers.set('x-proof-kind', event.kind));
       await ctx.session.hook('experimental.idle', ({ sessionID }) => { idle.push(sessionID); });
     }};
-    const host = await OpenCode.create({ plugins: [plugin] });
+    const host = await OpenCode.create({ database: ${database}, plugins: [plugin] });
     let result;
     try {
       result = await trial(host, idle, ...${JSON.stringify([changed, valid, sourcePrompt, instruction])});
@@ -122,7 +127,29 @@ function prepare(dir, cwd) {
     }
     console.log(JSON.stringify(result));
   `;
-  return { program, check(result, requests) {
+  function reopen(result) {
+    const program = `
+      import { OpenCode } from '@opencode/sdk';
+      import { lookStarted, openStore } from ${JSON.stringify(new URL('../plugins/aidrian/lib/handoff-markers.mjs', import.meta.url).href)};
+      const store = openStore(${JSON.stringify(join(dir, 'probe-state'))}, { checkouts: [process.cwd()] });
+      const { value, unread } = lookStarted(store, ${JSON.stringify(result.source)});
+      if (unread || !value || value.session !== value.id || value.cwd !== process.cwd()) throw Error('Missing destination');
+      const destination = value.session;
+      const host = await OpenCode.create({ database: ${database} });
+      try {
+        const page = await host.sessions.list({ limit: 3 });
+        const roots = page.data.map(s => ({ id: s.id, parent: s.parentID ?? null, directory: s.location.directory }))
+          .sort((a, b) => a.id < b.id ? -1 : 1);
+        const messages = await host.message.list({ sessionID: destination, order: 'asc', limit: 4 });
+        const history = messages.data.map(m => m.type === 'user' ? [m.type, m.text] : m.type);
+        console.log(JSON.stringify({ roots, destination, history }));
+      } finally {
+        await host.close();
+      }
+    `;
+    return { program, check: actual => verifyRecovery(actual, result) };
+  }
+  return { program, reopen, check(result, requests) {
     verify(result, requests, cwd, brief);
     const store = openStore(join(dir, 'probe-state'), { checkouts: [cwd] });
     verifyStart(lookStarted(store, result.source), result.destination, cwd, valid);

@@ -1464,6 +1464,13 @@ only the exact user prompt in the destination history and make no further model 
 The provider already received the prompt, so a missing assistant entry cannot justify
 resending it. Machine failure and interruption during tool execution remain untested.
 
+The recovery reader follows the same bounded message pages as usage collection. For a
+recorded root it reports `prompt-only` for the exact expected prompt alone, or `succeeded`
+when that prompt is followed by a text-only assistant reply with finish reason `stop`
+and an idle event with outcome `succeeded`. Other histories and incomplete reads return
+`unknown`. These observations describe the first turn in a quiet, application-owned host.
+None authorizes another prompt or establishes that work outside the session succeeded.
+
 ## Limits
 
 Work only in a task worktree. Never merge from OpenCode. A successful test in a disposable project

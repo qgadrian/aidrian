@@ -47,7 +47,14 @@ function append(lines, message) {
 // readPage({ sessionID, limit, order | cursor }, signal) returns the decoded SessionMessagesResponse.
 // Use a single deadline across pages. Return null on an incomplete read: a suffix would give the
 // reminder a false first request, and a prefix would give it a stale context size.
-export async function readTranscript({ sessionID, readPage, ms = 1000 }) {
+export async function readTranscript(options) {
+  const lines = [];
+  if (!await visitMessages(options, message => append(lines, message))) return null;
+  return lines.length ? `${lines.join('\n')}\n` : '';
+}
+
+// Only a true result permits using the projection. Discard partial observations on failure.
+export async function visitMessages({ sessionID, readPage, ms = 1000 }, visit) {
   if (!name(sessionID) || !/^ses_[a-zA-Z0-9]+$/u.test(sessionID)) return null;
   const controller = new AbortController();
   const deadline = performance.now() + ms;
@@ -56,7 +63,6 @@ export async function readTranscript({ sessionID, readPage, ms = 1000 }) {
     timer = setTimeout(() => resolve(null), ms);
   });
   try {
-    const lines = [];
     const ids = new Set();
     const cursors = new Set();
     let remaining = MAX_BYTES;
@@ -70,11 +76,11 @@ export async function readTranscript({ sessionID, readPage, ms = 1000 }) {
       for (const message of response.data) {
         if (!name(message?.id) || !name(message.type) || ids.has(message.id)) return null;
         ids.add(message.id);
-        if (!append(lines, message)) return null;
+        if (!visit(message)) return null;
       }
       if (performance.now() >= deadline) return null;
       const cursor = response.cursor?.next;
-      if (cursor === null) return lines.length ? `${lines.join('\n')}\n` : '';
+      if (cursor === null) return true;
       if (typeof cursor !== 'string' || !cursor || cursors.has(cursor)) return null;
       cursors.add(cursor);
       page = { cursor };

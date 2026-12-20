@@ -54,7 +54,8 @@ export function withProfile(profile, name, choices) {
     const key = group && choices[group] ? group : 'default';
     const base = reference(choices[key], key);
     if (role.ref) {
-      if (role.sources.model === 'native' && nativeName(role.ref) !== nativeName(base)) {
+      const expected = role.sources.effort === 'personal project' ? { ...base, variant: role.ref.variant } : base;
+      if (role.sources.model === 'native' && nativeName(role.ref) !== nativeName(expected)) {
         return { ...role, conflict: `native ${nativeName(role.ref)} differs from ${nativeName(base)}` };
       }
       return role;

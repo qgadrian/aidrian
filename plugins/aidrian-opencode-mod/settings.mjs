@@ -203,7 +203,9 @@ export function settings(context) {
     const preview = active(profile, state, name);
     const overrides = state.projects[project] ?? {};
     const selected = currentModel(context);
-    launchPlan(preview, overrides, models, selected);
+    // Saving native inheritance is valid even before a primary model is selected.
+    // start() always validates the actual launch against the current catalogue.
+    if (name !== 'inherit') launchPlan(preview, overrides, models, selected);
     const rows = assignmentOptions(preview.roles, overrides, selected);
     const ok = await dialog.confirm({ title: `Assignments · ${name}`,
       message: rows.map(row => `${row.title}: ${row.description}`).join('\n') });

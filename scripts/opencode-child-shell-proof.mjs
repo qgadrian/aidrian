@@ -36,7 +36,7 @@ function configure(dir, url, bridge, evidence, stopMode) {
     import { GUARDS } from ${plugin('routes.mjs')};` : '';
   const proof = path.resolve(import.meta.dirname, 'opencode-shell-evidence-proof.mjs');
   const seam = evidence ? `observer(${JSON.stringify(dir)}, ${JSON.stringify(process.execPath)}, events, ${JSON.stringify(stopMode)})` : 'null';
-  const setup = bridge ? `await setup(ctx, { ${stopMode ? 'spawn: evidence.spawn,' : ''} observeShellCall: evidence?.after, guards: [...GUARDS,
+  const setup = bridge ? `await setup(ctx, { ${stopMode ? 'spawn: evidence.spawn, shellWakeTurn: evidence.wake,' : ''} observeShellCall: evidence?.after, guards: [...GUARDS,
         { event: 'SubagentStop', script: '${script}', fixture: 'subagent-stop' }] });` : '';
   write('package.json', { name: 'child-shell-proof', type: 'module', exports: { '.': './observer.mjs' } });
   writeFileSync(path.join(dir, 'observer.mjs'), `

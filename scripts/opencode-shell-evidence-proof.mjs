@@ -45,7 +45,7 @@ export function observer(dir, node, events, stopMode) {
   const ready = Promise.withResolvers();
   const stopped = Promise.withResolvers();
   let owner;
-  let completed, matched;
+  let completed;
   let delivered = false;
   async function bounded(promise) {
     let timer;
@@ -94,8 +94,12 @@ export function observer(dir, node, events, stopMode) {
       if (sessionID !== owner || background.length) return;
       if (stopMode !== 'late') await bounded(ready.promise);
       const history = await session.context({ sessionID });
-      matched = stopMode === 'matched' && delivered ? wakeTurn(history, completed) : null;
       events.push({ type: 'stop', history: history.map(m => m.type) });
+    },
+    wake(who, history, background) {
+      if (stopMode !== 'matched' || !delivered || !completed || !Array.isArray(background) || background.length ||
+          who.agent !== completed.agent || who.root !== completed.root || who.dir !== completed.cwd) return null;
+      return wakeTurn(history, completed);
     },
     spawn(node, args, options) {
       const child = spawn(node, args, options);
@@ -105,11 +109,6 @@ export function observer(dir, node, events, stopMode) {
         const input = JSON.parse(text);
         const report = input.last_assistant_message;
         if (report === claim) {
-          if (matched && input.agent_id === completed.agent && input.session_id === completed.root &&
-              input.cwd === completed.cwd && input.evidence_turn_id === null) {
-            input.evidence_turn_id = matched;
-            text = JSON.stringify(input);
-          }
           child.once('close', () => stopped.resolve());
           const records = checks(path.dirname(dir));
           events.push({ type: 'stop', delivered, available: records.map(row => [row.agentId, row.turnId, row.status]) });

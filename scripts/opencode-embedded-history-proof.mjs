@@ -65,6 +65,18 @@ const probe = `
   }
 `;
 
+export async function probeResult(execution, expectExit = false) {
+  let output;
+  try {
+    output = await execution;
+  } catch (error) {
+    if (!expectExit || error.code !== 17 || error.signal || error.killed) throw error;
+    return JSON.parse(error.stdout);
+  }
+  assert.ok(!expectExit, 'Expected abrupt exit before host.close');
+  return JSON.parse(output.stdout);
+}
+
 export async function runEmbedded(prepare) {
   const base = realpathSync(tmpdir());
   checkParents(base);
@@ -76,7 +88,7 @@ export async function runEmbedded(prepare) {
     await once(server, 'listening');
     const cwd = path.join(dir, 'project');
     mkdirSync(cwd);
-    const { program, check, reopen } = prepare(dir, cwd);
+    const { program, check, reopen, interrupt } = prepare(dir, cwd);
     writeFileSync(path.join(cwd, 'probe.mjs'), program);
     const baseURL = `http://127.0.0.1:${server.address().port}/v1`;
     writeFileSync(path.join(cwd, 'opencode.json'), JSON.stringify({
@@ -91,12 +103,9 @@ export async function runEmbedded(prepare) {
     await exec('npm', ['install', '--prefix', dir, '--ignore-scripts', '--no-audit', '--no-fund', '@opencode/sdk@2.6.6'],
       { cwd: dir, env, timeout: 300000 });
     const policy = '(version 1)(allow default)(deny network-outbound)(allow network-outbound (remote tcp "localhost:*"))';
-    const run = async () => {
-      const { stdout } = await exec('/usr/bin/sandbox-exec', ['-p', policy, 'bun', '--no-install', 'probe.mjs'],
-        { cwd, env, timeout: 45000, killSignal: 'SIGKILL' });
-      return JSON.parse(stdout);
-    };
-    const result = await run();
+    const run = expectExit => probeResult(exec('/usr/bin/sandbox-exec', ['-p', policy, 'bun', '--no-install', 'probe.mjs'],
+      { cwd, env, timeout: 45000, killSignal: 'SIGKILL' }), expectExit);
+    const result = await run(interrupt);
     check(result, requests);
     if (reopen) {
       const count = requests.length;

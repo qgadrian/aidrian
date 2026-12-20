@@ -98,7 +98,7 @@ export function verifyRecovery(actual, result) {
   assert.deepEqual(actual, { roots: result.roots, destination: result.destination, history: result.fresh });
 }
 
-function prepare(dir, cwd) {
+function prepare(dir, cwd, interrupt) {
   const database = JSON.stringify({ path: join(dir, 'sessions.sqlite') });
   const { brief, ...valid } = prepareCopy(dir);
   const changed = prepareCopy(join(dir, 'changed'));
@@ -107,6 +107,7 @@ function prepare(dir, cwd) {
   const program = `
     import { OpenCode } from '@opencode/sdk';
     import { spawnSync } from 'node:child_process';
+    import { writeFileSync } from 'node:fs';
     import assert from 'node:assert/strict';
     import { claimStart, keepClaim, openStore, noteStarted, lookStarted, slugOf } from ${JSON.stringify(new URL('../plugins/aidrian/lib/handoff-markers.mjs', import.meta.url).href)};
     const state = ${JSON.stringify(join(dir, 'probe-state'))};
@@ -122,6 +123,7 @@ function prepare(dir, cwd) {
     let result;
     try {
       result = await trial(host, idle, ...${JSON.stringify([changed, valid, sourcePrompt, instruction])});
+      ${interrupt ? 'writeFileSync(1, JSON.stringify(result)); process.exit(17);' : ''}
     } finally {
       await host.close();
     }
@@ -149,7 +151,7 @@ function prepare(dir, cwd) {
     `;
     return { program, check: actual => verifyRecovery(actual, result) };
   }
-  return { program, reopen, check(result, requests) {
+  return { program, reopen, interrupt, check(result, requests) {
     verify(result, requests, cwd, brief);
     const store = openStore(join(dir, 'probe-state'), { checkouts: [cwd] });
     verifyStart(lookStarted(store, result.source), result.destination, cwd, valid);
@@ -157,6 +159,7 @@ function prepare(dir, cwd) {
 }
 
 if (process.argv[1] === import.meta.filename) {
-  await runEmbedded(prepare);
-  console.log('SDK 2.6.6: changed copy refused before creation; verified continuation reached a fresh idle root.');
+  const interrupt = process.argv.includes('--interrupt');
+  await runEmbedded((dir, cwd) => prepare(dir, cwd, interrupt));
+  console.log(`SDK 2.6.6: recovered the completed destination after ${interrupt ? 'exit before host.close' : 'orderly shutdown'}.`);
 }

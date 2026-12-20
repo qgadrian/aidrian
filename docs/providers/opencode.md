@@ -1428,7 +1428,10 @@ received `SessionNotFoundError` for the recorded destination. The trial sets `da
 to the same disposable SQLite file in both processes. After the first process exits, the
 second reads the destination ID from the start record. It must find the same two roots,
 the exact destination prompt, an assistant message and idle, without another model request.
-Each process has its own 45-second limit. This checks orderly shutdown only.
+Each process has its own 45-second limit. By default the first host closes normally.
+With `--interrupt`, the first process exits with status 17 after destination idle and
+the duplicate checks, before calling `host.close()`. Recovery must pass the same checks.
+This leaves interruption during a model request and machine failure untested.
 
 ## Limits
 

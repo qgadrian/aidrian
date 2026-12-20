@@ -148,7 +148,7 @@ export function resolveEngine(config, { codex = codexAvailable, confined = null 
 export const confinedReason = (name, confined) => `${name} cannot run inside the host's sandbox of ${confined}`;
 
 // Whether `reviewers` (the names of the passes a plan will run) meet a `require` word. `independent-model` needs a
-// reviewer that is not the author's model, and a pass standing in for an out-of-quota reviewer never is one, whatever
+// reviewer declared independent. This checks no runtime model identity. A quota fallback never qualifies, whatever
 // its reviewer's name, nor is a pass of that reviewer that finished before the stop, such as one slice of a split
 // (lib/review/quota.mjs); `agent:<name>` needs that agent.
 export function satisfies(word, passes, map) {

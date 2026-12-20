@@ -15,7 +15,7 @@ A plan has a **depth**, **stages**, and **flows**.
 - **Stages** run in order, and the passes inside a stage run in parallel. A stage starts only when every finding of
   the stage before it is fixed or dispositioned, and every flow it holds is signed. The defaults:
   1. `local`: the agents the plan requires, and the flow passes.
-  2. `independent`: a model other than the author's, such as `codex-local`.
+  2. `independent`: a separate review pass, such as `codex-local`.
   3. `remote`: the review bot on the pull request.
 - **Flows** are the project's critical use cases, below.
 
@@ -45,6 +45,18 @@ another.
   `unsatisfied`; it never falls back to a weaker reviewer. So does a flow whose only reviewer would be the review bot,
   which gives no verdicts. Only the Human picks a fallback, for a reviewer [out of quota](#out-of-quota), and none
   meets `independent-model`.
+
+Once `aidrian pr review` builds a plan that requires `independent-model`, its JSON includes `independence`:
+
+- `independent_execution` is `declared` if any planned pass meets the gate's independence requirement,
+  even at `dispatch`, before the reviewer runs. Otherwise it is `undeclared`. The gate reads the reviewer's
+  `independent` flag, which defaults to true for commands and remote reviewers and false for agents.
+  The stage name alone proves nothing. A quota fallback and passes marked `beforeQuota` never qualify.
+- `model_identity` is `unverified`: the step lacks trusted runtime identities for the author and reviewer.
+  Even `received` leaves open whether both used the same model.
+
+Check `status` separately. For example, the review bot counts as independent, but a flow that needs
+verdicts from that bot alone still returns `unsatisfied`.
 
 `review.ignore` lists files no review reads and no size counts: lockfiles, snapshots, generated, vendored, and
 minified files by default. `review.nonBehaviour` lists files that cannot change behaviour. By default it is Markdown,
@@ -616,7 +628,7 @@ list, answers nothing.
 
 While a carried overrule stands, `--overrule` on the new head is refused, the judge's too: nothing is left to settle.
 A pass with a file list, as an agent's on the flow, keeps its verdict
-past a push that touches none of those files; the independent model and a pass over the whole change run again on every
+past a push that touches none of those files; the independent reviewer and a pass over the whole change run again on every
 push. As on the ruled head, the invariant passes only on another reviewer's valid evidence, never on the ruling alone.
 
 The record keeps the ruling on the head it was made on, and `disputes.items[]` of the new head names that head in

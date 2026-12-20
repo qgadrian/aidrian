@@ -391,6 +391,13 @@ export async function prepareStep(s) {
   }
   plan.engine = { name: engine.reviewer.name, reason: engine.reason };
   const map = reviewerMap(effective);
+  // Read the final passes, including any quota substitutions, even on an early stop.
+  if (plan.require.includes('independent-model')) {
+    s.independence = () => ({
+      independent_execution: satisfies('independent-model', plan.stages.flatMap((stage) => stage.passes), map) ? 'declared' : 'undeclared',
+      model_identity: 'unverified',
+    });
+  }
   // A reviewer out of quota on this head, and the Human's choice of what replaces it (lib/review/quota.mjs). The flag
   // answers a stop on this head only, and is refused where the plan requires an independent model.
   if (opts.quotaFallback) {

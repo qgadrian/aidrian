@@ -90,6 +90,7 @@ test('zero config: codex-local reviews once; a finding is fix_required until a n
   r.commit();
   const second = await r.step({ exec });
   assert.equal(second.status, 'received');
+  assert.equal(Object.hasOwn(second, 'independence'), false);
   assert.deepEqual(seen, [['codex-local', 'full'], ['codex-local', 'delta']]);
   assert.equal(second.round, 2);
   assert.equal(r.comments.length, 1, 'one summary comment, edited in place');
@@ -682,6 +683,7 @@ test('unsatisfied: a flow that requires an independent model on a machine whose 
   const result = await r.step({ exec: clean, codex: () => ({ ok: false, reason: 'the codex CLI is not installed' }) });
   assert.equal(result.status, 'unsatisfied');
   assert.match(result.reason, /requires independent-model, and the engine here is self/u);
+  assert.deepEqual(result.independence, { independent_execution: 'undeclared', model_identity: 'unverified' });
 });
 
 test('resolveEngine: auto takes codex, then the bot, then self; an explicit engine that cannot run is a problem', () => {
@@ -1068,7 +1070,9 @@ test('a flow only the independent model reviews is signed by its verdicts', asyn
   assert.equal((await r.step({ exec: clean })).status, 'fix_required');
   r.write('src/pay/a.js', '2\n');
   r.commit();
-  assert.equal((await r.step({ exec: holds })).status, 'received');
+  const result = await r.step({ exec: holds });
+  assert.equal(result.status, 'received');
+  assert.deepEqual(result.independence, { independent_execution: 'declared', model_identity: 'unverified' });
 });
 
 test('the plan command runs from the base: a PR that edits it, or adds one, cannot run its own', async (t) => {
@@ -1336,6 +1340,7 @@ test('a flow only the review bot could review is unsatisfied, never a loop that 
   const result = await r.step({ exec: clean, codex: () => ({ ok: false, reason: 'the codex CLI is not installed' }) });
   assert.equal(result.status, 'unsatisfied');
   assert.match(result.reason, /flow pay needs a reviewer that answers its invariants/u);
+  assert.deepEqual(result.independence, { independent_execution: 'declared', model_identity: 'unverified' });
 });
 
 test('a project agent reviewer as the engine keeps its name, stage, and independence', async (t) => {
@@ -1346,6 +1351,7 @@ test('a project agent reviewer as the engine keeps its name, stage, and independ
   r.git('commit', '-q', '-m', 'engine');
   const result = await r.step({ exec: clean });
   assert.deepEqual([result.status, result.stage, result.dispatch[0].pass, result.dispatch[0].agent], ['dispatch', 'independent', 'engine:second', 'second-opinion']);
+  assert.deepEqual(result.independence, { independent_execution: 'declared', model_identity: 'unverified' });
 });
 
 test('the review gate`s checklist reaches every reviewer', async (t) => {

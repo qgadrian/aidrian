@@ -24,6 +24,33 @@ in a private global configuration and checked their instructions and last matchi
 Separate test entries verified project overrides and disables. A scripted dispatch and resume
 delivered the exported explorer instructions to the same child on both turns.
 
+### Managed global setup
+
+From a checkout, preview selected roles, then repeat with `--apply` to write them:
+
+```sh
+setup=plugins/aidrian/scripts/opencode-agent-setup.mjs
+node "$setup" install aidrian-explorer
+node "$setup" --apply install aidrian-explorer
+node "$setup" sync aidrian-explorer
+node "$setup" remove aidrian-explorer
+```
+
+`sync` previews updates after a plugin upgrade. `remove` previews deletion. Add `--apply`
+before either verb to proceed. Install adds missing files only; sync leaves missing files alone.
+Each file in `$XDG_CONFIG_HOME/opencode/agents` (default `~/.config/opencode/agents`)
+contains the packaged prompt, description, subagent mode and deny rules. The model inherits
+from the parent. A comment records the role and checksum; changing the file ends automatic
+management. Removal checks that comment even for roles dropped from the catalog.
+
+Use an existing global OpenCode directory. Setup leaves JSON settings untouched and skips
+IDs already present as keys in global `opencode.json`, including disabled roles. Use manual
+export for custom config paths, JSONC, legacy agent directories or unmanaged Markdown agents
+whose names could override other IDs. Avoid concurrent edits; changes apply one file at a time.
+Check project overrides and effective permissions separately before dispatch. Coverage is
+offline against the [OpenCode Markdown format](https://opencode.ai/docs/agents); live loading
+of these files remains unverified.
+
 ### Project model defaults
 
 For project-specific roles, run this command from the harness checkout with the target project's root:

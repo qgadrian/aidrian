@@ -1,0 +1,65 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { agentSnippet } from '../plugins/aidrian/opencode/agent-export.mjs';
+import { setup } from '../plugins/aidrian/scripts/opencode-agent-setup.mjs';
+
+const id = 'aidrian-explorer';
+function fixture(t) {
+  const root = mkdtempSync(join(tmpdir(), 'agent-setup-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const file = join(root, 'agents', `${id}.md`);
+  const run = (operation, apply = true) => setup(root, operation, [id], apply)[0].action;
+  return { root, file, run };
+}
+
+test('preview, install, upgrade and remove only the selected definition', t => {
+  const { root, file, run } = fixture(t);
+  assert.equal(run('install', false), 'install');
+  assert.equal(run('sync'), 'missing');
+  assert.deepEqual(readdirSync(root), []);
+  run('install');
+  const original = readFileSync(file, 'utf8');
+  const role = agentSnippet([id]).agents[id];
+  assert.ok(original.endsWith(`\n\n${role.system}\n`));
+  assert.ok(original.includes(`permissions: ${JSON.stringify(role.permissions)}\n`));
+  assert.doesNotMatch(original.split('\n---\n')[0], /model:/u);
+  assert.equal(run('install'), 'unchanged');
+  const body = original.split('\n').slice(2).join('\n').replace(role.system, () => 'Older prompt');
+  const hash = createHash('sha256').update(body).digest('hex');
+  writeFileSync(file, `---\n# aidrian-managed ${id} ${hash}\n${body}`);
+  assert.equal(run('install'), 'preserve');
+  assert.equal(run('sync'), 'sync');
+  assert.equal(readFileSync(file, 'utf8'), original);
+  assert.equal(run('remove', false), 'remove');
+  assert.equal(run('remove'), 'remove');
+  assert.equal(run('remove'), 'unchanged');
+});
+
+test('native roles, disables and permissions survive unchanged', t => {
+  const { root, run } = fixture(t);
+  const path = join(root, 'opencode.json');
+  const text = '{"agents":{"aidrian-\\u0065xplorer":{"disabled":true},"aidrian-architect":{"permissions":[]}}}';
+  writeFileSync(path, text);
+  assert.deepEqual(setup(root, 'install', [id, 'aidrian-architect'], true).map(row => row.action),
+    ['preserve', 'preserve']);
+  assert.equal(readFileSync(path, 'utf8'), text);
+  writeFileSync(join(root, 'opencode.jsonc'), '{}');
+  assert.throws(() => run('install'), /jsonc/u);
+});
+
+test('edited files lose management and links are refused', t => {
+  const { root, file, run } = fixture(t);
+  run('install');
+  const edited = readFileSync(file, 'utf8').replace('mode:', 'disabled: true\nmode:');
+  writeFileSync(file, edited);
+  assert.throws(() => run('sync'), /edited/u);
+  assert.equal(run('remove'), 'preserve');
+  assert.equal(readFileSync(file, 'utf8'), edited);
+  rmSync(join(root, 'agents'), { recursive: true });
+  symlinkSync(root, join(root, 'agents'));
+  assert.throws(() => run('install'), /real directory/u);
+});

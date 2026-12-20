@@ -1,0 +1,136 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { lstatSync, readFileSync, readdirSync, mkdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { isAbsolute, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { agentSnippet } from '../opencode/agent-export.mjs';
+
+const digest = text => createHash('sha256').update(text).digest('hex');
+const stat = path => lstatSync(path, { throwIfNoEntry: false });
+
+function directory(path) {
+  const entry = stat(path);
+  if (entry && !entry.isDirectory()) throw new Error(`Expected a real directory: ${path}`);
+  return Boolean(entry);
+}
+
+function render(id, { description, mode, permissions, system }) {
+  if (permissions.some(rule => rule.effect !== 'deny')) throw new Error(`Review permissions for ${id}.`);
+  const body = `description: ${JSON.stringify(description)}
+mode: ${mode}
+permissions: ${JSON.stringify(permissions)}
+---
+
+${system}
+`;
+  return `---\n# aidrian-managed ${id} ${digest(body)}\n${body}`;
+}
+
+function snapshot(path, id) {
+  const entry = stat(path);
+  if (!entry) return null;
+  if (!entry.isFile() || entry.nlink !== 1) return false;
+  const bytes = readFileSync(path);
+  const text = bytes.toString('utf8');
+  const body = text.slice(text.indexOf('\n', 4) + 1);
+  const expected = `---\n# aidrian-managed ${id} ${digest(body)}\n${body}`;
+  if (!bytes.equals(Buffer.from(expected))) return false;
+  return text;
+}
+
+// An explicit Markdown name can override the filename. Only generated files
+// have a known ID. A foreign file makes discovery ambiguous.
+function reserved(root, folder) {
+  for (const name of ['opencode.jsonc', 'agent']) {
+    if (stat(join(root, name))) throw new Error(`Review ${name} manually before setup.`);
+  }
+  if (directory(folder)) {
+    for (const name of readdirSync(folder)) {
+      const id = name.slice(0, -3);
+      if (!/^aidrian-[a-z0-9-]+\.md$/u.test(name) || !snapshot(join(folder, name), id)) {
+        throw new Error('Unmanaged or edited global agent files; use manual export.');
+      }
+    }
+  }
+  const path = join(root, 'opencode.json');
+  if (!stat(path)) return new Set();
+  if (!stat(path).isFile()) throw new Error('Expected a regular opencode.json.');
+  const text = readFileSync(path, 'utf8');
+  try {
+    const config = JSON.parse(text);
+    if (!config || typeof config !== 'object' || Array.isArray(config) || /\{(?:env|file):/u.test(text)) {
+      throw new Error();
+    }
+    // Include duplicate keys, legacy entries and escaped names conservatively.
+    return new Set(Array.from(text.matchAll(/"(?:[^"\\]|\\.)*"\s*:/gu), match =>
+      JSON.parse(match[0].slice(0, -1))));
+  } catch {
+    throw new Error('Cannot verify global opencode.json; use manual export.');
+  }
+}
+
+function change(folder, { path, id, before, after }) {
+  if (!directory(folder)) mkdirSync(folder, { mode: 0o700 });
+  if (snapshot(path, id) !== before) throw new Error(`Agent changed during setup: ${id}`);
+  if (!after) return unlinkSync(path);
+  const options = { flag: 'wx', mode: 0o600 };
+  if (!before) return writeFileSync(path, after, options);
+  const temp = join(folder, `.${randomUUID()}`);
+  writeFileSync(temp, after, options);
+  try {
+    if (snapshot(path, id) !== before) throw new Error(`Agent changed during sync: ${id}`);
+    renameSync(temp, path);
+  } finally {
+    if (stat(temp)) unlinkSync(temp);
+  }
+}
+
+export function setup(root, operation, ids, apply = false) {
+  if (!['install', 'sync', 'remove'].includes(operation) || !ids.length ||
+      ids.some(id => !/^aidrian-[a-z0-9-]+$/u.test(id)) || new Set(ids).size !== ids.length) {
+    throw new Error('Usage: [--apply] install|sync|remove aidrian-<role> ...');
+  }
+  if (!directory(root)) throw new Error('Expected an existing global OpenCode directory.');
+  const folder = join(root, 'agents');
+  directory(folder);
+  const removing = operation === 'remove';
+  const agents = removing ? {} : agentSnippet(ids).agents;
+  const taken = removing ? new Set() : reserved(root, folder);
+  const plan = ids.map(id => {
+    const path = join(folder, `${id}.md`);
+    const before = snapshot(path, id);
+    const after = removing ? null : render(id, agents[id]);
+    let action = operation;
+    if (taken.has(id) || before === false) action = 'preserve';
+    else if (before === after) action = 'unchanged';
+    else if (before && operation === 'install') action = 'preserve';
+    else if (!before && operation === 'sync') action = 'missing';
+    return { id, path, before, after, action };
+  });
+  if (apply) {
+    for (const item of plan) {
+      if (item.action === operation) change(folder, item);
+    }
+  }
+  return plan.map(({ id, action }) => ({ id, action }));
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  try {
+    const args = process.argv.slice(2);
+    const apply = args[0] === '--apply';
+    if (apply) args.shift();
+    const [operation, ...ids] = args;
+    const { XDG_CONFIG_HOME, OPENCODE_CONFIG, OPENCODE_CONFIG_DIR, OPENCODE_CONFIG_CONTENT } = process.env;
+    if (OPENCODE_CONFIG || OPENCODE_CONFIG_DIR || OPENCODE_CONFIG_CONTENT ||
+        (XDG_CONFIG_HOME && !isAbsolute(XDG_CONFIG_HOME))) {
+      throw new Error('Custom configuration detected; use manual export.');
+    }
+    const root = join(XDG_CONFIG_HOME || join(homedir(), '.config'), 'opencode');
+    const roles = setup(root, operation, ids, apply);
+    console.log(JSON.stringify({ root, apply, roles }, null, 2));
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
+  }
+}

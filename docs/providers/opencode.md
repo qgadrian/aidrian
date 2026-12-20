@@ -362,7 +362,9 @@ or reliably separate earlier test runs from the current run of a resumed child.
 On OpenCode 2.6.6, `node scripts/opencode-child-turn-proof.mjs` observed the same user message
 ID and creation time through a synthetic correction and a new pair on resume of the same child.
 Check-run records lack that ID. A timestamp alone cannot resolve clock changes or ties.
-This probe covers sequential turns without compaction.
+Two identical shell calls reused the same tool ID. At `execute.after` and idle, the assistant
+message ID and tool ID together identified each call and its preceding user message.
+The tool event itself has no direct user ID. This probe covers sequential turns without compaction.
 
 `node scripts/opencode-child-background-proof.mjs` held a nested dispatch open on 2.6.6.
 Both root and child saw the same task with the child as owner. Completion woke the idle child,

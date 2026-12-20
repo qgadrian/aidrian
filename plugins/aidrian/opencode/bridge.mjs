@@ -59,7 +59,7 @@ import { absolute, addBin, nodeOf, tracer } from './environment.mjs';
 import { appendContext, BLOCKING_HOOK, isFile, run, settle, transform } from './output.mjs';
 import { readRoutes, selectRoutes } from './route-select.mjs';
 import { admits, DELETED_EVENT, eventsFor, GUARDS } from './routes.mjs';
-import { addChecklist, addPromptPart, compactionHook, contextHook, promptFields, sessionRoutes, started } from './session-hooks.mjs';
+import { addChecklist, addPromptPart, compactionHook, contextHook, namesHook, promptFields, sessionRoutes, started } from './session-hooks.mjs';
 
 // The OpenCode session hook that runs before a session goes idle, where a Stop route can send it back.
 const IDLE_HOOK = 'experimental.idle';
@@ -142,6 +142,9 @@ async function registerAll(context, seams) {
   }
   if (!await register(() => context.shell.hook('create.before', (event) => addBin(event, bin)))) lost(trace, notices, 'create.before', [], "aidrian's bin folder is not put on the shell's PATH");
   if (notices.length > 0 || hooks.has('context')) await add(context.session, 'context', contextHook(runner), "aidrian's start lines and these notices do not reach the model");
+  if (absolute(node) && hooks.has('context') && !hooks.has('prompt')) {
+    await add(context.session, 'prompt', namesHook(runner, scripts), 'the names reminder is unavailable');
+  }
   if (notices.length > 0 || hooks.has('context') || hooks.has('compaction')) {
     const checklist = absolute(node) && hooks.has('compaction') ? sessionRoutes(runner, 'compaction', 'PreCompact', { apply: addChecklist }) : null;
     await add(context.session, 'compaction', compactionHook(runner, checklist), "aidrian's start lines and compaction checklist do not reach the compaction request");

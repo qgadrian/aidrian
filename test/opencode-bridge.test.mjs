@@ -1097,8 +1097,8 @@ test('setup resolves when one registration rejects, still makes the other, and t
   const contextFails = fakeContext({ subscribe: () => lostStream.iterable, sessionHook: (name) => (name === 'context' ? rejects() : undefined) });
   const contextNotices = [];
   const lostContext = await startBridge('lost-context', { context: contextFails, notices: contextNotices, env: { ...ENV, AIDRIAN_OPENCODE_TRACE: contextTrace } });
-  assert.deepEqual(Object.keys(contextFails.hooks), ['execute.after', 'create.before', 'compaction']);
-  assert.deepEqual(traceLines(contextTrace).map(({ at, ...rest }) => rest), [{ step: 'unregistered', status: 'context' }, { step: 'setup', status: 2 }]);
+  assert.deepEqual(Object.keys(contextFails.hooks), ['execute.after', 'create.before', 'prompt', 'compaction']);
+  assert.deepEqual(traceLines(contextTrace).map(({ at, ...rest }) => rest), [{ step: 'unregistered', status: 'context' }, { step: 'setup', status: 3 }]);
   assert.match(contextNotices.join('\n'), /context hook, so aidrian's start lines and these notices do not reach the model/u);
   const compacted = request('ses_main');
   await contextFails.hooks.compaction(compacted);
@@ -1339,7 +1339,7 @@ test('server.mjs`s default export is { id: aidrian, setup }, whose setup hands t
   const spawn = fakeSpawn();
   const notices = [];
   assert.equal(await server.setup(context, { spawn: spawn.spawn, node: null, routes: path.join(ROOT, 'no-routes.json'), events: BLOCKING, notices }), undefined);
-  assert.deepEqual(Object.keys(context.hooks).sort(), ['compaction', 'context', 'create.before', 'execute.after', 'experimental.idle'], 'a second argument is no seam: the plugin`s own routes and events register');
+  assert.deepEqual(Object.keys(context.hooks).sort(), ['compaction', 'context', 'create.before', 'execute.after', 'experimental.idle', 'prompt'], 'a second argument is no seam: the plugin`s own routes and events register');
   assert.deepEqual(notices, []);
 });
 
@@ -1642,7 +1642,7 @@ test('end to end: a removed folder skips its call, and a completed gh pr create 
   await fire(shellEvent({ sessionID: 'ses_child', input: { command, workdir: project }, result }));
   // The root's session read names no folder, so no start runs, and each callback asks again.
   assert.deepEqual(traceLines(trace).map(({ step, script, status }) => [step, script, status]), [
-    ['setup', undefined, 4], ['skip', 'hook-session-start.mjs', 'cwd'], ['skip', 'hook-bash-post.mjs', 'cwd'],
+    ['setup', undefined, 5], ['skip', 'hook-session-start.mjs', 'cwd'], ['skip', 'hook-bash-post.mjs', 'cwd'],
     ['skip', 'hook-session-start.mjs', 'cwd'], ['run', 'hook-bash-post.mjs', 0],
   ]);
 
@@ -2420,11 +2420,35 @@ async function startBridge(name, { context = fakeContext(), spawn = startSpawn()
   return bridge({ context, spawn, env, scripts, routes: routesFile(`${name}.json`, all), events, notices, ...seams });
 }
 
+test('native names context sends only the root reply and ignores a failed helper', async () => {
+  const message = { type: 'assistant', finish: 'stop', content: [{ type: 'text', text: 'I finished.' }] };
+  const context = fakeContext({ messages: { ses_main: [message], ses_child: [message] },
+    sessions: { ses_child: { parentID: 'ses_main', location: { directory: CHILD_DIR } } } });
+  let status = 0;
+  const spawn = startSpawn(() => ({ status, stdout: 'Reminder\n' }));
+  const scripts = scriptsFolder('native-names', ['hook-session-start.mjs', 'names-reminder.mjs', 'hook-bash-post.mjs']);
+  const { calls } = await startBridge('native-names', { context, spawn, scripts });
+  const attached = { name: 'notes' };
+  const submit = async sessionID => {
+    const prompt = { text: 'private', files: [attached] };
+    await context.hooks.prompt({ sessionID, prompt });
+    assert.equal(prompt.text, 'private');
+    assert.equal(prompt.files[0], attached);
+    return prompt.files.length;
+  };
+  assert.equal(await submit('ses_main'), 2);
+  assert.deepEqual(sent(calls[1]), { cwd: SESSION_DIR, session_id: 'ses_main', opencode: {}, last_assistant_message: 'I finished.' });
+  assert.equal(await submit('ses_child'), 1);
+  status = 2;
+  assert.equal(await submit('ses_main'), 1);
+  assert.equal(calls.filter(call => path.basename(call.args[0]) === 'names-reminder.mjs').length, 2);
+});
+
 test('the start runs once a root session, awaited before the first callback`s routes, and its lines reach every request as a system part', async () => {
   const stream = eventStream();
   const context = fakeContext({ sessions: { ses_child: { parentID: 'ses_main', location: { directory: CHILD_DIR } } }, subscribe: () => stream.iterable });
   const { calls } = await startBridge('start-once', { context });
-  assert.deepEqual(Object.keys(context.hooks), ['execute.after', 'create.before', 'context', 'compaction']);
+  assert.deepEqual(Object.keys(context.hooks), ['execute.after', 'create.before', 'context', 'prompt', 'compaction']);
   const first = request('ses_main');
   await context.hooks.context(first);
   assert.deepEqual(first.system, [{ type: 'text', text: 'OpenCode' }, startPart(ROOT_LINES)], 'after OpenCode`s own parts');
@@ -2500,7 +2524,7 @@ test('a start that fails is traced and never repeated; a read that fails runs no
   await context.hooks.context(request('ses_gone'));
   assert.deepEqual(calls.slice(2).map((call) => call.options.cwd), [later], 'a folder not on disk was no run, so the start runs once it is there');
   assert.deepEqual(traceLines(trace).map(({ step, script, status }) => [step, script, status]), [
-    ['setup', undefined, 3], ['run', 'hook-session-start.mjs', 1], ['skip', 'hook-session-start.mjs', 'read'],
+    ['setup', undefined, 4], ['run', 'hook-session-start.mjs', 1], ['skip', 'hook-session-start.mjs', 'read'],
     ['run', 'hook-session-start.mjs', 1], ['skip', 'hook-session-start.mjs', 'cwd'], ['run', 'hook-session-start.mjs', 1],
   ]);
 

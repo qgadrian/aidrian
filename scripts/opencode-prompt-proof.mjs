@@ -1,4 +1,4 @@
-// Opt-in live proof. Only this temporary plugin enables the prompt route.
+// Opt-in live proof. --routed exercises the disposable blocking route instead.
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
@@ -9,13 +9,14 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { checkParents } from './opencode-proof.mjs';
+import { proofVersion } from './opencode-proof-version.mjs';
 
 const prompts = ['Run the prompt probe', 'Finish the prompt probe'];
 const reply = 'I finished the first step.';
 export const reminder = 'Names: the last reply said "I". In this reply, call the human "ProbeHuman" and yourself "ProbeAssistant"; a word that quotes someone goes in quotes or backticks.';
 const bridge = new URL('../plugins/aidrian/opencode/bridge.mjs', import.meta.url);
 
-function configure(dir, port) {
+function configure(dir, port, routed) {
   const write = (name, value) => writeFileSync(path.join(dir, name), JSON.stringify(value));
   mkdirSync(path.join(dir, '.aidrian'));
   write('.aidrian/config.json', { version: 1, names: { human: 'ProbeHuman', ai: 'ProbeAssistant' } });
@@ -29,6 +30,7 @@ function configure(dir, port) {
     import { appendFileSync } from 'node:fs';
     function record(...args) {
       const child = spawn(...args);
+      if (!args[1][0].endsWith(${JSON.stringify(routed ? '/hook-prompt.mjs' : '/names-reminder.mjs')})) return child;
       const end = child.stdin.end.bind(child.stdin);
       child.stdin.end = (data, ...rest) => {
         appendFileSync(${JSON.stringify(path.join(dir, 'calls'))}, data + '\\n');
@@ -38,7 +40,7 @@ function configure(dir, port) {
       return child;
     }
     export default { id: 'prompt-proof', setup: ctx => setup(ctx, {
-      spawn: record, events: { UserPromptSubmit: 'prompt' }
+      spawn: record${routed ? ", events: { UserPromptSubmit: 'prompt' }" : ''}
     }) };
   `);
   writeFileSync(path.join(dir, 'output'), '');
@@ -65,17 +67,19 @@ function serve(turns) {
   });
 }
 
-export function verify(dir, trace, calls, output, turns) {
-  assert.deepEqual(trace.map(({ step, script, status }) => [step, script, status]),
-    prompts.flatMap(() => [['setup', undefined, 1], ['run', 'hook-prompt.mjs', 0]]));
+export function verify(dir, trace, calls, output, turns, routed = true) {
+  const steps = trace.map(({ step, script, status }) => [step, script, status]);
+  if (routed) assert.deepEqual(steps, prompts.flatMap(() => [['setup', undefined, 1], ['run', 'hook-prompt.mjs', 0]]));
+  else assert.deepEqual(steps.filter(([, script]) => ['names-reminder.mjs', 'hook-prompt.mjs'].includes(script)),
+    [['run', 'names-reminder.mjs', 0]]);
   const session_id = calls[0]?.session_id;
   assert.match(session_id, /^ses_[a-zA-Z0-9]+$/u);
-  const version = calls[0].opencode?.version;
-  assert.match(version, /^2\.\d+\.\d+/u);
-  assert.deepEqual(calls, prompts.map((prompt, i) => ({
+  const version = proofVersion(calls[0].opencode?.version);
+  if (routed) assert.deepEqual(calls, prompts.map((prompt, i) => ({
     hook_event_name: 'UserPromptSubmit', opencode: { version }, session_id, cwd: dir, prompt,
     ...(i ? { last_assistant_message: reply } : {}),
   })));
+  else assert.deepEqual(calls, [{ cwd: dir, session_id, opencode: { version }, last_assistant_message: reply }]);
   assert.equal(output, `${reminder}\n`);
   assert.equal(turns.length, 2);
   for (const [i, messages] of turns.entries()) {
@@ -96,7 +100,8 @@ async function run() {
   try {
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
-    configure(dir, server.address().port);
+    const routed = process.argv.includes('--routed');
+    configure(dir, server.address().port, routed);
     const env = { PATH: process.env.PATH, HOME: dir, TMPDIR: dir, AIDRIAN_NODE: process.execPath,
       AIDRIAN_OPENCODE_TRACE: path.join(dir, 'trace'), GIT_CONFIG_NOSYSTEM: '1',
       OPENCODE_DISABLE_MODELS_FETCH: '1', OPENCODE_DISABLE_AUTOUPDATE: '1', OPENCODE_DISABLE_DEFAULT_PLUGINS: '1',
@@ -110,7 +115,7 @@ async function run() {
     }
     const read = name => readFileSync(path.join(dir, name), 'utf8');
     const lines = name => read(name).trim().split('\n').filter(Boolean).map(JSON.parse);
-    verify(dir, lines('trace'), lines('calls'), read('output'), turns);
+    verify(dir, lines('trace'), lines('calls'), read('output'), turns, routed);
     console.log('The resumed prompt carried the shared names reminder as an attachment without a transcript.');
   } finally {
     server.close();

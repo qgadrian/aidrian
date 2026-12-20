@@ -347,7 +347,7 @@ fixture's `live` flag, its provenance line, and the pull request's review.
 | --- | --- | --- | --- |
 | `hook-bash-post.mjs` | yes | live on OpenCode 2.6.4 (root check records and delegated runs) | Pull request ledger and worktree links verified by fixtures only. |
 | `hook-session-start.mjs` | yes | live on OpenCode 2.6.4 (root session, project names) | |
-| `hook-prompt.mjs` | no | - | `node scripts/opencode-prompt-proof.mjs` verified on 2.6.4 that the resumed prompt carried the shared names reminder as a separate attachment. Refusal remains unverified. |
+| `hook-prompt.mjs` | no | - | Native prompt context delivers the shared names reminder on 2.6.6. The test route delivered it on 2.6.4. Refusal remains unverified. |
 | `hook-agent-gates.mjs` | no | - | Root and child writes verified in the test bridge only ([Session ids](#session-ids)) |
 | `hook-enter-worktree.mjs` | no | - | Claude Code's `EnterWorktree` tool, which OpenCode does not have |
 | `hook-bash.mjs` | no | - | The [root probe](#live-bash-probe) covers shell rules and the [child probes](#child-guard-probes) cover pending merges and views. The [limits](#limits) still prevent routing it. |
@@ -707,7 +707,7 @@ Set it as `AIDRIAN_NODE` is set: `opencode service set env AIDRIAN_OPENCODE_TRAC
 
 | `step` | When | `status` |
 | --- | --- | --- |
-| `setup` | Once, when OpenCode loads the plugin | How many OpenCode hooks it registered besides `create.before`: 4 with the production routes (`execute.after`, `experimental.idle`, `context`, and `compaction`), or 2 (`context` and `compaction`) to give a notice when it read no route list or found no Node |
+| `setup` | Once, when OpenCode loads the plugin | How many OpenCode hooks it registered besides `create.before`: 5 with the production routes (`execute.after`, `experimental.idle`, `context`, `prompt` and `compaction`), or 2 (`context` and `compaction`) to give a notice when it read no route list or found no Node |
 | `off` | Once, at setup, when it found no Node, before `setup` | `node` |
 | `unregistered` | At setup, for each OpenCode hook that failed to register, and each route whose script is not on disk, before `setup` | The OpenCode hook, such as `execute.after`, with `script`, one line for each script it would have run (`create.before`, `context`, and `compaction` have no `script`), or `missing`, with the script not on disk at setup, whose route stays registered: each call checks again, as a `run` with `missing` until the script is restored |
 | `run` | Each time it ran a script, or found it gone | The exit code or signal, `timeout` when it killed the script at its time, a start error's code, such as `ENOENT`, or `missing`, a script not on disk when the call came, which it does not spawn, or gone when it exited 1, and it runs again on the first call after it is restored; each of the last two ends that call alone, and on a blocking route refuses a subagent's call |
@@ -982,7 +982,11 @@ one consistent host version throughout each run.
 - The rules on OpenCode's files and commands (`.opencode`, `.agents`, `opencode.json`, `opencode.jsonc`, and
   `opencode`'s own subcommands) hold Claude Code and Codex sessions no Human attends, in the places
   [above](#rules-for-the-other-hosts-sessions) names, and hold no session that runs on OpenCode.
-- Native summary context supplies the checklist for started sessions. Prompt lines remain unavailable.
+- Native summary context supplies the checklist for started sessions. `node scripts/opencode-prompt-proof.mjs`
+  verified that a resumed prompt on 2.6.6 carried the shared names reminder as an attachment.
+  The native callback sends only the bounded previous root reply and session metadata to `names-reminder.mjs`.
+  The helper receives no Human prompt or transcript. A failure leaves the prompt unchanged.
+  Use `--routed` for the separate test route. Handoff cancellation remains unavailable.
   The blocking `PreCompact` and `UserPromptSubmit` routes still need live
   refusal checks. The live `Stop` probe verified the announcement warning and token reminder. Transcript-dependent checks remain
   unverified. Only tests enable the prompt and compaction routes ([Hooks](#hooks)).

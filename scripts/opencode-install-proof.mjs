@@ -92,7 +92,7 @@ export function verifyInstall(dir, paths, trace, results) {
     }
   }
   assert.deepEqual(trace.map(({ step, script, status }) => [step, script, status]), [
-    ['setup', undefined, 4], ...hooks.map(script => ['run', script, 0]),
+    ['setup', undefined, 5], ...hooks.map(script => ['run', script, 0]),
   ], new ProbeFailure('unexpected hook trace'));
   const source = path.join(dir, 'source/plugins/aidrian/opencode/');
   const ids = Object.keys(readCatalog(pathToFileURL(source)));
@@ -171,7 +171,7 @@ export function verifyCandidate(dir, paths, trace, results) {
   let index = 0;
   const ordered = trace.map(row => row.step === 'run' ? runs[index++] : row);
   assert.deepEqual(ordered.map(({ step, script, status }) => [step, script, status]), [
-    ['setup', undefined, 5], ['run', hooks[0], 0], ['run', gate, 0], ['run', bash, 2], ['refuse', undefined, 'hook'],
+    ['setup', undefined, 6], ['run', hooks[0], 0], ['run', gate, 0], ['run', bash, 2], ['refuse', undefined, 'hook'],
     ['run', gate, 0], ['run', bash, 0], ['run', hooks[1], 0],
     ['run', gate, 2], ['run', fileGuard, 2], ['refuse', undefined, 'hook'],
     ['run', gate, 0], ['run', fileGuard, 2], ['refuse', undefined, 'hook'],
@@ -330,7 +330,7 @@ export function verifyStopCandidate(dir, paths, trace, observations) {
   assert.deepEqual(observations, [false, true], new ProbeFailure('unexpected Stop delivery'));
   const stop = stopGuard.script;
   assert.deepEqual(trace.map(({ step, script, status }) => [step, script, status]), [
-    ['setup', undefined, 4], ['run', hooks[0], 0], ['run', stop, 2], ['send-back', undefined, 'stop'], ['run', stop, 0],
+    ['setup', undefined, 5], ['run', hooks[0], 0], ['run', stop, 2], ['send-back', undefined, 'stop'], ['run', stop, 0],
   ], new ProbeFailure('unexpected Stop trace'));
   verifyPackage(dir, paths, [hooks[0], stop, stop], ['opencode/routes.mjs', 'lib/stop-announce.mjs']);
 }

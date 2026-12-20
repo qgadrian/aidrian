@@ -218,7 +218,7 @@ test('both Stop calls require the recorded host version', () => {
 test('the installed Stop candidate requires one send-back followed by a clean idle', t => {
   const scripts = ['hook-session-start.mjs', 'hook-stop.mjs', 'hook-stop.mjs'];
   const { dir, paths } = packagePair(t, scripts, ['opencode/routes.mjs', 'lib/stop-announce.mjs']);
-  const trace = [{ step: 'setup', status: 4 }, ...scripts.map((script, i) => ({ step: 'run', script, status: i === 1 ? 2 : 0 }))];
+  const trace = [{ step: 'setup', status: 5 }, ...scripts.map((script, i) => ({ step: 'run', script, status: i === 1 ? 2 : 0 }))];
   trace.splice(3, 0, { step: 'send-back', status: 'stop' });
   const check = (steps = trace, seen = [false, true]) => verifyStopCandidate(dir, paths, steps, seen);
   writeFileSync(path.join(dir, 'verdict'), 'first\ninvalid\n');
@@ -251,7 +251,7 @@ test('candidate requires both effects, model delivery and ordered installed hook
   const replies = [blocked, 'control-ok', refusal(`${agent}\n${trackedReason}`),
     blocked, 'Created file successfully: allowed.md', 'Read file tracked.txt, lines 1-1\n1: original',
     tracked, `Found 1 matches\n${tracked}:\n  Line 1: original`, skills[0]];
-  const trace = [{ step: 'setup', status: 5 }, ...scripts.map((script, i) => ({ step: 'run', script, status: [2, 6, 7, 9].includes(i) ? 2 : 0 }))];
+  const trace = [{ step: 'setup', status: 6 }, ...scripts.map((script, i) => ({ step: 'run', script, status: [2, 6, 7, 9].includes(i) ? 2 : 0 }))];
   for (const index of [11, 9, 4]) trace.splice(index, 0, { step: 'refuse', status: 'hook' });
   const check = (results = replies, steps = trace, entries = paths) => verifyCandidate(dir, entries, steps, results);
   check();
@@ -296,7 +296,7 @@ test('Git install requires successful production runs from one unmodified cached
   for (const root of [source, installed]) {
     for (const [name, text] of Object.entries(catalog)) writeFileSync(path.join(root, name), text);
   }
-  const trace = [{ step: 'setup', status: 4 }, ...scripts.map(script => ({ step: 'run', script, status: 0 }))];
+  const trace = [{ step: 'setup', status: 5 }, ...scripts.map(script => ({ step: 'run', script, status: 0 }))];
   const check = (entries = paths, steps = trace, result = ['installed-probe-ok']) => verifyInstall(dir, entries, steps, result);
   check();
   assert.throws(() => check(paths, trace, ['private output']), { message: 'unexpected shell result' });

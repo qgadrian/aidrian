@@ -17,10 +17,13 @@ test('embedded idle history preserves the pre-compaction request and the same co
   data.push(assistant('second', 11, 6, 5));
   const last = await snapshot();
   const requests = [{ kind: 'primary' }, { kind: 'compaction' }, { kind: 'primary', messages: ['Loopback probe marker'] }];
-  verify({ id, rows: [first, last] }, requests);
+  verify({ id, rows: [first, last], resumed: last.text }, requests);
+  for (const resumed of [null, first.text, last.text + last.text]) {
+    assert.throws(() => verify({ id, rows: [first, last], resumed }, requests));
+  }
   data.shift();
   for (const rows of [[first], [last, last], [first, await snapshot()], [first, { ...last, text: null }],
     [first, { ...last, sessionID: 'ses_other' }], [{ ...first, boundary: 'other' }, last]]) {
-    assert.throws(() => verify({ id, rows }, requests));
+    assert.throws(() => verify({ id, rows, resumed: last.text }, requests));
   }
 });

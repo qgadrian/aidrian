@@ -1,0 +1,103 @@
+// Opt-in macOS trial. The application owns the host and both synthetic roots.
+import assert from 'node:assert/strict';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { prepareCopy, verifiedText } from './opencode-attended-proof.mjs';
+import { runEmbedded } from './opencode-embedded-history-proof.mjs';
+
+const sourcePrompt = 'Finish the synthetic source turn. Reply done without using tools.';
+const instruction = 'Resume the synthetic fixture. Reply done without using tools.';
+
+export function verify(result, requests, directory, brief) {
+  const { source, destination } = result;
+  for (const id of [source, destination]) assert.match(id, /^ses_[a-zA-Z0-9]+$/u);
+  assert.notEqual(source, destination);
+  const root = id => ({ id, parent: null, directory });
+  const history = text => [['user', text], 'assistant', 'idle'];
+  const expected = brief + instruction;
+  assert.deepEqual(result, {
+    source, destination, refused: true, afterRefusal: [root(source)],
+    roots: [source, destination].sort().map(root), idle: [source, destination],
+    original: history(sourcePrompt), fresh: history(expected),
+  });
+  const primary = requests.filter(r => r.kind !== 'title');
+  assert.deepEqual(primary.map(r => r.kind), ['primary', 'primary']);
+  const users = primary.map(r => r.messages.filter(m => m.role === 'user').map(m =>
+    Array.isArray(m.content) ? m.content.map(part => part.text).join('') : m.content));
+  assert.deepEqual(users, [[sourcePrompt], [expected]]);
+}
+
+// Serialized into Bun. Wait for persisted idle after the hook before starting another root.
+async function trial(host, idle, changed, valid, sourceText, suffix) {
+  const directory = process.cwd();
+  async function create() {
+    const root = await host.sessions.create({ location: { directory } });
+    if (root.parentID != null || root.location.directory !== directory) throw new Error('Unexpected root');
+    return root.id;
+  }
+  async function roots() {
+    const page = await host.sessions.list({ limit: 3 });
+    return page.data.map(s => ({ id: s.id, parent: s.parentID ?? null, directory: s.location.directory }))
+      .sort((a, b) => a.id < b.id ? -1 : 1);
+  }
+  async function history(sessionID) {
+    const page = await host.message.list({ sessionID, order: 'asc', limit: 4 });
+    return page.data.map(m => m.type === 'user' ? [m.type, m.text] : m.type);
+  }
+  async function turn(sessionID, text) {
+    await host.sessions.prompt({ sessionID, text });
+    for (let i = 0; i < 100; i++) {
+      if (idle.includes(sessionID) && (await history(sessionID)).at(-1) === 'idle') return;
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    throw new Error('Missing completed idle');
+  }
+  const source = await create();
+  await turn(source, sourceText);
+  async function resume(fixture) {
+    const text = verifiedText(fixture, suffix);
+    if (text === null) return null;
+    const id = await create();
+    if (id === source || (await history(id)).length) throw new Error('Expected fresh root');
+    await turn(id, text);
+    return id;
+  }
+  const refused = await resume(changed) === null;
+  const afterRefusal = await roots();
+  if (!refused || afterRefusal.length !== 1 || afterRefusal[0].id !== source) throw new Error('Unexpected continuation');
+  const destination = await resume(valid);
+  return { source, destination, refused, afterRefusal, roots: await roots(), idle,
+    original: await history(source), fresh: await history(destination) };
+}
+
+function prepare(dir, cwd) {
+  const { brief, ...valid } = prepareCopy(dir);
+  const changed = prepareCopy(join(dir, 'changed'));
+  writeFileSync(changed.copy, brief + 'Changed after check.\n');
+  delete changed.brief;
+  const program = `
+    import { OpenCode } from '@opencode/sdk';
+    import { spawnSync } from 'node:child_process';
+    ${verifiedText}
+    ${trial}
+    const idle = [];
+    const plugin = { id: 'embedded-continuation', async setup(ctx) {
+      await ctx.session.hook('http.request', event => event.request.headers.set('x-proof-kind', event.kind));
+      await ctx.session.hook('experimental.idle', ({ sessionID }) => { idle.push(sessionID); });
+    }};
+    const host = await OpenCode.create({ plugins: [plugin] });
+    let result;
+    try {
+      result = await trial(host, idle, ...${JSON.stringify([changed, valid, sourcePrompt, instruction])});
+    } finally {
+      await host.close();
+    }
+    console.log(JSON.stringify(result));
+  `;
+  return { program, check: (result, requests) => verify(result, requests, cwd, brief) };
+}
+
+if (process.argv[1] === import.meta.filename) {
+  await runEmbedded(prepare);
+  console.log('SDK 2.6.6: changed copy refused before creation; verified continuation reached a fresh idle root.');
+}

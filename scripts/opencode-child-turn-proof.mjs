@@ -8,13 +8,24 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { checkParents, stream } from './opencode-proof.mjs';
 
-// The observer runs inside the private host. Keep only the user metadata and scripted answers.
+// The observer runs inside the private host. Discard commands, output and prompt text.
 async function setup(ctx, record) {
   let first = true;
   const requests = new Map();
+  const history = messages => messages.map(({ type, id, content }) => ({
+    type, id, content: content?.filter(p => p.type === 'tool').map(p => ({
+      type: p.type, name: p.name, id: p.id, status: p.state.status,
+    })),
+  }));
   await ctx.session.hook('http.request', event => {
     event.request.headers.set('x-kind', event.kind);
     if (event.kind === 'primary') requests.set(event.sessionID, Date.now());
+  });
+  await ctx.tool.hook('execute.after', async event => {
+    const { tool, sessionID, messageID, id, status, result } = event;
+    if (tool !== 'shell') return;
+    const messages = await ctx.session.context({ sessionID });
+    record({ sessionID, messageID, id, tool, status, exit: result.metadata.exit, messages: history(messages) });
   });
   await ctx.session.hook('experimental.idle', async ({ sessionID }) => {
     const { parentID } = await ctx.session.get({ sessionID });
@@ -22,11 +33,48 @@ async function setup(ctx, record) {
     const messages = await ctx.session.context({ sessionID });
     const users = messages.filter(m => m.type === 'user').map(({ text, ...metadata }) => metadata);
     const answer = messages.findLast(m => m.type === 'assistant')?.content.find(p => p.type === 'text')?.text;
-    record({ sessionID, users, answer, request: requests.get(sessionID), idle: Date.now() });
+    record({ sessionID, users, answer, request: requests.get(sessionID), idle: Date.now(), messages: history(messages) });
     if (!first) return;
     first = false;
     await ctx.session.synthetic({ sessionID, text: 'CORRECT_CHILD' });
   });
+}
+
+// No direct user link: locate the exact assistant and tool, then walk back to its user.
+export function owner(messages, call, status) {
+  const matches = messages.filter(m => m.type === 'assistant' && m.id === call.messageID);
+  assert.equal(matches.length, 1);
+  const [assistant] = matches;
+  const parts = assistant.content.filter(p => p.type === 'tool' && p.id === call.id);
+  assert.equal(parts.length, 1);
+  assert.equal(parts[0].name, call.tool);
+  assert.equal(parts[0].status, status);
+  const preceding = messages.slice(0, messages.indexOf(assistant));
+  const user = preceding.findLast(m => m.type === 'user');
+  assert.match(user?.id, /^msg_\w+$/u);
+  return user.id;
+}
+
+function verifyTrace(trace) {
+  assert.equal(trace.length, 5);
+  const [first, fresh, corrected, second, resumed] = trace;
+  verifyTurns([fresh, corrected, resumed]);
+  assert.notEqual(first.messageID, second.messageID);
+  for (const [call, idle] of [[first, fresh], [second, resumed]]) {
+    assert.equal(call.sessionID, idle.sessionID);
+    assert.match(call.messageID, /^msg_\w+$/u);
+    assert.equal(call.tool, 'shell');
+    assert.equal(call.id, 'print');
+    assert.equal(call.status, 'completed');
+    assert.equal(call.exit, 0);
+    const current = idle.users.at(-1).id;
+    assert.equal(call.messages.findLast(m => m.type === 'user').id, current);
+    assert.equal(owner(call.messages, call, 'running'), current);
+    assert.equal(owner(idle.messages, call, 'completed'), current);
+  }
+  for (const snapshot of [corrected, second, resumed]) {
+    assert.equal(owner(snapshot.messages, first, 'completed'), fresh.users[0].id);
+  }
 }
 
 export function verifyTurns(events) {
@@ -72,10 +120,16 @@ function reply(res, { messages, tools }, primary) {
   const users = messages.filter(m => m.role === 'user').map(m => m.content);
   const last = users.at(-1) ?? '';
   const answer = content => stream(res, { role: 'assistant', content }, false);
-  if (!primary || messages.at(-1).role === 'tool') return answer('DONE');
-  if (last.endsWith('START_CHILD')) return answer('FIRST');
+  if (!primary) return answer('DONE');
+  if (last.endsWith('START_CHILD') || last.endsWith('RESUME_CHILD')) {
+    const fresh = last.endsWith('START_CHILD');
+    if (messages.at(-1).role === 'tool') return answer(fresh ? 'FIRST' : 'FINAL');
+    const args = { command: 'printf probe' };
+    return stream(res, { role: 'assistant', tool_calls: [{ index: 0, id: 'print', type: 'function',
+      function: { name: 'shell', arguments: JSON.stringify(args) } }] }, true);
+  }
+  if (messages.at(-1).role === 'tool') return answer('DONE');
   if (last.endsWith('CORRECT_CHILD')) return answer('REVISED');
-  if (last.endsWith('RESUME_CHILD')) return answer('FINAL');
   const sessionID = last.match(/<background-result kind="subagent" sessionID="(ses_\w+)"/u)?.[1];
   if (sessionID && !last.includes('REVISED')) return answer('DONE');
   if (!tools?.some(t => t.function?.name === 'subagent')) return answer('DONE');
@@ -110,8 +164,8 @@ async function run() {
     await once(server, 'listening');
     configure(dir, server.address().port);
     await exec('opencode', ['run', '--standalone', '-m', 'localprobe/probe', 'Run the probe'], options);
-    verifyTurns(readFileSync(path.join(dir, 'events'), 'utf8').trim().split('\n').map(JSON.parse));
-    console.log('OpenCode 2.6.6: user id and time.created persisted through correction and changed on resume.');
+    verifyTrace(readFileSync(path.join(dir, 'events'), 'utf8').trim().split('\n').map(JSON.parse));
+    console.log('OpenCode 2.6.6: verified both shell owners at execute.after and idle, including correction and resume.');
   } finally {
     server.close();
     server.closeAllConnections();

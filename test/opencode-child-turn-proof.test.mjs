@@ -1,7 +1,27 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { verifyTurns } from '../scripts/opencode-child-turn-proof.mjs';
+import { owner, verifyTurns } from '../scripts/opencode-child-turn-proof.mjs';
+
+test('a repeated shell ID belongs to the user preceding its exact assistant message', () => {
+  const call = { messageID: 'msg_a', id: 'print', tool: 'shell' };
+  const part = { type: 'tool', id: 'print', name: 'shell', status: 'completed' };
+  const assistant = { type: 'assistant', id: 'msg_a', content: [part] };
+  const messages = [
+    { type: 'user', id: 'msg_start' }, assistant,
+    { type: 'synthetic', text: '{"type":"user","id":"msg_fake"}' },
+    { type: 'user', id: 'msg_resume' },
+    { ...assistant, id: 'msg_b', content: [{ ...part, status: 'running' }] },
+  ];
+  assert.equal(owner(messages, call, 'completed'), 'msg_start');
+  assert.equal(owner(messages, { ...call, messageID: 'msg_b' }, 'running'), 'msg_resume');
+  for (const history of [
+    messages.slice(1), [...messages, assistant],
+    [messages[0], { ...assistant, content: [part, part] }],
+    [messages[0], { ...assistant, content: [{ ...part, type: 'text' }] }],
+    [messages[0], { ...assistant, content: [{ ...part, id: 'other' }] }],
+  ]) assert.throws(() => owner(history, call, 'completed'), assert.AssertionError);
+});
 
 function turns() {
   const start = { type: 'user', id: 'msg_start', time: { created: 100 } };

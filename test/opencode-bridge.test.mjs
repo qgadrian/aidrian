@@ -1521,7 +1521,9 @@ test('the OpenCode page`s Hooks table has a row for each hooks.json script, and 
   // test/opencode-adapter.test.mjs, and hook-session-end.mjs, run in this process on what the bridge sends on a root's
   // `session.deleted`. The separate live probe checks the project names delivered at session start.
   assert.deepEqual(rows.filter((row) => row.verified === 'fixture only').map((row) => row.script).sort(),
-    ['hook-markdown-wrap.mjs', 'hook-session-end.mjs', 'hook-tracker-post.mjs']);
+    ['hook-session-end.mjs']);
+  assert.match(rows.find(row => row.script === 'hook-markdown-wrap.mjs').verified, /^live on OpenCode 2\.6\.6/u);
+  assert.match(rows.find(row => row.script === 'hook-tracker-post.mjs').verified, /^live on OpenCode 2\.6\.6/u);
   assert.match(rows.find(row => row.script === 'hook-agent-post.mjs').verified, /^live on OpenCode 2\.6\.6/u);
   assert.match(rows.find((row) => row.script === 'hook-bash-post.mjs').verified, /^live on OpenCode .*root check records/u);
   assert.match(rows.find((row) => row.script === 'hook-session-start.mjs').verified, /^live on OpenCode /u);

@@ -521,6 +521,14 @@ the owning child on OpenCode 2.6.6 on macOS after success, exit 7 and timeout. T
 all three notifications `completed`; the result body distinguished the outcomes. The optional
 route counts the shell while running and waits for the result without sending a reminder.
 `--bridge` verified that only the final report received a hash in all three cases.
+
+For these detached tool calls, `ctx.event.subscribe()` delivered `shell.created` and
+`shell.exited`. No `session.shell.ended` arrived during the runs. The proof matches
+`shell.created.data.info.metadata.sessionID` to the child and `info.id` to the tool's
+shell ID, then checks `shell.exited.data.id` against that same ID regardless of delivery order.
+The exit event carried `status: "exited"` with numeric `exit` 0 or 7. Timeout carried
+`status: "timeout"` without `exit`, even though the wake text reported 143.
+
 Explicit cancellation remains unverified. A shell still running at `execute.after` supplies no
 test record. Even a successful later notification cannot support a test claim in the shared hook.
 

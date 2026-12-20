@@ -33,6 +33,18 @@ function configure(dir, url, bridge) {
         event.request.headers.set('x-kind', event.kind);
       });
       const record = data => fetch('${url}/event', { method: 'POST', body: JSON.stringify(data) });
+      void (async () => {
+        for await (const { type, data } of ctx.event.subscribe()) {
+          if (type === 'shell.created') {
+            await record({ type, sessionID: data.info.metadata.sessionID, shellID: data.info.id });
+          } else if (type === 'shell.exited') {
+            await record({ type, shellID: data.id, status: data.status, exit: data.exit });
+          } else if (type === 'session.shell.ended') {
+            await record({ type, sessionID: data.sessionID, shellID: data.shell?.id,
+              status: data.shell?.status, exit: data.shell?.exit });
+          }
+        }
+      })().catch(() => record({ type: 'subscription.error' }));
       await ctx.tool.hook('execute.after', async ({ sessionID, tool, status, result }) => {
         if (tool === 'shell') await record({ sessionID, tool, status, task: result.metadata.status,
           shellID: result.metadata.shellID, outputID: result.output.shellID, exit: result.output.exitCode });
@@ -74,7 +86,8 @@ function verifyBridge({ pending, rows, trace }, root, child) {
   assert.deepEqual(actions.map(row => [row.step, row.status]), [['run', 0], ['run', 0]]);
 }
 
-export function verifyShell(events, mode = 'success', bridge) {
+export function verifyShell(trace, mode = 'success', bridge) {
+  const events = trace.filter(e => !e.type);
   const shell = cases[mode];
   const root = events.find(e => e.role === 'ROOT')?.sessionID;
   const first = events.find(e => e.role === 'CHILD');
@@ -91,6 +104,13 @@ export function verifyShell(events, mode = 'success', bridge) {
   assert.equal(properties.timeout.minimum, 0);
   const shellID = events.find(e => e.tool)?.shellID;
   assert.match(shellID, /^sh_[a-zA-Z0-9]+$/u);
+  // Compare identities independently of delivery order and the model's wake sequence.
+  const subscription = trace.filter(e => e.type);
+  const outcome = mode === 'timeout' ? { status: 'timeout' } : { status: 'exited', exit: mode === 'success' ? 0 : 7 };
+  assert.deepEqual(subscription.filter(e => e.type === 'shell.created'),
+    [{ type: 'shell.created', sessionID: child, shellID }]);
+  assert.deepEqual(subscription.filter(e => e.type !== 'shell.created'),
+    [{ type: 'shell.exited', shellID, ...outcome }]);
   const task = { kind: 'shell', sessionID: child, shellID, command: shell.command };
   const running = `<background-result kind="subagent" sessionID="${child}" state="running" description="${dispatch.description}">
 CHILD_1
@@ -114,6 +134,10 @@ CHILD_2
   assert.deepEqual(histories(root, 'ROOT'), [['ROOT'], ['ROOT'], ['ROOT', running], ['ROOT', running, completed]]);
   assert.deepEqual(histories(child, 'CHILD'), [initial, initial, [...initial, wake]]);
   const sequence = events.filter(e => !e.schema && (!e.users || e.users.length > 1));
+  // The bridge can still be processing the parent's running idle when the child wakes.
+  if (sequence[4]?.role === 'CHILD' && sequence[5]?.sessionID === root && sequence[5].background) {
+    [sequence[4], sequence[5]] = [sequence[5], sequence[4]];
+  }
   assert.deepEqual(sequence, [
     { sessionID: root, background: [{ kind: 'subagent', sessionID: root, childSessionID: child,
       agent: 'General', description: dispatch.description }] },
@@ -195,6 +219,7 @@ async function run(mode, bridge) {
     configure(dir, `http://127.0.0.1:${server.address().port}`, bridge);
     await exec('opencode', ['run', '--standalone', '-m', 'localprobe/probe', 'ROOT'], options);
     verifyShell(events, mode, bridge && { pending, rows: rows(), trace: lines('trace') });
+    console.log(`Subscription (${mode}): matched shell.created and shell.exited; no session.shell.ended observed.`);
     if (bridge) console.log(`Bridge (${mode}): no correction; only the final child report was hashed.`);
     console.log(`OpenCode 2.6.6 (${mode}): background shell completion woke its child owner, then the parent received the final child report.`);
   } finally {

@@ -58,11 +58,12 @@ export function announceReason({ message, ai = null, human = 'the Human', runnin
   // A merge can finish one part of a larger assignment. A roadmap alone grants no permission.
   const priority = /^(?:\*\*)?next (?:priority|step):(?:\*\*)?\s+[a-z]+ing\b/iu.test(paragraph) && /\bmerged\b/iu.test(message);
   // The earliest phrase is the one quoted back.
-  const [match] = announcePatterns(actor).map((pattern) => pattern.exec(paragraph)).filter(Boolean).sort((a, b) => a.index - b.index);
+  const matches = announcePatterns(actor).map((pattern) => pattern.exec(paragraph)).filter(Boolean).sort((a, b) => a.index - b.index);
+  const [match] = matches;
   if (!match && !priority) return null;
-  if (priority || /\bcontinue\b/iu.test(paragraph)) {
-    if (/\b(?:later|tomorrow|deferred|next session|responsibility|assigned to|on hold)\b/iu.test(paragraph)) return null;
-    if (/\b(?:the assignment|all requested work) (?:is )?(?:complete|done|paused|cancelled|canceled)\b/iu.test(message)) return null;
+  if (priority || matches.some(result => /\bcontinue\b/iu.test(result[0]))) {
+    if (/\b(?:later|tomorrow|next session|responsibility|on hold)[.!*_]*$/iu.test(paragraph)) return null;
+    if (/^(?:the assignment|all requested work) (?:is )?(?:complete|done|paused|cancelled|canceled)\.[ \t]*$/imu.test(message)) return null;
   }
   // The phrase may span lines; quoted on one, no line of the reason starts with message text.
   const phrase = priority ? 'next action after a merge' : match[0].replace(/\s+/gu, ' ');

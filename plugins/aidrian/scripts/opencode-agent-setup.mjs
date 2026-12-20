@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { agentSnippet } from '../opencode/agent-export.mjs';
+import { coordinator } from '../opencode/orchestration.mjs';
 
 const digest = text => createHash('sha256').update(text).digest('hex');
 const stat = path => lstatSync(path, { throwIfNoEntry: false });
@@ -85,6 +86,15 @@ function change(folder, { path, id, before, after }) {
   }
 }
 
+function definitions(ids) {
+  const orchestrator = 'aidrian-orchestrator';
+  const sources = new Set(ids);
+  if (sources.delete(coordinator)) sources.add(orchestrator);
+  const { agents } = agentSnippet([...sources]);
+  if (ids.includes(coordinator)) agents[coordinator] = { ...agents[orchestrator], mode: 'primary' };
+  return agents;
+}
+
 export function setup(root, operation, ids, apply = false) {
   if (!['install', 'sync', 'remove'].includes(operation) || !ids.length ||
       ids.some(id => !/^aidrian-[a-z0-9-]+$/u.test(id)) || new Set(ids).size !== ids.length) {
@@ -94,7 +104,7 @@ export function setup(root, operation, ids, apply = false) {
   const folder = join(root, 'agents');
   directory(folder);
   const removing = operation === 'remove';
-  const agents = removing ? {} : agentSnippet(ids).agents;
+  const agents = removing ? {} : definitions(ids);
   const taken = removing ? new Set() : reserved(root, folder);
   const plan = ids.map(id => {
     const path = join(folder, `${id}.md`);

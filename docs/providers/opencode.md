@@ -30,17 +30,23 @@ From a checkout, preview selected roles, then repeat with `--apply` to write the
 
 ```sh
 setup=plugins/aidrian/scripts/opencode-agent-setup.mjs
-node "$setup" install aidrian-explorer
-node "$setup" --apply install aidrian-explorer
-node "$setup" sync aidrian-explorer
-node "$setup" remove aidrian-explorer
+node "$setup" install aidrian-coordinator aidrian-explorer
+node "$setup" --apply install aidrian-coordinator aidrian-explorer
+node "$setup" sync aidrian-coordinator aidrian-explorer
+node "$setup" remove aidrian-coordinator aidrian-explorer
 ```
 
 `sync` previews updates after a plugin upgrade. `remove` previews deletion. Add `--apply`
 before either verb to proceed. Install adds missing files only; sync leaves missing files alone.
 Each file in `$XDG_CONFIG_HOME/opencode/agents` (default `~/.config/opencode/agents`)
-contains the packaged prompt, description, subagent mode and deny rules. The model inherits
-from the parent. A comment records the role and checksum; changing the file ends automatic
+contains the packaged prompt, description, mode and deny rules. The example installs a primary
+`aidrian-coordinator` with the orchestrator's instructions and restrictions, plus one explorer
+subagent. The separate `aidrian-orchestrator` subagent stays untouched. Setup sets no model.
+For coordinated launch, enable `orchestration: true` in the server plugin options as described
+under [Coordinated sessions](#coordinated-sessions-and-personal-settings). Skip the project
+JSON export for roles already installed globally.
+
+A comment records the role and checksum; changing the file ends automatic
 management. Removal checks that comment even for roles dropped from the catalog.
 
 Use an existing global OpenCode directory. Setup leaves JSON settings untouched and skips

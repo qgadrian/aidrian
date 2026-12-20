@@ -39,6 +39,26 @@ test('preview, install, upgrade and remove only the selected definition', t => {
   assert.equal(run('remove'), 'unchanged');
 });
 
+test('coordinator keeps orchestrator instructions and restrictions as a separate primary', t => {
+  const { root } = fixture(t);
+  const primary = 'aidrian-coordinator';
+  const child = 'aidrian-orchestrator';
+  const role = agentSnippet([child]).agents[child];
+  const read = name => readFileSync(join(root, 'agents', `${name}.md`), 'utf8');
+  setup(root, 'install', [child], true);
+  const original = read(child);
+  setup(root, 'install', [primary, child, id], true);
+  const text = read(primary);
+  assert.match(text, /^mode: primary$/mu);
+  assert.ok(text.includes(`permissions: ${JSON.stringify(role.permissions)}\n`));
+  assert.ok(text.endsWith(`\n\n${role.system}\n`));
+  assert.doesNotMatch(text.split('\n---\n')[0], /model:/u);
+  assert.equal(setup(root, 'sync', [primary], true)[0].action, 'unchanged');
+  setup(root, 'remove', [primary], true);
+  assert.equal(read(child), original);
+  assert.match(read(id), /^mode: subagent$/mu);
+});
+
 test('native roles, disables and permissions survive unchanged', t => {
   const { root, run } = fixture(t);
   const path = join(root, 'opencode.json');

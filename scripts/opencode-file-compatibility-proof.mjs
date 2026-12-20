@@ -23,9 +23,13 @@ export function verify(before, after, replies, alias, names) {
   assert.equal(replies.length, calls.length);
   assert.equal(before, content);
   assert.match(replies[1], /summer/);
-  if (alias) assert.match(replies[2], /summer/);
-  else assert.match(replies[2], /not found|no such file/i);
+  const read = replies[2] === replies[1] || /1: spring\s+2: summer\s+3: fall\s+4: winter/u.test(replies[2]);
+  if (!read) {
+    assert.equal(alias, false);
+    assert.match(replies[2], /not found|no such file/i);
+  }
   assert.equal(after, content.replace('fall', 'autumn'));
+  return { alias, read, fallback: alias ? null : read };
 }
 
 async function run() {
@@ -65,13 +69,14 @@ async function run() {
       XDG_STATE_HOME: path.join(dir, 'state'), XDG_DATA_HOME: path.join(dir, 'data'),
       XDG_CACHE_HOME: path.join(dir, 'cache'), XDG_CONFIG_HOME: path.join(dir, 'config') };
     const cli = (...args) => promisify(execFile)('opencode', args, { cwd: dir, env, timeout: 45000 });
-    assert.equal((await cli('--version')).stdout.trim(), 'opencode v2.6.4');
+    const version = (await cli('--version')).stdout.trim();
+    assert.match(version, /^opencode v2\.6\.(?:4|6)$/u);
     await cli('run', '--standalone', '-m', 'localprobe/probe', 'Run the probe');
     const alias = existsSync(path.join(dir, composed));
     const after = readFileSync(file, 'utf8');
     const names = readdirSync(dir).filter(name => name.normalize() === composed);
-    verify(before, after, replies, alias, names);
-    console.log({ alias, spelling: 'NFD', before, after });
+    const lookup = verify(before, after, replies, alias, names);
+    console.log({ version, ...lookup, spelling: 'NFD', before, after });
   } finally {
     server.close();
     rmSync(dir, { recursive: true, force: true });

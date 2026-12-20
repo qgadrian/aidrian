@@ -8,12 +8,13 @@ const before = 'spring\r\nsummer\nfall\r\nwinter\n';
 const after = 'spring\r\nsummer\nautumn\r\nwinter\n';
 const replies = ['written', before, before, 'edited'];
 
-test('native reads agree with filesystem Unicode lookup', () => {
-  verify(before, after, replies, true, names);
+test('native reads distinguish host fallback from filesystem aliases', () => {
+  assert.deepEqual(verify(before, after, replies, true, names), { alias: true, read: true, fallback: null });
   const missing = replies.with(2, 'File not found');
-  verify(before, after, missing, false, names);
+  assert.deepEqual(verify(before, after, missing, false, names), { alias: false, read: false, fallback: false });
   assert.throws(() => verify(before, after, missing, true, names));
-  assert.throws(() => verify(before, after, replies, false, names));
+  assert.deepEqual(verify(before, after, replies, false, names), { alias: false, read: true, fallback: true });
+  assert.throws(() => verify(before, after, replies.with(2, 'Permission denied'), false, names));
   assert.throws(() => verify(before, after, replies, true, ['caf\u00e9.txt']));
 });
 

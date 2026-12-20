@@ -1,0 +1,108 @@
+import '../scripts/test-state.mjs';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import test from 'node:test';
+import { profileOutcomes } from '../plugins/aidrian-opencode-mod/profile-outcomes.mjs';
+import { launchPlan } from '../plugins/aidrian/opencode/orchestration.mjs';
+
+const model = { providerID: 'local', id: 'probe', variant: 'low' };
+const tokens = { input: 10, output: 5, reasoning: 2, cache: { read: 3, write: 1 } };
+const agent = 'aidrian-explorer';
+const metadata = { coordinatorProfile: 'example', aidrianModels: { [agent]: { model: 'local/probe', effort: 'low' } } };
+const session = { id: 'ses_root', agent: 'aidrian-coordinator', metadata, model, tokens, cost: 0, outcome: 'succeeded' };
+const child = { id: 'ses_child', parentID: session.id, agent, outcome: 'interrupted', cost: 0.02 };
+const reply = { id: 'm1', type: 'assistant', model, finish: 'stop', content: 'private message' };
+
+test('named profiles group root outcomes separately from direct child observations and switches', () => {
+  const reports = profileOutcomes([
+    { session: child, messages: [reply, { ...reply, id: 'm2', model: { ...model, variant: 'high' } }] },
+    { session, messages: [reply] },
+    { session: { ...session, id: 'ses_failed', outcome: 'failed' } },
+    { session: { ...session, id: 'ses_other', metadata: { coordinatorProfile: 'other' }, outcome: undefined }, messages: [reply] },
+    { session: { ...session, id: 'ses_unprofiled', metadata: {} } },
+    { session: { ...child, id: 'ses_nested', parentID: child.id } },
+  ]);
+  assert.deepEqual(reports.map(row => row.profile), ['example', 'other']);
+  assert.deepEqual(reports[0].outcomes, { succeeded: 1, failed: 1, interrupted: 0, unknown: 0 });
+  assert.equal(reports[1].outcomes.unknown, 1);
+  const { root, children } = reports[0].runs[0];
+  assert.equal(children.length, 1);
+  assert.deepEqual([root.tokens, root.cost, children[0].tokens, children[0].cost], [21, 0, null, 0.02]);
+  assert.equal(children[0].outcome, 'interrupted');
+  assert.deepEqual(children[0].requested, model);
+  assert.deepEqual(children[0].observed, [
+    { ...model, comparison: 'match', messages: 1 },
+    { ...model, variant: 'high', comparison: 'different-variant', messages: 1 },
+  ]);
+  assert.equal(reports[0].runs[1].root.unidentified, null);
+});
+
+test('missing evidence stays unknown, including unavailable revert boundaries', () => {
+  const partial = { ...child, agent: 'other', revert: { messageID: 'cut' } };
+  const messages = [{ ...reply, model: { providerID: 'local', id: 'probe' } }, { type: 'assistant' }, { id: 'cut' }, reply];
+  const records = [{ session: { ...session, tokens: {}, cost: undefined } }, { session: partial, messages }];
+  const { root, children: [row] } = profileOutcomes(records)[0].runs[0];
+  assert.deepEqual([root.tokens, root.cost, row.requested, row.unidentified], [null, null, null, 1]);
+  assert.deepEqual(row.observed, [{ providerID: 'local', id: 'probe', variant: null, comparison: 'unknown', messages: 1 }]);
+  partial.agent = agent;
+  assert.equal(profileOutcomes(records)[0].runs[0].children[0].observed[0].comparison, 'unknown-variant');
+  messages[0].model.providerID = 'other';
+  assert.equal(profileOutcomes(records)[0].runs[0].children[0].observed[0].comparison, 'different-model');
+  partial.revert.messageID = 'absent';
+  assert.equal(profileOutcomes(records)[0].runs[0].children[0].unidentified, null);
+  assert.throws(() => profileOutcomes([...records, records[0]]), /unique/u);
+});
+
+function comparison(options, observed) {
+  const root = { ...session, metadata: { ...metadata, ...options } };
+  const records = [{ session: root }, { session: child, messages: [{ ...reply, model: observed }] }];
+  return profileOutcomes(records)[0].runs[0].children[0].observed[0].comparison;
+}
+
+test('launch plans omit default child effort; only the observed variant can remain unknown', () => {
+  const ref = { ...model, variant: 'default' };
+  const roles = [{ id: session.agent, ref }, { id: agent, ref }];
+  const plan = launchPlan({ roles, name: 'example' }, {}, [{ ...ref, variants: [] }]);
+  assert.deepEqual(plan.metadata.aidrianModels[agent], { model: 'local/probe' });
+  assert.equal(comparison(plan.metadata, ref), 'match');
+  assert.equal(comparison(plan.metadata, model), 'different-variant');
+  assert.equal(comparison(plan.metadata, { ...model, variant: undefined }), 'unknown-variant');
+});
+
+test('effort lists apply to the assigned provider, model and role only', () => {
+  const high = { ...model, variant: 'high' };
+  const options = { aidrianEfforts: { [agent]: ['low', 'high'] } };
+  assert.equal(comparison(options, model), 'match');
+  assert.equal(comparison(options, high), 'listed-variant');
+  assert.equal(comparison(options, { ...high, providerID: 'other' }), 'different-model');
+  assert.equal(comparison(options, { ...high, id: 'other' }), 'different-model');
+  assert.equal(comparison(options, { ...high, variant: 'medium' }), 'different-variant');
+  assert.equal(comparison({ aidrianEfforts: { other: ['low', 'high'] } }, high), 'different-variant');
+  for (const variants of [['medium', 'high'], ['low', 'high', 'high'], ['low', 'high', 'bogus'], 'low,high']) {
+    assert.equal(comparison({ aidrianEfforts: { [agent]: variants } }, high), 'different-variant');
+  }
+});
+
+test('model alternatives match exact recorded names; missing variants give no authorization evidence', () => {
+  const alternate = { providerID: 'second', id: 'group/probe', variant: 'high' };
+  const options = { modelAlternatives: { [agent]: 'second/group/probe#high' } };
+  assert.equal(comparison(options, alternate), 'listed-alternative');
+  assert.equal(comparison(options, { ...alternate, variant: 'low' }), 'different-model');
+  assert.equal(comparison(options, { ...alternate, providerID: 'local' }), 'different-model');
+  assert.equal(comparison(options, { ...alternate, variant: undefined }), 'unknown-variant');
+  assert.equal(comparison({ modelAlternatives: { other: 'second/group/probe#high' } }, alternate), 'different-model');
+  const both = { ...options, aidrianEfforts: { [agent]: ['low', 'high'] } };
+  assert.equal(comparison(both, { ...model, variant: 'high' }), 'different-variant');
+  const bare = { modelAlternatives: { [agent]: 'second/group/probe' } };
+  assert.equal(comparison(bare, { ...alternate, variant: 'default' }), 'listed-alternative');
+  assert.equal(comparison(bare, { ...alternate, variant: undefined }), 'unknown-variant');
+  assert.equal(comparison(bare, alternate), 'different-model');
+});
+
+test('snapshot command emits only projected evidence', () => {
+  const input = JSON.stringify([{ session: { ...session, title: 'private title' }, messages: [reply] }]);
+  const result = spawnSync(process.execPath, ['scripts/opencode-profile-outcomes.mjs'], { input, encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(JSON.parse(result.stdout)[0].profile, 'example');
+  assert.doesNotMatch(result.stdout, /private|ses_root|m1/u);
+});

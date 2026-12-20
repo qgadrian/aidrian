@@ -1201,8 +1201,10 @@ one consistent host version throughout each run.
   `aidrian-planning-agent` read the plan and review lens and returned a finding through a background result.
   The parent waited for that result before reporting findings. Separate runs reported a missing planning agent
   and unavailable `product-manager` and `security-engineer` gates. The loopback provider scripted the gate
-  requirements, blockers and finding. The plan stayed unchanged and no commit was made. Gate execution,
-  independent critique, approval and apply remain unverified.
+  requirements, blockers and finding. Assessment left the plan unchanged. A separate scripted run
+  approved a free-form plan in the same session, checked its hash and verified the planning agent's
+  revision by reading the file back. Neither workflow made a project commit. The approved plan
+  required no specialist gates. Gate execution and independent model judgment remain unverified.
 - Through `skill.transform`, the plugin offers `knowledge`, `adr-writer`, `lesson`, `harness-health`, `session-handoff`, `session-continue`, `worktree-new`, `worktree-cleanup`, `challenge`, `persona-audit`, `planning-agent`, `initiative-agent`, and `plan-review` from
   the shared skill files. On 2.6.6 `node scripts/opencode-skill-precedence-proof.mjs` checked
   two synthetic skills. The project definition won even though `editor.get` missed it during

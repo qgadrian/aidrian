@@ -8,30 +8,43 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { reportHash } from '../plugins/aidrian/lib/dispatch-rows.mjs';
 import { checkParents, stream } from './opencode-proof.mjs';
+import { checks, command as testCommand, verifyEvidence } from './opencode-shell-evidence-proof.mjs';
 
 const script = 'hook-subagent-stop.mjs';
 
 export async function flushEvents(events, record, wait = () => new Promise(resolve => setTimeout(resolve, 500))) {
   await wait();
-  for (const event of events.slice()) await record(event);
+  // Repeated root idles must not submit the same observations twice.
+  try {
+    for (const event of events.splice(0)) await record(await event);
+  } catch (error) {
+    events.push({ type: 'delivery.error' });
+    throw error;
+  }
 }
 
-function configure(dir, url, bridge) {
+function configure(dir, url, bridge, evidence) {
   const write = (name, data) => writeFileSync(path.join(dir, name), JSON.stringify(data));
   if (bridge) {
     mkdirSync(path.join(dir, '.aidrian'));
-    write('.aidrian/config.json', { version: 1, state: { dir: path.join(dir, 'records') }, telemetry: { enabled: true } });
+    const records = path.join(dir, evidence ? '../records' : 'records');
+    write('.aidrian/config.json', { version: 1, state: { dir: records }, telemetry: { enabled: true } });
   }
   const plugin = name => JSON.stringify(path.resolve(import.meta.dirname, '../plugins/aidrian/opencode', name));
   const imports = bridge ? `
     import { setup } from ${plugin('bridge.mjs')};
     import { GUARDS } from ${plugin('routes.mjs')};` : '';
-  const setup = bridge ? `await setup(ctx, { guards: [...GUARDS,
+  const proof = path.resolve(import.meta.dirname, 'opencode-shell-evidence-proof.mjs');
+  const seam = evidence ? `observer(${JSON.stringify(dir)}, ${JSON.stringify(process.execPath)}, events)` : 'null';
+  const setup = bridge ? `await setup(ctx, { observeShellCall: evidence?.after, guards: [...GUARDS,
         { event: 'SubagentStop', script: '${script}', fixture: 'subagent-stop' }] });` : '';
   write('package.json', { name: 'child-shell-proof', type: 'module', exports: { '.': './observer.mjs' } });
   writeFileSync(path.join(dir, 'observer.mjs'), `
     ${imports}
+    ${evidence ? `import { observer } from ${JSON.stringify(proof)};` : ''}
     export default { id: 'child-shell-proof', async setup(ctx) {
+      const events = [];
+      const evidence = ${seam};
       ${setup}
       await ctx.session.hook('http.request', event => {
         event.request.headers.set('x-session', event.sessionID);
@@ -41,10 +54,10 @@ function configure(dir, url, bridge) {
         const response = await fetch('${url}/event', { method: 'POST', body: JSON.stringify(data), signal: AbortSignal.timeout(2000) });
         if (!response.ok) throw new Error('Observation rejected');
       };
-      const events = [];
       const flush = ${flushEvents.toString()};
       void (async () => {
         for await (const { type, data } of ctx.event.subscribe()) {
+          evidence?.observe({ type, data });
           if (type === 'shell.created') {
             events.push({ type, sessionID: data.info.metadata.sessionID, shellID: data.info.id });
           } else if (type === 'shell.exited') {
@@ -62,6 +75,11 @@ function configure(dir, url, bridge) {
       });
       await ctx.session.hook('experimental.idle', async ({ sessionID, background }) => {
         const { parentID } = await ctx.session.get({ sessionID });
+        if (evidence && parentID && background.length) {
+          const history = await ctx.session.context({ sessionID });
+          const users = history.filter(message => message.type === 'user');
+          events.push({ type: 'original', child: sessionID, turn: users.length === 1 ? users[0].id : null });
+        }
         if (!parentID && background.length === 0) await flush(events, record);
         await record({ sessionID, parentID, background });
       });
@@ -165,7 +183,7 @@ CHILD_2
   if (bridge) verifyBridge(bridge, root, child);
 }
 
-function fixture(events, mode, onRunning) {
+function fixture(events, mode, onRunning, evidence) {
   const seen = new Set();
   const rootIdle = Promise.withResolvers();
   let count = 0;
@@ -186,7 +204,7 @@ function fixture(events, mode, onRunning) {
       const users = body.messages.filter(m => m.role === 'user').map(m => m.content);
       const child = users[0].endsWith(dispatch.prompt);
       const role = child ? 'CHILD' : 'ROOT';
-      events.push({ sessionID, role, users });
+      events.push(evidence ? { sessionID, role } : { sessionID, role, users });
       if (!child && users.length === 2) onRunning();
       if (seen.has(role)) return answer(`${role}_${users.length}`);
       seen.add(role);
@@ -196,7 +214,7 @@ function fixture(events, mode, onRunning) {
         await rootIdle.promise;
       }
       const name = child ? 'shell' : 'subagent';
-      const { command, timeout } = cases[mode];
+      const { command, timeout } = evidence ? { command: testCommand, timeout: mode === 'timeout' ? 3000 : 12000 } : cases[mode];
       const args = child ? { command, timeout, background: true } : dispatch;
       stream(res, { role: 'assistant', tool_calls: [{ index: 0, id: name, type: 'function',
         function: { name, arguments: JSON.stringify(args) } }] }, true);
@@ -206,30 +224,50 @@ function fixture(events, mode, onRunning) {
   });
 }
 
-async function run(mode, bridge) {
+async function run(mode, bridge, evidence) {
   const base = realpathSync(tmpdir());
   checkParents(base);
-  const dir = mkdtempSync(path.join(base, 'child-shell-proof-'));
+  const sandbox = mkdtempSync(path.join(base, 'child-shell-proof-'));
+  const dir = evidence ? path.join(sandbox, 'project') : sandbox;
   const events = [];
   const lines = name => readFileSync(path.join(dir, name), 'utf8').trim().split('\n').map(JSON.parse);
-  const rows = () => lines('records/dispatch-log.jsonl');
+  const rows = () => lines(evidence ? '../records/dispatch-log.jsonl' : 'records/dispatch-log.jsonl');
   let pending;
   const server = fixture(events, mode, () => {
     if (bridge) pending = rows();
-  });
+  }, evidence);
   try {
-    const env = { PATH: process.env.PATH, HOME: dir, TMPDIR: dir,
+    if (evidence) {
+      mkdirSync(dir);
+      writeFileSync(path.join(dir, 'fixture.test.mjs'), `
+        import test from 'node:test';
+        import { setTimeout as delay } from 'node:timers/promises';
+        test('isolated shell', async () => {
+          await delay(${mode === 'timeout' ? 9000 : 3000});
+          if (${mode === 'nonzero'}) throw new Error('expected failure');
+        });
+      `);
+    }
+    const env = { PATH: process.env.PATH, HOME: sandbox, TMPDIR: sandbox,
       OPENCODE_DISABLE_MODELS_FETCH: '1', OPENCODE_DISABLE_AUTOUPDATE: '1', OPENCODE_DISABLE_DEFAULT_PLUGINS: '1',
-      XDG_STATE_HOME: path.join(dir, 'state'), XDG_DATA_HOME: path.join(dir, 'data'),
-      XDG_CACHE_HOME: path.join(dir, 'cache'), XDG_CONFIG_HOME: path.join(dir, 'config') };
+      XDG_STATE_HOME: path.join(sandbox, 'state'), XDG_DATA_HOME: path.join(sandbox, 'data'),
+      XDG_CACHE_HOME: path.join(sandbox, 'cache'), XDG_CONFIG_HOME: path.join(sandbox, 'config') };
     if (bridge) env.AIDRIAN_OPENCODE_TRACE = path.join(dir, 'trace');
     const options = { cwd: dir, env, timeout: 45000, killSignal: 'SIGKILL' };
     const exec = promisify(execFile);
+    if (evidence) await exec('git', ['init', '-q'], options);
     assert.equal((await exec('opencode', ['--version'], options)).stdout.trim(), 'opencode v2.6.6');
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
-    configure(dir, `http://127.0.0.1:${server.address().port}`, bridge);
+    configure(dir, `http://127.0.0.1:${server.address().port}`, bridge, evidence);
     await exec('opencode', ['run', '--standalone', '-m', 'localprobe/probe', 'ROOT'], options);
+    if (evidence) {
+      verifyEvidence(events, mode, checks(sandbox));
+      verifyBridge({ pending, rows: rows(), trace: lines('trace') },
+        events.find(e => e.role === 'ROOT').sessionID, events.find(e => e.role === 'CHILD').sessionID);
+      console.log(`OpenCode 2.6.6 (${mode}): verified child turn and ${mode === 'timeout' ? 'no check row' : 'one exit-only check row'}.`);
+      return;
+    }
     verifyShell(events, mode, bridge && { pending, rows: rows(), trace: lines('trace') });
     console.log(`Subscription (${mode}): matched shell.created and shell.exited; no session.shell.ended through 500 ms after final root idle began.`);
     if (bridge) console.log(`Bridge (${mode}): no correction; only the final child report was hashed.`);
@@ -237,11 +275,12 @@ async function run(mode, bridge) {
   } finally {
     server.close();
     server.closeAllConnections();
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(sandbox, { recursive: true, force: true });
   }
 }
 
 if (process.argv[1] === import.meta.filename) {
-  const bridge = process.argv.includes('--bridge');
-  for (const mode of Object.keys(cases)) await run(mode, bridge);
+  const evidence = process.argv.includes('--evidence');
+  const bridge = evidence || process.argv.includes('--bridge');
+  for (const mode of Object.keys(cases)) await run(mode, bridge, evidence);
 }

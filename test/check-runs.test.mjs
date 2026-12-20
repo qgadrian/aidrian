@@ -685,6 +685,30 @@ test('OpenCode records completed checks and never certifies a pass after a nonze
   assert.deepEqual(recorded(session).map(row => row.status), ['passed', 'failed', 'unjudged']);
 });
 
+test('a child shell exit without output supports only an uncounted pass in the original turn', async () => {
+  const { dir } = repo();
+  const session = 'ses_exitonly';
+  const call = (script, payload) => hookCall(path.join(SCRIPTS, script), { input: JSON.stringify(payload), env: ENV });
+  const post = (status, exitCode, turn) => call('hook-bash-post.mjs', {
+    ...postPayload('npm run check', { cwd: dir, session, agent: 'a1',
+      response: { output: { output: '', exitCode }, metadata: { status } } }),
+    opencode: {}, tool_name: 'shell', evidence_turn_id: turn,
+  });
+  await post('running', null, 'first');
+  await post('timeout', null, 'first');
+  await post('completed', 7, 'first');
+  await post('completed', 0, 'next');
+  assert.deepEqual(recorded(session).map(row => [row.turnId, row.status, row.pass, row.fail]),
+    [['first', 'unjudged', null, null], ['next', 'passed', null, null]]);
+  const stop = async (turn, claim) => (await call('hook-subagent-stop.mjs', {
+    session_id: session, cwd: dir, agent_id: 'a1', agent_type: 'aidrian:backend-developer',
+    last_assistant_message: claim, stop_hook_active: false, evidence_turn_id: turn,
+  })).status;
+  assert.equal(await stop('first', '`npm run check` passed.'), 2);
+  assert.equal(await stop('next', '`npm run check` passed.'), 0);
+  assert.equal(await stop('next', '`npm run check`: 7/7 pass.'), 2);
+});
+
 test('the PostToolUse hook records a finished run, and nothing for one stopped or in the background', async () => {
   const { dir, git } = repo();
   const tree = git('rev-parse', 'HEAD^{tree}');

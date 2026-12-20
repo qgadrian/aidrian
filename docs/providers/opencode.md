@@ -185,6 +185,14 @@ last measured reply and model capacity. It keeps cache and cost information when
 The bar changes to warning at 20%, orange at 40% and error at 70%. Unknown capacity hides the bar.
 The cockpit toggle leaves Context visible.
 
+Provider usage lists providers with measured replies in the current session. It sums tokens
+(including cache and reasoning) and positive costs reported by OpenCode for loaded messages before
+the revert boundary. These are session totals, separate from account limits. For example, DeepSeek
+shows tokens and reported cost without reading an API key or querying a prepaid balance.
+Set `"alwaysShowProviders": ["openai", "anthropic", "deepseek"]` in `options` to pin provider IDs,
+or `"alwaysShowProviders": true` to pin all enabled subscription sources. Set `"providerUsage": false`
+to hide the section and stop requests. Only used or pinned providers trigger account reads.
+
 Subscription meters are optional and independent of the Context meter. Set any of these in `options`:
 
 - `codexBinary`: absolute path to a trusted local Codex executable. The cockpit runs `codex app-server`

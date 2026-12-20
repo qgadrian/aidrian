@@ -4,7 +4,7 @@ import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "so
 import { localTarget, readSnapshot } from "./snapshot.mjs"
 import { snapshotLines } from "./rows.mjs"
 import { contextUsage, meter, tokenLabel } from "./meter.mjs"
-import { countdown, subscriptions, usageThresholds, windowLabel } from "./subscriptions.mjs"
+import { countdown, providerUsage, subscriptions, usageLabel, usageThresholds, windowLabel } from "./subscriptions.mjs"
 
 const panelName = "aidrian.cockpit"
 
@@ -65,19 +65,24 @@ export default Plugin.define({
       )
     }
     function Subscriptions(props: { id: string }) {
+      const usage = createMemo(() => providerUsage(sessions.message.list(props.id), context.options, sessions.get(props.id)?.revert?.messageID))
+      const providers = createMemo(() => usage().map(row => row.id), undefined, {
+        equals: (a, b) => a?.length === b.length && b.every((id, i) => id === a[i]),
+      })
       const [groups, setGroups] = createSignal<Awaited<ReturnType<typeof subscriptions>>>([])
       const [now, setNow] = createSignal(Date.now())
       createEffect(() => {
         revision()
         const location = sessions.get(props.id)?.location
+        const ids = providers()
         setGroups([])
-        if (location?.directory !== process.cwd()) return
+        if (location?.directory !== process.cwd() || !ids.length) return
         const controller = new AbortController()
         let timer: ReturnType<typeof setTimeout>
         async function refreshLimits() {
           const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15000)])
           const go = async () => (await context.client.experimental.usage.limits({ location }, { signal })).data?.go
-          const next = await subscriptions(context.options, go, signal)
+          const next = await subscriptions(context.options, go, signal, ids)
           if (controller.signal.aborted) return
           setNow(Date.now())
           setGroups(next)
@@ -91,15 +96,20 @@ export default Plugin.define({
           clearInterval(clock)
         })
       })
-      const visibleGroups = createMemo(() => groups().map(group => ({
-        ...group, limits: group.limits.filter(item => item.resetsAt > now() && now() - item.at < 600000),
-      })).filter(group => group.limits.length))
+      const visibleGroups = createMemo(() => usage().map(row => {
+        const group = groups().find(g => g.id === row.id)
+        const limits = group?.limits.filter(item => item.resetsAt > now() && now() - item.at < 600000) ?? []
+        const provider = context.data.location.provider.list(sessions.get(props.id)?.location)?.find(p => p.id === row.id)
+        const name = limits.length ? group?.name : provider?.name
+        return { name: name ?? row.id, usage: usageLabel(row), limits }
+      }))
       return (
         <Show when={visibleGroups().length}>
           <box flexDirection="column">
-            <text fg={context.theme.text.base}><b>Subscriptions</b></text>
+            <text fg={context.theme.text.base}><b>Provider usage</b></text>
             <For each={visibleGroups()}>{group => <>
               <text fg={context.theme.text.base}>{group.name}</text>
+              <text fg={context.theme.text.muted}>{group.usage}</text>
               <For each={group.limits}>{item => (
                 <box flexDirection="row" flexWrap="wrap">
                   <text fg={context.theme.text.base}>{`${windowLabel(item.kind)} `}</text>
@@ -179,7 +189,7 @@ export default Plugin.define({
             <Cockpit id={props.sessionID} />
           </Show>
           <Show when={context.options.contextMeter === true}><ContextMeter id={props.sessionID} /></Show>
-          <Show when={context.options.codexBinary || context.options.shareLimits === true || context.options.goLimits === true}>
+          <Show when={visible() && context.options.providerUsage !== false}>
             <Subscriptions id={props.sessionID} />
           </Show>
         </>

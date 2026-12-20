@@ -5,6 +5,39 @@ import { publish, recent, windows } from '../aidrian/lib/subscription-cache.mjs'
 
 export const usageThresholds = [40, 60, 85];
 
+export function providerUsage(messages, options, boundary) {
+  const usage = new Map();
+  const end = boundary ? messages.findIndex(m => m.id === boundary) : messages.length;
+  for (let i = 0; i < end; i++) {
+    const { type, model, tokens, cost } = messages[i];
+    if (type !== 'assistant' || !model?.providerID) continue;
+    const count = tokens ? tokens.input + tokens.output + tokens.reasoning + tokens.cache.read + tokens.cache.write : 0;
+    if (!count && !(cost > 0)) continue;
+    const id = model.providerID;
+    const row = usage.get(id) ?? { id, tokens: 0, cost: 0 };
+    row.tokens += count;
+    if (cost > 0) row.cost += cost;
+    usage.set(id, row);
+  }
+  const always = options.alwaysShowProviders;
+  const pins = new Set(Array.isArray(always) ? always : []);
+  if (always === true) {
+    if (options.codexBinary) pins.add('openai');
+    if (options.shareLimits === true) pins.add('anthropic');
+    if (options.goLimits === true) pins.add('opencode-go');
+  }
+  for (const id of pins) {
+    if (typeof id === 'string' && id && !usage.has(id)) usage.set(id, { id, tokens: 0, cost: 0 });
+  }
+  return [...usage.values()];
+}
+
+export function usageLabel(row) {
+  if (!row.tokens && !row.cost) return 'No session usage';
+  const cost = row.cost > 0 ? ` · $${row.cost.toFixed(4)}` : '';
+  return `${row.tokens.toLocaleString('en')} tokens${cost}`;
+}
+
 export function windowLabel(kind) {
   if (kind === 'five_hour') return '⏳ 5h';
   if (kind === 'seven_day') return '📅 7d';
@@ -60,22 +93,22 @@ export function readCodex(binary, signal) {
   });
 }
 
-export async function subscriptions(options, go, signal) {
+export async function subscriptions(options, go, signal, ids) {
   const jobs = [];
-  if (options.codexBinary) jobs.push(async () => {
+  if (ids.includes('openai') && options.codexBinary) jobs.push(async () => {
     const limits = await readCodex(options.codexBinary, signal);
     const at = Date.now();
     if (options.shareLimits === true && !signal.aborted) await publish('openai', limits, at).catch(() => {});
-    return { name: 'OpenAI · Codex', limits: limits.map(item => ({ ...item, at })) };
+    return { id: 'openai', name: 'OpenAI · Codex', limits: limits.map(item => ({ ...item, at })) };
   });
-  if (options.shareLimits === true) jobs.push(async () => ({
-    name: 'Anthropic · Claude', limits: await recent('anthropic', Date.now()),
+  if (ids.includes('anthropic') && options.shareLimits === true) jobs.push(async () => ({
+    id: 'anthropic', name: 'Anthropic · Claude', limits: await recent('anthropic', Date.now()),
   }));
-  if (options.goLimits === true) jobs.push(async () => {
+  if (ids.includes('opencode-go') && options.goLimits === true) jobs.push(async () => {
     const info = await go();
     const at = Date.now();
     const limits = windows([{ ...info?.rolling, kind: 'five_hour' }, { ...info?.weekly, kind: 'seven_day' }], at);
-    return { name: 'OpenCode Go', limits: limits.map(item => ({ ...item, at })) };
+    return { id: 'opencode-go', name: 'OpenCode Go', limits: limits.map(item => ({ ...item, at })) };
   });
   const results = await Promise.allSettled(jobs.map(job => job()));
   return results.flatMap(result => result.status === 'fulfilled' && result.value.limits.length ? [result.value] : []);

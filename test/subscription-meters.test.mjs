@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { publish, recent, windows } from '../plugins/aidrian/lib/subscription-cache.mjs';
-import { codexWindows, countdown, subscriptions, usageThresholds, windowLabel } from '../plugins/aidrian-opencode-mod/subscriptions.mjs';
+import { codexWindows, countdown, providerUsage, subscriptions, usageLabel, usageThresholds, windowLabel } from '../plugins/aidrian-opencode-mod/subscriptions.mjs';
 import { meter } from '../plugins/aidrian-opencode-mod/meter.mjs';
 
 test('Codex windows are identified by duration even on weekly-only plans', () => {
@@ -36,11 +36,24 @@ test('disabled sources do no work and unavailable providers leave Go visible', a
     calls++;
     return { rolling: { percent: 23, resetsAt: Date.now() + 60000 } };
   };
-  assert.deepEqual(await subscriptions({}, go, signal), []);
+  assert.deepEqual(await subscriptions({ goLimits: true }, go, signal, ['deepseek']), []);
   assert.equal(calls, 0);
-  const groups = await subscriptions({ codexBinary: 'relative', goLimits: true }, go, signal);
+  const groups = await subscriptions({ codexBinary: 'relative', goLimits: true }, go, signal, ['openai', 'opencode-go']);
   assert.equal(groups.length, 1);
   assert.equal(groups[0].limits[0].kind, 'five_hour');
+});
+
+test('active session providers accumulate measured tokens and cost; pins add no invented limits', () => {
+  const reply = { type: 'assistant', model: { providerID: 'deepseek' }, cost: 0.003,
+    tokens: { input: 10, output: 5, reasoning: 1, cache: { read: 3, write: 1 } } };
+  const messages = [reply, reply, { ...reply, id: 'cut', model: { providerID: 'openai' } }];
+  const rows = providerUsage(messages, {}, 'cut');
+  assert.deepEqual(rows, [{ id: 'deepseek', tokens: 40, cost: 0.006 }]);
+  assert.equal(usageLabel(rows[0]), '40 tokens · $0.0060');
+  const pinned = providerUsage(messages, { alwaysShowProviders: ['deepseek', 'anthropic'] });
+  assert.deepEqual(pinned.map(row => row.id), ['deepseek', 'openai', 'anthropic']);
+  assert.equal(usageLabel(pinned[2]), 'No session usage');
+  assert.deepEqual(providerUsage([], { codexBinary: '/bin/example', alwaysShowProviders: true }).map(row => row.id), ['openai']);
 });
 
 test('local exchange returns only recent windows and strips unrelated data in both directions', async t => {

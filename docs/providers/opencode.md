@@ -376,6 +376,12 @@ Both root and child saw the same task with the child as owner. Completion woke t
 which then delivered its final report to the root. This covers one nested agent, not shell jobs.
 The shared ownership check still requires a transcript.
 
+`node scripts/opencode-child-brief-proof.mjs` and its `--nested` mode verified original
+dispatch prompts in the immediate parent's structured tool results through correction and resume
+on 2.6.6. The original dispatch had no input session ID. Its result named the exact child.
+The resume named the child in both places. These probes establish neither availability after
+compaction nor permission to write handoff files.
+
 The production Stop route uses OpenCode's `experimental.idle` session hook. On a root session's idle
 it sends `hook-stop.mjs` the root session's own folder, `stop_hook_active`, `last_assistant_message`, the text of the
 last assistant message of `session.context`, which gives every message since the latest compaction, read under the

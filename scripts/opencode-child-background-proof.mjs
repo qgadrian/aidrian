@@ -61,11 +61,15 @@ export function verifyBackground(events) {
     { sessionID: worker, parentID: root, background: [] },
     { sessionID: root, background: [] },
   ]);
+  const seen = new Map();
   const deliveries = events.flatMap((e, index) => {
-    const text = e.users?.at(-1);
-    if (!text?.startsWith('<background-result')) return [];
+    if (!e.users) return [];
+    const results = e.users.filter(text => text.includes('<background-result'));
+    const prior = seen.get(e.sessionID) ?? [];
+    assert.deepEqual(results.slice(0, prior.length), prior);
+    seen.set(e.sessionID, results);
     const previous = events.slice(0, index).findLast(event => event.background);
-    return [[e.sessionID, previous?.sessionID, text]];
+    return results.slice(prior.length).map(text => [e.sessionID, previous?.sessionID, text]);
   });
   const result = (session, state, name, extra = '') =>
     `<background-result kind="subagent" sessionID="${session}" state="${state}" description="Run ${name}">\n${name}_DONE${extra}\n</background-result>`;

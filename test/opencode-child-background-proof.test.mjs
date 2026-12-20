@@ -9,7 +9,7 @@ const leaf = 'ses_leaf';
 
 function trace() {
   const nested = { kind: 'subagent', sessionID: worker, childSessionID: leaf };
-  return [
+  const events = [
     { sessionID: root, role: 'ROOT', users: ['ROOT'] },
     { sessionID: worker, role: 'WORKER', users: ['WORKER'] },
     { sessionID: root, background: [{ kind: 'subagent', sessionID: root, childSessionID: worker }] },
@@ -32,6 +32,8 @@ WORKER_DONE
 </background-result>`] },
     { sessionID: root, background: [] },
   ];
+  events[10].users.unshift(events[5].users[0]);
+  return events;
 }
 
 test('root and worker see the same worker-owned task before completion wakes the worker', () => {
@@ -50,6 +52,9 @@ test('rejects root ownership or missing membership in either snapshot', () => {
 
 test('rejects a missing wake or leaf completion delivered directly to root', () => {
   const events = trace();
+  events[10].users.splice(1, 0, events[8].users[0]);
+  assert.throws(() => verifyBackground(events), assert.AssertionError);
+  events[10].users.splice(1, 1);
   events[8].sessionID = root;
   assert.throws(() => verifyBackground(events), assert.AssertionError);
   events.splice(8, 1);

@@ -289,15 +289,19 @@ export function childTurn(messages, event) {
   const index = messages.findLastIndex(m => m?.type === 'assistant');
   if (index < 0) return null;
   const assistant = messages[index];
+  const valid = id => typeof id === 'string' && /^msg_[a-zA-Z0-9]{1,124}$/u.test(id);
+  if (!valid(assistant.id) || messages.filter(m => m?.id === assistant.id).length !== 1) return null;
   if (event) {
-    if (!event.id || !event.messageID || assistant.id !== event.messageID ||
-        messages.filter(m => m?.id === event.messageID).length !== 1) return null;
+    if (typeof event.id !== 'string' || !event.id.trim() || assistant.id !== event.messageID) return null;
     const parts = Array.isArray(assistant.content) ? assistant.content.filter(p => p?.type === 'tool' && p.id === event.id) : [];
     if (parts.length !== 1 || parts[0].name !== event.tool) return null;
   }
-  const boundary = messages.findLast(m => m?.type === 'user' || m?.type === 'compaction');
-  if (boundary?.type !== 'user' || messages.lastIndexOf(boundary) >= index ||
-      typeof boundary.id !== 'string' || !/^msg_[a-zA-Z0-9]{1,128}$/u.test(boundary.id)) return null;
+  const start = messages.findLastIndex(m => m?.type === 'user');
+  const boundary = messages[start];
+  if (start < 0 || start >= index || !valid(boundary.id)) return null;
+  for (const message of messages.slice(start + 1)) {
+    if (message?.type !== 'assistant' || !valid(message.id)) return null;
+  }
   return messages.filter(m => m?.id === boundary.id).length === 1 ? boundary.id : null;
 }
 

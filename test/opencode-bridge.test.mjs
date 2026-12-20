@@ -2286,6 +2286,14 @@ test('child evidence needs an unambiguous user message and the exact assistant t
   const event = { tool: 'shell', messageID: reply.id, id: part.id };
   assert.equal(childTurn([prompt, reply], event), prompt.id);
   assert.equal(childTurn([prompt, reply]), prompt.id);
+  const longest = `msg_${'x'.repeat(124)}`;
+  assert.equal(childTurn([{ ...prompt, id: longest }, reply]), longest);
+  assert.equal(childTurn([{ ...prompt, id: `${longest}x` }, reply]), null);
+  assert.equal(childTurn([prompt, { ...reply, content: [{ ...part, id: 1 }] }], { ...event, id: 1 }), null);
+  for (const messages of [[prompt, null, reply], [prompt, {}, reply], [prompt, { ...reply, id: undefined }],
+    [prompt, reply, { ...prompt, id: 'msg_next' }, reply], [prompt, { type: 'compaction' }, reply]]) {
+    assert.equal(childTurn(messages), null);
+  }
   for (const messages of [null, [], [reply], [prompt, prompt, reply], [prompt, reply, reply],
     [prompt, { type: 'compaction' }, reply], [prompt, reply, { type: 'user', id: 'msg_new' }],
     [prompt, { ...reply, content: [part, part] }], [prompt, { ...reply, id: 'msg_other' }]]) {

@@ -56,7 +56,7 @@ function teamModels(root) {
   } catch {
     // Parser diagnostics may include private file contents.
   }
-  throw new Error('Missing or invalid team project configuration. Check the project root, .aidrian.json and config.json.');
+  throw new Error('Missing or invalid team project configuration. Check the project root, folder pointer and team settings.');
 }
 
 export function projectAgentSnippet(root, ids) {

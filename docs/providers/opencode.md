@@ -1585,6 +1585,12 @@ combined. Otherwise the result is `unknown`. A single page needs no second read.
 Matching reads cannot prove an atomic history: both can miss an intervening change.
 This check neither retries work nor changes installed Stop behavior.
 
+On macOS, `node scripts/opencode-embedded-continuation-proof.mjs --paginated`
+selects an SDK control for the orderly completed turn only. In the reopened host,
+the classifier must start twice with `limit: 1`, following the SDK's own cursors
+each time, and return `succeeded` without another provider request. This control
+checks stable history, not the synthetic edit between pages.
+
 ## Limits
 
 Work only in a task worktree. Never merge from OpenCode. A successful test in a disposable project

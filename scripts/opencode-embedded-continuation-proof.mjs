@@ -182,7 +182,22 @@ export function verifyRecovery(actual, result, history = result.fresh) {
   assert.deepEqual(actual, { roots: result.roots, destination: result.destination, history });
 }
 
-function prepare(dir, cwd, interrupt, stage) {
+// Serialized into the reopened Bun host. Only constrain the initial SDK query.
+export async function paginatedRecovery(classify, host, destination, prompt) {
+  let starts = 0;
+  const list = async (query, options) => {
+    if (query.cursor) return host.message.list(query, options);
+    starts++;
+    const page = await host.message.list({ ...query, limit: 1 }, options);
+    if (page.data.length !== 1 || !page.cursor?.next) throw Error('Expected a paginated first page');
+    return page;
+  };
+  const status = await classify({ message: { list } }, destination, prompt);
+  if (starts !== 2) throw Error('Expected two fresh first pages, got ' + starts);
+  return status;
+}
+
+function prepare(dir, cwd, interrupt, stage, paginated) {
   const pending = stage === 'pending';
   const before = stage === 'before-prompt';
   const detached = stage === 'detached';
@@ -292,7 +307,8 @@ exit 1
           return history.length <= 3;
         });
         if (!complete) throw Error('Incomplete or unexpected destination history');
-        const status = await firstTurnStatus(host, destination, ${JSON.stringify(brief + instruction)});
+        const recover = ${paginated ? `(${paginatedRecovery}).bind(null, firstTurnStatus)` : 'firstTurnStatus'};
+        const status = await recover(host, destination, ${JSON.stringify(brief + instruction)});
         if (status !== ${JSON.stringify(expectedStatus)}) throw Error('Unexpected recovered turn: ' + status);
         console.log(JSON.stringify({ roots, destination, history }));
       } finally {
@@ -329,8 +345,11 @@ exit 1
 if (process.argv[1] === import.meta.filename) {
   const stage = ['before-prompt', 'pending', 'tool', 'running', 'nested', 'detached'].find(name => process.argv.includes('--' + name)) ?? 'completed';
   const interrupt = stage !== 'completed' || process.argv.includes('--interrupt');
-  await runEmbedded((dir, cwd) => prepare(dir, cwd, interrupt, stage));
-  if (stage === 'detached') console.log('SDK 2.6.6: recovered a turn interrupted with a detached child.');
+  const paginated = process.argv.includes('--paginated');
+  if (paginated && interrupt) throw Error('--paginated requires the orderly completed turn');
+  await runEmbedded((dir, cwd) => prepare(dir, cwd, interrupt, stage, paginated));
+  if (paginated) console.log('SDK 2.6.6: recovered succeeded across two fresh paginated reads without replay.');
+  else if (stage === 'detached') console.log('SDK 2.6.6: recovered a turn interrupted with a detached child.');
   else if (stage === 'nested') console.log('SDK 2.6.6: recovered a turn interrupted during nested shell execution.');
   else if (stage === 'running') console.log('SDK 2.6.6: recovered a turn interrupted during shell execution.');
   else if (stage === 'tool') console.log('SDK 2.6.6: recovered after one shell write without replaying the tool.');

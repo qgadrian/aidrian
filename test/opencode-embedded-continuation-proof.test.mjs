@@ -4,7 +4,34 @@ import test from 'node:test';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { receiptReady, releaseShell, verify, verifyGroup, verifyRecovery, verifyStart, verifyToolReceipt } from '../scripts/opencode-embedded-continuation-proof.mjs';
+import { paginatedRecovery, receiptReady, releaseShell, verify, verifyGroup, verifyRecovery, verifyStart, verifyToolReceipt } from '../scripts/opencode-embedded-continuation-proof.mjs';
+import { firstTurnStatus } from '../plugins/aidrian/lib/hosts/opencode-recovery.mjs';
+
+test('paginated control requires two fresh SDK starts and follows each native cursor', async t => {
+  t.mock.method(performance, 'now', () => 0);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const queries = [];
+  let next;
+  const list = (query, { signal }) => {
+    queries.push(query);
+    assert.ok(signal instanceof AbortSignal);
+    if (!query.cursor) {
+      next = `opaque:${queries.length}`;
+      return { data: [{ id: 'a', type: 'user', text: 'brief' }], cursor: { next } };
+    }
+    assert.equal(query.cursor, next);
+    return { data: [
+      { id: 'b', type: 'assistant', finish: 'stop', content: [{ type: 'text', text: 'done' }] },
+      { id: 'c', type: 'idle', outcome: 'succeeded' },
+    ], cursor: { next: null } };
+  };
+  const host = { message: { list } };
+  assert.equal(await paginatedRecovery(firstTurnStatus, host, 'ses_probe', 'brief'), 'succeeded');
+  const start = { sessionID: 'ses_probe', order: 'asc', limit: 1 };
+  assert.deepEqual(queries, [start, { sessionID: 'ses_probe', cursor: 'opaque:1', limit: 100 },
+    start, { sessionID: 'ses_probe', cursor: 'opaque:3', limit: 100 }]);
+  await assert.rejects(paginatedRecovery(() => 'succeeded', host, 'ses_probe', 'brief'), /two fresh/);
+});
 
 test('the detached shell must match the spawned PID and have its own process group', () => {
   const probes = [];

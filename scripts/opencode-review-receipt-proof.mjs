@@ -107,6 +107,11 @@ function prepare(project) {
       assert.match(results[0], /# pr-review-loop/u);
       if (results.length === 1) return ['shell', { command: 'command -v aidrian' }];
       assert.match(results[1].trim(), /\/cache\/opencode\/npm\/git-source-[a-f0-9]+\/\d+\/node_modules\/aidrian\/bin\/aidrian$/u);
+      const skills = path.resolve(path.dirname(results[1].trim()), '../skills');
+      for (const reference of ['orchestration/references/review-rules.md', 'pr-product-feedback/references/in-a-flow.md']) {
+        assert.ok(results[0].includes(reference.split('/')[0]) && results[0].includes(path.basename(reference)));
+        assert.equal(read(path.join(skills, reference)), read(path.resolve(import.meta.dirname, '../plugins/aidrian/skills', reference)));
+      }
       if (results.length === 2) return ['shell', { command: review }];
       const pass = passFor(JSON.parse(results[2]), head);
       seen.add('dispatch');

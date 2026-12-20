@@ -79,7 +79,7 @@ function configure(dir, port, enabled, shared) {
         if (${shared} && parentID) {
           const cwd = ${JSON.stringify(dir)};
           const input = { cwd, session_id: parentID, agent_id: sessionID, stop_hook_active: sent,
-            opencode: { version: ctx.version },
+            hook_event_name: 'SubagentStop', opencode: { version: ctx.app.version },
             last_assistant_message: lastAssistantText(await ctx.session.context({ sessionID })) };
           const result = spawnSync(${JSON.stringify(process.execPath)},
             [${JSON.stringify(path.join(plugin, 'scripts/hook-subagent-stop.mjs'))}],

@@ -462,7 +462,7 @@ fixture's `live` flag, its provenance line, and the pull request's review.
 | `hook-tracker-post.mjs` | yes | live on OpenCode 2.6.6 | `node scripts/opencode-tracker-read-proof.mjs` verified that a direct read recorded the expected workspace and allowed an identical retry of a refused write against an inert tracker. |
 | `hook-compact.mjs` | no | - | Native compaction context supplies the same static checklist on 2.6.6. The test route delivered it on 2.6.4. Refusal remains unverified. |
 | `hook-stop.mjs` | yes | live on OpenCode 2.6.4 (root) | Disposable Git installations delivered the announcement warning and token reminder. A scripted model loaded the handoff skill. CI replays the threshold pair. Transcript-dependent checks remain unverified. |
-| `hook-subagent-stop.mjs` | no | - | Child idle checks and their delivery to the model remain unverified |
+| `hook-subagent-stop.mjs` | no | live on OpenCode 2.6.6 (test plugin) | `node scripts/opencode-child-idle-proof.mjs --shared` verified one missing-file correction, the revised result delivered to the parent, dispatch records and a clean control. The installed bridge still skips child idle. |
 | `hook-session-end.mjs` | yes | live on OpenCode 2.6.6 | `node scripts/opencode-root-delete-proof.mjs` deleted a completed root without children. Its issue reads disappeared and a second root's records stayed byte-for-byte identical. |
 
 ### Live Bash probe
@@ -583,7 +583,9 @@ session's id and the event's `id`, in one map cleared whole once it holds 256 ca
 and takes it out on that call's `execute.after`, whatever its status. A `warn` hit reaches the agent with the call's
 result, and is lost for a call with no event id and for one the size bound cleared. No hook context goes to the trace
 or into `system`. On 2.6.6 the Markdown write probe verified the appended feedback in the next
-model request. It did not test a before-call warning.
+model request. `node scripts/opencode-warning-proof.mjs` checked a separate before-call warning:
+the terms rule reached the model once on the successful write result. The subsequent shell result
+contained only its own output.
 
 ### Session end
 

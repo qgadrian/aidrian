@@ -1,4 +1,3 @@
-import './test-state.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { runSkillProof } from './opencode-health-proof.mjs';

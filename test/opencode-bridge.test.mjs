@@ -1297,6 +1297,18 @@ test('each lib leaf the bridge may import imports node: built-ins alone', () => 
   assert.deepEqual(specifiersOf("import { x } from '../y.mjs';\nimport './side.mjs';\nawait import('z');"), ['../y.mjs', './side.mjs', 'z'], 'the scan sees each form');
 });
 
+const offeredSkills = ['knowledge', 'adr-writer', 'lesson', 'harness-health', 'session-handoff', 'session-continue',
+  'worktree-new', 'worktree-cleanup', 'challenge', 'persona-audit', 'planning-agent', 'initiative-agent', 'plan-review',
+  'specialist-review', 'issue-verify-ac', 'pr-write', 'pr-review-loop', 'worktree-integrate', 'pr-review', 'pr-review-fix',
+  'orchestration', 'issue-implement', 'plan-implement', 'pr-product-feedback'];
+
+test('the published OpenCode skill list matches the registered catalog', () => {
+  const guide = readFileSync(path.join(PLUGIN, '../../docs/agents-and-skills.md'), 'utf8');
+  const list = guide.match(/On \[OpenCode\]\(providers\/opencode\.md#limits\), the plugin offers ([^.]+)\./u);
+  assert.ok(list);
+  assert.deepEqual([...list[1].matchAll(/`([\w-]+)`/gu)].map(match => match[1]), offeredSkills);
+});
+
 test('a deferred skill transform survives a rejected entry and preserves a project definition', async () => {
   let apply;
   await server.setup({ ...fakeContext(), skill: { transform(fn) { apply = fn; } } });
@@ -1305,10 +1317,7 @@ test('a deferred skill transform survives a rejected entry and preserves a proje
     if (id === 'adr-writer') throw new Error('unavailable');
     added.push(id);
   } });
-  assert.deepEqual(added, ['knowledge', 'harness-health', 'session-handoff', 'session-continue', 'worktree-new', 'worktree-cleanup',
-    'challenge', 'persona-audit', 'planning-agent', 'initiative-agent', 'plan-review', 'specialist-review', 'issue-verify-ac',
-    'pr-write', 'pr-review-loop', 'worktree-integrate', 'pr-review', 'pr-review-fix', 'orchestration',
-    'issue-implement', 'plan-implement', 'pr-product-feedback']);
+  assert.deepEqual(added, offeredSkills.filter(id => id !== 'lesson' && id !== 'adr-writer'));
 });
 
 test('the server offers knowledge with its own references, preserves existing skills and tolerates registration failures', async () => {
@@ -1317,11 +1326,7 @@ test('the server offers knowledge with its own references, preserves existing sk
   const editor = { get: (name) => skills.get(name), add: (skill) => skills.set(skill.id, skill) };
   context.skill = { transform: (apply) => apply(editor) };
   await server.setup(context);
-  assert.deepEqual([...skills.keys()], ['knowledge', 'adr-writer', 'lesson', 'harness-health', 'session-handoff', 'session-continue',
-    'worktree-new', 'worktree-cleanup', 'challenge', 'persona-audit', 'planning-agent', 'initiative-agent', 'plan-review',
-    'specialist-review', 'issue-verify-ac', 'pr-write', 'pr-review-loop',
-    'worktree-integrate', 'pr-review', 'pr-review-fix', 'orchestration', 'issue-implement', 'plan-implement',
-    'pr-product-feedback']);
+  assert.deepEqual([...skills.keys()], offeredSkills);
   const feedback = skills.get('pr-product-feedback');
   assert.match(feedback.content, /read-only `product-manager`/u);
   assert.match(feedback.content, /never run `--by human` or post a limited comment/u);

@@ -1389,7 +1389,7 @@ one consistent host version throughout each run.
   On macOS, `node scripts/opencode-product-feedback-proof.mjs` uses a disposable Git install, a scripted
   loopback provider and a simulated outside pull request. It checks skill delivery and CLI refusals with
   guards off. It tests neither a real post nor an unscripted review.
-- Through `skill.transform`, the plugin offers `knowledge`, `adr-writer`, `lesson`, `harness-health`, `session-handoff`, `session-continue`, `worktree-new`, `worktree-cleanup`, `challenge`, `persona-audit`, `planning-agent`, `initiative-agent`, `plan-review`, `specialist-review`, `issue-verify-ac`, `pr-write`, `pr-review-loop`, `worktree-integrate`, `pr-review`, `pr-review-fix`, `orchestration`, `issue-implement`, `plan-implement`, and `pr-product-feedback` from
+- Through `skill.transform`, the plugin offers the [OpenCode skills](../agents-and-skills.md) from
   the shared skill files. On 2.6.6 `node scripts/opencode-skill-precedence-proof.mjs` checked
   two synthetic skills. The project definition won even though `editor.get` missed it during
   registration. The plugin-only skill also loaded. Skills with manual invocation rules stay out.

@@ -40,6 +40,20 @@ test('both adversaries must return their own completed result before ruling', ()
   assert.throws(() => validationReturned([check, check], 'check1'));
 });
 
+test('child text waits for its dispatch receipt and a subsequent matching completion', () => {
+  const call = { id: 'dispatch', description: 'Check CSV scope', text: JSON.stringify(answers[1]) };
+  const receipt = { role: 'tool', tool_call_id: call.id, content: '(sessionID: ses_scope)' };
+  const result = { role: 'user', content: `<background-result kind="subagent" sessionID="ses_scope" state="completed" description="${call.description}">\n${call.text}\n</background-result>` };
+  const confirmed = new Map();
+  const collect = (...messages) => completedAnswers(messages, [call], confirmed);
+  assert.equal(collect({ ...receipt, tool_call_id: 'other' }, result), undefined);
+  assert.equal(collect(result, receipt), undefined);
+  assert.throws(() => collect({ ...receipt, content: 'Failed' }, result), /Missing dispatched session ID/u);
+  assert.throws(() => collect(receipt, receipt, result), /Duplicate tool receipt/u);
+  assert.equal(confirmed.size, 0);
+  assert.deepEqual(collect(receipt, result), [answers[1]]);
+});
+
 test('each exported role must match the installed catalog including permissions', () => {
   const root = `${import.meta.dirname}/../plugins/aidrian`;
   const { agents } = agentSnippet(['aidrian-code-reviewer', 'aidrian-product-manager', 'aidrian-architect']);

@@ -60,11 +60,18 @@ export function ledgerFor(plan, hash, [a, b, judge, pass]) {
     ...(pass && { proportionality: pass }) };
 }
 
+function receiptFor(messages, id) {
+  const receipts = messages.filter(m => m.role === 'tool' && m.tool_call_id === id);
+  assert.ok(receipts.length <= 1, `Duplicate tool receipt for ${id}`);
+  return receipts[0];
+}
+
 // Child notifications can arrive on separate parent turns in either order. Keep
 // only answers already matched to a receipt and its exact completed result.
 export function completedAnswers(messages, calls, confirmed = new Map()) {
   for (const call of calls) {
     if (confirmed.has(call.id) || !call.text) continue;
+    if (!receiptFor(messages, call.id)) continue;
     if (completedReview(messages, call.id, call.text, call.description)) {
       confirmed.set(call.id, JSON.parse(call.text));
     }
@@ -73,10 +80,9 @@ export function completedAnswers(messages, calls, confirmed = new Map()) {
 }
 
 export function validationReturned(messages, id) {
-  const receipts = messages.filter(m => m.role === 'tool' && m.tool_call_id === id);
-  if (!receipts.length) return false;
-  assert.equal(receipts.length, 1);
-  assert.equal(receipts[0].content.trim(), checked);
+  const receipt = receiptFor(messages, id);
+  if (!receipt) return false;
+  assert.equal(receipt.content.trim(), checked);
   return true;
 }
 

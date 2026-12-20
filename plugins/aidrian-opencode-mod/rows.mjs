@@ -9,8 +9,14 @@ export function snapshotLines(data, detail, stale) {
   return lines?.map(line => line.map(part => span(part.text, 'muted')));
 }
 
+function hasConflict(pr) {
+  return pr.state === 'open' && pr.mergeable === false && !pr.unsupported;
+}
+
 function changeTone(pr) {
-  if (pr.stale || pr.unsupported || !pr.checks) return 'muted';
+  if (pr.stale || pr.unsupported) return 'muted';
+  if (hasConflict(pr)) return 'error';
+  if (!pr.checks) return 'muted';
   const { passed, failed, pending, skipped } = pr.checks;
   if (failed) return 'error';
   if (pending) return 'warning';
@@ -32,7 +38,10 @@ function changeRows(pr, detail) {
     for (const count of checks) count.tone = 'muted';
   }
   const state = [pr.stale && 'stale', pr.unsupported && 'unsupported', pr.isDraft && 'draft', pr.state].filter(Boolean).join(' ');
-  const rows = [[span(`#${pr.number}`, tone, tone === 'error'), span(` ${state}`), span(` · ${pr.repo}`, 'muted')], checks];
+  const heading = [span(`#${pr.number}`, tone, tone === 'error'), span(` ${state}`)];
+  if (hasConflict(pr)) heading.push(span(' · ⚠ conflict', tone, tone === 'error'));
+  heading.push(span(` · ${pr.repo}`, 'muted'));
+  const rows = [heading, checks];
   if (detail) {
     for (const text of [pr.host, pr.title, pr.reviewDecision].filter(Boolean)) rows.push([span(text)]);
     if (pr.unresolvedThreads) rows.push([span(`${pr.unresolvedThreads} unresolved threads`, 'warning')]);
@@ -47,8 +56,8 @@ export function rows(snapshot, detail = false, settings = {}) {
   if (settings.worktrees !== false && links) result.push([span('Worktree: '), span(links.branch, 'warning', true)]);
   if (settings.tickets !== false && tickets?.length) result.push([span('Tickets: '), span(tickets.map(t => t.key).join(', '), 'ticket')]);
   const changes = prs?.filter(pr => settings.prs !== false && (detail || !['merged', 'closed'].includes(pr.state))) ?? [];
-  // Keep failed checks visible even when the session has touched many changes.
-  if (!detail) changes.sort((a, b) => Number(b.checks?.failed > 0) - Number(a.checks?.failed > 0));
+  // Keep conflicts and failed checks visible even when the session has touched many changes.
+  if (!detail) changes.sort((a, b) => Number(hasConflict(b) || b.checks?.failed > 0) - Number(hasConflict(a) || a.checks?.failed > 0));
   const visible = detail ? changes : changes.slice(0, settings.maximum ?? 3);
   for (const pr of visible) result.push(...changeRows(pr, detail));
   if (visible.length < changes.length) result.push([span(`+${changes.length - visible.length} more · /cockpit`, 'muted')]);
@@ -59,9 +68,9 @@ export function rows(snapshot, detail = false, settings = {}) {
   }
   if (settings.worktrees !== false && (worktrees?.mergedNotCleaned || worktrees?.stale)) {
     const age = worktrees.stale ? ' (stale)' : '';
-    result.push([span(`Merged worktrees: ${worktrees.mergedNotCleaned ?? '?'}`), span(age, 'muted')]);
+    result.push([span(`🧹 Merged worktrees: ${worktrees.mergedNotCleaned ?? '?'}`), span(age, 'muted')]);
   }
-  if (settings.decisions !== false && decisions?.provisional) result.push([span(`Provisional decisions: ${decisions.provisional}`)]);
-  if (settings.audits !== false && audits?.untriaged) result.push([span(`Untriaged findings: ${audits.untriaged}`)]);
+  if (settings.decisions !== false && decisions?.provisional) result.push([span(`⚖️ Provisional decisions: ${decisions.provisional}`)]);
+  if (settings.audits !== false && audits?.untriaged) result.push([span(`🔎 Untriaged findings: ${audits.untriaged}`)]);
   return result;
 }

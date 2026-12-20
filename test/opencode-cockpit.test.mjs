@@ -44,7 +44,7 @@ test('partial data and stale counts remain visible independently of handoff', ()
     worktrees: { mergedNotCleaned: 0, stale: true }, decisions: { provisional: 0 },
   };
   assert.deepEqual(plain(rows(snapshot)), [
-    'Unavailable or partial: prs', 'Tickets: #12', 'Lessons 3 · P1 1 P2 2 P3 0', 'Merged worktrees: 0 (stale)',
+    'Unavailable or partial: prs', 'Tickets: #12', 'Lessons 3 · P1 1 P2 2 P3 0', '🧹 Merged worktrees: 0 (stale)',
   ]);
 });
 
@@ -77,6 +77,19 @@ test('a failed refresh mutes retained results until recovery in both views', () 
     assert.ok(retained.flat().every(part => part.tone === 'muted' && !part.bold));
     assert.equal(snapshotLines(data, detail, false)[0][0].tone, 'success');
   }
+});
+
+test('known PR conflicts rank with failures and are separate from CI counts', () => {
+  const checks = { passed: 13, failed: 0, pending: 0, skipped: 0 };
+  const makePr = (number, mergeable, state = 'open') => ({ number, repo: 'org/repo', state, mergeable, checks });
+  const prs = [makePr(1, null), makePr(2, false), makePr(3, false, 'closed')];
+  const overview = rows({ prs }, false, { maximum: 1 });
+  assert.equal(overview[0][0].tone, 'error');
+  assert.deepEqual(plain(overview), ['#2 open · ⚠ conflict · org/repo', '  ✓13 ✗0 …0 skip 0', '+1 more · /cockpit']);
+  const details = plain(rows({ prs, worktrees: { mergedNotCleaned: 5 } }, true));
+  assert.ok(details.includes('#1 open · org/repo'));
+  assert.ok(details.includes('#3 closed · org/repo'));
+  assert.ok(details.includes('🧹 Merged worktrees: 5'));
 });
 
 test('both views highlight values and reserve passing status for fresh complete checks', () => {

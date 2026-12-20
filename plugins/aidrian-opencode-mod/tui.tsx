@@ -80,12 +80,12 @@ export default Plugin.define({
           <box flexDirection="column">
             <text fg={context.theme.text.base}><b>Context</b></text>
             <Show when={usage()}>{value => <>
-              <text fg={context.theme.text.base}>{tokenLabel(value())}</text>
               <Show when={value().percent !== undefined}><Gauge percent={value().percent!} /></Show>
-            <Show when={value().cached !== undefined}>
-              <text fg={context.theme.text.muted}>{value().cold ? "Cold start · 0% cached" : `${value().cached}% cached`}</text>
-            </Show>
-            <CacheClock id={props.id} />
+              <text fg={context.theme.text.muted}>{tokenLabel(value())}</text>
+              <Show when={value().cached !== undefined}>
+                <text fg={context.theme.text.muted}>{value().cold ? "Cold start · 0% cached" : `${value().cached}% cached`}</text>
+              </Show>
+              <CacheClock id={props.id} />
             </>}</Show>
             <Show when={cost() > 0}><text fg={context.theme.text.muted}>{`$${cost().toFixed(2)} spent`}</text></Show>
             <Show when={children() > 0}><text fg={context.theme.text.muted}>{`$${children().toFixed(2)} subagents`}</text></Show>
@@ -179,17 +179,35 @@ export default Plugin.define({
         messages(), context.data.location.model.list(session()?.location), session()?.revert?.messageID,
       )?.percent)
       if (!messages().length) void sessions.message.sync(props.id).catch(() => {})
-      return <>
+      return <box flexDirection="column">
         <text fg={accent(context.theme.text.feedback.info.base)}>{`◐ ${session()?.title || "Running agent"}`}</text>
         <Show when={model()}>{ref => (
-          <text fg={context.theme.text.muted}>{`${ref().providerID}/${ref().id}`}</text>
+          <text fg={context.theme.text.muted}>{`${ref().providerID}/${ref().id} · ${ref().variant ?? "effort unknown"}`}</text>
         )}</Show>
-        <text fg={context.theme.text.muted}>{[
-          percent() === undefined ? "Context unknown" : `${Math.round(percent()!)}% context`,
-          model()?.variant ? `Effort: ${model()!.variant}` : "Effort unknown",
-        ].join(" · ")}</text>
+        <Show when={percent() !== undefined} fallback={<text fg={context.theme.text.muted}>Context unknown</text>}>
+          <Gauge percent={percent()!} />
+        </Show>
         <CacheClock id={props.id} />
-      </>
+      </box>
+    }
+    function RunningAgents(props: { id: string, detail?: boolean }) {
+      const active = createMemo(() => {
+        if (!prefs().agents) return []
+        const root = sessions.root(props.id)
+        return sessions.family(root).filter(id => id !== root && sessions.status(id) === "running")
+      })
+      const shown = createMemo(() => props.detail ? active() : active().slice(0, 4))
+      return (
+        <Show when={shown().length}>
+          <box flexDirection="column" gap={1} marginBottom={1}>
+            <text fg={context.theme.text.base}><b>{`Running agents · ${active().length}`}</b></text>
+            <For each={shown()}>{id => <AgentRow id={id} />}</For>
+            <Show when={shown().length < active().length}>
+              <text fg={context.theme.text.muted}>{`+${active().length - shown().length} more · /cockpit`}</text>
+            </Show>
+          </box>
+        </Show>
+      )
     }
     function Cockpit(props: { id: string, detail?: boolean }) {
       const [data, setData] = createSignal<Awaited<ReturnType<typeof readSnapshot>>>()
@@ -202,7 +220,6 @@ export default Plugin.define({
       const [notice, setNotice] = createSignal("")
       const root = createMemo(() => sessions.root(props.id))
       const directory = createMemo(() => sessions.get(root())?.location?.directory)
-      const agents = () => prefs().agents ? sessions.family(root()).filter(id => id !== root() && sessions.status(id) === "running") : []
       const lines = createMemo(() => snapshotLines(data(), props.detail, Boolean(notice())))
       createEffect(() => {
         revision()
@@ -239,14 +256,13 @@ export default Plugin.define({
       return (
         <box flexDirection="column">
           <text fg={context.theme.text.base}><b>Aidrian</b></text>
-          <For each={agents()}>{id => <AgentRow id={id} />}</For>
           <For each={lines()}>{line => (
             <text fg={context.theme.text.base}><For each={line}>{part => (
               <span style={{ fg: color(part.tone) }}>{part.bold ? <b>{part.text}</b> : part.text}</span>
             )}</For></text>
           )}</For>
           <Show when={notice()}><text fg={context.theme.text.muted}>{notice()}</text></Show>
-          <Show when={!notice() && !lines()?.length && !agents().length}><text>No active items</text></Show>
+          <Show when={!notice() && !lines()?.length}><text>No active items</text></Show>
         </box>
       )
     }
@@ -255,11 +271,14 @@ export default Plugin.define({
       prepend: "sidebar.content",
       render: props => (
         <>
+          <Show when={context.options.contextMeter === true}>
+            <box marginBottom={1}><ContextMeter id={props.sessionID} /></box>
+          </Show>
           <Show when={visible() && context.ui.panel.current()?.name !== panelName}>
+            <RunningAgents id={props.sessionID} />
             <Cockpit id={props.sessionID} />
             <Show when={context.options.contextMeter !== true}><CacheClock id={props.sessionID} /></Show>
           </Show>
-          <Show when={context.options.contextMeter === true}><ContextMeter id={props.sessionID} /></Show>
           <Show when={visible() && prefs().providers}>
             <Subscriptions id={props.sessionID} />
           </Show>
@@ -270,7 +289,10 @@ export default Plugin.define({
       append: "session.panel",
       render: panel => (
         <Show when={panel.name === panelName}>
-          <scrollbox><Cockpit id={panel.sessionID} detail /></scrollbox>
+          <scrollbox>
+            <RunningAgents id={panel.sessionID} detail />
+            <Cockpit id={panel.sessionID} detail />
+          </scrollbox>
         </Show>
       ),
     })

@@ -42,13 +42,6 @@ function install(root, run) {
   const source = path.join(root, 'source');
   const plugin = path.join(source, 'plugins/aidrian');
   cpSync(path.resolve(import.meta.dirname, '../plugins/aidrian'), plugin, { recursive: true });
-  const server = path.join(plugin, 'opencode/server.mjs');
-  const text = read(server);
-  if (!text.includes("'specialist-review':")) {
-    const entry = "'specialist-review': new URL('../skills/specialist-review/SKILL.md', import.meta.url),";
-    writeFileSync(server, text.replace('const skills = {', `const skills = {\n  ${entry}`));
-    console.log('Registered specialist-review in the disposable Git source only.');
-  }
   run('git', '-C', source, 'init', '-q', '-b', 'main');
   run('git', '-C', source, 'add', '-f', 'plugins/aidrian');
   run('git', '-C', source, 'commit', '-qm', 'fixture package');

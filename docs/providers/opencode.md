@@ -1205,7 +1205,14 @@ one consistent host version throughout each run.
   approved a free-form plan in the same session, checked its hash and verified the planning agent's
   revision by reading the file back. Neither workflow made a project commit. The approved plan
   required no specialist gates. Gate execution and independent model judgment remain unverified.
-- Through `skill.transform`, the plugin offers `knowledge`, `adr-writer`, `lesson`, `harness-health`, `session-handoff`, `session-continue`, `worktree-new`, `worktree-cleanup`, `challenge`, `persona-audit`, `planning-agent`, `initiative-agent`, and `plan-review` from
+- `node scripts/opencode-specialist-review-proof.mjs` exercises an exported architect on a local branch.
+  The scripted parent ignores an unverified saved id, dispatches a new reviewer and resumes that child
+  after a commit changes the branch head. `--stop` forgets the entry without terminating the child.
+  Reuse requires matching dispatch history in the same parent session.
+- `node scripts/opencode-acceptance-proof.mjs` exercises `issue-verify-ac --against worktree --writeback never`
+  with an exported explorer and a simulated tracker. The scripted parent and child check uncommitted
+  evidence. Real tracker edits, independent judgment and implementation remain unverified.
+- Through `skill.transform`, the plugin offers `knowledge`, `adr-writer`, `lesson`, `harness-health`, `session-handoff`, `session-continue`, `worktree-new`, `worktree-cleanup`, `challenge`, `persona-audit`, `planning-agent`, `initiative-agent`, `plan-review`, `specialist-review`, and `issue-verify-ac` from
   the shared skill files. On 2.6.6 `node scripts/opencode-skill-precedence-proof.mjs` checked
   two synthetic skills. The project definition won even though `editor.get` missed it during
   registration. The plugin-only skill also loaded. Skills with manual invocation rules stay out.

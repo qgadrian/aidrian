@@ -48,12 +48,6 @@ function install({ dir, file, run }) {
   assert.equal(run(binary, '--version').trim(), 'opencode v2.6.6');
   run('git', '-C', path.dirname(import.meta.dirname), 'archive', '-o', file('plugin.tar'), 'HEAD', 'plugins/aidrian');
   run('tar', '-xf', 'plugin.tar');
-  // Register the candidate only in the disposable Git source until the package ships it.
-  const server = file('plugins/aidrian/opencode/server.mjs');
-  const registration = "  'issue-verify-ac': new URL('../skills/issue-verify-ac/SKILL.md', import.meta.url),";
-  if (!read(server).includes(registration)) {
-    writeFileSync(server, read(server).replace('const skills = {', `const skills = {\n${registration}`));
-  }
   writeFileSync(file('format.mjs'), 'export const text = true;\n');
   run('git', 'add', '-f', 'plugins/aidrian', 'format.mjs');
   run('git', '-c', 'user.name=probe', '-c', 'user.email=probe@example.invalid', 'commit', '-qm', 'probe');

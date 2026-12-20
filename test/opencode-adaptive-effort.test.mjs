@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { adaptiveEfforts, applyChoices, coordinator, effortGuidance, launchPlan, profileVersion, projectRoles } from '../plugins/aidrian/opencode/orchestration.mjs';
 import { withProfile, templates } from '../plugins/aidrian-opencode-mod/profiles.mjs';
 import { confirmSession, openSession } from '../plugins/aidrian-opencode-mod/settings.mjs';
+import { contextHook } from '../plugins/aidrian/opencode/session-hooks.mjs';
 
 const worker = 'aidrian-explorer';
 const model = 'openai/gpt-6.3-astra';
@@ -21,6 +22,19 @@ function adaptive() {
   plan.metadata.aidrianEfforts = adaptiveEfforts(raw, overrides, models, plan.metadata);
   return plan;
 }
+
+test('only the authorized coordinator receives guidance and failed reads retain notices', async () => {
+  const root = { ...adaptive(), id: 'root' };
+  for (const session of [root, { ...root, parentID: 'other' }, { ...root, id: 'different' }, null]) {
+    const context = { options: { orchestration: true }, session: { get: async () => {
+      if (!session) throw new Error('offline');
+      return session;
+    } } };
+    const event = { sessionID: 'root', system: [] };
+    await contextHook({ context, notices: ['notice'], starts: new Map() })(event);
+    assert.deepEqual(event.system.map(part => part.text), session === root ? ['notice', effortGuidance(root)] : ['notice']);
+  }
+});
 
 test('only unpinned roles on a compatible bridge can vary advertised effort', () => {
   const { metadata } = adaptive();

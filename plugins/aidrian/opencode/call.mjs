@@ -315,7 +315,7 @@ export function lastAssistantText(messages) {
 
 // The session reads of one call under one timer of `ms`: `get(id)` gives what `context.session.get` gives, and throws,
 // as a failed read does, for a read that throws or rejects and for one not settled by then. `end` stops the timer.
-function readsOf(context, ms) {
+export function readsOf(context, ms) {
   let timer = null;
   const late = new Promise((_, reject) => {
     timer = setTimeout(() => reject(new Error('the session reads ran out of time')), ms);

@@ -4,10 +4,7 @@ import { lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { dispatch, run } from './opencode-identity-proof.mjs';
 
-function proofVersion(version) {
-  assert.ok(version === '2.6.4' || version === '2.6.6');
-  return version;
-}
+import { proofVersion } from './opencode-proof-version.mjs';
 
 const lib = new URL('../plugins/aidrian/', import.meta.url);
 export const guard = { event: 'PreToolUse', script: 'hook-agent-gates.mjs', fixture: 'agent-gates' };

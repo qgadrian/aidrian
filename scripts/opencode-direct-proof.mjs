@@ -12,10 +12,7 @@ import { completed, planChild, verifyDispatch } from './opencode-child-plan.mjs'
 import { checkParents, stream } from './opencode-proof.mjs';
 import { isolateProject } from './opencode-mcp-proof.mjs';
 
-function proofVersion(version) {
-  assert.ok(version === '2.6.4' || version === '2.6.6');
-  return version;
-}
+import { proofVersion } from './opencode-proof-version.mjs';
 
 const bridge = new URL('../plugins/aidrian/opencode/bridge.mjs', import.meta.url);
 const script = 'hook-tracker-pre.mjs';
@@ -205,7 +202,7 @@ async function run(mode) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   await run(process.argv[2]).catch(() => {
-    console.error('Direct tracker proof failed. Check OpenCode 2.6.4 and the private temporary directory.');
+    console.error('Direct tracker proof failed. Check the OpenCode version and the private temporary directory.');
     process.exitCode = 1;
   });
 }

@@ -16,10 +16,7 @@ import { checkParents } from './opencode-proof.mjs';
 import { mergeGuards } from './opencode-merge-probes.mjs';
 import { isolateProject, scriptedModel } from './opencode-mcp-proof.mjs';
 
-function proofVersion(version) {
-  assert.ok(version === '2.6.4' || version === '2.6.6');
-  return version;
-}
+import { proofVersion } from './opencode-proof-version.mjs';
 
 const code = 'return await tools.opencode.session.move({directory:"../target"})';
 const back = 'return await tools.opencode.session.move({directory:"../start"})';

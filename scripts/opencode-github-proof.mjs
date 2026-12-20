@@ -11,10 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { checkParents, checkout, stream } from './opencode-proof.mjs';
 
-function proofVersion(version) {
-  assert.ok(version === '2.6.4' || version === '2.6.6');
-  return version;
-}
+import { proofVersion } from './opencode-proof-version.mjs';
 
 const script = 'hook-mcp-github.mjs';
 const bridge = new URL('../plugins/aidrian/opencode/bridge.mjs', import.meta.url);

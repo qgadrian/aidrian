@@ -953,13 +953,19 @@ in the installed plugin.
 | Startup and skills | Session start guidance and eight skills: `knowledge`, `adr-writer`, `lesson`, `harness-health`, `session-handoff`, `session-continue`, `worktree-new`, `worktree-cleanup` | A scripted model ran the health report and planned worktree creation and cleanup. Automatic continuation remains unavailable. |
 | Guards | No tool guards | Tests verified refusals and allowed calls for [Bash and GitHub](#child-guard-probes), [file changes](#live-file-tool-probe), agent gates and direct tracker calls. |
 | Agents | Dispatch records for native agents | The build generates aidrian agents. The plugin does not install them or apply project model defaults. |
-| Prompt, compaction and stop | Root Stop checks can request another model turn, including a reminder at the configured token ceiling. | Prompt and compaction hooks remain disabled. |
+| Prompt, compaction and stop | Native summary context includes the shared checklist. Root Stop can request another turn at the token ceiling. | Blocking prompt and compaction routes remain disabled. |
 | Handoff | No automatic continuation | The [private history proof](#private-history-proof) reads usage after shutdown. Live hooks still need a history source. |
 
 OpenCode itself also limits enforcement. On 2.6.4 an [independent shell](#independent-shell-probe) could
 run before plugins loaded. After startup, its shell event still lacked a session ID.
 
 ### Details and verification
+
+The 2.6.6 loopback runs repeated the 2.6.4 checks for agent identity and model selection, all 31
+catalog entries with explicit exclusions, two standalone restarts, GitHub and direct tracker calls
+from root and child sessions, write and patch gates, and outer session-move refusal. Two identical
+idle context reads still omitted the first primary request after compaction. These probes require
+one consistent host version throughout each run.
 
 - No aidrian tool guard runs on an OpenCode session: not the agent gates, the Bash rules, the write hook, the merge guard,
   nor the tracker guard. The [child probes](#child-guard-probes) verified Bash and GitHub merge checks only in a disposable project.

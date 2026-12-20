@@ -14,6 +14,7 @@ import { sessionUsage } from '../plugins/aidrian/lib/session-length.mjs';
 import { aggregateUsage } from '../plugins/aidrian/lib/transcript.mjs';
 import { readStandalone } from '../plugins/aidrian/lib/hosts/opencode-history.mjs';
 import { checkParents } from './opencode-proof.mjs';
+import { proofVersion } from './opencode-proof-version.mjs';
 
 export function verify(trace, requests, checklist, expectedRuns = 1) {
   assert.ok(checklist.trim(), 'empty hook output');
@@ -32,8 +33,7 @@ export function verify(trace, requests, checklist, expectedRuns = 1) {
 }
 
 export function verifyHost(idle, sessionID) {
-  const version = idle[0]?.version;
-  assert.ok(['2.6.4', '2.6.6'].includes(version));
+  const version = proofVersion(idle[0]?.version);
   assert.ok(sessionID && idle.every(row => row.sessionID === sessionID && row.version === version));
 }
 

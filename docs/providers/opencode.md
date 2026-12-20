@@ -89,6 +89,26 @@ direct dispatches. Explicit models and resumed children keep native behavior.
 Build and Plan remain available. Existing review requirements still apply.
 To uninstall, remove only the added roles and orchestration option and restart.
 
+### Named model profiles
+
+In **Aidrian: Settings → Model profiles**, preview assignments before using a profile
+once, for a project, or as the personal default across projects. The terminal stores
+these choices privately. Project selections take precedence across worktrees sharing
+an Aidrian project ID. Existing terminal agent exceptions remain directory-specific.
+Without a selection, native inheritance and existing project choices still apply.
+
+`openai` uses GPT-6.3 Astra, with low effort for coordination, exploration, testing
+and documentation, high for architecture and review, medium elsewhere. `openai-low`
+uses low effort throughout. `openai-deepseek` assigns implementation to DeepSeek
+Flash at high effort and exploration, testing and documentation to Flash at low effort.
+This sends those specialists' context to DeepSeek and may incur charges.
+
+Profile launch checks advertised variants, providers and native conflicts. Fresh direct
+coordinator calls must match the confirmed role and model when session metadata is
+available. Resumes, nested calls, separate review engines, other plugins and unreadable
+session metadata remain outside this check. Profiles are routing preferences, not
+provider isolation. Use native provider controls for mandatory restrictions.
+
 ## Install
 
 The plugin installs as a package from this repository, by a Git specifier whose `::path:` selector names the plugin

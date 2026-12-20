@@ -343,6 +343,8 @@ refresh it or open the scrollable cockpit. The sidebar shows up to three open ch
 Both views use the terminal theme to highlight the linked branch, ticket keys, running agents and check results.
 Check symbols remain visible without colour. Stale results are muted, and a skipped check prevents a
 pull request number from showing as fully passing.
+For GitHub Actions, a cancelled job is left out of the failure count when the snapshot sees a later
+success for the same job, workflow, and event on the same commit.
 The panel includes closed changes, titles and review information. A refresh reads the snapshot again;
 the snapshot's forge cache still applies. A mounted view refreshes every minute. Partial and stale results
 are marked. Remove the entry to uninstall.

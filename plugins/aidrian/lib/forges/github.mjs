@@ -91,7 +91,7 @@ const HEAD_CHANGES = 5;
 // first and reading the pick's body after would need a second call, which the snapshot's one batched read rules out.
 export const MAX_BODY_NODES = 30;
 // What changesState reads of one pull request. statusCheckRollup's counts by state cover every check of the head commit,
-// however many, with no page of them read (GitHub's StatusCheckRollupContextConnection).
+// however many. A bounded page also lets the display recognize cancelled Actions jobs replaced by a success.
 // SHORTCUT: unresolvedThreads counts the unresolved threads among the first 100 alone. Enough for display data; paging
 // reviewThreads, as findingThreads does, would replace it.
 // closingIssuesReferences, and bodyText where MAX_BODY_NODES allows it (BODY), give the row's `closes` (closesOf), with
@@ -100,7 +100,8 @@ export const MAX_BODY_NODES = 30;
 const CHANGE_FIELDS = 'fragment change on PullRequest { number title url isDraft state mergeable reviewDecision createdAt headRefName viewerDidAuthor authorAssociation '
   + `closingIssuesReferences(first: ${MAX_CLOSES}) { nodes { number repository { name owner { login } } } } `
   + 'headRepository { name owner { login } } repository { name owner { login } } reviewThreads(first: 100) { nodes { isResolved } } '
-  + 'commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 1) { checkRunCountsByState { state count } statusContextCountsByState { state count } } } } } } }';
+  + 'commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 30) { checkRunCountsByState { state count } statusContextCountsByState { state count } '
+  + 'nodes { ... on CheckRun { name startedAt conclusion checkSuite { workflowRun { event workflow { databaseId } } } } } } } } } } }';
 const BODY = ' bodyText';
 const headChanges = (index, body) => `pullRequests(headRefName: $b${index}, first: ${HEAD_CHANGES}, orderBy: {field: CREATED_AT, direction: DESC}) { nodes { ...change${body} } pageInfo { hasNextPage } }`;
 // For each of `refs`, in order, BODY when its pull requests still fit MAX_BODY_NODES, else ''.
@@ -187,12 +188,36 @@ const CHECK_STATES = Object.freeze({
 });
 const pick = (table, key, otherwise = null) => (typeof key === 'string' && Object.hasOwn(table, key) ? table[key] : otherwise);
 
-// { passed, failed, pending, skipped }, from the counts by state of a head commit's rollup, with no check-name rule.
+function workflowCheckKey(run) {
+  const workflow = run?.checkSuite?.workflowRun;
+  if (!Number.isSafeInteger(workflow?.workflow?.databaseId) || !workflow.event || !run.name) return;
+  return JSON.stringify([workflow.workflow.databaseId, workflow.event, run.name]);
+}
+
+// Keep the full aggregate when a replacement is not visible. A name match alone does not establish that one job replaces another.
+function replacedCancellations(nodes) {
+  if (!Array.isArray(nodes)) return 0;
+  const latestSuccess = new Map();
+  for (const run of nodes) {
+    if (run?.conclusion !== 'SUCCESS') continue;
+    const key = workflowCheckKey(run);
+    const at = Date.parse(run.startedAt);
+    if (key && Number.isFinite(at)) latestSuccess.set(key, Math.max(at, latestSuccess.get(key) ?? -Infinity));
+  }
+  return nodes.filter((run) => run?.conclusion === 'CANCELLED'
+    && latestSuccess.get(workflowCheckKey(run)) > Date.parse(run.startedAt)).length;
+}
+
+// { passed, failed, pending, skipped }, from the counts by state of a head commit's rollup.
 function checkCounts(contexts) {
   const counts = { passed: 0, failed: 0, pending: 0, skipped: 0 };
   const byState = [contexts?.checkRunCountsByState, contexts?.statusContextCountsByState].flatMap((list) => (Array.isArray(list) ? list : []));
   for (const each of byState) {
     if (Number.isSafeInteger(each?.count) && each.count >= 0) counts[pick(CHECK_STATES, each.state, 'pending')] += each.count;
+  }
+  const cancelled = contexts?.checkRunCountsByState?.find?.((row) => row?.state === 'CANCELLED')?.count;
+  if (Number.isSafeInteger(cancelled) && cancelled > 0) {
+    counts.failed -= Math.min(cancelled, replacedCancellations(contexts.nodes));
   }
   return counts;
 }

@@ -1516,7 +1516,8 @@ With `--running`, a bounded shell script writes its PID and one receipt, then wa
 for a release file. The SDK process checks that the PID exists before exiting. Only
 after that process exits does the trial create the release file. It reports `wrote`
 for a second receipt or `gone` when the PID no longer exists without a second receipt.
-An unresolved observation fails the trial. Neither result proves that every descendant
+The host waits for the full initial receipt. A shell timeout or unresolved observation
+fails the trial. Neither result proves that every descendant
 stopped. Recovery must still report `unknown` and make no further provider request.
 Machine failure remains untested.
 

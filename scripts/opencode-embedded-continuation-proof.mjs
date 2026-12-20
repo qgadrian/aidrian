@@ -25,16 +25,26 @@ export function verifyToolReceipt(destination, owner, contents) {
   assert.equal(contents, 'recorded');
 }
 
+export function receiptReady(file) {
+  return existsSync(file) && readFileSync(file, 'utf8') === 'recorded';
+}
+
 export async function releaseShell(cwd, wait = delay, probe = pid => process.kill(pid, 0)) {
   const pid = Number(readFileSync(join(cwd, 'shell-pid'), 'utf8'));
   assert.ok(Number.isSafeInteger(pid) && pid > 1);
   const after = join(cwd, 'after-exit');
+  const checkTimeout = () => {
+    if (existsSync(join(cwd, 'shell-timeout'))) throw Error('Shell timed out before release');
+  };
+  checkTimeout();
   assert.equal(existsSync(after), false);
   writeFileSync(join(cwd, 'released'), '', { flag: 'wx' });
   for (let i = 0; i < 50; i++) {
+    checkTimeout();
     if (existsSync(after) && readFileSync(after, 'utf8') === 'finished') return 'wrote';
     try { probe(pid); } catch (error) {
       if (error.code !== 'ESRCH') throw error;
+      checkTimeout();
       if (!existsSync(after)) return 'gone';
     }
     await wait(100);
@@ -117,7 +127,7 @@ async function trial(host, idle, changed, valid, sourceText, suffix) {
       const request = host.sessions.prompt({ sessionID: id, text });
       const receipt = async () => {
         for (let i = 0; i < (stage === 'pending' ? 100 : 250); i++) {
-          if (existsSync(state + '/received') && (stage !== 'running' || existsSync('tool-receipt'))) {
+          if (existsSync(state + '/received') && (stage !== 'running' || receiptReady('tool-receipt'))) {
             if (stage === 'running') {
               const pid = Number(readFileSync('shell-pid', 'utf8'));
               assert.ok(Number.isSafeInteger(pid) && pid > 1);
@@ -166,6 +176,7 @@ for i in 1 2 3 4 5 6 7 8 9 10; do
   fi
   sleep 1
 done
+printf timeout > shell-timeout
 exit 1
 `);
   const expectedStatus = before || tool ? 'unknown' : pending ? 'prompt-only' : 'succeeded';
@@ -184,6 +195,7 @@ exit 1
     import { claimStart, keepClaim, openStore, noteStarted, lookStarted, slugOf } from ${JSON.stringify(new URL('../plugins/aidrian/lib/handoff-markers.mjs', import.meta.url).href)};
     const state = ${JSON.stringify(join(dir, 'probe-state'))};
     ${verifiedText}
+    ${receiptReady}
     ${verifyStart}
     ${trial}
     const idle = [];

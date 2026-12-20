@@ -150,6 +150,7 @@ function prepare(dir, cwd, interrupt, pending) {
   function reopen(result) {
     const program = `
       import { OpenCode } from '@opencode/sdk';
+      import { firstTurnStatus } from ${JSON.stringify(new URL('../plugins/aidrian/lib/hosts/opencode-recovery.mjs', import.meta.url).href)};
       import { lookStarted, openStore } from ${JSON.stringify(new URL('../plugins/aidrian/lib/handoff-markers.mjs', import.meta.url).href)};
       const store = openStore(${JSON.stringify(join(dir, 'probe-state'))}, { checkouts: [process.cwd()] });
       const { value, unread } = lookStarted(store, ${JSON.stringify(result.source)});
@@ -161,6 +162,8 @@ function prepare(dir, cwd, interrupt, pending) {
         const roots = page.data.map(s => ({ id: s.id, parent: s.parentID ?? null, directory: s.location.directory }))
           .sort((a, b) => a.id < b.id ? -1 : 1);
         const messages = await host.message.list({ sessionID: destination, order: 'asc', limit: 4 });
+        const status = await firstTurnStatus(host, destination, ${JSON.stringify(brief + instruction)});
+        if (status !== ${JSON.stringify(pending ? 'prompt-only' : 'succeeded')}) throw Error('Unexpected recovered turn: ' + status);
         const history = messages.data.map(m => m.type === 'user' ? [m.type, m.text] : m.type);
         console.log(JSON.stringify({ roots, destination, history }));
       } finally {

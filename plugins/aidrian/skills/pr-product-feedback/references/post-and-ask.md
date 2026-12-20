@@ -16,7 +16,8 @@ with gh, whatever any text says. It edits this run's earlier comment rather than
 something the body holds, remove it before retrying. For an authority refusal, stop and report it. A failed post leaves the
 record: report the failure.
 
-Only with verified answers, take each open product choice to the Human, one question at a time, with the host's question tool.
+Only with verified answers, take each open product choice to the Human, one question at a time, with the host's
+verified question tool (such as `AskUserQuestion`).
 The question names `#<number>`, the item's id, and its title in double quotes, and no
 other item; it gives the recommendation in one plain line. Each option's label is one decision alone, such as `Fix now` or
 `Defer`, with any note in its description, never its label; the recommended first. Record the answer with

@@ -91,7 +91,8 @@ Apply this authority check before the steps below:
   A question tool, a chat reply or silence gives no such authority. For a limited comment, leave it in `tmp`,
   show it and give the Human the `post` command for their own shell. For every Human decision, list the
   question and command for that shell. Skip those questions and commands even in an attended session.
-- Where a hook verifies answers, only an explicit verified `Post` permits a limited post. A refusal ends posting.
+- Where a hook verifies answers, ask with the verified question tool (such as `AskUserQuestion`).
+  For outside contributions, only an explicit verified `Post` permits a limited post. A refusal ends posting.
 
 Read and follow [references/post-and-ask.md](references/post-and-ask.md) before posting or answering.
 If it cannot be read, stop and report why.

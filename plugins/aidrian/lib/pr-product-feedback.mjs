@@ -901,6 +901,8 @@ export const feedbackMarker = (pr) => `<!-- aidrian-product-feedback: pr=${pr.nu
 
 function post({ argv: [value], values, project, forge, remotes, env, access }) {
   if (!values['body-file']) throw new Error(USAGE);
+  // The product-feedback-post and product-feedback-answer hooks verify AskUserQuestion on supported
+  // hosts. Where that route is unavailable, no in-session answer can authorize these Human actions.
   const restricted = feedbackOwnShell(env);
   const fields = restricted ? `${VIEW_FIELDS},isCrossRepository` : VIEW_FIELDS;
   const pr = pullRequest(value, { forge, remotes }, fields);

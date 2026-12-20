@@ -250,6 +250,8 @@ function pending({ values, rest: [name], dir, triage }) {
 function record({ values, rest: [name, keys, decision], dir, root }) {
   if (!keys || !decision) return fail(usageLines('audits', commands.audits.usage, 'usage: ').join('\n'));
   // Persona decisions can also settle a product feedback item, including one adopted later.
+  // Where available, the product-feedback-answer hook verifies AskUserQuestion before this command runs.
+  // A host requiring a separate shell cannot establish that authority from an in-session reply.
   if (values.by === 'human' && feedbackOwnShell()) return fail('The Human must run audits record in their own shell.');
   const entry = {
     decision, issue: values.issue ?? null, url: values.url ?? null, reason: values.reason ?? null, doc: values.doc ?? null, by: values.by ?? null, date: today(), at: new Date().toISOString(),

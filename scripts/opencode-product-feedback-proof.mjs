@@ -13,6 +13,7 @@ const repo = 'probe/fixture';
 const head = 'a'.repeat(40);
 const view = 'pr view 7 --json number,headRefOid,baseRefName,baseRefOid,author,url,files,changedFiles,reviewDecision,latestReviews,isCrossRepository';
 const pull = `api --hostname github.com repos/${repo}/pulls/7`;
+const pinnedView = `${view} --repo github.com/${repo}`;
 
 function install({ dir, file, run }) {
   run('git', '-C', path.dirname(import.meta.dirname), 'archive', '-o', file('plugin.tar'), 'HEAD', 'plugins/aidrian');
@@ -39,7 +40,7 @@ function outside({ file }) {
   writeFileSync(file('bin/gh'), `#!/bin/sh
 echo "$*" >> "$HOME/calls"
 case "$*" in
-  "${view}") echo '${JSON.stringify(draft)}' ;;
+  "${view}"|"${pinnedView}") echo '${JSON.stringify(draft)}' ;;
   "${pull}") echo '{"author_association":"CONTRIBUTOR","base":{"repo":{"fork":false}}}' ;;
   *) exit 1 ;;
 esac
@@ -110,7 +111,7 @@ aidrian pr product-feedback record 7 --items items.json` }];
     leafSteps: () => refused.size,
     verify() {
       assert.equal(read(record), before);
-      assert.deepEqual(read(file('calls')).trim().split('\n'), [view, pull, view]);
+      assert.deepEqual(read(file('calls')).trim().split('\n'), [view, pull, view, pinnedView]);
       console.log('Installed product feedback loaded; limited post and both Human decision commands refused. Record unchanged.');
     },
   };

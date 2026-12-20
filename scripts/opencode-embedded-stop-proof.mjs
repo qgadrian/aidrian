@@ -14,11 +14,11 @@ export function verify({ id, idle, reads }, requests) {
   assert.deepEqual(reads, [id]);
   const turns = requests.filter(r => r.kind !== 'title');
   assert.deepEqual(turns.map(r => r.kind), ['primary', 'primary']);
-  const text = messages => messages.filter(m => m.role === 'user').map(m =>
-    Array.isArray(m.content) ? m.content.map(p => p.text).join('') : m.content);
-  const [first, second] = turns.map(t => text(t.messages));
+  const text = m => Array.isArray(m.content) ? m.content.map(p => p.text).join('') : m.content ?? '';
+  const occurrences = messages => messages.reduce((total, m) => total + text(m).split(reminder).length - 1, 0);
+  assert.deepEqual(turns.map(t => occurrences(t.messages)), [0, 1]);
+  const [first, second] = turns.map(t => t.messages.filter(m => m.role === 'user').map(text));
   assert.equal(first.length, 1);
-  assert.ok(!first[0].includes(reminder));
   assert.equal(second.length, 2);
   assert.equal(second[0], first[0]);
   assert.equal(second[1].split(reminder).length, 2);

@@ -12,6 +12,12 @@ test('only the second model request receives one reminder for the original root'
   const first = turn('Run the probe');
   const second = turn('Run the probe', [{ type: 'text', text: reminder }]);
   verify(result, [first, second]);
+  for (const role of ['system', 'assistant', 'tool', 'developer']) {
+    const extra = request => ({ ...request, messages: [{ role, content: reminder }, ...request.messages] });
+    assert.throws(() => verify(result, [extra(first), second]));
+    assert.throws(() => verify(result, [first, extra(second)]));
+    assert.throws(() => verify(result, [first, extra(turn('Run the probe', 'unrelated'))]));
+  }
   for (const change of [{ idle: [id] }, { idle: [id, 'ses_other'] }, { reads: [] }, { reads: [id, id] }]) {
     assert.throws(() => verify({ ...result, ...change }, [first, second]));
   }

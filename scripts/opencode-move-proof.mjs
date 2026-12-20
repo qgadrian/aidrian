@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { standardToolName } from '../plugins/aidrian/lib/hosts/opencode-names.mjs';
 import { sessionMove } from '../plugins/aidrian/lib/hosts/opencode-move.mjs';
+import { setup } from '../plugins/aidrian/opencode/bridge.mjs';
 import { checkoutRoots } from '../plugins/aidrian/lib/git.mjs';
 import { check, checkTool } from '../plugins/aidrian/lib/rules/main-checkout.mjs';
 import { afterChanges } from '../plugins/aidrian/lib/rules/main-checkout/directory-change.mjs';
@@ -61,7 +62,7 @@ export function verify(rows, results, { start, target, env }) {
   });
 }
 
-function replay(rows) {
+async function replay(rows) {
   const [, move, shell] = rows;
   const start = move.cwd;
   const target = shell.cwd;
@@ -78,10 +79,24 @@ function replay(rows) {
   assert.equal(checkTool({ tool_name: move.tool, tool_input: move.input, cwd: move.cwd }, { env: {} }), null);
   assert.equal(check('touch probe', { cwd: move.cwd, env: {} }), null);
   assert.match(check('touch probe', { cwd: shell.cwd, env: {} }), /main checkout/u);
+  await verifyDirect(move);
+  await verifyDirect(rows[4]);
+}
+
+// Replay the inner callback alone: a guarded outer execute never delivers it.
+export async function verifyDirect({ sessionID, directory, tool, codemode, name, namespace, input }) {
+  const hooks = {};
+  const domain = { hook(key, callback) { hooks[key] = callback; } };
+  const session = { ...domain, get: async () => ({ id: sessionID, location: { directory } }) };
+  await setup({ session, tool: domain, shell: domain }, { guards: mergeGuards, node: process.execPath });
+  const fire = args => hooks['execute.before']({ sessionID, tool, codemode, input: args, info: { name, options: { namespace } } });
+  await assert.rejects(fire(input), /cannot check all permissions for an OpenCode session move/u);
+  await assert.rejects(fire({ ...input, sessionID: `${sessionID}other` }), /cannot verify a move of the calling session/u);
+  await assert.rejects(fire({ directory: 'missing/..' }), /cannot resolve the session move destination/u);
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  if (process.argv[2] === '--replay') replay(JSON.parse(readFileSync(0, 'utf8')));
+  if (process.argv[2] === '--replay') await replay(JSON.parse(readFileSync(0, 'utf8')));
   else await run();
 }
 

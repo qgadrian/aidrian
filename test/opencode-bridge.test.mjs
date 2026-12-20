@@ -253,6 +253,24 @@ test('before execution an unidentified tool is refused even without a matching r
   assert.equal(calls.length, 0);
 });
 
+test('direct moves require a verified caller and destination and still lack permission', async () => {
+  const context = fakeContext({ sessions: { ses_lost: new Error('gone'), ses_wrong: { id: 'ses_other' } } });
+  const { calls } = await bridge({ context, events: BLOCKING, routes: routesFile('move-before.json', [preRoute()]) });
+  const move = (fields) => context.hooks['execute.before'](beforeEvent({
+    tool: 'opencode_session_move', codemode: true, info: { name: 'move', options: { namespace: 'opencode.session' } },
+    input: { directory: '.' }, ...fields,
+  }));
+  for (const sessionID of ['ses_lost', 'ses_wrong', undefined]) {
+    await assert.rejects(move({ sessionID }), /cannot verify a move of the calling session/u);
+  }
+  await assert.rejects(move({ input: { sessionID: 'ses_other', directory: '.' } }), /cannot verify a move/u);
+  await assert.rejects(move({ input: { directory: 'missing' } }), /cannot resolve the session move destination/u);
+  await assert.rejects(move({ codemode: false }), /cannot identify a native OpenCode session move/u);
+  await assert.rejects(move({}), /cannot check all permissions/u);
+  assert.equal(context.reads.includes('ses_other'), false);
+  assert.equal(calls.length, 0);
+});
+
 test('a call whose tool name the leaf cannot read spawns nothing, and the trace counts it unguarded', async () => {
   const trace = path.join(ROOT, 'trace-unguarded.jsonl');
   const { calls, fire } = await bridge({ env: { ...ENV, AIDRIAN_OPENCODE_TRACE: trace } });
@@ -1230,20 +1248,24 @@ const specifiersOf = (text) => [...text.matchAll(/^\s*(?:import|export)\b[^'"]*?
 // lib/deadline.mjs, the one source of the held guard budget a blocking route's kill time is counted from.
 const LIB_LEAVES = ['lib/hosts/opencode-names.mjs', 'lib/hosts/opencode-transcript.mjs', 'lib/hook-result.mjs', 'lib/deadline.mjs'];
 
-test('the bridge files import only node: built-ins, each other, the generated routes, and the lib leaves', () => {
+test('the bridge imports only built-ins, local files, the move translator and the lib leaves', () => {
   const dir = path.join(PLUGIN, 'opencode');
   const entries = readdirSync(dir, { withFileTypes: true });
   assert.deepEqual(entries.filter(entry => entry.isDirectory()).map(entry => entry.name), ['agents']);
   const files = entries.filter(entry => !entry.isDirectory()).map(entry => entry.name).sort();
   assert.deepEqual(files, ['bridge.mjs', 'call.mjs', 'environment.mjs', 'output.mjs', 'route-select.mjs', 'routes.generated.json', 'routes.mjs', 'server.mjs', 'session-hooks.mjs']);
   const allowed = new Set([...files.map((name) => `./${name}`), ...LIB_LEAVES.map((leaf) => `../${leaf}`)]);
+  allowed.add('../lib/hosts/opencode-move.mjs');
   for (const name of files.filter((each) => each.endsWith('.mjs'))) {
     const text = readFileSync(path.join(dir, name), 'utf8');
     for (const specifier of specifiersOf(text)) assert.ok(specifier.startsWith('node:') || allowed.has(specifier), `${name} imports ${specifier}`);
     assert.doesNotMatch(text, /\brequire\(/u, name);
   }
   assert.deepEqual(specifiersOf(readFileSync(path.join(dir, 'bridge.mjs'), 'utf8')).filter((each) => !each.startsWith('node:')),
-    ['../lib/deadline.mjs', '../lib/hosts/opencode-names.mjs', '../lib/hosts/opencode-transcript.mjs', './call.mjs', './environment.mjs', './output.mjs', './route-select.mjs', './routes.mjs', './session-hooks.mjs']);
+    ['../lib/deadline.mjs', '../lib/hosts/opencode-move.mjs', '../lib/hosts/opencode-names.mjs', '../lib/hosts/opencode-transcript.mjs', './call.mjs', './environment.mjs', './output.mjs', './route-select.mjs', './routes.mjs', './session-hooks.mjs']);
+  const translator = readFileSync(path.join(dir, '../lib/hosts/opencode-move.mjs'), 'utf8');
+  assert.deepEqual(specifiersOf(translator).filter((each) => !each.startsWith('node:')), ['./opencode-names.mjs']);
+  assert.doesNotMatch(translator, /\brequire\(/u);
   assert.deepEqual(specifiersOf(readFileSync(path.join(dir, 'output.mjs'), 'utf8')).filter((each) => !each.startsWith('node:')), ['../lib/hook-result.mjs']);
   for (const half of ['route-select.mjs', 'call.mjs']) {
     assert.deepEqual(specifiersOf(readFileSync(path.join(dir, half), 'utf8')).filter((each) => !each.startsWith('node:')), [], `${half} imports node: built-ins alone`);

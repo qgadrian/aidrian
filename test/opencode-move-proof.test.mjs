@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { prepare, verify, verifyRefusal } from '../scripts/opencode-move-proof.mjs';
+import { prepare, verify, verifyDirect, verifyRefusal } from '../scripts/opencode-move-proof.mjs';
 import { sessionMove } from '../plugins/aidrian/lib/hosts/opencode-move.mjs';
 import { standardToolName } from '../plugins/aidrian/lib/hosts/opencode-names.mjs';
 import { findProject, stateDir } from '../plugins/aidrian/lib/project.mjs';
@@ -56,6 +56,14 @@ test('a symlinked session origin fails even for a canonical absolute target', t 
   const event = { ...native, input: { directory: dir } };
   assert.ok(sessionMove(event, sessionAt(dir)).change);
   assert.match(sessionMove(event, sessionAt(link)).refusal, /^Blocked:/u);
+});
+
+test('direct replay distinguishes a verified destination from a missing one', async t => {
+  const directory = realpathSync(mkdtempSync(path.join(tmpdir(), 'move-direct-')));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const row = { ...native, name: 'move', namespace: 'opencode.session', directory };
+  await verifyDirect({ ...row, input: { directory: '.' } });
+  await assert.rejects(verifyDirect({ ...row, input: { directory: 'missing' } }), assert.AssertionError);
 });
 
 test('a private probe under a guarded checkout sees only its own destination as guarded', t => {

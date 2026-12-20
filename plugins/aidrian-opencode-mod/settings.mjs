@@ -3,7 +3,7 @@ import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { assignment, available, coordinator, launchPlan, nativeName, profileRpc, profileVersion } from '../aidrian/opencode/orchestration.mjs';
 import { selection, templates, lookup, withProfile } from './profiles.mjs';
-import { editProfiles } from './profile-editor.mjs';
+import { editProfiles, previewSelection } from './profile-editor.mjs';
 import { isDeepStrictEqual } from 'node:util';
 
 const sections = {
@@ -217,6 +217,7 @@ export function settings(context) {
     if (name === 'manage') return editProfiles(dialog, state, update, models, chooseModel);
     const id = profile.identity;
     const preview = active(profile, state, name);
+    const saveSelection = previewSelection(state, name, id);
     const overrides = state.projects[project] ?? {};
     const selected = currentModel(context);
     // Saving native inheritance is valid even before a primary model is selected.
@@ -232,11 +233,7 @@ export function settings(context) {
     ] });
     if (!scope) return;
     if (scope === 'once') return start(context, overrides, state, name);
-    await update(s => {
-      s.selections ??= {};
-      if (scope === 'personal') s.personal = name;
-      if (scope === 'project') s.selections[id] = name;
-    });
+    await update(s => saveSelection(s, scope));
   }
   const cockpit = () => configure(dialog, context.options, state.cockpit, draft => update(s => { s.cockpit = draft; }));
   async function menu() {

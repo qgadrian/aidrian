@@ -1,12 +1,39 @@
 import '../scripts/test-state.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { editProfiles, saveProfile } from '../plugins/aidrian-opencode-mod/profile-editor.mjs';
+import { editProfiles, previewSelection, saveProfile } from '../plugins/aidrian-opencode-mod/profile-editor.mjs';
 import { templates } from '../plugins/aidrian-opencode-mod/profiles.mjs';
 
 const models = [{ providerID: 'openai', id: 'gpt-6.3-astra', variants: [{ id: 'low' }, { id: 'high' }] }];
 const base = templates['openai-low'];
 const high = { providerID: 'openai', id: 'gpt-6.3-astra', variant: 'high' };
+
+test('default selection rejects edits, deletion and rename after preview without changing defaults', () => {
+  for (const scope of ['personal', 'project']) {
+    for (const change of ['edit', 'delete', 'rename']) {
+      const state = { profiles: { trial: structuredClone(base) }, personal: 'trial', selections: { a: 'trial' } };
+      const save = previewSelection(state, 'trial', 'a');
+      if (change === 'edit') state.profiles.trial.default.effort = 'high';
+      else saveProfile(state, { original: 'trial', before: base, name: 'next', draft: change === 'rename' ? base : undefined }, models);
+      const current = structuredClone(state);
+      assert.throws(() => save(state, scope), /changed|Unknown profile/);
+      assert.deepEqual(state, current);
+    }
+  }
+});
+
+test('unchanged custom profiles, templates and inheritance can become defaults', () => {
+  for (const name of ['trial', 'openai-low', 'inherit']) {
+    const state = { profiles: { trial: base } };
+    const save = previewSelection(state, name, 'a');
+    const current = structuredClone(state);
+    save(current, 'personal');
+    assert.equal(current.personal, name);
+    assert.equal(current.selections, undefined);
+    save(current, 'project');
+    assert.deepEqual(current.selections, { a: name });
+  }
+});
 
 function run(state, ...keys) {
   const next = () => keys.shift();

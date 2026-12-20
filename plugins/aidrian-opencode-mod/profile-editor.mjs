@@ -15,6 +15,20 @@ function checkName(state, name, original) {
   }
 }
 
+export function previewSelection(state, name, project) {
+  const before = name === 'inherit' ? undefined : copy(lookup(state, name));
+  return (current, scope) => {
+    if (before && !isDeepStrictEqual(copy(lookup(current, name)), before)) {
+      throw new Error('This profile changed. Preview its assignments again.');
+    }
+    if (scope === 'personal') current.personal = name;
+    if (scope === 'project') {
+      current.selections ??= {};
+      current.selections[project] = name;
+    }
+  };
+}
+
 // Recheck the live store in the mutation so a stale dialog cannot silently
 // replace edits from another terminal. Never mutate the shipped templates.
 export function saveProfile(state, { original, before, name, draft }, models) {

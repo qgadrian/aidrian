@@ -102,6 +102,8 @@ Set a default model, then choose model and variant exceptions by responsibility.
 Selecting inheritance removes an exception. Save checks the current model catalogue;
 Cancel discards the draft. Saving does not select a new profile. Editing an active
 one affects future launches. Renaming updates project and personal selections.
+If a profile changes, disappears or gets renamed during preview, reopen the picker
+and review the assignments again before setting a default.
 Deleting a profile clears a matching personal default and switches matching project
 selections to native inheritance. Existing sessions keep their original assignments.
 

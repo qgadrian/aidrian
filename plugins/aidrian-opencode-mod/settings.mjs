@@ -145,9 +145,11 @@ async function start(context, overrides) {
   });
   const ok = await context.ui.dialog.confirm({ title: 'Start a new coordinated session?', message: summary.join('\n') });
   if (!ok) return;
-  const session = await context.client.session.create({ ...plan, location });
+  const created = await context.client.session.create({ ...plan, location });
+  const session = await context.client.session.get({ sessionID: created.id });
   if (session.agent !== coordinator || !session.model || nativeName(session.model) !== nativeName(plan.model)) {
-    throw new Error('The new session did not retain the selected agent and model. No prompt was sent.');
+    const actual = session.model ? nativeName(session.model) : 'no model';
+    throw new Error(`Expected ${coordinator} · ${nativeName(plan.model)}, received ${session.agent} · ${actual}. No prompt was sent.`);
   }
   context.ui.router.navigate({ type: 'session', sessionID: session.id });
 }

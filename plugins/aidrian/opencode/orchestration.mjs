@@ -21,7 +21,7 @@ export function reference({ model, effort }, role) {
 }
 
 export function nativeName(ref) {
-  const suffix = ref.variant ? `#${ref.variant}` : '';
+  const suffix = ref.variant && ref.variant !== 'default' ? `#${ref.variant}` : '';
   return `${ref.providerID}/${ref.id}${suffix}`;
 }
 
@@ -29,7 +29,7 @@ export function available(ref, models, role) {
   const model = models.find(m => m.providerID === ref.providerID && m.id === ref.id);
   if (!model) throw new Error(`${role}: ${nativeName(ref)} unavailable. Check the connected provider.`);
   const choices = model.variants.map(v => v.id);
-  if (ref.variant && !choices.includes(ref.variant)) {
+  if (ref.variant && ref.variant !== 'default' && !choices.includes(ref.variant)) {
     throw new Error(`${role}: unsupported variant ${ref.variant}. Available: ${choices.join(', ') || 'default only'}`);
   }
   return ref;
@@ -85,7 +85,7 @@ export function launchPlan(profile, overrides, models, selected) {
   for (const role of children) {
     const ref = resolve(role);
     if (!ref) continue;
-    const choice = { model: `${ref.providerID}/${ref.id}`, ...(ref.variant && { effort: ref.variant }) };
+    const choice = { model: `${ref.providerID}/${ref.id}`, ...(ref.variant && ref.variant !== 'default' && { effort: ref.variant }) };
     reference(choice, role.id);
     aidrianModels[role.id] = choice;
   }

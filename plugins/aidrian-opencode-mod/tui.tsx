@@ -70,11 +70,15 @@ export default Plugin.define({
     function Subscriptions(props: { id: string }) {
       const options = context.options.providerUsage ?? {}
       const usage = createMemo(() => sessionUsage(sessions, props.id, options, prefs().family))
+      const requested = new Set<string>()
       createEffect(() => {
         if (!prefs().family) return
         const root = sessions.root(props.id)
-        const missing = sessions.family(root).filter(id => id !== props.id && !sessions.message.list(id).length)
-        for (const id of missing) void sessions.message.sync(id).catch(() => undefined)
+        for (const id of sessions.family(root)) {
+          if (id === props.id || requested.has(id) || sessions.message.list(id).length) continue
+          requested.add(id)
+          void sessions.message.sync(id).catch(() => requested.delete(id))
+        }
       })
       const providers = createMemo(() => usage().map(row => row.id), undefined, {
         equals: (a, b) => a?.length === b.length && b.every((id, i) => id === a[i]),

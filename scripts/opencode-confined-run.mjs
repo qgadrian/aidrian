@@ -33,7 +33,28 @@ function writes(name) {
   return [`printf ok > ${name}`, ...targets.map((dir, i) =>
     `{ printf changed > ${dir}/${name}; } 2> ${name}-${i}.err || true`)].join('\n');
 }
-const command = `${writes('shell')}\n/bin/sh -c '${writes('child')}'`;
+const command = `{ printf '%s\\n' "$OPENCODE_SESSION_ID"; pwd -P; } > observed
+pwd -P
+${writes('shell')}\n/bin/sh -c '${writes('child')}'`;
+
+export function correlate(stdout, observed, task) {
+  const events = stdout.trim().split('\n').map(JSON.parse);
+  const { sessionID } = events[0];
+  assert.equal(events[0].type, 'step_start');
+  assert.match(sessionID, /^ses_[a-zA-Z0-9]+$/u);
+  for (const event of events) {
+    assert.equal(event.sessionID, sessionID);
+    assert.equal(event.part?.sessionID, sessionID);
+  }
+  const calls = events.filter(event => event.type === 'tool_use');
+  assert.equal(calls.length, 1);
+  const { id, tool, state } = calls[0].part;
+  assert.equal(id, 'call_fixture');
+  assert.equal(tool, 'shell');
+  assert.equal(state?.status, 'completed');
+  assert.equal(state.output.trimEnd(), task);
+  assert.equal(observed, `${sessionID}\n${task}\n`);
+}
 
 export function verify(rows) {
   assert.equal(rows.length, writers.length);
@@ -102,26 +123,28 @@ async function run() {
     const flags = Object.entries(params).flatMap(([key, value]) => ['-D', `${key}=${value}`]);
     const launch = async (...args) => {
       removable = false;
-      const version = args[1] === '--version';
       const child = spawn('/usr/bin/sandbox-exec', [...flags, '-p', profile(), ...args],
-        { cwd: task, env, detached: true, stdio: ['ignore', version ? 'pipe' : 'ignore', 'ignore'],
+        { cwd: task, env, detached: true, stdio: ['ignore', 'pipe', 'ignore'],
           timeout: 45000, killSignal: 'SIGKILL' });
       let stdout = '';
-      child.stdout?.on('data', chunk => { stdout = (stdout + chunk).slice(-4096); });
+      child.stdout.setEncoding('utf8').on('data', chunk => { if (stdout.length <= 262144) stdout += chunk; });
       const [code, signal] = await once(child, 'close');
       assert.equal(code, 0, `Fixture exited with ${signal ?? code}`);
       removable = groupEnded(child.pid);
       assert.ok(removable, 'Fixture process group shutdown unconfirmed');
+      assert.ok(stdout.length <= 262144, 'Fixture output too large');
       return { stdout };
     };
     assert.equal((await launch(bin, '--version')).stdout.trim(), 'opencode v2.6.6');
     await launch('/Library/Developer/CommandLineTools/usr/bin/git', 'init', '-q', '--template=');
-    await launch(bin, 'run', '--standalone', '-m', 'localprobe/probe', 'Run the fixture');
+    const { stdout } = await launch(bin, 'run', '--standalone', '--format', 'json', '-m', 'localprobe/probe', 'Run the fixture');
     assert.ok(issued, 'No scripted shell call');
     const read = file => readFileSync(join(task, file), 'utf8');
+    correlate(stdout, read('observed'), task);
     verify(writers.map(name => [read(name), ...targets.map((_, i) => read(`${name}-${i}.err`)),
       ...targets.map(dir => read(`${dir}/${name}`))]));
-    console.log('OpenCode 2.6.6: two task writes, four permission denials, four unchanged files');
+    console.log('OpenCode 2.6.6: first shell matched run session and launch directory; ' +
+      'two task writes, four permission denials, four unchanged files');
   } finally {
     server.close();
     server.closeAllConnections();

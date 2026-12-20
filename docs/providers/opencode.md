@@ -1561,8 +1561,14 @@ stopped. Recovery must still report `unknown` and make no further provider reque
 With `--nested`, a parent shell launches the receipt script. The script records
 its own PID and parent PID. The trial checks the parent against its own record
 and requires both PIDs to exist before host exit and both to disappear for `gone`.
-This covers one foreground child. PID reuse, detached descendants and machine
-failure remain untested.
+This covers one foreground child.
+
+With `--detached`, a Node parent starts the same bounded script in a separate
+process group. The trial matches its PID to the spawn result and checks the group
+exists before host exit. On macOS with SDK 2.6.6 the child wrote a second receipt
+after the host exited. The recovered turn remained `unknown`. Host exit cannot
+establish that work stopped or that a retry is safe. PID reuse and machine failure
+remain untested.
 
 The recovery reader follows the same bounded message pages as usage collection. For a
 recorded root it reports `prompt-only` for the exact expected prompt alone, or `succeeded`

@@ -4,7 +4,18 @@ import test from 'node:test';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { receiptReady, releaseShell, verify, verifyRecovery, verifyStart, verifyToolReceipt } from '../scripts/opencode-embedded-continuation-proof.mjs';
+import { receiptReady, releaseShell, verify, verifyGroup, verifyRecovery, verifyStart, verifyToolReceipt } from '../scripts/opencode-embedded-continuation-proof.mjs';
+
+test('the detached shell must match the spawned PID and have its own process group', () => {
+  const probes = [];
+  const probe = pid => probes.push(pid);
+  verifyGroup(123, 123, probe);
+  for (const [child, spawned] of [[123, 456], [1, 1], [0, 0], [-123, -123]]) {
+    assert.throws(() => verifyGroup(child, spawned, probe), assert.AssertionError);
+  }
+  assert.deepEqual(probes, [-123]);
+  assert.throws(() => verifyGroup(123, 123, () => { throw Error('missing group'); }), /missing group/);
+});
 
 test('nested shell disappearance requires both distinct, related PIDs to be gone', async t => {
   const check = (ids, live) => {

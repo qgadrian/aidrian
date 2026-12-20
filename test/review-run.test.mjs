@@ -1340,6 +1340,7 @@ test('a flow only the review bot could review is unsatisfied, never a loop that 
   const result = await r.step({ exec: clean, codex: () => ({ ok: false, reason: 'the codex CLI is not installed' }) });
   assert.equal(result.status, 'unsatisfied');
   assert.match(result.reason, /flow pay needs a reviewer that answers its invariants/u);
+  assert.deepEqual(result.independence, { independent_execution: 'declared', model_identity: 'unverified' });
 });
 
 test('a project agent reviewer as the engine keeps its name, stage, and independence', async (t) => {
@@ -1350,6 +1351,7 @@ test('a project agent reviewer as the engine keeps its name, stage, and independ
   r.git('commit', '-q', '-m', 'engine');
   const result = await r.step({ exec: clean });
   assert.deepEqual([result.status, result.stage, result.dispatch[0].pass, result.dispatch[0].agent], ['dispatch', 'independent', 'engine:second', 'second-opinion']);
+  assert.deepEqual(result.independence, { independent_execution: 'declared', model_identity: 'unverified' });
 });
 
 test('the review gate`s checklist reaches every reviewer', async (t) => {

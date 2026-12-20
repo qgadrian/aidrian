@@ -1367,6 +1367,11 @@ the Bun process has a 45-second limit including shutdown. This tests application
 continuation only. It neither switches a terminal session nor enables automatic continuation
 in the installed plugin.
 
+The trial reopens the shared continuation store for each claim on the source session.
+It requires a second claim before root creation to report `running` and an immediate
+retry after destination idle to report `kept`. These sequential checks cover a single
+process. They leave simultaneous starts, crash recovery and claim expiry unverified.
+
 ## Limits
 
 Work only in a task worktree. Never merge from OpenCode. A successful test in a disposable project

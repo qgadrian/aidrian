@@ -1,8 +1,25 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { probeResult, verify } from '../scripts/opencode-embedded-history-proof.mjs';
+import { embeddedPolicy, probeResult, verify, verifyNetwork } from '../scripts/opencode-embedded-history-proof.mjs';
 import { readClientUsage } from '../plugins/aidrian/lib/hosts/opencode-transcript.mjs';
+
+test('embedded outbound exception follows only the bound provider port', () => {
+  for (const port of [49152, 65535]) {
+    assert.equal(embeddedPolicy(port),
+      `(version 1)(allow default)(deny network-outbound)(allow network-outbound (remote tcp "localhost:${port}"))`);
+  }
+  for (const port of [0, '*', 65536, 1.5]) assert.throws(() => embeddedPolicy(port));
+});
+
+test('embedded network proof requires success, explicit denial and no control accepts', () => {
+  for (const code of ['EPERM', 'EACCES']) verifyNetwork(['connected', code], 0);
+  for (const code of ['connected', 'ECONNREFUSED', 'ETIMEDOUT', undefined]) {
+    assert.throws(() => verifyNetwork(['connected', code], 0));
+  }
+  assert.throws(() => verifyNetwork(['EPERM', 'EPERM'], 0));
+  assert.throws(() => verifyNetwork(['connected', 'EPERM'], 1));
+});
 
 test('only the deliberate exit can supply an interrupted host result', async () => {
   const normal = { stdout: '{"ok":true}' };

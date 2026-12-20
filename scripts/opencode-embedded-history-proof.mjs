@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
+import { createServer } from 'node:net';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -77,6 +78,60 @@ export async function probeResult(execution, expectExit = false) {
   return JSON.parse(output.stdout);
 }
 
+export function embeddedPolicy(port) {
+  assert.ok(Number.isInteger(port) && port > 0 && port <= 65535);
+  return `(version 1)(allow default)(deny network-outbound)(allow network-outbound (remote tcp "localhost:${port}"))`;
+}
+
+export function verifyNetwork([provider, control], accepts) {
+  assert.equal(provider, 'connected');
+  assert.ok(['EPERM', 'EACCES'].includes(control), `Expected control permission denial, got ${control}`);
+  assert.equal(accepts, 0);
+}
+
+async function checkNetwork(server, sandbox) {
+  let accepts = 0;
+  const control = createServer(socket => {
+    accepts++;
+    socket.destroy();
+  });
+  try {
+    control.listen(0, '127.0.0.1');
+    await once(control, 'listening');
+    const ports = [server.address().port, control.address().port];
+    const { stdout } = await sandbox(['-e', `
+      // Bun's node:net can report ECONNREFUSED instead of the Darwin connect errno.
+      import { dlopen, ptr, read } from 'bun:ffi';
+      const { socket, connect, close, __error } = dlopen('/usr/lib/libSystem.B.dylib', {
+        socket: { args: ['i32', 'i32', 'i32'], returns: 'i32' },
+        connect: { args: ['i32', 'ptr', 'u32'], returns: 'i32' },
+        close: { args: ['i32'], returns: 'i32' },
+        __error: { args: [], returns: 'ptr' },
+      }).symbols;
+      const errno = __error();
+      const results = [];
+      for (const port of ${JSON.stringify(ports)}) {
+        // Darwin sockaddr_in: length, AF_INET, network-order port, IPv4, padding.
+        const address = new Uint8Array(16);
+        address.set([16, 2, port >> 8, port & 255, 127, 0, 0, 1]);
+        const fd = socket(2, 1, 0);
+        if (fd < 0) throw new Error('socket failed');
+        try {
+          const rc = connect(fd, ptr(address), address.length);
+          const code = read.i32(errno);
+          results.push(rc === 0 ? 'connected' : ({1: 'EPERM', 13: 'EACCES'}[code] ?? code));
+        } finally {
+          close(fd);
+        }
+      }
+      console.log(JSON.stringify(results));
+    `], 5000);
+    verifyNetwork(JSON.parse(stdout), accepts);
+  } finally {
+    await new Promise(resolve => control.close(resolve));
+  }
+}
+
 export async function runEmbedded(prepare, { primaryTokens } = {}) {
   const base = realpathSync(tmpdir());
   checkParents(base);
@@ -106,9 +161,11 @@ export async function runEmbedded(prepare, { primaryTokens } = {}) {
     const exec = promisify(execFile);
     await exec('npm', ['install', '--prefix', dir, '--ignore-scripts', '--no-audit', '--no-fund', '@opencode/sdk@2.6.6'],
       { cwd: dir, env, timeout: 300000 });
-    const policy = '(version 1)(allow default)(deny network-outbound)(allow network-outbound (remote tcp "localhost:*"))';
-    const run = expectExit => probeResult(exec('/usr/bin/sandbox-exec', ['-p', policy, 'bun', '--no-install', 'probe.mjs'],
-      { cwd, env, timeout: 45000, killSignal: 'SIGKILL' }), expectExit);
+    const policy = embeddedPolicy(server.address().port);
+    const sandbox = (args, timeout) => exec('/usr/bin/sandbox-exec', ['-p', policy, 'bun', '--no-install', ...args],
+      { cwd, env, timeout, killSignal: 'SIGKILL' });
+    await checkNetwork(server, sandbox);
+    const run = expectExit => probeResult(sandbox(['probe.mjs'], 45000), expectExit);
     const result = await run(interrupt);
     await check(result, requests);
     if (reopen) {

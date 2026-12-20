@@ -244,13 +244,16 @@ whatever the config says, and `background` only when the config says `"backgroun
    lists the session as done, or when the record lapses; a person can resume the brief by hand at any time.
    The gate checks this at its hold, just before the host would start a session, so a start that cannot run for
    another reason, such as no host command on PATH, still names that reason, and arms no clear while the record lives.
-   Two runs of one session never start two sessions at once: the hold first takes the session's claim in the
+   To prevent duplicate starts, the hold first takes the session's claim in the
    continuation store, `claim-<session>.json`, a file made only when none is there, and a run that finds another's
-   claim starts nothing. A run's claim lapses after 10 minutes. Once the hold files its pending mark, it keeps the
+   live claim starts nothing. A run's claim lapses after 10 minutes. Replacing an expired claim takes separate
+   removal and creation steps, so simultaneous retries can both acquire it. The gate also checks the start record.
+   Once the hold files its pending mark, it keeps the
    claim for 24 hours before the host starts anything, so a gate killed mid-start still holds the session; the gate
    drops it again once it knows no session runs unheld. After a start whose outcome is unknown, or a started session
-   the gate could neither hold nor stop, the kept claim stays, so no later run starts a second session beside one that
-   may still run. A claim whose content no read can check counts as kept once it is more than 5 seconds old. A
+   the gate could neither hold nor stop, the kept claim blocks retries for up to 24 hours. After that the sweep can
+   remove it. Expiry alone cannot establish that the earlier session stopped.
+   A claim whose content no read can check counts as kept once it is more than 5 seconds old. A
    subagent, and a session the background route started, may not remove a claim.
    With its claim kept, the hold reads whether the session is being stopped as the last hop of its chain
    ([Ending the last hop](#ending-the-last-hop)): a note of that stop from the last 60 seconds refuses the start, which

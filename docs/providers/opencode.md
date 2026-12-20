@@ -1682,9 +1682,10 @@ one consistent host version throughout each run.
   a status update through `aidrian plan`, and a scripted stop when a required architect is unavailable.
   The provider supplies the decisions. The probe publishes nothing to a tracker.
 - For `design-import`, [export](#optional-agent-definitions) `aidrian-design-source-explorer` and
-  `aidrian-planning-agent` before starting. The import stops after one local commit for plan review.
+  `aidrian-planning-agent` before starting. If either is unavailable, the skill names the missing roles
+  and stops before creating a worktree or dispatching the explorer. Otherwise it stops after one local commit for plan review.
   `node scripts/opencode-design-import-proof.mjs` uses a disposable Git install of HEAD on macOS and a
-  scripted provider to check reference delivery, both dispatches and the committed fixture files.
+  scripted provider to check the missing-planner stop, reference delivery, both dispatches and the committed fixture files.
   It does not evaluate bundle classification, plan quality or autonomous tool selection.
 - On macOS with OpenCode 2.6.6, `node scripts/opencode-plan-review-proof.mjs` loaded `plan-review` in
   isolated standalone sessions. With [the exported planning agent](#optional-agent-definitions),

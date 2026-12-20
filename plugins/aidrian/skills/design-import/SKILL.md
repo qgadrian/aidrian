@@ -5,11 +5,7 @@ description: Turn a Claude Design export (folder or zip) into a committed design
 
 # design-import
 
-Ingest a Claude Design (`claude.ai/design`) handoff bundle into the project. The
-skill resolves the bundle, dispatches `design-source-explorer` to classify it
-and write a durable design import under `docs/design-imports/<slug>/`,
-dispatches `planning-agent` to produce a technical-design plan the
-implementation specialists can execute from, then commits the import.
+Import a Claude Design (`claude.ai/design`) bundle and commit its visual sources and implementation plan together.
 
 This is the project's design-to-code entry point. It never writes production code,
 never opens a PR, never closes anything, and never bypasses git hooks. It
@@ -57,6 +53,10 @@ In Claude Code the skill runs as `/aidrian:design-import`; on any host it takes:
 - **stop and ask** — surface a specific question that needs a user answer.
 
 ## Workflow
+
+Before creating a worktree, dispatching any agent or writing import files, check the active host's
+available agents for both `design-source-explorer` and `planning-agent` under their host names.
+If either is unavailable or unverified, name every missing role and **stop**.
 
 1. **Accept arguments, then the workspace.** Resolve `<bundle-path>` to an absolute path, `<slug>`, and `<variant>`.
    Confirm the bundle path exists on disk. If it does not → **stop and ask**.

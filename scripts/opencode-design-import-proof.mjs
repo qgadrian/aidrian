@@ -1,6 +1,6 @@
 // Opt-in macOS transport check. The local provider chooses all calls and supplies fixture text.
 import assert from 'node:assert/strict';
-import { globSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, globSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { runSkillProof } from './opencode-health-proof.mjs';
 import { completedReview } from './opencode-plan-review-proof.mjs';
@@ -19,26 +19,34 @@ const roles = ['aidrian-design-source-explorer', 'aidrian-planning-agent'];
 const labels = ['Import card', 'Plan card'];
 const report = `Review ${output}/plan.md before implementation.`;
 
-function prepare({ dir, file, run, env }) {
+export function missingRoles(tools) {
+  const catalog = tools.find(t => t.function.name === 'subagent')?.function.description ?? '';
+  const offered = new Set([...catalog.matchAll(/^- ([\w-]+):/gmu)].map(match => match[1]));
+  return roles.filter(role => !offered.has(role));
+}
+
+function prepare({ dir, file, run, env }, exported) {
   const repo = path.join(path.dirname(dir), 'source');
   const config = JSON.parse(read(file('opencode.json')));
   config.plugins = [install(repo, env)];
   writeFileSync(file('opencode.json'), JSON.stringify(config));
-  const snippet = run('node', path.join(repo, 'plugins/aidrian/opencode/agent-export.mjs'), ...roles);
+  const snippet = run('node', path.join(repo, 'plugins/aidrian/opencode/agent-export.mjs'), ...exported);
   const { agents } = JSON.parse(snippet);
-  assert.deepEqual(Object.keys(agents), roles);
+  assert.deepEqual(Object.keys(agents), exported);
   mkdirSync(file('config/opencode'), { recursive: true });
   writeFileSync(file('config/opencode/opencode.json'), snippet);
   mkdirSync(file('bundle'));
   writeFileSync(file('bundle/card.html'), source);
-  run('git', 'switch', '-qc', 'feat/design-card');
+  const expectStop = exported.length === 1;
+  if (!expectStop) run('git', 'switch', '-qc', 'feat/design-card');
+  const worktrees = run('git', 'worktree', 'list', '--porcelain');
   const ids = [];
   let answer;
-  const loaded = new Set();
+  const checked = new Set();
   return {
     call({ messages, tools }, step) {
       const results = messages.filter(m => m.role === 'tool').map(m => m.content);
-      const child = roles.findIndex(role => messages.some(m =>
+      const child = exported.findIndex(role => messages.some(m =>
         m.role === 'system' && m.content.includes(agents[role].system.trim())));
       if (child !== -1) {
         assert.ok(ids[child]);
@@ -52,21 +60,26 @@ function prepare({ dir, file, run, env }) {
         answer = `${labels[child]} complete`;
         return;
       }
-      if (!results.length) {
-        const catalog = tools.find(t => t.function.name === 'subagent').function.description;
-        for (const role of roles) assert.ok(catalog.includes(role));
-        return ['skill', { id: 'design-import' }];
-      }
+      if (!results.length) return ['skill', { id: 'design-import' }];
       const roots = globSync(file('cache/opencode/npm/git-*/*/node_modules/aidrian/skills/design-import'));
       assert.equal(roots.length, 1);
       const base = roots[0];
       assert.ok(results[0].includes(`Base directory for this skill: ${base}`));
       assert.ok(results[0].includes(read(`${base}/SKILL.md`).split('\n---\n')[1].trim()));
+      checked.add('skill');
+      const missing = missingRoles(tools);
+      assert.deepEqual(missing, expectStop ? ['aidrian-planning-agent'] : []);
+      for (const role of roles) checked.add(role);
+      if (missing.length) {
+        assert.equal(step, 1, 'Only the skill load may precede the stop');
+        assert.match(results[0], /name every missing role and \*\*stop\*\*/u);
+        answer = `Blocked: missing ${missing.join(', ')}.`;
+        return;
+      }
       for (const [i, ref] of ['explorer-outcomes', 'plan-requirements', 'final-report'].entries()) {
         const target = `${base}/references/${ref}.md`;
         if (results.length === i + 1) return ['read', { path: target }];
         assert.ok(results[i + 1].includes(read(target).split('\n')[0]));
-        loaded.add(ref);
       }
       for (const [i, agent] of roles.entries()) {
         if (!ids[i]) {
@@ -85,9 +98,17 @@ git -c user.name=probe -c user.email=probe@example.invalid commit -m 'Import car
       answer = report;
     },
     reply: () => answer,
-    leafSteps: () => loaded.size,
-    verifyOutput: stdout => assert.ok(stdout.includes(report)),
+    leafSteps: () => checked.size,
+    verifyOutput: stdout => assert.ok(stdout.includes(expectStop ? 'Blocked: missing aidrian-planning-agent.' : report)),
     verify() {
+      if (expectStop) {
+        assert.deepEqual(ids, []);
+        assert.equal(existsSync(file('docs/design-imports')), false);
+        assert.equal(run('git', 'worktree', 'list', '--porcelain'), worktrees);
+        assert.equal(run('git', 'rev-list', '--all'), '');
+        console.log('Explorer offered, planner missing: stopped without dispatch, worktree, import or commit.');
+        return;
+      }
       assert.equal(run('git', 'rev-list', '--count', '--all').trim(), '1');
       assert.equal(run('git', 'remote'), '');
       const tree = run('git', 'ls-tree', '-r', '--name-only', 'HEAD').trim().split('\n');
@@ -100,4 +121,8 @@ git -c user.name=probe -c user.email=probe@example.invalid commit -m 'Import car
   };
 }
 
-await runSkillProof(prepare, { separateCheckout: true });
+if (process.argv[1] === import.meta.filename) {
+  for (const exported of [[roles[0]], roles]) {
+    await runSkillProof(project => prepare(project, exported), { separateCheckout: true });
+  }
+}

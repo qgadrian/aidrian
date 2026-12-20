@@ -5,7 +5,42 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { terminal, verifyDelivery, verifyTransition, withHome } from '../scripts/opencode-attended-proof.mjs';
+import { prepareCopy, terminal, verifiedText, verifyDelivery, verifyTransition, withHome } from '../scripts/opencode-attended-proof.mjs';
+
+test('shared handoff check and verify preserve the entire printed brief and refuse a changed copy', async () => {
+  await withHome(tmpdir(), async dir => {
+    const fixture = prepareCopy(dir);
+    const text = verifiedText(fixture, 'Reply done.');
+    assert.equal(text, fixture.brief + 'Reply done.');
+    writeFileSync(fixture.copy, fixture.brief + 'changed');
+    assert.equal(verifiedText(fixture, 'Reply done.'), null);
+    rmSync(fixture.copy);
+    assert.throws(() => verifiedText(fixture, 'Reply done.'), /Verification failed/u);
+  });
+});
+
+test('checked delivery requires exact agreement with both history and the provider', () => {
+  const expected = 'Verified fixture\n\nReply done.';
+  const rows = [...trace(), { source: [], destination: [['user', expected], 'assistant', 'idle'] }, trace()[9], '/fixture'];
+  verifyDelivery(rows, [[expected]], '/fixture', expected);
+  const changed = expected.replace('\n\n', '\n');
+  assert.throws(() => verifyDelivery(rows, [[changed]], '/fixture', expected), assert.AssertionError);
+  rows[10].destination[0][1] = changed;
+  assert.throws(() => verifyDelivery(rows, [[expected]], '/fixture', expected), assert.AssertionError);
+});
+
+test('changed copy requires explicit refusal, empty histories and no provider traffic', () => {
+  const rows = [...trace(), 'changed copy refused', { source: [], destination: [] }, trace()[9], '/fixture'];
+  verifyDelivery(rows, [], '/fixture', null);
+  assert.throws(() => verifyDelivery(rows, [[]], '/fixture', null), assert.AssertionError);
+  for (const root of ['source', 'destination']) {
+    const copy = structuredClone(rows);
+    copy[11][root].push(['user', 'unexpected']);
+    assert.throws(() => verifyDelivery(copy, [], '/fixture', null), assert.AssertionError);
+  }
+  rows[10] = 'unrelated error';
+  assert.throws(() => verifyDelivery(rows, [], '/fixture', null), assert.AssertionError);
+});
 
 test('preserve the probe error and retain the home only when shutdown is uncertain', async t => {
   const base = mkdtempSync(join(tmpdir(), 'probe-cleanup-'));

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { promisify } from 'node:util';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -8,11 +8,47 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkParents } from './opencode-proof.mjs';
 import { scriptedModel } from './opencode-mcp-proof.mjs';
+import { syntheticBrief } from './opencode-brief-roundtrip-proof.mjs';
+import { checkedSha, keepBrief, openStore } from '../plugins/aidrian/lib/handoff-markers.mjs';
 
 const instruction = 'Resume the synthetic fixture. Reply done without using tools.';
 
-// Runs inside the disposable CLI. No permission replies or harness state.
-async function probe(ctx, record, directory, text) {
+const cli = fileURLToPath(new URL('../plugins/aidrian/lib/cli.mjs', import.meta.url));
+
+export function prepareCopy(dir) {
+  const project = join(dir, 'writer');
+  const state = join(dir, 'probe-state');
+  const name = '2026-12-19-roundtrip.md';
+  const file = join(state, 'handoffs', name);
+  mkdirSync(join(project, '.aidrian'), { recursive: true });
+  mkdirSync(join(state, 'handoffs'), { recursive: true, mode: 0o700 });
+  writeFileSync(join(project, '.aidrian/config.json'), JSON.stringify({ version: 1, state: { dir: state } }));
+  const brief = syntheticBrief('disposable-delivery');
+  writeFileSync(file, brief);
+  const env = { HOME: dir, TMPDIR: dir, PATH: '/usr/bin:/bin', GIT_CEILING_DIRECTORIES: dir,
+    GIT_CONFIG_NOSYSTEM: '1' };
+  execFileSync(process.execPath, [cli, 'handoff', 'check', file], { cwd: project, env, timeout: 5000 });
+  const store = openStore(state, { checkouts: [project] });
+  const sha = checkedSha(store, name);
+  assert.match(sha, /^[a-f0-9]{64}$/u);
+  const copy = keepBrief(store, Buffer.from(brief), sha);
+  assert.ok(copy);
+  return { copy, sha, cli, node: process.execPath, env, brief };
+}
+
+// Serialized into the disposable plugin. Never reopen the copy after verification.
+export function verifiedText({ copy, sha, cli, node, env }, instruction) {
+  const result = spawnSync(node, [cli, 'handoff', 'verify', copy, sha],
+    { cwd: env.HOME, env, timeout: 5000, encoding: 'utf8' });
+  if (result.status === 1 && !result.stdout && result.stderr.includes('changed since the gate kept it:')) return null;
+  if (result.status !== 0 || !result.stdout.startsWith(`verified: ${copy} `)) throw new Error('Verification failed');
+  const newline = result.stdout.indexOf('\n');
+  if (newline < 0 || newline + 1 === result.stdout.length) throw new Error('Missing verified brief');
+  return result.stdout.slice(newline + 1) + instruction;
+}
+
+// Runs inside the disposable CLI. No permission replies or continuation actions.
+async function probe(ctx, record, directory, instruction, fixture) {
   const location = ctx.location ?? ctx.data.location.default();
   if (location.directory !== directory) throw new Error('Unexpected fixture location');
   async function open(title) {
@@ -51,12 +87,18 @@ async function probe(ctx, record, directory, text) {
   }
   if (!destination || destination === source || ctx.ui.router.current().sessionID !== destination ||
       (await history(destination)).length) throw new Error('Expected selected empty destination');
-  await ctx.client.session.prompt({ sessionID: destination, text });
-  let messages;
-  for (let i = 0; i < 80; i++) {
+  const text = fixture ? verifiedText(fixture, instruction) : instruction;
+  let messages = [];
+  if (text === null) {
+    record('changed copy refused');
     messages = await history(destination);
-    if (messages.includes('idle')) break;
-    await new Promise(resolve => setTimeout(resolve, 100));
+  } else {
+    await ctx.client.session.prompt({ sessionID: destination, text });
+    for (let i = 0; i < 80; i++) {
+      messages = await history(destination);
+      if (messages.includes('idle')) break;
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
   }
   record({ source: await history(source), destination: messages });
   const roots = await snapshot();
@@ -122,12 +164,17 @@ export function verifyTransition(rows) {
   ]);
 }
 
-export function verifyDelivery(rows, requests, directory) {
+export function verifyDelivery(rows, requests, directory, expected = instruction) {
   verifyTransition(rows.slice(0, 10));
+  if (expected === null) {
+    assert.deepEqual(rows.slice(10), ['changed copy refused', { source: [], destination: [] }, rows[9], directory]);
+    assert.deepEqual(requests, []);
+    return;
+  }
   assert.deepEqual(rows.slice(10), [
-    { source: [], destination: [['user', instruction], 'assistant', 'idle'] }, rows[9], directory,
+    { source: [], destination: [['user', expected], 'assistant', 'idle'] }, rows[9], directory,
   ]);
-  assert.deepEqual(requests, [[instruction]]);
+  assert.deepEqual(requests, [[expected]]);
 }
 
 export async function withHome(base, trial) {
@@ -146,7 +193,18 @@ export async function withHome(base, trial) {
   }
 }
 
-async function launch(dir, port, requests) {
+async function launch(dir, port, requests, mode) {
+    let fixture = null;
+    let expected = instruction;
+    if (mode !== 'synthetic') {
+      const { brief, ...input } = prepareCopy(dir);
+      fixture = input;
+      expected = brief + instruction;
+      if (mode === 'changed') {
+        writeFileSync(input.copy, brief + 'Changed after check.\n');
+        expected = null;
+      }
+    }
     writeFileSync(join(dir, 'opencode.json'), JSON.stringify({ model: 'localprobe/probe',
       provider: { localprobe: { npm: '@ai-sdk/openai-compatible',
         options: { baseURL: `http://127.0.0.1:${port}/v1`, apiKey: 'dummy' },
@@ -156,10 +214,12 @@ async function launch(dir, port, requests) {
     const events = join(dir, 'events');
     writeFileSync(join(plugin, 'tui.ts'), `
       import { appendFileSync } from 'node:fs';
+      import { spawnSync } from 'node:child_process';
       const record = row => appendFileSync(${JSON.stringify(events)}, JSON.stringify(row) + '\\n');
+      ${verifiedText.toString()}
       ${probe.toString()}
       export default { id: 'trial', setup(ctx) {
-        setTimeout(() => probe(ctx, record, ${JSON.stringify(dir)}, ${JSON.stringify(instruction)})
+        setTimeout(() => probe(ctx, record, ${JSON.stringify(dir)}, ${JSON.stringify(instruction)}, ${JSON.stringify(fixture)})
           .catch(error => { record(String(error)); ctx.ui.toast.show({ message: 'TrialComplete' }); }), 1000);
       } };
     `);
@@ -171,10 +231,10 @@ async function launch(dir, port, requests) {
       (allow network-outbound (remote tcp "localhost:*"))`;
     await promisify(execFile)('/usr/bin/sandbox-exec', ['-p', policy, 'python3', '-c', terminal,
       '12', 'opencode', '--standalone'], { cwd: dir, env });
-    verifyDelivery(readFileSync(events, 'utf8').trim().split('\n').map(JSON.parse), requests, dir);
+    verifyDelivery(readFileSync(events, 'utf8').trim().split('\n').map(JSON.parse), requests, dir, expected);
 }
 
-async function run() {
+async function run(mode) {
   const base = realpathSync(tmpdir());
   checkParents(base);
   const requests = [];
@@ -197,12 +257,20 @@ async function run() {
   model.listen(0, '127.0.0.1');
   await once(model, 'listening');
   try {
-    await withHome(base, dir => launch(dir, model.address().port, requests));
+    await withHome(base, dir => launch(dir, model.address().port, requests, mode));
   } finally {
     model.close();
     model.closeAllConnections();
   }
-  console.log('Scripted TUI navigation and first prompt passed. Human consent remains unverified.');
+  console.log(`Scripted TUI trial passed: ${mode}. Human consent remains unverified.`);
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) await run();
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const args = process.argv.slice(2);
+  if (!args.length) await run('synthetic');
+  else {
+    assert.deepEqual(args, ['--checked']);
+    await run('checked');
+    await run('changed');
+  }
+}

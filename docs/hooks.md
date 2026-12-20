@@ -2374,7 +2374,7 @@ The stop the cap lets end with the task still running is an occurrence of an [au
 for the plugin, once per run of send-backs. The count is written before each send-back, and a stop whose count cannot be
 written is let end, so the check never loops.
 
-A host that delivers a background agent's report to the subagent that started it after that subagent ended its turn,
+A host that delivers a background task's result to the subagent that started it after that subagent ended its turn,
 and starts it again, declares it in its adapter (`capabilities.wakesOnChildReport`), and the check leaves such a task out:
 the agent is neither sent back for it nor an occurrence of the lesson. Claude Code does
 ([Background agents](providers/claude-code.md#background-agents)): there the send-backs only cost turns, and an agent
@@ -2392,8 +2392,8 @@ but still runs the dispatch in the background while its fork-subagent mode is on
 
 Claude Code's SubagentStop payload lists the session's in-flight tasks in `background_tasks`, without the agent that started each.
 A task is the subagent's own only when one of its own calls launched or resumed it.
-The experimental OpenCode child stop route checks the owner of a nested dispatch in the host's idle snapshot.
-When the same child appears twice, neither entry counts. Other task types remain unverified there.
+The experimental OpenCode child stop route checks the owner of a nested dispatch or shell in the host's idle snapshot.
+When the same task appears twice, neither entry counts. Other task types remain unverified there.
 On Claude Code the structured result the host
 stores beside that call's result in the transcript (`toolUseResult`) names it: a Bash call's `backgroundTaskId`, set when
 it started in the background or was moved there at its timeout; an async Agent launch's `agentId`; or a SendMessage call's

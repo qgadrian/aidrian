@@ -276,21 +276,23 @@ export default {
   nestedGlobs: ['**/.opencode', '**/.opencode/**', '**/opencode.json', '**/opencode.jsonc', '**/.agents', '**/.agents/**'],
   mainCheckoutPaths: { folders: [], settings: [] },
   capabilities: {
-    wakesOnChildReport: { taskTypes: ['subagent'] },
+    // Both results arrive in a new turn, including shell failures and timeouts.
+    wakesOnChildReport: { taskTypes: ['subagent', 'shell'] },
     taskOwnerCheck(input) {
-      const owned = new Set();
+      const owned = new Map();
       const seen = new Set();
       if (input.hook_event_name === 'SubagentStop' && sessionId(input.agent_id) && sessionId(input.session_id) &&
           input.session_id !== input.agent_id && Array.isArray(input.opencode?.background)) {
         for (const entry of input.opencode.background) {
-          if (entry?.kind !== 'subagent' || !sessionId(entry.childSessionID)) continue;
-          const id = entry.childSessionID;
+          if (entry?.kind !== 'subagent' && entry?.kind !== 'shell') continue;
+          const id = entry[BACKGROUND_IDS[entry.kind]];
+          if (entry.kind === 'subagent' ? !sessionId(id) : typeof id !== 'string' || !/^sh_[a-zA-Z0-9]+$/u.test(id)) continue;
           if (seen.has(id)) owned.delete(id);
-          else if (entry.sessionID === input.agent_id && id !== input.session_id) owned.add(id);
+          else if (entry.sessionID === input.agent_id && id !== input.session_id) owned.set(id, entry.kind);
           seen.add(id);
         }
       }
-      return task => task.type === 'subagent' && owned.has(task.id);
+      return task => owned.has(task.id) && owned.get(task.id) === task.type;
     },
     promptReply: true,
     contextSample: true,

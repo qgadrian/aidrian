@@ -382,6 +382,12 @@ the idle child as owner. The report wakes that child, so the hook leaves the chi
 `--bridge` verified that the hook recorded one running task and withheld the final report hash
 until the nested task finished. Both children then recorded their own completed reports.
 
+`node scripts/opencode-child-shell-proof.mjs` verified that a background shell's result woke
+the owning child on OpenCode 2.6.6 on macOS after success, exit 7 and timeout. The host called
+all three notifications `completed`; the result body distinguished the outcomes. The injected
+route counts the shell while running and waits for the result without sending a reminder.
+Explicit cancellation remains unverified.
+
 `node scripts/opencode-child-brief-proof.mjs` and its `--nested` mode verified original
 dispatch prompts in the immediate parent's structured tool results through correction and resume
 on 2.6.6. The original dispatch had no input session ID. Its result named the exact child.

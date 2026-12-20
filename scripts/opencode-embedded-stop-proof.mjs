@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { DEFAULTS } from '../plugins/aidrian/lib/config-defaults.mjs';
+import { RESUME_TOKENS, handoffStatus, sessionUsage, stopReminder } from '../plugins/aidrian/lib/session-length.mjs';
 import { sampleReminder } from '../plugins/aidrian/lib/session-length.mjs';
 import { isProofEntry, runEmbedded } from './opencode-embedded-history-proof.mjs';
 
@@ -31,8 +33,51 @@ export function verify({ id, idle, reads, exits, outcome }, requests, mode = 'au
   assert.equal(second[1].split(reason(mode)).length, 2);
 }
 
+const prompts = ['Run the probe', 'Continue the probe'];
+const costTokens = requests => requests.some(r => r.kind === 'primary') ? 90000 : 1000;
+
+export function verifyCost({ id, idle, reads, exits, outcome, samples }, requests, control) {
+  const handoff = DEFAULTS.session.handoff;
+  assert.equal(handoff.mode, 'ask');
+  assert.equal(handoff.maxTokens, 0);
+  assert.equal(handoff.costRatio, 2);
+  assert.equal(handoff.resumeTokens, null);
+  assert.equal(RESUME_TOKENS, 44000);
+  assert.deepEqual(samples, [[988, 12, 0], [89988, 12, 0]]);
+  const history = samples.map(([input_tokens, cache_read_input_tokens], i) => JSON.stringify({
+    type: 'assistant', message: { id: `msg_${i}`, model: 'localprobe/probe', usage: { input_tokens, cache_read_input_tokens } },
+  })).join('\n');
+  const status = handoffStatus(sessionUsage(history), handoff, null);
+  assert.equal(status.ratio, 2);
+  assert.equal(status.ceiling, null);
+  assert.equal(status.byCost, true);
+  assert.equal(status.byTokens, false);
+  const { reason, marker } = stopReminder(history, handoff, null);
+  assert.equal(marker.lastRatio, 2);
+  assert.equal(marker.tokens, 0);
+  assert.match(id, /^ses_[a-zA-Z0-9]+$/u);
+  assert.equal(outcome, 'succeeded');
+  assert.deepEqual(exits, control ? [0, 0] : [0, 2, 0]);
+  assert.deepEqual(idle, exits.map(() => id));
+  assert.deepEqual(reads, control ? [] : [id, id]);
+  const turns = requests.filter(r => r.kind !== 'title');
+  assert.deepEqual(turns.map(r => r.kind), exits.map(() => 'primary'));
+  for (const [i, turn] of turns.entries()) {
+    const text = m => Array.isArray(m.content) ? m.content.map(p => p.text).join('') : m.content ?? '';
+    const users = turn.messages.filter(m => m.role === 'user').map(text);
+    assert.equal(users.length, i + 1);
+    prompts.slice(0, i + 1).forEach((prompt, j) => assert.ok(users[j].includes(prompt)));
+    const all = turn.messages.map(text).join('\n');
+    assert.equal(all.split('This session is long:').length - 1, Number(i === 2));
+    if (i === 2) assert.ok(users[2].includes(reason));
+  }
+}
+
 function prepare(dir, cwd, mode) {
-  const handoff = { mode, maxTokens: 10000 };
+  const control = mode === 'control';
+  const cost = control || mode === 'cost';
+  const handoff = cost ? undefined : { mode, maxTokens: 10000 };
+  const expected = { auto: 2, ask: 2, off: 1, cost: 3, control: 2 }[mode];
   execFileSync('git', ['init', '-q', '-b', 'main'], { cwd, env: { HOME: dir, PATH: '/usr/bin:/bin', GIT_CONFIG_NOSYSTEM: '1' } });
   mkdirSync(join(cwd, '.aidrian'));
   writeFileSync(join(cwd, '.aidrian/config.json'), JSON.stringify({ version: 1, session: { handoff }, state: { dir: join(dir, 'state') } }));
@@ -41,45 +86,48 @@ function prepare(dir, cwd, mode) {
   const program = `
     import { OpenCode } from '@opencode/sdk';
     import { readFileSync } from 'node:fs';
-    import { createEmbeddedPlugin } from 'aidrian/embedded';
+    ${control ? "import plugin from 'aidrian';" : "import { createEmbeddedPlugin } from 'aidrian/embedded';"}
     process.env.AIDRIAN_NODE = ${JSON.stringify(process.execPath)};
     process.env.AIDRIAN_OPENCODE_TRACE = ${JSON.stringify(join(dir, 'stop.trace'))};
     const reads = [], idle = [];
-    const done = Promise.withResolvers();
-    const plugin = createEmbeddedPlugin((query, options) => {
+    ${control ? '' : `const plugin = createEmbeddedPlugin((query, options) => {
       if (!query.cursor) reads.push(query.sessionID);
       return host.message.list(query, options);
-    });
+    });`}
     const observer = { id: 'embedded-stop', async setup(ctx) {
       await ctx.session.hook('http.request', event => event.request.headers.set('x-proof-kind', event.kind));
       await ctx.session.hook('experimental.idle', ({ sessionID }) => {
         idle.push(sessionID);
-        if (idle.length === ${mode === 'off' ? 1 : 2}) done.resolve();
       });
     }};
     const host = await OpenCode.create({ plugins: [plugin, observer] });
     try {
       const { id } = await host.sessions.create({ location: { directory: process.cwd() } });
-      await host.sessions.prompt({ sessionID: id, text: 'Run the probe' });
-      const timer = setTimeout(() => done.reject(Error('Missing reminder turn: ' + JSON.stringify({ idle, reads }))), 20000);
-      await done.promise.finally(() => clearTimeout(timer));
-      let outcome;
-      for (let attempt = 0; attempt < 100; attempt++) {
-        const { data } = await host.message.list({ sessionID: id, order: 'asc', limit: 20 });
-        const last = data.at(-1);
-        if (last?.type === 'idle' && data.filter(m => m.type === 'assistant').length === ${mode === 'off' ? 1 : 2}) {
-          outcome = last.outcome;
-          break;
+      async function prompt(text, count) {
+        await host.sessions.prompt({ sessionID: id, text });
+        for (let attempt = 0; attempt < 200; attempt++) {
+          const { data } = await host.message.list({ sessionID: id, order: 'asc', limit: 20 });
+          const last = data.at(-1);
+          const replies = data.filter(m => m.type === 'assistant');
+          if (idle.length === count && last?.type === 'idle' && replies.length === count) {
+            if (last.outcome !== 'succeeded') throw Error('Unsuccessful idle: ' + last.outcome);
+            return { outcome: last.outcome, replies };
+          }
+          await new Promise(resolve => setTimeout(resolve, 100));
         }
-        await new Promise(resolve => setTimeout(resolve, 100));
+        throw Error('Missing persisted idle: ' + JSON.stringify({ idle, reads }));
       }
-      if (!outcome) throw Error('Missing persisted final idle');
+      const prompts = ${JSON.stringify(prompts)};
+      if (${cost}) await prompt(prompts[0], 1);
+      const { outcome, replies } = await prompt(prompts[${Number(cost)}], ${expected});
+      const samples = replies.slice(0, 2).map(({ tokens: t }) => [t.input, t.cache.read, t.cache.write]);
       const exits = readFileSync(process.env.AIDRIAN_OPENCODE_TRACE, 'utf8').trim().split('\\n')
         .map(line => JSON.parse(line)).filter(row => row.step === 'run' && row.script === 'hook-stop.mjs')
         .map(row => row.status);
-      console.log(JSON.stringify({ id, idle, reads, exits, outcome }));
+      console.log(JSON.stringify({ id, idle, reads, exits, outcome, samples }));
     } finally { await host.close(); }
   `;
+  if (cost) return { program, check: (result, requests) => verifyCost(result, requests, control) };
   return { program, check: (result, requests) => verify(result, requests, mode) };
 }
 
@@ -87,5 +135,9 @@ if (isProofEntry(import.meta)) {
   for (const mode of ['auto', 'ask', 'off']) {
     await runEmbedded((dir, cwd) => prepare(dir, cwd, mode), { primaryTokens: () => 10000 });
     console.log('Verified embedded Stop handoff mode: ' + mode);
+  }
+  for (const mode of ['cost', 'control']) {
+    await runEmbedded((dir, cwd) => prepare(dir, cwd, mode), { primaryTokens: costTokens });
+    console.log('Verified embedded Stop cost trial: ' + mode);
   }
 }

@@ -1566,6 +1566,17 @@ SDK recorded a successful final idle after the expected assistant replies. The m
 are scripted. This verifies reminder delivery only. The installed server plugin still
 lacks that reader.
 
+The same script compares two fresh projects at the shared defaults (`ask`, `costRatio: 2`,
+`maxTokens: 0`). In each, two distinct prompts on one root produced 1,000 then 90,000
+input tokens with `localprobe/probe`, including 12 cache reads apiece, without compaction.
+With no resume samples, the ratio was 90,000 / (1,000 + 44,000) = 2. No token ceiling applied.
+With `aidrian/embedded`, two bridge history reads produced Stop exits 0, 2, 0. Only the
+third primary request carried the shared cost question, once. The default `aidrian` entry
+had no reader, two primary requests, exits 0, 0 and no reminder. Both ended at a successful
+stored idle. This SDK 2.6.6 comparison checks delivery, not model prices or a model's response
+to the question. The run used npm's `--before=2026-12-20T23:00:00Z` for dependency resolution
+after a newly published dependency returned HTTP 404.
+
 On macOS, `node scripts/opencode-embedded-continuation-proof.mjs` uses the same disposable
 SDK 2.6.6 setup. After the source root's idle callback and stored idle message, the application
 runs `aidrian handoff verify` on a changed synthetic copy. The trial confirmed refusal with

@@ -1,8 +1,38 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { sampleReminder } from '../plugins/aidrian/lib/session-length.mjs';
-import { verify } from '../scripts/opencode-embedded-stop-proof.mjs';
+import { handoffCost, handoffReason, sampleReminder } from '../plugins/aidrian/lib/session-length.mjs';
+import { verify, verifyCost } from '../scripts/opencode-embedded-stop-proof.mjs';
+
+test('only the history reader delivers an ask at twice the fresh cost without a ceiling', () => {
+  const id = 'ses_root';
+  const result = { id, idle: [id, id, id], reads: [id, id], exits: [0, 2, 0], outcome: 'succeeded',
+    samples: [[988, 12, 0], [89988, 12, 0]] };
+  const control = { ...result, idle: [id, id], reads: [], exits: [0, 0] };
+  const cost = handoffCost({ calls: 2, first: 1000, last: 90000, model: 'localprobe/probe' });
+  assert.equal(cost.ratio, 2);
+  const reason = handoffReason('ask', { cost,
+    next: ["each call costs 4 times what a fresh session's would"] });
+  const turn = (...texts) => ({ kind: 'primary', messages: texts.map(content => ({ role: 'user', content })) });
+  const prompts = ['Run the probe', 'Continue the probe'];
+  const pair = [turn(prompts[0]), turn(...prompts)];
+  const requests = [...pair, turn(...prompts, [{ text: reason }])];
+  verifyCost(result, requests, false);
+  verifyCost(control, pair, true);
+  for (const change of [{ exits: [2, 0, 0] }, { reads: [id] }, { idle: [id, id] },
+    { outcome: 'failed' }, { samples: [[1000, 12, 0], [90000, 12, 0]] }]) {
+    assert.throws(() => verifyCost({ ...result, ...change }, requests, false));
+  }
+  for (const extra of [reason + reason, reason.replace('2.0 times', '3.0 times'), 'done']) {
+    assert.throws(() => verifyCost(result, [...pair, turn(...prompts, extra)], false));
+  }
+  const leaked = { ...pair[1], messages: [...pair[1].messages, { role: 'system', content: reason }] };
+  assert.throws(() => verifyCost(control, [pair[0], leaked], true));
+  assert.throws(() => verifyCost(control, requests, true));
+  assert.throws(() => verifyCost({ ...control, reads: [id] }, pair, true));
+  assert.throws(() => verifyCost(result, [...requests, { kind: 'compaction' }], false));
+  assert.throws(() => verifyCost(result, [pair[0], turn(prompts[0], prompts[0]), requests[2]], false));
+});
 
 test('only the second model request receives one reminder for the original root', () => {
   const id = 'ses_root';

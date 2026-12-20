@@ -26,7 +26,8 @@ test('a process interrupted after retaining its launch claim blocks retries beyo
       { encoding: 'utf8', timeout: 15000 });
     assert.equal(result.status, 17, result.stderr);
     const store = openStore(state, {});
-    const written = Math.floor(statSync(join(store.dir, `claim-${session}.json`)).mtimeMs);
+    const file = join(store.dir, `claim-${session}.json`);
+    const written = Math.floor(statSync(file).mtimeMs);
     const retry = elapsed => claimStart(store, session, { now: written + elapsed });
     assert.deepEqual(retry(CLAIM_AGE), { busy: 'running' });
     if (phase === 'initial') {
@@ -38,6 +39,7 @@ test('a process interrupted after retaining its launch claim blocks retries beyo
     sweep(store, written + day);
     assert.deepEqual(retry(day), { busy: 'kept' });
     sweep(store, written + day + 1);
+    assert.throws(() => statSync(file), { code: 'ENOENT' });
     assert.deepEqual(retry(day + 1), { claimed: true });
   }
 });

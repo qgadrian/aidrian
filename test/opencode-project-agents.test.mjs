@@ -47,6 +47,21 @@ test('only team settings reach complete selected roles without native or persona
   assert.deepEqual(JSON.parse(result.stdout), expected);
 });
 
+test('explicit profile preserves restrictions, exports variants and keeps the ordinary export unchanged', () => {
+  const root = project(config({ explorer: { model: 'local/probe', effort: 'low' } }));
+  const result = run(root, '--profile', explorer);
+  assert.equal(result.status, 0, result.stderr);
+  const { agents } = JSON.parse(result.stdout);
+  assert.equal(agents[explorer].model, 'local/probe#low');
+  const inherited = project(config({ explorer: { effort: 'low' } }));
+  assert.equal(projectAgentSnippet(inherited, [explorer], true).agents[explorer].model, undefined);
+  const role = agentSnippet(['aidrian-orchestrator']).agents['aidrian-orchestrator'];
+  assert.deepEqual(agents['aidrian-coordinator'], { ...role, mode: 'primary' });
+  assert.equal(agents['aidrian-orchestrator'], undefined);
+  refused(root, explorer);
+  refused(project(config({ explorer: { model: 'p/m', effort: 'bad#variant' } })), '--profile', explorer);
+});
+
 test('unconfigured roles retain native inheritance', () => {
   const result = run(project({ version: 1 }), explorer);
   assert.equal(result.status, 0, result.stderr);

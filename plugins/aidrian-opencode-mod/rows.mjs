@@ -40,28 +40,28 @@ function changeRows(pr, detail) {
   return rows;
 }
 
-export function rows(snapshot, detail = false) {
+export function rows(snapshot, detail = false, settings = {}) {
   const { links, tickets, prs, lessons, decisions, audits, worktrees, errors } = snapshot;
   const result = [];
   if (errors?.length) result.push([span(`Unavailable or partial: ${errors.join(', ')}`, 'warning')]);
-  if (links) result.push([span('Worktree: '), span(links.branch, 'warning', true)]);
-  if (tickets?.length) result.push([span('Tickets: '), span(tickets.map(t => t.key).join(', '), 'ticket')]);
-  const changes = prs?.filter(pr => detail || !['merged', 'closed'].includes(pr.state)) ?? [];
+  if (settings.worktrees !== false && links) result.push([span('Worktree: '), span(links.branch, 'warning', true)]);
+  if (settings.tickets !== false && tickets?.length) result.push([span('Tickets: '), span(tickets.map(t => t.key).join(', '), 'ticket')]);
+  const changes = prs?.filter(pr => settings.prs !== false && (detail || !['merged', 'closed'].includes(pr.state))) ?? [];
   // Keep failed checks visible even when the session has touched many changes.
   if (!detail) changes.sort((a, b) => Number(b.checks?.failed > 0) - Number(a.checks?.failed > 0));
-  const visible = detail ? changes : changes.slice(0, 3);
+  const visible = detail ? changes : changes.slice(0, settings.maximum ?? 3);
   for (const pr of visible) result.push(...changeRows(pr, detail));
   if (visible.length < changes.length) result.push([span(`+${changes.length - visible.length} more · /cockpit`, 'muted')]);
-  if (lessons?.open) {
+  if (settings.lessons !== false && lessons?.open) {
     const { P1, P2, P3 } = lessons.byTier;
     const priority = P1 ? 'warning' : 'muted';
     result.push([span(`Lessons ${lessons.open}`), span(' · ', 'muted'), span(`P1 ${P1}`, priority), span(` P2 ${P2} P3 ${P3}`, 'muted')]);
   }
-  if (worktrees?.mergedNotCleaned || worktrees?.stale) {
+  if (settings.worktrees !== false && (worktrees?.mergedNotCleaned || worktrees?.stale)) {
     const age = worktrees.stale ? ' (stale)' : '';
     result.push([span(`Merged worktrees: ${worktrees.mergedNotCleaned ?? '?'}`), span(age, 'muted')]);
   }
-  if (decisions?.provisional) result.push([span(`Provisional decisions: ${decisions.provisional}`)]);
-  if (audits?.untriaged) result.push([span(`Untriaged findings: ${audits.untriaged}`)]);
+  if (settings.decisions !== false && decisions?.provisional) result.push([span(`Provisional decisions: ${decisions.provisional}`)]);
+  if (settings.audits !== false && audits?.untriaged) result.push([span(`Untriaged findings: ${audits.untriaged}`)]);
   return result;
 }

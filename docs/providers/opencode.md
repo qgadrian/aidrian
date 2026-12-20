@@ -43,6 +43,47 @@ Without a configured model the role inherits the parent model. Selected defaults
 with the intended provider. `node scripts/opencode-agent-opt-in-proof.mjs --project` verified the
 exported default and explicit dispatch and resume overrides on a loopback provider on 2.6.6.
 
+## Coordinated sessions and personal settings
+
+With the optional cockpit installed, press **Ctrl+P → Aidrian: Settings → Cockpit**
+or **Aidrian: Configure cockpit**. Toggle individual sections, family usage and unused
+provider labels, or enter a refresh interval (10–3600 seconds), sidebar PR count
+(1–10) and ticket prefixes such as `ENG|OPS`. Save applies terminal preferences
+immediately and across restarts. Cancel discards edits. Restore inherited settings
+then Save returns to CLI options and defaults (60 seconds, three PRs).
+Family usage sums loaded messages across the root and children up to each revert,
+including DeepSeek tokens and reported costs. Totals can be partial during sync.
+Provider limits appear once per provider. Context always describes the current session.
+
+For local orchestration on OpenCode 2.6.6, run from the harness checkout:
+
+```sh
+node plugins/aidrian/scripts/opencode-project-agents.mjs /path/to/project --profile aidrian-explorer aidrian-harness-mechanic
+```
+
+Choose specialists appropriate to the project. Review the printed JSON and add only
+missing entries under `agents`, checking global and project settings for disables
+and overrides first. The profile uses `models.opencode.agents.orchestrator` for
+the separate primary `aidrian-coordinator`. Profile exports accept a separate
+`effort` alongside `model`, for example `{"model":"provider/model","effort":"low"}`.
+Keep the existing server plugin package and set `orchestration: true` in its
+`options` alongside any session guards. Restart from the trusted project directory.
+
+In **Aidrian: Settings → Models & agents**, inspect registered roles, choose
+models and variants, or restore inheritance. Diagnostics shows the review engine
+and conflicting roles. Personal terminal choices are keyed by launch directory.
+They override personal project choices, then installed native models, then
+team defaults for roles without a model. Re-export to update installed defaults.
+Roles with changed instructions or missing restrictions are excluded from the
+picker; native agents remain available according to OpenCode permissions.
+
+**Start coordinated session** checks advertised models and variants, then asks
+for confirmation before opening a fresh root with the chosen primary model or
+the current model. No prompt is sent. The session stores child choices for fresh
+direct dispatches. Explicit models and resumed children keep native behavior.
+Build and Plan remain available. Existing review requirements still apply.
+To uninstall, remove only the added roles and orchestration option and restart.
+
 ## Install
 
 The plugin installs as a package from this repository, by a Git specifier whose `::path:` selector names the plugin

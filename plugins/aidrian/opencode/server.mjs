@@ -3,6 +3,8 @@
 // be selected through plugin options. Host arguments never reach the bridge's test seams.
 
 import { setup } from './bridge.mjs';
+import { applyChoices, inspectRoles, profileRpc } from './orchestration.mjs';
+import { readCatalog } from './agents.mjs';
 import { SESSION_GUARDS } from './routes.mjs';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -30,6 +32,17 @@ const skills = {
 
 async function install(context) {
   await setup(context, context?.options?.sessionGuards === true ? { guards: SESSION_GUARDS } : undefined);
+  if (context.options?.orchestration === true) {
+    const catalog = readCatalog();
+    await context.tool.hook('execute.before', event => applyChoices(context, event));
+    await context.rpc.register(profileRpc, {
+      inspect: async () => {
+        const directory = context.location.directory;
+        const { data } = await context.agent.list({});
+        return { directory, ...inspectRoles(data, catalog) };
+      },
+    });
+  }
   if (typeof context?.skill?.transform !== 'function') return;
   try {
     await context.skill.transform((editor) => {

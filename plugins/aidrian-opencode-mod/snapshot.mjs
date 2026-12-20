@@ -11,11 +11,11 @@ export function localTarget(binary, directory, session) {
   return { binary, directory, session };
 }
 
-export async function readSnapshot({ binary, directory, session }, signal, ticketPrefixes = '') {
+export async function readSnapshot({ binary, directory, session }, signal, ticketPrefixes = '', settings = {}) {
   const args = ['session', 'snapshot', '--session', session, '--json', '--deadline-ms', '4000'];
   if (typeof ticketPrefixes === 'string' && ticketPrefixes) args.push(`--ticket-prefixes=${ticketPrefixes}`);
   const { stdout } = await run(binary, args, { cwd: directory, timeout: 10000, signal });
   const snapshot = JSON.parse(stdout);
   if (snapshot.session?.id !== session) throw new Error('Unexpected snapshot session');
-  return { summary: rows(snapshot), details: rows(snapshot, true) };
+  return { summary: rows(snapshot, false, settings), details: rows(snapshot, true, settings) };
 }

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { globSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { checkedSha, openStore, readArmed } from '../plugins/aidrian/lib/handoff-markers.mjs';
 import { handoffCall } from './opencode-install-proof.mjs';
+import { install } from './opencode-proof-install.mjs';
 import { checkParents, stream } from './opencode-proof.mjs';
 
 const plugin = fileURLToPath(new URL('../plugins/aidrian/', import.meta.url));
@@ -55,8 +56,17 @@ None.
 `;
 }
 
+export function installedSkill(roots, previous, skill, reply) {
+  assert.equal(roots.length, 1);
+  const [root] = roots;
+  assert.equal(realpathSync(root), root);
+  if (previous !== undefined) assert.equal(root, previous);
+  assert.ok(reply.includes(`Base directory for this skill: ${path.join(root, 'skills', skill)}\n`));
+  return root;
+}
+
 // No command or path comes from tool output. Readers receive only the slug or a digest.
-export function nextCall(reader, results, brief, digest) {
+export function nextCall(reader, results, brief, digest, root = plugin) {
   const shell = command => ['shell', { command }];
   if (reader) {
     if (!results.length) return ['skill', { id: 'session-continue' }];
@@ -71,7 +81,7 @@ export function nextCall(reader, results, brief, digest) {
     if (results.length === 1) return shell(`${state} && ${identify} && for file in *roundtrip*.md; do :; done && cat "./$file"`);
     return null;
   }
-  if (results.length < 3) return handoffCall(plugin, results);
+  if (results.length < 3) return handoffCall(root, results);
   assert.match(results[0], /# session-handoff[\s\S]*aidrian handoff check/u);
   assert.match(results[1], /# Brief template/u);
   assert.match(results[2], /# Reread the brief/u);
@@ -105,6 +115,7 @@ async function run() {
   let digest;
   let results;
   let failure;
+  let installed;
   const server = createServer(async (req, res) => {
     try {
       let text = '';
@@ -113,7 +124,12 @@ async function run() {
       if (!tools?.length) return stream(res, { role: 'assistant', content: 'done' });
       const replies = messages.filter(m => m.role === 'tool').map(m => m.content);
       if (reader && replies.length < 2) assert.ok(!text.includes(marker));
-      const call = nextCall(reader, replies, brief, digest);
+      if (replies.length === 1) {
+        const roots = globSync(path.join(home, 'cache/opencode/npm/git-source-*/*/node_modules/aidrian'));
+        const skill = reader ? 'session-continue' : 'session-handoff';
+        installed = installedSkill(roots, installed, skill, replies[0]);
+      }
+      const call = nextCall(reader, replies, brief, digest, installed);
       if (!call) results = replies;
       else {
         const [tool, input] = call;
@@ -134,12 +150,14 @@ async function run() {
     mkdirSync(folder, { recursive: true, mode: 0o700 });
     writeFileSync(path.join(cwd, '.aidrian/config.json'), JSON.stringify({ version: 1, state: { dir: storeDir } }));
     const env = { PATH: `${bin}:/usr/bin:/bin`, HOME: home, TMPDIR: home, SHELL: '/bin/sh', GIT_CONFIG_NOSYSTEM: '1',
+      GIT_CONFIG_GLOBAL: '/dev/null', GIT_ALLOW_PROTOCOL: 'file',
       GIT_CEILING_DIRECTORIES: home, XDG_STATE_HOME: path.join(home, 'state'), XDG_DATA_HOME: path.join(home, 'data'),
       XDG_CACHE_HOME: path.join(home, 'cache'), XDG_CONFIG_HOME: path.join(home, 'config'),
       OPENCODE_DISABLE_MODELS_FETCH: '1', OPENCODE_DISABLE_AUTOUPDATE: '1', OPENCODE_DISABLE_DEFAULT_PLUGINS: '1' };
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
-    writeFileSync(path.join(cwd, 'opencode.json'), JSON.stringify({ plugins: [plugin], provider: { localprobe: {
+    const source = install(path.join(home, 'source'), env);
+    writeFileSync(path.join(cwd, 'opencode.json'), JSON.stringify({ plugins: [source], provider: { localprobe: {
       npm: '@ai-sdk/openai-compatible', options: { baseURL: `http://127.0.0.1:${server.address().port}/v1`, apiKey: 'dummy' },
       models: { probe: { name: 'probe', tool_call: true } },
     } } }));
@@ -184,6 +202,6 @@ async function run() {
 }
 
 if (process.argv[1] === import.meta.filename) run().catch(error => {
-  console.error('Manual handoff proof failed.', error.stack?.match(/opencode-brief-roundtrip-proof\.mjs:\d+/u)?.[0]);
+  console.error('Manual handoff proof failed.', error.name, error.code, error.stack?.match(/opencode-[\w-]+\.mjs:\d+/u)?.[0]);
   process.exitCode = 1;
 });

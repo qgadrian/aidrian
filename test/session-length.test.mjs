@@ -62,6 +62,16 @@ test('the two sessions the old limit reminded are under the default ratio, and r
   }
 });
 
+test('handoff uses the last model’s cache-read rate across providers', () => {
+  const cost = (model) => handoffCost(sessionUsage([
+    call('a', REVIEW_LOOP.first, { model: 'local/probe', fiveMinute: true }),
+    call('b', REVIEW_LOOP.last, { model, fiveMinute: true }),
+  ].join('\n')));
+  const qualified = cost('anthropic/claude-fable-5-1');
+  assert.deepEqual(qualified, cost('claude-fable-5-1'));
+  assert.ok(qualified.breakEven > cost('local/probe').breakEven);
+});
+
 test('the break-even uses the model cache-read multiple, 0.1 for an unknown model, and the 5-minute write multiple', () => {
   assert.equal(priceFor('claude-fable-5-1').cacheRead, 0.025);
   const fable = usageOf(REVIEW_LOOP, { model: 'claude-fable-5-1' });

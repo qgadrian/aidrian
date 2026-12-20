@@ -1,18 +1,33 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { reportHash } from '../plugins/aidrian/lib/dispatch-rows.mjs';
 import { checkParents, stream } from './opencode-proof.mjs';
 
-function configure(dir, url) {
+const script = 'hook-subagent-stop.mjs';
+
+function configure(dir, url, bridge) {
   const write = (name, data) => writeFileSync(path.join(dir, name), JSON.stringify(data));
+  if (bridge) {
+    mkdirSync(path.join(dir, '.aidrian'));
+    write('.aidrian/config.json', { version: 1, state: { dir: path.join(dir, 'records') }, telemetry: { enabled: true } });
+  }
+  const plugin = name => JSON.stringify(path.resolve(import.meta.dirname, '../plugins/aidrian/opencode', name));
+  const imports = bridge ? `
+    import { setup } from ${plugin('bridge.mjs')};
+    import { GUARDS } from ${plugin('routes.mjs')};` : '';
+  const setup = bridge ? `await setup(ctx, { guards: [...GUARDS,
+        { event: 'SubagentStop', script: '${script}', fixture: 'subagent-stop' }] });` : '';
   write('package.json', { name: 'background-proof', type: 'module', exports: { '.': './observer.mjs' } });
   writeFileSync(path.join(dir, 'observer.mjs'), `
+    ${imports}
     export default { id: 'background-proof', async setup(ctx) {
+      ${setup}
       await ctx.session.hook('http.request', event => {
         event.request.headers.set('x-session', event.sessionID);
         event.request.headers.set('x-kind', event.kind);
@@ -41,7 +56,7 @@ function respond(res, role, dispatch) {
     function: { name: 'subagent', arguments: JSON.stringify({ agent, description: `Run ${prompt}`, prompt }) } }] }, true);
 }
 
-export function verifyBackground(events) {
+export function verifyBackground(events, bridge) {
   const id = role => events.find(e => e.role === role)?.sessionID;
   const root = id('ROOT');
   const worker = id('WORKER');
@@ -79,9 +94,22 @@ export function verifyBackground(events) {
     [worker, leaf, result(leaf, 'completed', 'LEAF')],
     [root, worker, result(worker, 'completed', 'WORKER')],
   ]);
+  if (!bridge) return;
+  const stops = rows => rows.filter(row => row.event === 'stop').map(row => [
+    row.session_id, row.agent_id, row.running, row.sent_back, row.sent_back_for, row.output_sha256,
+  ]);
+  const pending = [root, worker, 1, false, [], null];
+  assert.deepEqual(stops(bridge.beforeLeaf), [pending]);
+  assert.deepEqual(stops(bridge.rows), [
+    pending,
+    [root, leaf, 0, false, [], reportHash('LEAF_DONE')],
+    [root, worker, 0, false, [], reportHash('WORKER_DONE')],
+  ]);
+  const actions = bridge.trace.filter(row => row.script === script || row.step === 'send-back');
+  assert.deepEqual(actions.map(row => [row.step, row.status]), [['run', 0], ['run', 0], ['run', 0]]);
 }
 
-function fixture(events) {
+function fixture(events, beforeLeaf) {
   const seen = new Set();
   const rootIdle = Promise.withResolvers();
   const nestedVisible = Promise.withResolvers();
@@ -108,7 +136,10 @@ function fixture(events) {
       const dispatch = role !== 'LEAF' && !seen.has(role);
       seen.add(role);
       if (role === 'WORKER') await rootIdle.promise;
-      if (role === 'LEAF') await nestedVisible.promise;
+      if (role === 'LEAF') {
+        await nestedVisible.promise;
+        beforeLeaf();
+      }
       respond(res, role, dispatch);
     } catch {
       res.writeHead(400).end();
@@ -116,25 +147,32 @@ function fixture(events) {
   });
 }
 
-async function run() {
+async function run(bridge) {
   const base = realpathSync(tmpdir());
   checkParents(base);
   const dir = mkdtempSync(path.join(base, 'background-proof-'));
   const events = [];
-  const server = fixture(events);
+  const lines = name => readFileSync(path.join(dir, name), 'utf8').trim().split('\n').map(JSON.parse);
+  const rows = () => lines('records/dispatch-log.jsonl');
+  let beforeLeaf;
+  const server = fixture(events, () => {
+    if (bridge) beforeLeaf = rows();
+  });
   try {
     const env = { PATH: process.env.PATH, HOME: dir, TMPDIR: dir,
       OPENCODE_DISABLE_MODELS_FETCH: '1', OPENCODE_DISABLE_AUTOUPDATE: '1', OPENCODE_DISABLE_DEFAULT_PLUGINS: '1',
       XDG_STATE_HOME: path.join(dir, 'state'), XDG_DATA_HOME: path.join(dir, 'data'),
       XDG_CACHE_HOME: path.join(dir, 'cache'), XDG_CONFIG_HOME: path.join(dir, 'config') };
-    const options = { cwd: dir, env, timeout: 20000, killSignal: 'SIGKILL' };
+    if (bridge) env.AIDRIAN_OPENCODE_TRACE = path.join(dir, 'trace');
+    const options = { cwd: dir, env, timeout: 45000, killSignal: 'SIGKILL' };
     const exec = promisify(execFile);
     assert.equal((await exec('opencode', ['--version'], options)).stdout.trim(), 'opencode v2.6.6');
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
-    configure(dir, `http://127.0.0.1:${server.address().port}`);
+    configure(dir, `http://127.0.0.1:${server.address().port}`, bridge);
     await exec('opencode', ['run', '--standalone', '-m', 'localprobe/probe', 'ROOT'], options);
-    verifyBackground(events);
+    verifyBackground(events, bridge && { beforeLeaf, rows: rows(), trace: lines('trace') });
+    if (bridge) console.log('Bridge: worker report hash deferred until leaf completion; no send-back.');
     console.log('OpenCode 2.6.6: nested completion woke the owning child before its final report reached the root.');
   } finally {
     server.close();
@@ -143,4 +181,4 @@ async function run() {
   }
 }
 
-if (process.argv[1] === import.meta.filename) await run();
+if (process.argv[1] === import.meta.filename) await run(process.argv.includes('--bridge'));

@@ -1,6 +1,7 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { reportHash } from '../plugins/aidrian/lib/dispatch-rows.mjs';
 import { verifyBackground } from '../scripts/opencode-child-background-proof.mjs';
 
 const root = 'ses_root';
@@ -38,6 +39,41 @@ WORKER_DONE
 
 test('root and worker see the same worker-owned task before completion wakes the worker', () => {
   verifyBackground(trace());
+});
+
+function bridgeLog() {
+  const stop = (agent_id, running, output_sha256) => ({
+    event: 'stop', session_id: root, agent_id, running, output_sha256, sent_back: false, sent_back_for: [],
+  });
+  const rows = [stop(worker, 1, null), stop(leaf, 0, reportHash('LEAF_DONE')), stop(worker, 0, reportHash('WORKER_DONE'))];
+  const runs = rows.map(() => ({ script: 'hook-subagent-stop.mjs', step: 'run', status: 0 }));
+  return { beforeLeaf: [structuredClone(rows[0])], rows, trace: runs };
+}
+
+test('bridge defers the worker hash until its leaf finishes without a send-back', () => {
+  verifyBackground(trace(), bridgeLog());
+  for (const change of [
+    log => { log.beforeLeaf = []; },
+    log => { log.beforeLeaf[0].running = 0; },
+    log => { log.beforeLeaf[0].output_sha256 = reportHash('WORKER_DONE'); },
+    log => { log.rows[0].sent_back = true; },
+    log => { log.rows[1].running = 1; },
+    log => { log.rows[1].session_id = worker; },
+    log => { log.rows[2].running = 1; },
+    log => { log.rows[2].output_sha256 = null; },
+    log => { log.trace.push({ step: 'send-back', status: 'stop' }); },
+    log => { log.trace.pop(); },
+  ]) {
+    const log = bridgeLog();
+    change(log);
+    assert.throws(() => verifyBackground(trace(), log), assert.AssertionError);
+  }
+});
+
+test('bridge rejects a final root request that lost the earlier running result', () => {
+  const events = trace();
+  events[10].users.shift();
+  assert.throws(() => verifyBackground(events, bridgeLog()), assert.AssertionError);
 });
 
 test('rejects root ownership or missing membership in either snapshot', () => {

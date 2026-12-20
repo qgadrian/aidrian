@@ -1,7 +1,8 @@
 import '../scripts/test-state.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { contextUsage, meter, tokenLabel } from '../plugins/aidrian-opencode-mod/meter.mjs';
+import { agentModel, contextUsage, meter, promptCache, tokenLabel } from '../plugins/aidrian-opencode-mod/meter.mjs';
+import { cacheTone, cacheWords } from '../plugins/aidrian-claude-mod/lib/cache-clock.mjs';
 
 const model = { providerID: 'provider', id: 'm', limit: { context: 10000 } };
 const reply = { type: 'assistant', model, tokens: { input: 1, output: 20, reasoning: 3, cache: { read: 999, write: 0 } } };
@@ -29,4 +30,28 @@ test('context levels follow the Claude mod and keep a fixed width above capacity
   assert.equal(meter(120).filled.length, 16);
   assert.equal(meter(120).label, '120%');
   assert.equal(meter(0).empty.length, 16);
+});
+
+test('agent rows prefer the actual reply model and effort, with selection as a fallback', () => {
+  const selected = { model: { ...model, variant: 'low' } };
+  const observed = { ...reply, id: 'reply', model: { ...model, variant: 'high' } };
+  assert.equal(agentModel([], selected).variant, 'low');
+  assert.equal(agentModel([observed], selected).variant, 'high');
+  assert.equal(agentModel([observed, { type: 'compaction', status: 'completed' }], selected).variant, 'high');
+  assert.equal(agentModel([observed], { ...selected, revert: { messageID: 'reply' } }).variant, 'low');
+});
+
+test('prompt cache countdown needs a measured reply and an explicit lifetime for its session type', () => {
+  const measured = { ...reply, time: { created: 1000 } };
+  const lifetimes = { root: { provider: 3600 }, child: { provider: 300 } };
+  const child = { parentID: 'root' };
+  const now = 241000;
+  assert.deepEqual(promptCache([measured], {}, lifetimes, now), { ttl: 3600000, left: 3360000 });
+  assert.equal(promptCache([measured], child, { root: lifetimes.root }, now), undefined);
+  assert.deepEqual(promptCache([measured, { type: 'assistant', model }], child, lifetimes, now), { ttl: 300000, left: 60000 });
+  assert.equal(promptCache([measured, { type: 'assistant', model: { ...model, id: 'other' } }], child, lifetimes, now), undefined);
+  assert.equal(promptCache([measured, { type: 'compaction', status: 'completed' }], child, lifetimes, now), undefined);
+  const { left, ttl } = promptCache([measured], child, lifetimes, now);
+  assert.equal(cacheWords(left, 'unknown', ' left'), '1m left');
+  assert.deepEqual([ttl, ttl / 4, ttl / 10, 0].map(value => cacheTone(value, ttl)), ['warm', 'warning', 'error', 'cold']);
 });

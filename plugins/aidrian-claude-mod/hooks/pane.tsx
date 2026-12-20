@@ -5,6 +5,7 @@ import type { AgentRow, Effort, Issue, Repo, SharedLimit, SnapshotResult, Usage 
 import { bandSegments, changeRows, changesHeading, COLORS, displayText, noticeOf, ticketRows, ticketsOf, ticketsSummary } from '../lib/format.mjs'
 import type { Part, Row, Segment } from '../lib/format.mjs'
 import { agentRowParts, cacheTtlOf, cleanModel, dateMs, effortOf, formatDuration, issueOf, passResponse, repoOf } from '../lib/pane-data.mjs'
+import { cacheTone, cacheWords } from '../lib/cache-clock.mjs'
 import { ISSUE_TOOL, issueLookup, LINEAR_SERVERS } from '../lib/servers.mjs'
 import { configDirOf, refreshLimits, findTranscript, ownPlace, poller, runnerFor, runSnapshot } from '../lib/snapshot-client.mjs'
 
@@ -1073,25 +1074,10 @@ const usageColor = (value: number) => {
 
 const isWarm = (left: number | null) => left !== null && left > 0
 
-const cacheWords = (left: number | null, none: string, suffix: string) => {
-  if (left === null) return none
-  if (left <= 0) return 'cold'
-
-  return `${Math.ceil(left / 60_000)}m${suffix}`
-}
-
 // Theme keys, so both follow a light or a dark theme. `suggestion` is the theme's blue, `claude` its terracotta;
 // `warning` and `error` take over near the end.
-const cacheColor = (left: number | null, ttl: number) => {
-  if (left === null || left <= 0) return 'suggestion'
-
-  const share = (left * 100) / ttl
-
-  if (share <= 10) return 'error'
-  if (share <= 25) return COLOR.amber
-
-  return 'claude'
-}
+const cacheColors = { cold: 'suggestion', error: 'error', warning: COLOR.amber, warm: 'claude' }
+const cacheColor = (left: number | null, ttl: number) => cacheColors[cacheTone(left, ttl)]
 
 const AGENT_GLYPHS: Record<string, { icon: string; color: string }> = {
   completed: { icon: '✓', color: COLOR.green },

@@ -211,7 +211,9 @@ changes reached disk.
 
 The [cockpit](../../plugins/aidrian-opencode-mod/) adds a section above the native sidebar content.
 It reads the [session snapshot](../handoff.md#the-snapshot) from the root session and lists running
-child sessions from OpenCode. It needs no transcript or automatic handoff support.
+child sessions with their context percentage, model and effort variant when OpenCode reports them.
+It uses the latest assistant reply for model and variant, falling back to the child session's
+selection before the first reply. It needs no transcript or automatic handoff support.
 
 For a local terminal, add this entry to `plugins` in `~/.config/opencode/cli.json`, preserving existing entries.
 Replace both paths with absolute paths in a trusted, stable checkout. The binary runs locally with Node 22 or later
@@ -238,6 +240,15 @@ last measured reply and model capacity. It keeps cache and cost information when
 The bar changes to warning at 20%, orange at 40% and error at 70%. Unknown capacity hides the bar.
 The cockpit toggle leaves Context visible.
 
+OpenCode reports cache hits and writes without their lifetime. The sidebar and running agent
+rows show `TTL unknown` unless an explicit lifetime applies to the measured reply. If the
+provider's policy is known, set `cacheTtlSeconds` alongside `binary`, with separate `root` and
+`child` maps keyed by OpenCode provider ID. For example, `"cacheTtlSeconds": {"root": {"anthropic":
+3600}, "child": {"anthropic": 300}}` sets estimates for a setup confirmed to use those lifetimes.
+These settings do not change provider caching. Use them only when the policy is consistent for
+that provider and session type. The countdown is estimated from the request start of the latest
+measured cache hit or write; it warns at 25%, turns red at 10% and shows cold at expiry.
+
 Provider usage lists providers with measured replies in the current session. It sums tokens
 (including cache and reasoning) and positive costs reported by OpenCode for loaded messages before
 the revert boundary. These are session totals, separate from account limits. For example, DeepSeek
@@ -257,24 +268,31 @@ In OpenCode's `~/.config/opencode/cli.json`, add `providerUsage` inside the cock
 
 Omit `alwaysShowProviders` for session providers only, or set it to `true` to pin all enabled
 subscription sources. `showNoSessionUsage` defaults to `true`. When false, a pinned provider with
-no session usage shows just its available limits and disappears if it has none. Set `enabled` to
-`false` to hide the section and stop requests. Only used or pinned providers trigger account reads.
+no session usage shows its account status if the source is enabled. Set `enabled` to
+`false` to hide the section and stop requests. Go checks for available limits even before the
+first model reply; Codex and Claude need a used or pinned provider.
 
-Subscription meters are optional and independent of the Context meter. Set these inside `providerUsage`:
+Subscription meters are independent of the Context meter:
 
-- `codexBinary`: absolute path to a trusted local Codex executable. The cockpit runs `codex app-server`
-  in the home directory and requests `account/rateLimits/read` for the CLI's signed-in account.
-- `goLimits`: `true` reads OpenCode Go limits from OpenCode's experimental usage API.
+- **OpenCode Go**: reported limits appear automatically, even before the first model reply. Set
+  `goLimits: false` inside `providerUsage` to turn this off.
+- **Codex**: open Ctrl+P and choose **Aidrian: Show Codex limits**. The cockpit finds Codex on
+  `PATH` outside the project, runs `codex app-server` in the home directory and reads `account/rateLimits/read` for
+  the CLI's signed-in account. Use **Aidrian: Hide Codex limits** to turn it off. For managed
+  setup, set `codexLimits: true` inside `providerUsage`; `codexBinary` can still specify an
+  absolute executable path and enables reads unless explicitly disabled.
 - `shareLimits`: `true` reads recent Claude measurements from the [Claude Code mod](../../plugins/aidrian-claude-mod/README.md)
   and shares Codex readings with its pane. Enable `shareLimits` in that mod as well and update the
-  installed aidrian plugin. Each provider has one file per OS user, `~/.cache/aidrian/anthropic-limits.json`
+  installed aidrian plugin. Pin `anthropic` to show the reading before using an Anthropic model.
+  Each provider has one file per OS user, `~/.cache/aidrian/anthropic-limits.json`
   or `~/.cache/aidrian/openai-limits.json`. Only window names, percentages, measurement times and reset
   times are saved. Avoid sharing across multiple accounts. To clear saved readings, disable sharing
   in both clients and delete those two files.
 
 Meters show the percentage used and time to reset. Warning, orange and error start at 40%, 60% and 85%.
 Refresh runs every two minutes while mounted. Only reported five-hour and weekly windows appear;
-missing, expired and ten-minute-old readings disappear. These accounts can differ from the selected model.
+missing, expired and ten-minute-old readings disappear. An enabled source with a visible provider row
+shows `No account limit reading` when it has no current measurement. These accounts can differ from the selected model.
 
 In a session, open the command palette with Ctrl+P and search for `Aidrian` to toggle the section,
 refresh it or open the scrollable cockpit. The sidebar shows up to three open changes, failures first.

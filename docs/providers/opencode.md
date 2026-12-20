@@ -178,6 +178,13 @@ on `PATH`. Use the same harness revision as the installed bridge for consistent 
 For keys such as `ENG-42` and `OPS-7`, add `"ticketPrefixes": "ENG|OPS"` alongside `binary` in `options`.
 Numbered issues such as `#42` need no prefix setting.
 
+For a coloured Context meter, set `"contextMeter": true` alongside `binary` and add
+`"-opencode.sidebar.context"` as a separate entry in the `plugins` array to hide the built-in copy.
+Remove both settings to restore the native section. This replacement uses the current session's
+last measured reply and model capacity. It keeps cache and cost information when available.
+The bar changes to warning at 20%, orange at 40% and error at 70%. Unknown capacity hides the bar.
+The cockpit toggle leaves Context visible.
+
 In a session, open the command palette with Ctrl+P and search for `Aidrian` to toggle the section,
 refresh it or open the scrollable cockpit. The sidebar shows up to three open changes, failures first.
 Both views use the terminal theme to highlight the linked branch, ticket keys, running agents and check results.

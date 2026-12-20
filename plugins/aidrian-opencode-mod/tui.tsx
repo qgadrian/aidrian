@@ -3,6 +3,7 @@ import { RGBA } from "@opentui/core"
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js"
 import { localTarget, readSnapshot } from "./snapshot.mjs"
 import { snapshotLines } from "./rows.mjs"
+import { contextUsage, meter, tokenLabel } from "./meter.mjs"
 
 const panelName = "aidrian.cockpit"
 
@@ -12,18 +13,58 @@ export default Plugin.define({
     const sessions = context.data.session
     const [visible, setVisible] = createSignal(true)
     const [revision, refresh] = createSignal(0)
+    function accent(value: RGBA) {
+      // Bright feedback colours can disappear against a light sidebar.
+      if (context.themeMode !== "light") return value
+      const ink = context.theme.text.base
+      return RGBA.fromValues(
+        value.r * 0.55 + ink.r * 0.45,
+        value.g * 0.55 + ink.g * 0.45,
+        value.b * 0.55 + ink.b * 0.45,
+      )
+    }
+    function Gauge(props: { percent: number, thresholds?: number[] }) {
+      const bar = createMemo(() => meter(props.percent, props.thresholds))
+      const shade = () => {
+        const { base, feedback } = context.theme.text
+        const a = feedback.warning.base
+        const b = feedback.error.base
+        const orange = RGBA.fromValues((a.r + b.r) / 2, (a.g + b.g) / 2, (a.b + b.b) / 2)
+        return [base, accent(a), accent(orange), accent(b)][bar().level]
+      }
+      return (
+        <text fg={shade()}>
+          <span style={{ fg: bar().level ? shade() : accent(context.theme.text.feedback.success.base) }}>{bar().filled}</span>
+          <span style={{ fg: context.theme.text.muted }}>{bar().empty}</span>{` ${bar().label}`}
+        </text>
+      )
+    }
+    function ContextMeter(props: { id: string }) {
+      const session = () => sessions.get(props.id)
+      const cost = () => sessions.cost(props.id)
+      const children = () => session()?.parentID ? 0 : cost() - (session()?.cost ?? cost())
+      const usage = createMemo(() => contextUsage(
+        sessions.message.list(props.id), context.data.location.model.list(session()?.location), session()?.revert?.messageID,
+      ))
+      return (
+        <Show when={usage() || cost() > 0}>
+          <box flexDirection="column">
+            <text fg={context.theme.text.base}><b>Context</b></text>
+            <Show when={usage()}>{value => <>
+              <text fg={context.theme.text.base}>{tokenLabel(value())}</text>
+              <Show when={value().percent !== undefined}><Gauge percent={value().percent!} /></Show>
+              <Show when={value().cached !== undefined}>
+                <text fg={context.theme.text.muted}>{value().cold ? "Cold start · 0% cached" : `${value().cached}% cached`}</text>
+              </Show>
+            </>}</Show>
+            <Show when={cost() > 0}><text fg={context.theme.text.muted}>{`$${cost().toFixed(2)} spent`}</text></Show>
+            <Show when={children() > 0}><text fg={context.theme.text.muted}>{`$${children().toFixed(2)} subagents`}</text></Show>
+          </box>
+        </Show>
+      )
+    }
     function Cockpit(props: { id: string, detail?: boolean }) {
       const [data, setData] = createSignal<Awaited<ReturnType<typeof readSnapshot>>>()
-      function accent(value: RGBA) {
-        // Bright feedback colours can disappear against a light sidebar.
-        if (context.themeMode !== "light") return value
-        const ink = context.theme.text.base
-        return RGBA.fromValues(
-          value.r * 0.55 + ink.r * 0.45,
-          value.g * 0.55 + ink.g * 0.45,
-          value.b * 0.55 + ink.b * 0.45,
-        )
-      }
       function color(tone: string) {
         const text = context.theme.text
         if (tone === "ticket") return accent(context.theme.syntax.keyword)
@@ -84,9 +125,12 @@ export default Plugin.define({
     context.ui.slot({
       prepend: "sidebar.content",
       render: props => (
-        <Show when={visible() && context.ui.panel.current()?.name !== panelName}>
-          <Cockpit id={props.sessionID} />
-        </Show>
+        <>
+          <Show when={visible() && context.ui.panel.current()?.name !== panelName}>
+            <Cockpit id={props.sessionID} />
+          </Show>
+          <Show when={context.options.contextMeter === true}><ContextMeter id={props.sessionID} /></Show>
+        </>
       ),
     })
     context.ui.slot({

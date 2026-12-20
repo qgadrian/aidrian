@@ -1,16 +1,11 @@
 ---
 name: design-import
 description: Turn a Claude Design export (folder or zip) into a committed design import and plan.
-user-invocable: true
 ---
 
 # design-import
 
-Ingest a Claude Design (`claude.ai/design`) handoff bundle into the project. The
-skill resolves the bundle, dispatches `design-source-explorer` to classify it
-and write a durable design import under `docs/design-imports/<slug>/`,
-dispatches `planning-agent` to produce a technical-design plan the
-implementation specialists can execute from, then commits the import.
+Import a Claude Design (`claude.ai/design`) bundle and commit its visual sources and implementation plan together.
 
 This is the project's design-to-code entry point. It never writes production code,
 never opens a PR, never closes anything, and never bypasses git hooks. It
@@ -18,7 +13,7 @@ does not load the project's `design_bundle` knowledge into its own context —
 the specialists it dispatches load it through the `knowledge` skill.
 
 `design-source-explorer`, `planning-agent`, `designer`, `frontend-developer`, `architect`, and `product-manager` are this plugin's agents:
-spawn them as `aidrian:<name>` in Claude Code and `aidrian-<name>` in Codex.
+spawn them as `aidrian:<name>` in Claude Code and `aidrian-<name>` in Codex and OpenCode.
 
 Implementation runs separately, on the same branch: after the plan exists, the user reviews it
 with the `plan-review` skill and runs the `plan-implement` skill from the import's worktree,
@@ -58,6 +53,10 @@ In Claude Code the skill runs as `/aidrian:design-import`; on any host it takes:
 - **stop and ask** — surface a specific question that needs a user answer.
 
 ## Workflow
+
+Before creating a worktree, dispatching any agent or writing import files, check the active host's
+available agents for both `design-source-explorer` and `planning-agent` under their host names.
+If either is unavailable or unverified, name every missing role and **stop**.
 
 1. **Accept arguments, then the workspace.** Resolve `<bundle-path>` to an absolute path, `<slug>`, and `<variant>`.
    Confirm the bundle path exists on disk. If it does not → **stop and ask**.

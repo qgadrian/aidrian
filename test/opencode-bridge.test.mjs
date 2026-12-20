@@ -1299,7 +1299,7 @@ test('each lib leaf the bridge may import imports node: built-ins alone', () => 
 
 const offeredSkills = ['knowledge', 'adr-writer', 'lesson', 'harness-health', 'session-handoff', 'session-continue',
   'worktree-new', 'worktree-cleanup', 'challenge', 'persona-audit', 'planning-agent', 'initiative-agent', 'plan-review',
-  'specialist-review', 'issue-verify-ac', 'pr-write', 'pr-review-loop', 'worktree-integrate', 'pr-review', 'pr-review-fix',
+  'design-import', 'specialist-review', 'issue-verify-ac', 'pr-write', 'pr-review-loop', 'worktree-integrate', 'pr-review', 'pr-review-fix',
   'orchestration', 'issue-implement', 'plan-implement', 'pr-product-feedback'];
 
 test('the published OpenCode skill list matches the registered catalog', () => {
@@ -1327,6 +1327,12 @@ test('the server offers knowledge with its own references, preserves existing sk
   context.skill = { transform: (apply) => apply(editor) };
   await server.setup(context);
   assert.deepEqual([...skills.keys()], offeredSkills);
+  const design = skills.get('design-import');
+  for (const name of ['explorer-outcomes', 'plan-requirements', 'final-report']) {
+    const ref = `references/${name}.md`;
+    assert.ok(design.content.includes(ref));
+    assert.ok(readFileSync(path.join(path.dirname(design.path), ref), 'utf8').trim());
+  }
   const feedback = skills.get('pr-product-feedback');
   assert.match(feedback.content, /read-only `product-manager`/u);
   assert.match(feedback.content, /never run `--by human` or post a limited comment/u);
@@ -1349,7 +1355,10 @@ test('the server offers knowledge with its own references, preserves existing sk
   assert.match(skill.content, /^# Project knowledge/u);
   assert.ok(existsSync(path.join(path.dirname(skill.path), 'references/code-style.md')));
   skills.set('knowledge', { name: 'existing' });
+  const projectImport = { name: 'project import' };
+  skills.set('design-import', projectImport);
   await server.setup({ ...fakeContext(), skill: context.skill });
+  assert.equal(skills.get('design-import'), projectImport);
   assert.equal(skills.get('knowledge').name, 'existing');
   const failed = fakeContext();
   failed.skill = { transform: async () => { throw new Error('unavailable'); } };

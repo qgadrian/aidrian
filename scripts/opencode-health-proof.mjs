@@ -74,7 +74,7 @@ function fixture(dir, port, prepare) {
   writeFileSync(file('.aidrian/config.json'), '{"version":1}');
   writeFileSync(file('opencode.json'), JSON.stringify({ plugins: [plugin], provider: { localprobe: { npm: '@ai-sdk/openai-compatible',
     options: { baseURL: `http://127.0.0.1:${port}/v1`, apiKey: 'dummy' }, models: { probe: { name: 'probe', tool_call: true } } } } }));
-  return { env, ...prepare({ dir, file, run }) };
+  return { env, ...prepare({ dir, file, run, env }) };
 }
 
 export async function runSkillProof(prepare, { separateCheckout = false } = {}) {

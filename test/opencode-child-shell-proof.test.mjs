@@ -63,7 +63,10 @@ test('final idle includes delayed observations and requires acknowledgement befo
   hook.resolve({ type: 'delivery' });
   await flushed;
   assert.deepEqual(delivered.slice(3), [{ type: 'delivery' }]);
+  await flushEvents(pending, async () => assert.fail('replayed event'), async () => {});
+  pending.push(late);
   await assert.rejects(flushEvents(pending, async () => { throw new Error('rejected'); }, async () => {}), /rejected/u);
+  assert.deepEqual(pending, [{ type: 'delivery.error' }]);
 });
 
 test('subscription correlates both IDs independently of order and requires a numeric normal exit', () => {

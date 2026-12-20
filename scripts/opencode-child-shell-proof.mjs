@@ -14,7 +14,13 @@ const script = 'hook-subagent-stop.mjs';
 
 export async function flushEvents(events, record, wait = () => new Promise(resolve => setTimeout(resolve, 500))) {
   await wait();
-  for (const event of events.slice()) await record(await event);
+  // Repeated root idles must not submit the same observations twice.
+  try {
+    for (const event of events.splice(0)) await record(await event);
+  } catch (error) {
+    events.push({ type: 'delivery.error' });
+    throw error;
+  }
 }
 
 function configure(dir, url, bridge, evidence) {

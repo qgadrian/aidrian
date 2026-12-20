@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -79,12 +79,7 @@ export function verifyCycle({ root, owner, peer, events, base, head, refs, draft
 }
 
 function issueFixture(file, git, task, base, plugin) {
-  const copy = file('plugin');
-  cpSync(plugin, copy, { recursive: true });
-  const entry = file('plugin/opencode/server.mjs');
-  writeFileSync(entry, read(entry).replace('const skills = {',
-    "const skills = {\n  'pr-write': new URL('../skills/pr-write/SKILL.md', import.meta.url),"));
-  const skill = read(file('plugin/skills/pr-write/SKILL.md')).split('\n---\n')[1].trim();
+  const skill = read(path.join(plugin, 'skills/pr-write/SKILL.md')).split('\n---\n')[1].trim();
   writeFileSync(file('issue'), JSON.stringify(issue));
   writeFileSync(file('bin/gh'), recorder, { mode: 0o700 });
   git('clone', '--quiet', '--bare', '--no-local', '.', file('origin.git'));
@@ -112,7 +107,6 @@ done
   };
   let stage = 0;
   return {
-    plugin: copy,
     start(messages, call) {
       if (!pending) return tool(call, 'shell', { command: `"$HOME/bin/gh" ${lookup}` });
       ticket = JSON.parse(result(messages));
@@ -326,7 +320,7 @@ test('addition', () => assert.equal(add(2, 3), 5));
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
     writeFileSync(file('config/opencode/opencode.json'), JSON.stringify({ ...snippet,
-      plugins: [cycle ? cycle.plugin : plugin],
+      plugins: [plugin],
       provider: { localprobe: { npm: '@ai-sdk/openai-compatible', options: {
         baseURL: `http://127.0.0.1:${server.address().port}/v1`, apiKey: 'dummy' },
         models: { probe: { name: 'probe', tool_call: true } } } } }));

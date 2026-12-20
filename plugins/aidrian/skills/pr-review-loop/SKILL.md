@@ -5,8 +5,7 @@ description: Answer every review comment on a GitHub pull request with a verifie
 
 # pr-review-loop
 
-Take every review item on a pull request to a verified outcome: fixed and replied to, or answered with evidence.
-The argument is a pull request number or URL; without one, use the current branch's (`gh pr view --json number,url`).
+Use the pull request number or URL, defaulting to `gh pr view --json number,url`.
 
 Before you start, follow the `knowledge` skill. Load your `testing` docs for the commands that verify a fix,
 and `product_sensitive` docs when a comment touches what users see, money, or data.
@@ -14,11 +13,12 @@ and `product_sensitive` docs when a comment touches what users see, money, or da
 ## 0. Preflight
 
 - `git rev-parse --is-inside-work-tree` and `gh auth status` must pass; otherwise stop and say which.
-- Run the branch preflight of the `orchestration` skill's `references/review-rules.md`.
+- Run the branch preflight in `../orchestration/references/review-rules.md` relative to this skill.
   Follow it whole: its § A ready pull request says when one stops after step 3's triage.
 - The Human asks for a bot review: run `aidrian pr request <n>` at once (`references/review-plan.md`).
 - Alone on a draft, before step 1: the `pr-product-feedback` skill's `references/in-a-flow.md` § After the draft opens.
-  It runs that skill only on `not_run` or `stale_read`: step 7's ready step re-checks.
+  Run it only on `not_run` or `stale_read`: step 7's ready step re-checks.
+  If unavailable when required, report why and leave the draft open.
 
 ## 1. Run the review plan
 
@@ -26,8 +26,7 @@ and `product_sensitive` docs when a comment touches what users see, money, or da
 aidrian pr review <n>    # one step of the review plan; give the shell call a 15-minute timeout
 ```
 
-It plans the review from the diff and config.json `review`, runs what it can itself, and prints the next action.
-Act on `status`, then run it again, until it stops:
+Act on `status` and repeat until the review stops:
 
 | Status | Do |
 | --- | --- |
@@ -118,5 +117,7 @@ once a review of the current head signed off with no blocked row and `aidrian pr
 `aidrian pr product-feedback status <n>`, and the re-check when only that is owed, by step 0's file
 § Before `gh pr ready`; on exit 0, mark it ready with `gh pr ready <n>`. With `"ask"` and no such request, report convergence; the author marks it ready.
 A fix pushed after that review sends the loop back to step 1. Pending, failing, or feedback owed: leave it a draft and say why.
-After `gh pr ready`, push nothing more. Then run the `pr-auto-merge` skill. Merge only through that step, and only after this run marked the draft ready.
+After `gh pr ready`, push nothing more. If the host does not offer `pr-auto-merge`, report the
+reviewed head and leave the merge to the Human. Otherwise run the `pr-auto-merge` skill.
+Merge only through that step, and only after this run marked the draft ready.
 Run as a step of another skill or agent, never mark it ready or merge: those are the caller's steps, after all its reviews.

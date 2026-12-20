@@ -281,6 +281,11 @@ request. One completed boundary matched private history and persisted through tw
 The 10,000-token reminder fired once before that boundary and once after, with no repeat at the same
 threshold. Production still leaves the checklist off.
 
+The same probe returned HTTP 400 for summary requests. Private history recorded a failed compaction,
+no idle reported a completed boundary, and two more 10,000-token replies produced no new reminder.
+The probe disabled automatic compaction for those recovery turns because OpenCode retries the failed
+summary before accepting another primary turn.
+
 The probe registers `hook-stop.mjs` through a temporary `guards` list. It compares the first two hook inputs
 with `test/fixtures/hosts/opencode/stop-control.json` and `stop-refusal.json`, replacing the session ID,
 folder and reply. CI replays them with the shared hook and a disposable project config. The test plugin
@@ -918,8 +923,9 @@ The same probe resumes the session three more times. Across five primary calls a
 the latest completed compaction ID in `session.context` was absent initially, then stayed the same through
 two standalone restarts after each compaction. The second compaction supplied a different ID. Both matched
 the raw history pages before the reader dropped boundary IDs. This gives a session-local marker for detecting
-a change between observations. It gives no count of intervening compactions. Failed compaction and the
-meaning of an unexpectedly missing ID remain unverified.
+a change between observations. It gives no count of intervening compactions. A failed automatic summary
+produced no completed ID in the [automatic compaction probe](#hooks). An unexpectedly missing ID after
+a successful summary remains unverified.
 
 Each page starts a private server, so the caller must own a stopped host with a stable store. The reader
 allows ten seconds total, 20 pages and 8 MiB of JSON. A failed page discards the entire projection.
@@ -1077,7 +1083,8 @@ run before plugins loaded. After startup, its shell event still lacked a session
   `linear_` and `linear__team`. Both calls reached the model as unidentified-tool refusals. Only the
   unambiguous `linear` control reached the inert server. An earlier plugin callback also renamed a call
   to `renamed_save_issue` while its metadata still identified `linear`. The bridge refused that mismatch.
-  The name mapper also rejects a built-in spelling paired with an unrelated MCP namespace.
+  The name mapper checks the full namespace and tool even for a built-in spelling. It preserves valid
+  MCP identities that share a resource tool's spelling and rejects unrelated metadata.
   This does not cover changes made by later callbacks.
 - `node scripts/opencode-direct-proof.mjs` sets `codemode: false` on a disposable local MCP server.
   On OpenCode 2.6.4 the model called the tool directly. The shared tracker hook refused a wrong workspace
@@ -1141,6 +1148,11 @@ run before plugins loaded. After startup, its shell event still lacked a session
     same explorer and parent across both turns. The real hook ran twice in each scenario and the child
     received its generated instructions on both turns. Model variants and automatic catalog installation
     remain unverified.
+- `node scripts/opencode-agent-registration-proof.mjs` registered the generated explorer via
+  `ctx.agent.transform` in a disposable plugin on 2.6.4. The child received the generated instructions
+  and read a local file. Appending restrictions to the default permissions denied shell, delegation and
+  editing in permission checks. A same-name project agent retained its own instructions and permissions.
+  The installed plugin does not yet register the catalog.
 - The production bridge leaves `hook-agent-pre.mjs` disabled and start lines give no model defaults.
   A test-only route runs the shared hook through the bridge for fresh and resumed `subagent` calls. It reads
   [`models.opencode.agents`](../config.md#models) only for names in the generated OpenCode catalog.

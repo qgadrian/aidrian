@@ -913,6 +913,41 @@ test('the pull request body rule refuses a pass the session record does not supp
   assert.match(judge([claim], [], { command: byBranch, open: twins }) ?? '', /^Blocked/u, 'unsettled: every line is judged');
 });
 
+test('only child check rows carry a bounded turn identifier, unchanged', () => {
+  const row = (turnId, agentId = 'a1') => runsOf('npm test', { agentId, turnId })[0];
+  for (const id of ['a', 'Ab_1-2', 'a'.repeat(128)]) assert.equal(row(id).turnId, id);
+  for (const id of [undefined, null, 1, ['a'], {}, '', ' ', 'a ', 'a/b', 'a\n', 'a'.repeat(129)]) {
+    assert.ok(!Object.hasOwn(row(id), 'turnId'));
+  }
+  for (const agent of [null, '', ' ']) assert.ok(!Object.hasOwn(row('valid', agent), 'turnId'));
+});
+
+test('a resumed child needs a finished check from the same child and turn', async () => {
+  const { dir } = repo();
+  const session = 'ev-turn';
+  const call = (script, payload) => hookCall(path.join(SCRIPTS, script), { input: JSON.stringify(payload), env: ENV });
+  const post = (agent, turn_id) => call('hook-bash-post.mjs', {
+    ...postPayload('npm run check', { cwd: dir, session, agent, response: 'ℹ pass 7\nℹ fail 0\n' }), turn_id,
+  });
+  const stop = async (turn_id) => (await call('hook-subagent-stop.mjs', {
+    session_id: session, cwd: dir, agent_id: 'a1', agent_type: 'aidrian:backend-developer',
+    last_assistant_message: '`npm run check`: 7/7 pass.', stop_hook_active: false, turn_id,
+  })).status;
+  await call('hook-bash-post.mjs', postPayload('npm run check', { cwd: dir, session, agent: 'a1', stdout: 'ℹ pass 7\nℹ fail 0\n' }));
+  assert.equal(await stop(), 0, 'legacy unscoped claim');
+  assert.equal(await stop('first'), 2, 'historical row lacks a turn');
+  await post('a1', 'first');
+  assert.equal(await stop('first'), 0);
+  assert.equal(await stop('next'), 2, 'same child, previous turn');
+  await post('a2', 'next');
+  assert.equal(await stop('next'), 2, 'same turn, sibling child');
+  await post('a1', 'bad id');
+  for (const invalid of ['bad id', '', null, 1]) assert.equal(await stop(invalid), 2);
+  await post('a1', 'next');
+  assert.equal(await stop('next'), 0);
+  assert.deepEqual(recorded(session).map(row => row.turnId), [undefined, 'first', 'next', undefined, 'next']);
+});
+
 test('the subagent stop hook sends back once a report that claims a pass its own finished run does not show', () => {
   const { dir } = repo();
   const transcript = path.join(ROOT, `agent-${made}.jsonl`);

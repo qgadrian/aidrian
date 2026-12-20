@@ -23,6 +23,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import { runGit } from './git.mjs';
+import { SESSION_ID } from './handoff-markers.mjs';
 import { closes, fencedLines, fenceOf, sectionLines, unfencedLines } from './markdown-sections.mjs';
 import { appendSessionFile, readSessionTail, writeSessionFile } from './session-folder.mjs';
 import { aidrianArgs, lexPipeline, readInvocation, walkCommands } from './shell-lex.mjs';
@@ -31,6 +32,8 @@ import { aidrianArgs, lexPipeline, readInvocation, walkCommands } from './shell-
 // would pass it keeps the newest rows within half of it.
 export const CHECK_RUNS = 'checks.jsonl';
 export const CHECK_RUNS_MAX_BYTES = 64 * 1024;
+// A child row may carry turnId. Use the same bounded, opaque identifiers as session folders.
+export const validTurnId = (id) => typeof id === 'string' && SESSION_ID.test(id);
 // How much of a call's output is read, from its end, for the counts: of its text, or of the file the host kept it in.
 const OUTPUT_TAIL = 64 * 1024;
 const READ_FILE = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0) | (constants.O_NOCTTY ?? 0);
@@ -329,7 +332,8 @@ export function outputText(output, persisted = null) {
 // hook files each run with the project it runs in; `lineRuns`, how many runs
 // the whole line holds when other projects' configs read some of them, so the line's one count goes to a lone run only.
 export function checkRows({
-  command, cwd, output, persisted = null, exitZero, exitNonzero = false, testing = {}, agentId = null, at = new Date().toISOString(), tree = workingTree, keep = () => true, lineRuns = null,
+  command, cwd, output, persisted = null, exitZero, exitNonzero = false, testing = {}, agentId = null, turnId,
+  at = new Date().toISOString(), tree = workingTree, keep = () => true, lineRuns = null,
 }) {
   const runs = testRuns(command, cwd, testing);
   if (!runs.length) return [];
@@ -345,6 +349,7 @@ export function checkRows({
     const verdict = runStatus(own, exitZero && carries);
     const status = exitNonzero && verdict === 'passed' ? 'unjudged' : verdict;
     const row = { at, agentId, command: key, tree: full, trackedTree, untrackedCode, status, pass: own.pass, fail: own.fail };
+    if (typeof agentId === 'string' && agentId.trim() && validTurnId(turnId)) row.turnId = turnId;
     return [folder === null ? { ...row, folder: UNKNOWN_FOLDER } : row];
   });
 }

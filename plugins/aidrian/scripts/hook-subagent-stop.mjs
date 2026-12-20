@@ -39,7 +39,7 @@ import { loadConfig } from '../lib/config.mjs';
 import { appendEvent } from '../lib/dispatch-log.mjs';
 import { blockingChildren, checkDelivery, runningChildren, sendsBack, stopAgent, stopRow, undelivered, wakingChildren } from '../lib/dispatch-rows.mjs';
 import { deliverHandoffs, finalReport } from '../lib/delivery-check.mjs';
-import { claimProblem, passClaims, readCheckRuns, unsupportedClaims } from '../lib/check-runs.mjs';
+import { claimProblem, passClaims, readCheckRuns, unsupportedClaims, validTurnId } from '../lib/check-runs.mjs';
 import { deny, isMain, runHook } from '../lib/hook-io.mjs';
 import { detectHost } from '../lib/hosts/index.mjs';
 import { deliverySignal, idleChildrenSignal, recordSignal } from '../lib/lesson-signals.mjs';
@@ -104,7 +104,12 @@ function unsupportedReport(input, project, config) {
   const all = folder ? readCheckRuns(folder) : null;
   if (all === null) return [];
   const since = startedAt(input);
-  const runs = all.filter((run) => run.agentId === input.agent_id && (since === null || !(Date.parse(run.at) < since)));
+  // Only an absent turn keeps the legacy agent-and-time scope. A malformed turn cannot match any row.
+  const scoped = Object.hasOwn(input, 'turn_id');
+  const validScope = validTurnId(input.turn_id) && typeof input.agent_id === 'string' && input.agent_id.trim() !== '';
+  const runs = all.filter((run) => run.agentId === input.agent_id &&
+    (!scoped || (validScope && run.turnId === input.turn_id)) &&
+    (since === null || !(Date.parse(run.at) < since)));
   return unsupportedClaims(claims, runs).map((claim) => ({ ...claim, runs }));
 }
 

@@ -18,6 +18,7 @@ const skills = {
   'worktree-new': new URL('../skills/worktree-new/SKILL.md', import.meta.url),
   'worktree-cleanup': new URL('../skills/worktree-cleanup/SKILL.md', import.meta.url),
   challenge: new URL('../skills/challenge/SKILL.md', import.meta.url),
+  'persona-audit': new URL('../skills/persona-audit/SKILL.md', import.meta.url),
 };
 
 async function install(context) {

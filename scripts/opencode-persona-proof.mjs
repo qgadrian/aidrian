@@ -100,9 +100,6 @@ export function sequence(base, dir, audits, date) {
 function prepare({ dir, file, run }) {
   const copy = path.join(path.dirname(dir), 'plugin');
   cpSync(plugin, copy, { recursive: true });
-  const server = path.join(copy, 'opencode/server.mjs');
-  writeFileSync(server, read(server).replace('const skills = {', `const skills = {
-  'persona-audit': new URL('../skills/persona-audit/SKILL.md', import.meta.url),`));
   const config = JSON.parse(read(file('opencode.json')));
   writeFileSync(file('opencode.json'), JSON.stringify({ ...config, plugins: [copy] }));
   const state = path.join(path.dirname(dir), 'local-state');
@@ -138,7 +135,7 @@ function prepare({ dir, file, run }) {
       assert.deepEqual(readdirSync(audits).sort(), Object.keys(files).sort());
       for (const [name, text] of Object.entries(files)) assert.equal(read(path.join(audits, name)), text);
       assert.deepEqual(snapshot(), before);
-      console.log('Temporary persona-audit registration verified. Local report and sidecar checked; owner unavailable, no dispatch.');
+      console.log('Packaged persona-audit verified. Local report and sidecar checked; owner unavailable, no dispatch.');
     },
   };
 }

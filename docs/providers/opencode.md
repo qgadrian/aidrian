@@ -98,6 +98,9 @@ an Aidrian project ID. Existing terminal agent exceptions remain directory-speci
 Without a selection, native inheritance and existing project choices still apply.
 
 Choose **Manage profiles** to create a personal profile or duplicate a template.
+To try a change, choose **Duplicate openai**, name the copy, adjust the roles
+and choose **Save profile**. Reopen **Model profiles**, select the copy, review
+the assignments and choose **Start one session**. This leaves both defaults intact.
 Set a default model, then choose model and variant exceptions by responsibility.
 Selecting inheritance removes an exception. Save checks the current model catalogue;
 Cancel discards the draft. Saving does not select a new profile. Editing an active
@@ -129,8 +132,8 @@ This option and adaptive effort are separate launch modes.
 
 **Start one session with adaptive effort** appears after previewing a named profile.
 The confirmation authorizes the listed `provider/model#variant` choices per specialist
-for that session only. Higher effort may cost more. The bridge must support profile
-version 2. Only unpinned roles with a profile default among `low`, `medium`, `high`
+for that session only. Higher effort may cost more. The server plugin must advertise
+`adaptiveEffort`. Only unpinned roles with a profile default among `low`, `medium`, `high`
 and at least two of those variants advertised can vary. Native, team, personal project
 and terminal overrides stay fixed. Omitting the model keeps the profile default.
 The choices apply to fresh direct dispatches. Native variant transport was checked

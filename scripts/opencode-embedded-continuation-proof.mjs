@@ -17,7 +17,7 @@ export function verifyStart(record, destination, cwd, fixture) {
 const sourcePrompt = 'Finish the synthetic source turn. Reply done without using tools.';
 const instruction = 'Resume the synthetic fixture. Reply done without using tools.';
 
-export function verify(result, requests, directory, brief) {
+export function verify(result, requests, directory, brief, pending = false) {
   const { source, destination } = result;
   for (const id of [source, destination]) assert.match(id, /^ses_[a-zA-Z0-9]+$/u);
   assert.notEqual(source, destination);
@@ -26,9 +26,9 @@ export function verify(result, requests, directory, brief) {
   const expected = brief + instruction;
   assert.deepEqual(result, {
     source, destination, refused: true, afterRefusal: [root(source)],
-    duringLaunch: 'running', afterCompletion: 'kept',
-    roots: [source, destination].sort().map(root), idle: [source, destination],
-    original: history(sourcePrompt), fresh: history(expected),
+    duringLaunch: 'running', roots: [source, destination].sort().map(root),
+    original: history(sourcePrompt),
+    ...(pending ? { idle: [source] } : { afterCompletion: 'kept', idle: [source, destination], fresh: history(expected) }),
   });
   const primary = requests.filter(r => r.kind !== 'title');
   assert.deepEqual(primary.map(r => r.kind), ['primary', 'primary']);
@@ -81,6 +81,22 @@ async function trial(host, idle, changed, valid, sourceText, suffix) {
       brief: fixture.file, sha256: fixture.sha, chain: 1 };
     if (!noteStarted(store(), source, marker)) throw new Error('Missing start record');
     verifyStart(lookStarted(store(), source), id, directory, fixture);
+    if (pending) {
+      const snapshot = { source, destination: id, refused, afterRefusal, duringLaunch, roots: await roots(),
+        original: await history(source) };
+      const request = host.sessions.prompt({ sessionID: id, text });
+      const receipt = async () => {
+        for (let i = 0; i < 100; i++) {
+          if (existsSync(state + '/received')) {
+            writeFileSync(1, JSON.stringify({ ...snapshot, idle }));
+            process.exit(17);
+          }
+          await new Promise(resolve => setTimeout(resolve, 100));
+        }
+        throw new Error('Missing provider receipt');
+      };
+      return Promise.all([request, receipt()]);
+    }
     await turn(id, text);
     if (!keepClaim(store(), source)) throw new Error('Missing completion claim');
     return id;
@@ -94,11 +110,12 @@ async function trial(host, idle, changed, valid, sourceText, suffix) {
     original: await history(source), fresh: await history(destination) };
 }
 
-export function verifyRecovery(actual, result) {
-  assert.deepEqual(actual, { roots: result.roots, destination: result.destination, history: result.fresh });
+export function verifyRecovery(actual, result, pendingPrompt) {
+  const history = pendingPrompt === undefined ? result.fresh : [['user', pendingPrompt]];
+  assert.deepEqual(actual, { roots: result.roots, destination: result.destination, history });
 }
 
-function prepare(dir, cwd, interrupt) {
+function prepare(dir, cwd, interrupt, pending) {
   const database = JSON.stringify({ path: join(dir, 'sessions.sqlite') });
   const { brief, ...valid } = prepareCopy(dir);
   const changed = prepareCopy(join(dir, 'changed'));
@@ -107,7 +124,8 @@ function prepare(dir, cwd, interrupt) {
   const program = `
     import { OpenCode } from '@opencode/sdk';
     import { spawnSync } from 'node:child_process';
-    import { writeFileSync } from 'node:fs';
+    import { writeFileSync, existsSync } from 'node:fs';
+    const pending = ${pending};
     import assert from 'node:assert/strict';
     import { claimStart, keepClaim, openStore, noteStarted, lookStarted, slugOf } from ${JSON.stringify(new URL('../plugins/aidrian/lib/handoff-markers.mjs', import.meta.url).href)};
     const state = ${JSON.stringify(join(dir, 'probe-state'))};
@@ -123,7 +141,7 @@ function prepare(dir, cwd, interrupt) {
     let result;
     try {
       result = await trial(host, idle, ...${JSON.stringify([changed, valid, sourcePrompt, instruction])});
-      ${interrupt ? 'writeFileSync(1, JSON.stringify(result)); process.exit(17);' : ''}
+      ${interrupt && !pending ? 'writeFileSync(1, JSON.stringify(result)); process.exit(17);' : ''}
     } finally {
       await host.close();
     }
@@ -149,17 +167,24 @@ function prepare(dir, cwd, interrupt) {
         await host.close();
       }
     `;
-    return { program, check: actual => verifyRecovery(actual, result) };
+    return { program, check: actual => verifyRecovery(actual, result, pending ? brief + instruction : undefined) };
   }
-  return { program, reopen, interrupt, check(result, requests) {
-    verify(result, requests, cwd, brief);
+  function withhold(kind, rows) {
+    if (!pending || kind !== 'primary' || rows.filter(r => r.kind === 'primary').length !== 2) return false;
+    writeFileSync(join(dir, 'probe-state', 'received'), '', { flag: 'wx' });
+    return true;
+  }
+  return { program, reopen, interrupt, withhold, check(result, requests) {
+    verify(result, requests, cwd, brief, pending);
     const store = openStore(join(dir, 'probe-state'), { checkouts: [cwd] });
     verifyStart(lookStarted(store, result.source), result.destination, cwd, valid);
   } };
 }
 
 if (process.argv[1] === import.meta.filename) {
-  const interrupt = process.argv.includes('--interrupt');
-  await runEmbedded((dir, cwd) => prepare(dir, cwd, interrupt));
-  console.log(`SDK 2.6.6: recovered the completed destination after ${interrupt ? 'exit before host.close' : 'orderly shutdown'}.`);
+  const pending = process.argv.includes('--pending');
+  const interrupt = pending || process.argv.includes('--interrupt');
+  await runEmbedded((dir, cwd) => prepare(dir, cwd, interrupt, pending));
+  if (pending) console.log('SDK 2.6.6: recovered a pending destination without resubmitting.');
+  else console.log(`SDK 2.6.6: recovered the completed destination after ${interrupt ? 'exit before host.close' : 'orderly shutdown'}.`);
 }

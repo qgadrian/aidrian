@@ -72,7 +72,7 @@ import { configPathIn, DEFAULT_CONFIG, foldPath, isGuardedPath, isPolicyPath, kn
 import { botProblem, NO_BOT, readHumanSignoffs, signoffProblem } from './review/merge-trust.mjs';
 import { HARNESS_FLOW } from './review/plan.mjs';
 import { baseBranchConfig } from './handoff-continue.mjs';
-import { claimBusy, dropClaim, isStartClaimId, readContainedBrief, readStarted, SESSION_ID } from './handoff-markers.mjs';
+import { dropClaim, isStartClaimId, launchBusy, readContainedBrief, readStarted, SESSION_ID } from './handoff-markers.mjs';
 import { credentialStores, detectHost, nestedGlobs, otherPlaceholders, protectedPaths, sessionIdentity } from './hosts/index.mjs';
 import { INDEX_RECIPE, indexFilesOf, shownPath } from './index-edits.mjs';
 import { workflowPaths } from './issue-push-checkout.mjs';
@@ -1241,6 +1241,7 @@ function launchStart(context, place) {
   } finally {
     confine?.listener?.stop();
   }
+  if (result.cleanup) place.orphans.push(`note claim: ${result.cleanup}`);
   // A session the start stopped for its proof keeps a failed proof in its mark, so the hook refuses its every call.
   if (proving && proved && result.outcome !== 'started') fileProof(proved, 'failed');
   // Another start took the slot or moved the order first: nothing started, and the start is refused, not halted.
@@ -1316,11 +1317,11 @@ function busyReason(busy) {
   return `the start claim of this session is busy (${busy}); a start from it may still run`;
 }
 
-// Why startHeld would refuse a start for `session` now, or null: its claim on a start holds (claimBusy), unless `claim`
+// Why startHeld would refuse a start for `session` now, or null: its claim on a start holds (launchBusy), unless `claim`
 // is false, or its earlier start record names a session that holds the next start back (earlierEnded). startHeld asks
-// both again under its claim. Reads only.
+// both again under its claim. The second check can finish a deferred release.
 function heldProblem({ store, session, cap, env, spawn, state, run, claim = true }) {
-  const busy = claim ? safely(() => claimBusy(store, session, { now: Date.now() })) : null;
+  const busy = claim ? safely(() => launchBusy(store, session)) : null;
   if (busy) return busyReason(busy);
   const earlier = safely(() => readStarted(store, session, { now: Date.now() }));
   if (!earlier) return null;

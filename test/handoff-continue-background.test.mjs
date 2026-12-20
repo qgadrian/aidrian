@@ -12,7 +12,7 @@ import { createHash } from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs, { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
-import { tmpdir } from 'node:os';
+import { hostname, tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
@@ -21,7 +21,7 @@ import { checkBrief, chainOf, commands } from '../plugins/aidrian/lib/handoff-br
 import { BACKGROUND_HOPS, backgroundNotice, backgroundPrompt, continueBrief, deliverCleared, routeOf, STALL_HOPS, UNHOOKED, ownerLines, unattendedHere, unhookedLine } from '../plugins/aidrian/lib/handoff-continue.mjs';
 import { handoffEnvDenial } from '../plugins/aidrian/lib/handoff-guard.mjs';
 import claudeCode from '../plugins/aidrian/lib/hosts/claude-code.mjs';
-import { CHAIN_CEILING, chainOwner, CLAIM_AGE, claimStart, keepClaim, noteFollow, noteFrom, noteStarted, openStore, promote, readArmed, readFrom, readHop, readStarted, startedInBackground, takeEnding, takeReady } from '../plugins/aidrian/lib/handoff-markers.mjs';
+import { CHAIN_CEILING, chainOwner, CLAIM_AGE, claimStart, dropClaim, keepClaim, launchBusy, noteFollow, noteFrom, noteStarted, openStore, promote, readArmed, readFrom, readHop, readStarted, startedInBackground, takeEnding, takeReady } from '../plugins/aidrian/lib/handoff-markers.mjs';
 import { claudeOnPath, readAsked, sessionEnded, sessionMode, sessionModel, startBackground, startChoice, startIn } from '../plugins/aidrian/lib/hosts/claude-code-background.mjs';
 import { HOSTS } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { findProject, stateDir } from '../plugins/aidrian/lib/project.mjs';
@@ -1190,6 +1190,112 @@ test('one run of a session at a time: a run that starts while another holds the 
   assert.deepEqual(inner, { outcome: 'refused', busy: 'running' });
   assert.deepEqual(starts, ['abcd1234'], 'the second run started nothing');
   assert.equal(readdirSync(setting.store.dir).filter((name) => name.startsWith('claim-')).length, 0, 'the claim is gone once the start is recorded');
+});
+
+// Claim acquisition and promotion have released generations one and two. Hold the next generation until
+// startHeld returns, so release always meets contention regardless of machine speed.
+function contendedSettlement(t, outcome) {
+  const setting = setup(t);
+  const { env } = ownMarks(t, setting);
+  const { store } = setting;
+  const lock = path.join(store.dir, '.launch-claims.lock.3');
+  const args = heldArgs(setting, env, {
+    launch: (hold) => {
+      if (!hold({ cwd: setting.dir, known: [] })) return { problem: 'hold refused' };
+      writeFileSync(lock, JSON.stringify({ host: hostname(), pid: process.pid }), { flag: 'wx' });
+      if (outcome === 'none' || outcome === 'uncertain') return { problem: 'host failure', uncertain: outcome === 'uncertain' };
+      return { id: 'abcd1234', session: NEW_SESSION, name: null, cwd: setting.dir, mode: 'auto' };
+    },
+    ...(outcome === 'unheld' ? { record: {} } : {}),
+  });
+  const result = startHeld(args);
+  assert.equal(result.outcome, outcome);
+  const file = claimFile(setting);
+  const owner = JSON.parse(readFileSync(file, 'utf8'));
+  assert.equal(owner.kept, true);
+  rmSync(lock);
+  const receipt = path.join(store.dir, `claim-${owner.claimId}.settled.json`);
+  if (outcome === 'uncertain') {
+    assert.equal(result.cleanup, undefined);
+    assert.ok(!existsSync(receipt));
+  } else {
+    assert.match(result.cleanup, /cleanup deferred/u);
+    assert.ok(existsSync(receipt));
+  }
+  return { setting, store, env, result, owner, receipt, file };
+}
+
+test('a contended handoff reports cleanup without losing the successful destination or arming clear', t => {
+  const setting = setup(t);
+  passCheck(setting);
+  const { env } = ownMarks(t, setting);
+  const lock = path.join(setting.store.dir, '.launch-claims.lock.3');
+  const host = fakeRun({ own: setting.dir });
+  const run = (command, args, options) => {
+    if (args[0] === '--bg') writeFileSync(lock, JSON.stringify({ host: hostname(), pid: process.pid }), { flag: 'wx' });
+    return host.run(command, args, options);
+  };
+  const launched = gate(setting, { env, run });
+  assert.equal(launched.exitCode, 0);
+  assert.equal(launched.out[0], 'continue: background');
+  assert.match(launched.out[1], /abcd1234/u);
+  assert.match(launched.err[0], /launch claim cleanup deferred/u);
+  rmSync(lock);
+  const clear = gate(setting, { env, run, override: 'clear' });
+  assert.equal(clear.out[0], 'continue: none');
+  assert.equal(readArmed(setting.store, SESSION), null);
+  assert.ok(!existsSync(claimFile(setting)));
+  assert.equal(bgCalls(host.calls).length, 1);
+});
+
+test('contended non-start cleanup lets the next gate retry once the lock is free', t => {
+  const { setting, env, receipt, file } = contendedSettlement(t, 'none');
+  const starts = [];
+  const retry = startHeld(heldArgs(setting, env, { launch: holdingLaunch(setting, starts) }));
+  assert.equal(retry.outcome, 'started');
+  assert.deepEqual(starts, ['abcd1234']);
+  assert.ok(!existsSync(receipt) && !existsSync(file));
+});
+
+test('contended publication cleanup preserves the successful start and refuses duplicate work', t => {
+  const { setting, env, store, receipt } = contendedSettlement(t, 'started');
+  const starts = [];
+  const retry = startHeld(heldArgs(setting, env, { launch: holdingLaunch(setting, starts), ended: () => false }));
+  assert.equal(retry.outcome, 'refused');
+  assert.equal(retry.earlier.id, 'abcd1234');
+  assert.equal(readStarted(store, SESSION).session, NEW_SESSION);
+  assert.deepEqual(starts, []);
+  assert.ok(!existsSync(receipt));
+});
+
+test('contended publication cleanup cannot authorize a launch after the destination record disappears', t => {
+  const { store, file } = contendedSettlement(t, 'started');
+  rmSync(path.join(store.dir, `started-${SESSION}.json`));
+  utimesSync(file, 1, 1);
+  assert.deepEqual(claimStart(store, SESSION), { busy: 'kept' });
+});
+
+test('contended stop cleanup is retried by preflight, never by expiring an uncertain claim', t => {
+  const stopped = contendedSettlement(t, 'unheld');
+  assert.equal(stopped.result.stopped, true);
+  assert.equal(launchBusy(stopped.store, SESSION), null);
+  assert.ok(!existsSync(stopped.file));
+  const unknown = contendedSettlement(t, 'uncertain');
+  utimesSync(unknown.file, 1, 1);
+  assert.equal(launchBusy(unknown.store, SESSION), 'kept');
+  assert.deepEqual(claimStart(unknown.store, SESSION), { busy: 'kept' });
+});
+
+test('contended cleanup cannot release a replacement even if the old receipt is replayed', t => {
+  const { store, owner, file, receipt } = contendedSettlement(t, 'none');
+  const saved = readFileSync(receipt);
+  assert.equal(dropClaim(store, SESSION, owner), true);
+  const replacement = claimStart(store, SESSION);
+  assert.ok(keepClaim(store, SESSION, replacement));
+  writeFileSync(path.join(store.dir, `claim-${replacement.claimId}.settled.json`), saved);
+  assert.equal(launchBusy(store, SESSION), 'kept');
+  assert.deepEqual(claimStart(store, SESSION), { busy: 'kept' });
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).claimId, replacement.claimId);
 });
 
 test('a gate overtaken during the host listing cannot promote or drop the replacement claim', t => {

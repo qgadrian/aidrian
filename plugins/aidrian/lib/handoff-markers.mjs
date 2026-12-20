@@ -15,6 +15,7 @@
 // start record has `sha256` and `brief` null and `project`, { run, issue, attempt }, in their place.
 //   claim-<session>.json       { at, kept, starting, claimId }   a gate run's claim on starting a session for it (claimStart),
 //                              written before the host starts anything and removed once the start record is there
+//   claim-<claimId>.settled.json   an exact-owner cleanup receipt after a conclusive start and failed release
 //   continued-<sha256>.md      the bytes of a brief that passed, as the background session it started reads them
 //   ending-<session>.json      { shell, id, next, host_pid | own, at }   a session that ends itself once its turn ends,
 //                              so the terminal of the shell `shell` opens the background session `id`, whose full id is
@@ -90,10 +91,10 @@ const MODE = /^[A-Za-z]{1,32}$/u;
 // The names of the files the store writes, and of its temporary files: the sweep deletes nothing else.
 const SESSION_PART = String.raw`[\w-]{1,128}`;
 const BRIEF_PART = String.raw`\d{4}-\d{2}-\d{2}-[A-Za-z0-9][A-Za-z0-9._-]{0,99}\.md`;
-const STORE_FILE = new RegExp(String.raw`^(?:(?:(?:armed|ready|taken|tasks|started|claim|from|gone|ending|stopping|follow)-${SESSION_PART}|checked-${BRIEF_PART}|(?:taken-${SESSION_PART}\.\d+|worktree-${SESSION_PART})\.[0-9a-f]{12})\.json|continued-[0-9a-f]{64}\.md)$`, 'u');
+const STORE_FILE = new RegExp(String.raw`^(?:(?:(?:armed|ready|taken|tasks|started|claim|from|gone|ending|stopping|follow)-${SESSION_PART}|claim-[0-9a-f]{32}\.settled|checked-${BRIEF_PART}|(?:taken-${SESSION_PART}\.\d+|worktree-${SESSION_PART})\.[0-9a-f]{12})\.json|continued-[0-9a-f]{64}\.md)$`, 'u');
 // The names of the files whose forgery would arm or deliver a continuation, or grant a session a worktree to write:
 // lib/handoff-guard.mjs refuses a subagent's write of one in any folder it cannot place.
-export const ARMING_FILE = new RegExp(String.raw`^(?:(?:(?:armed|ready|taken|gone|started|claim)-${SESSION_PART}|checked-${BRIEF_PART}|(?:taken-${SESSION_PART}\.\d+|worktree-${SESSION_PART})\.[0-9a-f]{12})\.json|continued-[0-9a-f]{64}\.md)$`, 'u');
+export const ARMING_FILE = new RegExp(String.raw`^(?:(?:(?:armed|ready|taken|gone|started|claim)-${SESSION_PART}|claim-[0-9a-f]{32}\.settled|checked-${BRIEF_PART}|(?:taken-${SESSION_PART}\.\d+|worktree-${SESSION_PART})\.[0-9a-f]{12})\.json|continued-[0-9a-f]{64}\.md)$`, 'u');
 const TEMPORARY = /^\.(.+)\.\d+\.[0-9a-f]{12}\.tmp$/u;
 // No read follows a symlink, and none waits on a FIFO or a device that has no writer.
 const NO_FOLLOW = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
@@ -693,10 +694,10 @@ function mutateClaim(store, session, now, change) {
   }
 }
 
-// Publish by rename, replacing only an expired pre-launch claim, never unlinking it first.
+// Finish any exact deferred release first. Replace an expired pre-launch claim by rename, never unlinking it first.
 export function claimStart(store, session, { now } = {}) {
-  return mutateClaim(store, session, now, (name, at, { busy }) => {
-    if (busy) return { busy };
+  return mutateClaim(store, session, now, (name, at, current) => {
+    if (current.busy && !consumeSettlement(store, session, current.claimId)) return { busy: current.busy };
     if (clearOwns(store, session, at)) return { busy: 'clear' };
     const claimId = randomBytes(16).toString('hex');
     writeMarker(store, name, { at, kept: false, claimId });
@@ -769,6 +770,60 @@ export function dropClaim(store, session, { claimId } = {}) {
     remove(store, name);
     return true;
   }) === true;
+}
+
+// A receipt is evidence of a conclusive result, not a second claim. Its name is unique to the acquisition:
+// a delayed writer cannot overwrite a replacement's receipt. No host call or lock wait is needed to publish it.
+const settlementFile = (claimId) => `claim-${claimId}.settled.json`;
+const settlementBytes = (session, claimId, marker) => `${JSON.stringify({ session, claimId, started: marker?.id ?? null, child: marker?.session ?? null })}\n`;
+
+// Only the common start gate knows which launches have conclusively finished. Keep the original result visible
+// even if the disk refuses the receipt too. A replacement needs no cleanup from this writer.
+export function settleClaim(store, session, claimId, marker) {
+  if (dropClaim(store, session, { claimId })) return null;
+  const name = sessionFile('claim', session);
+  if (!store.refused && name && isStartClaimId(claimId)) {
+    const current = claimState(store, path.join(store.dir, name), Date.now());
+    if (!current.busy || (current.claimId && current.claimId !== claimId)) return null;
+    try {
+      if (writeStoreFile(store, settlementFile(claimId), settlementBytes(session, claimId, marker))) {
+        return 'launch claim cleanup deferred; the next gate retries cleanup before deciding whether a new launch is allowed';
+      }
+    } catch {
+      // Leave the claim in place and surface the storage failure below.
+    }
+  }
+  return 'launch claim cleanup could not be recorded; check the continuation store and the recorded outcome before retrying';
+}
+
+function hasSettlement(store, session, claimId) {
+  if (!isStartClaimId(claimId)) return false;
+  const read = readOwnFile(path.join(store.dir, settlementFile(claimId)), { uid: store.uid, cap: MARKER_CAP });
+  if (!read) return false;
+  if (read.text === settlementBytes(session, claimId)) return true;
+  // Publication is conclusive only while the matching record still protects the successor.
+  const started = readStarted(store, session);
+  return Boolean(started && read.text === settlementBytes(session, claimId, started));
+}
+
+// Called only under the launch lock, with the current claim read under that lock. Never remove the start record:
+// the normal prior-session check must still refuse a duplicate after a successful launch.
+function consumeSettlement(store, session, claimId) {
+  if (!hasSettlement(store, session, claimId)) return false;
+  remove(store, sessionFile('claim', session));
+  remove(store, settlementFile(claimId));
+  return true;
+}
+
+// Project preflight and clear publication can refuse before acquisition. Retry once, only for a matching receipt.
+export function launchBusy(store, session) {
+  const name = sessionFile('claim', session);
+  if (store.refused || !name) return 'unknown';
+  const current = claimState(store, path.join(store.dir, name), Date.now());
+  if (!hasSettlement(store, session, current.claimId)) return current.busy;
+  const released = mutateClaim(store, session, undefined, (file, at, owner) =>
+    owner.claimId === current.claimId && consumeSettlement(store, session, owner.claimId));
+  return released ? null : claimBusy(store, session);
 }
 
 const idOrNull = (value) => value === null || (typeof value === 'string' && SESSION_ID.test(value));

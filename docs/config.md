@@ -2700,7 +2700,8 @@ The write-ahead and final start rows carry the same `claimId` (32 lowercase hexa
 that ID on a stopped orphan, the gate releases only the matching claim, never a later start or handoff by the same
 driver. If interrupted after the write or unable to take the [claim lock](handoff.md), the driver's next check
 retries cleanup for its latest start in that run. A settled issue alone does not prove the claim was released.
-Older rows without an ID still settle, but cannot release a claim.
+Older rows without an ID still settle, but cannot release a claim. A conclusive launch whose immediate release
+failed reports `note claim:`; [deferred cleanup](handoff.md#when-claim-cleanup-is-deferred) does not change its outcome.
 
 A start that cannot go on safely halts: `aidrian project start` exits 1, its first line is `halt <cause>`, and no issue
 is parked. Most halts record nothing, such as a user the forge does not let push, a sandbox with no network, or a

@@ -42,7 +42,7 @@ import { baseBranchTip, commandConfig, committedConfig, handoffModelErrors, load
 import { CONTINUE_ROUTES } from './config-schema.mjs';
 import { foldCase, resolvedPath } from './fs.mjs';
 import { treeOf } from './git.mjs';
-import { arm, cancelArmed, CHAIN_CEILING, chainLimit, chainOwner, checkedSha, claimBusy, clearOwns, clearPending, dropStopping, floorFits, floorProgress, fresh, hasControl, keepBrief, lookStarted, noteEnding, noteFollow, noteFrom, noteLastEnding, noteStopping, openStore, ownerOfStarted, PLAIN_NAME, promote, readContainedBrief, readFollow, readFrom, readStarted, SESSION_ID, SLUG, slugOf, startedInBackground, storePath, sweep, takeEnding, takeReady, withLaunchLock } from './handoff-markers.mjs';
+import { arm, cancelArmed, CHAIN_CEILING, chainLimit, chainOwner, checkedSha, claimBusy, clearOwns, clearPending, dropStopping, floorFits, floorProgress, fresh, hasControl, keepBrief, launchBusy, lookStarted, noteEnding, noteFollow, noteFrom, noteLastEnding, noteStopping, openStore, ownerOfStarted, PLAIN_NAME, promote, readContainedBrief, readFollow, readFrom, readStarted, SESSION_ID, SLUG, slugOf, startedInBackground, storePath, sweep, takeEnding, takeReady, withLaunchLock } from './handoff-markers.mjs';
 import { continueRoutes, detectHost, promptReader, sessionIdentity, trustedTranscript } from './hosts/index.mjs';
 import { branchOf } from './handoff-sections.mjs';
 import { sectionItems } from './markdown-sections.mjs';
@@ -339,7 +339,7 @@ function armed({ host, found, slug, chain, hash, store, session, now, route, fal
   const publish = () => arm(store, { route, session, brief: found.path, slug, chain, sha256: hash }, { now });
   // Keep the ownership reads and publication together. Host-specific advice is formatted after unlocking.
   const result = route !== 'clear' ? { file: publish() } : withLaunchLock(store, () => {
-    const busy = claimBusy(store, session) ?? (clearOwns(store, session, Date.now()) ? 'clear' : null);
+    const busy = launchBusy(store, session) ?? (clearOwns(store, session, Date.now()) ? 'clear' : null);
     if (busy) return { busy };
     const { earlier, unread } = priorStart(store, session);
     if (unread || (earlier && !isDeepStrictEqual(earlier, confirmedEnded))) return { earlier, unread };
@@ -461,9 +461,19 @@ function startInBackground(ready) {
   if (held.outcome === 'started') {
     const { marker } = held;
     const { ending, stays } = handTerminal({ host, store, session, env, home, run, now, mode, id: marker.id, next: marker.session ?? null });
-    return startedLines(host, marker, { ending, stays, unhooked: ending === null && stays === null && unhooked({ host, store, session, env, home, now, mode }) });
+    const answer = startedLines(host, marker, { ending, stays, unhooked: ending === null && stays === null && unhooked({ host, store, session, env, home, now, mode }) });
+    if (held.cleanup) answer.err.push(`note claim: ${held.cleanup}`);
+    return answer;
   }
-  if (held.outcome === 'refused') return refusedLines({ handoff, held, slug });
+  if (held.outcome === 'refused') {
+    const answer = refusedLines({ handoff, held, slug });
+    if (held.cleanup) answer.err.push(`note claim: ${held.cleanup}`);
+    return answer;
+  }
+  if (held.cleanup) {
+    const why = held.stopped ? `background session ${held.started.id} was stopped` : `no background session started, since ${held.problem}`;
+    return none(`${why}; ${held.cleanup}`);
+  }
   if (held.outcome === 'uncertain') return uncertain({ handoff, slug, problem: held.problem });
   if (held.outcome === 'none') {
     // A start that failed before its hold never read the start record: a session it names still owns the work, unless

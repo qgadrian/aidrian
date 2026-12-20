@@ -28,7 +28,7 @@
 // absolute brief path and a sha256, or, for a session started from no brief, a null brief and, in the record, the
 // project run's `project`.
 
-import { claimStart, dropClaim, keepClaim, lookStarted, noteFrom, noteStarted, stoppingNow } from './handoff-markers.mjs';
+import { claimStart, keepClaim, lookStarted, noteFrom, noteStarted, settleClaim, stoppingNow } from './handoff-markers.mjs';
 import { dropPending, markDriver, markPending, markUnattended } from './unattended-mark.mjs';
 
 // What `act` returns, or null when it throws: a store write the disk refuses.
@@ -53,6 +53,8 @@ export function safely(act) {
 //   { outcome: 'unheld', started, stopped } a session started that could not be held, or that the adapter started though
 //                                    the hold refused: stopped, with its pending mark removed, or, when `stopped` is
 //                                    false, still running and held by that mark.
+// A conclusive outcome may also carry `cleanup`, a notice that releasing its claim failed. It never changes
+// the outcome or calls the host again. An uncertain start gets no release receipt.
 // `launch(hold)` returns the adapter's { id, session, name, cwd, mode }, or { problem, uncertain }. `stop(id)` stops a
 // started session: whether it did. `ended(record)` says whether the host lists the session a start record names as
 // ended: true, false, or null when it cannot tell; without it, a live record always refuses. `store` is the
@@ -76,7 +78,10 @@ function held({ session, launch, stop, ended, store, root, floor, record, tags, 
   const release = () => state.pending && safely(() => dropPending(state.pending));
   const settle = (result, keep = false) => {
     if (keep) keepClaim(store, session, { claimId: state.claimId });
-    else if (state.claimId) dropClaim(store, session, { claimId: state.claimId });
+    else if (state.claimId) {
+      const cleanup = settleClaim(store, session, state.claimId, result.marker);
+      if (cleanup) return { ...result, cleanup };
+    }
     return result;
   };
   let started;

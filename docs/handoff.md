@@ -292,6 +292,19 @@ a folder its group may write passes, since a umask of 002 is common. A sweep del
 stamp files after 24 hours, and the chain floors, the kept briefs of the background route, and the records of the task
 worktrees `aidrian worktree new` made in a session ([agent gates](hooks.md#agent-gates)) after 30 days.
 
+### When claim cleanup is deferred
+
+A confirmed non-start, a confirmed stop, or a published successor settles a launch. If the gate cannot release
+the claim under the lock, it reports `launch claim cleanup deferred` and writes `claim-<claimId>.settled.json`.
+The outcome stands: follow a successful handoff to its successor, not a second launch. A failed launch with
+deferred cleanup arms no clear in that pass.
+
+The next acquisition, project start preflight, or clear publication checks at most one receipt, for the current
+session and exact claim ID. Under the launch lock it removes only that claim and receipt. After a successful
+launch the matching start record must still be readable and stays in place to prevent a duplicate. The receipt
+never expires, releases a replacement, or authorizes a launch by itself. An uncertain launch gets no receipt.
+If the receipt cannot be written either, the gate reports that failure and leaves the claim for review below.
+
 ### Recovering an unresolved start
 
 The Human checks the host's session list and history for the launch folder and time. Let an active gate finish.

@@ -115,11 +115,6 @@ export function workflow(skills, file, state) {
 function prepare({ dir, file, run }, success = false) {
   const copy = path.join(path.dirname(dir), 'plugin');
   cpSync(plugin, copy, { recursive: true });
-  const server = path.join(copy, 'opencode/server.mjs');
-  const source = read(server);
-  const entries = Object.keys(references).filter(id => !source.includes(`'${id}':`))
-    .map(id => `  '${id}': new URL('../skills/${id}/SKILL.md', import.meta.url),`);
-  writeFileSync(server, source.replace('const skills = {', `const skills = {\n${entries.join('\n')}`));
   const config = file('opencode.json');
   writeFileSync(config, JSON.stringify({ ...JSON.parse(read(config)), plugins: [copy] }));
   const skills = path.join(copy, 'skills');

@@ -1215,7 +1215,7 @@ The loopback model returns a structured summary for requested compaction. The se
 session and receives the summary marker. The reader sees one completed boundary between two primary calls.
 `sessionUsage` retains the first context (42 tokens) and the last (17); `aggregateUsage` counts 41 uncached input,
 18 cache read and 8 output tokens. The summary request (91 input, 11 output) contributes a boundary only. This short live
-history fits on one data page; a boundary spanning separate data pages still has synthetic coverage only.
+history fits on one data page. The terminal proof below splits the same usage across pages.
 
 At `experimental.idle`, the last `session.context` message on each completed primary turn matched the
 history reader's assistant ID and context size (30 + 12 cached, then 11 + 6 cached). The intervening idle
@@ -1241,6 +1241,17 @@ The plugin reads `session.context` twice at each idle. Both pairs agree, yet aft
 contains only the second primary request (17 of 59 input tokens). Matching reads cannot establish that the
 history is complete. The probe supplies a synthetic end cursor to measure the loss; it does not read the
 paginated history endpoint.
+
+On macOS, `node scripts/opencode-tui-history-proof.mjs` runs that synthetic conversation in an isolated
+OpenCode 2.6.6 standalone terminal. Its supplied client exposes `ctx.client.message.list(query, { signal })`;
+`ctx.client.session.message` exposes only `get`. For the root created by the probe, ascending order and
+then `cursor.next` returned six one-message pages and an empty final page. The projected usage retained
+both contexts (42 and 17 tokens) and the completed boundary ID seen at idle. A pre-aborted request rejected.
+
+`readClientUsage` normally requests 100 messages at a time, with one second total, 20 pages and 8 MiB
+of decoded JSON checked after delivery. Only usage and boundary metadata survive projection. The proof
+does not establish snapshot consistency during writes, transcript trust, or client availability in server
+hooks. No production hook uses the terminal client.
 
 ## Limits
 

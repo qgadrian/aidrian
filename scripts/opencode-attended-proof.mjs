@@ -110,7 +110,10 @@ async function probe(ctx, record, directory, instruction, fixture) {
   ctx.ui.toast.show({ message: 'TrialComplete', variant: 'success' });
 }
 
-export const terminal = String.raw`
+const trials = String.raw`[(b"SourceRoot", b""), (b"CancelTrial", b"\x1b"), (b"StayTrial", b"\r"),
+                         (b"SwitchTrial", b"\x1b[B\r"), (b"DestinationRoot", b""), (b"TrialComplete", b"")]`;
+function driver(steps) {
+  return String.raw`
 import os, pty, re, signal, sys, termios, time
 seconds = int(sys.argv[1])
 manual = os.environ.get("TRIAL_MANUAL") == "1"
@@ -125,8 +128,7 @@ def timeout(*args):
 signal.signal(signal.SIGALRM, timeout)
 try:
     screen = b""
-    steps = [(b"SourceRoot", b""), (b"CancelTrial", b"\x1b"), (b"StayTrial", b"\r"),
-             (b"SwitchTrial", b"\x1b[B\r"), (b"DestinationRoot", b""), (b"TrialComplete", b"")]
+    steps = ${steps}
     if manual:
         steps = [(b"SourceRoot", b""), (b"Save Local Copy", b"\r"), (b"Local copy verified", b"")]
     for marker, keys in steps:
@@ -158,6 +160,9 @@ finally:
             raise TimeoutError("PTY group still present")
         time.sleep(0.02)
 `;
+}
+
+export const terminal = driver(trials);
 
 export function verifyTransition(rows) {
   const source = rows[1]?.id;
@@ -240,6 +245,15 @@ async function launch(dir, port, requests, mode) {
           .catch(error => { record(String(error)); ctx.ui.toast.show({ message: 'TrialComplete' }); }), 1000);
       } };
     `);
+    await runTerminal(dir, terminal, manual);
+    if (manual) {
+      const copy = join(dir, 'probe-state', `continued-${fixture.sha}.md`);
+      assert.equal(verifiedText({ ...fixture, copy }, instruction), expected);
+      assert.deepEqual(requests, []);
+    } else verifyDelivery(readFileSync(events, 'utf8').trim().split('\n').map(JSON.parse), requests, dir, expected);
+}
+
+export async function runTerminal(dir, program = driver('[(b"TrialComplete", b"")]'), manual = false) {
     const env = { PATH: process.env.PATH, HOME: dir, TMPDIR: dir, TERM: 'xterm-256color',
       XDG_CONFIG_HOME: join(dir, 'config'), XDG_STATE_HOME: join(dir, 'state'),
       XDG_DATA_HOME: join(dir, 'data'), XDG_CACHE_HOME: join(dir, 'cache'),
@@ -247,13 +261,8 @@ async function launch(dir, port, requests, mode) {
     if (manual) env.TRIAL_MANUAL = '1';
     const policy = `(version 1)(allow default)(deny network-outbound)
       (allow network-outbound (remote tcp "localhost:*"))`;
-    await promisify(execFile)('/usr/bin/sandbox-exec', ['-p', policy, 'python3', '-c', terminal,
+    await promisify(execFile)('/usr/bin/sandbox-exec', ['-p', policy, 'python3', '-c', program,
       '12', 'opencode', '--standalone'], { cwd: dir, env });
-    if (manual) {
-      const copy = join(dir, 'probe-state', `continued-${fixture.sha}.md`);
-      assert.equal(verifiedText({ ...fixture, copy }, instruction), expected);
-      assert.deepEqual(requests, []);
-    } else verifyDelivery(readFileSync(events, 'utf8').trim().split('\n').map(JSON.parse), requests, dir, expected);
 }
 
 async function run(mode) {

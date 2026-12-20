@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { publish, recent, windows } from '../plugins/aidrian/lib/subscription-cache.mjs';
-import { codexWindows, countdown, subscriptions } from '../plugins/aidrian-opencode-mod/subscriptions.mjs';
+import { codexWindows, countdown, subscriptions, usageThresholds, windowLabel } from '../plugins/aidrian-opencode-mod/subscriptions.mjs';
 import { meter } from '../plugins/aidrian-opencode-mod/meter.mjs';
 
 test('Codex windows are identified by duration even on weekly-only plans', () => {
@@ -16,9 +16,17 @@ test('Codex windows are identified by duration even on weekly-only plans', () =>
   const result = codexWindows({ rateLimitsByLimitId: { codex: { primary, secondary } } }, 1);
   assert.deepEqual(result.map(w => w.kind), ['seven_day', 'five_hour']);
   assert.deepEqual(codexWindows({ rateLimits: { primary: { ...primary, windowDurationMins: 60 } } }, 1), []);
-  assert.deepEqual([39, 40, 60, 85].map(p => meter(p, [40, 60, 85]).level), [0, 1, 2, 3]);
+  assert.deepEqual([39, 40, 60, 85].map(p => meter(p, usageThresholds).level), [0, 1, 2, 3]);
   assert.equal(countdown(3600001), '1h01m');
   assert.equal(countdown(90000000), '1d1h');
+});
+
+test('show only the applicable window with a distinct icon, including weekly-only secondary slots', () => {
+  const labels = result => codexWindows({ rateLimits: result }, 1).map(w => windowLabel(w.kind));
+  const sample = { usedPercent: 60, resetsAt: 3000 };
+  assert.deepEqual(labels({ secondary: { ...sample, windowDurationMins: 10080 } }), ['📅 7d']);
+  assert.deepEqual(labels({ primary: { ...sample, windowDurationMins: 300 } }), ['⏳ 5h']);
+  assert.deepEqual(labels({}), []);
 });
 
 test('disabled sources do no work and unavailable providers leave Go visible', async () => {

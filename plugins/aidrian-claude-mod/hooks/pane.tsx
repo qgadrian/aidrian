@@ -564,7 +564,7 @@ function modelCard(ui: Ui, state: RenderState, settings: Settings) {
       {fiveHour && meterRow(ui, '⏳ 5h   ', fiveHour.percent, usageColor, resetLabel(fiveHour.resetsAt, state.now))}
       {sevenDay && meterRow(ui, '📅 7d   ', sevenDay.percent, usageColor, resetLabel(sevenDay.resetsAt, state.now))}
       {state.codexLimits.filter(item => item.resetsAt > state.now && state.now - item.at < 600000).map(item =>
-        meterRow(ui, item.kind === 'five_hour' ? 'Codex 5h ' : 'Codex 7d ', item.percent, usageColor, resetLabel(item.resetsAt, state.now)),
+        meterRow(ui, item.kind === 'five_hour' ? '⏳ Codex 5h ' : '📅 Codex 7d ', item.percent, usageColor, resetLabel(item.resetsAt, state.now)),
       )}
     </Box>
   )

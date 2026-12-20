@@ -3,6 +3,13 @@ import { homedir } from 'node:os';
 import { isAbsolute } from 'node:path';
 import { publish, recent, windows } from '../aidrian/lib/subscription-cache.mjs';
 
+export const usageThresholds = [40, 60, 85];
+
+export function windowLabel(kind) {
+  if (kind === 'five_hour') return '⏳ 5h';
+  if (kind === 'seven_day') return '📅 7d';
+}
+
 export function codexWindows(result, now) {
   const limits = result.rateLimitsByLimitId?.codex ?? result.rateLimits;
   const values = [];

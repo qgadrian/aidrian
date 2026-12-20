@@ -4,7 +4,7 @@ import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "so
 import { localTarget, readSnapshot } from "./snapshot.mjs"
 import { snapshotLines } from "./rows.mjs"
 import { contextUsage, meter, tokenLabel } from "./meter.mjs"
-import { countdown, subscriptions } from "./subscriptions.mjs"
+import { countdown, subscriptions, usageThresholds, windowLabel } from "./subscriptions.mjs"
 
 const panelName = "aidrian.cockpit"
 
@@ -102,8 +102,8 @@ export default Plugin.define({
               <text fg={context.theme.text.base}>{group.name}</text>
               <For each={group.limits}>{item => (
                 <box flexDirection="row" flexWrap="wrap">
-                  <text fg={context.theme.text.base}>{item.kind === "five_hour" ? "5h " : "7d "}</text>
-                  <Gauge percent={item.percent} thresholds={[40, 60, 85]} />
+                  <text fg={context.theme.text.base}>{`${windowLabel(item.kind)} `}</text>
+                  <Gauge percent={item.percent} thresholds={usageThresholds} />
                   <text fg={context.theme.text.muted}>{` ↻${countdown(item.resetsAt - now())}`}</text>
                 </box>
               )}</For>

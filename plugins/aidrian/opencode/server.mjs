@@ -3,7 +3,7 @@
 // be selected through plugin options. Host arguments never reach the bridge's test seams.
 
 import { setup } from './bridge.mjs';
-import { applyChoices, inspectRoles, profileRpc } from './orchestration.mjs';
+import { applyChoices, inspectRoles, profileRpc, profileVersion } from './orchestration.mjs';
 import { readCatalog } from './agents.mjs';
 import { SESSION_GUARDS } from './routes.mjs';
 import { readFileSync } from 'node:fs';
@@ -46,7 +46,7 @@ async function install(context) {
       inspect: async () => {
         const directory = context.location.directory;
         const { data } = await context.agent.list({});
-        return { directory, ...inspectRoles(data, catalog) };
+        return { directory, profileVersion, ...inspectRoles(data, catalog) };
       },
     });
   }

@@ -5,6 +5,7 @@ export const profileRpc = {
   events: {},
   methods: { inspect: { input: { type: 'object', additionalProperties: false }, output: { type: 'object' } } },
 };
+export const profileVersion = 1;
 const segment = /^[^\s\p{C}#/\\]+$/u;
 const valid = value => typeof value === 'string' && segment.test(value) && value !== '.' && value !== '..';
 
@@ -104,8 +105,12 @@ export function launchPlan(profile, overrides, models, selected) {
   const children = profile.roles.filter(role => role !== primary);
   if (!children.length) throw new Error('Install at least one matching specialist role.');
   const resolve = (role, parent) => {
+    if (role.conflict && !overrides[role.id]) throw new Error(`${role.id}: ${role.conflict}. Select an explicit terminal override.`);
     const { ref } = assignment(role, overrides, parent);
     if (!ref) throw new Error('Select a primary model first.');
+    if (profile.providers && !profile.providers.includes(ref.providerID)) {
+      throw new Error(`${role.id}: ${ref.providerID} is outside profile ${profile.name}. Check project and terminal overrides.`);
+    }
     return available(ref, models, role.id);
   };
   const model = resolve(primary, selected);
@@ -117,17 +122,42 @@ export function launchPlan(profile, overrides, models, selected) {
     reference(choice, role.id);
     aidrianModels[role.id] = choice;
   }
-  return { agent: coordinator, model, metadata: { aidrianModels } };
+  const metadata = { aidrianModels };
+  if (profile.name) metadata.coordinatorProfile = profile.name;
+  return { agent: coordinator, model, metadata };
 }
 
 // Only a fresh direct dispatch from an explicitly configured coordinator receives its frozen choices.
 export async function applyChoices(context, event) {
   if (event.tool !== 'subagent' || event.agent !== coordinator) return;
   const input = event.input;
-  if (input?.model !== undefined || input?.sessionID !== undefined || !/^aidrian-[a-z][a-z-]+$/u.test(input?.agent)) return;
+  if (!input || input.sessionID !== undefined) return;
+  let session;
   try {
-    const session = await context.session.get({ sessionID: event.sessionID });
-    if (!session || session.parentID || session.agent !== coordinator) return;
+    session = await context.session.get({ sessionID: event.sessionID });
+  } catch {
+    return;
+  }
+  if (!session || session.parentID || session.agent !== coordinator) return;
+  if (session.metadata?.coordinatorProfile) {
+    const { aidrianModels } = session.metadata;
+    if (!aidrianModels || typeof aidrianModels !== 'object' || Array.isArray(aidrianModels) || !Object.keys(aidrianModels).length) return;
+    let model;
+    try {
+      for (const [id, choice] of Object.entries(aidrianModels)) {
+        const name = nativeName(reference(choice, id));
+        if (id === input.agent) model = name;
+      }
+    } catch {
+      return;
+    }
+    if (!model) throw new Error('Specialist outside the confirmed profile.');
+    if (input.model !== undefined && input.model !== model) throw new Error('Model differs from the confirmed profile.');
+    event.input = { ...input, model };
+    return;
+  }
+  if (input.model !== undefined || !/^aidrian-[a-z][a-z-]+$/u.test(input.agent)) return;
+  try {
     const { aidrianModels: choices } = session.metadata ?? {};
     if (!choices || !Object.hasOwn(choices, input.agent)) return;
     const model = nativeName(reference(choices[input.agent], input.agent));

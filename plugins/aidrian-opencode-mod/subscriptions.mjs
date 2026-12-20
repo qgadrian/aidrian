@@ -32,8 +32,8 @@ export function providerUsage(messages, options, boundary) {
   return [...usage.values()];
 }
 
-export function usageLabel(row) {
-  if (!row.tokens && !row.cost) return 'No session usage';
+export function usageLabel(row, showNoSessionUsage = true) {
+  if (!row.tokens && !row.cost) return showNoSessionUsage ? 'No session usage' : '';
   const cost = row.cost > 0 ? ` · $${row.cost.toFixed(4)}` : '';
   return `${row.tokens.toLocaleString('en')} tokens${cost}`;
 }

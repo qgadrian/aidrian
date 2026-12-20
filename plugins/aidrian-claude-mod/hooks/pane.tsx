@@ -135,10 +135,14 @@ export function registerPane(on: On, options: PluginOptions) {
       target: () => targetOf($),
       snapshot: async (asked: Target) => {
         if (options.shareLimits === true) {
+          const at = await io.now()
+          if (pendingLimits && at - pendingLimits.at >= 600000) pendingLimits = null
           const measured = pendingLimits
-          const limits = await exchangeLimits(io, asked, measured).catch(() => [])
-          if (pendingLimits === measured) pendingLimits = null
-          await update($, codexLimits, () => limits)
+          const limits = await exchangeLimits(io, asked, measured).catch(() => null)
+          if (limits !== null) {
+            if (pendingLimits === measured) pendingLimits = null
+            await update($, codexLimits, () => limits)
+          }
         }
         return readAll(io, asked, settings.prefixes)
       },

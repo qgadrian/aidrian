@@ -189,11 +189,25 @@ Provider usage lists providers with measured replies in the current session. It 
 (including cache and reasoning) and positive costs reported by OpenCode for loaded messages before
 the revert boundary. These are session totals, separate from account limits. For example, DeepSeek
 shows tokens and reported cost without reading an API key or querying a prepaid balance.
-Set `"alwaysShowProviders": ["openai", "anthropic", "deepseek"]` in `options` to pin provider IDs,
-or `"alwaysShowProviders": true` to pin all enabled subscription sources. Set `"providerUsage": false`
-to hide the section and stop requests. Only used or pinned providers trigger account reads.
+In OpenCode's `~/.config/opencode/cli.json`, add `providerUsage` inside the cockpit plugin's
+`options` alongside `binary`. This example pins three providers and hides empty usage labels:
 
-Subscription meters are optional and independent of the Context meter. Set any of these in `options`:
+```json
+{
+  "providerUsage": {
+    "enabled": true,
+    "alwaysShowProviders": ["openai", "anthropic", "deepseek"],
+    "showNoSessionUsage": false
+  }
+}
+```
+
+Omit `alwaysShowProviders` for session providers only, or set it to `true` to pin all enabled
+subscription sources. `showNoSessionUsage` defaults to `true`. When false, a pinned provider with
+no session usage shows just its available limits and disappears if it has none. Set `enabled` to
+`false` to hide the section and stop requests. Only used or pinned providers trigger account reads.
+
+Subscription meters are optional and independent of the Context meter. Set these inside `providerUsage`:
 
 - `codexBinary`: absolute path to a trusted local Codex executable. The cockpit runs `codex app-server`
   in the home directory and requests `account/rateLimits/read` for the CLI's signed-in account.

@@ -267,14 +267,14 @@ export async function findTranscript(io, { configDir, session }) {
 export async function exchangeLimits(io, target, measured) {
   const runner = await runnerFor(io, target);
   const found = await findCli(io, { cwd: target.cwd, runner });
-  if (!found.cli) return [];
+  if (!found.cli) return null;
   const path = `${parentOf(found.cli)}/subscription-cache.mjs`;
   const script = await realStat(io, path, 'file');
-  if (!script || script.isLink || script.realPath !== path || !runner.outside(path)) return [];
+  if (!script || script.isLink || script.realPath !== path || !runner.outside(path)) return null;
   const result = await runner.run('node', [path, JSON.stringify(measured)], { timeoutMs: 2000 });
-  if (result.exitCode !== 0) return [];
+  if (result.exitCode !== 0) return null;
   const limits = JSON.parse(result.stdout);
-  return Array.isArray(limits) ? limits : [];
+  return Array.isArray(limits) ? limits : null;
 }
 
 // The snapshot's arguments after node, each flag as `--name=value`, so no value reads as a flag of its own.

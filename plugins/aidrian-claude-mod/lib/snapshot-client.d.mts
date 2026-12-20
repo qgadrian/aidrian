@@ -15,7 +15,7 @@ export type Io = {
   enabledPlugins: () => Promise<unknown>
 }
 export type Target = { session: string; cwd: string; root: string }
-export function exchangeLimits(io: Io, target: Target, measured: unknown): Promise<import('../types').SharedLimit[]>
+export function exchangeLimits(io: Io, target: Target, measured: unknown): Promise<import('../types').SharedLimit[] | null>
 export type Place = { configDir: string; marketplace: string }
 export type ResultKind = 'ok' | 'missing' | 'refused' | 'no-node' | 'off' | 'failed' | 'timed-out'
 export type SnapshotRun = { kind: ResultKind; snapshot?: Record<string, unknown>; transcript?: string | null }

@@ -92,10 +92,12 @@ test('limit exchange only runs the installed helper through the checked runner',
   const env = layout();
   const target = { cwd: env.project, root: env.project };
   const io = env.io({ run: async () => ({ exitCode: 0, stdout: '[]' }) });
-  await exchangeLimits(io, target, null);
+  assert.equal(await exchangeLimits(io, target, null), null);
   assert.equal(io.calls.length, 0);
   const script = write(path.join(env.install, 'lib/subscription-cache.mjs'), '');
-  await exchangeLimits(io, target, null);
+  assert.deepEqual(await exchangeLimits(io, target, null), []);
+  const failed = env.io({ run: async () => ({ exitCode: 1, stdout: '' }) });
+  assert.equal(await exchangeLimits(failed, target, null), null);
   assert.deepEqual(io.calls[0].argv, [path.join(env.bin, 'node'), script, 'null']);
   const off = env.io({ enabled: {} });
   await exchangeLimits(off, target, null);

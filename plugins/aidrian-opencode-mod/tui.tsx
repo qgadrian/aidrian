@@ -65,7 +65,8 @@ export default Plugin.define({
       )
     }
     function Subscriptions(props: { id: string }) {
-      const usage = createMemo(() => providerUsage(sessions.message.list(props.id), context.options, sessions.get(props.id)?.revert?.messageID))
+      const options = context.options.providerUsage ?? {}
+      const usage = createMemo(() => providerUsage(sessions.message.list(props.id), options, sessions.get(props.id)?.revert?.messageID))
       const providers = createMemo(() => usage().map(row => row.id), undefined, {
         equals: (a, b) => a?.length === b.length && b.every((id, i) => id === a[i]),
       })
@@ -82,7 +83,7 @@ export default Plugin.define({
         async function refreshLimits() {
           const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15000)])
           const go = async () => (await context.client.experimental.usage.limits({ location }, { signal })).data?.go
-          const next = await subscriptions(context.options, go, signal, ids)
+          const next = await subscriptions(options, go, signal, ids)
           if (controller.signal.aborted) return
           setNow(Date.now())
           setGroups(next)
@@ -101,15 +102,15 @@ export default Plugin.define({
         const limits = group?.limits.filter(item => item.resetsAt > now() && now() - item.at < 600000) ?? []
         const provider = context.data.location.provider.list(sessions.get(props.id)?.location)?.find(p => p.id === row.id)
         const name = limits.length ? group?.name : provider?.name
-        return { name: name ?? row.id, usage: usageLabel(row), limits }
-      }))
+        return { name: name ?? row.id, usage: usageLabel(row, options.showNoSessionUsage), limits }
+      }).filter(group => group.usage || group.limits.length))
       return (
         <Show when={visibleGroups().length}>
           <box flexDirection="column">
             <text fg={context.theme.text.base}><b>Provider usage</b></text>
             <For each={visibleGroups()}>{group => <>
               <text fg={context.theme.text.base}>{group.name}</text>
-              <text fg={context.theme.text.muted}>{group.usage}</text>
+              <Show when={group.usage}><text fg={context.theme.text.muted}>{group.usage}</text></Show>
               <For each={group.limits}>{item => (
                 <box flexDirection="row" flexWrap="wrap">
                   <text fg={context.theme.text.base}>{`${windowLabel(item.kind)} `}</text>
@@ -189,7 +190,7 @@ export default Plugin.define({
             <Cockpit id={props.sessionID} />
           </Show>
           <Show when={context.options.contextMeter === true}><ContextMeter id={props.sessionID} /></Show>
-          <Show when={visible() && context.options.providerUsage !== false}>
+          <Show when={visible() && context.options.providerUsage?.enabled !== false}>
             <Subscriptions id={props.sessionID} />
           </Show>
         </>

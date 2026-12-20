@@ -53,6 +53,8 @@ test('active session providers accumulate measured tokens and cost; pins add no 
   const pinned = providerUsage(messages, { alwaysShowProviders: ['deepseek', 'anthropic'] });
   assert.deepEqual(pinned.map(row => row.id), ['deepseek', 'openai', 'anthropic']);
   assert.equal(usageLabel(pinned[2]), 'No session usage');
+  assert.equal(usageLabel(pinned[2], false), '');
+  assert.equal(usageLabel(rows[0], false), '40 tokens · $0.0060');
   assert.deepEqual(providerUsage([], { codexBinary: '/bin/example', alwaysShowProviders: true }).map(row => row.id), ['openai']);
 });
 

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,27 +15,34 @@ async function probe(ctx, record) {
     ctx.ui.router.navigate({ type: 'session', sessionID: data.id });
     await ctx.data.session.sync(data.id);
     await new Promise(resolve => setTimeout(resolve, 500));
-    record(ctx.ui.router.current());
+  }
+  async function snapshot() {
+    // One more than the maximum expected count exposes any extra session.
+    const page = await ctx.client.session.list({ limit: 3 });
+    record({ route: ctx.ui.router.current(), ids: page.data.map(session => session.id).sort() });
   }
   record(ctx.app.version);
   if (ctx.app.version !== '2.6.6') throw new Error('Expected OpenCode 2.6.6');
   await open('SourceRoot');
+  await snapshot();
   for (const title of ['CancelTrial', 'StayTrial', 'SwitchTrial']) {
     const choice = await ctx.ui.dialog.select({ title, options: [
       { title: 'Stay', value: 'stay' }, { title: 'FreshRoot', value: 'fresh' },
     ] });
     record(choice ?? 'dismissed');
     if (choice === 'fresh') await open('DestinationRoot');
+    await snapshot();
   }
   ctx.ui.toast.show({ message: 'TrialComplete', variant: 'success' });
 }
 
-const terminal = String.raw`
-import os, pty, re, signal, termios
+export const terminal = String.raw`
+import os, pty, re, signal, sys, termios, time
+seconds = int(sys.argv[1])
 pid, fd = pty.fork()
 if not pid:
     termios.tcsetwinsize(0, (42, 140))
-    os.execvp("opencode", ["opencode", "--standalone"])
+    os.execvp(sys.argv[2], sys.argv[2:])
 def timeout(*args):
     raise TimeoutError(marker)
 signal.signal(signal.SIGALRM, timeout)
@@ -43,7 +50,7 @@ try:
     screen = b""
     for marker, keys in [(b"SourceRoot", b""), (b"CancelTrial", b"\x1b"), (b"StayTrial", b"\r"),
                          (b"SwitchTrial", b"\x1b[B\r"), (b"DestinationRoot", b""), (b"TrialComplete", b"")]:
-        signal.alarm(12)
+        signal.alarm(seconds)
         while marker not in re.sub(rb"\x1b\[[0-9;?]*[a-zA-Z]", b"", screen):
             chunk = os.read(fd, 65536)
             if not chunk: raise EOFError(marker)
@@ -53,20 +60,36 @@ try:
             screen = b""
 finally:
     signal.alarm(0)
-    if not os.waitpid(pid, os.WNOHANG)[0]:
-        os.kill(pid, signal.SIGKILL)
-        os.waitpid(pid, 0)
+    # forkpty creates a private session. Keep its leader unreaped until signalling.
+    try:
+        os.killpg(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    os.waitpid(pid, 0)
+    os.close(fd)
+    deadline = time.monotonic() + 5
+    while True:
+        try:
+            os.killpg(pid, 0)
+        except ProcessLookupError:
+            open("stopped", "x").close()
+            break
+        if time.monotonic() >= deadline:
+            raise TimeoutError("PTY group still present")
+        time.sleep(0.02)
 `;
 
 export function verifyTransition(rows) {
   const source = rows[1]?.id;
-  const destination = rows[6]?.id;
+  const destination = rows[8]?.id;
   for (const id of [source, destination]) assert.match(id, /^ses_[a-zA-Z0-9]+$/u);
   assert.notEqual(source, destination);
+  const unchanged = { route: { type: 'session', sessionID: source }, ids: [source] };
   assert.deepEqual(rows, ['2.6.6',
-    { id: source, parent: null, title: 'SourceRoot' }, { type: 'session', sessionID: source },
-    'dismissed', 'stay', 'fresh',
-    { id: destination, parent: null, title: 'DestinationRoot' }, { type: 'session', sessionID: destination },
+    { id: source, parent: null, title: 'SourceRoot' }, unchanged,
+    'dismissed', unchanged, 'stay', unchanged, 'fresh',
+    { id: destination, parent: null, title: 'DestinationRoot' },
+    { route: { type: 'session', sessionID: destination }, ids: [source, destination].sort() },
   ]);
 }
 
@@ -92,10 +115,12 @@ function run() {
       OPENCODE_DISABLE_MODELS_FETCH: '1', OPENCODE_DISABLE_AUTOUPDATE: '1' };
     const policy = `(version 1)(allow default)(deny network-outbound)
       (allow network-outbound (remote tcp "localhost:*"))`;
-    execFileSync('/usr/bin/sandbox-exec', ['-p', policy, 'python3', '-c', terminal], { cwd: dir, env });
+    execFileSync('/usr/bin/sandbox-exec', ['-p', policy, 'python3', '-c', terminal,
+      '12', 'opencode', '--standalone'], { cwd: dir, env });
     verifyTransition(readFileSync(events, 'utf8').trim().split('\n').map(JSON.parse));
     console.log('Scripted TUI transport passed. Human consent remains unverified.');
   } finally {
+    assert.ok(existsSync(join(dir, 'stopped')), `Shutdown unconfirmed; retained ${dir}`);
     rmSync(dir, { recursive: true, force: true });
   }
 }

@@ -1,3 +1,4 @@
+import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { probe } from '../scripts/opencode-variant-proof.mjs';

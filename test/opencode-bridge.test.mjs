@@ -35,7 +35,7 @@ import { nodeOf } from '../plugins/aidrian/opencode/environment.mjs';
 import { normalizeHookInput } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { CAPTURE_BYTES, capture, CODEMODE_REFUSAL, settle as resolving, SPAWN_REFUSAL, transform } from '../plugins/aidrian/opencode/output.mjs';
 import { selectRoutes } from '../plugins/aidrian/opencode/route-select.mjs';
-import { admits, EVENTS, eventsFor, GUARDS, HOOKS as OPENCODE_HOOKS } from '../plugins/aidrian/opencode/routes.mjs';
+import { admits, EVENTS, eventsFor, GUARDS, SESSION_GUARDS, HOOKS as OPENCODE_HOOKS } from '../plugins/aidrian/opencode/routes.mjs';
 import server from '../plugins/aidrian/opencode/server.mjs';
 
 import { hookCall } from './hook-call.mjs';
@@ -1332,7 +1332,17 @@ test('the server offers knowledge with its own references, preserves existing sk
   assert.ok(failed.hooks.context);
 });
 
-test('server.mjs`s default export is { id: aidrian, setup }, whose setup hands the bridge the context alone', async () => {
+test('only boolean true enables session guards and plugin options cannot replace the registry', async () => {
+  for (const sessionGuards of [undefined, false, 'true', 1, {}, true]) {
+    const context = fakeContext();
+    context.options = { sessionGuards, guards: [], events: BLOCKING, node: null };
+    await server.setup(context);
+    assert.equal(Object.hasOwn(context.hooks, 'execute.before'), sessionGuards === true);
+    assert.ok(context.hooks['experimental.idle']);
+  }
+});
+
+test('server setup ignores additional arguments from the host', async () => {
   assert.deepEqual(Object.keys(server), ['id', 'setup']);
   assert.equal(server.id, 'aidrian');
   const context = fakeContext();
@@ -1471,7 +1481,7 @@ test('the bridge runs on each OpenCode call the scripts hooks.json fires on the 
 
 // The OpenCode page (docs/providers/opencode.md) says which hooks run there: its Hooks table has one row for each
 // script hooks.json runs, and its yes rows are the scripts the bridge can run (DELIVERED), so a route or a hook added
-// without the page fails here. Root Stop can request another turn; no tool guard holds an OpenCode session.
+// without the page fails here. The optional registry must match the opt-in rows separately.
 const PAGE = readFileSync(path.join(REPO, 'docs/providers/opencode.md'), 'utf8');
 const hooksJsonScripts = () => {
   const { hooks } = JSON.parse(readFileSync(path.join(PLUGIN, 'hooks/hooks.json'), 'utf8'));
@@ -1500,6 +1510,8 @@ test('the OpenCode page`s Hooks table has a row for each hooks.json script, and 
   assert.deepEqual(rows.map((row) => row.script).sort(), [...hooksJsonScripts()].sort());
   assert.equal(new Set(rows.map((row) => row.script)).size, rows.length, 'one row a script');
   assert.deepEqual(rows.filter((row) => row.runs === 'yes').map((row) => row.script).sort(), DELIVERED);
+  assert.deepEqual(rows.filter(row => row.runs === 'opt-in').map(row => row.script).sort(),
+    SESSION_GUARDS.filter(row => !GUARDS.includes(row)).map(row => row.script).sort());
   // The scripts a test runs for real on a payload in the bridge's shape: hook-bash-post.mjs's fixture, the four of
   // test/opencode-adapter.test.mjs, and hook-session-end.mjs, run in this process on what the bridge sends on a root's
   // `session.deleted`. The separate live probe checks the project names delivered at session start.
@@ -1508,7 +1520,7 @@ test('the OpenCode page`s Hooks table has a row for each hooks.json script, and 
   assert.match(rows.find((row) => row.script === 'hook-bash-post.mjs').verified, /^live on OpenCode .*root check records/u);
   assert.match(rows.find((row) => row.script === 'hook-session-start.mjs').verified, /^live on OpenCode /u);
   for (const row of rows) {
-    assert.ok(['yes', 'no'].includes(row.runs), row.script);
+    assert.ok(['yes', 'no', 'opt-in'].includes(row.runs), row.script);
     assert.ok(row.verified === '-' || row.verified === 'fixture only' || row.verified === 'script not run' || /^live on OpenCode \d+\.\d+\.\d+/u.test(row.verified), `${row.script}: ${row.verified}`);
     if (row.runs === 'no') assert.notEqual(row.why, '', `${row.script} says why it does not run`);
     else assert.notEqual(row.verified, '-', `${row.script} says how it was verified`);
@@ -1518,7 +1530,7 @@ test('the OpenCode page`s Hooks table has a row for each hooks.json script, and 
 test('the hook table check fails on a missing script and on a yes row the bridge cannot run', () => {
   const rows = hookRows(PAGE.replace(/^\| `hook-stop\.mjs` .*\n/mu, ''));
   assert.notDeepEqual(rows.map((row) => row.script).sort(), [...hooksJsonScripts()].sort());
-  const yes = hookRows(PAGE.replace('| `hook-bash.mjs` | no |', '| `hook-bash.mjs` | yes |')).filter((row) => row.runs === 'yes').map((row) => row.script);
+  const yes = hookRows(PAGE.replace('| `hook-bash.mjs` | opt-in |', '| `hook-bash.mjs` | yes |')).filter((row) => row.runs === 'yes').map((row) => row.script);
   assert.notDeepEqual(yes.sort(), DELIVERED);
 });
 

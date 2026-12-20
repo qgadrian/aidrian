@@ -42,7 +42,7 @@
 
 - Node 22 or later, and git.
 - Claude Code 2.1.314 or later, Codex CLI, or both. OpenCode 2.0 or later runs the start lines, the hooks
-  after a tool call, and a root session's Stop and end hooks, with no tool guard ([its limits](docs/providers/opencode.md#limits)), and its
+  after a tool call, and a root session's Stop and end hooks, with [optional session guards](docs/providers/opencode.md#optional-session-guards), and its
   hook scripts need Node 22 on its service's PATH ([Running aidrian](docs/providers/opencode.md#running-aidrian)).
 - The GitHub CLI, signed in with `gh auth login`. The `aidrian pr`, `aidrian report`, and `aidrian worktree` commands,
   and the `pr-*` skills, call `gh`.

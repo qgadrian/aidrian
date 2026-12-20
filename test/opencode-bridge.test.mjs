@@ -1307,7 +1307,8 @@ test('a deferred skill transform survives a rejected entry and preserves a proje
   } });
   assert.deepEqual(added, ['knowledge', 'harness-health', 'session-handoff', 'session-continue', 'worktree-new', 'worktree-cleanup',
     'challenge', 'persona-audit', 'planning-agent', 'initiative-agent', 'plan-review', 'specialist-review', 'issue-verify-ac',
-    'pr-write', 'pr-review-loop']);
+    'pr-write', 'pr-review-loop', 'worktree-integrate', 'pr-review', 'pr-review-fix', 'orchestration',
+    'issue-implement', 'plan-implement', 'pr-product-feedback']);
 });
 
 test('the server offers knowledge with its own references, preserves existing skills and tolerates registration failures', async () => {
@@ -1318,10 +1319,18 @@ test('the server offers knowledge with its own references, preserves existing sk
   await server.setup(context);
   assert.deepEqual([...skills.keys()], ['knowledge', 'adr-writer', 'lesson', 'harness-health', 'session-handoff', 'session-continue',
     'worktree-new', 'worktree-cleanup', 'challenge', 'persona-audit', 'planning-agent', 'initiative-agent', 'plan-review',
-    'specialist-review', 'issue-verify-ac', 'pr-write', 'pr-review-loop']);
+    'specialist-review', 'issue-verify-ac', 'pr-write', 'pr-review-loop',
+    'worktree-integrate', 'pr-review', 'pr-review-fix', 'orchestration', 'issue-implement', 'plan-implement',
+    'pr-product-feedback']);
+  const feedback = skills.get('pr-product-feedback');
+  assert.match(feedback.content, /read-only `product-manager`/u);
+  assert.match(feedback.content, /never run `--by human` or post a limited comment/u);
+  for (const name of ['comment-format', 'recheck-run', 'in-a-flow', 'post-and-ask']) {
+    assert.ok(existsSync(path.join(path.dirname(feedback.path), `references/${name}.md`)));
+  }
   assert.equal(skills.has('pr-auto-merge'), false);
   assert.equal(skills.has('pr-merge-when-green'), false);
-  assert.equal(skills.has('worktree-integrate'), false);
+  assert.match(skills.get('worktree-integrate').content, /Dispatch `integrator`/u);
   const manual = manualSkills();
   for (const [id, entry] of skills) {
     assert.equal(manual.has(id), false, id);

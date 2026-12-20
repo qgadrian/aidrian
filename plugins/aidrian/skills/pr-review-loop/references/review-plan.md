@@ -263,7 +263,7 @@ With `github.extraRounds` on, the cap first checks whether one more round is wor
 
 ## At the cap: the Human leaves it to the session
 
-If the host lacks `pr-auto-merge`, stop here before filing or recording delegation.
+If the host forbids merging or lacks `pr-auto-merge`, stop here before filing or recording delegation.
 Report the reviewed head and leave the merge to the Human.
 
 Only on the Human's own answer, typed in the terminal, to the merge guard's round-limit question as its denial words it,
@@ -313,7 +313,7 @@ Never from a subagent: the `findings-filed` rule refuses it there.
   Under `autopilot`, its ready step marks the draft ready with `gh pr ready <n>` as its own command, and only then the
   `pr-auto-merge` skill checks the gate again, waits for the checks, and merges. A loop run directly goes on to its
   step 7: readiness and product feedback, `gh pr ready <n>` when that step allows it, then the `pr-auto-merge` skill
-  only if available. If unavailable, report the reviewed head and leave the merge to the Human.
+  only if available and permitted. Otherwise report the reviewed head and leave the merge to the Human.
   A loop another skill or agent runs returns there: marking it ready and merging stay the caller's steps.
 - A high or critical finding, a security finding no stand-in recorded for the head covers, or a cap with anything else
   owed, still waits for the Human or a judge's waiver: the gate gives no `file-findings` route then.
@@ -349,7 +349,7 @@ Never from a subagent: the `findings-filed` rule refuses it there.
 
 ## At the cap: a judge's waiver
 
-If the host lacks `pr-auto-merge`, stop here before dispatching a judge or recording a waiver.
+If the host forbids merging or lacks `pr-auto-merge`, stop here before dispatching a judge or recording a waiver.
 Report the reviewed head and leave the merge to the Human. Never run a merge command from `next` in that case.
 
 For a session the Human told to merge and then left, and for a run under `autopilot`, when the step returned

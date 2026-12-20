@@ -40,6 +40,8 @@ import { DECISION_NEEDS, decisionProblem, FINAL, readTriage, recordDecision, rep
 import { commandConfig, DEFAULTS, loadConfig, stateDirProblem, strictConfigFromText } from './config.mjs';
 import { appliedHandOver, AUDIT_KEY, cleanTitle, decisionFields, decisionOf, HANDED, HANDED_MOST, handedStands, heldFor, itemState, openDecisions, KINDS, noteFeedbackFolder, PERSONA, PRODUCT_MANAGER, readRecord, RECORD_VERSION, recordPath } from './feedback-record.mjs';
 import { readDrop, writeDrop } from './drop-file.mjs';
+import { feedbackOwnShell } from './hosts/index.mjs';
+import { shellQuote } from './review/dispatch.mjs';
 import { checkHandOver, FEEDBACK_DROP, FEEDBACK_RECEIPT, handOverId, receiptOf } from './feedback-handover.mjs';
 import { forgeFor } from './forges/index.mjs';
 import { isDirectory, isFile, isObject, isWithin, pauseSync } from './fs.mjs';
@@ -899,7 +901,11 @@ export const feedbackMarker = (pr) => `<!-- aidrian-product-feedback: pr=${pr.nu
 
 function post({ argv: [value], values, project, forge, remotes, env, access }) {
   if (!values['body-file']) throw new Error(USAGE);
-  const pr = pullRequest(value, { forge, remotes });
+  // The product-feedback-post and product-feedback-answer hooks verify AskUserQuestion on supported
+  // hosts. Where that route is unavailable, no in-session answer can authorize these Human actions.
+  const restricted = feedbackOwnShell(env);
+  const fields = restricted ? `${VIEW_FIELDS},isCrossRepository` : VIEW_FIELDS;
+  const pr = pullRequest(value, { forge, remotes }, fields);
   const state = writingState(project);
   const file = recordPath(state, pr.repo, pr.number);
   if (!readRecord(file, pr)) throw new Error(notRun(pr.number));
@@ -913,6 +919,16 @@ function post({ argv: [value], values, project, forge, remotes, env, access }) {
   const target = withLocks([file], () => {
     const found = readRecord(file, pr);
     if (!found) throw new Error(notRun(pr.number));
+    const url = `https://${pr.host}/${pr.repo}/pull/${pr.number}`;
+    const current = restricted ? pullRequest(url, { forge, remotes }, fields) : pr;
+    if (restricted && (found.head !== current.head || pr.head !== current.head)) {
+      const command = `aidrian pr product-feedback post ${shellQuote(url)} --body-file ${shellQuote(path.resolve(values['body-file']))}`;
+      throw new Error(`Nothing was posted. The record is for an earlier head of #${pr.number}. A re-check updates only the item. ` +
+        `After reviewing the updated comment, the Human can run this in their own shell from this checkout:\n${command}`);
+    }
+    if (restricted && (found.limited !== false || readLimited(forge, current))) {
+      throw new Error('Nothing was posted. Review the comment first. The Human must run post in their own shell.');
+    }
     const own = ownComment({ forge, pr, record: found, marker });
     let written;
     try {
@@ -1041,6 +1057,9 @@ export function runProductFeedback(argv, project, {
   if (HUMAN_ACTIONS.includes(name) && inIssueSession(env)) {
     const target = parseTarget(parsed.positionals[0]);
     return fail(issueRefusal(target.refusal ? null : target.number));
+  }
+  if (name === 'answer' && parsed.values.by === 'human' && feedbackOwnShell(env)) {
+    return fail('Nothing was recorded. The Human must run answer in their own shell.');
   }
   const body = name === 'record' && inIssueSession(env) ? handOver : run;
   try {

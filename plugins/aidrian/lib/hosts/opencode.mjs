@@ -274,6 +274,9 @@ export default {
   nestedGlobs: ['**/.opencode', '**/.opencode/**', '**/opencode.json', '**/opencode.jsonc', '**/.agents', '**/.agents/**'],
   mainCheckoutPaths: { folders: [], settings: [] },
   capabilities: {
+    // Tool guards are optional and cannot attest to a question answer. Even a partial
+    // shell marker keeps feedback decisions in the Human's independent shell.
+    feedbackOwnShell: env => env.OPENCODE === '1' || Boolean(env.OPENCODE_SESSION_ID),
     // Both results arrive in a new turn, including shell failures and timeouts.
     wakesOnChildReport: { taskTypes: ['subagent', 'shell'] },
     taskOwnerCheck(input) {

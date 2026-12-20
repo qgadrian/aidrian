@@ -5,9 +5,9 @@ description: Load before the orchestrator's first editing dispatch. Worktrees, s
 
 # orchestration
 
-The `orchestrator` agent loads this skill before its first editing dispatch, pull request step, or finding to close, and follows it until the task closes.
-Each step is a dispatch, a skill, or a command: you still edit no file yourself.
-This plugin's agents named here, such as `integrator`, are spawned as `aidrian:<name>` in Claude Code and `aidrian-<name>` in Codex.
+Before you start, follow the `knowledge` skill.
+The `orchestrator` loads this before its first editing dispatch, pull request step, or finding to close.
+Stop and report missing required agents or skills.
 
 **Who writes git.** The agent that implements a slice or fixes a finding commits and pushes it, the first push with `-u`.
 The `integrator` pushes the task branch it lands. You write no git: you read it, check the remote with `git ls-remote`,
@@ -28,16 +28,13 @@ Editing never happens in the main checkout, the parent folder of `git rev-parse 
 
 ## Dispatches that go quiet
 
-A background agent that stays silent may be waiting on a permission prompt that no one sees.
-Before you dispatch the same work again, read what it has done so far, and ask the Human whether a prompt is waiting.
-Never put a second agent on work the first may still be doing.
+Check progress and ask the Human about pending permissions before redispatch. Never duplicate live work.
 
 An idle notice is not a result: before you act on one, check the branch and pull request yourself,
 with `git ls-remote --heads origin <branch>` and `gh pr view <n>`, and read its handoff file. A replayed handoff is stale.
-An agent that ends its turn while a command or agent it started in the background still runs goes idle, and nothing wakes it.
-So every brief says to wait in the foreground for a push, test run, or reviewer, also once the host moves it to the background,
-and, after a push, to confirm the remote has the commit and return.
-You wait on CI, in the foreground where no background wait wakes you.
+Every brief requires completion of each push, test run and reviewer before dependent work or sign-off.
+Wait in the foreground unless the host delivers completion notifications. After pushing, confirm
+the remote has the commit and return. The dispatcher waits on CI.
 
 **Briefs.** Read `references/briefs.md` before the first brief, before a retraction, and before several pull
 requests land: the handoff file, decisions on record, pushes, logs, and landing order.
@@ -55,8 +52,10 @@ requests land: the handoff file, decisions on record, pushes, logs, and landing 
    A missing commit goes back to the agent that made it. Never force-push.
 2. Open a draft with the `pr-write` skill, unless the implementing skill already opened it: its integration review was step 3.
    Name each `decided_provisional` the run's agents returned, with its reason, revisit trigger, and how it reverts, so `pr-write` can check its marker.
-   Then, before the first bot round, run its product feedback step: the `pr-product-feedback` skill's `references/in-a-flow.md`
-   § After the draft opens. Its `fix-now` items go to their owners by § 4.
+   Before the first bot round run `aidrian pr product-feedback status <n> --json`. Continue on clear.
+   Otherwise follow the `pr-product-feedback` skill's `references/in-a-flow.md` § After the draft opens
+   (`../pr-product-feedback/references/in-a-flow.md`). If required feedback cannot run, leave the draft open and report why.
+   Its `fix-now` items go to their owners by § 4.
 3. With more than one slice, run the `pr-review` skill on the assembled branch: it rechecks earlier slices' stubs and
    defaults against the later slices. Its findings go through the `pr-review-fix` skill and § 4.
 4. After each push, run the `pr-review-loop` skill, with `--await-codex` unless the review bot is out, as step 5 says.
@@ -74,7 +73,8 @@ requests land: the handoff file, decisions on record, pushes, logs, and landing 
    Human asked for that, and `aidrian pr checks <n>` says ready: run `aidrian pr product-feedback status <n>`, and the
    re-check when only that is owed, by that file's § Before `gh pr ready`. On exit 0, mark it ready with `gh pr ready <n>`;
    then push nothing more. Otherwise, or on any other exit, it stays a draft, and the report names what is owed.
-8. **Merge.** Once step 7 marked it ready in this run, run the `pr-auto-merge` skill, and report the line it stops on.
+8. **Merge.** Once step 7 marked it ready in this run, if the host forbids merging or lacks `pr-auto-merge`,
+   report the reviewed head and leave the merge to the Human. Otherwise run the `pr-auto-merge` skill and report any stop.
    Merge only through this step, never otherwise.
 
 ## 4. Review findings

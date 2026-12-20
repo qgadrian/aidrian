@@ -117,7 +117,7 @@ once a review of the current head signed off with no blocked row and `aidrian pr
 `aidrian pr product-feedback status <n>`, and the re-check when only that is owed, by step 0's file
 § Before `gh pr ready`; on exit 0, mark it ready with `gh pr ready <n>`. With `"ask"` and no such request, report convergence; the author marks it ready.
 A fix pushed after that review sends the loop back to step 1. Pending, failing, or feedback owed: leave it a draft and say why.
-After `gh pr ready`, push nothing more. If the host does not offer `pr-auto-merge`, report the
+After `gh pr ready`, push nothing more. If the host forbids merging or lacks `pr-auto-merge`, report the
 reviewed head and leave the merge to the Human. Otherwise run the `pr-auto-merge` skill.
 Merge only through that step, and only after this run marked the draft ready.
 Run as a step of another skill or agent, never mark it ready or merge: those are the caller's steps, after all its reviews.

@@ -381,6 +381,7 @@ test('each skill that marks a pull request ready merges only through pr-auto-mer
     autopilot: between(skill('autopilot/references/phases.md'), '## 4. Stop at sign-off'),
   };
   for (const [name, step] of Object.entries(readySteps)) {
+    if (name !== 'autopilot') assert.match(step, /host forbids merging or lacks `pr-auto-merge`, report the reviewed head and leave the merge to the Human/);
     assert.match(step, /gh pr ready <n>/, `${name} marks it ready in this step`);
     assert.match(step, /run the `pr-auto-merge` skill/, `${name} merges through the skill`);
     assert.doesNotMatch(step, /`pr-merge-when-green`|--unattended/, `${name} never starts the Human's merge skill`);
@@ -635,14 +636,14 @@ test('a direct run of an implementing skill goes on into the review loop, and a 
   assert.match(phase8, /When no skill or agent above it runs the review loop, as on a direct run, the session owns what follows, and the run goes on after the report\./);
   assert.match(phase8, /config\.json `github\.reviewLoop` `"auto"`, the default, the session runs the `pr-review-loop` skill on the pull request right away/);
   assert.match(phase8, /as its own next step and not as a step of this skill/, 'the loop does not read itself as another skill\'s step');
-  assert.match(phase8, /marks the draft ready as `github\.markReady` says and, once it marked it ready, runs the `pr-auto-merge` skill, which merges only when `aidrian pr auto-merge <n> --check` exits 0/);
+  assert.match(phase8, /marks the draft ready as `github\.markReady` says and, once it marked it ready, follows `pr-review-loop` step 7\. If the host forbids merging or lacks the merge skill, report the reviewed head and leave the merge to the Human\. Otherwise run the `pr-auto-merge` skill, which merges only when `aidrian pr auto-merge <n> --check` exits 0/);
   assert.match(phase8, /Under `"ask"`, the session offers the loop and runs it when the Human asks\./);
   assert.match(phase8, /A caller that runs its own review loop keeps it, so the loop runs once\./);
 
   // plan-implement runs phase 8 and never forks the engine, so it cites the continuation instead of copying it.
   const plan = read('skills/plan-implement/SKILL.md');
   assert.match(section(plan, '## After the draft'),
-    /Phase 8's end holds here, with this skill as the one run: on a direct run under `github\.reviewLoop` `"auto"` the session goes on into the `pr-review-loop` skill, its ready step, and the `pr-auto-merge` skill, which merges only when `aidrian pr auto-merge <n> --check` exits 0\./);
+    /Phase 8's end holds here, with this skill as the one run: on a direct run under `github\.reviewLoop` `"auto"` the session goes on into the `pr-review-loop` skill and its ready step\. Follow phase 8's merge restrictions, including the handoff to the Human when merging is unavailable\./);
   assert.match(plan, /This skill writes to the pull request only through the `pr-write` step and phase 7's integration review/);
   assert.doesNotMatch(plan, /The run writes to the pull request only through/, 'plan-implement does not forbid the loop that follows');
 
@@ -1737,7 +1738,7 @@ test('every agent that pushes, and the orchestration skill, says to wait in the 
   assert.match(read('agents-src/coordination/integrator.md'), /Start the push, and when the host moves it to the background, wait for it before you end the turn: once you end your turn, nothing wakes you/);
   const skill = read('skills/orchestration/SKILL.md');
   assert.match(skill, /An idle notice is not a result: before you act on one, check the branch and pull request yourself/);
-  assert.match(skill, /every brief says to wait in the foreground for a push, test run, or reviewer, also once the host moves it to the background, and, after a push, to confirm the remote has the commit and return\. You wait on CI, in the foreground where no background wait wakes you\./);
+  assert.match(skill, /Every brief requires completion of each push, test run and reviewer before dependent work or sign-off\. Wait in the foreground unless the host delivers completion notifications\. After pushing, confirm the remote has the commit and return\. The dispatcher waits on CI\./);
   assert.match(read('skills/orchestration/references/briefs.md'), /When its work became obsolete while it waits on something, stop it: a message can wait until its turn ends\./);
 });
 
@@ -1851,7 +1852,10 @@ test('pr-review-loop skips the product feedback comment the gh user wrote, by th
 });
 
 test('pr-product-feedback walks before the product read, posts only through its command, and asks first when the change is from outside', () => {
-  const skill = flat('plugins/aidrian/skills/pr-product-feedback/SKILL.md');
+  const main = flat('plugins/aidrian/skills/pr-product-feedback/SKILL.md');
+  const link = '[references/post-and-ask.md](references/post-and-ask.md)';
+  assert.ok(main.includes(`Read and follow ${link} before posting or answering.`));
+  const skill = main.replace(link, () => flat('plugins/aidrian/skills/pr-product-feedback/references/post-and-ask.md'));
   const format = flat('plugins/aidrian/skills/pr-product-feedback/references/comment-format.md');
   const recheck = flat('plugins/aidrian/skills/pr-product-feedback/references/recheck-run.md');
   // The argument is checked as persona-audit checks it, with no way around the command.
@@ -1885,7 +1889,9 @@ test('pr-product-feedback walks before the product read, posts only through its 
   assert.match(skill, /When `limited` is true and no Human is present, or none answers, post nothing: leave the comment at `<state>\/tmp\/product-feedback-<number>\.md` and report the `post` command for the Human to run in their own shell\./u);
   // The question the post rule reads: the pull request and posting, with Post alone as the option.
   assert.match(skill, /a question naming `#<number>` and posting, with the options `Post` and `Do not post`\. A hook holds `post` until that answer\./u);
-  assert.match(skill, /Otherwise running this skill is the request to post, so do not ask\./u);
+  assert.match(skill, /Only when `limited` is false, running this skill is the request to post, so do not ask\./u);
+  assert.match(skill, /Unless an active hook can verify the Human's exact answer, never run `--by human` or post a limited comment/u);
+  assert.match(skill, /only an explicit verified `Post` permits a limited post/u);
   // The answer rule reads the question: the pull request, the item's id, and its title in double quotes.
   assert.match(skill, /The question names `#<number>`, the item's id, and its title in double quotes, and no other item/u);
   // The command holds a placeholder, never the decisions joined with `|`, which a shell runs as a pipeline; the decisions

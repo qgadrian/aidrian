@@ -105,10 +105,20 @@ done
     assert.equal(rows.length, 1);
     return rows[0].content.trim();
   };
-  let stage = 0;
+  const prerequisites = ['issue-implement', 'knowledge', 'orchestration'];
+  let loaded = 0, stage = 0;
   return {
     start(messages, call) {
-      if (!pending) return tool(call, 'shell', { command: `"$HOME/bin/gh" ${lookup}` });
+      if (loaded < prerequisites.length) {
+        const id = prerequisites[loaded];
+        if (pending) {
+          const body = read(path.join(plugin, 'skills', id, 'SKILL.md')).split('\n---\n')[1].trim();
+          assert.ok(result(messages).includes(body), id);
+          loaded++;
+        }
+        if (loaded < prerequisites.length) return tool(call, 'skill', { id: prerequisites[loaded] });
+        return tool(call, 'shell', { command: `"$HOME/bin/gh" ${lookup}` });
+      }
       ticket = JSON.parse(result(messages));
       assert.deepEqual(ticket, issue);
       assert.equal(refs(), `${base} refs/heads/main`);

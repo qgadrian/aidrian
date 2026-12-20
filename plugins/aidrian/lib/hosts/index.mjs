@@ -66,6 +66,9 @@ export function sessionIdentity(env = process.env) {
 // so a rule that needs one refuses there.
 export const humanAnswer = (entry, hosts = HOSTS) => hosts.some((host) => host.humanAnswer?.(entry) === true);
 
+// An inherited marker for another host must not suppress a restriction on this shell.
+export const feedbackOwnShell = (env = process.env) => HOSTS.some(host => host.capabilities.feedbackOwnShell?.(env));
+
 // The commands the Human ran in a session's own prompt, as a shell line the host ran for them (`!` in Claude Code), from
 // the transcript's `text`, by an adapter's `humanShellRuns`: [{ command, at, line, stdout }], oldest first, `stdout`
 // what the run printed to its standard output when it exited 0, and '' when it did not. A host whose adapter has none

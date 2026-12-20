@@ -1363,7 +1363,24 @@ one consistent host version throughout each run.
   evidence. A separate scripted approval produced one simulated checkbox edit after a fresh read.
   A denial or changed description produced no edit. Real tracker edits, independent judgment
   and implementation remain unverified.
-- Through `skill.transform`, the plugin offers `knowledge`, `adr-writer`, `lesson`, `harness-health`, `session-handoff`, `session-continue`, `worktree-new`, `worktree-cleanup`, `challenge`, `persona-audit`, `planning-agent`, `initiative-agent`, `plan-review`, `specialist-review`, `issue-verify-ac`, `pr-write`, and `pr-review-loop` from
+- For attended coordination, install the required specialists first, including the integrator
+  for parallel branches. Re-export the coordinator after updating to pick up the completion
+  and manual merge instructions. Missing required feedback leaves a draft open. The Human merges.
+  For `issue-implement`, check tracker access first. The skill can update the issue and publish
+  a draft. `plan-implement` uses the same implementation steps without tracker calls.
+  Keep both workflows attended. The startup instructions reserve merges for the Human even
+  when a local skill offers merging. These instructions cannot enforce a direct forge call.
+- For attended `pr-product-feedback`, [export](#optional-agent-definitions) the read-only `aidrian-product-manager`
+  first. The plugin supplies `knowledge` and `persona-audit`. A missing required role stops the run.
+  OpenCode cannot verify answers, even with session guards. Review a limited comment and run its `post`
+  command in an independent shell. Run Human decisions there too, along with comment updates
+  after a re-check that retained an older record head. The CLI refuses these operations in
+  OpenCode's shell and checks current authorship before posting an unrestricted comment. Shell markers
+  help prevent mistakes; they cannot confine an arbitrary program or stop a direct forge call.
+  On macOS, `node scripts/opencode-product-feedback-proof.mjs` uses a disposable Git install, a scripted
+  loopback provider and a simulated outside pull request. It checks skill delivery and CLI refusals with
+  guards off. It tests neither a real post nor an unscripted review.
+- Through `skill.transform`, the plugin offers `knowledge`, `adr-writer`, `lesson`, `harness-health`, `session-handoff`, `session-continue`, `worktree-new`, `worktree-cleanup`, `challenge`, `persona-audit`, `planning-agent`, `initiative-agent`, `plan-review`, `specialist-review`, `issue-verify-ac`, `pr-write`, `pr-review-loop`, `worktree-integrate`, `pr-review`, `pr-review-fix`, `orchestration`, `issue-implement`, `plan-implement`, and `pr-product-feedback` from
   the shared skill files. On 2.6.6 `node scripts/opencode-skill-precedence-proof.mjs` checked
   two synthetic skills. The project definition won even though `editor.get` missed it during
   registration. The plugin-only skill also loaded. Skills with manual invocation rules stay out.
@@ -1544,7 +1561,8 @@ one consistent host version throughout each run.
   it. A separate reviewer inspected the uncommitted change and ran the suite. The original
   developer resumed and made the only commit. The main checkout stayed unchanged. A loopback
   provider scripted the decisions. The default experiment ends at the commit. With `--issue`,
-  the parent reads a simulated issue and the same developer pushes to a local bare repository.
+  the parent loads `issue-implement`, `knowledge` and `orchestration`, reads a simulated issue
+  and the same developer pushes to a local bare repository.
   After verifying the remote head the parent creates and reads back a simulated draft. The
   fixture loads `pr-write` from the checkout plugin. Autonomous implementation,
   hosted publication and real tracker updates remain unverified.

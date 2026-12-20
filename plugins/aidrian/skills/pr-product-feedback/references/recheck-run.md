@@ -27,3 +27,7 @@ nothing else. `<pr>`, `<number>`, and `<state>` are what the skill names them; s
 4. Start from the last posted body at `<state>/tmp/product-feedback-<number>.md`, and change only the lines of items
    whose state changed, as [comment-format.md](comment-format.md) words them. When that file is gone, keep the earlier comment and post nothing
    new: say so in the reply. Else post it as step 5 says: it edits the same comment.
+   A re-check updates `rechecked.head` on the item alone. When `items --json` shows `recorded_head` differs
+   from `head` and the host requires a current record for posting, leave the updated file in `tmp`.
+   Show the Human the comment and the exact `post` command from step 5 for their independent shell in this
+   checkout. If the host refuses the post for that reason, relay its command. Never run `record` to move the head.

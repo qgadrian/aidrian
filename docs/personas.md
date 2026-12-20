@@ -237,7 +237,9 @@ as `persona-audit` does, then:
    account, host `product-access` names, or secret.
 5. Posts it only through [`aidrian pr product-feedback post`](config.md#post), which edits the run's earlier comment
    rather than adding another. For a member's pull request from this repository, running the skill is the request to
-   post. When `limited` is true, it shows the Human the comment and asks first. The
+   post. Where hooks cannot verify answers, even in an attended session, the Human runs limited posts
+   and Human decisions in an independent shell. Where answers can be verified, when `limited` is true,
+   the skill shows the Human the comment and asks first. The
    [product feedback post rule](hooks.md#bash-rules) holds `post` there until an answer in the session, within the limits
    that page lists, such as a record a session forges. With no Human to answer, the skill posts nothing, leaves the comment
    in the state folder's `tmp`, and reports the `post` command for the Human's own shell. Then it asks the Human about each open
@@ -249,6 +251,8 @@ A later run with a record and no `--full` re-walks only the items answered `fix-
 each as confirmed or reopened at the current head with `aidrian pr product-feedback recheck`, and edits the comment: it
 starts from the last posted body in the state folder's `tmp` and changes only the lines of items whose state changed.
 When that file is gone, it keeps the earlier comment, posts nothing new, and says so.
+On hosts that require a current record to post, including [OpenCode](config.md#product-feedback), a re-check
+after a push leaves the updated comment for the Human to review and post in an independent shell.
 `--full` runs everything again. `persona-audit` itself stays read-only and posts nothing, with or without this skill.
 
 With [`review.productFeedback.allWidths`](config.md#walking-every-width) set, off by default, and a changed file it lists,

@@ -1,9 +1,8 @@
 // Opt-in macOS transport proof. Only the scripted provider chooses calls and draft content.
 import assert from 'node:assert/strict';
 import { globSync, mkdirSync, readFileSync, readlinkSync, writeFileSync } from 'node:fs';
-import { installWithAgents } from './opencode-design-import-proof.mjs';
+import { checkInstalledRole, installWithAgents } from './opencode-design-import-proof.mjs';
 import { runSkillProof } from './opencode-health-proof.mjs';
-import { checkInstalledRole } from './opencode-knowledge-update-proof.mjs';
 import { completedReview } from './opencode-plan-review-proof.mjs';
 
 const agent = 'aidrian-agent-issue-writer';

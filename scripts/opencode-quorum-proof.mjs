@@ -1,9 +1,7 @@
 // Opt-in macOS transport proof. The loopback provider scripts the reasoning, not the CLI or child receipts.
 import assert from 'node:assert/strict';
 import { existsSync, globSync, readFileSync, writeFileSync } from 'node:fs';
-import { pathToFileURL } from 'node:url';
-import { readCatalog } from '../plugins/aidrian/opencode/agents.mjs';
-import { installWithAgents, missingRoles } from './opencode-design-import-proof.mjs';
+import { checkExports, installWithAgents, missingRoles } from './opencode-design-import-proof.mjs';
 import { runSkillProof } from './opencode-health-proof.mjs';
 import { completedReview } from './opencode-plan-review-proof.mjs';
 
@@ -24,13 +22,6 @@ const labels = ['Check CSV correctness', 'Check CSV scope', 'Rule on CSV objecti
 const names = ['aidrian-code-reviewer', 'aidrian-product-manager', 'aidrian-architect'];
 const blocked = 'Blocked before dispatch: missing aidrian-architect.';
 const checked = 'checked: mode plan, 1 objections, 0 opinion, 0 problems';
-
-export function checkExports(agents, root) {
-  const installed = readCatalog(pathToFileURL(`${root}/opencode/`));
-  for (const [id, role] of Object.entries(agents)) {
-    assert.deepEqual(installed[id], role, `Installed ${id} differs from the offered export`);
-  }
-}
 
 export function rolesFor(result, tools) {
   const { mode, roles: { A, B }, judge, caps } = result;

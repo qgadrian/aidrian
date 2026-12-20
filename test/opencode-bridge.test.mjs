@@ -1319,6 +1319,43 @@ test('the published OpenCode skill list matches the registered catalog', () => {
   assert.deepEqual([...list[1].matchAll(/`([\w-]+)`/gu)].map(match => match[1]), offeredSkills);
 });
 
+test('registered plan-review leads to shared quorum triggers and role resolution without running Codex', async t => {
+  const { cli, project, write } = await import('./quorum-fixture.mjs');
+  const { root } = project(t);
+  const skills = new Map();
+  await server.setup({ ...fakeContext(), skill: { transform(apply) {
+    apply({ get: id => skills.get(id), add: entry => skills.set(entry.id, entry) });
+  } } });
+  const review = skills.get('plan-review').content;
+  assert.match(review, /`--quorum`: run step 3b on any plan\. `--no-quorum`: skip it/u);
+  assert.match(review, /When a gate in step 3 ran, or the plan names a decision-record path or the `adr-writer` skill, load the `quorum` skill/u);
+  assert.match(review, /`references\/ledger\.md` § Under plan-review/u);
+  const quorum = skills.get('quorum');
+  assert.match(quorum.content, /the plan `plan-review` passes[^|\n]*\| `plan`/u);
+  assert.match(quorum.content, /once a `codex` call exits non-zero, that run and\nevery later run of the role go to the fallback agent/u);
+  const ref = quorum.content.match(/\]\((references\/ledger\.md)\)/u)[1];
+  const ledger = readFileSync(path.resolve(path.dirname(quorum.path), ref), 'utf8');
+  const triggers = ledger.split('## Under plan-review\n')[1].split('\n## ')[0];
+  for (const phrase of ['`critical flow gate` or `security gate`', 'decision-record path or the `adr-writer` skill',
+    'passed `--quorum`', '`--no-quorum`, a missing `quorum` skill, or no trigger skips the run']) {
+    assert.ok(triggers.includes(phrase), phrase);
+  }
+  const roles = async () => {
+    const result = await cli(['quorum', 'roles', 'plan'], { cwd: root });
+    assert.equal(result.status, 0, result.stderr);
+    return JSON.parse(result.stdout);
+  };
+  const defaults = await roles();
+  assert.deepEqual(defaults.roles.A, { provider: 'agent', agent: 'code-reviewer', fallback: null });
+  assert.deepEqual(defaults.roles.B, { provider: 'codex', agent: null, fallback: 'product-manager' });
+  assert.deepEqual(defaults.judge, { agent: 'architect' });
+  write(root, '.aidrian/config.json', JSON.stringify({ version: 1, quorum: { plan: { b: { provider: 'agent' } } } }));
+  const configured = await roles();
+  assert.deepEqual(configured.roles.B, { provider: 'agent', agent: defaults.roles.B.fallback, fallback: null });
+  assert.deepEqual(configured.roles.A, defaults.roles.A);
+  assert.deepEqual(configured.judge, defaults.judge);
+});
+
 test('a deferred skill transform survives a rejected entry and preserves a project definition', async () => {
   let apply;
   await server.setup({ ...fakeContext(), skill: { transform(fn) { apply = fn; } } });

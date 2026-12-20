@@ -1,9 +1,7 @@
 // Opt-in macOS transport check. The loopback provider scripts reads and a proposal, never approval.
 import assert from 'node:assert/strict';
 import { globSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { pathToFileURL } from 'node:url';
-import { readCatalog } from '../plugins/aidrian/opencode/agents.mjs';
-import { installWithAgents, missingRoles } from './opencode-design-import-proof.mjs';
+import { checkInstalledRole, installWithAgents } from './opencode-design-import-proof.mjs';
 import { runSkillProof } from './opencode-health-proof.mjs';
 import { completedReview } from './opencode-plan-review-proof.mjs';
 
@@ -20,14 +18,6 @@ const files = {
     dir: 'docs', always: [], docs: { 'client.md': { summary: 'Client defaults', tags: ['docs'] } },
   }),
 };
-
-export function checkInstalledRole(tools, agents, base, id) {
-  assert.deepEqual(missingRoles(tools, [id]), []);
-  // Read the installed export inputs without executing code from the cache.
-  const installed = readCatalog(new URL('../../opencode/', pathToFileURL(`${base}/`)));
-  assert.ok(agents[id]);
-  assert.deepEqual(installed[id], agents[id], `Installed ${id.slice('aidrian-'.length)} differs from the offered export`);
-}
 
 export const checkExplorer = (tools, agents, base) => checkInstalledRole(tools, agents, base, agent);
 

@@ -1699,13 +1699,24 @@ does not enable these features. A person reviews and merges the pull request out
 
 ### Supervised plan quorum
 
-The catalog offers the shared `quorum` skill. For an attended `quorum plan <path>` without external Codex,
+Registering the shared `quorum` skill also makes it available inside `plan-review`. Before critique, step 3b
+runs automatically if a critical-flow or security gate ran, or the plan names a path in the project's ADR folder
+or the `adr-writer` skill. `--quorum` forces this step on other plans. `--no-quorum` skips it, not the gates.
+With no trigger or no quorum skill, the review reports why it skipped the step.
+
+By default, in both standalone and embedded plan quorum, A is `aidrian-code-reviewer` and B runs **external Codex**
+through `aidrian quorum codex`. A nonzero exit sends that attempt and later B rounds to `aidrian-product-manager`.
+Export A, the fallback and the separate judge `aidrian-architect`. For `plan-review` also export
+`aidrian-planning-agent` and any required gate roles (`aidrian-product-manager` or `aidrian-security-engineer`).
+
+To keep both paths agent-only, including an attended `quorum plan <path>`,
 set `quorum.plan.b.provider` to `agent` in `.aidrian/config.json`. Check `aidrian quorum roles plan` and
 [export](#optional-agent-definitions) the named roles. With the other defaults, these are `aidrian-code-reviewer`,
 `aidrian-product-manager` and a separate `aidrian-architect`. Stop before dispatch if any is missing.
 Both adversaries use the agent runner, so the ledger records `same_model: true`. The judge rules on cited objections
 and checks accepted changes for proportionality. A ruling is not permission to edit the plan or commit.
 
+The live trial covers standalone agent-only quorum, not the embedded triggers.
 On macOS with OpenCode 2.6.6, run `nice -n 19 node scripts/opencode-quorum-proof.mjs` from a committed checkout.
 The probe installs `HEAD` from a disposable local Git source and uses a loopback provider. On 2.6.6 it matched
 the exported roles against the installed catalog, stopped before dispatch without the architect, and in a separate

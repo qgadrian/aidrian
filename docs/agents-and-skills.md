@@ -13,7 +13,8 @@ when decision markers need the new pull request number. The Human merges on Open
 Specialist review needs a listed reviewer. For read-only acceptance checks, use `--writeback never`.
 For plan critique, [export the planning agent](providers/opencode.md#optional-agent-definitions) as
 `aidrian-planning-agent`. A required gate also needs its own specialist.
-For [supervised plan quorum](providers/opencode.md#supervised-plan-quorum), configure B as an agent and export both adversaries and a separate judge.
+[Plan quorum](providers/opencode.md#supervised-plan-quorum) can start inside `plan-review` and defaults to external Codex for B.
+For agent-only runs, configure B as an agent and export both adversaries and a separate judge.
 Design imports need both `aidrian-design-source-explorer` and `aidrian-planning-agent`.
 For delegated issue drafts, export `aidrian-agent-issue-writer` separately. Native issue creation is unverified.
 Knowledge updates use `aidrian-explorer` for local docs and code, and `aidrian-github-archaeologist` for GitHub history.

@@ -24,8 +24,8 @@ test('knowledge update rejects a listed explorer when the installed role differs
   writeFileSync(markdown, `---\nname: ${id}\n---\n${system}`);
   checkExplorer(tools, agents, base);
   writeFileSync(metadata, JSON.stringify({ [id]: { ...fields, permissions: [] } }));
-  assert.throws(() => checkExplorer(tools, agents, base), /Installed explorer differs/u);
+  assert.throws(() => checkExplorer(tools, agents, base), /Installed aidrian-explorer differs/u);
   writeFileSync(metadata, JSON.stringify({ [id]: fields }));
   writeFileSync(markdown, `---\nname: ${id}\n---\nDifferent instructions`);
-  assert.throws(() => checkExplorer(tools, agents, base), /Installed explorer differs/u);
+  assert.throws(() => checkExplorer(tools, agents, base), /Installed aidrian-explorer differs/u);
 });

@@ -2,7 +2,8 @@ import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import test from 'node:test';
-import { answers, checkExports, completedAnswers, ledgerFor, rolesFor, validationReturned } from '../scripts/opencode-quorum-proof.mjs';
+import { answers, completedAnswers, ledgerFor, rolesFor, validationReturned } from '../scripts/opencode-quorum-proof.mjs';
+import { checkExports } from '../scripts/opencode-design-import-proof.mjs';
 import { agentSnippet } from '../plugins/aidrian/opencode/agent-export.mjs';
 import { cli, project, write } from './quorum-fixture.mjs';
 

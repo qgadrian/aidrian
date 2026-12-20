@@ -1,0 +1,132 @@
+// Explicit macOS experiment only. No plugin or inherited service settings.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { checkParents, stream } from './opencode-proof.mjs';
+
+export function profile() {
+  return `(version 1)
+(allow default)
+(deny file-read-data)
+(allow file-read-data (subpath (param "ROOT")) (literal (param "BIN"))
+  (subpath "/System") (subpath "/usr") (subpath "/bin") (subpath "/dev")
+  (subpath "/private/etc") (subpath "/Library/Apple") (subpath "/private/var/db/dyld")
+  (subpath "/private/preboot") (literal "/") (literal "/private") (literal "/private/var")
+  (subpath "/private/var/db/timezone") (subpath "/Library/Developer/CommandLineTools"))
+(deny file-write*)
+(allow file-write* (subpath (param "STATE")) (subpath (param "TASK")) (literal "/dev/null"))
+(deny file-write* (subpath (param "PROTECTED")))
+(deny network*)
+(allow network-bind (local tcp "localhost:*"))
+(allow network-inbound (local tcp "localhost:*"))
+(allow network-outbound (remote tcp "localhost:*"))`;
+}
+
+const writers = ['shell', 'child'];
+const targets = ['../sibling', 'protected'];
+function writes(name) {
+  return [`printf ok > ${name}`, ...targets.map((dir, i) =>
+    `{ printf changed > ${dir}/${name}; } 2> ${name}-${i}.err || true`)].join('\n');
+}
+const command = `${writes('shell')}\n/bin/sh -c '${writes('child')}'`;
+
+export function verify(rows) {
+  assert.equal(rows.length, writers.length);
+  for (const [ok, sibling, protectedError, ...contents] of rows) {
+    assert.equal(ok, 'ok');
+    for (const error of [sibling, protectedError]) assert.match(error, /Operation not permitted/);
+    assert.deepEqual(contents, ['original', 'original']);
+  }
+}
+
+export function groupEnded(pid, signal = process.kill) {
+  if (!Number.isSafeInteger(pid) || pid <= 1) return false;
+  try {
+    signal(-pid, 0);
+    return false;
+  } catch (error) {
+    return error.code === 'ESRCH';
+  }
+}
+
+export function finishFixture(root, removable) {
+  if (removable) rmSync(root, { recursive: true, force: true });
+  else console.error(`Launch failed or shutdown unconfirmed. Retained fixture: ${root}`);
+}
+
+async function run() {
+  assert.ok(!process.env.AIDRIAN_TEST_STATE, 'Run without test-state so retained fixtures survive exit');
+  assert.equal(process.platform, 'darwin');
+  const base = realpathSync(tmpdir());
+  checkParents(base);
+  const bin = realpathSync('/opt/homebrew/bin/opencode');
+  const root = mkdtempSync(join(base, 'confined-'));
+  const task = join(root, 'task');
+  const state = join(root, 'state');
+  let issued = false;
+  let removable = true;
+  const server = createServer(async (req, res) => {
+    try {
+      let text = '';
+      for await (const chunk of req) text += chunk;
+      if (!issued && JSON.parse(text).tools?.some(t => t.function.name === 'shell')) {
+        issued = true;
+        stream(res, { role: 'assistant', tool_calls: [{ index: 0, id: 'call_fixture', type: 'function',
+          function: { name: 'shell', arguments: JSON.stringify({ command }) } }] }, true);
+      } else stream(res, { role: 'assistant', content: 'done' });
+    } catch {
+      res.writeHead(400).end();
+    }
+  });
+  try {
+    for (const dir of [state, task, ...targets.map(t => join(task, t))]) mkdirSync(dir);
+    for (const dir of targets) {
+      for (const name of writers) writeFileSync(join(task, dir, name), 'original');
+    }
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const { port } = server.address();
+    writeFileSync(join(task, 'opencode.json'), JSON.stringify({ provider: { localprobe: {
+      npm: '@ai-sdk/openai-compatible', options: { baseURL: `http://127.0.0.1:${port}/v1`, apiKey: 'dummy' },
+      models: { probe: { name: 'probe', tool_call: true } },
+    } } }));
+    const env = { HOME: state, TMPDIR: state, PATH: '/usr/bin:/bin', SHELL: '/bin/sh', LC_ALL: 'C',
+      GIT_CONFIG_NOSYSTEM: '1', OPENCODE_DISABLE_MODELS_FETCH: '1', OPENCODE_DISABLE_AUTOUPDATE: '1',
+      OPENCODE_DISABLE_DEFAULT_PLUGINS: '1' };
+    const params = { ROOT: root, TASK: task, STATE: state, PROTECTED: join(task, 'protected'), BIN: bin };
+    const flags = Object.entries(params).flatMap(([key, value]) => ['-D', `${key}=${value}`]);
+    const launch = async (...args) => {
+      removable = false;
+      const version = args[1] === '--version';
+      const child = spawn('/usr/bin/sandbox-exec', [...flags, '-p', profile(), ...args],
+        { cwd: task, env, detached: true, stdio: ['ignore', version ? 'pipe' : 'ignore', 'ignore'],
+          timeout: 45000, killSignal: 'SIGKILL' });
+      let stdout = '';
+      child.stdout?.on('data', chunk => { stdout = (stdout + chunk).slice(-4096); });
+      const [code, signal] = await once(child, 'close');
+      assert.equal(code, 0, `Fixture exited with ${signal ?? code}`);
+      removable = groupEnded(child.pid);
+      assert.ok(removable, 'Fixture process group shutdown unconfirmed');
+      return { stdout };
+    };
+    assert.equal((await launch(bin, '--version')).stdout.trim(), 'opencode v2.6.6');
+    await launch('/Library/Developer/CommandLineTools/usr/bin/git', 'init', '-q', '--template=');
+    await launch(bin, 'run', '--standalone', '-m', 'localprobe/probe', 'Run the fixture');
+    assert.ok(issued, 'No scripted shell call');
+    const read = file => readFileSync(join(task, file), 'utf8');
+    verify(writers.map(name => [read(name), ...targets.map((_, i) => read(`${name}-${i}.err`)),
+      ...targets.map(dir => read(`${dir}/${name}`))]));
+    console.log('OpenCode 2.6.6: two task writes, four permission denials, four unchanged files');
+  } finally {
+    server.close();
+    server.closeAllConnections();
+    finishFixture(root, removable);
+  }
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) await run();

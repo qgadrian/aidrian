@@ -363,6 +363,25 @@ Checked on OpenCode 2.4.0 on 2026-11-23, in an isolated home:
   OpenCode's state folder, which its commands read to find and reach it. A request to that port with no credential
   has not been checked. What that password guards is in [Limits](#limits).
 
+### Standalone write isolation experiment
+
+On Apple silicon macOS with Command Line Tools Git and `/opt/homebrew/bin/opencode` 2.6.6, run
+`node scripts/opencode-confined-run.mjs` explicitly. The experiment refuses the test suite's
+temporary state because that state is automatically removed at process exit.
+The fixture starts Git and OpenCode under `sandbox-exec`, with a disposable home, a fresh Git worktree
+and a scripted loopback provider. The shell and its `/bin/sh` child each wrote a task file. Each got
+`Operation not permitted` replacing a sibling file and a file under the protected task directory.
+All four originals survived. The sandbox grants writes to private runtime state, the rest of the task
+tree (including Git metadata) and `/dev/null`.
+Each launch uses a separate process group. A failed launch or an unconfirmed group exit leaves
+the fixture in place and prints its path. This check cannot account for descendants that leave the group.
+
+Restricting outbound TCP to the provider port gave `Transport: EPERM`: `--standalone` also connects to
+its private server on a dynamic port. The working profile permits **all loopback TCP ports**. The script
+targets only the fixture, but the profile cannot isolate other local listeners. This checks ordinary writes
+only; it establishes no general read or IPC isolation, linked worktree support or shared service protection.
+No production guard or plugin setting changes.
+
 ## Hooks
 
 OpenCode reads no `hooks.json`. `npm run build` writes every hook of it, in its order, to

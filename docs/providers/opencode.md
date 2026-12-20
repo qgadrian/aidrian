@@ -282,6 +282,8 @@ The 10,000-token reminder fired once before that boundary and once after, with n
 threshold. On 2.6.6 both probes also verified the production bridge's native summary context.
 The shared checklist reached each summary request once and no primary request. The trace showed no
 `hook-compact.mjs` execution. Add `--routed` to exercise the disposable hook route instead.
+`node scripts/opencode-install-proof.mjs --summary` also verified delivery from the Git-installed
+server entry on 2.6.6, with no checklist on either surrounding primary request.
 
 The same probe returned HTTP 400 for summary requests. Private history recorded a failed compaction,
 no idle reported a completed boundary, and two more 10,000-token replies produced no new reminder.

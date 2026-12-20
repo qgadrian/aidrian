@@ -1,8 +1,20 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { verify } from '../scripts/opencode-embedded-history-proof.mjs';
+import { probeResult, verify } from '../scripts/opencode-embedded-history-proof.mjs';
 import { readClientUsage } from '../plugins/aidrian/lib/hosts/opencode-transcript.mjs';
+
+test('only the deliberate exit can supply an interrupted host result', async () => {
+  const normal = { stdout: '{"ok":true}' };
+  const exit = change => Promise.reject(Object.assign(new Error('exit'), normal, { code: 17 }, change));
+  assert.deepEqual(await probeResult(Promise.resolve(normal)), { ok: true });
+  assert.deepEqual(await probeResult(exit(), true), { ok: true });
+  await assert.rejects(probeResult(Promise.resolve(normal), true), /Expected abrupt exit/);
+  await assert.rejects(probeResult(exit()), /exit/);
+  for (const change of [{ code: 1 }, { signal: 'SIGTERM' }, { killed: true }, { stdout: '{' }]) {
+    await assert.rejects(probeResult(exit(change), true));
+  }
+});
 
 test('embedded idle history preserves the pre-compaction request and the same completed boundary', async () => {
   const id = 'ses_probe';

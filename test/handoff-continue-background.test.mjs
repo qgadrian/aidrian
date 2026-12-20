@@ -774,11 +774,13 @@ test('a listing that lags still holds the new session to its floor, by the short
 
 test('a start the gate cannot hold to a floor is stopped and falls back; one it cannot stop arms nothing', (t) => {
   const setting = setup(t);
+  // The unstoppable launch leaves its pending hold in force. Keep it out of other tests' sessions.
+  const { env } = ownMarks(t, setting);
   passCheck(setting);
   // A folder where the floor's file goes: the write fails.
   mkdirSync(path.join(setting.store.dir, `from-${NEW_SESSION}.json`, 'x'), { recursive: true });
   const { run, calls } = fakeRun({ own: setting.dir });
-  const result = gate(setting, { run });
+  const result = gate(setting, { run, env });
   assert.equal(result.out[0], 'continue: clear');
   assert.equal(result.out[1], 'fallback: the background session abcd1234 started, but its chain floor, unattended mark, and start record could not all be recorded, so it was stopped; this handoff goes on by the clear route');
   assert.deepEqual(calls.filter((call) => call.args[0] === 'stop').map((call) => call.args), [['stop', 'abcd1234']]);
@@ -791,12 +793,13 @@ test('a start the gate cannot hold to a floor is stopped and falls back; one it 
     const answer = listing(command, args, options);
     return args[0] === 'agents' ? { ...answer, stdout: JSON.stringify(JSON.parse(answer.stdout).map((row) => ({ ...row, id: undefined }))) } : answer;
   };
-  const unstoppable = gate(setting, { run: unnamed });
+  const unstoppable = gate(setting, { run: unnamed, env });
   assert.deepEqual(unstoppable.out, [
     'continue: none',
     `fallback: the background session ${NEW_SESSION} started, but its chain floor, unattended mark, and start record could not all be recorded, and it could not be stopped, so it is still running: the host's own command stops it. Stop it before anything else resumes the brief widget; then a person resumes the brief`,
   ]);
   assert.equal(unstoppable.exitCode, 0);
+  assert.equal(readUnattendedMark('fresh-session', { env, home: setting.root }).pending, true);
   assert.equal(readArmed(setting.store, SESSION), null, 'no clear continuation armed beside the running session');
   assert.equal(readStarted(setting.store, SESSION), null);
 

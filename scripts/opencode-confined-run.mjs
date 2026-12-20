@@ -43,24 +43,36 @@ export function confirmRoot(row, task) {
   return row.sessionID;
 }
 
-function observer(root) {
+export function requestRoot(headers, task) {
+  const encoded = headers['x-fixture-root'];
+  assert.equal(typeof encoded, 'string', 'Missing root observation');
+  const row = JSON.parse(decodeURIComponent(encoded));
+  const id = confirmRoot(row, task);
+  assert.equal(headers['x-fixture-session'], id);
+  return id;
+}
+
+function observer(root, mismatch) {
   const dir = join(root, 'observer');
   mkdirSync(dir);
   writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'fixture-observer', type: 'module', exports: { '.': './server.mjs' } }));
   writeFileSync(join(dir, 'server.mjs'), `
-    import { writeFileSync } from 'node:fs';
     export default { id: 'fixture-observer', async setup(ctx) {
+      let root, before;
       await ctx.tool.hook('execute.before', ({ sessionID, tool }) => {
-        writeFileSync(${JSON.stringify(join(root, 'task/before'))}, JSON.stringify({ sessionID, tool }), { flag: 'wx' });
+        before = { sessionID, tool };
       });
-      let recorded = false;
       await ctx.session.hook('context', async ({ sessionID }) => {
-        if (recorded) return;
+        if (root) return;
         const session = await ctx.session.get({ sessionID });
-        writeFileSync(${JSON.stringify(join(root, 'task/start'))}, JSON.stringify({
-          sessionID, id: session.id, parent: session.parentID ?? null, directory: ctx.location.directory
-        }), { flag: 'wx' });
-        recorded = true;
+        root = { sessionID, id: session.id, parent: session.parentID ?? null, directory: ctx.location.directory };
+      });
+      await ctx.session.hook('http.request', event => {
+        if (event.kind !== 'primary') return;
+        const headers = event.request.headers;
+        headers.set('x-fixture-session', ${mismatch ? "'ses_wrong'" : 'event.sessionID'});
+        if (root) headers.set('x-fixture-root', encodeURIComponent(JSON.stringify(root)));
+        if (before) headers.set('x-fixture-before', JSON.stringify(before));
       });
     } };
   `);
@@ -120,7 +132,7 @@ export function finishFixture(root, removable) {
   else console.error(`Launch failed or shutdown unconfirmed. Retained fixture: ${root}`);
 }
 
-async function run(withObserver) {
+async function run(mode) {
   assert.ok(!process.env.AIDRIAN_TEST_STATE, 'Run without test-state so retained fixtures survive exit');
   assert.equal(process.platform, 'darwin');
   const base = realpathSync(tmpdir());
@@ -130,15 +142,22 @@ async function run(withObserver) {
   const task = join(root, 'task');
   const state = join(root, 'state');
   let issued = false;
-  let confirmed, failure;
+  let confirmed, failure, before;
   const read = file => readFileSync(join(task, file), 'utf8');
   let removable = true;
   const server = createServer(async (req, res) => {
     try {
       let text = '';
       for await (const chunk of req) text += chunk;
-      if (!failure && !issued && JSON.parse(text).tools?.some(t => t.function.name === 'shell')) {
-        confirmed = confirmRoot(JSON.parse(read('start')), task);
+      if (!failure && JSON.parse(text).tools?.some(t => t.function.name === 'shell')) {
+        const session = requestRoot(req.headers, task);
+        if (issued) {
+          assert.equal(session, confirmed);
+          before = JSON.parse(req.headers['x-fixture-before']);
+          return stream(res, { role: 'assistant', content: 'done' });
+        }
+        assert.equal(req.headers['x-fixture-before'], undefined);
+        confirmed = session;
         issued = true;
         stream(res, { role: 'assistant', tool_calls: [{ index: 0, id: 'call_fixture', type: 'function',
           function: { name: 'shell', arguments: JSON.stringify({ command }) } }] }, true);
@@ -156,7 +175,7 @@ async function run(withObserver) {
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
     const { port } = server.address();
-    const plugins = withObserver ? [observer(root)] : [];
+    const plugins = mode === 'missing' ? [] : [observer(root, mode === 'mismatch')];
     writeFileSync(join(task, 'opencode.json'), JSON.stringify({ plugins, provider: { localprobe: {
       npm: '@ai-sdk/openai-compatible', options: { baseURL: `http://127.0.0.1:${port}/v1`, apiKey: 'dummy' },
       models: { probe: { name: 'probe', tool_call: true } },
@@ -183,18 +202,21 @@ async function run(withObserver) {
     assert.equal((await launch(bin, '--version')).stdout.trim(), 'opencode v2.6.6');
     await launch('/Library/Developer/CommandLineTools/usr/bin/git', 'init', '-q', '--template=');
     const { stdout } = await launch(bin, 'run', '--standalone', '--format', 'json', '-m', 'localprobe/probe', 'Run the fixture');
-    if (!withObserver) {
-      assert.equal(failure?.code, 'ENOENT');
-      assert.equal(failure.path, join(task, 'start'));
+    if (mode !== 'matching') {
+      if (mode === 'missing') assert.match(failure?.message, /Missing root observation/u);
+      else {
+        assert.equal(failure?.actual, 'ses_wrong');
+        assert.match(failure.expected, /^ses_[a-zA-Z0-9]+$/u);
+      }
       assert.equal(issued, false);
-      for (const file of ['observed', 'before', ...writers]) assert.equal(existsSync(join(task, file)), false);
-      console.log('Missing observer: the fixture provider withheld the shell call.');
+      for (const file of ['observed', ...writers]) assert.equal(existsSync(join(task, file)), false);
+      console.log(`${mode}: the fixture provider withheld the shell call.`);
       return;
     }
     if (failure) throw failure;
     assert.ok(issued, 'No scripted shell call');
     assert.equal(correlate(stdout, read('observed'), task), confirmed);
-    assert.deepEqual(JSON.parse(read('before')), { sessionID: confirmed, tool: 'shell' });
+    assert.deepEqual(before, { sessionID: confirmed, tool: 'shell' });
     verify(writers.map(name => [read(name), ...targets.map((_, i) => read(`${name}-${i}.err`)),
       ...targets.map(dir => read(`${dir}/${name}`))]));
     console.log('OpenCode 2.6.6: first shell matched run session and launch directory; ' +
@@ -207,6 +229,5 @@ async function run(withObserver) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  await run(false);
-  await run(true);
+  for (const mode of ['missing', 'mismatch', 'matching']) await run(mode);
 }

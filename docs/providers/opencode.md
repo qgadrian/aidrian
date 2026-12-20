@@ -384,9 +384,11 @@ and `pwd -P` in the completed shell event's output must match the launch directo
 The JSON events supply no independent directory field. Before issuing a shell call, the scripted
 provider checks a fixture plugin's context hook record: the server lookup must identify the same
 root session and the plugin's location must match the launch directory. The trial compares that
-session with the `execute.before` record and the completed run. Without the observer in a separate
-fresh fixture, the provider withholds the shell call. This decision belongs to the scripted provider.
-The records are writable by the task, and the trial loads no aidrian plugin. It cannot certify
+session with the `execute.before` record on the next request and the completed run. The server
+plugin attaches these observations to primary loopback requests. The provider keeps them in
+memory outside the task directory. In separate fresh fixtures with a missing observer or a
+mismatched request session, the scripted provider withholds the shell call.
+These headers do not authenticate the sender, and the trial loads no aidrian plugin. It cannot certify
 production readiness or guard enforcement.
 
 Restricting outbound TCP to the provider port gave `Transport: EPERM`: `--standalone` also connects to

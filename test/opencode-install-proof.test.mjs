@@ -321,6 +321,7 @@ test('Git install requires successful production runs from one unmodified cached
   const catalog = {
     'opencode/agents.generated.json': JSON.stringify({ 'aidrian-one': fields, 'aidrian-two': fields }),
     'opencode/agents.mjs': 'helper',
+    'opencode/agent-export.mjs': 'exporter',
     'opencode/agents/aidrian-one.md': '---\nname: one\n---\nFirst prompt\n',
     'opencode/agents/aidrian-two.md': '---\nname: two\n---\nSecond prompt\n',
   };

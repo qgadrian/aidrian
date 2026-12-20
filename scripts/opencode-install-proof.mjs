@@ -76,7 +76,7 @@ export function verifyInstall(dir, paths, trace, results) {
   const source = path.join(dir, 'source/plugins/aidrian/opencode/');
   const ids = Object.keys(readCatalog(pathToFileURL(source)));
   assert.ok(ids.length, new ProbeFailure('empty Git agent catalog'));
-  verifyPackage(dir, paths, hooks, ['opencode/agents.generated.json', 'opencode/agents.mjs',
+  verifyPackage(dir, paths, hooks, ['opencode/agents.generated.json', 'opencode/agents.mjs', 'opencode/agent-export.mjs',
     ...ids.map(id => `opencode/agents/${id}.md`)]);
 }
 
@@ -484,7 +484,7 @@ async function run(candidate) {
     verifyDelivery(installed(), results ?? []);
     const before = readFileSync(file('before'), 'utf8');
     verifyInstall(dir, lines('paths'), lines('trace'), results.slice(4));
-    console.log('Git agent metadata, helper and full prompts match. No aidrian subagent was advertised.');
+    console.log('Git agent metadata, exporter, helper and full prompts match. No aidrian subagent was advertised.');
     const verdict = readFileSync(file('verdict'), 'utf8');
     assert.equal(before, 'present', new ProbeFailure('shell PATH missing before bridge setup'));
     assert.equal(verdict, 'verified\n', new ProbeFailure('unexpected shell post-hook payload'));

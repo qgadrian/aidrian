@@ -4,6 +4,7 @@ import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "so
 import { localTarget, readSnapshot } from "./snapshot.mjs"
 import { snapshotLines } from "./rows.mjs"
 import { contextUsage, meter, tokenLabel } from "./meter.mjs"
+import { countdown, providerUsage, subscriptions, usageLabel, usageThresholds, windowLabel } from "./subscriptions.mjs"
 
 const panelName = "aidrian.cockpit"
 
@@ -59,6 +60,65 @@ export default Plugin.define({
             </>}</Show>
             <Show when={cost() > 0}><text fg={context.theme.text.muted}>{`$${cost().toFixed(2)} spent`}</text></Show>
             <Show when={children() > 0}><text fg={context.theme.text.muted}>{`$${children().toFixed(2)} subagents`}</text></Show>
+          </box>
+        </Show>
+      )
+    }
+    function Subscriptions(props: { id: string }) {
+      const options = context.options.providerUsage ?? {}
+      const usage = createMemo(() => providerUsage(sessions.message.list(props.id), options, sessions.get(props.id)?.revert?.messageID))
+      const providers = createMemo(() => usage().map(row => row.id), undefined, {
+        equals: (a, b) => a?.length === b.length && b.every((id, i) => id === a[i]),
+      })
+      const [groups, setGroups] = createSignal<Awaited<ReturnType<typeof subscriptions>>>([])
+      const [now, setNow] = createSignal(Date.now())
+      createEffect(() => {
+        revision()
+        const location = sessions.get(props.id)?.location
+        const ids = providers()
+        setGroups([])
+        if (location?.directory !== process.cwd() || !ids.length) return
+        const controller = new AbortController()
+        let timer: ReturnType<typeof setTimeout>
+        async function refreshLimits() {
+          const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15000)])
+          const go = async () => (await context.client.experimental.usage.limits({ location }, { signal })).data?.go
+          const next = await subscriptions(options, go, signal, ids)
+          if (controller.signal.aborted) return
+          setNow(Date.now())
+          setGroups(next)
+          timer = setTimeout(refreshLimits, 120000)
+        }
+        void refreshLimits()
+        const clock = setInterval(() => setNow(Date.now()), 15000)
+        onCleanup(() => {
+          controller.abort()
+          clearTimeout(timer)
+          clearInterval(clock)
+        })
+      })
+      const visibleGroups = createMemo(() => usage().map(row => {
+        const group = groups().find(g => g.id === row.id)
+        const limits = group?.limits.filter(item => item.resetsAt > now() && now() - item.at < 600000) ?? []
+        const provider = context.data.location.provider.list(sessions.get(props.id)?.location)?.find(p => p.id === row.id)
+        const name = limits.length ? group?.name : provider?.name
+        return { name: name ?? row.id, usage: usageLabel(row, options.showNoSessionUsage), limits }
+      }).filter(group => group.usage || group.limits.length))
+      return (
+        <Show when={visibleGroups().length}>
+          <box flexDirection="column">
+            <text fg={context.theme.text.base}><b>Provider usage</b></text>
+            <For each={visibleGroups()}>{group => <>
+              <text fg={context.theme.text.base}>{group.name}</text>
+              <Show when={group.usage}><text fg={context.theme.text.muted}>{group.usage}</text></Show>
+              <For each={group.limits}>{item => (
+                <box flexDirection="row" flexWrap="wrap">
+                  <text fg={context.theme.text.base}>{`${windowLabel(item.kind)} `}</text>
+                  <Gauge percent={item.percent} thresholds={usageThresholds} />
+                  <text fg={context.theme.text.muted}>{` ↻${countdown(item.resetsAt - now())}`}</text>
+                </box>
+              )}</For>
+            </>}</For>
           </box>
         </Show>
       )
@@ -130,6 +190,9 @@ export default Plugin.define({
             <Cockpit id={props.sessionID} />
           </Show>
           <Show when={context.options.contextMeter === true}><ContextMeter id={props.sessionID} /></Show>
+          <Show when={visible() && context.options.providerUsage?.enabled !== false}>
+            <Subscriptions id={props.sessionID} />
+          </Show>
         </>
       ),
     })

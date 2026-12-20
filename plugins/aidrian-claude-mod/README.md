@@ -54,6 +54,12 @@ Each is a row of Claude Code's config menu:
   and closing references of the session's pull requests. Each key they match is looked up in Linear for its title and
   state. A GitHub `#N`, from a `<type>/<N>-slug` branch or an issue a pull request closes, shows as it is.
 - `cacheTtlSeconds`: used until the transcript shows the real cache length.
+- `shareLimits` (off by default): on terminal refresh, share measured five-hour and weekly Claude
+  limits with the [OpenCode cockpit](../../docs/providers/opencode.md#optional-terminal-cockpit).
+  The pane also shows recent Codex measurements from OpenCode. Only window names, percentages,
+  reset times and measurement times go into private `~/.cache/aidrian/{anthropic,openai}-limits.json`
+  files. These are per OS user; avoid sharing across multiple accounts. Readings expire on reset
+  or after ten minutes. Disable sharing in both clients and delete the files to remove saved values.
 
 ## Safety
 

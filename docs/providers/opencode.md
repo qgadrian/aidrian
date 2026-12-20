@@ -185,6 +185,44 @@ last measured reply and model capacity. It keeps cache and cost information when
 The bar changes to warning at 20%, orange at 40% and error at 70%. Unknown capacity hides the bar.
 The cockpit toggle leaves Context visible.
 
+Provider usage lists providers with measured replies in the current session. It sums tokens
+(including cache and reasoning) and positive costs reported by OpenCode for loaded messages before
+the revert boundary. These are session totals, separate from account limits. For example, DeepSeek
+shows tokens and reported cost without reading an API key or querying a prepaid balance.
+In OpenCode's `~/.config/opencode/cli.json`, add `providerUsage` inside the cockpit plugin's
+`options` alongside `binary`. This example pins three providers and hides empty usage labels:
+
+```json
+{
+  "providerUsage": {
+    "enabled": true,
+    "alwaysShowProviders": ["openai", "anthropic", "deepseek"],
+    "showNoSessionUsage": false
+  }
+}
+```
+
+Omit `alwaysShowProviders` for session providers only, or set it to `true` to pin all enabled
+subscription sources. `showNoSessionUsage` defaults to `true`. When false, a pinned provider with
+no session usage shows just its available limits and disappears if it has none. Set `enabled` to
+`false` to hide the section and stop requests. Only used or pinned providers trigger account reads.
+
+Subscription meters are optional and independent of the Context meter. Set these inside `providerUsage`:
+
+- `codexBinary`: absolute path to a trusted local Codex executable. The cockpit runs `codex app-server`
+  in the home directory and requests `account/rateLimits/read` for the CLI's signed-in account.
+- `goLimits`: `true` reads OpenCode Go limits from OpenCode's experimental usage API.
+- `shareLimits`: `true` reads recent Claude measurements from the [Claude Code mod](../../plugins/aidrian-claude-mod/README.md)
+  and shares Codex readings with its pane. Enable `shareLimits` in that mod as well and update the
+  installed aidrian plugin. Each provider has one file per OS user, `~/.cache/aidrian/anthropic-limits.json`
+  or `~/.cache/aidrian/openai-limits.json`. Only window names, percentages, measurement times and reset
+  times are saved. Avoid sharing across multiple accounts. To clear saved readings, disable sharing
+  in both clients and delete those two files.
+
+Meters show the percentage used and time to reset. Warning, orange and error start at 40%, 60% and 85%.
+Refresh runs every two minutes while mounted. Only reported five-hour and weekly windows appear;
+missing, expired and ten-minute-old readings disappear. These accounts can differ from the selected model.
+
 In a session, open the command palette with Ctrl+P and search for `Aidrian` to toggle the section,
 refresh it or open the scrollable cockpit. The sidebar shows up to three open changes, failures first.
 Both views use the terminal theme to highlight the linked branch, ticket keys, running agents and check results.

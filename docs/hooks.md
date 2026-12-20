@@ -2493,7 +2493,10 @@ These phrases count, in any case, where the AI is its name from [names](config.m
 
 When a message mentions a merge using "merged" and its last paragraph starts with "Next priority:" or
 "Next step:" followed by an English word ending in "ing", the reminder asks the agent to check the original
-assignment. It can continue only unfinished, authorized work. A merge report by itself requests no extra turn.
+assignment. The same scope check applies to a closing paragraph starting with “I'll continue working”
+or “Claude will continue with”. It can continue only unfinished, authorized work. A merge report by itself
+requests no extra turn. Explicit deferrals such as “tomorrow” and assignments marked “responsibility”
+skip this check. These phrases cannot identify every handoff or every unfinished task.
 
 It does not fire when the last paragraph ends with a question mark, waits on the Human ("once the Human approves",
 "waits for the Human"), or names another actor, or when the payload lists a background task still running, whose end

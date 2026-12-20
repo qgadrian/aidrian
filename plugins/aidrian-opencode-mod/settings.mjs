@@ -120,7 +120,7 @@ export function assignmentOptions(roles, draft, selected) {
 }
 
 function active(profile, state, name = selection(state, profile.identity)) {
-  if (name !== 'inherit' && ![1, profileVersion].includes(profile.profileVersion)) throw new Error('Update the Aidrian server plugin before using named profiles.');
+  if (name !== 'inherit' && profile.profileVersion !== profileVersion) throw new Error('Update the Aidrian server plugin before using named profiles.');
   return withProfile(profile, name, lookup(state, name));
 }
 

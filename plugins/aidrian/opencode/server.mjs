@@ -46,7 +46,7 @@ async function install(context) {
       inspect: async () => {
         const directory = context.location.directory;
         const { data } = await context.agent.list({});
-        return { directory, profileVersion, ...inspectRoles(data, catalog) };
+        return { directory, profileVersion, adaptiveEffort: true, ...inspectRoles(data, catalog) };
       },
     });
   }

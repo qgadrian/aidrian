@@ -15,7 +15,7 @@ const roles = projectRoles([
   { id: coordinator }, { id: worker }, { id: 'aidrian-critic' }, { id: 'aidrian-architect', ref },
   { id: 'aidrian-designer' }, { id: 'aidrian-engineer' },
 ], { designer: { effort: 'low' } }, { engineer: { model, effort: 'low' } });
-const raw = { roles, profileVersion };
+const raw = { roles, profileVersion, adaptiveEffort: true };
 const fixed = () => launchPlan(withProfile(raw, 'openai-low', templates['openai-low']), overrides, models);
 function adaptive() {
   const plan = fixed();
@@ -39,9 +39,20 @@ test('only the authorized coordinator receives guidance and failed reads retain 
 test('only unpinned roles on a compatible bridge can vary advertised effort', () => {
   const { metadata } = adaptive();
   assert.deepEqual(metadata.aidrianEfforts, { [worker]: ['low', 'high'] });
-  assert.throws(() => adaptiveEfforts({ ...raw, profileVersion: 1 }, overrides, models, metadata), /Update/);
+  assert.equal(profileVersion, 1);
+  assert.throws(() => adaptiveEfforts({ roles, profileVersion }, overrides, models, metadata), /Update/);
   assert.throws(() => adaptiveEfforts(raw, overrides, [], metadata), /No unpinned/);
   assert.equal(fixed().metadata.aidrianEfforts, undefined);
+});
+
+test('the shipped e2e runner accepts authorized variants', async () => {
+  const id = 'aidrian-e2e-runner';
+  const metadata = { coordinatorProfile: 'openai-low', aidrianModels: { [id]: { model, effort: 'low' } } };
+  metadata.aidrianEfforts = adaptiveEfforts({ ...raw, roles: [{ id }] }, {}, models, metadata);
+  const session = { agent: coordinator, metadata };
+  assert.match(effortGuidance(session), /aidrian-e2e-runner/);
+  const input = { agent: id, model: `${model}#high` };
+  await applyChoices({ session: { get: async () => session } }, { agent: coordinator, tool: 'subagent', input });
 });
 
 test('one-session authorization names the exact choices and cancellation creates nothing', async () => {

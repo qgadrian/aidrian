@@ -5,7 +5,7 @@ export const profileRpc = {
   events: {},
   methods: { inspect: { input: { type: 'object', additionalProperties: false }, output: { type: 'object' } } },
 };
-export const profileVersion = 2;
+export const profileVersion = 1;
 const segment = /^[^\s\p{C}#/\\]+$/u;
 const valid = value => typeof value === 'string' && segment.test(value) && value !== '.' && value !== '..';
 
@@ -128,13 +128,13 @@ export function launchPlan(profile, overrides, models, selected) {
 }
 
 const efforts = ['low', 'medium', 'high'];
-const specialist = id => typeof id === 'string' && /^aidrian-[a-z][a-z-]{0,79}$/u.test(id) && id !== coordinator;
+const specialist = id => typeof id === 'string' && /^aidrian-[a-z][a-z0-9-]{0,79}$/u.test(id) && id !== coordinator;
 const safeModel = model => typeof model === 'string' && model.length <= 256 &&
   /^[a-zA-Z0-9][a-zA-Z0-9._-]*(?:\/[a-zA-Z0-9][a-zA-Z0-9._:-]*)+$/u.test(model);
 
 // Inspect the roles before profile defaults are filled in: even an effort-only project pin wins.
 export function adaptiveEfforts(raw, overrides, models, metadata) {
-  if (raw.profileVersion !== profileVersion) throw new Error('Update the Aidrian server plugin before using adaptive effort.');
+  if (raw.adaptiveEffort !== true) throw new Error('Update the Aidrian server plugin before using adaptive effort.');
   if (!metadata.coordinatorProfile) throw new Error('Select a named profile for adaptive effort.');
   const allowed = {};
   for (const { id, ref, effort } of raw.roles) {

@@ -7,9 +7,8 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileS
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { agentSnippet } from '../plugins/aidrian/opencode/agent-export.mjs';
+import { agentSnippet, setupRoot } from '../plugins/aidrian/opencode/agent-export.mjs';
 import { setup } from '../plugins/aidrian/scripts/opencode-agent-setup.mjs';
-import { setupRoot } from '../plugins/aidrian/opencode/agent-setup-root.mjs';
 
 test('only an unambiguous global config directory is eligible', () => {
   assert.equal(setupRoot({ XDG_CONFIG_HOME: '/fixture' }), '/fixture/opencode');

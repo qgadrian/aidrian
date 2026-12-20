@@ -3,8 +3,7 @@ import { closeSync, linkSync, lstatSync, readFileSync, readdirSync, mkdirSync, o
   unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { agentSnippet } from '../opencode/agent-export.mjs';
-import { setupRoot } from '../opencode/agent-setup-root.mjs';
+import { agentSnippet, setupRoot } from '../opencode/agent-export.mjs';
 import { coordinator } from '../opencode/orchestration.mjs';
 
 const digest = text => createHash('sha256').update(text).digest('hex');

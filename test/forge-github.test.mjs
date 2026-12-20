@@ -1630,6 +1630,23 @@ test('changesState fills the forge-neutral row: its values, and every check coun
   }), [['merged', true, 'approved', none], ['closed', null, 'review_required', none], ['open', null, null, none]]);
 });
 
+test('changesState omits a cancellation replaced by a later success of the same Actions job', () => {
+  const job = (conclusion, minute, databaseId = 42, event = 'pull_request') => ({
+    name: 'Conventional Commit title', conclusion, startedAt: `2026-01-01T00:${minute}:00Z`,
+    checkSuite: { workflowRun: { event, workflow: { databaseId } } },
+  });
+  const counts = (nodes) => one({ ...PR_NODE, commits: { nodes: [{ commit: { statusCheckRollup: { contexts: {
+    checkRunCountsByState: [{ state: 'CANCELLED', count: 1 }, { state: 'SUCCESS', count: 13 }],
+    nodes,
+  } } } }] } }).checks;
+  const cancelled = job('CANCELLED', '02');
+  assert.deepEqual(counts([job('SUCCESS', '03'), cancelled]), { passed: 13, failed: 0, pending: 0, skipped: 0 });
+  assert.equal(counts([job('SUCCESS', '01'), cancelled]).failed, 1, 'earlier success');
+  assert.equal(counts([job('SUCCESS', '03', 43), cancelled]).failed, 1, 'same name in another workflow');
+  assert.equal(counts([job('SUCCESS', '03', 42, 'push'), cancelled]).failed, 1, 'same workflow from another event');
+  assert.equal(counts([cancelled]).failed, 1, 'no verified replacement');
+});
+
 test('changesState: url is built from what GitHub answered, and GitHub`s own kept only when it equals that', () => {
   assert.equal(one(PR_NODE).url, 'https://github.com/acme/notes/pull/7');
   for (const url of ['https://evil.example/acme/notes/pull/7', 'https://github.com/acme/notes/pull/7?x=1', 'javascript:alert(1)', 'https://github.com/other/notes/pull/7', null]) {

@@ -211,7 +211,8 @@ changes reached disk.
 
 The [cockpit](../../plugins/aidrian-opencode-mod/) adds a section above the native sidebar content.
 It reads the [session snapshot](../handoff.md#the-snapshot) from the root session and lists running
-child sessions with their context percentage, model and effort variant when OpenCode reports them.
+child sessions in a separate section near the top, with a context gauge, model and effort variant
+when OpenCode reports them. The sidebar shows up to four running agents; the panel shows all of them.
 It uses the latest assistant reply for model and variant, falling back to the child session's
 selection before the first reply. It needs no transcript or automatic handoff support.
 
@@ -342,10 +343,13 @@ missing, expired and ten-minute-old readings disappear. An enabled source with a
 shows `No account limit reading` when it has no current measurement. These accounts can differ from the selected model.
 
 In a session, open the command palette with Ctrl+P and search for `Aidrian` to toggle the section,
-refresh it or open the scrollable cockpit. The sidebar shows up to three open changes, failures first.
+refresh it or open the scrollable cockpit. The sidebar shows up to three open changes, with failures
+and known merge conflicts first. `⚠ conflict` is shown separately from the check counts.
 Both views use the terminal theme to highlight the linked branch, ticket keys, running agents and check results.
-Check symbols remain visible without colour. Stale results are muted, and a skipped check prevents a
-pull request number from showing as fully passing.
+The state label uses green for open, blue for merged, and muted text for draft and closed.
+Check results are coloured separately and their symbols remain visible without colour. Stale results are muted.
+For GitHub Actions, a cancelled job is left out of the failure count when the snapshot sees a later
+success for the same job, workflow, and event on the same commit.
 The panel includes closed changes, titles and review information. A refresh reads the snapshot again;
 the snapshot's forge cache still applies. A mounted view refreshes every minute. Partial and stale results
 are marked. Remove the entry to uninstall.

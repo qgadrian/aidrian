@@ -7,7 +7,28 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { closed, correlate, groupEnded, profile, verify } from '../scripts/opencode-confined-run.mjs';
+import { closed, confirmRoot, correlate, groupEnded, profile, requestRoot, verify } from '../scripts/opencode-confined-run.mjs';
+
+test('the provider requires a matching observation on the request itself', () => {
+  const directory = '/task #é';
+  const root = { sessionID: 'ses_fixture', id: 'ses_fixture', parent: null, directory, sessionDirectory: directory };
+  const headers = { 'x-fixture-root': encodeURIComponent(JSON.stringify(root)), 'x-fixture-session': root.id };
+  assert.equal(requestRoot(headers, directory), root.id);
+  for (const change of [{ 'x-fixture-root': undefined }, { 'x-fixture-root': '%' },
+    { 'x-fixture-session': 'ses_other' }, { 'x-fixture-session': undefined }]) {
+    assert.throws(() => requestRoot({ ...headers, ...change }, directory));
+  }
+});
+
+test('dispatch requires a root session matching the server lookup and physical task directory', () => {
+  const root = { sessionID: 'ses_fixture', id: 'ses_fixture', parent: null, directory: '/task', sessionDirectory: '/task' };
+  assert.equal(confirmRoot(root, '/task'), root.id);
+  for (const change of [{ id: 'ses_other' }, { parent: 'ses_parent' }, { directory: '/other' },
+    { sessionDirectory: '/other' }, { sessionDirectory: undefined },
+    { sessionID: '', id: '' }, { directory: undefined }, { parent: undefined }]) {
+    assert.throws(() => confirmRoot({ ...root, ...change }, '/task'));
+  }
+});
 
 test('a command exit with stdout inherited by a descendant cannot confirm shutdown', async () => {
   const child = spawn(process.execPath, ['-e', `

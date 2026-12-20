@@ -381,9 +381,16 @@ The fixture launches in the physical task directory. The first and only scripted
 `OPENCODE_SESSION_ID` and `pwd -P` before the write checks. The trial requires one session ID
 across the JSON events and their parts matching the shell record. Both the recorded directory
 and `pwd -P` in the completed shell event's output must match the launch directory.
-The events supplied no independent host directory field. The shell controls both observations,
-and the completed event arrives after execution. This correlation cannot establish trustworthy
-readiness before the first tool runs or prove plugin guard enforcement. The trial loads no aidrian plugin.
+The JSON events supply no independent directory field. Before issuing a shell call, the scripted
+provider checks a fixture plugin's context hook record: the server lookup must identify the same
+root session. Both the session's own directory and the plugin's directory must match the
+physical launch directory. The trial compares that
+session with the `execute.before` record on the next request and the completed run. The server
+plugin attaches these observations to primary loopback requests. The provider keeps them in
+memory outside the task directory. In separate fresh fixtures with a missing observer or a
+mismatched request session, the scripted provider withholds the shell call.
+These headers do not authenticate the sender, and the trial loads no aidrian plugin. It cannot certify
+production readiness or guard enforcement.
 
 Restricting outbound TCP to the provider port gave `Transport: EPERM`: `--standalone` also connects to
 its private server on a dynamic port. The working profile permits **all loopback TCP ports**. The script

@@ -64,18 +64,38 @@ export function inspectRoles(agents, catalog) {
   return { roles, conflicts };
 }
 
+// A native model without a variant requests its own default. It must not
+// accidentally acquire the team variant intended for a different model.
 export function projectRoles(roles, defaults = {}, local = {}) {
   return roles.map(role => {
     const name = role.id === coordinator ? 'orchestrator' : role.id.slice('aidrian-'.length);
-    const choice = defaults[name];
-    if (!choice || (role.ref && !local[name])) return role;
-    const native = role.ref && `${role.ref.providerID}/${role.ref.id}`;
-    const model = local[name]?.model ?? native ?? choice.model;
-    const effort = local[name]?.effort ?? (native ? role.ref.variant : choice.effort);
-    const source = local[name] ? 'personal project' : 'team';
-    if (!model) return { id: role.id, effort, source };
-    return { id: role.id, ref: reference({ model, effort }, role.id), source };
+    const personal = local[name] ?? {};
+    const team = defaults[name] ?? {};
+    const native = role.ref;
+    const model = personal.model ?? (native ? `${native.providerID}/${native.id}` : team.model);
+    const effort = personal.effort ?? (native ? native.variant : team.effort);
+    const inherited = role.id === coordinator ? 'session selection' : 'parent';
+    let modelSource = model ? 'team' : inherited;
+    if (personal.model) modelSource = 'personal project';
+    else if (native) modelSource = 'native';
+    let effortSource = model ? 'model default' : inherited;
+    if (personal.effort) effortSource = 'personal project';
+    else if (effort) effortSource = native ? 'native' : 'team';
+    const sources = { model: modelSource, effort: effortSource };
+    if (!model) return { id: role.id, effort, sources };
+    return { id: role.id, ref: reference({ model, effort }, role.id), sources };
   });
+}
+
+// Shared by the picker and launch. A terminal selection replaces the whole
+// pair, including an explicit return to the selected model's default effort.
+export function assignment(role, overrides, parent) {
+  const override = overrides[role.id];
+  if (override) return { ref: override, sources: { model: 'terminal', effort: 'terminal' } };
+  const sources = role.sources ?? { model: role.source, effort: role.source };
+  if (role.ref || !parent) return { ref: role.ref, effort: role.effort, sources };
+  const ref = role.effort ? { ...parent, variant: role.effort } : parent;
+  return { ref, sources };
 }
 
 export function launchPlan(profile, overrides, models, selected) {
@@ -84,16 +104,15 @@ export function launchPlan(profile, overrides, models, selected) {
   const children = profile.roles.filter(role => role !== primary);
   if (!children.length) throw new Error('Install at least one matching specialist role.');
   const resolve = (role, parent) => {
-    const chosen = overrides[role.id] ?? role.ref;
-    if (!chosen && role.effort) return available({ ...parent, variant: role.effort }, models, role.id);
-    if (!chosen) return undefined;
-    return available(chosen, models, role.id);
+    const { ref } = assignment(role, overrides, parent);
+    if (!ref) throw new Error('Select a primary model first.');
+    return available(ref, models, role.id);
   };
-  const model = resolve(primary, selected) ?? available(selected, models, coordinator);
+  const model = resolve(primary, selected);
   const aidrianModels = {};
   for (const role of children) {
+    if (!overrides[role.id] && !role.ref && !role.effort) continue;
     const ref = resolve(role, model);
-    if (!ref) continue;
     const choice = { model: `${ref.providerID}/${ref.id}`, ...(ref.variant && ref.variant !== 'default' && { effort: ref.variant }) };
     reference(choice, role.id);
     aidrianModels[role.id] = choice;

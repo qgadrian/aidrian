@@ -1764,7 +1764,12 @@ A value equal to the agent file's changes nothing.
 | --- | --- | --- |
 | `claude` | `sonnet`, `opus`, `haiku`, or `fable` | `low`, `medium`, `high`, `xhigh`, or `max` |
 | `codex` | a Codex model name, such as `gpt-5.5` | `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `ultra`, or `persistent` |
-| `opencode` | any non-empty string accepted; the [OpenCode dispatch route](providers/opencode.md#limits) is disabled | any non-empty string accepted and ignored |
+| `opencode` | `provider/model` in [coordinated sessions](providers/opencode.md#coordinated-sessions-and-personal-settings) | variant ID supported by that model, such as `low` |
+
+For OpenCode, configuration loading checks for non-empty strings. Coordinated launch checks
+the resolved model and variant against the live catalogue. The optional coordinator applies
+choices to fresh direct specialist calls. Ordinary Build and Plan calls keep native behaviour.
+The installed native role can supply a model ahead of team defaults; see the linked setup guide.
 
 How each host applies the choice, and its limits: [Claude Code](providers/claude-code.md#models-and-effort), where a
 change reaches the sessions started after it, and [Codex](providers/codex.md#models-and-effort), where it reaches none
@@ -1785,6 +1790,8 @@ A [background continuation](handoff.md#the-background-route) asks for the handin
 
 The hosts and their values are those of [Models](#models), with `model`, `effort`, or both beside the host's name;
 `{}`, the default, asks for nothing, so the new session starts in the host's default.
+OpenCode has no background continuation route. Its coordinated model and effort choices
+apply only to coordinated sessions; OpenCode ignores `session.handoff.models.opencode`.
 Only the base branch's `config.json` counts, as for `maxChain`: the working copy's value is checked and never used, and
 `.aidrian.local.json` has no such key. `aidrian check` names an unknown host or key and a value the host does not take.
 On the base branch such an error drops that field alone and leaves the background route on, while any other error under

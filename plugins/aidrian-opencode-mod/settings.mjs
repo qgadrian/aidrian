@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import { available, coordinator, launchPlan, nativeName, profileRpc } from '../aidrian/opencode/orchestration.mjs';
+import { assignment, available, coordinator, launchPlan, nativeName, profileRpc } from '../aidrian/opencode/orchestration.mjs';
 import { isDeepStrictEqual } from 'node:util';
 
 const sections = {
@@ -100,17 +100,29 @@ async function inspect(context) {
   return { profile, location, models };
 }
 
+function currentModel(context) {
+  const selected = context.ui.model.current();
+  return selected && { providerID: selected.providerID, id: selected.modelID, variant: selected.variant };
+}
+
+export function assignmentOptions(roles, draft, selected) {
+  const primary = roles.find(role => role.id === coordinator);
+  const parent = primary && assignment(primary, draft, selected).ref;
+  return roles.map(role => {
+    const { ref, effort, sources } = assignment(role, draft, role === primary ? selected : parent);
+    const inherited = role === primary ? 'Select primary model' : 'Parent model';
+    const label = ref ? nativeName(ref) : inherited + (effort ? `#${effort}` : '');
+    const description = `${label} · model: ${sources.model} · effort: ${sources.effort}`;
+    return { title: role.id, value: role.id, description };
+  });
+}
+
 async function assignments(context, saved, persist) {
   const { profile, models } = await inspect(context);
   const dialog = context.ui.dialog;
   let draft = { ...saved };
   while (true) {
-    const choices = profile.roles.map(role => {
-      const ref = draft[role.id] ?? role.ref;
-      const source = draft[role.id] ? 'personal' : role.source;
-      const inherited = role.effort ? `Parent model#${role.effort}` : 'Parent model';
-      return { title: role.id, value: role.id, description: `${ref ? nativeName(ref) : inherited} · ${source}` };
-    });
+    const choices = assignmentOptions(profile.roles, draft, currentModel(context));
     const key = await dialog.select({
       title: 'Aidrian · Models for new sessions',
       options: [...choices, option('Diagnostics & review policy', 'diagnostics'), save, reset, cancel],
@@ -134,12 +146,7 @@ async function assignments(context, saved, persist) {
 
 async function start(context, overrides) {
   const { profile, location, models } = await inspect(context);
-  const selected = context.ui.model.current();
-  const ref = selected && { providerID: selected.providerID, id: selected.modelID, variant: selected.variant };
-  if (!ref && !overrides[coordinator] && !profile.roles.find(r => r.id === coordinator)?.ref) {
-    throw new Error('Select a primary model first.');
-  }
-  const plan = launchPlan(profile, overrides, models, ref);
+  const plan = launchPlan(profile, overrides, models, currentModel(context));
   const summary = profile.roles.map(role => {
     if (role.id === coordinator) return `Primary: ${nativeName(plan.model)}`;
     const choice = plan.metadata.aidrianModels[role.id];

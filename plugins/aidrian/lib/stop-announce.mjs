@@ -58,12 +58,14 @@ export function announceReason({ message, ai = null, human = 'the Human', runnin
   // A merge can finish one part of a larger assignment. A roadmap alone grants no permission.
   const priority = /^(?:\*\*)?next (?:priority|step):(?:\*\*)?\s+[a-z]+ing\b/iu.test(paragraph) && /\bmerged\b/iu.test(message);
   // The earliest phrase is the one quoted back.
-  const matches = announcePatterns(actor).map((pattern) => pattern.exec(paragraph)).filter(Boolean).sort((a, b) => a.index - b.index);
-  const [match] = matches;
+  const [match] = announcePatterns(actor).map((pattern) => pattern.exec(paragraph)).filter(Boolean).sort((a, b) => a.index - b.index);
   if (!match && !priority) return null;
-  if (priority || matches.some(result => /\bcontinue\b/iu.test(result[0]))) {
-    if (/\b(?:later|tomorrow|next session|responsibility|on hold)[.!*_]*$/iu.test(paragraph)) return null;
-    if (/^(?:the assignment|all requested work) (?:is )?(?:complete|done|paused|cancelled|canceled)\.[ \t]*$/imu.test(message)) return null;
+  if (priority || /\bcontinue\b/iu.test(paragraph)) {
+    // Only the first announced action can defer itself. Dates in a later sentence do not defer it.
+    const [action] = paragraph.slice(priority ? 0 : match.index).split(/[.!?;]|\b(?:and|but|then)\b/iu, 1);
+    if (/\b(?:deferred|responsibility|assigned to|on hold|next session)\b|\b(?:later|tomorrow)\b(?!['’]s)/iu.test(action)) return null;
+    const first = message.trim().split(/\n[ \t]*\n/u, 1)[0].replace(/[*_]/gu, '');
+    if (/^(?:the assignment|all requested work) (?:is )?(?:complete|done|paused|cancelled|canceled)[.!]?$/iu.test(first)) return null;
   }
   // The phrase may span lines; quoted on one, no line of the reason starts with message text.
   const phrase = priority ? 'next action after a merge' : match[0].replace(/\s+/gu, ' ');

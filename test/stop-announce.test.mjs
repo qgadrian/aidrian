@@ -161,10 +161,18 @@ test('a merge followed by an unfinished priority gets one scope check without a 
   assert.ok(!fires("Merged.\n\nNext step: reviewing the release is Adrian's responsibility."));
   assert.ok(!fires("Merged.\n\nI'll continue working tomorrow."));
   assert.ok(!fires("Next, I'll continue working tomorrow."));
+  assert.ok(!fires("I'll continue working tomorrow morning."));
+  assert.ok(!fires('Merged.\n\nNext step: reviewing the release is assigned to Adrian.'));
+  assert.ok(!fires('Merged.\n\nNext priority: reviewing the release (deferred).'));
+  assert.ok(!fires("**The assignment is complete.**\n\nI'll continue working on a new feature."));
+  assert.ok(!fires("The assignment is complete!\n\nI'll continue working on a new feature."));
   for (const message of ["Merged. I'll continue working on the migration.", "**I'll continue working** on the tests.",
     'I will start the tests now and continue the migration tomorrow.',
     'I will continue working on the tests for tomorrow’s release.',
     'I will continue working until the assignment is complete.',
+    'I will continue working now. The release is tomorrow.',
+    'I will continue working on tests and I will continue with docs tomorrow.',
+    'Frontend:\nThe assignment is complete.\n\nI will continue working on the backend.',
     'The assignment is complete for Linux.\n\nI will continue working on macOS.',
     "We're going to continue with the migration.", "The migration task is complete.\n\nI'll continue working on the tests."]) {
     assert.match(announceReason({ message }), /already authorized/u);

@@ -40,7 +40,7 @@ Report the blocked issue to the Human; use the bounded wait below to check again
    - any other exit 1: § Stop, with its stderr line as the cause.
 3. `aidrian project wait <run> --max-wait 150`:
    - `note outage: <why>`: the forge cannot answer now; not a refusal. Go on by the other lines; `start`'s exit 75 goes to § Retry.
-   - `note policy: <why>`: the forge withdrew the policy; the run may start nothing more. § Stop (wait still settles the run).
+   - `note policy: <why>`: the forge withdrew the policy; the run may start nothing more. § Stop (wait still checks running issues).
    - `result <key> ...`, `ended <key> ...`, `settled <key> ...`, or `orphan ...`: an issue settled; step 4.
      `result <key> environment -> ...` halted the run on that session's environment; step 4, then step 1's `halted`.
    - `limit <key> <kind> until <time> -> open`, or `limit <key> <kind> halt -> open`: the issue's attempt ended on a
@@ -135,7 +135,7 @@ Any other refusal, such as a cap, a policy the forge no longer confirms, or cust
 report the refusal as the cause, with what its line says fixes it, and each session step 2 left running by its issue,
 its attempt, and its session id from its `could not be stopped` line, or else its `started` line, with how the Human
 stops it and takes the run up, as § Halt step 4 says. Never retry
-a refused start to see whether it passes. Once the forge no longer confirms the policy, `wait` still settles the run,
+a refused start to see whether it passes. Once the forge no longer confirms the policy, `wait` still checks running issues,
 after a first `note policy:` line that names the cause; it starts nothing.
 
 ## Continued

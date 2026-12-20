@@ -22,7 +22,7 @@ import { PastDeadline } from './deadline.mjs';
 import { DROP_FILE } from './drop-file.mjs';
 import { BACKGROUND_HOPS, baseBranchConfig } from './handoff-continue.mjs';
 import { PROJECT_SUB, PROJECT_SUBCOMMANDS, PROJECT_WORD, stateFolders } from './handoff-guard.mjs';
-import { lookStarted, openStore, readStartedDated, SESSION_ID } from './handoff-markers.mjs';
+import { isStartClaimId, lookStarted, openStore, readStartedDated, SESSION_ID } from './handoff-markers.mjs';
 import { resolvedPath } from './fs.mjs';
 import { indexFilesIn } from './index-edits.mjs';
 import { detectHost, opaqueShellCommand } from './hosts/index.mjs';
@@ -328,8 +328,6 @@ function slugsShared(found, key, branch) {
     handoffShared: others.some((other) => other === own || other.startsWith(`${own}-`) || own.startsWith(`${other}-`)),
   };
 }
-
-export const isStartClaimId = (id) => typeof id === 'string' && /^[a-f0-9]{32}$/u.test(id);
 
 // Whether `row` is a start row as the gate writes it. Legacy starts have no claim identity.
 export const isStartRow = (row) => row?.event === 'start' && (row.claimId === undefined || isStartClaimId(row.claimId))

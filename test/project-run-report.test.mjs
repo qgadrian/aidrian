@@ -1656,7 +1656,7 @@ test('the driver\'s halt wait ends once only sessions it could not stop are left
   // wait's first line tells an outage from a refusal: `note outage:` goes on, `note policy:` sends the driver to § Stop.
   const wait = text.slice(text.indexOf('3. `aidrian project wait <run> --max-wait 150`:'), text.indexOf('4. `aidrian project report'));
   assert.ok(wait.includes('- `note outage: <why>`: the forge cannot answer now; not a refusal. Go on by the other lines; `start`\'s exit 75 goes to § Retry.'), 'the outage line');
-  assert.ok(wait.includes('- `note policy: <why>`: the forge withdrew the policy; the run may start nothing more. § Stop (wait still settles the run).'), 'the policy line');
+  assert.ok(wait.includes('- `note policy: <why>`: the forge withdrew the policy; the run may start nothing more. § Stop (wait still checks running issues).'), 'the policy line');
   // The release's lines (project-linger.mjs releaseAttempts): a `not released` line says `could not be stopped` and
   // prints again each wait, so the second-line § Stop rule exempts it, and the final report names its session.
   assert.ok(wait.includes('- `released <key> attempt <n>`: the host still held the session of a settled attempt, and wait stopped it. Go on by the other lines.'), 'the released line');

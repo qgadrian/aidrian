@@ -1,0 +1,34 @@
+import '../scripts/test-state.mjs';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { after, test } from 'node:test';
+
+import { callHook } from '../plugins/aidrian/lib/hook-io.mjs';
+import { handle } from '../plugins/aidrian/scripts/names-reminder.mjs';
+
+const cwd = mkdtempSync(path.join(tmpdir(), 'aidrian-names-'));
+after(() => rmSync(cwd, { recursive: true, force: true }));
+mkdirSync(path.join(cwd, '.aidrian'));
+writeFileSync(path.join(cwd, '.aidrian/config.json'), JSON.stringify({ version: 1, names: { human: 'the owner' } }));
+const payload = { cwd, session_id: 'root', opencode: { version: '2.6.6' }, last_assistant_message: 'I ran it. I told you.' };
+
+test('the root reply alone gives one plain reminder on stdout', () => {
+  const script = path.resolve(import.meta.dirname, '../plugins/aidrian/scripts/names-reminder.mjs');
+  const result = spawnSync(process.execPath, [script], { input: JSON.stringify(payload), encoding: 'utf8' });
+  assert.equal(result.status, 0);
+  assert.equal(result.stderr, '');
+  assert.equal(result.stdout, 'Names: the last reply said "I", "you". In this reply, call the human "the owner" and yourself "OpenCode"; ' +
+    'a word that quotes someone goes in quotes or backticks.\n');
+});
+
+test('subagents, missing projects and replies without violations pass silently', async () => {
+  for (const fields of [
+    { agent_id: 'child' }, { cwd: '/' }, { last_assistant_message: undefined },
+    { last_assistant_message: ['I'] }, { last_assistant_message: 'Done. `you`' },
+  ]) {
+    assert.deepEqual(await callHook(handle, { ...payload, ...fields }), { status: 0, stdout: '', stderr: '' });
+  }
+});

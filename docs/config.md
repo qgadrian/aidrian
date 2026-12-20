@@ -1790,6 +1790,8 @@ A [background continuation](handoff.md#the-background-route) asks for the handin
 
 The hosts and their values are those of [Models](#models), with `model`, `effort`, or both beside the host's name;
 `{}`, the default, asks for nothing, so the new session starts in the host's default.
+OpenCode has no background continuation route. Its coordinated model and effort choices
+apply only to coordinated sessions; OpenCode ignores `session.handoff.models.opencode`.
 Only the base branch's `config.json` counts, as for `maxChain`: the working copy's value is checked and never used, and
 `.aidrian.local.json` has no such key. `aidrian check` names an unknown host or key and a value the host does not take.
 On the base branch such an error drops that field alone and leaves the background route on, while any other error under

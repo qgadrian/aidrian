@@ -15,7 +15,7 @@ import test from 'node:test';
 import { isStartRow, ownIssue, runDriver } from '../plugins/aidrian/lib/project-run-guard.mjs';
 
 import { arm, CLAIM_AGE, claimStart, dropClaim, keepClaim, MARKER_CAP, noteStarted, readFrom, readStarted } from '../plugins/aidrian/lib/handoff-markers.mjs';
-import { stubGitSpawn } from '../plugins/aidrian/lib/git.mjs';
+import { stubGitSpawn, withGitFacts } from '../plugins/aidrian/lib/git.mjs';
 import codex from '../plugins/aidrian/lib/hosts/codex.mjs';
 import { DETECT_VARS, detectHost } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { indexFilesOf } from '../plugins/aidrian/lib/index-edits.mjs';
@@ -34,7 +34,14 @@ import { decisionStoreFolder } from '../plugins/aidrian/lib/project-decision-sto
 import { projectId } from '../plugins/aidrian/lib/project.mjs';
 import { attemptFolder, guardedFolders, prepareAttempt, runLogFile, setUnsigned, signingProblem, sweepAttempts, UNSIGNED } from '../plugins/aidrian/lib/project-start.mjs';
 import { markUnattended, PENDING_AGE, readUnattendedMark } from '../plugins/aidrian/lib/unattended-mark.mjs';
-import { decidedEntry, decidedFixture, DRIVER, fakeClaude, HELD_REFS, keptFiles, ORIGIN, OTHER, runFixture, STARTED, testGlobalConfig } from './project-start-fixture.mjs';
+import { decidedEntry, decidedFixture, DRIVER, fakeClaude, HELD_REFS, keptFiles, ORIGIN, OTHER, runFixture as makeRun, STARTED, testGlobalConfig } from './project-start-fixture.mjs';
+
+// Setup and each driver command discover the same checkout repeatedly. Give each its own git fact cache:
+// roots and remotes stay put within a call, but several tests change origin between calls.
+function runFixture(t, options) {
+  const fx = withGitFacts(() => makeRun(t, options));
+  return { ...fx, cmd: (...args) => withGitFacts(() => fx.cmd(...args)) };
+}
 
 const SKILL = path.resolve(import.meta.dirname, '../plugins/aidrian/skills/autopilot/SKILL.md');
 const at = (ms) => new Date(ms).toISOString();

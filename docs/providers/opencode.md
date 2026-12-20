@@ -1707,9 +1707,11 @@ Both adversaries use the agent runner, so the ledger records `same_model: true`.
 and checks accepted changes for proportionality. A ruling is not permission to edit the plan or commit.
 
 On macOS with OpenCode 2.6.6, run `nice -n 19 node scripts/opencode-quorum-proof.mjs` from a committed checkout.
-The probe installs `HEAD` from a disposable local Git source and uses a loopback provider. It checks a missing judge
-and one full acceptance, including child receipts, `aidrian quorum check`, and the ledger name and hash against
-`git hash-object`. The project has no commits and the probe removes its state on exit.
+The probe installs `HEAD` from a disposable local Git source and uses a loopback provider. On 2.6.6 it matched
+the exported roles against the installed catalog, stopped before dispatch without the architect, and in a separate
+run received both adversaries' results before the architect ruled. The architect accepted CSV quoting and flagged
+nothing on the proportionality pass. All three `aidrian quorum check` calls returned zero problems. The ledger name
+and hash matched `git hash-object`; the plan stayed unchanged. The project had no commits. The probe removes its state on exit.
 Routing, answers and the stop are scripted, not production guards or a test of model judgment. This does not verify
 external Codex, rebuttals, escalation, decide or product mode, automatic starts, or unattended decisions.
 

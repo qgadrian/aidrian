@@ -1,6 +1,8 @@
 // Opt-in macOS transport proof. The loopback provider scripts the reasoning, not the CLI or child receipts.
 import assert from 'node:assert/strict';
 import { existsSync, globSync, readFileSync, writeFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+import { readCatalog } from '../plugins/aidrian/opencode/agents.mjs';
 import { installWithAgents, missingRoles } from './opencode-design-import-proof.mjs';
 import { runSkillProof } from './opencode-health-proof.mjs';
 import { completedReview } from './opencode-plan-review-proof.mjs';
@@ -22,6 +24,13 @@ const labels = ['Check CSV correctness', 'Check CSV scope', 'Rule on CSV objecti
 const names = ['aidrian-code-reviewer', 'aidrian-product-manager', 'aidrian-architect'];
 const blocked = 'Blocked before dispatch: missing aidrian-architect.';
 const checked = 'checked: mode plan, 1 objections, 0 opinion, 0 problems';
+
+export function checkExports(agents, root) {
+  const installed = readCatalog(pathToFileURL(`${root}/opencode/`));
+  for (const [id, role] of Object.entries(agents)) {
+    assert.deepEqual(installed[id], role, `Installed ${id} differs from the offered export`);
+  }
+}
 
 export function rolesFor(result, tools) {
   const { mode, roles: { A, B }, judge, caps } = result;
@@ -51,13 +60,24 @@ export function ledgerFor(plan, hash, [a, b, judge, pass]) {
     ...(pass && { proportionality: pass }) };
 }
 
-export function completedAnswers(messages, calls) {
-  const results = [];
+// Child notifications can arrive on separate parent turns in either order. Keep
+// only answers already matched to a receipt and its exact completed result.
+export function completedAnswers(messages, calls, confirmed = new Map()) {
   for (const call of calls) {
-    if (!call.text || !completedReview(messages, call.id, call.text, call.description)) return;
-    results.push(JSON.parse(call.text));
+    if (confirmed.has(call.id) || !call.text) continue;
+    if (completedReview(messages, call.id, call.text, call.description)) {
+      confirmed.set(call.id, JSON.parse(call.text));
+    }
   }
-  return results;
+  if (calls.every(c => confirmed.has(c.id))) return calls.map(c => confirmed.get(c.id));
+}
+
+export function validationReturned(messages, id) {
+  const receipts = messages.filter(m => m.role === 'tool' && m.tool_call_id === id);
+  if (!receipts.length) return false;
+  assert.equal(receipts.length, 1);
+  assert.equal(receipts[0].content.trim(), checked);
+  return true;
 }
 
 function prepare(project, missing) {
@@ -71,6 +91,8 @@ function prepare(project, missing) {
   const hash = run('git', 'hash-object', 'export.md').trim();
   const ledger = file(`probe-state/quorum/export-${hash}.json`);
   const calls = [];
+  const confirmed = new Map();
+  const checks = new Map();
   const loaded = new Set();
   let answer, report;
 
@@ -123,6 +145,7 @@ aidrian quorum check probe-state/quorum/export-${hash}.json --plan export.md`);
     loaded.add('plan');
     if (results.length === 3) return shell(`test "$(command -v aidrian)" = "${root}/bin/aidrian" && aidrian quorum roles plan`);
     const roles = rolesFor(JSON.parse(results[3]), tools);
+    checkExports(agents, root);
     assert.equal(!roles, missing);
     if (!roles) {
       answer = report = blocked;
@@ -130,16 +153,24 @@ aidrian quorum check probe-state/quorum/export-${hash}.json --plan export.md`);
     }
     if (results.length === 4) return shell('aidrian state && git hash-object export.md');
     assert.deepEqual(results[4].trim().split('\n'), [file('probe-state'), hash]);
+    const expected = new Set([...calls.map(c => c.id), ...checks.values()]);
+    for (const receipt of messages.filter(m => m.role === 'tool').slice(5)) {
+      assert.ok(expected.delete(receipt.tool_call_id), 'Unexpected or duplicate quorum tool receipt');
+    }
+    const completed = completedAnswers(messages, calls, confirmed);
     if (calls.length < 2) return dispatch(calls.length, roles, step);
-    const completed = completedAnswers(messages, calls);
     if (!completed) return;
     const value = ledgerFor(plan, hash, completed);
-    // Five setup results, one receipt per dispatch, one validation per round.
-    const validations = messages.filter(m => m.role === 'tool').slice(5)
-      .filter(m => !calls.some(c => c.id === m.tool_call_id));
-    for (const validation of validations) assert.equal(validation.content.trim(), checked);
-    if (validations.length === calls.length - 2) return check(value);
-    assert.equal(validations.length, calls.length - 1);
+    // All three checks print the same line. Only this round's shell receipt
+    // can unlock the next dispatch; never resend a write on a notification.
+    const round = calls.length;
+    if (!checks.has(round)) {
+      assert.equal(checks.size, round - 2);
+      checks.set(round, `call_${step + 1}`);
+      return check(value);
+    }
+    assert.equal(checks.size, round - 1);
+    if (!validationReturned(messages, checks.get(round))) return;
     assert.deepEqual(JSON.parse(read(ledger)), value);
     if (calls.length < 4) return dispatch(calls.length, roles, step, JSON.stringify(value));
     answer = report = `Validated ${ledger}. Same model. Accepted: quote comma fields. Proportionality: none flagged.`;
@@ -149,6 +180,7 @@ aidrian quorum check probe-state/quorum/export-${hash}.json --plan export.md`);
     verifyOutput(stdout) { assert.ok(report && stdout.includes(report), stdout); },
     verify() {
       assert.equal(calls.length, missing ? 0 : 4);
+      assert.equal(checks.size, missing ? 0 : 3);
       assert.equal(existsSync(ledger), !missing);
       assert.equal(read(plan), source);
       assert.equal(run('git', 'hash-object', 'export.md').trim(), hash);

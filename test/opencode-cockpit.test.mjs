@@ -1,7 +1,7 @@
 import '../scripts/test-state.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { rows } from '../plugins/aidrian-opencode-mod/rows.mjs';
+import { rows, snapshotLines } from '../plugins/aidrian-opencode-mod/rows.mjs';
 import { localTarget, readSnapshot } from '../plugins/aidrian-opencode-mod/snapshot.mjs';
 import { fileURLToPath } from 'node:url';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -11,6 +11,7 @@ import { join } from 'node:path';
 
 const binary = fileURLToPath(new URL('../plugins/aidrian/bin/aidrian', import.meta.url));
 const session = 'ses_CockpitTest';
+const plain = lines => lines.map(line => line.map(part => part.text).join(''));
 
 test('only a configured absolute CLI and a session in the launch directory qualify', () => {
   const directory = process.cwd();
@@ -33,7 +34,7 @@ test('configured prefixes reach the snapshot CLI and identify branch tickets', a
   mkdirSync(join(directory, '.aidrian'));
   writeFileSync(join(directory, '.aidrian/config.json'), '{"version":1}');
   const result = await readSnapshot({ binary, directory, session }, undefined, 'OPS|ENG');
-  assert.ok(result.summary.includes('Tickets: ENG-42'), JSON.stringify(result));
+  assert.ok(plain(result.summary).includes('Tickets: ENG-42'), JSON.stringify(result));
 });
 
 test('partial data and stale counts remain visible independently of handoff', () => {
@@ -42,7 +43,7 @@ test('partial data and stale counts remain visible independently of handoff', ()
     lessons: { open: 3, byTier: { P1: 1, P2: 2, P3: 0 } },
     worktrees: { mergedNotCleaned: 0, stale: true }, decisions: { provisional: 0 },
   };
-  assert.deepEqual(rows(snapshot), [
+  assert.deepEqual(plain(rows(snapshot)), [
     'Unavailable or partial: prs', 'Tickets: #12', 'Lessons 3 · P1 1 P2 2 P3 0', 'Merged worktrees: 0 (stale)',
   ]);
 });
@@ -53,13 +54,49 @@ test('failure first in compact view; details preserve ledger order, closed chang
     stale: true, unresolvedThreads: 2, checks: { passed: 1, failed: 2, pending: 3, skipped: 4 },
   });
   prs[4].state = 'merged';
-  const summary = rows({ prs });
+  const summary = plain(rows({ prs }));
   assert.equal(summary[0], '#4 stale open · org/repo');
   assert.equal(summary[1], '  ✓1 ✗2 …3 skip 4');
   assert.ok(summary.includes('  checks unknown'));
   assert.equal(summary.at(-1), '+1 more · /cockpit');
-  const details = rows({ prs }, true);
+  const details = plain(rows({ prs }, true));
   assert.equal(details[0], '#1 open · org/repo');
   assert.ok(details.includes('2 unresolved threads'));
   assert.ok(details.includes('#5 merged · org/repo'));
+});
+
+test('a failed refresh mutes retained results until recovery in both views', () => {
+  const snapshot = { prs: [{ number: 7, title: 'Example', repo: 'org/repo', state: 'open',
+    checks: { passed: 1, failed: 0, pending: 0, skipped: 0 } }] };
+  const data = { summary: rows(snapshot), details: rows(snapshot, true) };
+  for (const detail of [false, true]) {
+    const fresh = snapshotLines(data, detail, false);
+    assert.equal(fresh[0][0].tone, 'success');
+    const retained = snapshotLines(data, detail, true);
+    assert.deepEqual(plain(retained), plain(fresh));
+    assert.ok(retained.flat().every(part => part.tone === 'muted' && !part.bold));
+    assert.equal(snapshotLines(data, detail, false)[0][0].tone, 'success');
+  }
+});
+
+test('both views highlight values and reserve passing status for fresh complete checks', () => {
+  const checks = { passed: 1, failed: 0, pending: 0, skipped: 0 };
+  for (const detail of [false, true]) {
+    const [branch, tickets] = rows({ links: { branch: 'main' }, tickets: [{ key: '#12' }] }, detail);
+    assert.deepEqual(branch[1], { text: 'main', tone: 'warning', bold: true });
+    assert.deepEqual(tickets.map(p => p.tone), ['base', 'ticket']);
+    for (const [extra, expected] of [
+      [{}, 'success'], [{ skipped: 1 }, 'base'], [{ passed: 0 }, 'base'],
+      [{ pending: 1 }, 'warning'], [{ pending: 1, failed: 1 }, 'error'],
+    ]) {
+      const pr = { number: 42, checks: { ...checks, ...extra } };
+      const [heading, counts] = rows({ prs: [pr] }, detail);
+      assert.equal(heading[0].tone, expected);
+      assert.equal(heading[0].bold, expected === 'error');
+      assert.equal(counts[1].tone, extra.failed ? 'error' : 'muted');
+      const stale = rows({ prs: [{ ...pr, stale: true }] }, detail);
+      assert.equal(stale[0][0].tone, 'muted');
+      assert.ok(stale[1].every(part => part.tone === 'muted'));
+    }
+  }
 });

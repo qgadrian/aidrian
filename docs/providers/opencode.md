@@ -180,6 +180,9 @@ Numbered issues such as `#42` need no prefix setting.
 
 In a session, open the command palette with Ctrl+P and search for `Aidrian` to toggle the section,
 refresh it or open the scrollable cockpit. The sidebar shows up to three open changes, failures first.
+Both views use the terminal theme to highlight the linked branch, ticket keys, running agents and check results.
+Check symbols remain visible without colour. Stale results are muted, and a skipped check prevents a
+pull request number from showing as fully passing.
 The panel includes closed changes, titles and review information. A refresh reads the snapshot again;
 the snapshot's forge cache still applies. A mounted view refreshes every minute. Partial and stale results
 are marked. Remove the entry to uninstall.

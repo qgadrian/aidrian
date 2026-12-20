@@ -367,6 +367,9 @@ message ID and tool ID together identified each call and its preceding user mess
 The tool event itself has no direct user ID. This probe covers sequential turns without compaction.
 If the current user message cannot be identified, a scoped stop accepts no earlier test results.
 The installed guard lists leave shell records unchanged.
+`node scripts/opencode-child-evidence-proof.mjs` verified both outcomes through the injected bridge:
+one correction when a resumed child claimed its earlier test pass, and no correction when it ran
+the same test again. Both cases checked the recorded turn IDs and the result delivered to the parent.
 
 `node scripts/opencode-child-background-proof.mjs` held a nested dispatch open on 2.6.6.
 Both root and child saw the same task with the child as owner. Completion woke the idle child,

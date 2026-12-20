@@ -356,7 +356,7 @@ The bridge resolves the root and child together, sends the child's last reply an
 separate for each child. Relative claims use the child's own folder. Both folders must exist.
 A failed ancestry read skips startup and Stop for that idle. The next idle reads ancestry again.
 Only root sessions contribute usage samples. Without a child transcript,
-the shared hook cannot establish background task ownership or read handoff markers from the brief.
+the shared hook cannot read handoff markers from the brief.
 
 On OpenCode 2.6.6, `node scripts/opencode-child-turn-proof.mjs` observed the same user message
 ID and creation time through a synthetic correction and a new pair on resume of the same child.
@@ -374,7 +374,8 @@ the same test again. Both cases checked the recorded turn IDs and the result del
 `node scripts/opencode-child-background-proof.mjs` held a nested dispatch open on 2.6.6.
 Both root and child saw the same task with the child as owner. Completion woke the idle child,
 which then delivered its final report to the root. This covers one nested agent, not shell jobs.
-The shared ownership check still requires a transcript.
+The injected child stop route counts a nested agent only when one structured entry names
+the idle child as owner. The report wakes that child, so the hook leaves the child idle.
 
 `node scripts/opencode-child-brief-proof.mjs` and its `--nested` mode verified original
 dispatch prompts in the immediate parent's structured tool results through correction and resume

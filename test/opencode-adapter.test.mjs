@@ -11,6 +11,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import claudeCode from '../plugins/aidrian/lib/hosts/claude-code.mjs';
+import { blockingChildren, runningChildren, wakingChildren } from '../plugins/aidrian/lib/dispatch-rows.mjs';
 import codex from '../plugins/aidrian/lib/hosts/codex.mjs';
 import { nestedProtected as anyHostNested, credentialStores, fileEditOf, fileReadOf, HOSTS, nestedGlobs, otherPlaceholders, packagePrograms, protectedFile, UNKNOWN_HOST } from '../plugins/aidrian/lib/hosts/index.mjs';
 import opencode, { NO_SESSION } from '../plugins/aidrian/lib/hosts/opencode.mjs';
@@ -474,6 +475,21 @@ test('an OpenCode edit that turns a machine switch on is refused a subagent, as 
   const ask = (input) => machineSwitchWriteDenial(opencode.hookInput(sentCall('edit', input, { cwd: root, agent_id: 'ses_child' })), project, config);
   assert.match(ask({ path: local, oldString: '"off"', newString: '"on"' })?.match ?? '', /autoMerge/u, 'the edit turns the switch on');
   assert.equal(ask({ path: local, oldString: '"off"', newString: '"off" ' }), null, 'an edit that leaves it as it was runs');
+});
+
+test('only the owner of a nested dispatch waits for its report without a correction', () => {
+  const nested = { kind: 'subagent', sessionID: 'ses_worker', childSessionID: 'ses_leaf', description: 'nested' };
+  const payload = background => opencode.hookInput({ hook_event_name: 'SubagentStop', agent_id: 'ses_worker',
+    session_id: 'ses_root', opencode: { version: '2.6.6', background } });
+  const input = payload([nested, { ...nested, sessionID: 'ses_peer', childSessionID: 'ses_other' },
+    { kind: 'shell', sessionID: 'ses_worker', shellID: 'sh_1' }]);
+  const tasks = runningChildren(input);
+  assert.deepEqual(tasks, [{ id: 'ses_leaf', type: 'subagent', description: 'nested' }]);
+  assert.deepEqual(blockingChildren(input, tasks), []);
+  assert.deepEqual(wakingChildren(input, tasks), tasks);
+  assert.deepEqual(runningChildren(payload([nested, { ...nested, sessionID: 'ses_peer' }])), []);
+  assert.deepEqual(runningChildren(payload([{ ...nested, childSessionID: 'ses_worker' }])), []);
+  assert.deepEqual(runningChildren({ ...payload([]), background_tasks: input.background_tasks }), []);
 });
 
 test('the idle hook`s background work reads as background_tasks, with an id only for the idle session`s own shell, subagent, and job', () => {

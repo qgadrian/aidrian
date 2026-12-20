@@ -103,17 +103,17 @@ export const ENDED_STATUSES = new Set(['completed', 'failed', 'killed', 'stopped
 // SendMessage's `resumedAgentId`. Reading another agent's task, or text that quotes a launch, is not owning it.
 // A subagent that ends its turn goes idle, and a background task's completion does not wake it, so it waits forever.
 // A teammate is a peer that messages wake, never a child. A payload without the array (another host, an older Claude
-// Code), or a transcript the hook cannot read, finds none.
+// Code), or a transcript the hook cannot read, finds none unless the host identifies the owner directly.
 export function runningChildren(input) {
   const tasks = Array.isArray(input.background_tasks) ? input.background_tasks : [];
   const live = tasks.filter((task) => typeof task?.id === 'string' && TASK_ID.test(task.id) && task.id !== input.agent_id
     && task.type !== 'teammate' && !ENDED_STATUSES.has(task.status));
-  if (!live.length || typeof input.agent_transcript_path !== 'string') return [];
-  const transcript = readText(input.agent_transcript_path);
-  if (!transcript) return [];
-  const own = launchedTaskIds(transcript, ownRequests(input));
+  if (!live.length) return [];
+  const ownsTask = detectHost({ input }).capabilities.taskOwnerCheck?.(input);
+  const transcript = !ownsTask && typeof input.agent_transcript_path === 'string' && readText(input.agent_transcript_path);
+  const own = transcript ? launchedTaskIds(transcript, ownRequests(input)) : new Set();
   return live
-    .filter((task) => own.has(task.id))
+    .filter((task) => ownsTask ? ownsTask(task) === true : own.has(task.id))
     .map((task) => ({ id: task.id, type: text(task.type) ?? 'task', description: text(task.description, DESCRIPTION_CHARS) }));
 }
 

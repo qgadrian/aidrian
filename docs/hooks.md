@@ -2391,7 +2391,10 @@ but still runs the dispatch in the background while its fork-subagent mode is on
 ([Background agents](providers/claude-code.md#background-agents)).
 
 Claude Code's SubagentStop payload lists the session's in-flight tasks in `background_tasks`, without the agent that started each.
-A task is the subagent's own only when one of its own calls launched or resumed it, as the structured result Claude Code
+A task is the subagent's own only when one of its own calls launched or resumed it.
+The experimental OpenCode child stop route checks the owner of a nested dispatch in the host's idle snapshot.
+When the same child appears twice, neither entry counts. Other task types remain unverified there.
+On Claude Code the structured result the host
 stores beside that call's result in the transcript (`toolUseResult`) names it: a Bash call's `backgroundTaskId`, set when
 it started in the background or was moved there at its timeout; an async Agent launch's `agentId`; or a SendMessage call's
 `resumedAgentId`. A result's text never counts, so a command's output or an agent's report that quotes a launch line claims nothing.

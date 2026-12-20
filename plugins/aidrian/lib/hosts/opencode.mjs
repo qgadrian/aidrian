@@ -276,6 +276,21 @@ export default {
   nestedGlobs: ['**/.opencode', '**/.opencode/**', '**/opencode.json', '**/opencode.jsonc', '**/.agents', '**/.agents/**'],
   mainCheckoutPaths: { folders: [], settings: [] },
   capabilities: {
+    wakesOnChildReport: { taskTypes: ['subagent'] },
+    taskOwnerCheck(input) {
+      const owned = new Set();
+      const seen = new Set();
+      if (input.hook_event_name === 'SubagentStop' && sessionId(input.agent_id) && Array.isArray(input.opencode?.background)) {
+        for (const entry of input.opencode.background) {
+          if (entry?.kind !== 'subagent' || !sessionId(entry.childSessionID)) continue;
+          const id = entry.childSessionID;
+          if (seen.has(id)) owned.delete(id);
+          else if (entry.sessionID === input.agent_id && id !== input.session_id) owned.add(id);
+          seen.add(id);
+        }
+      }
+      return task => task.type === 'subagent' && owned.has(task.id);
+    },
     promptReply: true,
     contextSample: true,
     agentCallValues,

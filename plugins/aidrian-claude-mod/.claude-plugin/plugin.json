@@ -10,6 +10,12 @@
   "license": "Apache-2.0",
   "types": "./types/index.d.ts",
   "userConfig": {
+    "shareLimits": {
+      "type": "boolean",
+      "title": "Share subscription limits locally",
+      "description": "Publish Claude usage windows for OpenCode and show recent Codex limits in the pane",
+      "default": false
+    },
     "mode": {
       "type": "string",
       "title": "Mode",

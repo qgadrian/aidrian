@@ -4,6 +4,7 @@ import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "so
 import { localTarget, readSnapshot } from "./snapshot.mjs"
 import { snapshotLines } from "./rows.mjs"
 import { contextUsage, meter, tokenLabel } from "./meter.mjs"
+import { countdown, subscriptions } from "./subscriptions.mjs"
 
 const panelName = "aidrian.cockpit"
 
@@ -59,6 +60,54 @@ export default Plugin.define({
             </>}</Show>
             <Show when={cost() > 0}><text fg={context.theme.text.muted}>{`$${cost().toFixed(2)} spent`}</text></Show>
             <Show when={children() > 0}><text fg={context.theme.text.muted}>{`$${children().toFixed(2)} subagents`}</text></Show>
+          </box>
+        </Show>
+      )
+    }
+    function Subscriptions(props: { id: string }) {
+      const [groups, setGroups] = createSignal<Awaited<ReturnType<typeof subscriptions>>>([])
+      const [now, setNow] = createSignal(Date.now())
+      createEffect(() => {
+        revision()
+        const location = sessions.get(props.id)?.location
+        setGroups([])
+        if (location?.directory !== process.cwd()) return
+        const controller = new AbortController()
+        let timer: ReturnType<typeof setTimeout>
+        async function refreshLimits() {
+          const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15000)])
+          const go = async () => (await context.client.experimental.usage.limits({ location }, { signal })).data?.go
+          const next = await subscriptions(context.options, go, signal)
+          if (controller.signal.aborted) return
+          setNow(Date.now())
+          setGroups(next)
+          timer = setTimeout(refreshLimits, 120000)
+        }
+        void refreshLimits()
+        const clock = setInterval(() => setNow(Date.now()), 15000)
+        onCleanup(() => {
+          controller.abort()
+          clearTimeout(timer)
+          clearInterval(clock)
+        })
+      })
+      const visibleGroups = createMemo(() => groups().map(group => ({
+        ...group, limits: group.limits.filter(item => item.resetsAt > now() && now() - item.at < 600000),
+      })).filter(group => group.limits.length))
+      return (
+        <Show when={visibleGroups().length}>
+          <box flexDirection="column">
+            <text fg={context.theme.text.base}><b>Subscriptions</b></text>
+            <For each={visibleGroups()}>{group => <>
+              <text fg={context.theme.text.base}>{group.name}</text>
+              <For each={group.limits}>{item => (
+                <box flexDirection="row" flexWrap="wrap">
+                  <text fg={context.theme.text.base}>{item.kind === "five_hour" ? "5h " : "7d "}</text>
+                  <Gauge percent={item.percent} thresholds={[40, 60, 85]} />
+                  <text fg={context.theme.text.muted}>{` ↻${countdown(item.resetsAt - now())}`}</text>
+                </box>
+              )}</For>
+            </>}</For>
           </box>
         </Show>
       )
@@ -130,6 +179,9 @@ export default Plugin.define({
             <Cockpit id={props.sessionID} />
           </Show>
           <Show when={context.options.contextMeter === true}><ContextMeter id={props.sessionID} /></Show>
+          <Show when={context.options.codexBinary || context.options.shareLimits === true || context.options.goLimits === true}>
+            <Subscriptions id={props.sessionID} />
+          </Show>
         </>
       ),
     })

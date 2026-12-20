@@ -1,12 +1,12 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, On, PluginOptions, SessionMeasureInput } from 'claude-code'
 
-import type { AgentRow, Effort, Issue, Repo, SnapshotResult, Usage } from '../types'
+import type { AgentRow, Effort, Issue, Repo, SharedLimit, SnapshotResult, Usage } from '../types'
 import { bandSegments, changeRows, changesHeading, COLORS, displayText, noticeOf, ticketRows, ticketsOf, ticketsSummary } from '../lib/format.mjs'
 import type { Part, Row, Segment } from '../lib/format.mjs'
 import { agentRowParts, cacheTtlOf, cleanModel, dateMs, effortOf, formatDuration, issueOf, passResponse, repoOf } from '../lib/pane-data.mjs'
 import { ISSUE_TOOL, issueLookup, LINEAR_SERVERS } from '../lib/servers.mjs'
-import { configDirOf, findTranscript, ownPlace, poller, runnerFor, runSnapshot } from '../lib/snapshot-client.mjs'
+import { configDirOf, exchangeLimits, findTranscript, ownPlace, poller, runnerFor, runSnapshot } from '../lib/snapshot-client.mjs'
 
 // The band above the prompt and the aidrian-mod pane. Everything the snapshot, the Linear lookup, or git gives is drawn
 // through lib/format.mjs, which cleans each string and writes no escape sequence. No hook here starts a process: each
@@ -38,6 +38,8 @@ const refreshedAt = atom({ plugin: 'aidrian-mod', key: 'refreshedAt' } as const,
 const isRefreshing = atom({ plugin: 'aidrian-mod', key: 'isRefreshing' } as const, false)
 const effort = atom({ plugin: 'aidrian-mod', key: 'effort' } as const, null)
 const usage = atom({ plugin: 'aidrian-mod', key: 'usage' } as const, null)
+const codexLimits = atom({ plugin: 'aidrian-mod', key: 'codexLimits' } as const, [])
+let pendingLimits: { at: number; limits: Usage['limits'] } | null = null
 const cacheAt = atom({ plugin: 'aidrian-mod', key: 'cacheAt' } as const, null)
 const cacheTtl = atom({ plugin: 'aidrian-mod', key: 'cacheTtlMs' } as const, null)
 const now = atom({ plugin: 'aidrian-mod', key: 'now' } as const, 0)
@@ -128,9 +130,18 @@ export function registerPane(on: On, options: PluginOptions) {
       argumentHint: '[hide]',
     })
     const io = await engineIo($)
+    await update($, codexLimits, () => [])
     live.client = poller({
       target: () => targetOf($),
-      snapshot: (asked: Target) => readAll(io, asked, settings.prefixes),
+      snapshot: async (asked: Target) => {
+        if (options.shareLimits === true) {
+          const measured = pendingLimits
+          const limits = await exchangeLimits(io, asked, measured).catch(() => [])
+          if (pendingLimits === measured) pendingLimits = null
+          await update($, codexLimits, () => limits)
+        }
+        return readAll(io, asked, settings.prefixes)
+      },
       draw: (drawn: Refresh, asked: Target) => void drawRefresh($, drawn, asked, settings).catch(() => undefined),
     })
     live.ticks = 0
@@ -272,6 +283,7 @@ type RenderState = {
   cacheTtlMs: number | null
   effort: Effort | null
   usage: Usage | null
+  codexLimits: SharedLimit[]
   cacheAt: number | null
   now: number
   agents: AgentRow[]
@@ -288,6 +300,7 @@ async function renderState($: EngineInterface): Promise<RenderState> {
     isRefreshing: await read($, isRefreshing),
     effort: await currentEffort($),
     usage: await read($, usage),
+    codexLimits: await read($, codexLimits),
     cacheAt: await read($, cacheAt),
     cacheTtlMs: await read($, cacheTtl),
     now: await read($, now),
@@ -550,6 +563,9 @@ function modelCard(ui: Ui, state: RenderState, settings: Settings) {
       </Text>
       {fiveHour && meterRow(ui, '⏳ 5h   ', fiveHour.percent, usageColor, resetLabel(fiveHour.resetsAt, state.now))}
       {sevenDay && meterRow(ui, '📅 7d   ', sevenDay.percent, usageColor, resetLabel(sevenDay.resetsAt, state.now))}
+      {state.codexLimits.filter(item => item.resetsAt > state.now && state.now - item.at < 600000).map(item =>
+        meterRow(ui, item.kind === 'five_hour' ? 'Codex 5h ' : 'Codex 7d ', item.percent, usageColor, resetLabel(item.resetsAt, state.now)),
+      )}
     </Box>
   )
 }
@@ -727,6 +743,7 @@ export async function recordUsage($: EngineInterface, measured: SessionMeasureIn
   const latest: Usage = { contextPercent: measured.context.percent ?? null, contextWindow: measured.context.window, limits }
 
   await update($, usage, () => latest)
+  pendingLimits = { at: await $.clock.now(), limits: limits.filter(item => item.kind === 'five_hour' || item.kind === 'seven_day') }
 }
 
 // The cache lifetime of the last main-chain reply, read through $.fs from the tail of the session's transcript, which

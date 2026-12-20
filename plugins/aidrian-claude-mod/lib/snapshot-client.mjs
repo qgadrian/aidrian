@@ -264,6 +264,19 @@ export async function findTranscript(io, { configDir, session }) {
   return newest?.realPath ?? null;
 }
 
+export async function exchangeLimits(io, target, measured) {
+  const runner = await runnerFor(io, target);
+  const found = await findCli(io, { cwd: target.cwd, runner });
+  if (!found.cli) return [];
+  const path = `${parentOf(found.cli)}/subscription-cache.mjs`;
+  const script = await realStat(io, path, 'file');
+  if (!script || script.isLink || script.realPath !== path || !runner.outside(path)) return [];
+  const result = await runner.run('node', [path, JSON.stringify(measured)], { timeoutMs: 2000 });
+  if (result.exitCode !== 0) return [];
+  const limits = JSON.parse(result.stdout);
+  return Array.isArray(limits) ? limits : [];
+}
+
 // The snapshot's arguments after node, each flag as `--name=value`, so no value reads as a flag of its own.
 export function snapshotArgs({ cli, session, transcript = null, ticketPrefixes = '' }) {
   const args = [cli, 'session', 'snapshot', '--json'];

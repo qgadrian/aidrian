@@ -13,7 +13,7 @@ import test from 'node:test';
 import { bandSegments, changesParts } from '../plugins/aidrian-claude-mod/lib/format.mjs';
 import { ISSUE_TOOL, issueLookup, LINEAR_SERVERS, ticketPrefixes } from '../plugins/aidrian-claude-mod/lib/servers.mjs';
 import {
-  findCli, findTranscript, OSASCRIPT, poller, runnerFor, runSnapshot, SESSION_ID, SNAPSHOT_TIMEOUT_MS, snapshotArgs,
+  exchangeLimits, findCli, findTranscript, OSASCRIPT, poller, runnerFor, runSnapshot, SESSION_ID, SNAPSHOT_TIMEOUT_MS, snapshotArgs,
 } from '../plugins/aidrian-claude-mod/lib/snapshot-client.mjs';
 import { SESSION_ID as AIDRIAN_SESSION_ID } from '../plugins/aidrian/lib/handoff-markers.mjs';
 import linear from '../plugins/aidrian/lib/trackers/linear.mjs';
@@ -87,6 +87,20 @@ function layout({ installs = null } = {}) {
 const installs = (env, entries) => write(path.join(env.config, 'plugins/installed_plugins.json'), JSON.stringify({ version: 2, plugins: entries }));
 const cliOf = async (io, cwd) => findCli(io, { cwd, runner: await runnerFor(io, { cwd, root: cwd }) });
 const flags = (call) => call.argv.filter((arg) => arg.startsWith('--'));
+
+test('limit exchange only runs the installed helper through the checked runner', async () => {
+  const env = layout();
+  const target = { cwd: env.project, root: env.project };
+  const io = env.io({ run: async () => ({ exitCode: 0, stdout: '[]' }) });
+  await exchangeLimits(io, target, null);
+  assert.equal(io.calls.length, 0);
+  const script = write(path.join(env.install, 'lib/subscription-cache.mjs'), '');
+  await exchangeLimits(io, target, null);
+  assert.deepEqual(io.calls[0].argv, [path.join(env.bin, 'node'), script, 'null']);
+  const off = env.io({ enabled: {} });
+  await exchangeLimits(off, target, null);
+  assert.equal(off.calls.length, 0);
+});
 
 test('LINEAR_SERVERS is the Linear adapter`s servers.any, then its servers[`claude-code`]', () => {
   assert.deepEqual(LINEAR_SERVERS, [...linear.servers.any, ...linear.servers['claude-code']]);

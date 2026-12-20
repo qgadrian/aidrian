@@ -1,0 +1,53 @@
+import '../scripts/test-state.mjs';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { execFileSync } from 'node:child_process';
+import { publish, recent, windows } from '../plugins/aidrian/lib/subscription-cache.mjs';
+import { codexWindows, countdown, subscriptions } from '../plugins/aidrian-opencode-mod/subscriptions.mjs';
+import { meter } from '../plugins/aidrian-opencode-mod/meter.mjs';
+
+test('Codex windows are identified by duration even on weekly-only plans', () => {
+  const primary = { windowDurationMins: 10080, usedPercent: 0, resetsAt: 3000 };
+  const secondary = { ...primary, windowDurationMins: 300, usedPercent: 85 };
+  assert.deepEqual(codexWindows({ rateLimits: { primary } }, 1), [{ kind: 'seven_day', percent: 0, resetsAt: 3000000 }]);
+  const result = codexWindows({ rateLimitsByLimitId: { codex: { primary, secondary } } }, 1);
+  assert.deepEqual(result.map(w => w.kind), ['seven_day', 'five_hour']);
+  assert.deepEqual(codexWindows({ rateLimits: { primary: { ...primary, windowDurationMins: 60 } } }, 1), []);
+  assert.deepEqual([39, 40, 60, 85].map(p => meter(p, [40, 60, 85]).level), [0, 1, 2, 3]);
+  assert.equal(countdown(3600001), '1h01m');
+  assert.equal(countdown(90000000), '1d1h');
+});
+
+test('disabled sources do no work and unavailable providers leave Go visible', async () => {
+  const signal = new AbortController().signal;
+  let calls = 0;
+  const go = async () => {
+    calls++;
+    return { rolling: { percent: 23, resetsAt: Date.now() + 60000 } };
+  };
+  assert.deepEqual(await subscriptions({}, go, signal), []);
+  assert.equal(calls, 0);
+  const groups = await subscriptions({ codexBinary: 'relative', goLimits: true }, go, signal);
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].limits[0].kind, 'five_hour');
+});
+
+test('local exchange returns only recent windows and strips unrelated data in both directions', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'limits-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const at = Date.now();
+  const limit = { kind: 'five_hour', percent: 10, resetsAt: at + 3600000 };
+  const input = { ...limit, accountId: 'private' };
+  await publish('openai', [input], at, home);
+  const output = execFileSync(process.execPath, ['plugins/aidrian/lib/subscription-cache.mjs', JSON.stringify({ at, limits: [input] })],
+    { env: { ...process.env, HOME: home } });
+  assert.deepEqual(JSON.parse(output), [{ ...limit, at }]);
+  const file = join(home, '.aidrian-anthropic-limits.json');
+  assert.equal((await stat(file)).mode & 0o777, 0o600);
+  assert.deepEqual(JSON.parse(await readFile(file)), { at, limits: [limit] });
+  assert.deepEqual(await recent('anthropic', at + 600000, home), []);
+  assert.deepEqual(windows([limit, null, { ...limit, percent: 101 }], limit.resetsAt), []);
+});

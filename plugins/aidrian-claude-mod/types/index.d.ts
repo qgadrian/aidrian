@@ -29,6 +29,7 @@ export type AgentRow = {
 }
 
 export type Limit = { kind: string; percent: number; resetsAt: number | null }
+export type SharedLimit = Limit & { resetsAt: number; at: number }
 
 export type Usage = { contextPercent: number | null; contextWindow: number; limits: Limit[] }
 
@@ -42,6 +43,7 @@ declare module 'claude-code' {
       isRefreshing: boolean
       effort: Effort | null
       usage: Usage | null
+      codexLimits: SharedLimit[]
       cacheAt: number | null
       cacheTtlMs: number | null
       now: number

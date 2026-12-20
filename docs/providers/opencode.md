@@ -1124,7 +1124,8 @@ one consistent host version throughout each run.
   ([the probe](adding-a-host.md#the-adapters-fields)). The probe reads at most 64 folders, the root among them, while
   OpenCode reads up to `/`, so a config deeper above than that loads in OpenCode with no warning from `aidrian check`.
 - On macOS, `node --import ./scripts/test-state.mjs scripts/opencode-review-receipt-proof.mjs`
-  tested `pr-review-loop` in a disposable OpenCode 2.6.6 installation. The shared CLI requested
+  registered `pr-review-loop` only in a disposable OpenCode 2.6.6 installation. The released
+  plugin omits this skill from its OpenCode catalog. The shared CLI requested
   a reviewer, recorded a scripted clean result and returned `received` for the same commit.
   The simulated draft stayed open and unchanged. This verifies local review recording only.
 - `aidrian pr auto-merge` refuses a detected OpenCode session because the bridge lacks merge guard delivery.

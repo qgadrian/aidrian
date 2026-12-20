@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { checkParents } from './opencode-proof.mjs';
 import { model, verifyHistory } from './opencode-compaction-proof.mjs';
 import { configureHistory, verify } from './opencode-live-history-proof.mjs';
@@ -50,7 +51,7 @@ async function run() {
       const source = new URL('../plugins/aidrian/lib/hosts/opencode-transcript.mjs', import.meta.url);
       writeFileSync(join(plugin, 'tui.ts'), `
         import { writeFileSync } from 'node:fs';
-        import { readClientUsage } from ${JSON.stringify(source.pathname)};
+        import { readClientUsage } from ${JSON.stringify(fileURLToPath(source))};
         ${probe.toString()}
         export default { id: 'terminal-history', setup(ctx) {
           setTimeout(() => probe(ctx, ${JSON.stringify(dir)})

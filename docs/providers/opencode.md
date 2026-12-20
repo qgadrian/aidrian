@@ -603,6 +603,14 @@ shell ID, then checks `shell.exited.data.id` against that same ID regardless of 
 The exit event carried `status: "exited"` with numeric `exit` 0 or 7. Timeout carried
 `status: "timeout"` without `exit`, even though the wake text reported 143.
 
+The experimental `shell-evidence.mjs` helper has no production registration. It matches
+the creation, running tool result and exit in any order, keeping the child turn and working
+directory verified at launch. It checks the owner, shell and tool call IDs, process ID and
+command. It retains no output. Duplicate or conflicting observations invalidate pending
+evidence. Session deletion discards matching launches. A collector admits at most 256 shell
+IDs, including consumed IDs to prevent replay, and stops after 256 session deletions.
+Live end-to-end verification is still required before enabling delivery.
+
 Explicit cancellation remains unverified. A shell still running at `execute.after` supplies no
 test record. Even a successful later notification cannot support a test claim in the shared hook.
 

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { verifyTurn } from '../scripts/opencode-restart-proof.mjs';
 
-const prior = { root: 'ses_root', child: 'ses_child' };
+const prior = { root: 'ses_root', child: 'ses_child', version: '2.6.4' };
 function evidence({ root, child } = prior) {
   const version = '2.6.4';
   const events = [
@@ -31,6 +31,8 @@ test('consistent fresh sessions cannot substitute for either original session', 
 
 test('restart requires explicit resume, host parent, bridge identities and successful read', () => {
   for (const change of [
+    ([events]) => { events[1].version = '2.6.6'; },
+    ([events]) => { for (const event of events) event.version = '2.6.6'; },
     ([events]) => delete events[0].resume,
     ([events]) => delete events[1].parentID,
     ([, calls]) => delete calls[1].agent_id,

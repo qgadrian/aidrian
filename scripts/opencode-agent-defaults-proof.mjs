@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { dispatch, run } from './opencode-identity-proof.mjs';
+import { proofVersion } from './opencode-proof-version.mjs';
 
 const plugin = new URL('../plugins/aidrian/', import.meta.url);
 const script = 'hook-agent-pre.mjs';
@@ -44,7 +45,7 @@ export function verify(explicit, events, requests, trace, override = false) {
   const child = events[1].sessionID;
   for (const id of [root, child]) assert.match(id, /^ses_[a-zA-Z0-9]+$/u);
   assert.notEqual(root, child);
-  const version = '2.6.4';
+  const version = proofVersion(events[0].version);
   assert.deepEqual(events, [
     { version, sessionID: root, id: root, tool: 'subagent', agent: 'build', input: input(explicit) },
     { version, sessionID: child, id: child, parentID: root, tool: 'read', agent, input: read },
@@ -92,15 +93,17 @@ export function probe(explicit, override = false) {
     },
     verify(_, events, load) {
       verify(explicit, events, requests, load('trace').trim().split('\n').map(JSON.parse), override);
+      return events[0].version;
     },
   };
 }
 
 if (process.argv[1] === import.meta.filename) {
   try {
-    for (const explicit of [false, true]) await run(probe(explicit));
-    await run(probe(false, true));
-    console.log('OpenCode 2.6.4: explorer identity, instructions, prompts and models verified on dispatch and resume.');
+    const version = await run(probe(false));
+    assert.equal(await run(probe(true)), version);
+    assert.equal(await run(probe(false, true)), version);
+    console.log(`OpenCode ${version}: explorer identity, instructions, prompts and models verified on dispatch and resume.`);
   } catch {
     console.error('OpenCode agent defaults proof failed.');
     process.exitCode = 1;

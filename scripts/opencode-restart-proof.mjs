@@ -1,5 +1,6 @@
 // Opt in with node scripts/opencode-restart-proof.mjs. Only the temporary plugin routes reads.
 import assert from 'node:assert/strict';
+import { proofVersion } from './opencode-proof-version.mjs';
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -65,8 +66,8 @@ export function verifyTurn(events, calls, read, prior) {
   const child = events[1].sessionID;
   for (const id of [root, child]) assert.match(id, /^ses_[a-zA-Z0-9]+$/u);
   assert.notEqual(root, child);
-  if (prior) assert.deepEqual({ root, child }, prior);
-  const version = '2.6.4';
+  const version = proofVersion(events[0].version);
+  if (prior) assert.deepEqual({ root, child, version }, prior);
   assert.deepEqual(events, [
     { version, sessionID: root, id: root, tool: 'subagent', agent: 'build', ...(prior && { resume: child }) },
     { version, sessionID: child, id: child, parentID: root, tool: 'read', agent: 'general' },
@@ -76,7 +77,7 @@ export function verifyTurn(events, calls, read, prior) {
   ]);
   assert.equal(calls[1].tool_input.path, 'marker.txt');
   assert.equal(read, true);
-  return { root, child };
+  return { root, child, version };
 }
 
 async function run() {
@@ -110,7 +111,7 @@ async function run() {
         { cwd: dir, env, timeout: 45000 });
       prior = verifyTurn(rows('events'), rows('calls'), turn.read, prior);
     }
-    console.log('OpenCode 2.6.4 retained root and child identities on reads after two standalone restarts.');
+    console.log(`OpenCode ${prior.version} retained root and child identities on reads after two standalone restarts.`);
   } finally {
     server.close();
     server.closeAllConnections();

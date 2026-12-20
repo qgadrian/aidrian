@@ -4,6 +4,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { parse } from 'yaml';
 import { renderAgents } from './build.mjs';
+import { proofVersion } from './opencode-proof-version.mjs';
 import { dispatch, run } from './opencode-identity-proof.mjs';
 
 const agent = 'aidrian-explorer';
@@ -86,21 +87,23 @@ export function probe(existing) {
       const child = events[1].sessionID;
       for (const id of [root, child]) assert.match(id, /^ses_[a-zA-Z0-9]+$/u);
       assert.notEqual(root, child);
-      const version = '2.6.4';
+      const version = proofVersion(events[0].version);
       assert.deepEqual(events, [
         { version, sessionID: root, id: root, tool: 'subagent', agent: 'build', input },
         { version, sessionID: child, id: child, parentID: root, tool: 'read', agent, input: read,
           description: expected.description, mode: 'subagent',
           allowed: { read: true, shell: existing, subagent: existing, edit: existing } },
       ]);
+      return version;
     },
   };
 }
 
 if (process.argv[1] === import.meta.filename) {
   try {
-    for (const existing of [false, true]) await run(probe(existing));
-    console.log('OpenCode 2.6.4: native explorer registration, instructions, permissions and project precedence verified.');
+    const version = await run(probe(false));
+    assert.equal(await run(probe(true)), version);
+    console.log(`OpenCode ${version}: native explorer registration, instructions, permissions and project precedence verified.`);
   } catch {
     console.error('OpenCode agent registration proof failed.');
     process.exitCode = 1;

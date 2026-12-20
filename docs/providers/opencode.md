@@ -1322,6 +1322,20 @@ of decoded JSON checked after delivery. Only usage and boundary metadata survive
 does not establish snapshot consistency during writes, transcript trust, or client availability in server
 hooks. No production hook uses the terminal client.
 
+On macOS, `node scripts/opencode-embedded-history-proof.mjs` tests an application that
+[owns the embedded host](https://opencode.ai/docs/build/sdk). It downloads `@opencode/sdk@2.6.6`
+with `npm install --ignore-scripts` in a disposable directory. Bun (verified with 1.4.4) runs
+the host with a private home and project, outbound TCP limited to loopback, and a scripted model.
+No OpenCode service starts. The host closes before cleanup.
+
+The registered `experimental.idle` callback captures the host by closure. `readClientUsage`
+calls `host.message.list` inside that callback. The first idle read included the 42-token input
+and completed boundary. After a synthetic continuation, the second retained both and added
+the 17-token input. Both boundary IDs matched session context. Prompt submission can return
+before either observation, so the proof waits for the second callback. This verifies usage
+for one synthetic root across one compaction. It gives no snapshot guarantee during concurrent
+writes and supplies no host reference to the installed server plugin.
+
 ## Limits
 
 Work only in a task worktree. Never merge from OpenCode. A successful test in a disposable project

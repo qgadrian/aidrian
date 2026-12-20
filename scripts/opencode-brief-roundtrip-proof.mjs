@@ -56,6 +56,11 @@ None.
 `;
 }
 
+export function installedRoots(home) {
+  return globSync('cache/opencode/npm/git-source-*/*/node_modules/aidrian', { cwd: home })
+    .map(root => path.resolve(home, root));
+}
+
 export function installedSkill(roots, previous, skill, reply) {
   assert.equal(roots.length, 1);
   const [root] = roots;
@@ -125,7 +130,7 @@ async function run() {
       const replies = messages.filter(m => m.role === 'tool').map(m => m.content);
       if (reader && replies.length < 2) assert.ok(!text.includes(marker));
       if (replies.length === 1) {
-        const roots = globSync(path.join(home, 'cache/opencode/npm/git-source-*/*/node_modules/aidrian'));
+        const roots = installedRoots(home);
         const skill = reader ? 'session-continue' : 'session-handoff';
         installed = installedSkill(roots, installed, skill, replies[0]);
       }

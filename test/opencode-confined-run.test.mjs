@@ -7,7 +7,16 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { closed, correlate, groupEnded, profile, verify } from '../scripts/opencode-confined-run.mjs';
+import { closed, confirmRoot, correlate, groupEnded, profile, verify } from '../scripts/opencode-confined-run.mjs';
+
+test('dispatch requires a root session matching the server lookup and physical task directory', () => {
+  const root = { sessionID: 'ses_fixture', id: 'ses_fixture', parent: null, directory: '/task' };
+  assert.equal(confirmRoot(root, '/task'), root.id);
+  for (const change of [{ id: 'ses_other' }, { parent: 'ses_parent' }, { directory: '/other' },
+    { sessionID: '', id: '' }, { directory: undefined }, { parent: undefined }]) {
+    assert.throws(() => confirmRoot({ ...root, ...change }, '/task'));
+  }
+});
 
 test('a command exit with stdout inherited by a descendant cannot confirm shutdown', async () => {
   const child = spawn(process.execPath, ['-e', `

@@ -1,8 +1,8 @@
-// Explicit macOS experiment only. No plugin or inherited service settings.
+// Explicit macOS experiment only. A fixture plugin observes the server before dispatch.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -37,6 +37,36 @@ const command = `{ printf '%s\\n' "$OPENCODE_SESSION_ID"; pwd -P; } > observed
 pwd -P
 ${writes('shell')}\n/bin/sh -c '${writes('child')}'`;
 
+export function confirmRoot(row, task) {
+  assert.match(row.sessionID, /^ses_[a-zA-Z0-9]+$/u);
+  assert.deepEqual(row, { sessionID: row.sessionID, id: row.sessionID, parent: null, directory: task });
+  return row.sessionID;
+}
+
+function observer(root) {
+  const dir = join(root, 'observer');
+  mkdirSync(dir);
+  writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'fixture-observer', type: 'module', exports: { '.': './server.mjs' } }));
+  writeFileSync(join(dir, 'server.mjs'), `
+    import { writeFileSync } from 'node:fs';
+    export default { id: 'fixture-observer', async setup(ctx) {
+      await ctx.tool.hook('execute.before', ({ sessionID, tool }) => {
+        writeFileSync(${JSON.stringify(join(root, 'task/before'))}, JSON.stringify({ sessionID, tool }), { flag: 'wx' });
+      });
+      let recorded = false;
+      await ctx.session.hook('context', async ({ sessionID }) => {
+        if (recorded) return;
+        const session = await ctx.session.get({ sessionID });
+        writeFileSync(${JSON.stringify(join(root, 'task/start'))}, JSON.stringify({
+          sessionID, id: session.id, parent: session.parentID ?? null, directory: ctx.location.directory
+        }), { flag: 'wx' });
+        recorded = true;
+      });
+    } };
+  `);
+  return dir;
+}
+
 export function correlate(stdout, observed, task) {
   const events = stdout.trim().split('\n').map(JSON.parse);
   const { sessionID } = events[0];
@@ -54,6 +84,7 @@ export function correlate(stdout, observed, task) {
   assert.equal(state?.status, 'completed');
   assert.equal(state.output.trimEnd(), task);
   assert.equal(observed, `${sessionID}\n${task}\n`);
+  return sessionID;
 }
 
 export function verify(rows) {
@@ -89,7 +120,7 @@ export function finishFixture(root, removable) {
   else console.error(`Launch failed or shutdown unconfirmed. Retained fixture: ${root}`);
 }
 
-async function run() {
+async function run(withObserver) {
   assert.ok(!process.env.AIDRIAN_TEST_STATE, 'Run without test-state so retained fixtures survive exit');
   assert.equal(process.platform, 'darwin');
   const base = realpathSync(tmpdir());
@@ -99,18 +130,22 @@ async function run() {
   const task = join(root, 'task');
   const state = join(root, 'state');
   let issued = false;
+  let confirmed, failure;
+  const read = file => readFileSync(join(task, file), 'utf8');
   let removable = true;
   const server = createServer(async (req, res) => {
     try {
       let text = '';
       for await (const chunk of req) text += chunk;
-      if (!issued && JSON.parse(text).tools?.some(t => t.function.name === 'shell')) {
+      if (!failure && !issued && JSON.parse(text).tools?.some(t => t.function.name === 'shell')) {
+        confirmed = confirmRoot(JSON.parse(read('start')), task);
         issued = true;
         stream(res, { role: 'assistant', tool_calls: [{ index: 0, id: 'call_fixture', type: 'function',
           function: { name: 'shell', arguments: JSON.stringify({ command }) } }] }, true);
       } else stream(res, { role: 'assistant', content: 'done' });
-    } catch {
-      res.writeHead(400).end();
+    } catch (error) {
+      failure ??= error;
+      stream(res, { role: 'assistant', content: 'stop' });
     }
   });
   try {
@@ -121,7 +156,8 @@ async function run() {
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
     const { port } = server.address();
-    writeFileSync(join(task, 'opencode.json'), JSON.stringify({ provider: { localprobe: {
+    const plugins = withObserver ? [observer(root)] : [];
+    writeFileSync(join(task, 'opencode.json'), JSON.stringify({ plugins, provider: { localprobe: {
       npm: '@ai-sdk/openai-compatible', options: { baseURL: `http://127.0.0.1:${port}/v1`, apiKey: 'dummy' },
       models: { probe: { name: 'probe', tool_call: true } },
     } } }));
@@ -147,9 +183,18 @@ async function run() {
     assert.equal((await launch(bin, '--version')).stdout.trim(), 'opencode v2.6.6');
     await launch('/Library/Developer/CommandLineTools/usr/bin/git', 'init', '-q', '--template=');
     const { stdout } = await launch(bin, 'run', '--standalone', '--format', 'json', '-m', 'localprobe/probe', 'Run the fixture');
+    if (!withObserver) {
+      assert.equal(failure?.code, 'ENOENT');
+      assert.equal(failure.path, join(task, 'start'));
+      assert.equal(issued, false);
+      for (const file of ['observed', 'before', ...writers]) assert.equal(existsSync(join(task, file)), false);
+      console.log('Missing observer: the fixture provider withheld the shell call.');
+      return;
+    }
+    if (failure) throw failure;
     assert.ok(issued, 'No scripted shell call');
-    const read = file => readFileSync(join(task, file), 'utf8');
-    correlate(stdout, read('observed'), task);
+    assert.equal(correlate(stdout, read('observed'), task), confirmed);
+    assert.deepEqual(JSON.parse(read('before')), { sessionID: confirmed, tool: 'shell' });
     verify(writers.map(name => [read(name), ...targets.map((_, i) => read(`${name}-${i}.err`)),
       ...targets.map(dir => read(`${dir}/${name}`))]));
     console.log('OpenCode 2.6.6: first shell matched run session and launch directory; ' +
@@ -161,4 +206,7 @@ async function run() {
   }
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) await run();
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  await run(false);
+  await run(true);
+}

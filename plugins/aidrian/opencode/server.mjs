@@ -34,6 +34,7 @@ const skills = {
   orchestration: new URL('../skills/orchestration/SKILL.md', import.meta.url),
   'issue-implement': new URL('../skills/issue-implement/SKILL.md', import.meta.url),
   'plan-implement': new URL('../skills/plan-implement/SKILL.md', import.meta.url),
+  'pr-product-feedback': new URL('../skills/pr-product-feedback/SKILL.md', import.meta.url),
 };
 
 async function install(context) {

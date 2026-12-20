@@ -1886,7 +1886,9 @@ test('pr-product-feedback walks before the product read, posts only through its 
   assert.match(skill, /When `limited` is true and no Human is present, or none answers, post nothing: leave the comment at `<state>\/tmp\/product-feedback-<number>\.md` and report the `post` command for the Human to run in their own shell\./u);
   // The question the post rule reads: the pull request and posting, with Post alone as the option.
   assert.match(skill, /a question naming `#<number>` and posting, with the options `Post` and `Do not post`\. A hook holds `post` until that answer\./u);
-  assert.match(skill, /Otherwise running this skill is the request to post, so do not ask\./u);
+  assert.match(skill, /Only when `limited` is false, running this skill is the request to post, so do not ask\./u);
+  assert.match(skill, /Unless an active hook can verify the Human's exact answer, never run `--by human` or post a limited comment/u);
+  assert.match(skill, /only an explicit verified `Post` permits a limited post/u);
   // The answer rule reads the question: the pull request, the item's id, and its title in double quotes.
   assert.match(skill, /The question names `#<number>`, the item's id, and its title in double quotes, and no other item/u);
   // The command holds a placeholder, never the decisions joined with `|`, which a shell runs as a pipeline; the decisions

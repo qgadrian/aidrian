@@ -40,6 +40,7 @@ import { DECISION_NEEDS, decisionProblem, FINAL, readTriage, recordDecision, rep
 import { commandConfig, DEFAULTS, loadConfig, stateDirProblem, strictConfigFromText } from './config.mjs';
 import { appliedHandOver, AUDIT_KEY, cleanTitle, decisionFields, decisionOf, HANDED, HANDED_MOST, handedStands, heldFor, itemState, openDecisions, KINDS, noteFeedbackFolder, PERSONA, PRODUCT_MANAGER, readRecord, RECORD_VERSION, recordPath } from './feedback-record.mjs';
 import { readDrop, writeDrop } from './drop-file.mjs';
+import { feedbackOwnShell } from './hosts/index.mjs';
 import { checkHandOver, FEEDBACK_DROP, FEEDBACK_RECEIPT, handOverId, receiptOf } from './feedback-handover.mjs';
 import { forgeFor } from './forges/index.mjs';
 import { isDirectory, isFile, isObject, isWithin, pauseSync } from './fs.mjs';
@@ -899,7 +900,9 @@ export const feedbackMarker = (pr) => `<!-- aidrian-product-feedback: pr=${pr.nu
 
 function post({ argv: [value], values, project, forge, remotes, env, access }) {
   if (!values['body-file']) throw new Error(USAGE);
-  const pr = pullRequest(value, { forge, remotes });
+  const restricted = feedbackOwnShell(env);
+  const fields = restricted ? `${VIEW_FIELDS},isCrossRepository` : VIEW_FIELDS;
+  const pr = pullRequest(value, { forge, remotes }, fields);
   const state = writingState(project);
   const file = recordPath(state, pr.repo, pr.number);
   if (!readRecord(file, pr)) throw new Error(notRun(pr.number));
@@ -913,6 +916,9 @@ function post({ argv: [value], values, project, forge, remotes, env, access }) {
   const target = withLocks([file], () => {
     const found = readRecord(file, pr);
     if (!found) throw new Error(notRun(pr.number));
+    if (restricted && (found.limited !== false || found.head !== pr.head || readLimited(forge, pr))) {
+      throw new Error('Nothing was posted. Review the comment first. The Human must run post in their own shell.');
+    }
     const own = ownComment({ forge, pr, record: found, marker });
     let written;
     try {
@@ -1041,6 +1047,9 @@ export function runProductFeedback(argv, project, {
   if (HUMAN_ACTIONS.includes(name) && inIssueSession(env)) {
     const target = parseTarget(parsed.positionals[0]);
     return fail(issueRefusal(target.refusal ? null : target.number));
+  }
+  if (name === 'answer' && parsed.values.by === 'human' && feedbackOwnShell(env)) {
+    return fail('Nothing was recorded. The Human must run answer in their own shell.');
   }
   const body = name === 'record' && inIssueSession(env) ? handOver : run;
   try {

@@ -49,6 +49,8 @@ Record each verdict with the item's command and `--by product-manager`, never `-
    title with its command and what its `decisions` or `outcomes` list, the same end as an open product choice.
 
 A product choice is the Human's, unless `decided_by` is `product-manager`, as § After the draft opens says. In a run with the Human present, ask as the `pr-product-feedback` skill's step 5 says.
+Without an active hook that verifies the Human's answer, follow the unattended rule for Human decisions and
+leave limited posting to the Human's own shell, even in an attended run.
 In an unattended run, ask nothing: the draft stays a draft, and the report lists each question with its command and
 each decision with the value it `needs`, as a decision for the Human. When `reason` is `opted_out`, say in the report that this machine opted out.
 

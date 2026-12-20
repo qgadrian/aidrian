@@ -1325,7 +1325,16 @@ one consistent host version throughout each run.
   For `issue-implement`, check tracker access first. The skill can update the issue and publish
   a draft. `plan-implement` uses the same implementation steps without tracker calls.
   Keep both workflows attended. Neither grants merge permission.
-- Through `skill.transform`, the plugin offers `knowledge`, `adr-writer`, `lesson`, `harness-health`, `session-handoff`, `session-continue`, `worktree-new`, `worktree-cleanup`, `challenge`, `persona-audit`, `planning-agent`, `initiative-agent`, `plan-review`, `specialist-review`, `issue-verify-ac`, `pr-write`, `pr-review-loop`, `worktree-integrate`, `pr-review`, `pr-review-fix`, `orchestration`, `issue-implement`, and `plan-implement` from
+- For attended `pr-product-feedback`, [export](#optional-agent-definitions) the read-only `aidrian-product-manager`
+  first. The plugin supplies `knowledge` and `persona-audit`. A missing required role stops the run.
+  OpenCode cannot verify answers, even with session guards. Review a limited comment and run its `post`
+  command in an independent shell. Run Human decisions there too. The CLI refuses these operations in
+  OpenCode's shell and checks current authorship before posting an unrestricted comment. Shell markers
+  help prevent mistakes; they cannot confine an arbitrary program or stop a direct forge call.
+  On macOS, `node scripts/opencode-product-feedback-proof.mjs` uses a disposable Git install, a scripted
+  loopback provider and a simulated outside pull request. It checks skill delivery and CLI refusals with
+  guards off. It tests neither a real post nor an unscripted review.
+- Through `skill.transform`, the plugin offers `knowledge`, `adr-writer`, `lesson`, `harness-health`, `session-handoff`, `session-continue`, `worktree-new`, `worktree-cleanup`, `challenge`, `persona-audit`, `planning-agent`, `initiative-agent`, `plan-review`, `specialist-review`, `issue-verify-ac`, `pr-write`, `pr-review-loop`, `worktree-integrate`, `pr-review`, `pr-review-fix`, `orchestration`, `issue-implement`, `plan-implement`, and `pr-product-feedback` from
   the shared skill files. On 2.6.6 `node scripts/opencode-skill-precedence-proof.mjs` checked
   two synthetic skills. The project definition won even though `editor.get` missed it during
   registration. The plugin-only skill also loaded. Skills with manual invocation rules stay out.

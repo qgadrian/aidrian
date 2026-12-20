@@ -1550,6 +1550,35 @@ test('items names the head the record was written at apart from the head now, an
   assert.deepEqual([json.head, json.recorded_head, json.items[0].rechecked.head], [third, HEAD, LATER]);
 });
 
+test('OpenCode reserves human answers and outside posts for an independent shell even without guards', t => {
+  const r = repo(t);
+  const items = itemsFile(r, [{ source: 'product-manager', title: 'Who may cancel', kind: 'choice' }]);
+  const record = ['record', '7', '--items', items];
+  assert.equal(run(t, r, record, { view: { isCrossRepository: true } }).code, 0);
+  const post = ['post', '7', '--body-file', bodyAt(r, 'Who may cancel?')];
+  const answer = ['answer', '7', 'PF1', 'defer', '--by=human'];
+  const before = recordOf(r);
+  for (const env of [{ OPENCODE: '1' }, { OPENCODE_SESSION_ID: 'ses_probe' },
+    { OPENCODE: '1', OPENCODE_SESSION_ID: 'ses_probe', CLAUDECODE: '1' }]) {
+    for (const args of [answer, post]) {
+      const result = run(t, r, args, {}, { env });
+      assert.equal(result.code, 3);
+      assert.match(result.err[0], /their own shell/u);
+      assert.deepEqual(result.writes, []);
+      assert.deepEqual(recordOf(r), before);
+    }
+  }
+  const shell = { env: { OPENCODE: '1', OPENCODE_SESSION_ID: 'ses_probe' } };
+  assert.equal(run(t, r, record).code, 0);
+  for (const options of [{ view: { isCrossRepository: true } }, { pull: null }, { view: { headRefOid: LATER } }]) {
+    const result = run(t, r, post, options, shell);
+    assert.equal(result.code, 3);
+    assert.deepEqual(result.writes, []);
+  }
+  assert.equal(run(t, r, post, {}, shell).writes.length, 1);
+  assert.equal(run(t, r, answer, {}, { env: {} }).code, 0);
+});
+
 test('record stores whether the pull request comes from outside, by the reads and rule of pr resolve, and refuses when gh does not say', (t) => {
   const cases = [
     [{}, {}, false],

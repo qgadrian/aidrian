@@ -1305,6 +1305,10 @@ aidrian pr product-feedback items <PR> [--json]
 aidrian pr product-feedback diff <PR>
 ```
 
+In an [OpenCode shell](providers/opencode.md#limits), `answer --by human` and `audits record --by human`
+are refused. A post needs an unrestricted record at the current head and a fresh forge read that still
+shows a team change. Run limited posts and Human decisions in an independent shell.
+
 `<PR>` is what `aidrian pr resolve` takes, held to the checkout's remotes the same way. `status` exits 0, clear, with a reason;
 2, owed, with what is owed; and 3 on an error. Each other command exits 0, or 3 with the record untouched.
 `items` lists every item of the record and where it stands, whatever `auto` says, with `recorded: false` when there is no record.

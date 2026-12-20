@@ -1286,6 +1286,10 @@ one consistent host version throughout each run.
   its slug rule. The provider receives the checked brief despite an older match and a newer unrelated file.
   This verifies scripted retrieval through the checkout plugin. It does not exercise automatic continuation
   or demonstrate that an unscripted model follows the instructions.
+  On macOS with Python 3.11 or later, `node scripts/opencode-attended-proof.mjs` exercises
+  the OpenCode 2.6.6 terminal dialog in isolation. Scripted keys dismiss the dialog, choose
+  to stay, then open a distinct root session. Only the last choice opens another session.
+  This verifies navigation. It supplies no evidence of human consent or brief delivery.
   Other skills remain unavailable. A start line that names
   `lesson-triage`, `decision-review`, or `persona-audit-triage` names a skill an OpenCode session
   has only when something else installed it.

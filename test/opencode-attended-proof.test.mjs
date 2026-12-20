@@ -1,0 +1,81 @@
+import '../scripts/test-state.mjs';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { terminal, verifyTransition, withHome } from '../scripts/opencode-attended-proof.mjs';
+
+test('preserve the probe error and retain the home only when shutdown is uncertain', t => {
+  const base = mkdtempSync(join(tmpdir(), 'probe-cleanup-'));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const failure = new Error('original');
+  for (const stage of ['setup', 'launching', 'stopped']) {
+    let home;
+    assert.throws(() => withHome(base, dir => {
+      home = dir;
+      if (stage !== 'setup') writeFileSync(join(dir, 'launching'), '');
+      if (stage === 'stopped') writeFileSync(join(dir, 'stopped'), '');
+      throw failure;
+    }), error => stage === 'launching' ? error.cause === failure && error.message.includes(home) : error === failure);
+    assert.equal(existsSync(home), stage === 'launching');
+  }
+});
+
+function trace() {
+  const source = () => ({ route: { type: 'session', sessionID: 'ses_a' }, ids: ['ses_a'] });
+  return ['2.6.6',
+    { id: 'ses_a', parent: null, title: 'SourceRoot' }, source(),
+    'dismissed', source(), 'stay', source(), 'fresh',
+    { id: 'ses_b', parent: null, title: 'DestinationRoot' },
+    { route: { type: 'session', sessionID: 'ses_b' }, ids: ['ses_a', 'ses_b'] },
+  ];
+}
+
+test('scripted dismissal followed by selection of a distinct root', () => {
+  verifyTransition(trace());
+});
+
+for (const [failure, change] of Object.entries({
+  'reused root': rows => { rows[8].id = rows[9].route.sessionID = 'ses_a'; },
+  'child destination': rows => { rows[8].parent = 'ses_a'; },
+  'stale route': rows => { rows[9].route.sessionID = 'ses_a'; },
+  'dismissal changed route': rows => { rows[4].route = { type: 'home' }; },
+  'stay changed route': rows => { rows[6].route.sessionID = 'ses_c'; },
+  'dismissal created a session': rows => rows[4].ids.push('ses_c'),
+  'stay created a session': rows => rows[6].ids.push('ses_c'),
+  'fresh created extra sessions': rows => rows[9].ids.push('ses_c'),
+  'fresh replaced source': rows => rows[9].ids.shift(),
+  'no selection': rows => { rows[7] = 'dismissed'; },
+  'missing destination route': rows => rows.pop(),
+})) {
+  test(`rejects ${failure}`, () => {
+    const rows = trace();
+    change(rows);
+    assert.throws(() => verifyTransition(rows), assert.AssertionError);
+  });
+}
+
+test('timeout stops the private PTY group including a descendant', { skip: process.platform !== 'darwin' }, t => {
+  const probe = spawnSync('python3', ['-I', '-c', 'from termios import tcsetwinsize'], { timeout: 5000 });
+  if (probe.status !== 0) return t.skip('Requires python3 with termios.tcsetwinsize');
+  const dir = mkdtempSync(join(tmpdir(), 'pty-timeout-'));
+  const stub = `
+import os, signal, time
+signal.signal(signal.SIGHUP, signal.SIG_IGN)
+if not os.fork():
+    open("descendant", "x").close()
+time.sleep(8)
+`;
+  const result = spawnSync('python3', ['-c', terminal, '1', 'python3', '-c', stub], {
+    cwd: dir, env: { PATH: process.env.PATH, HOME: dir }, encoding: 'utf8' });
+  assert.ok(existsSync(join(dir, 'stopped')), result.stderr);
+  try {
+    assert.ok(existsSync(join(dir, 'descendant')));
+    assert.match(result.stderr, /TimeoutError: b'SourceRoot'/u);
+    assert.equal(result.status, 1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

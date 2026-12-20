@@ -1,0 +1,31 @@
+import '../scripts/test-state.mjs';
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { agentSnippet } from '../plugins/aidrian/opencode/agent-export.mjs';
+import { checkExplorer } from '../scripts/opencode-knowledge-update-proof.mjs';
+
+test('knowledge update rejects a listed explorer when the installed role differs', t => {
+  const root = mkdtempSync(path.join(tmpdir(), 'knowledge-update-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const base = path.join(root, 'skills/knowledge-update');
+  const catalog = path.join(root, 'opencode');
+  mkdirSync(base, { recursive: true });
+  mkdirSync(path.join(catalog, 'agents'), { recursive: true });
+  const id = 'aidrian-explorer';
+  const tools = [{ function: { name: 'subagent', description: `- ${id}: Explore` } }];
+  const { agents } = agentSnippet([id]);
+  const { system, ...fields } = agents[id];
+  const metadata = path.join(catalog, 'agents.generated.json');
+  const markdown = path.join(catalog, `agents/${id}.md`);
+  writeFileSync(metadata, JSON.stringify({ [id]: fields }));
+  writeFileSync(markdown, `---\nname: ${id}\n---\n${system}`);
+  checkExplorer(tools, agents, base);
+  writeFileSync(metadata, JSON.stringify({ [id]: { ...fields, permissions: [] } }));
+  assert.throws(() => checkExplorer(tools, agents, base), /Installed explorer differs/u);
+  writeFileSync(metadata, JSON.stringify({ [id]: fields }));
+  writeFileSync(markdown, `---\nname: ${id}\n---\nDifferent instructions`);
+  assert.throws(() => checkExplorer(tools, agents, base), /Installed explorer differs/u);
+});

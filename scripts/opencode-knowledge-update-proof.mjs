@@ -1,6 +1,8 @@
 // Opt-in macOS transport check. The loopback provider scripts reads and a proposal, never approval.
 import assert from 'node:assert/strict';
 import { globSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+import { readCatalog } from '../plugins/aidrian/opencode/agents.mjs';
 import { installWithAgents, missingRoles } from './opencode-design-import-proof.mjs';
 import { runSkillProof } from './opencode-health-proof.mjs';
 import { completedReview } from './opencode-plan-review-proof.mjs';
@@ -18,6 +20,13 @@ const files = {
     dir: 'docs', always: [], docs: { 'client.md': { summary: 'Client defaults', tags: ['docs'] } },
   }),
 };
+
+export function checkExplorer(tools, agents, base) {
+  assert.deepEqual(missingRoles(tools, [agent]), []);
+  // Read the installed export inputs without executing code from the cache.
+  const installed = readCatalog(new URL('../../opencode/', pathToFileURL(`${base}/`)));
+  assert.deepEqual(installed[agent], agents[agent], 'Installed explorer differs from the offered export');
+}
 
 function prepare(project) {
   const { file, run } = project;
@@ -54,7 +63,7 @@ function prepare(project) {
         assert.ok(results[i + 1].includes(readFileSync(path, 'utf8').split('\n')[0]));
       }
       if (!dispatch) {
-        assert.deepEqual(missingRoles(tools, [agent]), []);
+        checkExplorer(tools, agents, base);
         dispatch = `call_${step + 1}`;
         return ['subagent', { agent, description: label, prompt: 'Check notes.md against retry.js. Read only.' }];
       }

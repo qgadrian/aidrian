@@ -487,6 +487,9 @@ test('only the owner of a nested dispatch waits for its report without a correct
   assert.deepEqual(tasks, [{ id: 'ses_leaf', type: 'subagent', description: 'nested' }]);
   assert.deepEqual(blockingChildren(input, tasks), []);
   assert.deepEqual(wakingChildren(input, tasks), tasks);
+  for (const session_id of [undefined, 'invalid', input.agent_id, 'ses_leaf']) {
+    assert.deepEqual(runningChildren({ ...input, session_id }), []);
+  }
   assert.deepEqual(runningChildren(payload([nested, { ...nested, sessionID: 'ses_peer' }])), []);
   assert.deepEqual(runningChildren(payload([{ ...nested, childSessionID: 'ses_worker' }])), []);
   assert.deepEqual(runningChildren({ ...payload([]), background_tasks: input.background_tasks }), []);

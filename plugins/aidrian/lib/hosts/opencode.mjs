@@ -280,7 +280,8 @@ export default {
     taskOwnerCheck(input) {
       const owned = new Set();
       const seen = new Set();
-      if (input.hook_event_name === 'SubagentStop' && sessionId(input.agent_id) && Array.isArray(input.opencode?.background)) {
+      if (input.hook_event_name === 'SubagentStop' && sessionId(input.agent_id) && sessionId(input.session_id) &&
+          input.session_id !== input.agent_id && Array.isArray(input.opencode?.background)) {
         for (const entry of input.opencode.background) {
           if (entry?.kind !== 'subagent' || !sessionId(entry.childSessionID)) continue;
           const id = entry.childSessionID;

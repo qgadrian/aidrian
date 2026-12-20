@@ -376,6 +376,8 @@ Both root and child saw the same task with the child as owner. Completion woke t
 which then delivered its final report to the root. This covers one nested agent, not shell jobs.
 The injected child stop route counts a nested agent only when one structured entry names
 the idle child as owner. The report wakes that child, so the hook leaves the child idle.
+`--bridge` verified that the hook recorded one running task and withheld the final report hash
+until the nested task finished. Both children then recorded their own completed reports.
 
 `node scripts/opencode-child-brief-proof.mjs` and its `--nested` mode verified original
 dispatch prompts in the immediate parent's structured tool results through correction and resume

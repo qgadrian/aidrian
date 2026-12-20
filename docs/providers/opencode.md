@@ -402,7 +402,7 @@ fixture's `live` flag, its provenance line, and the pull request's review.
 | `hook-ask.mjs` | no | - | No verified refusal and control pair |
 | `hook-agent-pre.mjs` | no | - | No agent of this plugin runs on OpenCode, so no model choice reaches one |
 | `hook-markdown-wrap.mjs` | yes | fixture only | |
-| `hook-agent-post.mjs` | yes | fixture only | |
+| `hook-agent-post.mjs` | yes | live on OpenCode 2.6.6 | `node scripts/opencode-role-proof.mjs` verified the root, resumed and nested dispatch records. |
 | `hook-plan-exit.mjs` | no | - | Claude Code's `ExitPlanMode` tool |
 | `hook-tracker-post.mjs` | yes | fixture only | |
 | `hook-compact.mjs` | no | - | Native compaction context supplies the same static checklist on 2.6.6. The test route delivered it on 2.6.4. Refusal remains unverified. |
@@ -676,7 +676,7 @@ through the `events` seam. None means no OpenCode hook or session read gives the
 | `effort` | `hook-session-start.mjs`, for a subagent's effort line, through Claude Code's adapter (`subagentEffort`, which reads `effort.level`) | None: the OpenCode adapter reads no effort |
 | `session_id` | `hook-agent-gates.mjs`, `hook-bash.mjs`, `hook-bash-post.mjs`, `hook-write.mjs`, `hook-mcp-github.mjs`, `hook-tracker-pre.mjs`, `hook-tracker-post.mjs`, `hook-agent-post.mjs`, `hook-session-start.mjs`, `hook-prompt.mjs`, `hook-stop.mjs`, `hook-subagent-stop.mjs`, `hook-session-end.mjs`, and every hook's refusal row (`lib/hook-deny.mjs`) | The event's `sessionID`, followed up its parents to the root session ([Session ids](#session-ids)) |
 | `agent_id` | `hook-agent-gates.mjs` and the guards it calls, `hook-bash.mjs` and its rules, `hook-bash-post.mjs`, `hook-tracker-pre.mjs`, `hook-tracker-post.mjs`, `hook-agent-pre.mjs`, `hook-agent-post.mjs`, `hook-enter-worktree.mjs`, `hook-plan-exit.mjs`, `hook-session-start.mjs`, `hook-prompt.mjs`, `hook-subagent-stop.mjs`, `hook-session-end.mjs`, and every hook's refusal row (`lib/hook-deny.mjs`) | The event's `sessionID`, when it is a child session's |
-| `agent_type` | `hook-agent-gates.mjs`, `hook-tracker-pre.mjs`, `hook-tracker-post.mjs`, `hook-subagent-stop.mjs` (its delivery check and stop row), `hook-agent-post.mjs`, and every hook's refusal row (`lib/hook-deny.mjs`) | None. The bridge sends `agent_id` alone for a child, even for an exported role. With optional guards the agent gates apply every `agents` entry to that child ([Agents](../config.md#agents)). |
+| `agent_type` | `hook-agent-post.mjs` | Only a completed child dispatch with a successful parent walk gets the calling session's role. Optional pre-tool gates still apply every `agents` entry to a child ([Agents](../config.md#agents)). |
 | `cwd` | Every script but `hook-compact.mjs` | A tool event: a shell call's `workdir`, which no other tool's input is read for, `~` from the home folder, resolved by path from the session's folder, else the session's folder from a session read; on `execute.after`, a call whose folder neither names is skipped, as [Hooks](#hooks) says. Any other hook: the root session's folder, from its session read, and a child's `--subagent` start the child's own. `SessionEnd`: the root's last folder a finished walk gave, since a deleted session is not read |
 | `tool_name`, `raw_tool_name` | `hook-agent-gates.mjs`, `hook-bash.mjs`, `hook-mcp-github.mjs`, `hook-tracker-pre.mjs`, `hook-tracker-post.mjs`, `hook-agent-pre.mjs`, `hook-agent-post.mjs`, `hook-ask.mjs`, `hook-enter-worktree.mjs`, `hook-plan-exit.mjs`, and every hook's refusal row (`lib/hook-deny.mjs`) | The event's `tool`, mapped by the adapter's `hookInput` through the name table the bridge picks its routes by: a built-in tool as the standard tool of its job, and an MCP tool as `mcp__<server>__<tool>` from `info` |
 | `permission_tool_name` | `hook-agent-gates.mjs` | None: the adapter sets none, as no OpenCode tool is known to run under another tool's permission rules |
@@ -685,7 +685,7 @@ through the `events` seam. None means no OpenCode hook or session read gives the
 | A file edit's path and text | `hook-write.mjs`, `hook-markdown-wrap.mjs`, `hook-agent-gates.mjs`, each through `fileEditOf` alone | The adapter's `fileEdit`, from the `edit`, `write`, and `patch` tools' input; only `hook-markdown-wrap.mjs`, after the edit, is routed |
 | A file read's path | `hook-agent-gates.mjs`, through `fileReadOf` alone | The adapter's `fileRead`: `path` of the `read`, `grep`, and `glob` tools' input, the call's folder when unset |
 | An MCP tool's input | `hook-mcp-github.mjs`, `hook-tracker-pre.mjs` | The event's `input`, as the server takes it, once a route runs before a tool call |
-| The input of `Agent`, `AskUserQuestion`, and `EnterWorktree` | `hook-agent-pre.mjs`, `hook-agent-post.mjs`, `hook-ask.mjs`, `hook-enter-worktree.mjs` | None: OpenCode has no `EnterWorktree`, and its `subagent` and `question` tools take inputs of their own, of which the adapter maps a `subagent` call's `agent` to `subagent_type` alone. `hook-agent-post.mjs` reads that and `description` |
+| The input of `Agent`, `AskUserQuestion`, and `EnterWorktree` | `hook-agent-pre.mjs`, `hook-agent-post.mjs`, `hook-ask.mjs`, `hook-enter-worktree.mjs` | OpenCode has no `EnterWorktree`. The adapter maps a native `subagent` call's `agent` to `subagent_type`. After dispatch, a child `sessionID` in the input marks a resume. A returned ID alone does not. |
 | `tool_response` | `hook-bash-post.mjs` (`shellOutput`), `hook-tracker-post.mjs` (`toolResponse`), `hook-agent-post.mjs` | A completed call's `result`, read through the adapter; for an agent dispatch, none |
 | `transcript_path` | `hook-agent-gates.mjs` (the Human's typed prompts, which lift a session's unattended mark), `hook-subagent-stop.mjs` (the requests a subagent's transcript copies from its parent's), `hook-prompt.mjs`, `hook-stop.mjs`, `hook-session-end.mjs`, `hook-plan-exit.mjs`, and the rules of `hook-bash.mjs` and `hook-mcp-github.mjs` that read the Human's answers or a commit's author | None: OpenCode keeps a session in its own store, which no transcript reader of this plugin reads (`transcripts: false`) |
 | `agent_transcript_path` | `hook-subagent-stop.mjs` | None, for the same reason |
@@ -1124,7 +1124,7 @@ one consistent host version throughout each run.
 - The plugin does not install its generated agents. A `subagent` call of OpenCode's own agents still writes
   a dispatch row.
   Its agent type is the agent the call named, or `general-purpose` when its input names none.
-  Its dispatcher is `main` in a root session, and `general-purpose` in a child session, whose call carries no agent type.
+  Its dispatcher is `main` in a root session and the calling child's role when available, otherwise `general-purpose`.
   A call whose input sets `sessionID` is a follow-up to a subagent already started, by the 2.4.1 source.
   It writes a row too, so the rows count more dispatches than there were subagents.
   A row says its subagent did not run in the background, since it reads Claude Code's

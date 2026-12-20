@@ -116,7 +116,16 @@ function agentCallValues({ models, name, toolInput }) {
 function standardPayload(input) {
   const standard = standardToolName(input.tool_name, input.opencode.info);
   let named = standard === null || standard === input.tool_name ? input : { ...input, tool_name: standard, raw_tool_name: input.tool_name };
-  if (input.tool_name === 'subagent') named = { ...named, tool_input: agentInput(input.tool_input) };
+  if (input.tool_name === 'subagent' && standard === 'Agent') {
+    let args = agentInput(input.tool_input);
+    // Only the dispatch log needs the resume alias. Keep native rewrite inputs intact.
+    if (input.hook_event_name === 'PostToolUse' && isObject(args)) {
+      args = { ...args };
+      delete args.resume;
+      if (typeof args.sessionID === 'string' && /^ses_[a-zA-Z0-9]+$/u.test(args.sessionID)) args.resume = args.sessionID;
+    }
+    named = { ...named, tool_input: args };
+  }
   const { background } = input.opencode;
   if (!Array.isArray(background)) return named;
   return { ...named, background_tasks: backgroundTasks(background, text(input.agent_id) ?? text(input.session_id)) };

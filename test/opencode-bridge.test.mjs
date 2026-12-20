@@ -1519,7 +1519,8 @@ test('the OpenCode page`s Hooks table has a row for each hooks.json script, and 
   // test/opencode-adapter.test.mjs, and hook-session-end.mjs, run in this process on what the bridge sends on a root's
   // `session.deleted`. The separate live probe checks the project names delivered at session start.
   assert.deepEqual(rows.filter((row) => row.verified === 'fixture only').map((row) => row.script).sort(),
-    ['hook-agent-post.mjs', 'hook-markdown-wrap.mjs', 'hook-session-end.mjs', 'hook-tracker-post.mjs']);
+    ['hook-markdown-wrap.mjs', 'hook-session-end.mjs', 'hook-tracker-post.mjs']);
+  assert.match(rows.find(row => row.script === 'hook-agent-post.mjs').verified, /^live on OpenCode 2\.6\.6/u);
   assert.match(rows.find((row) => row.script === 'hook-bash-post.mjs').verified, /^live on OpenCode .*root check records/u);
   assert.match(rows.find((row) => row.script === 'hook-session-start.mjs').verified, /^live on OpenCode /u);
   for (const row of rows) {
@@ -2434,6 +2435,33 @@ async function startBridge(name, { context = fakeContext(), spawn = startSpawn()
   const scripts = scriptsFolder(`${name}-scripts`, [...new Set(all.map((route) => route.script))]);
   return bridge({ context, spawn, env, scripts, routes: routesFile(`${name}.json`, all), events, notices, ...seams });
 }
+
+test('only the dispatch log gets a verified child role, never pre-tool gates or unrelated post hooks', async () => {
+  const child = { parentID: 'ses_main', location: { directory: CHILD_DIR } };
+  const context = fakeContext({ sessions: {
+    ses_main: { agent: 'build', location: { directory: SESSION_DIR } },
+    ses_ok: { ...child, agent: 'worker' },
+    ses_bad: { ...child, agent: 'bad role' },
+    ses_lost: { ...child, agent: 'worker', parentID: 'ses_missing' },
+    ses_missing: new Error('unavailable'),
+  } });
+  const matcher = '^(?:Agent)$';
+  const routes = [preRoute({ matcher, script: 'hook-agent-gates.mjs' }),
+    bashRoute('hook-agent-post.mjs', { matcher }), bashRoute('other.mjs', { matcher })];
+  const { calls } = await startBridge('dispatcher-role', { context, routes, events: { ...EVENTS, ...BLOCKING } });
+  for (const sessionID of ['ses_main', 'ses_ok', 'ses_bad', 'ses_lost']) {
+    const event = shellEvent({ sessionID, tool: 'subagent', agent: 'spoof', input: { agent: 'target' } });
+    const start = calls.length;
+    await context.hooks['execute.before'](event);
+    await context.hooks['execute.after'](event);
+    const tools = calls.slice(start).filter(call => sent(call).tool_name === 'subagent');
+    assert.equal(tools.length, 3);
+    for (const call of tools) {
+      const log = path.basename(call.args[0]) === 'hook-agent-post.mjs';
+      assert.equal(sent(call).agent_type, log && sessionID === 'ses_ok' ? 'worker' : undefined);
+    }
+  }
+});
 
 test('native names context sends only the root reply and ignores a failed helper', async () => {
   const message = { type: 'assistant', finish: 'stop', content: [{ type: 'text', text: 'I finished.' }] };

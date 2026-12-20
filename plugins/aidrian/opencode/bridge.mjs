@@ -368,11 +368,14 @@ function endSteps(runner) {
 // The standard envelope of the call for `route`: a subagent's call carries its root as session_id and its own id as
 // agent_id, so its records land in the root session's folder, as a subagent's do on a host that reads hooks.json.
 // `tool_name` is OpenCode's own, which the adapter maps through the same leaf, reading `opencode.info`.
-function toolPayload(context, route, { cwd, event, root, agent, info, identity }) {
+function toolPayload(context, route, { cwd, event, root, agent, dispatcher, info, identity }) {
   const callId = typeof event.id === 'string' ? { tool_use_id: event.id } : {};
+  // Naming a caller for an agent gate would narrow its restrictions. Only the dispatch log gets a role.
+  const attribution = dispatcher && route.event === 'PostToolUse' && route.script === 'hook-agent-post.mjs'
+    ? { agent_type: dispatcher } : {};
   return {
     hook_event_name: route.event, opencode: markOf(context, { info, ...identity }), session_id: root, ...(agent ? { agent_id: agent } : {}), cwd,
-    tool_name: event.tool, tool_input: event.input, tool_response: event.result, ...callId,
+    tool_name: event.tool, tool_input: event.input, tool_response: event.result, ...callId, ...attribution,
   };
 }
 

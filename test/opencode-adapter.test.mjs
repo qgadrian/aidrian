@@ -563,6 +563,15 @@ test('an OpenCode subagent call`s agent reads as subagent_type, whatever the cal
   assert.deepEqual(read('shell', { command: 'ls', agent: 'explore' }), { command: 'ls', agent: 'explore' }, 'another tool`s agent field is its own');
 });
 
+test('only a native child session ID marks an OpenCode dispatch as resumed', () => {
+  for (const sessionID of [undefined, '', 'other', 'ses_', 'ses_bad id', 7, 'ses_child']) {
+    const args = { agent: 'explore', sessionID, resume: 'untrusted' };
+    const post = sentCall('subagent', args, { hook_event_name: 'PostToolUse' });
+    assert.equal(opencode.hookInput(post).tool_input.resume, sessionID === 'ses_child' ? sessionID : undefined);
+    assert.equal(args.resume, 'untrusted');
+  }
+});
+
 test('the dispatch hook records an OpenCode subagent call as the agent it names, with its description and no prompt', async (t) => {
   const { root, env } = project(t, { state: { dir: 'state-dir' }, telemetry: { enabled: true } });
   const payload = sentCall('subagent', { agent: 'explore', description: 'find the tests', prompt: 'SECRET' }, { hook_event_name: 'PostToolUse', session_id: 'ses_root', cwd: root, tool_response: { output: { sessionID: 'ses_child', status: 'running', output: 'SECRET' } } });
@@ -574,6 +583,12 @@ test('the dispatch hook records an OpenCode subagent call as the agent it names,
   assert.doesNotMatch(lines[0], /SECRET/u);
   const { event, session_id: session, dispatcher, agent_type: type, description } = JSON.parse(lines[0]);
   assert.deepEqual([event, session, dispatcher, type, description], ['dispatch', 'ses_root', 'main', 'explore', 'find the tests']);
+  assert.equal(JSON.parse(lines[0]).resumed, false);
+  payload.tool_input.sessionID = 'ses_child';
+  const resumed = await hookCall(SCRIPT('hook-agent-post.mjs'), { input: JSON.stringify(payload), cwd: root, env });
+  assert.equal(resumed.status, 0, resumed.stderr);
+  const rows = readFileSync(logPath(found, loadConfig(found).config), 'utf8').trim().split('\n').map(JSON.parse);
+  assert.deepEqual(rows.map(row => row.resumed), [false, true]);
 });
 
 // The real start script, plain and --subagent, on the payloads the bridge sends (opencode/session-hooks.mjs), in a

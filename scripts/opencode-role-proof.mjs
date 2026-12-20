@@ -1,7 +1,6 @@
 // Opt in with node scripts/opencode-role-proof.mjs. Only synthetic sessions in a private home.
-import './test-state.mjs';
 import assert from 'node:assert/strict';
-import { writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { run } from './opencode-identity-proof.mjs';
@@ -29,7 +28,12 @@ function turn({ messages, tools }, root) {
   if (text.includes(direct) || text.includes(nested)) return ['read', { path: 'marker.txt' }, 'call_read'];
 }
 
-function configure(dir) {
+function configure(dir, write) {
+  mkdirSync(path.join(dir, '.aidrian'), { recursive: true });
+  write('.aidrian/config.json', { version: 1, state: { dir: path.join(dir, 'records') }, telemetry: { enabled: true } });
+  const config = JSON.parse(readFileSync(path.join(dir, 'opencode.json')));
+  config.plugins.push(fileURLToPath(new URL('../plugins/aidrian/', import.meta.url)));
+  write('opencode.json', config);
   writeFileSync(path.join(dir, 'marker.txt'), 'ok');
   writeFileSync(path.join(dir, 'server.mjs'), `
     import { appendFileSync } from 'node:fs';
@@ -69,7 +73,15 @@ class RoleError extends Error {}
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   try {
-    const { version, rootRole } = await run({ configure, turn, verify: (_, events) => verify(events) });
+    const { version, rootRole } = await run({ configure, turn, verify(_, events, load) {
+      const observed = verify(events);
+      const rows = load('records/dispatch-log.jsonl').trim().split('\n').map(JSON.parse).filter(row => row.event === 'dispatch');
+      assert.ok(rows.every(row => row.session_id === events[0].sessionID));
+      assert.deepEqual(rows.map(row => [row.dispatcher, row.agent_type, row.main_thread, row.resumed]).sort(), [
+        ['general', 'explore', false, false], ['main', 'general', true, false], ['main', 'general', true, true],
+      ]);
+      return observed;
+    } });
     console.log(`OpenCode ${version}: session.get IDs verified. Root event build → general twice (root session.agent: ${rootRole}). Direct and resumed session.agent: general → nested explore (session.agent: explore).`);
   } catch (error) {
     console.error(error instanceof RoleError ? error.message : 'OpenCode standalone role proof failed before role comparison.');

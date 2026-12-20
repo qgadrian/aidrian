@@ -1,6 +1,7 @@
 // Compare a package directory with an explicit install in the isolated global agent directory.
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { run } from './opencode-identity-proof.mjs';
 import { agentSnippet } from '../plugins/aidrian/opencode/agent-export.mjs';
@@ -109,6 +110,11 @@ function dispatchProbe() {
     configure(dir, write) {
       mkdirSync(path.join(dir, 'config/opencode'), { recursive: true });
       write('config/opencode/opencode.json', snippet);
+      mkdirSync(path.join(dir, '.aidrian'), { recursive: true });
+      write('.aidrian/config.json', { version: 1, state: { dir: path.join(dir, 'records') }, telemetry: { enabled: true } });
+      const config = JSON.parse(readFileSync(path.join(dir, 'opencode.json')));
+      config.plugins.push(fileURLToPath(new URL('../plugins/aidrian/', import.meta.url)));
+      write('opencode.json', config);
       for (const name of ['marker.txt', 'second.txt']) writeFileSync(path.join(dir, name), 'ok');
       writeFileSync(path.join(dir, 'server.mjs'), `
         import { appendFileSync } from 'node:fs';
@@ -126,13 +132,16 @@ function dispatchProbe() {
         typeof m.content === 'string' && m.content.includes(snippet.agents['aidrian-explorer'].system)));
       return call;
     },
-    verify(_, events) {
+    verify(_, events, load) {
       const root = events[0][0];
       const child = events[1][0];
       assert.notEqual(root, child);
       const read = [child, 'read', 'aidrian-explorer', null];
       assert.deepEqual(events, [[root, 'subagent', 'build', null], read, [root, 'subagent', 'build', child], read]);
       assert.deepEqual(requests, [false, true, false, true]);
+      const rows = load('records/dispatch-log.jsonl').trim().split('\n').map(JSON.parse).filter(row => row.event === 'dispatch');
+      assert.deepEqual(rows.map(row => [row.session_id, row.agent_type, row.main_thread, row.resumed]),
+        [false, true].map(resumed => [root, 'aidrian-explorer', true, resumed]));
     },
   };
 }

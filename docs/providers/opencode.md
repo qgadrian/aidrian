@@ -119,6 +119,14 @@ available. Resumes, nested calls, separate review engines, other plugins and unr
 session metadata remain outside this check. Profiles are routing preferences, not
 provider isolation. Use native provider controls for mandatory restrictions.
 
+**Choose model alternatives for one session** allows one additional model and
+variant per unpinned specialist. Only providers already in the selected profile
+are offered. Check the exact alternatives before confirming: choosing another
+provider can send project context there and incur charges. The coordinator can
+request the alternative on fresh direct calls for complex work. Omitting the
+model keeps the original choice. There is no automatic retry or failover.
+This option and adaptive effort are separate launch modes.
+
 **Start one session with adaptive effort** appears after previewing a named profile.
 The confirmation authorizes the listed `provider/model#variant` choices per specialist
 for that session only. Higher effort may cost more. The bridge must support profile

@@ -13,12 +13,14 @@ const scenarios = {
   default: {},
   matching: { explicit: frozen },
   mismatch: { explicit: 'localprobe/second', reject: true },
+  alternative: { explicit: 'localprobe/second', alternative: true, target: 'second' },
   allowed: { adaptive: true, explicit: `${frozen}#high`, variant: 'high' },
   forbidden: { adaptive: true, explicit: `${frozen}#low`, reject: true },
 };
 
 function metadataFor(scenario) {
   const metadata = { coordinatorProfile: 'fixture', aidrianModels: { [explorer]: { model: frozen } } };
+  if (scenario.alternative) metadata.modelAlternatives = { [explorer]: scenario.explicit };
   if (scenario.adaptive) {
     metadata.aidrianModels[explorer].effort = 'medium';
     metadata.aidrianEfforts = { [explorer]: ['medium', 'high'] };
@@ -80,14 +82,14 @@ export function verify(name, events, requests) {
   const child = events[1]?.sessionID;
   assert.match(child, /^ses_[a-zA-Z0-9]+$/u);
   assert.notEqual(root, child);
-  const model = { providerID: 'localprobe', id: 'alternate', variant: scenario.variant ?? 'default' };
+  const model = { providerID: 'localprobe', id: scenario.target ?? 'alternate', variant: scenario.variant ?? 'default' };
   const read = { tool: 'read', agent: explorer, sessionID: child, parentID: root, model };
   assert.deepEqual(events, [
     { ...first, after: scenario.explicit ?? frozen }, read,
     { ...base, resume: child, resumeAfter: child }, read,
   ]);
   // Each scripted read has one request to issue it and one to finish the turn.
-  assert.deepEqual(requests, Array(4).fill({ model: 'alternate', explorer: true }));
+  assert.deepEqual(requests, Array(4).fill({ model: model.id, explorer: true }));
 }
 
 function probe(name) {

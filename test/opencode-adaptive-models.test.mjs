@@ -1,0 +1,47 @@
+import '../scripts/test-state.mjs';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { alternative, applyChoices, coordinator, effortGuidance } from '../plugins/aidrian/opencode/orchestration.mjs';
+import { confirmSession } from '../plugins/aidrian-opencode-mod/settings.mjs';
+
+const id = 'aidrian-harness-mechanic';
+const raw = { adaptiveModels: true, roles: [{ id }] };
+const profile = { name: 'mixed', providers: ['deepseek', 'openai'], roles: raw.roles };
+const models = [{ providerID: 'openai', id: 'alternate', variants: [{ id: 'high' }] }];
+const ref = { providerID: 'openai', id: 'alternate', variant: 'high' };
+const metadata = { coordinatorProfile: 'mixed', aidrianModels: { [id]: { model: 'deepseek/flash', effort: 'low' } } };
+const choice = alternative(raw, {}, profile, models, metadata, id, ref);
+
+test('only advertised alternatives from approved providers for unpinned roles', () => {
+  assert.equal(choice, 'openai/alternate#high');
+  assert.throws(() => alternative({}, {}, profile, models, metadata, id, ref), /Update/);
+  assert.throws(() => alternative(raw, { [id]: ref }, profile, models, metadata, id, ref), /unpinned/);
+  assert.throws(() => alternative(raw, {}, { providers: ['deepseek'] }, models, metadata, id, ref), /outside/);
+  assert.throws(() => alternative(raw, {}, profile, [], metadata, id, ref), /unavailable/);
+});
+
+test('session consent names the alternative and cancel sends no request', async () => {
+  const plan = { metadata: { ...metadata, modelAlternatives: { [id]: choice } } };
+  let prompt;
+  const dialog = { confirm: value => { prompt = value; return false; } };
+  await confirmSession({ ui: { dialog } }, plan, {}, profile);
+  assert.ok(prompt.message.includes(choice));
+  assert.ok(prompt.message.includes('deepseek/flash#low'));
+});
+
+test('fresh dispatch permits only the exact alternative or default', async () => {
+  const session = { agent: coordinator, metadata: { ...metadata, modelAlternatives: { [id]: choice } } };
+  const context = { session: { get: async () => session } };
+  assert.ok(effortGuidance(session).includes(choice));
+  const event = { agent: coordinator, tool: 'subagent', input: { agent: id } };
+  await applyChoices(context, event);
+  assert.equal(event.input.model, 'deepseek/flash#low');
+  event.input.model = choice;
+  await applyChoices(context, event);
+  assert.equal(event.input.model, choice);
+  event.input.model = 'openai/alternate#low';
+  await assert.rejects(applyChoices(context, event), /differs/);
+  event.input.sessionID = 'resume';
+  await applyChoices(context, event);
+  assert.equal(event.input.model, 'openai/alternate#low');
+});

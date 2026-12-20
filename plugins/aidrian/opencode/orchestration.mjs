@@ -150,7 +150,33 @@ export function adaptiveEfforts(raw, overrides, models, metadata) {
   return allowed;
 }
 
+export function eligibleRoles(raw, overrides) {
+  return raw.roles.filter(({ id, ref, effort }) => specialist(id) && !ref && !effort && !Object.hasOwn(overrides, id));
+}
+
+export function alternative(raw, overrides, profile, models, metadata, id, ref) {
+  if (raw.adaptiveModels !== true) throw new Error('Update the Aidrian server plugin for model alternatives.');
+  if (!metadata.coordinatorProfile || !eligibleRoles(raw, overrides).some(role => role.id === id)) {
+    throw new Error('Choose an unpinned specialist in a named profile.');
+  }
+  if (!profile.providers.includes(ref.providerID)) throw new Error('Provider outside the selected profile.');
+  available(ref, models, id);
+  const model = `${ref.providerID}/${ref.id}`;
+  if (model === metadata.aidrianModels[id].model) throw new Error('Choose a different model or use adaptive effort.');
+  if (!safeModel(model) || (ref.variant && !/^[a-zA-Z0-9_-]{1,48}$/u.test(ref.variant))) {
+    throw new Error('Unsupported alternative model or variant identifier.');
+  }
+  return nativeName(ref);
+}
+
 function permittedModels(metadata, id) {
+  const alternate = metadata.modelAlternatives?.[id];
+  if (specialist(id) && typeof alternate === 'string' && metadata.aidrianModels?.[id]) {
+    const [model, variant, ...extra] = alternate.split('#');
+    if (!extra.length && safeModel(model) && (variant === undefined || /^[a-zA-Z0-9_-]{1,48}$/u.test(variant))) {
+      return [alternate];
+    }
+  }
   const allowed = metadata.aidrianEfforts;
   if (!specialist(id) || !allowed || !Object.hasOwn(allowed, id)) return [];
   const variants = allowed[id];
@@ -163,16 +189,18 @@ function permittedModels(metadata, id) {
 
 export function effortGuidance(session) {
   const metadata = session?.metadata;
-  if (session?.agent !== coordinator || session.parentID || !metadata?.coordinatorProfile || !metadata.aidrianEfforts) return '';
+  if (session?.agent !== coordinator || session.parentID || !metadata?.coordinatorProfile) return '';
   const rows = [];
-  for (const id of Object.keys(metadata.aidrianEfforts)) {
+  for (const id of Object.keys(metadata.modelAlternatives ?? metadata.aidrianEfforts ?? {})) {
     const choices = permittedModels(metadata, id);
     if (choices.length) rows.push(`${id}: ${choices.join(', ')}`);
   }
   if (!rows.length) return '';
   return [
     'For this session only, the Human authorized these subagent.model choices for fresh direct dispatches.',
-    'Omit model for the profile default. When permitted, choose low for routine work, medium for standard work or high for complex work.',
+    metadata.modelAlternatives
+      ? 'Omit model for the profile default. Choose a listed alternative only for complex work or a substantive unresolved failure. Never retry automatically.'
+      : 'Omit model for the profile default. When permitted, choose low for routine work, medium for standard work or high for complex work.',
     ...rows,
   ].join('\n');
 }

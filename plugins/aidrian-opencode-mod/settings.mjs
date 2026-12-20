@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import { adaptiveEfforts, assignment, available, coordinator, launchPlan, nativeName, profileRpc, profileVersion } from '../aidrian/opencode/orchestration.mjs';
+import { adaptiveEfforts, alternative, assignment, available, coordinator, eligibleRoles, launchPlan, nativeName, profileRpc, profileVersion } from '../aidrian/opencode/orchestration.mjs';
 import { selection, templates, lookup, withProfile } from './profiles.mjs';
 import { editProfiles, previewSelection } from './profile-editor.mjs';
 import { isDeepStrictEqual } from 'node:util';
@@ -152,11 +152,37 @@ async function assignments(context, saved, persist, state) {
   }
 }
 
-async function start(context, overrides, state, name, adaptive = false) {
+async function alternatives(dialog, raw, overrides, profile, models, metadata) {
+  const roles = eligibleRoles(raw, overrides);
+  if (!roles.length) throw new Error('No unpinned specialist is available.');
+  const draft = {};
+  while (true) {
+    const id = await dialog.select({ title: 'Optional model for complex work', options: [
+      ...roles.map(role => option(role.id, role.id, draft[role.id] ?? 'Fixed')),
+      option('Review alternatives', ':review'), cancel,
+    ] });
+    if (!id || id === 'cancel') return;
+    if (id === ':review') {
+      if (Object.keys(draft).length) return draft;
+      throw new Error('Select at least one alternative.');
+    }
+    const ref = await chooseModel(dialog, models.filter(m => profile.providers.includes(m.providerID) &&
+      `${m.providerID}/${m.id}` !== metadata.aidrianModels[id].model));
+    if (ref === 'inherit') delete draft[id];
+    else if (ref) draft[id] = alternative(raw, overrides, profile, models, metadata, id, ref);
+  }
+}
+
+async function start(context, overrides, state, name, adaptive) {
   const { profile: raw, location, models } = await inspect(context);
   const profile = active(raw, state, name);
   const plan = launchPlan(profile, overrides, models, currentModel(context));
-  if (adaptive) plan.metadata.aidrianEfforts = adaptiveEfforts(raw, overrides, models, plan.metadata);
+  if (adaptive === 'effort') plan.metadata.aidrianEfforts = adaptiveEfforts(raw, overrides, models, plan.metadata);
+  if (adaptive === 'model') {
+    const choices = await alternatives(context.ui.dialog, raw, overrides, profile, models, plan.metadata);
+    if (!choices) return;
+    plan.metadata.modelAlternatives = choices;
+  }
   return confirmSession(context, plan, location, profile);
 }
 
@@ -168,11 +194,14 @@ export async function confirmSession(context, plan, location, profile) {
     const variants = plan.metadata.aidrianEfforts?.[role.id];
     if (variants) return `${role.id}: ${variants.map(value => `${choice.model}#${value}`).join(', ')} (default: ${choice.effort})`;
     const name = choice ? choice.model + (choice.effort ? `#${choice.effort}` : '') : nativeName(plan.model);
-    return `${role.id}: ${name}`;
+    const other = plan.metadata.modelAlternatives?.[role.id];
+    return `${role.id}: ${name}${other ? ` · alternative: ${other}` : ''}`;
   });
   if (profile.name) summary.unshift(`${profile.name} · permitted providers: ${profile.providers.join(', ')}`);
   if (adaptive) summary.unshift('Authorize the coordinator to choose the listed variants for each new specialist in this session only. Higher effort may cost more.');
-  const title = adaptive ? 'Authorize these model variants and start one session?' : 'Start a new coordinated session?';
+  if (plan.metadata.modelAlternatives) summary.unshift('Authorize these alternatives for fresh direct calls in this session only. Project context may reach another provider and incur charges.');
+  let title = adaptive ? 'Authorize these model variants and start one session?' : 'Start a new coordinated session?';
+  if (plan.metadata.modelAlternatives) title = 'Authorize these model alternatives and start one session?';
   const ok = await context.ui.dialog.confirm({ title, message: summary.join('\n') });
   if (!ok) return;
   await openSession(context, plan, location);
@@ -182,6 +211,7 @@ export async function openSession(context, plan, location) {
   const created = await context.client.session.create({ ...plan, location });
   const session = await context.client.session.get({ sessionID: created.id });
   if (session.metadata?.coordinatorProfile !== plan.metadata.coordinatorProfile ||
+      !isDeepStrictEqual(session.metadata?.modelAlternatives, plan.metadata.modelAlternatives) ||
       !isDeepStrictEqual(session.metadata?.aidrianEfforts, plan.metadata.aidrianEfforts) ||
       !isDeepStrictEqual(session.metadata?.aidrianModels, plan.metadata.aidrianModels)) {
     throw new Error('The session did not retain the confirmed specialist models. No prompt was sent.');
@@ -242,10 +272,12 @@ export function settings(context) {
       option('Start one session', 'once'), option('Set project default', 'project'),
       option('Set personal default', 'personal'),
       ...(name === 'inherit' ? [] : [option('Start one session with adaptive effort', 'adaptive')]),
+      ...(name === 'inherit' ? [] : [option('Choose model alternatives for one session', 'alternatives')]),
     ] });
     if (!scope) return;
     if (scope === 'once') return start(context, overrides, state, name);
-    if (scope === 'adaptive') return start(context, overrides, state, name, true);
+    if (scope === 'adaptive') return start(context, overrides, state, name, 'effort');
+    if (scope === 'alternatives') return start(context, overrides, state, name, 'model');
     await update(s => saveSelection(s, scope));
   }
   const cockpit = () => configure(dialog, context.options, state.cockpit, draft => update(s => { s.cockpit = draft; }));

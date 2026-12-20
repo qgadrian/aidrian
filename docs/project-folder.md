@@ -182,9 +182,21 @@ Select one or both clients. Preview inventories existing project definitions eve
 equivalent entries, same-name conflicts, and potential aliases without printing definitions. Decide which
 servers belong in the manifest; the command never merges or imports definitions automatically.
 
-Sync owns `.mcp.json` for Claude Code and `.opencode/opencode.jsonc` for OpenCode. For an existing
-`.mcp.json`, translate the shared entries into the manifest and run
-`aidrian mcp sync --claude --adopt-claude --dry-run` first. Drop `--dry-run` to adopt. Adoption requires
+To start from an existing project `.mcp.json`, import its servers before adopting the file:
+
+```sh
+aidrian mcp init --from claude --dry-run
+aidrian mcp init --from claude
+aidrian mcp sync --claude --opencode --adopt-claude --dry-run
+aidrian mcp sync --claude --opencode --adopt-claude
+```
+
+Init creates only the manifest and refuses to replace an existing one. It imports stdio and HTTP servers,
+converting `${NAME}` to `{env:NAME}` without expanding it, and stops if any definition cannot be translated.
+It reads only the checkout's `.mcp.json`, with no import from OpenCode or user settings. Review literal arguments,
+environment values, URLs, and headers for credentials before committing the new files.
+
+Sync owns `.mcp.json` for Claude Code and `.opencode/opencode.jsonc` for OpenCode. Adoption requires
 equivalent definitions for every existing entry and refuses extra settings. Move Claude Code-only
 entries to local or user scope before adopting. OpenCode-only entries can stay in a separate project
 OpenCode config. Remove matching names from those files before generating the shared overlay; sync

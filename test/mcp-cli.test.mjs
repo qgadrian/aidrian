@@ -1,7 +1,7 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -187,4 +187,81 @@ test('preview distinguishes valid host-specific environment syntax from literal 
   assert.match(result.stdout, /portable: equivalent/);
   assert.match(result.stdout, /ambiguous: review unsupported/);
   assert.match(result.stdout, /fallback: review unsupported/);
+});
+
+test('imports Claude project servers without changing either client, then sync adopts the original definitions', async (t) => {
+  const { cwd, put, get, run } = fixture(t);
+  mkdirSync(path.join(cwd, 'config', 'harness'), { recursive: true });
+  put('.aidrian.json', { dir: 'config/harness' });
+  const destination = 'config/harness/mcp.json';
+  put('.mcp.json', { mcpServers: {
+    'google-ads': { command: 'npx', args: ['google-ads-example'] },
+    posthog: { type: 'stdio', command: 'node', args: ['posthog.mjs', '--token=${ANALYTICS_TOKEN}'], env: { REGION: '${ANALYTICS_REGION}' } },
+    supabase: { type: 'http', url: 'https://example.test/mcp' },
+    'supabase-staging': { type: 'streamable-http', url: 'https://example.test/mcp?ref=${PROJECT_REF}', headers: {
+      Authorization: 'Bearer ${STAGING_TOKEN}', 'X-Version': 'stable',
+    } },
+  } });
+  put('opencode.json', { mcp: { sentry: { type: 'remote', url: 'https://sentry.example.test' } } });
+  const claude = get('.mcp.json');
+  const opencode = get('opencode.json');
+
+  const preview = await run('init', '--from', 'claude', '--dry-run');
+  assert.equal(preview.status, 0, preview.stderr);
+  assert.match(preview.stdout, /would create.*google-ads, posthog, supabase, supabase-staging/);
+  assert.doesNotMatch(preview.stdout, /sentry|example\.test|ANALYTICS_TOKEN/);
+  assert.throws(() => get(destination), { code: 'ENOENT' });
+
+  const init = await run('init', '--from', 'claude');
+  assert.equal(init.status, 0, init.stderr);
+  const manifest = get(destination);
+  const imported = JSON.parse(manifest).servers;
+  assert.deepEqual(imported.posthog, {
+    command: ['node', 'posthog.mjs', '--token={env:ANALYTICS_TOKEN}'], env: { REGION: '{env:ANALYTICS_REGION}' },
+  });
+  assert.deepEqual(imported['supabase-staging'], {
+    url: 'https://example.test/mcp?ref={env:PROJECT_REF}',
+    headers: { Authorization: 'Bearer {env:STAGING_TOKEN}', 'X-Version': 'stable' },
+  });
+  assert.equal(get('.mcp.json'), claude);
+  assert.equal(get('opencode.json'), opencode);
+  assert.throws(() => get(overlay), { code: 'ENOENT' });
+  assert.match((await run('init', '--from', 'claude')).stderr, /already exists/);
+  assert.equal(get(destination), manifest);
+
+  const synced = await run('sync', '--claude', '--opencode', '--adopt-claude');
+  assert.equal(synced.status, 0, synced.stderr);
+  assert.equal((await run('sync', '--claude', '--opencode', '--check')).status, 0);
+  assert.equal(get('opencode.json'), opencode);
+});
+
+test('init refuses unsupported sources, missing files, literal credentials, and existing manifest links', async (t) => {
+  const { cwd, put, get, run } = fixture(t);
+  mkdirSync(path.join(cwd, 'mcp'));
+  put('.aidrian.json', { dir: 'mcp' });
+  assert.equal((await run('init', '--from', 'opencode')).status, 1);
+  assert.match((await run('init', '--from', 'claude')).stderr, /\.mcp\.json: not found/);
+  put('.mcp.json', { mcpServers: {
+    good: { command: 'node' },
+    sse: { type: 'sse', url: 'https://example.test/sse' },
+    fallback: { command: 'node', args: ['${VAR:-hidden-default}'] },
+  } });
+  const unsupported = await run('init', '--from', 'claude');
+  assert.equal(unsupported.status, 1);
+  assert.match(unsupported.stderr, /unsupported definitions \(fallback, sse\)/);
+  assert.doesNotMatch(unsupported.stderr, /hidden-default|example\.test/);
+  assert.throws(() => get('mcp/mcp.json'), { code: 'ENOENT' });
+
+  put('.mcp.json', { mcpServers: {
+    literal: { type: 'http', url: 'https://example.test/mcp', headers: { Authorization: 'Bearer literal-secret' } },
+  } });
+  const credentials = await run('init', '--from', 'claude', '--dry-run');
+  assert.equal(credentials.status, 1);
+  assert.match(credentials.stderr, /credential headers must use/);
+  assert.doesNotMatch(credentials.stderr, /literal-secret/);
+  assert.throws(() => get('mcp/mcp.json'), { code: 'ENOENT' });
+
+  symlinkSync('missing.json', path.join(cwd, 'mcp/mcp.json'));
+  assert.match((await run('init', '--from', 'claude')).stderr, /already exists/);
+  assert.throws(() => get('mcp/missing.json'), { code: 'ENOENT' });
 });

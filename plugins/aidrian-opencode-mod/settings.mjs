@@ -3,6 +3,7 @@ import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { assignment, available, coordinator, launchPlan, nativeName, profileRpc, profileVersion } from '../aidrian/opencode/orchestration.mjs';
 import { selection, templates, lookup, withProfile } from './profiles.mjs';
+import { editProfiles } from './profile-editor.mjs';
 import { isDeepStrictEqual } from 'node:util';
 
 const sections = {
@@ -201,6 +202,7 @@ export function settings(context) {
       title: `Model profiles · Active: ${label ?? 'unknown'}`,
       options: [
         ...names.map(key => option(key === 'inherit' ? 'Native inheritance' : key, key)),
+        option('Manage profiles', 'manage'),
         option('Clear project selection', 'clear-project', state.personal ?? 'inherit'),
         option('Clear personal default', 'clear-personal'),
       ],
@@ -212,6 +214,7 @@ export function settings(context) {
       return update(s => { if (s.selections) delete s.selections[id]; });
     }
     const { profile, models } = await inspect(context);
+    if (name === 'manage') return editProfiles(dialog, state, update, models, chooseModel);
     const id = profile.identity;
     const preview = active(profile, state, name);
     const overrides = state.projects[project] ?? {};

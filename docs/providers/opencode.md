@@ -97,6 +97,14 @@ these choices privately. Project selections take precedence across worktrees sha
 an Aidrian project ID. Existing terminal agent exceptions remain directory-specific.
 Without a selection, native inheritance and existing project choices still apply.
 
+Choose **Manage profiles** to create a personal profile or duplicate a template.
+Set a default model, then choose model and variant exceptions by responsibility.
+Selecting inheritance removes an exception. Save checks the current model catalogue;
+Cancel discards the draft. Saving does not select a new profile. Editing an active
+one affects future launches. Renaming updates project and personal selections.
+Deleting a profile clears a matching personal default and switches matching project
+selections to native inheritance. Existing sessions keep their original assignments.
+
 `openai` uses GPT-6.3 Astra, with low effort for coordination, exploration, testing
 and documentation, high for architecture and review, medium elsewhere. `openai-low`
 uses low effort throughout. `openai-deepseek` assigns implementation to DeepSeek

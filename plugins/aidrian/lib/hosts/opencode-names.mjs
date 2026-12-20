@@ -34,12 +34,9 @@ const normalized = (name) => name.replace(/[^a-zA-Z0-9_-]/gu, '_');
 export function standardToolName(tool, info) {
   if (typeof tool !== 'string') return null;
   const { name, namespace } = info ?? {};
-  if (TABLE.has(tool)) {
-    // A prior callback can rename a namespaced tool. A built-in spelling alone
-    // cannot override conflicting metadata from the registry.
-    if (namespace && !(namespace === 'opencode' && tool === `opencode_${name}`)) return null;
-    return TABLE.get(tool);
-  }
+  // An MCP name can share a resource tool's spelling. Validate its registry
+  // identity below, even when the effective name also appears in the table.
+  if (TABLE.has(tool) && (!namespace || (namespace === 'opencode' && tool === `opencode_${name}`))) return TABLE.get(tool);
   if (typeof name !== 'string' || name === '' || typeof namespace !== 'string' || !SERVER.test(namespace)) return null;
   if (OWN_NAMESPACES.has(namespace) || namespace.includes('__') || namespace.endsWith('_') || tool.startsWith('mcp__')) return null;
   if (tool !== `${namespace}_${normalized(name)}`) return null;

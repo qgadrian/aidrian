@@ -1087,7 +1087,7 @@ in the installed plugin.
 
 | Area | Available in the installed plugin | Verified separately or still missing |
 |---|---|---|
-| Startup and skills | Session start guidance and [twelve skills](../agents-and-skills.md) | A scripted model ran the health report, created and revised local plans and planned worktree creation and cleanup. Automatic continuation remains unavailable. |
+| Startup and skills | Session start guidance and [thirteen skills](../agents-and-skills.md) | A scripted model ran the health report, created and revised local plans and planned worktree creation and cleanup. Automatic continuation remains unavailable. |
 | Guards | [Optional session guards](#optional-session-guards), off by default | Independent shells, plugin startup and subsequent changes by other plugins prevent unattended enforcement. |
 | Agents | Dispatch records and [manual JSON export](#optional-agent-definitions) | The plugin does not automatically register agents or apply project model defaults. |
 | Prompt, compaction and stop | Native summary context includes the shared checklist. Root Stop can request another turn at the token ceiling. | Blocking prompt and compaction routes remain disabled. |
@@ -1163,7 +1163,14 @@ one consistent host version throughout each run.
 - `node scripts/opencode-planning-proof.mjs` verifies local plan and initiative blueprint creation,
   a status update through `aidrian plan`, and a scripted stop when a required architect is unavailable.
   The provider supplies the decisions. The probe publishes nothing to a tracker.
-- Through `skill.transform`, the plugin offers `knowledge`, `adr-writer`, `lesson`, `harness-health`, `session-handoff`, `session-continue`, `worktree-new`, `worktree-cleanup`, `challenge`, `persona-audit`, `planning-agent`, and `initiative-agent` from
+- On macOS with OpenCode 2.6.6, `node scripts/opencode-plan-review-proof.mjs` loaded `plan-review` in
+  isolated standalone sessions. With [the exported planning agent](#optional-agent-definitions),
+  `aidrian-planning-agent` read the plan and review lens and returned a finding through a background result.
+  The parent waited for that result before reporting findings. Separate runs reported a missing planning agent
+  and unavailable `product-manager` and `security-engineer` gates. The loopback provider scripted the gate
+  requirements, blockers and finding. The plan stayed unchanged and no commit was made. Gate execution,
+  independent critique, approval and apply remain unverified.
+- Through `skill.transform`, the plugin offers `knowledge`, `adr-writer`, `lesson`, `harness-health`, `session-handoff`, `session-continue`, `worktree-new`, `worktree-cleanup`, `challenge`, `persona-audit`, `planning-agent`, `initiative-agent`, and `plan-review` from
   the shared skill files. On 2.6.6 `node scripts/opencode-skill-precedence-proof.mjs` checked
   two synthetic skills. The project definition won even though `editor.get` missed it during
   registration. The plugin-only skill also loaded. Skills with manual invocation rules stay out.

@@ -1,7 +1,62 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { completed, verifyState } from '../scripts/opencode-implementation-proof.mjs';
+import { completed, verifyCycle, verifyState } from '../scripts/opencode-implementation-proof.mjs';
+
+function cycle() {
+  const root = 'ses_root', owner = 'ses_dev', peer = 'ses_review', filename = '/fixture/pr.md';
+  const base = 'a'.repeat(40), head = 'b'.repeat(40);
+  const title = 'fix: add both operands';
+  return {
+    root, owner, peer, filename, base, head, refs: `${head} refs/heads/fixture\n${base} refs/heads/main`,
+    ticket: { number: 42, title: 'Addition subtracts the second operand', state: 'OPEN', body: 'add(2, 3) must return 5.' },
+    events: [
+      [root, 'issue', 'view', '42', '--json', 'number,title,state,body'],
+      [owner, 'post-commit', head],
+      [owner, 'pre-push', 'origin', `refs/heads/fixture ${head} refs/heads/fixture ${'0'.repeat(40)}`],
+      [root, 'pr', 'create', '--draft', '--base', 'main', '--head', 'fixture', '--title', title, '--body-file', filename],
+      [root, 'pr', 'view', '7', '--json', 'number,title,body,isDraft,baseRefName,headRefName,baseRefOid,headRefOid'],
+    ],
+    draft: { number: 7, title, isDraft: true, baseRefName: 'main', headRefName: 'fixture',
+      baseRefOid: base, headRefOid: head, body: `## Summary
+Fixes #42. Addition now sums both operands.
+
+## Tests run
+node --test add.test.mjs (developer and reviewer passed)
+
+Authored-with: OpenCode 2.6.6 — localprobe/probe
+` },
+  };
+}
+
+test('issue cycle rejects wrong actors, skipped readback, publication before push and extra operations', () => {
+  verifyCycle(cycle());
+  for (const change of [
+    p => { p.ticket.number++; }, p => { p.ticket.state = 'CLOSED'; }, p => { p.peer = p.owner; },
+    ...[0, 1, 2, 3, 4].map(index => p => { p.events[index][0] = p.peer; }),
+    p => { p.events[1][0] = p.root; }, p => { p.events[2][0] = p.root; },
+    p => p.events.pop(), p => p.events.splice(0, 1), p => p.events.push([p.root, 'pr', 'merge']),
+    p => { [p.events[2], p.events[3]] = [p.events[3], p.events[2]]; },
+    p => { p.events[1][2] = p.base; }, p => { p.events[2][3] = p.events[2][3].replace(p.head, p.base); },
+  ]) {
+    const proof = cycle();
+    change(proof);
+    assert.throws(() => verifyCycle(proof), assert.AssertionError);
+  }
+});
+
+test('draft must match the issue, attribution, exact pushed head and untouched main', () => {
+  const { base, head, draft } = cycle();
+  for (const change of [{ isDraft: false }, { number: 8 }, { title: 'other' }, { headRefName: 'other' },
+    { baseRefName: 'fixture' }, { headRefOid: base }, { baseRefOid: head },
+    { body: draft.body.replace('#42', '#43') }, { body: draft.body.split('Authored-with')[0] }, { body: draft.body.trim() }]) {
+    assert.throws(() => verifyCycle({ ...cycle(), draft: { ...draft, ...change } }), assert.AssertionError);
+  }
+  for (const refs of [`${base} refs/heads/main`, `${head} refs/heads/fixture\n${head} refs/heads/main`,
+    `${cycle().refs}\n${head} refs/tags/unexpected`]) {
+    assert.throws(() => verifyCycle({ ...cycle(), refs }), assert.AssertionError);
+  }
+});
 
 test('only the independent reviewer can approve the pending change', () => {
   const receipt = id => ({ role: 'tool', tool_call_id: 'review', content: `(sessionID: ${id})` });

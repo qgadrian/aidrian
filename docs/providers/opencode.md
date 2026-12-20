@@ -1445,8 +1445,11 @@ one consistent host version throughout each run.
   OpenCode 2.6.6 in a disposable linked worktree. The developer reproduced a failure and fixed
   it. A separate reviewer inspected the uncommitted change and ran the suite. The original
   developer resumed and made the only commit. The main checkout stayed unchanged. A loopback
-  provider scripted the decisions. The experiment ends before publication and does not verify
-  autonomous implementation or tracker updates.
+  provider scripted the decisions. The default experiment ends at the commit. With `--issue`,
+  the parent reads a simulated issue and the same developer pushes to a local bare repository.
+  After verifying the remote head the parent creates and reads back a simulated draft. The
+  fixture registers `pr-write` only in its disposable plugin copy. Autonomous implementation,
+  hosted publication and real tracker updates remain unverified.
 - `node scripts/opencode-agent-registration-proof.mjs` registered the generated explorer via
   `ctx.agent.transform` in a disposable plugin on 2.6.4. The child received the generated instructions
   and read a local file. Appending restrictions to the default permissions denied shell, delegation and

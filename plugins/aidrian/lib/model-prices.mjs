@@ -16,11 +16,15 @@ const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
 // A row's `match` is a model id's version, such as `opus-4-1`. It matches where the version ends: at the end of the id,
 // before a date (`-20250805`), before a hyphen and a non-digit (`-latest`, `-v1`), or before any other character but a
 // hyphen or a digit, such as `[1m]` or `@`. So `opus-4` matches `claude-opus-4-20250514` and never `claude-opus-4-5`,
-// whose `-0` alias (`claude-opus-4-0`) needs a row of its own. A fallback row matches its family word anywhere.
+// whose `-0` alias (`claude-opus-4-0`) needs a row of its own. Dotted minor versions also occur in
+// gateway model IDs. An unknown minor version must never select the major version's exact price.
 const patterns = new Map();
 function matches(row, model) {
   if (row.fallback) return model.includes(row.match);
-  if (!patterns.has(row.match)) patterns.set(row.match, new RegExp(`${escape(row.match)}(?=$|-\\d{8}(?!\\d)|-\\D|[^-\\d])`, 'u'));
+  if (!patterns.has(row.match)) {
+    const version = escape(row.match).replace(/(?<=\d)-(?=\d)/gu, '[-.]');
+    patterns.set(row.match, new RegExp(`${version}(?!\\.\\d)(?=$|-\\d{8}(?!\\d)|-\\D|[^-\\d])`, 'u'));
+  }
   return patterns.get(row.match).test(model);
 }
 
@@ -29,9 +33,12 @@ function matches(row, model) {
 // report can name the model instead of pricing it silently as another.
 export function priceFor(model, tables = priceTables()) {
   if (typeof model !== 'string' || model === '') return null;
+  // Keep the full reporting key, but never price the provider or reasoning variant.
+  const identity = model.split('#', 1)[0].split('/').at(-1);
+  if (!identity) return null;
   for (const fallback of [false, true]) {
     for (const table of tables) {
-      const row = table.rows.find((each) => Boolean(each.fallback) === fallback && matches(each, model));
+      const row = table.rows.find((each) => Boolean(each.fallback) === fallback && matches(each, identity));
       if (row) return { ...row, host: table.host, fallback };
     }
   }

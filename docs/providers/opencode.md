@@ -1235,6 +1235,10 @@ one consistent host version throughout each run.
   `not_run` (exit 2) when feedback is required and `clear` with `off` (exit 0) otherwise.
   The provider stops in both cases. This verifies status reporting and read-only forge access.
   Whether a model independently leaves the draft open when feedback is owed remains unverified.
+  With `--record`, the exported product manager reads the simulated diff and returns one
+  scripted choice. The parent records it through the shared CLI. Status changes from `not_run`
+  to `unanswered` on the same commit, with no comment or answer posted. The child had no shell
+  or edit tools. Delegation was available but unused.
 - On macOS, `node --import ./scripts/test-state.mjs scripts/opencode-review-receipt-proof.mjs`
   loaded `pr-review-loop` from the Git-installed plugin on OpenCode 2.6.6. The shared CLI requested
   a reviewer, recorded a scripted clean result and returned `received` for the same commit.

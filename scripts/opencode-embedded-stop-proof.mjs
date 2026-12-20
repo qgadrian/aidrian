@@ -7,7 +7,8 @@ import { runEmbedded } from './opencode-embedded-history-proof.mjs';
 
 const reason = mode => sampleReminder({ tokens: 10000, boundary: null }, { mode, maxTokens: 10000 }, null).reason;
 
-export function verify({ id, idle, reads, exits }, requests, mode = 'auto') {
+export function verify({ id, idle, reads, exits, outcome }, requests, mode = 'auto') {
+  assert.equal(outcome, 'succeeded');
   assert.ok(['auto', 'ask', 'off'].includes(mode));
   const off = mode === 'off';
   assert.match(id, /^ses_[a-zA-Z0-9]+$/u);
@@ -62,7 +63,18 @@ function prepare(dir, cwd, mode) {
       await host.sessions.prompt({ sessionID: id, text: 'Run the probe' });
       const timer = setTimeout(() => done.reject(Error('Missing reminder turn: ' + JSON.stringify({ idle, reads }))), 20000);
       await done.promise.finally(() => clearTimeout(timer));
-      console.log(JSON.stringify({ id, idle, reads, exits }));
+      let outcome;
+      for (let attempt = 0; attempt < 100; attempt++) {
+        const { data } = await host.message.list({ sessionID: id, order: 'asc', limit: 20 });
+        const last = data.at(-1);
+        if (last?.type === 'idle' && data.filter(m => m.type === 'assistant').length === ${mode === 'off' ? 1 : 2}) {
+          outcome = last.outcome;
+          break;
+        }
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+      if (!outcome) throw Error('Missing persisted final idle');
+      console.log(JSON.stringify({ id, idle, reads, exits, outcome }));
     } finally { await host.close(); }
   `;
   return { program, check: (result, requests) => verify(result, requests, mode) };

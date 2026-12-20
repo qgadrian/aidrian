@@ -1427,7 +1427,8 @@ message reader to the bridge. Each mode uses a separate disposable project. At t
 10,000-token threshold, `ask` and `auto` must deliver their respective shared reminders
 exactly once in the second request. Stop must exit 2 and then 0 for the same root.
 With `off`, Stop must exit 0 on the first idle without a second request. Each mode
-must start exactly one history read. The model replies
+must start exactly one bridge history read. The trial separately checks that the
+SDK recorded a successful final idle after the expected assistant replies. The model replies
 are scripted. This verifies reminder delivery only. The installed server plugin still
 lacks that reader.
 

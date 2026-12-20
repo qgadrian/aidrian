@@ -12,7 +12,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { checkParents, stream } from './opencode-proof.mjs';
 import { reminder } from './opencode-prompt-proof.mjs';
-import { model, verify as verifyCompaction } from './opencode-compaction-proof.mjs';
+import { idleSample, model, verifyHost, verify as verifyCompaction } from './opencode-compaction-proof.mjs';
 import { summaryContext } from '../plugins/aidrian/lib/summary-context.mjs';
 import { isolateProject } from './opencode-mcp-proof.mjs';
 import { guard as stopGuard, reply as stopReply } from './opencode-stop-proof.mjs';
@@ -251,18 +251,31 @@ export function installLauncher(dir, candidate = false, observeStop = false, ver
   return launcher;
 }
 
-function summaryObserver(dir) {
+function summaryObserver(dir, reset) {
   const observer = path.join(dir, 'observer');
   mkdirSync(observer);
   writeFileSync(path.join(observer, 'package.json'), JSON.stringify({ name: 'summary-probe', type: 'module', exports: { '.': './server.mjs' } }));
   writeFileSync(path.join(observer, 'server.mjs'), `
-    import { existsSync, writeFileSync } from 'node:fs';
+    import { appendFileSync, existsSync, unlinkSync, writeFileSync } from 'node:fs';
     export default { id: 'summary-probe', async setup(ctx) {
       await ctx.session.hook('http.request', event => event.request.headers.set('x-proof-kind', event.kind));
       const session = new URL('../session', import.meta.url);
       await ctx.session.hook('experimental.idle', async ({ sessionID }) => {
-        if (existsSync(session)) return;
-        writeFileSync(session, sessionID);
+        if (${reset}) {
+          const messages = await ctx.session.context({ sessionID });
+          const { type, id, finish, status, tokens } = messages.at(-1);
+          const boundary = messages.findLast(m => m.type === 'compaction' && m.status === 'completed');
+          appendFileSync(new URL('../idle', import.meta.url), JSON.stringify({
+            sessionID, type, id, finish, status, tokens, version: ctx.app.version, boundary: boundary?.id ?? null,
+          }) + '\\n');
+          if (!existsSync(session)) writeFileSync(session, sessionID);
+          const ready = new URL('../ready', import.meta.url);
+          if (!existsSync(ready)) return;
+          unlinkSync(ready);
+        } else {
+          if (existsSync(session)) return;
+          writeFileSync(session, sessionID);
+        }
         await ctx.session.compact({ sessionID });
       });
     } };`);
@@ -342,7 +355,41 @@ function isStop(candidate) {
 }
 
 const handoffSettings = { mode: 'auto', maxTokens: 10000 };
-const expectedReminder = sampleReminder({ tokens: 10000, boundary: null }, handoffSettings, null).reason;
+const expectedReminder = sampleReminder({ tokens: handoffSettings.maxTokens, boundary: null }, handoffSettings, null).reason;
+
+export function verifyReset({ sessionID, idle, requests, trace, verdict }) {
+  verifyHost(idle, sessionID);
+  assert.deepEqual(idle.map(row => row.type), ['assistant', 'assistant', 'assistant', 'compaction', 'assistant', 'assistant']);
+  const boundary = idle[3].id;
+  assert.ok(typeof boundary === 'string' && boundary.length && idle[3].status === 'completed');
+  assert.deepEqual(idle.map(row => row.boundary), [null, null, null, boundary, boundary, boundary]);
+  assert.equal(new Set(idle.map(row => row.id)).size, idle.length);
+  assert.deepEqual(idle.map(row => idleSample(row)?.context), [10000, 10000, 10000, undefined, 10000, 10000]);
+
+  const turns = requests.filter(row => row.kind !== 'title');
+  const summaries = turns.filter(row => row.kind === 'compaction');
+  assert.ok(summaries.length);
+  assert.deepEqual(turns.map(row => row.kind), [
+    'primary', 'primary', 'primary', ...summaries.map(() => 'compaction'), 'primary', 'primary',
+  ]);
+  const primary = turns.filter(row => row.kind === 'primary');
+  assert.match(JSON.stringify(primary[3].messages), /Loopback probe marker/u);
+  // Earlier reminders can remain in history. Only the newest user message is a delivery.
+  assert.deepEqual(primary.map(({ messages }) => {
+    const last = messages.at(-1);
+    assert.equal(last.role, 'user');
+    const parts = Array.isArray(last.content) ? last.content : [{ type: 'text', text: last.content }];
+    return parts.reduce((count, part) => count + (part.type === 'text' ? part.text.split(expectedReminder).length - 1 : 0), 0);
+  }), [0, 1, 0, 0, 1]);
+
+  const start = [['setup', undefined, 5], ['run', hooks[0], 0]];
+  const clean = ['run', hooks[2], 0];
+  const correction = [['run', hooks[2], 2], ['send-back', undefined, 'stop'], clean];
+  assert.deepEqual(trace.map(({ step, script, status }) => [step, script, status]), [
+    ...start, ...correction, ...start, ['run', 'names-reminder.mjs', 0], clean, clean, ...start, ...correction,
+  ]);
+  assert.equal(verdict, 'first\nretry\nfirst\nfirst\nfirst\nretry\n');
+}
 
 export function handoffReminder(messages) {
   const first = messages.findIndex(message => message.role === 'assistant' && message.content === 'Checkpoint ready.');
@@ -355,6 +402,7 @@ export function handoffReminder(messages) {
 async function run(candidate) {
   const prompt = candidate === '--prompt';
   const summary = candidate === '--summary';
+  const reset = candidate === '--handoff-reset';
   const stop = isStop(candidate);
   const handoff = candidate === '--handoff-candidate';
   const observations = [];
@@ -366,7 +414,8 @@ async function run(candidate) {
   const lines = name => readFileSync(file(name), 'utf8').trim().split('\n').map(JSON.parse);
   const installed = () => path.dirname(path.dirname(lines('paths')[0]));
   let failure;
-  const server = summary ? model(observations) : createServer(async (req, res) => {
+  const usage = reset ? { cached: true, primaryTokens: () => handoffSettings.maxTokens } : {};
+  const server = summary || reset ? model(observations, usage) : createServer(async (req, res) => {
     try {
       let text = '';
       for await (const chunk of req) text += chunk;
@@ -420,7 +469,7 @@ async function run(candidate) {
       AIDRIAN_OPENCODE_TRACE: file('trace'),
       OPENCODE_DISABLE_MODELS_FETCH: '1', OPENCODE_DISABLE_AUTOUPDATE: '1', OPENCODE_DISABLE_DEFAULT_PLUGINS: '1' };
     const spec = snapshot(file('source'), env);
-    if (prompt || handoff) {
+    if (prompt || handoff || reset) {
       const config = file('project/.aidrian/config.json');
       const settings = prompt ? { names: { human: 'ProbeHuman', ai: 'ProbeAssistant' } }
         : { state: { dir: file('record') }, session: { handoff: handoffSettings } };
@@ -433,14 +482,14 @@ async function run(candidate) {
     assert.ok(path.isAbsolute(opencode));
     const cli = execFileSync(sandbox, ['-p', policy, opencode, '--version'], { cwd, env, encoding: 'utf8', timeout: 10000 }).trim();
     assert.match(cli, /^opencode v2\.6\.(?:4|6)$/u, new ProbeFailure('unexpected CLI version'));
-    env.AIDRIAN_NODE = installLauncher(dir, candidate, stop, cli.slice('opencode v'.length));
+    env.AIDRIAN_NODE = installLauncher(dir, candidate, stop || reset, cli.slice('opencode v'.length));
     console.log(cli);
     env.PATH = `${file('tools')}:/usr/bin:/bin:/usr/sbin:/sbin`;
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
     const entry = candidate === '--blocking-candidate' ? { package: spec, options: { sessionGuards: true } } : spec;
     const plugins = candidate ? [entry] : [observePath(dir), entry];
-    if (summary) plugins.push(summaryObserver(dir));
+    if (summary || reset) plugins.push(summaryObserver(dir, reset));
     writeFileSync(path.join(cwd, 'opencode.json'), JSON.stringify({ plugins, model: 'localprobe/probe',
       provider: { localprobe: { npm: '@ai-sdk/openai-compatible', options: {
         baseURL: `http://127.0.0.1:${server.address().port}/v1`, apiKey: 'dummy' },
@@ -456,6 +505,19 @@ async function run(candidate) {
       return;
     }
     await turn();
+    if (reset) {
+      const sessionID = readFileSync(file('session'), 'utf8');
+      writeFileSync(file('ready'), '');
+      await turn('Check suppression', '-s', sessionID);
+      await turn('Check reset', '-s', sessionID);
+      const trace = lines('trace');
+      verifyReset({ sessionID, idle: lines('idle'), requests: observations, trace, verdict: readFileSync(file('verdict'), 'utf8') });
+      verifyCompaction(trace, observations, summaryContext(), 0);
+      verifyPackage(dir, lines('paths'), trace.filter(row => row.step === 'run').map(row => row.script),
+        ['lib/session-length.mjs', 'opencode/session-hooks.mjs']);
+      console.log('Git install: one 10k reminder per side, clean corrections, none on repeat or completed summary idle.');
+      return;
+    }
     if (summary) {
       await turn(undefined, '-s', readFileSync(file('session'), 'utf8'));
       verifySummary(dir, lines('paths'), lines('trace'), observations);
@@ -500,8 +562,8 @@ async function run(candidate) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const candidate = process.argv[2];
-  if (process.argv.length > 3 || ![undefined, '--blocking-candidate', '--stop-candidate', '--handoff-candidate', '--summary', '--prompt'].includes(candidate)) {
-    throw new Error('Expected only optional --blocking-candidate, --stop-candidate, --handoff-candidate, --summary or --prompt');
+  if (process.argv.length > 3 || ![undefined, '--blocking-candidate', '--stop-candidate', '--handoff-candidate', '--handoff-reset', '--summary', '--prompt'].includes(candidate)) {
+    throw new Error('Expected only optional --blocking-candidate, --stop-candidate, --handoff-candidate, --handoff-reset, --summary or --prompt');
   }
   await run(candidate).catch(error => {
     const reason = error instanceof ProbeFailure ? error.message : error.code ?? error.name;

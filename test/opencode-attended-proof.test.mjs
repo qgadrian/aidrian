@@ -5,15 +5,15 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { terminal, verifyTransition, withHome } from '../scripts/opencode-attended-proof.mjs';
+import { terminal, verifyDelivery, verifyTransition, withHome } from '../scripts/opencode-attended-proof.mjs';
 
-test('preserve the probe error and retain the home only when shutdown is uncertain', t => {
+test('preserve the probe error and retain the home only when shutdown is uncertain', async t => {
   const base = mkdtempSync(join(tmpdir(), 'probe-cleanup-'));
   t.after(() => rmSync(base, { recursive: true, force: true }));
   const failure = new Error('original');
   for (const stage of ['setup', 'launching', 'stopped']) {
     let home;
-    assert.throws(() => withHome(base, dir => {
+    await assert.rejects(withHome(base, async dir => {
       home = dir;
       if (stage !== 'setup') writeFileSync(join(dir, 'launching'), '');
       if (stage === 'stopped') writeFileSync(join(dir, 'stopped'), '');
@@ -35,6 +35,28 @@ function trace() {
 
 test('scripted dismissal followed by selection of a distinct root', () => {
   verifyTransition(trace());
+});
+
+test('only the selected local root receives the fixed first prompt once', () => {
+  const text = 'Resume the synthetic fixture. Reply done without using tools.';
+  const history = { source: [], destination: [['user', text], 'assistant', 'idle'] };
+  const rows = [...trace(), history, trace()[9], '/fixture'];
+  verifyDelivery(rows, [[text]], '/fixture');
+  for (const requests of [[], [[]], [['different']], [[text, text]], [[text], [text]]]) {
+    assert.throws(() => verifyDelivery(rows, requests, '/fixture'), assert.AssertionError);
+  }
+  for (const change of [
+    copy => { copy[12] = '/elsewhere'; },
+    copy => { copy[11].route.sessionID = 'ses_a'; },
+    copy => copy[10].source.push(['user', text]),
+    copy => copy[10].destination.unshift(['user', text]),
+    copy => { copy[10].destination[0][1] = 'different'; },
+    copy => copy[10].destination.pop(),
+  ]) {
+    const copy = structuredClone(rows);
+    change(copy);
+    assert.throws(() => verifyDelivery(copy, [[text]], '/fixture'), assert.AssertionError);
+  }
 });
 
 for (const [failure, change] of Object.entries({

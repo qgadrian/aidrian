@@ -933,6 +933,11 @@ test('the handoff skills run the continue gate after the check, carry the chain,
   assert.match(template, /\| Supersedes: <brief or none> \| Chain: <n> Advice from/);
   assert.match(template, /`Chain: <n>` counts the automatic continuations in a row that led to this brief/);
   const resume = flat('plugins/aidrian/skills/session-continue/SKILL.md');
+  const manual = resume.slice(resume.indexOf('## Find the brief'), resume.indexOf('The briefs are in'));
+  for (const words of ['session-continue --checked <sha256>', 'Only take this option from the Human',
+    '64 lowercase hexadecimal digits', 'skip the search below, even on failure',
+    'aidrian handoff verify "<state>/continued-<sha256>.md" <sha256>', 'Stop on any error or incomplete output',
+    'Never reopen the copy or original', 'typed resume with `Chain: 0`']) assert.ok(manual.includes(words), words);
   const injected = resume.slice(resume.indexOf('## Started by a continuation'), resume.indexOf('## The chain'));
   for (const words of ['`Handoff continuation:` block', '`aidrian handoff continue`', 'search nothing',
     'Read the brief in full at the path the block says to read', 'names a kept copy of the checked bytes and its sha256',

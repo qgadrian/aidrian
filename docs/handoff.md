@@ -1574,6 +1574,11 @@ A project that adopts the group sets `requires.aidrian` to the release that ship
 
 ## The skills
 
+- For a manual copy saved directly under the project state folder, review the output of
+  `aidrian handoff verify <copy> <sha256>` locally. In a fresh trusted session in the same
+  checkout, ask `Run session-continue --checked <sha256>` with the reviewed digest.
+  The skill verifies `continued-<sha256>.md` again, uses the printed brief, and stops if
+  verification fails. This is a typed resume. It starts no background session.
 - `session-handoff` writes the brief into `<state>/handoffs/`, where `<state>` is the folder `aidrian state` prints.
   It writes one only when the Human allowed it: the Human asks, a run's `--handoff` flag asks, or `mode` is `"auto"`.
   The brief says under its title that it is an agent's advice, not a spec, and `aidrian handoff check` fails one that does not.

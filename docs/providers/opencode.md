@@ -263,10 +263,13 @@ folder and verifies it. It never replaces an existing copy. After interruption o
 request, inspect the existing file before retrying. Remove an incomplete copy only after
 checking its path. These manual copies remain until removed; delete them after use.
 
-Open a fresh session manually in the confirmed trusted local directory. Run
+Before sharing the brief with a model, run
 `aidrian handoff verify "<absolute-copy-path>" <sha256>` locally with the digest from the
-confirmation. Stop on failure. Review the printed brief and supply only the verified text
-to the new session. The command leaves the active session unchanged and sends no prompt.
+confirmation. Stop on failure. Review the printed brief. In a fresh trusted local session
+in the same checkout with the updated `session-continue` skill, ask
+`Run session-continue --checked <sha256>` with that digest. The skill verifies the copy again
+and uses the printed bytes. A missing copy or changed digest stops the resume. The cockpit
+leaves the active session unchanged and sends no prompt.
 
 [CLI plugins](https://opencode.ai/docs/build/plugins/cli) also run against remote servers.
 The documented client and server information cannot authenticate a local connection from

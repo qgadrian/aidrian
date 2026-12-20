@@ -1407,6 +1407,23 @@ test('only the initial claim expires after 10 minutes; kept and unreadable claim
   assert.deepEqual(claimStart(setting.store, SESSION), { busy: 'kept' });
 });
 
+test('after a successful launch neither direct clear nor a stalled chain fallback can bypass the owner', t => {
+  const setting = setup(t, { text: brief(2) });
+  passCheck(setting);
+  assert.equal(gate(setting, { run: fakeRun({ own: setting.dir }).run }).out[0], 'continue: background');
+  assert.equal(existsSync(claimFile(setting)), false);
+  rerun(setting, brief(2).replace('Ship it.', 'Ship it now.'));
+  assert.ok(hopFloor(setting, 2, { tree: treeAt(setting), done: 0, stalls: STALL_HOPS - 1 }));
+  const { run, calls } = fakeRun({ own: setting.dir });
+  for (const override of ['clear', undefined]) {
+    const result = gate(setting, { run, override });
+    assert.equal(result.out[0], 'continue: none');
+    assert.match(result.out[1], /abcd1234 .*owns the work/u);
+    assert.equal(readArmed(setting.store, SESSION), null);
+  }
+  assert.deepEqual(bgCalls(calls), []);
+});
+
 test('a start the host made nothing of, after the host listed the earlier session as done, goes on by the clear route', (t) => {
   const setting = setup(t);
   passCheck(setting);
@@ -1424,6 +1441,16 @@ test('a start the host made nothing of, after the host listed the earlier sessio
   assert.ok(calls.some((args) => args[0] === '--bg'), 'the hold passed and the start ran');
   assert.equal(readArmed(setting.store, SESSION)?.route, 'clear');
   assert.equal(existsSync(claimFile(setting)), false, 'nothing runs, so no claim is kept');
+  const replaced = gate(setting, { run: (command, args) => {
+    if (args[0] === '--bg') {
+      const earlier = readStarted(setting.store, SESSION);
+      assert.ok(noteStarted(setting.store, SESSION, { ...earlier, id: 'bbbb1234', session: null }));
+    }
+    return run(command, args);
+  } });
+  assert.equal(replaced.out[0], 'continue: none');
+  assert.match(replaced.out[1], /bbbb1234 .*owns the work/u);
+  assert.equal(readArmed(setting.store, SESSION), null);
 });
 
 // Entries shaped like a Claude Code 2.1.326 transcript that holds no `permission-mode` entry: each `user` entry carries

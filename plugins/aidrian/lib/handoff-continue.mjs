@@ -36,6 +36,7 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { isDeepStrictEqual } from 'node:util';
 
 import { baseBranchTip, commandConfig, committedConfig, handoffModelErrors, loadConfig, machineSwitch, stateDirProblem } from './config.mjs';
 import { CONTINUE_ROUTES } from './config-schema.mjs';
@@ -334,13 +335,14 @@ function decide({ found, store, session, routed, host, chainOf, env, now, run, w
 
 // Arms `route` for `session` and returns its lines: `continue: <route>`, the `fallback:` line when the handoff asked for
 // another route, and the `say:` line.
-function armed({ host, found, slug, chain, hash, store, session, now, route, fallback }) {
+function armed({ host, found, slug, chain, hash, store, session, now, route, fallback, confirmedEnded }) {
   if (route === 'clear') {
     // Check the claim first: a launch publishes its start record before dropping the claim.
     const busy = claimBusy(store, session);
     if (busy) return refusedLines({ handoff: host.capabilities.handoffContinue, held: { busy }, slug });
-    const { unread } = priorStart(store, session);
+    const { earlier, unread } = priorStart(store, session);
     if (unread) return unreadStart(unread, slug);
+    if (earlier && !isDeepStrictEqual(earlier, confirmedEnded)) return none(owner(host.capabilities.handoffContinue, earlier, slug));
   }
   if (!arm(store, { route, session, brief: found.path, slug, chain, sha256: hash }, { now })) {
     return { exitCode: 2, out: [], err: [`could not arm the continuation of ${found.path}`] };
@@ -411,10 +413,11 @@ function startInBackground(ready) {
   if (driver && !(driver.run && driver.root && driver.state)) {
     return none(`this session holds a project run's driver mark that cannot be read whole, so its continuation could not be held as the run's driver; it starts no background session, and a person resumes the brief ${slug}`);
   }
+  let confirmedEnded;
   const fallBack = (why) => {
     const routed = byClear(host, why);
     if (routed.route !== 'clear') return none(routed.fallback);
-    return chain < store.maxChain ? armed({ ...ready, ...routed }) : none(`${why}; a person resumes the brief`);
+    return chain < store.maxChain ? armed({ ...ready, ...routed, confirmedEnded }) : none(`${why}; a person resumes the brief`);
   };
   const progress = progressOf({ store, session, now, cwd, text: found.bytes.toString('utf8') });
   if (progress.stalls >= STALL_HOPS) return fallBack(`stuck: no new commits or finished steps over the last ${STALL_HOPS} handoffs`);
@@ -439,7 +442,13 @@ function startInBackground(ready) {
     stop: (id) => handoff.stopBackground?.({ id, env, run }),
     // A driver's last start may be one of its run's issues, which the run's caps count while it runs: the start gate's
     // read of the same record (run-driver.mjs drivenRunStart). Every other record waits for the host's listing.
-    ended: (earlier) => (driver && drivenRunStart(session, earlier, { env, home })) || handoff.sessionEnded?.({ id: earlier.id, session: earlier.session, env, run }),
+    ended: (earlier) => {
+      if (driver && drivenRunStart(session, earlier, { env, home })) return true;
+      const answer = handoff.sessionEnded?.({ id: earlier.id, session: earlier.session, env, run });
+      // Only this record was confirmed done. Another launch can publish before clear is armed.
+      if (answer === true) confirmedEnded = earlier;
+      return answer;
+    },
     store,
     root,
     floor: { slug, chain: chain + 1, brief: found.path, route: 'background', progress, parent: session },

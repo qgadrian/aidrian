@@ -262,8 +262,9 @@ whatever the config says, and `background` only when the config says `"backgroun
    ([Ending the last hop](#ending-the-last-hop)): a note of that stop from the last 60 seconds refuses the start, which
    prints `continue: none` and names the brief to resume by hand. The claim stays from before the host starts anything
    until the start record is there, so that stop's last check sees a start under way and stops nothing.
-   When the host listed the earlier session as done and the new start then made nothing, the handoff goes on by the
-   clear route, as with no earlier start.
+   Direct clear and fallbacks before the hold also refuse a live start record, even after the claim is gone.
+   When the hold confirmed the earlier session as done and the new start then made nothing, clear can proceed.
+   The gate rereads the record before arming clear: confirmation never covers a replacement record.
    A project run's driver is the one exception: when its last start record names a session of its own run's issues,
    which the run's ledger records it started, that session holds back the driver's handoff no more than it holds back
    the driver's next start, since the run's caps count it until the host lists it ended. This holds only for the
@@ -303,7 +304,8 @@ cannot recover one already removed. Check earlier unresolved starts by hand befo
 The claim protects one launching session in one store, not other sessions or projects. A project run separately
 checks uncertain issue attempts through `aidrian project wait`. That reconciliation depends on the host's listing
 and the run ledger. Check the recorded outcome rather than assuming the claim was released. It cannot settle an
-ordinary handoff, and removing a claim does not settle a run.
+ordinary handoff, and removing a claim does not settle a run. Never manually remove a project claim while
+the run ledger has unresolved attempts or their status cannot be verified.
 
 ### The chain
 

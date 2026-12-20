@@ -15,6 +15,7 @@ import { isolateProject } from './opencode-mcp-proof.mjs';
 import { checkGuards } from './opencode-evidence.mjs';
 import { guard as stopGuard, reply as stopReply } from './opencode-stop-proof.mjs';
 import { sampleReminder } from '../plugins/aidrian/lib/session-length.mjs';
+import { readCatalog } from '../plugins/aidrian/opencode/agents.mjs';
 
 const policy = '(version 1)(allow default)(deny network-outbound)';
 const sandbox = '/usr/bin/sandbox-exec';
@@ -91,7 +92,18 @@ export function verifyInstall(dir, paths, trace, results) {
   assert.deepEqual(trace.map(({ step, script, status }) => [step, script, status]), [
     ['setup', undefined, 4], ...hooks.map(script => ['run', script, 0]),
   ], new ProbeFailure('unexpected hook trace'));
-  verifyPackage(dir, paths, hooks);
+  const source = path.join(dir, 'source/plugins/aidrian/opencode/');
+  const ids = Object.keys(readCatalog(pathToFileURL(source)));
+  assert.ok(ids.length, new ProbeFailure('empty Git agent catalog'));
+  verifyPackage(dir, paths, hooks, ['opencode/agents.generated.json', 'opencode/agents.mjs',
+    ...ids.map(id => `opencode/agents/${id}.md`)]);
+}
+
+export function verifyDefaultAgents(tools) {
+  const tool = tools.find(t => t.function?.name === 'subagent');
+  const description = tool?.function.description ?? '';
+  assert.match(description, /\bgeneral\b/u, new ProbeFailure('missing default subagent list'));
+  assert.doesNotMatch(description, /\baidrian-/u, new ProbeFailure('unexpected installed agent registration'));
 }
 
 function verifyPackage(dir, paths, scripts, extra = []) {
@@ -322,6 +334,7 @@ async function run(candidate) {
       const { messages, tools } = body;
       if (!tools?.some(t => t.function?.name === 'shell')) return stream(res, { role: 'assistant', content: 'done' });
       const replies = messages.filter(m => m.role === 'tool').map(m => m.content);
+      if (!candidate) verifyDefaultAgents(tools);
       if (handoff) {
         const reminded = handoffReminder(messages);
         if (!replies.length) observations.push(reminded);
@@ -402,10 +415,11 @@ async function run(candidate) {
     }
     verifyDelivery(installed(), results ?? []);
     const before = readFileSync(file('before'), 'utf8');
+    verifyInstall(dir, lines('paths'), lines('trace'), results.slice(4));
+    console.log('Git agent metadata, helper and full prompts match. No aidrian subagent was advertised.');
     const verdict = readFileSync(file('verdict'), 'utf8');
     assert.equal(before, 'present', new ProbeFailure('shell PATH missing before bridge setup'));
     assert.equal(verdict, 'verified\n', new ProbeFailure('unexpected shell post-hook payload'));
-    verifyInstall(dir, lines('paths'), lines('trace'), results.slice(4));
     console.log('Both handoff skills, both packaged brief references and the manual route fallback verified.');
     console.log('Shell PATH and installed aidrian lookup verified. PostToolUse command, result and completed status verified.');
     console.log('Git install verified: session start, Bash post and Stop exited 0. No tool guard ran.');

@@ -76,6 +76,10 @@ async function probe(ctx, record, directory, instruction, fixture) {
   const source = await open('SourceRoot');
   let destination;
   await snapshot();
+  if (fixture?.manual) {
+    ctx.keymap.dispatch('aidrian.manual-handoff');
+    return;
+  }
   for (const title of ['CancelTrial', 'StayTrial', 'SwitchTrial']) {
     const choice = await ctx.ui.dialog.select({ title, options: [
       { title: 'Stay', value: 'stay' }, { title: 'FreshRoot', value: 'fresh' },
@@ -106,12 +110,17 @@ async function probe(ctx, record, directory, instruction, fixture) {
   ctx.ui.toast.show({ message: 'TrialComplete', variant: 'success' });
 }
 
-export const terminal = String.raw`
+const trials = String.raw`[(b"SourceRoot", b""), (b"CancelTrial", b"\x1b"), (b"StayTrial", b"\r"),
+                         (b"SwitchTrial", b"\x1b[B\r"), (b"DestinationRoot", b""), (b"TrialComplete", b"")]`;
+function driver(steps) {
+  return String.raw`
 import os, pty, re, signal, sys, termios, time
 seconds = int(sys.argv[1])
+manual = os.environ.get("TRIAL_MANUAL") == "1"
 open("launching", "x").close()
 pid, fd = pty.fork()
 if not pid:
+    if manual: os.chdir("writer")
     termios.tcsetwinsize(0, (42, 140))
     os.execvp(sys.argv[2], sys.argv[2:])
 def timeout(*args):
@@ -119,8 +128,10 @@ def timeout(*args):
 signal.signal(signal.SIGALRM, timeout)
 try:
     screen = b""
-    for marker, keys in [(b"SourceRoot", b""), (b"CancelTrial", b"\x1b"), (b"StayTrial", b"\r"),
-                         (b"SwitchTrial", b"\x1b[B\r"), (b"DestinationRoot", b""), (b"TrialComplete", b"")]:
+    steps = ${steps}
+    if manual:
+        steps = [(b"SourceRoot", b""), (b"Save Local Copy", b"\r"), (b"Local copy verified", b"")]
+    for marker, keys in steps:
         signal.alarm(seconds)
         while marker not in re.sub(rb"\x1b\[[0-9;?]*[a-zA-Z]", b"", screen):
             chunk = os.read(fd, 65536)
@@ -149,6 +160,9 @@ finally:
             raise TimeoutError("PTY group still present")
         time.sleep(0.02)
 `;
+}
+
+export const terminal = driver(trials);
 
 export function verifyTransition(rows) {
   const source = rows[1]?.id;
@@ -194,6 +208,8 @@ export async function withHome(base, trial) {
 }
 
 async function launch(dir, port, requests, mode) {
+    const manual = mode === 'manual';
+    const directory = manual ? join(dir, 'writer') : dir;
     let fixture = null;
     let expected = instruction;
     if (mode !== 'synthetic') {
@@ -205,12 +221,18 @@ async function launch(dir, port, requests, mode) {
         expected = null;
       }
     }
-    writeFileSync(join(dir, 'opencode.json'), JSON.stringify({ model: 'localprobe/probe',
+    writeFileSync(join(directory, 'opencode.json'), JSON.stringify({ model: 'localprobe/probe',
       provider: { localprobe: { npm: '@ai-sdk/openai-compatible',
         options: { baseURL: `http://127.0.0.1:${port}/v1`, apiKey: 'dummy' },
         models: { probe: { name: 'probe', tool_call: true } } } } }));
     const plugin = join(dir, 'config/opencode/plugins/trial');
     mkdirSync(plugin, { recursive: true });
+    if (manual) {
+      const mod = fileURLToPath(new URL('../plugins/aidrian-opencode-mod', import.meta.url));
+      writeFileSync(join(dir, 'config/opencode/cli.json'), JSON.stringify({ plugins: [{ package: mod,
+        options: { manualHandoff: { directory, state: join(dir, 'probe-state') }, providerUsage: { enabled: false } } }] }));
+      fixture.manual = true;
+    }
     const events = join(dir, 'events');
     writeFileSync(join(plugin, 'tui.ts'), `
       import { appendFileSync } from 'node:fs';
@@ -219,19 +241,28 @@ async function launch(dir, port, requests, mode) {
       ${verifiedText.toString()}
       ${probe.toString()}
       export default { id: 'trial', setup(ctx) {
-        setTimeout(() => probe(ctx, record, ${JSON.stringify(dir)}, ${JSON.stringify(instruction)}, ${JSON.stringify(fixture)})
+        setTimeout(() => probe(ctx, record, ${JSON.stringify(directory)}, ${JSON.stringify(instruction)}, ${JSON.stringify(fixture)})
           .catch(error => { record(String(error)); ctx.ui.toast.show({ message: 'TrialComplete' }); }), 1000);
       } };
     `);
+    await runTerminal(dir, terminal, manual);
+    if (manual) {
+      const copy = join(dir, 'probe-state', `continued-${fixture.sha}.md`);
+      assert.equal(verifiedText({ ...fixture, copy }, instruction), expected);
+      assert.deepEqual(requests, []);
+    } else verifyDelivery(readFileSync(events, 'utf8').trim().split('\n').map(JSON.parse), requests, dir, expected);
+}
+
+export async function runTerminal(dir, program = driver('[(b"TrialComplete", b"")]'), manual = false) {
     const env = { PATH: process.env.PATH, HOME: dir, TMPDIR: dir, TERM: 'xterm-256color',
       XDG_CONFIG_HOME: join(dir, 'config'), XDG_STATE_HOME: join(dir, 'state'),
       XDG_DATA_HOME: join(dir, 'data'), XDG_CACHE_HOME: join(dir, 'cache'),
       OPENCODE_DISABLE_MODELS_FETCH: '1', OPENCODE_DISABLE_AUTOUPDATE: '1' };
+    if (manual) env.TRIAL_MANUAL = '1';
     const policy = `(version 1)(allow default)(deny network-outbound)
       (allow network-outbound (remote tcp "localhost:*"))`;
-    await promisify(execFile)('/usr/bin/sandbox-exec', ['-p', policy, 'python3', '-c', terminal,
+    await promisify(execFile)('/usr/bin/sandbox-exec', ['-p', policy, 'python3', '-c', program,
       '12', 'opencode', '--standalone'], { cwd: dir, env });
-    verifyDelivery(readFileSync(events, 'utf8').trim().split('\n').map(JSON.parse), requests, dir, expected);
 }
 
 async function run(mode) {
@@ -268,6 +299,7 @@ async function run(mode) {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
   if (!args.length) await run('synthetic');
+  else if (args.length === 1 && args[0] === '--manual') await run('manual');
   else {
     assert.deepEqual(args, ['--checked']);
     await run('checked');

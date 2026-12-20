@@ -233,6 +233,50 @@ on `PATH`. Use the same harness revision as the installed bridge for consistent 
 For keys such as `ENG-42` and `OPS-7`, add `"ticketPrefixes": "ENG|OPS"` alongside `binary` in `options`.
 Numbered issues such as `#42` need no prefix setting.
 
+### Prepare a checked brief for manual handoff
+
+For one trusted local checkout, add `manualHandoff` alongside `binary` in the cockpit's
+`options` in the local `cli.json`. Set `directory` to the physical launch directory (`pwd -P`)
+and `state` to that project's absolute `aidrian state` path outside the checkout. Check both
+paths locally. Remove this option to hide the command.
+
+```json
+{
+  "manualHandoff": {
+    "directory": "/absolute/path/to/trusted-checkout",
+    "state": "/absolute/path/to/private-project-state"
+  }
+}
+```
+
+In the root session, open the command palette and choose **Aidrian: Prepare checked brief
+for manual handoff**. **Active session** identifies the root where the command runs.
+The newest project brief is selected by modification time across all sessions and may
+come from another session. Review its path, SHA-256, copy path and intended local directory.
+**Save Local Copy** rechecks the active root, paths, latest brief and its
+`aidrian handoff check` stamp. The dialog expires after one minute. A missing or expired
+stamp, changed bytes or a newer unchecked brief stops preparation. Review the brief and
+run `aidrian handoff check` again if needed.
+
+The command saves an owner-only `continued-<sha256>.md` directly under the configured state
+folder and verifies it. It never replaces an existing copy. After interruption or a duplicate
+request, inspect the existing file before retrying. Remove an incomplete copy only after
+checking its path. These manual copies remain until removed; delete them after use.
+
+Open a fresh session manually in the confirmed trusted local directory. Run
+`aidrian handoff verify "<absolute-copy-path>" <sha256>` locally with the digest from the
+confirmation. Stop on failure. Review the printed brief and supply only the verified text
+to the new session. The command leaves the active session unchanged and sends no prompt.
+
+[CLI plugins](https://opencode.ai/docs/build/plugins/cli) also run against remote servers.
+The documented client and server information cannot authenticate a local connection from
+matching paths, hostnames or URLs. The cockpit therefore keeps the copy local and leaves
+session creation and delivery to the operator. On macOS, `node scripts/opencode-attended-proof.mjs --manual`
+loads the cockpit in a disposable standalone terminal, exercises the confirmation with
+scripted keys, verifies the saved copy and checks for zero loopback model requests.
+
+### Context meter and provider usage
+
 For a coloured Context meter, set `"contextMeter": true` alongside `binary` and add
 `"-opencode.sidebar.context"` as a separate entry in the `plugins` array to hide the built-in copy.
 Remove both settings to restore the native section. This replacement uses the current session's
@@ -630,8 +674,9 @@ including message checks even with the default token ceiling of zero. A send-bac
 and can spend another model turn. Unscripted decisions and automatic continuation remain unverified.
 The pair also gives no evidence for checks that require a full conversation transcript.
 
-Tests can supply a V2 client for the session-length reminder. `@opencode/plugin` 2.6.4 omits
-`session.message.list` from the server plugin context. On a root idle with no send-back active, the bridge
+Tests can supply a V2 terminal client for the session-length reminder. The OpenCode 2.6.6
+server probe found no `message.list`, `client.message.list` or `session.message.list` on the
+server plugin context. With a supplied client, on a root idle with no send-back active, the bridge
 reads up to 20 pages of 100 messages (8 MiB of decoded pages, one second total). Only request ids, model names, token counts and
 compaction boundaries reach the shared reminder as `usage_lines`. An incomplete read supplies nothing. No history is saved or
 passed to conversation checks. Production supplies no history client.
@@ -1239,7 +1284,7 @@ The loopback model returns a structured summary for requested compaction. The se
 session and receives the summary marker. The reader sees one completed boundary between two primary calls.
 `sessionUsage` retains the first context (42 tokens) and the last (17); `aggregateUsage` counts 41 uncached input,
 18 cache read and 8 output tokens. The summary request (91 input, 11 output) contributes a boundary only. This short live
-history fits on one data page; a boundary spanning separate data pages still has synthetic coverage only.
+history fits on one data page. The terminal proof below splits the same usage across pages.
 
 At `experimental.idle`, the last `session.context` message on each completed primary turn matched the
 history reader's assistant ID and context size (30 + 12 cached, then 11 + 6 cached). The intervening idle
@@ -1265,6 +1310,17 @@ The plugin reads `session.context` twice at each idle. Both pairs agree, yet aft
 contains only the second primary request (17 of 59 input tokens). Matching reads cannot establish that the
 history is complete. The probe supplies a synthetic end cursor to measure the loss; it does not read the
 paginated history endpoint.
+
+On macOS, `node scripts/opencode-tui-history-proof.mjs` runs that synthetic conversation in an isolated
+OpenCode 2.6.6 standalone terminal. Its supplied client exposes `ctx.client.message.list(query, { signal })`;
+`ctx.client.session.message` exposes only `get`. For the root created by the probe, ascending order and
+then `cursor.next` returned six one-message pages and an empty final page. The projected usage retained
+both contexts (42 and 17 tokens) and the completed boundary ID seen at idle. A pre-aborted request rejected.
+
+`readClientUsage` normally requests 100 messages at a time, with one second total, 20 pages and 8 MiB
+of decoded JSON checked after delivery. Only usage and boundary metadata survive projection. The proof
+does not establish snapshot consistency during writes, transcript trust, or client availability in server
+hooks. No production hook uses the terminal client.
 
 ## Limits
 

@@ -2,7 +2,7 @@ import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { readTranscript } from '../plugins/aidrian/lib/hosts/opencode-transcript.mjs';
+import { readClientUsage, readTranscript } from '../plugins/aidrian/lib/hosts/opencode-transcript.mjs';
 import { sessionUsage } from '../plugins/aidrian/lib/session-length.mjs';
 import { aggregateUsage, estimateCostUsd } from '../plugins/aidrian/lib/transcript.mjs';
 
@@ -20,6 +20,36 @@ const functional = (title, run) => test(title, async (t) => {
   await run();
 });
 const read = (readPage) => readTranscript({ sessionID, readPage });
+
+functional('the terminal client reads one session with a shared signal through the empty page', async () => {
+  const calls = [];
+  const client = { message: { list(query, { signal }) {
+    calls.push({ query, signal });
+    return query.cursor ? page([]) : page([assistant], 'opaque+/=');
+  } } };
+  const text = await readClientUsage(client, sessionID);
+  assert.equal(sessionUsage(text).first, 32);
+  assert.doesNotMatch(text, /private/u);
+  assert.deepEqual(calls.map(c => c.query), [
+    { sessionID, limit: 100, order: 'asc' }, { sessionID, limit: 100, cursor: 'opaque+/=' },
+  ]);
+  assert.equal(calls[0].signal, calls[1].signal);
+  assert.ok(calls[0].signal.aborted);
+});
+
+functional('invalid session, missing terminal client or failed continuation gives no usage', async () => {
+  let calls = 0;
+  const client = { message: { async list(query) {
+    calls++;
+    if (query.cursor) throw Error('private');
+    return page([assistant], 'next');
+  } } };
+  assert.equal(await readClientUsage(client, 'ses_../other'), null);
+  assert.equal(calls, 0);
+  assert.equal(await readClientUsage({}, sessionID), null);
+  assert.equal(await readClientUsage(client, sessionID), null);
+  assert.equal(calls, 2);
+});
 
 functional('the shared handoff fold sees the whole session in order, without message bodies', async () => {
   const requests = [];

@@ -20,7 +20,7 @@ async function probe(ctx, record) {
   record(ctx.app.version);
   if (ctx.app.version !== '2.6.6') throw new Error('Expected OpenCode 2.6.6');
   await open('SourceRoot');
-  for (const title of ['CancelTrial', 'SwitchTrial']) {
+  for (const title of ['CancelTrial', 'StayTrial', 'SwitchTrial']) {
     const choice = await ctx.ui.dialog.select({ title, options: [
       { title: 'Stay', value: 'stay' }, { title: 'FreshRoot', value: 'fresh' },
     ] });
@@ -41,7 +41,7 @@ def timeout(*args):
 signal.signal(signal.SIGALRM, timeout)
 try:
     screen = b""
-    for marker, keys in [(b"SourceRoot", b""), (b"CancelTrial", b"\x1b"),
+    for marker, keys in [(b"SourceRoot", b""), (b"CancelTrial", b"\x1b"), (b"StayTrial", b"\r"),
                          (b"SwitchTrial", b"\x1b[B\r"), (b"DestinationRoot", b""), (b"TrialComplete", b"")]:
         signal.alarm(12)
         while marker not in re.sub(rb"\x1b\[[0-9;?]*[a-zA-Z]", b"", screen):
@@ -60,12 +60,12 @@ finally:
 
 export function verifyTransition(rows) {
   const source = rows[1]?.id;
-  const destination = rows[5]?.id;
+  const destination = rows[6]?.id;
   for (const id of [source, destination]) assert.match(id, /^ses_[a-zA-Z0-9]+$/u);
   assert.notEqual(source, destination);
   assert.deepEqual(rows, ['2.6.6',
     { id: source, parent: null, title: 'SourceRoot' }, { type: 'session', sessionID: source },
-    'dismissed', 'fresh',
+    'dismissed', 'stay', 'fresh',
     { id: destination, parent: null, title: 'DestinationRoot' }, { type: 'session', sessionID: destination },
   ]);
 }

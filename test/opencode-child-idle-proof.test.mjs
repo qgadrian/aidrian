@@ -19,7 +19,7 @@ const initial = result('CHILD_INITIAL');
 const events = [root, sent, child];
 const requests = [first, second, revised];
 
-const stop = { event: 'stop', session_id: root.sessionID, agent_id: child.sessionID,
+const stop = { event: 'stop', session_id: root.sessionID, agent_id: child.sessionID, agent_type: 'general',
   delivered: 'chat', paths: [], sent_back: false, sent_back_for: [], output_sha256: reportHash('CHILD_REVISED') };
 const blocked = { ...stop, delivered: 'missing', paths: ['docs/idle-proof-missing.md'],
   sent_back: true, sent_back_for: ['missing_file'], output_sha256: null };
@@ -39,6 +39,8 @@ test('bridge ties the real send-back and clean control to the dispatched child',
   const trace = [rootStop, block, send, clean];
   const rows = [dispatch, blocked, stop];
   verifyBridge(true, idle, turns, rows, trace);
+  assert.throws(() => verifyBridge(true, idle, turns, [dispatch, { ...blocked, agent_type: 'explorer' }, stop], trace));
+  assert.throws(() => verifyBridge(true, idle, turns, [dispatch, blocked, { ...stop, agent_type: undefined }], trace));
   const control = [dispatch, { ...stop, output_sha256: reportHash('CHILD_INITIAL') }];
   verifyBridge(false, idle.slice(0, 2), [first, initial], control, [rootStop, clean]);
   assert.throws(() => verifyBridge(false, idle.slice(0, 2), [first, initial], control, trace));

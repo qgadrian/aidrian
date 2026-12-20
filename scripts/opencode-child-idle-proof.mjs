@@ -56,6 +56,7 @@ export function verifyIdle(enabled, events, requests, rows, bridge = false) {
     assert.deepEqual(turns[1].users, [...turns[0].users, reason]);
   }
   if (rows) {
+    if (bridge) for (const row of rows) assert.equal(row.agent_type, 'general');
     assert.deepEqual(rows.map(row => row.paths), enabled ? [[missing], []] : [[]]);
     assert.deepEqual(rows.map(row => [row.event, row.session_id, row.agent_id, row.delivered,
       row.sent_back, row.sent_back_for, row.output_sha256]), [

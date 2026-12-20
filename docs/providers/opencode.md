@@ -87,7 +87,9 @@ returned the tracked-file refusal to the loopback model and left `tracked.txt` u
 paths and bytes, shell hook inputs, the exit 2 and refusal trace, then exit 0 and the control's post-hook result.
 An edit of the tracked file triggered both guards. The model received the agent denial then the file refusal regardless of completion
 order. A direct write to the tracked file triggered only the file guard's refusal. A write to ignored `allowed.md`
-succeeded and ran the Markdown post-hook. The shipped guard registry still admits only root Stop.
+succeeded and ran the Markdown post-hook. The same session then read the original tracked file, found it
+by `glob` and `grep`, and loaded the full installed `session-handoff` skill. Each of those four calls
+ran the agent gate successfully. The shipped guard registry still admits only root Stop.
 
 ## Update
 
@@ -1053,7 +1055,8 @@ run before plugins loaded. After startup, its shell event still lacked a session
   unguarded after execution. In tests the before-call hook refuses any unidentified tool with trace status `unknown`
   before route selection, including tools with missing MCP metadata. Production still has no before-call hook.
   On OpenCode 2.6.4 `node scripts/opencode-proof.mjs --unknown` verified the refusal of `execute` with
-    `return 42` after the Bash refusal and control. Benign built-ins still need verification.
+    `return 42` after the Bash refusal and control. The [installation probe](#install) verifies that
+    `read`, `glob`, `grep` and `skill` still work with the before-call hook enabled.
 - `node scripts/opencode-mcp-proof.mjs` compared two calls to an inert local MCP server on OpenCode 2.6.4.
   Both reported `codemode: true`. The call inside Code Mode supplied `info` before execution. The top-level
   call that OpenCode repaired supplied `info` only after execution. The flag alone cannot establish identity.

@@ -203,7 +203,7 @@ test('candidate requires both effects, model delivery and ordered installed hook
   const gate = 'hook-agent-gates.mjs';
   const write = 'hook-write.mjs';
   const scripts = ['hook-session-start.mjs', gate, bash, gate, bash, 'hook-bash-post.mjs',
-    gate, write, gate, write, gate, write, 'hook-markdown-wrap.mjs', 'hook-stop.mjs'];
+    gate, write, gate, write, gate, write, 'hook-markdown-wrap.mjs', gate, gate, gate, gate, 'hook-stop.mjs'];
   const { dir, installed, paths } = packagePair(t, scripts, ['opencode/routes.mjs', 'lib/rules/main-checkout.mjs', 'lib/agent-gates.mjs']);
   mkdirSync(path.join(dir, 'project'));
   const tracked = path.join(dir, 'project/tracked.txt');
@@ -216,13 +216,16 @@ test('candidate requires both effects, model delivery and ordered installed hook
   const agent = 'agents.main.deny has "Edit"';
   const trackedReason = JSON.parse(blocked).error.message;
   const replies = [blocked, 'control-ok', refusal(`${agent}\n${trackedReason}`),
-    blocked, 'Created file successfully: allowed.md'];
+    blocked, 'Created file successfully: allowed.md', 'Read file tracked.txt, lines 1-1\n1: original',
+    tracked, `Found 1 matches\n${tracked}:\n  Line 1: original`, skills[0]];
   const trace = [{ step: 'setup', status: 5 }, ...scripts.map((script, i) => ({ step: 'run', script, status: [2, 6, 7, 9].includes(i) ? 2 : 0 }))];
   for (const index of [11, 9, 4]) trace.splice(index, 0, { step: 'refuse', status: 'hook' });
   const check = (results = replies, steps = trace, entries = paths) => verifyCandidate(dir, entries, steps, results);
   check();
   check(replies, trace.toSpliced(2, 2, trace[3], trace[2]), paths.toSpliced(6, 2, paths[7], paths[6]));
   for (const i of replies.keys()) assert.throws(() => check(replies.with(i, '{}')));
+  assert.throws(() => check(replies, trace.toSpliced(-2, 1)));
+  assert.throws(() => check(replies.with(6, `${tracked}.other`)), /glob result/u);
   for (const partial of [agent, trackedReason, `${trackedReason}\n${agent}`]) {
     assert.throws(() => check(replies.with(2, refusal(partial))), /combined refusal/u);
   }

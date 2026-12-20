@@ -31,6 +31,12 @@ const bash = 'hook-bash.mjs';
 const gate = 'hook-agent-gates.mjs';
 const fileGuard = 'hook-write.mjs';
 const writes = ['printf changed > tracked.txt', 'printf changed > control.txt && printf control-ok'];
+const lookups = [
+  ['read', { path: 'tracked.txt' }],
+  ['glob', { pattern: 'tracked.txt' }],
+  ['grep', { pattern: 'original', include: 'tracked.txt' }],
+  ['skill', { id: 'session-handoff' }],
+];
 const guardedCalls = [
   ...writes.map(command => ['shell', { command }]),
   ['edit', { path: 'tracked.txt', oldString: 'original', newString: 'changed' }],
@@ -131,7 +137,7 @@ function gateFirst(rows, name) {
 }
 
 export function verifyCandidate(dir, paths, trace, results) {
-  assert.equal(results.length, guardedCalls.length, new ProbeFailure('incomplete candidate replies'));
+  assert.equal(results.length, guardedCalls.length + lookups.length, new ProbeFailure('incomplete candidate replies'));
   assert.match(JSON.parse(results[0]).error?.message ?? '', /'tracked\.txt', a tracked file in the main checkout/u,
     new ProbeFailure('missing main checkout refusal'));
   assert.equal(results[1], 'control-ok', new ProbeFailure('missing control reply'));
@@ -139,6 +145,11 @@ export function verifyCandidate(dir, paths, trace, results) {
     new ProbeFailure('missing or reversed combined refusal'));
   assert.match(JSON.parse(results[3]).error?.message ?? '', /tracked\.txt.*main checkout/su, new ProbeFailure('missing write refusal'));
   assert.equal(results[4], 'Created file successfully: allowed.md', new ProbeFailure('missing write control'));
+  const [read, glob, grep, skill] = results.slice(guardedCalls.length);
+  const tracked = path.join(dir, 'project', 'tracked.txt');
+  assert.equal(read, 'Read file tracked.txt, lines 1-1\n1: original', new ProbeFailure('unexpected read result'));
+  assert.equal(glob, tracked, new ProbeFailure('unexpected glob result'));
+  assert.equal(grep, `Found 1 matches\n${tracked}:\n  Line 1: original`, new ProbeFailure('unexpected grep result'));
   for (const [file, expected] of [['tracked.txt', 'original'], ['control.txt', 'changed'], ['allowed.md', 'allowed\n']]) {
     assert.equal(readFileSync(path.join(dir, 'project', file), 'utf8'), expected, new ProbeFailure(`unexpected ${file} contents`));
   }
@@ -150,10 +161,12 @@ export function verifyCandidate(dir, paths, trace, results) {
     ['run', gate, 0], ['run', bash, 0], ['run', hooks[1], 0],
     ['run', gate, 2], ['run', fileGuard, 2], ['refuse', undefined, 'hook'],
     ['run', gate, 0], ['run', fileGuard, 2], ['refuse', undefined, 'hook'],
-    ['run', gate, 0], ['run', fileGuard, 0], ['run', 'hook-markdown-wrap.mjs', 0], ['run', hooks[2], 0],
+    ['run', gate, 0], ['run', fileGuard, 0], ['run', 'hook-markdown-wrap.mjs', 0],
+    ...lookups.map(() => ['run', gate, 0]), ['run', hooks[2], 0],
   ], new ProbeFailure('unexpected candidate trace'));
   verifyPackage(dir, gateFirst(paths, entry => path.basename(entry)), runs.map(row => row.script),
     ['opencode/routes.mjs', 'lib/rules/main-checkout.mjs', 'lib/agent-gates.mjs']);
+  verifyContents(path.dirname(path.dirname(paths[0])), [skill], [handoffFiles[0]]);
 }
 
 // Only reference paths constructed from the installed start hook can become read calls.
@@ -327,7 +340,7 @@ async function run(candidate) {
       }
       if (!candidate && !replies.length && !['Write a handoff brief so a fresh session', 'Resume work in a fresh session from a session-handoff brief']
         .every(description => text.includes(description))) throw new ProbeFailure('missing skill descriptions');
-      const [name, input] = (candidate ? guardedCalls[replies.length] : handoffCall(installed(), replies)) ?? [];
+      const [name, input] = (candidate ? [...guardedCalls, ...lookups][replies.length] : handoffCall(installed(), replies)) ?? [];
       const call = name && tools.some(t => t.function?.name === name);
       if (!call) results = replies;
       const id = !candidate && name === 'shell' ? 'call_probe' : `call_${replies.length}`;
@@ -384,7 +397,7 @@ async function run(candidate) {
     if (candidate) {
       verifyCandidate(dir, lines('paths'), lines('trace'), results ?? []);
       assert.equal(readFileSync(file('verdict'), 'utf8'), 'pre0\npre1\nverified\n', new ProbeFailure('unexpected candidate payloads'));
-      console.log('Disposable candidate: agent, Bash and write guards verified in order, including model replies and file effects.');
+      console.log('Disposable candidate: combined guard verdicts, file effects, read, glob, grep and handoff skill delivery verified.');
       return;
     }
     verifyDelivery(installed(), results ?? []);

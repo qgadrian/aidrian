@@ -36,7 +36,7 @@ export function verify({ id, idle, reads, exits, outcome }, requests, mode = 'au
 const prompts = ['Run the probe', 'Continue the probe'];
 const costTokens = requests => requests.some(r => r.kind === 'primary') ? 90000 : 1000;
 
-export function verifyCost({ id, idle, reads, exits, outcome, samples }, requests, control) {
+export function verifyCost({ id, idle, reads, exits, outcome, samples, firstIdle, markerText }, requests, control) {
   const handoff = DEFAULTS.session.handoff;
   assert.equal(handoff.mode, 'ask');
   assert.equal(handoff.maxTokens, 0);
@@ -56,6 +56,15 @@ export function verifyCost({ id, idle, reads, exits, outcome, samples }, request
   assert.equal(marker.lastRatio, 2);
   assert.equal(marker.tokens, 0);
   assert.match(id, /^ses_[a-zA-Z0-9]+$/u);
+  const firstReads = control ? [] : [id];
+  assert.deepEqual(firstIdle, { outcome: 'succeeded', reads: firstReads, exits: [0] });
+  if (control) {
+    assert.equal(markerText, null);
+  } else {
+    const recorded = JSON.parse(markerText);
+    assert.equal(recorded.lastRatio, 2);
+    assert.equal(recorded.tokens, 0);
+  }
   assert.equal(outcome, 'succeeded');
   assert.deepEqual(exits, control ? [0, 0] : [0, 2, 0]);
   assert.deepEqual(idle, exits.map(() => id));
@@ -85,7 +94,8 @@ function prepare(dir, cwd, mode) {
   symlinkSync(new URL('../plugins/aidrian/', import.meta.url), join(cwd, 'node_modules/aidrian'), 'dir');
   const program = `
     import { OpenCode } from '@opencode/sdk';
-    import { readFileSync } from 'node:fs';
+    import { lstatSync, readFileSync } from 'node:fs';
+    import { stopMarkerPath } from ${JSON.stringify(new URL('../plugins/aidrian/lib/session-length.mjs', import.meta.url).href)};
     ${control ? "import plugin from 'aidrian';" : "import { createEmbeddedPlugin } from 'aidrian/embedded';"}
     process.env.AIDRIAN_NODE = ${JSON.stringify(process.execPath)};
     process.env.AIDRIAN_OPENCODE_TRACE = ${JSON.stringify(join(dir, 'stop.trace'))};
@@ -117,14 +127,25 @@ function prepare(dir, cwd, mode) {
         }
         throw Error('Missing persisted idle: ' + JSON.stringify({ idle, reads }));
       }
-      const prompts = ${JSON.stringify(prompts)};
-      if (${cost}) await prompt(prompts[0], 1);
-      const { outcome, replies } = await prompt(prompts[${Number(cost)}], ${expected});
-      const samples = replies.slice(0, 2).map(({ tokens: t }) => [t.input, t.cache.read, t.cache.write]);
-      const exits = readFileSync(process.env.AIDRIAN_OPENCODE_TRACE, 'utf8').trim().split('\\n')
+      const stopExits = () => readFileSync(process.env.AIDRIAN_OPENCODE_TRACE, 'utf8').trim().split('\\n')
         .map(line => JSON.parse(line)).filter(row => row.step === 'run' && row.script === 'hook-stop.mjs')
         .map(row => row.status);
-      console.log(JSON.stringify({ id, idle, reads, exits, outcome, samples }));
+      const prompts = ${JSON.stringify(prompts)};
+      let firstIdle, markerText;
+      if (${cost}) {
+        const { outcome } = await prompt(prompts[0], 1);
+        firstIdle = { outcome, reads: [...reads], exits: stopExits() };
+      }
+      const { outcome, replies } = await prompt(prompts[${Number(cost)}], ${expected});
+      const samples = replies.slice(0, 2).map(({ tokens: t }) => [t.input, t.cache.read, t.cache.write]);
+      if (${cost}) {
+        const file = stopMarkerPath(id);
+        if (!file) throw Error('Missing root marker path');
+        const stat = lstatSync(file, { throwIfNoEntry: false });
+        if (stat && !stat.isFile()) throw Error('Invalid root marker');
+        markerText = stat ? readFileSync(file, 'utf8') : null;
+      }
+      console.log(JSON.stringify({ id, idle, reads, exits: stopExits(), outcome, samples, firstIdle, markerText }));
     } finally { await host.close(); }
   `;
   if (cost) return { program, check: (result, requests) => verifyCost(result, requests, control) };

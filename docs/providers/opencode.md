@@ -1574,7 +1574,11 @@ With `aidrian/embedded`, two bridge history reads produced Stop exits 0, 2, 0. O
 third primary request carried the shared cost question, once. The default `aidrian` entry
 had no reader, two primary requests, exits 0, 0 and no reminder. Both ended at a successful
 stored idle. This SDK 2.6.6 comparison checks delivery, not model prices or a model's response
-to the question. The run used npm's `--before=2026-12-20T23:00:00Z` for dependency resolution
+to the question. Before sending the second prompt, the proof now requires a successful stored
+idle, one Stop exit of 0 and one bridge read (none for the default entry). Before closing the host,
+it checks the root's actual Stop marker for `lastRatio: 2` and `tokens: 0`. The default entry
+must leave no marker; a read error fails the proof.
+The run used npm's `--before=2026-12-20T23:00:00Z` for dependency resolution
 after a newly published dependency returned HTTP 404.
 
 On macOS, `node scripts/opencode-embedded-continuation-proof.mjs` uses the same disposable

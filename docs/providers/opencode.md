@@ -1189,6 +1189,11 @@ one consistent host version throughout each run.
   config, the file `OPENCODE_CONFIG` names, or a config in the project's root or a folder above it names this plugin
   ([the probe](adding-a-host.md#the-adapters-fields)). The probe reads at most 64 folders, the root among them, while
   OpenCode reads up to `/`, so a config deeper above than that loads in OpenCode with no warning from `aidrian check`.
+- On macOS, `node scripts/opencode-feedback-proof.mjs` loads the Git-installed review skill
+  on OpenCode 2.6.6. For the same simulated draft, the shared CLI reports `owed` with
+  `not_run` (exit 2) when feedback is required and `clear` with `off` (exit 0) otherwise.
+  The provider stops in both cases. This verifies status reporting and read-only forge access.
+  Whether a model independently leaves the draft open when feedback is owed remains unverified.
 - On macOS, `node --import ./scripts/test-state.mjs scripts/opencode-review-receipt-proof.mjs`
   loaded `pr-review-loop` from the Git-installed plugin on OpenCode 2.6.6. The shared CLI requested
   a reviewer, recorded a scripted clean result and returned `received` for the same commit.

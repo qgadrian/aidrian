@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { run } from './opencode-identity-proof.mjs';
+import { agentSnippet } from '../plugins/aidrian/opencode/agent-export.mjs';
+import { readCatalog } from '../plugins/aidrian/opencode/agents.mjs';
+import { probe as dialogue } from './opencode-agent-defaults-proof.mjs';
 
 function configure(dir, write) {
   function agent(folder, name, source) {
@@ -27,6 +30,7 @@ ${source} instructions.
       permissions: [{ action: 'subagent', resource: '*', effect: 'deny' }],
     };
   }
+  Object.assign(agents, agentSnippet(Object.keys(readCatalog())).agents);
   write('config/opencode/opencode.json', { agents });
   write('.opencode/opencode.json', { agents: {
     'proof-disabled': { disabled: true },
@@ -39,7 +43,7 @@ ${source} instructions.
       await ctx.session.hook('prompt', async () => {
         const { data } = await ctx.agent.list({});
         const agents = data.filter(a => a.id.startsWith('proof-'));
-        const row = { version: ctx.app.version, agents };
+        const row = { version: ctx.app.version, agents, catalog: data.filter(a => a.id.startsWith('aidrian-')) };
         appendFileSync(${JSON.stringify(path.join(dir, 'events'))}, JSON.stringify(row) + '\\n');
       });
     } };
@@ -68,6 +72,17 @@ export function verify(events, offers) {
   assert.deepEqual(offers, [Object.entries(expected).map(([id, description]) => `- ${id}: ${description}`)]);
 }
 
+export function verifyCatalog(actual) {
+  const expected = readCatalog();
+  assert.deepEqual(actual.map(a => a.id).sort(), Object.keys(expected).sort());
+  for (const { id, permissions, mode, description, system } of actual) {
+    const definition = expected[id];
+    const effective = definition.permissions.map(rule =>
+      permissions.findLast(p => p.action === rule.action || p.action === '*'));
+    assert.deepEqual({ mode, description, system, permissions: effective }, definition);
+  }
+}
+
 export function probe() {
   const offers = [];
   return {
@@ -81,11 +96,50 @@ export function probe() {
     },
     verify(_, events) {
       verify(events, offers);
+      verifyCatalog(events[0].catalog);
+    },
+  };
+}
+
+function dispatchProbe() {
+  const { turn } = dialogue(false);
+  const snippet = agentSnippet(['aidrian-explorer']);
+  const requests = [];
+  return {
+    configure(dir, write) {
+      mkdirSync(path.join(dir, 'config/opencode'), { recursive: true });
+      write('config/opencode/opencode.json', snippet);
+      for (const name of ['marker.txt', 'second.txt']) writeFileSync(path.join(dir, name), 'ok');
+      writeFileSync(path.join(dir, 'server.mjs'), `
+        import { appendFileSync } from 'node:fs';
+        export default { id: 'identity-proof', async setup(ctx) {
+          await ctx.tool.hook('execute.before', async ({ sessionID, tool, agent, input }) => {
+            const row = [sessionID, tool, agent, input.sessionID];
+            appendFileSync(${JSON.stringify(path.join(dir, 'events'))}, JSON.stringify(row) + '\\n');
+          });
+        } };
+      `);
+    },
+    turn(body, rootPrompt) {
+      const call = turn(body, rootPrompt);
+      if (call) requests.push(body.messages.some(m => m.role === 'system' &&
+        typeof m.content === 'string' && m.content.includes(snippet.agents['aidrian-explorer'].system)));
+      return call;
+    },
+    verify(_, events) {
+      const root = events[0][0];
+      const child = events[1][0];
+      assert.notEqual(root, child);
+      const read = [child, 'read', 'aidrian-explorer', null];
+      assert.deepEqual(events, [[root, 'subagent', 'build', null], read, [root, 'subagent', 'build', child], read]);
+      assert.deepEqual(requests, [false, true, false, true]);
     },
   };
 }
 
 if (process.argv[1] === import.meta.filename) {
   await run(probe());
+  await run(dispatchProbe());
+  console.log('The exported explorer received its instructions on dispatch and resume.');
   console.log('OpenCode 2.6.6: explicit JSON respected project overrides and disables; global Markdown revived a global disable.');
 }

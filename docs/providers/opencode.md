@@ -6,6 +6,24 @@ and a root session's [Stop and end hooks](#hooks). At root idle, Stop can reques
 [Session guards](#optional-session-guards) are optional and off by default. A live OpenCode 2.6.4 request confirmed delivery of project names at session start.
 OpenCode 1.x is not supported. The install command is also in the [README](../../README.md#opencode).
 
+## Optional agent definitions
+
+From a checkout, print the native JSON for selected agents:
+
+```sh
+node plugins/aidrian/opencode/agent-export.mjs aidrian-explorer aidrian-architect
+```
+
+Copy only missing entries under `agents` into the global `opencode.json` or `opencode.jsonc`.
+Keep existing entries, including disabled ones. The command reads the packaged catalog and writes
+only to standard output. Repeat after upgrades to compare updated prompts and restrictions.
+Project settings can override the global definitions. Check effective permissions before dispatch.
+
+On OpenCode 2.6.6, `node scripts/opencode-agent-opt-in-proof.mjs` loaded all 31 exported roles
+in a private global configuration and checked their instructions and last matching permission rules.
+Separate test entries verified project overrides and disables. A scripted dispatch and resume
+delivered the exported explorer instructions to the same child on both turns.
+
 ## Install
 
 The plugin installs as a package from this repository, by a Git specifier whose `::path:` selector names the plugin

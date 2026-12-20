@@ -1,7 +1,18 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { verify } from '../scripts/opencode-agent-opt-in-proof.mjs';
+import { verify, verifyCatalog } from '../scripts/opencode-agent-opt-in-proof.mjs';
+import { readCatalog } from '../plugins/aidrian/opencode/agents.mjs';
+
+test('native catalog keeps every role and its restrictions despite unrelated host defaults', () => {
+  const agents = Object.entries(readCatalog()).map(([id, fields]) => ({ id, ...fields }));
+  const role = agents.find(a => a.permissions.length);
+  role.permissions.push({ action: 'browser', resource: '*', effect: 'deny' });
+  verifyCatalog(agents);
+  assert.throws(() => verifyCatalog(agents.slice(1)), assert.AssertionError);
+  role.permissions.push({ ...role.permissions[0], effect: 'allow' });
+  assert.throws(() => verifyCatalog(agents), assert.AssertionError);
+});
 
 function fixture() {
   const agents = ['enabled', 'partial', 'markdown', 'same-layer'].map(name => ({

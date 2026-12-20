@@ -162,7 +162,7 @@ export function model(requests, { cached = false, primaryTokens, failCompact, wi
       if (cached && kind === 'primary') usage.prompt_tokens_details = { cached_tokens: resumed ? 6 : 12 };
       if (compact) usage = { prompt_tokens: 91, completion_tokens: 11 };
       requests.push({ kind, messages });
-      if (withhold?.(kind, requests)) return;
+      if (withhold?.(kind, requests, res)) return;
       const message = { role: 'assistant', content };
       const common = { id: 'chatcmpl-test', model: 'probe', created: 1, usage };
       if (!stream) {

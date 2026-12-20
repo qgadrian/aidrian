@@ -63,6 +63,40 @@ test('review rejects a withdrawn alternative variant before consent or session c
   assert.equal(created, 0);
 });
 
+test('a terminal pin added while choosing scope prevents adaptive effort authorization', async t => {
+  const cwd = process.cwd();
+  const fixture = mkdtempSync(join(tmpdir(), 'pins-'));
+  t.after(() => { process.chdir(cwd); rmSync(fixture, { recursive: true, force: true }); });
+  process.chdir(fixture);
+  const directory = process.cwd();
+  const state = { projects: {} };
+  const model = { providerID: 'openai', id: 'gpt-6.3-astra' };
+  const keys = ['profiles', 'openai-low', 'adaptive'];
+  const alerts = [];
+  const confirmations = [];
+  const menu = settings({
+    location: { directory },
+    storage: { store: () => [state] },
+    data: { location: { model: { sync: async () => {},
+      list: () => [{ ...model, variants: [{ id: 'low' }, { id: 'high' }] }] } } },
+    client: { rpc: () => ({ inspect: async () => ({
+      adaptiveEffort: true, directory, profileVersion, roles: [{ id: coordinator }, { id }],
+    }) }) },
+    ui: { model: { current: () => undefined }, dialog: {
+      select: () => {
+        const key = keys.shift();
+        if (key === 'adaptive') state.projects[directory] = { [id]: { ...model, variant: 'low' } };
+        return key;
+      },
+      confirm: ({ title }) => { confirmations.push(title); return true; },
+      alert: ({ message }) => alerts.push(message),
+    } },
+  });
+  await menu.commands[0].run();
+  assert.deepEqual(confirmations, ['Assignments · openai-low']);
+  assert.match(alerts[0], /No unpinned|Assignments changed/);
+});
+
 test('a same-model alternative cannot authorize a different effort', async () => {
   const model = 'deepseek/flash#high';
   const session = { agent: coordinator, metadata: { ...metadata, modelAlternatives: { [id]: model } } };

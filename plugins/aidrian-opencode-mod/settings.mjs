@@ -182,8 +182,15 @@ async function alternatives(dialog, raw, overrides, profile, models, metadata) {
   }
 }
 
-async function start(context, overrides, state, name, adaptive) {
+async function start(context, state, name, adaptive) {
   const { profile: raw, location, models } = await inspect(context);
+  const overrides = state.projects[location.directory] ?? {};
+  const pinsAtLaunch = JSON.stringify(overrides);
+  const checkPins = () => {
+    if (JSON.stringify(state.projects[location.directory] ?? {}) !== pinsAtLaunch) {
+      throw new Error('Assignments changed. Preview the profile again.');
+    }
+  };
   const profile = active(raw, state, name);
   const plan = launchPlan(profile, overrides, models, currentModel(context));
   if (adaptive === 'effort') plan.metadata.aidrianEfforts = adaptiveEfforts(raw, overrides, models, plan.metadata);
@@ -203,12 +210,13 @@ async function start(context, overrides, state, name, adaptive) {
       alternative(fresh.profile, pins, current, fresh.models, updated.metadata, id, ref);
     }
     updated.metadata.modelAlternatives = choices;
-    return confirmSession(context, updated, fresh.location, current);
+    checkPins();
+    return confirmSession(context, updated, fresh.location, current, checkPins);
   }
-  return confirmSession(context, plan, location, profile);
+  return confirmSession(context, plan, location, profile, checkPins);
 }
 
-export async function confirmSession(context, plan, location, profile) {
+export async function confirmSession(context, plan, location, profile, checkPins) {
   const { directory } = location;
   const adaptive = plan.metadata.aidrianEfforts;
   const summary = profile.roles.map(role => {
@@ -231,6 +239,7 @@ export async function confirmSession(context, plan, location, profile) {
   if (current?.directory !== directory || process.cwd() !== directory) {
     throw new Error('The terminal project changed. Preview the profile again.');
   }
+  checkPins?.();
   await openSession(context, plan, { directory });
 }
 
@@ -306,9 +315,9 @@ export function settings(context) {
       ...(name !== 'inherit' && profile.adaptiveModels ? [option('Choose model alternatives for one session', 'alternatives')] : []),
     ] });
     if (!scope) return;
-    if (scope === 'once') return start(context, overrides, state, name);
-    if (scope === 'adaptive') return start(context, overrides, state, name, 'effort');
-    if (scope === 'alternatives') return start(context, overrides, state, name, 'model');
+    if (scope === 'once') return start(context, state, name);
+    if (scope === 'adaptive') return start(context, state, name, 'effort');
+    if (scope === 'alternatives') return start(context, state, name, 'model');
     await update(s => saveSelection(s, scope));
   }
   const cockpit = () => configure(dialog, context.options, state.cockpit, draft => update(s => { s.cockpit = draft; }));
@@ -321,7 +330,7 @@ export function settings(context) {
     if (key === 'cockpit') return cockpit();
     if (key === 'profiles') return profiles();
     if (key === 'models') return assignments(context, state.projects[project], draft => update(s => { s.projects[project] = draft; }), state);
-    if (key === 'start') return start(context, state.projects[project] ?? {}, state);
+    if (key === 'start') return start(context, state);
   }
   const command = (id, title, action) => ({
     id, title, palette: true,

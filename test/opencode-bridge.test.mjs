@@ -2456,7 +2456,7 @@ test('opt-in SubagentStop routes a verified child idle, with correction state pe
   for (const transcript of [false, true]) {
     const context = fakeContext({ sessions, messages });
     const reads = [];
-    const client = transcript ? { session: { message: { list: async page => { reads.push(page); return {}; } } } } : undefined;
+    const client = transcript ? { message: { list: async page => { reads.push(page); return {}; } } } : undefined;
     const spawn = fakeSpawn((child, call) => {
       const input = sent(call);
       answers(child, input.hook_event_name === 'SubagentStop' && input.agent_id === 'ses_leaf' && !input.stop_hook_active
@@ -2590,7 +2590,7 @@ test('root idle sends only usage lines to the real Stop reminder and skips the s
   writeFileSync(path.join(directory, '.aidrian/config.json'), JSON.stringify({ version: 1, session: { handoff: { maxTokens: 10000 } } }));
   const context = fakeContext({ sessions: { ses_usage: { location: { directory } } } });
   const requests = [];
-  const client = { session: { message: { list(page, { signal }) {
+  const client = { message: { list(page, { signal }) {
     requests.push([page, signal instanceof AbortSignal]);
     if (requests.length > 1) throw new Error('private');
     return { cursor: { next: null }, data: [{
@@ -2598,7 +2598,7 @@ test('root idle sends only usage lines to the real Stop reminder and skips the s
       content: [{ type: 'text', text: 'private-body' }],
       tokens: { input: 12000, output: 4, cache: { read: 0, write: 0 } },
     }] };
-  } } } };
+  } } };
   const scripts = path.join(PLUGIN, 'scripts');
   const spawn = fakeSpawn((child, call) => {
     hookCall(path.join(scripts, 'hook-stop.mjs'), { input: call.stdin, cwd: call.options.cwd, env: call.options.env })

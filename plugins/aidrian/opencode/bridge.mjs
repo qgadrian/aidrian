@@ -53,7 +53,7 @@ import { fileURLToPath } from 'node:url';
 import { HELD_BUDGET_MS } from '../lib/deadline.mjs';
 import { sessionMove } from '../lib/hosts/opencode-move.mjs';
 import { infoRead, standardToolName } from '../lib/hosts/opencode-names.mjs';
-import { contextSample, readTranscript } from '../lib/hosts/opencode-transcript.mjs';
+import { contextSample, readClientUsage } from '../lib/hosts/opencode-transcript.mjs';
 import { callOf, childTurn, endCall, forgetSession, idleContext, lastAssistantText, markOf, sessionCall, skipped } from './call.mjs';
 import { absolute, addBin, nodeOf, tracer } from './environment.mjs';
 import { briefFor, dropBriefs, rememberBrief } from './briefs.mjs';
@@ -115,8 +115,8 @@ async function registerAll(context, seams) {
   const startEnv = { ...env };
   addBin({ env: startEnv }, bin);
   const runner = {
-    // V2's server plugin SessionDomain lacks the client's session.message API.
-    message: seams?.client?.session.message,
+    // The terminal client has message.list. The server plugin receives no such client.
+    historyClient: typeof seams?.client?.message?.list === 'function' ? seams.client : null,
     context, env, startEnv, node, spawn, trace, routes, events, notices, unguarded: 0,
     briefs: events.SubagentStop ? new Map() : null,
     roots: new Map(), folders: new Map(), contexts: new Map(), stops: new Map(), starts: new Map(), listening: false,
@@ -315,11 +315,9 @@ function idleSteps(runner, hook) {
       const active = previous !== undefined && (!turn || previous === true || previous === turn);
       if (!active && previous !== undefined && runner.stops.get(sessionID) === previous) runner.stops.delete(sessionID);
       const measure = who.agent === null && !active;
-      const usage = measure && runner.message && await readTranscript({
-        sessionID, readPage: (page, signal) => runner.message.list(page, { signal }),
-      });
+      const usage = measure && runner.historyClient && await readClientUsage(runner.historyClient, sessionID);
       const message = lastAssistantText(messages);
-      const sample = measure && !runner.message && contextSample(messages);
+      const sample = measure && !runner.historyClient && contextSample(messages);
       if (!Array.isArray(background)) background = [];
       const call = { base: who.dir, cwd: who.dir, root: who.root, agent: who.agent, dispatcher: who.dispatcher };
       const brief = who.agent ? briefFor(runner, who) : {};

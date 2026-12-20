@@ -85,6 +85,7 @@ function installObserver(file) {
             const session = await ctx.session.get({ sessionID });
             appendFileSync(${JSON.stringify(file('rows'))}, JSON.stringify({
               version: ctx.app.version, sessionID, id: session.id,
+              history: [typeof ctx.message?.list, typeof ctx.client?.message?.list, typeof ctx.session.message?.list],
               data: data.map(({id, type, tokens, status, model}) => ({id, type, tokens, status,
                 model: model && { providerID: model.providerID, id: model.id }}))
             }) + '\\n');
@@ -106,6 +107,7 @@ async function launch(dir, file, requests) {
       '-m', 'localprobe/probe', 'Run the probe'], { cwd: dir, env, timeout: 45000 });
     const rows = readFileSync(file('rows'), 'utf8').trim().split('\n').map(JSON.parse);
     await verify(rows, requests.map(r => r.kind));
+    console.log('Server message.list, client.message.list and session.message.list:', rows[0].history);
     console.log(`OpenCode ${rows[0].version}: both idle read pairs agreed; context omitted the first of two primary requests.`);
 }
 

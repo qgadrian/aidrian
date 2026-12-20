@@ -606,8 +606,9 @@ including message checks even with the default token ceiling of zero. A send-bac
 and can spend another model turn. Unscripted decisions and automatic continuation remain unverified.
 The pair also gives no evidence for checks that require a full conversation transcript.
 
-Tests can supply a V2 client for the session-length reminder. `@opencode/plugin` 2.6.4 omits
-`session.message.list` from the server plugin context. On a root idle with no send-back active, the bridge
+Tests can supply a V2 terminal client for the session-length reminder. The OpenCode 2.6.6
+server probe found no `message.list`, `client.message.list` or `session.message.list` on the
+server plugin context. With a supplied client, on a root idle with no send-back active, the bridge
 reads up to 20 pages of 100 messages (8 MiB of decoded pages, one second total). Only request ids, model names, token counts and
 compaction boundaries reach the shared reminder as `usage_lines`. An incomplete read supplies nothing. No history is saved or
 passed to conversation checks. Production supplies no history client.

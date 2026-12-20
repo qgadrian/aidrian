@@ -2493,8 +2493,8 @@ These phrases count, in any case, where the AI is its name from [names](config.m
 
 When a message mentions a merge using "merged" and its last paragraph starts with "Next priority:" or
 "Next step:" followed by an English word ending in "ing", the reminder asks the agent to check the original
-assignment. The same scope check applies to a closing paragraph starting with “I'll continue working”
-or “Claude will continue with”. It can continue only unfinished, authorized work. A merge report by itself
+assignment. All announcement reminders ask for the same scope check, including “I'll continue working”
+or “Claude will continue with” anywhere in the closing paragraph. It can continue only unfinished, authorized work. A merge report by itself
 requests no extra turn. Explicit deferrals such as “tomorrow” and assignments marked “responsibility”
 skip this check. These phrases cannot identify every handoff or every unfinished task.
 

@@ -34,7 +34,7 @@ function announcePatterns(actor) {
     // "Claude will now", "I'll now".
     new RegExp(`(?<![\\p{L}\\p{N}_])(?:${actor})${will}\\s+now\\b`, 'iu'),
     // "I'll start", "Claude will proceed", "we're going to begin".
-    new RegExp(`(?<![\\p{L}\\p{N}_])(?:${actor})${will}\\s+(?:start|begin|proceed|get\\s+started|kick\\s+off|go\\s+ahead)\\b`, 'iu'),
+    new RegExp(`(?<![\\p{L}\\p{N}_])(?:${actor})${will}\\s+(?:start|begin|proceed|continue\\s+(?:with|working|implementing|fixing)|get\\s+started|kick\\s+off|go\\s+ahead)\\b`, 'iu'),
     // "Next, Claude writes the plan", "Next up: Claude will".
     new RegExp(`\\bnext(?:\\s+(?:up|step))?\\s*[,:]?\\s+(?:${actor})(?:${will}|\\s+(?:writes|starts|begins|runs|opens|drafts|implements|builds|dispatches|creates|launches|pushes))\\b`, 'iu'),
   ];
@@ -57,21 +57,20 @@ export function announceReason({ message, ai = null, human = 'the Human', runnin
   const actor = alternatives([ai, 'I', 'we']);
   // A merge can finish one part of a larger assignment. A roadmap alone grants no permission.
   const priority = /^(?:\*\*)?next (?:priority|step):(?:\*\*)?\s+[a-z]+ing\b/iu.test(paragraph) && /\bmerged\b/iu.test(message);
-  const continuing = new RegExp(`^(?:${actor})(?:\\s+will|['’]ll)\\s+continue\\s+(?:with|working|implementing|fixing)\\b`, 'iu');
-  if (priority || continuing.test(paragraph)) {
-    if (/\b(?:later|tomorrow|deferred|next session|responsibility|assigned to|on hold)\b/iu.test(paragraph)) return null;
-    if (/\b(?:assignment|task|requested work) (?:is )?(?:complete|done|paused|cancelled|canceled)\b/iu.test(message)) return null;
-    return `${ANNOUNCE_LEAD}. Check the original request and later instructions. ` +
-      `Continue only unfinished work already authorized by ${human}. A merge does not authorize new work. ` +
-      'If the assignment is complete, paused, cancelled or blocked, end the turn again.';
-  }
   // The earliest phrase is the one quoted back.
   const [match] = announcePatterns(actor).map((pattern) => pattern.exec(paragraph)).filter(Boolean).sort((a, b) => a.index - b.index);
-  if (!match) return null;
+  if (!match && !priority) return null;
+  if (priority || /\bcontinue\b/iu.test(paragraph)) {
+    if (/\b(?:later|tomorrow|deferred|next session|responsibility|assigned to|on hold)\b/iu.test(paragraph)) return null;
+    if (/\b(?:the assignment|all requested work) (?:is )?(?:complete|done|paused|cancelled|canceled)\b/iu.test(message)) return null;
+  }
   // The phrase may span lines; quoted on one, no line of the reason starts with message text.
-  const phrase = match[0].replace(/\s+/gu, ' ');
+  const phrase = priority ? 'next action after a merge' : match[0].replace(/\s+/gu, ' ');
   return `${ANNOUNCE_LEAD} ("${phrase}"). ` +
-    `Nothing wakes this session until ${human} writes again, so the announced work would not start. Do it now. ` +
+    `Nothing wakes this session until ${human} writes again, so the announced work would not start. ` +
+    `Check the original request and later instructions. Continue only unfinished work already authorized by ${human}. ` +
+    'A merge grants no new permission. If the assignment is complete, paused, cancelled or blocked, end the turn. ' +
+    'Otherwise, if the next action is authorized and possible: Do it now. ' +
     `If it needs a decision from ${human} first, ask with the question tool (${questionTool}) instead of announcing a default. ` +
     'If the message only reports work already done, or work that waits on something that wakes this session, ' +
     'such as a background task, end the turn again.';

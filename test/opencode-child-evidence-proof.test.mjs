@@ -2,7 +2,17 @@ import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { reportHash } from '../plugins/aidrian/lib/dispatch-rows.mjs';
-import { verifyEvidence } from '../scripts/opencode-child-evidence-proof.mjs';
+import { checkedPrompt, verifyEvidence } from '../scripts/opencode-child-evidence-proof.mjs';
+
+test('only one correction in the final user message is accepted', () => {
+  const correction = { role: 'user', content: 'Correct the report' };
+  assert.equal(checkedPrompt([correction], false), correction.content);
+  for (const messages of [[correction, correction], [{ ...correction, content: correction.content.repeat(2) }],
+    [correction, { role: 'user', content: 'RESUME_CHILD' }], [correction, { role: 'tool' }]]) {
+    assert.throws(() => checkedPrompt(messages, false), assert.AssertionError);
+  }
+  assert.throws(() => checkedPrompt([correction], true), assert.AssertionError);
+});
 
 function fixture(rerun) {
   const root = 'ses_root';

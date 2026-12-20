@@ -51,13 +51,21 @@ function configure(home, cwd, port) {
   });
 }
 
+export function checkedPrompt(messages, rerun) {
+  const users = messages.filter(m => m.role === 'user').map(m => m.content);
+  const last = users.at(-1);
+  const count = users.reduce((n, text) => n + text.split('Correct the report').length - 1, 0);
+  assert.equal(count, !rerun && last.includes('Correct the report') && messages.at(-1).role !== 'tool' ? 1 : 0);
+  return last;
+}
+
 function reply(res, messages, rerun, requests, session) {
   const answer = content => stream(res, { role: 'assistant', content }, false);
   if (!session) return answer('DONE');
   const call = (name, id, args) => stream(res, { role: 'assistant', tool_calls: [
     { index: 0, id, type: 'function', function: { name, arguments: JSON.stringify(args) } },
   ] }, true);
-  const last = messages.findLast(m => m.role === 'user').content;
+  const last = checkedPrompt(messages, rerun);
   const finished = messages.at(-1).role === 'tool';
   if (finished) return answer(last.endsWith('_CHILD') ? claim : 'DONE');
   requests.push([session, last]);
@@ -116,12 +124,14 @@ async function run(rerun) {
   const home = mkdtempSync(path.join(base, 'evidence-proof-'));
   const cwd = path.join(home, 'project');
   const requests = [];
+  let failure;
   const server = createServer(async (req, res) => {
     try {
       let text = '';
       for await (const chunk of req.setEncoding('utf8')) text += chunk;
       reply(res, JSON.parse(text).messages, rerun, requests, req.headers['x-kind'] === 'primary' && req.headers['x-session']);
-    } catch {
+    } catch (error) {
+      failure ??= error;
       res.writeHead(400).end();
     }
   });
@@ -137,6 +147,7 @@ async function run(rerun) {
     configure(home, cwd, server.address().port);
     assert.equal((await exec('opencode', ['--version'], options)).stdout.trim(), 'opencode v2.6.6');
     await exec('opencode', ['run', '--standalone', '-m', 'localprobe/probe', 'Run the probe'], options);
+    if (failure) throw failure;
     const lines = name => readFileSync(path.join(home, name), 'utf8').trim().split('\n').map(JSON.parse);
     const events = lines('events');
     verifyEvidence(rerun, events, lines(`records/sessions/${events[0].parentID}/checks.jsonl`),

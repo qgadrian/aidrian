@@ -156,6 +156,23 @@ test('duplicate components, conflicting shell IDs for one request and deletion p
   }
 });
 
+test('a conflicting tool observation invalidates the first launch even when the second cannot enter', () => {
+  for (const reason of ['malformed', 'consumed', 'full']) {
+    const helper = shellEvidence();
+    const rows = fixture();
+    helper.after(rows.after);
+    const other = fixture().after;
+    other.event.result.metadata.shellID = other.event.result.output.shellID = 'sh_other';
+    if (reason === 'malformed') other.event.result.metadata.pid = -1;
+    if (reason === 'consumed') helper.observe({ type: 'shell.exited', data: { id: 'sh_other', status: 'timeout' } });
+    if (reason === 'full') {
+      for (let i = 0; i < 255; i++) helper.observe({ type: 'shell.exited', data: { id: `sh_${i}`, status: 'timeout' } });
+    }
+    helper.after(other);
+    assert.deepEqual(feed(helper, rows, ['start', 'end']), [], reason);
+  }
+});
+
 test('capacity pressure never reopens a consumed ID or admits an untracked shell', () => {
   const helper = shellEvidence();
   assert.equal(feed(helper, fixture()).length, 1);

@@ -50,15 +50,6 @@ export function shellEvidence() {
       slots.set(id, null);
       return;
     }
-    if (key === 'after') {
-      const call = `${value.agent}/${value.messageID}/${value.callID}`;
-      if (calls.has(call)) {
-        slots.set(calls.get(call), null);
-        slots.set(id, null);
-        return;
-      }
-      calls.set(call, id);
-    }
     slot[key] = value;
     slots.set(id, slot);
     const { start, after, end } = slot;
@@ -92,9 +83,20 @@ export function shellEvidence() {
 
   function after(call) {
     if (call?.event?.tool !== 'shell') return;
-    const result = call.event.result;
+    const { result, sessionID, messageID, id: callID } = call.event;
     const id = result?.metadata?.shellID;
     const other = result?.output?.shellID;
+    // Reject a repeated tool identity even if its second shell cannot enter the map.
+    if (session(sessionID) && message(messageID) && bounded(callID, 128)) {
+      const key = JSON.stringify([sessionID, messageID, callID]);
+      if (calls.has(key) || calls.size >= limit) {
+        const prior = calls.get(key);
+        if (slots.has(prior)) slots.set(prior, null);
+        add(other, 'after', null);
+        return add(id, 'after', null);
+      }
+      calls.set(key, shell(id) ? id : null);
+    }
     if (id !== other) add(other, 'after', null);
     return add(id, 'after', running(call));
   }

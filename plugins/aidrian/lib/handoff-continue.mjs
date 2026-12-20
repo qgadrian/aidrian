@@ -336,6 +336,9 @@ function decide({ found, store, session, routed, host, chainOf, env, now, run, w
 // another route, and the `say:` line.
 function armed({ host, found, slug, chain, hash, store, session, now, route, fallback }) {
   if (route === 'clear') {
+    // Check the claim first: a launch publishes its start record before dropping the claim.
+    const busy = claimBusy(store, session);
+    if (busy) return refusedLines({ handoff: host.capabilities.handoffContinue, held: { busy }, slug });
     const { unread } = priorStart(store, session);
     if (unread) return unreadStart(unread, slug);
   }
@@ -487,9 +490,9 @@ function refusedLines({ handoff, held, slug }) {
   if (held.busy) {
     const look = handoff.findLine?.() ?? 'the host\'s list of sessions names it';
     const why = held.busy === 'kept'
-      ? 'an earlier start from this session may have made a background session the gate could not name or hold, so for 24 hours after it no other starts'
+      ? 'an earlier start from this session is unresolved; no continuation runs until the claim is settled'
       : 'the gate could not take this session\'s claim on a start in the continuation store, so it starts none';
-    return none(`${why}: ${look}. A person can resume the brief ${slug} by hand`);
+    return none(`${why}: ${look}. Verify that no session still owns the work before resuming the brief ${slug} by hand`);
   }
   return none(owner(handoff, held.earlier, slug, held.answer));
 }

@@ -72,7 +72,7 @@ export const OWN_ENDING_WINDOW = STARTED_AGE;
 // How long a record that a terminal follows a background session holds: a hop's session rarely runs longer.
 export const FOLLOW_AGE = 12 * 60 * 60 * 1000;
 // How long each kind of file lives: a read past it ignores the file, and the sweep deletes it.
-const AGES = { armed: DAY, ready: DAY, checked: DAY, tasks: DAY, taken: DAY, started: STARTED_AGE, claim: DAY, from: 30 * DAY, gone: 30 * DAY, continued: 30 * DAY, ending: OWN_ENDING_WINDOW, stopping: DAY, follow: FOLLOW_AGE, worktree: 30 * DAY };
+const AGES = { armed: DAY, ready: DAY, checked: DAY, tasks: DAY, taken: DAY, started: STARTED_AGE, claim: Infinity, from: 30 * DAY, gone: 30 * DAY, continued: 30 * DAY, ending: OWN_ENDING_WINDOW, stopping: DAY, follow: FOLLOW_AGE, worktree: 30 * DAY };
 const KIND = /^(armed|ready|checked|tasks|taken|started|claim|from|gone|continued|ending|stopping|follow|worktree)-/u;
 // The highest chain a floor may hold. A floor is never read against session.handoff.maxChain: a floor above the limit of
 // the config that reads it is stricter, never void, so a lower maxChain in a worktree cannot drop it.
@@ -643,7 +643,7 @@ const CLAIM_WRITE = 5 * 1000;
 // Takes the claim of `session` on starting a session, as one file made only when none is there: { claimed: true }, or
 // { busy } when it cannot: `running` while another run's claim holds, `kept` while a claim kept after a start whose
 // outcome is unknown holds (keepClaim), and `unknown` when the store is refused or the claim cannot be made or read.
-// A claim holds CLAIM_AGE from its file's modification time, a kept one a day, and one dated in the future holds too;
+// Only a pre-launch claim lapses, CLAIM_AGE from its file's modification time. The sweep never reaps claims;
 // a lapsed one is removed and the claim taken again once. The caller removes it with dropClaim.
 // Removing a lapsed claim is not atomic: two runs that find the same lapsed claim in the same instant may each remove
 // the other's new one. That is accepted: it needs a run that died 10 minutes ago, and the start record still holds.
@@ -678,7 +678,7 @@ export function claimBusy(store, session, { now = Date.now(), unread = false } =
 
 // Whether the claim file `file` still holds: 'kept', 'running', 'unknown' for one that is no regular file of this user,
 // or null when it lapsed. Content it cannot read or check counts as a run's claim being written for CLAIM_WRITE, and as
-// a kept one after that, so a claim no read can check fails closed for a day: a file of MARKER_CAP bytes or more, text
+// a kept one after that, so a claim no read can check fails closed: a file of MARKER_CAP bytes or more, text
 // that is no JSON, and a value that is not a plain object whose `kept` is a boolean, and whose `starting`, when there,
 // is one too, such as `null` or a list.
 function claimHeld(store, file, now, unread = false) {
@@ -697,16 +697,17 @@ function claimHeld(store, file, now, unread = false) {
     value = undefined;
   }
   if (!isClaim(value) && unread) return age <= CLAIM_AGE ? 'unknown' : null;
-  if (!isClaim(value)) value = age > CLAIM_WRITE ? { kept: true } : {};
+  if (!isClaim(value)) return age > CLAIM_WRITE ? 'kept' : 'running';
   if (value.kept !== true) return age <= CLAIM_AGE ? 'running' : null;
   if (value.starting === true && age <= CLAIM_AGE) return 'running';
-  return age <= DAY ? 'kept' : null;
+  return 'kept';
 }
 
 // Whether `value` is a claim as claimStart and keepClaim write it.
-const isClaim = (value) => isObject(value) && typeof value.kept === 'boolean' && (value.starting === undefined || typeof value.starting === 'boolean');
+const isClaim = (value) => isObject(value) && Number.isSafeInteger(value.at) && value.at >= 0 &&
+  typeof value.kept === 'boolean' && (value.starting === undefined || (value.kept && typeof value.starting === 'boolean'));
 
-// Keeps the claim of `session` for a day: after a start whose outcome is unknown, or a session that started and could not
+// Keeps the claim of `session` until settlement: after a start whose outcome is unknown, or a session that started and could not
 // be held or stopped, so no later run of `session` starts another beside it. `starting` marks one kept as the start
 // begins, which reads as a run's claim for CLAIM_AGE and as kept after it. Returns the file, or null.
 export function keepClaim(store, session, { now = Date.now(), starting = false } = {}) {
@@ -718,7 +719,7 @@ export function dropClaim(store, session) {
   try {
     remove(store, sessionFile('claim', session));
   } catch {
-    // Gone already: the claim lapses with its age.
+    // A kept claim left on disk still blocks retries.
   }
 }
 

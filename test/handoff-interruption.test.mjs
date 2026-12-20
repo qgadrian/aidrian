@@ -1,11 +1,11 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, statSync } from 'node:fs';
+import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { CLAIM_AGE, claimStart, openStore, sweep } from '../plugins/aidrian/lib/handoff-markers.mjs';
+import { CLAIM_AGE, claimBusy, claimStart, dropClaim, openStore, sweep } from '../plugins/aidrian/lib/handoff-markers.mjs';
 
 const markers = new URL('../plugins/aidrian/lib/handoff-markers.mjs', import.meta.url);
 const interrupted = `
@@ -39,7 +39,29 @@ test('a process interrupted after retaining its launch claim blocks retries beyo
     sweep(store, written + day);
     assert.deepEqual(retry(day), { busy: 'kept' });
     sweep(store, written + day + 1);
-    assert.throws(() => statSync(file), { code: 'ENOENT' });
+    assert.equal(claimBusy(store, session, { now: written + day + 1 }), 'kept');
+    assert.deepEqual(retry(day + 1), { busy: 'kept' });
+    dropClaim(store, session);
     assert.deepEqual(retry(day + 1), { claimed: true });
+  }
+});
+
+test('preflight, sweep and acquisition preserve unreadable or inconsistent claims', t => {
+  const state = mkdtempSync(join(tmpdir(), 'handoff-unreadable-'));
+  t.after(() => rmSync(state, { recursive: true, force: true }));
+  const store = openStore(state, {});
+  const session = 'ses_unknown';
+  const file = join(store.dir, `claim-${session}.json`);
+  assert.deepEqual(claimStart(store, session), { claimed: true });
+  for (const bytes of ['{', '{"kept":false}', '{"at":1,"kept":false,"starting":true}']) {
+    writeFileSync(file, bytes);
+    const written = Math.floor(statSync(file).mtimeMs);
+    assert.equal(claimBusy(store, session, { now: written + 5000 }), 'running');
+    assert.equal(claimBusy(store, session, { now: written + 5001 }), 'kept');
+    const now = written + 90 * 86400000;
+    sweep(store, now);
+    assert.equal(claimBusy(store, session, { now }), 'kept');
+    assert.deepEqual(claimStart(store, session, { now }), { busy: 'kept' });
+    assert.equal(claimBusy(store, session, { now, unread: true }), null);
   }
 });

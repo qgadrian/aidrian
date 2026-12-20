@@ -246,16 +246,16 @@ whatever the config says, and `background` only when the config says `"backgroun
    another reason, such as no host command on PATH, still names that reason, and arms no clear while the record lives.
    To prevent duplicate starts, the hold first takes the session's claim in the
    continuation store, `claim-<session>.json`, a file made only when none is there, and a run that finds another's
-   live claim starts nothing. A run's claim lapses after 10 minutes. Replacing an expired claim takes separate
+   live claim starts nothing. Only a valid pre-launch claim lapses after 10 minutes. Replacing an expired claim takes separate
    removal and creation steps, so simultaneous retries can both acquire it. The gate also checks the start record.
    If the record cannot be read or validated, the shared gate refuses a new background
    or project start. The handoff gate leaves the clear route unarmed. Check the host's
    session list for earlier work before resuming the brief.
    Once the hold files its pending mark, it keeps the
-   claim for 24 hours before the host starts anything, so a gate killed mid-start still holds the session; the gate
+   claim before the host starts anything, so a gate killed mid-start still holds the session; the gate
    drops it again once it knows no session runs unheld. After a start whose outcome is unknown, or a started session
-   the gate could neither hold nor stop, the kept claim blocks retries for up to 24 hours. After that the sweep can
-   remove it. Expiry alone cannot establish that the earlier session stopped.
+   the gate could neither hold nor stop, the kept claim blocks retries, direct clear and clear fallbacks until settled.
+   Neither the sweep nor the expiry of a pending mark or start record releases it.
    A claim whose content no read can check counts as kept once it is more than 5 seconds old. A
    subagent, and a session the background route started, may not remove a claim.
    With its claim kept, the hold reads whether the session is being stopped as the last hop of its chain
@@ -287,6 +287,23 @@ where the system has user ids (not on Windows, where Node reports every writable
 a folder its group may write passes, since a umask of 002 is common. A sweep deletes the armed, ready, started, and
 stamp files after 24 hours, and the chain floors, the kept briefs of the background route, and the records of the task
 worktrees `aidrian worktree new` made in a session ([agent gates](hooks.md#agent-gates)) after 30 days.
+
+### Recovering an unresolved start
+
+The Human checks the host's session list and history for the launch folder and time. Let an active gate finish.
+Find the session that took the work and continue there, or stop it and confirm it ended. Before manual recovery,
+check the launch folder and host for detached work that may still be running, even if the session ended.
+If the outcome is still uncertain, leave the claim in place and do not retry. A missing listing alone is not proof.
+Once no gate or successor can still run, the Human can remove just `handoffs/.continue/claim-<session>.json`
+under the folder `aidrian state` prints, using the **launching** session's id, not the successor's.
+Never clear the whole store. A subagent or background session must not do this.
+
+Existing claims need no conversion. Upgrade every writer: an older gate can still expire a claim, and the upgrade
+cannot recover one already removed. Check earlier unresolved starts by hand before retrying.
+The claim protects one launching session in one store, not other sessions or projects. A project run separately
+checks uncertain issue attempts through `aidrian project wait`. That reconciliation depends on the host's listing
+and the run ledger. Check the recorded outcome rather than assuming the claim was released. It cannot settle an
+ordinary handoff, and removing a claim does not settle a run.
 
 ### The chain
 
@@ -567,7 +584,7 @@ Limits:
 - The model and effort a start asks for are cost, never a permission: the new session may do no more with them, and any
   session may already dispatch a subagent on another model. A dear model is handed on at every hop of the chain until a
   person changes it, and the caps on a chain count hops, not money. A model the account or the host refuses ends the
-  start as any failed start does, with no second try, so an uncertain one holds the chain for up to 24 hours. Only the
+  start as any failed start does, with no second try, so an uncertain one holds the chain until settled. Only the
   background route does this: a [project run](#a-project-run)'s start asks for no model, since its caps count starts and
   hours, and it passes on the driver's effort as before.
 - Which host passes what: Claude Code passes both. Codex and OpenCode list no route, so they pass nothing, and nothing

@@ -22,7 +22,7 @@
 // 5. record: the start record of `session`, the session that ran the gate: `record` with the started session's fields.
 // No floor, mark, and record, no success: a session that cannot be held is stopped through `stop`, and one that cannot
 // be stopped keeps its pending mark until it lapses. A launch whose outcome is unknown keeps its pending mark too. Both
-// keep the claim for a day (keepClaim), so no later run of `session` starts another beside what may run.
+// keep the claim until settlement (keepClaim), so no later run of `session` starts another beside what may run.
 // It names no host, but it still writes the handoff's markers: `store` is the continuation store
 // (lib/handoff-markers.mjs), and `floor` and `record` must pass its isFrom and isStarted: a slug and a chain, with an
 // absolute brief path and a sha256, or, for a session started from no brief, a null brief and, in the record, the
@@ -132,7 +132,7 @@ export function priorStart(store, session) {
 // The hold startHeld gives the adapter: the claim, then one start per session, then the pending mark. It notes in
 // `state` the pending mark's file, whether it took the claim, why it refused, as startHeld's `refused` outcome, and
 // whether it passed a live start record because the host listed that session as ended. Once the pending mark is filed,
-// it keeps the claim for a day (keepClaim), so a gate killed mid-start fails closed; startHeld drops it again on every
+// it keeps the claim until settlement (keepClaim), so a gate killed mid-start fails closed; startHeld drops it again on every
 // outcome that knows no session runs unheld.
 function holdFor({ session, ended, store, root, env, intent }, state) {
   return ({ cwd, known } = {}) => {
@@ -157,7 +157,7 @@ function holdFor({ session, ended, store, root, env, intent }, state) {
     // The folder the session starts in, which its own mark records too: the session's own worktree (unattended-write.mjs).
     state.cwd = cwd;
     if (state.pending === null) return false;
-    // Kept before the start: a gate killed mid-start leaves a claim that holds for a day. No kept claim, no start; and
+    // Kept before the start: a gate killed mid-start leaves a claim that holds. No kept claim, no start; and
     // no write-ahead record, no start. With the claim there, a stop of this session as the last hop of its chain that
     // is under way (stoppingNow) refuses the start: its helper may have read the store before this claim was there, and
     // would stop the session beside what this start makes. A helper that notes after this read reads the claim after it
@@ -177,7 +177,7 @@ function holdFor({ session, ended, store, root, env, intent }, state) {
 }
 
 // A session `started` that cannot be held: stopped, with its pending mark removed and the claim dropped, or, when the
-// stop fails, left held by its pending mark, with the claim kept for a day.
+// stop fails, left held by its pending mark, with the claim kept until settlement.
 function unheld({ started, stop, release, settle }) {
   const stopped = Boolean(safely(() => stop?.(started.id)));
   if (stopped) release();

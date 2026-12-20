@@ -1167,7 +1167,7 @@ test('one run of a session at a time: a run that starts while another holds the 
   const outer = startHeld(heldArgs(setting, env, {
     launch: (hold) => {
       assert.equal(hold({ cwd: setting.dir, known: [] }), true);
-      // Kept from the hold on, so a gate killed from here fails closed for a day.
+      // Kept from the hold on, so a gate killed from here fails closed.
       assert.equal(JSON.parse(readFileSync(claimFile(setting), 'utf8')).kept, true);
       // A second run of the same session reaches its hold before the first recorded its start.
       inner = startHeld(heldArgs(setting, env, { launch: holdingLaunch(setting, starts, { id: 'feed0000', session: null, name: null, cwd: setting.dir, mode: 'auto' }), ended: () => true }));
@@ -1223,21 +1223,36 @@ test('an adapter that starts a session though the hold refused has it stopped; o
   const running = startHeld(heldArgs(setting, env, { launch: ignoring, ended: () => false, stop: () => false }));
   assert.deepEqual(running, { outcome: 'unheld', started: made, stopped: false });
   const starts = [];
-  assert.deepEqual(startHeld(heldArgs(setting, env, { launch: holdingLaunch(setting, starts), ended: () => true })), { outcome: 'refused', busy: 'kept' }, 'the session it could not stop holds the claim for a day');
+  assert.deepEqual(startHeld(heldArgs(setting, env, { launch: holdingLaunch(setting, starts), ended: () => true })), { outcome: 'refused', busy: 'kept' }, 'the session it could not stop holds the claim');
   assert.deepEqual(starts, []);
 });
 
-test('after a start whose outcome is unknown, a run on new bytes is refused for the day and starts nothing', (t) => {
+test('after a start whose outcome is unknown, new bytes trigger no relaunch or clear even after a day', (t) => {
   const setting = setup(t);
   passCheck(setting);
   const { env } = ownMarks(t, setting);
   assert.equal(gate(setting, { run: fakeRun({ own: setting.dir, lag: Infinity, printId: false }).run, env }).out[0], 'continue: none');
   rerun(setting, brief(0).replace('Ship it.', 'Ship it now.'));
   const later = fakeRun({ own: setting.dir });
+  utimesSync(claimFile(setting), 1, 1);
   const result = gate(setting, { run: later.run, env });
-  assert.deepEqual(result.out, ['continue: none', 'fallback: an earlier start from this session may have made a background session the gate could not name or hold, so for 24 hours after it no other starts: `claude agents` lists the background sessions, with the folder each started in, and `claude stop <id>` stops one. A person can resume the brief widget by hand']);
+  assert.deepEqual(result.out, ['continue: none', 'fallback: an earlier start from this session is unresolved; no continuation runs until the claim is settled: `claude agents` lists the background sessions, with the folder each started in, and `claude stop <id>` stops one. Verify that no session still owns the work before resuming the brief widget by hand']);
+  assert.deepEqual(gate(setting, { run: later.run, env, override: 'clear' }).out, result.out);
   assert.deepEqual(bgCalls(later.calls), []);
   assert.equal(readArmed(setting.store, SESSION), null, 'no clear armed beside what may run');
+});
+
+test('a clear fallback cannot bypass an unreadable launch claim', (t) => {
+  const setting = setup(t, { local: null });
+  passCheck(setting);
+  writeFileSync(claimFile(setting), '{');
+  utimesSync(claimFile(setting), 1, 1);
+  const { run, calls } = fakeRun({ own: setting.dir });
+  const result = gate(setting, { run });
+  assert.equal(result.out[0], 'continue: none');
+  assert.match(result.out[1], /until the claim is settled/u);
+  assert.deepEqual(bgCalls(calls), []);
+  assert.equal(readArmed(setting.store, SESSION), null);
 });
 
 test('a session a gate of another project started, or whose mark names no project, starts nothing here; one of this project does', (t) => {
@@ -1356,7 +1371,7 @@ test('startIn starts the session in the real folder a link names', (t) => {
   assert.equal(held[0].cwd, folder, 'the pending mark names the real folder too');
 });
 
-test('a claim holds 10 minutes while a run starts a session, a kept one a day, and one no read can check is kept once it is not being written', (t) => {
+test('only the initial claim expires after 10 minutes; kept and unreadable claims survive a day', (t) => {
   const setting = setup(t);
   const file = claimFile(setting);
   const age = (ms) => {
@@ -1372,7 +1387,7 @@ test('a claim holds 10 minutes while a run starts a session, a kept one a day, a
   age(CLAIM_AGE + 1000);
   assert.deepEqual(claimStart(setting.store, SESSION), { busy: 'kept' }, 'a kept claim outlives CLAIM_AGE');
   age(24 * 60 * 60 * 1000 + 1000);
-  assert.deepEqual(claimStart(setting.store, SESSION), { claimed: true }, 'a kept claim past a day is taken again');
+  assert.deepEqual(claimStart(setting.store, SESSION), { busy: 'kept' });
 
   // The claim a hold keeps as its start begins: a run's for CLAIM_AGE, then kept, so a gate killed mid-start holds.
   keepClaim(setting.store, SESSION, { starting: true });
@@ -1380,7 +1395,7 @@ test('a claim holds 10 minutes while a run starts a session, a kept one a day, a
   age(CLAIM_AGE + 1000);
   assert.deepEqual(claimStart(setting.store, SESSION), { busy: 'kept' });
   age(24 * 60 * 60 * 1000 + 1000);
-  assert.deepEqual(claimStart(setting.store, SESSION), { claimed: true });
+  assert.deepEqual(claimStart(setting.store, SESSION), { busy: 'kept' });
 
   writeFileSync(file, '{"at":');
   assert.deepEqual(claimStart(setting.store, SESSION), { busy: 'running' }, 'one being written');
@@ -1389,7 +1404,7 @@ test('a claim holds 10 minutes while a run starts a session, a kept one a day, a
   age(CLAIM_AGE + 1000);
   assert.deepEqual(claimStart(setting.store, SESSION), { busy: 'kept' });
   age(24 * 60 * 60 * 1000 + 1000);
-  assert.deepEqual(claimStart(setting.store, SESSION), { claimed: true });
+  assert.deepEqual(claimStart(setting.store, SESSION), { busy: 'kept' });
 });
 
 test('a start the host made nothing of, after the host listed the earlier session as done, goes on by the clear route', (t) => {

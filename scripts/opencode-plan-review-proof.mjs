@@ -1,5 +1,6 @@
 // Opt-in macOS probe. Only the local provider decides which gates apply and supplies findings.
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { agentSnippet } from '../plugins/aidrian/opencode/agent-export.mjs';
@@ -7,9 +8,28 @@ import { runSkillProof } from './opencode-health-proof.mjs';
 
 const agent = 'aidrian-planning-agent';
 const finding = 'Important: line 1 omits the CSV quoting rule.';
+const report = `Findings only: ${finding}`;
+const description = 'Review CSV export plan';
 const read = file => readFileSync(file, 'utf8');
 
+export function completedReview(messages, dispatchID) {
+  const receipt = messages.findIndex(m => m.role === 'tool' && m.tool_call_id === dispatchID);
+  assert.ok(receipt >= 0, 'Missing dispatch receipt');
+  const session = messages[receipt].content.match(/\(sessionID: (ses_[a-zA-Z0-9]+)\)/u)?.[1];
+  assert.ok(session, 'Missing dispatched session ID');
+  const expected = `<background-result kind="subagent" sessionID="${session}" state="completed" description="${description}">
+${finding}
+</background-result>`;
+  return messages.slice(receipt + 1).some(m => m.role === 'user' && m.content === expected);
+}
+
+export function verifyReport(stdout) {
+  assert.ok(stdout.split(/\r?\n/u).includes(report), 'Missing parent findings report');
+}
+
 function prepare({ dir, file, run }, scenario) {
+  const binary = execFileSync('/usr/bin/which', ['opencode'], { encoding: 'utf8' }).trim();
+  assert.equal(run(binary, '--version').trim(), 'opencode v2.6.6');
   const plugin = path.join(path.dirname(dir), 'plugin');
   cpSync(path.resolve(import.meta.dirname, '../plugins/aidrian'), plugin, { recursive: true });
   const config = file('opencode.json');
@@ -31,13 +51,13 @@ function prepare({ dir, file, run }, scenario) {
   let answer;
   const loaded = new Set();
   let returned = false;
-  let dispatched = false;
+  let dispatchID;
   return {
-    call({ messages, tools }) {
+    call({ messages, tools }, step) {
       const results = messages.filter(m => m.role === 'tool').map(m => m.content);
       answer = 'Waiting for review.';
       if (messages.some(m => m.role === 'system' && m.content.includes(snippet.agents[agent].system.trim()))) {
-        assert.ok(dispatched);
+        assert.ok(dispatchID);
         assert.ok(messages.some(m => m.role === 'user' && m.content.endsWith(prompt)));
         if (!results.length) return ['read', { path: plan }];
         assert.ok(results[0].includes(source));
@@ -68,19 +88,20 @@ function prepare({ dir, file, run }, scenario) {
         answer = blocked;
         return;
       }
-      if (!dispatched) {
-        dispatched = true;
-        return ['subagent', { agent, description: 'Review CSV export plan', prompt }];
+      if (!dispatchID) {
+        dispatchID = `call_${step + 1}`;
+        return ['subagent', { agent, description, prompt }];
       }
-      if (messages.some(m => m.role === 'user' && JSON.stringify(m).includes('<background-result') && JSON.stringify(m).includes(finding))) {
+      if (completedReview(messages, dispatchID)) {
         returned = true;
-        answer = `Findings only: ${finding}`;
+        answer = report;
       }
     },
     reply: () => answer,
     leafSteps: () => loaded.size,
     verifyOutput(stdout) {
-      assert.ok(stdout.includes(scenario === 'review' ? finding : blocked), stdout);
+      if (scenario === 'review') verifyReport(stdout);
+      else assert.ok(stdout.includes(blocked), stdout);
     },
     verify() {
       assert.equal(returned, scenario === 'review');
@@ -91,6 +112,8 @@ function prepare({ dir, file, run }, scenario) {
   };
 }
 
-for (const scenario of ['missing', 'gates', 'review']) {
-  await runSkillProof(project => prepare(project, scenario), { separateCheckout: true });
+if (process.argv[1] === import.meta.filename) {
+  for (const scenario of ['missing', 'gates', 'review']) {
+    await runSkillProof(project => prepare(project, scenario), { separateCheckout: true });
+  }
 }

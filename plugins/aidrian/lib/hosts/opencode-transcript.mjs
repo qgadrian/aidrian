@@ -54,7 +54,8 @@ export async function readTranscript(options) {
 }
 
 // Only a true result permits using the projection. Discard partial observations on failure.
-export async function visitMessages({ sessionID, readPage, ms = 1000 }, visit) {
+// A paginated projection may request one fresh visitor under the original limits.
+export async function visitMessages({ sessionID, readPage, ms = 1000 }, visit, recheck) {
   if (!name(sessionID) || !/^ses_[a-zA-Z0-9]+$/u.test(sessionID)) return null;
   const controller = new AbortController();
   const deadline = performance.now() + ms;
@@ -80,7 +81,16 @@ export async function visitMessages({ sessionID, readPage, ms = 1000 }, visit) {
       }
       if (performance.now() >= deadline) return null;
       const cursor = response.cursor?.next;
-      if (cursor === null) return true;
+      if (cursor === null) {
+        if (!recheck || !cursors.size) return true;
+        visit = recheck();
+        if (!visit) return null;
+        recheck = null;
+        ids.clear();
+        cursors.clear();
+        page = { order: 'asc' };
+        continue;
+      }
       if (typeof cursor !== 'string' || !cursor || cursors.has(cursor)) return null;
       cursors.add(cursor);
       page = { cursor };

@@ -1,8 +1,9 @@
 // The server entry OpenCode loads from this package: its plugin object, `{ id, setup }`. It imports nothing from
-// OpenCode's plugin package, whose `define` returns its argument as it is. Its setup hands the bridge OpenCode's context
-// alone, so an argument a later OpenCode adds never reaches the bridge's test seams.
+// OpenCode's plugin package, whose `define` returns its argument as it is. Only a fixed registry can
+// be selected through plugin options. Host arguments never reach the bridge's test seams.
 
 import { setup } from './bridge.mjs';
+import { SESSION_GUARDS } from './routes.mjs';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
@@ -16,10 +17,14 @@ const skills = {
   'session-continue': new URL('../skills/session-continue/SKILL.md', import.meta.url),
   'worktree-new': new URL('../skills/worktree-new/SKILL.md', import.meta.url),
   'worktree-cleanup': new URL('../skills/worktree-cleanup/SKILL.md', import.meta.url),
+  challenge: new URL('../skills/challenge/SKILL.md', import.meta.url),
+  'persona-audit': new URL('../skills/persona-audit/SKILL.md', import.meta.url),
+  'planning-agent': new URL('../skills/planning-agent/SKILL.md', import.meta.url),
+  'initiative-agent': new URL('../skills/initiative-agent/SKILL.md', import.meta.url),
 };
 
 async function install(context) {
-  await setup(context);
+  await setup(context, context?.options?.sessionGuards === true ? { guards: SESSION_GUARDS } : undefined);
   if (typeof context?.skill?.transform !== 'function') return;
   try {
     await context.skill.transform((editor) => {

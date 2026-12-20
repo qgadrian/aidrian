@@ -3,8 +3,26 @@
 How the plugin installs and runs in OpenCode 2.0 and later.
 The bridge runs session start hooks, hooks after tool calls (including the [session ledger](../hooks.md#session-ledger)),
 and a root session's [Stop and end hooks](#hooks). At root idle, Stop can request another model turn.
-Tool guards remain disabled ([Limits](#limits)). A live OpenCode 2.6.4 request confirmed delivery of project names at session start.
+[Session guards](#optional-session-guards) are optional and off by default. A live OpenCode 2.6.4 request confirmed delivery of project names at session start.
 OpenCode 1.x is not supported. The install command is also in the [README](../../README.md#opencode).
+
+## Optional agent definitions
+
+From a checkout, print the native JSON for selected agents:
+
+```sh
+node plugins/aidrian/opencode/agent-export.mjs aidrian-explorer aidrian-architect
+```
+
+Copy only missing entries under `agents` into the global `opencode.json` or `opencode.jsonc`.
+Keep existing entries, including disabled ones. The command reads the packaged catalog and writes
+only to standard output. Repeat after upgrades to compare updated prompts and restrictions.
+Project settings can override the global definitions. Check effective permissions before dispatch.
+
+On OpenCode 2.6.6, `node scripts/opencode-agent-opt-in-proof.mjs` loaded all 31 exported roles
+in a private global configuration and checked their instructions and last matching permission rules.
+Separate test entries verified project overrides and disables. A scripted dispatch and resume
+delivered the exported explorer instructions to the same child on both turns.
 
 ## Install
 
@@ -78,10 +96,28 @@ and the single text item in `tool_response.content` both held the marker, `outpu
 `metadata.status` was `completed`. The observers save only fixed verdicts and the script filenames with
 their installation paths. They save no hook payload, environment, `PATH` or session ID.
 
-Run `node scripts/opencode-install-proof.mjs --blocking-candidate` separately to test a **disposable
-candidate**. The probe checks the agent, Bash and write fixture pairs against the archived routes and changes only
-the guard registry in the temporary package, keeping Stop enabled. The agent gate runs alongside the Bash
-or file guard. With `git.mainCheckout.guard` enabled in a temporary Git project, OpenCode 2.6.4
+### Optional session guards
+
+For attended work in a task worktree, replace the existing plugin entry with the object form below.
+Keep the existing package reference if it differs. Only the boolean `true` enables the extra checks.
+
+```json
+{
+  "plugins": [
+    { "package": "github:<owner>/aidrian#main::path:plugins/aidrian", "options": { "sessionGuards": true } }
+  ]
+}
+```
+
+This adds agent, Bash, file, direct GitHub and tracker checks to `execute.before`. It refuses unknown
+tools, including the outer Code Mode `execute` wrapper and session moves. Use `codemode: false` on
+individual MCP servers for direct calls. Ordinary wrapped tools may stop working. Remove the option
+to restore the default. Neither mode authorizes merging or unattended work: independent shells can
+start before plugin setup and later plugins can change a checked call. See [Limits](#limits).
+
+`node scripts/opencode-install-proof.mjs --blocking-candidate` exercises the option on an unmodified
+Git installation. The agent gate runs alongside the Bash or file guard. With `git.mainCheckout.guard`
+enabled in a temporary Git project, OpenCode 2.6.6
 returned the tracked-file refusal to the loopback model and left `tracked.txt` unchanged. The ignored
 `control.txt` received the same write and the model received `control-ok`. The probe checks installed
 paths and bytes, shell hook inputs, the exit 2 and refusal trace, then exit 0 and the control's post-hook result.
@@ -89,7 +125,15 @@ An edit of the tracked file triggered both guards. The model received the agent 
 order. A direct write to the tracked file triggered only the file guard's refusal. A write to ignored `allowed.md`
 succeeded and ran the Markdown post-hook. The same session then read the original tracked file, found it
 by `glob` and `grep`, and loaded the full installed `session-handoff` skill. Each of those four calls
-ran the agent gate successfully. The shipped guard registry still admits only root Stop.
+ran the agent gate successfully. The default guard registry still admits only root Stop.
+
+On 2.6.6 `node scripts/opencode-direct-proof.mjs --combined` and
+`node scripts/opencode-github-proof.mjs --combined` loaded the server entry with the option enabled.
+Only the configured workspace and the two permitted comment controls reached the inert servers.
+Both GitHub namespaces refused the pending merges.
+`node scripts/opencode-guarded-child-proof.mjs` checked `write`, `edit` and `patch` with the local
+package entry on 2.6.6. Direct and resumed children received the refusals, and only the permitted
+changes reached disk.
 
 ## Update
 
@@ -179,8 +223,9 @@ events that `plugins/aidrian/lib/hook-result.mjs` says cannot block (`canBlock`,
 `SessionStart` and `SubagentStart`, whose lines reach the model on `context`, `PostToolUse` on `execute.after`, and
 `SessionEnd` on OpenCode's `session.deleted` event, which is no hook: the bridge reads it from the event stream
 ([Session end](#session-end)).
-`PreToolUse`, `UserPromptSubmit` and `PreCompact` remain disabled. Only `hook-stop.mjs` has a production
-entry in `GUARDS`. Each entry requires the exact event, script and fixture name. The bridge filters
+`UserPromptSubmit` and `PreCompact` remain disabled. `GUARDS` contains only `hook-stop.mjs`.
+`SESSION_GUARDS` adds five `PreToolUse` scripts for [optional session guards](#optional-session-guards).
+Each entry requires the exact event, script and fixture name. The bridge filters
 the generated list by event and script before it registers callbacks, so a second guard sharing the same callback
 stays out. Both build and build check validate the pair of live fixtures. When one script has multiple matchers,
 `additionalFixtures` lists the other fixture names. Each pair must identify exactly one matcher, and every
@@ -347,17 +392,17 @@ fixture's `live` flag, its provenance line, and the pull request's review.
 | --- | --- | --- | --- |
 | `hook-bash-post.mjs` | yes | live on OpenCode 2.6.4 (root check records and delegated runs) | Pull request ledger and worktree links verified by fixtures only. |
 | `hook-session-start.mjs` | yes | live on OpenCode 2.6.4 (root session, project names) | |
-| `hook-prompt.mjs` | no | - | `node scripts/opencode-prompt-proof.mjs` verified on 2.6.4 that the resumed prompt carried the shared names reminder as a separate attachment. Refusal remains unverified. |
-| `hook-agent-gates.mjs` | no | - | Root and child writes verified in the test bridge only ([Session ids](#session-ids)) |
+| `hook-prompt.mjs` | no | - | Native prompt context delivers the shared names reminder on 2.6.6. The test route delivered it on 2.6.4. Refusal remains unverified. |
+| `hook-agent-gates.mjs` | opt-in | live on OpenCode 2.6.6 | Root writes verified on a Git installation; child writes in the test bridge ([Session ids](#session-ids)) |
 | `hook-enter-worktree.mjs` | no | - | Claude Code's `EnterWorktree` tool, which OpenCode does not have |
-| `hook-bash.mjs` | no | - | The [root probe](#live-bash-probe) covers shell rules and the [child probes](#child-guard-probes) cover pending merges and views. The [limits](#limits) still prevent routing it. |
-| `hook-write.mjs` | no | live on OpenCode 2.6.4 | The [live probe](#live-file-tool-probe) covers terms refusals and controls for `write`, `edit` and `patch` in roots, direct and resumed children, and grandchildren. Code Mode remains unverified ([Limits](#limits)). |
-| `hook-mcp-github.mjs` | no | - | `node scripts/opencode-github-proof.mjs` verified pending-review refusals and permitted comments for direct `github` and `plugin_github` calls on 2.6.4, including [child sessions](#child-guard-probes). Code Mode remains unverified. |
-| `hook-tracker-pre.mjs` | no | live on OpenCode 2.6.4 (direct MCP, root, direct and resumed children, and grandchildren) | CI replays the root workspace refusal and control through the tracker hook and checks child identity. Wrapped calls still need evidence before registration. |
-| `hook-ask.mjs` | no | - | It runs before a question, and no route runs before a tool call |
+| `hook-bash.mjs` | opt-in | live on OpenCode 2.6.6 | The [root probe](#live-bash-probe) covers shell rules and the [child probes](#child-guard-probes) cover pending merges and views. Independent shells remain outside the check. |
+| `hook-write.mjs` | opt-in | live on OpenCode 2.6.6 | The [live probe](#live-file-tool-probe) covers terms refusals and controls for `write`, `edit` and `patch` in roots, direct and resumed children, and grandchildren. |
+| `hook-mcp-github.mjs` | opt-in | live on OpenCode 2.6.6 | `node scripts/opencode-github-proof.mjs` verified pending-review refusals and permitted comments for direct `github` and `plugin_github` calls, including [child sessions](#child-guard-probes). |
+| `hook-tracker-pre.mjs` | opt-in | live on OpenCode 2.6.6 | CI replays the direct workspace refusal and control through the tracker hook and checks child identity. |
+| `hook-ask.mjs` | no | - | No verified refusal and control pair |
 | `hook-agent-pre.mjs` | no | - | No agent of this plugin runs on OpenCode, so no model choice reaches one |
 | `hook-markdown-wrap.mjs` | yes | fixture only | |
-| `hook-agent-post.mjs` | yes | fixture only | |
+| `hook-agent-post.mjs` | yes | live on OpenCode 2.6.6 | `node scripts/opencode-role-proof.mjs` verified the root, resumed and nested dispatch records. |
 | `hook-plan-exit.mjs` | no | - | Claude Code's `ExitPlanMode` tool |
 | `hook-tracker-post.mjs` | yes | fixture only | |
 | `hook-compact.mjs` | no | - | Native compaction context supplies the same static checklist on 2.6.6. The test route delivered it on 2.6.4. Refusal remains unverified. |
@@ -407,7 +452,7 @@ On OpenCode 2.6.4, two more runs of the same script reproduced the six hook inpu
   `parentID` links. Every hook received the original `build` session as `session_id` and the grandchild as `agent_id`.
 
 All three child probes also checked the view recorder's `OPENCODE_SESSION_ID` against the calling child's ID.
-Production tool guards remain off. These runs cover one follow-up within the same process and one level of nesting.
+These runs cover one follow-up within the same process and one level of nesting.
 `node scripts/opencode-restart-proof.mjs` separately resumed the original child across two standalone
 restarts on 2.6.4. A temporary recording route saw the same root `session_id` and child `agent_id` on
 each successful read. Shared-service restarts, deeper trees, Code Mode and scheduled calls remain unverified.
@@ -454,13 +499,13 @@ Replacing `--child` with `--nested` ran both sequences in `general` grandchildre
 both parent links and confirmed that hook stdin named the root and the grandchild. With `--resumed`,
 each root waited for its child's first turn to finish, then passed the returned `sessionID` to a second
 dispatch. The same child made every file call. Both modes verified the same model replies, hook exits
-and file effects on OpenCode 2.6.4. The installed bridge still runs no write guard.
+and file effects on OpenCode 2.6.4. The installed write guard requires `sessionGuards`.
 
 ### Attribution
 
 When a project requests commit or pull request attribution, the session start supplies the configured format.
 Each model request supplies its own provider and model IDs, so switching models updates the guidance.
-This is guidance only: the production bridge still runs no Bash guard.
+This is guidance only. The Bash guard requires `sessionGuards`.
 
 The [live Bash probe](#live-bash-probe) checks OpenCode 2.6.4's `app.version` and the `providerID` and `id`
 of the assistant message whose `id` matches the shell event's `messageID`. That lookup runs only for a
@@ -631,7 +676,7 @@ through the `events` seam. None means no OpenCode hook or session read gives the
 | `effort` | `hook-session-start.mjs`, for a subagent's effort line, through Claude Code's adapter (`subagentEffort`, which reads `effort.level`) | None: the OpenCode adapter reads no effort |
 | `session_id` | `hook-agent-gates.mjs`, `hook-bash.mjs`, `hook-bash-post.mjs`, `hook-write.mjs`, `hook-mcp-github.mjs`, `hook-tracker-pre.mjs`, `hook-tracker-post.mjs`, `hook-agent-post.mjs`, `hook-session-start.mjs`, `hook-prompt.mjs`, `hook-stop.mjs`, `hook-subagent-stop.mjs`, `hook-session-end.mjs`, and every hook's refusal row (`lib/hook-deny.mjs`) | The event's `sessionID`, followed up its parents to the root session ([Session ids](#session-ids)) |
 | `agent_id` | `hook-agent-gates.mjs` and the guards it calls, `hook-bash.mjs` and its rules, `hook-bash-post.mjs`, `hook-tracker-pre.mjs`, `hook-tracker-post.mjs`, `hook-agent-pre.mjs`, `hook-agent-post.mjs`, `hook-enter-worktree.mjs`, `hook-plan-exit.mjs`, `hook-session-start.mjs`, `hook-prompt.mjs`, `hook-subagent-stop.mjs`, `hook-session-end.mjs`, and every hook's refusal row (`lib/hook-deny.mjs`) | The event's `sessionID`, when it is a child session's |
-| `agent_type` | `hook-agent-gates.mjs`, `hook-tracker-pre.mjs`, `hook-tracker-post.mjs`, `hook-subagent-stop.mjs` (its delivery check and stop row), `hook-agent-post.mjs`, and every hook's refusal row (`lib/hook-deny.mjs`) | None: a tool event's `agent` names the agent a session runs, OpenCode's own `build` or `plan` among them, and no agent of this plugin is installed there. A child session's call carries `agent_id` alone, so the agent gates hold it to every `agents` entry, as the strictest subagent ([Agents](../config.md#agents)), once a route runs before a tool call; none does yet |
+| `agent_type` | `hook-agent-post.mjs` | Only a completed child dispatch with a successful parent walk gets the calling session's role. Optional pre-tool gates still apply every `agents` entry to a child ([Agents](../config.md#agents)). |
 | `cwd` | Every script but `hook-compact.mjs` | A tool event: a shell call's `workdir`, which no other tool's input is read for, `~` from the home folder, resolved by path from the session's folder, else the session's folder from a session read; on `execute.after`, a call whose folder neither names is skipped, as [Hooks](#hooks) says. Any other hook: the root session's folder, from its session read, and a child's `--subagent` start the child's own. `SessionEnd`: the root's last folder a finished walk gave, since a deleted session is not read |
 | `tool_name`, `raw_tool_name` | `hook-agent-gates.mjs`, `hook-bash.mjs`, `hook-mcp-github.mjs`, `hook-tracker-pre.mjs`, `hook-tracker-post.mjs`, `hook-agent-pre.mjs`, `hook-agent-post.mjs`, `hook-ask.mjs`, `hook-enter-worktree.mjs`, `hook-plan-exit.mjs`, and every hook's refusal row (`lib/hook-deny.mjs`) | The event's `tool`, mapped by the adapter's `hookInput` through the name table the bridge picks its routes by: a built-in tool as the standard tool of its job, and an MCP tool as `mcp__<server>__<tool>` from `info` |
 | `permission_tool_name` | `hook-agent-gates.mjs` | None: the adapter sets none, as no OpenCode tool is known to run under another tool's permission rules |
@@ -640,7 +685,7 @@ through the `events` seam. None means no OpenCode hook or session read gives the
 | A file edit's path and text | `hook-write.mjs`, `hook-markdown-wrap.mjs`, `hook-agent-gates.mjs`, each through `fileEditOf` alone | The adapter's `fileEdit`, from the `edit`, `write`, and `patch` tools' input; only `hook-markdown-wrap.mjs`, after the edit, is routed |
 | A file read's path | `hook-agent-gates.mjs`, through `fileReadOf` alone | The adapter's `fileRead`: `path` of the `read`, `grep`, and `glob` tools' input, the call's folder when unset |
 | An MCP tool's input | `hook-mcp-github.mjs`, `hook-tracker-pre.mjs` | The event's `input`, as the server takes it, once a route runs before a tool call |
-| The input of `Agent`, `AskUserQuestion`, and `EnterWorktree` | `hook-agent-pre.mjs`, `hook-agent-post.mjs`, `hook-ask.mjs`, `hook-enter-worktree.mjs` | None: OpenCode has no `EnterWorktree`, and its `subagent` and `question` tools take inputs of their own, of which the adapter maps a `subagent` call's `agent` to `subagent_type` alone. `hook-agent-post.mjs` reads that and `description` |
+| The input of `Agent`, `AskUserQuestion`, and `EnterWorktree` | `hook-agent-pre.mjs`, `hook-agent-post.mjs`, `hook-ask.mjs`, `hook-enter-worktree.mjs` | OpenCode has no `EnterWorktree`. The adapter maps a native `subagent` call's `agent` to `subagent_type`. After dispatch, a child `sessionID` in the input marks a resume. A returned ID alone does not. |
 | `tool_response` | `hook-bash-post.mjs` (`shellOutput`), `hook-tracker-post.mjs` (`toolResponse`), `hook-agent-post.mjs` | A completed call's `result`, read through the adapter; for an agent dispatch, none |
 | `transcript_path` | `hook-agent-gates.mjs` (the Human's typed prompts, which lift a session's unattended mark), `hook-subagent-stop.mjs` (the requests a subagent's transcript copies from its parent's), `hook-prompt.mjs`, `hook-stop.mjs`, `hook-session-end.mjs`, `hook-plan-exit.mjs`, and the rules of `hook-bash.mjs` and `hook-mcp-github.mjs` that read the Human's answers or a commit's author | None: OpenCode keeps a session in its own store, which no transcript reader of this plugin reads (`transcripts: false`) |
 | `agent_transcript_path` | `hook-subagent-stop.mjs` | None, for the same reason |
@@ -671,8 +716,8 @@ through the `events` seam. None means no OpenCode hook or session read gives the
   gives no session, a walk that runs out of its 8 steps, as on a cycle, and a walk that ends at a linked session are
   unfinished. Such a call is sent with the id the kept links lead to as `session_id`, 8 of them at most, the calling
   session's own id when it holds none, and the calling session as `agent_id`, never as the root session's own call, so a
-  child's call keeps its root session's holds, and the agent gates would judge it as the strictest subagent once a route
-  runs before a tool call ([Agents](../config.md#agents)); none does yet. A start, stop, prompt, or compaction runs
+  child's call keeps its root session's holds. The optional agent gates judge it as the strictest
+  subagent ([Agents](../config.md#agents)). A start, stop, prompt, or compaction runs
   nothing for an unfinished walk.
 - A subagent's own shell names the child session in `OPENCODE_SESSION_ID`, so that command run there shows none of
   the root session's pull requests.
@@ -707,7 +752,7 @@ Set it as `AIDRIAN_NODE` is set: `opencode service set env AIDRIAN_OPENCODE_TRAC
 
 | `step` | When | `status` |
 | --- | --- | --- |
-| `setup` | Once, when OpenCode loads the plugin | How many OpenCode hooks it registered besides `create.before`: 4 with the production routes (`execute.after`, `experimental.idle`, `context`, and `compaction`), or 2 (`context` and `compaction`) to give a notice when it read no route list or found no Node |
+| `setup` | Once, when OpenCode loads the plugin | How many OpenCode hooks it registered besides `create.before`: 5 with the production routes (`execute.after`, `experimental.idle`, `context`, `prompt` and `compaction`), or 2 (`context` and `compaction`) to give a notice when it read no route list or found no Node |
 | `off` | Once, at setup, when it found no Node, before `setup` | `node` |
 | `unregistered` | At setup, for each OpenCode hook that failed to register, and each route whose script is not on disk, before `setup` | The OpenCode hook, such as `execute.after`, with `script`, one line for each script it would have run (`create.before`, `context`, and `compaction` have no `script`), or `missing`, with the script not on disk at setup, whose route stays registered: each call checks again, as a `run` with `missing` until the script is restored |
 | `run` | Each time it ran a script, or found it gone | The exit code or signal, `timeout` when it killed the script at its time, a start error's code, such as `ENOENT`, or `missing`, a script not on disk when the call came, which it does not spawn, or gone when it exited 1, and it runs again on the first call after it is restored; each of the last two ends that call alone, and on a blocking route refuses a subagent's call |
@@ -753,8 +798,8 @@ the Git entry `plugin add` wrote, with `--standalone` on every call but those th
 These rules hold Claude Code and Codex sessions, the hosts whose hooks run the guards. A session no Human attends on
 either is refused a write of OpenCode's host files in the places below, and the OpenCode commands below; a subagent
 and a session the background handoff route started are also refused a start of an OpenCode session. They do not
-cover every place an OpenCode session loads from ([Limits](#limits)), and they hold no session that runs on OpenCode,
-where no tool guard runs.
+cover every place an OpenCode session loads from ([Limits](#limits)). OpenCode itself has no supported
+unattended execution mode in this plugin.
 
 **Host files at a checkout's root.** `.opencode` and `.agents`, folders refused with all they hold, and
 `opencode.json` and `opencode.jsonc`, files, also met through a hard link: `.opencode/plugins/` loads code into the
@@ -952,9 +997,9 @@ in the installed plugin.
 
 | Area | Available in the installed plugin | Verified separately or still missing |
 |---|---|---|
-| Startup and skills | Session start guidance and eight skills: `knowledge`, `adr-writer`, `lesson`, `harness-health`, `session-handoff`, `session-continue`, `worktree-new`, `worktree-cleanup` | A scripted model ran the health report and planned worktree creation and cleanup. Automatic continuation remains unavailable. |
-| Guards | No tool guards | Tests verified refusals and allowed calls for [Bash and GitHub](#child-guard-probes), [file changes](#live-file-tool-probe), agent gates and direct tracker calls. |
-| Agents | Dispatch records for native agents | The build generates aidrian agents. The plugin does not install them or apply project model defaults. |
+| Startup and skills | Session start guidance and [twelve skills](../agents-and-skills.md) | A scripted model ran the health report, created and revised local plans and planned worktree creation and cleanup. Automatic continuation remains unavailable. |
+| Guards | [Optional session guards](#optional-session-guards), off by default | Independent shells, plugin startup and subsequent changes by other plugins prevent unattended enforcement. |
+| Agents | Dispatch records and [manual JSON export](#optional-agent-definitions) | The plugin does not automatically register agents or apply project model defaults. |
 | Prompt, compaction and stop | Native summary context includes the shared checklist. Root Stop can request another turn at the token ceiling. | Blocking prompt and compaction routes remain disabled. |
 | Handoff | No automatic continuation | The [private history proof](#private-history-proof) reads usage after shutdown. Live hooks still need a history source. |
 
@@ -969,20 +1014,25 @@ from root and child sessions, write and patch gates, and outer session-move refu
 idle context reads still omitted the first primary request after compaction. These probes require
 one consistent host version throughout each run.
 
-- No aidrian tool guard runs on an OpenCode session: not the agent gates, the Bash rules, the write hook, the merge guard,
-  nor the tracker guard. The [child probes](#child-guard-probes) verified Bash and GitHub merge checks only in a disposable project.
-  Where OpenCode is set up, `aidrian check` warns that no merge guard, Bash rule, or write guard holds an OpenCode
-  session and that an independent shell can run before plugins load. Work only in a task worktree and never merge
+- Tool checks require explicit opt-in. The [child probes](#child-guard-probes) verified Bash and GitHub merge checks in a disposable project.
+  `aidrian check` detects configuration but cannot certify active callbacks. It warns about default coverage
+  and independent shells. Work only in a task worktree and never merge
   from OpenCode. OpenCode is set up when its global
   config, the file `OPENCODE_CONFIG` names, or a config in the project's root or a folder above it names this plugin
   ([the probe](adding-a-host.md#the-adapters-fields)). The probe reads at most 64 folders, the root among them, while
   OpenCode reads up to `/`, so a config deeper above than that loads in OpenCode with no warning from `aidrian check`.
 - `aidrian pr auto-merge` refuses a detected OpenCode session because the bridge lacks merge guard delivery.
-  The root Stop hook cannot block tool calls, so a direct `gh pr merge` runs unchecked.
+  By default `gh pr merge` runs unchecked. The optional checks cannot guarantee coverage of every merge path.
 - The rules on OpenCode's files and commands (`.opencode`, `.agents`, `opencode.json`, `opencode.jsonc`, and
   `opencode`'s own subcommands) hold Claude Code and Codex sessions no Human attends, in the places
   [above](#rules-for-the-other-hosts-sessions) names, and hold no session that runs on OpenCode.
-- Native summary context supplies the checklist for started sessions. Prompt lines remain unavailable.
+- Native summary context supplies the checklist for started sessions. `node scripts/opencode-prompt-proof.mjs`
+  verified that a resumed prompt on 2.6.6 carried the shared names reminder as an attachment.
+  `node scripts/opencode-install-proof.mjs --prompt` confirmed one reminder after a triggering reply
+  and none after an ordinary reply in an isolated Git installation.
+  The native callback sends only the bounded previous root reply and session metadata to `names-reminder.mjs`.
+  The helper receives no Human prompt or transcript. A failure leaves the prompt unchanged.
+  Use `--routed` for the separate test route. Handoff cancellation remains unavailable.
   The blocking `PreCompact` and `UserPromptSubmit` routes still need live
   refusal checks. The live `Stop` probe verified the announcement warning and token reminder. Transcript-dependent checks remain
   unverified. Only tests enable the prompt and compaction routes ([Hooks](#hooks)).
@@ -1014,7 +1064,16 @@ one consistent host version throughout each run.
 - A scripted model loaded `skill-writer` and `knowledge` on OpenCode 2.6.4 in a trial. The plugin leaves
   `skill-writer` out of the installed catalog: its case runner uses Claude and publishing calls `pr-write`,
   which is unavailable here.
-- Through `skill.transform`, the plugin offers `knowledge`, `adr-writer`, `lesson`, `harness-health`, `session-handoff`, `session-continue`, `worktree-new`, and `worktree-cleanup` from
+- On 2.6.6 `node scripts/opencode-manual-skill-proof.mjs` showed that `autoinvoke: false` hides
+  guidance but still permits loading a skill by ID. Manual-only skills remain excluded.
+- `node scripts/opencode-challenge-proof.mjs` verifies the complete skill and plan schema and a scripted
+  local plan change from `ready` to `open-questions`. Interactive questioning remains unverified.
+- `node scripts/opencode-persona-proof.mjs` verifies a scripted audit of a local guide. The report
+  and sidecar passed `aidrian audits check` with an unavailable owner. Browser walks remain unverified.
+- `node scripts/opencode-planning-proof.mjs` verifies local plan and initiative blueprint creation,
+  a status update through `aidrian plan`, and a scripted stop when a required architect is unavailable.
+  The provider supplies the decisions. The probe publishes nothing to a tracker.
+- Through `skill.transform`, the plugin offers `knowledge`, `adr-writer`, `lesson`, `harness-health`, `session-handoff`, `session-continue`, `worktree-new`, `worktree-cleanup`, `challenge`, `persona-audit`, `planning-agent`, and `initiative-agent` from
   the shared skill files. Existing IDs win. Skills with extra frontmatter such as manual invocation rules stay out.
   On OpenCode 2.6.4, `node scripts/opencode-proof.mjs --knowledge` uses the isolated [live Bash probe](#live-bash-probe)
   setup to check the first six descriptions and bodies and read the code style, ADR template, brief template and reread checklist.
@@ -1056,9 +1115,9 @@ one consistent host version throughout each run.
   the subagent stop's running-children check, which tells the subagent's own tasks from the others by its
   transcript; and the delivery check's handoff file, whose brief it reads from the subagent's transcript.
   The announce, hand-back, and delivery checks read the last message from `session.context`, read at idle.
-- Once the Bash rules run there, a rule that needs an answer the Human gave through the question tool, such as the
+- With optional session guards, a Bash rule that needs an answer the Human gave through the question tool, such as the
   review sign-off rule, finds none in a transcript and refuses.
-- Once the agent gates run there, they never lift a session's unattended mark when the Human types, since they read
+- The optional agent gates cannot lift a session's unattended mark when the Human types, since they read
   the Human's prompt from the transcript.
 - The subagent stop evidence check does not yet read the recorded test runs here.
 - No live hook reads OpenCode history, so transcript-based cost rows and reminders stay off.
@@ -1067,19 +1126,29 @@ one consistent host version throughout each run.
   after its work. The adapter's `capabilities.backgroundSessions` declares `{ unsupported }` with that reason and
   nothing else ([the adapter's fields](adding-a-host.md#the-adapters-fields)), which `backgroundList` and
   `backgroundHeld` pass on as `byDesign: true`. By the adapter's declaration, held by `test/adapters.test.mjs`.
+- The [OpenCode CLI](https://opencode.ai/docs/cli/) describes `--standalone` as a private server.
+  That leaves file and network access to the operating system. Before advertising `projectStart`,
+  the harness needs an external sandbox covering the server, tools and descendants from startup,
+  including the period before [plugin hooks](https://opencode.ai/docs/build/plugins/server/) register.
+  Each attempt must verify its writable paths, protected state and network policy before work starts.
+  The supervisor must identify the session, confirm shutdown of the server and its descendants, and
+  retain ownership when termination is uncertain. Session guards alone cannot supply those guarantees.
 - The plugin does not install its generated agents. A `subagent` call of OpenCode's own agents still writes
   a dispatch row.
   Its agent type is the agent the call named, or `general-purpose` when its input names none.
-  Its dispatcher is `main` in a root session, and `general-purpose` in a child session, whose call carries no agent type.
+  Its dispatcher is `main` in a root session and the calling child's role when available, otherwise `general-purpose`.
   A call whose input sets `sessionID` is a follow-up to a subagent already started, by the 2.4.1 source.
   It writes a row too, so the rows count more dispatches than there were subagents.
   A row says its subagent did not run in the background, since it reads Claude Code's
   `run_in_background` and `async_launched`, which OpenCode's call does not have, though by that source OpenCode's
-  subagents always do; no test asserts this. No OpenCode session has run this.
+  subagents always do. The background flag remains unreliable.
+  On 2.6.6 `node scripts/opencode-role-proof.mjs` matched `agent_id` to the independently observed
+  child on fresh, resumed and nested dispatches. Missing or conflicting output and metadata IDs
+  leave `agent_id` null, as does a mismatch with the requested child on resume.
 - An MCP server whose namespace ends in `_`, holds `__`, or is `opencode`, `automation`, `machine`, or `browser`, or
   whose tool's effective name starts with `mcp__`, has no standard name: its calls run no route and are counted
   unguarded after execution. In tests the before-call hook refuses any unidentified tool with trace status `unknown`
-  before route selection, including tools with missing MCP metadata. Production still has no before-call hook.
+  before route selection, including tools with missing MCP metadata. The same check applies with `sessionGuards`.
   On OpenCode 2.6.4 `node scripts/opencode-proof.mjs --unknown` verified the refusal of `execute` with
     `return 42` after the Bash refusal and control. The [installation probe](#install) verifies that
     `read`, `glob`, `grep` and `skill` still work with the before-call hook enabled.
@@ -1142,7 +1211,7 @@ one consistent host version throughout each run.
   - `patch` reads as `Edit`. The shared agent gate also checks a `Write` denial when a patch adds a file.
     On OpenCode 2.6.4, `node scripts/opencode-agent-gates-proof.mjs --patch` verified that a disposable
     bridge refused a combined update and addition, then allowed the update alone. The installed bridge
-    still runs no agent gate.
+    runs the agent gate only with `sessionGuards`.
   - In a machine's local settings file of mixed line endings, a `replaceAll` is replayed as written, while `edit` matches
     past the line endings.
   - `node scripts/opencode-agent-input-proof.mjs` checked native `subagent` delivery on OpenCode 2.6.4 in two
@@ -1164,8 +1233,9 @@ one consistent host version throughout each run.
     provider unchanged in the control. Model-free follow-ups retained each initial model. An explicit
     `localprobe/second` on a follow-up replaced the configured default. Separate file reads confirmed the
     same explorer and parent across both turns. The real hook ran twice in each scenario and the child
-    received its generated instructions on both turns. Model variants and automatic catalog installation
-    remain unverified.
+    received its generated instructions on both turns. On 2.6.6 `node scripts/opencode-variant-proof.mjs`
+    verified parent variant inheritance, configured agent selection, explicit dispatch and resume overrides
+    and retention on resume through synthetic provider request fields. Paid providers remain unverified.
 - `node scripts/opencode-agent-registration-proof.mjs` registered the generated explorer via
   `ctx.agent.transform` in a disposable plugin on 2.6.4. The child received the generated instructions
   and read a local file. Appending restrictions to the default permissions denied shell, delegation and
@@ -1176,6 +1246,9 @@ one consistent host version throughout each run.
   `node scripts/opencode-agent-precedence-proof.mjs` checked later discovery at prompt time on 2.6.6.
   It found partial JSON and Markdown overrides but omitted disabled IDs. Registering missing IDs then
   advertised a disabled agent. The installed plugin leaves registration off.
+  `node scripts/opencode-agent-opt-in-proof.mjs` verified that project JSON disables apply to global
+  JSON definitions. Partial overrides inherit omitted fields and restrictions. Global Markdown could
+  recreate a disabled agent, so the plugin does not install agents that way.
 
   On 2.6.6 the Git installation probe compared the registration helper, metadata and every prompt byte
   with the source package and saw no aidrian agent advertised. All four installation scenarios passed.
@@ -1190,10 +1263,8 @@ one consistent host version throughout each run.
 - A shell call whose `workdir` names no folder here, such as one on another machine, records nothing, since its folder
   is not known here; so does one whose session's folder is gone or could not be read, unless an absolute or `~`
   `workdir` names its folder.
-- No route runs before a tool call, so while `tracker.enabled` is true, `aidrian check` warns on a machine where
-  OpenCode is set up: "on OpenCode, a write through any MCP tool passes unchecked".
-  The `Tracker guard` start line names only the servers whose tools the lists leave out; on OpenCode no tracker write is
-  judged, whatever the lists hold.
+- With `tracker.enabled`, `aidrian check` warns because the default plugin configuration leaves tracker
+  writes unchecked. The optional guard checks identified direct tools only.
 - The command guards do not read a package runner's command-string option, such as `npx -c` or `npm exec -c`, nor the
   forms `bun x` and `pnpx`.
 - Claude Code's confined sandbox hides Codex's `auth.json` only, not its `config.toml` or `history.jsonl`, and does not

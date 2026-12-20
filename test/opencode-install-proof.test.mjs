@@ -8,8 +8,11 @@ import path from 'node:path';
 import test from 'node:test';
 import { sampleReminder } from '../plugins/aidrian/lib/session-length.mjs';
 import { summaryContext } from '../plugins/aidrian/lib/summary-context.mjs';
-import { candidateRegistry, command, handoffCall, handoffReminder, installLauncher, observeHook, postVerdict,
-  stopVerdict, verifyCandidate, verifyDefaultAgents, verifyDelivery, verifyInstall, verifyStopCandidate, verifySummary } from '../scripts/opencode-install-proof.mjs';
+import { GUARDS, SESSION_GUARDS } from '../plugins/aidrian/opencode/routes.mjs';
+import { checkGuards } from '../scripts/opencode-evidence.mjs';
+import { reminder } from '../scripts/opencode-prompt-proof.mjs';
+import { command, handoffCall, handoffReminder, installLauncher, observeHook, postVerdict,
+  stopVerdict, verifyCandidate, verifyDefaultAgents, verifyDelivery, verifyInstall, verifyPrompt, verifyStopCandidate, verifySummary } from '../scripts/opencode-install-proof.mjs';
 
 const skills = ['skills/session-handoff/SKILL.md', 'skills/session-handoff/references/brief-template.md',
   'skills/session-handoff/references/brief-reread.md', 'skills/session-continue/SKILL.md'];
@@ -147,6 +150,36 @@ function packagePair(t, scripts, extra = []) {
   return { dir, source, installed, paths, files };
 }
 
+test('installed names reminder appears once on the resumed prompt only after a pronoun', t => {
+  const start = 'hook-session-start.mjs';
+  const stop = 'hook-stop.mjs';
+  const helper = 'names-reminder.mjs';
+  const scripts = [start, stop, start, helper, stop, start, helper, stop];
+  const { dir, paths, installed } = packagePair(t, scripts,
+    ['opencode/session-hooks.mjs', 'lib/names-reminder.mjs', 'lib/names.mjs']);
+  const trace = scripts.map(script => ({ step: 'run', script, status: 0 }));
+  const user = content => ({ role: 'user', content });
+  const first = [user('Start the probe')];
+  const second = [...first, { role: 'assistant', content: 'First step complete.' }, user('Continue the probe')];
+  const history = [...second, { role: 'assistant', content: 'I finished the second step.' }];
+  const text = `Finish the probe\n\nAttached file: aidrian\nDescription: aidrian hook context\n\n${reminder}`;
+  const last = [...history, user(text)];
+  const turns = [first, second, last];
+  const check = (requests = turns, steps = trace, entries = paths) => verifyPrompt(dir, entries, steps, requests);
+  check();
+  for (const bad of ['Finish the probe', text.slice(1), text + reminder, text.replace('ProbeHuman', 'Human'),
+    text.replace('ProbeAssistant', 'Assistant')]) {
+    assert.throws(() => check([first, second, [...history, user(bad)]]));
+  }
+  assert.throws(() => check([first, [...second, user(reminder)], last]));
+  assert.throws(() => check([first, second, [{ role: 'system', content: reminder }, ...last]]));
+  assert.throws(() => check([first, second, [user(text)]]));
+  assert.throws(() => check(turns, [...trace, { step: 'run', script: 'hook-prompt.mjs', status: 0 }]));
+  assert.throws(() => check(turns, trace, [...paths, 'hook-prompt.mjs']));
+  writeFileSync(path.join(installed, 'scripts', helper), 'changed');
+  assert.throws(() => check(), /differs from Git/u);
+});
+
 test('installed summary context reaches each summary attempt once and neither primary request', t => {
   const scripts = ['hook-session-start.mjs', 'hook-stop.mjs'];
   const extra = ['opencode/session-hooks.mjs', 'lib/summary-context.mjs'];
@@ -174,18 +207,17 @@ test('installed summary context reaches each summary attempt once and neither pr
   assert.throws(() => check(), /differs from Git/u);
 });
 
-test('adding the three disposable guards preserves the production Stop route', () => {
+test('the opt-in registry preserves Stop and every session guard needs live evidence', () => {
   const load = name => readFileSync(new URL(`../plugins/aidrian/opencode/${name}`, import.meta.url), 'utf8');
-  const text = load('routes.mjs');
   const routes = JSON.parse(load('routes.generated.json'));
-  const modified = candidateRegistry(text, routes);
-  const guard = ['agent-gates', 'bash', 'write'].map(id =>
-    `  Object.freeze({"event":"PreToolUse","script":"hook-${id}.mjs","fixture":"${id}"}),\n`).join('');
-  assert.ok(modified.includes(guard));
-  assert.equal(modified.replace(guard, ''), text);
-  assert.throws(() => candidateRegistry(modified, routes));
-  assert.throws(() => candidateRegistry(text + text, routes));
-  assert.throws(() => candidateRegistry(text, []));
+  assert.deepEqual(SESSION_GUARDS.slice(0, GUARDS.length), GUARDS);
+  assert.deepEqual(SESSION_GUARDS.slice(GUARDS.length).map(g => g.fixture),
+    ['agent-gates', 'bash', 'write', 'github', 'tracker']);
+  checkGuards(routes);
+  for (const guard of SESSION_GUARDS) {
+    assert.throws(() => checkGuards(routes.filter(r => r.script !== guard.script)));
+    assert.throws(() => checkGuards(routes, [...SESSION_GUARDS, guard]));
+  }
 });
 
 test('the installed handoff probe requires a reminder after the completed checkpoint', () => {
@@ -218,7 +250,7 @@ test('both Stop calls require the recorded host version', () => {
 test('the installed Stop candidate requires one send-back followed by a clean idle', t => {
   const scripts = ['hook-session-start.mjs', 'hook-stop.mjs', 'hook-stop.mjs'];
   const { dir, paths } = packagePair(t, scripts, ['opencode/routes.mjs', 'lib/stop-announce.mjs']);
-  const trace = [{ step: 'setup', status: 4 }, ...scripts.map((script, i) => ({ step: 'run', script, status: i === 1 ? 2 : 0 }))];
+  const trace = [{ step: 'setup', status: 5 }, ...scripts.map((script, i) => ({ step: 'run', script, status: i === 1 ? 2 : 0 }))];
   trace.splice(3, 0, { step: 'send-back', status: 'stop' });
   const check = (steps = trace, seen = [false, true]) => verifyStopCandidate(dir, paths, steps, seen);
   writeFileSync(path.join(dir, 'verdict'), 'first\ninvalid\n');
@@ -251,7 +283,7 @@ test('candidate requires both effects, model delivery and ordered installed hook
   const replies = [blocked, 'control-ok', refusal(`${agent}\n${trackedReason}`),
     blocked, 'Created file successfully: allowed.md', 'Read file tracked.txt, lines 1-1\n1: original',
     tracked, `Found 1 matches\n${tracked}:\n  Line 1: original`, skills[0]];
-  const trace = [{ step: 'setup', status: 5 }, ...scripts.map((script, i) => ({ step: 'run', script, status: [2, 6, 7, 9].includes(i) ? 2 : 0 }))];
+  const trace = [{ step: 'setup', status: 6 }, ...scripts.map((script, i) => ({ step: 'run', script, status: [2, 6, 7, 9].includes(i) ? 2 : 0 }))];
   for (const index of [11, 9, 4]) trace.splice(index, 0, { step: 'refuse', status: 'hook' });
   const check = (results = replies, steps = trace, entries = paths) => verifyCandidate(dir, entries, steps, results);
   check();
@@ -289,6 +321,7 @@ test('Git install requires successful production runs from one unmodified cached
   const catalog = {
     'opencode/agents.generated.json': JSON.stringify({ 'aidrian-one': fields, 'aidrian-two': fields }),
     'opencode/agents.mjs': 'helper',
+    'opencode/agent-export.mjs': 'exporter',
     'opencode/agents/aidrian-one.md': '---\nname: one\n---\nFirst prompt\n',
     'opencode/agents/aidrian-two.md': '---\nname: two\n---\nSecond prompt\n',
   };
@@ -296,7 +329,7 @@ test('Git install requires successful production runs from one unmodified cached
   for (const root of [source, installed]) {
     for (const [name, text] of Object.entries(catalog)) writeFileSync(path.join(root, name), text);
   }
-  const trace = [{ step: 'setup', status: 4 }, ...scripts.map(script => ({ step: 'run', script, status: 0 }))];
+  const trace = [{ step: 'setup', status: 5 }, ...scripts.map(script => ({ step: 'run', script, status: 0 }))];
   const check = (entries = paths, steps = trace, result = ['installed-probe-ok']) => verifyInstall(dir, entries, steps, result);
   check();
   assert.throws(() => check(paths, trace, ['private output']), { message: 'unexpected shell result' });

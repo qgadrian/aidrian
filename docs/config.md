@@ -1813,7 +1813,8 @@ outside backticks and quotes, and the agent asks again with the names (Claude Co
 
 A chat reply is read before any check could run, so it is not blocked. When the main session's last reply said one of
 those words outside code, quotes, and quoted lines (`> …`), the next turn starts with one line that names
-the words and both names (Claude Code).
+the words and both names (Claude Code and OpenCode). OpenCode checks only the preceding completed
+root reply, up to 32,768 UTF-16 code units.
 
 `.aidrian.local.json` wins over `config.json`, one name at a time.
 `aidrian check` names an unknown key and a name that is not a non-empty string.

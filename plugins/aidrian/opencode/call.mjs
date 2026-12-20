@@ -66,7 +66,8 @@ export async function callOf(runner, { blocking, name, event, info }) {
   // record-only route never records a call under the plugin's folder or the service's in its place.
   const known = sessionFolder !== null || (typeof workdir === 'string' && path.isAbsolute(expandedOf(workdir, home)));
   if (!blocking && (cwd === null || !known)) return { skip: 'cwd' };
-  return { base, cwd: cwd ?? base, event, root: session.root, agent: session.agent, info, identity };
+  const dispatcher = !blocking && name === 'Agent' ? session.dispatcher : undefined;
+  return { base, cwd: cwd ?? base, event, root: session.root, agent: session.agent, dispatcher, info, identity };
 }
 
 // Traces a `skip` for each route of a call sent nothing, and gives that call.
@@ -137,7 +138,8 @@ async function sessionOf(runner, get, sessionID, blocking = false) {
   if (blocking && (links.length || root !== sessionID)) descendants.push(null);
   remember(runner, root, finished ? last.dir : null, descendants);
   if (!finished) return { root, agent: sessionID, dir, rootDir: null, failed: true };
-  return { root, agent: links.length === 0 ? null : sessionID, dir, rootDir: last.dir };
+  return { root, agent: links.length === 0 ? null : sessionID, dir, rootDir: last.dir,
+    dispatcher: links.length ? own?.role : undefined };
 }
 
 // What one read gave of the session `id`, { parent, dir }, `parent` null when it names none or itself, or null when the
@@ -148,7 +150,9 @@ async function readOf(get, id) {
     if (!isSession(session, id)) return null;
     const { parentID } = session;
     const names = typeof parentID === 'string' && parentID !== '' && parentID !== id;
-    return { parent: names ? parentID : null, dir: session.location?.directory ?? null };
+    const role = typeof session.agent === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/u.test(session.agent)
+      ? session.agent : undefined;
+    return { parent: names ? parentID : null, dir: session.location?.directory ?? null, role };
   } catch {
     return null;
   }

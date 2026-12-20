@@ -1,7 +1,7 @@
 # aidrian harness
 
 This repository ships the `aidrian` plugin for Claude Code, Codex, and [OpenCode](docs/providers/opencode.md#limits),
-where root Stop checks run but tool guards remain disabled, and runs that plugin on itself.
+where root Stop checks run and session guards are opt-in, and runs that plugin on itself.
 
 Optimise for the people and AI sessions in projects that install aidrian: sessions that finish work correctly
 with little babysitting, and rules a project can adopt without friction.

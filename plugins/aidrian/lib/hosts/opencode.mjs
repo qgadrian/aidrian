@@ -87,6 +87,20 @@ function backgroundTasks(entries, owner) {
 // the call gives; an input that names no agent stays as it is.
 const agentInput = (given) => (isObject(given) && text(given.agent) !== null ? { ...given, subagent_type: given.agent } : given);
 
+const sessionId = value => typeof value === 'string' && /^ses_[a-zA-Z0-9]+$/u.test(value);
+
+// The bridge forwards completed dispatches only. Both native IDs must agree
+// with each other and, on a follow-up, with the requested child.
+function dispatchResult(input, args) {
+  const native = { ...input.tool_response };
+  delete native.agentId;
+  delete native.resumedAgentId;
+  const id = native.output?.sessionID;
+  if (sessionId(id) && native.metadata?.sessionID === id && id !== input.session_id && id !== input.agent_id &&
+      (args?.sessionID === undefined || args.sessionID === id)) native.agentId = id;
+  return native;
+}
+
 const PREFIX = 'aidrian-';
 const AGENTS = path.resolve(import.meta.dirname, '../../opencode/agents');
 // Config accepts free text. Allow only a single provider/model pair, without variant syntax.
@@ -116,7 +130,19 @@ function agentCallValues({ models, name, toolInput }) {
 function standardPayload(input) {
   const standard = standardToolName(input.tool_name, input.opencode.info);
   let named = standard === null || standard === input.tool_name ? input : { ...input, tool_name: standard, raw_tool_name: input.tool_name };
-  if (input.tool_name === 'subagent') named = { ...named, tool_input: agentInput(input.tool_input) };
+  if (input.tool_name === 'subagent' && standard === 'Agent') {
+    let args = agentInput(input.tool_input);
+    // Only the dispatch log needs the resume alias. Keep native rewrite inputs intact.
+    if (input.hook_event_name === 'PostToolUse' && isObject(args)) {
+      args = { ...args };
+      delete args.resume;
+      if (sessionId(args.sessionID)) args.resume = args.sessionID;
+    }
+    named = { ...named, tool_input: args };
+    if (input.hook_event_name === 'PostToolUse' && isObject(input.tool_response)) {
+      named.tool_response = dispatchResult(input, args);
+    }
+  }
   const { background } = input.opencode;
   if (!Array.isArray(background)) return named;
   return { ...named, background_tasks: backgroundTasks(background, text(input.agent_id) ?? text(input.session_id)) };
@@ -255,17 +281,18 @@ export default {
     agentCallValues,
     foregroundFlag: () => false,
     transcripts: false,
+    mergeGuard: false,
     trackerGuard: {
       verified: 'none',
-      evidence: 'the bridge runs no route before an MCP tool call, so no tracker write is judged on OpenCode; the record after a read runs',
-      unguardedRoutes: [{ name: 'any MCP tool', reason: 'the bridge runs no route before a tool call in this version' }],
+      evidence: 'the bridge records tracker reads by default; checking tracker writes requires sessionGuards: true and successful guard setup',
+      unguardedRoutes: [{ name: 'any MCP tool without active session guards', reason: 'the sessionGuards plugin option defaults to false' }],
     },
     // Whether OpenCode is set up to run this plugin here, `setUp({ env, root })`, from its config files alone
     // (opencode-setup.mjs): `aidrian check` names OpenCode's unguarded routes, and the gap below, only then
     // (lib/tracker-check.mjs).
     setUp,
-    // The bridge runs no tool guards, so `aidrian check` names these gaps where OpenCode is set up.
-    unguarded: { what: 'no merge guard, Bash rule, or write guard holds an OpenCode session. An independent shell can run before plugins load', doc: 'docs/providers/opencode.md#limits' },
+    // Setup detection cannot confirm which guards run in a session.
+    unguarded: { what: 'tool guards are off by default. The plugin option sessionGuards: true enables agent gates and checks on Bash, files, direct GitHub calls and tracker writes after setup. Independent shells, later plugins and setup failures can bypass checks. Never run unattended', doc: 'docs/providers/opencode.md#limits' },
     // Nothing here says whether OpenCode would let a session push to the remote.
     pushPermission: () => ({ answer: 'unknown' }),
     // No handoff continue route runs here, so no start carries a model or an effort on, and session.handoff.models.opencode

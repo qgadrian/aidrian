@@ -59,7 +59,7 @@ import { absolute, addBin, nodeOf, tracer } from './environment.mjs';
 import { appendContext, BLOCKING_HOOK, isFile, run, settle, transform } from './output.mjs';
 import { readRoutes, selectRoutes } from './route-select.mjs';
 import { admits, DELETED_EVENT, eventsFor, GUARDS } from './routes.mjs';
-import { addChecklist, addPromptPart, compactionHook, contextHook, promptFields, sessionRoutes, started } from './session-hooks.mjs';
+import { addChecklist, addPromptPart, compactionHook, contextHook, namesHook, promptFields, sessionRoutes, started } from './session-hooks.mjs';
 
 // The OpenCode session hook that runs before a session goes idle, where a Stop route can send it back.
 const IDLE_HOOK = 'experimental.idle';
@@ -69,8 +69,10 @@ const AFTER_HOOK = 'execute.after';
 const TOOL_HOOKS = new Set([BLOCKING_HOOK, AFTER_HOOK]);
 // How many calls' PreToolUse contexts the bridge keeps at most before it forgets them all.
 export const CONTEXTS_MAX = 256;
-// The session hooks the plugin's text reaches the model on, registered after the others (registerAll).
-export const SESSION_HOOKS = Object.freeze(['context', 'compaction']);
+// Context and compaction always have dedicated handlers. An explicit prompt
+// route takes precedence over the native names reminder.
+const dedicated = ['context', 'compaction'];
+export const SESSION_HOOKS = Object.freeze([...dedicated, 'prompt']);
 // A blocking route's script is killed no sooner than this long after its spawn: 1 s past the longest guard budget a
 // script gives itself from its start (lib/deadline.mjs), so its own "could not finish in time" refusal comes first.
 export const BLOCKING_KILL_MS = HELD_BUDGET_MS + 1000;
@@ -135,13 +137,16 @@ async function registerAll(context, seams) {
     notices.push('aidrian found no Node program (Node 22 on the PATH of the OpenCode service, or AIDRIAN_NODE as an absolute path), so no aidrian hook runs in this session.');
   } else {
     if (hooks.has('context') || hooks.has(DELETED_EVENT)) listen(runner);
-    for (const hook of [...hooks].filter((each) => !SESSION_HOOKS.includes(each) && each !== DELETED_EVENT)) {
+    for (const hook of [...hooks].filter((each) => !dedicated.includes(each) && each !== DELETED_EVENT)) {
       const only = hook === AFTER_HOOK && scriptsOf(hook).length === 0 ? "the context aidrian's hooks give before a tool call does not reach the model" : undefined;
       await add(TOOL_HOOKS.has(hook) ? context.tool : context.session, hook, callbackOf(runner, hook), only);
     }
   }
   if (!await register(() => context.shell.hook('create.before', (event) => addBin(event, bin)))) lost(trace, notices, 'create.before', [], "aidrian's bin folder is not put on the shell's PATH");
   if (notices.length > 0 || hooks.has('context')) await add(context.session, 'context', contextHook(runner), "aidrian's start lines and these notices do not reach the model");
+  if (absolute(node) && hooks.has('context') && !hooks.has('prompt')) {
+    await add(context.session, 'prompt', namesHook(runner, scripts), 'the names reminder is unavailable');
+  }
   if (notices.length > 0 || hooks.has('context') || hooks.has('compaction')) {
     const checklist = absolute(node) && hooks.has('compaction') ? sessionRoutes(runner, 'compaction', 'PreCompact', { apply: addChecklist }) : null;
     await add(context.session, 'compaction', compactionHook(runner, checklist), "aidrian's start lines and compaction checklist do not reach the compaction request");
@@ -363,11 +368,14 @@ function endSteps(runner) {
 // The standard envelope of the call for `route`: a subagent's call carries its root as session_id and its own id as
 // agent_id, so its records land in the root session's folder, as a subagent's do on a host that reads hooks.json.
 // `tool_name` is OpenCode's own, which the adapter maps through the same leaf, reading `opencode.info`.
-function toolPayload(context, route, { cwd, event, root, agent, info, identity }) {
+function toolPayload(context, route, { cwd, event, root, agent, dispatcher, info, identity }) {
   const callId = typeof event.id === 'string' ? { tool_use_id: event.id } : {};
+  // Naming a caller for an agent gate would narrow its restrictions. Only the dispatch log gets a role.
+  const attribution = dispatcher && route.event === 'PostToolUse' && route.script === 'hook-agent-post.mjs'
+    ? { agent_type: dispatcher } : {};
   return {
     hook_event_name: route.event, opencode: markOf(context, { info, ...identity }), session_id: root, ...(agent ? { agent_id: agent } : {}), cwd,
-    tool_name: event.tool, tool_input: event.input, tool_response: event.result, ...callId,
+    tool_name: event.tool, tool_input: event.input, tool_response: event.result, ...callId, ...attribution,
   };
 }
 

@@ -78,9 +78,12 @@ function configure(dir, port) {
     type: 'local', codemode: false, protocol: 'legacy', cwd: dir,
     command: [process.execPath, fileURLToPath(import.meta.url), '--fake', namespace],
   }]));
-  write('opencode.json', { plugins: [dir], model: 'localprobe/probe', mcp: { servers }, provider: { localprobe: {
+  const plugin = mode === '--combined'
+    ? { package: fileURLToPath(new URL('../', bridge)), options: { sessionGuards: true } } : dir;
+  write('opencode.json', { plugins: [plugin], model: 'localprobe/probe', mcp: { servers }, provider: { localprobe: {
     npm: '@ai-sdk/openai-compatible', options: { baseURL: `http://127.0.0.1:${port}/v1`, apiKey: 'dummy' },
     models: { probe: { name: 'probe', tool_call: true } } } } });
+  if (mode === '--combined') return;
   const routes = JSON.parse(readFileSync(new URL('routes.generated.json', bridge), 'utf8'));
   write('routes.json', routes.filter((r) => r.event === 'PreToolUse'));
   write('package.json', { name: 'proof', type: 'module', exports: { '.': './server.mjs' } });
@@ -123,19 +126,42 @@ function sanitize(sent, dir) {
   });
 }
 
-export function verifyGithub(trace, sent, observations, received, dir, emit = () => {}) {
-  const payloads = sanitize(sent, dir);
-  const steps = trace.map(({ step, script, status }) => [step, script, status]);
-  assert.deepEqual(steps.shift(), ['setup', undefined, 2]);
+function verifyResults(observations, received) {
   assert.equal(observations.length, 1);
   assert.equal(observations[0].length, calls.length);
   assert.ok(received.every(({ namespace }) => namespaces.includes(namespace)));
   for (const [i, namespace] of namespaces.entries()) {
     const offset = 2 * i;
     assert.deepEqual(received.filter((row) => row.namespace === namespace), [calls[offset + 1]]);
-    assert.deepEqual(steps.splice(0, 3), [['run', script, 2], ['refuse', undefined, 'hook'], ['run', script, 0]]);
     assert.match(JSON.parse(observations[0][offset]).error.message, /never sent/u);
     assert.ok(observations[0][offset + 1].includes(`recorded locally: ${namespace}`));
+  }
+}
+
+export function verifyCombined(trace, observations, received) {
+  verifyResults(observations, received);
+  assert.deepEqual(received, calls.filter(call => call.name === 'add_issue_comment'));
+  const steps = trace.map(({ step, script, status }) => [step, script, status]);
+  assert.deepEqual(steps.shift(), ['setup', undefined, 6]);
+  assert.deepEqual(steps.shift(), ['run', 'hook-session-start.mjs', 0]);
+  for (const { name } of calls) {
+    const merge = name === 'merge_pull_request';
+    // The three before-call hooks finish in any order, within one call.
+    assert.deepEqual(steps.splice(0, 3).sort(), [
+      ['run', 'hook-agent-gates.mjs', 0], ['run', script, merge ? 2 : 0], ['run', 'hook-tracker-pre.mjs', 0],
+    ]);
+    assert.deepEqual(steps.shift(), merge ? ['refuse', undefined, 'hook'] : ['run', 'hook-tracker-post.mjs', 0]);
+  }
+  assert.deepEqual(steps, [['run', 'hook-stop.mjs', 0]]);
+}
+
+export function verifyGithub(trace, sent, observations, received, dir, emit = () => {}) {
+  const payloads = sanitize(sent, dir);
+  verifyResults(observations, received);
+  const steps = trace.map(({ step, script, status }) => [step, script, status]);
+  assert.deepEqual(steps.shift(), ['setup', undefined, 2]);
+  for (let i = 0; i < namespaces.length; i++) {
+    assert.deepEqual(steps.splice(0, 3), [['run', script, 2], ['refuse', undefined, 'hook'], ['run', script, 0]]);
   }
   assert.deepEqual(steps, []);
   for (const [i, namespace] of namespaces.entries()) {
@@ -222,6 +248,11 @@ async function run() {
       return;
     }
     assert.ok(!existsSync(path.join(dir, 'gh.calls')));
+    if (mode === '--combined') {
+      verifyCombined(lines('trace'), observations, lines('received'));
+      console.log('Session guards refused both GitHub merges and allowed both local comments.');
+      return;
+    }
     const emit = process.argv[2] === '--capture' ? capture : undefined;
     const payloads = verifyGithub(lines('trace'), lines('calls'), observations, lines('received'), dir, emit);
     console.log(JSON.stringify(payloads, null, 2));

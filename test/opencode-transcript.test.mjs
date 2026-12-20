@@ -4,7 +4,7 @@ import test from 'node:test';
 
 import { readTranscript } from '../plugins/aidrian/lib/hosts/opencode-transcript.mjs';
 import { sessionUsage } from '../plugins/aidrian/lib/session-length.mjs';
-import { aggregateUsage } from '../plugins/aidrian/lib/transcript.mjs';
+import { aggregateUsage, estimateCostUsd } from '../plugins/aidrian/lib/transcript.mjs';
 
 // Synthetic V2 SessionMessagesResponse pages, with only the fields relevant to this projection.
 const sessionID = 'ses_probe';
@@ -43,6 +43,27 @@ functional('the shared handoff fold sees the whole session in order, without mes
   });
   assert.equal(aggregateUsage(text).perModel['local/probe'].output, 8);
   assert.equal(await read(() => page([])), '');
+});
+
+functional('historical usage keeps providers separate while sharing the same model price', async () => {
+  const opus = (id, providerID, input) => ({
+    type: 'assistant', id, model: { providerID, id: 'claude-opus-5-5' },
+    tokens: { input, output: 1000, cache: { read: 10_000, write: 2000 } },
+  });
+  const text = await read(() => page([
+    opus('msg_b', 'anthropic', 5000), assistant, opus('msg_c', 'gateway', 20_000),
+  ]));
+  assert.deepEqual(sessionUsage(text), {
+    calls: 3, first: 17_000, last: 32_000, model: 'gateway/claude-opus-5-5', oneHourCache: false, compactions: 0,
+  });
+  const { perModel } = aggregateUsage(text);
+  assert.deepEqual(perModel['gateway/claude-opus-5-5'], {
+    calls: 1, input: 20_000, output: 1000, cacheRead: 10_000, cacheWrite5m: 2000, cacheWrite1h: 0,
+  });
+  assert.deepEqual(estimateCostUsd(perModel), {
+    total: 0.164, unknownModels: ['local/probe'],
+    byModel: { 'anthropic/claude-opus-5-5': 0.052, 'gateway/claude-opus-5-5': 0.112 },
+  });
 });
 
 // OpenCode 2.6.4 standalone, scripted OpenAI-compatible model: even a short page ending

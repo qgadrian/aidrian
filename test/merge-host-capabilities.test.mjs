@@ -25,6 +25,23 @@ test('registered hosts and standalone CLI get the expected merge verdict', (t) =
   }
 });
 
+test('OpenCode refuses a merge command even with a received review', (t) => {
+  const r = repo(t);
+  r.record((state) => {
+    state.outcome = { status: 'received', head: HEAD, at: '2026-11-03T14:00:00.000Z' };
+  });
+  const runHost = HOSTS.find(host => host.id === 'opencode');
+  assert.ok(runHost);
+  const { forge } = cliForge(r.text);
+  const lines = [];
+  const code = runAutoMergeCommand(['7', '--json'], r.project, { forge, runHost,
+    out: { log: line => lines.push(line), error: assert.fail } });
+  const result = JSON.parse(lines[0]);
+  assert.equal(code, 1);
+  assert.equal(result.reason, 'host');
+  assert.equal(result.command, undefined);
+});
+
 test('a bridge without merge guard delivery gets neither approval nor a merge command', (t) => {
   const r = repo(t);
   r.record((state) => {

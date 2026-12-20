@@ -11,10 +11,10 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { checkParents, stream } from './opencode-proof.mjs';
+import { reminder } from './opencode-prompt-proof.mjs';
 import { model, verify as verifyCompaction } from './opencode-compaction-proof.mjs';
 import { summaryContext } from '../plugins/aidrian/lib/summary-context.mjs';
 import { isolateProject } from './opencode-mcp-proof.mjs';
-import { checkGuards } from './opencode-evidence.mjs';
 import { guard as stopGuard, reply as stopReply } from './opencode-stop-proof.mjs';
 import { sampleReminder } from '../plugins/aidrian/lib/session-length.mjs';
 import { readCatalog } from '../plugins/aidrian/opencode/agents.mjs';
@@ -29,7 +29,6 @@ export const command = 'set -- "$XDG_CACHE_HOME"/opencode/npm/git-source-*/*/nod
 const references = ['brief-template.md', 'brief-reread.md'].map(name => `skills/session-handoff/references/${name}`);
 const handoffFiles = ['skills/session-handoff/SKILL.md', ...references, 'skills/session-continue/SKILL.md'];
 
-const registry = 'plugins/aidrian/opencode/routes.mjs';
 const bash = 'hook-bash.mjs';
 const gate = 'hook-agent-gates.mjs';
 const fileGuard = 'hook-write.mjs';
@@ -47,17 +46,7 @@ const guardedCalls = [
   ['write', { path: 'allowed.md', content: 'allowed\n' }],
 ];
 
-export function candidateRegistry(text, routes) {
-  const guards = [[gate, 'agent-gates'], [bash, 'bash'], [fileGuard, 'write']]
-    .map(([script, fixture]) => ({ event: 'PreToolUse', script, fixture }));
-  checkGuards(routes, [stopGuard, ...guards]);
-  const line = 'export const GUARDS = Object.freeze([\n';
-  assert.equal(text.split(line).length, 2, new ProbeFailure('expected one guard registry'));
-  for (const { script } of guards) assert.ok(!text.includes(script), new ProbeFailure(`${script} already registered`));
-  return text.replace(line, line + guards.map(guard => `  Object.freeze(${JSON.stringify(guard)}),\n`).join(''));
-}
-
-function snapshot(source, env, candidate) {
+function snapshot(source, env) {
   mkdirSync(source);
   const run = (program, ...args) => execFileSync(sandbox, ['-p', policy, program, ...args],
     { cwd: source, env, timeout: 15000 });
@@ -66,17 +55,7 @@ function snapshot(source, env, candidate) {
   run('tar', '-xf', archive);
   run('git', 'init', '-q', '-b', 'main');
   run('git', 'add', '-f', 'plugins/aidrian');
-  if (candidate) {
-    const file = path.join(source, registry);
-    const routes = JSON.parse(readFileSync(path.join(source, 'plugins/aidrian/opencode/routes.generated.json')));
-    const expected = candidateRegistry(readFileSync(file, 'utf8'), routes);
-    writeFileSync(file, expected);
-    assert.equal(run('git', 'diff', '--name-only').toString(), `${registry}\n`);
-    run('git', 'add', registry);
-    assert.equal(run('git', 'show', `:${registry}`).toString(), expected);
-  }
-  run('git', '-c', 'user.name=probe', '-c', 'user.email=probe@example.invalid', 'commit', '-qm',
-    candidate ? 'Disposable guard candidate' : 'probe');
+  run('git', '-c', 'user.name=probe', '-c', 'user.email=probe@example.invalid', 'commit', '-qm', 'probe');
   return `git+${pathToFileURL(source).href}#main::path:plugins/aidrian`;
 }
 
@@ -92,12 +71,12 @@ export function verifyInstall(dir, paths, trace, results) {
     }
   }
   assert.deepEqual(trace.map(({ step, script, status }) => [step, script, status]), [
-    ['setup', undefined, 4], ...hooks.map(script => ['run', script, 0]),
+    ['setup', undefined, 5], ...hooks.map(script => ['run', script, 0]),
   ], new ProbeFailure('unexpected hook trace'));
   const source = path.join(dir, 'source/plugins/aidrian/opencode/');
   const ids = Object.keys(readCatalog(pathToFileURL(source)));
   assert.ok(ids.length, new ProbeFailure('empty Git agent catalog'));
-  verifyPackage(dir, paths, hooks, ['opencode/agents.generated.json', 'opencode/agents.mjs',
+  verifyPackage(dir, paths, hooks, ['opencode/agents.generated.json', 'opencode/agents.mjs', 'opencode/agent-export.mjs',
     ...ids.map(id => `opencode/agents/${id}.md`)]);
 }
 
@@ -171,7 +150,7 @@ export function verifyCandidate(dir, paths, trace, results) {
   let index = 0;
   const ordered = trace.map(row => row.step === 'run' ? runs[index++] : row);
   assert.deepEqual(ordered.map(({ step, script, status }) => [step, script, status]), [
-    ['setup', undefined, 5], ['run', hooks[0], 0], ['run', gate, 0], ['run', bash, 2], ['refuse', undefined, 'hook'],
+    ['setup', undefined, 6], ['run', hooks[0], 0], ['run', gate, 0], ['run', bash, 2], ['refuse', undefined, 'hook'],
     ['run', gate, 0], ['run', bash, 0], ['run', hooks[1], 0],
     ['run', gate, 2], ['run', fileGuard, 2], ['refuse', undefined, 'hook'],
     ['run', gate, 0], ['run', fileGuard, 2], ['refuse', undefined, 'hook'],
@@ -308,6 +287,29 @@ export function verifySummary(dir, paths, trace, requests) {
   verifyPackage(dir, paths, runs.map(row => row.script), ['opencode/session-hooks.mjs', 'lib/summary-context.mjs']);
 }
 
+const prompts = ['Start the probe', 'Continue the probe', 'Finish the probe'];
+const promptReplies = ['First step complete.', 'I finished the second step.', 'Done.'];
+
+export function verifyPrompt(dir, paths, trace, turns) {
+  const helper = 'names-reminder.mjs';
+  const scripts = [hooks[0], hooks[2], hooks[0], helper, hooks[2], hooks[0], helper, hooks[2]];
+  assert.deepEqual(trace.filter(row => row.step === 'run').map(({ script, status }) => [script, status]),
+    scripts.map(script => [script, 0]), new ProbeFailure('unexpected prompt hook sequence'));
+  verifyPackage(dir, paths, scripts, ['opencode/session-hooks.mjs', 'lib/names-reminder.mjs', 'lib/names.mjs']);
+  assert.equal(turns.length, prompts.length, new ProbeFailure('unexpected prompt turn count'));
+  const history = [];
+  for (const [i, messages] of turns.entries()) {
+    const attachment = i === 2 ? `\n\nAttached file: aidrian\nDescription: aidrian hook context\n\n${reminder}` : '';
+    history.push(['user', prompts[i] + attachment]);
+    const actual = messages.filter(m => m.role !== 'system').map(({ role, content }) =>
+      [role, typeof content === 'string' ? content : content.map(part => part.text).join('')]);
+    assert.deepEqual(actual, history, new ProbeFailure('unexpected resumed prompt or names attachment'));
+    assert.equal(JSON.stringify(messages).split('Names: the last reply said').length - 1, i === 2 ? 1 : 0,
+      new ProbeFailure('unexpected names reminder count'));
+    history.push(['assistant', promptReplies[i]]);
+  }
+}
+
 function observePath(dir) {
   const observer = path.join(dir, 'observer');
   mkdirSync(observer);
@@ -330,7 +332,7 @@ export function verifyStopCandidate(dir, paths, trace, observations) {
   assert.deepEqual(observations, [false, true], new ProbeFailure('unexpected Stop delivery'));
   const stop = stopGuard.script;
   assert.deepEqual(trace.map(({ step, script, status }) => [step, script, status]), [
-    ['setup', undefined, 4], ['run', hooks[0], 0], ['run', stop, 2], ['send-back', undefined, 'stop'], ['run', stop, 0],
+    ['setup', undefined, 5], ['run', hooks[0], 0], ['run', stop, 2], ['send-back', undefined, 'stop'], ['run', stop, 0],
   ], new ProbeFailure('unexpected Stop trace'));
   verifyPackage(dir, paths, [hooks[0], stop, stop], ['opencode/routes.mjs', 'lib/stop-announce.mjs']);
 }
@@ -351,6 +353,7 @@ export function handoffReminder(messages) {
 }
 
 async function run(candidate) {
+  const prompt = candidate === '--prompt';
   const summary = candidate === '--summary';
   const stop = isStop(candidate);
   const handoff = candidate === '--handoff-candidate';
@@ -372,6 +375,10 @@ async function run(candidate) {
         'Confirmed **#12 merged into `main`**.\n\nNext priority: closing the remaining production tool-guard gaps.');
       const { messages, tools } = body;
       if (!tools?.some(t => t.function?.name === 'shell')) return stream(res, { role: 'assistant', content: 'done' });
+      if (prompt) {
+        observations.push(messages);
+        return stream(res, { role: 'assistant', content: promptReplies[observations.length - 1] ?? 'done' });
+      }
       const replies = messages.filter(m => m.role === 'tool').map(m => m.content);
       if (!candidate) verifyDefaultAgents(tools);
       if (handoff) {
@@ -412,11 +419,12 @@ async function run(candidate) {
       XDG_DATA_HOME: file('data'), XDG_CACHE_HOME: file('cache'), XDG_CONFIG_HOME: file('config'),
       AIDRIAN_OPENCODE_TRACE: file('trace'),
       OPENCODE_DISABLE_MODELS_FETCH: '1', OPENCODE_DISABLE_AUTOUPDATE: '1', OPENCODE_DISABLE_DEFAULT_PLUGINS: '1' };
-    const spec = snapshot(file('source'), env, candidate === '--blocking-candidate');
-    if (handoff) {
+    const spec = snapshot(file('source'), env);
+    if (prompt || handoff) {
       const config = file('project/.aidrian/config.json');
-      writeFileSync(config, JSON.stringify({ ...JSON.parse(readFileSync(config)), state: { dir: file('record') },
-        session: { handoff: handoffSettings } }));
+      const settings = prompt ? { names: { human: 'ProbeHuman', ai: 'ProbeAssistant' } }
+        : { state: { dir: file('record') }, session: { handoff: handoffSettings } };
+      writeFileSync(config, JSON.stringify({ ...JSON.parse(readFileSync(config)), ...settings }));
     }
     if (candidate === '--blocking-candidate') guardedCheckout(cwd, env);
     mkdirSync(file('tools'));
@@ -430,18 +438,26 @@ async function run(candidate) {
     env.PATH = `${file('tools')}:/usr/bin:/bin:/usr/sbin:/sbin`;
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
-    const plugins = candidate ? [spec] : [observePath(dir), spec];
+    const entry = candidate === '--blocking-candidate' ? { package: spec, options: { sessionGuards: true } } : spec;
+    const plugins = candidate ? [entry] : [observePath(dir), entry];
     if (summary) plugins.push(summaryObserver(dir));
     writeFileSync(path.join(cwd, 'opencode.json'), JSON.stringify({ plugins, model: 'localprobe/probe',
       provider: { localprobe: { npm: '@ai-sdk/openai-compatible', options: {
         baseURL: `http://127.0.0.1:${server.address().port}/v1`, apiKey: 'dummy' },
         models: { probe: { name: 'probe', tool_call: true } } } } }));
     const local = `${policy}(allow network-outbound (remote tcp "localhost:*") (remote unix-socket))`;
-    const turn = (...args) => promisify(execFile)(sandbox, ['-p', local, opencode, 'run', '--standalone', ...args,
-      '-m', 'localprobe/probe', 'Run the probe'], { cwd, env, timeout: 45000 });
+    const turn = (text = 'Run the probe', ...args) => promisify(execFile)(sandbox, ['-p', local, opencode, 'run', '--standalone', ...args,
+      '-m', 'localprobe/probe', text], { cwd, env, timeout: 45000 });
+    if (prompt) {
+      for (const [i, text] of prompts.entries()) await turn(text, ...(i ? ['--continue'] : []));
+      if (failure) throw failure;
+      verifyPrompt(dir, lines('paths'), lines('trace'), observations);
+      console.log('Git install: one native names reminder after a pronoun, none after an ordinary reply. Prompts preserved. No blocking prompt script ran.');
+      return;
+    }
     await turn();
     if (summary) {
-      await turn('-s', readFileSync(file('session'), 'utf8'));
+      await turn(undefined, '-s', readFileSync(file('session'), 'utf8'));
       verifySummary(dir, lines('paths'), lines('trace'), observations);
       console.log('Git install: one native checklist per summary, none on primary requests. No PreCompact script ran.');
       return;
@@ -462,13 +478,13 @@ async function run(candidate) {
     if (candidate) {
       verifyCandidate(dir, lines('paths'), lines('trace'), results ?? []);
       assert.equal(readFileSync(file('verdict'), 'utf8'), 'pre0\npre1\nverified\n', new ProbeFailure('unexpected candidate payloads'));
-      console.log('Disposable candidate: combined guard verdicts, file effects, read, glob, grep and handoff skill delivery verified.');
+      console.log('Installed session guards: combined verdicts, file effects, read, glob, grep and handoff skill delivery verified.');
       return;
     }
     verifyDelivery(installed(), results ?? []);
     const before = readFileSync(file('before'), 'utf8');
     verifyInstall(dir, lines('paths'), lines('trace'), results.slice(4));
-    console.log('Git agent metadata, helper and full prompts match. No aidrian subagent was advertised.');
+    console.log('Git agent metadata, exporter, helper and full prompts match. No aidrian subagent was advertised.');
     const verdict = readFileSync(file('verdict'), 'utf8');
     assert.equal(before, 'present', new ProbeFailure('shell PATH missing before bridge setup'));
     assert.equal(verdict, 'verified\n', new ProbeFailure('unexpected shell post-hook payload'));
@@ -484,8 +500,8 @@ async function run(candidate) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const candidate = process.argv[2];
-  if (process.argv.length > 3 || ![undefined, '--blocking-candidate', '--stop-candidate', '--handoff-candidate', '--summary'].includes(candidate)) {
-    throw new Error('Expected only optional --blocking-candidate, --stop-candidate, --handoff-candidate or --summary');
+  if (process.argv.length > 3 || ![undefined, '--blocking-candidate', '--stop-candidate', '--handoff-candidate', '--summary', '--prompt'].includes(candidate)) {
+    throw new Error('Expected only optional --blocking-candidate, --stop-candidate, --handoff-candidate, --summary or --prompt');
   }
   await run(candidate).catch(error => {
     const reason = error instanceof ProbeFailure ? error.message : error.code ?? error.name;

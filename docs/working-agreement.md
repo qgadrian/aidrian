@@ -9,7 +9,7 @@ How to build, check, and release a change is in [contributing.md](contributing.m
   Several sessions share that folder, so on Claude Code and Codex the [main-checkout guard](hooks.md#main-checkout)
   blocks edits there, branch switches away from `main`, `git add -A`, and every commit or move of the branch, such as
   a reset or rebase, and the [commit guard](hooks.md#commit-guard) refuses a commit there too.
-- On OpenCode no tool guard holds the session, so work only in a task worktree and never merge ([its limits](providers/opencode.md#limits)).
+- On OpenCode work only in a task worktree and never merge, even with optional session guards ([its limits](providers/opencode.md#limits)).
 - A session runs the plugin version installed on its machine, never the branch it edits.
   To see a change to a hook, skill, or agent at work, [try the branch](contributing.md#trying-a-branch).
 
@@ -27,7 +27,7 @@ How to build, check, and release a change is in [contributing.md](contributing.m
 - Plugin text names no project, project path, person, or bare slash command; a project's rules live in its own `.aidrian/`.
 - The harness is provider agnostic: shared rules, code, and config assume no one host.
   Claude Code, Codex, and OpenCode 2.0 and later are today's hosts. OpenCode runs nonblocking hooks and root Stop
-  without tool guards ([its limits](providers/opencode.md#limits)); others, such as DeepSeek Code or Kimi Code, may follow.
+  with optional session guards ([its limits](providers/opencode.md#limits)); others, such as DeepSeek Code or Kimi Code, may follow.
 - `mcp__<server>__<tool>` is the standard format for naming an MCP tool in permissions and config.
   A host that names tools or events differently gets a translation layer that maps to the standard;
   the difference never spreads into shared code.

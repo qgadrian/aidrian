@@ -160,6 +160,26 @@ export function sessionRoutes(runner, hook, standard, { fields = () => ({}), app
   });
 }
 
+// The advisory helper receives only the previous completed root reply. It
+// cannot change the prompt text or issue a blocking verdict.
+export function namesHook(runner, scripts) {
+  const script = 'names-reminder.mjs';
+  const helper = { script, file: path.join(scripts, script), args: [] };
+  return settle(async event => {
+    if (!isObject(event?.prompt)) return;
+    await started(runner, event.sessionID);
+    const who = await sessionCall(runner, event.sessionID);
+    if (who.skip || who.agent || !who.rootDir || who.root !== event.sessionID) return;
+    const { last_assistant_message } = await promptFields(null, runner, who);
+    if (!last_assistant_message) return;
+    const payload = () => ({ cwd: who.rootDir, session_id: who.root, opencode: markOf(runner.context, {}), last_assistant_message });
+    const result = await run(runner, helper, { base: who.rootDir, payload }, 5000);
+    if (result.exit === 0 && !result.signal && !result.overflow && result.stdout?.trim()) {
+      addPromptPart(event, result.stdout.trim());
+    }
+  });
+}
+
 // The prompt hook's payload field: the text the Human sent.
 export async function promptFields(event, runner, who) {
   const fields = typeof event?.prompt?.text === 'string' ? { prompt: event.prompt.text } : {};

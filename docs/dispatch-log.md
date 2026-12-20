@@ -9,7 +9,8 @@ It is `dispatch-log.jsonl` in the [state folder](project-folder.md#local-state):
 on this machine only, shared by every worktree of the repository.
 Three hooks append the dispatch, stop, and session rows on Claude Code, the last through a worker
 (see [`session`](#session-when-a-session-ends)); on OpenCode the bridge's dispatch hook appends a dispatch row too,
-with a null `agent_id` ([its limits](providers/opencode.md#limits)), and no hook there appends a stop or session row.
+with the child session ID when the structured results agree ([its limits](providers/opencode.md#limits)).
+No OpenCode hook appends a stop or session row.
 The plugin's blocking hooks append a `hook_deny` row,
 the review commands append a `review_extension` row, `aidrian pr file-residuals --brief` a `judge_brief` row, or the hook before
 an Agent tool call does in a project run's issue session, and `aidrian decisions` appends the decision rows,
@@ -564,6 +565,8 @@ assuming no host. A table has:
 - `rows`: `{ match, input, output, cacheRead?, over?, source, readOn }`, USD per million tokens from the page `source`, read on `readOn`.
   `match` is a version, such as `opus-4-1`, and matches a model id where that version ends: at its end, before a date
   (`-20250805`), before a hyphen and a non-digit (`-latest`, `-v1`), or before any character but a hyphen or a digit (`[1m]`, `@`).
+  A dot followed by a digit continues the version. For example, `openrouter/anthropic/claude-opus-4.6`
+  uses the `opus-4-6` row. Lookup ignores the provider path and `#variant`; reports keep the full key.
   So `opus-4` never prices `opus-4-5`, and an alias that adds a digit, such as `claude-opus-4-0`, needs a row of its own.
   `cacheRead` is a cache hit's multiple of the input rate, 0.1 unless set; cache writes cost 1.25x (5 minutes) and 2x (1 hour).
   `over` is the price of a request whose prompt, cache reads and writes included, is over `over.prompt` tokens.

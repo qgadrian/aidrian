@@ -235,8 +235,8 @@ test('OpenCode loads the plugin folder as a package from its config, and the bri
   }
   assert.notEqual(found.length, 0, `no models --standalone of ${ATTEMPTS} ran the bridge's setup within OpenCode 2.4.0's 5-second plugin.list wait`);
   assert.equal(found.length, 1, 'models --standalone ran the bridge\'s setup once');
-  // One hook for each OpenCode hook of EVENTS, `context` among them for the start, and `compaction`, which carries the
-  // start lines too (bridge.mjs SESSION_HOOKS). SessionEnd's `session.deleted` is an event the bridge reads from the
+  // Count each route callback once, plus native prompt and compaction delivery.
+  // SessionEnd's `session.deleted` is an event the bridge reads from the
   // event stream, not a hook it registers, so it is no part of the count; the count stays exact, so a hook lost fails.
   const hooks = Object.values(EVENTS).filter((hook) => hook !== DELETED_EVENT);
   assert.ok(Object.values(EVENTS).includes(DELETED_EVENT) && hooks.length > 0, 'EVENTS names SessionEnd`s event and the hooks the count holds');

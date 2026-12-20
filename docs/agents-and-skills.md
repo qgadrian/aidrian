@@ -3,11 +3,14 @@
 Every agent and skill the plugin ships, grouped, with what each does.
 To edit one of the plugin's own agents, see [agents.md](agent-sources.md).
 On [OpenCode](providers/opencode.md#limits), the plugin offers `knowledge`, `adr-writer`, `lesson`, `harness-health`,
-`session-handoff`, `session-continue`, `worktree-new`, and `worktree-cleanup`. A person starts the fresh session to resume a brief.
+`session-handoff`, `session-continue`, `worktree-new`, `worktree-cleanup`, `challenge`, `persona-audit`,
+`planning-agent`, and `initiative-agent`.
+A person starts the fresh session to resume a brief.
 
 ## Agents
 
 Claude Code names each agent `aidrian:<agent>`, and Codex `aidrian-<agent>`.
+OpenCode uses `aidrian-<agent>` for [manually exported roles](providers/opencode.md#optional-agent-definitions).
 A project's own agent wins over the plugin's for the work it covers: [Project agents](knowledge.md#project-agents).
 Each table is one [group folder](agent-sources.md#groups) of the plugin's agent sources.
 The agent that builds or fixes a change commits and pushes it; the orchestrator never writes git.

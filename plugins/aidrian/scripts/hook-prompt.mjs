@@ -9,7 +9,8 @@
 import { loadConfig } from '../lib/config.mjs';
 import { isMain, print, runHook } from '../lib/hook-io.mjs';
 import { continueRoutes, detectHost } from '../lib/hosts/index.mjs';
-import { lastReply, replyWords } from '../lib/names.mjs';
+import { lastReply } from '../lib/names.mjs';
+import { namesReminder } from '../lib/names-reminder.mjs';
 import { findProject } from '../lib/project.mjs';
 import { readText } from '../lib/transcript.mjs';
 
@@ -23,13 +24,8 @@ export async function handle(input) {
   out.push(...await handoffLines(input, project, host));
   const text = typeof input.transcript_path !== 'string' || host.capabilities.transcripts === false ? null : readText(input.transcript_path);
   const reply = text ? lastReply(text) : host.capabilities.promptReply === true ? input.last_assistant_message : null;
-  const words = typeof reply === 'string' ? [...new Set(replyWords(reply))] : [];
-  if (words.length) {
-    const { names } = loadConfig(project).config;
-    const ai = names.ai ?? host.ai;
-    out.push(`Names: the last reply said ${words.map((w) => JSON.stringify(w)).join(', ')}. In this reply, call the human ` +
-      `${JSON.stringify(names.human)} and yourself ${JSON.stringify(ai)}; a word that quotes someone goes in quotes or backticks.`);
-  }
+  const reminder = namesReminder(reply, project, host);
+  if (reminder) out.push(reminder);
   if (out.length) print(out.join('\n'));
 }
 

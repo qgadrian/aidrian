@@ -35,7 +35,7 @@ import { nodeOf } from '../plugins/aidrian/opencode/environment.mjs';
 import { normalizeHookInput } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { CAPTURE_BYTES, capture, CODEMODE_REFUSAL, settle as resolving, SPAWN_REFUSAL, transform } from '../plugins/aidrian/opencode/output.mjs';
 import { selectRoutes } from '../plugins/aidrian/opencode/route-select.mjs';
-import { admits, EVENTS, eventsFor, GUARDS, HOOKS as OPENCODE_HOOKS } from '../plugins/aidrian/opencode/routes.mjs';
+import { admits, EVENTS, eventsFor, GUARDS, SESSION_GUARDS, HOOKS as OPENCODE_HOOKS } from '../plugins/aidrian/opencode/routes.mjs';
 import server from '../plugins/aidrian/opencode/server.mjs';
 
 import { hookCall } from './hook-call.mjs';
@@ -1097,8 +1097,8 @@ test('setup resolves when one registration rejects, still makes the other, and t
   const contextFails = fakeContext({ subscribe: () => lostStream.iterable, sessionHook: (name) => (name === 'context' ? rejects() : undefined) });
   const contextNotices = [];
   const lostContext = await startBridge('lost-context', { context: contextFails, notices: contextNotices, env: { ...ENV, AIDRIAN_OPENCODE_TRACE: contextTrace } });
-  assert.deepEqual(Object.keys(contextFails.hooks), ['execute.after', 'create.before', 'compaction']);
-  assert.deepEqual(traceLines(contextTrace).map(({ at, ...rest }) => rest), [{ step: 'unregistered', status: 'context' }, { step: 'setup', status: 2 }]);
+  assert.deepEqual(Object.keys(contextFails.hooks), ['execute.after', 'create.before', 'prompt', 'compaction']);
+  assert.deepEqual(traceLines(contextTrace).map(({ at, ...rest }) => rest), [{ step: 'unregistered', status: 'context' }, { step: 'setup', status: 3 }]);
   assert.match(contextNotices.join('\n'), /context hook, so aidrian's start lines and these notices do not reach the model/u);
   const compacted = request('ses_main');
   await contextFails.hooks.compaction(compacted);
@@ -1263,10 +1263,13 @@ test('the bridge imports only built-ins, local files, the move translator and th
   const entries = readdirSync(dir, { withFileTypes: true });
   assert.deepEqual(entries.filter(entry => entry.isDirectory()).map(entry => entry.name), ['agents']);
   const files = entries.filter(entry => !entry.isDirectory()).map(entry => entry.name).sort();
-  assert.deepEqual(files, ['agents.generated.json', 'agents.mjs', 'bridge.mjs', 'call.mjs', 'environment.mjs',
+  assert.deepEqual(files, ['agent-export.mjs', 'agents.generated.json', 'agents.mjs', 'bridge.mjs', 'call.mjs', 'environment.mjs',
     'output.mjs', 'route-select.mjs', 'routes.generated.json', 'routes.mjs', 'server.mjs', 'session-hooks.mjs']);
   const allowed = new Set([...files.map((name) => `./${name}`), ...LIB_LEAVES.map((leaf) => `../${leaf}`)]);
   allowed.add('../lib/hosts/opencode-move.mjs');
+  allowed.delete('./agent-export.mjs');
+  assert.deepEqual(specifiersOf(readFileSync(path.join(dir, 'agent-export.mjs'), 'utf8'))
+    .filter(each => !each.startsWith('node:')), ['./agents.mjs']);
   for (const name of files.filter((each) => each.endsWith('.mjs'))) {
     const text = readFileSync(path.join(dir, name), 'utf8');
     for (const specifier of specifiersOf(text)) assert.ok(specifier.startsWith('node:') || allowed.has(specifier), `${name} imports ${specifier}`);
@@ -1300,7 +1303,8 @@ test('a deferred skill transform survives a rejected entry and preserves a proje
     if (id === 'adr-writer') throw new Error('unavailable');
     added.push(id);
   } });
-  assert.deepEqual(added, ['knowledge', 'harness-health', 'session-handoff', 'session-continue', 'worktree-new', 'worktree-cleanup']);
+  assert.deepEqual(added, ['knowledge', 'harness-health', 'session-handoff', 'session-continue', 'worktree-new', 'worktree-cleanup',
+    'challenge', 'persona-audit', 'planning-agent', 'initiative-agent']);
 });
 
 test('the server offers knowledge with its own references, preserves existing skills and tolerates registration failures', async () => {
@@ -1309,7 +1313,8 @@ test('the server offers knowledge with its own references, preserves existing sk
   const editor = { get: (name) => skills.get(name), add: (skill) => skills.set(skill.id, skill) };
   context.skill = { transform: (apply) => apply(editor) };
   await server.setup(context);
-  assert.deepEqual([...skills.keys()], ['knowledge', 'adr-writer', 'lesson', 'harness-health', 'session-handoff', 'session-continue', 'worktree-new', 'worktree-cleanup']);
+  assert.deepEqual([...skills.keys()], ['knowledge', 'adr-writer', 'lesson', 'harness-health', 'session-handoff', 'session-continue',
+    'worktree-new', 'worktree-cleanup', 'challenge', 'persona-audit', 'planning-agent', 'initiative-agent']);
   assert.equal(skills.has('worktree-integrate'), false);
   const manual = manualSkills();
   for (const [id, entry] of skills) {
@@ -1332,14 +1337,24 @@ test('the server offers knowledge with its own references, preserves existing sk
   assert.ok(failed.hooks.context);
 });
 
-test('server.mjs`s default export is { id: aidrian, setup }, whose setup hands the bridge the context alone', async () => {
+test('only boolean true enables session guards and plugin options cannot replace the registry', async () => {
+  for (const sessionGuards of [undefined, false, 'true', 1, {}, true]) {
+    const context = fakeContext();
+    context.options = { sessionGuards, guards: [], events: BLOCKING, node: null };
+    await server.setup(context);
+    assert.equal(Object.hasOwn(context.hooks, 'execute.before'), sessionGuards === true);
+    assert.ok(context.hooks['experimental.idle']);
+  }
+});
+
+test('server setup ignores additional arguments from the host', async () => {
   assert.deepEqual(Object.keys(server), ['id', 'setup']);
   assert.equal(server.id, 'aidrian');
   const context = fakeContext();
   const spawn = fakeSpawn();
   const notices = [];
   assert.equal(await server.setup(context, { spawn: spawn.spawn, node: null, routes: path.join(ROOT, 'no-routes.json'), events: BLOCKING, notices }), undefined);
-  assert.deepEqual(Object.keys(context.hooks).sort(), ['compaction', 'context', 'create.before', 'execute.after', 'experimental.idle'], 'a second argument is no seam: the plugin`s own routes and events register');
+  assert.deepEqual(Object.keys(context.hooks).sort(), ['compaction', 'context', 'create.before', 'execute.after', 'experimental.idle', 'prompt'], 'a second argument is no seam: the plugin`s own routes and events register');
   assert.deepEqual(notices, []);
 });
 
@@ -1471,7 +1486,7 @@ test('the bridge runs on each OpenCode call the scripts hooks.json fires on the 
 
 // The OpenCode page (docs/providers/opencode.md) says which hooks run there: its Hooks table has one row for each
 // script hooks.json runs, and its yes rows are the scripts the bridge can run (DELIVERED), so a route or a hook added
-// without the page fails here. Root Stop can request another turn; no tool guard holds an OpenCode session.
+// without the page fails here. The optional registry must match the opt-in rows separately.
 const PAGE = readFileSync(path.join(REPO, 'docs/providers/opencode.md'), 'utf8');
 const hooksJsonScripts = () => {
   const { hooks } = JSON.parse(readFileSync(path.join(PLUGIN, 'hooks/hooks.json'), 'utf8'));
@@ -1500,15 +1515,18 @@ test('the OpenCode page`s Hooks table has a row for each hooks.json script, and 
   assert.deepEqual(rows.map((row) => row.script).sort(), [...hooksJsonScripts()].sort());
   assert.equal(new Set(rows.map((row) => row.script)).size, rows.length, 'one row a script');
   assert.deepEqual(rows.filter((row) => row.runs === 'yes').map((row) => row.script).sort(), DELIVERED);
+  assert.deepEqual(rows.filter(row => row.runs === 'opt-in').map(row => row.script).sort(),
+    SESSION_GUARDS.filter(row => !GUARDS.includes(row)).map(row => row.script).sort());
   // The scripts a test runs for real on a payload in the bridge's shape: hook-bash-post.mjs's fixture, the four of
   // test/opencode-adapter.test.mjs, and hook-session-end.mjs, run in this process on what the bridge sends on a root's
   // `session.deleted`. The separate live probe checks the project names delivered at session start.
   assert.deepEqual(rows.filter((row) => row.verified === 'fixture only').map((row) => row.script).sort(),
-    ['hook-agent-post.mjs', 'hook-markdown-wrap.mjs', 'hook-session-end.mjs', 'hook-tracker-post.mjs']);
+    ['hook-markdown-wrap.mjs', 'hook-session-end.mjs', 'hook-tracker-post.mjs']);
+  assert.match(rows.find(row => row.script === 'hook-agent-post.mjs').verified, /^live on OpenCode 2\.6\.6/u);
   assert.match(rows.find((row) => row.script === 'hook-bash-post.mjs').verified, /^live on OpenCode .*root check records/u);
   assert.match(rows.find((row) => row.script === 'hook-session-start.mjs').verified, /^live on OpenCode /u);
   for (const row of rows) {
-    assert.ok(['yes', 'no'].includes(row.runs), row.script);
+    assert.ok(['yes', 'no', 'opt-in'].includes(row.runs), row.script);
     assert.ok(row.verified === '-' || row.verified === 'fixture only' || row.verified === 'script not run' || /^live on OpenCode \d+\.\d+\.\d+/u.test(row.verified), `${row.script}: ${row.verified}`);
     if (row.runs === 'no') assert.notEqual(row.why, '', `${row.script} says why it does not run`);
     else assert.notEqual(row.verified, '-', `${row.script} says how it was verified`);
@@ -1518,7 +1536,7 @@ test('the OpenCode page`s Hooks table has a row for each hooks.json script, and 
 test('the hook table check fails on a missing script and on a yes row the bridge cannot run', () => {
   const rows = hookRows(PAGE.replace(/^\| `hook-stop\.mjs` .*\n/mu, ''));
   assert.notDeepEqual(rows.map((row) => row.script).sort(), [...hooksJsonScripts()].sort());
-  const yes = hookRows(PAGE.replace('| `hook-bash.mjs` | no |', '| `hook-bash.mjs` | yes |')).filter((row) => row.runs === 'yes').map((row) => row.script);
+  const yes = hookRows(PAGE.replace('| `hook-bash.mjs` | opt-in |', '| `hook-bash.mjs` | yes |')).filter((row) => row.runs === 'yes').map((row) => row.script);
   assert.notDeepEqual(yes.sort(), DELIVERED);
 });
 
@@ -1642,7 +1660,7 @@ test('end to end: a removed folder skips its call, and a completed gh pr create 
   await fire(shellEvent({ sessionID: 'ses_child', input: { command, workdir: project }, result }));
   // The root's session read names no folder, so no start runs, and each callback asks again.
   assert.deepEqual(traceLines(trace).map(({ step, script, status }) => [step, script, status]), [
-    ['setup', undefined, 4], ['skip', 'hook-session-start.mjs', 'cwd'], ['skip', 'hook-bash-post.mjs', 'cwd'],
+    ['setup', undefined, 5], ['skip', 'hook-session-start.mjs', 'cwd'], ['skip', 'hook-bash-post.mjs', 'cwd'],
     ['skip', 'hook-session-start.mjs', 'cwd'], ['run', 'hook-bash-post.mjs', 0],
   ]);
 
@@ -2420,11 +2438,62 @@ async function startBridge(name, { context = fakeContext(), spawn = startSpawn()
   return bridge({ context, spawn, env, scripts, routes: routesFile(`${name}.json`, all), events, notices, ...seams });
 }
 
+test('only the dispatch log gets a verified child role, never pre-tool gates or unrelated post hooks', async () => {
+  const child = { parentID: 'ses_main', location: { directory: CHILD_DIR } };
+  const context = fakeContext({ sessions: {
+    ses_main: { agent: 'build', location: { directory: SESSION_DIR } },
+    ses_ok: { ...child, agent: 'worker' },
+    ses_bad: { ...child, agent: 'bad role' },
+    ses_lost: { ...child, agent: 'worker', parentID: 'ses_missing' },
+    ses_missing: new Error('unavailable'),
+  } });
+  const matcher = '^(?:Agent)$';
+  const routes = [preRoute({ matcher, script: 'hook-agent-gates.mjs' }),
+    bashRoute('hook-agent-post.mjs', { matcher }), bashRoute('other.mjs', { matcher })];
+  const { calls } = await startBridge('dispatcher-role', { context, routes, events: { ...EVENTS, ...BLOCKING } });
+  for (const sessionID of ['ses_main', 'ses_ok', 'ses_bad', 'ses_lost']) {
+    const event = shellEvent({ sessionID, tool: 'subagent', agent: 'spoof', input: { agent: 'target' } });
+    const start = calls.length;
+    await context.hooks['execute.before'](event);
+    await context.hooks['execute.after'](event);
+    const tools = calls.slice(start).filter(call => sent(call).tool_name === 'subagent');
+    assert.equal(tools.length, 3);
+    for (const call of tools) {
+      const log = path.basename(call.args[0]) === 'hook-agent-post.mjs';
+      assert.equal(sent(call).agent_type, log && sessionID === 'ses_ok' ? 'worker' : undefined);
+    }
+  }
+});
+
+test('native names context sends only the root reply and ignores a failed helper', async () => {
+  const message = { type: 'assistant', finish: 'stop', content: [{ type: 'text', text: 'I finished.' }] };
+  const context = fakeContext({ messages: { ses_main: [message], ses_child: [message] },
+    sessions: { ses_child: { parentID: 'ses_main', location: { directory: CHILD_DIR } } } });
+  let status = 0;
+  const spawn = startSpawn(() => ({ status, stdout: 'Reminder\n' }));
+  const scripts = scriptsFolder('native-names', ['hook-session-start.mjs', 'names-reminder.mjs', 'hook-bash-post.mjs']);
+  const { calls } = await startBridge('native-names', { context, spawn, scripts });
+  const attached = { name: 'notes' };
+  const submit = async sessionID => {
+    const prompt = { text: 'private', files: [attached] };
+    await context.hooks.prompt({ sessionID, prompt });
+    assert.equal(prompt.text, 'private');
+    assert.equal(prompt.files[0], attached);
+    return prompt.files.length;
+  };
+  assert.equal(await submit('ses_main'), 2);
+  assert.deepEqual(sent(calls[1]), { cwd: SESSION_DIR, session_id: 'ses_main', opencode: {}, last_assistant_message: 'I finished.' });
+  assert.equal(await submit('ses_child'), 1);
+  status = 2;
+  assert.equal(await submit('ses_main'), 1);
+  assert.equal(calls.filter(call => path.basename(call.args[0]) === 'names-reminder.mjs').length, 2);
+});
+
 test('the start runs once a root session, awaited before the first callback`s routes, and its lines reach every request as a system part', async () => {
   const stream = eventStream();
   const context = fakeContext({ sessions: { ses_child: { parentID: 'ses_main', location: { directory: CHILD_DIR } } }, subscribe: () => stream.iterable });
   const { calls } = await startBridge('start-once', { context });
-  assert.deepEqual(Object.keys(context.hooks), ['execute.after', 'create.before', 'context', 'compaction']);
+  assert.deepEqual(Object.keys(context.hooks), ['execute.after', 'create.before', 'context', 'prompt', 'compaction']);
   const first = request('ses_main');
   await context.hooks.context(first);
   assert.deepEqual(first.system, [{ type: 'text', text: 'OpenCode' }, startPart(ROOT_LINES)], 'after OpenCode`s own parts');
@@ -2500,7 +2569,7 @@ test('a start that fails is traced and never repeated; a read that fails runs no
   await context.hooks.context(request('ses_gone'));
   assert.deepEqual(calls.slice(2).map((call) => call.options.cwd), [later], 'a folder not on disk was no run, so the start runs once it is there');
   assert.deepEqual(traceLines(trace).map(({ step, script, status }) => [step, script, status]), [
-    ['setup', undefined, 3], ['run', 'hook-session-start.mjs', 1], ['skip', 'hook-session-start.mjs', 'read'],
+    ['setup', undefined, 4], ['run', 'hook-session-start.mjs', 1], ['skip', 'hook-session-start.mjs', 'read'],
     ['run', 'hook-session-start.mjs', 1], ['skip', 'hook-session-start.mjs', 'cwd'], ['run', 'hook-session-start.mjs', 1],
   ]);
 

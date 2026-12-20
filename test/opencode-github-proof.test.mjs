@@ -7,7 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { checkGuards } from '../scripts/opencode-evidence.mjs';
 import { mergeGuards } from '../scripts/opencode-merge-probes.mjs';
-import { childPlan, verifyChild, verifyGithub } from '../scripts/opencode-github-proof.mjs';
+import { childPlan, verifyChild, verifyCombined, verifyGithub } from '../scripts/opencode-github-proof.mjs';
 import { checkout } from '../scripts/opencode-proof.mjs';
 
 const script = 'hook-mcp-github.mjs';
@@ -84,6 +84,25 @@ test('a missing refusal, mistaken namespace or extra server call invalidates the
       assert.throws(() => verify(trace, sent.with(i + 1, { ...sent[i + 1], ...change }), results, received));
     }
   }
+});
+
+test('combined session guards must agree on each merge and comment in both namespaces', () => {
+  const run = (script, status = 0) => ({ step: 'run', script, status });
+  const agent = run('hook-agent-gates.mjs');
+  const tracker = run('hook-tracker-pre.mjs');
+  const steps = [{ step: 'setup', status: 6 }, run('hook-session-start.mjs'), ...namespaces.flatMap(() => [
+    tracker, agent, run(script, 2), { step: 'refuse', status: 'hook' },
+    run(script), tracker, agent, run('hook-tracker-post.mjs'),
+  ]), run('hook-stop.mjs')];
+  verifyCombined(steps, results, received);
+  for (const i of steps.keys()) {
+    assert.throws(() => verifyCombined(steps.toSpliced(i, 1), results, received));
+    assert.throws(() => verifyCombined(steps.with(i, { ...steps[i], status: 1 }), results, received));
+  }
+  assert.throws(() => verifyCombined(steps.with(2, agent), results, received));
+  assert.throws(() => verifyCombined(steps, [results[0].toReversed()], received));
+  assert.throws(() => verifyCombined(steps, results, received.toReversed()));
+  assert.throws(() => verifyCombined(steps, results, [...received, { namespace: 'github', name: 'merge_pull_request' }]));
 });
 
 test('a follow-up waits for the completed first turn and targets the original dispatch', () => {

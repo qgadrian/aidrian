@@ -1577,6 +1577,14 @@ and an idle event with outcome `succeeded`. Other histories and incomplete reads
 `unknown`. These observations describe the first turn in a quiet, application-owned host.
 None authorizes another prompt or establishes that work outside the session succeeded.
 
+A synthetic client, not the SDK trial, demonstrated a stale success when the prompt
+changed under the same message ID between pages. For either positive result spanning
+multiple pages, recovery reads from the beginning once more. Both complete reads must
+match in message order, IDs and content within **one** second, 20 pages and 8 MiB
+combined. Otherwise the result is `unknown`. A single page needs no second read.
+Matching reads cannot prove an atomic history: both can miss an intervening change.
+This check neither retries work nor changes installed Stop behavior.
+
 ## Limits
 
 Work only in a task worktree. Never merge from OpenCode. A successful test in a disposable project

@@ -28,6 +28,10 @@ const skills = {
   'issue-verify-ac': new URL('../skills/issue-verify-ac/SKILL.md', import.meta.url),
   'pr-write': new URL('../skills/pr-write/SKILL.md', import.meta.url),
   'pr-review-loop': new URL('../skills/pr-review-loop/SKILL.md', import.meta.url),
+  'worktree-integrate': new URL('../skills/worktree-integrate/SKILL.md', import.meta.url),
+  'pr-review': new URL('../skills/pr-review/SKILL.md', import.meta.url),
+  'pr-review-fix': new URL('../skills/pr-review-fix/SKILL.md', import.meta.url),
+  orchestration: new URL('../skills/orchestration/SKILL.md', import.meta.url),
 };
 
 async function install(context) {

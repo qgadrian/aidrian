@@ -12,6 +12,9 @@ test('every source has a current OpenCode V2 subagent with its prompt and tool r
   const providers = readProviders({ agents });
   const files = renderAgents('opencode', agents, providers.opencode);
   assert.equal(files.size, agents.length);
+  const coordinator = files.get('aidrian-orchestrator.md');
+  assert.match(coordinator, /wait for the matching\s+completion notification before dependent work or sign-off/u);
+  assert.match(coordinator, /Never merge a pull request on OpenCode, even if a local merge skill is installed/u);
   assert.deepEqual(compareGenerated('opencode', files), []);
   for (const agent of agents) {
     const { meta, body, addons } = agent;

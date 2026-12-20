@@ -381,6 +381,7 @@ test('each skill that marks a pull request ready merges only through pr-auto-mer
     autopilot: between(skill('autopilot/references/phases.md'), '## 4. Stop at sign-off'),
   };
   for (const [name, step] of Object.entries(readySteps)) {
+    if (name === 'orchestration') assert.match(step, /If unavailable, report the reviewed head and leave the merge to the Human/);
     assert.match(step, /gh pr ready <n>/, `${name} marks it ready in this step`);
     assert.match(step, /run the `pr-auto-merge` skill/, `${name} merges through the skill`);
     assert.doesNotMatch(step, /`pr-merge-when-green`|--unattended/, `${name} never starts the Human's merge skill`);
@@ -1737,7 +1738,7 @@ test('every agent that pushes, and the orchestration skill, says to wait in the 
   assert.match(read('agents-src/coordination/integrator.md'), /Start the push, and when the host moves it to the background, wait for it before you end the turn: once you end your turn, nothing wakes you/);
   const skill = read('skills/orchestration/SKILL.md');
   assert.match(skill, /An idle notice is not a result: before you act on one, check the branch and pull request yourself/);
-  assert.match(skill, /every brief says to wait in the foreground for a push, test run, or reviewer, also once the host moves it to the background, and, after a push, to confirm the remote has the commit and return\. You wait on CI, in the foreground where no background wait wakes you\./);
+  assert.match(skill, /Every brief requires completion of each push, test run and reviewer before dependent work or sign-off\. Wait in the foreground unless the host delivers completion notifications\. After pushing, confirm the remote has the commit and return\. The dispatcher waits on CI\./);
   assert.match(read('skills/orchestration/references/briefs.md'), /When its work became obsolete while it waits on something, stop it: a message can wait until its turn ends\./);
 });
 

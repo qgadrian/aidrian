@@ -1319,7 +1319,11 @@ one consistent host version throughout each run.
   evidence. A separate scripted approval produced one simulated checkbox edit after a fresh read.
   A denial or changed description produced no edit. Real tracker edits, independent judgment
   and implementation remain unverified.
-- Through `skill.transform`, the plugin offers `knowledge`, `adr-writer`, `lesson`, `harness-health`, `session-handoff`, `session-continue`, `worktree-new`, `worktree-cleanup`, `challenge`, `persona-audit`, `planning-agent`, `initiative-agent`, `plan-review`, `specialist-review`, `issue-verify-ac`, `pr-write`, and `pr-review-loop` from
+- For attended coordination, install the required specialists first, including the integrator
+  for parallel branches. Re-export the coordinator after updating to pick up the completion
+  and manual merge instructions. Missing required feedback leaves a draft open. The Human merges.
+  Issue and plan implementation still require their own skills.
+- Through `skill.transform`, the plugin offers `knowledge`, `adr-writer`, `lesson`, `harness-health`, `session-handoff`, `session-continue`, `worktree-new`, `worktree-cleanup`, `challenge`, `persona-audit`, `planning-agent`, `initiative-agent`, `plan-review`, `specialist-review`, `issue-verify-ac`, `pr-write`, `pr-review-loop`, `worktree-integrate`, `pr-review`, `pr-review-fix`, and `orchestration` from
   the shared skill files. On 2.6.6 `node scripts/opencode-skill-precedence-proof.mjs` checked
   two synthetic skills. The project definition won even though `editor.get` missed it during
   registration. The plugin-only skill also loaded. Skills with manual invocation rules stay out.

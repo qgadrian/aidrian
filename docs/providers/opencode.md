@@ -1120,7 +1120,7 @@ in the installed plugin.
 
 | Area | Available in the installed plugin | Verified separately or still missing |
 |---|---|---|
-| Startup and skills | Session start guidance and [thirteen skills](../agents-and-skills.md) | A scripted model ran the health report, created and revised local plans and planned worktree creation and cleanup. Automatic continuation remains unavailable. |
+| Startup and skills | Session start guidance and [available skills](../agents-and-skills.md) | A scripted model ran the health report, revised local plans, resumed a specialist review and checked acceptance criteria. Automatic continuation remains unavailable. |
 | Guards | [Optional session guards](#optional-session-guards), off by default | Independent shells, plugin startup and subsequent changes by other plugins prevent unattended enforcement. |
 | Agents | Dispatch records and [manual JSON export](#optional-agent-definitions) | The plugin does not automatically register agents or apply project model defaults. |
 | Prompt, compaction and stop | Native summary context includes the shared checklist. Root Stop can request another turn at the token ceiling. | Blocking prompt and compaction routes remain disabled. |

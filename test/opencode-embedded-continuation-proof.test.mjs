@@ -1,0 +1,42 @@
+import '../scripts/test-state.mjs';
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { verify } from '../scripts/opencode-embedded-continuation-proof.mjs';
+
+const directory = '/fixture';
+const brief = 'Synthetic brief.\n\n';
+const source = 'ses_a';
+const destination = 'ses_b';
+const original = 'Finish the synthetic source turn. Reply done without using tools.';
+const fresh = brief + 'Resume the synthetic fixture. Reply done without using tools.';
+const root = id => ({ id, parent: null, directory });
+const history = text => [['user', text], 'assistant', 'idle'];
+const result = {
+  source, destination, refused: true, afterRefusal: [root(source)],
+  roots: [root(source), root(destination)], idle: [source, destination],
+  original: history(original), fresh: history(fresh),
+};
+const request = content => ({ kind: 'primary', messages: [{ role: 'user', content }] });
+const requests = [request(original), request([{ type: 'text', text: fresh }])];
+
+test('changed copy leaves only the original root; both completed turns stay in the project', () => {
+  verify(result, requests, directory, brief);
+  for (const change of [
+    { destination: source }, { refused: false }, { afterRefusal: result.roots },
+    { roots: [{ ...root(source), directory: '/elsewhere' }, root(destination)] },
+    { roots: [root(source), { ...root(destination), directory: '/elsewhere' }] },
+    { roots: [root(source), { ...root(destination), parent: source }] },
+    { idle: [destination, source] }, { idle: [source] },
+    { original: history(original).slice(0, 2) }, { fresh: history(fresh).slice(0, 2) },
+  ]) assert.throws(() => verify({ ...result, ...change }, requests, directory, brief), assert.AssertionError);
+});
+
+test('both histories and both primary requests must match the exact synthetic prompts', () => {
+  const altered = fresh.replace('\n\n', '\n');
+  for (const change of [{ original: history(fresh) }, { fresh: history(altered) }]) {
+    assert.throws(() => verify({ ...result, ...change }, requests, directory, brief), assert.AssertionError);
+  }
+  for (const traffic of [requests.slice(1), [...requests, request(fresh)], requests.with(1, request(altered))]) {
+    assert.throws(() => verify(result, traffic, directory, brief), assert.AssertionError);
+  }
+});

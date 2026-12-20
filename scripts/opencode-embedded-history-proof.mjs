@@ -55,7 +55,7 @@ const probe = `
   }
 `;
 
-async function run() {
+export async function runEmbedded(prepare) {
   const base = realpathSync(tmpdir());
   checkParents(base);
   const dir = mkdtempSync(path.join(base, 'aidrian-embedded-'));
@@ -66,7 +66,8 @@ async function run() {
     await once(server, 'listening');
     const cwd = path.join(dir, 'project');
     mkdirSync(cwd);
-    writeFileSync(path.join(cwd, 'probe.mjs'), probe);
+    const { program, check } = prepare(dir, cwd);
+    writeFileSync(path.join(cwd, 'probe.mjs'), program);
     const baseURL = `http://127.0.0.1:${server.address().port}/v1`;
     writeFileSync(path.join(cwd, 'opencode.json'), JSON.stringify({
       model: 'localprobe/probe', small_model: 'localprobe/probe', provider: { localprobe: {
@@ -81,9 +82,8 @@ async function run() {
       { cwd: dir, env, timeout: 300000 });
     const policy = '(version 1)(allow default)(deny network-outbound)(allow network-outbound (remote tcp "localhost:*"))';
     const { stdout } = await exec('/usr/bin/sandbox-exec', ['-p', policy, 'bun', '--no-install', 'probe.mjs'],
-      { cwd, env, timeout: 45000 });
-    verify(JSON.parse(stdout), requests);
-    console.log('Embedded SDK 2.6.6: idle history includes both primary requests and one completed boundary.');
+      { cwd, env, timeout: 45000, killSignal: 'SIGKILL' });
+    check(JSON.parse(stdout), requests);
   } finally {
     server.close();
     server.closeAllConnections();
@@ -91,4 +91,7 @@ async function run() {
   }
 }
 
-if (process.argv[1] === import.meta.filename) await run();
+if (process.argv[1] === import.meta.filename) {
+  await runEmbedded(() => ({ program: probe, check: verify }));
+  console.log('Embedded SDK 2.6.6: idle history includes both primary requests and one completed boundary.');
+}

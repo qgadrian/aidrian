@@ -1348,6 +1348,17 @@ before either observation, so the proof waits for the second callback. This veri
 for one synthetic root across one compaction. It gives no snapshot guarantee during concurrent
 writes and supplies no host reference to the installed server plugin.
 
+On macOS, `node scripts/opencode-embedded-continuation-proof.mjs` uses the same disposable
+SDK 2.6.6 setup. After the source root's idle callback and stored idle message, the application
+runs `aidrian handoff verify` on a changed synthetic copy. The trial confirmed refusal with
+only the source root present. For a second, intact checked copy, the application takes the brief
+from verification stdout, appends the resume instruction and starts a distinct parentless root
+in the same directory. Both histories ended in idle, and the destination user message and
+loopback provider request matched the full prompt exactly. The host closes before reporting;
+the Bun process has a 45-second limit including shutdown. This tests application-controlled
+continuation only. It neither switches a terminal session nor enables automatic continuation
+in the installed plugin.
+
 ## Limits
 
 Work only in a task worktree. Never merge from OpenCode. A successful test in a disposable project

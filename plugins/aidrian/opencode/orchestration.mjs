@@ -154,6 +154,11 @@ export function eligibleRoles(raw, overrides) {
   return raw.roles.filter(({ id, ref, effort }) => specialist(id) && !ref && !effort && !Object.hasOwn(overrides, id));
 }
 
+export function eligibleModel(profile, metadata, id, ref) {
+  const model = `${ref.providerID}/${ref.id}`;
+  return profile.providers.includes(ref.providerID) && safeModel(model) && model !== metadata.aidrianModels[id].model;
+}
+
 export function alternative(raw, overrides, profile, models, metadata, id, ref) {
   if (raw.adaptiveModels !== true) throw new Error('Update the Aidrian server plugin for model alternatives.');
   if (!metadata.coordinatorProfile || !eligibleRoles(raw, overrides).some(role => role.id === id)) {
@@ -170,6 +175,7 @@ export function alternative(raw, overrides, profile, models, metadata, id, ref) 
 }
 
 function permittedModels(metadata, id) {
+  if (metadata.modelAlternatives && metadata.aidrianEfforts) return [];
   const alternate = metadata.modelAlternatives?.[id];
   if (specialist(id) && typeof alternate === 'string' && metadata.aidrianModels?.[id]) {
     const [model, variant, ...extra] = alternate.split('#');

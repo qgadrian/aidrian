@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import { adaptiveEfforts, alternative, assignment, available, coordinator, eligibleRoles, launchPlan, nativeName, profileRpc, profileVersion } from '../aidrian/opencode/orchestration.mjs';
+import { adaptiveEfforts, alternative, assignment, available, coordinator, eligibleModel, eligibleRoles, launchPlan, nativeName, profileRpc, profileVersion, reference } from '../aidrian/opencode/orchestration.mjs';
 import { selection, templates, lookup, withProfile } from './profiles.mjs';
 import { editProfiles, previewSelection } from './profile-editor.mjs';
 import { isDeepStrictEqual } from 'node:util';
@@ -152,13 +152,23 @@ async function assignments(context, saved, persist, state) {
   }
 }
 
+export function alternativeOptions(raw, overrides, profile, models, metadata) {
+  if (!raw.adaptiveModels) throw new Error('Update the Aidrian server plugin for model alternatives.');
+  const options = new Map();
+  for (const { id } of eligibleRoles(raw, overrides)) {
+    const choices = models.filter(model => eligibleModel(profile, metadata, id, model));
+    if (choices.length) options.set(id, choices);
+  }
+  if (!options.size) throw new Error('No unpinned specialist has another available model in this profile.');
+  return options;
+}
+
 async function alternatives(dialog, raw, overrides, profile, models, metadata) {
-  const roles = eligibleRoles(raw, overrides);
-  if (!roles.length) throw new Error('No unpinned specialist is available.');
+  const options = alternativeOptions(raw, overrides, profile, models, metadata);
   const draft = {};
   while (true) {
     const id = await dialog.select({ title: 'Optional model for complex work', options: [
-      ...roles.map(role => option(role.id, role.id, draft[role.id] ?? 'Fixed')),
+      ...[...options.keys()].map(id => option(id, id, draft[id] ?? 'Fixed')),
       option('Review alternatives', ':review'), cancel,
     ] });
     if (!id || id === 'cancel') return;
@@ -166,8 +176,7 @@ async function alternatives(dialog, raw, overrides, profile, models, metadata) {
       if (Object.keys(draft).length) return draft;
       throw new Error('Select at least one alternative.');
     }
-    const ref = await chooseModel(dialog, models.filter(m => profile.providers.includes(m.providerID) &&
-      `${m.providerID}/${m.id}` !== metadata.aidrianModels[id].model));
+    const ref = await chooseModel(dialog, options.get(id));
     if (ref === 'inherit') delete draft[id];
     else if (ref) draft[id] = alternative(raw, overrides, profile, models, metadata, id, ref);
   }
@@ -181,7 +190,20 @@ async function start(context, overrides, state, name, adaptive) {
   if (adaptive === 'model') {
     const choices = await alternatives(context.ui.dialog, raw, overrides, profile, models, plan.metadata);
     if (!choices) return;
-    plan.metadata.modelAlternatives = choices;
+    const fresh = await inspect(context);
+    const current = active(fresh.profile, state, name);
+    const pins = state.projects[process.cwd()] ?? {};
+    const updated = launchPlan(current, pins, fresh.models, currentModel(context));
+    if (!isDeepStrictEqual(updated, plan) || fresh.profile.identity !== raw.identity) {
+      throw new Error('Assignments changed. Preview the profile again.');
+    }
+    for (const [id, value] of Object.entries(choices)) {
+      const [pair, variant] = value.split('#');
+      const ref = reference({ model: pair, effort: variant }, id);
+      alternative(fresh.profile, pins, current, fresh.models, updated.metadata, id, ref);
+    }
+    updated.metadata.modelAlternatives = choices;
+    return confirmSession(context, updated, fresh.location, current);
   }
   return confirmSession(context, plan, location, profile);
 }
@@ -272,7 +294,7 @@ export function settings(context) {
       option('Start one session', 'once'), option('Set project default', 'project'),
       option('Set personal default', 'personal'),
       ...(name === 'inherit' ? [] : [option('Start one session with adaptive effort', 'adaptive')]),
-      ...(name === 'inherit' ? [] : [option('Choose model alternatives for one session', 'alternatives')]),
+      ...(name !== 'inherit' && profile.adaptiveModels ? [option('Choose model alternatives for one session', 'alternatives')] : []),
     ] });
     if (!scope) return;
     if (scope === 'once') return start(context, overrides, state, name);

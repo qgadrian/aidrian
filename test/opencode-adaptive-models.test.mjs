@@ -2,7 +2,7 @@ import '../scripts/test-state.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { alternative, applyChoices, coordinator, effortGuidance } from '../plugins/aidrian/opencode/orchestration.mjs';
-import { confirmSession } from '../plugins/aidrian-opencode-mod/settings.mjs';
+import { alternativeOptions, confirmSession } from '../plugins/aidrian-opencode-mod/settings.mjs';
 
 const id = 'aidrian-harness-mechanic';
 const raw = { adaptiveModels: true, roles: [{ id }] };
@@ -11,6 +11,20 @@ const models = [{ providerID: 'openai', id: 'alternate', variants: [{ id: 'high'
 const ref = { providerID: 'openai', id: 'alternate', variant: 'high' };
 const metadata = { coordinatorProfile: 'mixed', aidrianModels: { [id]: { model: 'deepseek/flash', effort: 'low' } } };
 const choice = alternative(raw, {}, profile, models, metadata, id, ref);
+
+test('alternative picker needs a capable bridge and a second model', () => {
+  assert.throws(() => alternativeOptions({}, {}, profile, models, metadata), /Update/);
+  assert.throws(() => alternativeOptions(raw, {}, profile, [], metadata), /No unpinned/);
+  assert.deepEqual(alternativeOptions(raw, {}, profile, models, metadata).get(id), models);
+});
+
+test('mixed authorization cannot introduce unlisted variants', async () => {
+  const session = { agent: coordinator, metadata: { ...metadata, modelAlternatives: { [id]: choice },
+    aidrianEfforts: { [id]: ['low', 'high'] } } };
+  assert.equal(effortGuidance(session), '');
+  const event = { agent: coordinator, tool: 'subagent', input: { agent: id, model: choice } };
+  await assert.rejects(applyChoices({ session: { get: async () => session } }, event), /differs/);
+});
 
 test('only advertised alternatives from approved providers for unpinned roles', () => {
   assert.equal(choice, 'openai/alternate#high');

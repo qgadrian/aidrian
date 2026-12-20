@@ -2,6 +2,7 @@ import '../scripts/test-state.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readCatalog } from '../plugins/aidrian/opencode/agents.mjs';
+import { assignmentOptions } from '../plugins/aidrian-opencode-mod/settings.mjs';
 import { coordinator, applyChoices, inspectRoles, launchPlan, projectRoles } from '../plugins/aidrian/opencode/orchestration.mjs';
 
 const catalog = readCatalog();
@@ -14,6 +15,28 @@ const root = { providerID: 'a', id: 'planner', variant: 'low' };
 const engineer = { providerID: 'b', id: 'worker', variant: 'high' };
 const models = [root, engineer].map(ref => ({ ...ref, variants: [{ id: ref.variant }] }));
 const choices = { explorer: { model: 'b/worker', effort: 'high' } };
+
+test('picker and launch agree on mixed origins, terminal replacement and reset', () => {
+  const native = { providerID: 'a', id: 'planner' };
+  const { roles } = inspectRoles([agents[0], { ...agents[1], model: native }], catalog);
+  const resolved = projectRoles(roles, choices, { explorer: { effort: 'low' } });
+  const preview = draft => assignmentOptions(resolved, draft, root)[1].description;
+  assert.equal(preview({}), 'a/planner#low · model: native · effort: personal project');
+  assert.equal(preview({ [worker]: engineer }), 'b/worker#high · model: terminal · effort: terminal');
+  assert.deepEqual(launchPlan({ roles: resolved }, {}, models, root).metadata.aidrianModels[worker],
+    { model: 'a/planner', effort: 'low' });
+  assert.deepEqual(projectRoles(roles, choices)[1].sources, { model: 'native', effort: 'model default' });
+  assert.throws(() => launchPlan({ roles: resolved }, {}, models), /Select a primary/);
+});
+
+test('an inherited child follows the draft coordinator without pinning its model', () => {
+  const roles = projectRoles(inspectRoles(agents, catalog).roles);
+  const draft = { [coordinator]: engineer };
+  assert.equal(assignmentOptions(roles, draft, root)[1].description, 'b/worker#high · model: parent · effort: parent');
+  assert.deepEqual(launchPlan({ roles }, draft, models, root).metadata.aidrianModels, {});
+  const effortOnly = projectRoles(roles, { explorer: { effort: 'low' } });
+  assert.throws(() => launchPlan({ roles: effortOnly }, draft, models, root), /unsupported variant/);
+});
 
 test('effort alone follows the selected primary and allows terminal replacement', () => {
   const profile = inspectRoles(agents, catalog);

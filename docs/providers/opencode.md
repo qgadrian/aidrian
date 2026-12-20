@@ -74,6 +74,11 @@ models and variants, or restore inheritance. Diagnostics shows the review engine
 and conflicting roles. Personal terminal choices are keyed by launch directory.
 They override personal project choices, then installed native models, then
 team defaults for roles without a model. Re-export to update installed defaults.
+The picker shows separate sources for the model and effort. For example, an effort-only
+personal project setting keeps an installed native model. A native model without a variant
+uses its own default instead of a team variant. A terminal selection replaces both fields.
+Restoring inheritance shows the underlying values before saving. A child without an assignment
+previews the coordinator's current choice and inherits at dispatch.
 Roles with changed instructions or missing restrictions are excluded from the
 picker; native agents remain available according to OpenCode permissions.
 

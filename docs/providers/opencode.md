@@ -1203,7 +1203,9 @@ one consistent host version throughout each run.
   and unavailable `product-manager` and `security-engineer` gates. The loopback provider scripted the gate
   requirements, blockers and finding. Assessment left the plan unchanged. A separate scripted run
   approved a free-form plan in the same session, checked its hash and verified the planning agent's
-  revision by reading the file back. Neither workflow made a project commit. The approved plan
+  revision by reading the file back. A declined revision left the plan unchanged. An edit between
+  proposal and approval survived intact. Neither control dispatched a revision, and none of the
+  scenarios made a project commit. The approved plan
   required no specialist gates. Gate execution and independent model judgment remain unverified.
 - `node scripts/opencode-specialist-review-proof.mjs` exercises an exported architect on a local branch.
   The scripted parent ignores an unverified saved id, dispatches a new reviewer and resumes that child

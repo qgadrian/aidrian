@@ -110,10 +110,11 @@ export async function runSkillProof(prepare, { separateCheckout = false } = {}) 
     if (separateCheckout) mkdirSync(dir);
     project = fixture(dir, server.address().port, prepare);
     const binary = execFileSync('/usr/bin/which', ['opencode'], { encoding: 'utf8' }).trim();
-    await promisify(execFile)('/usr/bin/sandbox-exec', ['-p', policy, binary, 'run', '--standalone', '-m', 'localprobe/probe', 'Run the probe'],
+    const { stdout } = await promisify(execFile)('/usr/bin/sandbox-exec', ['-p', policy, binary, 'run', '--standalone', '-m', 'localprobe/probe', 'Run the probe'],
       { cwd: dir, env: project.env, timeout: 45000 });
     if (failure) throw failure;
     assert.equal(project.leafSteps?.() ?? step, 3);
+    project.verifyOutput?.(stdout);
     project.verify();
   } finally {
     server.close();

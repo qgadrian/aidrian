@@ -30,7 +30,7 @@ import { summaryContext } from '../plugins/aidrian/lib/summary-context.mjs';
 import { ANNOUNCE_LEAD } from '../plugins/aidrian/lib/stop-announce.mjs';
 import { snapshotPath } from '../plugins/aidrian/lib/gate-snapshot.mjs';
 import { BLOCKING_KILL_MS, CONTEXTS_MAX, setup } from '../plugins/aidrian/opencode/bridge.mjs';
-import { folderOf, idleContext, lastAssistantText, READ_MS } from '../plugins/aidrian/opencode/call.mjs';
+import { childTurn, folderOf, idleContext, lastAssistantText, READ_MS } from '../plugins/aidrian/opencode/call.mjs';
 import { nodeOf } from '../plugins/aidrian/opencode/environment.mjs';
 import { normalizeHookInput } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { CAPTURE_BYTES, capture, CODEMODE_REFUSAL, settle as resolving, SPAWN_REFUSAL, transform } from '../plugins/aidrian/opencode/output.mjs';
@@ -1304,7 +1304,7 @@ test('a deferred skill transform survives a rejected entry and preserves a proje
     added.push(id);
   } });
   assert.deepEqual(added, ['knowledge', 'harness-health', 'session-handoff', 'session-continue', 'worktree-new', 'worktree-cleanup',
-    'challenge', 'persona-audit', 'planning-agent', 'initiative-agent']);
+    'challenge', 'persona-audit', 'planning-agent', 'initiative-agent', 'plan-review']);
 });
 
 test('the server offers knowledge with its own references, preserves existing skills and tolerates registration failures', async () => {
@@ -1314,7 +1314,7 @@ test('the server offers knowledge with its own references, preserves existing sk
   context.skill = { transform: (apply) => apply(editor) };
   await server.setup(context);
   assert.deepEqual([...skills.keys()], ['knowledge', 'adr-writer', 'lesson', 'harness-health', 'session-handoff', 'session-continue',
-    'worktree-new', 'worktree-cleanup', 'challenge', 'persona-audit', 'planning-agent', 'initiative-agent']);
+    'worktree-new', 'worktree-cleanup', 'challenge', 'persona-audit', 'planning-agent', 'initiative-agent', 'plan-review']);
   assert.equal(skills.has('worktree-integrate'), false);
   const manual = manualSkills();
   for (const [id, entry] of skills) {
@@ -1517,11 +1517,11 @@ test('the OpenCode page`s Hooks table has a row for each hooks.json script, and 
   assert.deepEqual(rows.filter((row) => row.runs === 'yes').map((row) => row.script).sort(), DELIVERED);
   assert.deepEqual(rows.filter(row => row.runs === 'opt-in').map(row => row.script).sort(),
     SESSION_GUARDS.filter(row => !GUARDS.includes(row)).map(row => row.script).sort());
-  // The scripts a test runs for real on a payload in the bridge's shape: hook-bash-post.mjs's fixture, the four of
-  // test/opencode-adapter.test.mjs, and hook-session-end.mjs, run in this process on what the bridge sends on a root's
-  // `session.deleted`. The separate live probe checks the project names delivered at session start.
-  assert.deepEqual(rows.filter((row) => row.verified === 'fixture only').map((row) => row.script).sort(),
-    ['hook-markdown-wrap.mjs', 'hook-session-end.mjs', 'hook-tracker-post.mjs']);
+  // Each enabled script has a live observation for the scope described in its row.
+  assert.deepEqual(rows.filter(row => row.verified === 'fixture only'), []);
+  assert.match(rows.find(row => row.script === 'hook-session-end.mjs').verified, /^live on OpenCode 2\.6\.6/u);
+  assert.match(rows.find(row => row.script === 'hook-markdown-wrap.mjs').verified, /^live on OpenCode 2\.6\.6/u);
+  assert.match(rows.find(row => row.script === 'hook-tracker-post.mjs').verified, /^live on OpenCode 2\.6\.6/u);
   assert.match(rows.find(row => row.script === 'hook-agent-post.mjs').verified, /^live on OpenCode 2\.6\.6/u);
   assert.match(rows.find((row) => row.script === 'hook-bash-post.mjs').verified, /^live on OpenCode .*root check records/u);
   assert.match(rows.find((row) => row.script === 'hook-session-start.mjs').verified, /^live on OpenCode /u);
@@ -2260,6 +2260,114 @@ test('lastAssistantText reads the last assistant message`s text parts, and null 
   await settle();
   t.mock.timers.tick(READ_MS);
   assert.equal(await reading, null);
+});
+
+test('a failed first idle read suppresses startup and Stop until the next verified idle', async () => {
+  let first = true;
+  const context = fakeContext({ sessions: { ses_retry: () => {
+    if (!first) return { location: { directory: SESSION_DIR } };
+    first = false;
+    return new Error('temporary');
+  } } });
+  const spawn = fakeSpawn(child => answers(child, { status: 0 }));
+  await setup(context, { spawn: spawn.spawn, env: ENV, node: process.execPath });
+  const idle = () => context.hooks['experimental.idle']({ sessionID: 'ses_retry' });
+  await idle();
+  assert.deepEqual(context.reads, ['ses_retry']);
+  assert.equal(spawn.calls.length, 0);
+  await idle();
+  assert.deepEqual(spawn.calls.map(call => sent(call).hook_event_name), ['SessionStart', 'Stop']);
+});
+
+test('child evidence needs an unambiguous user message and the exact assistant tool call', () => {
+  const prompt = { type: 'user', id: 'msg_user' };
+  const part = { type: 'tool', name: 'shell', id: 'print' };
+  const reply = { type: 'assistant', id: 'msg_reply', content: [part] };
+  const event = { tool: 'shell', messageID: reply.id, id: part.id };
+  assert.equal(childTurn([prompt, reply], event), prompt.id);
+  assert.equal(childTurn([prompt, reply]), prompt.id);
+  const longest = `msg_${'x'.repeat(124)}`;
+  assert.equal(childTurn([{ ...prompt, id: longest }, reply]), longest);
+  assert.equal(childTurn([{ ...prompt, id: `${longest}x` }, reply]), null);
+  assert.equal(childTurn([prompt, { ...reply, content: [{ ...part, id: 1 }] }], { ...event, id: 1 }), null);
+  for (const messages of [[prompt, null, reply], [prompt, {}, reply], [prompt, { ...reply, id: undefined }],
+    [prompt, reply, { ...prompt, id: 'msg_next' }, reply], [prompt, { type: 'compaction' }, reply]]) {
+    assert.equal(childTurn(messages), null);
+  }
+  for (const messages of [null, [], [reply], [prompt, prompt, reply], [prompt, reply, reply],
+    [prompt, { type: 'compaction' }, reply], [prompt, reply, { type: 'user', id: 'msg_new' }],
+    [prompt, { ...reply, content: [part, part] }], [prompt, { ...reply, id: 'msg_other' }]]) {
+    assert.equal(childTurn(messages, event), null);
+  }
+  assert.equal(childTurn([prompt, reply], { ...event, tool: 'write' }), null);
+});
+
+test('only child shell records with the injected guard carry the user message ID', async () => {
+  const guard = { event: 'SubagentStop', script: 'hook-subagent-stop.mjs', fixture: 'subagent-stop' };
+  const event = shellEvent({ sessionID: 'ses_child', messageID: 'msg_reply' });
+  const messages = { ses_child: [{ type: 'user', id: 'msg_start' }, { type: 'assistant', id: event.messageID,
+    content: [{ type: 'tool', name: event.tool, id: event.id }] }] };
+  for (const guards of [GUARDS, SESSION_GUARDS, [...GUARDS, guard]]) {
+    const sessions = { ses_child: { parentID: 'ses_main', location: { directory: CHILD_DIR } } };
+    const context = fakeContext({ sessions, messages });
+    const spawn = fakeSpawn();
+    await setup(context, { guards, spawn: spawn.spawn, env: ENV, node: process.execPath });
+    await context.hooks['execute.after']({ ...event });
+    const row = sent(spawn.calls.find(call => path.basename(call.args[0]) === 'hook-bash-post.mjs'));
+    assert.equal(row.evidence_turn_id, guards.includes(guard) ? 'msg_start' : undefined);
+    assert.equal(Object.hasOwn(row, 'turn_id'), false);
+  }
+});
+
+test('only an injected SubagentStop guard routes a verified child idle, with correction state per child', async () => {
+  const claim = 'root-only.md';
+  writeFileSync(path.join(SESSION_DIR, claim), '');
+  const guard = { event: 'SubagentStop', script: 'hook-subagent-stop.mjs', fixture: 'subagent-stop' };
+  for (const guards of [GUARDS, SESSION_GUARDS]) assert.equal(admits(guard, guards), false);
+  const sessions = {
+    ses_mid: { parentID: 'ses_main' },
+    ses_leaf: { parentID: 'ses_mid', agent: 'worker', location: { directory: CHILD_DIR } },
+    ses_peer: { parentID: 'ses_mid', location: { directory: CHILD_DIR } },
+    ses_gone: { parentID: 'ses_mid', location: { directory: path.join(CHILD_DIR, 'gone') } },
+    ses_lost: { parentID: 'ses_bad' }, ses_bad: new Error('unreadable'),
+  };
+  const reply = [{ type: 'assistant', id: 'msg_reply', finish: 'stop', tokens: { input: 30, cache: { read: 0, write: 0 } },
+    content: [{ type: 'text', text: 'Child reply' }] }];
+  const messages = { ses_leaf: [{ type: 'user', id: 'msg_user' }, ...reply], ses_main: reply };
+  const background = [{ kind: 'shell', sessionID: 'ses_leaf', shellID: 'sh_1' }];
+  for (const transcript of [false, true]) {
+    const context = fakeContext({ sessions, messages });
+    const reads = [];
+    const client = transcript ? { session: { message: { list: async page => { reads.push(page); return {}; } } } } : undefined;
+    const spawn = fakeSpawn((child, call) => {
+      const input = sent(call);
+      answers(child, input.hook_event_name === 'SubagentStop' && input.agent_id === 'ses_leaf' && !input.stop_hook_active
+        ? { status: 2, stderr: 'correct' } : { status: 0 });
+    });
+    await setup(context, { guards: [...GUARDS, guard], spawn: spawn.spawn, env: ENV, node: process.execPath, client });
+    const idle = (sessionID) => context.hooks['experimental.idle']({ sessionID, background });
+    await idle('ses_leaf');
+    assert.deepEqual(context.reads, ['ses_leaf', 'ses_mid', 'ses_main']);
+    await idle('ses_peer');
+    await idle('ses_leaf');
+    await idle('ses_bad');
+    await idle('ses_lost');
+    await idle('ses_gone');
+    assert.deepEqual(reads, []);
+    assert.deepEqual(context.synthetics, [{ sessionID: 'ses_leaf', text: 'correct' }]);
+    await idle('ses_main');
+    const stops = spawn.calls.filter(call => sent(call).hook_event_name.endsWith('Stop'));
+    assert.deepEqual(stops.map(call => [path.basename(call.args[0]), sent(call).agent_id, sent(call).stop_hook_active]), [
+      [guard.script, 'ses_leaf', false], [guard.script, 'ses_peer', false], [guard.script, 'ses_leaf', true],
+      ['hook-stop.mjs', undefined, false],
+    ]);
+    assert.equal(stops[0].options.cwd, CHILD_DIR);
+    assert.equal(existsSync(path.join(sent(stops[0]).cwd, claim)), false);
+    assert.deepEqual(sent(stops[0]), { hook_event_name: 'SubagentStop', session_id: 'ses_main', agent_id: 'ses_leaf',
+      agent_type: 'worker', evidence_turn_id: 'msg_user', cwd: CHILD_DIR, opencode: { background }, stop_hook_active: false, last_assistant_message: 'Child reply' });
+    if (transcript) assert.ok(reads.length);
+    else assert.equal(sent(stops.at(-1)).context_sample.tokens, 30);
+  }
 });
 
 test('Stop samples only a completed assistant tail and the latest completed compaction', async () => {

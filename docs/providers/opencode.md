@@ -354,6 +354,40 @@ refused when a script does not start, one not on disk when the call checks it in
 mode (`codemode` true): no recorded OpenCode session shows this plugin's hooks reading a code-mode call as they read a
 direct one.
 
+Tests can inject a `SubagentStop` guard into the bridge. Neither installed guard list includes it.
+The bridge resolves the root and child together, sends the child's last reply and keeps corrections
+separate for each child. Relative claims use the child's own folder. Both folders must exist.
+A failed ancestry read skips startup and Stop for that idle. The next idle reads ancestry again.
+Only root sessions contribute usage samples. Without a child transcript,
+the shared hook cannot read handoff markers from the brief.
+
+On OpenCode 2.6.6, `node scripts/opencode-child-turn-proof.mjs` observed the same user message
+ID and creation time through a synthetic correction and a new pair on resume of the same child.
+With the test guard injected, the bridge uses the user message ID as `evidence_turn_id`
+on child shell records and child stops. A timestamp alone cannot resolve clock changes or ties.
+Two identical shell calls reused the same tool ID. At `execute.after` and idle, the assistant
+message ID and tool ID together identified each call and its preceding user message.
+The tool event itself has no direct user ID. This probe covers sequential turns without compaction.
+If the current user message cannot be identified, a scoped stop accepts no earlier test results.
+The installed guard lists leave shell records unchanged.
+`node scripts/opencode-child-evidence-proof.mjs` verified both outcomes through the injected bridge:
+one correction when a resumed child claimed its earlier test pass, and no correction when it ran
+the same test again. Both cases checked the recorded turn IDs and the result delivered to the parent.
+
+`node scripts/opencode-child-background-proof.mjs` held a nested dispatch open on 2.6.6.
+Both root and child saw the same task with the child as owner. Completion woke the idle child,
+which then delivered its final report to the root. This covers one nested agent, not shell jobs.
+The injected child stop route counts a nested agent only when one structured entry names
+the idle child as owner. The report wakes that child, so the hook leaves the child idle.
+`--bridge` verified that the hook recorded one running task and withheld the final report hash
+until the nested task finished. Both children then recorded their own completed reports.
+
+`node scripts/opencode-child-brief-proof.mjs` and its `--nested` mode verified original
+dispatch prompts in the immediate parent's structured tool results through correction and resume
+on 2.6.6. The original dispatch had no input session ID. Its result named the exact child.
+The resume named the child in both places. These probes establish neither availability after
+compaction nor permission to write handoff files.
+
 The production Stop route uses OpenCode's `experimental.idle` session hook. On a root session's idle
 it sends `hook-stop.mjs` the root session's own folder, `stop_hook_active`, `last_assistant_message`, the text of the
 last assistant message of `session.context`, which gives every message since the latest compaction, read under the
@@ -459,14 +493,14 @@ fixture's `live` flag, its provenance line, and the pull request's review.
 | `hook-tracker-pre.mjs` | opt-in | live on OpenCode 2.6.6 | CI replays the direct workspace refusal and control through the tracker hook and checks child identity. |
 | `hook-ask.mjs` | no | - | No verified refusal and control pair |
 | `hook-agent-pre.mjs` | no | - | No agent of this plugin runs on OpenCode, so no model choice reaches one |
-| `hook-markdown-wrap.mjs` | yes | fixture only | |
+| `hook-markdown-wrap.mjs` | yes | live on OpenCode 2.6.6 | `node scripts/opencode-markdown-proof.mjs` verified a Git installation. Only the long line produced feedback. Both files retained their exact content. |
 | `hook-agent-post.mjs` | yes | live on OpenCode 2.6.6 | `node scripts/opencode-role-proof.mjs` verified the root, resumed and nested dispatch records. |
 | `hook-plan-exit.mjs` | no | - | Claude Code's `ExitPlanMode` tool |
-| `hook-tracker-post.mjs` | yes | fixture only | |
+| `hook-tracker-post.mjs` | yes | live on OpenCode 2.6.6 | `node scripts/opencode-tracker-read-proof.mjs` verified that a direct read recorded the expected workspace and allowed an identical retry of a refused write against an inert tracker. |
 | `hook-compact.mjs` | no | - | Native compaction context supplies the same static checklist on 2.6.6. The test route delivered it on 2.6.4. Refusal remains unverified. |
 | `hook-stop.mjs` | yes | live on OpenCode 2.6.4 (root) | Disposable Git installations delivered the announcement warning and token reminder. A scripted model loaded the handoff skill. CI replays the threshold pair. Transcript-dependent checks remain unverified. |
-| `hook-subagent-stop.mjs` | no | - | No agent of this plugin runs on OpenCode, and the checks must reach the model |
-| `hook-session-end.mjs` | yes | fixture only | |
+| `hook-subagent-stop.mjs` | no | live on OpenCode 2.6.6 (test plugin) | `node scripts/opencode-child-idle-proof.mjs --bridge` verified one missing-file correction before parent completion, the revised result, dispatch records and a clean control. `--shared` runs the hook directly. The installed bridge still skips child idle. |
+| `hook-session-end.mjs` | yes | live on OpenCode 2.6.6 | `node scripts/opencode-root-delete-proof.mjs` deleted a completed root without children. Its issue reads disappeared and a second root's records stayed byte-for-byte identical. |
 
 ### Live Bash probe
 
@@ -585,7 +619,10 @@ bridge keeps it from `execute.before`, once every before-route answered and none
 session's id and the event's `id`, in one map cleared whole once it holds 256 calls (`CONTEXTS_MAX` in `bridge.mjs`),
 and takes it out on that call's `execute.after`, whatever its status. A `warn` hit reaches the agent with the call's
 result, and is lost for a call with no event id and for one the size bound cleared. No hook context goes to the trace
-or into `system`. Fixture only: no live OpenCode session has shown a model read the appended part.
+or into `system`. On 2.6.6 the Markdown write probe verified the appended feedback in the next
+model request. `node scripts/opencode-warning-proof.mjs` checked a separate before-call warning:
+the terms rule reached the model once on the successful write result. The subsequent shell result
+contained only its own output.
 
 ### Session end
 
@@ -1055,7 +1092,7 @@ in the installed plugin.
 
 | Area | Available in the installed plugin | Verified separately or still missing |
 |---|---|---|
-| Startup and skills | Session start guidance and [twelve skills](../agents-and-skills.md) | A scripted model ran the health report, created and revised local plans and planned worktree creation and cleanup. Automatic continuation remains unavailable. |
+| Startup and skills | Session start guidance and [thirteen skills](../agents-and-skills.md) | A scripted model ran the health report, created and revised local plans and planned worktree creation and cleanup. Automatic continuation remains unavailable. |
 | Guards | [Optional session guards](#optional-session-guards), off by default | Independent shells, plugin startup and subsequent changes by other plugins prevent unattended enforcement. |
 | Agents | Dispatch records and [manual JSON export](#optional-agent-definitions) | The plugin does not automatically register agents or apply project model defaults. |
 | Prompt, compaction and stop | Native summary context includes the shared checklist. Root Stop can request another turn at the token ceiling. | Blocking prompt and compaction routes remain disabled. |
@@ -1131,7 +1168,14 @@ one consistent host version throughout each run.
 - `node scripts/opencode-planning-proof.mjs` verifies local plan and initiative blueprint creation,
   a status update through `aidrian plan`, and a scripted stop when a required architect is unavailable.
   The provider supplies the decisions. The probe publishes nothing to a tracker.
-- Through `skill.transform`, the plugin offers `knowledge`, `adr-writer`, `lesson`, `harness-health`, `session-handoff`, `session-continue`, `worktree-new`, `worktree-cleanup`, `challenge`, `persona-audit`, `planning-agent`, and `initiative-agent` from
+- On macOS with OpenCode 2.6.6, `node scripts/opencode-plan-review-proof.mjs` loaded `plan-review` in
+  isolated standalone sessions. With [the exported planning agent](#optional-agent-definitions),
+  `aidrian-planning-agent` read the plan and review lens and returned a finding through a background result.
+  The parent waited for that result before reporting findings. Separate runs reported a missing planning agent
+  and unavailable `product-manager` and `security-engineer` gates. The loopback provider scripted the gate
+  requirements, blockers and finding. The plan stayed unchanged and no commit was made. Gate execution,
+  independent critique, approval and apply remain unverified.
+- Through `skill.transform`, the plugin offers `knowledge`, `adr-writer`, `lesson`, `harness-health`, `session-handoff`, `session-continue`, `worktree-new`, `worktree-cleanup`, `challenge`, `persona-audit`, `planning-agent`, `initiative-agent`, and `plan-review` from
   the shared skill files. On 2.6.6 `node scripts/opencode-skill-precedence-proof.mjs` checked
   two synthetic skills. The project definition won even though `editor.get` missed it during
   registration. The plugin-only skill also loaded. Skills with manual invocation rules stay out.

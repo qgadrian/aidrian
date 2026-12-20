@@ -54,7 +54,7 @@ import { HELD_BUDGET_MS } from '../lib/deadline.mjs';
 import { sessionMove } from '../lib/hosts/opencode-move.mjs';
 import { infoRead, standardToolName } from '../lib/hosts/opencode-names.mjs';
 import { contextSample, readTranscript } from '../lib/hosts/opencode-transcript.mjs';
-import { callOf, endCall, forgetSession, idleContext, lastAssistantText, markOf, sessionCall, skipped } from './call.mjs';
+import { callOf, childTurn, endCall, forgetSession, idleContext, lastAssistantText, markOf, sessionCall, skipped } from './call.mjs';
 import { absolute, addBin, nodeOf, tracer } from './environment.mjs';
 import { appendContext, BLOCKING_HOOK, isFile, run, settle, transform } from './output.mjs';
 import { readRoutes, selectRoutes } from './route-select.mjs';
@@ -283,33 +283,35 @@ function toolSteps(runner, hook, given) {
   };
 }
 
-// The steps of the idle hook `hook`, for one session about to go idle: the session's start, its Stop routes, sent the
-// root session's own folder, whether the bridge sent this session back since its last idle, which this idle reads and
-// drops, and the session's last assistant message, from one capped read. A child session's idle runs no Stop route, nor
-// does one whose session read failed, which reads as a child's, nor one whose folder is not on disk. A Stop route's
-// block sends the session back with its reason, and only a send-back the session admitted marks it.
+// Share one ancestry walk with startup. Only a completed walk selects a stop event;
+// correction state and assistant text belong to the session that went idle.
 function idleSteps(runner, hook) {
+  const idle = runner.routes.filter((route) => runner.events[route.event] === hook);
   return {
     async select(event) {
-      await started(runner, event?.sessionID);
-      return { routes: runner.routes.filter((route) => route.event === 'Stop' && runner.events[route.event] === hook) };
-    },
-    async call(event, { routes }) {
       const sessionID = event?.sessionID;
       const active = typeof sessionID === 'string' && runner.stops.delete(sessionID);
-      const [who, messages] = await Promise.all([sessionCall(runner, sessionID), idleContext(runner.context, sessionID)]);
-      let skip = who.skip ?? null;
-      if (skip === 'read' || (!skip && who.agent !== null)) skip = 'subagent';
-      else if (!skip && who.rootDir === null) skip = 'cwd';
-      if (skip) return skipped(runner, routes, { skip });
-      const usage = !active && runner.message && await readTranscript({
+      const who = await sessionCall(runner, sessionID);
+      await started(runner, sessionID, who);
+      if (who.skip) return skipped(runner, idle, { skip: who.skip === 'read' ? 'subagent' : who.skip });
+      const name = who.agent === null ? 'Stop' : 'SubagentStop';
+      const routes = idle.filter((route) => route.event === name);
+      if (!routes.length && who.agent !== null) return skipped(runner, idle, { skip: 'subagent' });
+      if (who.rootDir === null || who.dir === null) return skipped(runner, routes, { skip: 'cwd' });
+      return { routes, who, active };
+    },
+    async call({ sessionID, background }, { who, active }) {
+      const messages = await idleContext(runner.context, sessionID);
+      const measure = who.agent === null && !active;
+      const usage = measure && runner.message && await readTranscript({
         sessionID, readPage: (page, signal) => runner.message.list(page, { signal }),
       });
       const message = lastAssistantText(messages);
-      const sample = !active && !runner.message && contextSample(messages);
-      const background = Array.isArray(event?.background) ? event.background : [];
-      const call = { base: who.rootDir, cwd: who.rootDir, root: who.root, agent: null };
-      return { ...call, payload: (route) => stopPayload(runner.context, route, call, { active, message, background, usage, sample }) };
+      const sample = measure && !runner.message && contextSample(messages);
+      if (!Array.isArray(background)) background = [];
+      const call = { base: who.dir, cwd: who.dir, root: who.root, agent: who.agent, dispatcher: who.dispatcher };
+      const turn = who.agent ? childTurn(messages) : null;
+      return { ...call, payload: (route) => stopPayload(runner.context, route, call, { active, message, background, usage, sample, turn }) };
     },
     run: (route, call) => run(runner, route, call, route.timeoutMs),
     async apply(event, verdict) {
@@ -368,7 +370,7 @@ function endSteps(runner) {
 // The standard envelope of the call for `route`: a subagent's call carries its root as session_id and its own id as
 // agent_id, so its records land in the root session's folder, as a subagent's do on a host that reads hooks.json.
 // `tool_name` is OpenCode's own, which the adapter maps through the same leaf, reading `opencode.info`.
-function toolPayload(context, route, { cwd, event, root, agent, dispatcher, info, identity }) {
+function toolPayload(context, route, { cwd, event, root, agent, dispatcher, info, identity, turn }) {
   const callId = typeof event.id === 'string' ? { tool_use_id: event.id } : {};
   // Naming a caller for an agent gate would narrow its restrictions. Only the dispatch log gets a role.
   const attribution = dispatcher && route.event === 'PostToolUse' && route.script === 'hook-agent-post.mjs'
@@ -376,15 +378,17 @@ function toolPayload(context, route, { cwd, event, root, agent, dispatcher, info
   return {
     hook_event_name: route.event, opencode: markOf(context, { info, ...identity }), session_id: root, ...(agent ? { agent_id: agent } : {}), cwd,
     tool_name: event.tool, tool_input: event.input, tool_response: event.result, ...callId, ...attribution,
+    ...(turn && route.script === 'hook-bash-post.mjs' ? { evidence_turn_id: turn } : {}),
   };
 }
 
-// The standard envelope of a root session's stop: `stop_hook_active` the bridge's own state, the last assistant
+// The standard envelope of a session's stop: `stop_hook_active` the bridge's own state, the last assistant
 // message when the read gave one, and the idle hook's `background` under the mark, as OpenCode gives it, for the
 // adapter to map to `background_tasks`.
-function stopPayload(context, route, { cwd, root }, { active, message, background, usage, sample }) {
+function stopPayload(context, route, { cwd, root, agent, dispatcher }, { active, message, background, usage, sample, turn }) {
   return {
     hook_event_name: route.event, opencode: markOf(context, { background }), session_id: root, cwd, stop_hook_active: active,
+    ...(agent === null ? {} : { agent_id: agent, agent_type: dispatcher, evidence_turn_id: turn }),
     ...(message === null ? {} : { last_assistant_message: message }),
     ...(usage ? { usage_lines: usage } : {}),
     ...(sample ? { context_sample: sample } : {}),

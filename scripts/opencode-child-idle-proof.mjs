@@ -1,0 +1,196 @@
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import { reportHash } from '../plugins/aidrian/lib/dispatch-rows.mjs';
+import { checkParents, stream } from './opencode-proof.mjs';
+
+const reminder = 'IDLE_RECHECK';
+const prompt = 'CHILD_PROBE';
+const initial = 'CHILD_INITIAL';
+const revised = 'CHILD_REVISED';
+
+const missing = 'docs/idle-proof-missing.md';
+
+const childScript = 'hook-subagent-stop.mjs';
+
+export function verifyBridge(enabled, events, requests, rows, trace) {
+  const child = events.find(event => event.parentID);
+  assert.ok(child);
+  const dispatches = rows.filter(row => row.event === 'dispatch');
+  assert.deepEqual(dispatches.map(row => [row.session_id, row.agent_id, row.agent_type, row.main_thread,
+    row.resumed, row.description, row.prompt_sha256]),
+  [[child.parentID, child.sessionID, 'general', true, false, 'Check idle delivery', reportHash(prompt)]]);
+  const actions = trace.filter(row => row.script === childScript || row.step === 'send-back');
+  assert.deepEqual(actions.map(row => [row.step, row.script, row.status]), [
+    ...(enabled ? [['run', childScript, 2], ['send-back', undefined, 'stop']] : []),
+    ['run', childScript, 0],
+  ]);
+  assert.ok(trace.some(row => row.step === 'run' && row.script === 'hook-stop.mjs' && row.status === 0));
+  verifyIdle(enabled, events, requests, rows.filter(row => row.event === 'stop'), true);
+}
+
+export function verifyIdle(enabled, events, requests, rows, bridge = false) {
+  const children = events.filter(event => event.parentID);
+  const { sessionID: child, parentID: root } = children[0] ?? {};
+  for (const id of [child, root]) assert.match(id, /^ses_[a-zA-Z0-9]+$/u);
+  assert.notEqual(root, child);
+  assert.deepEqual(children, (enabled ? [true, false] : [false]).map(send =>
+    ({ sessionID: child, parentID: root, ...(!bridge && { send }) })));
+  assert.ok(events.some(event => event.sessionID === root));
+  for (const event of events.filter(event => !event.parentID)) {
+    assert.deepEqual(event, { sessionID: root, ...(!bridge && { send: false }) });
+  }
+  const turns = requests.filter(r => r.sessionID === child);
+  assert.equal(turns.length, enabled ? 2 : 1);
+  assert.ok(turns[0].users.at(-1).endsWith(prompt));
+  const marker = rows ? missing : reminder;
+  if (enabled) {
+    const reason = turns[1].users.at(-1);
+    if (rows) assert.ok(reason.includes(`\`${missing}\`, which does not exist`));
+    else assert.equal(reason, reminder);
+    assert.deepEqual(turns[1].users, [...turns[0].users, reason]);
+  }
+  if (rows) {
+    if (bridge) for (const row of rows) assert.equal(row.agent_type, 'general');
+    assert.deepEqual(rows.map(row => row.paths), enabled ? [[missing], []] : [[]]);
+    assert.deepEqual(rows.map(row => [row.event, row.session_id, row.agent_id, row.delivered,
+      row.sent_back, row.sent_back_for, row.output_sha256]), [
+      ...(enabled ? [['stop', root, child, 'missing', true, ['missing_file'], null]] : []),
+      ['stop', root, child, 'chat', false, [], reportHash(enabled ? revised : initial)],
+    ]);
+  }
+  const deliveries = requests.flatMap(r => r.users.filter(text => text.includes(marker)).map(() => r.sessionID));
+  assert.deepEqual(deliveries, enabled ? [child] : []);
+  assert.equal(requests.at(-1).sessionID, root);
+  const completion = requests.findIndex(r => r.users.some(text => text.includes('<background-result')));
+  assert.ok(completion > requests.findLastIndex(r => r.sessionID === child),
+    'Parent completion must follow the final child request');
+  const results = requests.flatMap(r => r.users.filter(text => text.includes('<background-result'))
+    .map(text => [r.sessionID, text]));
+  assert.deepEqual(results, [[root, `<background-result kind="subagent" sessionID="${child}" state="completed" description="Check idle delivery">
+${enabled ? revised : initial}
+</background-result>`]]);
+}
+
+function configure(dir, port, enabled, shared, bridge) {
+  const write = (name, value) => writeFileSync(path.join(dir, name), JSON.stringify(value));
+  if (shared) {
+    mkdirSync(path.join(dir, '.aidrian'));
+    write('.aidrian/config.json', { version: 1, state: { dir: path.join(dir, 'records') }, telemetry: { enabled: true } });
+  }
+  const plugin = path.resolve(import.meta.dirname, '../plugins/aidrian');
+  write('package.json', { name: 'idle-proof', type: 'module', exports: { '.': './observer.mjs' } });
+  const modulePath = name => JSON.stringify(path.join(plugin, 'opencode', name));
+  const imports = bridge ? `
+    import * as bridge from ${modulePath('bridge.mjs')};
+    import { GUARDS } from ${modulePath('routes.mjs')};` : `
+    import { spawnSync } from 'node:child_process';
+    ${shared ? `import { lastAssistantText } from ${modulePath('call.mjs')};` : ''}`;
+  const setup = bridge ? `await bridge.setup(ctx, { guards: [...GUARDS,
+        { event: 'SubagentStop', script: '${childScript}', fixture: 'subagent-stop' }] });` : 'let sent = false;';
+  const correction = bridge ? '' : `
+        let text = parentID && !sent && ${enabled && !shared} ? '${reminder}' : '';
+        if (${shared} && parentID) {
+          const cwd = ${JSON.stringify(dir)};
+          const input = { cwd, session_id: parentID, agent_id: sessionID, stop_hook_active: sent,
+            hook_event_name: 'SubagentStop', opencode: { version: ctx.app.version },
+            last_assistant_message: lastAssistantText(await ctx.session.context({ sessionID })) };
+          const result = spawnSync(${JSON.stringify(process.execPath)},
+            [${JSON.stringify(path.join(plugin, 'scripts/hook-subagent-stop.mjs'))}],
+            { cwd, input: JSON.stringify(input), encoding: 'utf8', timeout: 5000 });
+          if (result.status !== 0 && result.status !== 2) throw Error(result.stderr || 'Hook failed');
+          if (sent && result.status === 2) throw Error('Repeated correction');
+          text = result.status === 2 ? result.stderr.trim() : '';
+        }
+        const send = Boolean(text);
+        if (send) {
+          sent = true;
+          await ctx.session.synthetic({ sessionID, text });
+        }
+  `;
+  const fields = bridge ? 'sessionID, parentID' : 'sessionID, parentID, send';
+  writeFileSync(path.join(dir, 'observer.mjs'), `
+    import { appendFileSync } from 'node:fs';
+    ${imports}
+    export default { id: 'idle-proof', async setup(ctx) {
+      ${setup}
+      await ctx.session.hook('http.request', event => {
+        event.request.headers.set('x-proof-session', event.sessionID);
+        event.request.headers.set('x-proof-kind', event.kind);
+      });
+      await ctx.session.hook('experimental.idle', async ({ sessionID }) => {
+        const { parentID } = await ctx.session.get({ sessionID });
+        ${correction}
+        appendFileSync(${JSON.stringify(path.join(dir, 'events'))},
+          JSON.stringify({ ${fields} }) + '\\n');
+      });
+    } };
+  `);
+  write('opencode.json', {
+    plugins: [dir],
+    provider: { localprobe: { npm: '@ai-sdk/openai-compatible',
+      options: { baseURL: `http://127.0.0.1:${port}/v1`, apiKey: 'dummy' },
+      models: { probe: { name: 'probe', tool_call: true } } } },
+  });
+}
+
+async function run(enabled, shared, bridge) {
+  const base = realpathSync(tmpdir());
+  checkParents(base);
+  const dir = mkdtempSync(path.join(base, 'idle-proof-'));
+  const requests = [];
+  const server = createServer(async (req, res) => {
+    try {
+      let text = '';
+      for await (const chunk of req.setEncoding('utf8')) text += chunk;
+      const { messages, tools } = JSON.parse(text);
+      const users = messages.filter(m => m.role === 'user').map(m => m.content);
+      const child = users.some(text => text.includes(prompt));
+      const dispatch = !child && !messages.some(m => m.role === 'tool') &&
+        tools?.some(t => t.function?.name === 'subagent');
+      if (req.headers['x-proof-kind'] === 'primary') requests.push({ sessionID: req.headers['x-proof-session'], users });
+      const report = shared && enabled ? `Wrote \`${missing}\`.` : initial;
+      const content = child ? users.join('').includes(shared ? missing : reminder) ? revised : report : 'PARENT_DONE';
+      stream(res, dispatch ? { role: 'assistant', tool_calls: [{ index: 0, id: 'dispatch', type: 'function',
+        function: { name: 'subagent', arguments: JSON.stringify({ agent: 'general',
+          description: 'Check idle delivery', prompt }) } }] } : { role: 'assistant', content }, dispatch);
+    } catch {
+      res.writeHead(400).end();
+    }
+  });
+  try {
+    const env = { PATH: process.env.PATH, HOME: dir, TMPDIR: dir,
+      OPENCODE_DISABLE_MODELS_FETCH: '1', OPENCODE_DISABLE_AUTOUPDATE: '1', OPENCODE_DISABLE_DEFAULT_PLUGINS: '1',
+      XDG_STATE_HOME: path.join(dir, 'state'), XDG_DATA_HOME: path.join(dir, 'data'),
+      XDG_CACHE_HOME: path.join(dir, 'cache'), XDG_CONFIG_HOME: path.join(dir, 'config') };
+    if (bridge) env.AIDRIAN_OPENCODE_TRACE = path.join(dir, 'trace');
+    const options = { cwd: dir, env, timeout: 45000 };
+    const exec = promisify(execFile);
+    assert.equal((await exec('opencode', ['--version'], options)).stdout.trim(), 'opencode v2.6.6');
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    configure(dir, server.address().port, enabled, shared, bridge);
+    await exec('opencode', ['run', '--standalone', '-m', 'localprobe/probe', 'Run the probe'], options);
+    const lines = name => readFileSync(path.join(dir, name), 'utf8').trim().split('\n').map(JSON.parse);
+    const rows = shared ? lines('records/dispatch-log.jsonl') : undefined;
+    if (bridge) verifyBridge(enabled, lines('events'), requests, rows, lines('trace'));
+    else verifyIdle(enabled, lines('events'), requests, rows);
+    let mode = shared ? 'shared hook and dispatch log' : 'synthetic';
+    if (bridge) mode = 'bridge';
+    console.log(`OpenCode 2.6.6 (${mode}): ${enabled ? 'one child reminder and revised result' : 'clean child and initial result'} verified.`);
+  } finally {
+    server.close();
+    server.closeAllConnections();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+if (process.argv[1] === import.meta.filename) {
+  const bridge = process.argv.includes('--bridge');
+  for (const enabled of [true, false]) await run(enabled, bridge || process.argv.includes('--shared'), bridge);
+}

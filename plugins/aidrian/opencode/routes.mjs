@@ -4,7 +4,7 @@
 //
 // HOOKS is each standard event the bridge has an OpenCode hook or event for. SessionStart and SubagentStart have none of their
 // own: they run once a session, in the first awaited callback that names it, and their lines reach the model on
-// `context`, so they map there. A child session's idle runs no Stop route, so SubagentStop has none yet. SessionEnd has
+// `context`, so they map there. Stop and SubagentStop share idle, selected by session ancestry. SessionEnd has
 // no hook either: it maps to OpenCode's `session.deleted` event (DELETED_EVENT), which the bridge reads from the event
 // stream and runs for a root session alone.
 //
@@ -23,6 +23,7 @@ export const HOOKS = Object.freeze({
   PostToolUse: 'execute.after',
   PreCompact: 'compaction',
   Stop: 'experimental.idle',
+  SubagentStop: 'experimental.idle',
   SessionEnd: DELETED_EVENT,
 });
 

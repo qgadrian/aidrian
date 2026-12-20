@@ -1,7 +1,18 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { completed, verifyCycle, verifyState } from '../scripts/opencode-implementation-proof.mjs';
+import { completed, plan, verifyCycle, verifyPlan, verifyState } from '../scripts/opencode-implementation-proof.mjs';
+
+test('local plan requires the exact plan read and only the reviewed owner commit', () => {
+  const { root, owner, peer, head, events } = cycle();
+  const proof = { root, owner, peer, head, source: plan, message: 'fix: add both operands', events: [events[1]] };
+  verifyPlan(proof);
+  for (const change of [
+    { source: '' }, { source: plan.replace('ready', 'blocked') }, { peer: owner }, { peer: root },
+    { message: `${proof.message}\n\nRefs #42` }, { events: [] }, { events: events.slice(0, 2) },
+    { events: events.slice(1, 3) }, { events: [[peer, 'post-commit', head]] }, { head: 'a'.repeat(40) },
+  ]) assert.throws(() => verifyPlan({ ...proof, ...change }), assert.AssertionError);
+});
 
 function cycle() {
   const root = 'ses_root', owner = 'ses_dev', peer = 'ses_review', filename = '/fixture/pr.md';

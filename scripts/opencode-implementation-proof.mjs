@@ -1,14 +1,15 @@
-// Partial scripted experiment through owner commit, or --issue for local push and simulated draft.
+// Scripted owner commit (optionally from --plan), or --issue for local push and simulated draft.
 // No real tracker, hosted publication or merge. Requires macOS and OpenCode 2.6.6.
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { globSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { agentSnippet } from '../plugins/aidrian/opencode/agent-export.mjs';
+import { install } from './opencode-proof-install.mjs';
 import { checkParents, stream } from './opencode-proof.mjs';
 
 const developer = 'aidrian-backend-developer';
@@ -78,12 +79,51 @@ export function verifyCycle({ root, owner, peer, events, base, head, refs, draft
     baseRefOid: base, headRefOid: head });
 }
 
-function issueFixture(file, git, task, base, plugin) {
-  const skill = read(path.join(plugin, 'skills/pr-write/SKILL.md')).split('\n---\n')[1].trim();
-  writeFileSync(file('issue'), JSON.stringify(issue));
+export const plan = `---
+plan_kind: implementation
+status: ready
+workspace_decision:
+  mode: current_branch
+  branch_name: fixture
+---
+# Repair addition
+## Non-goals
+Changing the public API.
+## Slices
+### Slice addition
+\`\`\`yaml
+slice_id: addition
+goal: Replace subtraction with addition.
+primary_owner: backend-developer
+files_in_scope: [add.mjs]
+closure_criteria: ["add(2, 3) returns 5"]
+verification_path: ["node --test add.test.mjs"]
+planned_commit_subject: "fix: add both operands"
+status: pending
+\`\`\`
+## Open questions`;
+const planReport = 'Local plan completed through reviewed owner commit.';
+
+export function verifyPlan({ root, owner, peer, head, events, message, source }) {
+  assert.equal(source, plan);
+  assert.equal(new Set([root, owner, peer]).size, 3);
+  for (const id of [root, owner, peer]) assert.match(id, /^ses_[a-zA-Z0-9]+$/u);
+  assert.equal(message, title);
+  assert.deepEqual(events, [[owner, 'post-commit', head]]);
+}
+
+function fixture(file, git, task, base, issueMode) {
+  const plugin = file('source/plugins/aidrian');
+  const skill = id => read(path.join(plugin, 'skills', id, 'SKILL.md')).split('\n---\n')[1].trim();
+  if (issueMode) {
+    writeFileSync(file('issue'), JSON.stringify(issue));
+    git('clone', '--quiet', '--bare', '--no-local', '.', file('origin.git'));
+    git('remote', 'add', 'origin', file('origin.git'));
+  } else {
+    mkdirSync(file('record/plans'), { recursive: true });
+    writeFileSync(file('record/plans/addition.md'), plan);
+  }
   writeFileSync(file('bin/gh'), recorder, { mode: 0o700 });
-  git('clone', '--quiet', '--bare', '--no-local', '.', file('origin.git'));
-  git('remote', 'add', 'origin', file('origin.git'));
   writeFileSync(file('main/.git/hooks/post-commit'), `#!/bin/sh
 printf '["%s","post-commit","%s"]\\n' "$OPENCODE_SESSION_ID" "$(git rev-parse HEAD)" >> "$HOME/events"
 `, { mode: 0o700 });
@@ -106,25 +146,51 @@ done
     return rows[0].content.trim();
   };
   const prerequisites = ['issue-implement', 'knowledge', 'orchestration'];
-  let loaded = 0, stage = 0;
+  if (!issueMode) prerequisites.unshift('plan-implement');
+  const shared = ['references/hard-rules.md', 'steps/phases-1-4-implement.md', 'steps/phases-5-8-close.md'];
+  let loaded = 0, stage = 0, installed;
   return {
+    issueMode,
     start(messages, call) {
-      if (loaded < prerequisites.length) {
-        const id = prerequisites[loaded];
-        if (pending) {
-          const body = read(path.join(plugin, 'skills', id, 'SKILL.md')).split('\n---\n')[1].trim();
-          assert.ok(result(messages).includes(body), id);
-          loaded++;
-        }
-        if (loaded < prerequisites.length) return tool(call, 'skill', { id: prerequisites[loaded] });
-        return tool(call, 'shell', { command: `"$HOME/bin/gh" ${lookup}` });
+      if (!installed) {
+        const paths = globSync(file('cache/opencode/npm/git-*/*/node_modules/aidrian'));
+        assert.equal(paths.length, 1);
+        installed = paths[0];
+        assert.equal(realpathSync(installed), installed);
+        assert.equal(read(path.join(installed, 'opencode/server.mjs')), read(path.join(plugin, 'opencode/server.mjs')));
       }
-      ticket = JSON.parse(result(messages));
-      assert.deepEqual(ticket, issue);
-      assert.equal(refs(), `${base} refs/heads/main`);
-      return `Issue #${ticket.number}: ${ticket.title}. ${ticket.body} `;
+      if (pending) {
+        const output = result(messages);
+        if (loaded < prerequisites.length) {
+          const id = prerequisites[loaded];
+          assert.ok(output.includes(skill(id)), id);
+          assert.ok(output.includes(`Base directory for this skill: ${path.join(installed, 'skills', id)}\n`), id);
+        } else if (loaded < prerequisites.length + shared.length) {
+          const name = shared[loaded - prerequisites.length];
+          assert.equal(output, read(path.join(plugin, 'skills/issue-implement', name)).trim());
+        } else if (!issueMode) {
+          assert.equal(output, plan);
+          ticket = output;
+          return `Local plan:\n${output}\n\n`;
+        } else {
+          ticket = JSON.parse(output);
+          assert.deepEqual(ticket, issue);
+          assert.equal(refs(), `${base} refs/heads/main`);
+          return `Issue #${ticket.number}: ${ticket.title}. ${ticket.body} `;
+        }
+        loaded++;
+      }
+      if (loaded < prerequisites.length) return tool(call, 'skill', { id: prerequisites[loaded] });
+      const name = shared[loaded - prerequisites.length];
+      if (name) return tool(call, 'shell', { command: `cat "${installed}/skills/issue-implement/${name}"` });
+      const command = issueMode ? `"$HOME/bin/gh" ${lookup}` : 'cat "$(aidrian state)/plans/addition.md"';
+      return tool(call, 'shell', { command });
     },
     publish(messages, call, root, [owner, peer]) {
+      if (!issueMode) {
+        evidence = { root, owner, peer, source: ticket };
+        return planReport;
+      }
       const shell = command => tool(call, 'shell', { command });
       switch (stage++) {
         case 0:
@@ -133,7 +199,8 @@ done
           assert.equal(task('log', '-1', '--format=%B').trim(), `${title}\n\nRefs #42`);
           return tool(call, 'skill', { id: 'pr-write' });
         case 1:
-          assert.ok(result(messages).includes(skill));
+          assert.ok(result(messages).includes(skill('pr-write')));
+          assert.ok(result(messages).includes(path.join(installed, 'skills/pr-write')));
           return shell(`mkdir -p "$HOME/record/tmp"
 cat > "$HOME/record/tmp/pr-body-fixture.md" <<'BODY'
 ${body}BODY
@@ -150,9 +217,11 @@ ${body}BODY
     verify() {
       assert.ok(evidence);
       assert.equal(git('symbolic-ref', 'HEAD'), 'refs/heads/main');
+      const events = read(file('events')).trim().split('\n').map(JSON.parse);
+      const head = task('rev-parse', 'HEAD');
+      if (!issueMode) return verifyPlan({ ...evidence, events, head, message: task('log', '-1', '--format=%B') });
       assert.deepEqual(JSON.parse(read(file('draft'))), evidence.draft);
-      verifyCycle({ ...evidence, head: task('rev-parse', 'HEAD'), refs: refs(),
-        events: read(file('events')).trim().split('\n').map(JSON.parse) });
+      verifyCycle({ ...evidence, head, refs: refs(), events });
     },
   };
 }
@@ -182,7 +251,7 @@ export function verifyState({ main, base, branch, parents, status, mainStatus, d
 function workflow(inspect, expected, cwd, base, cycle) {
   const ids = [];
   let dispatch, worker, root, prefix = '';
-  const brief = phase => prefix + (cycle && phase === 2 ?
+  const brief = phase => prefix + (cycle?.issueMode && phase === 2 ?
     'Push the reviewed commit to the local fixture origin after committing. ' : '') + prompts[phase];
   const shell = command => ['shell', { command }];
   return ({ messages, tools }, call) => {
@@ -219,9 +288,9 @@ function workflow(inspect, expected, cwd, base, cycle) {
         assert.ok(messages.slice(0, start).some(m => m.role === 'assistant' && m.content === replies[0]));
         if (!results.length) {
           inspect(false);
-          return shell(`git commit -m "fix: add both operands"${cycle ? ' -m "Refs #42"' : ''} -- add.mjs`);
+          return shell(`git commit -m "fix: add both operands"${cycle?.issueMode ? ' -m "Refs #42"' : ''} -- add.mjs`);
         }
-        if (cycle && results.length === 1) {
+        if (cycle?.issueMode && results.length === 1) {
           inspect(true);
           return shell('git push -u origin fixture');
         }
@@ -263,7 +332,7 @@ function workflow(inspect, expected, cwd, base, cycle) {
   };
 }
 
-async function prove(home, issueMode) {
+async function prove(home, mode) {
   const file = name => path.join(home, name);
   const main = file('main');
   const cwd = file('task');
@@ -292,8 +361,9 @@ test('addition', () => assert.equal(add(2, 3), 5));
   git('add', '.');
   git('commit', '-qm', 'fixture');
   const base = git('rev-parse', 'HEAD');
-  const plugin = path.resolve(import.meta.dirname, '../plugins/aidrian');
-  const cycle = issueMode && issueFixture(file, git, task, base, plugin);
+  const issueMode = mode === '--issue';
+  const plugin = install(file('source'), env);
+  const cycle = mode && fixture(file, git, task, base, issueMode);
   git('worktree', 'add', '-qb', 'fixture', cwd);
   const expected = `diff --git a/add.mjs b/add.mjs
 --- a/add.mjs
@@ -334,11 +404,12 @@ test('addition', () => assert.equal(add(2, 3), 5));
       provider: { localprobe: { npm: '@ai-sdk/openai-compatible', options: {
         baseURL: `http://127.0.0.1:${server.address().port}/v1`, apiKey: 'dummy' },
         models: { probe: { name: 'probe', tool_call: true } } } } }));
+    const prompt = mode === '--plan' ? 'Implement the local addition.md plan through review and commit.' :
+      'Fix addition with independent review before commit.';
     const { stdout } = await promisify(execFile)(sandbox, ['-p', policy, cli, 'run', '--standalone',
-      '-m', 'localprobe/probe', issueMode ? 'Read issue #42 and prepare a reviewed draft.' :
-        'Fix addition with independent review before commit.'], { ...options, cwd });
+      '-m', 'localprobe/probe', issueMode ? 'Read issue #42 and prepare a reviewed draft.' : prompt], { ...options, cwd });
     if (failure) throw failure;
-    const final = issueMode ? issueReport : report;
+    const final = { '--issue': issueReport, '--plan': planReport }[mode] ?? report;
     assert.ok(stdout.includes(final));
     inspect(true);
     if (cycle) cycle.verify();
@@ -350,8 +421,10 @@ test('addition', () => assert.equal(add(2, 3), 5));
 }
 
 if (process.argv[1] === import.meta.filename) {
+  const [mode, ...extra] = process.argv.slice(2);
+  assert.ok(!extra.length && [undefined, '--issue', '--plan'].includes(mode));
   const base = realpathSync(tmpdir());
   checkParents(base);
   const home = mkdtempSync(path.join(base, 'implementation-'));
-  try { await prove(home, process.argv.includes('--issue')); } finally { rmSync(home, { recursive: true, force: true }); }
+  try { await prove(home, mode); } finally { rmSync(home, { recursive: true, force: true }); }
 }

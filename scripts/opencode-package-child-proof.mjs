@@ -6,7 +6,7 @@ import { globSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, w
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { install } from './opencode-proof-install.mjs';
 import { promisify } from 'node:util';
 import { reportHash } from '../plugins/aidrian/lib/dispatch-rows.mjs';
 import { verifyBridge } from './opencode-child-idle-proof.mjs';
@@ -17,17 +17,6 @@ const claim = `Wrote \`${missing}\`.`;
 const childScript = 'hook-subagent-stop.mjs';
 const policy = '(version 1)(allow default)(deny network-outbound)(allow network-outbound (remote tcp "localhost:*") (remote unix-socket))';
 const sandbox = '/usr/bin/sandbox-exec';
-
-function install(source, env) {
-  mkdirSync(source);
-  const run = (...args) => execFileSync(sandbox, ['-p', policy, ...args], { cwd: source, env, timeout: 15000 });
-  run('git', '-C', path.dirname(import.meta.dirname), 'archive', '-o', path.join(source, 'plugin.tar'), 'HEAD', 'plugins/aidrian');
-  run('tar', '-xf', 'plugin.tar');
-  run('git', 'init', '-q', '-b', 'main');
-  run('git', 'add', '-f', 'plugins/aidrian');
-  run('git', '-c', 'user.name=probe', '-c', 'user.email=probe@example.invalid', 'commit', '-qm', 'probe');
-  return `git+${pathToFileURL(source).href}#main::path:plugins/aidrian`;
-}
 
 export function verifyPackageChild({ guarded, clean, events, requests, rows, trace }) {
   const roots = events.filter(e => !e.parentID);

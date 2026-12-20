@@ -1,6 +1,7 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { reportHash } from '../plugins/aidrian/lib/dispatch-rows.mjs';
 import { verifyShell } from '../scripts/opencode-child-shell-proof.mjs';
 
 const root = 'ses_root';
@@ -47,6 +48,47 @@ test('a bounded background shell wakes the owning child before its final report 
   verifyShell(trace());
 });
 
+function bridgeLog() {
+  const stop = (running, output_sha256) => ({ event: 'stop', session_id: root, agent_id: child,
+    running, output_sha256, sent_back: false, sent_back_for: [] });
+  const rows = [stop(1, null), stop(0, reportHash('CHILD_2'))];
+  const runs = rows.map(() => ({ script: 'hook-subagent-stop.mjs', step: 'run', status: 0 }));
+  return { pending: [structuredClone(rows[0])], rows, trace: runs };
+}
+
+test('bridge requires two successful stops and only hashes the final child report', () => {
+  verifyShell(trace(), 'success', bridgeLog());
+  for (const change of [
+    log => { log.pending = []; },
+    log => { log.pending[0].running = 0; },
+    log => { log.pending[0].output_sha256 = reportHash('CHILD_1'); },
+    log => { log.rows[0].sent_back = true; },
+    log => { log.rows[1].running = 1; },
+    log => { log.rows[1].agent_id = root; },
+    log => { log.rows[1].output_sha256 = null; },
+    log => { log.rows.push(log.rows[1]); },
+    log => { log.trace[0].status = 2; },
+    log => { log.trace.push({ step: 'send-back', status: 'stop' }); },
+  ]) {
+    const log = bridgeLog();
+    change(log);
+    assert.throws(() => verifyShell(trace(), 'success', log), assert.AssertionError);
+  }
+});
+
+test('bridge rejects extra notifications in initial and retained histories or another wake', () => {
+  for (const change of [
+    events => { for (const e of events) if (e.role === 'CHILD') e.users[0] = wake + e.users[0]; },
+    events => { events[10].users.push(wake); },
+    events => { events[12].users.push(wake); },
+    events => { events.push(events[10]); },
+  ]) {
+    const events = trace();
+    change(events);
+    assert.throws(() => verifyShell(events, 'success', bridgeLog()), assert.AssertionError);
+  }
+});
+
 test('rejects a changed schema, incorrect ownership, premature completion or lost history', () => {
   for (const change of [
     events => { events[3].schema.properties.background.type = 'string'; },
@@ -78,6 +120,7 @@ test('completed shell wakes retain the exit code or timeout and stay with the ow
       if (e.users) e.users = e.users.map(text => text.replace(command, invocation).replace('SHELL_FINISHED', result));
     }
     verifyShell(events, mode);
+    verifyShell(events, mode, bridgeLog());
     for (const [index, from, to] of [[10, result, 'SHELL_FINISHED'], [10, shellID, 'sh_other'],
       [8, shellID, 'sh_other'], [12, shellID, 'sh_other'], [12, child, 'ses_other']]) {
       const altered = structuredClone(events);

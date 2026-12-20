@@ -125,7 +125,17 @@ export async function runEmbedded(prepare, { primaryTokens } = {}) {
   }
 }
 
-if (process.argv[1] === import.meta.filename) {
+export function isProofEntry(filename, entry = process.argv[1]) {
+  if (!entry) return false;
+  try {
+    return realpathSync(entry) === filename;
+  } catch {
+    // An importer may supply an argv entry that is not a file.
+    return false;
+  }
+}
+
+if (isProofEntry(import.meta.filename)) {
   await runEmbedded(() => ({ program: probe, check: verify }));
   console.log('Embedded SDK 2.6.6: idle history includes both primary requests and one completed boundary.');
 }

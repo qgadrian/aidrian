@@ -1478,6 +1478,9 @@ of decoded JSON checked after delivery. Only usage and boundary metadata survive
 does not establish snapshot consistency during writes, transcript trust, or client availability in server
 hooks. No production hook uses the terminal client.
 
+The embedded history, Stop and continuation proofs also run through symlinked paths
+such as `/var` on macOS. Importing a proof does not start the SDK.
+
 On macOS, `node scripts/opencode-embedded-history-proof.mjs` tests an application that
 [owns the embedded host](https://opencode.ai/docs/build/sdk). It downloads `@opencode/sdk@2.6.6`
 with `npm install --ignore-scripts` in a disposable directory. Bun (verified with 1.4.4) runs

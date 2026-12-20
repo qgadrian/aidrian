@@ -1,11 +1,23 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { paginatedRecovery, receiptReady, releaseShell, verify, verifyGroup, verifyRecovery, verifyStart, verifyToolReceipt } from '../scripts/opencode-embedded-continuation-proof.mjs';
 import { firstTurnStatus } from '../plugins/aidrian/lib/hosts/opencode-recovery.mjs';
+
+test('a symlinked proof validates conflicting flags before starting the SDK', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'proof-entry-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const alias = join(dir, 'scripts');
+  symlinkSync(new URL('../scripts/', import.meta.url), alias, 'dir');
+  const entry = join(alias, 'opencode-embedded-continuation-proof.mjs');
+  const result = spawnSync(process.execPath, [entry, '--paginated', '--interrupt'], { encoding: 'utf8' });
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /--paginated requires the orderly completed turn/);
+});
 
 test('paginated control requires two fresh SDK starts and follows each native cursor', async t => {
   t.mock.method(performance, 'now', () => 0);

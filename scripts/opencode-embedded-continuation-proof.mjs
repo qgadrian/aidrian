@@ -5,7 +5,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { stream } from './opencode-proof.mjs';
 import { join } from 'node:path';
 import { prepareCopy, verifiedText } from './opencode-attended-proof.mjs';
-import { runEmbedded } from './opencode-embedded-history-proof.mjs';
+import { isProofEntry, runEmbedded } from './opencode-embedded-history-proof.mjs';
 import { lookStarted, openStore, slugOf } from '../plugins/aidrian/lib/handoff-markers.mjs';
 
 export function verifyStart(record, destination, cwd, fixture) {
@@ -342,7 +342,7 @@ exit 1
   } };
 }
 
-if (process.argv[1] === import.meta.filename) {
+if (isProofEntry(import.meta.filename)) {
   const stage = ['before-prompt', 'pending', 'tool', 'running', 'nested', 'detached'].find(name => process.argv.includes('--' + name)) ?? 'completed';
   const interrupt = stage !== 'completed' || process.argv.includes('--interrupt');
   const paginated = process.argv.includes('--paginated');

@@ -1,5 +1,6 @@
-import { createHash, randomUUID } from 'node:crypto';
-import { lstatSync, readFileSync, readdirSync, mkdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { linkSync, lstatSync, readFileSync, readdirSync, mkdirSync, mkdtempSync, renameSync,
+  rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -74,15 +75,16 @@ function change(folder, { path, id, before, after }) {
   if (!directory(folder)) mkdirSync(folder, { mode: 0o700 });
   if (snapshot(path, id) !== before) throw new Error(`Agent changed during setup: ${id}`);
   if (!after) return unlinkSync(path);
-  const options = { flag: 'wx', mode: 0o600 };
-  if (!before) return writeFileSync(path, after, options);
-  const temp = join(folder, `.${randomUUID()}`);
-  writeFileSync(temp, after, options);
+  // Keep incomplete writes outside discovery. Install must never replace a new arrival.
+  const stage = mkdtempSync(join(folder, '..', '.aidrian-stage-'));
+  const temp = join(stage, 'role');
   try {
+    writeFileSync(temp, after, { flag: 'wx', mode: 0o600 });
+    if (!before) return linkSync(temp, path);
     if (snapshot(path, id) !== before) throw new Error(`Agent changed during sync: ${id}`);
     renameSync(temp, path);
   } finally {
-    if (stat(temp)) unlinkSync(temp);
+    rmSync(stage, { recursive: true, force: true });
   }
 }
 

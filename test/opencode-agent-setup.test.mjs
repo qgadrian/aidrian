@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -37,6 +39,25 @@ test('preview, install, upgrade and remove only the selected definition', t => {
   assert.equal(run('remove', false), 'remove');
   assert.equal(run('remove'), 'remove');
   assert.equal(run('remove'), 'unchanged');
+});
+
+test('a failed write leaves no partial role or staging file and install can retry', t => {
+  const { root, run } = fixture(t);
+  const write = fs.writeFileSync;
+  const mock = t.mock.method(fs, 'writeFileSync', (file, text, options) => {
+    write(file, text.slice(0, 10), options);
+    throw new Error('partial write');
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.throws(() => run('install'), /partial write/u);
+  } finally {
+    mock.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.deepEqual(readdirSync(root), ['agents']);
+  assert.deepEqual(readdirSync(join(root, 'agents')), []);
+  assert.equal(run('install'), 'install');
 });
 
 test('coordinator keeps orchestrator instructions and restrictions as a separate primary', t => {

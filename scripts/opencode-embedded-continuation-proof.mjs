@@ -4,6 +4,15 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { prepareCopy, verifiedText } from './opencode-attended-proof.mjs';
 import { runEmbedded } from './opencode-embedded-history-proof.mjs';
+import { lookStarted, openStore, slugOf } from '../plugins/aidrian/lib/handoff-markers.mjs';
+
+export function verifyStart(record, destination, cwd, fixture) {
+  const { value, unread } = record;
+  assert.equal(unread, false);
+  assert.ok(value && Number.isFinite(value.at));
+  assert.deepEqual(value, { id: destination, session: destination, cwd, name: null, at: value.at,
+    slug: slugOf(fixture.file), brief: fixture.file, sha256: fixture.sha, chain: 1 });
+}
 
 const sourcePrompt = 'Finish the synthetic source turn. Reply done without using tools.';
 const instruction = 'Resume the synthetic fixture. Reply done without using tools.';
@@ -68,6 +77,10 @@ async function trial(host, idle, changed, valid, sourceText, suffix) {
     if (duringLaunch !== 'running') throw new Error('Duplicate launch admitted');
     const id = await create();
     if (id === source || (await history(id)).length) throw new Error('Expected fresh root');
+    const marker = { id, session: id, cwd: directory, slug: slugOf(fixture.file),
+      brief: fixture.file, sha256: fixture.sha, chain: 1 };
+    if (!noteStarted(store(), source, marker)) throw new Error('Missing start record');
+    verifyStart(lookStarted(store(), source), id, directory, fixture);
     await turn(id, text);
     if (!keepClaim(store(), source)) throw new Error('Missing completion claim');
     return id;
@@ -89,9 +102,11 @@ function prepare(dir, cwd) {
   const program = `
     import { OpenCode } from '@opencode/sdk';
     import { spawnSync } from 'node:child_process';
-    import { claimStart, keepClaim, openStore } from ${JSON.stringify(new URL('../plugins/aidrian/lib/handoff-markers.mjs', import.meta.url).href)};
+    import assert from 'node:assert/strict';
+    import { claimStart, keepClaim, openStore, noteStarted, lookStarted, slugOf } from ${JSON.stringify(new URL('../plugins/aidrian/lib/handoff-markers.mjs', import.meta.url).href)};
     const state = ${JSON.stringify(join(dir, 'probe-state'))};
     ${verifiedText}
+    ${verifyStart}
     ${trial}
     const idle = [];
     const plugin = { id: 'embedded-continuation', async setup(ctx) {
@@ -107,7 +122,11 @@ function prepare(dir, cwd) {
     }
     console.log(JSON.stringify(result));
   `;
-  return { program, check: (result, requests) => verify(result, requests, cwd, brief) };
+  return { program, check(result, requests) {
+    verify(result, requests, cwd, brief);
+    const store = openStore(join(dir, 'probe-state'), { checkouts: [cwd] });
+    verifyStart(lookStarted(store, result.source), result.destination, cwd, valid);
+  } };
 }
 
 if (process.argv[1] === import.meta.filename) {

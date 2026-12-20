@@ -403,7 +403,9 @@ the original marker through parent compaction. The candidate bridge parses the o
 at launch, keeping only marker paths and session details in memory for up to 256 launches.
 It checks child and root creation times and folders, role and immediate parent at idle.
 A resume cannot replace the original markers. Missed launches, restart and eviction can leave
-no markers to check. `node scripts/opencode-marker-proof.mjs` verified one correction for a
+no markers to check. `node scripts/opencode-launch-proof.mjs --bridge` verified one correction
+per turn for the original missing file across compaction, despite a different marker on resume.
+`node scripts/opencode-marker-proof.mjs` verified one correction for a
 missing handoff and one for an invalid marker, with a clean control and no handoff writes.
 
 The production Stop route uses OpenCode's `experimental.idle` session hook. On a root session's idle
@@ -731,7 +733,7 @@ and a private Git checkout. On OpenCode 2.6.4, both `node --test` calls reported
 The session record marked the first `passed` and the second `unjudged` because `&& exit 1` followed the test.
 Repeat with `--child`, `--nested` or `--resumed` to run both commands from a delegated session.
 In each case an independent observer checked the dispatch chain. Only the original root received
-the test log and both rows named the calling child. The subagent stop evidence check remains disabled.
+the test log and both rows named the calling child. The installed bridge leaves the child evidence check off.
 
 The bridge sends the call's folder as `cwd`, for a shell call as OpenCode 2.4.1's shell tool resolves its `workdir`,
 which is read from no other tool's input: `~` and `~/` from the home
@@ -1241,7 +1243,9 @@ one consistent host version throughout each run.
   review sign-off rule, finds none in a transcript and refuses.
 - The optional agent gates cannot lift a session's unattended mark when the Human types, since they read
   the Human's prompt from the transcript.
-- The subagent stop evidence check does not yet read the recorded test runs here.
+- Child Stop remains test-only. Its evidence check reads foreground test records for the matching
+  child and turn. Background notifications provide no test records, and a missing user message
+  after compaction can leave a claim unsupported.
 - No live hook reads OpenCode history, so transcript-based cost rows and reminders stay off.
   `session.handoff.continue` falls back to `none`.
 - No background sessions: the harness starts none here, with no handoff route and no project start, so none can stay

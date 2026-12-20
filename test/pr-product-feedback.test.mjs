@@ -1602,6 +1602,12 @@ test('OpenCode reserves human answers and outside posts for an independent shell
     assert.equal(result.code, 3);
     assert.deepEqual(result.writes, []);
   }
+  let reads = 0;
+  const moved = run(t, r, post, { view: { get headRefOid() { return ++reads === 1 ? HEAD : LATER; } } }, shell);
+  assert.equal(reads, 2);
+  assert.equal(moved.code, 3);
+  assert.match(moved.err[0], /earlier head/u);
+  assert.deepEqual(moved.writes, []);
   assert.equal(run(t, r, post, {}, shell).writes.length, 1);
   assert.equal(run(t, r, answer, {}, { env: {} }).code, 0);
 });

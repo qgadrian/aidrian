@@ -917,13 +917,14 @@ function post({ argv: [value], values, project, forge, remotes, env, access }) {
   const target = withLocks([file], () => {
     const found = readRecord(file, pr);
     if (!found) throw new Error(notRun(pr.number));
-    if (restricted && found.head !== pr.head) {
-      const url = `https://${pr.host}/${pr.repo}/pull/${pr.number}`;
+    const url = `https://${pr.host}/${pr.repo}/pull/${pr.number}`;
+    const current = restricted ? pullRequest(url, { forge, remotes }, fields) : pr;
+    if (restricted && (found.head !== current.head || pr.head !== current.head)) {
       const command = `aidrian pr product-feedback post ${shellQuote(url)} --body-file ${shellQuote(path.resolve(values['body-file']))}`;
       throw new Error(`Nothing was posted. The record is for an earlier head of #${pr.number}. A re-check updates only the item. ` +
         `After reviewing the updated comment, the Human can run this in their own shell from this checkout:\n${command}`);
     }
-    if (restricted && (found.limited !== false || readLimited(forge, pr))) {
+    if (restricted && (found.limited !== false || readLimited(forge, current))) {
       throw new Error('Nothing was posted. Review the comment first. The Human must run post in their own shell.');
     }
     const own = ownComment({ forge, pr, record: found, marker });

@@ -200,6 +200,8 @@ The main-checkout start lines follow the commit guard, so they are off with it.
 [config.md](config.md#telemetry) lists the other `telemetry` keys.
 The Agent hook changes only what config.json or `.aidrian.local.json` sets in `models.claude`.
 The compaction checklist steps aside whenever instructions are typed after `/compact`.
+OpenCode's native compaction callback supplies the same static text as summary context after session
+start. It receives no custom instructions and runs no blocking `PreCompact` script.
 
 ## Bash rules
 

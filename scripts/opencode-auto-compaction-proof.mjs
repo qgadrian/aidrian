@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { sampleReminder } from '../plugins/aidrian/lib/session-length.mjs';
-import { idleSample, run } from './opencode-compaction-proof.mjs';
+import { idleSample, run, verifyHost } from './opencode-compaction-proof.mjs';
 
 const handoff = { mode: 'ask', maxTokens: 10_000 };
 const reason = sampleReminder({ tokens: handoff.maxTokens, boundary: null }, handoff, null).reason;
@@ -30,7 +30,7 @@ function verifyTurns({ idle, sessionID, trace, requests, full }, reminders) {
   assert.deepEqual(stops.map(r => r.status), reminders.map((_, i) => reminders[i + 1] ? 2 : 0));
 
   const rows = full.trim().split('\n').map(JSON.parse);
-  assert.ok(sessionID && idle.every(r => r.sessionID === sessionID && r.version === '2.6.4'));
+  verifyHost(idle, sessionID);
   const replies = rows.filter(r => r.type === 'assistant').map(r => r.message);
   assert.equal(replies.length, reminders.length);
   assert.deepEqual(idle.map(idleSample), replies.map(({ id }, i) => ({

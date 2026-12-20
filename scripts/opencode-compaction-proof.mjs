@@ -1,4 +1,4 @@
-// Opt-in live proof. Only this disposable plugin admits the generated PreCompact route.
+// Opt-in live proof. --routed also exercises the disposable PreCompact route.
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
@@ -31,7 +31,13 @@ export function verify(trace, requests, checklist, expectedRuns = 1) {
   }
 }
 
-function configure(dir, port, automatic) {
+export function verifyHost(idle, sessionID) {
+  const version = idle[0]?.version;
+  assert.ok(['2.6.4', '2.6.6'].includes(version));
+  assert.ok(sessionID && idle.every(row => row.sessionID === sessionID && row.version === version));
+}
+
+function configure(dir, port, automatic, routed) {
   const bridge = new URL('../plugins/aidrian/opencode/bridge.mjs', import.meta.url);
   const write = (name, data) => writeFileSync(path.join(dir, name), JSON.stringify(data));
   const probe = { name: 'probe', tool_call: true };
@@ -55,7 +61,7 @@ function configure(dir, port, automatic) {
     import { appendFileSync, existsSync } from 'node:fs';
     import { setup } from ${JSON.stringify(fileURLToPath(bridge))};
     export default { id: 'compact-proof', async setup(ctx) {
-      await setup(ctx, { guards: ${JSON.stringify(guards)} });
+      await setup(ctx${routed ? `, { guards: ${JSON.stringify(guards)} }` : ''});
       await ctx.session.hook('http.request', event => event.request.headers.set('x-proof-kind', event.kind));
       let requested = !existsSync(${JSON.stringify(path.join(dir, 'compact'))});
       await ctx.session.hook('experimental.idle', async ({ sessionID }) => {
@@ -99,7 +105,7 @@ export function idleSample({ type, id, finish, tokens } = {}) {
 
 function verifyIdle(idle, sessionID, text) {
   assert.deepEqual(idle.map(row => row.type), ['assistant', 'compaction', 'assistant']);
-  assert.ok(idle.every(row => row.sessionID === sessionID && row.version === '2.6.4'));
+  verifyHost(idle, sessionID);
   assert.equal(idle[1].status, 'completed');
   const { first, last } = sessionUsage(text);
   const messages = text.trim().split('\n').map(line => JSON.parse(line).message).filter(Boolean);
@@ -115,7 +121,7 @@ function verifyIdle(idle, sessionID, text) {
 }
 
 export function verifyBoundaries(idle, sessionID, history) {
-  assert.ok(idle.every(row => row.sessionID === sessionID && row.version === '2.6.4'));
+  verifyHost(idle, sessionID);
   const expected = ['assistant', 'compaction', 'assistant', 'assistant', 'compaction', 'assistant', 'assistant'];
   assert.deepEqual(history.map(row => row.type), expected);
   assert.deepEqual(idle.map(row => row.type), expected);
@@ -185,7 +191,8 @@ export async function run(automatic) {
   try {
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
-    configure(dir, server.address().port, automatic);
+    const routed = process.argv.includes('--routed');
+    configure(dir, server.address().port, automatic, routed);
     const compact = path.join(dir, 'compact');
     const readIdle = () => readFileSync(path.join(dir, 'idle'), 'utf8').trim().split('\n').map(JSON.parse);
     const env = { PATH: process.env.PATH, HOME: dir, TMPDIR: dir, AIDRIAN_NODE: process.execPath,
@@ -238,8 +245,9 @@ export async function run(automatic) {
       console.log('Two distinct completed boundary IDs each survived two standalone restarts and matched history.');
     }
     const attempts = requests.filter(r => r.kind === 'compaction').length;
-    verify(trace, requests, expected.stdout.trim(), automatic ? attempts : 2);
-    console.log('OpenCode delivered the complete PreCompact checklist in the compaction system message.');
+    const runs = automatic ? attempts : 2;
+    verify(trace, requests, expected.stdout.trim(), routed ? runs : 0);
+    console.log(`OpenCode ${readIdle()[0].version}: complete checklist delivered via ${routed ? 'test route' : 'native summary context'}.`);
   } finally {
     server.close();
     server.closeAllConnections();

@@ -26,6 +26,7 @@ import { sectionLines } from '../plugins/aidrian/lib/markdown-sections.mjs';
 import { projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { emptyState, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 import { canBlock, OVERFLOW_REASON, REWRITE_CONFLICT } from '../plugins/aidrian/lib/hook-result.mjs';
+import { summaryContext } from '../plugins/aidrian/lib/summary-context.mjs';
 import { ANNOUNCE_LEAD } from '../plugins/aidrian/lib/stop-announce.mjs';
 import { snapshotPath } from '../plugins/aidrian/lib/gate-snapshot.mjs';
 import { BLOCKING_KILL_MS, CONTEXTS_MAX, setup } from '../plugins/aidrian/opencode/bridge.mjs';
@@ -1101,7 +1102,8 @@ test('setup resolves when one registration rejects, still makes the other, and t
   assert.match(contextNotices.join('\n'), /context hook, so aidrian's start lines and these notices do not reach the model/u);
   const compacted = request('ses_main');
   await contextFails.hooks.compaction(compacted);
-  assert.deepEqual(compacted.system.slice(1), [startPart(contextNotices[0], 'notice'), startPart(ROOT_LINES)]);
+  assert.deepEqual(compacted.system.slice(1), [startPart(contextNotices[0], 'notice'), startPart(ROOT_LINES),
+    startPart(summaryContext(), 'compaction')]);
   assert.deepEqual(ran(lostContext.calls), [['hook-session-start.mjs']]);
   lostStream.push({ type: 'session.deleted', data: { sessionID: 'ses_main' } });
   await settle();
@@ -1254,7 +1256,7 @@ const specifiersOf = (text) => [...text.matchAll(/^\s*(?:import|export)\b[^'"]*?
 // The lib files the bridge may import, each a leaf that imports node: built-ins alone, so the bridge loads in Bun with
 // no other lib file: the name table, usage reader, the hook-result reader, which output.mjs reads each script's answer with, and
 // lib/deadline.mjs, the one source of the held guard budget a blocking route's kill time is counted from.
-const LIB_LEAVES = ['lib/hosts/opencode-names.mjs', 'lib/hosts/opencode-transcript.mjs', 'lib/hook-result.mjs', 'lib/deadline.mjs'];
+const LIB_LEAVES = ['lib/hosts/opencode-names.mjs', 'lib/hosts/opencode-transcript.mjs', 'lib/hook-result.mjs', 'lib/deadline.mjs', 'lib/summary-context.mjs'];
 
 test('the bridge imports only built-ins, local files, the move translator and the lib leaves', () => {
   const dir = path.join(PLUGIN, 'opencode');
@@ -2433,7 +2435,9 @@ test('the start runs once a root session, awaited before the first callback`s ro
   for (const hook of ['context', 'compaction']) {
     const again = request('ses_main');
     await context.hooks[hook](again);
-    assert.deepEqual(again.system.at(-1), startPart(ROOT_LINES), hook);
+    const expected = [startPart(ROOT_LINES)];
+    if (hook === 'compaction') expected.push(startPart(summaryContext(), 'compaction'));
+    assert.deepEqual(again.system.slice(1), expected, hook);
   }
   await context.hooks['execute.after'](shellEvent({ sessionID: 'ses_main' }));
   assert.deepEqual(ran(calls), [['hook-session-start.mjs'], ['hook-bash-post.mjs']], 'no script per request, nor per call');

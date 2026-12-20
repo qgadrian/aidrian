@@ -279,7 +279,9 @@ A scripted response reported 63,000 input tokens against a 64,000-token context.
 summaries without an explicit compact call. The test bridge delivered the checklist to each summary
 request. One completed boundary matched private history and persisted through two standalone restarts.
 The 10,000-token reminder fired once before that boundary and once after, with no repeat at the same
-threshold. Production still leaves the checklist off.
+threshold. On 2.6.6 both probes also verified the production bridge's native summary context.
+The shared checklist reached each summary request once and no primary request. The trace showed no
+`hook-compact.mjs` execution. Add `--routed` to exercise the disposable hook route instead.
 
 The same probe returned HTTP 400 for summary requests. Private history recorded a failed compaction,
 no idle reported a completed boundary, and two more 10,000-token replies produced no new reminder.
@@ -356,7 +358,7 @@ fixture's `live` flag, its provenance line, and the pull request's review.
 | `hook-agent-post.mjs` | yes | fixture only | |
 | `hook-plan-exit.mjs` | no | - | Claude Code's `ExitPlanMode` tool |
 | `hook-tracker-post.mjs` | yes | fixture only | |
-| `hook-compact.mjs` | no | - | The test bridge delivered the full checklist during requested and automatic compaction on 2.6.4. Refusal remains unverified. |
+| `hook-compact.mjs` | no | - | Native compaction context supplies the same static checklist on 2.6.6. The test route delivered it on 2.6.4. Refusal remains unverified. |
 | `hook-stop.mjs` | yes | live on OpenCode 2.6.4 (root) | Disposable Git installations delivered the announcement warning and token reminder. A scripted model loaded the handoff skill. CI replays the threshold pair. Transcript-dependent checks remain unverified. |
 | `hook-subagent-stop.mjs` | no | - | No agent of this plugin runs on OpenCode, and the checks must reach the model |
 | `hook-session-end.mjs` | yes | fixture only | |
@@ -972,7 +974,8 @@ run before plugins loaded. After startup, its shell event still lacked a session
 - The rules on OpenCode's files and commands (`.opencode`, `.agents`, `opencode.json`, `opencode.jsonc`, and
   `opencode`'s own subcommands) hold Claude Code and Codex sessions no Human attends, in the places
   [above](#rules-for-the-other-hosts-sessions) names, and hold no session that runs on OpenCode.
-- No compaction checklist or prompt lines. `PreCompact` and `UserPromptSubmit` still need live
+- Native summary context supplies the checklist for started sessions. Prompt lines remain unavailable.
+  The blocking `PreCompact` and `UserPromptSubmit` routes still need live
   refusal checks. The live `Stop` probe verified the announcement warning and token reminder. Transcript-dependent checks remain
   unverified. Only tests enable the prompt and compaction routes ([Hooks](#hooks)).
 - On OpenCode 2.6.4, `node scripts/opencode-proof.mjs --start-context`
@@ -1036,7 +1039,7 @@ run before plugins loaded. After startup, its shell event still lacked a session
   It checks the temporary log path, 30-day window, nine repeats in ten synthetic dispatches and zero reviewed pull
   requests from a fake `gh`. The macOS sandbox restricts outbound connections to loopback and local sockets.
   This checks CLI execution and transport. No paid model chooses the skill, judges the findings or captures lessons.
-- A compaction request carries the start lines and, once `PreCompact` runs, the checklist as system parts: the
+- A compaction request carries the start lines and the shared checklist as system parts: the
   checklist's part comes after the start lines, so a provider whose prompt cache keys on the request's prefix reads none
   of the conversation from it for that request.
 - Checks that need a field no OpenCode hook gives ([Payload fields](#payload-fields)) remain unavailable:

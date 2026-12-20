@@ -1,10 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { closeSync, linkSync, lstatSync, readFileSync, readdirSync, mkdirSync, openSync, renameSync,
   unlinkSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { dirname, isAbsolute, join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { agentSnippet } from '../opencode/agent-export.mjs';
+import { setupRoot } from '../opencode/agent-setup-root.mjs';
 import { coordinator } from '../opencode/orchestration.mjs';
 
 const digest = text => createHash('sha256').update(text).digest('hex');
@@ -28,7 +28,7 @@ ${system}
   return `---\n# aidrian-managed ${id} ${digest(body)}\n${body}`;
 }
 
-const staging = /^\.aidrian-stage-([1-9]\d{0,8})-[a-f0-9-]{36}\.tmp$/u;
+const staging = /^\.agent-stage-([1-9]\d{0,8})-[a-f0-9-]{36}\.tmp$/u;
 
 // An interrupted install can leave the staging name linked to the published file.
 function stagedLink(folder, entry) {
@@ -115,7 +115,7 @@ function change(folder, { path, id, before, after }) {
   if (snapshot(path, id) !== before) throw new Error(`Agent changed during setup: ${id}`);
   if (!after) return unlinkSync(path);
   // Keep incomplete writes outside discovery. Install must never replace a new arrival.
-  const temp = join(folder, `.aidrian-stage-${process.pid}-${randomUUID()}.tmp`);
+  const temp = join(folder, `.agent-stage-${process.pid}-${randomUUID()}.tmp`);
   const fd = openSync(temp, 'wx', 0o600);
   try {
     try {
@@ -177,12 +177,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const apply = args[0] === '--apply';
     if (apply) args.shift();
     const [operation, ...ids] = args;
-    const { XDG_CONFIG_HOME, OPENCODE_CONFIG, OPENCODE_CONFIG_DIR, OPENCODE_CONFIG_CONTENT } = process.env;
-    if (OPENCODE_CONFIG || OPENCODE_CONFIG_DIR || OPENCODE_CONFIG_CONTENT ||
-        (XDG_CONFIG_HOME && !isAbsolute(XDG_CONFIG_HOME))) {
-      throw new Error('Custom configuration detected; use manual export.');
-    }
-    const root = join(XDG_CONFIG_HOME || join(homedir(), '.config'), 'opencode');
+    const root = setupRoot();
     const roles = setup(root, operation, ids, apply);
     console.log(JSON.stringify({ root, apply, roles }, null, 2));
   } catch (error) {

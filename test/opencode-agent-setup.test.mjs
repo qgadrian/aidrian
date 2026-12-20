@@ -1,3 +1,4 @@
+import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
@@ -8,6 +9,14 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { agentSnippet } from '../plugins/aidrian/opencode/agent-export.mjs';
 import { setup } from '../plugins/aidrian/scripts/opencode-agent-setup.mjs';
+import { setupRoot } from '../plugins/aidrian/opencode/agent-setup-root.mjs';
+
+test('only an unambiguous global config directory is eligible', () => {
+  assert.equal(setupRoot({ XDG_CONFIG_HOME: '/fixture' }), '/fixture/opencode');
+  for (const key of ['OPENCODE_CONFIG', 'OPENCODE_CONFIG_DIR', 'OPENCODE_CONFIG_CONTENT', 'XDG_CONFIG_HOME']) {
+    assert.throws(() => setupRoot({ [key]: 'custom' }), /Custom configuration/u);
+  }
+});
 
 const id = 'aidrian-explorer';
 function fixture(t) {
@@ -67,7 +76,7 @@ test('publication stays on the destination filesystem and survives interrupted c
   const mock = t.mock.method(fs, 'linkSync', (source, destination) => {
     staged = source;
     link(source, destination);
-    link(source, join(root, 'agents', '.aidrian-stage-99999999-12345678-1234-1234-1234-123456789abc.tmp'));
+    link(source, join(root, 'agents', '.agent-stage-99999999-12345678-1234-1234-1234-123456789abc.tmp'));
   });
   syncBuiltinESMExports();
   try {
@@ -77,7 +86,7 @@ test('publication stays on the destination filesystem and survives interrupted c
     syncBuiltinESMExports();
   }
   assert.equal(join(staged, '..'), join(root, 'agents'));
-  const orphan = join(root, 'agents', '.aidrian-stage-99999999-12345678-1234-1234-1234-123456789abd.tmp');
+  const orphan = join(root, 'agents', '.agent-stage-99999999-12345678-1234-1234-1234-123456789abd.tmp');
   fs.copyFileSync(file, orphan);
   run('sync', false);
   assert.equal(fs.existsSync(orphan), true);

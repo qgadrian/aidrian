@@ -67,7 +67,7 @@ test('publication stays on the destination filesystem and survives interrupted c
   const mock = t.mock.method(fs, 'linkSync', (source, destination) => {
     staged = source;
     link(source, destination);
-    link(source, join(root, 'agents', '.aidrian-stage-12345678-1234-1234-1234-123456789abc.tmp'));
+    link(source, join(root, 'agents', '.aidrian-stage-99999999-12345678-1234-1234-1234-123456789abc.tmp'));
   });
   syncBuiltinESMExports();
   try {
@@ -77,7 +77,12 @@ test('publication stays on the destination filesystem and survives interrupted c
     syncBuiltinESMExports();
   }
   assert.equal(join(staged, '..'), join(root, 'agents'));
+  const orphan = join(root, 'agents', '.aidrian-stage-99999999-12345678-1234-1234-1234-123456789abd.tmp');
+  fs.copyFileSync(file, orphan);
+  run('sync', false);
+  assert.equal(fs.existsSync(orphan), true);
   assert.equal(run('sync'), 'unchanged');
+  assert.deepEqual(readdirSync(join(root, 'agents')), [`${id}.md`]);
   assert.equal(run('remove'), 'remove');
   assert.deepEqual(readdirSync(join(root, 'agents')), []);
   assert.equal(run('install'), 'install');

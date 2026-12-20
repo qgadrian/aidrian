@@ -28,7 +28,7 @@ ${system}
   return `---\n# aidrian-managed ${id} ${digest(body)}\n${body}`;
 }
 
-const staging = /^\.aidrian-stage-[a-f0-9-]{36}\.tmp$/u;
+const staging = /^\.aidrian-stage-([1-9]\d{0,8})-[a-f0-9-]{36}\.tmp$/u;
 
 // An interrupted install can leave the staging name linked to the published file.
 function stagedLink(folder, entry) {
@@ -84,16 +84,38 @@ function reserved(root, folder) {
   }
 }
 
+// Reclaim only a complete managed definition for a selected role after its writer exited.
+// Incomplete bytes cannot prove ownership and stay outside Markdown discovery.
+function recover(folder, ids) {
+  if (!directory(folder)) return;
+  for (const name of readdirSync(folder)) {
+    const match = staging.exec(name);
+    if (!match) continue;
+    try {
+      process.kill(Number(match[1]), 0);
+      continue;
+    } catch (error) {
+      if (error.code !== 'ESRCH') continue;
+    }
+    const path = join(folder, name);
+    const entry = stat(path);
+    if (!entry?.isFile()) continue;
+    for (const id of ids) {
+      const role = join(folder, `${id}.md`);
+      if (entry.nlink === 1 && snapshot(path, id)) unlinkSync(path);
+      else if (entry.nlink === 2 && snapshot(role, id) && stagedLink(folder, stat(role)) === name) unlinkSync(path);
+      else continue;
+      break;
+    }
+  }
+}
+
 function change(folder, { path, id, before, after }) {
   if (!directory(folder)) mkdirSync(folder, { mode: 0o700 });
   if (snapshot(path, id) !== before) throw new Error(`Agent changed during setup: ${id}`);
-  if (before) {
-    const leftover = stagedLink(folder, stat(path));
-    if (leftover) unlinkSync(join(folder, leftover));
-  }
   if (!after) return unlinkSync(path);
   // Keep incomplete writes outside discovery. Install must never replace a new arrival.
-  const temp = join(folder, `.aidrian-stage-${randomUUID()}.tmp`);
+  const temp = join(folder, `.aidrian-stage-${process.pid}-${randomUUID()}.tmp`);
   const fd = openSync(temp, 'wx', 0o600);
   try {
     try {
@@ -141,6 +163,7 @@ export function setup(root, operation, ids, apply = false) {
     return { id, path, before, after, action };
   });
   if (apply) {
+    recover(folder, ids);
     for (const item of plan) {
       if (item.action === operation) change(folder, item);
     }

@@ -80,7 +80,7 @@ function prepare(dir, cwd, mode) {
   return { program, check: (result, requests) => verify(result, requests, mode) };
 }
 
-if (isProofEntry(import.meta.filename)) {
+if (isProofEntry(import.meta)) {
   for (const mode of ['auto', 'ask', 'off']) {
     await runEmbedded((dir, cwd) => prepare(dir, cwd, mode), { primaryTokens: () => 10000 });
     console.log('Verified embedded Stop handoff mode: ' + mode);

@@ -125,17 +125,19 @@ export async function runEmbedded(prepare, { primaryTokens } = {}) {
   }
 }
 
-export function isProofEntry(filename, entry = process.argv[1]) {
-  if (!entry) return false;
+export function isProofEntry(meta, entry = process.argv[1], options = process.execArgv) {
+  if (typeof meta.main === 'boolean') return meta.main;
+  // Before Node 22.18, eval and print can put an arbitrary argument in the script slot.
+  if (!entry || options.some(arg => /^(?:-[ep]+$|--(?:eval|print)(?:=|$))/.test(arg))) return false;
   try {
-    return realpathSync(entry) === filename;
+    return realpathSync(entry) === meta.filename;
   } catch {
     // An importer may supply an argv entry that is not a file.
     return false;
   }
 }
 
-if (isProofEntry(import.meta.filename)) {
+if (isProofEntry(import.meta)) {
   await runEmbedded(() => ({ program: probe, check: verify }));
   console.log('Embedded SDK 2.6.6: idle history includes both primary requests and one completed boundary.');
 }

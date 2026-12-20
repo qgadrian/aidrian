@@ -342,7 +342,7 @@ exit 1
   } };
 }
 
-if (isProofEntry(import.meta.filename)) {
+if (isProofEntry(import.meta)) {
   const stage = ['before-prompt', 'pending', 'tool', 'running', 'nested', 'detached'].find(name => process.argv.includes('--' + name)) ?? 'completed';
   const interrupt = stage !== 'completed' || process.argv.includes('--interrupt');
   const paginated = process.argv.includes('--paginated');

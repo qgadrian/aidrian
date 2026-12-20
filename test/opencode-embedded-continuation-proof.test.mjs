@@ -9,9 +9,35 @@ import { paginatedRecovery, receiptReady, releaseShell, verify, verifyGroup, ver
 import { isProofEntry } from '../scripts/opencode-embedded-history-proof.mjs';
 import { firstTurnStatus } from '../plugins/aidrian/lib/hosts/opencode-recovery.mjs';
 
-test('missing and unresolved entry paths cannot start an imported proof', () => {
-  assert.equal(isProofEntry(import.meta.filename, ''), false);
-  assert.equal(isProofEntry(import.meta.filename, `${import.meta.filename}/missing`), false);
+test('early Node 22 fallback requires a resolved script and excludes eval and print', () => {
+  const { filename } = import.meta;
+  assert.equal(isProofEntry({ filename }, '', []), false);
+  assert.equal(isProofEntry({ filename }, `${filename}/missing`, []), false);
+  assert.equal(isProofEntry({ filename }, filename, []), true);
+  for (const flag of ['-e', '-p', '-pe', '--eval', '--eval=code', '--print', '--print=code']) {
+    assert.equal(isProofEntry({ filename }, filename, [flag]), false, flag);
+  }
+  assert.equal(isProofEntry({ filename, main: false }, filename, []), false);
+  assert.equal(isProofEntry({ filename, main: true }, '', []), true);
+});
+
+function invokeProof(...args) {
+  return spawnSync(process.execPath, [...args, '--paginated', '--interrupt'], {
+    cwd: new URL('../', import.meta.url), env: { ...process.env, PATH: '' }, encoding: 'utf8',
+  });
+}
+
+test('eval importing the proof with its path as the first argument does not run it', () => {
+  const relative = './scripts/opencode-embedded-continuation-proof.mjs';
+  const absolute = join(import.meta.dirname, '..', relative);
+  for (const entry of [absolute, relative]) {
+    const result = invokeProof('-e', 'import(process.argv[1]).then(() => console.log("imported"))', entry);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout.trim(), 'imported');
+    const cli = invokeProof(entry);
+    assert.equal(cli.status, 1, cli.stderr);
+    assert.match(cli.stderr, /--paginated requires the orderly completed turn/);
+  }
 });
 
 test('a symlinked proof validates conflicting flags before starting the SDK', t => {
@@ -20,7 +46,7 @@ test('a symlinked proof validates conflicting flags before starting the SDK', t 
   const alias = join(dir, 'scripts');
   symlinkSync(new URL('../scripts/', import.meta.url), alias, 'dir');
   const entry = join(alias, 'opencode-embedded-continuation-proof.mjs');
-  const result = spawnSync(process.execPath, [entry, '--paginated', '--interrupt'], { encoding: 'utf8' });
+  const result = invokeProof(entry);
   assert.equal(result.status, 1, result.stderr);
   assert.match(result.stderr, /--paginated requires the orderly completed turn/);
 });

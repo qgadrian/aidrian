@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -31,19 +31,31 @@ export function verify(trace, requests, checklist, expectedRuns = 1) {
   }
 }
 
-function configure(dir, port) {
+function configure(dir, port, automatic) {
   const bridge = new URL('../plugins/aidrian/opencode/bridge.mjs', import.meta.url);
   const write = (name, data) => writeFileSync(path.join(dir, name), JSON.stringify(data));
-  write('opencode.json', { plugins: [dir], model: 'localprobe/probe', provider: { localprobe: {
+  const probe = { name: 'probe', tool_call: true };
+  const guards = [{ event: 'PreCompact', script: 'hook-compact.mjs', fixture: 'compact' }];
+  if (automatic) {
+    probe.limit = { context: 64000, output: 4096 };
+    guards.push({ event: 'Stop', script: 'hook-stop.mjs', fixture: 'stop' });
+    mkdirSync(path.join(dir, '.aidrian'));
+    write('.aidrian/config.json', { version: 1, session: { handoff: automatic.handoff } });
+  }
+  write('opencode.json', { plugins: [dir], model: 'localprobe/probe', small_model: 'localprobe/probe', provider: { localprobe: {
     npm: '@ai-sdk/openai-compatible', options: { baseURL: `http://127.0.0.1:${port}/v1`, apiKey: 'dummy' },
-    models: { probe: { name: 'probe', tool_call: true } },
+    models: { probe },
   } } });
   write('package.json', { name: 'compact-proof', type: 'module', exports: { '.': './server.mjs' } });
+  const request = automatic ? '' : `
+        if (requested) return;
+        requested = true;
+        await ctx.session.compact({ sessionID });`;
   writeFileSync(path.join(dir, 'server.mjs'), `
-    import { appendFileSync, existsSync, writeFileSync } from 'node:fs';
+    import { appendFileSync, existsSync } from 'node:fs';
     import { setup } from ${JSON.stringify(fileURLToPath(bridge))};
     export default { id: 'compact-proof', async setup(ctx) {
-      await setup(ctx, { guards: [{ event: 'PreCompact', script: 'hook-compact.mjs', fixture: 'compact' }] });
+      await setup(ctx, { guards: ${JSON.stringify(guards)} });
       await ctx.session.hook('http.request', event => event.request.headers.set('x-proof-kind', event.kind));
       let requested = !existsSync(${JSON.stringify(path.join(dir, 'compact'))});
       await ctx.session.hook('experimental.idle', async ({ sessionID }) => {
@@ -53,10 +65,7 @@ function configure(dir, port) {
         appendFileSync(${JSON.stringify(path.join(dir, 'idle'))}, JSON.stringify({
           sessionID, type, id, finish, status, tokens, version: ctx.app.version, boundary: boundary?.id ?? null,
         }) + '\\n');
-        if (requested) return;
-        requested = true;
-        if (!existsSync(${JSON.stringify(path.join(dir, 'session'))})) writeFileSync(${JSON.stringify(path.join(dir, 'session'))}, sessionID);
-        await ctx.session.compact({ sessionID });
+        ${request}
       });
     } };
   `);
@@ -127,7 +136,7 @@ export function summary(prompt) {
   return template.match(/^##+ .+$/gmu).map(title => `${title}\n- Loopback probe marker`).join('\n\n');
 }
 
-export function model(requests, { cached = false } = {}) {
+export function model(requests, { cached = false, primaryTokens, failCompact } = {}) {
   return createServer(async (req, res) => {
     try {
       let text = '';
@@ -135,9 +144,15 @@ export function model(requests, { cached = false } = {}) {
       const { messages, stream } = JSON.parse(text);
       const kind = req.headers['x-proof-kind'];
       const compact = kind === 'compaction';
+      if (compact && failCompact) {
+        requests.push({ kind, messages, status: 400 });
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ error: { message: 'Scripted summary failure', type: 'invalid_request_error' } }));
+      }
       const resumed = requests.some(row => row.kind === 'compaction');
       const content = compact ? summary(messages.at(-1).content) : 'done';
       let usage = resumed ? { prompt_tokens: 17, completion_tokens: 5 } : { prompt_tokens: 42, completion_tokens: 3 };
+      if (primaryTokens && kind === 'primary') usage.prompt_tokens = primaryTokens(requests);
       if (cached && kind === 'primary') usage.prompt_tokens_details = { cached_tokens: resumed ? 6 : 12 };
       if (compact) usage = { prompt_tokens: 91, completion_tokens: 11 };
       requests.push({ kind, messages });
@@ -161,16 +176,16 @@ export function model(requests, { cached = false } = {}) {
   });
 }
 
-async function run() {
+export async function run(automatic) {
   const base = realpathSync(tmpdir());
   checkParents(base);
   const requests = [];
-  const server = model(requests, { cached: true });
+  const server = model(requests, { cached: true, ...automatic });
   const dir = mkdtempSync(path.join(base, 'aidrian-compact-'));
   try {
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
-    configure(dir, server.address().port);
+    configure(dir, server.address().port, automatic);
     const compact = path.join(dir, 'compact');
     const readIdle = () => readFileSync(path.join(dir, 'idle'), 'utf8').trim().split('\n').map(JSON.parse);
     const env = { PATH: process.env.PATH, HOME: dir, TMPDIR: dir, AIDRIAN_NODE: process.execPath,
@@ -184,15 +199,27 @@ async function run() {
       await execute('opencode', ['run', '--standalone', ...resume, '-m', 'localprobe/probe', 'Run the probe'],
         { cwd: dir, env, timeout: 45000 });
     }
-    await turn(null, true);
-    const sessionID = readFileSync(path.join(dir, 'session'), 'utf8');
-    await turn(sessionID, false);
-    const text = await readStandalone({ directory: dir, sessionID });
-    verifyHistory(text, requests);
-    verifyIdle(readIdle(), sessionID, text);
-    console.log('Idle primary IDs match history: 30 + 12 cached, then 11 + 6 cached. No sample at compaction.');
-    for (const request of [true, false, false]) await turn(sessionID, request);
-    // The shared projection drops boundary IDs. Compare the same pages before projection.
+    await turn(null, !automatic);
+    const sessionID = readIdle()[0].sessionID;
+    if (automatic) {
+      if (automatic.failCompact) {
+        await assert.rejects(turn(sessionID, false), { code: 1, stderr: /Scripted summary failure/u });
+        // Otherwise OpenCode retries the over-limit summary before the next primary.
+        const file = path.join(dir, 'opencode.json');
+        const config = JSON.parse(readFileSync(file, 'utf8'));
+        writeFileSync(file, JSON.stringify({ ...config, compaction: { auto: false } }));
+      } else await turn(sessionID, false);
+      await turn(sessionID, false);
+      await turn(sessionID, false);
+    } else {
+      await turn(sessionID, false);
+      const text = await readStandalone({ directory: dir, sessionID });
+      verifyHistory(text, requests);
+      verifyIdle(readIdle(), sessionID, text);
+      console.log('Idle primary IDs match history: 30 + 12 cached, then 11 + 6 cached. No sample at compaction.');
+      for (const request of [true, false, false]) await turn(sessionID, request);
+    }
+    // Compare raw statuses with the completed boundaries in the shared projection.
     const history = [];
     const full = await readStandalone({ directory: dir, sessionID }, async (...args) => {
       const result = await execute(...args);
@@ -202,12 +229,16 @@ async function run() {
       return result;
     });
     assert.ok(full);
-    verifyBoundaries(readIdle(), sessionID, history);
-    console.log('Two distinct completed boundary IDs each survived two standalone restarts and matched history.');
     const trace = readFileSync(env.AIDRIAN_OPENCODE_TRACE, 'utf8').trim().split('\n').map(JSON.parse);
     console.log('OpenCode model requests:', requests.map(r => r.kind).join(', '));
     const expected = await callHook(handle, { hook_event_name: 'PreCompact', opencode: {} }, { cwd: dir, env });
-    verify(trace, requests, expected.stdout.trim(), 2);
+    if (automatic) automatic.verify({ idle: readIdle(), sessionID, trace, requests, full, history });
+    else {
+      verifyBoundaries(readIdle(), sessionID, history);
+      console.log('Two distinct completed boundary IDs each survived two standalone restarts and matched history.');
+    }
+    const attempts = requests.filter(r => r.kind === 'compaction').length;
+    verify(trace, requests, expected.stdout.trim(), automatic ? attempts : 2);
     console.log('OpenCode delivered the complete PreCompact checklist in the compaction system message.');
   } finally {
     server.close();

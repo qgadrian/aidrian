@@ -8,7 +8,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { sampleReminder } from '../plugins/aidrian/lib/session-length.mjs';
 import { candidateRegistry, command, handoffCall, handoffReminder, installLauncher, observeHook, postVerdict,
-  stopVerdict, verifyCandidate, verifyDelivery, verifyInstall, verifyStopCandidate } from '../scripts/opencode-install-proof.mjs';
+  stopVerdict, verifyCandidate, verifyDefaultAgents, verifyDelivery, verifyInstall, verifyStopCandidate } from '../scripts/opencode-install-proof.mjs';
 
 const skills = ['skills/session-handoff/SKILL.md', 'skills/session-handoff/references/brief-template.md',
   'skills/session-handoff/references/brief-reread.md', 'skills/session-continue/SKILL.md'];
@@ -54,6 +54,9 @@ test('the installed post-hook verdict binds the root shell call to both represen
     { agent_id: 'ses_child' }, { session_id: null }, { cwd: '/other' }]) assert.equal(check(change), 'envelope');
   assert.equal(check({ tool_input: { command: 'other' } }), 'input');
   assert.equal(check({ opencode: {} }), 'input');
+  const updated = JSON.stringify({ ...post, opencode: { version: '2.6.6' } });
+  assert.equal(postVerdict(updated, cwd), 'input');
+  assert.equal(postVerdict(updated, cwd, undefined, false, '2.6.6'), 'verified');
   for (const [field, change] of [['output', { output: {} }], ['exit', { output: { ...result.output, exitCode: 1 } }],
     ['status', { metadata: { status: 'failed' } }], ['content', { content: [] }],
     ['content', { content: [{ type: 'text', text: 'other' }] }]]) {
@@ -171,13 +174,15 @@ test('the installed handoff probe requires a reminder after the completed checkp
 });
 
 test('both Stop calls require the recorded host version', () => {
-  const verdict = (version, active) => stopVerdict(Buffer.from(JSON.stringify({
+  const verdict = (version, active, expected) => stopVerdict(Buffer.from(JSON.stringify({
     hook_event_name: 'Stop', opencode: { version }, stop_hook_active: active,
-  })));
+  })), expected);
   assert.equal(verdict('2.6.4', false), 'first');
   assert.equal(verdict('2.6.4', true), 'retry');
   for (const active of [false, true]) {
     assert.equal(verdict('2.6.5', active), 'invalid');
+    assert.equal(verdict('2.6.4', active, '2.6.6'), 'invalid');
+    assert.equal(verdict('2.6.6', active, '2.6.6'), active ? 'retry' : 'first');
     assert.equal(verdict(undefined, active), 'invalid');
   }
 });
@@ -203,7 +208,7 @@ test('candidate requires both effects, model delivery and ordered installed hook
   const gate = 'hook-agent-gates.mjs';
   const write = 'hook-write.mjs';
   const scripts = ['hook-session-start.mjs', gate, bash, gate, bash, 'hook-bash-post.mjs',
-    gate, write, gate, write, gate, write, 'hook-markdown-wrap.mjs', 'hook-stop.mjs'];
+    gate, write, gate, write, gate, write, 'hook-markdown-wrap.mjs', gate, gate, gate, gate, 'hook-stop.mjs'];
   const { dir, installed, paths } = packagePair(t, scripts, ['opencode/routes.mjs', 'lib/rules/main-checkout.mjs', 'lib/agent-gates.mjs']);
   mkdirSync(path.join(dir, 'project'));
   const tracked = path.join(dir, 'project/tracked.txt');
@@ -216,13 +221,16 @@ test('candidate requires both effects, model delivery and ordered installed hook
   const agent = 'agents.main.deny has "Edit"';
   const trackedReason = JSON.parse(blocked).error.message;
   const replies = [blocked, 'control-ok', refusal(`${agent}\n${trackedReason}`),
-    blocked, 'Created file successfully: allowed.md'];
+    blocked, 'Created file successfully: allowed.md', 'Read file tracked.txt, lines 1-1\n1: original',
+    tracked, `Found 1 matches\n${tracked}:\n  Line 1: original`, skills[0]];
   const trace = [{ step: 'setup', status: 5 }, ...scripts.map((script, i) => ({ step: 'run', script, status: [2, 6, 7, 9].includes(i) ? 2 : 0 }))];
   for (const index of [11, 9, 4]) trace.splice(index, 0, { step: 'refuse', status: 'hook' });
   const check = (results = replies, steps = trace, entries = paths) => verifyCandidate(dir, entries, steps, results);
   check();
   check(replies, trace.toSpliced(2, 2, trace[3], trace[2]), paths.toSpliced(6, 2, paths[7], paths[6]));
   for (const i of replies.keys()) assert.throws(() => check(replies.with(i, '{}')));
+  assert.throws(() => check(replies, trace.toSpliced(-2, 1)));
+  assert.throws(() => check(replies.with(6, `${tracked}.other`)), /glob result/u);
   for (const partial of [agent, trackedReason, `${trackedReason}\n${agent}`]) {
     assert.throws(() => check(replies.with(2, refusal(partial))), /combined refusal/u);
   }
@@ -240,9 +248,26 @@ test('candidate requires both effects, model delivery and ordered installed hook
   assert.throws(() => check(), /installed opencode\/routes.mjs differs/u);
 });
 
+test('ordinary install requires a visible subagent list without packaged agents', () => {
+  const tools = description => [{ function: { name: 'subagent', description } }];
+  verifyDefaultAgents(tools('Available subagents: general, explore'));
+  assert.throws(() => verifyDefaultAgents([]), /missing default/u);
+  assert.throws(() => verifyDefaultAgents(tools('general, aidrian-explorer')), /unexpected installed/u);
+});
+
 test('Git install requires successful production runs from one unmodified cached package', t => {
   const scripts = ['hook-session-start.mjs', 'hook-bash-post.mjs', 'hook-stop.mjs'];
-  const { dir, source, installed, paths, files } = packagePair(t, scripts);
+  const fields = { mode: 'subagent', permissions: [] };
+  const catalog = {
+    'opencode/agents.generated.json': JSON.stringify({ 'aidrian-one': fields, 'aidrian-two': fields }),
+    'opencode/agents.mjs': 'helper',
+    'opencode/agents/aidrian-one.md': '---\nname: one\n---\nFirst prompt\n',
+    'opencode/agents/aidrian-two.md': '---\nname: two\n---\nSecond prompt\n',
+  };
+  const { dir, source, installed, paths, files } = packagePair(t, scripts, Object.keys(catalog));
+  for (const root of [source, installed]) {
+    for (const [name, text] of Object.entries(catalog)) writeFileSync(path.join(root, name), text);
+  }
   const trace = [{ step: 'setup', status: 4 }, ...scripts.map(script => ({ step: 'run', script, status: 0 }))];
   const check = (entries = paths, steps = trace, result = ['installed-probe-ok']) => verifyInstall(dir, entries, steps, result);
   check();
@@ -252,10 +277,11 @@ test('Git install requires successful production runs from one unmodified cached
   assert.throws(() => check(paths, [...trace, { step: 'run', script: 'hook-bash.mjs', status: 0 }]));
   assert.throws(() => check(files.map(name => path.join(source, name))));
   assert.throws(() => check(paths.with(1, path.join(source, files[1]))));
-  for (const name of skills) {
-    writeFileSync(path.join(installed, name), 'changed');
+  for (const name of [...skills, ...Object.keys(catalog)]) {
+    const original = readFileSync(path.join(source, name));
+    writeFileSync(path.join(installed, name), original.subarray(0, -1));
     assert.throws(() => check(), { message: `installed ${name} differs from Git` });
-    writeFileSync(path.join(installed, name), name);
+    writeFileSync(path.join(installed, name), original);
   }
   writeFileSync(paths[1], 'changed');
   assert.throws(() => check(), { message: 'installed scripts/hook-bash-post.mjs differs from Git' });

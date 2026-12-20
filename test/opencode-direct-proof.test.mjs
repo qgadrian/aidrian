@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
 import { findProject, stateDir, stateRoot } from '../plugins/aidrian/lib/project.mjs';
-import { directProject, verifyCalls, verifyDirect } from '../scripts/opencode-direct-proof.mjs';
+import { directProject, verifyAmbiguous, verifyCalls, verifyDirect } from '../scripts/opencode-direct-proof.mjs';
 import { checkGuards } from '../scripts/opencode-evidence.mjs';
 
 test('live direct MCP fixtures reproduce both tracker decisions without using ancestor policy or state', () => {
@@ -97,6 +97,21 @@ test('direct MCP proof requires native identity, a policy refusal at the model a
       { tool_call_id: 'call_1', content: 'inert-probe-complete' }],
   };
   verifyDirect(proof);
+  const ambiguous = {
+    events: [...proof.events, ...['linear_', 'linear__team'].map(namespace => ({
+      ...proof.events[1], namespace, tool: `${namespace}_save_issue`,
+    })), { ...proof.events[1], tool: 'renamed_save_issue', workspace: 'rename' }],
+    trace: [...proof.trace, ...[2, 3, 4].map(() => ({ step: 'refuse', status: 'unknown' }))],
+    received: proof.received,
+    results: [...proof.results, ...[2, 3, 4].map(i => ({ tool_call_id: `call_${i}`, content: JSON.stringify({
+      error: { message: 'Blocked: aidrian cannot identify this OpenCode tool to check its permissions.' },
+    }) }))],
+  };
+  verifyAmbiguous(ambiguous);
+  for (const key of ['events', 'results', 'trace']) {
+    assert.throws(() => verifyAmbiguous({ ...ambiguous, [key]: ambiguous[key].slice(0, -1) }));
+  }
+  assert.throws(() => verifyAmbiguous({ ...ambiguous, received: ['probe', 'probe'] }));
   for (const change of [
     { received: [] }, { received: ['other', 'probe'] }, { trace: proof.trace.slice(1) },
     { events: proof.events.map(event => ({ ...event, codemode: true })) },

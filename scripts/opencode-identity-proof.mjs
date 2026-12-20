@@ -16,7 +16,7 @@ const rootCommand = 'printf %s "$OPENCODE_SESSION_ID" > root.id';
 const childCommand = 'printf %s "$OPENCODE_SESSION_ID" > child.id';
 export const dispatch = { agent: 'general', description: 'Check child identity', prompt: childPrompt };
 
-function reply(body, res, probe) {
+function identityCall(body, probe) {
   const prompt = JSON.stringify(body.messages.findLast((m) => m.role === 'user')?.content);
   const child = prompt?.includes(childPrompt);
   const calls = probe ? probe.calls(child, body.messages.filter(m => m.role === 'tool')) : child ? [['shell', { command: childCommand }]] :
@@ -25,7 +25,13 @@ function reply(body, res, probe) {
   probe?.observe?.(body, { child, index, root: prompt?.includes(rootPrompt) });
   const [name, input] = calls[index] ?? [];
   const call = (child || prompt?.includes(rootPrompt)) && body.tools?.some((t) => t.function?.name === name);
-  const delta = call ? { role: 'assistant', tool_calls: [{ index: 0, id: `call_${child ? 'child' : 'root'}_${index}`,
+  if (call) return [name, input, `call_${child ? 'child' : 'root'}_${index}`];
+}
+
+function reply(body, res, probe) {
+  const call = probe?.turn ? probe.turn(body, rootPrompt) : identityCall(body, probe);
+  const [name, input, id] = call ?? [];
+  const delta = call ? { role: 'assistant', tool_calls: [{ index: 0, id,
     type: 'function', function: { name, arguments: JSON.stringify(input) } }] } : { role: 'assistant', content: 'done' };
   res.writeHead(200, { 'Content-Type': 'text/event-stream' });
   for (const [part, finish] of [[delta, null], [{}, call ? 'tool_calls' : 'stop']]) {

@@ -15,6 +15,7 @@ import { isolateProject } from './opencode-mcp-proof.mjs';
 import { checkGuards } from './opencode-evidence.mjs';
 import { guard as stopGuard, reply as stopReply } from './opencode-stop-proof.mjs';
 import { sampleReminder } from '../plugins/aidrian/lib/session-length.mjs';
+import { readCatalog } from '../plugins/aidrian/opencode/agents.mjs';
 
 const policy = '(version 1)(allow default)(deny network-outbound)';
 const sandbox = '/usr/bin/sandbox-exec';
@@ -31,6 +32,12 @@ const bash = 'hook-bash.mjs';
 const gate = 'hook-agent-gates.mjs';
 const fileGuard = 'hook-write.mjs';
 const writes = ['printf changed > tracked.txt', 'printf changed > control.txt && printf control-ok'];
+const lookups = [
+  ['read', { path: 'tracked.txt' }],
+  ['glob', { pattern: 'tracked.txt' }],
+  ['grep', { pattern: 'original', include: 'tracked.txt' }],
+  ['skill', { id: 'session-handoff' }],
+];
 const guardedCalls = [
   ...writes.map(command => ['shell', { command }]),
   ['edit', { path: 'tracked.txt', oldString: 'original', newString: 'changed' }],
@@ -85,7 +92,18 @@ export function verifyInstall(dir, paths, trace, results) {
   assert.deepEqual(trace.map(({ step, script, status }) => [step, script, status]), [
     ['setup', undefined, 4], ...hooks.map(script => ['run', script, 0]),
   ], new ProbeFailure('unexpected hook trace'));
-  verifyPackage(dir, paths, hooks);
+  const source = path.join(dir, 'source/plugins/aidrian/opencode/');
+  const ids = Object.keys(readCatalog(pathToFileURL(source)));
+  assert.ok(ids.length, new ProbeFailure('empty Git agent catalog'));
+  verifyPackage(dir, paths, hooks, ['opencode/agents.generated.json', 'opencode/agents.mjs',
+    ...ids.map(id => `opencode/agents/${id}.md`)]);
+}
+
+export function verifyDefaultAgents(tools) {
+  const tool = tools.find(t => t.function?.name === 'subagent');
+  const description = tool?.function.description ?? '';
+  assert.match(description, /\bgeneral\b/u, new ProbeFailure('missing default subagent list'));
+  assert.doesNotMatch(description, /\baidrian-/u, new ProbeFailure('unexpected installed agent registration'));
 }
 
 function verifyPackage(dir, paths, scripts, extra = []) {
@@ -131,7 +149,7 @@ function gateFirst(rows, name) {
 }
 
 export function verifyCandidate(dir, paths, trace, results) {
-  assert.equal(results.length, guardedCalls.length, new ProbeFailure('incomplete candidate replies'));
+  assert.equal(results.length, guardedCalls.length + lookups.length, new ProbeFailure('incomplete candidate replies'));
   assert.match(JSON.parse(results[0]).error?.message ?? '', /'tracked\.txt', a tracked file in the main checkout/u,
     new ProbeFailure('missing main checkout refusal'));
   assert.equal(results[1], 'control-ok', new ProbeFailure('missing control reply'));
@@ -139,6 +157,11 @@ export function verifyCandidate(dir, paths, trace, results) {
     new ProbeFailure('missing or reversed combined refusal'));
   assert.match(JSON.parse(results[3]).error?.message ?? '', /tracked\.txt.*main checkout/su, new ProbeFailure('missing write refusal'));
   assert.equal(results[4], 'Created file successfully: allowed.md', new ProbeFailure('missing write control'));
+  const [read, glob, grep, skill] = results.slice(guardedCalls.length);
+  const tracked = path.join(dir, 'project', 'tracked.txt');
+  assert.equal(read, 'Read file tracked.txt, lines 1-1\n1: original', new ProbeFailure('unexpected read result'));
+  assert.equal(glob, tracked, new ProbeFailure('unexpected glob result'));
+  assert.equal(grep, `Found 1 matches\n${tracked}:\n  Line 1: original`, new ProbeFailure('unexpected grep result'));
   for (const [file, expected] of [['tracked.txt', 'original'], ['control.txt', 'changed'], ['allowed.md', 'allowed\n']]) {
     assert.equal(readFileSync(path.join(dir, 'project', file), 'utf8'), expected, new ProbeFailure(`unexpected ${file} contents`));
   }
@@ -150,10 +173,12 @@ export function verifyCandidate(dir, paths, trace, results) {
     ['run', gate, 0], ['run', bash, 0], ['run', hooks[1], 0],
     ['run', gate, 2], ['run', fileGuard, 2], ['refuse', undefined, 'hook'],
     ['run', gate, 0], ['run', fileGuard, 2], ['refuse', undefined, 'hook'],
-    ['run', gate, 0], ['run', fileGuard, 0], ['run', 'hook-markdown-wrap.mjs', 0], ['run', hooks[2], 0],
+    ['run', gate, 0], ['run', fileGuard, 0], ['run', 'hook-markdown-wrap.mjs', 0],
+    ...lookups.map(() => ['run', gate, 0]), ['run', hooks[2], 0],
   ], new ProbeFailure('unexpected candidate trace'));
   verifyPackage(dir, gateFirst(paths, entry => path.basename(entry)), runs.map(row => row.script),
     ['opencode/routes.mjs', 'lib/rules/main-checkout.mjs', 'lib/agent-gates.mjs']);
+  verifyContents(path.dirname(path.dirname(paths[0])), [skill], [handoffFiles[0]]);
 }
 
 // Only reference paths constructed from the installed start hook can become read calls.
@@ -184,7 +209,7 @@ function verifyContents(installed, results, files) {
 }
 
 // Only fixed verdicts cross the observer boundary. The installed script receives the original bytes.
-export function postVerdict(bytes, cwd, script = hooks[1], candidate = false) {
+export function postVerdict(bytes, cwd, script = hooks[1], candidate = false, version = '2.6.4') {
   try {
     const post = JSON.parse(bytes.toString('utf8'));
     const pre = candidate && script === bash;
@@ -194,7 +219,7 @@ export function postVerdict(bytes, cwd, script = hooks[1], candidate = false) {
         post.tool_use_id !== (candidate ? `call_${index}` : 'call_probe') ||
         post.cwd !== cwd || post.agent_id !== undefined || typeof post.session_id !== 'string' ||
         !/^ses_[a-zA-Z0-9]+$/u.test(post.session_id)) return 'envelope';
-    if (post.opencode?.version !== '2.6.4' || post.tool_input?.command !== (candidate ? writes[index] : command)) return 'input';
+    if (post.opencode?.version !== version || post.tool_input?.command !== (candidate ? writes[index] : command)) return 'input';
     if (pre) return `pre${index}`;
     const result = post.tool_response;
     if (result?.output?.output !== output) return 'output';
@@ -206,10 +231,10 @@ export function postVerdict(bytes, cwd, script = hooks[1], candidate = false) {
   } catch { return 'invalid'; }
 }
 
-export function stopVerdict(bytes) {
+export function stopVerdict(bytes, version = '2.6.4') {
   try {
     const input = JSON.parse(bytes);
-    if (input.hook_event_name !== 'Stop' || input.opencode?.version !== '2.6.4') return 'invalid';
+    if (input.hook_event_name !== 'Stop' || input.opencode?.version !== version) return 'invalid';
     if (input.stop_hook_active === false) return 'first';
     if (input.stop_hook_active === true) return 'retry';
   } catch {
@@ -219,7 +244,7 @@ export function stopVerdict(bytes) {
 }
 
 // Preload in the hook process itself so the bridge deadline terminates the hook directly.
-export function observeHook(dir, entry, files = fs, candidate = false, observeStop = false) {
+export function observeHook(dir, entry, files = fs, candidate = false, observeStop = false, version) {
   const script = realpathSync(entry);
   appendFileSync(path.join(dir, 'paths'), JSON.stringify(script) + '\n');
   const name = path.basename(script);
@@ -229,7 +254,7 @@ export function observeHook(dir, entry, files = fs, candidate = false, observeSt
   files.readFileSync = (fd, ...args) => {
     const input = read(fd, ...args);
     if (fd === 0) {
-      const verdict = stop ? stopVerdict(input) : postVerdict(input, path.join(dir, 'project'), name, candidate);
+      const verdict = stop ? stopVerdict(input, version) : postVerdict(input, path.join(dir, 'project'), name, candidate, version);
       appendFileSync(path.join(dir, 'verdict'), verdict + '\n');
     }
     return input;
@@ -237,11 +262,11 @@ export function observeHook(dir, entry, files = fs, candidate = false, observeSt
   if (files === fs) syncBuiltinESMExports();
 }
 
-export function installLauncher(dir, candidate = false, observeStop = false) {
+export function installLauncher(dir, candidate = false, observeStop = false, version = '2.6.4') {
   const launcher = path.join(dir, 'node-launcher');
   writeFileSync(launcher, `#!/bin/sh\nexec node --import "$HOME/observe.mjs" "$@"\n`, { mode: 0o700 });
   writeFileSync(path.join(dir, 'observe.mjs'), `import { observeHook } from ${JSON.stringify(import.meta.url)};
-    observeHook(import.meta.dirname, process.argv[1], undefined, ${Boolean(candidate)}, ${Boolean(observeStop)});`);
+    observeHook(import.meta.dirname, process.argv[1], undefined, ${Boolean(candidate)}, ${Boolean(observeStop)}, ${JSON.stringify(version)});`);
   return launcher;
 }
 
@@ -309,6 +334,7 @@ async function run(candidate) {
       const { messages, tools } = body;
       if (!tools?.some(t => t.function?.name === 'shell')) return stream(res, { role: 'assistant', content: 'done' });
       const replies = messages.filter(m => m.role === 'tool').map(m => m.content);
+      if (!candidate) verifyDefaultAgents(tools);
       if (handoff) {
         const reminded = handoffReminder(messages);
         if (!replies.length) observations.push(reminded);
@@ -327,7 +353,7 @@ async function run(candidate) {
       }
       if (!candidate && !replies.length && !['Write a handoff brief so a fresh session', 'Resume work in a fresh session from a session-handoff brief']
         .every(description => text.includes(description))) throw new ProbeFailure('missing skill descriptions');
-      const [name, input] = (candidate ? guardedCalls[replies.length] : handoffCall(installed(), replies)) ?? [];
+      const [name, input] = (candidate ? [...guardedCalls, ...lookups][replies.length] : handoffCall(installed(), replies)) ?? [];
       const call = name && tools.some(t => t.function?.name === name);
       if (!call) results = replies;
       const id = !candidate && name === 'shell' ? 'call_probe' : `call_${replies.length}`;
@@ -345,7 +371,7 @@ async function run(candidate) {
     const env = { PATH: process.env.PATH, HOME: dir, TMPDIR: dir, ...isolateProject(cwd),
       GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_ALLOW_PROTOCOL: 'file',
       XDG_DATA_HOME: file('data'), XDG_CACHE_HOME: file('cache'), XDG_CONFIG_HOME: file('config'),
-      AIDRIAN_NODE: installLauncher(dir, candidate, stop), AIDRIAN_OPENCODE_TRACE: file('trace'),
+      AIDRIAN_OPENCODE_TRACE: file('trace'),
       OPENCODE_DISABLE_MODELS_FETCH: '1', OPENCODE_DISABLE_AUTOUPDATE: '1', OPENCODE_DISABLE_DEFAULT_PLUGINS: '1' };
     const spec = snapshot(file('source'), env, candidate === '--blocking-candidate');
     if (handoff) {
@@ -358,6 +384,10 @@ async function run(candidate) {
     symlinkSync(process.execPath, file('tools/node'));
     const opencode = execFileSync('/usr/bin/which', ['opencode'], { encoding: 'utf8' }).trim();
     assert.ok(path.isAbsolute(opencode));
+    const cli = execFileSync(sandbox, ['-p', policy, opencode, '--version'], { cwd, env, encoding: 'utf8', timeout: 10000 }).trim();
+    assert.match(cli, /^opencode v2\.6\.(?:4|6)$/u, new ProbeFailure('unexpected CLI version'));
+    env.AIDRIAN_NODE = installLauncher(dir, candidate, stop, cli.slice('opencode v'.length));
+    console.log(cli);
     env.PATH = `${file('tools')}:/usr/bin:/bin:/usr/sbin:/sbin`;
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
@@ -384,15 +414,16 @@ async function run(candidate) {
     if (candidate) {
       verifyCandidate(dir, lines('paths'), lines('trace'), results ?? []);
       assert.equal(readFileSync(file('verdict'), 'utf8'), 'pre0\npre1\nverified\n', new ProbeFailure('unexpected candidate payloads'));
-      console.log('Disposable candidate: agent, Bash and write guards verified in order, including model replies and file effects.');
+      console.log('Disposable candidate: combined guard verdicts, file effects, read, glob, grep and handoff skill delivery verified.');
       return;
     }
     verifyDelivery(installed(), results ?? []);
     const before = readFileSync(file('before'), 'utf8');
+    verifyInstall(dir, lines('paths'), lines('trace'), results.slice(4));
+    console.log('Git agent metadata, helper and full prompts match. No aidrian subagent was advertised.');
     const verdict = readFileSync(file('verdict'), 'utf8');
     assert.equal(before, 'present', new ProbeFailure('shell PATH missing before bridge setup'));
     assert.equal(verdict, 'verified\n', new ProbeFailure('unexpected shell post-hook payload'));
-    verifyInstall(dir, lines('paths'), lines('trace'), results.slice(4));
     console.log('Both handoff skills, both packaged brief references and the manual route fallback verified.');
     console.log('Shell PATH and installed aidrian lookup verified. PostToolUse command, result and completed status verified.');
     console.log('Git install verified: session start, Bash post and Stop exited 0. No tool guard ran.');
@@ -410,7 +441,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   }
   await run(candidate).catch(error => {
     const reason = error instanceof ProbeFailure ? error.message : error.code ?? error.name;
-    console.error(`Git install proof failed (${reason}). Requires macOS sandbox-exec and OpenCode 2.6.4.`);
+    console.error(`Git install proof failed (${reason}). Requires macOS sandbox-exec and OpenCode 2.6.4 or 2.6.6.`);
     process.exitCode = 1;
   });
 }

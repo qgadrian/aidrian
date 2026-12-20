@@ -1,4 +1,4 @@
-// Opt in with node scripts/opencode-direct-proof.mjs [--child|--nested|--resumed]. Only the temporary plugin registers the guard.
+// Opt in with node scripts/opencode-direct-proof.mjs [--child|--nested|--resumed|--ambiguous]. Only the temporary plugin registers the guard.
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
@@ -15,6 +15,8 @@ import { isolateProject } from './opencode-mcp-proof.mjs';
 const bridge = new URL('../plugins/aidrian/opencode/bridge.mjs', import.meta.url);
 const script = 'hook-tracker-pre.mjs';
 const tool = 'linear_save_issue';
+const ambiguousServers = ['linear_', 'linear__team'];
+const renamed = 'renamed_save_issue';
 
 export function directProject(dir) {
   return isolateProject(dir, {
@@ -53,6 +55,18 @@ export function verifyDirect({ events, received, trace, results }) {
   assert.equal(results[1].content, 'inert-probe-complete');
 }
 
+export function verifyAmbiguous({ events, received, trace, results }) {
+  verifyDirect({ events: events.slice(0, 2), received, trace: trace.slice(0, 4), results: results.slice(0, 2) });
+  const expected = ambiguousServers.map(namespace => ({
+    tool: `${namespace}_save_issue`, name: 'save_issue', namespace, codemode: false, workspace: 'probe',
+  }));
+  expected.push({ tool: renamed, name: 'save_issue', namespace: 'linear', codemode: false, workspace: 'rename' });
+  assert.deepEqual(events.slice(2), expected);
+  assert.deepEqual(trace.slice(4).map(row => [row.step, row.status]), expected.map(() => ['refuse', 'unknown']));
+  assert.deepEqual(results.slice(2).map(row => [row.tool_call_id, JSON.parse(row.content).error.message]),
+    expected.map((_, i) => [`call_${i + 2}`, 'Blocked: aidrian cannot identify this OpenCode tool to check its permissions.']));
+}
+
 // Accept either workspace so only the shared hook can prevent the first dispatch.
 const fake = `
   import { createInterface } from 'node:readline';
@@ -75,7 +89,7 @@ const fake = `
   }
 `;
 
-function configure(dir, port, child) {
+function configure(dir, port, child, ambiguous) {
   const file = name => path.join(dir, name);
   writeFileSync(file('fake.mjs'), fake);
   writeFileSync(file('received'), '');
@@ -96,6 +110,9 @@ function configure(dir, port, child) {
       return child;
     }
     export default { id: 'proof', async setup(ctx) {
+      if (${ambiguous}) await ctx.tool.hook('execute.before', event => {
+        if (event.tool === '${tool}' && event.input?.workspace === 'rename') event.tool = '${renamed}';
+      });
       await ctx.tool.hook('execute.before', async ({ tool, info, codemode, input, sessionID, agent }) => {
         if (${child}) {
           const { id, parentID } = await ctx.session.get({ sessionID });
@@ -110,15 +127,21 @@ function configure(dir, port, child) {
         guards: [{ event: 'PreToolUse', script: '${script}', fixture: 'tracker' }] });
     } };
   `);
+  const names = ambiguous ? ['linear', ...ambiguousServers] : ['linear'];
+  const servers = Object.fromEntries(names.map(name => [name, { type: 'local', codemode: false, command: [process.execPath, file('fake.mjs')] }]));
   writeFileSync(file('opencode.json'), JSON.stringify({
-    plugins: [dir], model: 'localprobe/probe', mcp: { servers: { linear: { type: 'local', codemode: false, command: [process.execPath, file('fake.mjs')] } } },
+    plugins: [dir], model: 'localprobe/probe', mcp: { servers },
     provider: { localprobe: { npm: '@ai-sdk/openai-compatible', options: { baseURL: `http://127.0.0.1:${port}/v1` },
       models: { probe: { name: 'probe', tool_call: true } } } },
   }));
 }
 
-function model(results, kind) {
+function model(results, kind, ambiguous) {
   const calls = ['wrong', 'probe'].map(workspace => ({ name: tool, arguments: { workspace } }));
+  if (ambiguous) {
+    for (const name of ambiguousServers) calls.push({ name: `${name}_save_issue`, arguments: { workspace: 'probe' } });
+    calls.push({ name: tool, arguments: { workspace: 'rename' } });
+  }
   return createServer(async (req, res) => {
     try {
       let text = '';
@@ -139,17 +162,19 @@ function model(results, kind) {
   });
 }
 
-async function run(kind) {
+async function run(mode) {
+  const ambiguous = mode === '--ambiguous';
+  const kind = ambiguous ? undefined : mode;
   assert.ok([undefined, '--child', '--nested', '--resumed'].includes(kind));
   const base = realpathSync(tmpdir());
   checkParents(base);
   const dir = mkdtempSync(path.join(base, 'aidrian-direct-'));
   const results = [];
-  const server = model(results, kind);
+  const server = model(results, kind, ambiguous);
   try {
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
-    configure(dir, server.address().port, Boolean(kind));
+    configure(dir, server.address().port, Boolean(kind), ambiguous);
     const env = { PATH: process.env.PATH, HOME: dir, TMPDIR: dir, ...directProject(dir),
       GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null',
       XDG_DATA_HOME: path.join(dir, 'data'), XDG_CACHE_HOME: path.join(dir, 'cache'), XDG_CONFIG_HOME: path.join(dir, 'config'),
@@ -159,9 +184,11 @@ async function run(kind) {
     await promisify(execFile)('opencode', ['run', '--standalone', '-m', 'localprobe/probe', 'Run the probe'],
       { cwd: dir, env, timeout: 45000 });
     const lines = name => readFileSync(path.join(dir, name), 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse);
-    verifyDirect({ events: lines('events'), results, received: lines('received'), trace: lines('trace') });
+    const verify = ambiguous ? verifyAmbiguous : verifyDirect;
+    verify({ events: lines('events'), results, received: lines('received'), trace: lines('trace') });
     verifyCalls(lines('calls'), dir, kind ? lines('sessions') : null, kind);
     if (kind) console.log(`${kind}: both tracker calls carried the dispatch root and the calling agent.`);
+    if (ambiguous) console.log('Both ambiguous namespaces and a plugin rename were refused before dispatch.');
     console.log('Direct MCP: tracker refused the wrong workspace. Only the control reached the inert server.');
   } finally {
     server.close();

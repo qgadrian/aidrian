@@ -44,14 +44,14 @@
 // one did not register, or that a route file or script is missing, is kept in `notices`, which the context hook gives
 // the model.
 //
-// It imports node: built-ins, its own folder, the leaf and lib/deadline.mjs, which import nothing, so it loads in
-// OpenCode's Bun and under `node --test` alike.
+// The move translator depends only on built-ins and the name table, so it also loads in OpenCode's Bun.
 
 import { spawn as nodeSpawn } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { HELD_BUDGET_MS } from '../lib/deadline.mjs';
+import { sessionMove } from '../lib/hosts/opencode-move.mjs';
 import { infoRead, standardToolName } from '../lib/hosts/opencode-names.mjs';
 import { contextSample, readTranscript } from '../lib/hosts/opencode-transcript.mjs';
 import { callOf, endCall, forgetSession, idleContext, lastAssistantText, markOf, sessionCall, skipped } from './call.mjs';
@@ -223,6 +223,22 @@ function lost(trace, notices, hook, scripts, what) {
   notices.push(`OpenCode did not register aidrian's ${hook} hook, so ${said} in this session.`);
 }
 
+async function refuseMove(runner, event) {
+  // sessionCall verifies the caller id and supplies no fallback directory.
+  // Even a literal directory change has no permission verdict for the native tool.
+  let reason = 'Blocked: cannot verify a move of the calling session.';
+  try {
+    const { dir, skip } = await sessionCall(runner, event.sessionID);
+    if (!skip) {
+      const session = { id: event.sessionID, location: { directory: dir } };
+      reason = sessionMove(event, session).refusal ?? 'Blocked: aidrian cannot check all permissions for an OpenCode session move.';
+    }
+  } catch {
+    // A failed translation must still refuse the call.
+  }
+  return { refusal: { status: 'move', reason } };
+}
+
 // The steps (output.mjs transform) of the OpenCode tool hook `hook`, for one tool event: the session's start, the
 // routes it selects for the leaf's name, the call they are sent, read once before any spawn under its own cap
 // (call.mjs), and each script under its own time from its own spawn. On execute.before it first drops any context kept
@@ -240,6 +256,7 @@ function toolSteps(runner, hook, given) {
       const info = infoRead(event?.info);
       const name = standardToolName(event?.tool, info);
       if (name === null) {
+        if (blocking && event?.tool === 'opencode_session_move') return refuseMove(runner, event);
         if (blocking) return { refusal: { status: 'unknown', reason: 'Blocked: aidrian cannot identify this OpenCode tool to check its permissions.' } };
         runner.unguarded += 1;
         runner.trace('skip', { status: 'unguarded', count: runner.unguarded });

@@ -87,7 +87,9 @@ returned the tracked-file refusal to the loopback model and left `tracked.txt` u
 paths and bytes, shell hook inputs, the exit 2 and refusal trace, then exit 0 and the control's post-hook result.
 An edit of the tracked file triggered both guards. The model received the agent denial then the file refusal regardless of completion
 order. A direct write to the tracked file triggered only the file guard's refusal. A write to ignored `allowed.md`
-succeeded and ran the Markdown post-hook. The shipped guard registry still admits only root Stop.
+succeeded and ran the Markdown post-hook. The same session then read the original tracked file, found it
+by `glob` and `grep`, and loaded the full installed `session-handoff` skill. Each of those four calls
+ran the agent gate successfully. The shipped guard registry still admits only root Stop.
 
 ## Update
 
@@ -272,6 +274,18 @@ Requested compaction supplied no sample at its own idle. The next primary at 10,
 boundary ID to Stop and the model received the reminder again. Both send-backs ended at the next idle.
 This tests requested compaction and the token ceiling only; automatic compaction and cost triggers are outside it.
 
+`node scripts/opencode-auto-compaction-proof.mjs` separately verified automatic compaction on 2.6.4.
+A scripted response reported 63,000 input tokens against a 64,000-token context. OpenCode requested
+summaries without an explicit compact call. The test bridge delivered the checklist to each summary
+request. One completed boundary matched private history and persisted through two standalone restarts.
+The 10,000-token reminder fired once before that boundary and once after, with no repeat at the same
+threshold. Production still leaves the checklist off.
+
+The same probe returned HTTP 400 for summary requests. Private history recorded a failed compaction,
+no idle reported a completed boundary, and two more 10,000-token replies produced no new reminder.
+The probe disabled automatic compaction for those recovery turns because OpenCode retries the failed
+summary before accepting another primary turn.
+
 The probe registers `hook-stop.mjs` through a temporary `guards` list. It compares the first two hook inputs
 with `test/fixtures/hosts/opencode/stop-control.json` and `stop-refusal.json`, replacing the session ID,
 folder and reply. CI replays them with the shared hook and a disposable project config. The test plugin
@@ -342,7 +356,7 @@ fixture's `live` flag, its provenance line, and the pull request's review.
 | `hook-agent-post.mjs` | yes | fixture only | |
 | `hook-plan-exit.mjs` | no | - | Claude Code's `ExitPlanMode` tool |
 | `hook-tracker-post.mjs` | yes | fixture only | |
-| `hook-compact.mjs` | no | - | `node scripts/opencode-compaction-proof.mjs` verified the full checklist reached the model during requested compaction on 2.6.4. Automatic compaction and refusal remain unverified. |
+| `hook-compact.mjs` | no | - | The test bridge delivered the full checklist during requested and automatic compaction on 2.6.4. Refusal remains unverified. |
 | `hook-stop.mjs` | yes | live on OpenCode 2.6.4 (root) | Disposable Git installations delivered the announcement warning and token reminder. A scripted model loaded the handoff skill. CI replays the threshold pair. Transcript-dependent checks remain unverified. |
 | `hook-subagent-stop.mjs` | no | - | No agent of this plugin runs on OpenCode, and the checks must reach the model |
 | `hook-session-end.mjs` | yes | fixture only | |
@@ -390,7 +404,9 @@ On OpenCode 2.6.4, two more runs of the same script reproduced the six hook inpu
 
 All three child probes also checked the view recorder's `OPENCODE_SESSION_ID` against the calling child's ID.
 Production tool guards remain off. These runs cover one follow-up within the same process and one level of nesting.
-They leave restarts, deeper trees, Code Mode and scheduled calls unverified.
+`node scripts/opencode-restart-proof.mjs` separately resumed the original child across two standalone
+restarts on 2.6.4. A temporary recording route saw the same root `session_id` and child `agent_id` on
+each successful read. Shared-service restarts, deeper trees, Code Mode and scheduled calls remain unverified.
 
 ### Independent shell probe
 
@@ -692,7 +708,7 @@ Set it as `AIDRIAN_NODE` is set: `opencode service set env AIDRIAN_OPENCODE_TRAC
 | `unregistered` | At setup, for each OpenCode hook that failed to register, and each route whose script is not on disk, before `setup` | The OpenCode hook, such as `execute.after`, with `script`, one line for each script it would have run (`create.before`, `context`, and `compaction` have no `script`), or `missing`, with the script not on disk at setup, whose route stays registered: each call checks again, as a `run` with `missing` until the script is restored |
 | `run` | Each time it ran a script, or found it gone | The exit code or signal, `timeout` when it killed the script at its time, a start error's code, such as `ENOENT`, or `missing`, a script not on disk when the call came, which it does not spawn, or gone when it exited 1, and it runs again on the first call after it is restored; each of the last two ends that call alone, and on a blocking route refuses a subagent's call |
 | `skip` | A call, or a session's start, stop, prompt, compaction, or end, it sent nothing for, and once at setup for a route list it could not read | `status` (after a call that did not complete), `command` (after a shell call whose `command` is no text), `session` (no session id, a session's end included), `cwd` (after a shell call whose `workdir` names no folder here, such as one on another machine, or whose session's folder is gone or could not be read while its `workdir` is neither absolute nor `~`, before a start, stop, prompt, or compaction route whose session's folder is not on disk, and at the end of a root whose last folder is not on disk), `unguarded` (a tool whose name the leaf does not read, such as an MCP tool with no `info`, with `count`, how many such calls this setup has met), `read` (a walk that did not finish ([Session ids](#session-ids)), before a start or a prompt or compaction route, and the end of a session the bridge cannot tell is a root ([Session end](#session-end))), `subagent` (a child session's idle, or one whose caller could not be read ([Session ids](#session-ids)), which runs no stop route, and a child session's end, which runs no `SessionEnd`), or `routes` (at setup: `routes.generated.json` is missing or no JSON list, so no tool hook is registered) |
-| `refuse` | A call the before-call hook refused | `unknown` (unidentified tool, before route selection), `hook` (a script's exit 2), `rewrite` (conflicting rewrites or an unsupported `subagent` replacement), `spawn` (a subagent's call whose script did not start), or `codemode` (a subagent's call in code mode) |
+| `refuse` | A call the before-call hook refused | `unknown` (unidentified tool, before route selection), `move` (direct session move), `hook` (a script's exit 2), `rewrite` (conflicting rewrites or an unsupported `subagent` replacement), `spawn` (a subagent's call whose script did not start), or `codemode` (a subagent's call in code mode) |
 | `send-back` | A session a stop route sent back, once the session admitted the message | `stop` |
 
 - No `setup` line: OpenCode did not load the plugin, or the variable is not in its plugins' environment. Check the
@@ -909,8 +925,9 @@ The same probe resumes the session three more times. Across five primary calls a
 the latest completed compaction ID in `session.context` was absent initially, then stayed the same through
 two standalone restarts after each compaction. The second compaction supplied a different ID. Both matched
 the raw history pages before the reader dropped boundary IDs. This gives a session-local marker for detecting
-a change between observations. It gives no count of intervening compactions. Automatic compaction, failed
-compaction and the meaning of an unexpectedly missing ID remain unverified.
+a change between observations. It gives no count of intervening compactions. A failed automatic summary
+produced no completed ID in the [automatic compaction probe](#hooks). An unexpectedly missing ID after
+a successful summary remains unverified.
 
 Each page starts a private server, so the caller must own a stopped host with a stable store. The reader
 allows ten seconds total, 20 pages and 8 MiB of JSON. A failed page discards the entire projection.
@@ -1053,7 +1070,8 @@ run before plugins loaded. After startup, its shell event still lacked a session
   unguarded after execution. In tests the before-call hook refuses any unidentified tool with trace status `unknown`
   before route selection, including tools with missing MCP metadata. Production still has no before-call hook.
   On OpenCode 2.6.4 `node scripts/opencode-proof.mjs --unknown` verified the refusal of `execute` with
-    `return 42` after the Bash refusal and control. Benign built-ins still need verification.
+    `return 42` after the Bash refusal and control. The [installation probe](#install) verifies that
+    `read`, `glob`, `grep` and `skill` still work with the before-call hook enabled.
 - `node scripts/opencode-mcp-proof.mjs` compared two calls to an inert local MCP server on OpenCode 2.6.4.
   Both reported `codemode: true`. The call inside Code Mode supplied `info` before execution. The top-level
   call that OpenCode repaired supplied `info` only after execution. The flag alone cannot establish identity.
@@ -1063,7 +1081,13 @@ run before plugins loaded. After startup, its shell event still lacked a session
   skipped only the outer `execute` callback: the shared tracker hook returned success for the identified
   control and the repaired call stayed blocked. The disposable project disables tracker policy and telemetry.
   This verifies dispatch only. An allowed call through the outer wrapper remains unverified.
-  MCP tools with ambiguous names and plugin renames also need live checks.
+  `node scripts/opencode-direct-proof.mjs --ambiguous` checked two direct MCP namespaces on 2.6.4:
+  `linear_` and `linear__team`. Both calls reached the model as unidentified-tool refusals. Only the
+  unambiguous `linear` control reached the inert server. An earlier plugin callback also renamed a call
+  to `renamed_save_issue` while its metadata still identified `linear`. The bridge refused that mismatch.
+  The name mapper checks the full namespace and tool even for a built-in spelling. It preserves valid
+  MCP identities that share a resource tool's spelling and rejects unrelated metadata.
+  This does not cover changes made by later callbacks.
 - `node scripts/opencode-direct-proof.mjs` sets `codemode: false` on a disposable local MCP server.
   On OpenCode 2.6.4 the model called the tool directly. The shared tracker hook refused a wrong workspace
   and allowed the configured workspace. Only the allowed call reached the server. Run with `--child` to
@@ -1090,12 +1114,20 @@ run before plugins loaded. After startup, its shell event still lacked a session
     both possible folders for the return from main, as for a `cd` outside the repository. This proves translation
     only. With `--enforce`, the test bridge refused the same outer `execute` request. The model received the
     refusal, the observer saw no inner move, and `pwd -P` in the same session returned the starting folder.
-    This verifies wrapper refusal only. The move itself still reads as unknown. Moves through the API remain unverified.
+    This verifies wrapper refusal only. Replaying the inner callback through the guarded bridge separately
+    verified refusal for unresolved and cross-session moves. Even a verified self-move is refused with status
+    `move`: translating the directory change supplies no permission verdict. This applies only when the
+    before-call hook is registered. Moves through the API remain unverified.
   - A command in a child session's shell gets no session identity from the shell hook, since the shell's
     `create.before` event carries no session id: the hook cannot name the root session or mark the command a
     subagent's, so the command reads the child as its own session ([Session ids](#session-ids)).
   - `read` of a path that does not exist opens the one file of that folder whose name differs only in Unicode
     normalization, no-break spaces, or curly single quotes, so a gate reads the path as written, not the file opened.
+    On macOS, `node scripts/opencode-file-compatibility-proof.mjs` verified that OpenCode 2.6.4 and 2.6.6
+    read the same file with both Unicode spellings where the filesystem itself recognized both. The probe
+    reports fallback as `null` in that case because a successful read cannot distinguish the two mechanisms. A single-word
+    edit preserved the decomposed filename and mixed CRLF and LF endings. The probe did not establish
+    fallback behavior on a filesystem that distinguishes the spellings or test multiline replacement.
   - `patch` reads as `Edit`. The shared agent gate also checks a `Write` denial when a patch adds a file.
     On OpenCode 2.6.4, `node scripts/opencode-agent-gates-proof.mjs --patch` verified that a disposable
     bridge refused a combined update and addition, then allowed the update alone. The installed bridge
@@ -1118,11 +1150,27 @@ run before plugins loaded. After startup, its shell event still lacked a session
     `.opencode/agents/` and used a scripted loopback provider. The `build` parent ran on `localprobe/probe`.
     The child's first tool-capable request carried the generated instructions and the project default
     `localprobe/alternate` when the dispatch omitted a model. An explicit `localprobe/second` reached the
-    provider unchanged in the control. A file read confirmed the explorer's session and parent in both runs.
-    This covers fresh calls only. Model variants, automatic catalog installation and follow-ups through the
-    shared hook remain unverified.
+    provider unchanged in the control. Model-free follow-ups retained each initial model. An explicit
+    `localprobe/second` on a follow-up replaced the configured default. Separate file reads confirmed the
+    same explorer and parent across both turns. The real hook ran twice in each scenario and the child
+    received its generated instructions on both turns. Model variants and automatic catalog installation
+    remain unverified.
+- `node scripts/opencode-agent-registration-proof.mjs` registered the generated explorer via
+  `ctx.agent.transform` in a disposable plugin on 2.6.4. The child received the generated instructions
+  and read a local file. Appending restrictions to the default permissions denied shell, delegation and
+  editing in permission checks. `node scripts/opencode-registration-matrix.mjs` checked all 31 generated
+  agents, including exact permission order. Both probes explicitly exclude the fixture's project agent
+  from registration. Without that exclusion, neither `editor.get` nor `ctx.agent.list` during setup
+  prevented generated denials from surviving on a project agent with partial permission overrides.
+  `node scripts/opencode-agent-precedence-proof.mjs` checked later discovery at prompt time on 2.6.6.
+  It found partial JSON and Markdown overrides but omitted disabled IDs. Registering missing IDs then
+  advertised a disabled agent. The installed plugin leaves registration off.
+
+  On 2.6.6 the Git installation probe compared the registration helper, metadata and every prompt byte
+  with the source package and saw no aidrian agent advertised. All four installation scenarios passed.
+  The probe takes the expected hook version from the tested CLI and accepts 2.6.4 and 2.6.6.
 - The production bridge leaves `hook-agent-pre.mjs` disabled and start lines give no model defaults.
-  A test-only route runs the shared hook through the bridge for a fresh `subagent` call. It reads
+  A test-only route runs the shared hook through the bridge for fresh and resumed `subagent` calls. It reads
   [`models.opencode.agents`](../config.md#models) only for names in the generated OpenCode catalog.
   An explicit model or a `sessionID` leaves the call alone. The adapter accepts one `provider/model` pair:
   ASCII letters or digits first, then letters, digits, underscores or hyphens; the model also allows single dots.

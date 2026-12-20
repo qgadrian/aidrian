@@ -24,7 +24,19 @@ test('requires intact primary and child roles and keeps native overrides', () =>
   const { roles } = inspectRoles(native, catalog);
   assert.deepEqual(projectRoles(roles, choices)[1].ref, root);
   assert.deepEqual(projectRoles(roles, choices, choices)[1].ref, engineer);
+  assert.deepEqual(projectRoles(roles, choices, { explorer: { effort: 'high' } })[1].ref,
+    { ...root, variant: 'high' });
   assert.throws(() => launchPlan(inspectRoles([], catalog), {}, models, root), /Coordinator/);
+});
+
+test('unreadable coordinator metadata leaves native dispatch untouched', async () => {
+  for (const get of [async () => undefined, async () => { throw new Error('offline'); },
+    async () => ({ agent: coordinator, metadata: { aidrianModels: { [worker]: null } } })]) {
+    const input = { agent: worker };
+    const event = { agent: coordinator, tool: 'subagent', input };
+    await applyChoices({ session: { get } }, event);
+    assert.equal(event.input, input);
+  }
 });
 
 test('checks every variant before launch and applies choices only on fresh direct dispatch', async () => {

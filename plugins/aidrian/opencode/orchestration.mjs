@@ -64,7 +64,8 @@ export function projectRoles(roles, defaults = {}, local = {}) {
     const name = role.id === coordinator ? 'orchestrator' : role.id.slice('aidrian-'.length);
     const choice = defaults[name];
     if (!choice || (role.ref && !local[name])) return role;
-    const model = choice.model ?? (role.ref && `${role.ref.providerID}/${role.ref.id}`);
+    const native = role.ref && `${role.ref.providerID}/${role.ref.id}`;
+    const model = local[name]?.model ?? native ?? choice.model;
     const ref = reference({ model, effort: choice.effort }, role.id);
     return { id: role.id, ref, source: local[name] ? 'personal project' : 'team' };
   });
@@ -97,10 +98,14 @@ export async function applyChoices(context, event) {
   if (event.tool !== 'subagent' || event.agent !== coordinator) return;
   const input = event.input;
   if (input?.model !== undefined || input?.sessionID !== undefined || !/^aidrian-[a-z][a-z-]+$/u.test(input?.agent)) return;
-  const session = await context.session.get({ sessionID: event.sessionID });
-  if (session.parentID || session.agent !== coordinator) return;
-  const choices = session.metadata?.aidrianModels;
-  if (!choices || !Object.hasOwn(choices, input.agent)) return;
-  const model = nativeName(reference(choices[input.agent], input.agent));
-  event.input = { ...input, model };
+  try {
+    const session = await context.session.get({ sessionID: event.sessionID });
+    if (!session || session.parentID || session.agent !== coordinator) return;
+    const choices = session.metadata?.aidrianModels;
+    if (!choices || !Object.hasOwn(choices, input.agent)) return;
+    const model = nativeName(reference(choices[input.agent], input.agent));
+    event.input = { ...input, model };
+  } catch {
+    // Missing or malformed optional session data leaves native dispatch intact.
+  }
 }

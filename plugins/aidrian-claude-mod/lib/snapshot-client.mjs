@@ -264,6 +264,15 @@ export async function findTranscript(io, { configDir, session }) {
   return newest?.realPath ?? null;
 }
 
+export async function refreshLimits(io, target, pending) {
+  const at = await io.now();
+  if (pending.current && at - pending.current.at >= 600000) pending.current = null;
+  const measured = pending.current;
+  const limits = await exchangeLimits(io, target, measured).catch(() => null);
+  if (limits !== null && pending.current === measured) pending.current = null;
+  return limits;
+}
+
 export async function exchangeLimits(io, target, measured) {
   const runner = await runnerFor(io, target);
   const found = await findCli(io, { cwd: target.cwd, runner });

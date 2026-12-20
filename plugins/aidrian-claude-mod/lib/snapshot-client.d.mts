@@ -15,6 +15,7 @@ export type Io = {
   enabledPlugins: () => Promise<unknown>
 }
 export type Target = { session: string; cwd: string; root: string }
+export function refreshLimits(io: Io, target: Target, pending: { current: { at: number; limits: import('../types').Limit[] } | null }): Promise<import('../types').SharedLimit[] | null>
 export function exchangeLimits(io: Io, target: Target, measured: unknown): Promise<import('../types').SharedLimit[] | null>
 export type Place = { configDir: string; marketplace: string }
 export type ResultKind = 'ok' | 'missing' | 'refused' | 'no-node' | 'off' | 'failed' | 'timed-out'

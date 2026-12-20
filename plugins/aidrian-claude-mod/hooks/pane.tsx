@@ -6,7 +6,7 @@ import { bandSegments, changeRows, changesHeading, COLORS, displayText, noticeOf
 import type { Part, Row, Segment } from '../lib/format.mjs'
 import { agentRowParts, cacheTtlOf, cleanModel, dateMs, effortOf, formatDuration, issueOf, passResponse, repoOf } from '../lib/pane-data.mjs'
 import { ISSUE_TOOL, issueLookup, LINEAR_SERVERS } from '../lib/servers.mjs'
-import { configDirOf, exchangeLimits, findTranscript, ownPlace, poller, runnerFor, runSnapshot } from '../lib/snapshot-client.mjs'
+import { configDirOf, refreshLimits, findTranscript, ownPlace, poller, runnerFor, runSnapshot } from '../lib/snapshot-client.mjs'
 
 // The band above the prompt and the aidrian-mod pane. Everything the snapshot, the Linear lookup, or git gives is drawn
 // through lib/format.mjs, which cleans each string and writes no escape sequence. No hook here starts a process: each
@@ -39,7 +39,7 @@ const isRefreshing = atom({ plugin: 'aidrian-mod', key: 'isRefreshing' } as cons
 const effort = atom({ plugin: 'aidrian-mod', key: 'effort' } as const, null)
 const usage = atom({ plugin: 'aidrian-mod', key: 'usage' } as const, null)
 const codexLimits = atom({ plugin: 'aidrian-mod', key: 'codexLimits' } as const, [])
-let pendingLimits: { at: number; limits: Usage['limits'] } | null = null
+const pendingLimits: { current: { at: number; limits: Usage['limits'] } | null } = { current: null }
 const cacheAt = atom({ plugin: 'aidrian-mod', key: 'cacheAt' } as const, null)
 const cacheTtl = atom({ plugin: 'aidrian-mod', key: 'cacheTtlMs' } as const, null)
 const now = atom({ plugin: 'aidrian-mod', key: 'now' } as const, 0)
@@ -135,14 +135,8 @@ export function registerPane(on: On, options: PluginOptions) {
       target: () => targetOf($),
       snapshot: async (asked: Target) => {
         if (options.shareLimits === true) {
-          const at = await io.now()
-          if (pendingLimits && at - pendingLimits.at >= 600000) pendingLimits = null
-          const measured = pendingLimits
-          const limits = await exchangeLimits(io, asked, measured).catch(() => null)
-          if (limits !== null) {
-            if (pendingLimits === measured) pendingLimits = null
-            await update($, codexLimits, () => limits)
-          }
+          const limits = await refreshLimits(io, asked, pendingLimits)
+          if (limits !== null) await update($, codexLimits, () => limits)
         }
         return readAll(io, asked, settings.prefixes)
       },
@@ -747,7 +741,7 @@ export async function recordUsage($: EngineInterface, measured: SessionMeasureIn
   const latest: Usage = { contextPercent: measured.context.percent ?? null, contextWindow: measured.context.window, limits }
 
   await update($, usage, () => latest)
-  pendingLimits = { at: await $.clock.now(), limits: limits.filter(item => item.kind === 'five_hour' || item.kind === 'seven_day') }
+  pendingLimits.current = { at: await $.clock.now(), limits: limits.filter(item => item.kind === 'five_hour' || item.kind === 'seven_day') }
 }
 
 // The cache lifetime of the last main-chain reply, read through $.fs from the tail of the session's transcript, which

@@ -274,6 +274,13 @@ Requested compaction supplied no sample at its own idle. The next primary at 10,
 boundary ID to Stop and the model received the reminder again. Both send-backs ended at the next idle.
 This tests requested compaction and the token ceiling only; automatic compaction and cost triggers are outside it.
 
+`node scripts/opencode-auto-compaction-proof.mjs` separately verified automatic compaction on 2.6.4.
+A scripted response reported 63,000 input tokens against a 64,000-token context. OpenCode requested
+summaries without an explicit compact call. The test bridge delivered the checklist to each summary
+request. One completed boundary matched private history and persisted through two standalone restarts.
+The 10,000-token reminder fired once before that boundary and once after, with no repeat at the same
+threshold. Production still leaves the checklist off.
+
 The probe registers `hook-stop.mjs` through a temporary `guards` list. It compares the first two hook inputs
 with `test/fixtures/hosts/opencode/stop-control.json` and `stop-refusal.json`, replacing the session ID,
 folder and reply. CI replays them with the shared hook and a disposable project config. The test plugin
@@ -344,7 +351,7 @@ fixture's `live` flag, its provenance line, and the pull request's review.
 | `hook-agent-post.mjs` | yes | fixture only | |
 | `hook-plan-exit.mjs` | no | - | Claude Code's `ExitPlanMode` tool |
 | `hook-tracker-post.mjs` | yes | fixture only | |
-| `hook-compact.mjs` | no | - | `node scripts/opencode-compaction-proof.mjs` verified the full checklist reached the model during requested compaction on 2.6.4. Automatic compaction and refusal remain unverified. |
+| `hook-compact.mjs` | no | - | The test bridge delivered the full checklist during requested and automatic compaction on 2.6.4. Refusal remains unverified. |
 | `hook-stop.mjs` | yes | live on OpenCode 2.6.4 (root) | Disposable Git installations delivered the announcement warning and token reminder. A scripted model loaded the handoff skill. CI replays the threshold pair. Transcript-dependent checks remain unverified. |
 | `hook-subagent-stop.mjs` | no | - | No agent of this plugin runs on OpenCode, and the checks must reach the model |
 | `hook-session-end.mjs` | yes | fixture only | |
@@ -911,8 +918,8 @@ The same probe resumes the session three more times. Across five primary calls a
 the latest completed compaction ID in `session.context` was absent initially, then stayed the same through
 two standalone restarts after each compaction. The second compaction supplied a different ID. Both matched
 the raw history pages before the reader dropped boundary IDs. This gives a session-local marker for detecting
-a change between observations. It gives no count of intervening compactions. Automatic compaction, failed
-compaction and the meaning of an unexpectedly missing ID remain unverified.
+a change between observations. It gives no count of intervening compactions. Failed compaction and the
+meaning of an unexpectedly missing ID remain unverified.
 
 Each page starts a private server, so the caller must own a stopped host with a stable store. The reader
 allows ten seconds total, 20 pages and 8 MiB of JSON. A failed page discards the entire projection.
@@ -1123,11 +1130,13 @@ run before plugins loaded. After startup, its shell event still lacked a session
     `.opencode/agents/` and used a scripted loopback provider. The `build` parent ran on `localprobe/probe`.
     The child's first tool-capable request carried the generated instructions and the project default
     `localprobe/alternate` when the dispatch omitted a model. An explicit `localprobe/second` reached the
-    provider unchanged in the control. A file read confirmed the explorer's session and parent in both runs.
-    This covers fresh calls only. Model variants, automatic catalog installation and follow-ups through the
-    shared hook remain unverified.
+    provider unchanged in the control. Model-free follow-ups retained each initial model. An explicit
+    `localprobe/second` on a follow-up replaced the configured default. Separate file reads confirmed the
+    same explorer and parent across both turns. The real hook ran twice in each scenario and the child
+    received its generated instructions on both turns. Model variants and automatic catalog installation
+    remain unverified.
 - The production bridge leaves `hook-agent-pre.mjs` disabled and start lines give no model defaults.
-  A test-only route runs the shared hook through the bridge for a fresh `subagent` call. It reads
+  A test-only route runs the shared hook through the bridge for fresh and resumed `subagent` calls. It reads
   [`models.opencode.agents`](../config.md#models) only for names in the generated OpenCode catalog.
   An explicit model or a `sessionID` leaves the call alone. The adapter accepts one `provider/model` pair:
   ASCII letters or digits first, then letters, digits, underscores or hyphens; the model also allows single dots.

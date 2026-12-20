@@ -2488,8 +2488,15 @@ These phrases count, in any case, where the AI is its name from [names](config.m
 
 - "unless the Human says otherwise", "unless told otherwise", "unless the Human objects";
 - "starting now", "proceeding now", "starting on it now";
-- "Claude will now", "I'll start", "Claude will proceed", "we're going to begin";
-- "Next, Claude writes", "Next up: Claude will", with one of a short list of verbs.
+- "We will now", "I'll start", "we will proceed", "we're going to begin", "I'll continue working";
+- "Next, we will", "Next up: we will", or the configured AI name followed by one of a short list of verbs.
+
+When a message mentions a merge using "merged" and its last paragraph starts with "Next priority:" or
+"Next step:" followed by an English word ending in "ing", the reminder asks the agent to check the original
+assignment. All announcement reminders ask for the same scope check, including “I'll continue working”
+or “we will continue with” anywhere in the closing paragraph. It can continue only unfinished, authorized work. A merge report by itself
+requests no extra turn. Explicit deferrals such as “tomorrow” and assignments marked “responsibility”
+skip this check. These phrases cannot identify every handoff or every unfinished task.
 
 It does not fire when the last paragraph ends with a question mark, waits on the Human ("once the Human approves",
 "waits for the Human"), or names another actor, or when the payload lists a background task still running, whose end

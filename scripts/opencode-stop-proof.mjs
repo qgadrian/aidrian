@@ -20,10 +20,10 @@ export function delivered(messages, expected) {
   return index >= 0 && messages.slice(index + 1).some((m) => m.role === 'user' && contains(m, ANNOUNCE_LEAD));
 }
 
-export function reply({ messages, tools }, response, observations) {
+export function reply({ messages, tools }, response, observations, report = announcement) {
   const main = tools?.length && messages.some((m) => m.role === 'user' && contains(m, 'Run the probe'));
-  const content = main && !observations.length ? announcement : 'done';
-  if (main) observations.push(delivered(messages, announcement));
+  const content = main && !observations.length ? report : 'done';
+  if (main) observations.push(delivered(messages, report));
   stream(response, { role: 'assistant', content });
 }
 

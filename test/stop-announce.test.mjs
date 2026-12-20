@@ -44,6 +44,8 @@ test('each announce phrase fires, in any case, in the last paragraph', () => {
     'HAL9K’ll now run the suite.',
     "I'll start with the tests.",
     'HAL9K will proceed with the migration.',
+    'HAL9K will continue working on the migration.',
+    'HAL9K will continue with the remaining tests.',
     "We're going to begin with the parser.",
     'Next, HAL9K will push the branch.',
     'Next up: HAL9K drafts the issue.',
@@ -58,6 +60,8 @@ test('a question, a wait on the Human, another actor, or an earlier paragraph do
     'Starting now unless Adrian says otherwise, or should HAL9K wait for the review?',
     'Next, HAL9K opens the pull request once Adrian approves the plan.',
     'HAL9K will start once Adrian confirms.',
+    'HAL9K will continue with the migration after Adrian approves.',
+    'HAL9K will continue to use this format.',
     'HAL9K will start when the user says go.',
     "Next, HAL9K pushes after Adrian's review.",
     'HAL9K will now wait for Adrian to pick an option.',
@@ -140,6 +144,44 @@ function setup(t, config = {}) {
 }
 
 const QUIET = { status: 0, stderr: '' };
+
+test('a merge followed by an unfinished priority gets one scope check without a transcript', t => {
+  const { stop } = setup(t);
+  const message = '✅ Adrian, HAL9K confirmed **#932 merged into `main`**. Only version updates differ.\n\n' +
+    'Next priority: closing the remaining production tool-guard gaps.';
+  const input = { last_assistant_message: message, transcript_path: undefined };
+  const first = stop(input);
+  assert.equal(first.status, 2);
+  assert.match(first.stderr, /already authorized/u);
+  assert.deepEqual(stop({ ...input, stop_hook_active: true }), QUIET);
+  assert.ok(!fires(message, { running: true }));
+  assert.ok(!fires(`${message} Waiting for Adrian.`));
+  assert.ok(!fires('Next priority: closing the remaining production tool-guard gaps.'));
+  assert.ok(!fires('Merged.\n\nNext priority: Adrian reviews the release.'));
+  assert.ok(!fires("Merged.\n\nNext step: reviewing the release is Adrian's responsibility."));
+  assert.ok(!fires("Merged.\n\nI'll continue working tomorrow."));
+  assert.ok(!fires("Next, I'll continue working tomorrow."));
+  assert.ok(!fires("I'll continue working tomorrow morning."));
+  assert.ok(!fires('Merged.\n\nNext step: reviewing the release is assigned to Adrian.'));
+  assert.ok(!fires('Merged.\n\nNext priority: reviewing the release (deferred).'));
+  assert.ok(!fires("**The assignment is complete.**\n\nI'll continue working on a new feature."));
+  assert.ok(!fires("The assignment is complete!\n\nI'll continue working on a new feature."));
+  for (const message of ["Merged. I'll continue working on the migration.", "**I'll continue working** on the tests.",
+    'I will start the tests now and continue the migration tomorrow.',
+    'I will continue working on the tests for tomorrow’s release.',
+    'I will continue working until the assignment is complete.',
+    'I will continue working now. The release is tomorrow.',
+    'I will continue working on tests and I will continue with docs tomorrow.',
+    'Frontend:\nThe assignment is complete.\n\nI will continue working on the backend.',
+    'The assignment is complete for Linux.\n\nI will continue working on macOS.',
+    "We're going to continue with the migration.", "The migration task is complete.\n\nI'll continue working on the tests."]) {
+    assert.match(announceReason({ message }), /already authorized/u);
+  }
+  assert.ok(!fires("The assignment is complete.\n\nI'll continue working on the next release."));
+  assert.match(announceReason({ message: "Merged.\n\nI'll continue working on the migration." }), /already authorized/u);
+  assert.ok(!fires('Merged.\n\nNext priority: closing the remaining gaps?'));
+  assert.ok(!fires('Merged.\n\nAll requested work is complete.'));
+});
 
 test('the Stop hook sends the stalled turn back once, whether session handoff is on or off', (t) => {
   for (const session of [undefined, { handoff: { mode: 'off' } }]) {

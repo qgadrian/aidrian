@@ -1,7 +1,29 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { draft } from '../scripts/opencode-issue-draft-proof.mjs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { draft, fixtureVerifier } from '../scripts/opencode-issue-draft-proof.mjs';
+
+test('issue draft rejects an in-place change to the untracked writer config', t => {
+  const root = mkdtempSync(path.join(tmpdir(), 'issue-draft-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const file = name => path.join(root, name);
+  mkdirSync(file('config/opencode'), { recursive: true });
+  mkdirSync(file('bin'));
+  symlinkSync(process.execPath, file('bin/node'));
+  const config = file('config/opencode/opencode.json');
+  writeFileSync(config, '{"agents":{}}');
+  const verify = fixtureVerifier(file);
+  verify();
+  writeFileSync(config, '{"agents":{}}\n');
+  assert.throws(verify, /Exported writer config changed/u);
+  writeFileSync(config, '{"agents":{}}');
+  rmSync(file('bin/node'));
+  symlinkSync('other', file('bin/node'));
+  assert.throws(verify, assert.AssertionError);
+});
 
 test('issue draft requires tracked implementation evidence before sizing and separates owners', () => {
   const source = 'src/retry.mjs';

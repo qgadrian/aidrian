@@ -1,6 +1,6 @@
 // Opt-in macOS transport proof. Only the scripted provider chooses calls and draft content.
 import assert from 'node:assert/strict';
-import { globSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { globSync, mkdirSync, readFileSync, readlinkSync, writeFileSync } from 'node:fs';
 import { installWithAgents } from './opencode-design-import-proof.mjs';
 import { runSkillProof } from './opencode-health-proof.mjs';
 import { checkInstalledRole } from './opencode-knowledge-update-proof.mjs';
@@ -72,11 +72,21 @@ ${JSON.stringify(plan)}
 \`\`\``;
 }
 
+export function fixtureVerifier(file) {
+  const config = file('config/opencode/opencode.json');
+  const original = readFileSync(config);
+  return () => {
+    assert.ok(readFileSync(config).equals(original), 'Exported writer config changed');
+    assert.equal(readlinkSync(file('bin/node')), process.execPath);
+  };
+}
+
 function prepare(project) {
   const { file, run } = project;
   // HOME is the checkout. Keep npm's install cache outside the fixture status check.
   project.env.npm_config_cache = file('../npm-cache');
   const agents = installWithAgents(project, [agent]);
+  const verifyFixture = fixtureVerifier(file);
   mkdirSync(file('src'));
   writeFileSync(file(source), code);
   run('git', 'add', source, '.aidrian/config.json', 'opencode.json');
@@ -133,6 +143,7 @@ function prepare(project) {
     leafSteps: () => checked.size,
     verifyOutput: stdout => assert.ok(stdout.includes(payload)),
     verify() {
+      verifyFixture();
       assert.deepEqual(snapshot(), before);
       assert.equal(run('git', 'remote'), '');
       run('git', 'diff', '--exit-code', 'HEAD');

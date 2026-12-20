@@ -3,9 +3,9 @@ export function opencodeMcpServers(config) {
   return { ...legacy, ...servers };
 }
 
-export function opencodeMcpServer({ command, env, url, headers }) {
+export function opencodeMcpServer({ command, env, url, headers, auth }) {
   if (command) return { type: 'local', command, ...(env && { environment: env }) };
-  return { type: 'remote', url, ...(headers && { headers, oauth: false }) };
+  return { type: 'remote', url, ...(headers && { headers }), ...(auth === 'headers' && { oauth: false }) };
 }
 
 export function comparableOpencodeMcp(server) {

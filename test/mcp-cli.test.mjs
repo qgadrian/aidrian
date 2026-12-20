@@ -132,3 +132,37 @@ test('reads the manifest from a relocated project folder', async (t) => {
   assert.equal((await run('sync', '--claude')).status, 0);
   assert.deepEqual(Object.keys(JSON.parse(get('.mcp.json')).mcpServers), ['onlyRelocated']);
 });
+
+test('preserves static headers and only disables OAuth for explicit header authentication', async (t) => {
+  const { put, get, run } = fixture(t);
+  const protocol = { url: 'https://example.test/mcp', headers: { 'X-Version': 'stable' } };
+  put('.aidrian/mcp.json', { servers: {
+    protocol,
+    token: { ...protocol, auth: 'headers', headers: { ...protocol.headers, Authorization: 'Bearer {env:API_TOKEN}' } },
+  } });
+  assert.equal((await run('sync', '--claude', '--opencode')).status, 0);
+  const claude = JSON.parse(get('.mcp.json')).mcpServers;
+  const opencode = JSON.parse(get(overlay).split('\n').slice(1).join('\n')).mcp.servers;
+  assert.equal(claude.token.headers.Authorization, 'Bearer ${API_TOKEN}');
+  assert.equal(opencode.token.headers.Authorization, 'Bearer {env:API_TOKEN}');
+  assert.equal(opencode.token.headers['X-Version'], 'stable');
+  assert.equal(opencode.token.oauth, false);
+  assert.equal(Object.hasOwn(opencode.protocol, 'oauth'), false);
+});
+
+test('preview distinguishes valid host-specific environment syntax from literal lookalikes', async (t) => {
+  const { put, run } = fixture(t);
+  const claudeEntry = (arg) => ({ command: 'node', args: [arg] });
+  const opencodeEntry = { type: 'local', command: ['node', 'prefix-{env:VAR}'] };
+  put('.mcp.json', { mcpServers: {
+    portable: claudeEntry('prefix-${VAR}'),
+    ambiguous: claudeEntry('prefix-{env:VAR}'),
+    fallback: claudeEntry('prefix-${VAR:-default}'),
+  } });
+  put('opencode.json', { mcp: { portable: opencodeEntry, ambiguous: opencodeEntry, fallback: opencodeEntry } });
+  const result = await run('preview');
+  assert.equal(result.status, 0);
+  assert.match(result.stdout, /portable: equivalent/);
+  assert.match(result.stdout, /ambiguous: review unsupported/);
+  assert.match(result.stdout, /fallback: review unsupported/);
+});

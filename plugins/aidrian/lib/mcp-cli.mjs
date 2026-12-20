@@ -82,10 +82,10 @@ function manifest(root) {
     if (!/^[a-zA-Z0-9_-]+$/.test(name)) throw new Error(`${source}: invalid server name`);
     if (!object(server)) throw new Error(`${source}: expected a definition for ${name}`);
     const local = Object.hasOwn(server, 'command');
-    const fields = local ? ['command', 'env'] : ['url', 'headers'];
+    const fields = local ? ['command', 'env'] : ['url', 'headers', 'auth'];
     const valid = local
       ? Array.isArray(server.command) && server.command.every(string) && Boolean(server.command[0])
-      : httpUrl(server.url);
+      : httpUrl(server.url) && (server.auth === undefined || (server.auth === 'headers' && strings(server.headers)));
     if (!valid || Object.keys(server).some((key) => !fields.includes(key))
       || (Object.hasOwn(server, fields[1]) && !strings(server[fields[1]]))) {
       throw new Error(`${source}: ${name} requires command and optional env, or an HTTP URL and optional headers`);
@@ -93,9 +93,6 @@ function manifest(root) {
     const values = local ? [...server.command, ...Object.values(server.env ?? {})] : [server.url, ...Object.values(server.headers ?? {})];
     if (values.some((value) => /\$\{|\{file:|\{env:(?![A-Za-z_][A-Za-z0-9_]*\})/.test(value))) {
       throw new Error(`${source}: ${name} must use {env:NAME} for environment references`);
-    }
-    if (Object.values(server.headers ?? {}).some((value) => !value.includes('{env:'))) {
-      throw new Error(`${source}: ${name} headers must use environment references`);
     }
   }
   return manifestConfig.servers;
@@ -165,12 +162,15 @@ function fromClaude(server) {
   if (!object(server)) return undefined;
   const { type, command, args, env, url, headers, ...other } = comparableClaudeMcp(server);
   if (Object.keys(other).length) return undefined;
+  const portable = (value) => !/\{(?:env|file):|\$\{(?![A-Za-z_][A-Za-z0-9_]*\})/.test(value);
   const expand = (value) => value.replaceAll(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, '{env:$1}');
   const variables = (entries) => Object.fromEntries(Object.entries(entries).map(([key, value]) => [key, expand(value)]));
   if (type === 'stdio' && string(command) && Array.isArray(args) && args.every(string) && (!env || strings(env)) && !url && !headers) {
+    if (![command, ...args, ...Object.values(env ?? {})].every(portable)) return undefined;
     return opencodeMcpServer({ command: [command, ...args].map(expand), ...(env && { env: variables(env) }) });
   }
   if (type === 'http' && string(url) && (!headers || strings(headers)) && !command && !args && !env) {
+    if (![url, ...Object.values(headers ?? {})].every(portable)) return undefined;
     return opencodeMcpServer({ url: expand(url), ...(headers && { headers: variables(headers) }) });
   }
   return undefined;

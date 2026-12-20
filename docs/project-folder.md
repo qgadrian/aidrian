@@ -163,7 +163,8 @@ only to that checkout.
 ```
 
 Local servers use stdio and take a `command` array and optional `env` map. Remote servers use HTTP and
-take a `url` and optional `headers` map. A server with headers uses header authentication in OpenCode.
+take a `url` and optional `headers` map. Set `"auth": "headers"` for a server that uses only header
+credentials; this disables OAuth in OpenCode. Static protocol headers can coexist with OAuth.
 Use `{env:NAME}` for secrets, including secrets embedded in arguments or URLs. Both clients expand references
 in their own environment; the sync command never resolves them. OAuth sign-ins and project approvals stay
 with each client.

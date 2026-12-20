@@ -25,7 +25,7 @@ export function verify(trace, requests, checklist, expectedRuns = 1) {
   for (const { kind, messages } of requests) {
     const matches = messages.flatMap(({ role, content }) => {
       const parts = Array.isArray(content) ? content.map(part => part.text) : [content];
-      return parts.filter(text => text?.includes(checklist)).map(() => role);
+      return parts.flatMap(text => typeof text === 'string' ? Array(text.split(checklist).length - 1).fill(role) : []);
     });
     if (kind === 'compaction') assert.deepEqual(matches, ['system'], 'missing checklist in system');
     else assert.equal(matches.length, 0, 'checklist outside compaction');

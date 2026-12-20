@@ -40,6 +40,8 @@ const summary = { kind: 'compaction', messages: [{ role: 'system', content: chec
 test('native summary context needs one full checklist and zero script runs', () => {
   verify([], [primary, summary], checklist, 0);
   assert.throws(() => verify(trace, [primary, summary], checklist, 0));
+  const doubled = { role: 'system', content: `${checklist}\n${checklist}` };
+  assert.throws(() => verify([], [primary, { ...summary, messages: [doubled] }], checklist, 0));
   assert.throws(() => verify([], [primary, { ...summary, messages: summary.messages.concat(summary.messages) }], checklist, 0));
 });
 

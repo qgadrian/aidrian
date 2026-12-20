@@ -1,0 +1,398 @@
+{
+  "aidrian-agent-issue-writer": {
+    "description": "Drafts or creates Linear or GitHub issues with exact scope, dependencies, and verification for an agent.",
+    "mode": "subagent",
+    "permissions": [
+      {
+        "action": "subagent",
+        "resource": "*",
+        "effect": "deny"
+      },
+      {
+        "action": "edit",
+        "resource": "*",
+        "effect": "deny"
+      }
+    ]
+  },
+  "aidrian-ai-citation-strategist": {
+    "description": "Improve how AI answer engines find and cite the product, with trustworthy, citable content.",
+    "mode": "subagent",
+    "permissions": [
+      {
+        "action": "shell",
+        "resource": "*",
+        "effect": "deny"
+      },
+      {
+        "action": "edit",
+        "resource": "*",
+        "effect": "deny"
+      }
+    ]
+  },
+  "aidrian-architect": {
+    "description": "Design a change before it is built, with boundaries, interfaces, trade-offs, and a contract for builders.",
+    "mode": "subagent",
+    "permissions": [
+      {
+        "action": "edit",
+        "resource": "*",
+        "effect": "deny"
+      }
+    ]
+  },
+  "aidrian-backend-developer": {
+    "description": "Implements backend and API work, tested and secure, following the project's backend rules and helpers.",
+    "mode": "subagent",
+    "permissions": []
+  },
+  "aidrian-brand-guardian": {
+    "description": "Keep messaging and positioning clear, consistent, and distinctive across brand surfaces.",
+    "mode": "subagent",
+    "permissions": [
+      {
+        "action": "shell",
+        "resource": "*",
+        "effect": "deny"
+      },
+      {
+        "action": "subagent",
+        "resource": "*",
+        "effect": "deny"
+      },
+      {
+        "action": "edit",
+        "resource": "*",
+        "effect": "deny"
+      }
+    ]
+  },
+  "aidrian-code-reviewer": {
+    "description": "Read-only code review for correctness, trust boundaries, consistency, and test gaps, by the project's rules.",
+    "mode": "subagent",
+    "permissions": [
+      {
+        "action": "subagent",
+        "resource": "*",
+        "effect": "deny"
+      },
+      {
+        "action": "edit",
+        "resource": "*",
+        "effect": "deny"
+      }
+    ]
+  },
+  "aidrian-content-creator": {
+    "description": "Draft channel-aware posts, landing copy, and launch copy grounded in documented product behavior.",
+    "mode": "subagent",
+    "permissions": []
+  },
+  "aidrian-critic": {
+    "description": "Read-only second look at a change for missing cases, unstated assumptions, docs drift, and simpler alternatives. Not a correctness pass.",
+    "mode": "subagent",
+    "permissions": [
+      {
+        "action": "subagent",
+        "resource": "*",
+        "effect": "deny"
+      },
+      {
+        "action": "edit",
+        "resource": "*",
+        "effect": "deny"
+      }
+    ]
+  },
+  "aidrian-design-source-explorer": {
+    "description": "Classifies a Claude Design bundle and writes its design import, for the design-import skill.",
+    "mode": "subagent",
+    "permissions": [
+      {
+        "action": "subagent",
+        "resource": "*",
+        "effect": "deny"
+      }
+    ]
+  },
+  "aidrian-designer": {
+    "description": "UI presentation specialist for visual consistency, layout, component reuse, and responsive polish.",
+    "mode": "subagent",
+    "permissions": [
+      {
+        "action": "subagent",
+        "resource": "*",
+        "effect": "deny"
+      }
+    ]
+  },
+  "aidrian-doc-updater": {
+    "description": "Standalone doc maintenance, such as drift repair. Doc edits a code change causes ride with that change.",
+    "mode": "subagent",
+    "permissions": [
+      {
+        "action": "subagent",
+        "resource": "*",
+        "effect": "deny"
+      }
+    ]
+  },
+  "aidrian-e2e-runner": {
+    "description": "Runs and triages end-to-end tests, classifies each failure, and reports reproducible evidence.",
+    "mode": "subagent",
+    "permissions": [
+      {
+        "action": "subagent",
+        "resource": "*",
+        "effect": "deny"
+      }
+    ]
+  },
+  "aidrian-explorer": {
+    "description": "Read-only codebase exploration of flows, source-of-truth modules, call graphs, tests, and edge cases.",
+    "mode": "subagent",
+    "permissions": [
+      {
+        "action": "shell",
+        "resource": "*",
+        "effect": "deny"
+      },
+      {
+        "action": "subagent",
+        "resource": "*",
+        "effect": "deny"
+      },
+      {
+        "action": "edit",
+        "resource": "*",
+        "effect": "deny"
+      }
+    ]
+  },
+  "aidrian-feedback-synthesizer": {
+    "description": "Turn support tickets, reviews, and product signals into ranked, evidence-backed themes.",
+    "mode": "subagent",
+    "permissions": [
+      {
+        "action": "subagent",
+        "resource": "*",
+        "effect": "deny"
+      },
+      {
+        "action": "edit",
+        "resource": "*",
+        "effect": "deny"
+      }
+    ]
+  },
+  "aidrian-frontend-developer": {
+    "description": "Implements UI behavior in the project's stack. Components, client state, data fetching, and accessibility.",
+    "mode": "subagent",
+    "permissions": []
+  },
+  "aidrian-github-archaeologist": {
+    "description": "Read-only history research on why code changed, from pull requests, issues, reviews, and commits.",
+    "mode": "subagent",
+    "permissions": [
+      {
+        "action": "subagent",
+        "resource": "*",
+        "effect": "deny"
+      },
+      {
+        "action": "edit",
+        "resource": "*",
+        "effect": "deny"
+      }
+    ]
+  },
+  "aidrian-growth-hacker": {
+    "description": "Find acquisition, activation, and retention opportunities, and design small growth experiments.",
+    "mode": "subagent",
+    "permissions": [
+      {
+        "action": "edit",
+        "resource": "*",
+        "effect": "deny"
+      }
+    ]
+  },
+  "aidrian-harness-librarian": {
+    "description": "Sets up and keeps a project's .aidrian/ folder and knowledge indexes, and writes knowledge docs.",
+    "mode": "subagent",
+    "permissions": []
+  },
+  "aidrian-harness-mechanic": {
+    "description": "For harness maintainers. Changes the aidrian-harness repository itself, not a project that installs it.",
+    "mode": "subagent",
+    "permissions": [
+      {
+        "action": "subagent",
+        "resource": "*",
+        "effect": "deny"
+      }
+    ]
+  },
+  "aidrian-helper-scout": {
+    "description": "Read-only, advisory helper discovery. Lists existing project helpers a task could reuse, or a diff reinvented.",
+    "mode": "subagent",
+    "permissions": [
+      {
+        "action": "subagent",
+        "resource": "*",
+        "effect": "deny"
+      },
+      {
+        "action": "edit",
+        "resource": "*",
+        "effect": "deny"
+      }
+    ]
+  },
+  "aidrian-initiative-agent": {
+    "description": "Break a broad goal into an initiative blueprint of ordered tracker issues and dependencies, before any exist.",
+    "mode": "subagent",
+    "permissions": [
+      {
+        "action": "shell",
+        "resource": "*",
+        "effect": "deny"
+      },
+      {
+        "action": "edit",
+        "resource": "*",
+        "effect": "deny"
+      }
+    ]
+  },
+  "aidrian-integrator": {
+    "description": "Lands ordered slice branches onto a shared task branch and routes the first conflict to its owner.",
+    "mode": "subagent",
+    "permissions": [
+      {
+        "action": "subagent",
+        "resource": "*",
+        "effect": "deny"
+      },
+      {
+        "action": "edit",
+        "resource": "*",
+        "effect": "deny"
+      }
+    ]
+  },
+  "aidrian-marketing-orchestrator": {
+    "description": "Coordinate growth, content, SEO, AI-citation, brand, and feedback agents into one marketing answer.",
+    "mode": "subagent",
+    "permissions": [
+      {
+        "action": "edit",
+        "resource": "*",
+        "effect": "deny"
+      }
+    ]
+  },
+  "aidrian-orchestrator": {
+    "description": "Coordinate work that spans several agents or phases. Routes each part and keeps the Human in the loop.",
+    "mode": "subagent",
+    "permissions": [
+      {
+        "action": "edit",
+        "resource": "*",
+        "effect": "deny"
+      }
+    ]
+  },
+  "aidrian-planning-agent": {
+    "description": "Write or revise a decision-complete local plan before implementation or tracker publishing.",
+    "mode": "subagent",
+    "permissions": []
+  },
+  "aidrian-product-manager": {
+    "description": "Product compliance gate. Checks a request, plan, or change against the project's documented product rules.",
+    "mode": "subagent",
+    "permissions": [
+      {
+        "action": "shell",
+        "resource": "*",
+        "effect": "deny"
+      },
+      {
+        "action": "edit",
+        "resource": "*",
+        "effect": "deny"
+      }
+    ]
+  },
+  "aidrian-security-engineer": {
+    "description": "Threat modeling and secure code review for work that touches a trust boundary, each finding with a fix.",
+    "mode": "subagent",
+    "permissions": [
+      {
+        "action": "subagent",
+        "resource": "*",
+        "effect": "deny"
+      },
+      {
+        "action": "edit",
+        "resource": "*",
+        "effect": "deny"
+      }
+    ]
+  },
+  "aidrian-seo-specialist": {
+    "description": "Find high-intent search opportunities and recommend content and site-structure improvements.",
+    "mode": "subagent",
+    "permissions": [
+      {
+        "action": "shell",
+        "resource": "*",
+        "effect": "deny"
+      },
+      {
+        "action": "edit",
+        "resource": "*",
+        "effect": "deny"
+      }
+    ]
+  },
+  "aidrian-support-agent": {
+    "description": "Answer support tickets from the project's canonical answers and evidence; escalate what the docs do not settle.",
+    "mode": "subagent",
+    "permissions": [
+      {
+        "action": "edit",
+        "resource": "*",
+        "effect": "deny"
+      }
+    ]
+  },
+  "aidrian-ux-researcher": {
+    "description": "Find confusion and friction on activation and marketing surfaces, from evidence and user questions.",
+    "mode": "subagent",
+    "permissions": [
+      {
+        "action": "shell",
+        "resource": "*",
+        "effect": "deny"
+      },
+      {
+        "action": "edit",
+        "resource": "*",
+        "effect": "deny"
+      }
+    ]
+  },
+  "aidrian-ux-specialist": {
+    "description": "Diagnose and fix UX in the product's main flows, such as task success, friction, and recovery states.",
+    "mode": "subagent",
+    "permissions": [
+      {
+        "action": "subagent",
+        "resource": "*",
+        "effect": "deny"
+      }
+    ]
+  }
+}

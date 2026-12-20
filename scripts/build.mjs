@@ -1,7 +1,7 @@
 // Generates each host's agents from one provider-neutral source per agent, and OpenCode's hook routes from hooks.json.
 //
 //   node scripts/build.mjs           write plugins/aidrian/agents/*.md (Claude Code), plugins/aidrian/codex/agents/*.toml,
-//                                    plugins/aidrian/opencode/agents/*.md and plugins/aidrian/opencode/routes.generated.json
+//                                    plugins/aidrian/opencode/agents/*.md and opencode/{agents,routes}.generated.json
 //   node scripts/build.mjs --check   exit 1 if a generated file is missing, stale (a hand edit included), or extra
 //
 // plugins/aidrian/agents-src/<group>/<name>.md holds an agent once: the neutral fields in NEUTRAL, and the body every host
@@ -38,8 +38,9 @@ const ADDONS = path.join(PLUGIN, 'agent-addons');
 const SKILLS = path.join(PLUGIN, 'skills');
 export const CLAUDE_AGENTS = path.join(PLUGIN, 'agents');
 export const CODEX_AGENTS = path.join(PLUGIN, 'codex/agents');
-// Outside .opencode/ discovery. No installer or bridge registers these while guards and handoff await verification.
+// Outside .opencode/ discovery.
 export const OPENCODE_AGENTS = path.join(PLUGIN, 'opencode/agents');
+export const OPENCODE_REGISTRATION = path.join(PLUGIN, 'opencode/agents.generated.json');
 export const PREFIX = 'aidrian-';
 export const HOOKS_FILE = path.join(PLUGIN, 'hooks/hooks.json');
 export const OPENCODE_ROUTES = path.join(PLUGIN, 'opencode/routes.generated.json');
@@ -284,6 +285,9 @@ function namesAgent(body, name) {
 
 // V2 derives the agent ID from the filename and inherits the parent's model when model is absent.
 function renderOpenCodeAgent({ file, meta, body, addons }, settings, pluginAgents) {
+  if (settings.permissions !== undefined && !Array.isArray(settings.permissions)) {
+    throw new Error(`agents-src/${file}: OpenCode permissions must be an array`);
+  }
   const fields = { description: meta.description, mode: 'subagent', ...settings };
   // V2 checks the last matching permission. Source restrictions follow provider rules.
   const denied = [];
@@ -305,6 +309,16 @@ function renderOpenCodeAgent({ file, meta, body, addons }, settings, pluginAgent
   if (named.length) lines.push(`Use these OpenCode agent IDs: ${named.map((name) => `\`${PREFIX}${name}\``).join(', ')}.`);
   if (meta.skills?.length) lines.push(`Before starting, load these skills: ${meta.skills.map((skill) => `\`${skill}\``).join(', ')}.`);
   return ['---', ...lines, '', text, ''].join('\n');
+}
+
+// Keep YAML parsing in the build. The prompt stays in the Markdown file.
+export function renderRegistration(files = renderAgents('opencode')) {
+  const agents = {};
+  for (const [file, text] of files) {
+    const fields = parseYaml(text.slice(4, text.indexOf('\n---\n')));
+    agents[path.basename(file, '.md')] = { ...fields, permissions: fields.permissions ?? [] };
+  }
+  return `${JSON.stringify(agents, null, 2)}\n`;
 }
 
 // Each provider: where its agents go, the fields its entries may set, the fields the build owns, what `access` sets,
@@ -455,6 +469,10 @@ function routeCommand(where, event, hook) {
 
 // What differs between routes.generated.json and the text it should hold.
 export function compareRoutes(expected = renderRoutes(), file = OPENCODE_ROUTES) {
+  return compareFile(expected, file);
+}
+
+function compareFile(expected, file) {
   if (!existsSync(file)) return [`missing ${rel(file)}`];
   return readFileSync(file, 'utf8') === expected ? [] : [`stale ${rel(file)}`];
 }
@@ -489,11 +507,16 @@ function main(args) {
   const providers = readProviders({ agents });
   const outputs = PROVIDER_NAMES.map((provider) => ({ provider, ...GENERATORS[provider], files: renderAgents(provider, agents, providers[provider]) }));
   const routes = renderRoutes();
+  const registration = renderRegistration(outputs.find(({ provider }) => provider === 'opencode').files);
   checkGuards(JSON.parse(routes));
   const counted = outputs.map(({ label, files }) => `${files.size} ${label} agents`).join(' and ');
   const routeCount = `${JSON.parse(routes).length} OpenCode hook routes`;
   if (args.includes('--check')) {
-    const problems = [...outputs.flatMap(({ provider, files }) => compareGenerated(provider, files)), ...compareRoutes(routes)];
+    const problems = [
+      ...outputs.flatMap(({ provider, files }) => compareGenerated(provider, files)),
+      ...compareRoutes(routes),
+      ...compareFile(registration, OPENCODE_REGISTRATION),
+    ];
     if (problems.length) {
       console.error(`Generated files are out of date; edit agents-src/, providers/, or hooks/hooks.json, then run npm run build:\n  ${problems.join('\n  ')}`);
       process.exit(1);
@@ -507,6 +530,7 @@ function main(args) {
     for (const [file, text] of files) writeFileSync(path.join(dir, file), text);
   }
   writeFileSync(OPENCODE_ROUTES, routes);
+  writeFileSync(OPENCODE_REGISTRATION, registration);
   console.log(`wrote ${counted}, and ${routeCount}`);
 }
 

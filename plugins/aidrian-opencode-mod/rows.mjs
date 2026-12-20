@@ -1,38 +1,61 @@
-// Plain text only. Consumers supply the existing session snapshot, never host events.
+// Keep theme lookup in the view so an open cockpit follows theme changes.
+function span(text, tone = 'base', bold = false) {
+  return { text, tone, bold };
+}
+
+function changeTone(pr) {
+  if (pr.stale || pr.unsupported || !pr.checks) return 'muted';
+  const { passed, failed, pending, skipped } = pr.checks;
+  if (failed) return 'error';
+  if (pending) return 'warning';
+  if (passed && !skipped) return 'success';
+  return 'base';
+}
+
 function changeRows(pr, detail) {
   const { passed, failed, pending, skipped } = pr.checks ?? {};
-  const counts = [`✓${passed}`, `✗${failed}`, `…${pending}`, `skip ${skipped}`];
-  const checks = pr.checks ? counts.join(' ') : 'checks unknown';
-  const state = [pr.stale && 'stale', pr.unsupported && 'unsupported', pr.isDraft && 'draft', pr.state].filter(Boolean).join(' ');
-  const rows = [`#${pr.number} ${state} · ${pr.repo}`, `  ${checks}`];
-  if (detail) {
-    rows.push(pr.host, pr.title, pr.reviewDecision);
-    if (pr.unresolvedThreads) rows.push(`${pr.unresolvedThreads} unresolved threads`);
+  const tone = changeTone(pr);
+  const counts = [
+    span(`  ✓${passed}`, passed ? 'success' : 'muted'),
+    span(` ✗${failed}`, failed ? 'error' : 'muted', failed > 0),
+    span(` …${pending}`, pending ? 'warning' : 'muted'),
+    span(` skip ${skipped}`, 'muted'),
+  ];
+  const checks = pr.checks ? counts : [span('  checks unknown', 'muted')];
+  if (pr.stale || pr.unsupported) {
+    for (const count of checks) count.tone = 'muted';
   }
-  return rows.filter(Boolean);
+  const state = [pr.stale && 'stale', pr.unsupported && 'unsupported', pr.isDraft && 'draft', pr.state].filter(Boolean).join(' ');
+  const rows = [[span(`#${pr.number}`, tone, tone === 'error'), span(` ${state}`), span(` · ${pr.repo}`, 'muted')], checks];
+  if (detail) {
+    for (const text of [pr.host, pr.title, pr.reviewDecision].filter(Boolean)) rows.push([span(text)]);
+    if (pr.unresolvedThreads) rows.push([span(`${pr.unresolvedThreads} unresolved threads`, 'warning')]);
+  }
+  return rows;
 }
 
 export function rows(snapshot, detail = false) {
   const { links, tickets, prs, lessons, decisions, audits, worktrees, errors } = snapshot;
   const result = [];
-  if (errors?.length) result.push(`Unavailable or partial: ${errors.join(', ')}`);
-  if (links) result.push(`Worktree: ${links.branch}`);
-  if (tickets?.length) result.push(`Tickets: ${tickets.map(t => t.key).join(', ')}`);
+  if (errors?.length) result.push([span(`Unavailable or partial: ${errors.join(', ')}`, 'warning')]);
+  if (links) result.push([span('Worktree: '), span(links.branch, 'warning', true)]);
+  if (tickets?.length) result.push([span('Tickets: '), span(tickets.map(t => t.key).join(', '), 'ticket')]);
   const changes = prs?.filter(pr => detail || !['merged', 'closed'].includes(pr.state)) ?? [];
   // Keep failed checks visible even when the session has touched many changes.
   if (!detail) changes.sort((a, b) => Number(b.checks?.failed > 0) - Number(a.checks?.failed > 0));
   const visible = detail ? changes : changes.slice(0, 3);
   for (const pr of visible) result.push(...changeRows(pr, detail));
-  if (visible.length < changes.length) result.push(`+${changes.length - visible.length} more · /cockpit`);
+  if (visible.length < changes.length) result.push([span(`+${changes.length - visible.length} more · /cockpit`, 'muted')]);
   if (lessons?.open) {
     const { P1, P2, P3 } = lessons.byTier;
-    result.push(`Lessons ${lessons.open} · P1 ${P1} P2 ${P2} P3 ${P3}`);
+    const priority = P1 ? 'warning' : 'muted';
+    result.push([span(`Lessons ${lessons.open}`), span(' · ', 'muted'), span(`P1 ${P1}`, priority), span(` P2 ${P2} P3 ${P3}`, 'muted')]);
   }
   if (worktrees?.mergedNotCleaned || worktrees?.stale) {
     const age = worktrees.stale ? ' (stale)' : '';
-    result.push(`Merged worktrees: ${worktrees.mergedNotCleaned ?? '?'}${age}`);
+    result.push([span(`Merged worktrees: ${worktrees.mergedNotCleaned ?? '?'}`), span(age, 'muted')]);
   }
-  if (decisions?.provisional) result.push(`Provisional decisions: ${decisions.provisional}`);
-  if (audits?.untriaged) result.push(`Untriaged findings: ${audits.untriaged}`);
+  if (decisions?.provisional) result.push([span(`Provisional decisions: ${decisions.provisional}`)]);
+  if (audits?.untriaged) result.push([span(`Untriaged findings: ${audits.untriaged}`)]);
   return result;
 }

@@ -1,4 +1,4 @@
-// Opt-in macOS proof. Two separate standalone invocations share only a disposable project and home.
+// Opt-in macOS proof. Standalone invocations share only a disposable project and home.
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
@@ -55,12 +55,19 @@ None.
 `;
 }
 
-// No command or path comes from tool output. The second session receives the slug alone.
-export function nextCall(reader, results, brief) {
+// No command or path comes from tool output. Readers receive only the slug or a digest.
+export function nextCall(reader, results, brief, digest) {
   const shell = command => ['shell', { command }];
   if (reader) {
     if (!results.length) return ['skill', { id: 'session-continue' }];
     assert.match(results[0], /# session-continue[\s\S]*newest brief whose name contains it/u);
+    if (digest !== undefined) {
+      assert.match(digest, /^[a-f0-9]{64}$/u);
+      assert.ok(results[0].includes('session-continue --checked'));
+      if (results.length === 1) return shell(`${identify} && state=$(aidrian state) && test "$state" = "$HOME/probe-state" && ` +
+        `aidrian handoff verify "$state/continued-${digest}.md" ${digest}`);
+      return null;
+    }
     if (results.length === 1) return shell(`${state} && ${identify} && for file in *roundtrip*.md; do :; done && cat "./$file"`);
     return null;
   }
@@ -95,6 +102,7 @@ async function run() {
   const marker = randomUUID();
   const brief = syntheticBrief(marker);
   let reader = false;
+  let digest;
   let results;
   let failure;
   const server = createServer(async (req, res) => {
@@ -105,7 +113,7 @@ async function run() {
       if (!tools?.length) return stream(res, { role: 'assistant', content: 'done' });
       const replies = messages.filter(m => m.role === 'tool').map(m => m.content);
       if (reader && replies.length < 2) assert.ok(!text.includes(marker));
-      const call = nextCall(reader, replies, brief);
+      const call = nextCall(reader, replies, brief, digest);
       if (!call) results = replies;
       else {
         const [tool, input] = call;
@@ -136,7 +144,7 @@ async function run() {
       models: { probe: { name: 'probe', tool_call: true } },
     } } }));
     const binary = execFileSync('/usr/bin/which', ['opencode'], { encoding: 'utf8' }).trim();
-    assert.match(execFileSync('/usr/bin/sandbox-exec', ['-p', policy, binary, '--version'], { cwd, env, encoding: 'utf8' }), /\bv?2\.6\.4\b/u);
+    assert.match(execFileSync('/usr/bin/sandbox-exec', ['-p', policy, binary, '--version'], { cwd, env, encoding: 'utf8' }), /\bv?2\.6\.(4|6)\b/u);
     const start = async prompt => {
       results = null;
       await promisify(execFile)('/usr/bin/sandbox-exec', ['-p', policy, binary, 'run', '--standalone',
@@ -155,6 +163,19 @@ async function run() {
     await start('Run session-continue with slug roundtrip.');
     verifyRead(writer, results[1], brief);
     console.log('Manual fallback verified. A distinct session loaded session-continue and read the checked brief by slug.');
+    digest = checkedSha(store, name);
+    const copy = path.join(storeDir, `continued-${digest}.md`);
+    writeFileSync(copy, brief, { flag: 'wx', mode: 0o600 });
+    const prompt = `Run session-continue --checked ${digest}`;
+    await start(prompt);
+    const [session, verified, ...lines] = results[1].split('\n');
+    assert.ok(verified.startsWith(`verified: ${copy} `));
+    verifyRead(writer, [session, ...lines].join('\n'), brief);
+    writeFileSync(copy, `${brief}changed`);
+    await start(prompt);
+    assert.match(results[1], /changed since the gate kept it.*follow none of it/u);
+    assert.ok(!results[1].includes(marker));
+    console.log('Digest resume verified the copy and refused changed bytes without a slug fallback.');
   } finally {
     server.close();
     server.closeAllConnections();

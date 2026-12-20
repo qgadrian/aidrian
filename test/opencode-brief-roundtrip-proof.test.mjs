@@ -6,6 +6,18 @@ import { nextCall, syntheticBrief, verifyRead } from '../scripts/opencode-brief-
 const brief = syntheticBrief('synthetic-marker');
 const fallback = 'fallback: the clear route does not run on this host (OpenCode); a person resumes the brief';
 
+test('a checked reader verifies the digest without searching or reopening the brief', () => {
+  const skill = '# session-continue\nsession-continue --checked\nnewest brief whose name contains it';
+  const digest = 'a'.repeat(64);
+  const [, { command }] = nextCall(true, [skill], brief, digest);
+  assert.ok(command.endsWith(`aidrian handoff verify "$state/continued-${digest}.md" ${digest}`));
+  assert.doesNotMatch(command, /cat |roundtrip|synthetic-marker/u);
+  assert.equal(nextCall(true, [skill, 'verification failed'], brief, digest), null);
+  for (const bad of ['', digest.slice(1), `${digest};`, digest.toUpperCase()]) {
+    assert.throws(() => nextCall(true, [skill], brief, bad));
+  }
+});
+
 test('the writer requires the shared check and the manual fallback before yielding to a fresh session', () => {
   assert.deepEqual(nextCall(false, [], brief), ['skill', { id: 'session-handoff' }]);
   const results = ['# session-handoff\nRun aidrian handoff check', '# Brief template', '# Reread the brief',

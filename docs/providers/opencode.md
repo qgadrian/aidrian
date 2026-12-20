@@ -263,10 +263,13 @@ folder and verifies it. It never replaces an existing copy. After interruption o
 request, inspect the existing file before retrying. Remove an incomplete copy only after
 checking its path. These manual copies remain until removed; delete them after use.
 
-Open a fresh session manually in the confirmed trusted local directory. Run
+Before sharing the brief with a model, run
 `aidrian handoff verify "<absolute-copy-path>" <sha256>` locally with the digest from the
-confirmation. Stop on failure. Review the printed brief and supply only the verified text
-to the new session. The command leaves the active session unchanged and sends no prompt.
+confirmation. Stop on failure. Review the printed brief. In a fresh trusted local session
+in the same checkout with the updated `session-continue` skill, ask
+`Run session-continue --checked <sha256>` with that digest. The skill verifies the copy again
+and uses the printed bytes. A missing copy or changed digest stops the resume. The cockpit
+leaves the active session unchanged and sends no prompt.
 
 [CLI plugins](https://opencode.ai/docs/build/plugins/cli) also run against remote servers.
 The documented client and server information cannot authenticate a local connection from
@@ -1542,12 +1545,14 @@ one consistent host version throughout each run.
   setup to check the first six descriptions and bodies and read the code style, ADR template, brief template and reread checklist.
   This verifies delivery only. To resume manually, start a fresh session in the repository and ask it to run
   `session-continue` with the brief slug. The probe does not write a brief or start a fresh session.
-  On macOS, `node scripts/opencode-brief-roundtrip-proof.mjs` checks that manual path on OpenCode 2.6.4
-  with two independent standalone sessions, a temporary project and a scripted loopback model. The first
+  On macOS, `node scripts/opencode-brief-roundtrip-proof.mjs` checks that manual path on OpenCode 2.6.6
+  with independent standalone sessions, a temporary project and a scripted loopback model. The first
   loads `session-handoff` and both references, writes a synthetic brief, runs `aidrian handoff check` and
   confirms `aidrian handoff continue --route clear` falls back to `continue: none`. The probe checks the
   stamped bytes and verifies no continuation is armed. The second loads `session-continue` and follows
   its slug rule. The provider receives the checked brief despite an older match and a newer unrelated file.
+  Two further sessions receive the digest alone. The first reads the verified output. After the copy
+  changes, the second receives a refusal and no brief content, even with the original still present.
   This verifies scripted retrieval through the checkout plugin. It does not exercise automatic continuation
   or demonstrate that an unscripted model follows the instructions.
   On macOS with Python 3.11 or later, `node scripts/opencode-attended-proof.mjs` exercises

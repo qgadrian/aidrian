@@ -1,3 +1,4 @@
+import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { dispatches } from '../scripts/opencode-child-brief-proof.mjs';
@@ -10,6 +11,25 @@ const state = { input, metadata, status: 'completed' };
 const tool = { type: 'tool', name: 'subagent', state };
 const followUp = { ...tool, state: { ...state, input: { ...input, prompt: 'resume', sessionID: child.id } } };
 const trace = (...content) => ({ child, parent, messages: [{ type: 'assistant', agent: 'build', content }] });
+
+test('grandchild prompts come from its immediate dispatcher and both links lead to the root', () => {
+  const root = { id: 'ses_build' };
+  const middle = { ...parent, parentID: root.id, agent: 'general', created: 12 };
+  const outer = { ...tool, id: 'delegate', time: { ran: 11, completed: 13 }, state: {
+    ...state, metadata: { ...metadata, sessionID: middle.id },
+    input: { ...input, prompt: 'Delegate the assignment.\nMIDDLE_BRIEF' },
+  } };
+  const event = { child, parent: middle, root, rootMessages: trace(outer).messages,
+    messages: [{ type: 'assistant', agent: 'general', content: [tool, followUp] }] };
+  assert.deepEqual(dispatches(event, true).map(call => call.prompt), ['original', 'resume']);
+  for (const change of [
+    { root: { id: 'ses_other' } }, { root: { ...root, parentID: 'ses_higher' } },
+    { parent: { ...middle, id: 'ses_other' } }, { rootMessages: trace(tool).messages },
+    { messages: event.rootMessages }, { messages: trace(tool).messages },
+    { rootMessages: [{ ...event.rootMessages[0], agent: 'general' }] },
+    { rootMessages: trace({ ...outer, state: { ...outer.state, input } }).messages },
+  ]) assert.throws(() => dispatches({ ...event, ...change }, true), assert.AssertionError);
+});
 
 test('only structured completed subagent calls returning this child identify its prompts', () => {
   const text = JSON.stringify({ ...tool, state: { ...state, input: { ...input, prompt: 'decoy' } } });

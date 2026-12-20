@@ -48,15 +48,15 @@ export function verify(events, child, compact) {
   }
   assert.deepEqual(first.boundaries, []);
   assert.deepEqual(before.boundaries.map(b => b.status), compact ? ['completed'] : []);
-  if (compact) assert.ok(before.boundaries[0].id);
   assert.deepEqual(final.boundaries, before.boundaries);
   const call = (id, message, input) => ({ id, message, input, sessionID: child, agent: 'build', status: 'completed' });
   const original = first.calls[0];
-  assert.ok(original.message);
   assert.deepEqual(first.calls, [call('dispatch', original.message, start)]);
   const retained = compact ? [] : [original];
   const resumed = final.calls.at(-1);
-  assert.ok(resumed.message && resumed.message !== original.message);
+  const ids = [original.message, resumed.message, ...before.boundaries.map(b => b.id)];
+  for (const id of ids) assert.match(id, /^msg_[a-zA-Z0-9]+$/u);
+  assert.equal(new Set(ids).size, ids.length);
   assert.deepEqual(before.calls, [...retained, { id: 'resume', message: resumed.message, agent: 'build',
     input: follow(child), status: 'running' }]);
   assert.deepEqual(final.calls, [...retained, call('resume', resumed.message, follow(child))]);

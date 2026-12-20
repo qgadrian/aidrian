@@ -504,6 +504,10 @@ test('a shell result wakes only its verified owner and a running shell needs no 
   assert.deepEqual(tasks, [{ id: 'sh_1', type: 'shell', description: 'printf ok' }]);
   assert.deepEqual(blockingChildren(input, tasks), []);
   assert.deepEqual(wakingChildren(input, tasks), tasks);
+  const launch = { output: { shellID: shell.shellID, output: '', exitCode: null },
+    metadata: { shellID: shell.shellID, status: 'running' } };
+  assert.equal(opencode.shellRun(launch).finished, false);
+  assert.equal(opencode.shellRun({ state: 'completed', id: shell.shellID, output: '1 passed' }).finished, false);
   assert.deepEqual(runningChildren(payload([shell, { ...shell, sessionID: 'ses_peer' }])), []);
   assert.deepEqual(runningChildren(payload([{ ...shell, shellID: 'ses_leaf' }])), []);
   assert.deepEqual(runningChildren(payload([{ ...shell, shellID: 'sh_' }])), []);

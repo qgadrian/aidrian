@@ -79,7 +79,7 @@ export function verifyShell(events, mode = 'success', bridge) {
   const root = events.find(e => e.role === 'ROOT')?.sessionID;
   const first = events.find(e => e.role === 'CHILD');
   const child = first?.sessionID;
-  for (const id of [root, child]) assert.match(id, /^ses_\w+$/u);
+  for (const id of [root, child]) assert.match(id, /^ses_[a-zA-Z0-9]+$/u);
   assert.notEqual(root, child);
   const schemas = events.filter(e => e.schema);
   assert.equal(schemas.length, 1);
@@ -90,7 +90,7 @@ export function verifyShell(events, mode = 'success', bridge) {
   assert.equal(properties.timeout.type, 'integer');
   assert.equal(properties.timeout.minimum, 0);
   const shellID = events.find(e => e.tool)?.shellID;
-  assert.match(shellID, /^sh_\w+$/u);
+  assert.match(shellID, /^sh_[a-zA-Z0-9]+$/u);
   const task = { kind: 'shell', sessionID: child, shellID, command: shell.command };
   const running = `<background-result kind="subagent" sessionID="${child}" state="running" description="${dispatch.description}">
 CHILD_1

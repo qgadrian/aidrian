@@ -1,3 +1,4 @@
+import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { verify } from '../scripts/opencode-brief-compaction-proof.mjs';
@@ -30,6 +31,9 @@ test('loss requires a completed boundary before resume and a verified original d
   for (const change of [
     events => { events[1].boundaries = []; },
     events => { events[1].boundaries[0].status = 'failed'; },
+    events => { events[0].calls[0].message = 1; },
+    events => { for (const event of events.slice(1)) event.boundaries[0].id = 'msg_next'; },
+    events => { for (const event of events.slice(1)) event.boundaries[0].id = 42; },
     events => { events[0].calls[0].sessionID = 'ses_other'; },
     events => { events[0].calls[0].input.prompt = 'FOLLOWUP_BRIEF'; },
   ]) {

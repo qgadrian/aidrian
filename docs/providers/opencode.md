@@ -386,13 +386,17 @@ until the nested task finished. Both children then recorded their own completed 
 the owning child on OpenCode 2.6.6 on macOS after success, exit 7 and timeout. The host called
 all three notifications `completed`; the result body distinguished the outcomes. The injected
 route counts the shell while running and waits for the result without sending a reminder.
-Explicit cancellation remains unverified.
+`--bridge` verified that only the final report received a hash in all three cases.
+Explicit cancellation remains unverified. A shell still running at `execute.after` supplies no
+test record. Even a successful later notification cannot support a test claim in the shared hook.
 
 `node scripts/opencode-child-brief-proof.mjs` and its `--nested` mode verified original
 dispatch prompts in the immediate parent's structured tool results through correction and resume
 on 2.6.6. The original dispatch had no input session ID. Its result named the exact child.
 The resume named the child in both places. These probes establish neither availability after
-compaction nor permission to write handoff files.
+compaction nor permission to write handoff files. `node scripts/opencode-brief-compaction-proof.mjs`
+verified that the original dispatch vanished from the parent's active context after automatic
+compaction, both before resume and at child idle. It remained available in the uncompacted control.
 
 The production Stop route uses OpenCode's `experimental.idle` session hook. On a root session's idle
 it sends `hook-stop.mjs` the root session's own folder, `stop_hook_active`, `last_assistant_message`, the text of the

@@ -1112,9 +1112,9 @@ one consistent host version throughout each run.
   the subagent stop's running-children check, which tells the subagent's own tasks from the others by its
   transcript; and the delivery check's handoff file, whose brief it reads from the subagent's transcript.
   The announce, hand-back, and delivery checks read the last message from `session.context`, read at idle.
-- Once the Bash rules run there, a rule that needs an answer the Human gave through the question tool, such as the
+- With optional session guards, a Bash rule that needs an answer the Human gave through the question tool, such as the
   review sign-off rule, finds none in a transcript and refuses.
-- Once the agent gates run there, they never lift a session's unattended mark when the Human types, since they read
+- The optional agent gates cannot lift a session's unattended mark when the Human types, since they read
   the Human's prompt from the transcript.
 - The subagent stop evidence check does not yet read the recorded test runs here.
 - No live hook reads OpenCode history, so transcript-based cost rows and reminders stay off.
@@ -1123,6 +1123,13 @@ one consistent host version throughout each run.
   after its work. The adapter's `capabilities.backgroundSessions` declares `{ unsupported }` with that reason and
   nothing else ([the adapter's fields](adding-a-host.md#the-adapters-fields)), which `backgroundList` and
   `backgroundHeld` pass on as `byDesign: true`. By the adapter's declaration, held by `test/adapters.test.mjs`.
+- The [OpenCode CLI](https://opencode.ai/docs/cli/) describes `--standalone` as a private server.
+  That leaves file and network access to the operating system. Before advertising `projectStart`,
+  the harness needs an external sandbox covering the server, tools and descendants from startup,
+  including the period before [plugin hooks](https://opencode.ai/docs/build/plugins/server/) register.
+  Each attempt must verify its writable paths, protected state and network policy before work starts.
+  The supervisor must identify the session, confirm shutdown of the server and its descendants, and
+  retain ownership when termination is uncertain. Session guards alone cannot supply those guarantees.
 - The plugin does not install its generated agents. A `subagent` call of OpenCode's own agents still writes
   a dispatch row.
   Its agent type is the agent the call named, or `general-purpose` when its input names none.

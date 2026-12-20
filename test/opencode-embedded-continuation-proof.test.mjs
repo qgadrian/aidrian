@@ -6,7 +6,13 @@ import { existsSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { paginatedRecovery, receiptReady, releaseShell, verify, verifyGroup, verifyRecovery, verifyStart, verifyToolReceipt } from '../scripts/opencode-embedded-continuation-proof.mjs';
+import { isProofEntry } from '../scripts/opencode-embedded-history-proof.mjs';
 import { firstTurnStatus } from '../plugins/aidrian/lib/hosts/opencode-recovery.mjs';
+
+test('missing and unresolved entry paths cannot start an imported proof', () => {
+  assert.equal(isProofEntry(import.meta.filename, ''), false);
+  assert.equal(isProofEntry(import.meta.filename, `${import.meta.filename}/missing`), false);
+});
 
 test('a symlinked proof validates conflicting flags before starting the SDK', t => {
   const dir = mkdtempSync(join(tmpdir(), 'proof-entry-'));

@@ -1,13 +1,8 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { isProofEntry, probeResult, verify } from '../scripts/opencode-embedded-history-proof.mjs';
+import { probeResult, verify } from '../scripts/opencode-embedded-history-proof.mjs';
 import { readClientUsage } from '../plugins/aidrian/lib/hosts/opencode-transcript.mjs';
-
-test('missing and unresolved entry paths cannot start an imported proof', () => {
-  assert.equal(isProofEntry(import.meta.filename, ''), false);
-  assert.equal(isProofEntry(import.meta.filename, `${import.meta.filename}/missing`), false);
-});
 
 test('only the deliberate exit can supply an interrupted host result', async () => {
   const normal = { stdout: '{"ok":true}' };

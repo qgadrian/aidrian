@@ -11,6 +11,8 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { checkParents, stream } from './opencode-proof.mjs';
+import { model, verify as verifyCompaction } from './opencode-compaction-proof.mjs';
+import { summaryContext } from '../plugins/aidrian/lib/summary-context.mjs';
 import { isolateProject } from './opencode-mcp-proof.mjs';
 import { checkGuards } from './opencode-evidence.mjs';
 import { guard as stopGuard, reply as stopReply } from './opencode-stop-proof.mjs';
@@ -270,6 +272,42 @@ export function installLauncher(dir, candidate = false, observeStop = false, ver
   return launcher;
 }
 
+function summaryObserver(dir) {
+  const observer = path.join(dir, 'observer');
+  mkdirSync(observer);
+  writeFileSync(path.join(observer, 'package.json'), JSON.stringify({ name: 'summary-probe', type: 'module', exports: { '.': './server.mjs' } }));
+  writeFileSync(path.join(observer, 'server.mjs'), `
+    import { existsSync, writeFileSync } from 'node:fs';
+    export default { id: 'summary-probe', async setup(ctx) {
+      await ctx.session.hook('http.request', event => event.request.headers.set('x-proof-kind', event.kind));
+      const session = new URL('../session', import.meta.url);
+      await ctx.session.hook('experimental.idle', async ({ sessionID }) => {
+        if (existsSync(session)) return;
+        writeFileSync(session, sessionID);
+        await ctx.session.compact({ sessionID });
+      });
+    } };`);
+  return observer;
+}
+
+export function verifySummary(dir, paths, trace, requests) {
+  const checklist = summaryContext();
+  verifyCompaction(trace, requests, checklist, 0);
+  const turns = requests.filter(row => row.kind !== 'title');
+  assert.deepEqual(turns.map(row => row.kind), ['primary', ...turns.slice(1, -1).map(() => 'compaction'), 'primary'],
+    new ProbeFailure('unexpected summary sequence'));
+  assert.match(JSON.stringify(turns.at(-1).messages), /Loopback probe marker/u, new ProbeFailure('missing resumed summary'));
+  // The shared verifier counts matching parts. Also catch two copies in a single part.
+  for (const { kind, messages } of requests) {
+    const copies = JSON.stringify(messages).split(JSON.stringify(checklist).slice(1, -1)).length - 1;
+    assert.equal(copies, kind === 'compaction' ? 1 : 0, new ProbeFailure('unexpected summary context count'));
+  }
+  const runs = trace.filter(row => row.step === 'run');
+  assert.ok(runs.some(row => row.script === hooks[0]) &&
+    runs.every(row => [hooks[0], hooks[2]].includes(row.script) && row.status === 0), new ProbeFailure('unexpected summary hook'));
+  verifyPackage(dir, paths, runs.map(row => row.script), ['opencode/session-hooks.mjs', 'lib/summary-context.mjs']);
+}
+
 function observePath(dir) {
   const observer = path.join(dir, 'observer');
   mkdirSync(observer);
@@ -313,6 +351,7 @@ export function handoffReminder(messages) {
 }
 
 async function run(candidate) {
+  const summary = candidate === '--summary';
   const stop = isStop(candidate);
   const handoff = candidate === '--handoff-candidate';
   const observations = [];
@@ -324,7 +363,7 @@ async function run(candidate) {
   const lines = name => readFileSync(file(name), 'utf8').trim().split('\n').map(JSON.parse);
   const installed = () => path.dirname(path.dirname(lines('paths')[0]));
   let failure;
-  const server = createServer(async (req, res) => {
+  const server = summary ? model(observations) : createServer(async (req, res) => {
     try {
       let text = '';
       for await (const chunk of req) text += chunk;
@@ -379,7 +418,7 @@ async function run(candidate) {
       writeFileSync(config, JSON.stringify({ ...JSON.parse(readFileSync(config)), state: { dir: file('record') },
         session: { handoff: handoffSettings } }));
     }
-    if (candidate && !stop) guardedCheckout(cwd, env);
+    if (candidate === '--blocking-candidate') guardedCheckout(cwd, env);
     mkdirSync(file('tools'));
     symlinkSync(process.execPath, file('tools/node'));
     const opencode = execFileSync('/usr/bin/which', ['opencode'], { encoding: 'utf8' }).trim();
@@ -391,13 +430,22 @@ async function run(candidate) {
     env.PATH = `${file('tools')}:/usr/bin:/bin:/usr/sbin:/sbin`;
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
-    writeFileSync(path.join(cwd, 'opencode.json'), JSON.stringify({ plugins: candidate ? [spec] : [observePath(dir), spec], model: 'localprobe/probe',
+    const plugins = candidate ? [spec] : [observePath(dir), spec];
+    if (summary) plugins.push(summaryObserver(dir));
+    writeFileSync(path.join(cwd, 'opencode.json'), JSON.stringify({ plugins, model: 'localprobe/probe',
       provider: { localprobe: { npm: '@ai-sdk/openai-compatible', options: {
         baseURL: `http://127.0.0.1:${server.address().port}/v1`, apiKey: 'dummy' },
         models: { probe: { name: 'probe', tool_call: true } } } } }));
     const local = `${policy}(allow network-outbound (remote tcp "localhost:*") (remote unix-socket))`;
-    await promisify(execFile)(sandbox, ['-p', local, opencode, 'run', '--standalone',
+    const turn = (...args) => promisify(execFile)(sandbox, ['-p', local, opencode, 'run', '--standalone', ...args,
       '-m', 'localprobe/probe', 'Run the probe'], { cwd, env, timeout: 45000 });
+    await turn();
+    if (summary) {
+      await turn('-s', readFileSync(file('session'), 'utf8'));
+      verifySummary(dir, lines('paths'), lines('trace'), observations);
+      console.log('Git install: one native checklist per summary, none on primary requests. No PreCompact script ran.');
+      return;
+    }
     if (failure) throw failure;
     if (stop) {
       verifyStopCandidate(dir, lines('paths'), lines('trace'), observations);
@@ -436,8 +484,8 @@ async function run(candidate) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const candidate = process.argv[2];
-  if (process.argv.length > 3 || ![undefined, '--blocking-candidate', '--stop-candidate', '--handoff-candidate'].includes(candidate)) {
-    throw new Error('Expected only optional --blocking-candidate, --stop-candidate or --handoff-candidate');
+  if (process.argv.length > 3 || ![undefined, '--blocking-candidate', '--stop-candidate', '--handoff-candidate', '--summary'].includes(candidate)) {
+    throw new Error('Expected only optional --blocking-candidate, --stop-candidate, --handoff-candidate or --summary');
   }
   await run(candidate).catch(error => {
     const reason = error instanceof ProbeFailure ? error.message : error.code ?? error.name;

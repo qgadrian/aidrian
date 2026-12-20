@@ -117,7 +117,7 @@ function validateManifest(source, manifestConfig) {
     const valid = local
       ? Array.isArray(server.command) && server.command.every(string) && Boolean(server.command[0])
       : httpUrl(server.url) && (server.auth === undefined || (server.auth === 'headers' && strings(server.headers)));
-    for (const key of ['opencodeDisabled', 'opencodeOnly']) {
+    for (const key of ['disabled', 'opencodeOnly']) {
       if (Object.hasOwn(server, key) && typeof server[key] !== 'boolean') {
         throw new Error(`${source}: ${name} requires a boolean ${key} setting`);
       }
@@ -125,7 +125,7 @@ function validateManifest(source, manifestConfig) {
     if (Object.hasOwn(server, 'opencodeOAuth') && (local || server.auth === 'headers' || !validOpenCodeOAuth(server.opencodeOAuth))) {
       throw new Error(`${source}: ${name} opencodeOAuth requires a remote OAuth server, environment-backed client credentials, a valid callback port and, if specified, a matching HTTP loopback redirect URI`);
     }
-    if (!valid || Object.keys(server).some((key) => !['opencodeDisabled', 'opencodeOnly', ...fields].includes(key))
+    if (!valid || Object.keys(server).some((key) => !['disabled', 'opencodeOnly', ...fields].includes(key))
       || (Object.hasOwn(server, fields[1]) && !strings(server[fields[1]]))) {
       throw new Error(`${source}: ${name} requires command and optional env, or an HTTP URL and optional headers`);
     }
@@ -181,7 +181,7 @@ function changedNames(actual, expected, comparable) {
 
 function claudeOutput(root, servers, adopt) {
   const current = read(root, claudeFile);
-  const shared = Object.fromEntries(Object.entries(servers).filter(([, server]) => !server.opencodeOnly));
+  const shared = Object.fromEntries(Object.entries(servers).filter(([, server]) => !server.disabled && !server.opencodeOnly));
   const expected = render(shared, claudeMcpServer);
   const existing = claudeServers(current.config);
   const managed = current.config?.$comment === marker;
@@ -235,10 +235,9 @@ function comparison(claude, opencode, manifestServer) {
   const expected = fromClaude(claude);
   const actual = comparableOpencodeMcp(opencode);
   if (!expected || !object(actual)) return 'review unsupported definitions';
-  if (manifestServer && !manifestServer.opencodeOnly
+  if (manifestServer?.opencodeOAuth && !manifestServer.disabled && !manifestServer.opencodeOnly
     && isDeepStrictEqual(comparableClaudeMcp(claude), comparableClaudeMcp(claudeMcpServer(manifestServer)))
-    && isDeepStrictEqual(actual, opencodeMcpServer(manifestServer))
-    && (manifestServer.opencodeDisabled || manifestServer.opencodeOAuth)) {
+    && isDeepStrictEqual(actual, opencodeMcpServer(manifestServer))) {
     return 'equivalent definitions; OpenCode-specific settings match the manifest';
   }
   const headerAuth = actual.oauth === false && Object.values(expected.headers ?? {}).some(usesCredentialReferences);
@@ -260,9 +259,13 @@ function preview(root) {
       console.log(`${name}: defined in multiple OpenCode files; review which definition should win (${locations.join(', ')})`);
     } else if (!inClaude || !locations.length) {
       const location = inClaude ? claudeFile : locations.join(', ');
-      const managed = !inClaude && locations[0] === opencodeFile && manifest?.[name]?.opencodeOnly === true
-        && isDeepStrictEqual(comparableOpencodeMcp(opencode[name]), opencodeMcpServer(manifest[name]));
-      console.log(`${name}: ${location} only; ${managed ? 'OpenCode-only as set in the manifest' : 'keep tool-specific or explicitly share'}`);
+      const definition = manifest?.[name];
+      let note = 'keep tool-specific or explicitly share';
+      if (!inClaude && locations[0] === opencodeFile && (definition?.disabled === true || definition?.opencodeOnly === true)
+        && isDeepStrictEqual(comparableOpencodeMcp(opencode[name]), opencodeMcpServer(definition))) {
+        note = definition.disabled ? 'disabled as set in the manifest' : 'OpenCode-only as set in the manifest';
+      }
+      console.log(`${name}: ${location} only; ${note}`);
     } else {
       console.log(`${name}: ${comparison(claude[name], opencode[name], manifest?.[name])} (${claudeFile}, ${locations.join(', ')})`);
     }

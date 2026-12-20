@@ -3,11 +3,11 @@ export function opencodeMcpServers(config) {
   return { ...legacy, ...servers };
 }
 
-export function opencodeMcpServer({ command, env, url, headers, auth, opencodeDisabled, opencodeOAuth }) {
+export function opencodeMcpServer({ command, env, url, headers, auth, disabled, opencodeOAuth }) {
   const server = command
     ? { type: 'local', command, ...(env && { environment: env }) }
     : { type: 'remote', url, ...(headers && { headers }), ...(auth === 'headers' && { oauth: false }) };
-  if (opencodeDisabled) server.disabled = true;
+  if (disabled) server.disabled = true;
   if (opencodeOAuth) server.oauth = opencodeOAuth;
   return server;
 }

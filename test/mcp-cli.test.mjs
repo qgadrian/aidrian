@@ -58,20 +58,19 @@ test('generates native files, preserves legacy project config, and removes stale
   assert.doesNotMatch(get(overlay), /analytics/);
 });
 
-test('configures disabled local and remote servers only in OpenCode', async (t) => {
+test('omits disabled servers in Claude Code and keeps them disabled in OpenCode', async (t) => {
   const { put, get, run } = fixture(t);
   const targets = ['--claude', '--opencode'];
   const manifest = { servers: {
-    ads: { ...servers.ads, opencodeDisabled: true },
-    database: { ...servers.database, opencodeDisabled: true },
-    staging: { ...servers.staging, opencodeDisabled: false },
+    ads: { ...servers.ads, disabled: true },
+    database: { ...servers.database, disabled: true },
+    staging: { ...servers.staging, disabled: false },
   } };
   put('.aidrian/mcp.json', manifest);
   const result = await run('sync', ...targets);
   assert.equal(result.status, 0, result.stderr);
   const claude = JSON.parse(get('.mcp.json')).mcpServers;
-  assert.deepEqual(claude.ads, { type: 'stdio', command: 'node', args: ['server.js'] });
-  assert.deepEqual(claude.database, { type: 'http', url: servers.database.url });
+  assert.deepEqual(claude, { staging: { type: 'http', url: servers.staging.url } });
   const opencode = JSON.parse(get(overlay).split('\n').slice(1).join('\n')).mcp.servers;
   assert.deepEqual(opencode, {
     ads: { type: 'local', command: servers.ads.command, disabled: true },
@@ -80,13 +79,18 @@ test('configures disabled local and remote servers only in OpenCode', async (t) 
   });
   assert.equal((await run('sync', ...targets, '--check')).status, 0);
   const preview = await run('preview');
-  assert.match(preview.stdout, /ads: equivalent definitions; OpenCode-specific settings match the manifest/);
-  assert.match(preview.stdout, /database: equivalent definitions; OpenCode-specific settings match the manifest/);
-  manifest.servers.ads.opencodeDisabled = 'true';
+  assert.match(preview.stdout, /ads: .*disabled as set in the manifest/);
+  assert.match(preview.stdout, /database: .*disabled as set in the manifest/);
+  manifest.servers.ads.disabled = false;
+  put('.aidrian/mcp.json', manifest);
+  assert.equal((await run('sync', ...targets)).status, 0);
+  assert.deepEqual(JSON.parse(get('.mcp.json')).mcpServers.ads, { type: 'stdio', command: 'node', args: ['server.js'] });
+  assert.doesNotMatch(get(overlay), /"ads": \{[^}]*"disabled"/s);
+  manifest.servers.ads.disabled = 'true';
   put('.aidrian/mcp.json', manifest);
   const invalid = await run('sync', ...targets);
   assert.equal(invalid.status, 1);
-  assert.match(invalid.stderr, /ads requires a boolean opencodeDisabled/);
+  assert.match(invalid.stderr, /ads requires a boolean disabled/);
 });
 
 test('emits pre-registered OAuth settings and respects OpenCode-only servers', async (t) => {

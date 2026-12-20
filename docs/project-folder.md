@@ -157,7 +157,7 @@ only to that checkout.
     },
     "docs": {
       "url": "https://docs.example.com/mcp",
-      "opencodeDisabled": true
+      "disabled": true
     }
   }
 }
@@ -172,9 +172,10 @@ Use `{env:NAME}` for secrets, including secrets embedded in arguments or URLs. B
 in their own environment; the sync command never resolves them. OAuth sign-ins and project approvals stay
 with each client.
 
-Set `"opencodeDisabled": true` on either transport to keep a server defined in OpenCode without
-auto-connecting. Omit it or set it to `false` for the default auto-connect behavior. This setting
-does not affect the generated Claude Code definition.
+Set `"disabled": true` on either transport to turn off a project MCP by default. OpenCode keeps the
+definition with `disabled: true` for on-demand connection; the Claude Code generator omits it from
+`.mcp.json`, which has no per-server disabled field. Omit the setting or set it to `false` and sync to
+restore the project definition in both clients. Separate user settings and account connectors are unaffected.
 
 For a remote OAuth server that requires a pre-registered OpenCode client, set `opencodeOAuth` to an
 object with `client_id` and `client_secret` as `{env:NAME}` references and the registered `callback_port`

@@ -358,8 +358,8 @@ Tests can inject a `SubagentStop` guard into the bridge. Neither installed guard
 The bridge resolves the root and child together, sends the child's last reply and keeps corrections
 separate for each child. Relative claims use the child's own folder. Both folders must exist.
 A failed ancestry read skips startup and Stop for that idle. The next idle reads ancestry again.
-Only root sessions contribute usage samples. Without a child transcript,
-the shared hook cannot read handoff markers from the brief.
+Only root sessions contribute usage samples. The test route can report missing handoff files
+from the original dispatch. It never writes those files.
 
 On OpenCode 2.6.6, `node scripts/opencode-child-turn-proof.mjs` observed the same user message
 ID and creation time through a synthetic correction and a new pair on resume of the same child.
@@ -397,6 +397,14 @@ The resume named the child in both places. These probes establish neither availa
 compaction nor permission to write handoff files. `node scripts/opencode-brief-compaction-proof.mjs`
 verified that the original dispatch vanished from the parent's active context after automatic
 compaction, both before resume and at child idle. It remained available in the uncompacted control.
+
+`node scripts/opencode-launch-proof.mjs` observed `execute.after` before child idle and retained
+the original marker through parent compaction. The candidate bridge parses the original prompt
+at launch, keeping only marker paths and session details in memory for up to 256 launches.
+It checks child and root creation times and folders, role and immediate parent at idle.
+A resume cannot replace the original markers. Missed launches, restart and eviction can leave
+no markers to check. `node scripts/opencode-marker-proof.mjs` verified one correction for a
+missing handoff and one for an invalid marker, with a clean control and no handoff writes.
 
 The production Stop route uses OpenCode's `experimental.idle` session hook. On a root session's idle
 it sends `hook-stop.mjs` the root session's own folder, `stop_hook_active`, `last_assistant_message`, the text of the
@@ -1226,8 +1234,8 @@ one consistent host version throughout each run.
 - Checks that need a field no OpenCode hook gives ([Payload fields](#payload-fields)) remain unavailable:
   the review-loop check and the merge hand-back check, which read the turn from the transcript;
   the cost trigger for the session-length reminder, which needs historical usage (the token ceiling works at root idle);
-  the subagent stop's running-children check, which tells the subagent's own tasks from the others by its
-  transcript; and the delivery check's handoff file, whose brief it reads from the subagent's transcript.
+  and automatic handoff file delivery. Child task ownership and report-only handoff checks have
+  [test coverage](#hooks) through an injected guard. The installed bridge still skips child idle.
   The announce, hand-back, and delivery checks read the last message from `session.context`, read at idle.
 - With optional session guards, a Bash rule that needs an answer the Human gave through the question tool, such as the
   review sign-off rule, finds none in a transcript and refuses.

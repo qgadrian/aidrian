@@ -30,7 +30,8 @@ import { ownIssue, ownsHandoff } from './project-run-guard.mjs';
 import { firstPrompt, readText, filesTouched, lastHandback } from './transcript.mjs';
 import { issueHeld, readUnattendedMark } from './unattended-mark.mjs';
 
-const CLAIMED_PATHS = 20;
+import { CLAIMED_PATHS, handoffMarkers, reportRequest } from './brief-markers.mjs';
+export { handoffMarkers };
 // A path an agent's last message names: a .md or .json token with a `/`, not inside a URL or a template, and not after
 // an ellipsis character, which shortens it.
 const CLAIM = /(?<![\w.~/:@<>{}$*%#…-])(~?[\w.-]*\/[\w.~/-]*\.(?:md|json))(?![\w/<>{}*-])/gu;
@@ -61,19 +62,6 @@ export function checkDelivery(input, project, places = {}) {
   const refusedClaim = (claim) => bases.some((base) => refused.includes(resolveClaim(base, claim)));
   const missing = missingPaths(claims, cwd, { roots: () => deliveryRoots(project, cwd), touched: () => touchedFiles(input) }).filter((claim) => !refusedClaim(claim));
   return { claims, missing, unwritten, rejected, since };
-}
-
-// Accept the whole request or none of it. Even an unreadable transcript precludes a second source of markers.
-function reportRequest(input) {
-  if (Object.hasOwn(input, 'agent_transcript_path') || Object.hasOwn(input, 'transcript_path')) return null;
-  const request = input.handoff_request;
-  if (!Number.isSafeInteger(request?.started_at) || request.started_at <= 0) return null;
-  const { markers } = request;
-  if (!Array.isArray(markers) || markers.length > CLAIMED_PATHS) return null;
-  for (const value of markers) {
-    if (typeof value !== 'string' || value.length > 4096 || /[\0\r\n]/u.test(value)) return null;
-  }
-  return request;
 }
 
 // When the subagent's run began: the report-only request's start or the transcript's first timestamp.
@@ -181,41 +169,6 @@ function linkedFolder(folder) {
   } catch {
     return false;
   }
-}
-
-// A brief line that names the run's handoff file, in any case, after an optional list marker: `Handoff file: <path>`,
-// `**Handoff file:** <path>`, or `**Handoff file**: <path>`. Its match holds the rest of the line, as `value`.
-const MARKER_WORDS = String.raw`(?:handoff file:|\*\*handoff file:\*\*|\*\*handoff file\*\*:)`;
-const HANDOFF_MARKER = new RegExp(String.raw`^\s*(?:[-*]\s+)?${MARKER_WORDS}(?<value>[\s\S]*)$`, 'iu');
-// A marker that opens a sentence later in a line, as in `Under 4 KB. Handoff file: <path> (...)`.
-const SENTENCE_MARKER = new RegExp(String.raw`[.!?;]\s+(?=${MARKER_WORDS})`, 'giu');
-
-// Keep empty and invalid paths: the delivery check reports them to the dispatcher.
-export function handoffMarkers(brief) {
-  if (typeof brief !== 'string') return [];
-  return brief.split('\n').flatMap((line) => markerPieces(line.replace(/\r$/u, '')))
-    .map((piece) => HANDOFF_MARKER.exec(piece)).filter(Boolean).map(markedPath);
-}
-
-// The pieces of a line a marker may open: the line itself, and the rest of it from each marker that opens a later
-// sentence with no backtick before it on the line. Inside a sentence, as in `Read the earlier handoff file: <path>`,
-// a marker names a file to read, never one owed. After a backtick, a marker may sit in inline code, an example the
-// brief quotes, so only a line-opening one counts there, as before markers were read mid-line.
-// SHORTCUT: a marker after a stray backtick, or after an earlier marker's backticked path, is left unread too; a
-// backticked path that holds `. Handoff file:` reads a second, rejected marker; and a line-opening marker inside a code
-// span that crosses lines is read, as it always was. Telling code from prose took a Markdown reader, and each review
-// round found a new case for one; a reader would replace this rule if such briefs appear.
-function markerPieces(line) {
-  const later = [...line.matchAll(SENTENCE_MARKER)].filter((match) => !line.slice(0, match.index).includes('`'));
-  return [line, ...later.map((match) => line.slice(match.index + match[0].length))];
-}
-
-// The path a marker line names: all inside the backticks that open its value, spaces included, else its first word
-// without trailing punctuation. Any prose after it is not read.
-function markedPath(match) {
-  const value = match.groups.value.trim();
-  const quoted = /^`([^`]+)`/u.exec(value);
-  return quoted ? quoted[1] : (value.split(/\s/u)[0] ?? '').replace(/[.,;:)]+$/u, '');
 }
 
 const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');

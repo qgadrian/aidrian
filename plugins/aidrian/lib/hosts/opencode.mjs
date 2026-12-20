@@ -10,6 +10,7 @@ import path from 'node:path';
 
 import { foldPath } from '../fs.mjs';
 import { mcpToolName, NATIVE_NAMES, RAW_NAMES, standardToolName } from './opencode-names.mjs';
+import { dispatchedChild, sessionId } from './opencode-dispatch.mjs';
 import { setUp } from './opencode-setup.mjs';
 import { patchEdit } from './patch.mjs';
 import { responseObjects } from './response.mjs';
@@ -87,17 +88,14 @@ function backgroundTasks(entries, owner) {
 // the call gives; an input that names no agent stays as it is.
 const agentInput = (given) => (isObject(given) && text(given.agent) !== null ? { ...given, subagent_type: given.agent } : given);
 
-const sessionId = value => typeof value === 'string' && /^ses_[a-zA-Z0-9]+$/u.test(value);
-
 // The bridge forwards completed dispatches only. Both native IDs must agree
 // with each other and, on a follow-up, with the requested child.
 function dispatchResult(input, args) {
   const native = { ...input.tool_response };
   delete native.agentId;
   delete native.resumedAgentId;
-  const id = native.output?.sessionID;
-  if (sessionId(id) && native.metadata?.sessionID === id && id !== input.session_id && id !== input.agent_id &&
-      (args?.sessionID === undefined || args.sessionID === id)) native.agentId = id;
+  const id = dispatchedChild(native, args, input.session_id, input.agent_id);
+  if (id) native.agentId = id;
   return native;
 }
 

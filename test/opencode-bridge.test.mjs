@@ -31,6 +31,7 @@ import { ANNOUNCE_LEAD } from '../plugins/aidrian/lib/stop-announce.mjs';
 import { snapshotPath } from '../plugins/aidrian/lib/gate-snapshot.mjs';
 import { BLOCKING_KILL_MS, CONTEXTS_MAX, setup } from '../plugins/aidrian/opencode/bridge.mjs';
 import { childTurn, folderOf, idleContext, lastAssistantText, READ_MS } from '../plugins/aidrian/opencode/call.mjs';
+import { briefFor, dropBriefs, rememberBrief } from '../plugins/aidrian/opencode/briefs.mjs';
 import { nodeOf } from '../plugins/aidrian/opencode/environment.mjs';
 import { normalizeHookInput } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { CAPTURE_BYTES, capture, CODEMODE_REFUSAL, settle as resolving, SPAWN_REFUSAL, transform } from '../plugins/aidrian/opencode/output.mjs';
@@ -1256,14 +1257,15 @@ const specifiersOf = (text) => [...text.matchAll(/^\s*(?:import|export)\b[^'"]*?
 // The lib files the bridge may import, each a leaf that imports node: built-ins alone, so the bridge loads in Bun with
 // no other lib file: the name table, usage reader, the hook-result reader, which output.mjs reads each script's answer with, and
 // lib/deadline.mjs, the one source of the held guard budget a blocking route's kill time is counted from.
-const LIB_LEAVES = ['lib/hosts/opencode-names.mjs', 'lib/hosts/opencode-transcript.mjs', 'lib/hook-result.mjs', 'lib/deadline.mjs', 'lib/summary-context.mjs'];
+const LIB_LEAVES = ['lib/hosts/opencode-names.mjs', 'lib/hosts/opencode-transcript.mjs', 'lib/hook-result.mjs', 'lib/deadline.mjs', 'lib/summary-context.mjs',
+  'lib/hosts/opencode-dispatch.mjs', 'lib/brief-markers.mjs'];
 
 test('the bridge imports only built-ins, local files, the move translator and the lib leaves', () => {
   const dir = path.join(PLUGIN, 'opencode');
   const entries = readdirSync(dir, { withFileTypes: true });
   assert.deepEqual(entries.filter(entry => entry.isDirectory()).map(entry => entry.name), ['agents']);
   const files = entries.filter(entry => !entry.isDirectory()).map(entry => entry.name).sort();
-  assert.deepEqual(files, ['agent-export.mjs', 'agents.generated.json', 'agents.mjs', 'bridge.mjs', 'call.mjs', 'environment.mjs',
+  assert.deepEqual(files, ['agent-export.mjs', 'agents.generated.json', 'agents.mjs', 'bridge.mjs', 'briefs.mjs', 'call.mjs', 'environment.mjs',
     'output.mjs', 'route-select.mjs', 'routes.generated.json', 'routes.mjs', 'server.mjs', 'session-hooks.mjs']);
   const allowed = new Set([...files.map((name) => `./${name}`), ...LIB_LEAVES.map((leaf) => `../${leaf}`)]);
   allowed.add('../lib/hosts/opencode-move.mjs');
@@ -1276,7 +1278,7 @@ test('the bridge imports only built-ins, local files, the move translator and th
     assert.doesNotMatch(text, /\brequire\(/u, name);
   }
   assert.deepEqual(specifiersOf(readFileSync(path.join(dir, 'bridge.mjs'), 'utf8')).filter((each) => !each.startsWith('node:')),
-    ['../lib/deadline.mjs', '../lib/hosts/opencode-move.mjs', '../lib/hosts/opencode-names.mjs', '../lib/hosts/opencode-transcript.mjs', './call.mjs', './environment.mjs', './output.mjs', './route-select.mjs', './routes.mjs', './session-hooks.mjs']);
+    ['../lib/deadline.mjs', '../lib/hosts/opencode-move.mjs', '../lib/hosts/opencode-names.mjs', '../lib/hosts/opencode-transcript.mjs', './call.mjs', './environment.mjs', './briefs.mjs', './output.mjs', './route-select.mjs', './routes.mjs', './session-hooks.mjs']);
   const translator = readFileSync(path.join(dir, '../lib/hosts/opencode-move.mjs'), 'utf8');
   assert.deepEqual(specifiersOf(translator).filter((each) => !each.startsWith('node:')), ['./opencode-names.mjs']);
   assert.doesNotMatch(translator, /\brequire\(/u);
@@ -2300,6 +2302,92 @@ test('child evidence needs an unambiguous user message and the exact assistant t
     assert.equal(childTurn(messages, event), null);
   }
   assert.equal(childTurn([prompt, reply], { ...event, tool: 'write' }), null);
+});
+
+test('deletion during a launch read and conflicting launches discard markers', async () => {
+  const root = 'ses_root';
+  const parent = 'ses_parent';
+  const child = 'ses_child';
+  const location = { directory: SESSION_DIR };
+  const output = { sessionID: child, status: 'running' };
+  const who = { root, parent, agent: child, created: 3, rootCreated: 1, dispatcher: 'general',
+    dir: SESSION_DIR, rootDir: SESSION_DIR };
+  const sessions = {
+    ses_root: { location, time: { created: 1 } },
+    ses_parent: { location, time: { created: 2 }, parentID: root },
+    ses_child: { location, time: { created: 3 }, parentID: parent, agent: 'general' },
+  };
+  const runner = { briefs: new Map(), roots: new Map(), folders: new Map(), context: fakeContext({ sessions }) };
+  const launch = prompt => rememberBrief(runner, { root, agent: parent, event: {
+    sessionID: parent, input: { agent: 'general', prompt }, result: { output, metadata: output },
+  } });
+  const marked = 'Handoff file: /fixture/general.json';
+  await launch(marked);
+  assert.deepEqual(briefFor(runner, who).handoff_request.markers, ['/fixture/general.json']);
+  await launch('No request');
+  assert.deepEqual(briefFor(runner, who), {});
+  runner.briefs.clear();
+  await launch('No request');
+  await launch(marked);
+  assert.deepEqual(briefFor(runner, who), {});
+  for (const id of [child, parent, root]) {
+    runner.briefs.clear();
+    const pending = launch(marked);
+    dropBriefs(runner, id);
+    await pending;
+    assert.equal(runner.briefs.has(child), false);
+  }
+});
+
+test('only the original dispatch supplies markers to its verified child after resume', async () => {
+  const guard = { event: 'SubagentStop', script: 'hook-subagent-stop.mjs', fixture: 'subagent-stop' };
+  const sessionID = 'ses_child';
+  const location = { directory: SESSION_DIR };
+  const sessions = {
+    ses_root: { location, time: { created: 1 } },
+    ses_child: { location, time: { created: 2 }, agent: 'general', parentID: 'ses_root' },
+  };
+  const context = fakeContext({ sessions });
+  const spawn = fakeSpawn();
+  await setup(context, { guards: [...GUARDS, guard], spawn: spawn.spawn, env: ENV, node: process.execPath });
+  const dispatch = async (input, id = sessionID) => {
+    const output = { sessionID, status: 'running' };
+    await context.hooks['execute.after'](shellEvent({ tool: 'subagent', input: { agent: 'general', ...input },
+      result: { output, metadata: { ...output, sessionID: id } } }));
+  };
+  const idle = async () => {
+    await context.hooks['experimental.idle']({ sessionID });
+    const payload = sent(spawn.calls.at(-1));
+    assert.equal(payload.hook_event_name, 'SubagentStop');
+    assert.equal(JSON.stringify(payload).includes('private prose'), false);
+    return payload.handoff_request;
+  };
+  const original = { prompt: 'private prose\nHandoff file: /tmp/original-general.json' };
+  const resume = { sessionID, prompt: 'Handoff file: /tmp/resumed-general.json' };
+  await dispatch(original, 'ses_other');
+  await dispatch(resume);
+  assert.equal(await idle(), undefined);
+  await dispatch(original);
+  const expected = { markers: ['/tmp/original-general.json'], started_at: 2 };
+  assert.deepEqual(await idle(), expected);
+  await dispatch(resume);
+  assert.deepEqual(await idle(), expected);
+  for (const session of Object.values(sessions)) {
+    session.location = { directory: CHILD_DIR };
+    assert.equal(await idle(), undefined);
+    session.location = location;
+  }
+  sessions.ses_child.time.created++;
+  assert.equal(await idle(), undefined);
+  sessions.ses_child.time.created--;
+  sessions.ses_root.time.created++;
+  assert.equal(await idle(), undefined);
+  sessions.ses_root.time.created--;
+  sessions.ses_child.agent = 'other';
+  assert.equal(await idle(), undefined);
+  sessions.ses_child.agent = 'general';
+  await dispatch(original);
+  assert.equal(await idle(), undefined);
 });
 
 test('only child shell records with the injected guard carry the user message ID', async () => {

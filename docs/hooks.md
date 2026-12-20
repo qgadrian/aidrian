@@ -2401,6 +2401,11 @@ it started in the background or was moved there at its timeout; an async Agent l
 Reading, waiting on, or stopping another agent's task, such as tailing its output file, does not make it the subagent's own.
 A peer teammate is never a child: a message wakes it. A payload without `background_tasks`, such as Codex's, checks nothing.
 
+A host without a transcript can submit `handoff_request` with parsed `markers` and a positive
+`started_at` timestamp in milliseconds. This request permits reporting only. It retains the
+role, issue ownership and file freshness checks. The hook never writes a handoff for this request.
+Either transcript path field precludes this source, even if the transcript cannot be read.
+
 ## Waiting for a long command
 
 A host may move a subagent's foreground command to the background once it ran for a while, whatever timeout the call asks

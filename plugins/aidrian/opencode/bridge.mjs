@@ -56,6 +56,7 @@ import { infoRead, standardToolName } from '../lib/hosts/opencode-names.mjs';
 import { contextSample, readTranscript } from '../lib/hosts/opencode-transcript.mjs';
 import { callOf, childTurn, endCall, forgetSession, idleContext, lastAssistantText, markOf, sessionCall, skipped } from './call.mjs';
 import { absolute, addBin, nodeOf, tracer } from './environment.mjs';
+import { briefFor, dropBriefs, rememberBrief } from './briefs.mjs';
 import { appendContext, BLOCKING_HOOK, isFile, run, settle, transform } from './output.mjs';
 import { readRoutes, selectRoutes } from './route-select.mjs';
 import { admits, DELETED_EVENT, eventsFor, GUARDS } from './routes.mjs';
@@ -117,6 +118,7 @@ async function registerAll(context, seams) {
     // V2's server plugin SessionDomain lacks the client's session.message API.
     message: seams?.client?.session.message,
     context, env, startEnv, node, spawn, trace, routes, events, notices, unguarded: 0,
+    briefs: events.SubagentStop ? new Map() : null,
     roots: new Map(), folders: new Map(), contexts: new Map(), stops: new Map(), starts: new Map(), listening: false,
   };
   const hooks = new Set(routes.map((route) => events[route.event]));
@@ -272,6 +274,9 @@ function toolSteps(runner, hook, given) {
     async call(event, { routes, name, info }) {
       const call = await callOf(runner, { blocking, name, event, info });
       if (call.skip) return skipped(runner, routes, call);
+      if (runner.briefs && !blocking && name === 'Agent' && event.tool === 'subagent') {
+        await rememberBrief(runner, call).catch(() => {});
+      }
       return { ...call, payload: (route) => toolPayload(runner.context, route, call) };
     },
     run: (route, call) => run(runner, route, call, blocking ? Math.max(route.timeoutMs, BLOCKING_KILL_MS) : route.timeoutMs),
@@ -311,7 +316,8 @@ function idleSteps(runner, hook) {
       if (!Array.isArray(background)) background = [];
       const call = { base: who.dir, cwd: who.dir, root: who.root, agent: who.agent, dispatcher: who.dispatcher };
       const turn = who.agent ? childTurn(messages) : null;
-      return { ...call, payload: (route) => stopPayload(runner.context, route, call, { active, message, background, usage, sample, turn }) };
+      const brief = who.agent ? briefFor(runner, who) : {};
+      return { ...call, payload: (route) => ({ ...stopPayload(runner.context, route, call, { active, message, background, usage, sample, turn }), ...brief }) };
     },
     run: (route, call) => run(runner, route, call, route.timeoutMs),
     async apply(event, verdict) {
@@ -342,6 +348,7 @@ function listen(runner) {
     await end(event);
     runner.stops.delete(sessionID);
     runner.starts.delete(sessionID);
+    dropBriefs(runner, sessionID);
     forgetSession(runner, sessionID);
   });
   (async () => {

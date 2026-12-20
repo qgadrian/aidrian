@@ -24,6 +24,25 @@ in a private global configuration and checked their instructions and last matchi
 Separate test entries verified project overrides and disables. A scripted dispatch and resume
 delivered the exported explorer instructions to the same child on both turns.
 
+### Project model defaults
+
+For project-specific roles, run this command from the harness checkout with the target project's root:
+
+```sh
+node plugins/aidrian/scripts/opencode-project-agents.mjs /path/to/project aidrian-explorer
+```
+
+The command prints complete agent definitions with team defaults from `models.opencode.agents`.
+It reads the team's working copy, including uncommitted changes. It does not read personal overrides
+or write any settings. Review the output and copy only missing roles into the project's `agents`
+object. Keep disabled entries and existing overrides. Avoid duplicating a role already configured
+globally, since OpenCode can combine permission lists across layers.
+
+Without a configured model the role inherits the parent model. Selected defaults must use
+`provider/model` without effort or a variant. The exporter checks syntax only; confirm availability
+with the intended provider. `node scripts/opencode-agent-opt-in-proof.mjs --project` verified the
+exported default and explicit dispatch and resume overrides on a loopback provider on 2.6.6.
+
 ## Install
 
 The plugin installs as a package from this repository, by a Git specifier whose `::path:` selector names the plugin
@@ -1110,7 +1129,9 @@ one consistent host version throughout each run.
   a status update through `aidrian plan`, and a scripted stop when a required architect is unavailable.
   The provider supplies the decisions. The probe publishes nothing to a tracker.
 - Through `skill.transform`, the plugin offers `knowledge`, `adr-writer`, `lesson`, `harness-health`, `session-handoff`, `session-continue`, `worktree-new`, `worktree-cleanup`, `challenge`, `persona-audit`, `planning-agent`, and `initiative-agent` from
-  the shared skill files. Existing IDs win. Skills with extra frontmatter such as manual invocation rules stay out.
+  the shared skill files. On 2.6.6 `node scripts/opencode-skill-precedence-proof.mjs` checked
+  two synthetic skills. The project definition won even though `editor.get` missed it during
+  registration. The plugin-only skill also loaded. Skills with manual invocation rules stay out.
   On OpenCode 2.6.4, `node scripts/opencode-proof.mjs --knowledge` uses the isolated [live Bash probe](#live-bash-probe)
   setup to check the first six descriptions and bodies and read the code style, ADR template, brief template and reread checklist.
   This verifies delivery only. To resume manually, start a fresh session in the repository and ask it to run

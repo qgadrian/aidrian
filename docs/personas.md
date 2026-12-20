@@ -251,6 +251,8 @@ A later run with a record and no `--full` re-walks only the items answered `fix-
 each as confirmed or reopened at the current head with `aidrian pr product-feedback recheck`, and edits the comment: it
 starts from the last posted body in the state folder's `tmp` and changes only the lines of items whose state changed.
 When that file is gone, it keeps the earlier comment, posts nothing new, and says so.
+On hosts that require a current record to post, including [OpenCode](config.md#product-feedback), a re-check
+after a push leaves the updated comment for the Human to review and post in an independent shell.
 `--full` runs everything again. `persona-audit` itself stays read-only and posts nothing, with or without this skill.
 
 With [`review.productFeedback.allWidths`](config.md#walking-every-width) set, off by default, and a changed file it lists,

@@ -1,8 +1,8 @@
 // Optional local exchange between terminal clients. No provider responses or account identifiers on disk.
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { readFile, rename, writeFile, rm } from 'node:fs/promises';
+import { mkdir, readFile, rename, writeFile, rm } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 
 export function windows(values, now) {
@@ -20,11 +20,12 @@ export function windows(values, now) {
 
 function file(source, home) {
   if (!['openai', 'anthropic'].includes(source)) throw new Error('Unknown limit source');
-  return join(home, `.aidrian-${source}-limits.json`);
+  return join(home, '.cache', 'aidrian', `${source}-limits.json`);
 }
 
 export async function publish(source, values, at, home = homedir()) {
   const path = file(source, home);
+  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
   const tmp = `${path}.${randomUUID()}`;
   const limits = windows(values, at);
   await writeFile(tmp, JSON.stringify({ at, limits }), { mode: 0o600, flag: 'wx' });

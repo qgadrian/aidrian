@@ -45,7 +45,7 @@ test('local exchange returns only recent windows and strips unrelated data in bo
   const output = execFileSync(process.execPath, ['plugins/aidrian/lib/subscription-cache.mjs', JSON.stringify({ at, limits: [input] })],
     { env: { ...process.env, HOME: home } });
   assert.deepEqual(JSON.parse(output), [{ ...limit, at }]);
-  const file = join(home, '.aidrian-anthropic-limits.json');
+  const file = join(home, '.cache', 'aidrian', 'anthropic-limits.json');
   assert.equal((await stat(file)).mode & 0o777, 0o600);
   assert.deepEqual(JSON.parse(await readFile(file)), { at, limits: [limit] });
   assert.deepEqual(await recent('anthropic', at + 600000, home), []);

@@ -2057,7 +2057,8 @@ test('the Claude mod`s manifest has a semver version, its settings, the aidrian 
   assert.equal(mod.name, 'aidrian-mod');
   assert.match(mod.version, /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/u);
   for (const key of ['author', 'repository']) assert.deepEqual(mod[key], aidrian[key], key);
-  assert.deepEqual(Object.keys(mod.userConfig), ['mode', 'notifyMinTurnSeconds', 'focusCheck', 'focusApp', 'sounds', 'volume', 'ticketPrefixes', 'cacheTtlSeconds']);
+  assert.deepEqual(Object.keys(mod.userConfig), ['shareLimits', 'mode', 'notifyMinTurnSeconds', 'focusCheck', 'focusApp', 'sounds', 'volume', 'ticketPrefixes', 'cacheTtlSeconds']);
+  assert.equal(mod.userConfig.shareLimits.default, false, 'local subscription sharing requires opt-in');
   assert.equal(mod.userConfig.focusApp.default, 'kitty');
   assert.equal(mod.userConfig.ticketPrefixes.default, '', 'no team key is written into plugin text');
   const entry = json('.claude-plugin/marketplace.json').plugins.find((plugin) => plugin.name === 'aidrian-mod');

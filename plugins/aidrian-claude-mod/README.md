@@ -57,7 +57,7 @@ Each is a row of Claude Code's config menu:
 - `shareLimits` (off by default): on terminal refresh, share measured five-hour and weekly Claude
   limits with the [OpenCode cockpit](../../docs/providers/opencode.md#optional-terminal-cockpit).
   The pane also shows recent Codex measurements from OpenCode. Only window names, percentages,
-  reset times and measurement times go into private `~/.aidrian-{anthropic,openai}-limits.json`
+  reset times and measurement times go into private `~/.cache/aidrian/{anthropic,openai}-limits.json`
   files. These are per OS user; avoid sharing across multiple accounts. Readings expire on reset
   or after ten minutes. Disable sharing in both clients and delete the files to remove saved values.
 

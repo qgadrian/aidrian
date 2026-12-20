@@ -1422,6 +1422,13 @@ turn. That read included the new request and matched a fresh read of both turns.
 therefore include later appends. It does not freeze history at the first page. This experiment
 does not cover edits to earlier messages or supply a host reference to the installed server plugin.
 
+On macOS, `node scripts/opencode-embedded-stop-proof.mjs` supplies the owned SDK host's
+message reader to the bridge. At the configured 10,000-token threshold the real Stop hook
+sent the shared handoff reminder to the second model request. The two idle callbacks
+belonged to the same root and only the first started a history read. The model replies
+are scripted. This verifies reminder delivery only. The installed server plugin still
+lacks that reader.
+
 On macOS, `node scripts/opencode-embedded-continuation-proof.mjs` uses the same disposable
 SDK 2.6.6 setup. After the source root's idle callback and stored idle message, the application
 runs `aidrian handoff verify` on a changed synthetic copy. The trial confirmed refusal with

@@ -77,13 +77,13 @@ export async function probeResult(execution, expectExit = false) {
   return JSON.parse(output.stdout);
 }
 
-export async function runEmbedded(prepare) {
+export async function runEmbedded(prepare, { primaryTokens } = {}) {
   const base = realpathSync(tmpdir());
   checkParents(base);
   const dir = mkdtempSync(path.join(base, 'aidrian-embedded-'));
   const requests = [];
   let withhold;
-  const server = model(requests, { cached: true, withhold: (kind, rows) => withhold?.(kind, rows) });
+  const server = model(requests, { cached: true, primaryTokens, withhold: (kind, rows) => withhold?.(kind, rows) });
   try {
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');

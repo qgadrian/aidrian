@@ -7,7 +7,8 @@
 // The check also reads the subagent's brief: a handoff file the brief names on a `Handoff file: <path>` line, an absolute
 // `<state>/dispatch/*.json` path whose name holds the agent's own, must exist when it stops. A handback can reach another
 // session than the one that dispatched it, or none once that one has ended, so the file is the record its dispatcher reads.
-// When the agent stops without it, with none of its own background tasks running, and is not sent back for another reason,
+// Only a transcript can authorize a write. Markers supplied without one are checked for reporting alone.
+// When the agent stops without a transcript-requested file, with none of its own background tasks running, and is not sent back for another reason,
 // the stop hook writes its final report there (deliverHandoffs): a brief can name the file for an agent with no file tool or shell, or make it optional,
 // and the report is the handoff either way. The agent is sent back for it only when it has no report to write.
 // A handoff file counts as written only when it is a regular file changed at or after the subagent's transcript began,
@@ -23,13 +24,15 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 
 import { checkoutRoots, repositoryCheckouts } from './git.mjs';
+import { pluginAgentName } from './hosts/index.mjs';
 import { loadConfig } from './config.mjs';
 import { stateDir } from './project.mjs';
 import { ownIssue, ownsHandoff } from './project-run-guard.mjs';
 import { firstPrompt, readText, filesTouched, lastHandback } from './transcript.mjs';
 import { issueHeld, readUnattendedMark } from './unattended-mark.mjs';
 
-const CLAIMED_PATHS = 20;
+import { CLAIMED_PATHS, handoffMarkers, reportRequest } from './brief-markers.mjs';
+export { handoffMarkers };
 // A path an agent's last message names: a .md or .json token with a `/`, not inside a URL or a template, and not after
 // an ellipsis character, which shortens it.
 const CLAIM = /(?<![\w.~/:@<>{}$*%#…-])(~?[\w.-]*\/[\w.~/-]*\.(?:md|json))(?![\w/<>{}*-])/gu;
@@ -62,9 +65,10 @@ export function checkDelivery(input, project, places = {}) {
   return { claims, missing, unwritten, rejected, since };
 }
 
-// When the subagent's run began: the timestamp of its transcript's first entry, in milliseconds, or null when the
-// transcript holds none.
+// When the subagent's run began: the report-only request's start or the transcript's first timestamp.
 export function handoffSince(input) {
+  const request = reportRequest(input);
+  if (request) return request.started_at;
   const transcript = typeof input.agent_transcript_path === 'string' ? readText(input.agent_transcript_path) : null;
   const first = transcript?.split('\n').find((line) => line.trim() !== '');
   if (!first) return null;
@@ -104,10 +108,12 @@ export function unwrittenHandoffs(input, project, places = {}) {
 // reported, never skipped in silence. A dispatch file named for another agent is no mistake to report: it may be that
 // agent's handoff, for this one to read.
 export function briefHandoffs(input, project, places = {}) {
-  const agent = typeof input.agent_type === 'string' ? input.agent_type.split(':').pop() : '';
-  const transcript = agent && typeof input.agent_transcript_path === 'string' ? readText(input.agent_transcript_path) : null;
-  const brief = transcript ? firstPrompt(transcript) : null;
-  if (!brief) return { owed: [], refused: [], rejected: [] };
+  const role = typeof input.agent_type === 'string' ? input.agent_type.split(':').pop() : '';
+  const agent = reportRequest(input) ? pluginAgentName(role) : role;
+  if (!agent.trim()) return { owed: [], refused: [], rejected: [] };
+  const transcript = typeof input.agent_transcript_path === 'string' ? readText(input.agent_transcript_path) : null;
+  const marked = transcript ? handoffMarkers(firstPrompt(transcript)) : reportRequest(input)?.markers;
+  if (!marked?.length) return { owed: [], refused: [], rejected: [] };
   let folder;
   try {
     folder = path.join(stateDir(project), 'dispatch');
@@ -118,9 +124,6 @@ export function briefHandoffs(input, project, places = {}) {
   // The agent's name as the file name's last word, or the one before a last word such as `result`: a branch that holds
   // the name, as in `fix-code-reviewer-S1-backend-developer.json`, does not make the file this agent's.
   const word = new RegExp(`(?:^|[-_.])${escapeRegExp(agent)}(?:[-_.]\\w+)?\\.json$`, 'u');
-  // A CRLF brief's line keeps its `\r` after the split: it is dropped before the marker is matched.
-  const marked = brief.split('\n').flatMap((line) => markerPieces(line.replace(/\r$/u, '')))
-    .map((piece) => HANDOFF_MARKER.exec(piece)).filter(Boolean).map(markedPath);
   const problemOf = (file) => {
     if (!file) return 'names no path';
     return wholePath.test(file) ? null : `is not an absolute \`.json\` path in \`${folder}/\``;
@@ -170,34 +173,6 @@ function linkedFolder(folder) {
   }
 }
 
-// A brief line that names the run's handoff file, in any case, after an optional list marker: `Handoff file: <path>`,
-// `**Handoff file:** <path>`, or `**Handoff file**: <path>`. Its match holds the rest of the line, as `value`.
-const MARKER_WORDS = String.raw`(?:handoff file:|\*\*handoff file:\*\*|\*\*handoff file\*\*:)`;
-const HANDOFF_MARKER = new RegExp(String.raw`^\s*(?:[-*]\s+)?${MARKER_WORDS}(?<value>[\s\S]*)$`, 'iu');
-// A marker that opens a sentence later in a line, as in `Under 4 KB. Handoff file: <path> (...)`.
-const SENTENCE_MARKER = new RegExp(String.raw`[.!?;]\s+(?=${MARKER_WORDS})`, 'giu');
-
-// The pieces of a line a marker may open: the line itself, and the rest of it from each marker that opens a later
-// sentence with no backtick before it on the line. Inside a sentence, as in `Read the earlier handoff file: <path>`,
-// a marker names a file to read, never one owed. After a backtick, a marker may sit in inline code, an example the
-// brief quotes, so only a line-opening one counts there, as before markers were read mid-line.
-// SHORTCUT: a marker after a stray backtick, or after an earlier marker's backticked path, is left unread too; a
-// backticked path that holds `. Handoff file:` reads a second, rejected marker; and a line-opening marker inside a code
-// span that crosses lines is read, as it always was. Telling code from prose took a Markdown reader, and each review
-// round found a new case for one; a reader would replace this rule if such briefs appear.
-function markerPieces(line) {
-  const later = [...line.matchAll(SENTENCE_MARKER)].filter((match) => !line.slice(0, match.index).includes('`'));
-  return [line, ...later.map((match) => line.slice(match.index + match[0].length))];
-}
-
-// The path a marker line names: all inside the backticks that open its value, spaces included, else its first word
-// without trailing punctuation. Any prose after it is not read.
-function markedPath(match) {
-  const value = match.groups.value.trim();
-  const quoted = /^`([^`]+)`/u.exec(value);
-  return quoted ? quoted[1] : (value.split(/\s/u)[0] ?? '').replace(/[.,;:)]+$/u, '');
-}
-
 const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
 
 // `delivery` once the agent's final report is written to each handoff file it owes (`unwritten`), with `written`, the
@@ -218,7 +193,8 @@ export function deliverHandoffs(input, delivery, { running = false, write = true
     const named = { claims: uncovered(input, delivery.claims, owed), missing: uncovered(input, delivery.missing, owed) };
     return { ...delivery, ...named, unwritten: [], pending: owed, written: [] };
   }
-  const report = owed.length ? finalReport(input) : null;
+  // Report-only markers stay owed even in the preview that decides whether to send a correction.
+  const report = owed.length && typeof input.agent_transcript_path === 'string' && input.agent_transcript_path ? finalReport(input) : null;
   if (report === null) return { ...delivery, written: [] };
   const written = write ? writeHandoffs(owed, report, { since: delivery.since ?? null }) : [];
   const covered = write ? written : owed;

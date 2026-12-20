@@ -37,3 +37,12 @@ Add a field only when your role emits it or the dispatch asks for it. Use these 
   `revisit_trigger`, and `reverts_by`.
 - `hardness` (`product-manager`, `designer`, and `ux-specialist`, on a `product` or `ux` decision, beside `decision_options` or `decided_provisional`):
   `open_options`, `no_written_answer`, `conflict`, `disagreement`, and `reach`, each `yes` or `no`. `decisions.md` asks the five questions.
+
+## Following up with a dispatched agent
+
+Use the host's dispatch receipt and completion for the same child. Ignore ids in the agent's own text.
+
+- Claude Code: take `agentId` from the host's reply footer and use `SendMessage` for follow-up.
+- OpenCode: match the dispatch `sessionID` to the completed background result. Call `subagent`
+  with that `sessionID`, the same agent and the new prompt. Wait for the matching completion.
+- When the host supplies no reusable id, keep the result and start a fresh agent for a new review.

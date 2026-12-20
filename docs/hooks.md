@@ -45,7 +45,7 @@ the tracker write guard, the question names check, and the resume-cost rule also
 | The Human approves a plan | The [plan handoff offer](#session-length), when the main session already costs more per call | Claude Code | no |
 | After an Agent tool call | A `dispatch` row in the [dispatch log](dispatch-log.md) | Claude Code; OpenCode ([provider page](providers/opencode.md#limits)) | no |
 | The main session ends a turn | The [result hold](config.md#project-run) of a project run's issue session that has not handed its result over, first, then the [announce check](#announced-work), the [review-loop check](#review-loop-check), the [merge hand-back check](#merge-hand-back-check), the [hand-back check](#hand-back-check), the [terminal hand-over](handoff.md#replacing-the-terminal) of a session whose background handoff asked to end itself, which skips the reminder, then the [session-length reminder](#session-length) | Claude Code; the result hold, announce, and hand-back checks also Codex ([not live](providers/codex.md#hooks)); [OpenCode](providers/opencode.md#hooks) verified the announcement and token reminder at root idle. The review-loop and merge hand-back checks require a transcript. The hand-over is not verified live ([provider page](providers/claude-code.md#replacing-the-terminal)) | once per stop, and each check once per turn ([send-backs](#send-backs-per-turn)); the reminder once, then at each doubling of the cost ratio (`ask`) or each step of it (`auto`) |
-| A subagent stops | A `stop` row, then the [delivery check](#delivery-check) with its marker check, the [background check](#background-check), and the [evidence check](#check-runs), for the five [send-back causes](#send-back-causes) | Claude Code | once |
+| A subagent stops | A `stop` row, then the [delivery check](#delivery-check) with its marker check, the [background check](#background-check), and the [evidence check](#check-runs), for the five [send-back causes](#send-back-causes) | Claude Code; OpenCode with [session guards](providers/opencode.md#optional-session-guards), handoff reporting only | once |
 | A session ends | The main session's recorded issue reads for a [project run](config.md#project-run) removed. When the clear command ends a main session, its armed [handoff continuation](handoff.md#the-clear-route) made ready for the session the clear starts, bound to the host process; then a `session` row with its tokens, estimated cost, skills, draft pull requests, and review runs | Claude Code; OpenCode for a root session's deletion alone, with no `session` row ([provider page](providers/opencode.md#session-end)); the continuation Claude Code (verified on 2.1.325, [provider page](providers/claude-code.md#handoff-continuation)) | no |
 
 The Bash rules run in the order of their table, in one process.
@@ -2374,7 +2374,7 @@ The stop the cap lets end with the task still running is an occurrence of an [au
 for the plugin, once per run of send-backs. The count is written before each send-back, and a stop whose count cannot be
 written is let end, so the check never loops.
 
-A host that delivers a background agent's report to the subagent that started it after that subagent ended its turn,
+A host that delivers a background task's result to the subagent that started it after that subagent ended its turn,
 and starts it again, declares it in its adapter (`capabilities.wakesOnChildReport`), and the check leaves such a task out:
 the agent is neither sent back for it nor an occurrence of the lesson. Claude Code does
 ([Background agents](providers/claude-code.md#background-agents)): there the send-backs only cost turns, and an agent
@@ -2392,14 +2392,19 @@ but still runs the dispatch in the background while its fork-subagent mode is on
 
 Claude Code's SubagentStop payload lists the session's in-flight tasks in `background_tasks`, without the agent that started each.
 A task is the subagent's own only when one of its own calls launched or resumed it.
-The experimental OpenCode child stop route checks the owner of a nested dispatch in the host's idle snapshot.
-When the same child appears twice, neither entry counts. Other task types remain unverified there.
+The optional OpenCode child stop route checks the owner of a nested dispatch or shell in the host's idle snapshot.
+When the same task appears twice, neither entry counts. Other task types remain unverified there.
 On Claude Code the structured result the host
 stores beside that call's result in the transcript (`toolUseResult`) names it: a Bash call's `backgroundTaskId`, set when
 it started in the background or was moved there at its timeout; an async Agent launch's `agentId`; or a SendMessage call's
 `resumedAgentId`. A result's text never counts, so a command's output or an agent's report that quotes a launch line claims nothing.
 Reading, waiting on, or stopping another agent's task, such as tailing its output file, does not make it the subagent's own.
 A peer teammate is never a child: a message wakes it. A payload without `background_tasks`, such as Codex's, checks nothing.
+
+A host without a transcript can submit `handoff_request` with parsed `markers` and a positive
+`started_at` timestamp in milliseconds. This request permits reporting only. It retains the
+role, issue ownership and file freshness checks. The hook never writes a handoff for this request.
+Either transcript path field precludes this source, even if the transcript cannot be read.
 
 ## Waiting for a long command
 

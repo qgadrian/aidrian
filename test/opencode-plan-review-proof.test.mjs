@@ -1,7 +1,7 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { completedReview as checkReview, verifyReport } from '../scripts/opencode-plan-review-proof.mjs';
+import { approvalReply, checkApproval, completedReview as checkReview, verifyReport } from '../scripts/opencode-plan-review-proof.mjs';
 
 const completedReview = messages => checkReview(messages, 'call_5');
 
@@ -29,4 +29,34 @@ test('stdout must include the distinct parent report', () => {
   verifyReport(`${finding}\nFindings only: ${finding}\n`);
   assert.throws(() => verifyReport(`${finding}\n`), /Missing parent/u);
   assert.throws(() => verifyReport(`Findings only:\n${finding}`), /Missing parent/u);
+});
+
+test('only an explicit reply after the hashed proposal approves the unchanged plan', () => {
+  const hash = { role: 'tool', content: 'abc\n' };
+  const proposal = { role: 'assistant', content: 'proposed diff' };
+  const apply = { role: 'user', content: 'apply' };
+  const check = (messages, current = 'abc') => checkApproval(messages, proposal.content, 'abc', current);
+  check([hash, proposal, apply]);
+  for (const history of [[proposal, apply], [hash, apply], [hash, apply, proposal], [hash, proposal],
+    [hash, proposal, { ...apply, role: 'assistant' }], [hash, proposal, { ...apply, content: 'skip' }]]) {
+    assert.throws(() => check(history));
+  }
+  assert.throws(() => check([hash, proposal, apply], 'def'), /Plan changed/u);
+});
+
+test('a decline must be the sole user reply to the proposal', () => {
+  const history = [{ role: 'tool', content: 'abc' }, { role: 'assistant', content: 'diff' }];
+  const reply = (...answers) => approvalReply([...history, ...answers.map(content => ({ role: 'user', content }))],
+    'diff', 'abc');
+  assert.equal(reply('skip'), 'skip');
+  assert.throws(() => reply('skip', 'apply'));
+  assert.throws(() => reply('apply', 'skip'));
+  assert.throws(() => reply('maybe'));
+});
+
+test('a critique cannot stand in for the revision receipt', () => {
+  const check = messages => checkReview(messages, 'call_5', 'Saved.', 'Revise CSV export plan');
+  assert.equal(check([receipt, result]), false);
+  const saved = { ...result, content: result.content.replace('Review CSV', 'Revise CSV').replace(finding, 'Saved.') };
+  assert.equal(check([receipt, saved]), true);
 });

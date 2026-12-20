@@ -143,7 +143,7 @@ async function sessionOf(runner, get, sessionID, blocking = false) {
   remember(runner, root, finished ? last.dir : null, descendants);
   if (!finished) return { root, agent: sessionID, dir, rootDir: null, failed: true };
   return { root, agent: links.length === 0 ? null : sessionID, dir, rootDir: last.dir,
-    dispatcher: links.length ? own?.role : undefined };
+    dispatcher: links.length ? own?.role : undefined, parent: own?.parent, created: own?.created, rootCreated: last.created };
 }
 
 // What one read gave of the session `id`, { parent, dir }, `parent` null when it names none or itself, or null when the
@@ -156,7 +156,7 @@ async function readOf(get, id) {
     const names = typeof parentID === 'string' && parentID !== '' && parentID !== id;
     const role = typeof session.agent === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/u.test(session.agent)
       ? session.agent : undefined;
-    return { parent: names ? parentID : null, dir: session.location?.directory ?? null, role };
+    return { parent: names ? parentID : null, dir: session.location?.directory ?? null, role, created: session.time?.created };
   } catch {
     return null;
   }
@@ -256,7 +256,8 @@ export async function sessionCall(runner, sessionID) {
     const session = await sessionOf(runner, reads.get, sessionID);
     if (session.failed) return { skip: 'read' };
     const folder = (dir) => (isFolder(dir) ? dir : null);
-    return { root: session.root, agent: session.agent, dispatcher: session.dispatcher, dir: folder(session.dir), rootDir: folder(session.rootDir) };
+    return { root: session.root, agent: session.agent, dispatcher: session.dispatcher, dir: folder(session.dir),
+      rootDir: folder(session.rootDir), parent: session.parent, created: session.created, rootCreated: session.rootCreated };
   } catch {
     return { skip: 'read' };
   } finally {

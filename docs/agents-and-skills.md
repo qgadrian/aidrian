@@ -4,7 +4,8 @@ Every agent and skill the plugin ships, grouped, with what each does.
 To edit one of the plugin's own agents, see [agents.md](agent-sources.md).
 On [OpenCode](providers/opencode.md#limits), the plugin offers `knowledge`, `adr-writer`, `lesson`, `harness-health`,
 `session-handoff`, `session-continue`, `worktree-new`, `worktree-cleanup`, `challenge`, `persona-audit`,
-`planning-agent`, `initiative-agent`, and `plan-review`.
+`planning-agent`, `initiative-agent`, `plan-review`, `specialist-review`, and `issue-verify-ac`.
+Specialist review needs a listed reviewer. For read-only acceptance checks, use `--writeback never`.
 For plan critique, [export the planning agent](providers/opencode.md#optional-agent-definitions) as
 `aidrian-planning-agent`. A required gate also needs its own specialist.
 A person starts the fresh session to resume a brief.

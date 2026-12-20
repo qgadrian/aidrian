@@ -31,6 +31,8 @@ Agent: <agent_id | not captured>    Mode: <cold | warm refresh>
 Ask about a finding by its number; the session sends the question to agent <agent_id>.
 ```
 
+Without a verified reusable id, replace the follow-up invitation with "A follow-up requires a fresh review."
+
 Order of the rows, so the first row is the first thing to fix:
 
 1. Open findings before resolved ones.

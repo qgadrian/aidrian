@@ -482,7 +482,7 @@ test('only the owner of a nested dispatch waits for its report without a correct
   const payload = background => opencode.hookInput({ hook_event_name: 'SubagentStop', agent_id: 'ses_worker',
     session_id: 'ses_root', opencode: { version: '2.6.6', background } });
   const input = payload([nested, { ...nested, sessionID: 'ses_peer', childSessionID: 'ses_other' },
-    { kind: 'shell', sessionID: 'ses_worker', shellID: 'sh_1' }]);
+    { kind: 'codemode', sessionID: 'ses_worker', jobID: 'job_1' }]);
   const tasks = runningChildren(input);
   assert.deepEqual(tasks, [{ id: 'ses_leaf', type: 'subagent', description: 'nested' }]);
   assert.deepEqual(blockingChildren(input, tasks), []);
@@ -493,6 +493,25 @@ test('only the owner of a nested dispatch waits for its report without a correct
   assert.deepEqual(runningChildren(payload([nested, { ...nested, sessionID: 'ses_peer' }])), []);
   assert.deepEqual(runningChildren(payload([{ ...nested, childSessionID: 'ses_worker' }])), []);
   assert.deepEqual(runningChildren({ ...payload([]), background_tasks: input.background_tasks }), []);
+});
+
+test('a shell result wakes only its verified owner and a running shell needs no reminder', () => {
+  const shell = { kind: 'shell', sessionID: 'ses_worker', shellID: 'sh_1', command: 'printf ok' };
+  const payload = background => opencode.hookInput({ hook_event_name: 'SubagentStop', agent_id: 'ses_worker',
+    session_id: 'ses_root', opencode: { version: '2.6.6', background } });
+  const input = payload([shell, { ...shell, shellID: 'sh_2', sessionID: 'ses_peer' }]);
+  const tasks = runningChildren(input);
+  assert.deepEqual(tasks, [{ id: 'sh_1', type: 'shell', description: 'printf ok' }]);
+  assert.deepEqual(blockingChildren(input, tasks), []);
+  assert.deepEqual(wakingChildren(input, tasks), tasks);
+  const launch = { output: { shellID: shell.shellID, output: '', exitCode: null },
+    metadata: { shellID: shell.shellID, status: 'running' } };
+  assert.equal(opencode.shellRun(launch).finished, false);
+  assert.equal(opencode.shellRun({ state: 'completed', id: shell.shellID, output: '1 passed' }).finished, false);
+  assert.deepEqual(runningChildren(payload([shell, { ...shell, sessionID: 'ses_peer' }])), []);
+  assert.deepEqual(runningChildren(payload([{ ...shell, shellID: 'ses_leaf' }])), []);
+  assert.deepEqual(runningChildren(payload([{ ...shell, shellID: 'sh_' }])), []);
+  assert.deepEqual(runningChildren({ ...input, agent_id: 'ses_other' }), []);
 });
 
 test('the idle hook`s background work reads as background_tasks, with an id only for the idle session`s own shell, subagent, and job', () => {

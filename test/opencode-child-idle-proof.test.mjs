@@ -1,8 +1,14 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 import { reportHash } from '../plugins/aidrian/lib/dispatch-rows.mjs';
-import { verifyBridge, verifyIdle } from '../scripts/opencode-child-idle-proof.mjs';
+import { callHook } from '../plugins/aidrian/lib/hook-io.mjs';
+import { handle } from '../plugins/aidrian/scripts/hook-subagent-stop.mjs';
+import { checkGuards } from '../scripts/opencode-evidence.mjs';
+import { candidate, replies, sanitizedStop, verifyBridge, verifyIdle } from '../scripts/opencode-child-idle-proof.mjs';
 
 const root = { sessionID: 'ses_root', send: false };
 const child = { sessionID: 'ses_child', parentID: root.sessionID, send: false };
@@ -25,6 +31,34 @@ const blocked = { ...stop, delivered: 'missing', paths: ['docs/idle-proof-missin
   sent_back: true, sent_back_for: ['missing_file'], output_sha256: null };
 const correction = { ...first, users: [...first.users, 'Report names `docs/idle-proof-missing.md`, which does not exist.'] };
 const turns = [first, correction, revised];
+
+test('the recorded candidate child stops replay a missing file refusal and an independent clean control', async t => {
+  const read = file => JSON.parse(readFileSync(new URL(file, import.meta.url)));
+  checkGuards(read('../plugins/aidrian/opencode/routes.generated.json'), [candidate]);
+  const cwd = mkdtempSync(path.join(tmpdir(), 'child-stop-pair-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  mkdirSync(path.join(cwd, '.aidrian'));
+  writeFileSync(path.join(cwd, '.aidrian/config.json'), JSON.stringify({ version: 1, state: { dir: path.join(cwd, 'records') } }));
+  const env = { PATH: process.env.PATH, HOME: cwd, XDG_STATE_HOME: path.join(cwd, 'state') };
+  const replay = verdict => {
+    const { pre } = read(`fixtures/hosts/opencode/subagent-stop-${verdict}.json`);
+    const input = { ...pre, cwd, evidence_turn_id: 'msg_probe', last_assistant_message: replies[pre.last_assistant_message] };
+    const refusal = verdict === 'refusal';
+    const corrected = { ...input, stop_hook_active: true, evidence_turn_id: null, last_assistant_message: 'CHILD_REVISED' };
+    const calls = refusal ? [input, corrected] : [input];
+    assert.deepEqual(sanitizedStop(refusal, calls, events, cwd), pre);
+    return callHook(handle, input, { cwd, env });
+  };
+  const denied = await replay('refusal');
+  assert.equal(denied.status, 2);
+  assert.match(denied.stderr, /`docs\/idle-proof-missing\.md`, which does not exist/u);
+  const clean = await replay('control');
+  assert.equal(clean.status, 0);
+  assert.equal(clean.stderr, '');
+  mkdirSync(path.join(cwd, 'docs'));
+  writeFileSync(path.join(cwd, 'docs/idle-proof-missing.md'), 'Delivered.');
+  assert.equal((await replay('refusal')).status, 0, 'the same report passes once its file exists');
+});
 
 test('bridge ties the real send-back and clean control to the dispatched child', () => {
   const idleChild = { sessionID: child.sessionID, parentID: root.sessionID };

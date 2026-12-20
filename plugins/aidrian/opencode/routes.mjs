@@ -33,7 +33,7 @@ export const GUARDS = Object.freeze([
   Object.freeze({ event: 'Stop', script: 'hook-stop.mjs', fixture: 'stop' }),
 ]);
 
-// Extra checks on identified session tools only. Independent shells and later
+// Extra checks on identified session tools and child idle. Independent shells and later
 // plugin changes remain outside the bridge, so this grants no merge capability.
 export const SESSION_GUARDS = Object.freeze([
   ...GUARDS,
@@ -42,6 +42,7 @@ export const SESSION_GUARDS = Object.freeze([
   Object.freeze({ event: 'PreToolUse', script: 'hook-write.mjs', fixture: 'write' }),
   Object.freeze({ event: 'PreToolUse', script: 'hook-mcp-github.mjs', fixture: 'github', additionalFixtures: Object.freeze(['plugin-github']) }),
   Object.freeze({ event: 'PreToolUse', script: 'hook-tracker-pre.mjs', fixture: 'tracker' }),
+  Object.freeze({ event: 'SubagentStop', script: 'hook-subagent-stop.mjs', fixture: 'subagent-stop' }),
 ]);
 
 export function eventsFor(guards) {

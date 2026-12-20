@@ -24,6 +24,45 @@ in a private global configuration and checked their instructions and last matchi
 Separate test entries verified project overrides and disables. A scripted dispatch and resume
 delivered the exported explorer instructions to the same child on both turns.
 
+### Managed global setup
+
+From a checkout, preview selected roles, then repeat with `--apply` to write them:
+
+```sh
+setup=plugins/aidrian/scripts/opencode-agent-setup.mjs
+node "$setup" install aidrian-coordinator aidrian-explorer
+node "$setup" --apply install aidrian-coordinator aidrian-explorer
+node "$setup" sync aidrian-coordinator aidrian-explorer
+node "$setup" remove aidrian-coordinator aidrian-explorer
+```
+
+`sync` previews updates after a plugin upgrade. `remove` previews deletion. Add `--apply`
+before either verb to proceed. Install adds missing files only; sync leaves missing files alone.
+Each file in `$XDG_CONFIG_HOME/opencode/agents` (default `~/.config/opencode/agents`)
+contains the packaged prompt, description, mode and deny rules. The example installs a primary
+`aidrian-coordinator` with the orchestrator's instructions and restrictions, plus one explorer
+subagent. The separate `aidrian-orchestrator` subagent stays untouched. Setup sets no model.
+For coordinated launch, enable `orchestration: true` in the server plugin options as described
+under [Coordinated sessions](#coordinated-sessions-and-personal-settings). Skip the project
+JSON export for roles already installed globally.
+
+A comment records the role and checksum; changing the file ends automatic
+management. Removal checks that comment even for roles dropped from the catalog.
+
+Use an existing global OpenCode directory. Setup leaves JSON settings untouched and skips
+IDs already present as keys in global `opencode.json`, including disabled roles. Use manual
+export for custom config paths, JSONC, legacy agent directories or unmanaged Markdown agents
+whose names could override other IDs. Avoid concurrent edits; changes apply one file at a time.
+After an interruption, `--apply` also cleans up complete temporary definitions for selected
+roles when the operating system confirms the writer's process ID is unused. If another process
+has reused that ID, cleanup waits for a later apply. Partial `.tmp` files stay outside OpenCode's Markdown discovery
+because setup cannot verify their contents.
+Check project overrides and effective permissions separately before dispatch.
+On OpenCode 2.6.6, `node scripts/opencode-agent-setup-proof.mjs` verified the
+[Markdown definitions](https://opencode.ai/docs/agents), effective deny rules, coordinator
+dispatch, model inheritance and a project disable for the explorer. The command runs two
+disposable standalone sessions against a scripted loopback provider.
+
 ### Project model defaults
 
 For project-specific roles, run this command from the harness checkout with the target project's root:

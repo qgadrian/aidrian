@@ -1,0 +1,186 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { closeSync, linkSync, lstatSync, readFileSync, readdirSync, mkdirSync, openSync, renameSync,
+  unlinkSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { agentSnippet, setupRoot } from '../opencode/agent-export.mjs';
+import { coordinator } from '../opencode/orchestration.mjs';
+
+const digest = text => createHash('sha256').update(text).digest('hex');
+const stat = path => lstatSync(path, { throwIfNoEntry: false });
+
+function directory(path) {
+  const entry = stat(path);
+  if (entry && !entry.isDirectory()) throw new Error(`Expected a real directory: ${path}`);
+  return Boolean(entry);
+}
+
+function render(id, { description, mode, permissions, system }) {
+  if (permissions.some(rule => rule.effect !== 'deny')) throw new Error(`Review permissions for ${id}.`);
+  const body = `description: ${JSON.stringify(description)}
+mode: ${mode}
+permissions: ${JSON.stringify(permissions)}
+---
+
+${system}
+`;
+  return `---\n# aidrian-managed ${id} ${digest(body)}\n${body}`;
+}
+
+const staging = /^\.agent-stage-([1-9]\d{0,8})-[a-f0-9-]{36}\.tmp$/u;
+
+// An interrupted install can leave the staging name linked to the published file.
+function stagedLink(folder, entry) {
+  if (entry.nlink !== 2) return false;
+  return readdirSync(folder).find(name => {
+    if (!staging.test(name)) return false;
+    const other = stat(join(folder, name));
+    return other?.dev === entry.dev && other.ino === entry.ino;
+  });
+}
+
+function snapshot(path, id) {
+  const entry = stat(path);
+  if (!entry) return null;
+  if (!entry.isFile() || (entry.nlink !== 1 && !stagedLink(dirname(path), entry))) return false;
+  const bytes = readFileSync(path);
+  const text = bytes.toString('utf8');
+  const body = text.slice(text.indexOf('\n', 4) + 1);
+  const expected = `---\n# aidrian-managed ${id} ${digest(body)}\n${body}`;
+  if (!bytes.equals(Buffer.from(expected))) return false;
+  return text;
+}
+
+// An explicit Markdown name can override the filename. Only generated files
+// have a known ID. A foreign file makes discovery ambiguous.
+function reserved(root, folder) {
+  for (const name of ['opencode.jsonc', 'agent']) {
+    if (stat(join(root, name))) throw new Error(`Review ${name} manually before setup.`);
+  }
+  if (directory(folder)) {
+    for (const name of readdirSync(folder)) {
+      if (staging.test(name) && stat(join(folder, name))?.isFile()) continue;
+      const id = name.slice(0, -3);
+      if (!/^aidrian-[a-z0-9-]+\.md$/u.test(name) || !snapshot(join(folder, name), id)) {
+        throw new Error('Unmanaged or edited global agent files; use manual export.');
+      }
+    }
+  }
+  const path = join(root, 'opencode.json');
+  if (!stat(path)) return new Set();
+  if (!stat(path).isFile()) throw new Error('Expected a regular opencode.json.');
+  const text = readFileSync(path, 'utf8');
+  try {
+    const config = JSON.parse(text);
+    if (!config || typeof config !== 'object' || Array.isArray(config) || /\{(?:env|file):/u.test(text)) {
+      throw new Error();
+    }
+    // Include duplicate keys, legacy entries and escaped names conservatively.
+    return new Set(Array.from(text.matchAll(/"(?:[^"\\]|\\.)*"\s*:/gu), match =>
+      JSON.parse(match[0].slice(0, -1))));
+  } catch {
+    throw new Error('Cannot verify global opencode.json; use manual export.');
+  }
+}
+
+// Reclaim only a complete managed definition for a selected role after its writer exited.
+// Incomplete bytes cannot prove ownership and stay outside Markdown discovery.
+function recover(folder, ids) {
+  if (!directory(folder)) return;
+  for (const name of readdirSync(folder)) {
+    const match = staging.exec(name);
+    if (!match) continue;
+    try {
+      process.kill(Number(match[1]), 0);
+      continue;
+    } catch (error) {
+      if (error.code !== 'ESRCH') continue;
+    }
+    const path = join(folder, name);
+    const entry = stat(path);
+    if (!entry?.isFile()) continue;
+    for (const id of ids) {
+      const role = join(folder, `${id}.md`);
+      if (entry.nlink === 1 && snapshot(path, id)) unlinkSync(path);
+      else if (entry.nlink === 2 && snapshot(role, id) && stagedLink(folder, stat(role)) === name) unlinkSync(path);
+      else continue;
+      break;
+    }
+  }
+}
+
+function change(folder, { path, id, before, after }) {
+  if (!directory(folder)) mkdirSync(folder, { mode: 0o700 });
+  if (snapshot(path, id) !== before) throw new Error(`Agent changed during setup: ${id}`);
+  if (!after) return unlinkSync(path);
+  // Keep incomplete writes outside discovery. Install must never replace a new arrival.
+  const temp = join(folder, `.agent-stage-${process.pid}-${randomUUID()}.tmp`);
+  const fd = openSync(temp, 'wx', 0o600);
+  try {
+    try {
+      writeFileSync(fd, after);
+    } finally {
+      closeSync(fd);
+    }
+    if (!before) return linkSync(temp, path);
+    if (snapshot(path, id) !== before) throw new Error(`Agent changed during sync: ${id}`);
+    renameSync(temp, path);
+  } finally {
+    if (stat(temp)) unlinkSync(temp);
+  }
+}
+
+function definitions(ids) {
+  const orchestrator = 'aidrian-orchestrator';
+  const sources = new Set(ids);
+  if (sources.delete(coordinator)) sources.add(orchestrator);
+  const { agents } = agentSnippet([...sources]);
+  if (ids.includes(coordinator)) agents[coordinator] = { ...agents[orchestrator], mode: 'primary' };
+  return agents;
+}
+
+export function setup(root, operation, ids, apply = false) {
+  if (!['install', 'sync', 'remove'].includes(operation) || !ids.length ||
+      ids.some(id => !/^aidrian-[a-z0-9-]+$/u.test(id)) || new Set(ids).size !== ids.length) {
+    throw new Error('Usage: [--apply] install|sync|remove aidrian-<role> ...');
+  }
+  if (!directory(root)) throw new Error('Expected an existing global OpenCode directory.');
+  const folder = join(root, 'agents');
+  directory(folder);
+  const removing = operation === 'remove';
+  const agents = removing ? {} : definitions(ids);
+  const taken = removing ? new Set() : reserved(root, folder);
+  const plan = ids.map(id => {
+    const path = join(folder, `${id}.md`);
+    const before = snapshot(path, id);
+    const after = removing ? null : render(id, agents[id]);
+    let action = operation;
+    if (taken.has(id) || before === false) action = 'preserve';
+    else if (before === after) action = 'unchanged';
+    else if (before && operation === 'install') action = 'preserve';
+    else if (!before && operation === 'sync') action = 'missing';
+    return { id, path, before, after, action };
+  });
+  if (apply) {
+    recover(folder, ids);
+    for (const item of plan) {
+      if (item.action === operation) change(folder, item);
+    }
+  }
+  return plan.map(({ id, action }) => ({ id, action }));
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  try {
+    const args = process.argv.slice(2);
+    const apply = args[0] === '--apply';
+    if (apply) args.shift();
+    const [operation, ...ids] = args;
+    const root = setupRoot();
+    const roles = setup(root, operation, ids, apply);
+    console.log(JSON.stringify({ root, apply, roles }, null, 2));
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
+  }
+}

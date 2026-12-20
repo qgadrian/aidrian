@@ -276,7 +276,8 @@ folder and reply. CI replays them with the shared hook and a disposable project 
 records hook input and supplies scripted usage; it injects no history client or hook verdict.
 
 `node scripts/opencode-install-proof.mjs --stop-candidate` tests the unmodified Git snapshot.
-On OpenCode 2.6.4 the installed hook returned 2 for an announcement. The scripted model
+On OpenCode 2.6.4 the installed hook returned 2 for a merge report ending in “Next priority: closing
+the remaining production tool-guard gaps.” The scripted model
 received the warning in its next request, replied `done`, and the hook returned 0. The probe checks the
 installed scripts against the snapshot and requires exactly two model requests for the task.
 

@@ -2488,8 +2488,12 @@ These phrases count, in any case, where the AI is its name from [names](config.m
 
 - "unless the Human says otherwise", "unless told otherwise", "unless the Human objects";
 - "starting now", "proceeding now", "starting on it now";
-- "Claude will now", "I'll start", "Claude will proceed", "we're going to begin";
+- "Claude will now", "I'll start", "Claude will proceed", "we're going to begin", "I'll continue working";
 - "Next, Claude writes", "Next up: Claude will", with one of a short list of verbs.
+
+When a message mentions a merge using "merged" and its last paragraph starts with "Next priority:" or
+"Next step:" followed by an English word ending in "ing", the reminder asks the agent to check the original
+assignment. It can continue only unfinished, authorized work. A merge report by itself requests no extra turn.
 
 It does not fire when the last paragraph ends with a question mark, waits on the Human ("once the Human approves",
 "waits for the Human"), or names another actor, or when the payload lists a background task still running, whose end

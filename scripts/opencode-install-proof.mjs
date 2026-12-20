@@ -268,7 +268,8 @@ async function run(candidate) {
       let text = '';
       for await (const chunk of req) text += chunk;
       const body = JSON.parse(text);
-      if (stop && !handoff) return stopReply(body, res, observations);
+      if (stop && !handoff) return stopReply(body, res, observations,
+        'Confirmed **#12 merged into `main`**.\n\nNext priority: closing the remaining production tool-guard gaps.');
       const { messages, tools } = body;
       if (!tools?.some(t => t.function?.name === 'shell')) return stream(res, { role: 'assistant', content: 'done' });
       const replies = messages.filter(m => m.role === 'tool').map(m => m.content);

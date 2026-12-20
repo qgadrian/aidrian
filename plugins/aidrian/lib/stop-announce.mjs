@@ -3,8 +3,7 @@
 // writes again, so the announced work never starts. The hook sends the agent back once, to do it, or to ask the Human
 // with the question tool when it needs a decision first. docs/hooks.md#announced-work describes it.
 //
-// Only the last paragraph of the final message is read, and only a few phrases count, so a summary of work done or of a
-// later step the Human owns is left alone. Pure: the hook reads the payload and the transcript and passes them in.
+// Only the last paragraph can announce work. A next priority also needs a merge report in the message.
 
 import { ENDED_STATUSES } from './dispatch-rows.mjs';
 import { lastReply } from './names.mjs';
@@ -35,7 +34,7 @@ function announcePatterns(actor) {
     // "Claude will now", "I'll now".
     new RegExp(`(?<![\\p{L}\\p{N}_])(?:${actor})${will}\\s+now\\b`, 'iu'),
     // "I'll start", "Claude will proceed", "we're going to begin".
-    new RegExp(`(?<![\\p{L}\\p{N}_])(?:${actor})${will}\\s+(?:start|begin|proceed|get\\s+started|kick\\s+off|go\\s+ahead)\\b`, 'iu'),
+    new RegExp(`(?<![\\p{L}\\p{N}_])(?:${actor})${will}\\s+(?:start|begin|proceed|continue\\s+(?:with|working|implementing|fixing)|get\\s+started|kick\\s+off|go\\s+ahead)\\b`, 'iu'),
     // "Next, Claude writes the plan", "Next up: Claude will".
     new RegExp(`\\bnext(?:\\s+(?:up|step))?\\s*[,:]?\\s+(?:${actor})(?:${will}|\\s+(?:writes|starts|begins|runs|opens|drafts|implements|builds|dispatches|creates|launches|pushes))\\b`, 'iu'),
   ];
@@ -56,6 +55,12 @@ export function announceReason({ message, ai = null, human = 'the Human', runnin
   if (ENDS_ON_QUESTION.test(paragraph)) return null;
   if (waitsOn(alternatives([human, 'the Human', 'the user', 'you'])).test(paragraph)) return null;
   const actor = alternatives([ai, 'I', 'we']);
+  // A merge can finish one part of a larger assignment. A roadmap alone grants no permission.
+  if (/^(?:\*\*)?next (?:priority|step):(?:\*\*)?\s+[a-z]+ing\b/iu.test(paragraph) && /\bmerged\b/iu.test(message)) {
+    return `${ANNOUNCE_LEAD} after a merge. Check the original request and later instructions. ` +
+      `Continue only unfinished work already authorized by ${human}. A merge does not authorize new work. ` +
+      'If the assignment is complete, paused, cancelled or blocked, end the turn again.';
+  }
   // The earliest phrase is the one quoted back.
   const [match] = announcePatterns(actor).map((pattern) => pattern.exec(paragraph)).filter(Boolean).sort((a, b) => a.index - b.index);
   if (!match) return null;

@@ -2,7 +2,7 @@ import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { reportHash } from '../plugins/aidrian/lib/dispatch-rows.mjs';
-import { verifyShell } from '../scripts/opencode-child-shell-proof.mjs';
+import { flushEvents, verifyShell } from '../scripts/opencode-child-shell-proof.mjs';
 
 const root = 'ses_root';
 const child = 'ses_child';
@@ -45,6 +45,18 @@ function trace() {
     { type: 'shell.exited', shellID, status: 'exited', exit: 0 },
   ];
 }
+
+test('final idle includes delayed observations and requires acknowledgement before returning', async () => {
+  const pending = trace().slice(-2);
+  const delivered = [];
+  const late = { type: 'session.shell.ended' };
+  await flushEvents(pending, async event => {
+    await Promise.resolve();
+    delivered.push(event);
+  }, async () => pending.push(late));
+  assert.deepEqual(delivered, [...trace().slice(-2), late]);
+  await assert.rejects(flushEvents(pending, async () => { throw new Error('rejected'); }, async () => {}), /rejected/u);
+});
 
 test('subscription correlates both IDs independently of order and requires a numeric normal exit', () => {
   const reordered = trace();

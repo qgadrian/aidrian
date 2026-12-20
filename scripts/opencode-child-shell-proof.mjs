@@ -11,6 +11,11 @@ import { checkParents, stream } from './opencode-proof.mjs';
 
 const script = 'hook-subagent-stop.mjs';
 
+export async function flushEvents(events, record, wait = () => new Promise(resolve => setTimeout(resolve, 500))) {
+  await wait();
+  for (const event of events.slice()) await record(event);
+}
+
 function configure(dir, url, bridge) {
   const write = (name, data) => writeFileSync(path.join(dir, name), JSON.stringify(data));
   if (bridge) {
@@ -32,25 +37,32 @@ function configure(dir, url, bridge) {
         event.request.headers.set('x-session', event.sessionID);
         event.request.headers.set('x-kind', event.kind);
       });
-      const record = data => fetch('${url}/event', { method: 'POST', body: JSON.stringify(data) });
+      const record = async data => {
+        const response = await fetch('${url}/event', { method: 'POST', body: JSON.stringify(data), signal: AbortSignal.timeout(2000) });
+        if (!response.ok) throw new Error('Observation rejected');
+      };
+      const events = [];
+      const flush = ${flushEvents.toString()};
       void (async () => {
         for await (const { type, data } of ctx.event.subscribe()) {
           if (type === 'shell.created') {
-            await record({ type, sessionID: data.info.metadata.sessionID, shellID: data.info.id });
+            events.push({ type, sessionID: data.info.metadata.sessionID, shellID: data.info.id });
           } else if (type === 'shell.exited') {
-            await record({ type, shellID: data.id, status: data.status, exit: data.exit });
+            events.push({ type, shellID: data.id, status: data.status, exit: data.exit });
           } else if (type === 'session.shell.ended') {
-            await record({ type, sessionID: data.sessionID, shellID: data.shell?.id,
+            events.push({ type, sessionID: data.sessionID, shellID: data.shell?.id,
               status: data.shell?.status, exit: data.shell?.exit });
           }
         }
-      })().catch(() => record({ type: 'subscription.error' }));
+        events.push({ type: 'subscription.closed' });
+      })().catch(() => events.push({ type: 'subscription.error' }));
       await ctx.tool.hook('execute.after', async ({ sessionID, tool, status, result }) => {
         if (tool === 'shell') await record({ sessionID, tool, status, task: result.metadata.status,
           shellID: result.metadata.shellID, outputID: result.output.shellID, exit: result.output.exitCode });
       });
       await ctx.session.hook('experimental.idle', async ({ sessionID, background }) => {
         const { parentID } = await ctx.session.get({ sessionID });
+        if (!parentID && background.length === 0) await flush(events, record);
         await record({ sessionID, parentID, background });
       });
     } };
@@ -219,7 +231,7 @@ async function run(mode, bridge) {
     configure(dir, `http://127.0.0.1:${server.address().port}`, bridge);
     await exec('opencode', ['run', '--standalone', '-m', 'localprobe/probe', 'ROOT'], options);
     verifyShell(events, mode, bridge && { pending, rows: rows(), trace: lines('trace') });
-    console.log(`Subscription (${mode}): matched shell.created and shell.exited; no session.shell.ended observed.`);
+    console.log(`Subscription (${mode}): matched shell.created and shell.exited; no session.shell.ended through 500 ms after final root idle began.`);
     if (bridge) console.log(`Bridge (${mode}): no correction; only the final child report was hashed.`);
     console.log(`OpenCode 2.6.6 (${mode}): background shell completion woke its child owner, then the parent received the final child report.`);
   } finally {

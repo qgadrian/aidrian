@@ -523,7 +523,9 @@ route counts the shell while running and waits for the result without sending a 
 `--bridge` verified that only the final report received a hash in all three cases.
 
 For these detached tool calls, `ctx.event.subscribe()` delivered `shell.created` and
-`shell.exited`. No `session.shell.ended` arrived during the runs. The proof matches
+`shell.exited`. The observer buffers events through 500 ms after final root idle begins,
+then waits for the recorder to acknowledge each before reporting that idle. No `session.shell.ended`
+arrived within that window. The proof matches
 `shell.created.data.info.metadata.sessionID` to the child and `info.id` to the tool's
 shell ID, then checks `shell.exited.data.id` against that same ID regardless of delivery order.
 The exit event carried `status: "exited"` with numeric `exit` 0 or 7. Timeout carried

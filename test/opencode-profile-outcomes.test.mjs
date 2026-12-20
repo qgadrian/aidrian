@@ -1,0 +1,61 @@
+import '../scripts/test-state.mjs';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import test from 'node:test';
+import { profileOutcomes } from '../plugins/aidrian-opencode-mod/profile-outcomes.mjs';
+
+const model = { providerID: 'local', id: 'probe', variant: 'low' };
+const tokens = { input: 10, output: 5, reasoning: 2, cache: { read: 3, write: 1 } };
+const agent = 'aidrian-explorer';
+const metadata = { coordinatorProfile: 'example', aidrianModels: { [agent]: { model: 'local/probe', effort: 'low' } } };
+const session = { id: 'ses_root', agent: 'aidrian-coordinator', metadata, model, tokens, cost: 0, outcome: 'succeeded' };
+const child = { id: 'ses_child', parentID: session.id, agent, outcome: 'interrupted', cost: 0.02 };
+const reply = { id: 'm1', type: 'assistant', model, finish: 'stop', content: 'private message' };
+
+test('named profiles group root outcomes separately from direct child observations and switches', () => {
+  const reports = profileOutcomes([
+    { session: child, messages: [reply, { ...reply, id: 'm2', model: { ...model, variant: 'high' } }] },
+    { session, messages: [reply] },
+    { session: { ...session, id: 'ses_failed', outcome: 'failed' } },
+    { session: { ...session, id: 'ses_other', metadata: { coordinatorProfile: 'other' }, outcome: undefined }, messages: [reply] },
+    { session: { ...session, id: 'ses_unprofiled', metadata: {} } },
+    { session: { ...child, id: 'ses_nested', parentID: child.id } },
+  ]);
+  assert.deepEqual(reports.map(row => row.profile), ['example', 'other']);
+  assert.deepEqual(reports[0].outcomes, { succeeded: 1, failed: 1, interrupted: 0, unknown: 0 });
+  assert.equal(reports[1].outcomes.unknown, 1);
+  const { root, children } = reports[0].runs[0];
+  assert.equal(children.length, 1);
+  assert.deepEqual([root.tokens, root.cost, children[0].tokens, children[0].cost], [21, 0, null, 0.02]);
+  assert.equal(children[0].outcome, 'interrupted');
+  assert.deepEqual(children[0].requested, model);
+  assert.deepEqual(children[0].observed, [
+    { ...model, comparison: 'match', messages: 1 },
+    { ...model, variant: 'high', comparison: 'different-variant', messages: 1 },
+  ]);
+  assert.equal(reports[0].runs[1].root.unidentified, null);
+});
+
+test('missing evidence stays unknown, including unavailable revert boundaries', () => {
+  const partial = { ...child, agent: 'other', revert: { messageID: 'cut' } };
+  const messages = [{ ...reply, model: { providerID: 'local', id: 'probe' } }, { type: 'assistant' }, { id: 'cut' }, reply];
+  const records = [{ session: { ...session, tokens: {}, cost: undefined } }, { session: partial, messages }];
+  const { root, children: [row] } = profileOutcomes(records)[0].runs[0];
+  assert.deepEqual([root.tokens, root.cost, row.requested, row.unidentified], [null, null, null, 1]);
+  assert.deepEqual(row.observed, [{ providerID: 'local', id: 'probe', variant: null, comparison: 'unknown', messages: 1 }]);
+  partial.agent = agent;
+  assert.equal(profileOutcomes(records)[0].runs[0].children[0].observed[0].comparison, 'unknown-variant');
+  messages[0].model.providerID = 'other';
+  assert.equal(profileOutcomes(records)[0].runs[0].children[0].observed[0].comparison, 'different-model');
+  partial.revert.messageID = 'absent';
+  assert.equal(profileOutcomes(records)[0].runs[0].children[0].unidentified, null);
+  assert.throws(() => profileOutcomes([...records, records[0]]), /unique/u);
+});
+
+test('snapshot command emits only projected evidence', () => {
+  const input = JSON.stringify([{ session: { ...session, title: 'private title' }, messages: [reply] }]);
+  const result = spawnSync(process.execPath, ['scripts/opencode-profile-outcomes.mjs'], { input, encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(JSON.parse(result.stdout)[0].profile, 'example');
+  assert.doesNotMatch(result.stdout, /private|ses_root|m1/u);
+});

@@ -109,6 +109,33 @@ available. Resumes, nested calls, separate review engines, other plugins and unr
 session metadata remain outside this check. Profiles are routing preferences, not
 provider isolation. Use native provider controls for mandatory restrictions.
 
+### Compare profile outcomes
+
+From a checkout, run `node scripts/opencode-profile-outcomes.mjs < snapshots.json`.
+The command reads only the supplied JSON array. Each entry has `session` (OpenCode V2
+`Session.Info`) and optionally `messages` (that session's messages in ascending order).
+For a local integration, call `profileOutcomes(records)` from
+`plugins/aidrian-opencode-mod/profile-outcomes.mjs` with explicitly selected session
+records and their `session.message.list(id)` arrays. Include direct children separately.
+Keep snapshots private. Message `id`, `type` and `model` suffice; omit content.
+
+Each named coordinator profile lists root outcome counts and individual runs with
+their direct children. `requested` is the root's current session selection or the
+child's profile assignment; neither establishes the original request after a switch.
+`observed` counts supplied assistant messages by provider, model and variant before
+the revert boundary. `unidentified` counts missing model identities. A missing
+message list or revert boundary gives `unidentified: null`; an empty observation
+list supplies no model evidence. A missing variant stays `null`. `comparison`
+checks exact provider, model and variant IDs against the selection. A difference
+can reflect an authorized override or resume.
+
+Cost and tokens come from each session's own reported counters (input, output,
+reasoning, cache reads and writes), independently of message coverage. Missing
+counters stay `null`. Only explicit session outcomes count; a stopped reply alone
+leaves the outcome unknown. Samples may be incomplete, profile definitions may
+change, and the figures establish neither savings nor work quality. Checked with
+OpenCode V2 fixtures only.
+
 ## Install
 
 The plugin installs as a package from this repository, by a Git specifier whose `::path:` selector names the plugin

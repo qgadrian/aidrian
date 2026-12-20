@@ -19,6 +19,7 @@ test('cockpit persists only saved changes and reset restores CLI options', async
   await run('reset', 'save');
   assert.deepEqual(saved, {});
   assert.equal(preferences(options, saved).ticketPrefixes, 'ENG');
+  assert.throws(() => parseField('ticketPrefixes', 'K'));
   for (const [key, value] of [['maximum', '11'], ['seconds', '9'], ['ticketPrefixes', 'ENG||OPS']]) {
     assert.throws(() => parseField(key, value));
   }

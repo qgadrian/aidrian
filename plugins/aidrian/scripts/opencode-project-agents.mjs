@@ -70,6 +70,8 @@ export function projectAgentSnippet(root, ids, profile = false) {
     const choice = models.opencode.agents[name];
     if (!choice) continue;
     if (profile) {
+      // An effort alone needs the live parent model at coordinated launch.
+      if (choice.model === undefined) continue;
       role.model = nativeName(reference(choice, id));
       continue;
     }

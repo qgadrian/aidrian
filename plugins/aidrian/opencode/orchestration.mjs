@@ -69,8 +69,9 @@ export function projectRoles(roles, defaults = {}, local = {}) {
     const native = role.ref && `${role.ref.providerID}/${role.ref.id}`;
     const model = local[name]?.model ?? native ?? choice.model;
     const effort = local[name]?.effort ?? (native ? role.ref.variant : choice.effort);
-    const ref = reference({ model, effort }, role.id);
-    return { id: role.id, ref, source: local[name] ? 'personal project' : 'team' };
+    const source = local[name] ? 'personal project' : 'team';
+    if (!model) return { id: role.id, effort, source };
+    return { id: role.id, ref: reference({ model, effort }, role.id), source };
   });
 }
 
@@ -79,15 +80,16 @@ export function launchPlan(profile, overrides, models, selected) {
   if (!primary) throw new Error('Coordinator missing or modified. Check the native profile and permissions.');
   const children = profile.roles.filter(role => role !== primary);
   if (!children.length) throw new Error('Install at least one matching specialist role.');
-  const resolve = role => {
+  const resolve = (role, parent) => {
     const chosen = overrides[role.id] ?? role.ref;
+    if (!chosen && role.effort) return available({ ...parent, variant: role.effort }, models, role.id);
     if (!chosen) return undefined;
     return available(chosen, models, role.id);
   };
-  const model = resolve(primary) ?? available(selected, models, coordinator);
+  const model = resolve(primary, selected) ?? available(selected, models, coordinator);
   const aidrianModels = {};
   for (const role of children) {
-    const ref = resolve(role);
+    const ref = resolve(role, model);
     if (!ref) continue;
     const choice = { model: `${ref.providerID}/${ref.id}`, ...(ref.variant && ref.variant !== 'default' && { effort: ref.variant }) };
     reference(choice, role.id);

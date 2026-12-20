@@ -15,6 +15,15 @@ const engineer = { providerID: 'b', id: 'worker', variant: 'high' };
 const models = [root, engineer].map(ref => ({ ...ref, variants: [{ id: ref.variant }] }));
 const choices = { explorer: { model: 'b/worker', effort: 'high' } };
 
+test('effort alone follows the selected primary and allows terminal replacement', () => {
+  const profile = inspectRoles(agents, catalog);
+  profile.roles = projectRoles(profile.roles, { explorer: { effort: 'low' }, orchestrator: { effort: 'low' } });
+  const plan = launchPlan(profile, {}, models, { ...root, variant: undefined });
+  assert.deepEqual(plan.model, root);
+  assert.deepEqual(plan.metadata.aidrianModels[worker], { model: 'a/planner', effort: 'low' });
+  assert.deepEqual(launchPlan(profile, { [worker]: engineer }, models, root).metadata.aidrianModels[worker], choices.explorer);
+});
+
 test('requires intact primary and child roles and keeps native overrides', () => {
   for (const change of [{ system: '' }, { mode: 'primary' }, { permissions: [] }, { hidden: true }]) {
     const profile = inspectRoles([agents[0], { ...agents[1], ...change }], catalog);

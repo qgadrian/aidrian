@@ -53,6 +53,8 @@ test('explicit profile preserves restrictions, exports variants and keeps the or
   assert.equal(result.status, 0, result.stderr);
   const { agents } = JSON.parse(result.stdout);
   assert.equal(agents[explorer].model, 'local/probe#low');
+  const inherited = project(config({ explorer: { effort: 'low' } }));
+  assert.equal(projectAgentSnippet(inherited, [explorer], true).agents[explorer].model, undefined);
   const role = agentSnippet(['aidrian-orchestrator']).agents['aidrian-orchestrator'];
   assert.deepEqual(agents['aidrian-coordinator'], { ...role, mode: 'primary' });
   assert.equal(agents['aidrian-orchestrator'], undefined);

@@ -23,7 +23,7 @@ export function parseField(key, input) {
   const value = input.trim();
   if (key === 'ticketPrefixes') {
     const prefixes = value.split('|');
-    if (value && (prefixes.length > 32 || prefixes.some(p => !/^[a-z][a-z0-9]{0,15}$/iu.test(p)))) {
+    if (value && (prefixes.length > 32 || prefixes.some(p => !/^[A-Za-z][A-Za-z0-9]{0,15}$/u.test(p)))) {
       throw new Error('Use up to 32 prefixes separated by |, each beginning with a letter and containing up to 16 letters or digits.');
     }
     return value;
@@ -107,7 +107,8 @@ async function assignments(context, saved, persist) {
     const choices = profile.roles.map(role => {
       const ref = draft[role.id] ?? role.ref;
       const source = draft[role.id] ? 'personal' : role.source;
-      return { title: role.id, value: role.id, description: `${ref ? nativeName(ref) : 'Parent model'} · ${source}` };
+      const inherited = role.effort ? `Parent model#${role.effort}` : 'Parent model';
+      return { title: role.id, value: role.id, description: `${ref ? nativeName(ref) : inherited} · ${source}` };
     });
     const key = await dialog.select({
       title: 'Aidrian · Models for new sessions',
@@ -140,8 +141,9 @@ async function start(context, overrides) {
   const plan = launchPlan(profile, overrides, models, ref);
   const summary = profile.roles.map(role => {
     if (role.id === coordinator) return `Primary: ${nativeName(plan.model)}`;
-    const model = overrides[role.id] ?? role.ref ?? plan.model;
-    return `${role.id}: ${nativeName(model)}`;
+    const choice = plan.metadata.aidrianModels[role.id];
+    const name = choice ? choice.model + (choice.effort ? `#${choice.effort}` : '') : nativeName(plan.model);
+    return `${role.id}: ${name}`;
   });
   const ok = await context.ui.dialog.confirm({ title: 'Start a new coordinated session?', message: summary.join('\n') });
   if (!ok) return;

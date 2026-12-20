@@ -31,11 +31,11 @@ function announcePatterns(actor) {
     /\bunless\s+(?:[\p{L}\p{N}'’-]+\s+){1,3}?objects?\b/iu,
     // "Starting now", "Proceeding now", "Starting on it now".
     /\b(?:starting|beginning|proceeding|continuing)\s+(?:(?:on|with)\s+(?:it|that|this)\s+)?now\b/iu,
-    // "Claude will now", "I'll now".
+    // "We will now", "I'll now".
     new RegExp(`(?<![\\p{L}\\p{N}_])(?:${actor})${will}\\s+now\\b`, 'iu'),
-    // "I'll start", "Claude will proceed", "we're going to begin".
+    // "I'll start", "we will proceed", "we're going to begin".
     new RegExp(`(?<![\\p{L}\\p{N}_])(?:${actor})${will}\\s+(?:start|begin|proceed|continue\\s+(?:with|working|implementing|fixing)|get\\s+started|kick\\s+off|go\\s+ahead)\\b`, 'iu'),
-    // "Next, Claude writes the plan", "Next up: Claude will".
+    // "Next, <name> writes the plan", "Next up: we will".
     new RegExp(`\\bnext(?:\\s+(?:up|step))?\\s*[,:]?\\s+(?:${actor})(?:${will}|\\s+(?:writes|starts|begins|runs|opens|drafts|implements|builds|dispatches|creates|launches|pushes))\\b`, 'iu'),
   ];
 }

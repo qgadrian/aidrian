@@ -603,7 +603,7 @@ shell ID, then checks `shell.exited.data.id` against that same ID regardless of 
 The exit event carried `status: "exited"` with numeric `exit` 0 or 7. Timeout carried
 `status: "timeout"` without `exit`, even though the wake text reported 143.
 
-The experimental `shell-evidence.mjs` helper has no production registration. It matches
+The experimental `scripts/opencode-shell-evidence.mjs` helper stays outside the installed plugin. It matches
 the creation, running tool result and exit in any order, keeping the child turn and working
 directory verified at launch. It checks the owner, shell and tool call IDs, process ID and
 command. It retains no output. Duplicate or conflicting observations invalidate pending

@@ -1,4 +1,4 @@
-// Experimental only. One collector per disposable OpenCode context. No bridge registration.
+// One collector per disposable OpenCode context. Kept outside the installed plugin.
 import path from 'node:path';
 
 const session = id => typeof id === 'string' && /^ses_[a-zA-Z0-9]{1,124}$/u.test(id);

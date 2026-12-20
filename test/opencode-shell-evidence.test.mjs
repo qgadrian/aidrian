@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import test from 'node:test';
 import { callOf } from '../plugins/aidrian/opencode/call.mjs';
-import { shellEvidence } from '../plugins/aidrian/opencode/shell-evidence.mjs';
+import { shellEvidence } from '../scripts/opencode-shell-evidence.mjs';
 
 const agent = 'ses_child';
 const root = 'ses_root';

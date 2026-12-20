@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { shellEvidence } from '../plugins/aidrian/opencode/shell-evidence.mjs';
+import { shellEvidence } from './opencode-shell-evidence.mjs';
 
 export const command = 'node --test fixture.test.mjs';
 

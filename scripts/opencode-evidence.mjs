@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { canBlock } from '../plugins/aidrian/lib/hook-result.mjs';
 import { standardToolName } from '../plugins/aidrian/lib/hosts/opencode-names.mjs';
 import { selectRoutes } from '../plugins/aidrian/opencode/route-select.mjs';
-import { admits, GUARDS, HOOKS } from '../plugins/aidrian/opencode/routes.mjs';
+import { admits, SESSION_GUARDS, HOOKS } from '../plugins/aidrian/opencode/routes.mjs';
 
 function read(name) {
   const file = new URL(`../test/fixtures/hosts/opencode/${name}.json`, import.meta.url);
@@ -21,7 +21,7 @@ function matches(route, data, verdict) {
   return call.tool_input && selectRoutes([route], HOOKS, HOOKS[route.event], name).length === 1;
 }
 
-export function checkGuards(routes, guards = GUARDS, load = read) {
+export function checkGuards(routes, guards = SESSION_GUARDS, load = read) {
   const seen = new Set();
   for (const row of guards) {
     const key = `${row.event}/${row.script}`;

@@ -8,7 +8,9 @@ import path from 'node:path';
 import test from 'node:test';
 import { sampleReminder } from '../plugins/aidrian/lib/session-length.mjs';
 import { summaryContext } from '../plugins/aidrian/lib/summary-context.mjs';
-import { candidateRegistry, command, handoffCall, handoffReminder, installLauncher, observeHook, postVerdict,
+import { GUARDS, SESSION_GUARDS } from '../plugins/aidrian/opencode/routes.mjs';
+import { checkGuards } from '../scripts/opencode-evidence.mjs';
+import { command, handoffCall, handoffReminder, installLauncher, observeHook, postVerdict,
   stopVerdict, verifyCandidate, verifyDefaultAgents, verifyDelivery, verifyInstall, verifyStopCandidate, verifySummary } from '../scripts/opencode-install-proof.mjs';
 
 const skills = ['skills/session-handoff/SKILL.md', 'skills/session-handoff/references/brief-template.md',
@@ -174,18 +176,17 @@ test('installed summary context reaches each summary attempt once and neither pr
   assert.throws(() => check(), /differs from Git/u);
 });
 
-test('adding the three disposable guards preserves the production Stop route', () => {
+test('the opt-in registry preserves Stop and every session guard needs live evidence', () => {
   const load = name => readFileSync(new URL(`../plugins/aidrian/opencode/${name}`, import.meta.url), 'utf8');
-  const text = load('routes.mjs');
   const routes = JSON.parse(load('routes.generated.json'));
-  const modified = candidateRegistry(text, routes);
-  const guard = ['agent-gates', 'bash', 'write'].map(id =>
-    `  Object.freeze({"event":"PreToolUse","script":"hook-${id}.mjs","fixture":"${id}"}),\n`).join('');
-  assert.ok(modified.includes(guard));
-  assert.equal(modified.replace(guard, ''), text);
-  assert.throws(() => candidateRegistry(modified, routes));
-  assert.throws(() => candidateRegistry(text + text, routes));
-  assert.throws(() => candidateRegistry(text, []));
+  assert.deepEqual(SESSION_GUARDS.slice(0, GUARDS.length), GUARDS);
+  assert.deepEqual(SESSION_GUARDS.slice(GUARDS.length).map(g => g.fixture),
+    ['agent-gates', 'bash', 'write', 'github', 'tracker']);
+  checkGuards(routes);
+  for (const guard of SESSION_GUARDS) {
+    assert.throws(() => checkGuards(routes.filter(r => r.script !== guard.script)));
+    assert.throws(() => checkGuards(routes, [...SESSION_GUARDS, guard]));
+  }
 });
 
 test('the installed handoff probe requires a reminder after the completed checkpoint', () => {

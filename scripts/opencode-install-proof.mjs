@@ -14,7 +14,6 @@ import { checkParents, stream } from './opencode-proof.mjs';
 import { model, verify as verifyCompaction } from './opencode-compaction-proof.mjs';
 import { summaryContext } from '../plugins/aidrian/lib/summary-context.mjs';
 import { isolateProject } from './opencode-mcp-proof.mjs';
-import { checkGuards } from './opencode-evidence.mjs';
 import { guard as stopGuard, reply as stopReply } from './opencode-stop-proof.mjs';
 import { sampleReminder } from '../plugins/aidrian/lib/session-length.mjs';
 import { readCatalog } from '../plugins/aidrian/opencode/agents.mjs';
@@ -29,7 +28,6 @@ export const command = 'set -- "$XDG_CACHE_HOME"/opencode/npm/git-source-*/*/nod
 const references = ['brief-template.md', 'brief-reread.md'].map(name => `skills/session-handoff/references/${name}`);
 const handoffFiles = ['skills/session-handoff/SKILL.md', ...references, 'skills/session-continue/SKILL.md'];
 
-const registry = 'plugins/aidrian/opencode/routes.mjs';
 const bash = 'hook-bash.mjs';
 const gate = 'hook-agent-gates.mjs';
 const fileGuard = 'hook-write.mjs';
@@ -47,17 +45,7 @@ const guardedCalls = [
   ['write', { path: 'allowed.md', content: 'allowed\n' }],
 ];
 
-export function candidateRegistry(text, routes) {
-  const guards = [[gate, 'agent-gates'], [bash, 'bash'], [fileGuard, 'write']]
-    .map(([script, fixture]) => ({ event: 'PreToolUse', script, fixture }));
-  checkGuards(routes, [stopGuard, ...guards]);
-  const line = 'export const GUARDS = Object.freeze([\n';
-  assert.equal(text.split(line).length, 2, new ProbeFailure('expected one guard registry'));
-  for (const { script } of guards) assert.ok(!text.includes(script), new ProbeFailure(`${script} already registered`));
-  return text.replace(line, line + guards.map(guard => `  Object.freeze(${JSON.stringify(guard)}),\n`).join(''));
-}
-
-function snapshot(source, env, candidate) {
+function snapshot(source, env) {
   mkdirSync(source);
   const run = (program, ...args) => execFileSync(sandbox, ['-p', policy, program, ...args],
     { cwd: source, env, timeout: 15000 });
@@ -66,17 +54,7 @@ function snapshot(source, env, candidate) {
   run('tar', '-xf', archive);
   run('git', 'init', '-q', '-b', 'main');
   run('git', 'add', '-f', 'plugins/aidrian');
-  if (candidate) {
-    const file = path.join(source, registry);
-    const routes = JSON.parse(readFileSync(path.join(source, 'plugins/aidrian/opencode/routes.generated.json')));
-    const expected = candidateRegistry(readFileSync(file, 'utf8'), routes);
-    writeFileSync(file, expected);
-    assert.equal(run('git', 'diff', '--name-only').toString(), `${registry}\n`);
-    run('git', 'add', registry);
-    assert.equal(run('git', 'show', `:${registry}`).toString(), expected);
-  }
-  run('git', '-c', 'user.name=probe', '-c', 'user.email=probe@example.invalid', 'commit', '-qm',
-    candidate ? 'Disposable guard candidate' : 'probe');
+  run('git', '-c', 'user.name=probe', '-c', 'user.email=probe@example.invalid', 'commit', '-qm', 'probe');
   return `git+${pathToFileURL(source).href}#main::path:plugins/aidrian`;
 }
 
@@ -412,7 +390,7 @@ async function run(candidate) {
       XDG_DATA_HOME: file('data'), XDG_CACHE_HOME: file('cache'), XDG_CONFIG_HOME: file('config'),
       AIDRIAN_OPENCODE_TRACE: file('trace'),
       OPENCODE_DISABLE_MODELS_FETCH: '1', OPENCODE_DISABLE_AUTOUPDATE: '1', OPENCODE_DISABLE_DEFAULT_PLUGINS: '1' };
-    const spec = snapshot(file('source'), env, candidate === '--blocking-candidate');
+    const spec = snapshot(file('source'), env);
     if (handoff) {
       const config = file('project/.aidrian/config.json');
       writeFileSync(config, JSON.stringify({ ...JSON.parse(readFileSync(config)), state: { dir: file('record') },
@@ -430,7 +408,8 @@ async function run(candidate) {
     env.PATH = `${file('tools')}:/usr/bin:/bin:/usr/sbin:/sbin`;
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
-    const plugins = candidate ? [spec] : [observePath(dir), spec];
+    const entry = candidate === '--blocking-candidate' ? { package: spec, options: { sessionGuards: true } } : spec;
+    const plugins = candidate ? [entry] : [observePath(dir), entry];
     if (summary) plugins.push(summaryObserver(dir));
     writeFileSync(path.join(cwd, 'opencode.json'), JSON.stringify({ plugins, model: 'localprobe/probe',
       provider: { localprobe: { npm: '@ai-sdk/openai-compatible', options: {

@@ -1,7 +1,18 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { profile, verify } from '../scripts/opencode-confined-run.mjs';
+import { groupEnded, profile, verify } from '../scripts/opencode-confined-run.mjs';
+
+test('only an absent fixture group permits cleanup after a successful launch', () => {
+  const missing = (pid, signal) => {
+    assert.deepEqual([pid, signal], [-42, 0]);
+    throw Object.assign(new Error(), { code: 'ESRCH' });
+  };
+  assert.equal(groupEnded(42, missing), true);
+  assert.equal(groupEnded(42, () => true), false);
+  assert.equal(groupEnded(42, () => { throw Object.assign(new Error(), { code: 'EPERM' }); }), false);
+  for (const pid of [undefined, 0, 1, -42]) assert.equal(groupEnded(pid, missing), false);
+});
 
 test('only private state and task writes are granted, with protected files excluded', () => {
   const rules = profile();

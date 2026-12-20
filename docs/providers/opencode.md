@@ -372,6 +372,8 @@ and a scripted loopback provider. The shell and its `/bin/sh` child each wrote a
 `Operation not permitted` replacing a sibling file and a file under the protected task directory.
 All four originals survived. The sandbox grants writes to private runtime state, the rest of the task
 tree (including Git metadata) and `/dev/null`.
+Each launch uses a separate process group. A failed launch or an unconfirmed group exit leaves
+the fixture in place and prints its path. This check cannot account for descendants that leave the group.
 
 Restricting outbound TCP to the provider port gave `Transport: EPERM`: `--standalone` also connects to
 its private server on a dynamic port. The working profile permits **all loopback TCP ports**. The script

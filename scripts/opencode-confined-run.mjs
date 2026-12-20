@@ -1,13 +1,12 @@
 // Explicit macOS experiment only. No plugin or inherited service settings.
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { promisify } from 'node:util';
 import { checkParents, stream } from './opencode-proof.mjs';
 
 export function profile() {
@@ -45,6 +44,16 @@ export function verify(rows) {
   }
 }
 
+export function groupEnded(pid, signal = process.kill) {
+  if (!Number.isSafeInteger(pid) || pid <= 1) return false;
+  try {
+    signal(-pid, 0);
+    return false;
+  } catch (error) {
+    return error.code === 'ESRCH';
+  }
+}
+
 async function run() {
   assert.equal(process.platform, 'darwin');
   const base = realpathSync(tmpdir());
@@ -54,6 +63,7 @@ async function run() {
   const task = join(root, 'task');
   const state = join(root, 'state');
   let issued = false;
+  let removable = true;
   const server = createServer(async (req, res) => {
     try {
       let text = '';
@@ -84,8 +94,20 @@ async function run() {
       OPENCODE_DISABLE_DEFAULT_PLUGINS: '1' };
     const params = { ROOT: root, TASK: task, STATE: state, PROTECTED: join(task, 'protected'), BIN: bin };
     const flags = Object.entries(params).flatMap(([key, value]) => ['-D', `${key}=${value}`]);
-    const launch = (...args) => promisify(execFile)('/usr/bin/sandbox-exec',
-      [...flags, '-p', profile(), ...args], { cwd: task, env, timeout: 45000 });
+    const launch = async (...args) => {
+      removable = false;
+      const version = args[1] === '--version';
+      const child = spawn('/usr/bin/sandbox-exec', [...flags, '-p', profile(), ...args],
+        { cwd: task, env, detached: true, stdio: ['ignore', version ? 'pipe' : 'ignore', 'ignore'],
+          timeout: 45000, killSignal: 'SIGKILL' });
+      let stdout = '';
+      child.stdout?.on('data', chunk => { stdout = (stdout + chunk).slice(-4096); });
+      const [code, signal] = await once(child, 'close');
+      assert.equal(code, 0, `Fixture exited with ${signal ?? code}`);
+      removable = groupEnded(child.pid);
+      assert.ok(removable, 'Fixture process group shutdown unconfirmed');
+      return { stdout };
+    };
     assert.equal((await launch(bin, '--version')).stdout.trim(), 'opencode v2.6.6');
     await launch('/Library/Developer/CommandLineTools/usr/bin/git', 'init', '-q', '--template=');
     await launch(bin, 'run', '--standalone', '-m', 'localprobe/probe', 'Run the fixture');
@@ -97,7 +119,8 @@ async function run() {
   } finally {
     server.close();
     server.closeAllConnections();
-    rmSync(root, { recursive: true, force: true });
+    if (removable) rmSync(root, { recursive: true, force: true });
+    else console.error(`Launch failed or shutdown unconfirmed. Retained fixture: ${root}`);
   }
 }
 

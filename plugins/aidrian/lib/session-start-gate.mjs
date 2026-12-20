@@ -121,6 +121,14 @@ function identifyFor({ store, root, floor, tags, driver, env, now }, state) {
 // Whether the new session `id` holds the driver mark `driver` names, when there is one: filed now, or none needed.
 const markedDriver = (id, driver, env, now) => !driver || Boolean(safely(() => markDriver(id, { run: driver.run, root: driver.root, state: driver.state, env, now })));
 
+// Check at the time of the decision, including when a host failed before taking the hold.
+export function priorStart(store, session) {
+  const record = safely(() => lookStarted(store, session, { now: Date.now() }));
+  return !record || record.unread
+    ? { unread: "the gate could not read this session's start record; an earlier session may still be running" }
+    : { earlier: record.value };
+}
+
 // The hold startHeld gives the adapter: the claim, then one start per session, then the pending mark. It notes in
 // `state` the pending mark's file, whether it took the claim, why it refused, as startHeld's `refused` outcome, and
 // whether it passed a live start record because the host listed that session as ended. Once the pending mark is filed,
@@ -134,12 +142,11 @@ function holdFor({ session, ended, store, root, env, intent }, state) {
       return false;
     }
     state.claimed = true;
-    const record = safely(() => lookStarted(store, session, { now: Date.now() }));
-    if (!record || record.unread) {
-      state.refusal = { unread: 'the gate could not read this session’s start record; an earlier session may still be running' };
+    const { earlier, unread } = priorStart(store, session);
+    if (unread) {
+      state.refusal = { unread };
       return false;
     }
-    const earlier = record.value;
     const answer = earlier ? safely(() => ended?.(earlier)) : true;
     if (answer !== true) {
       state.refusal = { earlier, answer: answer === false ? false : null };

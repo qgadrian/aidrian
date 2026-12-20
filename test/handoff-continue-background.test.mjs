@@ -521,6 +521,29 @@ test('a launch whose outcome is unknown keeps its pending mark, arms nothing, an
   assert.match(result.out[1], /since `claude --bg` exited 1: lost the supervisor\./u);
 });
 
+for (const [route, options, args] of [
+  ['machine fallback', { local: null }, {}],
+  ['explicit clear', {}, { override: 'clear' }],
+  ['configured clear', { handoff: { continue: 'clear' } }, {}],
+]) {
+  test(`${route} leaves an unreadable start record intact and arms nothing`, t => {
+    const setting = setup(t, options);
+    passCheck(setting);
+    const file = path.join(setting.store.dir, `started-${SESSION}.json`);
+    writeFileSync(file, '{', { mode: 0o600 });
+    const { run, calls } = fakeRun({ own: setting.dir });
+    const result = gate(setting, { run, ...args });
+    assert.equal(result.out[0], 'continue: none');
+    assert.match(result.out[1], /could not read.*start record/);
+    assert.equal(readArmed(setting.store, SESSION), null);
+    assert.equal(readFileSync(file, 'utf8'), '{');
+    rmSync(file);
+    assert.equal(gate(setting, { run, ...args }).out[0], 'continue: clear');
+    assert.equal(readArmed(setting.store, SESSION)?.route, 'clear');
+    assert.deepEqual(bgCalls(calls), []);
+  });
+}
+
 test('an unreadable start record blocks launch and clear fallback until repaired', t => {
   const setting = setup(t);
   passCheck(setting);
@@ -534,6 +557,10 @@ test('an unreadable start record blocks launch and clear fallback until repaired
   assert.match(result.out[1], /could not read.*start record/);
   assert.equal(readArmed(setting.store, SESSION), null);
   assert.equal(readFileSync(file, 'utf8'), '{');
+  const unavailable = gate(setting, { run: () => ({ status: 1, stdout: '', stderr: 'listing unavailable' }) });
+  assert.equal(unavailable.out[0], 'continue: none');
+  assert.match(unavailable.out[1], /could not read.*start record/);
+  assert.equal(readArmed(setting.store, SESSION), null);
   rmSync(file);
   gate(setting, { run });
   assert.equal(bgCalls(calls).length, 1);
@@ -552,13 +579,16 @@ test('a start the gate cannot record is stopped and falls back; one it cannot st
     return { status: 0, stdout: 'backgrounded · abcd1234 · test\n', stderr: '' };
   };
   const { run, calls } = fakeRun({ own: setting.dir, start });
-  const result = gate(setting, { run, env });
+  const result = gate(setting, { run(command, args, options) {
+    const reply = run(command, args, options);
+    if (args[0] === 'stop') rmSync(file, { recursive: true });
+    return reply;
+  }, env });
   assert.deepEqual(result.out.slice(0, 2), ['continue: clear', 'fallback: the background session abcd1234 started, but its chain floor, unattended mark, and start record could not all be recorded, so it was stopped; this handoff goes on by the clear route']);
   assert.deepEqual(calls.filter((call) => call.args[0] === 'stop').map((call) => call.args), [['stop', 'abcd1234']]);
   assert.equal(readArmed(setting.store, SESSION)?.route, 'clear', 'the clear route is armed in its place');
   assert.ok(!readdirSync(path.join(xdg, 'aidrian', 'unattended')).some((name) => name.startsWith('pending.')), 'a stopped session needs no pending mark');
 
-  rmSync(file, { recursive: true });
   const unstoppable = gate(setting, { run: fakeRun({ own: setting.dir, start, stop: { status: 1 } }).run, env });
   assert.deepEqual(unstoppable.out, [
     'continue: none',
@@ -1832,6 +1862,19 @@ const otherTree = (setting) => {
   const blob = setting.git('hash-object', '-w', '--stdin', { input: 'more\n' }).trim();
   return setting.git('mktree', { input: `${setting.git('ls-tree', 'HEAD')}100644 blob ${blob}\tnotes.txt\n` }).trim();
 };
+
+test('a stalled chain cannot arm clear over an unreadable start record before the hold', t => {
+  const setting = setup(t, { text: brief(2) });
+  assert.ok(hopFloor(setting, 2, { tree: treeAt(setting), done: 0, stalls: STALL_HOPS - 1 }));
+  passCheck(setting);
+  writeFileSync(path.join(setting.store.dir, `started-${SESSION}.json`), '{', { mode: 0o600 });
+  const { run, calls } = fakeRun({ own: setting.dir });
+  const result = gate(setting, { run });
+  assert.equal(result.out[0], 'continue: none');
+  assert.match(result.out[1], /could not read.*start record/);
+  assert.deepEqual(bgCalls(calls), []);
+  assert.equal(readArmed(setting.store, SESSION), null);
+});
 
 test('a chain whose last two hops made no new commit and no new Done item goes on by the clear route and names why', (t) => {
   const setting = setup(t, { text: brief(2) });

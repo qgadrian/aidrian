@@ -47,7 +47,7 @@ import { branchOf } from './handoff-sections.mjs';
 import { sectionItems } from './markdown-sections.mjs';
 import { committedConfigFile, defaultStateDir, findProject, projectAt, projectCheckouts, stateDir } from './project.mjs';
 import { pushPreflight } from './push-preflight.mjs';
-import { safely, startHeld } from './session-start-gate.mjs';
+import { priorStart, safely, startHeld } from './session-start-gate.mjs';
 import { drivenRunStart } from './run-driver.mjs';
 import { olderWrap } from './shell-init.mjs';
 import { END_SAY, endLine, lastHopCheck, OPEN_ID, readFollows, replacer, shellPid, terminalOf, typedSince } from './terminal-replace.mjs';
@@ -335,6 +335,10 @@ function decide({ found, store, session, routed, host, chainOf, env, now, run, w
 // Arms `route` for `session` and returns its lines: `continue: <route>`, the `fallback:` line when the handoff asked for
 // another route, and the `say:` line.
 function armed({ host, found, slug, chain, hash, store, session, now, route, fallback }) {
+  if (route === 'clear') {
+    const { unread } = priorStart(store, session);
+    if (unread) return unreadStart(unread, slug);
+  }
   if (!arm(store, { route, session, brief: found.path, slug, chain, sha256: hash }, { now })) {
     return { exitCode: 2, out: [], err: [`could not arm the continuation of ${found.path}`] };
   }
@@ -450,7 +454,8 @@ function startInBackground(ready) {
   if (held.outcome === 'none') {
     // A start that failed before its hold never read the start record: a session it names still owns the work, unless
     // the hold passed it because the host listed that session as ended.
-    const live = held.ended ? null : safely(() => readStarted(store, session, { now: Date.now() }));
+    const { earlier: live, unread } = held.ended ? {} : priorStart(store, session);
+    if (unread) return unreadStart(unread, slug);
     if (live) return none(`no background session started, since ${held.problem}; ${owner(handoff, live, slug)}`);
     return fallBack(`no background session started, since ${held.problem}`);
   }
@@ -464,11 +469,15 @@ function sameFolder(one, other) {
   return foldCase(a) === foldCase(b);
 }
 
+function unreadStart(reason, slug) {
+  return none(`${reason}. Check the host's session list before resuming the brief ${slug}`);
+}
+
 // A start startHeld refused at its hold: no session starts, and no clear is armed beside one that may own the work.
 // `held.stopping` says the last hop's stop of this session is under way; `held.busy` names a claim it could not take;
 // else `held.earlier` is the live start record and `held.answer` what the host's listing said of it.
 function refusedLines({ handoff, held, slug }) {
-  if (held.unread) return none(`${held.unread}. Check the host’s session list before resuming the brief ${slug}`);
+  if (held.unread) return unreadStart(held.unread, slug);
   if (held.stopping) {
     return none(`this session is being stopped as the last hop of its chain, after its turn ended with \`aidrian handoff end\`, so it starts no background session; a person resumes the brief ${slug} by hand`);
   }

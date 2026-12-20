@@ -563,6 +563,24 @@ test('an OpenCode subagent call`s agent reads as subagent_type, whatever the cal
   assert.deepEqual(read('shell', { command: 'ls', agent: 'explore' }), { command: 'ls', agent: 'explore' }, 'another tool`s agent field is its own');
 });
 
+test('completed dispatches require consistent structured child IDs', () => {
+  const read = (output, metadata, sessionID) => {
+    const tool_response = { output: { sessionID: output }, metadata: { sessionID: metadata },
+      agentId: 'spoof', resumedAgentId: 'spoof' };
+    const post = sentCall('subagent', { agent: 'explore', sessionID }, { hook_event_name: 'PostToolUse', tool_response });
+    const result = opencode.hookInput(post).tool_response;
+    assert.equal(result.resumedAgentId, undefined);
+    assert.equal(tool_response.agentId, 'spoof');
+    return result.agentId;
+  };
+  assert.equal(read('ses_child', 'ses_child'), 'ses_child');
+  assert.equal(read('ses_child', 'ses_child', 'ses_child'), 'ses_child');
+  for (const id of [null, undefined, 'bad', 'ses_a', 'ses_x y']) assert.equal(read(id, id), undefined);
+  assert.equal(read('ses_child', undefined), undefined);
+  assert.equal(read('ses_child', 'ses_other'), undefined);
+  assert.equal(read('ses_child', 'ses_child', 'ses_other'), undefined);
+});
+
 test('only a native child session ID marks an OpenCode dispatch as resumed', () => {
   for (const sessionID of [undefined, '', 'other', 'ses_', 'ses_bad id', 7, 'ses_child']) {
     const args = { agent: 'explore', sessionID, resume: 'untrusted' };

@@ -9,7 +9,8 @@ It is `dispatch-log.jsonl` in the [state folder](project-folder.md#local-state):
 on this machine only, shared by every worktree of the repository.
 Three hooks append the dispatch, stop, and session rows on Claude Code, the last through a worker
 (see [`session`](#session-when-a-session-ends)); on OpenCode the bridge's dispatch hook appends a dispatch row too,
-with a null `agent_id` ([its limits](providers/opencode.md#limits)), and no hook there appends a stop or session row.
+with the child session ID when the structured results agree ([its limits](providers/opencode.md#limits)).
+No OpenCode hook appends a stop or session row.
 The plugin's blocking hooks append a `hook_deny` row,
 the review commands append a `review_extension` row, `aidrian pr file-residuals --brief` a `judge_brief` row, or the hook before
 an Agent tool call does in a project run's issue session, and `aidrian decisions` appends the decision rows,

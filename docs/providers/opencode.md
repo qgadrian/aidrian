@@ -1131,7 +1131,10 @@ one consistent host version throughout each run.
   It writes a row too, so the rows count more dispatches than there were subagents.
   A row says its subagent did not run in the background, since it reads Claude Code's
   `run_in_background` and `async_launched`, which OpenCode's call does not have, though by that source OpenCode's
-  subagents always do; no test asserts this. No OpenCode session has run this.
+  subagents always do. The background flag remains unreliable.
+  On 2.6.6 `node scripts/opencode-role-proof.mjs` matched `agent_id` to the independently observed
+  child on fresh, resumed and nested dispatches. Missing or conflicting output and metadata IDs
+  leave `agent_id` null, as does a mismatch with the requested child on resume.
 - An MCP server whose namespace ends in `_`, holds `__`, or is `opencode`, `automation`, `machine`, or `browser`, or
   whose tool's effective name starts with `mcp__`, has no standard name: its calls run no route and are counted
   unguarded after execution. In tests the before-call hook refuses any unidentified tool with trace status `unknown`

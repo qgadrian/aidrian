@@ -87,6 +87,20 @@ function backgroundTasks(entries, owner) {
 // the call gives; an input that names no agent stays as it is.
 const agentInput = (given) => (isObject(given) && text(given.agent) !== null ? { ...given, subagent_type: given.agent } : given);
 
+const sessionId = value => typeof value === 'string' && /^ses_[a-zA-Z0-9]+$/u.test(value);
+
+// The bridge forwards completed dispatches only. Both native IDs must agree
+// with each other and, on a follow-up, with the requested child.
+function dispatchResult(input, args) {
+  const native = { ...input.tool_response };
+  delete native.agentId;
+  delete native.resumedAgentId;
+  const id = native.output?.sessionID;
+  if (sessionId(id) && native.metadata?.sessionID === id && id !== input.session_id && id !== input.agent_id &&
+      (args?.sessionID === undefined || args.sessionID === id)) native.agentId = id;
+  return native;
+}
+
 const PREFIX = 'aidrian-';
 const AGENTS = path.resolve(import.meta.dirname, '../../opencode/agents');
 // Config accepts free text. Allow only a single provider/model pair, without variant syntax.
@@ -122,9 +136,12 @@ function standardPayload(input) {
     if (input.hook_event_name === 'PostToolUse' && isObject(args)) {
       args = { ...args };
       delete args.resume;
-      if (typeof args.sessionID === 'string' && /^ses_[a-zA-Z0-9]+$/u.test(args.sessionID)) args.resume = args.sessionID;
+      if (sessionId(args.sessionID)) args.resume = args.sessionID;
     }
     named = { ...named, tool_input: args };
+    if (input.hook_event_name === 'PostToolUse' && isObject(input.tool_response)) {
+      named.tool_response = dispatchResult(input, args);
+    }
   }
   const { background } = input.opencode;
   if (!Array.isArray(background)) return named;

@@ -1,0 +1,45 @@
+import '../scripts/test-state.mjs';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readCatalog } from '../plugins/aidrian/opencode/agents.mjs';
+import { coordinator, applyChoices, inspectRoles, launchPlan } from '../plugins/aidrian/opencode/orchestration.mjs';
+
+const catalog = readCatalog();
+const worker = 'aidrian-explorer';
+const agents = [
+  { ...catalog['aidrian-orchestrator'], id: coordinator, mode: 'primary' },
+  { ...catalog[worker], id: worker },
+];
+const root = { providerID: 'a', id: 'planner', variant: 'low' };
+const engineer = { providerID: 'b', id: 'worker', variant: 'high' };
+const models = [root, engineer].map(ref => ({ ...ref, variants: [{ id: ref.variant }] }));
+const choices = { explorer: { model: 'b/worker', effort: 'high' } };
+
+test('requires intact primary and child roles and keeps native overrides', () => {
+  for (const change of [{ system: '' }, { mode: 'primary' }, { permissions: [] }, { hidden: true }]) {
+    const profile = inspectRoles([agents[0], { ...agents[1], ...change }], catalog);
+    assert.throws(() => launchPlan(profile, {}, models, root), /specialist/);
+  }
+  const native = [agents[0], { ...agents[1], model: root }];
+  assert.deepEqual(inspectRoles(native, catalog, choices).roles[1].ref, root);
+  assert.deepEqual(inspectRoles(native, catalog, choices, choices).roles[1].ref, engineer);
+  assert.throws(() => launchPlan(inspectRoles([], catalog), {}, models, root), /Coordinator/);
+});
+
+test('checks every variant before launch and applies choices only on fresh direct dispatch', async () => {
+  const profile = inspectRoles(agents, catalog, choices);
+  assert.throws(() => launchPlan(profile, {}, [], root), /unavailable/);
+  assert.throws(() => launchPlan(profile, { [worker]: { ...engineer, variant: 'low' } }, models, root), /unsupported/);
+  const plan = launchPlan(profile, {}, models, root);
+  assert.deepEqual(plan.model, root);
+  const ctx = { session: { get: async () => plan } };
+  for (const extra of [{}, { sessionID: 'resume' }, { model: 'explicit/m' }]) {
+    const input = { agent: worker, prompt: 'inspect', ...extra };
+    const event = { agent: coordinator, tool: 'subagent', input };
+    await applyChoices(ctx, event);
+    assert.deepEqual(event.input, Object.keys(extra).length ? input : { ...input, model: 'b/worker#high' });
+  }
+  const event = { agent: 'build', tool: 'subagent', input: { agent: worker } };
+  await applyChoices(ctx, event);
+  assert.equal(event.input.model, undefined);
+});

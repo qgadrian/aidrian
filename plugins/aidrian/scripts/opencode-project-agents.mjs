@@ -6,6 +6,7 @@ import { strictConfigFromText } from '../lib/config.mjs';
 import opencode from '../lib/hosts/opencode.mjs';
 import { strictConfigPathIn } from '../lib/project.mjs';
 import { agentSnippet } from '../opencode/agent-export.mjs';
+import { coordinator, nativeName, reference } from '../opencode/orchestration.mjs';
 
 // Check the opened file and its path before consuming bytes. Keep the same
 // descriptor through the read, then reject a changed path before returning.
@@ -59,26 +60,38 @@ function teamModels(root) {
   throw new Error('Missing or invalid team project configuration. Check the project root, folder pointer and team settings.');
 }
 
-export function projectAgentSnippet(root, ids) {
+export function projectAgentSnippet(root, ids, profile = false) {
   if (!root || !ids.length) throw new Error('Usage: opencode-project-agents.mjs <project-root> <agent-id> ...');
-  const snippet = agentSnippet(ids);
+  const selected = profile ? ['aidrian-orchestrator', ...ids] : ids;
+  const snippet = agentSnippet(selected);
   const models = teamModels(path.resolve(root));
   for (const [id, role] of Object.entries(snippet.agents)) {
     const name = id.slice(opencode.pluginAgentPrefix.length);
     const choice = models.opencode.agents[name];
     if (!choice) continue;
+    if (profile) {
+      role.model = nativeName(reference(choice, id));
+      continue;
+    }
     const resolved = agentCall({ subagent_type: id }, models, {}, opencode);
     if (!resolved?.model || choice.effort !== undefined) {
       throw new Error(`Unsupported default for ${id}: expected provider/model without a variant or effort.`);
     }
     role.model = resolved.model;
   }
+  if (profile) {
+    const role = snippet.agents['aidrian-orchestrator'];
+    delete snippet.agents['aidrian-orchestrator'];
+    snippet.agents[coordinator] = { ...role, mode: 'primary' };
+  }
   return snippet;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    console.log(JSON.stringify(projectAgentSnippet(process.argv[2], process.argv.slice(3)), null, 2));
+    const profile = process.argv[3] === '--profile';
+    const ids = process.argv.slice(profile ? 4 : 3);
+    console.log(JSON.stringify(projectAgentSnippet(process.argv[2], ids, profile), null, 2));
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;

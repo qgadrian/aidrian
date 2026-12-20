@@ -39,7 +39,8 @@ ${writes('shell')}\n/bin/sh -c '${writes('child')}'`;
 
 export function confirmRoot(row, task) {
   assert.match(row.sessionID, /^ses_[a-zA-Z0-9]+$/u);
-  assert.deepEqual(row, { sessionID: row.sessionID, id: row.sessionID, parent: null, directory: task });
+  assert.deepEqual(row, { sessionID: row.sessionID, id: row.sessionID, parent: null,
+    directory: task, sessionDirectory: task });
   return row.sessionID;
 }
 
@@ -65,7 +66,8 @@ function observer(root, mismatch) {
       await ctx.session.hook('context', async ({ sessionID }) => {
         if (root) return;
         const session = await ctx.session.get({ sessionID });
-        root = { sessionID, id: session.id, parent: session.parentID ?? null, directory: ctx.location.directory };
+        root = { sessionID, id: session.id, parent: session.parentID ?? null,
+          directory: ctx.location.directory, sessionDirectory: session.location?.directory };
       });
       await ctx.session.hook('http.request', event => {
         if (event.kind !== 'primary') return;

@@ -11,7 +11,7 @@ import { closed, confirmRoot, correlate, groupEnded, profile, requestRoot, verif
 
 test('the provider requires a matching observation on the request itself', () => {
   const directory = '/task #é';
-  const root = { sessionID: 'ses_fixture', id: 'ses_fixture', parent: null, directory };
+  const root = { sessionID: 'ses_fixture', id: 'ses_fixture', parent: null, directory, sessionDirectory: directory };
   const headers = { 'x-fixture-root': encodeURIComponent(JSON.stringify(root)), 'x-fixture-session': root.id };
   assert.equal(requestRoot(headers, directory), root.id);
   for (const change of [{ 'x-fixture-root': undefined }, { 'x-fixture-root': '%' },
@@ -21,9 +21,10 @@ test('the provider requires a matching observation on the request itself', () =>
 });
 
 test('dispatch requires a root session matching the server lookup and physical task directory', () => {
-  const root = { sessionID: 'ses_fixture', id: 'ses_fixture', parent: null, directory: '/task' };
+  const root = { sessionID: 'ses_fixture', id: 'ses_fixture', parent: null, directory: '/task', sessionDirectory: '/task' };
   assert.equal(confirmRoot(root, '/task'), root.id);
   for (const change of [{ id: 'ses_other' }, { parent: 'ses_parent' }, { directory: '/other' },
+    { sessionDirectory: '/other' }, { sessionDirectory: undefined },
     { sessionID: '', id: '' }, { directory: undefined }, { parent: undefined }]) {
     assert.throws(() => confirmRoot({ ...root, ...change }, '/task'));
   }

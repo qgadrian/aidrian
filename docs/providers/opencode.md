@@ -383,7 +383,8 @@ across the JSON events and their parts matching the shell record. Both the recor
 and `pwd -P` in the completed shell event's output must match the launch directory.
 The JSON events supply no independent directory field. Before issuing a shell call, the scripted
 provider checks a fixture plugin's context hook record: the server lookup must identify the same
-root session and the plugin's location must match the launch directory. The trial compares that
+root session. Both the session's own directory and the plugin's directory must match the
+physical launch directory. The trial compares that
 session with the `execute.before` record on the next request and the completed run. The server
 plugin attaches these observations to primary loopback requests. The provider keeps them in
 memory outside the task directory. In separate fresh fixtures with a missing observer or a

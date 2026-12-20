@@ -209,7 +209,7 @@ function verifyContents(installed, results, files) {
 }
 
 // Only fixed verdicts cross the observer boundary. The installed script receives the original bytes.
-export function postVerdict(bytes, cwd, script = hooks[1], candidate = false) {
+export function postVerdict(bytes, cwd, script = hooks[1], candidate = false, version = '2.6.4') {
   try {
     const post = JSON.parse(bytes.toString('utf8'));
     const pre = candidate && script === bash;
@@ -219,7 +219,7 @@ export function postVerdict(bytes, cwd, script = hooks[1], candidate = false) {
         post.tool_use_id !== (candidate ? `call_${index}` : 'call_probe') ||
         post.cwd !== cwd || post.agent_id !== undefined || typeof post.session_id !== 'string' ||
         !/^ses_[a-zA-Z0-9]+$/u.test(post.session_id)) return 'envelope';
-    if (post.opencode?.version !== '2.6.4' || post.tool_input?.command !== (candidate ? writes[index] : command)) return 'input';
+    if (post.opencode?.version !== version || post.tool_input?.command !== (candidate ? writes[index] : command)) return 'input';
     if (pre) return `pre${index}`;
     const result = post.tool_response;
     if (result?.output?.output !== output) return 'output';
@@ -231,10 +231,10 @@ export function postVerdict(bytes, cwd, script = hooks[1], candidate = false) {
   } catch { return 'invalid'; }
 }
 
-export function stopVerdict(bytes) {
+export function stopVerdict(bytes, version = '2.6.4') {
   try {
     const input = JSON.parse(bytes);
-    if (input.hook_event_name !== 'Stop' || input.opencode?.version !== '2.6.4') return 'invalid';
+    if (input.hook_event_name !== 'Stop' || input.opencode?.version !== version) return 'invalid';
     if (input.stop_hook_active === false) return 'first';
     if (input.stop_hook_active === true) return 'retry';
   } catch {
@@ -244,7 +244,7 @@ export function stopVerdict(bytes) {
 }
 
 // Preload in the hook process itself so the bridge deadline terminates the hook directly.
-export function observeHook(dir, entry, files = fs, candidate = false, observeStop = false) {
+export function observeHook(dir, entry, files = fs, candidate = false, observeStop = false, version) {
   const script = realpathSync(entry);
   appendFileSync(path.join(dir, 'paths'), JSON.stringify(script) + '\n');
   const name = path.basename(script);
@@ -254,7 +254,7 @@ export function observeHook(dir, entry, files = fs, candidate = false, observeSt
   files.readFileSync = (fd, ...args) => {
     const input = read(fd, ...args);
     if (fd === 0) {
-      const verdict = stop ? stopVerdict(input) : postVerdict(input, path.join(dir, 'project'), name, candidate);
+      const verdict = stop ? stopVerdict(input, version) : postVerdict(input, path.join(dir, 'project'), name, candidate, version);
       appendFileSync(path.join(dir, 'verdict'), verdict + '\n');
     }
     return input;
@@ -262,11 +262,11 @@ export function observeHook(dir, entry, files = fs, candidate = false, observeSt
   if (files === fs) syncBuiltinESMExports();
 }
 
-export function installLauncher(dir, candidate = false, observeStop = false) {
+export function installLauncher(dir, candidate = false, observeStop = false, version = '2.6.4') {
   const launcher = path.join(dir, 'node-launcher');
   writeFileSync(launcher, `#!/bin/sh\nexec node --import "$HOME/observe.mjs" "$@"\n`, { mode: 0o700 });
   writeFileSync(path.join(dir, 'observe.mjs'), `import { observeHook } from ${JSON.stringify(import.meta.url)};
-    observeHook(import.meta.dirname, process.argv[1], undefined, ${Boolean(candidate)}, ${Boolean(observeStop)});`);
+    observeHook(import.meta.dirname, process.argv[1], undefined, ${Boolean(candidate)}, ${Boolean(observeStop)}, ${JSON.stringify(version)});`);
   return launcher;
 }
 
@@ -371,7 +371,7 @@ async function run(candidate) {
     const env = { PATH: process.env.PATH, HOME: dir, TMPDIR: dir, ...isolateProject(cwd),
       GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_ALLOW_PROTOCOL: 'file',
       XDG_DATA_HOME: file('data'), XDG_CACHE_HOME: file('cache'), XDG_CONFIG_HOME: file('config'),
-      AIDRIAN_NODE: installLauncher(dir, candidate, stop), AIDRIAN_OPENCODE_TRACE: file('trace'),
+      AIDRIAN_OPENCODE_TRACE: file('trace'),
       OPENCODE_DISABLE_MODELS_FETCH: '1', OPENCODE_DISABLE_AUTOUPDATE: '1', OPENCODE_DISABLE_DEFAULT_PLUGINS: '1' };
     const spec = snapshot(file('source'), env, candidate === '--blocking-candidate');
     if (handoff) {
@@ -384,6 +384,10 @@ async function run(candidate) {
     symlinkSync(process.execPath, file('tools/node'));
     const opencode = execFileSync('/usr/bin/which', ['opencode'], { encoding: 'utf8' }).trim();
     assert.ok(path.isAbsolute(opencode));
+    const cli = execFileSync(sandbox, ['-p', policy, opencode, '--version'], { cwd, env, encoding: 'utf8', timeout: 10000 }).trim();
+    assert.match(cli, /^opencode v2\.6\.(?:4|6)$/u, new ProbeFailure('unexpected CLI version'));
+    env.AIDRIAN_NODE = installLauncher(dir, candidate, stop, cli.slice('opencode v'.length));
+    console.log(cli);
     env.PATH = `${file('tools')}:/usr/bin:/bin:/usr/sbin:/sbin`;
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
@@ -437,7 +441,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   }
   await run(candidate).catch(error => {
     const reason = error instanceof ProbeFailure ? error.message : error.code ?? error.name;
-    console.error(`Git install proof failed (${reason}). Requires macOS sandbox-exec and OpenCode 2.6.4.`);
+    console.error(`Git install proof failed (${reason}). Requires macOS sandbox-exec and OpenCode 2.6.4 or 2.6.6.`);
     process.exitCode = 1;
   });
 }

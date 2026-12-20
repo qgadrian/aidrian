@@ -1162,7 +1162,13 @@ run before plugins loaded. After startup, its shell event still lacked a session
   agents, including exact permission order. Both probes explicitly exclude the fixture's project agent
   from registration. Without that exclusion, neither `editor.get` nor `ctx.agent.list` during setup
   prevented generated denials from surviving on a project agent with partial permission overrides.
-  Automatic discovery of all such overrides remains unresolved. The installed plugin leaves registration off.
+  `node scripts/opencode-agent-precedence-proof.mjs` checked later discovery at prompt time on 2.6.6.
+  It found partial JSON and Markdown overrides but omitted disabled IDs. Registering missing IDs then
+  advertised a disabled agent. The installed plugin leaves registration off.
+
+  On 2.6.6 the Git installation probe compared the registration helper, metadata and every prompt byte
+  with the source package and saw no aidrian agent advertised. All four installation scenarios passed.
+  The probe takes the expected hook version from the tested CLI and accepts 2.6.4 and 2.6.6.
 - The production bridge leaves `hook-agent-pre.mjs` disabled and start lines give no model defaults.
   A test-only route runs the shared hook through the bridge for fresh and resumed `subagent` calls. It reads
   [`models.opencode.agents`](../config.md#models) only for names in the generated OpenCode catalog.

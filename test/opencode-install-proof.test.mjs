@@ -54,6 +54,9 @@ test('the installed post-hook verdict binds the root shell call to both represen
     { agent_id: 'ses_child' }, { session_id: null }, { cwd: '/other' }]) assert.equal(check(change), 'envelope');
   assert.equal(check({ tool_input: { command: 'other' } }), 'input');
   assert.equal(check({ opencode: {} }), 'input');
+  const updated = JSON.stringify({ ...post, opencode: { version: '2.6.6' } });
+  assert.equal(postVerdict(updated, cwd), 'input');
+  assert.equal(postVerdict(updated, cwd, undefined, false, '2.6.6'), 'verified');
   for (const [field, change] of [['output', { output: {} }], ['exit', { output: { ...result.output, exitCode: 1 } }],
     ['status', { metadata: { status: 'failed' } }], ['content', { content: [] }],
     ['content', { content: [{ type: 'text', text: 'other' }] }]]) {
@@ -171,13 +174,15 @@ test('the installed handoff probe requires a reminder after the completed checkp
 });
 
 test('both Stop calls require the recorded host version', () => {
-  const verdict = (version, active) => stopVerdict(Buffer.from(JSON.stringify({
+  const verdict = (version, active, expected) => stopVerdict(Buffer.from(JSON.stringify({
     hook_event_name: 'Stop', opencode: { version }, stop_hook_active: active,
-  })));
+  })), expected);
   assert.equal(verdict('2.6.4', false), 'first');
   assert.equal(verdict('2.6.4', true), 'retry');
   for (const active of [false, true]) {
     assert.equal(verdict('2.6.5', active), 'invalid');
+    assert.equal(verdict('2.6.4', active, '2.6.6'), 'invalid');
+    assert.equal(verdict('2.6.6', active, '2.6.6'), active ? 'retry' : 'first');
     assert.equal(verdict(undefined, active), 'invalid');
   }
 });

@@ -1121,6 +1121,10 @@ run before plugins loaded. After startup, its shell event still lacked a session
     subagent's, so the command reads the child as its own session ([Session ids](#session-ids)).
   - `read` of a path that does not exist opens the one file of that folder whose name differs only in Unicode
     normalization, no-break spaces, or curly single quotes, so a gate reads the path as written, not the file opened.
+    On macOS, `node scripts/opencode-file-compatibility-proof.mjs` verified that OpenCode 2.6.4 read
+    the same file with both Unicode spellings where the filesystem itself recognized both. A single-word
+    edit preserved the decomposed filename and mixed CRLF and LF endings. The probe did not establish
+    fallback behavior on a filesystem that distinguishes the spellings or test multiline replacement.
   - `patch` reads as `Edit`. The shared agent gate also checks a `Write` denial when a patch adds a file.
     On OpenCode 2.6.4, `node scripts/opencode-agent-gates-proof.mjs --patch` verified that a disposable
     bridge refused a combined update and addition, then allowed the update alone. The installed bridge

@@ -252,8 +252,7 @@ whatever the config says, and `background` only when the config says `"backgroun
    If the record cannot be read or validated, the shared gate refuses a new background
    or project start. The handoff gate leaves the clear route unarmed. Check the host's
    session list for earlier work before resuming the brief.
-   Once the hold files its pending mark, it keeps the
-   claim before the host starts anything, so a gate killed mid-start still holds the session; the gate
+   The hold confirms and keeps its exact claim before filing its pending mark, so a gate killed mid-start still holds the session; the gate
    drops it again once it knows no session runs unheld. After a start whose outcome is unknown, or a started session
    the gate could neither hold nor stop, the kept claim blocks retries, direct clear and clear fallbacks until settled.
    Neither the sweep nor the expiry of a pending mark or start record releases it.
@@ -275,7 +274,9 @@ whatever the config says, and `background` only when the config says `"backgroun
    background session: its chain floor lives in that project's store.
 
 Once the brief resolves and the session is known, a later gate cancels the session's earlier armed marker,
-whatever the exit. It cannot cancel a clear already promoted for delivery. If two gates overlap after cancellation,
+whatever the exit. Like an ordinary prompt, it records cancellation for that publication before waiting for
+cleanup. Promotion and delivery both check the record, even if cleanup timed out. A fresh publication of the
+same brief has a new random id. Cancellation cannot recall a clear already promoted before the first read. If two gates overlap after cancellation,
 the first to acquire the launch claim or publish clear holds the work. A delayed launch checks again for clear
 at acquisition, even if the successor already took the brief.
 The pass is a stamp the check writes when it exits 0 on a brief inside `<state>/handoffs/`, with the sha256 of its bytes:
@@ -626,7 +627,7 @@ Limits:
   (0600); the hook also reads `~/.local/state/aidrian/unattended/` of the user it runs as, which no variable moves.
   A mark lasts 30 days, as a floor does, and each write sweeps older ones; an entry the hook cannot check counts.
   The host lists the new session's id only seconds after it starts working, so before the start the gate files a
-  pending mark, `pending.<the gate's session id>.json` beside the marks, naming the start folder and the ids of the
+  pending mark, `pending.<launch claim id>.json` beside the marks, naming the start folder and the ids of the
   sessions the host lists then. For at most 5 minutes it holds every session with no mark of its own, wherever its
   calls run, but the session that ran the gate and the sessions the host listed before the start; one it cannot read,
   or one that names no listing, holds every session but the gate's. A folder cannot tell the new session apart, since

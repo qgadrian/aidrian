@@ -11,7 +11,7 @@
 // unattendedMarkWriteDenial keeps a subagent, and a session no Human attends, from changing the folder.
 // A mark only ever refuses more, so a read fails closed: an entry it cannot check counts as a mark.
 // The new session's id is known only after the host lists it, seconds after it starts working. So before the start the
-// gate files a pending mark, `pending.<old session>.json`, { pending, cwd, session, root, known, at }, which holds as
+// gate files a pending mark, `pending.<claim id>.json`, { pending, cwd, session, root, known, at }, which holds as
 // unattended, wherever its calls run, every session that has no mark of its own and is neither the session that ran the
 // gate nor one in `known`, the ids the host listed before the start, for PENDING_AGE at most. A session the host had not
 // listed then cannot be told apart from the new one by anything a hook reads: no folder, since the new session may change
@@ -34,7 +34,7 @@ import path from 'node:path';
 
 import { attemptOf, systemReal } from './attempt-clone.mjs';
 import { exists, isObject, isWithin } from './fs.mjs';
-import { SESSION_ID } from './handoff-markers.mjs';
+import { isStartClaimId, SESSION_ID } from './handoff-markers.mjs';
 import { stateRoot } from './project.mjs';
 
 // The folder's name under the state root; lib/handoff-guard.mjs guards it by this name too.
@@ -42,7 +42,7 @@ export const MARK_FOLDER = 'unattended';
 // A short id a mark may be filed under, as a chain floor may (lib/handoff-markers.mjs).
 const SHORT_ID = /^[0-9A-Za-z][0-9A-Za-z-]{3,63}$/u;
 const MARK = /^[\w-]{1,128}\.json$/u;
-// A pending mark, named for the session that ran the gate; the dot keeps it apart from a mark under a short id.
+// Pending marks use the launch claim ID. Older marks named for the driver are read the same way.
 const PENDING = /^pending\.[\w-]{1,128}\.json$/u;
 const TEMPORARY = /^\.(?:pending\.|beacon\.|driver\.|attended\.)?[\w-]{1,128}\.json\.\d+\.[0-9a-f]{12}\.tmp$/u;
 // A session's attended record (liftAttended), swept with the marks it lifts.
@@ -282,11 +282,12 @@ function replaceMark(folder, name, value, expected) {
 // Files the pending mark of the gate run by `session`, which is about to start a session in the folder `cwd`, with
 // `root` the main checkout of its project and `known` the ids of the sessions the host listed before the start: the
 // file, or null, as markUnattended. With no usable `known`, the mark holds every session but `session`. Never throws.
-export function markPending(session, { cwd, root, known, env = process.env, now = Date.now() } = {}) {
+export function markPending(session, { claimId, cwd, root, known, env = process.env, now = Date.now() } = {}) {
+  if (claimId !== undefined && !isStartClaimId(claimId)) return null;
   if (typeof session !== 'string' || !SESSION_ID.test(session) || [cwd, root].some((each) => typeof each !== 'string' || !path.isAbsolute(each))) return null;
   const ids = Array.isArray(known) && known.length <= KNOWN_CAP && known.every((id) => typeof id === 'string' && SESSION_ID.test(id)) ? [...new Set(known)] : null;
   try {
-    return writeMark(ownFolder(env, now), `pending.${session}.json`, { pending: true, cwd, session, root, ...(ids ? { known: ids } : {}), at: now });
+    return writeMark(ownFolder(env, now), `pending.${claimId ?? session}.json`, { pending: true, cwd, session, root, ...(ids ? { known: ids } : {}), at: now });
   } catch {
     return null;
   }

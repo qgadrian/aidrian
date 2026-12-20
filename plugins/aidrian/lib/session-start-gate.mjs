@@ -6,7 +6,7 @@
 //    the host lists. The hold first takes the claim of `session` on a start, a file made only when none is there
 //    (handoff-markers.mjs claimStart), so two runs of one session never both pass it. Then one start per session:
 //    while the start record of `session` lives, it refuses, unless `ended(record)`, the host's read of its own
-//    listing, is true for the session that record names; a listing that gives no answer refuses too. Then it files a
+//    listing, is true for the session that record names; a listing that gives no answer refuses too. Then it keeps the claim and files a
 //    pending mark (lib/unattended-mark.mjs), so the hooks hold every session the host had not listed, from its first
 //    call, wherever it runs. No pending mark, no start. The checks run at the hold, just before the start, so a start
 //    the adapter refuses earlier says why as it always did.
@@ -136,9 +136,8 @@ export function priorStart(store, session) {
 
 // The hold startHeld gives the adapter: the claim, then one start per session, then the pending mark. It notes in
 // `state` the pending mark's file, whether it took the claim, why it refused, as startHeld's `refused` outcome, and
-// whether it passed a live start record because the host listed that session as ended. Once the pending mark is filed,
-// it keeps the claim until settlement (keepClaim), so a gate killed mid-start fails closed; startHeld drops it again on every
-// outcome that knows no session runs unheld.
+// whether it passed a live start record because the host listed that session as ended. The listing may outlast
+// the initial lease. Only its current owner can keep it; a kept claim no longer expires during the start.
 function holdFor({ session, ended, store, root, env, intent }, state) {
   return ({ cwd, known } = {}) => {
     const claim = safely(() => claimStart(store, session)) ?? { busy: 'unknown' };
@@ -158,23 +157,21 @@ function holdFor({ session, ended, store, root, env, intent }, state) {
       return false;
     }
     state.ended = Boolean(earlier);
-    state.pending = safely(() => markPending(session, { cwd, root, known, env, now: Date.now() }));
-    // The folder the session starts in, which its own mark records too: the session's own worktree (unattended-write.mjs).
-    state.cwd = cwd;
+    if (!keepClaim(store, session, { claimId: state.claimId, starting: true })) {
+      state.refusal = { busy: 'unknown' };
+      return false;
+    }
+    // The returned path belongs only to this acquisition. Even a late release cannot unlink a successor's mark.
+    state.pending = safely(() => markPending(session, { claimId: state.claimId, cwd, root, known, env }));
     if (state.pending === null) return false;
-    // Kept before the start: a gate killed mid-start leaves a claim that holds. No kept claim, no start; and
-    // no write-ahead record, no start. With the claim there, a stop of this session as the last hop of its chain that
-    // is under way (stoppingNow) refuses the start: its helper may have read the store before this claim was there, and
-    // would stop the session beside what this start makes. A helper that notes after this read reads the claim after it
-    // too, and stops nothing (lib/handoff-continue.mjs startedNext), so one of the two always yields.
-    if (keepClaim(store, session, { claimId: state.claimId, starting: true })) {
-      if (stoppingNow(store, session, { now: Date.now() })) {
-        state.refusal = { stopping: true };
-      } else {
-        state.intended = typeof intent !== 'function' || safely(() => intent({ claimId: state.claimId })) === true;
-        if (state.intended) return true;
-      }
-    } else state.refusal = { busy: 'unknown' };
+    state.cwd = cwd;
+    // A stop helper may have read the store before the claim was there. A later helper sees the claim instead.
+    if (stoppingNow(store, session, { now: Date.now() })) {
+      state.refusal = { stopping: true };
+    } else {
+      state.intended = typeof intent !== 'function' || safely(() => intent({ claimId: state.claimId })) === true;
+      if (state.intended) return true;
+    }
     safely(() => dropPending(state.pending));
     state.pending = null;
     return false;

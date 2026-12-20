@@ -4,12 +4,12 @@ import { createHash } from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs, { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
-import { tmpdir } from 'node:os';
+import { hostname, tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
 import { checkBrief, chainOf } from '../plugins/aidrian/lib/handoff-brief.mjs';
-import { BRIEF_WINDOW, continueBrief, effectiveRoute } from '../plugins/aidrian/lib/handoff-continue.mjs';
+import { BRIEF_WINDOW, cancelOnPrompt, continueBrief, effectiveRoute } from '../plugins/aidrian/lib/handoff-continue.mjs';
 import {
   arm,
   BRIEF_CAP,
@@ -92,6 +92,35 @@ test('the store: armed, then ready at a clear, then taken once, and only by the 
   assert.equal(cancelArmed(store, 'session-1', { route: 'clear' }).route, 'clear');
   assert.equal(readArmed(store, 'session-1'), null);
 });
+
+for (const source of ['prompt', 'later gate']) {
+  test(`a ${source} revokes the exact clear even when the launch lock times out`, t => {
+    const setting = setup(t);
+    const { store } = setting;
+    const session = 'session-1';
+    const now = Date.now();
+    const hostPid = 4242;
+    arm(store, marker(setting), { now });
+    const old = readArmed(store, session);
+    const lock = path.join(store.dir, '.launch-claims.lock.1');
+    writeFileSync(lock, JSON.stringify({ host: hostname(), pid: process.pid }), { flag: 'wx' });
+    if (source === 'prompt') {
+      const host = HOSTS.find(each => each.capabilities.handoffContinue?.routes.includes('clear'));
+      assert.match(cancelOnPrompt(store, host, { session, prompt: 'more work' }), /cancelled/u);
+    } else {
+      assert.notEqual(gate(setting).exitCode, 0, 'unchecked brief');
+    }
+    assert.ok(existsSync(path.join(store.dir, `armed-${session}.json`)), 'cleanup could not run');
+    rmSync(lock);
+    assert.equal(promote(store, session, { hostPid }), null);
+    // A promotion that read the publication just before cancellation could still finish copying it.
+    writeFileSync(path.join(store.dir, `ready-${session}.json`), JSON.stringify({ ...old, ended_at: now, host_pid: hostPid }), { mode: 0o600 });
+    assert.equal(takeReady(store, { hostPid }), null);
+    arm(store, marker(setting), { now });
+    assert.notEqual(promote(store, session, { hostPid }).publication, old.publication);
+    assert.equal(takeReady(store, { hostPid }).session, session);
+  });
+}
 
 test('a ready marker is taken only within ten seconds after its session ended, never from the future', (t) => {
   const setting = setup(t);
@@ -314,7 +343,9 @@ test('the gate arms a checked, fresh brief and says what the Human does', (t) =>
   assert.match(result.out[1], /^say: To continue from the brief widget, type \S+, then any message\. The new session resumes from \S+2026-11-15-widget\.md; .*session-continue skill and the slug widget\.$/u);
   const armed = readArmed(setting.store, 'session-1');
   const sha = createHash('sha256').update(readFileSync(setting.file)).digest('hex');
-  assert.deepEqual({ ...armed, armed_at: 0 }, { route: 'clear', session: 'session-1', brief: setting.file, slug: 'widget', chain: 0, sha256: sha, armed_at: 0 });
+  const { publication, ...fields } = armed;
+  assert.match(publication, /^[0-9a-f]{32}$/u);
+  assert.deepEqual({ ...fields, armed_at: 0 }, { route: 'clear', session: 'session-1', brief: setting.file, slug: 'widget', chain: 0, sha256: sha, armed_at: 0 });
 });
 
 test('the gate prints continue: none for none, and a fallback line for what cannot run here, arming nothing', (t) => {

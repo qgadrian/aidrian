@@ -2,7 +2,8 @@
 // resumes it, in `<state>/handoffs/.continue/` (docs/handoff.md#continue). `aidrian handoff check` stamps a brief that
 // passed, the gate (lib/handoff-continue.mjs) arms it, and the hooks promote, take, and note it.
 //   checked-<brief name>.json  { sha256, at }                                       the brief that passed the check
-//   armed-<session>.json       { route, session, brief, slug, chain, sha256, armed_at }
+//   armed-<session>.json       { route, session, brief, slug, chain, sha256, publication, armed_at }
+//   cancelled-<digest>.json    revokes one publication through promotion and delivery
 //   ready-<session>.json       the armed marker, plus ended_at and host_pid          after the session ended by a clear
 //   taken-<session>.json       the consumed ready marker; a receipt, never delivered again
 //   from-<session>.json        { slug, chain, brief, route, parent, at }              the chain floor of a session;
@@ -75,8 +76,8 @@ export const OWN_ENDING_WINDOW = STARTED_AGE;
 // How long a record that a terminal follows a background session holds: a hop's session rarely runs longer.
 export const FOLLOW_AGE = 12 * 60 * 60 * 1000;
 // How long each kind of file lives: a read past it ignores the file, and the sweep deletes it.
-const AGES = { armed: DAY, ready: DAY, checked: DAY, tasks: DAY, taken: DAY, started: STARTED_AGE, claim: Infinity, from: 30 * DAY, gone: 30 * DAY, continued: 30 * DAY, ending: OWN_ENDING_WINDOW, stopping: DAY, follow: FOLLOW_AGE, worktree: 30 * DAY };
-const KIND = /^(armed|ready|checked|tasks|taken|started|claim|from|gone|continued|ending|stopping|follow|worktree)-/u;
+const AGES = { cancelled: 2 * DAY, armed: DAY, ready: DAY, checked: DAY, tasks: DAY, taken: DAY, started: STARTED_AGE, claim: Infinity, from: 30 * DAY, gone: 30 * DAY, continued: 30 * DAY, ending: OWN_ENDING_WINDOW, stopping: DAY, follow: FOLLOW_AGE, worktree: 30 * DAY };
+const KIND = /^(cancelled|armed|ready|checked|tasks|taken|started|claim|from|gone|continued|ending|stopping|follow|worktree)-/u;
 // The highest chain a floor may hold. A floor is never read against session.handoff.maxChain: a floor above the limit of
 // the config that reads it is stricter, never void, so a lower maxChain in a worktree cannot drop it.
 export const CHAIN_CEILING = 10_000;
@@ -91,10 +92,10 @@ const MODE = /^[A-Za-z]{1,32}$/u;
 // The names of the files the store writes, and of its temporary files: the sweep deletes nothing else.
 const SESSION_PART = String.raw`[\w-]{1,128}`;
 const BRIEF_PART = String.raw`\d{4}-\d{2}-\d{2}-[A-Za-z0-9][A-Za-z0-9._-]{0,99}\.md`;
-const STORE_FILE = new RegExp(String.raw`^(?:(?:(?:armed|ready|taken|tasks|started|claim|from|gone|ending|stopping|follow)-${SESSION_PART}|claim-[0-9a-f]{32}\.settled|checked-${BRIEF_PART}|(?:taken-${SESSION_PART}\.\d+|worktree-${SESSION_PART})\.[0-9a-f]{12})\.json|continued-[0-9a-f]{64}\.md)$`, 'u');
+const STORE_FILE = new RegExp(String.raw`^(?:(?:(?:armed|ready|taken|tasks|started|claim|from|gone|ending|stopping|follow)-${SESSION_PART}|cancelled-[0-9a-f]{64}|claim-[0-9a-f]{32}\.settled|checked-${BRIEF_PART}|(?:taken-${SESSION_PART}\.\d+|worktree-${SESSION_PART})\.[0-9a-f]{12})\.json|continued-[0-9a-f]{64}\.md)$`, 'u');
 // The names of the files whose forgery would arm or deliver a continuation, or grant a session a worktree to write:
 // lib/handoff-guard.mjs refuses a subagent's write of one in any folder it cannot place.
-export const ARMING_FILE = new RegExp(String.raw`^(?:(?:(?:armed|ready|taken|gone|started|claim)-${SESSION_PART}|claim-[0-9a-f]{32}\.settled|checked-${BRIEF_PART}|(?:taken-${SESSION_PART}\.\d+|worktree-${SESSION_PART})\.[0-9a-f]{12})\.json|continued-[0-9a-f]{64}\.md)$`, 'u');
+export const ARMING_FILE = new RegExp(String.raw`^(?:(?:(?:armed|ready|taken|gone|started|claim)-${SESSION_PART}|cancelled-[0-9a-f]{64}|claim-[0-9a-f]{32}\.settled|checked-${BRIEF_PART}|(?:taken-${SESSION_PART}\.\d+|worktree-${SESSION_PART})\.[0-9a-f]{12})\.json|continued-[0-9a-f]{64}\.md)$`, 'u');
 const TEMPORARY = /^\.(.+)\.\d+\.[0-9a-f]{12}\.tmp$/u;
 // No read follows a symlink, and none waits on a FIFO or a device that has no writer.
 const NO_FOLLOW = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
@@ -228,7 +229,8 @@ const briefOf = (brief, slug) => typeof brief === 'string' && path.isAbsolute(br
   && BRIEF_FILE.test(path.basename(brief)) && slugOf(brief) === slug;
 
 function isArmed(value, maxChain) {
-  return isObject(value) && CONTINUE_ROUTES.includes(value.route) && value.route !== 'none' && typeof value.session === 'string'
+  return isObject(value) && (value.publication === undefined || isStartClaimId(value.publication))
+    && CONTINUE_ROUTES.includes(value.route) && value.route !== 'none' && typeof value.session === 'string'
     && SESSION_ID.test(value.session) && typeof value.slug === 'string' && SLUG.test(value.slug) && whole(value.chain, 0, maxChain)
     && typeof value.sha256 === 'string' && SHA256.test(value.sha256) && briefOf(value.brief, value.slug) && Number.isFinite(value.armed_at);
 }
@@ -364,41 +366,52 @@ function remove(store, name) {
 // Arms `marker`, { route, session, brief, slug, chain, sha256 }, for its session, over any marker armed before.
 // Returns the file, or null when the store is refused or the marker has a wrong shape.
 export function arm(store, marker, { now = Date.now() } = {}) {
-  const value = { route: marker.route, session: marker.session, brief: marker.brief, slug: marker.slug, chain: marker.chain, sha256: marker.sha256, armed_at: now };
+  const value = { route: marker.route, session: marker.session, brief: marker.brief, slug: marker.slug, chain: marker.chain, sha256: marker.sha256, publication: randomBytes(16).toString('hex'), armed_at: now };
   return isArmed(value, store.maxChain) ? writeMarker(store, sessionFile('armed', value.session), value) : null;
 }
+
+// Promotion copies the publication. Include the original fields so pre-upgrade markers also have a stable key.
+function cancellation({ session, route, brief, slug, chain, sha256, armed_at, publication }) {
+  const key = JSON.stringify([session, route, brief, slug, chain, sha256, armed_at, publication]);
+  return `cancelled-${createHash('sha256').update(key).digest('hex')}.json`;
+}
+
+const active = (store, marker) => absent(path.join(store.dir, cancellation(marker)));
 
 // The marker `session` armed, or null.
 export function readArmed(store, session, { now = Date.now() } = {}) {
   const marker = readMarker(store, sessionFile('armed', session), { now, field: 'armed_at', shape: isArmed });
-  return marker?.session === session ? marker : null;
+  return marker?.session === session && active(store, marker) ? marker : null;
 }
 
-// Deletes the marker `session` armed, when its route is `route` or no route is given. Returns what it deleted, or null.
+// Revoke before waiting for cleanup. A timed-out lock or a promotion already copying the marker cannot
+// undo cancellation. Only the exact publication observed before the wait may be removed afterwards.
 export function cancelArmed(store, session, { route, now = Date.now() } = {}) {
-  return changeArmed(store, session, now, (marker) => {
-    if (route !== undefined && marker.route !== route) return null;
-    remove(store, sessionFile('armed', session));
-    return marker;
-  });
-}
-
-// Plain prompts and clears do not create a store. Recheck under the lock: cancellation and promotion
-// must never both act on the same armed marker.
-function changeArmed(store, session, now, change) {
-  if (!readArmed(store, session, { now })) return null;
-  return withLaunchLock(store, () => {
-    const marker = readArmed(store, session, { now });
-    return marker ? change(marker) : null;
-  });
+  const marker = readArmed(store, session, { now });
+  if (!marker || (route !== undefined && marker.route !== route)) return null;
+  const receipt = cancellation(marker);
+  writeMarker(store, receipt, { session });
+  try {
+    withLaunchLock(store, () => {
+      const name = sessionFile('armed', session);
+      const current = readMarker(store, name, { now, field: 'armed_at', shape: isArmed });
+      if (current && cancellation(current) === receipt) remove(store, name);
+    });
+  } catch {
+    // The receipt outlives both armed and ready markers. Sweep can remove the obsolete files later.
+  }
+  return marker;
 }
 
 // When `session` ends by a clear: its armed marker of route `clear` becomes its ready marker, with `ended_at` and
 // `host_pid`, the host process the ending hook ran under. Any other armed marker of the session is deleted, as is a
 // `clear` one with no host process to bind it to: the session is over. Returns the ready marker, or null.
 export function promote(store, session, { hostPid, now = Date.now() } = {}) {
-  return changeArmed(store, session, now, (marker) => {
-    if (claimBusy(store, session)) return null;
+  // A plain clear creates no store. Recheck after waiting for the lock.
+  if (!readArmed(store, session, { now })) return null;
+  return withLaunchLock(store, () => {
+    const marker = readArmed(store, session, { now });
+    if (!marker || claimBusy(store, session)) return null;
     const ready = marker.route === 'clear' && isPid(hostPid) ? { ...marker, ended_at: now, host_pid: hostPid } : null;
     if (ready) writeMarker(store, sessionFile('ready', session), ready);
     remove(store, sessionFile('armed', session));
@@ -412,7 +425,7 @@ export function takeReady(store, { hostPid, now } = {}) {
   if (store.refused || !isPid(hostPid)) return null;
   const read = (name) => {
     const marker = readMarker(store, name, { now: now ?? Date.now(), field: 'ended_at', window: READY_WINDOW, shape: isReady });
-    return marker?.host_pid === hostPid ? marker : null;
+    return marker?.host_pid === hostPid && active(store, marker) ? marker : null;
   };
   const candidates = listStore(store)
     .filter((name) => /^ready-[\w-]{1,128}\.json$/u.test(name))
@@ -675,7 +688,7 @@ export function clearOwns(store, session, now) {
       now, field: armed ? 'armed_at' : 'ended_at', shape: armed ? isArmed : isReady,
       window: kind === 'ready' ? READY_WINDOW : DAY,
     });
-    if (unread || value?.route === 'clear') return true;
+    if (unread || (value?.route === 'clear' && (kind === 'taken' || active(store, value)))) return true;
   }
   return false;
 }

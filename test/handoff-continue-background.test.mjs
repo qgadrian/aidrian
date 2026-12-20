@@ -28,7 +28,7 @@ import { findProject, stateDir } from '../plugins/aidrian/lib/project.mjs';
 import { startHeld } from '../plugins/aidrian/lib/session-start-gate.mjs';
 import { END_DELAY, endAfterTurn, terminalFolder } from '../plugins/aidrian/lib/terminal-replace.mjs';
 import { CONTINUATION_LEAD } from '../plugins/aidrian/lib/transcript.mjs';
-import { liftAttended, markUnattended, readUnattendedMark } from '../plugins/aidrian/lib/unattended-mark.mjs';
+import { liftAttended, markPending, markUnattended, readUnattendedMark } from '../plugins/aidrian/lib/unattended-mark.mjs';
 import { TEST_HOME } from './fixtures/test-home.mjs';
 
 const CLI = path.resolve(import.meta.dirname, '../plugins/aidrian/bin/aidrian');
@@ -377,7 +377,7 @@ test('before the host starts anything, a pending mark holds every session the ho
     others: [{ sessionId: OTHER, name: 'other work', kind: 'interactive', cwd: setting.root }],
     start: (args) => {
       // The window: the session runs, and the host has not listed its id yet.
-      during = { fresh: held(NEW_SESSION), old: held(SESSION), listed: held(OTHER), files: readdirSync(marks) };
+      during = { fresh: held(NEW_SESSION), old: held(SESSION), listed: held(OTHER), files: readdirSync(marks), claimId: JSON.parse(readFileSync(claimFile(setting), 'utf8')).claimId };
       return { status: 0, stdout: `backgrounded · abcd1234 · ${args[args.indexOf('--name') + 1]}\n`, stderr: '' };
     },
   });
@@ -385,7 +385,7 @@ test('before the host starts anything, a pending mark holds every session the ho
   assert.deepEqual(during.fresh, { root: setting.dir, cwd: setting.dir, pending: true }, 'a session the host had not listed, with no mark of its own, is held wherever it runs');
   assert.equal(during.old, null, 'never the session that ran the gate');
   assert.equal(during.listed, null, 'nor one the host listed before the start');
-  assert.deepEqual(during.files, [`pending.${SESSION}.json`]);
+  assert.deepEqual(during.files, [`pending.${during.claimId}.json`]);
   if (process.platform !== 'win32') assert.equal(statSync(marks).mode & 0o777, 0o700);
   assert.deepEqual(readdirSync(marks), [`${NEW_SESSION}.json`], 'the own mark replaced the pending one');
   assert.equal(held('plain-session'), null, 'after the start, an attended session is not held');
@@ -500,7 +500,8 @@ test('a launch whose outcome is unknown keeps its pending mark, arms nothing, an
     assert.match(result.out[1], reason, label);
     assert.match(result.out[1], /`claude agents` lists the background sessions, with the folder each started in, and `claude stop <id>` stops one\. Stop any session this start made before anything else resumes the brief widget; then a person resumes the brief$/u, label);
     assert.equal(readArmed(setting.store, SESSION), null, `${label}: no clear armed beside a session that may run`);
-    assert.deepEqual(readdirSync(path.join(xdg, 'aidrian', 'unattended')), [`pending.${SESSION}.json`], `${label}: the pending mark stays`);
+    const { claimId } = JSON.parse(readFileSync(claimFile(setting), 'utf8'));
+    assert.deepEqual(readdirSync(path.join(xdg, 'aidrian', 'unattended')), [`pending.${claimId}.json`], `${label}: the pending mark stays`);
     assert.deepEqual(readUnattendedMark(NEW_SESSION, { env, home: path.join(xdg, 'home') }), { root: setting.dir, cwd: setting.dir, pending: true }, `${label}: whatever started is held`);
   }
   // A non-zero exit while a background session the listing did not hold before now runs: unknown too.
@@ -1303,12 +1304,13 @@ test('a gate overtaken during the host listing cannot promote or drop the replac
   const { env } = ownMarks(t, setting);
   recordStart(setting);
   const starts = [];
-  let replacement;
+  let replacement, pending;
   const held = startHeld(heldArgs(setting, env, {
     launch: holdingLaunch(setting, starts),
     ended: () => {
       utimesSync(claimFile(setting), 1, 1);
       replacement = claimStart(setting.store, SESSION);
+      pending = markPending(SESSION, { ...replacement, cwd: setting.root, root: setting.dir, known: [], env });
       return true;
     },
     intent: () => { starts.push('intent'); return true; },
@@ -1319,6 +1321,30 @@ test('a gate overtaken during the host listing cannot promote or drop the replac
   const current = JSON.parse(readFileSync(claimFile(setting), 'utf8'));
   assert.equal(current.claimId, replacement.claimId);
   assert.equal(current.kept, false);
+  assert.equal(JSON.parse(readFileSync(pending, 'utf8')).cwd, setting.root);
+  assert.deepEqual(readdirSync(path.dirname(pending)), [path.basename(pending)]);
+});
+
+test('a delayed failed intent removes only its own pending mark after replacement', t => {
+  const setting = setup(t);
+  const { env } = ownMarks(t, setting);
+  const starts = [];
+  let pending;
+  const result = startHeld(heldArgs(setting, env, {
+    launch: holdingLaunch(setting, starts),
+    intent: (owner) => {
+      assert.ok(dropClaim(setting.store, SESSION, owner));
+      const next = claimStart(setting.store, SESSION);
+      assert.ok(keepClaim(setting.store, SESSION, { ...next, starting: true }));
+      pending = markPending(SESSION, { ...next, cwd: setting.root, root: setting.dir, known: [], env });
+      return false;
+    },
+  }));
+  assert.equal(result.outcome, 'none');
+  assert.deepEqual(starts, []);
+  assert.deepEqual(readdirSync(path.dirname(pending)), [path.basename(pending)]);
+  assert.equal(JSON.parse(readFileSync(pending, 'utf8')).cwd, setting.root);
+  assert.equal(readUnattendedMark(NEW_SESSION, { env, home: setting.root }).pending, true);
 });
 
 test('the start record is read at the hold\'s own time: one written after the gate\'s time still refuses', (t) => {

@@ -1442,8 +1442,10 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   and the user's own put it, and the hook reads that floor, and git, at most once a call, only for a call one of these
   guards would refuse it. It is held as a subagent is to the continuation store, below, so it can neither delete
   nor hide its own floor, and to the next three rules.
+  The gate keeps its claim before writing a pending mark. Each claim has its own file, so a delayed cleanup
+  cannot remove another launch's hold. Older session-named marks still count.
   The host lists the new session's id only seconds after the session starts working, so before the gate starts it,
-  it files a pending mark, `pending.<the gate's session id>.json` in the same folder, naming the start folder and the
+  it files a pending mark, `pending.<launch claim id>.json` in the same folder, naming the start folder and the
   ids of the sessions the host lists then. While that mark is under 5 minutes old, every session with no mark of its
   own, wherever its call runs, but the one that ran the gate and those the host listed, is held as unattended, since the
   new session may change folder before its id is listed; the gate removes it once the new session's own mark is

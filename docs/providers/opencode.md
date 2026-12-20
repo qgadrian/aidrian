@@ -638,6 +638,13 @@ It waited up to 6.5 seconds for delivery or a timeout event. A separate success 
 held delivery until the claim's Stop process closed, with the same deadline. A missed
 deadline fails the proof. Early success, late success, exit 1 and timeout each triggered
 one evidence correction; only the revised final report reached the parent as completed.
+
+In a fifth control the disposable observer supplies the original turn to the Stop hook only
+after a successful delivery. It checks the original user and assistant messages, tool call,
+child, root and directory, and matches the single synthetic wake's shell ID, job ID and exit
+to the observed completion. The hook accepted the uncounted pass claim and the parent received
+it unchanged. This control changes the test input. The installed bridge still supplies no turn
+after that wake. Multiple concurrent shells, resumes and compaction remain outside this control.
 These controlled timings establish no natural delivery order. Waiting for delivery alone
 cannot establish turn continuity, and production delivery remains disabled.
 

@@ -4,6 +4,7 @@ import { execFile, spawn } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { shellEvidence } from './opencode-shell-evidence.mjs';
+import { childTurn } from '../plugins/aidrian/opencode/call.mjs';
 
 export const command = 'node --test fixture.test.mjs';
 export const claim = `\`${command}\` passed.`;
@@ -20,11 +21,31 @@ export function payload(done, dir) {
   };
 }
 
+// Test-only: a single launch and one wake, without a resume or compaction.
+export function wakeTurn(history, done) {
+  if (!done || done.exitCode !== 0 || !/^sh_[a-zA-Z0-9]+$/u.test(done.shellID ?? '') ||
+      !Array.isArray(history) || history[0]?.type !== 'user') return null;
+  const ids = history.map(m => m?.id);
+  if (new Set(ids).size !== ids.length || ids.some(id => typeof id !== 'string' || !id)) return null;
+  const idle = history.findIndex(m => m?.type === 'idle');
+  if (idle < 2 || history.length !== idle + 3 || history[idle + 2]?.type !== 'assistant') return null;
+  const wake = history[idle + 1];
+  const meta = wake?.metadata;
+  if (wake?.type !== 'synthetic' || meta?.source !== 'shell' || meta.state !== 'completed' ||
+      meta.exit !== done.exitCode || meta.shellID !== done.shellID || meta.jobID !== done.shellID) return null;
+  const prefix = history.slice(0, idle);
+  const launch = prefix.findIndex(m => m?.id === done.messageID);
+  if (launch < 1 || prefix.slice(1).some(m => m?.type !== 'assistant')) return null;
+  const turn = childTurn(prefix.slice(0, launch + 1), { tool: 'shell', id: done.callID, messageID: done.messageID });
+  return turn && turn === done.turn ? turn : null;
+}
+
 export function observer(dir, node, events, stopMode) {
   const collector = shellEvidence();
   const ready = Promise.withResolvers();
   const stopped = Promise.withResolvers();
   let owner;
+  let completed, matched;
   let delivered = false;
   async function bounded(promise) {
     let timer;
@@ -43,6 +64,7 @@ export function observer(dir, node, events, stopMode) {
     if (!done) return;
     try {
       const input = JSON.stringify(payload(done, dir));
+      completed = done;
       const hook = path.resolve(import.meta.dirname, '../plugins/aidrian/scripts/hook-bash-post.mjs');
       // Start work without blocking subscription reads. The final idle snapshot awaits the
       // bounded hook result only if the matching exit arrived within its observation window.
@@ -72,6 +94,7 @@ export function observer(dir, node, events, stopMode) {
       if (sessionID !== owner || background.length) return;
       if (stopMode !== 'late') await bounded(ready.promise);
       const history = await session.context({ sessionID });
+      matched = stopMode === 'matched' && delivered ? wakeTurn(history, completed) : null;
       events.push({ type: 'stop', history: history.map(m => m.type) });
     },
     spawn(node, args, options) {
@@ -82,6 +105,11 @@ export function observer(dir, node, events, stopMode) {
         const input = JSON.parse(text);
         const report = input.last_assistant_message;
         if (report === claim) {
+          if (matched && input.agent_id === completed.agent && input.session_id === completed.root &&
+              input.cwd === completed.cwd && input.evidence_turn_id === null) {
+            input.evidence_turn_id = matched;
+            text = JSON.stringify(input);
+          }
           child.once('close', () => stopped.resolve());
           const records = checks(path.dirname(dir));
           events.push({ type: 'stop', delivered, available: records.map(row => [row.agentId, row.turnId, row.status]) });
@@ -116,8 +144,9 @@ export function checks(dir) {
 
 export function verifyChildStop(events, mode) {
   const { root, child, turn } = events.find(e => e.type === 'launch');
-  const early = mode === 'success' || mode === 'nonzero';
-  const status = mode === 'success' ? 'passed' : 'unjudged';
+  const matched = mode === 'matched';
+  const early = matched || mode === 'success' || mode === 'nonzero';
+  const status = matched || mode === 'success' ? 'passed' : 'unjudged';
   const stops = events.filter(e => e.type === 'stop');
   const common = { type: 'stop', child, root };
   const wake = ['user', 'assistant', 'assistant', 'idle', 'synthetic', 'assistant'];
@@ -125,11 +154,14 @@ export function verifyChildStop(events, mode) {
     { ...common, turn, active: false, report: 'running' },
     { type: 'stop', history: wake },
     { type: 'stop', delivered: early, available: early ? [[child, turn, status]] : [] },
-    { ...common, turn: null, active: false, report: 'claim' },
+    { ...common, turn: matched ? turn : null, active: false, report: 'claim' },
+    ...(matched ? [] : [
     { type: 'stop', history: [...wake, 'synthetic', 'assistant'] },
     { ...common, turn: null, active: true, report: 'revision' },
+    ]),
   ]);
-  assert.deepEqual(events.filter(e => e.correction || e.final), [{ correction: child }, { final: root, revised: true }]);
+  assert.deepEqual(events.filter(e => e.correction || e.final), matched
+    ? [{ final: root, accepted: true }] : [{ correction: child }, { final: root, revised: true }]);
 }
 
 export function verifyEvidence(events, mode, rows) {

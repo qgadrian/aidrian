@@ -106,7 +106,7 @@ Exit code: 143 (SIGTERM)` },
 };
 const dispatch = { agent: 'general', description: 'Check shell wake', prompt: 'CHILD_SHELL' };
 
-function verifyBridge({ pending, rows, trace }, root, child, correction = false) {
+function verifyBridge({ pending, rows, trace }, root, child, correction = false, report = 'CHILD_2') {
   const stops = log => log.filter(row => row.event === 'stop').map(row => [
     row.session_id, row.agent_id, row.running, row.sent_back, row.sent_back_for, row.output_sha256,
   ]);
@@ -114,7 +114,7 @@ function verifyBridge({ pending, rows, trace }, root, child, correction = false)
   assert.deepEqual(stops(pending), [running]);
   const expected = [running];
   if (correction) expected.push([root, child, 0, true, ['evidence'], null]);
-  expected.push([root, child, 0, false, [], reportHash(correction ? revised : 'CHILD_2')]);
+  expected.push([root, child, 0, false, [], reportHash(correction ? revised : report)]);
   assert.deepEqual(stops(rows), expected);
   const actions = trace.filter(row => row.script === script || row.step === 'send-back');
   assert.deepEqual(actions.map(row => [row.step, row.status]), [
@@ -223,7 +223,9 @@ function fixture(events, mode, onRunning, evidence, stopMode) {
       if (stopMode && !child && users.length > 2) {
         const final = users.at(-1);
         const completed = final.includes('state="completed"') && final.includes(revised) && !final.includes(claim);
-        events.push({ final: sessionID, revised: completed });
+        if (stopMode === 'matched') events.push({ final: sessionID,
+          accepted: final.includes('state="completed"') && final.includes(claim) && !final.includes(revised) });
+        else events.push({ final: sessionID, revised: completed });
       }
       if (seen.has(role)) return answer(`${role}_${users.length}`);
       seen.add(role);
@@ -283,10 +285,12 @@ async function run(mode, bridge, evidence, stopMode) {
     if (evidence) {
       verifyEvidence(events.filter(e => e.type !== 'stop'), mode, checks(sandbox));
       verifyBridge({ pending, rows: rows(), trace: lines('trace') },
-        events.find(e => e.role === 'ROOT').sessionID, events.find(e => e.role === 'CHILD').sessionID, Boolean(stopMode));
+        events.find(e => e.role === 'ROOT').sessionID, events.find(e => e.role === 'CHILD').sessionID,
+        Boolean(stopMode) && stopMode !== 'matched', stopMode === 'matched' ? claim : undefined);
       if (stopMode) {
         verifyChildStop(events, stopMode);
-        console.log(`OpenCode 2.6.6 (${stopMode}): child Stop received a null turn after wake and corrected the claim once.`);
+        if (stopMode === 'matched') console.log('The test observer restored the verified launch turn and child Stop accepted the uncounted claim.');
+        else console.log(`OpenCode 2.6.6 (${stopMode}): child Stop received a null turn after wake and corrected the claim once.`);
         return;
       }
       console.log(`OpenCode 2.6.6 (${mode}): verified child turn and ${mode === 'timeout' ? 'no check row' : 'one exit-only check row'}.`);
@@ -309,4 +313,5 @@ if (process.argv[1] === import.meta.filename) {
   const bridge = evidence || process.argv.includes('--bridge');
   for (const mode of Object.keys(cases)) await run(mode, bridge, evidence, stop && mode);
   if (stop) await run('success', true, true, 'late');
+  if (stop) await run('success', true, true, 'matched');
 }

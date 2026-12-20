@@ -104,8 +104,12 @@ status: pending
 ## Open questions`;
 const planReport = 'Local plan completed through reviewed owner commit.';
 
-export function verifyPlan({ root, owner, peer, head, events, message, source }) {
+const planAt = status => plan.replace('status: pending', `status: ${status}`);
+
+export function verifyPlan({ root, owner, peer, head, events, message, source, readbacks, saved }) {
   assert.equal(source, plan);
+  assert.deepEqual(readbacks, [planAt('in_progress'), planAt('complete')]);
+  assert.equal(saved, planAt('complete'));
   assert.equal(new Set([root, owner, peer]).size, 3);
   for (const id of [root, owner, peer]) assert.match(id, /^ses_[a-zA-Z0-9]+$/u);
   assert.equal(message, title);
@@ -114,6 +118,9 @@ export function verifyPlan({ root, owner, peer, head, events, message, source })
 
 function fixture(file, git, task, base, issueMode) {
   const plugin = file('source/plugins/aidrian');
+  const planFile = file('record/plans/addition.md');
+  const readbacks = [];
+  let updating = false;
   const skill = id => read(path.join(plugin, 'skills', id, 'SKILL.md')).split('\n---\n')[1].trim();
   if (issueMode) {
     writeFileSync(file('issue'), JSON.stringify(issue));
@@ -121,7 +128,7 @@ function fixture(file, git, task, base, issueMode) {
     git('remote', 'add', 'origin', file('origin.git'));
   } else {
     mkdirSync(file('record/plans'), { recursive: true });
-    writeFileSync(file('record/plans/addition.md'), plan);
+    writeFileSync(planFile, plan);
   }
   writeFileSync(file('bin/gh'), recorder, { mode: 0o700 });
   writeFileSync(file('main/.git/hooks/post-commit'), `#!/bin/sh
@@ -186,9 +193,35 @@ done
       const command = issueMode ? `"$HOME/bin/gh" ${lookup}` : 'cat "$(aidrian state)/plans/addition.md"';
       return tool(call, 'shell', { command });
     },
+    beforeDispatch(messages, call, phase) {
+      if (issueMode) return;
+      if (phase === 1) {
+        assert.equal(read(planFile), planAt('in_progress'));
+        return;
+      }
+      const previous = phase === 0 ? 'pending' : 'in_progress';
+      const status = phase === 0 ? 'in_progress' : 'complete';
+      if (!updating) {
+        assert.equal(read(planFile), planAt(previous));
+        assert.equal(task('rev-parse', 'HEAD'), base);
+        updating = true;
+        const command = `plan="$(aidrian state)/plans/addition.md"
+"${installed}/bin/aidrian" plan set "$plan" addition ${status} && cat "$plan"`;
+        return tool(call, 'shell', { command });
+      }
+      const output = result(messages);
+      const marker = `- status: ${previous}\n+ status: ${status}\n`;
+      assert.ok(output.includes(marker), output);
+      const snapshot = output.slice(output.indexOf(marker) + marker.length);
+      assert.equal(snapshot, planAt(status));
+      assert.equal(read(planFile), snapshot);
+      readbacks.push(snapshot);
+      updating = false;
+      return `Local plan:\n${snapshot}\n\n`;
+    },
     publish(messages, call, root, [owner, peer]) {
       if (!issueMode) {
-        evidence = { root, owner, peer, source: ticket };
+        evidence = { root, owner, peer, source: ticket, readbacks };
         return planReport;
       }
       const shell = command => tool(call, 'shell', { command });
@@ -219,7 +252,8 @@ ${body}BODY
       assert.equal(git('symbolic-ref', 'HEAD'), 'refs/heads/main');
       const events = read(file('events')).trim().split('\n').map(JSON.parse);
       const head = task('rev-parse', 'HEAD');
-      if (!issueMode) return verifyPlan({ ...evidence, events, head, message: task('log', '-1', '--format=%B') });
+      if (!issueMode) return verifyPlan({ ...evidence, events, head, saved: read(planFile),
+        message: task('log', '-1', '--format=%B') });
       assert.deepEqual(JSON.parse(read(file('draft'))), evidence.draft);
       verifyCycle({ ...evidence, head, refs: refs(), events });
     },
@@ -324,6 +358,9 @@ function workflow(inspect, expected, cwd, base, cycle) {
       dispatch = undefined;
     }
     if (ids.length === 3) return cycle ? cycle.publish(messages, call, root, ids) : report;
+    const update = cycle?.beforeDispatch(messages, call, ids.length);
+    if (typeof update === 'string') prefix = update;
+    else if (update) return update;
     const agent = ids.length === 1 ? reviewer : developer;
     assert.ok(tools.find(t => t.function.name === 'subagent').function.description.includes(agent));
     dispatch = call;

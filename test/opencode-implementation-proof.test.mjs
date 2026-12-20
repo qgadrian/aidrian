@@ -5,10 +5,16 @@ import { completed, plan, verifyCycle, verifyPlan, verifyState } from '../script
 
 test('local plan requires the exact plan read and only the reviewed owner commit', () => {
   const { root, owner, peer, head, events } = cycle();
-  const proof = { root, owner, peer, head, source: plan, message: 'fix: add both operands', events: [events[1]] };
+  const started = plan.replace('status: pending', 'status: in_progress');
+  const saved = plan.replace('status: pending', 'status: complete');
+  const proof = { root, owner, peer, head, source: plan, readbacks: [started, saved], saved,
+    message: 'fix: add both operands', events: [events[1]] };
   verifyPlan(proof);
   for (const change of [
     { source: '' }, { source: plan.replace('ready', 'blocked') }, { peer: owner }, { peer: root },
+    { readbacks: [saved] }, { readbacks: [saved, started] }, { readbacks: [plan, saved] },
+    { readbacks: [started, started] }, { saved: plan }, { saved: started },
+    { saved: saved.replace('status: ready', 'status: complete') },
     { message: `${proof.message}\n\nRefs #42` }, { events: [] }, { events: events.slice(0, 2) },
     { events: events.slice(1, 3) }, { events: [[peer, 'post-commit', head]] }, { head: 'a'.repeat(40) },
   ]) assert.throws(() => verifyPlan({ ...proof, ...change }), assert.AssertionError);

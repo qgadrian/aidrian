@@ -1564,7 +1564,9 @@ one consistent host version throughout each run.
   The default run ends at the commit. Both options load `knowledge`, `orchestration`,
   `issue-implement`, its hard rules and shared phase files.
   With `--plan`, the parent also loads `plan-implement` and reads a synthetic ready plan
-  under `aidrian state`. The recorder sees only the owner commit and no tracker calls.
+  under `aidrian state`. The installed `aidrian plan set` marks the slice `in_progress`
+  before implementation and `complete` after approval, before the owner commits. The proof
+  checks both readbacks and the final file. The recorder sees no tracker calls.
   With `--issue`, the parent reads a simulated issue and the developer pushes to a local
   bare repository. The parent verifies the remote head, loads `pr-write`, then creates
   and reads back a simulated draft. Autonomous implementation, hosted publication and

@@ -17,7 +17,8 @@ export function verifyStart(record, destination, cwd, fixture) {
 const sourcePrompt = 'Finish the synthetic source turn. Reply done without using tools.';
 const instruction = 'Resume the synthetic fixture. Reply done without using tools.';
 
-export function verify(result, requests, directory, brief, pending = false) {
+export function verify(result, requests, directory, brief, stage = 'completed') {
+  const before = stage === 'before-prompt';
   const { source, destination } = result;
   for (const id of [source, destination]) assert.match(id, /^ses_[a-zA-Z0-9]+$/u);
   assert.notEqual(source, destination);
@@ -28,13 +29,13 @@ export function verify(result, requests, directory, brief, pending = false) {
     source, destination, refused: true, afterRefusal: [root(source)],
     duringLaunch: 'running', roots: [source, destination].sort().map(root),
     original: history(sourcePrompt),
-    ...(pending ? { idle: [source] } : { afterCompletion: 'kept', idle: [source, destination], fresh: history(expected) }),
+    ...(stage !== 'completed' ? { idle: [source] } : { afterCompletion: 'kept', idle: [source, destination], fresh: history(expected) }),
   });
   const primary = requests.filter(r => r.kind !== 'title');
-  assert.deepEqual(primary.map(r => r.kind), ['primary', 'primary']);
+  assert.deepEqual(primary.map(r => r.kind), before ? ['primary'] : ['primary', 'primary']);
   const users = primary.map(r => r.messages.filter(m => m.role === 'user').map(m =>
     Array.isArray(m.content) ? m.content.map(part => part.text).join('') : m.content));
-  assert.deepEqual(users, [[sourcePrompt], [expected]]);
+  assert.deepEqual(users, before ? [[sourcePrompt]] : [[sourcePrompt], [expected]]);
 }
 
 // Serialized into Bun. Wait for persisted idle after the hook before starting another root.
@@ -81,9 +82,13 @@ async function trial(host, idle, changed, valid, sourceText, suffix) {
       brief: fixture.file, sha256: fixture.sha, chain: 1 };
     if (!noteStarted(store(), source, marker)) throw new Error('Missing start record');
     verifyStart(lookStarted(store(), source), id, directory, fixture);
-    if (pending) {
+    if (stage !== 'completed') {
       const snapshot = { source, destination: id, refused, afterRefusal, duringLaunch, roots: await roots(),
         original: await history(source) };
+      if (stage === 'before-prompt') {
+        writeFileSync(1, JSON.stringify({ ...snapshot, idle }));
+        process.exit(17);
+      }
       const request = host.sessions.prompt({ sessionID: id, text });
       const receipt = async () => {
         for (let i = 0; i < 100; i++) {
@@ -110,12 +115,14 @@ async function trial(host, idle, changed, valid, sourceText, suffix) {
     original: await history(source), fresh: await history(destination) };
 }
 
-export function verifyRecovery(actual, result, pendingPrompt) {
-  const history = pendingPrompt === undefined ? result.fresh : [['user', pendingPrompt]];
+export function verifyRecovery(actual, result, history = result.fresh) {
   assert.deepEqual(actual, { roots: result.roots, destination: result.destination, history });
 }
 
-function prepare(dir, cwd, interrupt, pending) {
+function prepare(dir, cwd, interrupt, stage) {
+  const pending = stage === 'pending';
+  const before = stage === 'before-prompt';
+  const expectedStatus = before ? 'unknown' : pending ? 'prompt-only' : 'succeeded';
   const database = JSON.stringify({ path: join(dir, 'sessions.sqlite') });
   const { brief, ...valid } = prepareCopy(dir);
   const changed = prepareCopy(join(dir, 'changed'));
@@ -125,7 +132,7 @@ function prepare(dir, cwd, interrupt, pending) {
     import { OpenCode } from '@opencode/sdk';
     import { spawnSync } from 'node:child_process';
     import { writeFileSync, existsSync } from 'node:fs';
-    const pending = ${pending};
+    const stage = ${JSON.stringify(stage)};
     import assert from 'node:assert/strict';
     import { claimStart, keepClaim, openStore, noteStarted, lookStarted, slugOf } from ${JSON.stringify(new URL('../plugins/aidrian/lib/handoff-markers.mjs', import.meta.url).href)};
     const state = ${JSON.stringify(join(dir, 'probe-state'))};
@@ -141,7 +148,7 @@ function prepare(dir, cwd, interrupt, pending) {
     let result;
     try {
       result = await trial(host, idle, ...${JSON.stringify([changed, valid, sourcePrompt, instruction])});
-      ${interrupt && !pending ? 'writeFileSync(1, JSON.stringify(result)); process.exit(17);' : ''}
+      ${interrupt && stage === 'completed' ? 'writeFileSync(1, JSON.stringify(result)); process.exit(17);' : ''}
     } finally {
       await host.close();
     }
@@ -151,6 +158,7 @@ function prepare(dir, cwd, interrupt, pending) {
     const program = `
       import { OpenCode } from '@opencode/sdk';
       import { firstTurnStatus } from ${JSON.stringify(new URL('../plugins/aidrian/lib/hosts/opencode-recovery.mjs', import.meta.url).href)};
+      import { visitMessages } from ${JSON.stringify(new URL('../plugins/aidrian/lib/hosts/opencode-transcript.mjs', import.meta.url).href)};
       import { lookStarted, openStore } from ${JSON.stringify(new URL('../plugins/aidrian/lib/handoff-markers.mjs', import.meta.url).href)};
       const store = openStore(${JSON.stringify(join(dir, 'probe-state'))}, { checkouts: [process.cwd()] });
       const { value, unread } = lookStarted(store, ${JSON.stringify(result.source)});
@@ -161,16 +169,22 @@ function prepare(dir, cwd, interrupt, pending) {
         const page = await host.sessions.list({ limit: 3 });
         const roots = page.data.map(s => ({ id: s.id, parent: s.parentID ?? null, directory: s.location.directory }))
           .sort((a, b) => a.id < b.id ? -1 : 1);
-        const messages = await host.message.list({ sessionID: destination, order: 'asc', limit: 4 });
+        const history = [];
+        const complete = await visitMessages({ sessionID: destination, readPage: (query, signal) =>
+          host.message.list(query, { signal }) }, message => {
+          history.push(message.type === 'user' ? [message.type, message.text] : message.type);
+          return history.length <= 3;
+        });
+        if (!complete) throw Error('Incomplete or unexpected destination history');
         const status = await firstTurnStatus(host, destination, ${JSON.stringify(brief + instruction)});
-        if (status !== ${JSON.stringify(pending ? 'prompt-only' : 'succeeded')}) throw Error('Unexpected recovered turn: ' + status);
-        const history = messages.data.map(m => m.type === 'user' ? [m.type, m.text] : m.type);
+        if (status !== ${JSON.stringify(expectedStatus)}) throw Error('Unexpected recovered turn: ' + status);
         console.log(JSON.stringify({ roots, destination, history }));
       } finally {
         await host.close();
       }
     `;
-    return { program, check: actual => verifyRecovery(actual, result, pending ? brief + instruction : undefined) };
+    const expected = before ? [] : pending ? [['user', brief + instruction]] : result.fresh;
+    return { program, check: actual => verifyRecovery(actual, result, expected) };
   }
   function withhold(kind, rows) {
     if (!pending || kind !== 'primary' || rows.filter(r => r.kind === 'primary').length !== 2) return false;
@@ -178,16 +192,17 @@ function prepare(dir, cwd, interrupt, pending) {
     return true;
   }
   return { program, reopen, interrupt, withhold, check(result, requests) {
-    verify(result, requests, cwd, brief, pending);
+    verify(result, requests, cwd, brief, stage);
     const store = openStore(join(dir, 'probe-state'), { checkouts: [cwd] });
     verifyStart(lookStarted(store, result.source), result.destination, cwd, valid);
   } };
 }
 
 if (process.argv[1] === import.meta.filename) {
-  const pending = process.argv.includes('--pending');
-  const interrupt = pending || process.argv.includes('--interrupt');
-  await runEmbedded((dir, cwd) => prepare(dir, cwd, interrupt, pending));
-  if (pending) console.log('SDK 2.6.6: recovered a pending destination without resubmitting.');
+  const stage = process.argv.includes('--before-prompt') ? 'before-prompt' : process.argv.includes('--pending') ? 'pending' : 'completed';
+  const interrupt = stage !== 'completed' || process.argv.includes('--interrupt');
+  await runEmbedded((dir, cwd) => prepare(dir, cwd, interrupt, stage));
+  if (stage === 'before-prompt') console.log('SDK 2.6.6: recovered an empty destination without submitting a prompt.');
+  else if (stage === 'pending') console.log('SDK 2.6.6: recovered a pending destination without resubmitting.');
   else console.log(`SDK 2.6.6: recovered the completed destination after ${interrupt ? 'exit before host.close' : 'orderly shutdown'}.`);
 }

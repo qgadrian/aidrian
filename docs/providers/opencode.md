@@ -358,7 +358,11 @@ and break-even in remaining calls under the [default assumptions](../handoff.md#
 not project settings or measured resume costs. It saves nothing and sends no prompt.
 From the same pages it totals tokens in recorded root assistant replies across models and compactions:
 uncached input, output including reasoning, cache reads and cache writes without a lifetime split.
-These counts exclude child sessions and compaction summaries. They are neither billed usage nor a dollar estimate.
+These counts exclude child sessions and compaction summaries. **Est. USD** beside the counts prices only
+those recorded replies at [current table rates](#historical-price-estimates), not the handoff or the bill.
+Each provider/model pair must match an exact row without stripping a variant. An ambiguous pair, alias,
+family match, unknown model or unpriced cache write hides the entire dollar amount, not the counts or
+handoff comparison. Amounts that round to zero show `<0.0001`.
 Missing usage, an unsafe total, a failed read or a different root at completion makes the estimate unavailable.
 The client does not establish an authenticated or atomic snapshot. This is not a server reminder.
 

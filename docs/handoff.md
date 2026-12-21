@@ -1656,7 +1656,10 @@ Preparation starts no session and sends no prompt.
 
 ## The skills
 
-- The default first message uses the slug. For a separately prepared manual copy saved
+- The default first message uses the slug. `session-continue` picks the newest brief whose name contains it,
+  so `login` can select a newer `login-tests` brief. When resuming by hand, the Human can replace the slug
+  with the intended brief's exact `.md` path. That selects the file but cannot verify its contents.
+- For a separately prepared manual copy saved
   directly under the project state folder, review the output of
   `aidrian handoff verify <copy> <sha256>` locally. In a fresh trusted session in the same
   checkout, paste the preparation's exact `Run session-continue --checked <sha256>` request instead of the slug.

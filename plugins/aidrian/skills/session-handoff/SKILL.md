@@ -40,9 +40,8 @@ machine's and the base branch's switches; without them the gate falls back, and 
    branch's last component or a short task name. All worktrees share it.
 4. **Snapshot what it supersedes.** Once per refresh, before the first write, run `aidrian handoff snapshot <brief>`
    (add `--prior <old brief>` when the old brief has another slug). Never in a fix round: it would snapshot your draft.
-5. **Write the brief** from the template in `references/brief-template.md`, read for every brief.
-   Then reread it as a reader with no context, and fix it until every item of `references/brief-reread.md`, read for
-   every brief, holds, such as open risks and questions from agents' results carried under Open risks and questions.
+5. **Write the brief** from `references/brief-template.md`. Include agents' Open risks and questions.
+   Reread without context and satisfy `references/brief-reread.md`, read for every brief.
 
    Under a usage-limit warning, write first, then review and rewrite.
 6. **Check it.** Run `aidrian handoff check <brief>` (same `--prior` as step 4). Exit 1 lists:
@@ -56,8 +55,7 @@ machine's and the base branch's switches; without them the gate falls back, and 
      or name it in the header as dropped, with why.
 
    Fix each finding and run the check again. Compare the prose-only items it prints by hand, at exit 0 too.
-   A finding the session cannot fix, such as a superseded brief that no longer exists, is told to the Human with the
-   resume instructions.
+   Any unresolved finding is told to the Human with the resume instructions.
 7. **Continue, when the session hands off now**: at the session-length reminder, the plan offer, a usage-limit warning,
    or the Human's request. A checkpoint brief that a running skill writes and then works past skips this step.
    - Unless step 1 printed `route: none`, nothing still runs: step 1 settled it.
@@ -78,6 +76,8 @@ Print only these instructions:
 
 - Start a fresh session in the repository. Give the default first message on its own line:
   `/aidrian:session-continue <slug>` in Claude Code; elsewhere, ask to run `session-continue` with `<slug>`.
+- Attended manual resume only: if slugs overlap, suggest replacing `<slug>` with the brief's exact `.md` path.
+  Don't print it. It selects the file but cannot verify its contents.
 - Only for attended `continue: none` after a passing check, run `aidrian handoff prepare-command <brief>`.
   On success show its optional `aidrian handoff prepare` command verbatim, never run it.
   Have the Human verify and review privately.

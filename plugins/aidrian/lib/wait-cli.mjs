@@ -41,7 +41,11 @@ export async function waitForTask(args, { env = process.env, host = detectHost({
   if (positionals.length !== 1) return { status: 1, out: [], err: usageLines('wait', USAGE, 'usage: ') };
   const [id] = positionals;
   const { taskOutput, waitCall } = host.capabilities;
-  if (!taskOutput) return failed(2, `${host.name} gives a command no way to read a background task; ${OTHER_CHECK}`);
+  if (!taskOutput) {
+    return failed(2, `${host.name} does not expose background task output to aidrian wait. Do not retry aidrian wait. ` +
+      'Use the host’s completion notification if promised, or another available completion check. ' +
+      'Continue independent authorized work. Never rerun the task or assume it ended.');
+  }
   const given = values['max-wait'] ?? String(waitCall.seconds);
   if (!/^\d{1,4}$/u.test(given) || Number(given) > waitCall.seconds) return failed(1, `--max-wait takes whole seconds from 0 to ${waitCall.seconds}`);
   if (!TASK_ID.test(id)) return failed(2, 'a task id holds only letters, digits, _, and -');

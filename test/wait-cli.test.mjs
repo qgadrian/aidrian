@@ -14,6 +14,7 @@ import { processUid } from '../plugins/aidrian/lib/fs.mjs';
 import claudeCode from '../plugins/aidrian/lib/hosts/claude-code.mjs';
 import { findTask, readTask, TAIL } from '../plugins/aidrian/lib/hosts/claude-code-tasks.mjs';
 import codex from '../plugins/aidrian/lib/hosts/codex.mjs';
+import opencode from '../plugins/aidrian/lib/hosts/opencode.mjs';
 import { WAIT_STEP } from '../plugins/aidrian/lib/project-stops.mjs';
 import { longCommandLine, movedWords, waitWords } from '../plugins/aidrian/lib/wait-advice.mjs';
 import { waitForTask } from '../plugins/aidrian/lib/wait-cli.mjs';
@@ -215,11 +216,18 @@ test('a task whose output goes away mid-wait is said so, and a temp folder the s
   assert.equal((await wait(['bsand'], { env: { ...env, CLAUDE_CODE_TMPDIR: root } })).status, 0);
 });
 
-test('a host with no way to read a task is refused, and the command runs through aidrian', async (t) => {
+test('a host without a task output reader exits 2 without suggesting a retry', async () => {
+  for (const host of [codex, opencode]) {
+    const refused = await wait(['bmine'], { env: {}, host });
+    assert.deepEqual([refused.status, refused.out], [2, []]);
+    assert.deepEqual(refused.err, [`aidrian wait: ${host.name} does not expose background task output to aidrian wait. Do not retry aidrian wait. ` +
+      'Use the host’s completion notification if promised, or another available completion check. ' +
+      'Continue independent authorized work. Never rerun the task or assume it ended.']);
+  }
+});
+
+test('aidrian wait allows one retry for missing output on a host with a reader', async (t) => {
   const { env, put } = hostTemp(t);
-  const refused = await wait(['bmine'], { env: {}, host: codex });
-  assert.deepEqual([refused.status, refused.out], [2, []]);
-  assert.deepEqual(refused.err, ['aidrian wait: Codex gives a command no way to read a background task; repeating the command is worth one more try at most, only when the output may still appear: otherwise wait with another completion check you have, or report the wait as blocked']);
   put('bdone', 'ok\n\n[exited with code 0]\n');
   // Codex is detected first, so its variables must not reach the call.
   const clean = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('CODEX_') && !name.startsWith('PLUGIN_')));

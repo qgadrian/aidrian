@@ -1463,6 +1463,31 @@ const DELIVERED = [...new Set([
   ...ENABLED.filter((route) => route.matcher === null && Object.hasOwn(EVENTS, route.event)),
 ].map((route) => route.script))].sort();
 
+for (const verdict of ['refusal', 'control']) {
+  test(`recorded plugin GitHub ${verdict} routes native input to every matching session guard`, async () => {
+    const file = path.join(REPO, `test/fixtures/hosts/opencode/plugin-github-${verdict}.json`);
+    const { pre } = JSON.parse(readFileSync(file, 'utf8'));
+    const { name, namespace } = pre.opencode.info;
+    const context = fakeContext({ app: { ...APP, version: pre.opencode.version } });
+    const spawn = fakeSpawn();
+    await setup(context, { guards: SESSION_GUARDS, spawn: spawn.spawn, env: ENV, node: process.execPath });
+    await context.hooks['execute.before']({
+      tool: pre.tool_name, sessionID: pre.session_id, id: pre.tool_use_id,
+      input: structuredClone(pre.tool_input), info: { name, options: { namespace } },
+    });
+
+    // The wildcard, plugin GitHub and all-MCP rules match; the plain github rule does not.
+    const before = spawn.calls.filter(call => sent(call).hook_event_name === 'PreToolUse');
+    assert.deepEqual(before.map(call => path.basename(call.args[0])).sort(),
+      ['hook-agent-gates.mjs', 'hook-mcp-github.mjs', 'hook-tracker-pre.mjs']);
+    for (const call of before) {
+      const payload = sent(call);
+      assert.deepEqual(payload, { ...pre, cwd: SESSION_DIR });
+      assert.equal(opencode.hookInput(payload).tool_name, `mcp__plugin_github__${name}`);
+    }
+  });
+}
+
 // Whether a hooks.json matcher fires on the tool `name` as Claude Code reads it (code.claude.com/docs/en/hooks): "*", empty,
 // or none on every tool; only letters, digits, _, -, spaces, commas, and | a list of exact names split on | or ,; any
 // other a regular expression that may match anywhere in the name.

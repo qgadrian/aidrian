@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { latestBrief, openStore } from '../aidrian/lib/handoff-markers.mjs';
-import { checkedCandidate, matchesCheckedCopy, requireTrustedFolder, saveCheckedCopy, verifyCommand } from '../aidrian/lib/handoff-prepare.mjs';
+import { checkedCandidate, matchesCheckedCopy, requireTrustedFolder, saveCheckedCopy, verificationGuidance } from '../aidrian/lib/handoff-prepare.mjs';
 
 // A CLI plugin can be connected to a remote server even when the paths agree.
 // Keep the checked bytes local. Never put them into a client call or a dialog.
@@ -26,7 +26,7 @@ function candidate(context, cwd) {
 
 function existingCopy(copy) {
   const message = matchesCheckedCopy(copy, { requirePrivate: true })
-    ? `An identical local copy already exists. Verify locally and review the printed brief:\n${verifyCommand(copy)}`
+    ? `An identical local copy already exists.\n${verificationGuidance(copy)}`
     : `Local copy already exists: ${copy.copy}\nDo not use it.`;
   return { title: 'Manual handoff stopped', message: `${message}\nNothing was replaced. No prompt was sent.` };
 }
@@ -63,8 +63,7 @@ export function manualHandoff(context, cwd = process.cwd, now = Date.now) {
         return;
       }
       await dialog.alert({ title: 'Local copy verified', message: `${next.summary}\n` +
-        `Run locally:\n${verifyCommand(next)}\nStop on failure. ` +
-        'Review its printed output before sharing. In a fresh trusted local session in this checkout, ask:\n' +
+        `${verificationGuidance(next)} In a fresh trusted local session in this checkout, ask:\n` +
         `Run session-continue --checked ${next.sha}\nNo prompt was sent.` });
     } catch {
       const message = writing

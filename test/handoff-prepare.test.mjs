@@ -42,6 +42,8 @@ test('prepare selects the explicit older checked brief and prints only attended 
     writeFileSync(join(dirname(file), '2026-12-20-newer.md'), 'unchecked');
     const result = run(file);
     assert.equal(result.status, 0, result.stderr);
+    const guidance = 'Stop on failure or incomplete output. Review its printed output before sharing.';
+    assert.ok(result.stdout.includes(` ${sha}\n${guidance}\n`));
     assert.ok(result.stdout.includes(`aidrian handoff verify '${copy.replaceAll("'", "'\\''")}' ${sha}\n`));
     assert.ok(result.stdout.endsWith(`Run session-continue --checked ${sha}\n`));
     assert.ok(!result.stdout.includes('disposable-delivery'));
@@ -50,6 +52,7 @@ test('prepare selects the explicit older checked brief and prints only attended 
     const retry = run(file);
     assert.equal(retry.status, 2);
     assert.equal(retry.stdout, '');
+    assert.ok(retry.stderr.includes(` ${sha}\n${guidance}\n`));
     assert.ok(retry.stderr.includes(`\naidrian handoff verify '${copy.replaceAll("'", "'\\''")}' ${sha}\n`));
     assert.doesNotMatch(retry.stderr, /session-continue|--checked|disposable-delivery/u);
     assert.equal(readFileSync(copy, 'utf8'), brief);

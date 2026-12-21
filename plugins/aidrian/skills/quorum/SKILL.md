@@ -27,7 +27,7 @@ The mode is a leading keyword, never a flag. The first row that holds picks it:
 | Anything else | stop and ask which mode |
 
 With no path, find the plan as the `plan-review` skill's step 1 does.
-Read only the selected mode: `modes/plan.md`, `modes/decide.md`, or `modes/product.md`.
+Read only the selected mode: [plan](modes/plan.md), [decide](modes/decide.md), or [product](modes/product.md).
 A calling skill also passes the gate verdicts and the trigger, the plan line or gate that started the run;
 run by the Human, the trigger is `the Human asked`.
 

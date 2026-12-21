@@ -1744,6 +1744,27 @@ after the host exited. The recovered turn remained `unknown`. Host exit cannot
 establish that work stopped or that a retry is safe. PID reuse and machine failure
 remain untested.
 
+**Disposable container trial.** `node scripts/opencode-container-custody-proof.mjs --context colima`
+uses the local Docker daemon and cached `node:24.21.0-bookworm-slim` on Linux cgroup v2.
+This synthetic trial runs no SDK or plugin. A nonroot Node PID 1 adopts a detached
+session leader after its launcher exits. The host checks a unique descendant receipt
+and both Docker process rows before stopping one container and killing PID 1 in
+another. On Colima the exits were 0 and 137 respectively. Docker reported no
+running task and both containers were removed. That does not prove cgroup emptiness.
+
+Append `--observe-colima` for a separate, nonroot Python observer over Colima SSH.
+Before either action it pins both daemon PIDs with pidfds, checks both memberships
+against `/docker/<full container ID>` and reads `populated 1` from `cgroup.events`.
+Both pidfds must signal exit. Only `populated 0` on the same open file establishes
+`cgroupEmpty: observed` at that instant. Removal before that read leaves it
+`unverified`. In one Colima run with this fixture, both the orderly stop and
+the forced kill produced both pidfd exits and a `populated 1` to `0` transition.
+The host rejects a timed-out observer even after valid receipts and client exit
+if an inherited output pipe stays open. The observer needs readable cgroup v2 files and Python `os.pidfd_open`;
+it requests no extra permissions. Fixture deadlines bound work if the controller
+disappears, but stopped metadata may remain. Neither trial changes recovery or
+authorizes a retry.
+
 The recovery reader follows the same bounded message pages as usage collection. For a
 recorded root it reports `prompt-only` for the exact expected prompt alone, or `succeeded`
 when that prompt is followed by a text-only assistant reply with finish reason `stop`

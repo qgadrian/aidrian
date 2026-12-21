@@ -10,12 +10,16 @@ import { isProofEntry, runEmbedded } from './opencode-embedded-history-proof.mjs
 const reason = mode => sampleReminder({ tokens: 10000, boundary: null }, { mode, maxTokens: 10000 }, null).reason;
 
 export function verify({ id, idle, reads, exits, outcome }, requests, mode = 'auto') {
+  assert.deepEqual(exits, mode === 'off' ? [0] : [2, 0]);
+  verifyTurns({ id, idle, reads, outcome }, requests, mode);
+}
+
+export function verifyTurns({ id, idle, reads, outcome }, requests, mode = 'auto') {
   assert.equal(outcome, 'succeeded');
   assert.ok(['auto', 'ask', 'off'].includes(mode));
   const off = mode === 'off';
   assert.match(id, /^ses_[a-zA-Z0-9]+$/u);
   assert.deepEqual(idle, off ? [id] : [id, id]);
-  assert.deepEqual(exits, off ? [0] : [2, 0]);
   assert.deepEqual(reads, [id]);
   const turns = requests.filter(r => r.kind !== 'title');
   assert.deepEqual(turns.map(r => r.kind), off ? ['primary'] : ['primary', 'primary']);
@@ -82,16 +86,20 @@ export function verifyCost({ id, idle, reads, exits, outcome, samples, firstIdle
   }
 }
 
-function prepare(dir, cwd, mode) {
-  const control = mode === 'control';
-  const cost = control || mode === 'cost';
-  const handoff = cost ? undefined : { mode, maxTokens: 10000 };
-  const expected = { auto: 2, ask: 2, off: 1, cost: 3, control: 2 }[mode];
+export function prepareProject(dir, cwd, handoff) {
   execFileSync('git', ['init', '-q', '-b', 'main'], { cwd, env: { HOME: dir, PATH: '/usr/bin:/bin', GIT_CONFIG_NOSYSTEM: '1' } });
   mkdirSync(join(cwd, '.aidrian'));
   writeFileSync(join(cwd, '.aidrian/config.json'), JSON.stringify({ version: 1, session: { handoff }, state: { dir: join(dir, 'state') } }));
   mkdirSync(join(cwd, 'node_modules'), { recursive: true });
   symlinkSync(new URL('../plugins/aidrian/', import.meta.url), join(cwd, 'node_modules/aidrian'), 'dir');
+}
+
+function prepare(dir, cwd, mode) {
+  const control = mode === 'control';
+  const cost = control || mode === 'cost';
+  const handoff = cost ? undefined : { mode, maxTokens: 10000 };
+  const expected = { auto: 2, ask: 2, off: 1, cost: 3, control: 2 }[mode];
+  prepareProject(dir, cwd, handoff);
   const program = `
     import { OpenCode } from '@opencode/sdk';
     import { lstatSync, readFileSync } from 'node:fs';

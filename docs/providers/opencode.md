@@ -157,6 +157,9 @@ the prompt's model afterwards and warns when it differs. It cannot read the prom
 asks the operator to check that each time. Applying **Native inheritance** clears the profile. The
 session's model stays unless a native, team, personal project or terminal assignment sets one, and
 the agent becomes or stays `aidrian-coordinator`.
+The preview lists one role per line without the `aidrian-` prefix, or two lines when a model name is
+too long for the dialog. It names a source only for assignments that the chosen profile did not set.
+Confirmations use the same table, except adaptive effort and model alternatives, which show exact identifiers.
 The picker's title shows the saved default and, separately, the open session's profile.
 
 Under **Actions**, choose **Manage profiles** to create a personal profile or duplicate a template.

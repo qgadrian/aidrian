@@ -6,6 +6,7 @@ import { adaptiveEfforts, alternative, assignment, available, coordinator, eligi
 import { selection, templates, lookup, withProfile } from './profiles.mjs';
 import { editProfiles, previewSelection } from './profile-editor.mjs';
 import { profileName } from './rows.mjs';
+import { planTable, previewTable } from './assignment-table.mjs';
 import { applyToSession, openRoot, sameChoices } from './session-profile.mjs';
 import { isDeepStrictEqual } from 'node:util';
 
@@ -110,15 +111,18 @@ function currentModel(context) {
   return selected && { providerID: selected.providerID, id: selected.modelID, variant: selected.variant };
 }
 
-export function assignmentOptions(roles, draft, selected) {
+function assignmentRows(roles, draft, selected) {
   const primary = roles.find(role => role.id === coordinator);
   const parent = primary && assignment(primary, draft, selected).ref;
-  return roles.map(role => {
-    const { ref, effort, sources } = assignment(role, draft, role === primary ? selected : parent);
-    const inherited = role === primary ? 'Select primary model' : 'Parent model';
+  return roles.map(role => ({ id: role.id, ...assignment(role, draft, role === primary ? selected : parent) }));
+}
+
+export function assignmentOptions(roles, draft, selected) {
+  return assignmentRows(roles, draft, selected).map(({ id, ref, effort, sources }) => {
+    const inherited = id === coordinator ? 'Select primary model' : 'Parent model';
     const label = ref ? nativeName(ref) : inherited + (effort ? `#${effort}` : '');
     const description = `${label} · model: ${sources.model} · effort: ${sources.effort}`;
-    return { title: role.id === coordinator ? 'Orchestrator' : role.id, value: role.id, description };
+    return { title: id === coordinator ? 'Orchestrator' : id, value: id, description };
   });
 }
 
@@ -230,7 +234,9 @@ export async function confirmSession(context, plan, location, profile, checkPins
   const initial = context.location ?? context.data?.location.default();
   const source = initial?.directory === directory && process.cwd() === directory ? sourceSession(context) : undefined;
   const adaptive = plan.metadata.aidrianEfforts;
-  const summary = profile.roles.map(role => {
+  const authorize = adaptive || plan.metadata.modelAlternatives;
+  // Authorizations spell out the exact identifiers the orchestrator may request.
+  const summary = !authorize && profile.roles.length ? [planTable(plan, profile.roles.map(role => role.id))] : profile.roles.map(role => {
     if (role.id === coordinator) return `Orchestrator: ${nativeName(plan.model)}`;
     const choice = plan.metadata.aidrianModels[role.id];
     const variants = plan.metadata.aidrianEfforts?.[role.id];
@@ -239,7 +245,7 @@ export async function confirmSession(context, plan, location, profile, checkPins
     const other = plan.metadata.modelAlternatives?.[role.id];
     return `${role.id}: ${name}${other ? ` · alternative: ${other}` : ''}`;
   });
-  if (profile.name) summary.unshift(`${profile.name} · permitted providers: ${profile.providers.join(', ')}`);
+  if (profile.name) summary.unshift(`${profile.name} · permitted providers: ${profile.providers.join(', ')}`, ...(authorize ? [] : ['']));
   if (adaptive) summary.unshift('Authorize the orchestrator to choose the listed variants for each new specialist in this session only. Higher effort may cost more.');
   if (plan.metadata.modelAlternatives) summary.unshift('Authorize these alternatives for fresh direct calls in this session only. Project context may reach another provider and incur charges.');
   let title = adaptive ? 'Authorize these model variants and start one session?' : 'Start a new orchestrator session?';
@@ -359,9 +365,8 @@ export function settings(context) {
     // Saving native inheritance is valid even before a primary model is selected.
     // start() always validates the actual launch against the current catalogue.
     if (name !== 'inherit') launchPlan(preview, overrides, models, selected);
-    const rows = assignmentOptions(preview.roles, overrides, selected);
     const ok = await dialog.confirm({ title: `Assignments · ${name}`,
-      message: rows.map(row => `${row.title}: ${row.description}`).join('\n') });
+      message: previewTable(assignmentRows(preview.roles, overrides, selected), name) });
     if (!ok) return;
     scope ||= await choose(`Use ${name}`);
     if (!scope) return;

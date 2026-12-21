@@ -50,7 +50,7 @@ export function rows(snapshot, detail = false, settings = {}) {
   const { links, tickets, prs, lessons, decisions, audits, worktrees, errors } = snapshot;
   const result = [];
   if (errors?.length) result.push([span(`Unavailable or partial: ${errors.join(', ')}`, 'warning')]);
-  if (settings.worktrees !== false && links) result.push([span('⎇ Worktree: '), span(links.branch, 'warning', true)]);
+  if (settings.worktrees !== false && links) result.push([span('⎇  Worktree: '), span(links.branch, 'warning', true)]);
   if (settings.tickets !== false && tickets?.length) result.push([span('Tickets: '), span(tickets.map(t => t.key).join(', '), 'ticket')]);
   const changes = prs?.filter(pr => settings.prs !== false && (detail || !['merged', 'closed'].includes(pr.state))) ?? [];
   // Keep conflicts and failed checks visible even when the session has touched many changes.

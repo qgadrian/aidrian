@@ -62,7 +62,7 @@ test('applying replaces the old choices, keeps foreign metadata and labels the s
   assert.equal(state.stored.agent, coordinator);
   assert.deepEqual(state.stored.model, plan.model);
   assert.match(state.confirms[0].message, /Agent: build → aidrian-coordinator/u);
-  assert.match(state.confirms[0].message, /aidrian-harness-mechanic: openai\/gpt-6\.3-astra#medium/u);
+  assert.match(state.confirms[0].message, /^harness-mechanic  openai\/gpt-6\.3-astra  medium$/mu);
   assert.match(state.confirms[0].message, /cost more[^]*sent to openai/u);
   assert.deepEqual(state.toasts, ['Profile openai applied to this session. Check that the prompt shows aidrian-coordinator.']);
   assert.deepEqual(state.alerts, []);

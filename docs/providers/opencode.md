@@ -804,7 +804,9 @@ after that wake. Multiple concurrent shells, resumes and compaction remain outsi
 These controlled timings establish no natural delivery order. Waiting for delivery alone
 cannot establish turn continuity, and production delivery remains disabled.
 
-Explicit cancellation remains unverified. A shell still running at `execute.after` supplies no
+The embedded SDK trial verified explicit cancellation only with direct process spawn.
+Cancellation remains unverified with the persistent PTY daemon or the installed bridge.
+A shell still running at `execute.after` supplies no
 test record. Even a successful later notification cannot support a test claim in the shared hook.
 
 `node scripts/opencode-child-brief-proof.mjs` and its `--nested` mode verified original
@@ -1727,20 +1729,20 @@ the affected row, not its priced siblings. This does not change costs reported d
 
 ## Limits
 
-Work only in a task worktree. Never merge from OpenCode. A successful test in a disposable project
-shows what the bridge can deliver when a route is enabled. The [hook table](#hooks) lists which routes run
-in the installed plugin.
+Work only in an attended task worktree. Never merge from OpenCode. The [hook table](#hooks)
+distinguishes installed routes from test routes. Scripted probes verify the calls and results
+named below, not independent model decisions, real tracker updates or publication on GitHub.
 
 | Area | Available in the installed plugin | Verified separately or still missing |
 |---|---|---|
-| Startup and skills | Session start guidance and [available skills](../agents-and-skills.md) | A scripted model ran the health report, revised local plans, resumed a specialist review and checked acceptance criteria. Automatic continuation remains unavailable. |
-| Guards | [Optional session guards](#optional-session-guards), off by default | Independent shells, plugin startup and subsequent changes by other plugins prevent unattended enforcement. |
+| Startup and skills | Session start guidance and [available skills](../agents-and-skills.md) | The bridge excludes manual-only skills. Hiding guidance on 2.6.6 did not prevent loading by ID. |
+| Guards | Root Stop by default. Tool gates and child Stop require [session guards](#optional-session-guards). | Guards cannot cover independent shells or later plugin changes. They never authorize merging. |
 | Agents | Dispatch records, [manual JSON export](#optional-agent-definitions), [managed global setup](#managed-global-setup) and [project model defaults](#project-model-defaults) | The bridge leaves automatic registration off because registering a missing role can also restore a disabled role. |
 | Coordination | [Optional coordinator and cockpit](#coordinated-sessions-and-personal-settings) with model and effort settings | Starting a coordinated session opens a fresh root after confirmation. It sends no prompt and resumes no work. |
 | Prompt, compaction and stop | Native summary context includes the shared checklist. Root Stop can request another turn at the token ceiling. | Blocking prompt and compaction routes remain disabled. |
-| Handoff | Write a brief and resume it manually with `session-continue` | No automatic continuation. Permission to write a brief does not authorize starting another session. |
-| History and usage | The token reminder measures the last completed input. The [terminal cockpit](#optional-terminal-cockpit) can sum loaded family messages. | Loaded messages can be incomplete. The [private history proof](#private-history-proof) reads usage after shutdown. Live server hooks lack verified complete history. |
-| Unattended work | No background project launch or automatic merge | The [standalone trial](#standalone-write-isolation-experiment) checks selected file writes. Production launch still needs independent isolation, verified readiness and reliable shutdown. |
+| Handoff | Even in `auto` mode, a reminder to write a brief leaves [resumption](#prepare-a-checked-brief-for-manual-handoff) to a person in a fresh session. | No automatic delivery or continuation route. |
+| History and usage | Default server Stop samples context tokens, without complete history or cost. The [cockpit](#context-meter-and-provider-usage) sums loaded messages only. | [Private history probes](#private-history-proof) distinguish offline reads from live usage in an application-owned SDK host. |
+| Background work | OpenCode runs child sessions and background shells. | The harness neither launches nor manages background project or handoff sessions. Host exit does not prove descendants stopped. |
 
 **OpenCode constraints.** On 2.6.4 an [independent shell](#independent-shell-probe) could run
 before plugins loaded. After startup, its shell event still lacked a session ID. On 2.6.6 the
@@ -1831,7 +1833,8 @@ one consistent host version throughout each run.
 - A scripted model loaded `skill-writer` and `knowledge` on OpenCode 2.6.4 in a trial. The plugin leaves
   `skill-writer` out of the installed catalog because its case runner uses Claude.
 - On 2.6.6 `node scripts/opencode-manual-skill-proof.mjs` showed that `autoinvoke: false` hides
-  guidance but still permits loading a skill by ID. Manual-only skills remain excluded.
+  guidance but still permits loading a skill by ID. The bridge therefore omits manual-only skills
+  from its catalog; it cannot prevent another source from supplying them.
 - `node scripts/opencode-challenge-proof.mjs` verifies the complete skill and plan schema and a scripted
   local plan change from `ready` to `open-questions`. Interactive questioning remains unverified.
 - `node scripts/opencode-persona-proof.mjs` verifies a scripted audit of a local guide. The report
@@ -1885,7 +1888,7 @@ one consistent host version throughout each run.
 - Through `skill.transform`, the plugin offers the [OpenCode skills](../agents-and-skills.md) from
   the shared skill files. On 2.6.6 `node scripts/opencode-skill-precedence-proof.mjs` checked
   two synthetic skills. The project definition won even though `editor.get` missed it during
-  registration. The plugin-only skill also loaded. Skills with manual invocation rules stay out.
+  registration. The plugin-only skill also loaded.
   On OpenCode 2.6.4, `node scripts/opencode-proof.mjs --knowledge` uses the isolated [live Bash probe](#live-bash-probe)
   setup to check the first six descriptions and bodies and read the code style, ADR template, brief template and reread checklist.
   This verifies delivery only. To resume manually, start a fresh session in the repository and ask it to run
@@ -1901,6 +1904,7 @@ one consistent host version throughout each run.
   Each session loads its skill from the same disposable Git installation. This verifies scripted retrieval.
   It does not exercise automatic continuation
   or demonstrate that an unscripted model follows the instructions.
+  Unlike the installed cockpit's local copy command, the test dialog can send a prompt.
   On macOS with Python 3.11 or later, `node scripts/opencode-attended-proof.mjs` exercises
   the OpenCode 2.6.6 terminal dialog in isolation. Scripted keys dismiss the dialog, choose
   to stay, then open a distinct root session. Only the last choice opens another session.
@@ -1932,12 +1936,10 @@ one consistent host version throughout each run.
 - A compaction request carries the start lines and the shared checklist as system parts: the
   checklist's part comes after the start lines, so a provider whose prompt cache keys on the request's prefix reads none
   of the conversation from it for that request.
-- Checks that need a field no OpenCode hook gives ([Payload fields](#payload-fields)) remain unavailable:
-  the review-loop check and the merge hand-back check, which read the turn from the transcript;
-  the cost trigger for the session-length reminder, which needs historical usage (the token ceiling works at root idle);
-  and automatic handoff file delivery. Child task ownership and report-only handoff checks have
-  [live coverage](#hooks) with the optional session guards.
-  The announce, hand-back, and delivery checks read the last message from `session.context`, read at idle.
+- At idle, `session.context` supplies the last message for announcement, hand-back and delivery
+  checks, not the turn transcript needed for review-loop and merge hand-back checks
+  ([payload fields](#payload-fields)). Child task ownership and report-only handoff checks have
+  [live coverage](#hooks) with optional session guards.
 - With optional session guards, a Bash rule that needs an answer the Human gave through the question tool, such as the
   review sign-off rule, finds none in a transcript and refuses.
 - The optional agent gates cannot lift a session's unattended mark when the Human types, since they read
@@ -1945,14 +1947,20 @@ one consistent host version throughout each run.
 - Child Stop requires session guards. Its evidence check reads foreground test records for the matching
   child and turn. Background notifications provide no test records, and a missing user message
   after compaction can leave a claim unsupported.
-- No live hook reads OpenCode history, so transcript-based cost rows and reminders stay off.
-  `session.handoff.continue` falls back to `none`.
-- No background sessions: the harness starts none here, with no handoff route and no project start, so none can stay
-  after its work. The adapter's `capabilities.backgroundSessions` declares `{ unsupported }` with that reason and
-  nothing else ([the adapter's fields](adding-a-host.md#the-adapters-fields)), which `backgroundList` and
-  `backgroundHeld` pass on as `byDesign: true`. By the adapter's declaration, held by `test/adapters.test.mjs`.
+- Default server Stop checks `maxTokens` against the last completed input including cache reads
+  and writes. It has no history client for cost reminders or transcript-based cost rows.
+  In the [SDK experiment](#private-history-proof), the application owns the 2.6.6 host and
+  supplies usage at idle. The offline reader runs after shutdown. Neither supplies the default bridge.
+- The [installed reminder probe](#hooks) reached `session-handoff` in `auto` mode.
+  `session.handoff.continue` still falls back to `none`. A person starts a fresh session
+  and runs `session-continue`; the optional cockpit only prepares a checked local copy.
+- The [adapter](adding-a-host.md#the-adapters-fields) reports `backgroundSessions` as unsupported
+  (`byDesign: true` from `backgroundList` and `backgroundHeld`). This says nothing about native
+  children or shell processes. In the [detached SDK trial](#private-history-proof) on macOS
+  with 2.6.6, a descendant wrote a receipt after host exit. Retrying could duplicate work.
 - The [OpenCode CLI](https://opencode.ai/docs/cli/) describes `--standalone` as a private server.
-  That leaves file and network access to the operating system. Before advertising `projectStart`,
+  The [standalone trial](#standalone-write-isolation-experiment) checks selected writes only.
+  File and network access depend on the operating system. For `projectStart`,
   the harness needs an external sandbox covering the server, tools and descendants from startup,
   including the period before [plugin hooks](https://opencode.ai/docs/build/plugins/server/) register.
   Each attempt must verify its writable paths, protected state and network policy before work starts.

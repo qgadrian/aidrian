@@ -1775,14 +1775,16 @@ Only that container loads the core, in a context without module resolution, proc
 filesystem access or dynamic code generation. The container, not the JS context,
 provides isolation. Success returns only package identity and the two pinned digests.
 
-The standalone check passed on synthetic archives in Colima before staging integration.
-That run did not verify the new chunk transfer or real dependency staging.
+The standalone check passed on synthetic archives in Colima before the split-header
+and split-body fixture was added. That larger fixture still needs a live run.
 Independent physical checks cover
 checksums, sizes, padding and two terminating zero blocks. Only one local PAX path
 record up to 4096 bytes may precede an entry. Valid empty directories emit no frame;
 regular files must have safe, nonconflicting effective paths.
 
-**Offline container staging (not live-verified).** Resolution is a separate operation:
+**Offline container staging.** The Colima trial stopped on invalid padding at
+archive 117, entry 1 (directory); successful staging remains unverified.
+Resolution is a separate operation:
 `node scripts/opencode-container-stage.mjs --lock-only <new-path>` requests only a
 public npm lock for `@opencode/sdk@2.6.6` and `@oven/bun-linux-aarch64@1.4.4`.
 Review the entire lock and retain its approved SHA-256 independently. The digest
@@ -1797,8 +1799,9 @@ requires a cached arm64 Node image with repository digest
 The controller checks the lock digest before acquisition and again before and after
 unpacking. It fetches only applicable public registry archives over HTTPS without
 redirects or credentials, checks each SHA-512 and holds the opaque bytes in memory.
-Limits are 512 archives, 96 MiB each, 256 MiB total, 30 seconds each and four minutes
-overall. No package installation or filesystem extraction runs on the host.
+The separately pinned reader has its own 30-second download deadline. The dependency
+downloads then have four minutes total, 30 seconds each, with at most 512 archives,
+96 MiB each and 256 MiB total. No package installation or filesystem extraction runs on the host.
 
 An independent nonroot, read-only container with no network or host mounts and a
 private `noexec,nosuid,nodev` tmpfs checks the bytes again. It verifies the separately

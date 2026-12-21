@@ -10,7 +10,7 @@ import { acquire, checkFrame, closure, pack, resolveOnly, stage } from '../scrip
 import { diagnostic as parseDiagnostic, extractionProgram, unpack } from '../scripts/opencode-container-extract.mjs';
 import vm from 'node:vm';
 import { bridge, channel, events, exercise, readerCheck, readFrames, sandbox, stageWithReader,
-  stagingProgram } from '../scripts/opencode-container-reader.mjs';
+  stageVerifiedReader, stagingProgram } from '../scripts/opencode-container-reader.mjs';
 
 const dependencies = { '@opencode/sdk': '2.6.6', '@oven/bun-linux-aarch64': '1.4.4' };
 const lock = { lockfileVersion: 3, packages: { '': { name: 'aidrian-sdk-custody',
@@ -163,6 +163,38 @@ test('reader acquisition pins the only URL, compressed limit and integrity befor
   assert.equal(scanned, false);
 });
 
+test('stageWithReader frames verified bytes before dependency archives and binds the receipt', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'reader-frame-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, 'lock');
+  writeFileSync(path, JSON.stringify(lock));
+  const reader = Buffer.alloc(513, 255);
+  reader.set([0, 10, 128, 1]);
+  const entries = closure(lock);
+  const archives = Buffer.concat(entries.map(({ path, name, integrity }) =>
+    Buffer.from(JSON.stringify([path, Buffer.byteLength(name), integrity]) + '\n' + name)));
+  const output = frames();
+  const scan = t.mock.fn((input, program) => {
+    assert.equal(program, stagingProgram);
+    assert.equal(input.readUInt32BE(), reader.length);
+    assert.deepEqual(input.subarray(4, 4 + reader.length), reader);
+    assert.deepEqual(input.subarray(4 + reader.length), archives);
+    return output;
+  });
+  const bundle = await stageVerifiedReader(reader, scan, path, pin(lock),
+    url => response(entries.find(e => e.resolved === url.href).name));
+  assert.equal(scan.mock.callCount(), 1);
+  assert.deepEqual(bundle.input, output.subarray(0, -32));
+  assert.equal(bundle.record.fingerprint, output.subarray(-32).toString('hex'));
+  assert.equal(bundle.record.lockSha256, pin(lock));
+  assert.deepEqual(bundle.record.entries, entries);
+  assert.deepEqual(bundle.record.reader, {
+    reader: 'tar@8.1.12',
+    integrity: 'sha512-4XjYPYgLAbjmPxcXv/3CNUO3aNJ17yVhYGbGLlI7ZUnT9BU8Jy24Vs1+6IhLzx3DGPdTom1SNkuvvXblX4CH2w==',
+    sha256: '29f8868bf88207d1e9209dc1840fb4df831559547151d55aa807d5911094a954',
+  });
+});
+
 test('reader and lock are independent pins; no failed scan returns a bundle', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'reader-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -259,7 +291,8 @@ test('synthetic reader corpus accepts directories and a local long path; rejects
   // Event double only. The actual reader is never loaded by a host test.
   const entry = (offset, path, type = 'File', size = 1) => [
     { type: 'entry', offset, entry: { path, type, size } },
-    ...(size ? [{ type: 'body', length: size }] : []), { type: 'entryEnd' },
+    ...Array.from({ length: Math.ceil(size / 262144) }, (_, i) =>
+      ({ type: 'body', length: Math.min(262144, size - i * 262144) })), { type: 'entryEnd' },
   ];
   const end = { type: 'end' };
   const long = `package/d/${'b'.repeat(120)}`;

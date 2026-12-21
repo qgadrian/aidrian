@@ -87,6 +87,16 @@ export function exercise(parse) {
   const frames = [];
   parse(good, next => readFrames(good, next, (name, data) => frames.push(`${name}:${data}`)));
   ok(frames.join(',') === `node_modules/fixture/d/a:a,node_modules/fixture/${path.slice(8)}:a`);
+  // With 262143-byte chunks the first cut splits the second header, the
+  // next splits its body. Check both names and every byte, in order.
+  const first = Buffer.alloc(261120, 0x61);
+  const second = Buffer.alloc(263168, 0xff);
+  second.writeUInt32BE(0x0080fe01, 262140);
+  const split = Buffer.concat([member('package/a', '0', first), member('package/b', '0', second), end]);
+  const files = [];
+  parse(split, next => readFrames(split, next, (name, data) => files.push([name, data])));
+  ok(files.length === 2 && files[0][0] === 'node_modules/fixture/a' && files[0][1].equals(first) &&
+    files[1][0] === 'node_modules/fixture/b' && files[1][1].equals(second));
   const bad = Buffer.from(file);
   bad[0] ^= 1;
   for (const blocks of [[bad], [file, file], [file, dir, member('package/d', '0')],
@@ -262,6 +272,12 @@ export async function readerCheck(scan, fetchBytes) {
 export async function stageWithReader(scan, path, digest, fetchBytes) {
   approved(path, digest);
   const reader = await readerBytes(fetchBytes);
+  return stageVerifiedReader(reader, scan, path, digest, fetchBytes);
+}
+
+// The offline bootstrap independently verifies the same immutable pins.
+export async function stageVerifiedReader(reader, scan, path, digest, fetchBytes) {
+  ok(Buffer.isBuffer(reader) && reader.length > 0 && reader.length < 2 ** 20);
   const size = Buffer.alloc(4);
   size.writeUInt32BE(reader.length);
   const bundle = await stage(archives => scan(Buffer.concat([size, reader, archives]), stagingProgram),

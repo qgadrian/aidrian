@@ -1528,7 +1528,12 @@ hooks. No production hook uses the terminal client.
 On macOS, `node scripts/opencode-embedded-history-proof.mjs` tests an application that
 [owns the embedded host](https://opencode.ai/docs/build/sdk). It downloads `@opencode/sdk@2.6.6`
 with `npm install --ignore-scripts` in a disposable directory. Bun (verified with 1.4.4) runs
-the host with a private home and project, outbound TCP limited to loopback, and a scripted model.
+the host with a private home and project. The embedded runner's macOS sandbox allows outbound
+TCP to the scripted model's ephemeral localhost port, including when the runner reopens a host.
+Before starting the host, a five-second Bun check uses the same policy for one TCP connect
+to each of two parent-owned IPv4 loopback listeners. In the history trial the provider connected
+and Darwin denied the control connection with a permission error. The control accepted nothing.
+This checks one other port, not IPv6 or the separate npm install.
 No OpenCode service starts. The host closes before cleanup.
 
 The registered `experimental.idle` callback captures the host by closure. `readClientUsage`

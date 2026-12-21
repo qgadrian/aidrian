@@ -214,36 +214,56 @@ test('the last hop\'s end counts only when run as this copy\'s own command, by i
 test('only a lone call whose whole output is the command\'s own success authorizes the last hop\'s stop', async (t) => {
   // A line with more than one command may skip the end and print the success line from another command, and a variable
   // set for it may point it at another session: neither proves the main session's own end ran and noted this request.
-  // Each stop takes the request, so the next run of the command notes a fresh one on the same session.
   const hop = lastHop(t);
-  for (const command of [
-    'false && aidrian handoff end; echo \'end: once this turn ends\'',
+  assert.ok(noted(hop.end()));
+  const at = Date.now() - 60 * 1000;
+  const skipped = 'false && aidrian handoff end; echo \'end: once this turn ends\'';
+  const prefixed = 'FOO=1 aidrian handoff end';
+  const commands = [
+    skipped,
     'git status && aidrian handoff end',
     'aidrian handoff end | cat',
     'aidrian handoff end; true',
-    'FOO=1 aidrian handoff end',
+    prefixed,
     'aidrian handoff end $(echo)',
     'bash -c \'aidrian handoff end\'',
     'env -C /tmp aidrian handoff end',
     '! aidrian handoff end',
-  ].map((each) => each.replaceAll('aidrian handoff', `${AIDRIAN} handoff`))) {
-    assert.ok(noted(hop.end()), command);
+  ];
+  for (const command of commands.map((each) => each.replaceAll('aidrian handoff', `${AIDRIAN} handoff`))) {
+    assert.equal(ranLastHop(transcript(hop, { command }), at, hop.token), false, command);
+  }
+  // The success line among other output, or with another line after it, is no proof either.
+  const repeated = (each) => `${line(each)}\n${END_SAY}\n${line(each)}`;
+  for (const render of [(each) => `noise\n${line(each)}\n${END_SAY}`, repeated, (each) => `${line(each)} and more`]) {
+    const output = render(hop);
+    assert.equal(ranLastHop(transcript(hop, { output }), at, hop.token), false, output);
+  }
+  // The command's own output, whole or its first line alone, is.
+  const padded = (each) => `  ${line(each)}  `;
+  for (const render of [(each) => `${line(each)}\n${END_SAY}\n`, padded]) {
+    const output = render(hop);
+    assert.equal(ranLastHop(transcript(hop, { output }), at, hop.token), true, output);
+  }
+
+  // Stop consumes the request, so each subsequent witness needs a new token.
+  for (const example of [skipped, prefixed]) {
+    if (example === prefixed) assert.ok(noted(hop.end()));
+    const command = example.replaceAll('aidrian handoff', `${AIDRIAN} handoff`);
     const { stopped, started } = await stopWith(hop, transcript(hop, { command }));
     assert.equal(stopped, false, command);
     assert.deepEqual(started, [], `${command}: nothing stops`);
   }
-  // The success line among other output, or with another line after it, is no proof either.
-  for (const output of [(each) => `noise\n${line(each)}\n${END_SAY}`, (each) => `${line(each)}\n${END_SAY}\n${line(each)}`, (each) => `${line(each)} and more`]) {
-    assert.ok(noted(hop.end()));
-    const { stopped } = await stopWith(hop, transcript(hop, { output: output(hop) }));
-    assert.equal(stopped, false, output(hop));
-  }
-  // The command's own output, whole or its first line alone, is.
-  for (const output of [(each) => `${line(each)}\n${END_SAY}\n`, (each) => `  ${line(each)}  `]) {
-    assert.ok(noted(hop.end()));
-    const { stopped } = await stopWith(hop, transcript(hop, { output: output(hop) }));
-    assert.equal(stopped, true, output(hop));
-  }
+  assert.ok(noted(hop.end()));
+  const refused = await stopWith(hop, transcript(hop, { output: repeated(hop) }));
+  assert.equal(refused.stopped, false);
+  assert.deepEqual(refused.started, []);
+
+  assert.ok(noted(hop.end()));
+  const { stopped, started } = await stopWith(hop, transcript(hop, { output: padded(hop) }));
+  assert.equal(stopped, true);
+  assert.ok(Number.isFinite(started[0]?.at));
+  assert.deepEqual(started, [{ host: 'claude-code', own: SESSION, session: SESSION, last: hop.project.root, token: hop.token, at: started[0].at, delay: END_DELAY }]);
 });
 
 test('Claude Code\'s shellRuns reads the main session\'s Bash calls with their results, never a subagent\'s', () => {

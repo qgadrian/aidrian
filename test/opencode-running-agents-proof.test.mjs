@@ -16,6 +16,10 @@ test('requires the held child, completed delivery and both final idle events', (
     { ...root, users: ['<background-result kind="subagent" sessionID="child" state="completed" description="Run WORKER">\nWORKER_DONE\n</background-result>'] },
     { sessionID: 'root', background: [] }];
   verify(events, 'root', 'child');
+  for (const index of [6, 4]) {
+    const reordered = events.with(5, events[index]).with(index, events[5]);
+    assert.throws(() => verify(reordered, 'root', 'child'), assert.AssertionError);
+  }
   for (const index of [4, 6]) assert.throws(() => verify(events.toSpliced(index, 1), 'root', 'child'));
   assert.throws(() => verify(events, 'root', 'other'));
   events[5].users = [];

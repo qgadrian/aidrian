@@ -59,7 +59,11 @@ export function verify(events, root, child) {
   assert.deepEqual(idle.map(e => [e.sessionID, e.parentID, e.background.length]),
     [[root, undefined, 1], [child, root, 0], [root, undefined, 0]]);
   assert.equal(idle[0].background[0].childSessionID, child);
-  assert.ok(calls.at(-1).users.some(text => text.includes(
+  const delivery = events.findLastIndex(e => e.role);
+  assert.equal(events[delivery].role, 'ROOT');
+  assert.ok(events.indexOf(idle[1]) < delivery && delivery < events.indexOf(idle[2]),
+    'Completed delivery must follow child idle and precede final root idle');
+  assert.ok(events[delivery].users.some(text => text.includes(
     `sessionID="${child}" state="completed" description="Run WORKER">\nWORKER_DONE\n</background-result>`)));
 }
 

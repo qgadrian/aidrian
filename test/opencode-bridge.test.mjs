@@ -3507,7 +3507,7 @@ for (const mode of ['missing', 'throwing', 'midstream', 'complete', 'Stop-only d
       })();
     } });
     if (mode === 'missing') delete context.event;
-    if (stopOnly) context.options = { orchestration: true };
+    context.options = { orchestration: true };
     const routes = stopOnly ? [STOP_ROUTE] : [END_ROUTE];
     await bridge({ context, notices, events: EVENTS, routes: routesFile(`subscription-${mode}.json`, routes),
       env: { ...ENV, AIDRIAN_OPENCODE_TRACE: trace } });
@@ -3536,7 +3536,7 @@ for (const mode of ['missing', 'throwing', 'midstream', 'complete', 'Stop-only d
       await context.hooks[hook](request);
       assert.deepEqual(request.system, failed ? [startPart(notice, 'notice')] : []);
     }
-    if (stopOnly) assert.deepEqual(context.reads, []);
+    assert.deepEqual(context.reads, []);
   });
 }
 

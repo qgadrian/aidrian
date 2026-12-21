@@ -148,14 +148,15 @@ async function registerAll(context, seams) {
   }
   if (!await register(() => context.shell.hook('create.before', (event) => addBin(event, bin)))) lost(trace, notices, 'create.before', [], "aidrian's bin folder is not put on the shell's PATH");
   // Even Stop alone listens for deletion and can lose the stream after setup.
-  const full = notices.length > 0 || hooks.has('context');
-  const noticeOnly = runner.listening && !full ? noticeHook(runner) : null;
-  if (full || noticeOnly) await add(context.session, 'context', noticeOnly ?? contextHook(runner), "aidrian's start lines and these notices do not reach the model");
-  if (absolute(node) && hooks.has('context') && !hooks.has('prompt')) {
+  const start = absolute(node) && hooks.has('context');
+  const compact = absolute(node) && hooks.has('compaction');
+  const noticeOnly = !start && (runner.listening || notices.length > 0) ? noticeHook(runner) : null;
+  if (start || noticeOnly) await add(context.session, 'context', noticeOnly ?? contextHook(runner), "aidrian's start lines and these notices do not reach the model");
+  if (start && !hooks.has('prompt')) {
     await add(context.session, 'prompt', namesHook(runner, scripts), 'the names reminder is unavailable');
   }
-  if (full || hooks.has('compaction')) {
-    const checklist = absolute(node) && hooks.has('compaction') ? sessionRoutes(runner, 'compaction', 'PreCompact', { apply: addChecklist }) : null;
+  if (start || compact) {
+    const checklist = compact ? sessionRoutes(runner, 'compaction', 'PreCompact', { apply: addChecklist }) : null;
     await add(context.session, 'compaction', compactionHook(runner, checklist), "aidrian's start lines and compaction checklist do not reach the compaction request");
   } else if (noticeOnly) {
     await add(context.session, 'compaction', noticeOnly, "aidrian's notices do not reach the compaction request");

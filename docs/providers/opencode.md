@@ -267,7 +267,9 @@ message list or revert boundary gives `unidentified: null`; an empty observation
 list supplies no model evidence. Omitted effort in a child assignment means
 `default`. A missing observed variant stays `null`. `comparison`
 checks exact provider, model and variant IDs against the selection. `match` means
-the selection itself. For direct children, `listed-variant` matches that role's
+the selection itself. Only direct children with installed assignments can match listed options.
+Future-only assignments stay fixed even if the snapshot lists extra options.
+`listed-variant` matches that role's
 `aidrianEfforts` on the assigned model; `listed-alternative` matches its
 `modelAlternatives` entry including the variant. A bare alternative requires
 an observed `default` variant; missing variant evidence stays `unknown-variant`.

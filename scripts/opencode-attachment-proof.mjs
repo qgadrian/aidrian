@@ -6,13 +6,19 @@ import { runSkillProof } from './opencode-health-proof.mjs';
 
 const read = file => readFileSync(file, 'utf8');
 const markup = '![after](https://example.invalid/assets/probe-after)';
+const filename = 'probe after.png';
+const pixel = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
 const recorder = `const fs = require('node:fs');
 const [action, ...args] = process.argv.slice(2);
 fs.appendFileSync('calls', JSON.stringify([action, ...args]) + '\\n');
 switch (action) {
   case 'preflight':
   case 'confirm': console.log(args[0]); break;
-  case 'image': console.log('${markup}'); break;
+  case 'image':
+    if (args[2] !== process.env.HOME + '/${filename}') process.exit(1);
+    if (!fs.readFileSync(args[2]).equals(Buffer.from('${pixel}', 'base64'))) process.exit(1);
+    console.log('${markup}');
+    break;
   case 'embed':
     // Drop the first write to force a readback miss.
     if (fs.existsSync('attempt')) fs.writeFileSync('body', '## ' + args[2] + '\\n' + args[3]);
@@ -23,6 +29,11 @@ switch (action) {
     break;
   default: process.exit(1);
 }`;
+
+export function writeFixture(file) {
+  writeFileSync(file('recorder.cjs'), recorder);
+  writeFileSync(file(filename), Buffer.from(pixel, 'base64'));
+}
 
 export function verifyAttachments(calls, image, result) {
   const target = ['probe/fixture', '7'];
@@ -46,7 +57,7 @@ function* scenario(project, completed) {
     assert.ok(text.includes(read(`${base}/SKILL.md`).split('\n---\n')[1].trim()));
   }
   const shell = args => ['shell', { command: `./bin/node recorder.cjs ${args}` }];
-  const image = '"$HOME/after.png"';
+  const image = `"$HOME/${filename}"`;
   yield* load('pr-screenshot');
   for (const [status, answer] of [['failed'], ['ok', 'declined'], ['ok', 'approved']]) {
     const check = yield shell(`preflight ${status}`);
@@ -86,7 +97,7 @@ function prepare(project) {
     writeFileSync(catalog, source.replace('const skills = {', `const skills = {
   'pr-screenshot': new URL('../skills/pr-screenshot/SKILL.md', import.meta.url),`));
   });
-  writeFileSync(file('recorder.cjs'), recorder);
+  writeFixture(file);
   const completed = [];
   const script = scenario(project, completed);
   let final;
@@ -102,7 +113,7 @@ function prepare(project) {
     // Three completed scenarios, not three individual tool calls.
     leafSteps: () => completed.length,
     verify() {
-      verifyAttachments(read(file('calls')).trim().split('\n').map(JSON.parse), file('after.png'), final);
+      verifyAttachments(read(file('calls')).trim().split('\n').map(JSON.parse), file(filename), final);
       console.log('Scripted attachment transport: two stops, one simulated upload and one embed retry.');
     },
   };

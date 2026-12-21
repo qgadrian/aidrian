@@ -356,7 +356,10 @@ Only that command pages through the current session’s messages with the termin
 It shows first and latest context tokens, calls, compactions, and the approximate cost ratio
 and break-even in remaining calls under the [default assumptions](../handoff.md#the-cost-model),
 not project settings or measured resume costs. It saves nothing and sends no prompt.
-Missing usage, a failed read or a different root at completion makes the estimate unavailable.
+From the same pages it totals tokens in recorded root assistant replies across models and compactions:
+uncached input, output including reasoning, cache reads and cache writes without a lifetime split.
+These counts exclude child sessions and compaction summaries. They are neither billed usage nor a dollar estimate.
+Missing usage, an unsafe total, a failed read or a different root at completion makes the estimate unavailable.
 The client does not establish an authenticated or atomic snapshot. This is not a server reminder.
 
 For a local terminal, add this entry to `plugins` in `~/.config/opencode/cli.json`, preserving existing entries.
@@ -1607,7 +1610,8 @@ both contexts (42 and 17 tokens) and the completed boundary ID seen at idle. A p
 The probe loads the checkout’s cockpit in a temporary `cli.json` with provider usage disabled.
 After saving the history evidence, it sends Ctrl+P, waits for **Search commands**, searches for `estimate handoff cost`
 and sends Enter only after **Aidrian: Estimate handoff cost** appears. The terminal must print the estimate
-with contexts 42 and 17, two calls and one compaction. Any HTTP request to the loopback model server
+with contexts 42 and 17, two calls, one compaction and root totals of 41 uncached input,
+8 output, 18 cache read and 0 cache write tokens. Any HTTP request to the loopback model server
 after the evidence is saved fails the trial, including a title request.
 A finished assistant reply without usage invalidates the read; a pending reply
 without usage is skipped.

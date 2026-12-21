@@ -46,7 +46,7 @@ print("Handoff estimate\nContext tokens: first 42, latest 17", end="", flush=Tru
 time.sleep(0.05)
 print("\033[0mLATEST\nCalls: 2 · Compactions: 1", end="", flush=True)
 time.sleep(0.05)
-print("\033[0mCOUNT ", flush=True)
+print("\033[0mCOUNT \nRecorded root replies (tokens):\nUncached input: 41 · Output incl. reasoning: 8\nCache read: 18 · Cache write: 0 ", flush=True)
 time.sleep(5)
 `;
   for (const [latest, count] of [['17', '1'], ['18', '1'], ['17', '0'], ['170', '1'], ['17', '10']]) {
@@ -60,6 +60,27 @@ time.sleep(5)
       else assert.equal(result.status, 0, result.stderr);
     });
   }
+});
+
+test('each recorded total rejects a longer number at its own terminal marker', t => {
+  // Run the production marker list without starting a PTY or waiting for four timeouts.
+  const steps = estimateTerminal.match(/    steps = (\[[\s\S]*?\n\])/u)?.[1];
+  assert.ok(steps);
+  const result = spawnSync('python3', ['-I', '-c', String.raw`
+import re
+steps = ${steps}
+labels = [b"Uncached input: 41", b"Output incl. reasoning: 8", b"Cache read: 18", b"Cache write: 0"]
+screen = b" ".join(labels) + b" "
+markers = [marker for marker, _ in steps[-4:]]
+assert len(markers) == len(labels)
+for label, marker in zip(labels, markers):
+    assert marker.search(screen).group() == label, label
+    wrong = screen.replace(label, label + (b"1" if label.endswith(b" 0") else b"0"))
+    assert [m for m in markers if not m.search(wrong)] == [marker], wrong
+`], { encoding: 'utf8' });
+  if (result.error?.code === 'ENOENT') return t.skip('Requires python3 to check the terminal markers');
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
 });
 const boundary = { type: 'compaction', status: 'completed', id: 'summary' };
 const first = { version: '2.6.4', sessionID: 'ses_probe', id: 'ses_probe', data: [boundary] };

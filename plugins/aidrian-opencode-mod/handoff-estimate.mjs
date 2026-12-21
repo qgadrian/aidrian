@@ -1,4 +1,5 @@
 import { readClientUsage } from '../aidrian/lib/hosts/opencode-transcript.mjs';
+import { aggregateUsage, sumTokens } from '../aidrian/lib/transcript.mjs';
 import { BRIEF_CALLS, RESUME_TOKENS, handoffCost, sessionUsage } from '../aidrian/lib/session-length.mjs';
 
 function idleRoot(ctx) {
@@ -18,11 +19,16 @@ async function estimate(ctx) {
   const usage = sessionUsage(text);
   const { first, last, calls, compactions } = usage;
   if (![first, last].every(n => Number.isSafeInteger(n) && n > 0)) return;
+  const { input, output, cache_read, cache_write } = sumTokens(aggregateUsage(text).perModel);
+  if (![input, output, cache_read, cache_write].every(n => Number.isSafeInteger(n) && n >= 0)) return;
   const { ratio, breakEven } = handoffCost(usage);
   const payoff = breakEven == null ? 'none' : `~${Math.ceil(breakEven)} more calls`;
   return [
     `Context tokens: first ${first}, latest ${last}`,
     `Calls: ${calls} · Compactions: ${compactions}`,
+    'Recorded root replies (tokens):',
+    `Uncached input: ${input} · Output incl. reasoning: ${output}`,
+    `Cache read: ${cache_read} · Cache write: ${cache_write}`,
     `Current vs fresh: ~${ratio.toPrecision(3)}× · Break-even: ${payoff}`,
     `Defaults: ${BRIEF_CALLS} brief calls, ${RESUME_TOKENS} resume tokens`,
   ].join('\n');

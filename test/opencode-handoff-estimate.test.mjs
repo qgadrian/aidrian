@@ -19,7 +19,7 @@ function fixture() {
     client: { message: { list(query) {
       state.queries.push(query);
       state.during?.();
-      return { data: state.data, cursor: { next: null } };
+      return state.pages?.shift() ?? { data: state.data, cursor: { next: null } };
     } } },
   });
   return state;
@@ -33,9 +33,46 @@ test('only an explicit run reads the root and displays only aggregate usage and 
   assert.deepEqual(state.alerts, [{ title: 'Handoff estimate', message: [
     'Context tokens: first 1000, latest 90000',
     'Calls: 2 · Compactions: 1',
+    'Recorded root replies (tokens):',
+    'Uncached input: 91000 · Output incl. reasoning: 2',
+    'Cache read: 0 · Cache write: 0',
     'Current vs fresh: ~2.00× · Break-even: ~32 more calls',
     'Defaults: 8 brief calls, 44000 resume tokens',
   ].join('\n') }]);
+});
+
+test('one traversal totals recorded replies across models without exposing history', async () => {
+  const state = fixture();
+  const [first, boundary, last] = state.data;
+  last.model.id = 'private-other';
+  first.tokens.cache = { read: 3, write: 4 };
+  last.tokens.cache = { read: 5, write: 6 };
+  last.tokens.reasoning = 7;
+  state.pages = [
+    { data: [first, boundary], cursor: { next: 'private-page' } },
+    { data: [last], cursor: { next: null } },
+  ];
+  await state.command.run();
+  assert.deepEqual(state.queries, [
+    { sessionID: 'ses_private', order: 'asc', limit: 100 },
+    { sessionID: 'ses_private', cursor: 'private-page', limit: 100 },
+  ]);
+  assert.match(state.alerts[0].message, /Uncached input: 91000 · Output incl\. reasoning: 9\nCache read: 8 · Cache write: 10\n/u);
+  assert.doesNotMatch(JSON.stringify(state.alerts), /private|USD|\$|5m|1h/u);
+});
+
+test('safe reply counts cannot overflow a displayed total', async () => {
+  for (const field of ['input', 'output', 'read', 'write']) {
+    const state = fixture();
+    const middle = reply(2);
+    state.data.splice(1, 0, middle);
+    for (const { tokens } of [middle, state.data[0]]) {
+      const counts = field in tokens ? tokens : tokens.cache;
+      counts[field] = tokens === middle.tokens ? Number.MAX_SAFE_INTEGER : 1;
+    }
+    await state.command.run();
+    assert.match(state.alerts[0].message, /^Unavailable/u, field);
+  }
 });
 
 test('invalid roots decline before any request and changes during the read discard usage', async () => {

@@ -298,14 +298,15 @@ creates issues without asking, for unsupervised runs: it files what it would rec
 defers everything else, including a finding `product-manager` does not settle, records every decision, and ends with
 the issues it created. `audits.triage.labels` gives every issue the `persona-audit` label, one per persona, and one
 for its severity by default; the duplicate search queries the plain label as well as the finding's words. Each issue
-body names its source in words, such as `Source: the front-desk walk on 2026-05-02, finding "a drop-in is not shown as
-a drop-in"`, and keeps the item's machine key, `<report file>#<id>`, out of sight in a footer.
-Use `report` and screenshot paths under `<state>/audits/` for private lookup. Drafts and issues omit local
-paths and screenshot file names, including in evidence. If upload fails or is unavailable, the issue says
-“Screenshot evidence remains local.”
+body cites the report and the item's number in its section, such as `Source: the front-desk walk on 2026-05-02,
+finding 1`, never the raw title or free text. The machine key, `<report file>#<id>`, stays hidden in a footer.
+Use `report` and screenshot paths under `<state>/audits/` for private lookup. Drafts, issues and duplicate
+comments omit local paths and screenshot file names, including in evidence. A duplicate comment grants no upload
+permission. For authorized issue uploads, use a neutral upload name, caption and alt text and only a safe remote
+URL, not returned Markdown. If unavailable, unsafe or unsuccessful, say “Screenshot evidence remains local.”
 
 Keys are for machines only: the sidecar, `triage.json`, and the arguments of `aidrian audits record` hold them. What a
-person reads, a report, a question, a summary, an issue, or the commands' text output, names a finding by its title and
+person reads locally, such as a report, question, summary or command output, names a finding by its title and
 a report by its personas, kind, and date, such as "the front-desk read-only run on 2026-05-02", with a path only as a
 location. A second report with the same words gets an ordinal: "the second front-desk walk on 2026-05-02".
 

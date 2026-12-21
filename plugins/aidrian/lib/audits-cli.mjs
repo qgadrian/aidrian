@@ -216,8 +216,9 @@ function pending({ values, rest: [name], dir, triage }) {
   if (entry.status === 'replaced') return fail(`${capital(entry.title)} is replaced by ${listAudits(dir).find((each) => each.report === entry.replaced_by)?.title}: triage that report`);
   const groups = pendingGroups(entry, { labels: triage.labels });
   for (const item of groups.flatMap((group) => group.items)) {
-    const what = item.kind === 'not_reached' ? 'not reached' : item.kind === 'doc_gap' ? 'persona doc gap' : 'finding';
-    item.source = `Source: ${item.report_title ?? reportTitle(item.report)}, ${what} ${itemWords(item)}`;
+    const what = item.kind === 'not_reached' ? 'unreached item' : item.kind === 'doc_gap' ? 'persona doc gap' : 'finding';
+    // The validated section number survives triage reordering. Titles and free text may name local files.
+    item.source = `Source: ${item.report_title ?? reportTitle(item.report)}, ${what} ${item.id.slice(1)}`;
     item.audit_key = `${item.report}#${item.id}`;
     // The exact command that records this item, through the report under triage, with the decision still to add;
     // each value is one shell argument, whatever its file name holds.

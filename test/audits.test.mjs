@@ -478,7 +478,7 @@ test('aidrian audits: list, import after review, pending, and record every decis
   noIds(result.stderr);
   const pendingJson = JSON.parse((await run('pending', NEW, '--json')).stdout);
   const [blocker] = pendingJson.groups[0].items;
-  assert.equal(blocker.source, 'Source: the front-desk walk on 2026-05-02, finding "a drop-in is not shown as a drop-in"');
+  assert.equal(blocker.source, 'Source: the front-desk walk on 2026-05-02, finding 1');
   assert.equal(path.join(audits, blocker.report), path.join(audits, NEW), 'the report remains locatable outside the issue citation');
   assert.equal(blocker.audit_key, `${NEW}#F1`);
   assert.match((await run('record', NEW, 'F1', 'maybe')).stderr, /decision must be issue, fix-now, duplicate, drop, defer/);
@@ -546,6 +546,24 @@ test('each issue gets the configured labels: plain ones as they are, one persona
   ]);
   assert.deepEqual(issueLabels(labels, { id: 'N1', text: 'Tablet width' }, ['front-desk']), ['persona-audit', 'persona:front-desk'], 'a Not reached line takes the report\'s personas and no severity');
   assert.deepEqual(searchLabels(labels), ['persona-audit']);
+});
+
+test('tracker citations omit private finding titles and both kinds of free text without changing local items', async (t) => {
+  const { audits, run } = project(t);
+  const data = sidecar();
+  const privateText = 'See /private/audit/patient.png and private-note.jpg';
+  data.findings[0].title = data.not_reached[0].text = data.doc_gaps[0].text = privateText;
+  writeFileSync(path.join(audits, data.report), '');
+  writeFileSync(path.join(audits, data.report.replace(/\.md$/, '.json')), JSON.stringify(data));
+  const result = await run('pending', data.report, '--json');
+  assert.equal(result.status, 0, result.stderr);
+  const items = JSON.parse(result.stdout).groups.flatMap((group) => group.items);
+  for (const [id, label] of [['F1', 'finding'], ['N1', 'unreached item'], ['D1', 'persona doc gap']]) {
+    const item = items.find((entry) => entry.id === id);
+    assert.equal(item.source, `Source: the front-desk walk on 2026-06-01, ${label} 1`);
+    assert.equal(item.title ?? item.text, privateText);
+    assert.equal(item.audit_key, `${data.report}#${id}`);
+  }
 });
 
 test('pending --json carries the issue creation mode, the duplicate search label, and each item\'s labels from config.json', async (t) => {

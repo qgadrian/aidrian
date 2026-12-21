@@ -110,9 +110,10 @@ items (title and what was seen, one line each), recommends one decision with one
 
 In `confirm`, act on an item only after the Human's yes for it:
 
-- `issue`: run the `agent-issue-writer` skill as [references/issues.md](references/issues.md) says, which also
-  attaches the screenshots; read it before the first issue.
-- `duplicate`: comment on the existing issue with the finding and its evidence, when the Human asks.
+Read [references/issues.md](references/issues.md) before either action, even for duplicates alone:
+
+- `issue`: run `agent-issue-writer` as directed there.
+- `duplicate`: only when the Human asks, comment with the finding and evidence. No uploads.
 - `fix-now`: dispatch the owner with the finding, its evidence, and the project folder.
 
 Then record it: the item's `record` command from `pending --json`, plus the decision. Items with one decision share

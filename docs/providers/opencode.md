@@ -861,7 +861,7 @@ standalone fixture. After the corrected initial answer reached the parent, the p
 held the first resume response. With that request open and the first tool result in hand,
 the parent sent a second resume to the same ID. OpenCode 2.6.6 acknowledged it before
 release (8 s fallback release fails the proof). The next child request carried the first
-draft followed by the second prompt: queued in effect, not rejected or run in parallel.
+draft followed by the second prompt.
 Both resume prompts appeared in dispatch records, but only one resumed correction and
 one resumed answer reached their destinations. The correction named the initial marker,
 the parent received the second answer under the original ID, and both folders stayed

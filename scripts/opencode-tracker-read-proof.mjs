@@ -66,13 +66,18 @@ export function verify({ events, record, results, received, trace }, { tracker, 
   assert.deepEqual(events, calls.map(tool => ({ version: '2.6.6', sessionID, tool, codemode: false })));
   assert.deepEqual(record, { tool: readTool, value: tracker.workspace.expect, unreadable: false, at: new Date(record.at).toISOString() });
   assert.deepEqual(received, ['get_workspace', 'save_issue']);
-  const gate = ['run', 'hook-agent-gates.mjs', 0];
-  const allowed = [gate, ['run', 'hook-tracker-pre.mjs', 0], ['run', 'hook-tracker-post.mjs', 0]];
-  assert.deepEqual(trace.map(row => [row.step, row.script, row.status]), [
-    ['setup', undefined, 6], ['run', 'hook-session-start.mjs', 0],
-    gate, ['run', 'hook-tracker-pre.mjs', 2], ['refuse', undefined, 'hook'],
-    ...allowed, ...allowed, ['run', 'hook-stop.mjs', 0],
-  ]);
+  const steps = trace.map(row => [row.step, row.script, row.status]);
+  assert.deepEqual(steps.shift(), ['setup', undefined, 6]);
+  assert.deepEqual(steps.shift(), ['run', 'hook-session-start.mjs', 0]);
+  for (const status of [2, 0, 0]) {
+    // Only the two before-call hooks for this call run in parallel.
+    assert.deepEqual(steps.splice(0, 2).sort(), [
+      ['run', 'hook-agent-gates.mjs', 0], ['run', 'hook-tracker-pre.mjs', status],
+    ]);
+    const outcome = status === 2 ? ['refuse', undefined, 'hook'] : ['run', 'hook-tracker-post.mjs', 0];
+    assert.deepEqual(steps.shift(), outcome);
+  }
+  assert.deepEqual(steps, [['run', 'hook-stop.mjs', 0]]);
   assert.deepEqual(results.map(row => row.tool_call_id), ['call_root_0', 'call_root_1', 'call_root_2']);
   assert.match(JSON.parse(results[0].content).error.message, /this session has not read the connected workspace/u);
   assert.equal(results[1].content, workspace);

@@ -115,7 +115,7 @@ export function assignmentOptions(roles, draft, selected) {
     const inherited = role === primary ? 'Select primary model' : 'Parent model';
     const label = ref ? nativeName(ref) : inherited + (effort ? `#${effort}` : '');
     const description = `${label} · model: ${sources.model} · effort: ${sources.effort}`;
-    return { title: role.id, value: role.id, description };
+    return { title: role.id === coordinator ? 'Orchestrator' : role.id, value: role.id, description };
   });
 }
 
@@ -220,7 +220,7 @@ export async function confirmSession(context, plan, location, profile, checkPins
   const { directory } = location;
   const adaptive = plan.metadata.aidrianEfforts;
   const summary = profile.roles.map(role => {
-    if (role.id === coordinator) return `Primary: ${nativeName(plan.model)}`;
+    if (role.id === coordinator) return `Orchestrator: ${nativeName(plan.model)}`;
     const choice = plan.metadata.aidrianModels[role.id];
     const variants = plan.metadata.aidrianEfforts?.[role.id];
     if (variants) return `${role.id}: ${variants.map(value => `${choice.model}#${value}`).join(', ')} (default: ${choice.effort})`;
@@ -229,9 +229,9 @@ export async function confirmSession(context, plan, location, profile, checkPins
     return `${role.id}: ${name}${other ? ` · alternative: ${other}` : ''}`;
   });
   if (profile.name) summary.unshift(`${profile.name} · permitted providers: ${profile.providers.join(', ')}`);
-  if (adaptive) summary.unshift('Authorize the coordinator to choose the listed variants for each new specialist in this session only. Higher effort may cost more.');
+  if (adaptive) summary.unshift('Authorize the orchestrator to choose the listed variants for each new specialist in this session only. Higher effort may cost more.');
   if (plan.metadata.modelAlternatives) summary.unshift('Authorize these alternatives for fresh direct calls in this session only. Project context may reach another provider and incur charges.');
-  let title = adaptive ? 'Authorize these model variants and start one session?' : 'Start a new coordinated session?';
+  let title = adaptive ? 'Authorize these model variants and start one session?' : 'Start a new orchestrator session?';
   if (plan.metadata.modelAlternatives) title = 'Authorize these model alternatives and start one session?';
   const ok = await context.ui.dialog.confirm({ title, message: summary.join('\n') });
   if (!ok) return;
@@ -324,8 +324,8 @@ export function settings(context) {
   async function menu() {
     const key = await dialog.select({ title: 'Aidrian settings', options: [
       option('Cockpit', 'cockpit', 'Terminal'), option('Models & agents', 'models', 'Project'),
-      option('Model profiles', 'profiles', 'Coordinator'),
-      option('Start coordinated session', 'start', 'New session'),
+      option('Model profiles', 'profiles', 'Orchestrator'),
+      option('Start orchestrator session', 'start', 'New session'),
     ] });
     if (key === 'cockpit') return cockpit();
     if (key === 'profiles') return profiles();

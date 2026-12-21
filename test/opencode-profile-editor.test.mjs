@@ -24,6 +24,8 @@ test('model menus group actions separately without adding selectable separators'
   check(menus[1], 'Profiles', ['manage', 'clear-project', 'clear-personal']);
   check(menus.at(-1), 'Models', [':rename', ':save', ':cancel']);
   assert.equal(menus.at(-1).find(row => row.value === 'default').title, 'Fallback model');
+  assert.equal(menus.at(-1).find(row => row.value === 'coordination').title, 'Orchestrator');
+  assert.equal(menus[0].find(row => row.value === 'start').title, 'Start orchestrator session');
 });
 
 test('default selection rejects edits, deletion and rename after preview without changing defaults', () => {

@@ -2150,6 +2150,12 @@ one consistent host version throughout each run.
   The name mapper checks the full namespace and tool even for a built-in spelling. It preserves valid
   MCP identities that share a resource tool's spelling and rejects unrelated metadata.
   This does not cover changes made by later callbacks.
+- `node scripts/opencode-tracker-read-proof.mjs` tests direct calls with session guards on and explicit
+  tool names and workspace field. Add `--linear` to set `tracker.provider` to `linear` and leave the
+  tool patterns and `url` field to the adapter. Both modes require the first `save_issue` to be refused,
+  `get_workspace` to record the expected workspace and only the retry to reach the server as a write.
+  The local server returns synthetic data. This does not verify a real Linear connection, permissions
+  or writes, or calls through Code Mode.
 - `node scripts/opencode-direct-proof.mjs` sets `codemode: false` on a disposable local MCP server.
   On OpenCode 2.6.4 the model called the tool directly. The shared tracker hook refused a wrong workspace
   and allowed the configured workspace. Only the allowed call reached the server. Run with `--child` to

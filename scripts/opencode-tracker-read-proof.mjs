@@ -7,11 +7,19 @@ import { run } from './opencode-identity-proof.mjs';
 import { isolateProject } from './opencode-mcp-proof.mjs';
 
 const readTool = 'mcp__linear__get_workspace';
-const workspace = '{"workspace":"probe"}';
+const explicit = {
+  tracker: { enabled: true, workspace: { field: 'workspace', expect: 'probe' },
+    readTools: [readTool], writeTools: ['mcp__linear__save_issue'] },
+  workspace: '{"workspace":"probe"}',
+};
+export const linear = {
+  tracker: { enabled: true, provider: 'linear', workspace: { expect: 'https://linear.app/probe' } },
+  workspace: '{"name":"Probe","url":"https://linear.app/probe"}',
+};
 const calls = ['linear_save_issue', 'linear_get_workspace', 'linear_save_issue'];
 
 // Both writes would succeed at this server. Only the package guard can stop the first.
-const fake = `
+const fake = workspace => `
   import { createInterface } from 'node:readline';
   import { appendFileSync } from 'node:fs';
   for await (const line of createInterface({ input: process.stdin })) {
@@ -32,13 +40,10 @@ const fake = `
   }
 `;
 
-function configure(dir, write) {
-  isolateProject(dir, {
-    enabled: true, workspace: { field: 'workspace', expect: 'probe' },
-    readTools: [readTool], writeTools: ['mcp__linear__save_issue'],
-  });
+function configure(dir, write, { tracker, workspace }) {
+  isolateProject(dir, tracker);
   const file = name => path.join(dir, name);
-  writeFileSync(file('fake.mjs'), fake);
+  writeFileSync(file('fake.mjs'), fake(workspace));
   writeFileSync(file('server.mjs'), `
     import { appendFileSync } from 'node:fs';
     export default { id: 'identity-proof', async setup(ctx) {
@@ -55,11 +60,11 @@ function configure(dir, write) {
   write('opencode.json', config);
 }
 
-export function verify({ events, record, results, received, trace }) {
+export function verify({ events, record, results, received, trace }, { tracker, workspace } = explicit) {
   const sessionID = events[0].sessionID;
   assert.match(sessionID, /^ses_[a-zA-Z0-9]+$/u);
   assert.deepEqual(events, calls.map(tool => ({ version: '2.6.6', sessionID, tool, codemode: false })));
-  assert.deepEqual(record, { tool: readTool, value: 'probe', unreadable: false, at: new Date(record.at).toISOString() });
+  assert.deepEqual(record, { tool: readTool, value: tracker.workspace.expect, unreadable: false, at: new Date(record.at).toISOString() });
   assert.deepEqual(received, ['get_workspace', 'save_issue']);
   const gate = ['run', 'hook-agent-gates.mjs', 0];
   const allowed = [gate, ['run', 'hook-tracker-pre.mjs', 0], ['run', 'hook-tracker-post.mjs', 0]];
@@ -75,9 +80,10 @@ export function verify({ events, record, results, received, trace }) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const fixture = process.argv.includes('--linear') ? linear : explicit;
   let results;
   await run({
-    configure,
+    configure: (dir, write) => configure(dir, write, fixture),
     calls(child, replies) {
       if (!child && replies.length === calls.length) results = replies;
       return calls.map(name => [name, {}]);
@@ -85,7 +91,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     verify(dir, events, read) {
       const lines = name => read(name).trim().split('\n').map(JSON.parse);
       const record = JSON.parse(read(`state/aidrian/sessions/${events[0].sessionID}.tracker.json`));
-      verify({ events, record, results, received: lines('received'), trace: lines('trace') });
+      verify({ events, record, results, received: lines('received'), trace: lines('trace') }, fixture);
     },
   }).then(() => {
     console.log('OpenCode 2.6.6: session guards refused the first write, recorded the direct workspace read and allowed the retry.');

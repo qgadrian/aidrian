@@ -61,7 +61,10 @@ Check project overrides and effective permissions separately before dispatch.
 On OpenCode 2.6.6, `node scripts/opencode-agent-setup-proof.mjs` verified the
 [Markdown definitions](https://opencode.ai/docs/agents), effective deny rules, coordinator
 dispatch, model inheritance and a project disable for the explorer. The command runs two
-disposable standalone sessions against a scripted loopback provider.
+disposable standalone sessions against a scripted loopback provider. In each private home,
+the public setup CLI previews without writing, installs both roles and reapplies without
+changing their bytes. After the session, the proof edits only the disposable explorer.
+Removal must delete the coordinator and preserve the edited explorer and global JSON byte for byte.
 
 ### Project model defaults
 

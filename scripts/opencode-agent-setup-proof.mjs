@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { isAbsolute, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { dispatch, run } from './opencode-identity-proof.mjs';
 import { agentSnippet } from '../plugins/aidrian/opencode/agent-export.mjs';
 import { coordinator } from '../plugins/aidrian/opencode/orchestration.mjs';
-import { setup } from '../plugins/aidrian/scripts/opencode-agent-setup.mjs';
 
 const explorer = 'aidrian-explorer';
 const catalog = agentSnippet(['aidrian-orchestrator', explorer]).agents;
@@ -43,16 +44,63 @@ export function verify(agents, requests, disabled) {
   assert.deepEqual(requests, ids.map(id => ({ id, model: 'parent', instructions: true })));
 }
 
+const cli = fileURLToPath(new URL('../plugins/aidrian/scripts/opencode-agent-setup.mjs', import.meta.url));
+
+export function setupEnv(dir) {
+  assert.ok(isAbsolute(dir));
+  return {
+    HOME: dir, TMPDIR: dir, XDG_CONFIG_HOME: join(dir, 'config'),
+    XDG_DATA_HOME: join(dir, 'data'), XDG_STATE_HOME: join(dir, 'state'), XDG_CACHE_HOME: join(dir, 'cache'),
+  };
+}
+
+export function installFixture(dir) {
+  const env = setupEnv(dir);
+  const root = join(dir, 'config/opencode');
+  const folder = join(root, 'agents');
+  const config = join(root, 'opencode.json');
+  const operator = Buffer.from('{\n  "agents": {}\n}\n');
+  mkdirSync(root, { recursive: true });
+  writeFileSync(config, operator, { flag: 'wx' });
+  function check(operation, apply, first, second) {
+    const flags = apply ? ['--apply'] : [];
+    const args = [cli, ...flags, operation, coordinator, explorer];
+    const output = execFileSync(process.execPath, args, { cwd: dir, env, timeout: 10000 });
+    assert.deepEqual(JSON.parse(output), { root, apply, roles: [
+      { id: coordinator, action: first }, { id: explorer, action: second },
+    ] });
+    assert.deepEqual(readFileSync(config), operator);
+  }
+  check('install', false, 'install', 'install');
+  assert.deepEqual(readdirSync(root), ['opencode.json']);
+  check('install', true, 'install', 'install');
+  const files = [coordinator, explorer].map(id => `${id}.md`);
+  const snapshot = () => {
+    assert.deepEqual(readdirSync(folder).sort(), files);
+    return files.map(name => readFileSync(join(folder, name)));
+  };
+  const original = snapshot();
+  check('install', true, 'unchanged', 'unchanged');
+  assert.deepEqual(snapshot(), original);
+  return () => {
+    assert.deepEqual(snapshot(), original);
+    const edited = Buffer.concat([original[1], Buffer.from('\nFixture edit.\n')]);
+    const path = join(folder, files[1]);
+    writeFileSync(path, edited);
+    check('remove', true, 'remove', 'preserve');
+    assert.deepEqual(readdirSync(folder), [files[1]]);
+    assert.deepEqual(readFileSync(path), edited);
+  };
+}
+
 function probe(disabled) {
+  let remove;
   const requests = [];
   return {
     rootModel: 'parent',
     models: { parent: { name: 'parent', tool_call: true } },
     configure(dir, write) {
-      const root = join(dir, 'config/opencode');
-      mkdirSync(root, { recursive: true });
-      const roles = setup(root, 'install', [coordinator, explorer], true);
-      assert.deepEqual(roles.map(row => row.action), ['install', 'install']);
+      remove = installFixture(dir);
       const config = JSON.parse(readFileSync(join(dir, 'opencode.json'), 'utf8'));
       // The runner passes localprobe/parent explicitly. Falling back to the
       // project default must be distinguishable from inheriting that selection.
@@ -96,6 +144,7 @@ function probe(disabled) {
       const observations = load('kinds').trim().split('\n').map(JSON.parse);
       console.log('Native request kinds:', observations.map(row => row.kind).join(', '));
       verify(agents, primaryRequests(requests, observations), disabled);
+      remove();
       console.log(`OpenCode ${version}: managed roles verified (explorer disabled: ${disabled}).`);
     },
   };

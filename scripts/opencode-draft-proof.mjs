@@ -1,4 +1,4 @@
-// Opt-in macOS transport proof. Only the disposable Git snapshot registers pr-write.
+// Opt-in macOS transport proof using a disposable Git snapshot.
 import './test-state.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -43,12 +43,11 @@ export function verifyDraft(calls, file, result) {
   assert.deepEqual(JSON.parse(result), { number: 7, title, body, isDraft: true, baseRefName: 'main' });
 }
 
-export function install({ dir, file, run }, customize) {
+export function install({ dir, file, run }) {
   const binary = execFileSync('/usr/bin/which', ['opencode'], { encoding: 'utf8' }).trim();
   assert.equal(run(binary, '--version').trim(), 'opencode v2.6.6');
   run('git', '-C', path.dirname(import.meta.dirname), 'archive', '-o', file('plugin.tar'), 'HEAD', 'plugins/aidrian');
   run('tar', '-xf', 'plugin.tar');
-  customize?.();
   run('git', 'add', '-f', 'plugins/aidrian');
   run('git', '-c', 'user.name=probe', '-c', 'user.email=probe@example.invalid', 'commit', '-qm', 'probe');
   run('git', 'switch', '-qc', 'docs/export');

@@ -1946,8 +1946,11 @@ one consistent host version throughout each run.
   For attended work, check the target repository and branch first. The real skill can publish a draft
   and start review. Required product feedback that cannot run leaves the draft open. OpenCode
   offers neither merge skill. The Human handles merging after review and checks pass.
-- On macOS, `node scripts/opencode-attachment-proof.mjs` registers `pr-screenshot` only in a disposable
-  Git snapshot for OpenCode 2.6.6. A local recorder checks that failed preflight and declined confirmation
+- OpenCode offers the shared `pr-screenshot` instructions for attended use unless a definition already exists.
+  A real upload through `gh-image` publishes files irreversibly. Before uploading, get explicit confirmation
+  of the files, repository, pull request and destination (named body section or new comment).
+  On macOS, `node scripts/opencode-attachment-proof.mjs` loads the installed skill from a disposable
+  Git snapshot on OpenCode 2.6.6. A local recorder checks that failed preflight and declined confirmation
   stop before upload. On simulated approval, the recorder checks a one-pixel PNG at a quoted path
   with a space. The script checks the pinned repository and retries
   the `pr-write` body embed after a missed readback, without uploading again. This tests scripted tool

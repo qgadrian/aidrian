@@ -90,13 +90,7 @@ function* scenario(project, completed) {
 
 function prepare(project) {
   const { file } = project;
-  install(project, () => {
-    const catalog = file('plugins/aidrian/opencode/install.mjs');
-    const source = read(catalog);
-    assert.ok(!source.includes('pr-screenshot'));
-    writeFileSync(catalog, source.replace('const skills = {', `const skills = {
-  'pr-screenshot': new URL('../skills/pr-screenshot/SKILL.md', import.meta.url),`));
-  });
+  install(project);
   writeFixture(file);
   const completed = [];
   const script = scenario(project, completed);

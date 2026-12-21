@@ -112,7 +112,7 @@ async function probe(ctx, record, directory, instruction, fixture) {
 
 const trials = String.raw`[(b"SourceRoot", b""), (b"CancelTrial", b"\x1b"), (b"StayTrial", b"\r"),
                          (b"SwitchTrial", b"\x1b[B\r"), (b"DestinationRoot", b""), (b"TrialComplete", b"")]`;
-function driver(steps) {
+export function driver(steps) {
   return String.raw`
 import os, pty, re, signal, sys, termios, time
 seconds = int(sys.argv[1])
@@ -133,7 +133,8 @@ try:
         steps = [(b"SourceRoot", b""), (b"Save Local Copy", b"\r"), (b"Local copy verified", b"")]
     for marker, keys in steps:
         signal.alarm(seconds)
-        while marker not in re.sub(rb"\x1b\[[0-9;?]*[a-zA-Z]", b"", screen):
+        pattern = re.compile(re.escape(marker)) if isinstance(marker, bytes) else marker
+        while not pattern.search(re.sub(rb"\x1b\[[0-9;?]*[a-zA-Z]", b"", screen)):
             chunk = os.read(fd, 65536)
             if not chunk: raise EOFError(marker)
             screen = (screen + chunk)[-500000:]

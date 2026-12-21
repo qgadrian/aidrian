@@ -1,9 +1,66 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { EventEmitter } from 'node:events';
+import { writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
+import { withHome } from '../scripts/opencode-attended-proof.mjs';
+import { estimateTerminal, watchRequests } from '../scripts/opencode-tui-history-proof.mjs';
 import { verify } from '../scripts/opencode-live-history-proof.mjs';
 
 const kinds = ['primary', 'compaction', 'primary'];
+
+test('even title and unclassified requests fail the trial after history persistence', async () => {
+  for (const headers of [{ 'x-proof-kind': 'title' }, {}]) {
+    await withHome(tmpdir(), async dir => {
+      const server = new EventEmitter();
+      const result = join(dir, 'result');
+      const check = watchRequests(server, result);
+      server.emit('request', { headers });
+      writeFileSync(result, '{}');
+      check();
+      server.emit('request', { headers });
+      assert.throws(check, /Unexpected HTTP traffic/u);
+    });
+  }
+});
+
+test('estimate trial gates keyboard input and requires the rendered counts', { skip: process.platform !== 'darwin' }, async t => {
+  if (spawnSync('python3', ['-I', '-c', 'from termios import tcsetwinsize']).status !== 0) {
+    return t.skip('Requires python3 with termios.tcsetwinsize');
+  }
+  const stub = String.raw`
+import os, select, time, tty
+tty.setraw(0)
+def expect(marker, keys):
+    assert not select.select([0], [], [], 0.05)[0]
+    print(marker, flush=True)
+    for key in keys:
+        assert os.read(0, 1) == bytes([key])
+expect("HistoryTrial HistoryReady", b"\x10")
+expect("Search commands", b"estimate handoff cost")
+expect("Aidrian: \033[1mEstimate handoff cost", b"\r")
+print("Handoff estimate\nContext tokens: first 42, latest 17", end="", flush=True)
+time.sleep(0.05)
+print("\033[0mLATEST\nCalls: 2 · Compactions: 1", end="", flush=True)
+time.sleep(0.05)
+print("\033[0mCOUNT ", flush=True)
+time.sleep(5)
+`;
+  for (const [latest, count] of [['17', '1'], ['18', '1'], ['17', '0'], ['170', '1'], ['17', '10']]) {
+    await withHome(tmpdir(), async dir => {
+      const fixture = stub.replace('latest 17', `latest ${latest.slice(0, 2)}`).replace('LATEST', latest.slice(2))
+        .replace('Compactions: 1', `Compactions: ${count[0]}`).replace('COUNT', count.slice(1));
+      const result = spawnSync('python3', ['-c', estimateTerminal, '2', 'python3', '-c', fixture],
+        { cwd: dir, encoding: 'utf8', timeout: 6000 });
+      if (latest !== '17') assert.match(result.stderr, /TimeoutError: .*Context tokens/u);
+      else if (count !== '1') assert.match(result.stderr, /TimeoutError: .*Calls:/u);
+      else assert.equal(result.status, 0, result.stderr);
+    });
+  }
+});
 const boundary = { type: 'compaction', status: 'completed', id: 'summary' };
 const first = { version: '2.6.4', sessionID: 'ses_probe', id: 'ses_probe', data: [boundary] };
 const assistant = { type: 'assistant', id: 'reply', model: { providerID: 'localprobe', id: 'probe' },

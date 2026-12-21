@@ -39,6 +39,7 @@ import { selectRoutes } from '../plugins/aidrian/opencode/route-select.mjs';
 import { admits, EVENTS, eventsFor, GUARDS, SESSION_GUARDS, HOOKS as OPENCODE_HOOKS } from '../plugins/aidrian/opencode/routes.mjs';
 import server from '../plugins/aidrian/opencode/server.mjs';
 
+import { stopMarkerPath } from '../plugins/aidrian/lib/session-length.mjs';
 import { hookCall } from './hook-call.mjs';
 
 
@@ -2509,6 +2510,46 @@ test('opt-in SubagentStop routes a verified child idle, with correction state pe
     if (transcript) assert.ok(reads.length);
     else assert.equal(sent(stops.at(-1)).context_sample.tokens, 30);
   }
+});
+
+test('concurrent roots without a client keep Stop samples, reminders and send-backs separate', { skip: process.platform === 'win32' }, async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const directory = guardedCheckout('isolated-stop');
+  writeFileSync(path.join(directory, '.aidrian/config.json'), JSON.stringify({ version: 1, session: { handoff: { maxTokens: 10000 } } }));
+  const reply = (id, input) => ({ type: 'assistant', id, finish: 'stop', tokens: { input, cache: { read: 0, write: 0 } } });
+  const quiet = [{ type: 'compaction', status: 'completed', id: 'msg_quiet' }, reply('msg_b', 9000)];
+  const context = fakeContext({
+    sessions: { ses_high: { location: { directory } }, ses_quiet: { location: { directory } } },
+    messages: { ses_high: [{ type: 'compaction', status: 'completed', id: 'msg_high' }, reply('msg_a', 12000)], ses_quiet: quiet },
+  });
+  const scripts = path.join(PLUGIN, 'scripts');
+  // Only the in-process hook calls must serialize: hookCall swaps process-wide state.
+  let pending = Promise.resolve();
+  const spawn = fakeSpawn((child, call) => {
+    pending = pending.then(() => hookCall(path.join(scripts, 'hook-stop.mjs'), {
+      input: call.stdin, cwd: call.options.cwd, env: call.options.env,
+    })).then(result => answers(child, result));
+  });
+  const { calls, idle } = await stopBridge('isolated', { context, spawn, scripts, env: HOOK_ENV });
+  const marker = id => JSON.parse(readFileSync(stopMarkerPath(id, { env: HOOK_ENV }), 'utf8'));
+  async function round(high, low, recipients) {
+    const start = calls.length;
+    await Promise.all([idle('ses_high'), idle('ses_quiet')]);
+    const inputs = calls.slice(start).map(sent);
+    assert.equal(inputs.length, 2);
+    assert.deepEqual(Object.fromEntries(inputs.map(input => [input.session_id, [input.stop_hook_active, input.context_sample]])),
+      { ses_high: high, ses_quiet: low });
+    assert.deepEqual(context.synthetics.map(note => note.sessionID), recipients);
+    for (const note of context.synthetics) assert.match(note.text, /session-handoff/u);
+    assert.deepEqual(marker('ses_high'), { boundary: 'msg_high', tokens: 1 });
+    assert.deepEqual(marker('ses_quiet'), { boundary: 'msg_quiet', tokens: recipients.length - 1 });
+  }
+  const sampled = [false, { tokens: 12000, boundary: 'msg_high' }];
+  const sentBack = [true, undefined];
+  await round(sampled, [false, { tokens: 9000, boundary: 'msg_quiet' }], ['ses_high']);
+  quiet.push(reply('msg_c', 11000));
+  await round(sentBack, [false, { tokens: 11000, boundary: 'msg_quiet' }], ['ses_high', 'ses_quiet']);
+  await round(sampled, sentBack, ['ses_high', 'ses_quiet']);
 });
 
 test('Stop samples only a completed assistant tail and the latest completed compaction', async () => {

@@ -506,9 +506,9 @@ function fromProse(dir, report, problems, { pr, head } = {}) {
 // The untriaged items of one report, in the order the Human answers them: each blocker alone, then the other findings
 // grouped by owner and severity, then the replaced report's findings this run did not re-check, then Not reached
 // lines, then doc gaps. Each group: { kind, title, items }, each item with the `labels` its issue would get.
-export function pendingGroups(entry, { labels = [], personas = entry.personas ?? [] } = {}) {
+export function pendingGroups(entry, { labels = [] } = {}) {
   const open = (entry.items ?? []).filter(untriaged).map((item) => ({
-    ...item, labels: issueLabels(labels, item, personas), verdict: item.decision?.verdict ?? null, held: held(item.decision), allowed_decisions: allowedDecisions(item),
+    ...item, labels: issueLabels(labels, item), verdict: item.decision?.verdict ?? null, held: held(item.decision), allowed_decisions: allowedDecisions(item),
   }))
     // Within a group, a priority a reviewer set comes first, highest first; the audit's own order after.
     .sort((a, b) => rank(a) - rank(b));
@@ -541,9 +541,9 @@ export function pendingGroups(entry, { labels = [], personas = entry.personas ??
 
 // The labels an issue filed for `item` gets, from config.json `audits.triage.labels`: each plain label as it is, and
 // each `{persona}` or `{severity}` label filled from the item, one label per persona. An item with no severity, such as
-// a Not reached line, skips the severity labels; one with no personas takes the report's.
-export function issueLabels(templates, item, personas = []) {
-  const values = { persona: item.personas?.length ? item.personas : personas, severity: item.severity ? [item.severity] : [] };
+// a Not reached line, skips the severity labels. Never inherit report personas: imports derive them from file names.
+export function issueLabels(templates, item) {
+  const values = { persona: item.personas ?? [], severity: item.severity ? [item.severity] : [] };
   const labels = templates.flatMap((template) => {
     const fields = [...template.matchAll(/\{(\w+)\}/gu)].map(([, field]) => field);
     return fields.reduce((filled, field) => filled.flatMap((label) => values[field].map((value) => label.replaceAll(`{${field}}`, value))), [template]);

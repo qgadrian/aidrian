@@ -15,6 +15,7 @@ to comment does not authorize an upload. Stop here for duplicates.
   tracker. In `confirm`, ask the Human once to create the missing ones, all in one question, and create them only
   after that yes. In `auto`, leave the missing ones out of every issue, and name them in the summary.
 - Pass the cleaned finding and evidence to the issue writer with `labels` and `source` from `pending --json`.
+  Use the supplied labels only. Never fill missing persona labels from the report name or report metadata.
   Keep `source` as given; never append raw item text. Pass only `tracker_key` for the deduplication footer.
 - Before a draft states what a rule is, calls itself a conformance fix, or says "no new product decision", the finding
   has a `breaks` verdict, as [deciding.md](deciding.md) § A rule verdict says. The body carries the verdict's quote and

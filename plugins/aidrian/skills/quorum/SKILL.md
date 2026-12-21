@@ -16,7 +16,7 @@ Before you start, follow the `knowledge` skill. Knowledge tags: `product_sensiti
 [plan | decide | product] <plan path | question path | question text>
 ```
 
-The mode is a leading keyword, never a flag. The first row that holds picks it:
+Mode: leading keyword, never a flag. First match wins:
 
 | Input | Mode |
 | --- | --- |
@@ -27,15 +27,16 @@ The mode is a leading keyword, never a flag. The first row that holds picks it:
 | Anything else | stop and ask which mode |
 
 With no path, find the plan as the `plan-review` skill's step 1 does.
-Read only the selected mode: [plan](modes/plan.md), [decide](modes/decide.md), or [product](modes/product.md).
+Read `modes/<mode>.md` once the mode is selected, and only that one.
+Modes: [modes/plan.md](modes/plan.md), [modes/decide.md](modes/decide.md), [modes/product.md](modes/product.md).
 A calling skill also passes the gate verdicts and the trigger, the plan line or gate that started the run;
 run by the Human, the trigger is `the Human asked`.
 
-In decide mode, the input is a question file, and `<plan>` in every command and brief means it.
-The file is `<state>/quorum/questions/<slug>-<h7>.md`, shaped and named as the decide mode file § Question file says.
+In decide mode, `<plan>` in every command and brief means the input question file:
+`<state>/quorum/questions/<slug>-<h7>.md` (format and name: decide.md § Question file).
 Before round 1, write question text to that path by that section's rule, and show the Human the path.
 Never overwrite a question file. An edited question file is a new question, and inherits no earlier answer.
-When a file's name is not the `<slug>-<h7>.md` its content gives, copy it to that path, and run from the copy.
+If misnamed, copy it to the `<slug>-<h7>.md` its content gives and run from the copy.
 
 ## Roles
 

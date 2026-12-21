@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
 import { sessionId } from '../aidrian/lib/hosts/opencode-dispatch.mjs';
 import { nativeName } from '../aidrian/opencode/orchestration.mjs';
+import { planTable } from './assignment-table.mjs';
 
 const choices = ['coordinatorProfile', 'aidrianModels', 'aidrianEfforts', 'modelAlternatives', 'coordinatorProfileApplied'];
 const sameModel = (model, ref) => Boolean(model) && nativeName(model) === nativeName(ref);
@@ -38,10 +39,9 @@ export async function applyToSession(context, plan, { id, directory, name, check
   };
   check();
   const before = await session.get({ sessionID: id });
-  const message = [`Orchestrator: ${nativeName(plan.model)}`];
-  if (before.agent !== plan.agent) message.push(`Agent: ${before.agent ?? 'default'} → ${plan.agent}. Its instructions and permissions apply from the next reply.`);
   // The plan was read again after the preview, so show exactly what gets stored.
-  for (const [role, { model, effort }] of Object.entries(plan.metadata.aidrianModels)) message.push(`${role}: ${model}${effort ? `#${effort}` : ''}`);
+  const message = [planTable(plan), ''];
+  if (before.agent !== plan.agent) message.push(`Agent: ${before.agent ?? 'default'} → ${plan.agent}. Its instructions and permissions apply from the next reply.`);
   message.push('Specialists not listed use the orchestrator model. Specialists already started keep their model.');
   if (!sameModel(before.model, plan.model)) message.push('The next reply can cost more: the new model starts without a prompt cache.');
   if (before.model?.providerID !== plan.model.providerID) message.push(`The conversation so far is sent to ${plan.model.providerID}.`);

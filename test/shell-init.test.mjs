@@ -14,6 +14,7 @@ import test from 'node:test';
 import { HOSTS } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { SHELL_NAMES } from '../plugins/aidrian/lib/rules/shell-init-install.mjs';
 import { BEGIN, commands, END, functionLines, install, rcBlock, WRAP_REFUSED, wrapProblem, wrapsOf } from '../plugins/aidrian/lib/shell-init.mjs';
+import { cliCall } from './cli-call.mjs';
 
 const CLI = path.resolve(import.meta.dirname, '../plugins/aidrian/bin/aidrian');
 const START = path.resolve(import.meta.dirname, '../plugins/aidrian/scripts/hook-session-start.mjs');
@@ -382,7 +383,7 @@ test('wrapProblem refuses the functions a shell runs as hooks, any TRAP or zle- 
   for (const name of ['claude-work', 'trapper', 'Trap', 'zlestuff']) assert.equal(wrapProblem(name), null, `${name}: only the exact prefixes are refused`);
 });
 
-test('a shell\'s own name is refused as a wrapped launcher, and --install --wrap zsh exits 2 and writes nothing', (t) => {
+test('a shell\'s own name is refused as a wrapped launcher, and --install --wrap zsh exits 2 and writes nothing', async (t) => {
   // The one list of shell names the install rule reads too, each refused: the shells the rule's walk reads, and those it
   // treats as a program that runs a string it is given.
   const shells = ['sh', 'bash', 'zsh', 'dash', 'ksh', 'mksh', 'fish', 'tcsh', 'csh', 'yash', 'nu', 'elvish', 'xonsh', 'pwsh', 'powershell'];
@@ -393,8 +394,10 @@ test('a shell\'s own name is refused as a wrapped launcher, and --install --wrap
   const home = folder(t, 'aidrian-home-');
   const rc = startup(home, 'zsh');
   writeFileSync(rc, 'alias g=git\n');
+  const env = { ...process.env, HOME: home };
+  delete env.ZDOTDIR;
   for (const name of shells) {
-    const result = shellInit(home, 'zsh', '--install', '--wrap', 'cc', '--wrap', name);
+    const result = await cliCall(['shell-init', 'zsh', '--install', '--wrap', 'cc', '--wrap', name], { env });
     assert.equal(result.status, 2, `${name}: ${result.stdout}`);
     assert.match(result.stderr, /^usage: aidrian shell-init /u);
     assert.match(result.stderr, /--wrap name 2 of 2 is a shell's own name/u, name);
@@ -527,14 +530,16 @@ test('--wrap names in any order or repeated write the same bytes, and a ninth na
   assert.equal(read(rc), before);
 });
 
-test('--install refuses each --wrap name the rule refuses, by its position, never echoes it, and writes nothing', (t) => {
+test('--install refuses each --wrap name the rule refuses, by its position, never echoes it, and writes nothing', async (t) => {
   const home = folder(t, 'aidrian-home-');
   const rc = startup(home, 'zsh');
   writeFileSync(rc, 'alias g=git\n');
   const nine = Array.from({ length: 9 }, (_, index) => `w${index}`);
   const refused = [[''], ['claude'], ['a b'], ['x;y'], ['$(id)'], ['`id`'], ['./cc'], ['/usr/bin/cc'], ['a\nb'], ['a'.repeat(33)], ['1cc'], ['é'], ['if'], ['local'], ['exit'], nine, ['\u001b[31mred']];
+  const env = { ...process.env, HOME: home };
+  delete env.ZDOTDIR;
   for (const names of refused) {
-    const result = shellInit(home, 'zsh', '--install', ...wrapArgs(names));
+    const result = await cliCall(['shell-init', 'zsh', '--install', ...wrapArgs(names)], { env });
     assert.equal(result.status, 2, JSON.stringify(names));
     const lines = result.stderr.trimEnd().split('\n');
     assert.equal(lines.length, 2, `the usage line and one reason: ${result.stderr}`);

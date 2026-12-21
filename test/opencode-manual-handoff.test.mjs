@@ -7,8 +7,7 @@ import test from 'node:test';
 import { manualHandoff } from '../plugins/aidrian-opencode-mod/manual-handoff.mjs';
 import { prepareCopy, withHome } from '../scripts/opencode-attended-proof.mjs';
 
-function fixture(dir) {
-  const { sha, brief } = prepareCopy(dir);
+function fixture(dir, { sha, brief } = prepareCopy(dir)) {
   const state = join(dir, 'probe-state');
   const directory = join(dir, 'writer');
   const copy = join(state, `continued-${sha}.md`);
@@ -56,6 +55,31 @@ test('explicit confirmation prepares only a local verified copy; no client or su
     assert.equal(readFileSync(copy, 'utf8'), 'existing');
     assert.equal(readFileSync(file, 'utf8'), brief);
     assert.ok(!JSON.stringify([alerts, confirmations]).includes('disposable-delivery'));
+  });
+});
+
+test('two active roots sharing state cannot both save the same confirmed copy', async () => {
+  await withHome(realpathSync(tmpdir()), async dir => {
+    const first = fixture(dir);
+    const second = fixture(dir, first);
+    second.session.id = 'ses_second';
+    second.dialog.confirm = () => true;
+    first.dialog.confirm = async () => { await second.command.run(); return true; };
+    await first.command.run();
+    assert.equal(second.alerts.at(-1).title, 'Local copy verified');
+    assert.equal(first.alerts.at(-1).title, 'Manual handoff stopped');
+    assert.equal(readFileSync(first.copy, 'utf8'), second.brief);
+  });
+});
+
+test('a concurrent partial copy during confirmation stops the cockpit without replacement', async () => {
+  await withHome(realpathSync(tmpdir()), async dir => {
+    const { copy, dialog, alerts, command } = fixture(dir);
+    dialog.confirm = () => { writeFileSync(copy, 'partial'); return true; };
+    await command.run();
+    assert.equal(alerts.at(-1).title, 'Manual handoff stopped');
+    assert.ok(!alerts.at(-1).message.includes('--checked'));
+    assert.equal(readFileSync(copy, 'utf8'), 'partial');
   });
 });
 

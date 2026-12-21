@@ -35,6 +35,8 @@ import { parseArgs } from 'node:util';
 import { HANDOFF_OPTIONS } from './command-args.mjs';
 import { commandConfig } from './config.mjs';
 import { projectStore } from './handoff-continue.mjs';
+import { checkedCandidate, saveCheckedCopy } from './handoff-prepare.mjs';
+import { shellQuoted } from './project-decision.mjs';
 import { readFrom, stampChecked, verifyKept } from './handoff-markers.mjs';
 import { resolvePrior, samePath, takeSnapshot, unreadable, writeSnapshot } from './handoff-prior.mjs';
 import { sectionProblems, supersedesProblem, unresolvedProblem } from './handoff-sections.mjs';
@@ -56,12 +58,30 @@ const flat = (text) => text.replace(/\s+/g, ' ');
 
 export const commands = {
   handoff: {
-    usage: '(check | snapshot) BRIEF [--prior BRIEF] | continue BRIEF [--route ROUTE] | route [--route ROUTE] | verify COPY SHA256 | owner ID | end',
-    about: 'snapshot the brief a refresh supersedes, check the new brief holds the sections a resume needs, carries its identifiers, and wraps its lines, then arm its continuation; route prints the continue route this host runs, and writes nothing; verify holds the copy a background continuation reads to the sha256 its first message names; owner names the background session that owns the work of a handoff chain now; end asks the last background hop of a chain, its work done, to end itself once this turn ends',
+    usage: '(check | snapshot) BRIEF [--prior BRIEF] | prepare BRIEF | continue BRIEF [--route ROUTE] | route [--route ROUTE] | verify COPY SHA256 | owner ID | end',
+    about: 'snapshot the brief a refresh supersedes, check the new brief holds the sections a resume needs, carries its identifiers, and wraps its lines, then arm its continuation; prepare saves a checked copy for manual resume; route prints the continue route this host runs, and writes nothing; verify checks the copy against its sha256 and prints the verified brief; owner names the background session that owns the work of a handoff chain now; end asks the last background hop of a chain, its work done, to end itself once this turn ends',
     async run(args) {
       const { values, positionals } = parseArgs({ args, allowPositionals: true, options: HANDOFF_OPTIONS });
       const [action, brief, ...extra] = positionals;
       const usage = () => problem(usageLines('handoff', commands.handoff.usage, 'usage: ').join('\n'));
+      if (action === 'prepare') {
+        if (!brief || extra.length || values.prior !== undefined || values.route !== undefined) return usage();
+        const project = projectAt(process.cwd());
+        const config = commandConfig(project, { exitCode: 2 });
+        let candidate;
+        try {
+          candidate = checkedCandidate(projectStore(project, config), () => brief);
+          saveCheckedCopy(candidate);
+        } catch {
+          if (candidate) return problem('handoff prepare: cannot save and verify the copy. Check for an existing or incomplete copy. Nothing was replaced.');
+          return problem('handoff prepare: check the trusted project state and run aidrian handoff check on the named brief again.');
+        }
+        console.log('Verify locally and review the printed brief. Stop on failure or incomplete output.');
+        console.log(`aidrian handoff verify ${shellQuoted(candidate.copy)} ${candidate.sha}`);
+        console.log('Only after review, ask in a fresh trusted local session in this checkout:');
+        console.log(`Run session-continue --checked ${candidate.sha}`);
+        return 0;
+      }
       if (action === 'verify') {
         // positionals: verify COPY SHA256, and nothing else.
         if (!brief || extra.length !== 1 || values.prior !== undefined || values.route !== undefined) return usage();

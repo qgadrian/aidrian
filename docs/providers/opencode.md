@@ -161,7 +161,10 @@ Unavailable assignments, hidden roles and conflicting definitions are excluded. 
 or granted permissions. After enabling a matching [agent definition](#optional-agent-definitions),
 each new direct call checks the role again, including its instructions, restrictions and any native
 model. Only the confirmed fixed model is allowed, even with adaptive effort or alternatives.
-Removing the role stops those calls. Older sessions and roles not covered by the confirmation
+The check uses OpenCode's current agent list. Changes on disk can take time to appear.
+Confirm that OpenCode lists a newly installed specialist before relying on it. Once the list
+reflects removal, new direct calls to that specialist stop.
+Older sessions and roles not covered by the confirmation
 need a new preview and profile application while idle.
 Project roles appear under their own names. Named profiles cannot dispatch them, even after
 reapplying. With **Native inheritance**, check their availability in OpenCode before product

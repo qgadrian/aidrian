@@ -64,6 +64,11 @@ Personas are synthetic and cannot replace real users.
   return { [`${name}.md`]: report, [`${name}.json`]: `${JSON.stringify(sidecar, null, 2)}\n` };
 }
 
+export function readCall(file, expected) {
+  return ['read', { path: file }, result => assert.deepEqual(result.split('\n').filter(line => /^\d+: /u.test(line)),
+    expected.trimEnd().split('\n').map((line, i) => `${i + 1}: ${line}`))];
+}
+
 export function sequence(base, dir, audits, date) {
   const files = outputs(date);
   const [report] = Object.keys(files);
@@ -71,13 +76,9 @@ export function sequence(base, dir, audits, date) {
     assert.ok(result.includes(content.trimEnd()));
     assert.ok(result.includes(`Base directory for this skill: ${base}`));
   }]];
-  function load(file, expected) {
-    calls.push(['read', { path: file }, result => assert.deepEqual(result.split('\n').filter(line => /^\d+: /u.test(line)),
-      expected.trimEnd().split('\n').map((line, i) => `${i + 1}: ${line}`))]);
-  }
-  load(path.join(dir, 'personas/integrator.md'), persona);
-  for (const ref of ['references/reaching-the-product.md', 'references/report-format.md']) load(path.join(base, ref), source(ref));
-  load(path.join(dir, 'guide.md'), guide);
+  calls.push(readCall(path.join(dir, 'personas/integrator.md'), persona));
+  for (const ref of ['references/reaching-the-product.md', 'references/report-format.md']) calls.push(readCall(path.join(base, ref), source(ref)));
+  calls.push(readCall(path.join(dir, 'guide.md'), guide));
   for (const [name, text] of Object.entries(files)) {
     calls.push(['write', { path: path.join(audits, name), content: text }, result => assert.equal(result.trim(), `Created file successfully: ${path.join(audits, name)}`)]);
   }
@@ -97,7 +98,7 @@ export function sequence(base, dir, audits, date) {
   };
 }
 
-function prepare({ dir, file, run }) {
+export function personaFixture({ dir, file, run }, { settings = {}, docs = {} } = {}) {
   const copy = path.join(path.dirname(dir), 'plugin');
   cpSync(plugin, copy, { recursive: true });
   const config = JSON.parse(read(file('opencode.json')));
@@ -107,9 +108,11 @@ function prepare({ dir, file, run }) {
   mkdirSync(audits, { recursive: true });
   mkdirSync(file('.aidrian/knowledge'));
   mkdirSync(file('personas'));
-  writeFileSync(file('.aidrian/config.json'), JSON.stringify({ version: 1, state: { dir: state } }));
+  writeFileSync(file('.aidrian/config.json'), JSON.stringify({ version: 1, state: { dir: state }, ...settings }));
+  for (const [name, doc] of Object.entries(docs)) writeFileSync(file(`personas/${name}`), doc.text);
   writeFileSync(file('.aidrian/knowledge/product.json'), JSON.stringify({ dir: 'personas', description: 'Synthetic personas',
-    docs: { 'integrator.md': { tags: ['personas'], summary: 'Schedules exports.' } } }));
+    docs: { 'integrator.md': { tags: ['personas'], summary: 'Schedules exports.' },
+      ...Object.fromEntries(Object.entries(docs).map(([name, doc]) => [name, doc.index])) } }));
   writeFileSync(file('personas/integrator.md'), persona);
   writeFileSync(file('guide.md'), guide);
   const cli = path.join(copy, 'bin/aidrian');
@@ -117,9 +120,15 @@ function prepare({ dir, file, run }) {
   run(cli, 'lint', 'personas');
   const snapshot = () => [run('git', 'status', '--porcelain', '-uall', '--', '.', ':!cache/', ':!data/', ':!state/',
     ':!.bun-*.node', ':!.bun-*.dylib'), run('git', 'remote'), ...['opencode.json', '.aidrian/config.json',
-    '.aidrian/knowledge/product.json', 'personas/integrator.md', 'guide.md'].map(name => read(file(name)))];
+    '.aidrian/knowledge/product.json', 'personas/integrator.md', 'guide.md',
+    ...Object.keys(docs).map(name => `personas/${name}`)].map(name => read(file(name)))];
   const before = snapshot();
   const date = new Date().toISOString().slice(0, 10);
+  return { copy, audits, date, cli, checkCheckout: () => assert.deepEqual(snapshot(), before) };
+}
+
+function prepare({ dir, file, run }) {
+  const { copy, audits, date, checkCheckout } = personaFixture({ dir, file, run });
   const next = sequence(path.join(copy, 'skills/persona-audit'), dir, audits, date);
   let completed = 0;
   return {
@@ -134,7 +143,7 @@ function prepare({ dir, file, run }) {
       const files = outputs(date);
       assert.deepEqual(readdirSync(audits).sort(), Object.keys(files).sort());
       for (const [name, text] of Object.entries(files)) assert.equal(read(path.join(audits, name)), text);
-      assert.deepEqual(snapshot(), before);
+      checkCheckout();
       console.log('Packaged persona-audit verified. Local report and sidecar checked; owner unavailable, no dispatch.');
     },
   };

@@ -98,7 +98,7 @@ export function profileOutcomes(records) {
     if (session.parentID) {
       if (!children.has(session.parentID)) children.set(session.parentID, []);
       children.get(session.parentID).push(record);
-    } else if (session.agent === coordinator && label(session.metadata?.coordinatorProfile)) {
+    } else if (session.fork == null && session.agent === coordinator && label(session.metadata?.coordinatorProfile)) {
       roots.push(record);
     }
   }

@@ -37,6 +37,16 @@ test('named profiles group root outcomes separately from direct child observatio
   assert.equal(reports[0].runs[1].root.unidentified, null);
 });
 
+test('a fork inherits a profile but adds no run and still needs a unique ID', () => {
+  const original = { session: { ...session, fork: null, revert: { messageID: 'cut' } } };
+  const fork = { session: { ...session, id: 'ses_copy', fork: { sessionID: session.id } }, messages: [reply] };
+  const records = [original, { session: child }];
+  const expected = profileOutcomes(records);
+  assert.equal(expected[0].runs[0].children.length, 1);
+  assert.deepEqual(profileOutcomes([...records, fork]), expected);
+  assert.throws(() => profileOutcomes([fork, fork]), /unique session IDs/u);
+});
+
 test('missing evidence stays unknown, including unavailable revert boundaries', () => {
   const partial = { ...child, agent: 'other', revert: { messageID: 'cut' } };
   const messages = [{ ...reply, model: { providerID: 'local', id: 'probe' } }, { type: 'assistant' }, { id: 'cut' }, reply];

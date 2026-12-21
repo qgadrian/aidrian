@@ -1,3 +1,4 @@
+import { sessionId } from '../aidrian/lib/hosts/opencode-dispatch.mjs';
 import { readClientUsage } from '../aidrian/lib/hosts/opencode-transcript.mjs';
 import { priceFor } from '../aidrian/lib/model-prices.mjs';
 import { aggregateUsage, estimateCostUsd, sumTokens } from '../aidrian/lib/transcript.mjs';
@@ -6,10 +7,11 @@ import { BRIEF_CALLS, RESUME_TOKENS, handoffCost, sessionUsage } from '../aidria
 function idleRoot(ctx) {
   const route = ctx.ui.router.current();
   const id = route?.sessionID;
-  if (route?.type !== 'session' || typeof id !== 'string' || !/^ses_[A-Za-z0-9]+$/u.test(id)) return;
+  if (route?.type !== 'session' || !sessionId(id)) return;
   const sessions = ctx.data.session;
   const root = sessions.get(id);
-  if (root?.id === id && root.parentID == null && root.revert == null && sessions.status(id) === 'idle') return id;
+  if (root?.id !== id || root.parentID != null || root.fork != null || root.revert != null) return;
+  if (sessions.status(id) === 'idle') return id;
 }
 
 function recordedCost(perModel) {
@@ -55,7 +57,7 @@ export function handoffEstimate(ctx) {
       const message = await estimate(ctx).catch(() => null);
       await ctx.ui.dialog.alert({
         title: 'Handoff estimate',
-        message: message ?? 'Unavailable. Stay on an idle, unreverted root with recorded usage.',
+        message: message ?? 'Unavailable. Stay on an idle root with recorded usage and no fork or revert.',
       });
     },
   };

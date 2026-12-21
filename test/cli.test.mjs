@@ -189,8 +189,8 @@ test('a missing or unknown command, an unknown option, or a stray argument print
   }
 });
 
-// A git repository on `main` with `decisions` committed in config.json, and `git` run in it.
-function decisionsRepo(t, decisions) {
+// Leave main unborn so fixtures can commit config and docs together.
+function initDecisionsRepo(t) {
   const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-cli-')));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const git = (...args) => {
@@ -201,10 +201,15 @@ function decisionsRepo(t, decisions) {
   const write = (value) => writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1, decisions: value }));
   git('init', '-q', '-b', 'main');
   mkdirSync(path.join(dir, '.aidrian'));
-  write(decisions);
-  git('add', '.');
-  git('commit', '-q', '-m', 'config');
   return { dir, git, write };
+}
+
+function decisionsRepo(t, decisions) {
+  const repo = initDecisionsRepo(t);
+  repo.write(decisions);
+  repo.git('add', '.');
+  repo.git('commit', '-q', '-m', 'config');
+  return repo;
 }
 
 const pick = ({ authority, rule, base }) => [authority, rule, base];
@@ -227,18 +232,25 @@ const resolveCopy = async (dir, ...more) => {
 
 test('decisions resolve says ask with the matched rule, for a floor class, an unknown class, and any yes or missing answer', async (t) => {
   const { dir } = decisionsRepo(t, { maxMode: 'decide-reversible', mode: 'decide-reversible' });
+  const env = logEnv(t);
   const resolve = async (...args) => {
-    const { status, stdout, stderr } = await run(['decisions', 'resolve', ...args], dir);
+    const { status, stdout, stderr } = await run(['decisions', 'resolve', ...args], dir, env);
     assert.deepEqual([status, stderr], [0, ''], args.join(' '));
     return JSON.parse(stdout);
   };
-  assert.deepEqual([(await resolveCopy(dir)).authority, (await resolveCopy(dir)).rule], ['decide', 'mode']);
+  const copy = await resolve('--domain', 'ux', '--class', 'copy', '--reversible', 'no,no,no,no');
+  assert.deepEqual(pick(copy).slice(0, 2), ['decide', 'mode']);
   assert.equal((await resolve('--domain', 'ux', '--class', 'money', '--reversible', 'no,no,no,no')).rule, 'floor-class');
   assert.equal((await resolve('--domain', 'ux', '--class', 'pricing', '--reversible', 'no,no,no,no')).rule, 'unknown-class');
   for (const answers of ['yes,no,no,no', 'no,no,no,yes', 'no,no,no', 'no']) {
-    assert.deepEqual([(await resolve('--domain', 'ux', '--class', 'copy', '--reversible', answers)).authority, (await resolve('--domain', 'ux', '--class', 'copy', '--reversible', answers)).rule], ['ask', 'reversibility'], answers);
+    const answer = await resolve('--domain', 'ux', '--class', 'copy', '--reversible', answers);
+    assert.deepEqual(pick(answer).slice(0, 2), ['ask', 'reversibility'], answers);
   }
   assert.equal((await resolve('--domain', 'ux', '--class', 'copy')).rule, 'reversibility', 'no answers at all');
+  assert.deepEqual((await decisionRows(dir, env)).map(({ rule }) => rule), [
+    'mode', 'floor-class', 'unknown-class',
+    'reversibility', 'reversibility', 'reversibility', 'reversibility', 'reversibility',
+  ]);
 });
 
 test('decisions resolve judges product-behaviour under the product domain, whoever raises it', async (t) => {
@@ -272,9 +284,11 @@ test('decisions resolve reads the base branch, so a branch cannot raise its own 
   const main = git('rev-parse', 'main');
   git('switch', '-q', '-c', 'feature');
   write({ maxMode: 'decide-reversible', mode: 'decide-reversible' });
-  assert.deepEqual([(await resolveCopy(dir)).authority, (await resolveCopy(dir)).base], ['ask', main], 'an uncommitted edit');
+  const edited = await resolveCopy(dir);
+  assert.deepEqual([edited.authority, edited.base], ['ask', main], 'an uncommitted edit');
   git('commit', '-q', '-am', 'raise');
-  assert.deepEqual([(await resolveCopy(dir)).authority, (await resolveCopy(dir)).base], ['ask', main], 'a commit on the branch');
+  const committed = await resolveCopy(dir);
+  assert.deepEqual([committed.authority, committed.base], ['ask', main], 'a commit on the branch');
 
   git('switch', '-q', 'main');
   git('merge', '-q', '--ff-only', 'feature');
@@ -290,7 +304,8 @@ test('decisions resolve prefers origin/HEAD, which the working copy cannot move,
   git('switch', '-q', '-c', 'feature');
   writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1, git: { defaultBranch: 'feature' }, decisions: { maxMode: 'decide-reversible', mode: 'decide-reversible' } }));
   git('commit', '-q', '-am', 'point the default branch at this one');
-  assert.deepEqual([(await resolveCopy(dir)).authority, (await resolveCopy(dir)).base], ['ask', main]);
+  const { authority, base } = await resolveCopy(dir);
+  assert.deepEqual([authority, base], ['ask', main]);
 });
 
 test('decisions resolve holds the local file to the base branch ceiling, and an out-of-git project reads its working copy', async (t) => {
@@ -310,7 +325,8 @@ test('decisions resolve holds the local file to the base branch ceiling, and an 
   t.after(() => rmSync(plain, { recursive: true, force: true }));
   mkdirSync(path.join(plain, '.aidrian'));
   writeFileSync(path.join(plain, '.aidrian/config.json'), JSON.stringify({ version: 1, decisions: { maxMode: 'decide-reversible', mode: 'decide-reversible' } }));
-  assert.deepEqual([(await resolveCopy(plain)).authority, (await resolveCopy(plain)).base], ['decide', null]);
+  const { authority, base } = await resolveCopy(plain);
+  assert.deepEqual([authority, base], ['decide', null]);
 });
 
 test('decisions resolve never takes its base from a branch that names itself in git.defaultBranch', async (t) => {
@@ -325,9 +341,11 @@ test('decisions resolve never takes its base from a branch that names itself in 
     return { ...repo, main };
   };
   const withOrigin = repoAt(true);
-  assert.deepEqual([(await resolveCopy(withOrigin.dir)).authority, (await resolveCopy(withOrigin.dir)).base], ['ask', withOrigin.main], 'origin/main, with no origin/HEAD');
+  const remote = await resolveCopy(withOrigin.dir);
+  assert.deepEqual([remote.authority, remote.base], ['ask', withOrigin.main], 'origin/main, with no origin/HEAD');
   const without = repoAt(false);
-  assert.deepEqual([(await resolveCopy(without.dir)).authority, (await resolveCopy(without.dir)).base], ['ask', without.main], 'the local main, with no origin/main');
+  const local = await resolveCopy(without.dir);
+  assert.deepEqual([local.authority, local.base], ['ask', without.main], 'the local main, with no origin/main');
   without.git('branch', '-q', '-D', 'main');
   assert.deepEqual(pick(await resolveCopy(without.dir)), ['ask', 'no-base', null], 'no main at all: nothing the working copy names is a base');
 });
@@ -339,9 +357,11 @@ test('decisions resolve falls back to origin/main, ahead of a local main, with n
   write({ mode: 'ask' });
   git('commit', '-q', '-am', 'a local main the remote does not have');
   git('switch', '-q', '-c', 'feature');
-  assert.deepEqual([(await resolveCopy(dir)).authority, (await resolveCopy(dir)).base], ['decide', pushed]);
+  const withLocal = await resolveCopy(dir);
+  assert.deepEqual([withLocal.authority, withLocal.base], ['decide', pushed]);
   git('branch', '-q', '-D', 'main');
-  assert.deepEqual([(await resolveCopy(dir)).authority, (await resolveCopy(dir)).base], ['decide', pushed], 'with no local main at all');
+  const withoutLocal = await resolveCopy(dir);
+  assert.deepEqual([withoutLocal.authority, withoutLocal.base], ['decide', pushed], 'with no local main at all');
 });
 
 test('decisions resolve takes a local main only with no remote at all: a remote of another name gives no-base', async (t) => {
@@ -411,9 +431,8 @@ test('decisions resolve takes the config folder from the base commit, and a base
   assert.equal((await resolveCopy(moved.dir)).authority, 'decide', 'the folder the base names is read');
 
   const atBase = async (text, override) => {
-    const repo = decisionsRepo(t, {});
-    if (text === null) repo.git('rm', '-q', '--cached', '.aidrian/config.json');
-    else writeFileSync(path.join(repo.dir, '.aidrian/config.json'), text);
+    const repo = initDecisionsRepo(t);
+    writeFileSync(path.join(repo.dir, '.aidrian/config.json'), text);
     if (override !== undefined) writeFileSync(path.join(repo.dir, '.aidrian.json'), override);
     repo.git('add', '.');
     repo.git('commit', '-q', '-m', 'the base');
@@ -550,13 +569,14 @@ test('decisions resolve matches a symlinked escalateDocs file or folder, named b
   const asked = ['ask', 'escalate-doc'];
   const decide = ['decide', 'mode'];
   const repoWith = (escalateDocs) => {
-    const { dir, git } = decisionsRepo(t, { maxMode: 'decide-reversible', mode: 'decide-reversible', escalateDocs });
+    const { dir, git, write } = initDecisionsRepo(t);
+    write({ maxMode: 'decide-reversible', mode: 'decide-reversible', escalateDocs });
     mkdirSync(path.join(dir, 'docs/real-legal'), { recursive: true });
     for (const file of ['target.md', 'guide.md', 'real-legal/a.md']) writeFileSync(path.join(dir, 'docs', file), '# Doc\n');
     symlinkSync('target.md', path.join(dir, 'docs/link.md'));
     symlinkSync('real-legal', path.join(dir, 'docs/legal'));
     symlinkSync(path.join(outside, 'away.md'), path.join(dir, 'docs/away.md'));
-    git('add', 'docs');
+    git('add', '.aidrian', 'docs');
     git('commit', '-q', '-m', 'docs');
     return dir;
   };
@@ -643,11 +663,13 @@ test('in a clone, a local main never stands in for origin: no origin ref gives n
   const pushed = git('rev-parse', 'origin/main');
   writeFileSync(path.join(dest, '.aidrian/config.json'), JSON.stringify({ version: 1, decisions: { maxMode: 'decide-reversible', mode: 'decide-reversible' } }));
   git('commit', '-q', '-am', 'a local main no one reviewed');
-  assert.deepEqual(pick(await resolveCopy(dest)).slice(0, 1).concat((await resolveCopy(dest)).base), ['ask', pushed], 'origin/HEAD is the base');
+  const { authority, base } = await resolveCopy(dest);
+  assert.deepEqual([authority, base], ['ask', pushed], 'origin/HEAD is the base');
   git('update-ref', '-d', 'refs/remotes/origin/main');
   git('symbolic-ref', '--delete', 'refs/remotes/origin/HEAD');
-  assert.deepEqual(pick(await resolveCopy(dest)), ['ask', 'no-base', null], 'the local main does not stand in');
-  assert.equal((await resolveCopy(dest)).secondLook, null, 'no base, no second look');
+  const afterDeletion = await resolveCopy(dest);
+  assert.deepEqual(pick(afterDeletion), ['ask', 'no-base', null], 'the local main does not stand in');
+  assert.equal(afterDeletion.secondLook, null, 'no base, no second look');
 });
 
 test('decisions resolve --vocab lists the classes with definitions, and bad arguments exit 1 with the usage', async (t) => {
@@ -988,16 +1010,17 @@ const optedPause = (pending, oldestDays = 100000) => ({ maxMode: 'decide-reversi
 const freshDecision = (id) => decided(id).replace('date=2026-01-01', `date=${new Date().toISOString().slice(0, 10)}`);
 const docOf = (...records) => records.map((each) => `Rule.\n${each}\n`).join('\n');
 
-// `decisionsRepo` with docs/a.md committed and indexed.
+// The base on `main` includes the config and an indexed docs/a.md.
 function pauseRepo(t, decisions, text) {
-  const { dir, git } = decisionsRepo(t, decisions);
+  const { dir, git, write } = initDecisionsRepo(t);
+  write(decisions);
   mkdirSync(path.join(dir, 'docs'));
   mkdirSync(path.join(dir, '.aidrian/knowledge'));
   writeFileSync(path.join(dir, '.aidrian/knowledge/10-docs.json'), JSON.stringify({ dir: 'docs', description: 'The rules.', docs: { 'a.md': { summary: 'a rules', tags: [] } } }));
   writeFileSync(path.join(dir, 'docs/a.md'), text);
   git('add', '.');
   git('commit', '-q', '-m', 'docs');
-  return { dir, git };
+  return { dir, git, write };
 }
 
 test('with no git at all, resolve counts the working copy\'s unconfirmed markers at either threshold', async (t) => {
@@ -1497,7 +1520,8 @@ test('resolve prints what an unattended run does, from the base branch alone', a
 
   const bad = decisionsRepo(t, { unattended: { safeDefaults: 'every' } });
   writeFileSync(path.join(bad.dir, '.aidrian/config.json'), JSON.stringify({ version: 1 }));
-  assert.deepEqual([(await resolveClass(bad.dir, 'copy')).rule, (await resolveClass(bad.dir, 'copy')).unattended], ['mode', 'park'], 'a base block no one can read parks');
+  const { rule, unattended } = await resolveClass(bad.dir, 'copy');
+  assert.deepEqual([rule, unattended], ['mode', 'park'], 'a base block no one can read parks');
 
   const lost = decisionsRepo(t, OPTED);
   const stalled = fake(t, 'case "$*" in *rev-parse*) exit 128;; esac');
@@ -1625,20 +1649,15 @@ test('a commit on the base that removes a project class lifts no pause, and list
 
 // A repository with one marker of a project class at the merge base, on a `feature` branch.
 function classRepo(t, text, decisions = { classes: { 'pricing-page': 'the words of the pricing page' } }) {
-  const { dir, git, write } = decisionsRepo(t, decisions);
-  mkdirSync(path.join(dir, 'docs'));
-  mkdirSync(path.join(dir, '.aidrian/knowledge'));
-  writeFileSync(path.join(dir, '.aidrian/knowledge/10-docs.json'), JSON.stringify({ dir: 'docs', description: 'The rules.', docs: { 'a.md': { summary: 'a rules', tags: [] } } }));
-  writeFileSync(path.join(dir, 'docs/a.md'), text);
-  git('add', '.');
-  git('commit', '-q', '-m', 'docs');
-  git('checkout', '-q', '-b', 'feature');
-  return { dir, git, write };
+  const repo = pauseRepo(t, decisions, text);
+  repo.git('checkout', '-q', '-b', 'feature');
+  return repo;
 }
 const ownMarker = (id) => decided(id).replace('class=copy', 'class=pricing-page');
 
 test('list --added-since on project classes: the one at the merge base stays out, the branch\'s new one lists, and no problem', async (t) => {
   const { dir, git } = classRepo(t, `Rule.\n${ownMarker('inherited')}\n`);
+  assert.equal(git('rev-list', '--count', 'main'), '1');
   writeFileSync(path.join(dir, 'docs/a.md'), `Rule.\n${ownMarker('inherited')}\n\nRule.\n${ownMarker('new-one')}\n`);
   git('add', '.');
   git('commit', '-q', '-m', 'second');
@@ -1665,7 +1684,7 @@ test('list --added-since reads each end with its own commit\'s classes: a branch
 
 test('an unattended run parks on a base with no config.json, one that does not parse, or another version; {version:1} takes the default', async (t) => {
   const commitConfig = (text) => {
-    const { dir, git, write } = decisionsRepo(t, {});
+    const { dir, git, write } = initDecisionsRepo(t);
     writeFileSync(path.join(dir, '.aidrian/config.json'), text);
     git('add', '.');
     git('commit', '-q', '-m', 'base config');
@@ -1705,7 +1724,7 @@ test('list --added-since with a class in neither list at the merge base: adding 
 
 // A repository whose base commit holds `config` as config.json.
 function baseConfig(t, config) {
-  const { dir, git, write } = decisionsRepo(t, {});
+  const { dir, git, write } = initDecisionsRepo(t);
   writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify(config));
   git('add', '.');
   git('commit', '-q', '-m', 'base config');
@@ -1749,7 +1768,7 @@ test('resolve reads github.autoMerge.allow from the base commit, and prints why 
 
   const working = baseConfig(t, { version: 1, decisions: OPTED });
   writeFileSync(path.join(working.dir, '.aidrian/config.json'), JSON.stringify({ version: 1, decisions: OPTED, github: ALLOW }));
-  assert.deepEqual([(await resolveFourth(working.dir)).authority, (await resolveFourth(working.dir)).rule], ['ask', 'reversibility'], 'a working-copy allow counts for nothing');
+  assert.deepEqual(pick(await resolveFourth(working.dir)).slice(0, 2), ['ask', 'reversibility'], 'a working-copy allow counts for nothing');
 
   const asked = baseConfig(t, { version: 1, github: ALLOW });
   assert.equal((await resolveFourth(asked.dir)).rule, 'reversibility', 'allowed, with the mode at ask');
@@ -1758,7 +1777,7 @@ test('resolve reads github.autoMerge.allow from the base commit, and prints why 
   assert.equal((await resolveFourth(bad.dir)).rule, 'reversibility', 'no readable block keeps asking');
   const noGit = decisionDocs(t, { 'a.md': 'Rule.\n' });
   writeFileSync(path.join(noGit, '.aidrian/config.json'), JSON.stringify({ version: 1, decisions: OPTED, github: ALLOW }));
-  assert.deepEqual([(await resolveFourth(noGit)).authority, (await resolveFourth(noGit)).rule], ['ask', 'reversibility'], 'with no git there is no base to accept it');
+  assert.deepEqual(pick(await resolveFourth(noGit)).slice(0, 2), ['ask', 'reversibility'], 'with no git there is no base to accept it');
   const lost = baseConfig(t, { version: 1, decisions: OPTED, github: ALLOW });
   const stalled = fake(t, 'case "$*" in *rev-parse*) exit 128;; esac');
   const noBase = JSON.parse((await run(['decisions', 'resolve', '--domain', 'ux', '--class', 'copy', '--reversible', 'no,no,no,yes'], lost.dir, stalled)).stdout);

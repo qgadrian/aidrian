@@ -112,7 +112,7 @@ async function probe(ctx, record, directory, instruction, fixture) {
 
 const trials = String.raw`[(b"SourceRoot", b""), (b"CancelTrial", b"\x1b"), (b"StayTrial", b"\r"),
                          (b"SwitchTrial", b"\x1b[B\r"), (b"DestinationRoot", b""), (b"TrialComplete", b"")]`;
-export function driver(steps) {
+export function driver(steps, waitCodes = []) {
   return String.raw`
 import os, pty, re, signal, sys, termios, time
 seconds = int(sys.argv[1])
@@ -131,13 +131,21 @@ try:
     steps = ${steps}
     if manual:
         steps = [(b"SourceRoot", b""), (b"Save Local Copy", b"\r"), (b"Local copy verified", b"")]
-    for marker, keys in steps:
+    for index, (marker, keys) in enumerate(steps):
         signal.alarm(seconds)
         pattern = re.compile(re.escape(marker)) if isinstance(marker, bytes) else marker
-        while not pattern.search(re.sub(rb"\x1b\[[0-9;?]*[a-zA-Z]", b"", screen)):
-            chunk = os.read(fd, 65536)
-            if not chunk: raise EOFError(marker)
-            screen = (screen + chunk)[-500000:]
+        try:
+            while not pattern.search(re.sub(rb"\x1b\[[0-9;?]*[a-zA-Z]", b"", screen)):
+                chunk = os.read(fd, 65536)
+                if not chunk: raise EOFError(marker)
+                screen = (screen + chunk)[-500000:]
+        except (EOFError, OSError):
+            codes = ${JSON.stringify(waitCodes)}
+            if index < len(codes):
+                import traceback
+                traceback.print_exc()
+                sys.exit(codes[index])
+            raise
         if callable(keys):
             keys()
         elif keys:
@@ -194,6 +202,8 @@ export function verifyDelivery(rows, requests, directory, expected = instruction
   assert.deepEqual(requests, [[expected]]);
 }
 
+export class ShutdownUnconfirmed extends Error {}
+
 export async function withHome(base, trial) {
   const dir = mkdtempSync(join(base, 'attended-proof-'));
   let failure;
@@ -204,7 +214,7 @@ export async function withHome(base, trial) {
     throw error;
   } finally {
     if (existsSync(join(dir, 'launching')) && !existsSync(join(dir, 'stopped'))) {
-      throw new Error(`Shutdown unconfirmed; retained ${dir}`, { cause: failure });
+      throw new ShutdownUnconfirmed(`Shutdown unconfirmed; retained ${dir}`, { cause: failure });
     }
     rmSync(dir, { recursive: true, force: true });
   }

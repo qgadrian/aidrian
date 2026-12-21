@@ -149,6 +149,25 @@ function member(name = 'package/a', type = '0', change = () => {}) {
   return block;
 }
 
+test('only UID and GID may omit their numeric value with eight NUL bytes', () => {
+  function parse(block) {
+    const files = [];
+    unpack(Buffer.concat([block, Buffer.alloc(1024)]), 'node_modules/foo',
+      (path, data) => files.push([path, data.toString()]));
+    return files;
+  }
+  for (const [start, end] of [[108, 116], [116, 124], [108, 124]]) {
+    assert.deepEqual(parse(member('package/a', '0', h => h.fill(0, start, end))), [['node_modules/foo/a', 'a']]);
+  }
+  for (const start of [108, 116]) {
+    for (const bad of ['\0'.repeat(7) + '1', '1' + '\0'.repeat(7), ' '.repeat(8), '00000\0\0\0'])
+      assert.throws(() => parse(member('package/a', '0', h => h.write(bad, start))), /invalid octal/);
+  }
+  for (const [start, end] of [[100, 108], [124, 136], [136, 148]])
+    assert.throws(() => parse(member('package/a', '0', h => h.fill(0, start, end))), /invalid octal/);
+  assert.throws(() => parse(member().fill(0, 148, 156)), /invalid octal/);
+});
+
 test('ustar accepts a single space then NUL on octal fields, not malformed padding', () => {
   const parse = mode => {
     const block = member('package/a', '0', header => {
@@ -245,7 +264,7 @@ test('serialized offline reader verifies archive integrity before bounded inflat
   assert.equal(run('ok-private-data', 'header'), 'HEADER 1 2 120\n');
   assert.equal(run('ok-private-data', 'inflate'), 'INFLATE 1 0 -1\n');
   for (const [start, value, code] of [
-    [100, '000644\0\0', 'MODE_PADDED'], [108, '\0'.repeat(8), 'UID_NUL'], [116, '\0' + '0000000', 'GID_LEADING'],
+    [100, '000644\0\0', 'MODE_PADDED'], [100, '\0'.repeat(8), 'MODE_NUL'], [116, '\0' + '0000000', 'GID_LEADING'],
     [116, ' '.repeat(8), 'GID_SPACE'], [108, '\x80', 'UID_BINARY'],
     [136, '8', 'MTIME_NONOCTAL'], [124, '000000000001', 'SIZE_OTHER'], [329, '9', 'DEVICE_NONOCTAL'],
     [148, '8', 'CHECKSUM_NONOCTAL'],
@@ -256,8 +275,8 @@ test('serialized offline reader verifies archive integrity before bounded inflat
     assert.equal(line, `OCTAL_${code} 1 1 48\n`);
     assert.equal(parseDiagnostic({ stderr: Buffer.from(line) }), `OCTAL_${code} archive=1 entry=1 type=48`);
   }
-  const twoInvalid = member('package/private-data', '0', h => h.fill(0, 108, 124));
-  assert.equal(run('ok', twoInvalid), 'OCTAL_UID_NUL 1 1 48\n');
+  const twoInvalid = member('package/private-data', '0', h => h.fill(32, 108, 124));
+  assert.equal(run('ok', twoInvalid), 'OCTAL_UID_SPACE 1 1 48\n');
   for (const code of ['OCTAL_PRIVATE_NUL', 'OCTAL_UID_PRIVATE'])
     assert.equal(parseDiagnostic({ stderr: Buffer.from(`${code} 1 1 48\n`) }), 'FAILED');
 });

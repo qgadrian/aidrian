@@ -39,8 +39,12 @@ export function unpack(raw, prefix, emit, progress = { entry: 0 }) {
     if (octal(h.subarray(148, 156), 'CHECKSUM') !== sum || h.toString('latin1', 257, 265) !== 'ustar\0' + '00' ||
         ![0, 48].includes(h[156]) || !zero(h.subarray(157, 257)) || !zero(h.subarray(500)))
       throw Error('unsupported ustar header');
-    for (const [start, end, label] of [[100, 108, 'MODE'], [108, 116, 'UID'], [116, 124, 'GID'], [136, 148, 'MTIME']])
-      octal(h.subarray(start, end), label);
+    octal(h.subarray(100, 108), 'MODE');
+    for (const [start, label] of [[108, 'UID'], [116, 'GID']]) {
+      const owner = h.subarray(start, start + 8);
+      if (!zero(owner)) octal(owner, label);
+    }
+    octal(h.subarray(136, 148), 'MTIME');
     text(h.subarray(265, 297));
     text(h.subarray(297, 329));
     for (const field of [h.subarray(329, 337), h.subarray(337, 345)])

@@ -1787,7 +1787,8 @@ An independent nonroot, read-only container with no network or host mounts and a
 private `noexec,nosuid,nodev` tmpfs checks the bytes again. The staging container
 uses one uncompressed local Docker log capped at 1 MiB. Node's built-in zlib
 inflates one archive at a time in memory (256 MiB each, 640 MiB aggregate). A strict
-ustar reader accepts only regular `package/` files. Directories, links, extensions
+ustar reader accepts only regular `package/` files. Eight NUL bytes in UID or GID
+mean absent ownership. The reader never applies ownership. Directories, links, extensions
 including PAX and GNU long names, path conflicts or malformed records fail the trial.
 There is no fallback to system archive tools. The controller limits the extraction
 command to 90 seconds; PID 1 exits independently after 105 seconds. On rejection

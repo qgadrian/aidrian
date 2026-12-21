@@ -330,6 +330,10 @@ ran the agent gate successfully. The default guard registry still admits only ro
 repository on macOS. On OpenCode 2.6.6 the default skipped child Stop. With session guards,
 a missing file claim triggered one child correction and a clean report passed immediately.
 The parent received the final result and root Stop passed in all three cases.
+The same command now also checks two guarded resumes of a child that passed a test.
+Reusing the earlier pass must trigger one correction. Running the test again must pass
+without correction. Each case checks turn IDs, the result delivered to the parent and root Stop.
+These two Git install cases await live verification. They cover sequential turns without compaction.
 
 On 2.6.6 `node scripts/opencode-direct-proof.mjs --combined` and
 `node scripts/opencode-github-proof.mjs --combined` loaded the server entry with the option enabled.

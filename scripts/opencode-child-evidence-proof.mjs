@@ -15,12 +15,16 @@ const revised = 'No test run on resume.';
 const description = 'Check turn evidence';
 const script = 'hook-subagent-stop.mjs';
 
+export function writeTinyTest(cwd) {
+  writeFileSync(path.join(cwd, 'tiny.test.mjs'), "import test from 'node:test';\ntest('tiny', () => {});\n");
+}
+
 function configure(home, cwd, port) {
   const write = (name, value) => writeFileSync(path.join(cwd, name), JSON.stringify(value));
   mkdirSync(path.join(cwd, '.aidrian'), { recursive: true });
   write('.aidrian/config.json', { version: 1, state: { dir: path.join(home, 'records') }, telemetry: { enabled: true } });
   write('package.json', { name: 'evidence-proof', type: 'module', exports: { '.': './observer.mjs' } });
-  writeFileSync(path.join(cwd, 'tiny.test.mjs'), "import test from 'node:test';\ntest('tiny', () => {});\n");
+  writeTinyTest(cwd);
   const plugin = name => JSON.stringify(path.resolve(import.meta.dirname, '../plugins/aidrian/opencode', name));
   writeFileSync(path.join(cwd, 'observer.mjs'), `
     import { appendFileSync } from 'node:fs';
@@ -59,7 +63,7 @@ export function checkedPrompt(messages, rerun) {
   return last;
 }
 
-function reply(res, messages, rerun, requests, session) {
+export function reply(res, messages, rerun, requests, session) {
   const answer = content => stream(res, { role: 'assistant', content }, false);
   if (!session) return answer('DONE');
   const call = (name, id, args) => stream(res, { role: 'assistant', tool_calls: [

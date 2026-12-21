@@ -15,6 +15,7 @@ import { aggregateUsage } from '../plugins/aidrian/lib/transcript.mjs';
 import { readStandalone } from '../plugins/aidrian/lib/hosts/opencode-history.mjs';
 import { checkParents } from './opencode-proof.mjs';
 import { proofVersion } from './opencode-proof-version.mjs';
+import { verifySteps } from './opencode-step-usage.mjs';
 
 export function verify(trace, requests, checklist, expectedRuns = 1) {
   assert.ok(checklist.trim(), 'empty hook output');
@@ -37,7 +38,8 @@ export function verifyHost(idle, sessionID) {
   assert.ok(sessionID && idle.every(row => row.sessionID === sessionID && row.version === version));
 }
 
-function configure(dir, port, automatic, routed) {
+function configure(dir, port, automatic, routed, steps) {
+  const observer = new URL('./opencode-step-usage.mjs', import.meta.url);
   const bridge = new URL('../plugins/aidrian/opencode/bridge.mjs', import.meta.url);
   const write = (name, data) => writeFileSync(path.join(dir, name), JSON.stringify(data));
   const probe = { name: 'probe', tool_call: true };
@@ -62,6 +64,8 @@ function configure(dir, port, automatic, routed) {
     import { setup } from ${JSON.stringify(fileURLToPath(bridge))};
     export default { id: 'compact-proof', async setup(ctx) {
       await setup(ctx${routed ? `, { guards: ${JSON.stringify(guards)} }` : ''});
+      ${steps ? `const { observeSteps } = await import(${JSON.stringify(observer.href)});
+      void observeSteps(ctx, ${JSON.stringify(steps)});` : ''}
       await ctx.session.hook('http.request', event => event.request.headers.set('x-proof-kind', event.kind));
       let requested = !existsSync(${JSON.stringify(path.join(dir, 'compact'))});
       await ctx.session.hook('experimental.idle', async ({ sessionID }) => {
@@ -199,7 +203,9 @@ export async function run(automatic) {
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
     const routed = process.argv.includes('--routed');
-    configure(dir, server.address().port, automatic, routed);
+    const steps = !automatic && process.argv.includes('--steps') && path.join(dir, 'steps');
+    if (steps) writeFileSync(steps, '');
+    configure(dir, server.address().port, automatic, routed, steps);
     const compact = path.join(dir, 'compact');
     const readIdle = () => readFileSync(path.join(dir, 'idle'), 'utf8').trim().split('\n').map(JSON.parse);
     const env = { PATH: process.env.PATH, HOME: dir, TMPDIR: dir, AIDRIAN_NODE: process.execPath,
@@ -230,6 +236,12 @@ export async function run(automatic) {
       const text = await readStandalone({ directory: dir, sessionID });
       verifyHistory(text, requests);
       verifyIdle(readIdle(), sessionID, text);
+      if (steps) {
+        const rows = readFileSync(steps, 'utf8').split('\n').filter(Boolean).map(JSON.parse);
+        verifySteps(rows, readIdle());
+        console.log(`OpenCode ${readIdle()[0].version}: two primary step pairs, no summary pair.`, rows);
+        return;
+      }
       console.log('Idle primary IDs match history: 30 + 12 cached, then 11 + 6 cached. No sample at compaction.');
       for (const request of [true, false, false]) await turn(sessionID, request);
     }

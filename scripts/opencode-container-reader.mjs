@@ -30,10 +30,17 @@ export function readFrames(raw, next, emit, prefix = 'node_modules/fixture', pro
   let pax, count = 0;
   const frames = [];
   function name(path, directory) {
-    const clean = directory ? path.replace(/\/$/, '') : path;
-    ok((clean === root && directory) || (clean.startsWith(`${root}/`) && !clean.endsWith('/')));
-    ok(!clean.split('/').includes('node_modules'));
-    return prefix + clean.slice(root.length);
+    const parts = (directory ? path.replace(/\/$/, '') : path).split('/');
+    ok(parts[0] === root && (directory || parts.length > 1));
+    if (parts.some(part => !part || part === '..' || part === 'node_modules' || /[\\\x00-\x1f\x7f-\x9f]/.test(part)))
+      throw Error('invalid dependency frame');
+    const dot = parts.indexOf('.');
+    if (dot !== -1) {
+      ok(!directory && dot > 0 && dot < parts.length - 1 && dot === parts.lastIndexOf('.'));
+      parts.splice(dot, 1);
+    }
+    parts[0] = prefix;
+    return parts.join('/');
   }
   ok(raw.length <= 256 * 2 ** 20);
   unpack(raw, null, null, progress, (type, path, body, offset) => {
@@ -49,11 +56,13 @@ export function readFrames(raw, next, emit, prefix = 'node_modules/fixture', pro
     const entry = event.entry;
     ok(!entry.ignore && !entry.invalid && !entry.linkpath && entry.size === body.length);
     ok(directory ? entry.type === 'Directory' && !body.length : entry.type === 'File' && !path.endsWith('/'));
+    const physical = name(path, directory);
+    const target = name(entry.path, directory);
     if (pax) {
       ok(pax.equals(Buffer.from(`${pax.length} path=${entry.path}\n`)));
+      checkFrame(physical, body.length, new Set(), raw.length, new Set(), directory);
       pax = undefined;
-    } else ok(entry.path === path);
-    const target = name(entry.path, directory);
+    } else ok(target === physical);
     checkFrame(target, body.length, seen, raw.length, dirs, directory);
     if (directory) {
       ok(!explicit.has(target) && explicit.size < 100000);

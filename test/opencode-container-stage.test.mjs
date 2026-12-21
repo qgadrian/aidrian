@@ -393,6 +393,45 @@ test('synthetic reader corpus accepts directories and a local long path; rejects
   }
 });
 
+test('one interior file dot is checked on both paths before canonical collision checks', () => {
+  function decode(records, expected) {
+    const blocks = [], sequence = [], output = [];
+    let offset = 0;
+    for (const [physical, path = physical, directory = false] of records) {
+      const block = directory ? member(physical, '5', h => h.write('00000000000\0', 124)).subarray(0, 512) :
+        member(physical);
+      blocks.push(block);
+      sequence.push({ type: 'entry', offset: offset + 512,
+        entry: { path, size: directory ? 0 : 1, type: directory ? 'Directory' : 'File' } });
+      if (!directory) sequence.push({ type: 'body', length: 1 });
+      sequence.push({ type: 'entryEnd' });
+      offset += block.length;
+    }
+    sequence.push({ type: 'end' });
+    const raw = Buffer.concat([...blocks, Buffer.alloc(1024)]);
+    const read = () => readFrames(raw, () => sequence.shift(), name => output.push(name));
+    if (expected) read();
+    else assert.throws(read);
+    assert.deepEqual(output, expected ?? []);
+  }
+  decode([['package/./a'], ['package/d/./b', 'package/d/b'], ['package/c', 'package/./c']],
+    ['node_modules/fixture/a', 'node_modules/fixture/d/b', 'node_modules/fixture/c']);
+  for (const bad of ['package/././a', 'package/./d/./a', 'package/./a/.', 'package/a/.', './package/a',
+    'package//a', 'package/./a/', '/package/a', 'package/../a', 'package/./../a', 'package/./node_modules/a',
+    'package/./a\\b', 'package/./a\n', 'package/./a\x7f']) {
+    decode([[bad, 'package/a']]);
+    decode([['package/a', bad]]);
+    decode([[bad]]);
+  }
+  decode([['package/./b', 'package/a']]);
+  decode([['package/./d/', 'package/./d/', true]]);
+  decode([['package/a'], ['package/./a']]);
+  decode([['package/./a'], ['package/a']]);
+  decode([['package/./a'], ['package/a/b']]);
+  decode([['package/a/b'], ['package/./a']]);
+  decode([['package/a/', 'package/a/', true], ['package/./a']]);
+});
+
 test('only the maintained reader admits complete historical time fields and safe binary owners', () => {
   const end = Buffer.alloc(1024);
   const archive = change => Buffer.concat([member('a', '0', h => {

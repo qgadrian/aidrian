@@ -1818,6 +1818,10 @@ a strict 130-byte prefix, NUL at offset 475, two octal timestamps and zero paddi
 Neither exception applies to the bootstrap archive. Only the reviewed SHA-512
 and exact destination for `@types/node@26.6.12` and `@types/ws@8.18.2` permit
 the respective `node/` and `ws/` roots. All others require `package/`.
+Only regular files may have one literal interior `.` component, as in `package/./a`.
+Both physical and parser paths must be safe and agree after removing that component,
+except for a verified local PAX path override. Collision and size checks use the
+resulting path, so `package/a` and `package/./a` cannot both appear.
 Links, special files, extensions other than the local path record
 above, path conflicts and malformed records fail the trial.
 There is no fallback to system archive tools. The controller limits the extraction

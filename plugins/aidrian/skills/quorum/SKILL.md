@@ -5,9 +5,8 @@ description: Run a quorum on a plan, options, a claim, or a product decision, wh
 
 # quorum
 
-Experts argue the input with cited evidence, and a judge rules. The output is a ledger, not a consensus.
-This session dispatches, writes the ledger, runs the checks, and asks the Human.
-It never rules, never edits the input, and never commits.
+This session dispatches, writes and checks the ledger, and asks the Human.
+During quorum it never rules, edits the input, or commits.
 
 Before you start, follow the `knowledge` skill. Knowledge tags: `product_sensitive`, `docs`.
 
@@ -17,7 +16,7 @@ Before you start, follow the `knowledge` skill. Knowledge tags: `product_sensiti
 [plan | decide | product] <plan path | question path | question text>
 ```
 
-The mode is a leading keyword, never a flag. The first row that holds picks it:
+Mode: leading keyword, never a flag. First match wins:
 
 | Input | Mode |
 | --- | --- |
@@ -33,11 +32,11 @@ Modes: [modes/plan.md](modes/plan.md), [modes/decide.md](modes/decide.md), [mode
 A calling skill also passes the gate verdicts and the trigger, the plan line or gate that started the run;
 run by the Human, the trigger is `the Human asked`.
 
-In decide mode, the input is a question file, and `<plan>` in every command and brief means it.
-The file is `<state>/quorum/questions/<slug>-<h7>.md`, shaped and named as the decide mode file § Question file says.
+In decide mode, `<plan>` in every command and brief means the input question file:
+`<state>/quorum/questions/<slug>-<h7>.md` (format and name: decide.md § Question file).
 Before round 1, write question text to that path by that section's rule, and show the Human the path.
 Never overwrite a question file. An edited question file is a new question, and inherits no earlier answer.
-When a file's name is not the `<slug>-<h7>.md` its content gives, copy it to that path, and run from the copy.
+If misnamed, copy it to the `<slug>-<h7>.md` its content gives and run from the copy.
 
 ## Roles
 
@@ -127,3 +126,6 @@ Then write `status: complete`, and run `quorum check` once more; it must exit 0.
 4. In plan mode, **Revision-history line**: the objection ids to apply and each Human answer, for the plan change that applies them.
 5. Footnotes: **Opinions**, each id and claim; **Dropped citations**, each citation the judge marked `supports: false`,
    with its reason; and the mode file's.
+
+Standalone, end here. Otherwise return the report to the caller as progress, not approval.
+In the same turn, check remaining scope and take the next authorized step, if any.

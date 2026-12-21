@@ -11,6 +11,7 @@ const explorer = 'aidrian-explorer';
 const frozen = 'localprobe/alternate';
 const scenarios = {
   default: {},
+  deferred: { deferred: true },
   matching: { explicit: frozen },
   mismatch: { explicit: 'localprobe/second', reject: true },
   alternative: { explicit: 'localprobe/second', alternative: true, target: 'second' },
@@ -20,6 +21,10 @@ const scenarios = {
 
 function metadataFor(scenario) {
   const metadata = { coordinatorProfile: 'fixture', aidrianModels: { [explorer]: { model: frozen } } };
+  if (scenario.deferred) {
+    metadata.aidrianFutureModels = metadata.aidrianModels;
+    metadata.aidrianModels = { 'aidrian-code-reviewer': { model: 'localprobe/probe' } };
+  }
   if (scenario.alternative) metadata.modelAlternatives = { [explorer]: scenario.explicit };
   if (scenario.adaptive) {
     metadata.aidrianModels[explorer].effort = 'medium';
@@ -113,9 +118,11 @@ function probe(name) {
       writeFileSync(join(dir, 'server.mjs'), `
         import { appendFileSync } from 'node:fs';
         import { applyChoices } from ${JSON.stringify(source)};
+        import { readCatalog } from ${JSON.stringify(new URL('./agents.mjs', source))};
         const record = row => appendFileSync(${JSON.stringify(join(dir, 'events'))}, JSON.stringify(row) + '\\n');
         export default { id: 'identity-proof', async setup(ctx) {
-          await (${observe})(ctx, ${JSON.stringify(metadataFor(scenario))}, applyChoices, record);
+          const catalog = readCatalog();
+          await (${observe})(ctx, ${JSON.stringify(metadataFor(scenario))}, (context, event) => applyChoices(context, event, catalog), record);
         } };
       `);
     },

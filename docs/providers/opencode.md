@@ -163,6 +163,12 @@ Project roles appear under their own names. Named profiles cannot dispatch them,
 reapplying. With **Native inheritance**, check their availability in OpenCode before product
 quorum: the profile inspection verifies only packaged roles.
 
+`node scripts/opencode-profile-proof.mjs` checks deferred dispatch in an isolated standalone
+session with a loopback provider. The fixture supplies scripted session metadata with the explorer
+only in the future assignments. The explorer is already visible to OpenCode. The hook checks the
+live agent list against the packaged catalog, and the same child uses `localprobe/alternate`
+on its first turn and on resume. This does not test the confirmation UI or installing a role mid-session.
+
 **Apply to this session** appears when an open root session belongs to the terminal's project.
 After a confirmation that lists the assignments, it switches that session to `aidrian-coordinator`
 and the profile's orchestrator model, and replaces the stored specialist choices. The session must be idle.
@@ -253,7 +259,8 @@ counters include usage from before the switch.
 
 Each named coordinator profile lists root outcome counts and individual runs with
 their direct children. `requested` is the root's current session selection or the
-child's profile assignment; neither establishes the original request after a switch.
+child's profile assignment. An installed assignment takes precedence over a future assignment
+for the same role. Neither establishes the original request after a switch.
 `observed` counts supplied assistant messages by provider, model and variant before
 the revert boundary. `unidentified` counts missing model identities. A missing
 message list or revert boundary gives `unidentified: null`; an empty observation

@@ -35,7 +35,7 @@ import { parseArgs } from 'node:util';
 import { HANDOFF_OPTIONS } from './command-args.mjs';
 import { commandConfig } from './config.mjs';
 import { projectStore } from './handoff-continue.mjs';
-import { checkedCandidate, saveCheckedCopy } from './handoff-prepare.mjs';
+import { checkedCandidate, matchesCheckedCopy, saveCheckedCopy } from './handoff-prepare.mjs';
 import { shellQuoted } from './project-decision.mjs';
 import { readFrom, stampChecked, verifyKept } from './handoff-markers.mjs';
 import { resolvePrior, samePath, takeSnapshot, unreadable, writeSnapshot } from './handoff-prior.mjs';
@@ -56,6 +56,10 @@ const MIN_IDENTIFIER_LENGTH = 3;
 // A wrap is not an edit: whitespace runs, newlines included, compare as one space.
 const flat = (text) => text.replace(/\s+/g, ' ');
 
+function verifyCommand({ copy, sha }) {
+  return `aidrian handoff verify ${shellQuoted(copy)} ${sha}`;
+}
+
 export const commands = {
   handoff: {
     usage: '(check | snapshot) BRIEF [--prior BRIEF] | prepare BRIEF | continue BRIEF [--route ROUTE] | route [--route ROUTE] | verify COPY SHA256 | owner ID | end',
@@ -72,12 +76,15 @@ export const commands = {
         try {
           candidate = checkedCandidate(projectStore(project, config), () => brief);
           saveCheckedCopy(candidate);
-        } catch {
+        } catch (error) {
+          if (candidate && error.code === 'EEXIST' && matchesCheckedCopy(candidate, { requirePrivate: true })) {
+            return problem(`handoff prepare: an identical copy already exists. Nothing was replaced. Verify locally and review the brief:\n${verifyCommand(candidate)}`);
+          }
           if (candidate) return problem('handoff prepare: cannot save and verify the copy. Check for an existing or incomplete copy. Nothing was replaced.');
           return problem('handoff prepare: check the trusted project state and run aidrian handoff check on the named brief again.');
         }
         console.log('Verify locally and review the printed brief. Stop on failure or incomplete output.');
-        console.log(`aidrian handoff verify ${shellQuoted(candidate.copy)} ${candidate.sha}`);
+        console.log(verifyCommand(candidate));
         console.log('Only after review, ask in a fresh trusted local session in this checkout:');
         console.log(`Run session-continue --checked ${candidate.sha}`);
         return 0;

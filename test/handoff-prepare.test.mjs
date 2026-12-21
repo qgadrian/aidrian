@@ -30,11 +30,52 @@ test('prepare selects the explicit older checked brief and prints only attended 
     assert.ok(!result.stdout.includes('disposable-delivery'));
     assert.equal(readFileSync(copy, 'utf8'), brief);
     assert.equal(statSync(copy).mode & 0o777, 0o600);
-    for (const text of [brief, 'partial']) {
-      writeFileSync(copy, text);
-      assert.equal(run(file).status, 2);
-      assert.equal(readFileSync(copy, 'utf8'), text);
+    const retry = run(file);
+    assert.equal(retry.status, 2);
+    assert.equal(retry.stdout, '');
+    assert.ok(retry.stderr.includes(`\naidrian handoff verify '${copy.replaceAll("'", "'\\''")}' ${sha}\n`));
+    assert.doesNotMatch(retry.stderr, /session-continue|--checked|disposable-delivery/u);
+    assert.equal(readFileSync(copy, 'utf8'), brief);
+  });
+});
+
+test('prepare refuses recovery for identical bytes accessible to group or others', async () => {
+  await withHome(realpathSync(tmpdir()), dir => {
+    const { file, copy, brief, run } = fixture(dir);
+    writeFileSync(copy, brief);
+    for (const mode of [0o666, 0o640, 0o604]) {
+      chmodSync(copy, mode);
+      const result = run(file);
+      assert.equal(result.status, 2);
+      assert.equal(result.stdout, '');
+      assert.doesNotMatch(result.stderr, /handoff verify|session-continue|--checked|disposable-delivery/u);
+      assert.equal(statSync(copy).mode & 0o777, mode);
+      assert.equal(readFileSync(copy, 'utf8'), brief);
     }
+  });
+});
+
+test('no recovery command for a partial copy, a symlink or a changed source', async () => {
+  await withHome(realpathSync(tmpdir()), dir => {
+    const { file, copy, brief, run } = fixture(dir);
+    function refuses() {
+      const result = run(file);
+      assert.equal(result.status, 2);
+      assert.equal(result.stdout, '');
+      assert.doesNotMatch(result.stderr, /handoff verify|session-continue|--checked|disposable-delivery/u);
+    }
+    writeFileSync(copy, 'partial');
+    refuses();
+    assert.equal(readFileSync(copy, 'utf8'), 'partial');
+    renameSync(copy, `${copy}.partial`);
+    symlinkSync(file, copy);
+    refuses();
+    assert.equal(realpathSync(copy), file);
+    renameSync(copy, `${copy}.link`);
+    writeFileSync(copy, brief);
+    writeFileSync(file, 'changed');
+    refuses();
+    assert.equal(readFileSync(copy, 'utf8'), brief);
   });
 });
 
@@ -107,7 +148,10 @@ test('concurrent preparations have one winner and leave the verified bytes intac
     const { start, copy, brief } = fixture(dir);
     const results = await Promise.allSettled([start(), start()]);
     assert.deepEqual(results.map(result => result.status).sort(), ['fulfilled', 'rejected']);
-    assert.equal(results.find(result => result.status === 'rejected').reason.code, 2);
+    const loser = results.find(result => result.status === 'rejected').reason;
+    assert.equal(loser.code, 2);
+    assert.equal(loser.stdout, '');
+    assert.doesNotMatch(loser.stderr, /session-continue|--checked|disposable-delivery/u);
     assert.equal(readFileSync(copy, 'utf8'), brief);
   });
 });

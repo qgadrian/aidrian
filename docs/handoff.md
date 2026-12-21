@@ -1637,6 +1637,12 @@ preparation. Run `aidrian handoff check BRIEF` again if the check is no longer c
 Preparation saves a private copy (`0600`) at `<state>/continued-<sha256>.md` and
 verifies it without printing the brief. Only one writer can create it. An existing
 copy, even an incomplete one, stops preparation and stays untouched.
+If the original output was lost, repeat preparation with the same checked brief.
+It still exits 2 with empty stdout. The local verification command appears on stderr
+only if the existing copy grants no permissions to group or others, passes verification,
+and matches the brief byte for byte. Preparation never changes permissions or repeats
+the resume prompt on refusal.
+
 Run the printed `aidrian handoff verify` command locally. Stop on failure or incomplete
 output. Review the printed brief before pasting `Run session-continue --checked <sha256>`
 with the printed digest into a fresh trusted local session in the same checkout.

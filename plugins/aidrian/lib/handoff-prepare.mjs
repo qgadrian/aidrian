@@ -24,7 +24,12 @@ export function checkedCandidate(store, select) {
 }
 
 // Separate from the continuation store. Even a partial copy belongs to its creator.
-export function saveCheckedCopy({ copy, bytes, sha }) {
+export function matchesCheckedCopy({ copy, bytes, sha }, options) {
+  return verifyKept(copy, sha, options).bytes?.equals(bytes) === true;
+}
+
+export function saveCheckedCopy(candidate) {
+  const { copy, bytes } = candidate;
   writeFileSync(copy, bytes, { flag: 'wx', mode: 0o600 });
-  if (!verifyKept(copy, sha).bytes?.equals(bytes)) throw new Error();
+  if (!matchesCheckedCopy(candidate)) throw new Error();
 }

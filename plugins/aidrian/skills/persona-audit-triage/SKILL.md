@@ -71,7 +71,7 @@ aidrian audits pending <report> --json
 It prints `issue_creation`, `search_labels`, and `groups`, the untriaged items in the order to ask: each blocker
 alone; the other findings by severity and owner; the earlier report's findings this run did not re-check, with any
 Not reached line that restates them, `proposed: covered`; Not reached lines; doc gaps. Each item has its report,
-`labels`, `source`, `audit_key`, `held`, and `allowed_decisions`. For the question coming next, read its items' sections
+`labels`, `source`, `tracker_key`, `audit_key`, `held`, and `allowed_decisions`. For the next question, read its items' sections
 of the report, and open the screenshots they cite, relative to `<state>/audits/`.
 
 **Done when** the next question's items were read with their evidence.
@@ -110,9 +110,10 @@ items (title and what was seen, one line each), recommends one decision with one
 
 In `confirm`, act on an item only after the Human's yes for it:
 
-- `issue`: run the `agent-issue-writer` skill as [references/issues.md](references/issues.md) says, which also
-  attaches the screenshots; read it before the first issue.
-- `duplicate`: comment on the existing issue with the finding and its evidence, when the Human asks.
+Read [references/issues.md](references/issues.md) before either action, even for duplicates alone:
+
+- `issue`: run `agent-issue-writer` as directed there.
+- `duplicate`: only when the Human asks, comment with the finding and evidence. No uploads.
 - `fix-now`: dispatch the owner with the finding, its evidence, and the project folder.
 
 Then record it: the item's `record` command from `pending --json`, plus the decision. Items with one decision share

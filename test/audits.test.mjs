@@ -1,5 +1,6 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -7,7 +8,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { parseReport } from '../plugins/aidrian/lib/audit-import.mjs';
-import { auditNudge, evidenceProblem, issueLabels, listAudits, OWNER_WORDS, pendingGroups, proseProblems, proseShorthand, readTriage, searchLabels, sidecarProblems, TRIAGE_FILE, TRIAGE_UNREADABLE } from '../plugins/aidrian/lib/audits.mjs';
+import { auditNudge, evidenceProblem, issueLabels, listAudits, OWNER_WORDS, pendingGroups, proseProblems, proseShorthand, readTriage, searchLabels, sidecarProblems, trackerReportTitle, TRIAGE_FILE, TRIAGE_UNREADABLE } from '../plugins/aidrian/lib/audits.mjs';
 import { cliCall } from './cli-call.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -478,7 +479,8 @@ test('aidrian audits: list, import after review, pending, and record every decis
   noIds(result.stderr);
   const pendingJson = JSON.parse((await run('pending', NEW, '--json')).stdout);
   const [blocker] = pendingJson.groups[0].items;
-  assert.equal(blocker.source, `Source: the front-desk walk on 2026-05-02, finding "a drop-in is not shown as a drop-in" (${path.join(audits, NEW)})`);
+  assert.equal(blocker.source, 'Source: persona audit on 2026-05-02, finding 1');
+  assert.equal(path.join(audits, blocker.report), path.join(audits, NEW), 'the report remains locatable outside the issue citation');
   assert.equal(blocker.audit_key, `${NEW}#F1`);
   assert.match((await run('record', NEW, 'F1', 'maybe')).stderr, /decision must be issue, fix-now, duplicate, drop, defer/);
   // As a process, so the audits record command stays tested through bin/aidrian's own entry, the exit code it sets, and what it writes.
@@ -543,8 +545,48 @@ test('each issue gets the configured labels: plain ones as they are, one persona
   assert.deepEqual(issueLabels(labels, { personas: ['front-desk', 'owner'], severity: 'friction' }), [
     'persona-audit', 'persona:front-desk', 'persona:owner', 'severity:friction', 'front-desk-friction', 'owner-friction',
   ]);
-  assert.deepEqual(issueLabels(labels, { id: 'N1', text: 'Tablet width' }, ['front-desk']), ['persona-audit', 'persona:front-desk'], 'a Not reached line takes the report\'s personas and no severity');
+  assert.deepEqual(issueLabels(labels, { id: 'N1', text: 'Tablet width' }), ['persona-audit']);
+  assert.deepEqual(issueLabels(labels, { personas: [], severity: 'friction' }), ['persona-audit', 'severity:friction']);
   assert.deepEqual(searchLabels(labels), ['persona-audit']);
+});
+
+test('pending skips malformed optional personas without inheriting report labels', () => {
+  const labels = ['persona-audit', 'persona:{persona}'];
+  for (const kind of ['not_reached', 'doc_gap']) {
+    for (const [personas, expected] of [['', []], [{}, []], [['owner', null], []], [['owner', ''], []], [['owner'], ['persona:owner']]]) {
+      const items = [{ kind, id: kind === 'not_reached' ? 'N1' : 'D1', text: 'Tablet width', personas }];
+      const [group] = pendingGroups({ personas: ['private-report'], items }, { labels });
+      assert.deepEqual(group.items[0].labels, ['persona-audit', ...expected], `${kind}: ${JSON.stringify(personas)}`);
+    }
+  }
+});
+
+test('tracker citations fall back to a generic audit for missing or invalid dates', () => {
+  assert.equal(trackerReportTitle('private.md'), 'persona audit');
+  assert.equal(trackerReportTitle('private-2026-02-30.md'), 'persona audit');
+});
+
+test('tracker citations omit private finding titles and both kinds of free text without changing local items', async (t) => {
+  const { audits, run } = project(t);
+  const data = sidecar();
+  const privateText = 'See /private/audit/patient.png and private-note.jpg';
+  data.findings[0].id = 'F3';
+  data.findings[1].id = 'F8';
+  data.not_reached[0].id = 'N5';
+  data.doc_gaps[0].id = 'D7';
+  data.findings[0].title = data.not_reached[0].text = data.doc_gaps[0].text = privateText;
+  writeFileSync(path.join(audits, data.report), '');
+  writeFileSync(path.join(audits, data.report.replace(/\.md$/, '.json')), JSON.stringify(data));
+  const result = await run('pending', data.report, '--json');
+  assert.equal(result.status, 0, result.stderr);
+  const items = JSON.parse(result.stdout).groups.flatMap((group) => group.items);
+  assert.equal(items.find((item) => item.id === 'F8').source, 'Source: persona audit on 2026-06-01, finding 2');
+  for (const [id, label] of [['F3', 'finding'], ['N5', 'unreached item'], ['D7', 'persona doc gap']]) {
+    const item = items.find((entry) => entry.id === id);
+    assert.equal(item.source, `Source: persona audit on 2026-06-01, ${label} 1`);
+    assert.equal(item.title ?? item.text, privateText);
+    assert.equal(item.audit_key, `${data.report}#${id}`);
+  }
 });
 
 test('pending --json carries the issue creation mode, the duplicate search label, and each item\'s labels from config.json', async (t) => {
@@ -553,8 +595,8 @@ test('pending --json carries the issue creation mode, the duplicate search label
   let out = JSON.parse((await run('pending', NEW, '--json')).stdout);
   assert.deepEqual([out.issue_creation, out.search_labels], ['confirm', ['persona-audit']]);
   assert.deepEqual(out.groups[0].items[0].labels, ['persona-audit', 'persona:front-desk', 'severity:blocker']);
-  assert.deepEqual(out.groups.find((g) => g.kind === 'not_reached').items[0].labels, ['persona-audit', 'persona:front-desk']);
-  assert.match((await run('pending', NEW)).stdout, /^Issues: each draft is shown to the Human before it is created\.\nDuplicates: open issues labelled persona-audit are searched first\.\n/u);
+  assert.deepEqual(out.groups.find((g) => g.kind === 'not_reached').items[0].labels, ['persona-audit']);
+  assert.match((await run('pending', NEW)).stdout, /^Issues: each draft is shown to the Human before it is created\.\nDuplicates: search open issues by content first\. Also check for persona-audit if labels are available\.\n/u);
 
   const configFile = path.join(root, '.aidrian/config.json');
   const config = JSON.parse(readFileSync(configFile, 'utf8'));
@@ -749,8 +791,15 @@ test('the import and record commands audits prints keep a report name with a spa
   assert.ok((await run('import', odd)).stderr.includes(`  aidrian audits import ${quoted(odd)} --write`), 'the draft\'s next step');
   const imported = await run('import', odd, '--write');
   assert.equal(imported.status, 0, imported.stderr + imported.stdout);
-  const [item] = JSON.parse((await run('pending', odd, '--json')).stdout).groups.flatMap((g) => g.items);
+  const items = JSON.parse((await run('pending', odd, '--json')).stdout).groups.flatMap((g) => g.items);
+  const [item] = items;
+  assert.deepEqual(item.personas, ['front-desk']);
+  assert.deepEqual(item.labels, ['persona-audit', 'persona:front-desk', `severity:${item.severity}`]);
+  assert.deepEqual(items.find((entry) => entry.kind === 'not_reached').labels, ['persona-audit'],
+    'an item without personas never sends the imported report filename prefix to the tracker');
   assert.equal(item.audit_key, `${odd}#${item.id}`);
+  assert.match(item.source, /^Source: persona audit on 2026-05-02, finding \d+$/u);
+  assert.equal(item.tracker_key, createHash('sha256').update(item.audit_key).digest('hex'));
   assert.equal(item.record, `aidrian audits record ${quoted(odd)} ${quoted(item.audit_key)}`);
 });
 

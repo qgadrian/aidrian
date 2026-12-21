@@ -296,13 +296,22 @@ words, from each finding's `owner_description`.
 default: each draft is shown, and no issue, route, or label is created until the Human says yes. `auto`
 creates issues without asking, for unsupervised runs: it files what it would recommend as an issue or a duplicate,
 defers everything else, including a finding `product-manager` does not settle, records every decision, and ends with
-the issues it created. `audits.triage.labels` gives every issue the `persona-audit` label, one per persona, and one
-for its severity by default; the duplicate search queries the plain label as well as the finding's words. Each issue
-body names its source in words, such as `Source: the front-desk walk on 2026-05-02, finding "a drop-in is not shown as
-a drop-in" (<path>)`, and keeps the item's machine key, `<report file>#<id>`, out of sight in a footer.
+the issues it created. By default `audits.triage.labels` gives every issue the `persona-audit` label and adds labels
+for the item's severity and each persona it explicitly names. Items without personas no longer inherit the report's
+personas: imports can take those from a private file name. For Not reached items and doc gaps, a malformed optional
+persona list produces no persona labels. Each issue
+body cites the audit date and original sidecar section position, such as `Source: persona audit on 2026-05-02,
+finding 1`, never the report name, title or free text. Without a recognized date suffix the citation says `persona audit`.
+Use only `tracker_key` (SHA-256 of the UTF-8 `audit_key`, in hex) for the footer and exact duplicate search.
+Never send the local key or file names, even in searches. Older issues are not rewritten and cannot match the new
+key by their old footer. Search by content first; the key and any available plain labels are additional signals.
+Use `report` and screenshot paths under `<state>/audits/` for private lookup. Drafts, issues and duplicate
+comments omit local paths and screenshot file names, including in evidence. A duplicate comment grants no upload
+permission. For authorized issue uploads, use a neutral upload name, caption and alt text and only a safe remote
+URL, not returned Markdown. If unavailable, unsafe or unsuccessful, say “Screenshot evidence remains local.”
 
 Keys are for machines only: the sidecar, `triage.json`, and the arguments of `aidrian audits record` hold them. What a
-person reads, a report, a question, a summary, an issue, or the commands' text output, names a finding by its title and
+person reads locally, such as a report, question, summary or command output, names a finding by its title and
 a report by its personas, kind, and date, such as "the front-desk read-only run on 2026-05-02", with a path only as a
 location. A second report with the same words gets an ordinal: "the second front-desk walk on 2026-05-02".
 
@@ -343,7 +352,7 @@ file names the other commands take.
   findings not re-checked with any `Not reached` line that restates them, proposed as `covered`, the other `Not
   reached` lines, then doc gaps.
   With `--json`, it also gives `issue_creation`, the mode, `search_labels`, the plain labels, and for each item its
-  `labels`, its `source` line for an issue body, its `audit_key`, its `verdict`, `held`, and its `allowed_decisions`. An older report's line that names a task by its
+  `labels`, its `source` line and `tracker_key` for the tracker, its local `audit_key`, its `verdict`, `held`, and its `allowed_decisions`. An older report's line that names a task by its
   number is shown as stored, marked `numbered_task` and with a note, so the session says which task in words.
 - `record <report> <keys> <decision> [--issue KEY] [--url URL] [--reason TEXT] [--doc PATH#SECTION] [--by WHO]`:
   records one decision for each key, and keeps each item's priority. A key is the item's `audit_key`,

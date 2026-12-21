@@ -1383,6 +1383,29 @@ test('the automatic product quorum eval cases are whole, and each scaffold seeds
   }
 });
 
+test('audit issue drafts keep screenshot locations private even without an upload', () => {
+  const text = readFileSync(path.join(PLUGIN, 'skills/persona-audit-triage/references/issues.md'), 'utf8').replace(/\s+/g, ' ');
+  assert.match(text, /remove local paths and screenshot file names from all draft text, including evidence/);
+  const skill = readFileSync(path.join(PLUGIN, 'skills/persona-audit-triage/SKILL.md'), 'utf8');
+  assert.match(skill, /references\/issues\.md.*even for duplicates alone/);
+  assert.match(skill, /`duplicate`: only when the Human asks, comment.*No uploads/);
+  assert.match(text, /both issue drafts and duplicate comments, remove local paths/);
+  assert.match(text, /Pass only `tracker_key` for the deduplication footer/);
+  const deciding = readFileSync(path.join(PLUGIN, 'skills/persona-audit-triage/references/deciding.md'), 'utf8');
+  assert.match(deciding, /Never send .*`audit_key` to the tracker, even in searches/);
+  assert.match(deciding, /`tracker_key` only as extra signals. Keep searching by content/);
+  for (const name of ['issue-body', 'linear']) {
+    const writer = readFileSync(path.join(PLUGIN, `skills/agent-issue-writer/references/${name}.md`), 'utf8');
+    assert.match(writer, /For audits use only `tracker_key`,\s+never `audit_key`/);
+  }
+  assert.match(text, /already authorized upload, use a neutral upload name.*GitHub.*Linear file upload/);
+  assert.match(text, /only a safe remote URL free of local paths and original file names, with a neutral caption and alt text/);
+  assert.match(text, /Never paste returned Markdown.*cannot be verified safe, omit the attachment/);
+  assert.match(text, /from `<state>\/audits\/<evidence path>`/);
+  assert.match(text, /If upload is unavailable or fails, say only “Screenshot evidence remains local.”/);
+  assert.doesNotMatch(text, /list the screenshots' full paths|with the report's path as its location/);
+});
+
 test('persona audit triage resolves a held item and reports it, and still asks the Human under decide', () => {
   const text = readFileSync(path.join(PLUGIN, 'skills/persona-audit-triage/references/deciding.md'), 'utf8').replace(/\s+/g, ' ');
   const section = text.slice(text.indexOf("## A held item's authority"), text.indexOf('## Search for an existing issue first'));

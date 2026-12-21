@@ -98,9 +98,8 @@ Do not add `priority:*` or `effort:*` labels — Linear's native fields are alre
 
 ## A caller's source line and machine key
 
-A calling skill, such as `persona-audit-triage`, may pass a `Source:` line, which names what the issue came from in
-words with its path as a location: keep it in the description as given. A machine key it passes for dedupe, such as an
-`audit_key`, never goes in the title or the first lines: put it on its own line inside the closing Agent notes section
+Keep a caller's `Source:` line as given. Never add a local report name or path. For audits use only `tracker_key`,
+never `audit_key`. A deduplication key never goes in the title or first lines: put it in the closing Agent notes section
 (`+++ Agent notes` ... `+++`), the one place in a Linear description a person reads last.
 - Pass label **names** (not ids) to `save_issue(labels: [...])`.
 - `save_issue`'s `labels` parameter **replaces the full label set** — it is not additive. When updating an existing issue, always pass the complete desired label list (existing labels to keep plus any new ones); omitting an existing label removes it.

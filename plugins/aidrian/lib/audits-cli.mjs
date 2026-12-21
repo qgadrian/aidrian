@@ -6,12 +6,14 @@
 // What a person reads, the text output and every warning and problem, names a report by its personas, kind, and date
 // and an item by its title, never by its id or file name; `--json` carries the ids and file names the commands take.
 
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
 import { parseReport } from './audit-import.mjs';
 import {
+  trackerReportTitle,
   allowedDecisions, liveReport, TRIAGE_UNREADABLE, decisionProblem, DECISIONS, DOC_FORMS, held, verdictCitation, verdictProblem, VERDICTS, itemWords, slugOf, PRIORITIES, priorityProblem, untriaged, taskNumbers, listAudits, OWNER_WORDS, pendingGroups, proseProblems, readTriage, recordDecision, reportName, reportTitle, searchLabels, sidecarName, sidecarProblems, today,
 } from './audits.mjs';
 import { commandConfig } from './config.mjs';
@@ -206,19 +208,28 @@ function nextStep(report, replaced) {
 }
 
 // With --json: { issue_creation, search_labels, groups }, so the skill reads the mode and every issue's labels from
-// config.json in one call. Each item also carries `source`, the line its issue body cites it by, in words and the
-// report's path, and `audit_key`, the machine key a body keeps out of sight, for the duplicate search.
+// config.json in one call. `source` cites the item in words without exposing the local report path.
+// Only `tracker_key` goes to the tracker for duplicate search. `audit_key` names a local file.
 function pending({ values, rest: [name], dir, triage }) {
   const { report, problem } = locate(dir, name);
   if (problem) return fail(problem);
-  const entry = listAudits(dir).find((each) => each.report === report);
+  const reports = listAudits(dir);
+  const entry = reports.find((each) => each.report === report);
   if (entry.status === 'no-sidecar' || entry.status === 'invalid') return fail(`${capital(entry.title)}: ${statusText(entry)}`);
-  if (entry.status === 'replaced') return fail(`${capital(entry.title)} is replaced by ${listAudits(dir).find((each) => each.report === entry.replaced_by)?.title}: triage that report`);
+  if (entry.status === 'replaced') return fail(`${capital(entry.title)} is replaced by ${reports.find((each) => each.report === entry.replaced_by)?.title}: triage that report`);
+  // Explicit IDs can skip numbers. Cite the original section order, even for findings from older runs.
+  const positions = new Map();
+  for (const run of reports) {
+    for (const section of [run.findings, run.not_reached, run.doc_gaps]) {
+      section.forEach((item, index) => positions.set(`${run.report}#${item.id}`, index + 1));
+    }
+  }
   const groups = pendingGroups(entry, { labels: triage.labels });
   for (const item of groups.flatMap((group) => group.items)) {
-    const what = item.kind === 'not_reached' ? 'not reached' : item.kind === 'doc_gap' ? 'persona doc gap' : 'finding';
-    item.source = `Source: ${item.report_title ?? reportTitle(item.report)}, ${what} ${itemWords(item)} (${path.join(dir, item.report)})`;
+    const what = item.kind === 'not_reached' ? 'unreached item' : item.kind === 'doc_gap' ? 'persona doc gap' : 'finding';
     item.audit_key = `${item.report}#${item.id}`;
+    item.tracker_key = createHash('sha256').update(item.audit_key).digest('hex');
+    item.source = `Source: ${trackerReportTitle(item.report)}, ${what} ${positions.get(item.audit_key)}`;
     // The exact command that records this item, through the report under triage, with the decision still to add;
     // each value is one shell argument, whatever its file name holds.
     item.record = `aidrian audits record ${shellQuote(report)} ${shellQuote(item.audit_key)}`;
@@ -236,7 +247,7 @@ function pending({ values, rest: [name], dir, triage }) {
   }
   const labelled = searchLabels(triage.labels).join(' or ');
   console.log(triage.issueCreation === 'auto' ? 'Issues: created without asking, and listed at the end.' : 'Issues: each draft is shown to the Human before it is created.');
-  console.log(`Duplicates: open issues labelled ${labelled} are searched first.`);
+  console.log(`Duplicates: search open issues by content first.${labelled ? ` Also check for ${labelled} if labels are available.` : ''}`);
   for (const group of groups) {
     console.log(`## ${group.title}`);
     for (const item of group.items) console.log(`- ${item.title ?? item.text}${notes(item)}`);

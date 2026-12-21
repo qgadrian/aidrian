@@ -2430,7 +2430,7 @@ stops on an invalid config.json as every `aidrian` command does.
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `audits.triage.issueCreation` | `"confirm"` | `"confirm"` shows each drafted issue, or each batch the Human approved, and creates nothing until the Human says yes. `"auto"` creates issues without asking, for runs no one supervises. |
-| `audits.triage.labels` | `["persona-audit", "persona:{persona}", "severity:{severity}"]` | The labels of every issue from the triage. `{persona}` gives one label per persona of the finding, and `{severity}` its severity; a Not reached line or a doc gap takes the report's personas and no severity label. At least one label is plain. |
+| `audits.triage.labels` | `["persona-audit", "persona:{persona}", "severity:{severity}"]` | `{persona}` gives one label per persona explicitly named on the item, and `{severity}` its severity. A missing field skips templates that use it. Report personas never fill in for missing item personas because imports derive them from file names. At least one label is plain. |
 
 - In both modes, a finding about a product rule, or an open question in a product doc, goes to `product-manager`
   first. In `"auto"`, a finding it does not settle is deferred, never filed, and every decision is still recorded in

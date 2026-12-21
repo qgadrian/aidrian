@@ -1581,6 +1581,16 @@ session and receives the summary marker. The reader sees one completed boundary 
 18 cache read and 8 output tokens. The summary request (91 input, 11 output) contributes a boundary only. This short live
 history fits on one data page. The terminal proof below splits the same usage across pages.
 
+`node scripts/opencode-compaction-proof.mjs --steps` stops after those two turns and prints only the version
+and pair counts. Run `--steps` alone: the proof rejects other arguments and automatic compaction before setup.
+Run `--routed` separately to check PreCompact delivery. On OpenCode 2.6.6
+the disposable server plugin received exactly one `session.step.started` and one `session.step.ended`
+per primary through `ctx.event.subscribe()`, and neither for the summary request. Both events matched
+the idle and history records by `sessionID` and `assistantMessageID`. Each start named `localprobe/probe`.
+The ends reported 30 input, 12 cache read and 3 output before compaction, then 11 input, 6 cache read
+and 5 output after it. Reasoning, cache write and reported cost were zero on both. The unpriced loopback
+model cannot establish paid cost accuracy. This checks live delivery, not replay or multi-step turns.
+
 At `experimental.idle`, the last `session.context` message on each completed primary turn matched the
 history reader's assistant ID and context size (30 + 12 cached, then 11 + 6 cached). The intervening idle
 ended with a completed compaction and supplied no primary sample. The probe checks only the size used by

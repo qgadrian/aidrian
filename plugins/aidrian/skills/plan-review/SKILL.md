@@ -5,11 +5,9 @@ description: Review a local plan before anyone implements it. Use when asked to 
 
 # plan-review
 
-One critique-and-refine pass before implementation. This session runs the gates and has `planning-agent`
-critique the plan, propose a diff, and apply it on the Human's approval. It never commits the plan.
+Run the gates. Have `planning-agent` critique the plan, propose a diff, and apply it on Human approval. Never commit the plan.
 
-Before you start, follow the `knowledge` skill. Load your `product_sensitive` docs for the critical flows
-and `security` docs for the surfaces that need a security pass.
+First follow `knowledge`. Load `product_sensitive` for critical flows and `security` for sensitive surfaces.
 
 ## Inputs
 
@@ -36,16 +34,19 @@ Skip backups, editor and temporary files, and `.json` files. Without a path, tak
 2. A plan whose `workspace_decision.branch_name` is the current branch.
 3. The newest plan whose `status` is not `complete`.
 
-Several candidates: list up to five, newest first, and ask. None: stop, and point to the `planning-agent` skill,
-or `issue-plan` for an issue. Never build a plan from the conversation.
+Several: list up to five newest first and ask. None: stop. Never build a plan from the conversation.
+Point to `planning-agent` only for non-issue plans.
+
+For missing or stale issue plans, only the Human starts `issue-plan` in a dedicated session where installed.
+If absent, explain that a supporting session is needed. Never substitute `planning-agent` for issue revision.
 
 ## 2. Preflight
 
 - Read the plan. With YAML frontmatter it is a schema plan of its `plan_kind`; without `plan_kind`, review it as `implementation`
   and add a finding. Without frontmatter it is a free-form plan, with the generic lens and no penalty for the missing schema.
 - `status: complete`: ask whether to review it again.
-- An issue-anchored plan whose `ticket_updated_at` is older than the issue's `updatedAt` is stale. Ask: the Human revises it
-  with the `issue-plan` skill's `--mode revise`, which only the Human starts; review it as it is; or stop.
+- Stale (`ticket_updated_at` predates the issue's `updatedAt`): ask whether to revise (`issue-plan --mode revise`),
+  review as is, or stop.
   On a critical flow, offer only revise or stop.
 - Record the plan's hash, `git hash-object <plan>`, for step 5.
 

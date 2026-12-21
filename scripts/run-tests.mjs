@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Runs the test suite, `node --test --import ./scripts/test-state.mjs` with this script's arguments after it, and then
+// Runs `node --test --import ./scripts/test-state.mjs` with a local concurrency default and this script's arguments, then
 // prints on stderr the ten test files that took the most time, each with its git calls and other child processes, and a
 // line of totals summed over every file, so a change to the suite's time is measured the same way every run.
 //
@@ -20,7 +20,7 @@
 
 import { spawn } from 'node:child_process';
 import { closeSync, fstatSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { availableParallelism, tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -139,7 +139,12 @@ const log = path.join(dir, 'files.jsonl');
 // Created and held open before the runner starts: readLog reads the starts through it once the log's path is gone.
 writeFileSync(log, '');
 const held = openSync(log, 'r');
-const runner = spawn(process.execPath, ['--test', '--import', SETUP, ...process.argv.slice(2)], {
+const args = process.argv.slice(2);
+// Limit contention per local invocation without raising Node's default or masking an invalid override.
+if (!process.env.CI && availableParallelism() > 3 && !args.some((arg) => arg === '--test-concurrency' || arg.startsWith('--test-concurrency='))) {
+  args.unshift('--test-concurrency=2');
+}
+const runner = spawn(process.execPath, ['--test', '--import', SETUP, ...args], {
   stdio: 'inherit',
   env: { ...process.env, AIDRIAN_TEST_LOG: log },
 });

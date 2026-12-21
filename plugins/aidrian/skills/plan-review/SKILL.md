@@ -5,11 +5,10 @@ description: Review a local plan before anyone implements it. Use when asked to 
 
 # plan-review
 
-One critique-and-refine pass before implementation. This session runs the gates and has `planning-agent`
-critique the plan, propose a diff, and apply it on the Human's approval. It never commits the plan.
+Run the gates. Have `planning-agent` critique the plan, propose a diff, and apply it on Human approval. Never commit the plan.
 
-Before you start, follow the `knowledge` skill. Load your `product_sensitive` docs for the critical flows
-and `security` docs for the surfaces that need a security pass.
+Before you start, follow the `knowledge` skill.
+Load `product_sensitive` for critical flows and `security` for sensitive surfaces.
 
 ## Inputs
 
@@ -27,25 +26,31 @@ and `security` docs for the surfaces that need a security pass.
 
 ## 1. Find the plan
 
-Plans live in `<state>/plans/`, where `<state>` is the folder `aidrian state` prints.
-A design import keeps its plan at `docs/design-imports/<slug>/plan.md` in its worktree, on branch `feat/design-<slug>`.
-Skip backups, editor and temporary files, and `.json` files. Without a path, take the first of these that finds a plan:
+Plans: `<state>/plans/` (`aidrian state` prints `<state>`).
+Design imports: `docs/design-imports/<slug>/plan.md` in the `feat/design-<slug>` worktree.
+Skip backups, editor files, temporary files and `.json`. Without a path, use the first matching step:
 
-1. The issue: the argument, else the key in the current branch name, as the project's `issue_tracker` knowledge writes it.
-   Look for `<state>/plans/<key>-*.md`, with the key in lowercase, and for a plan whose `issue_id` is the key.
+1. Use the issue key or URL supplied, else infer the key from the current branch per `issue_tracker`.
+   Match `<state>/plans/<key>-*.md` (lowercase key) or `issue_id` equal to the key.
+   No match for an explicit issue key or URL: stop and report the missing issue plan.
+   No branch key or no match for it: continue.
 2. A plan whose `workspace_decision.branch_name` is the current branch.
 3. The newest plan whose `status` is not `complete`.
 
-Several candidates: list up to five, newest first, and ask. None: stop, and point to the `planning-agent` skill,
-or `issue-plan` for an issue. Never build a plan from the conversation.
+Several: list up to five newest first and ask. None: stop. Never build a plan from the conversation.
+Point to `planning-agent` only for non-issue plans.
+
+For missing or stale issue plans, only the Human starts `issue-plan` where installed.
+If absent, explain that the Human needs a session where `issue-plan` is available.
+Never substitute `planning-agent` for issue revision.
 
 ## 2. Preflight
 
 - Read the plan. With YAML frontmatter it is a schema plan of its `plan_kind`; without `plan_kind`, review it as `implementation`
   and add a finding. Without frontmatter it is a free-form plan, with the generic lens and no penalty for the missing schema.
 - `status: complete`: ask whether to review it again.
-- An issue-anchored plan whose `ticket_updated_at` is older than the issue's `updatedAt` is stale. Ask: the Human revises it
-  with the `issue-plan` skill's `--mode revise`, which only the Human starts; review it as it is; or stop.
+- Stale (`ticket_updated_at` predates the issue's `updatedAt`): ask whether to revise (`issue-plan --mode revise`),
+  review as is, or stop.
   On a critical flow, offer only revise or stop.
 - Record the plan's hash, `git hash-object <plan>`, for step 5.
 

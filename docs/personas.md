@@ -299,7 +299,10 @@ defers everything else, including a finding `product-manager` does not settle, r
 the issues it created. `audits.triage.labels` gives every issue the `persona-audit` label, one per persona, and one
 for its severity by default; the duplicate search queries the plain label as well as the finding's words. Each issue
 body names its source in words, such as `Source: the front-desk walk on 2026-05-02, finding "a drop-in is not shown as
-a drop-in" (<path>)`, and keeps the item's machine key, `<report file>#<id>`, out of sight in a footer.
+a drop-in"`, and keeps the item's machine key, `<report file>#<id>`, out of sight in a footer.
+Use `report` and screenshot paths under `<state>/audits/` for private lookup. Drafts and issues omit local
+paths and screenshot file names, including in evidence. If upload fails or is unavailable, the issue says
+“Screenshot evidence remains local.”
 
 Keys are for machines only: the sidecar, `triage.json`, and the arguments of `aidrian audits record` hold them. What a
 person reads, a report, a question, a summary, an issue, or the commands' text output, names a finding by its title and

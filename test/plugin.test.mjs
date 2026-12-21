@@ -1381,6 +1381,14 @@ test('the automatic product quorum eval cases are whole, and each scaffold seeds
   }
 });
 
+test('audit issue drafts keep screenshot locations private even without an upload', () => {
+  const text = readFileSync(path.join(PLUGIN, 'skills/persona-audit-triage/references/issues.md'), 'utf8').replace(/\s+/g, ' ');
+  assert.match(text, /remove local paths and screenshot file names from all draft text, including evidence/);
+  assert.match(text, /from `<state>\/audits\/<evidence path>`/);
+  assert.match(text, /If upload is unavailable or fails, say only “Screenshot evidence remains local.”/);
+  assert.doesNotMatch(text, /list the screenshots' full paths|with the report's path as its location/);
+});
+
 test('persona audit triage resolves a held item and reports it, and still asks the Human under decide', () => {
   const text = readFileSync(path.join(PLUGIN, 'skills/persona-audit-triage/references/deciding.md'), 'utf8').replace(/\s+/g, ' ');
   const section = text.slice(text.indexOf("## A held item's authority"), text.indexOf('## Search for an existing issue first'));

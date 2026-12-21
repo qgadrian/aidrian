@@ -478,7 +478,8 @@ test('aidrian audits: list, import after review, pending, and record every decis
   noIds(result.stderr);
   const pendingJson = JSON.parse((await run('pending', NEW, '--json')).stdout);
   const [blocker] = pendingJson.groups[0].items;
-  assert.equal(blocker.source, `Source: the front-desk walk on 2026-05-02, finding "a drop-in is not shown as a drop-in" (${path.join(audits, NEW)})`);
+  assert.equal(blocker.source, 'Source: the front-desk walk on 2026-05-02, finding "a drop-in is not shown as a drop-in"');
+  assert.equal(path.join(audits, blocker.report), path.join(audits, NEW), 'the report remains locatable outside the issue citation');
   assert.equal(blocker.audit_key, `${NEW}#F1`);
   assert.match((await run('record', NEW, 'F1', 'maybe')).stderr, /decision must be issue, fix-now, duplicate, drop, defer/);
   // As a process, so the audits record command stays tested through bin/aidrian's own entry, the exit code it sets, and what it writes.

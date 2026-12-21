@@ -206,8 +206,8 @@ function nextStep(report, replaced) {
 }
 
 // With --json: { issue_creation, search_labels, groups }, so the skill reads the mode and every issue's labels from
-// config.json in one call. Each item also carries `source`, the line its issue body cites it by, in words and the
-// report's path, and `audit_key`, the machine key a body keeps out of sight, for the duplicate search.
+// config.json in one call. `source` cites the item in words without exposing the local report path.
+// `audit_key` stays out of sight in the body for the duplicate search.
 function pending({ values, rest: [name], dir, triage }) {
   const { report, problem } = locate(dir, name);
   if (problem) return fail(problem);
@@ -217,7 +217,7 @@ function pending({ values, rest: [name], dir, triage }) {
   const groups = pendingGroups(entry, { labels: triage.labels });
   for (const item of groups.flatMap((group) => group.items)) {
     const what = item.kind === 'not_reached' ? 'not reached' : item.kind === 'doc_gap' ? 'persona doc gap' : 'finding';
-    item.source = `Source: ${item.report_title ?? reportTitle(item.report)}, ${what} ${itemWords(item)} (${path.join(dir, item.report)})`;
+    item.source = `Source: ${item.report_title ?? reportTitle(item.report)}, ${what} ${itemWords(item)}`;
     item.audit_key = `${item.report}#${item.id}`;
     // The exact command that records this item, through the report under triage, with the decision still to add;
     // each value is one shell argument, whatever its file name holds.

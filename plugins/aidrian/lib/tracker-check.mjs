@@ -1,6 +1,6 @@
 // What `aidrian check` says of a tracker write guard that is on and still cannot hold (docs/hooks.md#where-the-tracker-guard-is-verified):
 // a route a tracker's adapter, or the adapter of a host set up here, says no hook reaches, a host whose hooks wait on a
-// person, a host set up here whose guard nobody has verified, and a known connection the lists leave out on a host set up
+// person, a host set up here with unverified coverage, and a known connection the lists leave out on a host set up
 // here. Each one is silent at run time, since a
 // write that no hook judges passes. These are warnings: the guard is right to stay on for the hosts where it holds.
 // Only `aidrian check` loads this for all hosts; the start hook asks for one host, so no other hook pays to read a host's files.
@@ -89,7 +89,7 @@ export function trackerWarnings(tracker, { env = process.env, hosts = HOSTS, tra
       warnings.push(`tracker.enabled: ${host.name} has no trust on record for this plugin's hooks, so each of its tracker writes passes unchecked until a person gives it: ${trustStep}`);
     }
     if (here.has(host.id) && verified === 'none') {
-      warnings.push(`tracker.enabled: nobody has verified the guard on ${host.name}, so a write there may pass unchecked: ${evidence}`);
+      warnings.push(`tracker.enabled: coverage of all tracker writes on ${host.name} is unverified, so writes may pass unchecked: ${evidence}`);
     }
   }
   const adapter = adapterOf(tracker, trackers);

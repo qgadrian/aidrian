@@ -773,7 +773,7 @@ test('a host that declares a route it cannot guard makes it visible, and so does
   assert.equal(warnings.length, 3);
   assert.match(warnings[0], /on Fake Host, a write through its hosted connectors passes unchecked: they run on its servers/u);
   assert.match(warnings[1], /Fake Host has no trust on record .* run fakehost trust/u);
-  assert.match(warnings[2], /nobody has verified the guard on Fake Host/u, 'set up here, and verified none');
+  assert.match(warnings[2], /coverage of all tracker writes on Fake Host is unverified, so writes may pass unchecked: .+/u, 'set up here, and verified none');
   assert.deepEqual(trackerWarnings({ ...tracker, enabled: false }, { env: {}, hosts: [fakeHost] }), [], 'silent while the guard is off');
 });
 
@@ -790,7 +790,7 @@ test('a host\'s unguarded routes are told only where that host is set up, so ano
   const told = (env, ask = {}) => trackerWarnings(tracker, { env: { OPENCODE_CONFIG_DIR: config, ...env }, hosts: [opencode], root: project, ...ask });
   const there = told({ OPENCODE: '1', OPENCODE_SESSION_ID: 'ses_x' });
   assert.ok(there.some((line) => route.test(line)), 'the check runs under OpenCode');
-  assert.ok(there.some((line) => /nobody has verified the guard on OpenCode/u.test(line)));
+  assert.ok(there.some((line) => /coverage of all tracker writes on OpenCode is unverified, so writes may pass unchecked: .*sessionGuards: true and successful guard setup/u.test(line)));
   assert.deepEqual(told({ CLAUDECODE: '1' }), [], 'it runs elsewhere, and no OpenCode config names this plugin');
   writeFileSync(path.join(config, 'opencode.json'), JSON.stringify({ plugins: ['oh-my-opencode@latest'] }));
   assert.deepEqual(told({ CLAUDECODE: '1' }), [], 'a config that names another plugin');

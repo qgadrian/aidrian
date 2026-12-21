@@ -86,6 +86,29 @@ function fakeObserver(ready, outcome, code = 0) {
   };
 }
 
+test('deadline-forced EOF rejects valid receipts after client exit and removes the container', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { calls, docker } = fixture();
+  const child = new EventEmitter();
+  child.stdout = new PassThrough();
+  child.stdout.once('close', () => child.emit('close', 0));
+  const monitor = (id, rows, stop) => observeColima(id, rows, () => {
+    stop();
+    child.stdout.write(`terminated ${id} 20 22 zero\n`);
+    child.exitCode = 0;
+    child.emit('exit', 0);
+    // Let readline consume both receipts. An SSH helper still holds the pipe.
+    setImmediate(() => t.mock.timers.tick(21000));
+  }, () => {
+    assert.ok(!child.stdout.destroyed, 'unexpected second probe after observer timeout');
+    child.stdout.write(`ready ${id} 20 22\n`);
+    return child;
+  });
+  await assert.rejects(prove(vmArgs, docker, monitor), /Colima observer deadline exceeded/);
+  assert.ok(child.stdout.destroyed);
+  assert.deepEqual(calls.at(-1), ['rm', '--force', 'b'.repeat(64)]);
+});
+
 test('only an explicit zero read verifies emptiness; removal preserves both pidfd exits', async () => {
   for (const outcome of ['zero', 'unverified']) {
     const results = await prove(vmArgs, fixture().docker, fakeObserver(null, outcome));

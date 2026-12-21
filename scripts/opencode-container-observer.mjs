@@ -69,6 +69,7 @@ export async function observeColima(id, rows, stop, start = spawn) {
   const lines = createInterface({ input: child.stdout });
   // An SSH helper can inherit the pipe even after the local client times out.
   const deadline = setTimeout(() => {
+    failure ??= new Error('Colima observer deadline exceeded');
     lines.close();
     child.stdout.destroy();
   }, 21000);

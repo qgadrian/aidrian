@@ -1746,7 +1746,10 @@ Before either action it pins both daemon PIDs with pidfds, checks both membershi
 against `/docker/<full container ID>` and reads `populated 1` from `cgroup.events`.
 Both pidfds must signal exit. Only `populated 0` on the same open file establishes
 `cgroupEmpty: observed` at that instant. Removal before that read leaves it
-`unverified`. The observer needs readable cgroup v2 files and Python `os.pidfd_open`;
+`unverified`. In one Colima run with this fixture, both the orderly stop and
+the forced kill produced both pidfd exits and a `populated 1` to `0` transition.
+The host rejects a timed-out observer even after valid receipts and client exit
+if an inherited output pipe stays open. The observer needs readable cgroup v2 files and Python `os.pidfd_open`;
 it requests no extra permissions. Fixture deadlines bound work if the controller
 disappears, but stopped metadata may remain. Neither trial changes recovery or
 authorizes a retry.

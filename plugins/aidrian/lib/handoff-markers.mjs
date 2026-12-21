@@ -1036,7 +1036,7 @@ export function keepBrief(store, bytes, sha256) {
 // to `sha256`, where `bytes` are the very bytes that were hashed, from one read; else { problem }. `aidrian handoff verify`
 // runs it for the session a background start began and prints those bytes, which that session follows in place of the
 // file, so a copy changed after the gate kept it, or after the check, is never followed.
-export function verifyKept(file, sha256, { uid = processUid() } = {}) {
+export function verifyKept(file, sha256, { uid = processUid(), requirePrivate = false } = {}) {
   if (typeof sha256 !== 'string' || !SHA256.test(sha256)) return { problem: 'the sha256 is not 64 lowercase hexadecimal digits' };
   if (path.basename(String(file)) !== `continued-${sha256}.md`) return { problem: `is not named continued-${sha256}.md` };
   let fd;
@@ -1046,6 +1046,7 @@ export function verifyKept(file, sha256, { uid = processUid() } = {}) {
     const stat = fstatSync(fd);
     if (!stat.isFile()) return { problem: 'is not a regular file' };
     if (foreign(stat, uid)) return { problem: `is owned by another user (uid ${stat.uid})` };
+    if (requirePrivate && (stat.mode & 0o077) !== 0) return { problem: 'allows group or other access' };
     if (stat.size >= BRIEF_CAP) return { problem: `is ${stat.size} bytes, larger than any brief the gate keeps` };
     const bytes = readFileSync(fd);
     const actual = createHash('sha256').update(bytes).digest('hex');

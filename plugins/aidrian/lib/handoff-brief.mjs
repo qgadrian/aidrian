@@ -77,7 +77,7 @@ export const commands = {
           candidate = checkedCandidate(projectStore(project, config), () => brief);
           saveCheckedCopy(candidate);
         } catch (error) {
-          if (candidate && error.code === 'EEXIST' && matchesCheckedCopy(candidate)) {
+          if (candidate && error.code === 'EEXIST' && matchesCheckedCopy(candidate, { requirePrivate: true })) {
             return problem(`handoff prepare: an identical copy already exists. Nothing was replaced. Verify locally and review the brief:\n${verifyCommand(candidate)}`);
           }
           if (candidate) return problem('handoff prepare: cannot save and verify the copy. Check for an existing or incomplete copy. Nothing was replaced.');

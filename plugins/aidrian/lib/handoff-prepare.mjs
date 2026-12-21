@@ -24,8 +24,8 @@ export function checkedCandidate(store, select) {
 }
 
 // Separate from the continuation store. Even a partial copy belongs to its creator.
-export function matchesCheckedCopy({ copy, bytes, sha }) {
-  return verifyKept(copy, sha).bytes?.equals(bytes) === true;
+export function matchesCheckedCopy({ copy, bytes, sha }, options) {
+  return verifyKept(copy, sha, options).bytes?.equals(bytes) === true;
 }
 
 export function saveCheckedCopy(candidate) {

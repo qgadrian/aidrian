@@ -39,6 +39,22 @@ test('prepare selects the explicit older checked brief and prints only attended 
   });
 });
 
+test('prepare refuses recovery for identical bytes accessible to group or others', async () => {
+  await withHome(realpathSync(tmpdir()), dir => {
+    const { file, copy, brief, run } = fixture(dir);
+    writeFileSync(copy, brief);
+    for (const mode of [0o666, 0o640, 0o604]) {
+      chmodSync(copy, mode);
+      const result = run(file);
+      assert.equal(result.status, 2);
+      assert.equal(result.stdout, '');
+      assert.doesNotMatch(result.stderr, /handoff verify|session-continue|--checked|disposable-delivery/u);
+      assert.equal(statSync(copy).mode & 0o777, mode);
+      assert.equal(readFileSync(copy, 'utf8'), brief);
+    }
+  });
+});
+
 test('no recovery command for a partial copy, a symlink or a changed source', async () => {
   await withHome(realpathSync(tmpdir()), dir => {
     const { file, copy, brief, run } = fixture(dir);

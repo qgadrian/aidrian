@@ -91,8 +91,9 @@ Before an item is recorded `issue` or `duplicate`, search the tracker, as the `k
 2. The surface it touches: the screen, route, or command the finding's steps and evidence name.
 3. The issues opened or updated since the audit's date, read by title.
 
-`search_labels` and the item's `audit_key` are one more signal, never the only one: an issue filed by hand, without
-the audit label, can already hold the work. An issue that covers several findings is a `duplicate` for each.
+Never send local paths, report or screenshot file names, or `audit_key` to the tracker, even in searches.
+Use `search_labels` and `tracker_key` only as extra signals. Keep searching by content: older issues lack
+`tracker_key`, and hand-filed issues may lack the label. An issue covering several findings is a `duplicate` for each.
 
 When an open or in-progress issue holds an approved decision that a triage decision would contradict, such as an
 issue that settles a rule the other way, show the Human that conflict, with the issue and its decision, before any

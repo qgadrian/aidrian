@@ -6,12 +6,14 @@
 // What a person reads, the text output and every warning and problem, names a report by its personas, kind, and date
 // and an item by its title, never by its id or file name; `--json` carries the ids and file names the commands take.
 
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
 import { parseReport } from './audit-import.mjs';
 import {
+  trackerReportTitle,
   allowedDecisions, liveReport, TRIAGE_UNREADABLE, decisionProblem, DECISIONS, DOC_FORMS, held, verdictCitation, verdictProblem, VERDICTS, itemWords, slugOf, PRIORITIES, priorityProblem, untriaged, taskNumbers, listAudits, OWNER_WORDS, pendingGroups, proseProblems, readTriage, recordDecision, reportName, reportTitle, searchLabels, sidecarName, sidecarProblems, today,
 } from './audits.mjs';
 import { commandConfig } from './config.mjs';
@@ -207,7 +209,7 @@ function nextStep(report, replaced) {
 
 // With --json: { issue_creation, search_labels, groups }, so the skill reads the mode and every issue's labels from
 // config.json in one call. `source` cites the item in words without exposing the local report path.
-// `audit_key` stays out of sight in the body for the duplicate search.
+// Only `tracker_key` goes to the tracker for duplicate search. `audit_key` names a local file.
 function pending({ values, rest: [name], dir, triage }) {
   const { report, problem } = locate(dir, name);
   if (problem) return fail(problem);
@@ -226,7 +228,8 @@ function pending({ values, rest: [name], dir, triage }) {
   for (const item of groups.flatMap((group) => group.items)) {
     const what = item.kind === 'not_reached' ? 'unreached item' : item.kind === 'doc_gap' ? 'persona doc gap' : 'finding';
     item.audit_key = `${item.report}#${item.id}`;
-    item.source = `Source: ${item.report_title ?? reportTitle(item.report)}, ${what} ${positions.get(item.audit_key)}`;
+    item.tracker_key = createHash('sha256').update(item.audit_key).digest('hex');
+    item.source = `Source: ${trackerReportTitle(item.report)}, ${what} ${positions.get(item.audit_key)}`;
     // The exact command that records this item, through the report under triage, with the decision still to add;
     // each value is one shell argument, whatever its file name holds.
     item.record = `aidrian audits record ${shellQuote(report)} ${shellQuote(item.audit_key)}`;

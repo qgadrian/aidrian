@@ -298,8 +298,11 @@ creates issues without asking, for unsupervised runs: it files what it would rec
 defers everything else, including a finding `product-manager` does not settle, records every decision, and ends with
 the issues it created. `audits.triage.labels` gives every issue the `persona-audit` label, one per persona, and one
 for its severity by default; the duplicate search queries the plain label as well as the finding's words. Each issue
-body cites the report and the item's position in its original sidecar section, such as `Source: the front-desk walk on 2026-05-02,
-finding 1`, never the raw title or free text. The machine key, `<report file>#<id>`, stays hidden in a footer.
+body cites the audit date and original sidecar section position, such as `Source: persona audit on 2026-05-02,
+finding 1`, never the report name, title or free text. Without a recognized date suffix the citation says `persona audit`.
+Use only `tracker_key` (SHA-256 of the UTF-8 `audit_key`, in hex) for the footer and exact duplicate search.
+Never send the local key or file names, even in searches. Older issues are not rewritten and cannot match the new
+key by their old footer. Search by content first; the label and key are additional signals.
 Use `report` and screenshot paths under `<state>/audits/` for private lookup. Drafts, issues and duplicate
 comments omit local paths and screenshot file names, including in evidence. A duplicate comment grants no upload
 permission. For authorized issue uploads, use a neutral upload name, caption and alt text and only a safe remote
@@ -347,7 +350,7 @@ file names the other commands take.
   findings not re-checked with any `Not reached` line that restates them, proposed as `covered`, the other `Not
   reached` lines, then doc gaps.
   With `--json`, it also gives `issue_creation`, the mode, `search_labels`, the plain labels, and for each item its
-  `labels`, its `source` line for an issue body, its `audit_key`, its `verdict`, `held`, and its `allowed_decisions`. An older report's line that names a task by its
+  `labels`, its `source` line and `tracker_key` for the tracker, its local `audit_key`, its `verdict`, `held`, and its `allowed_decisions`. An older report's line that names a task by its
   number is shown as stored, marked `numbered_task` and with a note, so the session says which task in words.
 - `record <report> <keys> <decision> [--issue KEY] [--url URL] [--reason TEXT] [--doc PATH#SECTION] [--by WHO]`:
   records one decision for each key, and keeps each item's priority. A key is the item's `audit_key`,

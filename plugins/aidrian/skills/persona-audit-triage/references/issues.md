@@ -1,7 +1,8 @@
 # Filing an issue from a finding
 
 For both issue drafts and duplicate comments, remove local paths and screenshot file names from all draft text,
-including evidence, titles, steps and quotes, before passing it on. Keep them private for lookup only.
+including evidence, titles, steps and quotes, before passing it on. Never send report file names or `audit_key`
+to the tracker. Keep them private for lookup only.
 Use only a safe remote URL free of local paths and original file names, with a neutral caption and alt text
 such as “Screenshot 1”. Never paste returned Markdown. If the name or URL cannot be verified safe, omit the
 attachment and say “Screenshot evidence remains local.”
@@ -14,8 +15,7 @@ to comment does not authorize an upload. Stop here for duplicates.
   tracker. In `confirm`, ask the Human once to create the missing ones, all in one question, and create them only
   after that yes. In `auto`, leave the missing ones out of every issue, and name them in the summary.
 - Pass the cleaned finding and evidence to the issue writer with `labels` and `source` from `pending --json`.
-  Keep the source's report, item type and section number; never append raw item text.
-  Put `audit_key` in a hidden footer only, never in the title or first lines.
+  Keep `source` as given; never append raw item text. Pass only `tracker_key` for the deduplication footer.
 - Before a draft states what a rule is, calls itself a conformance fix, or says "no new product decision", the finding
   has a `breaks` verdict, as [deciding.md](deciding.md) § A rule verdict says. The body carries the verdict's quote and
   its `path#section`, from the item's `verdict` in `pending --json`. After `conforms` or `silent`, the body builds what

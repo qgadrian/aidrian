@@ -71,7 +71,7 @@ aidrian audits pending <report> --json
 It prints `issue_creation`, `search_labels`, and `groups`, the untriaged items in the order to ask: each blocker
 alone; the other findings by severity and owner; the earlier report's findings this run did not re-check, with any
 Not reached line that restates them, `proposed: covered`; Not reached lines; doc gaps. Each item has its report,
-`labels`, `source`, `audit_key`, `held`, and `allowed_decisions`. For the question coming next, read its items' sections
+`labels`, `source`, `tracker_key`, `audit_key`, `held`, and `allowed_decisions`. For the next question, read its items' sections
 of the report, and open the screenshots they cite, relative to `<state>/audits/`.
 
 **Done when** the next question's items were read with their evidence.

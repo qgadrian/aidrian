@@ -1,5 +1,6 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -7,7 +8,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { parseReport } from '../plugins/aidrian/lib/audit-import.mjs';
-import { auditNudge, evidenceProblem, issueLabels, listAudits, OWNER_WORDS, pendingGroups, proseProblems, proseShorthand, readTriage, searchLabels, sidecarProblems, TRIAGE_FILE, TRIAGE_UNREADABLE } from '../plugins/aidrian/lib/audits.mjs';
+import { auditNudge, evidenceProblem, issueLabels, listAudits, OWNER_WORDS, pendingGroups, proseProblems, proseShorthand, readTriage, searchLabels, sidecarProblems, trackerReportTitle, TRIAGE_FILE, TRIAGE_UNREADABLE } from '../plugins/aidrian/lib/audits.mjs';
 import { cliCall } from './cli-call.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -478,7 +479,7 @@ test('aidrian audits: list, import after review, pending, and record every decis
   noIds(result.stderr);
   const pendingJson = JSON.parse((await run('pending', NEW, '--json')).stdout);
   const [blocker] = pendingJson.groups[0].items;
-  assert.equal(blocker.source, 'Source: the front-desk walk on 2026-05-02, finding 1');
+  assert.equal(blocker.source, 'Source: persona audit on 2026-05-02, finding 1');
   assert.equal(path.join(audits, blocker.report), path.join(audits, NEW), 'the report remains locatable outside the issue citation');
   assert.equal(blocker.audit_key, `${NEW}#F1`);
   assert.match((await run('record', NEW, 'F1', 'maybe')).stderr, /decision must be issue, fix-now, duplicate, drop, defer/);
@@ -548,6 +549,11 @@ test('each issue gets the configured labels: plain ones as they are, one persona
   assert.deepEqual(searchLabels(labels), ['persona-audit']);
 });
 
+test('tracker citations fall back to a generic audit for missing or invalid dates', () => {
+  assert.equal(trackerReportTitle('private.md'), 'persona audit');
+  assert.equal(trackerReportTitle('private-2026-02-30.md'), 'persona audit');
+});
+
 test('tracker citations omit private finding titles and both kinds of free text without changing local items', async (t) => {
   const { audits, run } = project(t);
   const data = sidecar();
@@ -562,10 +568,10 @@ test('tracker citations omit private finding titles and both kinds of free text 
   const result = await run('pending', data.report, '--json');
   assert.equal(result.status, 0, result.stderr);
   const items = JSON.parse(result.stdout).groups.flatMap((group) => group.items);
-  assert.equal(items.find((item) => item.id === 'F8').source, 'Source: the front-desk walk on 2026-06-01, finding 2');
+  assert.equal(items.find((item) => item.id === 'F8').source, 'Source: persona audit on 2026-06-01, finding 2');
   for (const [id, label] of [['F3', 'finding'], ['N5', 'unreached item'], ['D7', 'persona doc gap']]) {
     const item = items.find((entry) => entry.id === id);
-    assert.equal(item.source, `Source: the front-desk walk on 2026-06-01, ${label} 1`);
+    assert.equal(item.source, `Source: persona audit on 2026-06-01, ${label} 1`);
     assert.equal(item.title ?? item.text, privateText);
     assert.equal(item.audit_key, `${data.report}#${id}`);
   }
@@ -775,6 +781,8 @@ test('the import and record commands audits prints keep a report name with a spa
   assert.equal(imported.status, 0, imported.stderr + imported.stdout);
   const [item] = JSON.parse((await run('pending', odd, '--json')).stdout).groups.flatMap((g) => g.items);
   assert.equal(item.audit_key, `${odd}#${item.id}`);
+  assert.match(item.source, /^Source: persona audit on 2026-05-02, finding \d+$/u);
+  assert.equal(item.tracker_key, createHash('sha256').update(item.audit_key).digest('hex'));
   assert.equal(item.record, `aidrian audits record ${quoted(odd)} ${quoted(item.audit_key)}`);
 });
 

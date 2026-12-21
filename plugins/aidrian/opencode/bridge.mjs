@@ -109,13 +109,13 @@ async function registerAll(context, seams) {
     routes: routesFile = fileURLToPath(new URL('./routes.generated.json', import.meta.url)), guards = GUARDS,
     events = eventsFor(guards), notices = [] } = seams ?? {};
   const trace = tracer(env);
-  // Only tests supplying a synthetic event map may exercise arbitrary scripts. server.mjs passes no seams.
+  // Only tests supplying a synthetic event map may exercise arbitrary scripts.
   const routes = routesOf(routesFile, scripts, events, trace, notices, seams?.events ? null : guards);
   // The environment of a start script: the service's, with bin/ on its PATH as a shell has it.
   const startEnv = { ...env };
   addBin({ env: startEnv }, bin);
   const runner = {
-    // The terminal client has message.list. The server plugin receives no such client.
+    // Only the embedded entry supplies message.list.
     historyClient: typeof seams?.client?.message?.list === 'function' ? seams.client : null,
     context, env, startEnv, node, spawn, trace, routes, events, notices, unguarded: 0,
     briefs: events.SubagentStop ? new Map() : null,

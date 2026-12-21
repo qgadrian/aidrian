@@ -42,7 +42,7 @@ function binEntries(scripts = Object.fromEntries(readdirSync(path.join(ROOT, PLU
 }
 
 // The OpenCode bridge's server entry is the hooks.json of a host that reads none: OpenCode loads it, and it runs the hooks.
-const ENTRIES = [...binEntries(), `${PLUGIN}/opencode/server.mjs`, `${PLUGIN}/lib/pr.mjs`, `${PLUGIN}/lib/pr-auto-merge.mjs`, `${PLUGIN}/lib/review/run.mjs`, HOOKS, ...hookScripts()];
+const ENTRIES = [...binEntries(), `${PLUGIN}/opencode/server.mjs`, `${PLUGIN}/opencode/embedded.mjs`, `${PLUGIN}/lib/pr.mjs`, `${PLUGIN}/lib/pr-auto-merge.mjs`, `${PLUGIN}/lib/review/run.mjs`, HOOKS, ...hookScripts()];
 
 // What a module loads by a literal relative path: static imports and re-exports, side-effect and literal dynamic
 // imports, and the files it reads or spawns next to itself, such as a JSON table, the manifest, or a worker script.

@@ -94,7 +94,7 @@ function verifyPackage(dir, paths, scripts, extra = []) {
   assert.match(path.relative(cache, installed), /^git-source-[a-f0-9]+\/\d+\/node_modules\/aidrian$/u, new ProbeFailure('unexpected install location'));
   assert.deepEqual(paths, scripts.map(script => path.join(installed, 'scripts', script)), new ProbeFailure('unexpected script paths'));
   const source = path.join(dir, 'source', 'plugins', 'aidrian');
-  for (const name of ['package.json', 'opencode/server.mjs', 'opencode/bridge.mjs', 'opencode/routes.generated.json',
+  for (const name of ['package.json', 'opencode/server.mjs', 'opencode/embedded.mjs', 'opencode/install.mjs', 'opencode/bridge.mjs', 'opencode/routes.generated.json',
     ...new Set(scripts.map(script => `scripts/${script}`)), ...handoffFiles, ...extra]) {
     const actual = path.join(installed, name);
     assert.equal(realpathSync(actual), actual, new ProbeFailure(`unexpected link in ${name}`));

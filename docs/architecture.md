@@ -42,6 +42,8 @@ plugins/aidrian/
     ├── environment.mjs             the Node program, the trace, and the PATH of a shell
     ├── output.mjs                  runs each script, reads its bounded answer, and applies it: context at the end of a tool
     │                               result, and, once a blocking route runs, a refusal or a rewritten input
+    ├── install.mjs                 shared hook and skill registration
+    ├── embedded.mjs                aidrian/embedded: application-owned SDK usage reader for root Stop
     └── server.mjs                  the package's server entry, { id, setup }
 plugins/aidrian-claude-mod/         the optional Claude mod, aidrian-mod, for Claude Code alone (docs/claude-mod.md)
 ├── .claude-plugin/plugin.json      its manifest, settings, and version

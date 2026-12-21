@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { sampleReminder } from '../plugins/aidrian/lib/session-length.mjs';
 import { runEmbedded } from './opencode-embedded-history-proof.mjs';
@@ -36,28 +36,28 @@ function prepare(dir, cwd, mode) {
   execFileSync('git', ['init', '-q', '-b', 'main'], { cwd, env: { HOME: dir, PATH: '/usr/bin:/bin', GIT_CONFIG_NOSYSTEM: '1' } });
   mkdirSync(join(cwd, '.aidrian'));
   writeFileSync(join(cwd, '.aidrian/config.json'), JSON.stringify({ version: 1, session: { handoff }, state: { dir: join(dir, 'state') } }));
+  mkdirSync(join(cwd, 'node_modules'), { recursive: true });
+  symlinkSync(new URL('../plugins/aidrian/', import.meta.url), join(cwd, 'node_modules/aidrian'), 'dir');
   const program = `
     import { OpenCode } from '@opencode/sdk';
-    import { spawn } from 'node:child_process';
-    import { setup } from ${JSON.stringify(new URL('../plugins/aidrian/opencode/bridge.mjs', import.meta.url).href)};
-    const reads = [], idle = [], exits = [];
+    import { readFileSync } from 'node:fs';
+    import { createEmbeddedPlugin } from 'aidrian/embedded';
+    process.env.AIDRIAN_NODE = ${JSON.stringify(process.execPath)};
+    process.env.AIDRIAN_OPENCODE_TRACE = ${JSON.stringify(join(dir, 'stop.trace'))};
+    const reads = [], idle = [];
     const done = Promise.withResolvers();
-    const plugin = { id: 'embedded-stop', async setup(ctx) {
+    const plugin = createEmbeddedPlugin((query, options) => {
+      if (!query.cursor) reads.push(query.sessionID);
+      return host.message.list(query, options);
+    });
+    const observer = { id: 'embedded-stop', async setup(ctx) {
       await ctx.session.hook('http.request', event => event.request.headers.set('x-proof-kind', event.kind));
-      await setup(ctx, { node: ${JSON.stringify(process.execPath)}, spawn(node, args, options) {
-        const child = spawn(node, args, options);
-        if (args[0].endsWith('/hook-stop.mjs')) child.once('close', code => exits.push(code));
-        return child;
-      }, client: { message: { list(query, options) {
-        if (!query.cursor) reads.push(query.sessionID);
-        return host.message.list(query, options);
-      } } } });
       await ctx.session.hook('experimental.idle', ({ sessionID }) => {
         idle.push(sessionID);
         if (idle.length === ${mode === 'off' ? 1 : 2}) done.resolve();
       });
     }};
-    const host = await OpenCode.create({ plugins: [plugin] });
+    const host = await OpenCode.create({ plugins: [plugin, observer] });
     try {
       const { id } = await host.sessions.create({ location: { directory: process.cwd() } });
       await host.sessions.prompt({ sessionID: id, text: 'Run the probe' });
@@ -74,6 +74,9 @@ function prepare(dir, cwd, mode) {
         await new Promise(resolve => setTimeout(resolve, 100));
       }
       if (!outcome) throw Error('Missing persisted final idle');
+      const exits = readFileSync(process.env.AIDRIAN_OPENCODE_TRACE, 'utf8').trim().split('\\n')
+        .map(line => JSON.parse(line)).filter(row => row.step === 'run' && row.script === 'hook-stop.mjs')
+        .map(row => row.status);
       console.log(JSON.stringify({ id, idle, reads, exits, outcome }));
     } finally { await host.close(); }
   `;

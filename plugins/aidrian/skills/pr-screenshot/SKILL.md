@@ -46,7 +46,8 @@ gh pr view --json number,url     # the current branch's, or pass the number or U
 ## 3. Confirm, then upload once
 
 An upload publishes the file to the repository's attachment store and cannot be undone.
-Name the files, the repository, and the surface (the named pull request body section, or a new comment), get one confirmation per request, then upload them all in one call:
+Name the files, the repository, the resolved pull request number or URL, and the destination
+(the named body section or a new comment). Get one explicit confirmation per request, then upload all files in one call:
 
 ```bash
 gh image --repo <owner>/<repo> "/abs/path/order-form-before.png" "/abs/path/order-form-after.png"

@@ -48,6 +48,15 @@ test('at the cap, the waiver takes one route: the step\'s `waiver`, its one judg
   }
 });
 
+test('screenshot confirmation identifies the resolved pull request before upload', () => {
+  const step = section(read('../pr-screenshot/SKILL.md'), '3. Confirm, then upload once');
+  const upload = step.indexOf('gh image --repo');
+  assert.ok(upload > 0);
+  const before = step.slice(0, upload);
+  assert.match(before, /the files, the repository, the resolved pull request number or URL, and the destination/u);
+  assert.match(before, /named body section or a new comment\)\. Get one explicit confirmation per request/u);
+});
+
 test('an unverified invariant the session can prove itself is gathered, never a question to the Human of how', () => {
   const plan = read('references/review-plan.md');
   const fix = section(plan, '`fix_required`');

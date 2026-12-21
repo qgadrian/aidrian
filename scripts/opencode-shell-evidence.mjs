@@ -101,5 +101,9 @@ export function shellEvidence() {
     return add(id, 'after', running(call));
   }
 
-  return { observe, after };
+  function pending(id) {
+    const slot = slots.get(id);
+    if (slot?.start && slot.after && !slot.end) return { ...slot.after, shellID: id };
+  }
+  return { observe, after, pending };
 }

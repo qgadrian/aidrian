@@ -50,6 +50,20 @@ test('all six delivery orders yield the same original child scope once, with no 
   }
 });
 
+test('only a matched live launch is pending; a kill precludes even a conflicting zero exit', () => {
+  for (const extra of [{ exit: 0 }, {}]) {
+    const helper = shellEvidence();
+    const rows = fixture();
+    helper.observe(rows.start);
+    assert.equal(helper.pending(shellID), undefined);
+    helper.after(rows.after);
+    assert.deepEqual(helper.pending(shellID), { root, agent, shellID, pid, cwd, command, turn, callID, messageID });
+    assert.equal(helper.observe({ type: 'shell.exited', data: { id: shellID, status: 'killed', ...extra } }), undefined);
+    assert.equal(helper.pending(shellID), undefined);
+    assert.equal(helper.observe(rows.end), undefined);
+  }
+});
+
 test('scope is captured at launch without retaining the event or reading output', () => {
   const rows = fixture();
   const helper = shellEvidence();

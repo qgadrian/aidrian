@@ -856,6 +856,19 @@ This standalone trial uses a disposable project and a test-only child stop route
 not establish natural scheduling order, concurrent resumes of the same child, persistence
 across restart, or permission to write handoffs.
 
+`nice -n 19 node scripts/opencode-busy-resume-proof.mjs` checked one child on the same
+standalone fixture. After the corrected initial answer reached the parent, the provider
+held the first resume response. With that request open and the first tool result in hand,
+the parent sent a second resume to the same ID. OpenCode 2.6.6 acknowledged it before
+release (8 s fallback release fails the proof). The next child request carried the first
+draft followed by the second prompt: queued in effect, not rejected or run in parallel.
+Both resume prompts appeared in dispatch records, but only one resumed correction and
+one resumed answer reached their destinations. The correction named the initial marker,
+the parent received the second answer under the original ID, and both folders stayed
+empty at every snapshot. This does not guarantee a separate result per resume or establish
+an internal queue policy. One repeat hit the 45 s standalone run limit. A timeout
+is inconclusive, not evidence of rejection or queuing.
+
 The production Stop route uses OpenCode's `experimental.idle` session hook. On a root session's idle
 it sends `hook-stop.mjs` the root session's own folder, `stop_hook_active`, `last_assistant_message`, the text of the
 last assistant message of `session.context`, which gives every message since the latest compaction, read under the

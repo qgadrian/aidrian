@@ -11,7 +11,7 @@ import { checkParents, stream } from './opencode-proof.mjs';
 
 const script = 'hook-subagent-stop.mjs';
 
-function configure(dir, url, bridge) {
+export function configure(dir, url, bridge, single = false) {
   const write = (name, data) => writeFileSync(path.join(dir, name), JSON.stringify(data));
   if (bridge) {
     mkdirSync(path.join(dir, '.aidrian'));
@@ -40,8 +40,9 @@ function configure(dir, url, bridge) {
   `);
   write('opencode.json', {
     plugins: [dir],
+    ...(single && { model: 'localprobe/probe' }),
     agents: { worker: { mode: 'subagent', description: 'Delegate work',
-      permissions: [{ action: 'subagent', resource: '*', effect: 'allow' }] } },
+      permissions: single ? [] : [{ action: 'subagent', resource: '*', effect: 'allow' }] } },
     provider: { localprobe: { npm: '@ai-sdk/openai-compatible',
       options: { baseURL: `${url}/v1`, apiKey: 'dummy' },
       models: { probe: { name: 'probe', tool_call: true } } } },
@@ -109,7 +110,7 @@ export function verifyBackground(events, bridge) {
   assert.deepEqual(actions.map(row => [row.step, row.status]), [['run', 0], ['run', 0], ['run', 0]]);
 }
 
-function fixture(events, beforeLeaf) {
+export function fixture(events, beforeLeaf, holdWorker) {
   const seen = new Set();
   const rootIdle = Promise.withResolvers();
   const nestedVisible = Promise.withResolvers();
@@ -133,9 +134,10 @@ function fixture(events, beforeLeaf) {
       const users = body.messages.filter(m => m.role === 'user').map(m => m.content);
       const role = ['WORKER', 'LEAF'].find(name => users[0].endsWith(name)) ?? 'ROOT';
       events.push({ sessionID, role, users });
-      const dispatch = role !== 'LEAF' && !seen.has(role);
+      const dispatch = role !== 'LEAF' && !seen.has(role) && !(holdWorker && role === 'WORKER');
       seen.add(role);
       if (role === 'WORKER') await rootIdle.promise;
+      if (role === 'WORKER' && holdWorker) await holdWorker(sessionID);
       if (role === 'LEAF') {
         await nestedVisible.promise;
         beforeLeaf();

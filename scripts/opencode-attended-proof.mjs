@@ -138,7 +138,9 @@ try:
             chunk = os.read(fd, 65536)
             if not chunk: raise EOFError(marker)
             screen = (screen + chunk)[-500000:]
-        if keys:
+        if callable(keys):
+            keys()
+        elif keys:
             os.write(fd, keys)
             screen = b""
 finally:

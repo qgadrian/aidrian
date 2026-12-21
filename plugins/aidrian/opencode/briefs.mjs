@@ -1,4 +1,4 @@
-import { dispatchedChild, sessionId } from '../lib/hosts/opencode-dispatch.mjs';
+import { dispatchedChild, dispatchRunning, sessionId } from '../lib/hosts/opencode-dispatch.mjs';
 import { handoffMarkers, reportRequest } from '../lib/brief-markers.mjs';
 import { sessionCall } from './call.mjs';
 
@@ -8,7 +8,7 @@ export async function rememberBrief(runner, { event, root, agent }) {
   const { input, result, sessionID } = event;
   if (!sessionId(root) || !sessionId(sessionID) || !input || Object.hasOwn(input, 'sessionID') ||
       typeof input.prompt !== 'string' || input.prompt.length > 65536 || !input.agent ||
-      result?.output?.status !== 'running' || result.metadata?.status !== 'running') return;
+      !dispatchRunning(result)) return;
   const id = dispatchedChild(result, input, root, agent);
   if (!id) return;
   const cache = runner.briefs;

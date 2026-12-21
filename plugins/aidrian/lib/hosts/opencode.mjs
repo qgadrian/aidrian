@@ -10,7 +10,7 @@ import path from 'node:path';
 
 import { foldPath } from '../fs.mjs';
 import { mcpToolName, NATIVE_NAMES, RAW_NAMES, standardToolName } from './opencode-names.mjs';
-import { dispatchedChild, sessionId } from './opencode-dispatch.mjs';
+import { dispatchedChild, dispatchRunning, sessionId } from './opencode-dispatch.mjs';
 import { setUp } from './opencode-setup.mjs';
 import { patchEdit } from './patch.mjs';
 import { responseObjects } from './response.mjs';
@@ -97,10 +97,7 @@ function dispatchResult(input, args) {
   delete native.status;
   const id = dispatchedChild(native, args, input.session_id, input.agent_id);
   if (id) native.agentId = id;
-  // The tool completed, not the child. Both native launch records must still say running.
-  if (id && native.output.status === 'running' && native.metadata.status === 'running') {
-    native.status = 'async_launched';
-  }
+  if (id && dispatchRunning(native)) native.status = 'async_launched';
   return native;
 }
 

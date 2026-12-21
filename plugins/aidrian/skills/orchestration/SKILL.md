@@ -40,7 +40,7 @@ After a nested report or background completion (including CI), check remaining s
 Continue independent authorized work in the same turn. Neither grants approval.
 Stop only if done, paused, cancelled or blocked.
 
-**Briefs.** Read `references/briefs.md` before the first brief, before a retraction, and before several pull
+**Briefs.** Read `references/briefs.md` before the first brief, before a retraction, when dropping an approach, and before several pull
 requests land: the handoff file, decisions on record, pushes, logs, and landing order.
 
 ## 2. Parallel slices

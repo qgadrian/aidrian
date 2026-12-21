@@ -19,6 +19,8 @@ How to build, check, and release a change is in [contributing.md](contributing.m
   that question, job or pull request. Report progress, check remaining scope and continue independent authorized
   work in the same turn. None grants new permission. Stop when the assignment is complete, paused, cancelled
   or blocked, including when all remaining work needs approval.
+- When a decision drops an approach, reconcile owned drafts, dependent work and the parent issue before continuing.
+  A pause or recommendation alone leaves drafts open. Keep the branch, evidence and unmet criteria intact.
 - Edit agents in `agents-src/`, `providers/`, or `agent-addons/`, then `npm run build`.
   Never edit `plugins/aidrian/agents/` or `plugins/aidrian/codex/agents/` by hand.
 - `plugins/aidrian/lib/` and its scripts use Node 22 built-ins only: they run from the installed plugin, with no `npm ci`.

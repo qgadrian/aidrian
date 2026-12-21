@@ -51,6 +51,19 @@ A running agent may act on a brief before a retraction reaches it.
 
 Never send a retraction and go on as if it landed.
 
+## Dropping an approach
+
+A pause or advisory review leaves drafts open. Act only on a decision within the assignment's authorized scope.
+
+1. Match the decision to the pull request. Verify ownership, head SHA and status against the handoff.
+   Coordinate with active writers and owners of dependent work; confirm they have stopped or redirected affected work.
+2. Recheck immediately before closing. Close only an unchanged, open, superseded draft owned by this assignment
+   and only with permission to close it. Explain why on the draft, link the decision and evidence, and keep the branch.
+   Read back the status and head to verify closure. On uncertainty or a mismatch, hand off rather than assume closure.
+3. If permitted, update the parent tracker with the verified disposition, evidence and next step. Otherwise record
+   those in the handoff with the owner of the pending update. Keep unmet acceptance criteria open.
+   Resume remaining authorized work in the same turn.
+
 ## Resume or fresh dispatch
 
 A message to an agent that handed back resumes it with its whole history. Once it has sat idle 5 minutes, its prompt

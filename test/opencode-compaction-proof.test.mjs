@@ -1,7 +1,29 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { idleSample, verify, verifyBoundaries, verifyHistory } from '../scripts/opencode-compaction-proof.mjs';
+import { idleSample, model, verify, verifyBoundaries, verifyHistory } from '../scripts/opencode-compaction-proof.mjs';
+
+test('resuming a withheld response twice writes exactly one normal reply', async () => {
+  for (const stream of [false, true]) {
+    async function render(withhold) {
+      const writes = [];
+      const req = Object.assign([JSON.stringify({ messages: [], stream })], { headers: { 'x-proof-kind': 'primary' } });
+      const record = (...args) => writes.push(args);
+      const [handle] = model([], { withhold }).listeners('request');
+      await handle(req, { writeHead: record, write: record, end: record });
+      return writes;
+    }
+    let resume;
+    const held = await render((kind, requests, res, send) => {
+      resume = send;
+      return true;
+    });
+    assert.deepEqual(held, []);
+    resume();
+    resume();
+    assert.deepEqual(held, await render());
+  }
+});
 
 test('completed boundary IDs persist across turns and change only at the next completed compaction', () => {
   const history = ['a', 'first', 'b', 'c', 'second', 'd', 'e'].map(id =>

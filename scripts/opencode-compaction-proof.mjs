@@ -163,21 +163,26 @@ export function model(requests, { cached = false, primaryTokens, failCompact, wi
       if (compact) usage = { prompt_tokens: 91, completion_tokens: 11 };
       const correlation = req.headers['x-proof-correlation'];
       requests.push(correlation ? { kind, messages, correlation } : { kind, messages });
-      if (withhold?.(kind, requests, res)) return;
-      const message = { role: 'assistant', content };
-      const common = { id: 'chatcmpl-test', model: 'probe', created: 1, usage };
-      if (!stream) {
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        return res.end(JSON.stringify({ ...common, object: 'chat.completion',
-          choices: [{ index: 0, message, finish_reason: 'stop' }] }));
-      }
-      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
-      for (const [delta, finish_reason] of [[message, null], [{}, 'stop']]) {
-        const chunk = { ...common, object: 'chat.completion.chunk',
-          choices: [{ index: 0, delta, finish_reason }] };
-        res.write(`data: ${JSON.stringify(chunk)}\n\n`);
-      }
-      res.end('data: [DONE]\n\n');
+      let sent = false;
+      const resume = () => {
+        if (sent || res.destroyed || res.headersSent || res.writableEnded) return;
+        sent = true;
+        const message = { role: 'assistant', content };
+        const common = { id: 'chatcmpl-test', model: 'probe', created: 1, usage };
+        if (!stream) {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ ...common, object: 'chat.completion',
+            choices: [{ index: 0, message, finish_reason: 'stop' }] }));
+        }
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+        for (const [delta, finish_reason] of [[message, null], [{}, 'stop']]) {
+          const chunk = { ...common, object: 'chat.completion.chunk',
+            choices: [{ index: 0, delta, finish_reason }] };
+          res.write(`data: ${JSON.stringify(chunk)}\n\n`);
+        }
+        res.end('data: [DONE]\n\n');
+      };
+      if (!withhold?.(kind, requests, res, resume)) resume();
     } catch {
       res.writeHead(400).end();
     }

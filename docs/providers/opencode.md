@@ -1648,7 +1648,16 @@ and observer registration, each sequential prompt matched its root and exact tex
 prompt and context hooks. A unique test header linked each primary HTTP callback to its
 loopback user text, excluding title requests. Each stored user ID matched the prompt
 message ID and each root finished with successful idle. This checks correlation, not
-authorization or concurrent turns. Hook fields: `@opencode/plugin@2.6.6`
+authorization.
+
+Adding `--concurrent` to that command submitted both prompts before awaiting either.
+On SDK 2.6.6 the loopback provider saw two distinct primary receipt UUIDs within ten
+seconds while both responses were open and unsent. It recorded the pair before releasing
+either response; auxiliary requests did not wait. Both roots reached successful idle.
+This checks correlation by root and receipt regardless of arrival order in one disposable
+host, not parallel model execution, same-root concurrency or production isolation.
+
+Hook fields: `@opencode/plugin@2.6.6`
 `dist/promise/session.d.ts` lines 14–43 and 87–94. For the stored messages,
 `@opencode/client@2.6.6` declares `message.list` in `dist/promise/generated/client.d.ts`
 line 210. In the same folder, `types.d.ts` lines 5667–5674 define `MessageListInput`

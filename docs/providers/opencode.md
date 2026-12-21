@@ -139,11 +139,14 @@ these choices privately. Project selections take precedence across worktrees sha
 an Aidrian project ID. Existing terminal agent exceptions remain directory-specific.
 Without a selection, native inheritance and existing project choices still apply.
 
-Choose **Manage profiles** to create a personal profile or duplicate a template.
+Under **Actions**, choose **Manage profiles** to create a personal profile or duplicate a template.
 To try a change, choose **Duplicate openai**, name the copy, adjust the roles
 and choose **Save profile**. Reopen **Model profiles**, select the copy, review
 the assignments and choose **Start one session**. This leaves both defaults intact.
-Set a default model, then choose model and variant exceptions by responsibility.
+Under **Models**, **Fallback model** supplies the model and effort for responsibilities
+without an explicit assignment. **coordination** sets the model for the coordinator.
+**Start coordinated session** opens that agent. Saving a profile leaves the starting
+agent for ordinary OpenCode sessions unchanged. Rename, save and cancel appear under **Actions**.
 Selecting inheritance removes an exception. Save checks the current model catalogue;
 Cancel discards the draft. Saving does not select a new profile. Editing an active
 one affects future launches. Renaming updates project and personal selections.

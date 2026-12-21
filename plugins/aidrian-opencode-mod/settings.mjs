@@ -281,10 +281,10 @@ export function settings(context) {
     const name = await dialog.select({
       title: `Model profiles · Active: ${label ?? 'unknown'}`,
       options: [
-        ...names.map(key => option(key === 'inherit' ? 'Native inheritance' : key, key)),
-        option('Manage profiles', 'manage'),
-        option('Clear project selection', 'clear-project', state.personal ?? 'inherit'),
-        option('Clear personal default', 'clear-personal'),
+        ...names.map(key => ({ category: 'Profiles', title: key === 'inherit' ? 'Native inheritance' : key, value: key })),
+        { category: 'Actions', title: 'Manage profiles', value: 'manage' },
+        { category: 'Actions', title: 'Clear project selection', value: 'clear-project', footer: state.personal ?? 'inherit' },
+        { category: 'Actions', title: 'Clear personal default', value: 'clear-personal' },
       ],
     });
     if (!name) return;

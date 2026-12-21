@@ -96,9 +96,13 @@ export async function editProfiles(dialog, state, update, models, chooseModel, r
   if (!name) return;
   while (true) {
     const selected = await dialog.select({ title: `Edit ${name}`, options: [
-      ...responsibilities.map(group => option(group, group,
-        draft[group] ? nativeName(reference(draft[group], group)) : group === 'default' ? 'Required' : 'Use default')),
-      option('Rename', ':rename'), option('Save profile', ':save'), option('Cancel', ':cancel'),
+      ...responsibilities.map(group => ({
+        category: 'Models', value: group, title: group === 'default' ? 'Fallback model' : group,
+        footer: draft[group] ? nativeName(reference(draft[group], group)) : group === 'default' ? 'Required' : 'Use fallback',
+      })),
+      { category: 'Actions', title: 'Rename', value: ':rename' },
+      { category: 'Actions', title: 'Save profile', value: ':save' },
+      { category: 'Actions', title: 'Cancel', value: ':cancel' },
     ] });
     if (!selected || selected === ':cancel') return;
     try {

@@ -3,10 +3,28 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { editProfiles, previewSelection, saveProfile } from '../plugins/aidrian-opencode-mod/profile-editor.mjs';
 import { templates } from '../plugins/aidrian-opencode-mod/profiles.mjs';
+import { settings } from '../plugins/aidrian-opencode-mod/settings.mjs';
 
 const models = [{ providerID: 'openai', id: 'gpt-6.3-astra', variants: [{ id: 'low' }, { id: 'high' }] }];
 const base = templates['openai-low'];
 const high = { providerID: 'openai', id: 'gpt-6.3-astra', variant: 'high' };
+
+test('model menus group actions separately without adding selectable separators', async () => {
+  const state = { profiles: { trial: base }, projects: {} };
+  const menus = [];
+  const keys = ['profiles', undefined, 'trial', 'edit', ':cancel'];
+  const dialog = { select: ({ options }) => { menus.push(options); return keys.shift(); } };
+  await settings({ location: { directory: process.cwd() }, storage: { store: () => [state] },
+    ui: { dialog } }).commands[0].run();
+  await editProfiles(dialog, state);
+  const check = (options, category, actions) => {
+    assert.deepEqual(options.filter(row => row.category === 'Actions').map(row => row.value), actions);
+    assert.ok(options.slice(0, -actions.length).every(row => row.category === category && row.value));
+  };
+  check(menus[1], 'Profiles', ['manage', 'clear-project', 'clear-personal']);
+  check(menus.at(-1), 'Models', [':rename', ':save', ':cancel']);
+  assert.equal(menus.at(-1).find(row => row.value === 'default').title, 'Fallback model');
+});
 
 test('default selection rejects edits, deletion and rename after preview without changing defaults', () => {
   for (const scope of ['personal', 'project']) {

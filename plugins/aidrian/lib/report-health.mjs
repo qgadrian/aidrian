@@ -364,16 +364,19 @@ function costSignal(rows, sinceMs, { minSample, costRisePercent }, add) {
   const summary = summarizeSessions(rows, { sinceMs });
   const ended = endedSessions(rows.filter((row) => row.event === 'session' && Date.parse(row.ts) >= sinceMs))
     .sort((a, b) => Date.parse(a.ts) - Date.parse(b.ts));
-  const comparable = ended.map((row) => ({ row, cost: rowCostUsd(row) })).filter(({ cost }) => cost.exact);
+  // Repricing can succeed while omitting a model. Only complete estimates belong in either half.
+  const repriced = ended.map((row) => ({ row, cost: rowCostUsd(row) })).filter(({ cost }) => cost.exact);
+  const comparable = repriced.filter(({ row }) => !unpricedModels([row]).length);
   const half = Math.floor(comparable.length / 2);
   const average = (list) => (list.length ? sumOf(list, ({ cost }) => cost.usd) / list.length : null);
   const older = average(comparable.slice(0, half));
   const newer = average(comparable.slice(half));
   const top = comparable.reduce((best, item) => (!best || item.cost.usd > best.cost.usd ? item : best), null);
-  const kept = ended.length - comparable.length;
+  const kept = ended.length - repriced.length;
+  const incomplete = repriced.length - comparable.length;
   const base = {
     sample: { n: comparable.length, of: 'sessions priced at today\'s list prices' }, sessions: ended.length, kept_logged: kept,
-    cost_usd: summary.cost_usd, main_cost_usd: summary.main.cost_usd,
+    incomplete, cost_usd: summary.cost_usd, main_cost_usd: summary.main.cost_usd,
     subagents_cost_usd: summary.subagents.cost_usd, older: { n: half, avg_usd: older }, newer: { n: comparable.length - half, avg_usd: newer },
     change_percent: null, top: top && { session_id: top.row.session_id, ts: top.row.ts, cost_usd: top.cost.usd },
   };
@@ -385,7 +388,8 @@ function costSignal(rows, sinceMs, { minSample, costRisePercent }, add) {
     value: base.change_percent, threshold: costRisePercent, sample: base.sample,
     summary: `The newer ${plural(base.newer.n, 'session')} cost ${money(newer)} a session against ${money(older)} for the older ${half}, ` +
       `up ${base.change_percent}%, over ${costRisePercent}%; the most costly was ${top.row.session_id} at ${money(top.cost.usd)}` +
-      `${kept ? `; ${plural(kept, 'session')} kept the price ${kept === 1 ? 'it' : 'they'} logged, left out` : ''}.`,
+      `${kept ? `; ${plural(kept, 'session')} kept the price ${kept === 1 ? 'it' : 'they'} logged, left out` : ''}` +
+      `${incomplete ? `; ${incomplete} incomplete estimates left out` : ''}.`,
     lesson: { tier: 'P2', kind: 'improvement', target: null, key: 'health:cost-rise' },
   });
   return { status: PROBLEM, ...base };
@@ -516,8 +520,9 @@ export function formatHealth({ thresholds, problems, signals }, { file, since, s
   const trend = cost.change_percent === null ? '' : `; ${money(cost.newer.avg_usd)} a session in the newer half against ${money(cost.older.avg_usd)}, ` +
     `${cost.change_percent >= 0 ? 'up' : 'down'} ${Math.abs(cost.change_percent)}% (threshold ${thresholds.health.costRisePercent}%)`;
   const keptLogged = cost.kept_logged ? `, ${cost.kept_logged} of them at the price they logged and left out of the halves` : '';
+  const partial = cost.incomplete ? `, ${cost.incomplete} with unpriced usage left out of the halves` : '';
   lines.push(`${head('Session cost', cost)} (${n(cost.older.n, minSample)} sessions a half); ` +
-    `${plural(cost.sessions, 'session')}, ${money(cost.cost_usd)}${keptLogged}${trend}`);
+    `${plural(cost.sessions, 'session')}, ${money(cost.cost_usd)}${keptLogged}${partial}${trend}`);
   const without = [...prices.fallback, ...prices.unpriced];
   const listed = without.length ? `: ${without.join(', ')}` : '';
   const dates = prices.stale.map((table) => `${table.host} on ${table.read_on}`).join(', ');

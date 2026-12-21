@@ -12,6 +12,7 @@ import { deliverHandoffs, handoffMarkers, handoffSince } from '../plugins/aidria
 import { briefLine, briefMark, claimedPaths, denyRow, dispatchRow, sessionRow, stopAgent } from '../plugins/aidrian/lib/dispatch-rows.mjs';
 import { formatReport, summarize } from '../plugins/aidrian/lib/report-agents.mjs';
 import { formatDocs, summarizeDocs } from '../plugins/aidrian/lib/report-docs.mjs';
+import { summarizeSessions } from '../plugins/aidrian/lib/report-sessions.mjs';
 import { parseSince } from '../plugins/aidrian/lib/report.mjs';
 import { DEFAULTS } from '../plugins/aidrian/lib/config.mjs';
 import { endedSessions } from '../plugins/aidrian/lib/jsonl.mjs';
@@ -1184,6 +1185,28 @@ test('aidrian report and report docs say when telemetry is off, and --json carri
   assert.deepEqual(JSON.parse(report(['--json']).stdout).coverage, {
     enabled: false, doc_reads: true, hook_denies: true, rows_without_doc_reads: 0, runs_without_send_back: 0, rotated_out_before: null,
   });
+});
+
+test('sessionRow excludes a shared model on both sides when only a subagent writes, including on repricing', (t) => {
+  const { base, dir } = project(t);
+  const shared = 'openai/gpt-5.5';
+  const sibling = 'claude-opus-5-5';
+  const line = (id, model, writes = 0) => JSON.stringify({ type: 'assistant',
+    message: { id, model, usage: { input_tokens: 100_000, cache_creation_input_tokens: writes } } });
+  const main = path.join(base, 's1.jsonl');
+  writeFileSync(main, [line('m1', shared), line('m2', sibling)].join('\n'));
+  mkdirSync(path.join(base, 's1/subagents'), { recursive: true });
+  writeFileSync(path.join(base, 's1/subagents/agent-a.jsonl'), [line('a1', shared, 1), line('a2', sibling)].join('\n'));
+  const row = sessionRow({ session_id: 's1', transcript_path: main }, findProject(dir), { env: {}, now: NOW });
+  assert.deepEqual(row.cost_by_model, { [sibling]: 0.8 });
+  assert.deepEqual([row.cost_usd, row.main.cost_usd, row.subagents.cost_usd], [0.8, 0.4, 0.4]);
+  assert.equal(row.main.tokens_by_model[shared].input, 100_000);
+  row.main.cost_usd = 0.9; // Earlier rows logged the write-free side independently.
+  const summary = summarizeSessions([row]);
+  assert.deepEqual([summary.cost_usd, summary.main.cost_usd, summary.subagents.cost_usd], [0.8, 0.4, 0.4]);
+  assert.equal(summary.main.cost_logged_usd, 0.9);
+  assert.equal(summary.top[0].main_cost_usd, 0.4);
+  assert.deepEqual(summary.unknown_models, [shared]);
 });
 
 test('sessionRow splits main and subagents, with effort, cost per model, cache writes, and tool calls', (t) => {

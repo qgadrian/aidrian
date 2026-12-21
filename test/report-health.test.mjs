@@ -228,6 +228,20 @@ test('summarizeHealth names the leading cause of the send-backs, and keeps one s
   assert.deepEqual(unrecorded.lesson, lesson('code-reviewer'));
 });
 
+test('the session cost trend excludes incomplete estimates separately from logged fallback but totals keep priced siblings', () => {
+  const session = (i, fields) => ({ event: 'session', ts: at(100 - i), session_id: `p${i}`, ...fields });
+  const rows = Array.from({ length: 10 }, (_, i) => session(i, priced(1)));
+  const model = 'openai/gpt-5.5';
+  rows.push(session(10, { tokens_by_model: { ...priced(100).tokens_by_model, [model]: { cache_write: 5 } } }),
+    session(11, { tokens_by_model: { unknown: { input: 20 } } }),
+    session(12, { models: [model], tokens: { input: 20 }, cost_usd: 2 }));
+  const health = summarizeHealth({ rows, sinceMs: SINCE, now: NOW, knowledge: EMPTY_KNOWLEDGE, reviews: null, config: configWith() });
+  const { cost } = health.signals;
+  assert.deepEqual([cost.sessions, cost.sample.n, cost.incomplete, cost.kept_logged, cost.cost_usd], [13, 10, 2, 1, 112]);
+  assert.deepEqual([cost.older.avg_usd, cost.newer.avg_usd, cost.change_percent, cost.top.cost_usd], [1, 1, 0, 1]);
+  assert.match(formatHealth(health, { file: 'f', since: '30d' }), /2 with unpriced usage left out of the halves/u);
+});
+
 test('the session cost trend compares only sessions priced at today`s tables, and counts those that kept their logged price', () => {
   // Ten older sessions, each $0.10 of Opus 5.5 at today's price. Six newer ones are Haiku 5.5 rows written before the
   // split's cutoff was kept: they keep the $0.50 they logged. With the same use, mixing them in reads as a rise.

@@ -36,7 +36,11 @@ const noSide = () => ({ tokens: noTokens(), cost_usd: 0, cost_logged_usd: 0, req
 // `record[key]` when it is the object's own number, else 0: a model named `constructor` reads nothing inherited.
 const ownNumber = (record, key) => (Object.hasOwn(record, key) && Number.isFinite(record[key]) ? record[key] : 0);
 // A side's cost: its own tokens per model, or its summed tokens priced as the session's one model (model-prices.mjs rowCostUsd).
-const sideCost = (row, side) => rowCostUsd({ models: row.models, ...side });
+function sideCosts(row) {
+  const excluded = unpricedModels([row]);
+  const price = (side) => rowCostUsd({ models: row.models, ...side }, undefined, excluded);
+  return { main: price(row.main), subagents: price(row.subagents) };
+}
 
 // Sessions that ended since `sinceMs`. A session resumed and ended again writes another row with its whole transcript,
 // so the last row per session counts and the earlier ones are left out. `without_split` counts the rows written before
@@ -50,7 +54,7 @@ export function summarizeSessions(rows, { sinceMs = 0 } = {}) {
   const costs = new Map(sessions.map((row) => [row, rowCostUsd(row)]));
   const usd = (row) => costs.get(row).usd;
   const split = sessions.filter((row) => row.main && row.subagents);
-  const sides = new Map(split.map((row) => [row, { main: sideCost(row, row.main), subagents: sideCost(row, row.subagents) }]));
+  const sides = new Map(split.map((row) => [row, sideCosts(row)]));
   const main = split.reduce((sum, row) => addSide(sum, row.main, sides.get(row).main), noSide());
   const subagents = split.reduce((sum, row) => addSide(sum, row.subagents, sides.get(row).subagents), noSide());
   const keptSides = split.map((row) => Object.values(sides.get(row)).filter((cost) => !cost.exact)).filter((kept) => kept.length);

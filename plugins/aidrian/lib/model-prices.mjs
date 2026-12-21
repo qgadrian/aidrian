@@ -107,10 +107,11 @@ function usageOf(tokens) {
 // The cost of `entries`, [model, tokens] pairs, at `tables`: { usd, by_model }, or null when one cannot be priced from its
 // tokens: a model whose row has an `over` tier, from tokens whose split was not made at that tier's cutoff
 // (`over_prompt`), or holds no split or no cutoff. A table with no tier prices the whole at its one rate.
-function priced(entries, tables) {
+function priced(entries, tables, excluded) {
   let total = 0;
   const byModel = {};
   for (const [model, tokens] of entries) {
+    if (excluded.includes(model)) continue;
     if (!isObject(tokens)) return null;
     const price = priceFor(model, tables);
     if (!price || unsupportedWrites(tokens, price)) continue;
@@ -131,16 +132,17 @@ function priced(entries, tables) {
 // holds no tokens, keeps its logged cost; so does one that names no model and logged a cost, while one that names no
 // model and logged $0 costs $0, exactly. A model no table prices costs $0 and is left out of `by_model`, as
 // estimateCostUsd leaves it out. Every report view reads a row's cost through this function.
-export function rowCostUsd(row, tables = priceTables()) {
+// A session side inherits the whole session's exclusions, even if only the other side wrote to the cache.
+export function rowCostUsd(row, tables = priceTables(), excluded = []) {
   const logged = Number.isFinite(row?.cost_usd) ? row.cost_usd : 0;
   const kept = { usd: logged, logged, exact: false, by_model: isObject(row?.cost_by_model) ? { ...row.cost_by_model } : {} };
   const models = Array.isArray(row?.models) ? row.models.filter((model) => typeof model === 'string' && model !== '') : [];
   let result = null;
   // An empty `tokens_by_model`, such as a session's side that made no request, prices to $0 exactly.
-  if (isObject(row?.tokens_by_model)) result = priced(Object.entries(row.tokens_by_model), tables);
+  if (isObject(row?.tokens_by_model)) result = priced(Object.entries(row.tokens_by_model), tables, excluded);
   // Naming no model, a row is priced at $0 only when it logged $0; a cost it logged is kept, as any kept cost is.
   else if (!models.length) return logged === 0 ? { usd: 0, logged, exact: true, by_model: {} } : kept;
-  else if (models.length === 1 && isObject(row.tokens)) result = priced([[models[0], row.tokens]], tables);
+  else if (models.length === 1 && isObject(row.tokens)) result = priced([[models[0], row.tokens]], tables, excluded);
   return result ? { ...result, logged, exact: true } : kept;
 }
 

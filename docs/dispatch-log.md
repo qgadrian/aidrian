@@ -519,7 +519,9 @@ Each signal names its sample and is judged by config.json [`telemetry.health`](c
   so a price change between the halves is no rise: a problem when the newer half costs over `costRisePercent` more a
   session than the older half. Only the sessions priced at today's tables compare: one that keeps the price it logged
   is left out of the halves, the sample, and the most costly session, and the line counts it, as `--json` does in
-  `kept_logged`; the session count and total still cover every session. Fix: `cost`.
+  `kept_logged`. A session repriced with any model omitted also stays out of the comparison and the most costly
+  session, counted separately as `incomplete`. The session count and total still include all sessions and the
+  priced portion of each incomplete estimate. Fix: `cost`.
 - **Model prices**, over the models the window's `session` and `stop` rows ran, priced by the tables as they are now:
   a problem when a model has no [price row](#model-prices) of its own, so a family's fallback row priced it or none did.
   A table that holds a row read over 60 days ago is a problem only in a checkout of the plugin's own repository,
@@ -573,7 +575,8 @@ assuming no host. A table has:
   So `opus-4` never prices `opus-4-5`, and an alias that adds a digit, such as `claude-opus-4-0`, needs a row of its own.
   `cacheRead` is a cache hit's multiple of the input rate, 0.1 unless set; cache writes cost 1.25x (5 minutes) and 2x (1 hour).
   With `cacheWrites: false`, any write makes that model's usage in the row unpriced, even without a tier split.
-  Other models still count. Sessions and health name the affected model.
+  A session excludes that model from both the main and subagent estimates even if only one side wrote to the cache.
+  Token counts remain intact. Other models still count. Sessions and health name the affected model.
   `over` is the price of a request whose prompt, cache reads and writes included, is over `over.prompt` tokens.
   A row with `fallback: true` prices a family's model that no row of its own names, at the family's newest price, and
   flags it, so `aidrian report health` names the model. A row with `unconfirmed` is a retired price the page no longer lists.

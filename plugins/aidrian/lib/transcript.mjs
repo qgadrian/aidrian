@@ -107,12 +107,12 @@ export function partOf(acc, keep = () => true) {
 
 // Estimated USD in total and per model, at the host adapters' prices (lib/model-prices.mjs). A model no table prices is
 // listed in `unknownModels` and costs nothing here. `aidrian report health` names a model only a fallback row prices.
-export function estimateCostUsd(perModel) {
+export function estimateCostUsd(perModel, excluded = []) {
   let total = 0;
   const unknownModels = [];
   const byModel = {};
   for (const [model, usage] of Object.entries(perModel)) {
-    const price = priceFor(model);
+    const price = excluded.includes(model) ? null : priceFor(model);
     const cost = price ? costUsd(usage, price) : null;
     if (cost === null) {
       unknownModels.push(model);

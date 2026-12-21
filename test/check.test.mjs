@@ -254,7 +254,7 @@ test('check warns of OpenCode\'s unguarded tracker route once the project\'s Ope
   const { status, stderr } = await run(['check'], dir);
   assert.equal(status, 0, stderr);
   assert.match(stderr, /^warning: tracker\.enabled: on OpenCode, a write through any MCP tool without active session guards passes unchecked: the sessionGuards plugin option defaults to false$/mu);
-  assert.match(stderr, /^warning: tracker\.enabled: nobody has verified the guard on OpenCode/mu);
+  assert.match(stderr, /^warning: tracker\.enabled: coverage of all tracker writes on OpenCode is unverified, so writes may pass unchecked: the bridge records tracker reads by default; checking tracker writes requires sessionGuards: true and successful guard setup$/mu);
 });
 
 // Config alone cannot confirm that session guards run.

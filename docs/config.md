@@ -2552,7 +2552,8 @@ A host that is not set up here, or that no adapter can find, gets no warning, wh
 
 While `tracker.enabled` is true, `aidrian check` also warns of what would leave the guard silent:
 a route a [host](providers/adding-a-host.md#adding-a-host) or [tracker](providers/adding-a-host.md#adding-a-tracker) adapter says no hook reaches,
-a host whose hooks wait on a person's trust with none on record or are turned off, and a host set up here whose guard nobody has verified.
+a host whose hooks wait on a person's trust with none on record or are turned off, and a host set up here where
+coverage of all tracker writes is unverified.
 [Where the tracker guard is verified](hooks.md#where-the-tracker-guard-is-verified) says what was checked on each host.
 
 A project that adopts the key sets [`requires.aidrian`](#plugin-version), since an older plugin rejects it, and `provider` needs a plugin that ships it.

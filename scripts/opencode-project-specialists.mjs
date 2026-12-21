@@ -1,6 +1,7 @@
 import { lstatSync, readdirSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { DEFINITION_CAP, PROJECT_AGENTS, readDefinition } from '../plugins/aidrian/lib/hosts/claude-code-agents.mjs';
+import { projectSkillId } from '../plugins/aidrian/opencode/install.mjs';
 import { openCodeFields, parseAgentSource } from './build.mjs';
 
 const builtins = new Set(['build', 'plan', 'general', 'explore', 'compaction', 'title', 'summary']);
@@ -18,7 +19,7 @@ function tools(value) {
   return list;
 }
 
-function restrictions(meta, warnings) {
+function restrictions(meta, warnings, skills) {
   const excluded = tools(meta.disallowedTools === undefined ? [] : meta.disallowedTools);
   if (meta.tools === undefined) warnings.push('inherited tools narrowed to local discovery');
   const requested = tools(meta.tools === undefined ? ['Read', 'Glob', 'Grep'] : meta.tools);
@@ -28,13 +29,18 @@ function restrictions(meta, warnings) {
   for (const tool of selected) {
     const action = actions.get(tool);
     if (!action || (!writable && ['edit', 'shell', 'subagent'].includes(action))) {
-      warnings.push(`not mapped: ${tool}`);
+      warnings.push(`not mapped: ${tool} (dependent checks unresolved)`);
       continue;
     }
     permitted.add(action);
   }
   const permissions = [{ action: '*', resource: '*', effect: 'deny' }];
   for (const action of permitted) permissions.push({ action, resource: '*', effect: 'ask' });
+  if (excluded.includes('Skill')) {
+    if (skills.size) warnings.push('Skill excluded; declared skills unresolved');
+  } else if (!permitted.has('skill')) {
+    for (const resource of skills) permissions.push({ action: 'skill', resource, effect: 'ask' });
+  }
   return permissions;
 }
 
@@ -46,6 +52,19 @@ function sources(project) {
     if (!lstatSync(directory).isDirectory()) throw new Error(`Expected an unlinked directory: ${directory}`);
   }
   return { directory, files: new Set(readdirSync(directory)) };
+}
+
+function declaredSkills(skills, id, warnings) {
+  if (!Array.isArray(skills) || !skills.every(skill => typeof skill === 'string' && /^[\w:-]+$/.test(skill))) {
+    throw new Error(`${id}: expected a list of skill IDs`);
+  }
+  const mapped = new Set();
+  for (const skill of skills) {
+    const resource = projectSkillId(skill);
+    if (resource) mapped.add(resource);
+    else warnings.push(`unresolved skill: ${skill}`);
+  }
+  return mapped;
 }
 
 function specialist({ directory, files }, id) {
@@ -67,14 +86,15 @@ function specialist({ directory, files }, id) {
   if (permissionMode !== 'default') throw new Error(`${id}: unsupported permissionMode`);
   const known = ['name', 'description', 'tools', 'disallowedTools', 'permissionMode', 'skills'];
   const warnings = Object.keys(meta).filter(key => !known.includes(key)).map(key => `ignored: ${key}`);
-  const permissions = restrictions(meta, warnings);
+  const mapped = declaredSkills(skills, id, warnings);
+  const permissions = restrictions(meta, warnings, mapped);
   let system = body;
-  if (!Array.isArray(skills) || !skills.every(skill => typeof skill === 'string' && /^[\w:-]+$/.test(skill))) {
-    throw new Error(`${id}: expected a list of skill IDs`);
-  }
   if (skills.length) {
     warnings.push('no skill preload');
     system = `Source skills (not preloaded): ${skills.join(', ')}.\n\n${body}`;
+    if (mapped.size && permissions.some(rule => rule.action === 'skill')) {
+      system = `Load these skills by ID before starting: ${[...mapped].join(', ')}. Report unavailable skills and unsupported checks as unresolved.\n${system}`;
+    }
   }
   if (warnings.length) console.error(`${id}: ${warnings.join('; ')}`);
   return { ...openCodeFields({ file, meta: { description } }, { permissions }), system };

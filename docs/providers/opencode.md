@@ -46,12 +46,24 @@ registers nothing and writes no files. Compare with existing definitions before 
 missing entries into project `opencode.jsonc`. Avoid built-in or configured name collisions.
 
 V2 [permissions](https://opencode.ai/docs/permissions) deny everything first, then ask for
-mapped tools on the explicit list minus exclusions. Without `tools`, only Read, Glob and Grep
-are candidates. Edit and Write must both be present for editing (including patch), shell or
+mapped tools on the explicit list minus exclusions. Without `tools`, the base list is Read,
+Glob and Grep. Edit and Write must both be present for editing (including patch), shell or
 delegation; shell and delegation also require Bash and Agent respectively. Scoped tool rules
 and non-default permission modes stop export. Each successful export warns on stderr to review
 permissions before installation: agent `ask` rules can override global denials. Shell access
 is not sandboxed. No live dispatch is part of this check.
+
+Declared `skills` get exact `ask` rules unless `Skill` is already available generally or
+explicitly excluded. Plain IDs keep their names. Only skills in the plugin's OpenCode catalog
+lose the `aidrian:` prefix (`aidrian:knowledge` becomes `knowledge`). Check the installed
+skill behind each ID before use. Other namespaces and unsupported tools stay unresolved;
+do not count dependent checks as passed. No skill is installed or preloaded.
+
+Discovery does not mean permission to load. On OpenCode 2.6.6,
+`node scripts/opencode-project-specialists-proof.mjs` used disposable loopback sessions:
+the reviewer saw only the declared skill, while the editor with `Skill` saw both fixtures.
+The unattended reviewer received `permission.rejected` when loading `knowledge`. Use an
+attended session for approval; the export does not grant automatic access.
 
 ### Managed global setup
 

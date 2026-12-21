@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { DEFINITION_CAP, PROJECT_AGENTS } from '../plugins/aidrian/lib/hosts/claude-code-agents.mjs';
 
-function setup(t, fields = '') {
+function setup(t, fields = '', skills = 'sample:guide') {
   const project = mkdtempSync(join(tmpdir(), 'specialists-'));
   t.after(() => rmSync(project, { recursive: true, force: true }));
   const dir = join(project, PROJECT_AGENTS);
@@ -15,7 +15,7 @@ function setup(t, fields = '') {
   writeFileSync(join(dir, 'local.md'), `---
 name: local
 description: "Check: examples"
-skills: [sample:guide]
+skills: [${skills}]
 ${fields}
 ---
 Keep this.
@@ -101,4 +101,38 @@ test('scoped exclusions fail without a snippet', t => {
   assert.equal(result.status, 1);
   assert.equal(result.stdout, '');
   assert.match(result.stderr, /scoped/);
+});
+
+test('reviewer asks only for exact declared skills, not shell, delegation or editing', t => {
+  const result = setup(t, 'tools: [Read, Bash, Agent, LSP]\ndisallowedTools: [Edit, Write]',
+    'aidrian:knowledge, knowledge, local-guide, sample:guide, aidrian:unknown').run('local');
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stderr, /unresolved skill: sample:guide/);
+  assert.match(result.stderr, /unresolved skill: aidrian:unknown/);
+  assert.match(result.stderr, /Bash \(dependent checks unresolved\)/);
+  const { permissions, system } = JSON.parse(result.stdout).agents.local;
+  assert.match(system, /Load these skills by ID before starting: knowledge, local-guide/);
+  assert.deepEqual(permissions, [
+    { action: '*', resource: '*', effect: 'deny' },
+    { action: 'read', resource: '*', effect: 'ask' },
+    { action: 'skill', resource: 'knowledge', effect: 'ask' },
+    { action: 'skill', resource: 'local-guide', effect: 'ask' },
+  ]);
+});
+
+test('explicit Skill exclusion wins and an editor keeps its existing Skill scope', t => {
+  for (const fields of ['tools: [Read, Skill]\ndisallowedTools: Skill', 'disallowedTools: [Skill]']) {
+    const result = setup(t, fields, 'aidrian:knowledge').run('local');
+    assert.match(result.stderr, /Skill excluded/);
+    const { permissions, system } = JSON.parse(result.stdout).agents.local;
+    assert.ok(!permissions.some(rule => rule.action === 'skill'));
+    assert.doesNotMatch(system, /Load these skills/);
+  }
+  const result = setup(t, 'tools: [Edit, Write, Skill]', 'aidrian:knowledge').run('local');
+  assert.deepEqual(JSON.parse(result.stdout).agents.local.permissions, [
+    { action: '*', resource: '*', effect: 'deny' },
+    { action: 'edit', resource: '*', effect: 'ask' },
+    { action: 'skill', resource: '*', effect: 'ask' },
+  ]);
+  rejected(setup(t, 'tools: Read', '"local-*"').run('local'), /skill IDs/);
 });

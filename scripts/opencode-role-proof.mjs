@@ -97,6 +97,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       const rows = load('records/dispatch-log.jsonl').trim().split('\n').map(JSON.parse).filter(row => row.event === 'dispatch');
       assert.ok(rows.every(row => row.session_id === events[0].sessionID));
       assert.equal(rows.length, 3);
+      assert.ok(rows.every(row => row.background === true && row.status === 'async_launched'));
       for (const row of rows) assert.equal(row.agent_id, events[row.agent_type === 'general' ? 1 : 4].id);
       assert.deepEqual(rows.map(row => [row.dispatcher, row.agent_type, row.main_thread, row.resumed]).sort(), [
         ['general', 'explore', false, false], ['main', 'general', true, false], ['main', 'general', true, true],

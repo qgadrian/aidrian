@@ -862,10 +862,10 @@ held the first resume response. With that request open and the first tool result
 the parent sent a second resume to the same ID. OpenCode 2.6.6 acknowledged it before
 release (8 s fallback release fails the proof). The next child request carried the first
 draft followed by the second prompt.
-Both resume prompts appeared in dispatch records, but only one resumed correction and
-one resumed answer reached their destinations. The correction named the initial marker,
-the parent received the second answer under the original ID, and both folders stayed
-empty at every snapshot. This does not guarantee a separate result per resume or establish
+Both resume prompts appeared in dispatch records. The single resumed correction named
+the initial marker. The final parent request history contained exactly two child results
+under the original ID: the initial answer and the second resume's answer. Both folders
+stayed empty at every snapshot. This does not guarantee a separate result per resume or establish
 an internal queue policy. One repeat hit the 45 s standalone run limit. A timeout
 is inconclusive, not evidence of rejection or queuing.
 

@@ -6,9 +6,17 @@ import { stream } from './opencode-proof.mjs';
 const turns = ['initial', 'first', 'second'];
 const prompt = (folder, id) => `Check ${id}.\nHandoff file: ${folder}/${id}-general.json`;
 
-export function verifyBusy({ root, child, folder, events, tools, rows, files }) {
+const result = (child, turn) => `<background-result kind="subagent" sessionID="${child}" state="completed" description="Check marker">
+answer-${turn}
+</background-result>`;
+
+export function verifyBusy({ root, child, folder, events, tools, rows, files, history }) {
   for (const id of [root, child]) assert.match(id, /^ses_[a-zA-Z0-9]+$/u);
   assert.notEqual(root, child);
+  // Compare whole messages: an extra result can share a request or even a user message.
+  const deliveries = history.filter(m => m.role === 'user' || /<background-result\b[^>]*\bsessionID=/u.test(m.content));
+  assert.deepEqual(deliveries.map(m => m.content),
+    ['Run the probe', result(child, 'initial'), result(child, 'second')]);
   assert.deepEqual(tools, turns.map(id => [id, child]));
   assert.deepEqual(events, ['initial', 'correct-initial', 'received-initial', 'hold', 'send-second',
     'ack-second', 'release', 'second', 'correct-second', 'received-second']);
@@ -24,7 +32,7 @@ export function verifyBusy({ root, child, folder, events, tools, rows, files }) 
 
 function probe([folder]) {
   const events = [], tools = [];
-  let root, child, held, ready, timer, turn;
+  let root, child, held, ready, timer, turn, history;
   function send(res, id) {
     const args = { agent: 'general', description: 'Check marker', prompt: prompt(folder, id), sessionID: child };
     const call = { index: 0, id, type: 'function', function: { name: 'subagent', arguments: JSON.stringify(args) } };
@@ -62,9 +70,7 @@ function probe([folder]) {
       return answer('DONE');
     }
     if (!child) return send(res, 'initial');
-    assert.equal(last.content, `<background-result kind="subagent" sessionID="${child}" state="completed" description="Check marker">
-answer-${turn}
-</background-result>`);
+    assert.equal(last.content, result(child, turn));
     events.push(`received-${turn}`);
     if (turn === 'initial') return send(res, 'first');
     return answer('DONE');
@@ -75,7 +81,10 @@ answer-${turn}
       snapshot();
       root ??= session;
       const last = messages.at(-1);
-      if (session === root) return parent(last, res, answer, tool);
+      if (session === root) {
+        history = messages;
+        return parent(last, res, answer, tool);
+      }
       child ??= session;
       assert.equal(session, child);
       const id = turns.find(name => last.content.endsWith(prompt(folder, name)));
@@ -102,8 +111,8 @@ answer-${turn}
       attempt();
     },
     verify(data) {
-      verifyBusy({ root, child, folder, events, tools, ...data });
-      console.log('OpenCode 2.6.6: second resume acknowledged while held, executed after first draft; one resumed delivery.');
+      verifyBusy({ root, child, folder, events, tools, history, ...data });
+      console.log('OpenCode 2.6.6: second resume acknowledged while held; final parent history shows initial and second answers only.');
     },
   };
 }

@@ -1775,8 +1775,9 @@ Only that container loads the core, in a context without module resolution, proc
 filesystem access or dynamic code generation. The container, not the JS context,
 provides isolation. Success returns only package identity and the two pinned digests.
 
-The standalone check passed on synthetic archives in Colima before the split-header
-and split-body fixture was added. That larger fixture still needs a live run.
+The standalone check passed on synthetic archives in Colima before the split-input,
+historical timestamp, binary owner, interior dot and alternate root fixtures were added.
+These fixtures check exact file names and bytes and still need a live run.
 Independent physical checks cover
 checksums, sizes, padding and two terminating zero blocks. Only one local PAX path
 record up to 4096 bytes may precede an entry. Valid empty directories emit no frame;

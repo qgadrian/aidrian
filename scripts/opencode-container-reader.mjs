@@ -83,7 +83,7 @@ export function readFrames(raw, next, emit, prefix = 'node_modules/fixture', pro
 
 // Fixed synthetic corpus only. No input from a project or dependency lock.
 export function exercise(parse) {
-  function member(path, type, data = '') {
+  function member(path, type, data = '', metadata) {
     const body = Buffer.from(data);
     const block = Buffer.alloc(512 + Math.ceil(body.length / 512) * 512);
     block.write(path);
@@ -93,6 +93,7 @@ export function exercise(parse) {
     block.fill(32, 148, 156);
     block.write(type, 156);
     block.write('ustar\0' + '00', 257);
+    metadata?.(block);
     const sum = block.subarray(0, 512).reduce((a, b) => a + b, 0);
     block.write(sum.toString(8).padStart(6, '0') + '\0 ', 148);
     body.copy(block, 512);
@@ -102,25 +103,45 @@ export function exercise(parse) {
   const file = member('package/d/a', '0', 'a');
   const meta = data => member('PaxHeader', 'x', data);
   const end = Buffer.alloc(1024);
+  function accept(raw, expected, prefix = 'node_modules/fixture', integrity) {
+    let index = 0;
+    parse(raw, next => readFrames(raw, next, (name, data) => {
+      const [target, payload] = expected[index++];
+      ok(name === `${prefix}/${target}` && data.equals(Buffer.from(payload)));
+    }, prefix, undefined, {}, integrity));
+    ok(index === expected.length);
+  }
   const path = `package/d/${'b'.repeat(120)}`;
   const pax = meta(`140 path=${path}\n`);
   const good = Buffer.concat([dir, file, pax, file, end]);
-  const frames = [];
-  parse(good, next => readFrames(good, next, (name, data) => frames.push(`${name}:${data}`)));
-  ok(frames.join(',') === `node_modules/fixture/d/a:a,node_modules/fixture/${path.slice(8)}:a`);
+  accept(good, [['d/a', 'a'], [path.slice(8), 'a']]);
+  const historical = member('dated', '0', 'time', h => {
+    h.write('package/d', 345);
+    h.write('12345670123\0', 476);
+    h.write('12345670124\0', 488);
+  });
+  const owned = member('package/owner', '0', 'binary', h => {
+    h.writeBigUInt64BE(0x8000000000000001n, 108);
+    h.writeBigUInt64BE(0x8000000000200000n, 116);
+  });
+  const dotted = member('package/./literal', '0', 'dot');
+  const legacy = Buffer.concat([historical, owned, dotted, end]);
+  accept(legacy, [['d/dated', 'time'], ['owner', 'binary'], ['literal', 'dot']]);
+  // Exercise the post-verification root policy only, not a substitute archive pin.
+  const alternate = Buffer.concat([member('ws/index.d.ts', '0', 'types'), end]);
+  const ws = 'sha512-67MQl+fpWKVTT1NYdnmo3U4sc/xPo/zQBncVnI74qmQa0z/b+1g6iYqNmGCPbxO+zz2aklb08a0oHfegiVd0/w==';
+  accept(alternate, [['index.d.ts', 'types']], 'node_modules/@types/ws', ws);
   // With 262143-byte chunks the first cut splits the second header, the
   // next splits its body. Check both names and every byte, in order.
   const first = Buffer.alloc(261120, 0x61);
   const second = Buffer.alloc(263168, 0xff);
   second.writeUInt32BE(0x0080fe01, 262140);
   const split = Buffer.concat([member('package/a', '0', first), member('package/b', '0', second), end]);
-  const files = [];
-  parse(split, next => readFrames(split, next, (name, data) => files.push([name, data])));
-  ok(files.length === 2 && files[0][0] === 'node_modules/fixture/a' && files[0][1].equals(first) &&
-    files[1][0] === 'node_modules/fixture/b' && files[1][1].equals(second));
+  accept(split, [['a', first], ['b', second]]);
   const bad = Buffer.from(file);
   bad[0] ^= 1;
   for (const blocks of [[bad], [file, file], [file, dir, member('package/d', '0')],
+    [dotted, member('package/literal', '0')], [member('package/././a', '0')],
     [member('package/a/', '0')], [member('package/d', '5', 'x')], [member('package/../a', '0')],
     [meta('21 path=package/../a\n'), file], [meta('9 size=1\n'), file], [pax], [pax, pax, file],
     [meta('a'.repeat(4097)), file], [file, end, file], [file.subarray(0, 512)],

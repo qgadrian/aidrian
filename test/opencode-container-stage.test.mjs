@@ -297,6 +297,7 @@ test('synthetic reader corpus accepts directories and a local long path; rejects
   const end = { type: 'end' };
   const long = `package/d/${'b'.repeat(120)}`;
   const paths = new Map([[`140 path=${long}\n`, long], ['21 path=package/../a\n', 'package/../a']]);
+  const accepted = [];
   exercise((archive, consume) => {
     const events = [];
     let override;
@@ -310,8 +311,12 @@ test('synthetic reader corpus accepts directories and a local long path; rejects
       override = undefined;
     });
     events.push(end);
+    const names = events.filter(event => event.entry).map(event => event.entry.path);
     consume(() => events.shift());
+    accepted.push(names);
   });
+  assert.deepEqual(accepted, [['package/d/', 'package/d/a', long],
+    ['package/d/dated', 'package/owner', 'package/./literal'], ['ws/index.d.ts'], ['package/a', 'package/b']]);
   // Replay complete matching sequences independently of the corpus double.
   // A valid first file must stay buffered when a later member is refused.
   function replay(blocks, sequence, expected) {

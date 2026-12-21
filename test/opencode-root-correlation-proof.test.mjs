@@ -58,6 +58,14 @@ for (const key of ['prompts', 'contexts', 'http', 'stored', 'requests', 'idle', 
   });
 }
 
+test('matching prompt and stored IDs cannot reuse the first root’s message ID', async () => {
+  const { result, requests } = await fixture();
+  const first = result.prompts[0].messageID;
+  result.prompts[1].messageID = first;
+  result.stored[1].ids[0] = first;
+  assert.throws(() => verify(result, requests), assert.AssertionError);
+});
+
 test('correct root order cannot hide wrong content, reused headers or failed idle', async () => {
   for (const change of [
     r => { r.prompts[0].text = 'Blue probe'; },

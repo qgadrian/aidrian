@@ -1649,7 +1649,10 @@ prompt and context hooks. A unique test header linked each primary HTTP callback
 loopback user text, excluding title requests. Each stored user ID matched the prompt
 message ID and each root finished with successful idle. This checks correlation, not
 authorization or concurrent turns. Hook fields: `@opencode/plugin@2.6.6`
-`dist/promise/session.d.ts` lines 14–43 and 87–94.
+`dist/promise/session.d.ts` lines 14–43 and 87–94. For the stored messages,
+`@opencode/client@2.6.6` declares `message.list` in `dist/promise/generated/client.d.ts`
+line 210. In the same folder, `types.d.ts` lines 5667–5674 define `MessageListInput`
+with `order: "asc"` and a numeric `limit` as supported options.
 
 The published declarations describe the API, not setup timing: `@opencode/sdk@2.6.6`
 `dist/opencode.d.ts` lines 16–18 and 31 (`CreateOptions.plugins` and `create`), and

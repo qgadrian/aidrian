@@ -16,6 +16,12 @@ export function forward(target, key, replacement) {
 
 export async function trial(OpenCode, createEmbeddedPlugin, mode, deadline = 5000) {
   const events = [], reads = [], idle = [];
+  const location = { directory: process.cwd() };
+  function matches(value, source) {
+    if (value?.directory === location.directory) return true;
+    events.push(source + '-mismatch');
+    return false;
+  }
   const ready = Promise.withResolvers();
   const done = Promise.withResolvers();
   const plugin = createEmbeddedPlugin((query, options) => {
@@ -24,6 +30,7 @@ export async function trial(OpenCode, createEmbeddedPlugin, mode, deadline = 500
   });
   const wrapped = { id: plugin.id, async setup(ctx) {
     events.push('bridge-start');
+    if (!matches(ctx.location, 'bridge')) return;
     const session = ctx.session;
     let registered = false;
     const hooks = forward(session, 'hook', (...args) => {
@@ -33,7 +40,10 @@ export async function trial(OpenCode, createEmbeddedPlugin, mode, deadline = 500
         return Promise.reject(Error('fixture refused bridge idle'));
       }
       const result = session.hook(...args);
-      Promise.resolve(result).then(() => { registered = true; }, () => {});
+      Promise.resolve(result).then(() => {
+        events.push('registered');
+        registered = true;
+      }, () => events.push('registration-failed'));
       return result;
     });
     const result = await plugin.setup(forward(ctx, 'session', hooks));
@@ -44,6 +54,7 @@ export async function trial(OpenCode, createEmbeddedPlugin, mode, deadline = 500
   const observed = Promise.withResolvers();
   const observer = { id: 'readiness-observer', async setup(ctx) {
     events.push('observer-start');
+    if (!matches(ctx.location, 'observer')) return;
     await ctx.session.hook('http.request', event => {
       event.request.headers.set('x-proof-kind', event.kind);
       if (event.kind === 'primary') events.push('primary');
@@ -59,17 +70,33 @@ export async function trial(OpenCode, createEmbeddedPlugin, mode, deadline = 500
   const host = await OpenCode.create({ plugins });
   const result = { events, idle, reads };
   try {
-    const { id } = await host.sessions.create({ location: { directory: process.cwd() } });
+    const root = await host.sessions.create({ location });
+    if (!matches(root.location, 'root') || root.parentID != null) throw Error('Unexpected root');
+    const { id } = root;
     result.id = id;
     events.push('created');
+    if (mode !== 'no-read') {
+      events.push('inventory');
+      const expired = Promise.withResolvers();
+      const limit = setTimeout(() => expired.reject(Error('Inventory timeout')), deadline);
+      try {
+        const page = await Promise.race([host.plugin.list({ location }), expired.promise]);
+        if (!matches(page.location, 'inventory')) throw Error('Unexpected inventory directory');
+        events.push('listed');
+      } finally {
+        clearTimeout(limit);
+      }
+    }
     const readyTimeout = Promise.withResolvers();
     const timer = setTimeout(() => readyTimeout.resolve(false), deadline);
     const complete = Promise.all([ready.promise, observed.promise]).then(() => true);
     result.ready = await Promise.race([complete, readyTimeout.promise]).finally(() => clearTimeout(timer));
-    if (!result.ready) {
+    if (!result.ready || mode === 'no-read') {
+      if (result.ready) throw Error('Unexpected readiness without inventory');
       events.push('deadline');
       return result;
     }
+    if (mode !== 'positive') throw Error('Unexpected readiness in control');
     events.push('prompt');
     await host.sessions.prompt({ sessionID: id, text: 'Run the probe' });
     const timeout = setTimeout(() => done.reject(Error('Missing second idle')), 15000);
@@ -93,23 +120,34 @@ export function verify(mode, result, requests) {
   const { events, ready } = result;
   assert.equal(events.at(-1), 'closed');
   assert.ok(events.includes('created'));
-  if (!ready) {
-    assert.deepEqual(requests.filter(r => r.kind !== 'title'), []);
-    assert.deepEqual(events.slice(-2), ['deadline', 'closed']);
-    if (events.length === 3) return 'no setup before deadline; registration untested';
+  if (mode === 'no-read') {
+    assert.equal(ready, false);
+    assert.deepEqual(requests, []);
+    assert.deepEqual(events, ['created', 'deadline', 'closed']);
+    return 'no setup before deadline; registration untested';
   }
-  assert.ok(events.includes('observer'));
-  const steps = events.filter(step => !['observer', 'observer-start', 'created'].includes(step));
+  assert.ok(['positive', 'omit', 'reject'].includes(mode));
+  assert.match(result.id, /^ses_[a-zA-Z0-9]+$/u);
+  const boundary = events.indexOf(mode === 'positive' ? 'prompt' : 'deadline');
+  const before = events.slice(0, boundary);
+  const application = ['created', 'inventory', 'listed'];
+  const observer = ['observer-start', 'observer'];
+  assert.deepEqual(before.filter(e => application.includes(e)), application);
+  assert.deepEqual(before.filter(e => observer.includes(e)), observer);
+  const bridge = before.filter(e => !application.includes(e) && !observer.includes(e));
   if (mode === 'positive') {
     assert.equal(ready, true);
-    assert.ok(events.indexOf('observer') < events.indexOf('prompt'));
-    assert.deepEqual(steps, ['bridge-start', 'setup', 'prompt', 'primary', 'primary', 'closed']);
+    assert.deepEqual(bridge, ['bridge-start', 'registered', 'setup']);
+    assert.deepEqual(events.slice(boundary), ['prompt', 'primary', 'primary', 'closed']);
     verifyTurns(result, requests);
     return 'ready';
   }
   assert.equal(ready, false);
-  const rejected = ['bridge-start', 'rejected', 'setup', 'deadline', 'closed'];
-  assert.deepEqual(steps, mode === 'omit' ? ['deadline', 'closed'] : rejected);
+  assert.deepEqual(events.slice(boundary), ['deadline', 'closed']);
+  assert.deepEqual(bridge, mode === 'omit' ? [] : ['bridge-start', 'rejected', 'setup']);
+  assert.deepEqual(requests, []);
+  assert.deepEqual(result.idle, []);
+  assert.deepEqual(result.reads, []);
   return 'blocked';
 }
 
@@ -123,7 +161,8 @@ export function legacyEntry(entry, filename, options) {
 }
 
 if (import.meta.main ?? legacyEntry(process.argv[1], import.meta.filename, process.execArgv)) {
-  for (const mode of ['positive', 'omit', 'reject']) {
+  const modes = process.argv.includes('--no-read') ? ['no-read'] : ['positive', 'omit', 'reject'];
+  for (const mode of modes) {
     await runEmbedded((dir, cwd) => {
       prepareProject(dir, cwd, { mode: 'auto', maxTokens: 10000 });
       const program = `

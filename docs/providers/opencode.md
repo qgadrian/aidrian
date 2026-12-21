@@ -1623,16 +1623,24 @@ All five SDK 2.6.6 trials passed with npm's default dependency resolution. They 
 delivery, not model prices or a model's response to the question.
 
 On macOS, opt in to the pre-prompt readiness trial with
-`nice -n 19 node scripts/opencode-embedded-readiness-proof.mjs`. The application waits
-for the bridge to register `experimental.idle` successfully and finish setup, and for
-a separate observer to register its hooks. Only that in-memory signal permits the first
-prompt. Neither a trace nor an HTTP request establishes readiness.
+`nice -n 19 node scripts/opencode-embedded-readiness-proof.mjs`. After `sessions.create`,
+the application calls `host.plugin.list({ location })` once. The inventory call and
+the subsequent readiness wait each have a five-second limit. The root, inventory and
+plugin contexts must match the project directory. Only an in-memory signal from successful
+bridge `experimental.idle` registration, completed bridge setup and a separate observer's
+hook registrations permits the first prompt. Neither the list response, a trace nor an
+HTTP request establishes readiness.
 
-On SDK 2.6.6, no plugin entered setup within five seconds after `sessions.create` returned
-in any mode: bridge present, bridge omitted, or bridge idle registration set to reject.
-All three hosts closed with zero prompts and zero model requests. Only the eager test
-fixture exercised the controls. Live registration remains inconclusive: the deadline
-does not establish what triggers setup or authorize unattended work.
+On SDK 2.6.6 the list returned before setup in all three disposable hosts. With the bridge
+ready, one prompt led to two primary requests. Only the second carried the exact automatic
+handoff reminder, once. The same root's stored final idle succeeded. With the bridge omitted
+or its idle registration rejected, the observer registered but readiness timed out. Both
+controls closed with zero prompts and zero provider requests.
+
+Run the command separately with `--no-read` for the baseline. Without an inventory read,
+neither setup started within five seconds after session creation. The host closed without
+a prompt or provider request. These observations do not guarantee what triggers setup,
+establish readiness for other sessions or authorize unattended work.
 
 The published declarations describe the API, not setup timing: `@opencode/sdk@2.6.6`
 `dist/opencode.d.ts` lines 16–18 and 31 (`CreateOptions.plugins` and `create`), and

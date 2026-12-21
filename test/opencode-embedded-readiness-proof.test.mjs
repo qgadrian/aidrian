@@ -18,10 +18,8 @@ test('before Node 22.18, resolve both entry paths but exclude eval imports', t =
   assert.equal(legacyEntry(join(dir, 'missing'), link, []), false);
 });
 
-// SDK 2.6.6 did not enter either setup before the live deadline. Exercise the
-// otherwise unreachable registration paths with an eager host, not as SDK evidence.
 for (const mode of ['positive', 'omit', 'reject']) {
-  test(`eager fixture: ${mode}`, async () => {
+  test(`registration after inventory returns: ${mode}`, async () => {
     const id = 'ses_root';
     const handlers = [];
     const token = Promise.resolve('registered');
@@ -36,7 +34,7 @@ for (const mode of ['positive', 'omit', 'reject']) {
     const reminder = sampleReminder({ tokens: 10000, boundary: null }, { mode: 'auto', maxTokens: 10000 }, null).reason;
     const host = {
       sessions: {
-        create: () => ({ id }),
+        create: ({ location }) => ({ id, location }),
         async prompt() {
           assert.equal(mode, 'positive');
           const messages = [];
@@ -53,7 +51,12 @@ for (const mode of ['positive', 'omit', 'reject']) {
       close() {},
     };
     const sdk = { async create({ plugins }) {
-      for (const plugin of plugins) await plugin.setup({ session });
+      host.plugin = { list({ location }) {
+        setImmediate(async () => {
+          for (const plugin of plugins) await plugin.setup({ session, location });
+        });
+        return { location };
+      }};
       return host;
     }};
     const plugin = list => ({ id: 'bridge', async setup(ctx) {
@@ -63,19 +66,63 @@ for (const mode of ['positive', 'omit', 'reject']) {
         first = false;
       });
       if (mode === 'reject') await assert.rejects(registration, /refused bridge idle/);
-      else assert.equal(registration, token);
+      else {
+        assert.equal(registration, token);
+        await registration;
+      }
     }});
-    const result = await trial(sdk, plugin, mode, 20);
+    const result = await trial(sdk, plugin, mode, 100);
+    assert.deepEqual(result.events.slice(0, 3), ['created', 'inventory', 'listed']);
     assert.equal(verify(mode, result, requests), mode === 'positive' ? 'ready' : 'blocked');
     assert.throws(() => verify(mode, result, [...requests, { kind: 'primary' }]));
+    if (mode !== 'positive') {
+      assert.throws(() => verify(mode, result, [{ kind: 'title' }]));
+      assert.throws(() => verify(mode === 'omit' ? 'reject' : 'omit', result, []));
+    }
   });
 }
 
 test('no setup is inconclusive, never evidence of readiness or successful rejection', () => {
-  const result = { ready: false, events: ['created', 'deadline', 'closed'] };
+  const result = { id: 'ses_root', ready: false, events: ['created', 'deadline', 'closed'] };
+  assert.match(verify('no-read', result, []), /untested/);
   for (const mode of ['positive', 'omit', 'reject']) {
-    assert.match(verify(mode, result, []), /untested/);
+    assert.throws(() => verify(mode, result, []));
     assert.throws(() => verify(mode, result, [{ kind: 'primary' }]));
     assert.throws(() => verify(mode, { ...result, events: ['created', 'prompt', 'deadline', 'closed'] }, []));
   }
 });
+
+for (const fault of ['inventory', 'bridge', 'observer', 'timeout', 'rejection', 'registration']) {
+  test(`no prompt and host closes on ${fault} failure`, async () => {
+    let closed = false;
+    const sdk = { create: ({ plugins }) => ({
+      sessions: {
+        create: ({ location }) => ({ id: 'ses_root', location }),
+        prompt: () => assert.fail('unexpected prompt'),
+      },
+      plugin: { async list({ location }) {
+        if (fault === 'timeout') return new Promise(() => {});
+        if (fault === 'rejection') throw Error('inventory refused');
+        const session = { hook() {} };
+        for (const plugin of plugins) {
+          const role = plugin.id === 'bridge' ? 'bridge' : 'observer';
+          await plugin.setup({ session, location: fault === role ? {} : location });
+        }
+        return { location: fault === 'inventory' ? {} : location };
+      }},
+      close() { closed = true; },
+    }) };
+    const plugin = () => ({ id: 'bridge', async setup(ctx) {
+      if (fault !== 'registration') await ctx.session.hook('experimental.idle', () => {});
+    }});
+    const run = trial(sdk, plugin, 'positive', 20);
+    if (['inventory', 'timeout', 'rejection'].includes(fault)) {
+      await assert.rejects(run, /inventory directory|Inventory timeout|inventory refused/);
+    } else {
+      const result = await run;
+      assert.equal(result.ready, false);
+      assert.throws(() => verify('positive', result, []));
+    }
+    assert.equal(closed, true);
+  });
+}

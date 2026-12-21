@@ -124,7 +124,7 @@ previews the coordinator's current choice and inherits at dispatch.
 Roles with changed instructions or missing restrictions are excluded from the
 picker; native agents remain available according to OpenCode permissions.
 
-**Start coordinated session** checks advertised models and variants, then asks
+**Start orchestrator session** checks advertised models and variants, then asks
 for confirmation before opening a fresh root with the chosen primary model or
 the current model. No prompt is sent. The session stores child choices for fresh
 direct dispatches. Explicit models and resumed children keep native behavior.
@@ -139,11 +139,17 @@ these choices privately. Project selections take precedence across worktrees sha
 an Aidrian project ID. Existing terminal agent exceptions remain directory-specific.
 Without a selection, native inheritance and existing project choices still apply.
 
-Choose **Manage profiles** to create a personal profile or duplicate a template.
+Under **Actions**, choose **Manage profiles** to create a personal profile or duplicate a template.
 To try a change, choose **Duplicate openai**, name the copy, adjust the roles
 and choose **Save profile**. Reopen **Model profiles**, select the copy, review
 the assignments and choose **Start one session**. This leaves both defaults intact.
-Set a default model, then choose model and variant exceptions by responsibility.
+Under **Models**, **Fallback model** supplies the model and effort for responsibilities
+without an explicit assignment. **Orchestrator** sets the model for the primary
+agent (`aidrian-coordinator`). Rename, save and cancel appear under **Actions**.
+With that agent installed, `"default_agent": "aidrian-coordinator"` in OpenCode
+settings selects it on ordinary startup. Native startup uses OpenCode's model
+selection. Choose **Start orchestrator session** to apply the Aidrian profile
+and confirm specialist assignments for a new session.
 Selecting inheritance removes an exception. Save checks the current model catalogue;
 Cancel discards the draft. Saving does not select a new profile. Editing an active
 one affects future launches. Renaming updates project and personal selections.

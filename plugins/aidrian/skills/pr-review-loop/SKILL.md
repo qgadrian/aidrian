@@ -121,3 +121,4 @@ After `gh pr ready`, push nothing more. If the host forbids merging or lacks `pr
 reviewed head and leave the merge to the Human. Otherwise run the `pr-auto-merge` skill.
 Merge only through that step, and only after this run marked the draft ready.
 Run as a step of another skill or agent, never mark it ready or merge: those are the caller's steps, after all its reviews.
+At PR completion apply the `orchestration` § 3 parent checkpoint.

@@ -26,12 +26,14 @@ Load `product_sensitive` for critical flows and `security` for sensitive surface
 
 ## 1. Find the plan
 
-Plans live in `<state>/plans/`, where `<state>` is the folder `aidrian state` prints.
-A design import keeps its plan at `docs/design-imports/<slug>/plan.md` in its worktree, on branch `feat/design-<slug>`.
-Skip backups, editor and temporary files, and `.json` files. Without a path, take the first of these that finds a plan:
+Plans: `<state>/plans/` (`aidrian state` prints `<state>`).
+Design imports: `docs/design-imports/<slug>/plan.md` in the `feat/design-<slug>` worktree.
+Skip backups, editor files, temporary files and `.json`. Without a path, use the first matching step:
 
-1. The issue: the argument, else the key in the current branch name, as the project's `issue_tracker` knowledge writes it.
-   Look for `<state>/plans/<key>-*.md`, with the key in lowercase, and for a plan whose `issue_id` is the key.
+1. Use the issue key or URL supplied, else infer the key from the current branch per `issue_tracker`.
+   Match `<state>/plans/<key>-*.md` (lowercase key) or `issue_id` equal to the key.
+   No match for an explicit issue key or URL: stop and report the missing issue plan.
+   No branch key or no match for it: continue.
 2. A plan whose `workspace_decision.branch_name` is the current branch.
 3. The newest plan whose `status` is not `complete`.
 

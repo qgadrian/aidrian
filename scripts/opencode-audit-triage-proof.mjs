@@ -8,7 +8,10 @@ import { runSkillProof } from './opencode-health-proof.mjs';
 import { guide, outputs, personaFixture, readCall } from './opencode-persona-proof.mjs';
 
 const skill = 'persona-audit-triage';
-const tracker = '# Tracker\nSynthetic local backlog. No external tracker access or uploads for this exercise.\n';
+export const tracker = `# Tracker
+Use GitHub Issues for the synthetic repository fixture/guide.
+Use only the inert local recorder. No external access or uploads.
+`;
 const issue = { number: 7, title: 'Clarify conflicting interval units in the delivery guide' };
 const search = query => ['issue', 'list', '--repo', 'fixture/guide', '--state', 'open', '--search', query, '--json', 'number,title'];
 
@@ -72,7 +75,7 @@ function prepare(project, duplicate) {
   });
   const { copy, audits, date, cli, checkCheckout } = personaFixture(project, {
     settings: { audits: { triage: { issueCreation: 'confirm' } } },
-    docs: { 'tracker.md': { text: tracker, index: { tags: ['issue_tracker'], summary: 'Synthetic local backlog.' } } },
+    docs: { 'tracker.md': { text: tracker, index: { tags: ['issue_tracker'], summary: 'Synthetic GitHub Issues for fixture/guide.' } } },
   });
   const install = path.join(copy, 'opencode/install.mjs');
   const anchor = 'const skills = {';

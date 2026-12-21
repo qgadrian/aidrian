@@ -2,10 +2,15 @@ import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createHash } from 'node:crypto';
-import { decisions, duplicateRecord, pending, searches, verifySearches } from '../scripts/opencode-audit-triage-proof.mjs';
+import { decisions, duplicateRecord, pending, searches, tracker, verifySearches } from '../scripts/opencode-audit-triage-proof.mjs';
 
 const report = 'integrator-2026-12-20.md';
 const ids = ['F1', 'N1'];
+
+test('tracker knowledge names the synthetic repository and restricts access to the recorder', () => {
+  assert.match(tracker, /GitHub Issues for the synthetic repository fixture\/guide/u);
+  assert.match(tracker, /only the inert local recorder\. No external access or uploads/u);
+});
 
 test('duplicate recording requires issue 7 from content searches, not empty results or a key-only hit', () => {
   const finding = { record: `aidrian audits record '${report}' '${report}#F1'` };

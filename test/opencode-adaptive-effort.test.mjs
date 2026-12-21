@@ -14,7 +14,7 @@ const overrides = { 'aidrian-critic': ref };
 const roles = projectRoles([
   { id: coordinator }, { id: worker }, { id: 'aidrian-critic' }, { id: 'aidrian-architect', ref },
   { id: 'aidrian-designer' }, { id: 'aidrian-engineer' },
-], { designer: { effort: 'low' } }, { engineer: { model, effort: 'low' } });
+], { designer: { effort: 'high' } }, { engineer: { model, effort: 'high' } });
 const raw = { roles, profileVersion, adaptiveEffort: true };
 const fixed = () => launchPlan(withProfile(raw, 'openai-low', templates['openai-low']), overrides, models);
 function adaptive() {
@@ -38,6 +38,8 @@ test('only the authorized coordinator receives guidance and failed reads retain 
 
 test('only unpinned roles on a compatible bridge can vary advertised effort', () => {
   const { metadata } = adaptive();
+  assert.equal(metadata.aidrianModels['aidrian-designer'].effort, 'low');
+  assert.equal(metadata.aidrianModels['aidrian-engineer'].effort, 'low');
   assert.deepEqual(metadata.aidrianEfforts, { [worker]: ['low', 'high'] });
   assert.equal(profileVersion, 1);
   assert.throws(() => adaptiveEfforts({ roles, profileVersion }, overrides, models, metadata), /Update/);

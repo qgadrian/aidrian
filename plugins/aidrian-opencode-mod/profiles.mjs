@@ -45,24 +45,19 @@ export function lookup(state, name) {
   throw new Error(`Unknown profile: ${name}. Select a different profile.`);
 }
 
-// Project settings have already been merged field by field by projectRoles.
-// Fill only inherited fields. An installed model is an explicit native choice.
+// Named profiles replace both project fields. Terminal pins apply later.
 export function withProfile(profile, name, choices) {
   if (!choices) return profile;
   const roles = profile.roles.map(role => {
     const group = Object.keys(groups).find(key => groups[key].includes(role.id));
     const key = group && choices[group] ? group : 'default';
-    const base = reference(choices[key], key);
-    if (role.ref) {
-      const expected = role.sources.effort === 'personal project' ? { ...base, variant: role.ref.variant } : base;
-      if (role.sources.model === 'native' && nativeName(role.ref) !== nativeName(expected)) {
-        return { ...role, conflict: `native ${nativeName(role.ref)} differs from ${nativeName(base)}` };
-      }
-      return role;
+    const ref = reference(choices[key], key);
+    const native = role.nativeRef ?? ((role.sources?.model ?? role.source) === 'native' ? role.ref : undefined);
+    if (native && nativeName(native) !== nativeName(ref)) {
+      return { ...role, conflict: `native ${nativeName(native)} differs from ${nativeName(ref)}` };
     }
     const source = `${name} / ${key}`;
-    const ref = role.effort ? { ...base, variant: role.effort } : base;
-    return { ...role, ref, sources: { model: source, effort: role.effort ? role.sources.effort : source } };
+    return { ...role, effort: undefined, ref, sources: { model: source, effort: source } };
   });
   const providers = [...new Set(Object.values(choices).map(choice => reference(choice, name).providerID))];
   return { ...profile, roles, providers, name };

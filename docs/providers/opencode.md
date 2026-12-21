@@ -117,7 +117,7 @@ Keep the existing server plugin package and set `orchestration: true` in its
 In **Aidrian: Settings → Models & agents**, inspect registered roles, choose
 models and variants, or restore inheritance. Diagnostics shows the review engine
 and conflicting roles. Personal terminal choices are keyed by launch directory.
-They override personal project choices, then installed native models, then
+Without a named profile, they override personal project choices, then installed native models, then
 team defaults for roles without a model. Re-export to update installed defaults.
 The picker shows separate sources for the model and effort. For example, an effort-only
 personal project setting keeps an installed native model. A native model without a variant
@@ -147,7 +147,12 @@ in the open session, in one new session, or as the project or personal
 default for new orchestrator sessions. The terminal stores
 these choices privately. Project selections take precedence across worktrees sharing
 an Aidrian project ID. Existing terminal agent exceptions remain directory-specific.
-Without a selection, native inheritance and existing project choices still apply.
+When starting a session or explicitly applying a named profile, each role takes both model
+and effort from the profile, including its fallback, ahead of team and personal project settings.
+Explicit terminal choices for individual roles still win within the profile's providers.
+A different installed native model or variant still requires a terminal override, even
+when a personal project setting masks it. With **Native inheritance**
+or no selection, project choices still apply before parent inheritance.
 A default takes effect through **Start orchestrator session**. Opening OpenCode normally ignores it.
 
 **Apply to this session** appears when an open root session belongs to the terminal's project.
@@ -205,7 +210,9 @@ session metadata remain outside this check. Profiles are routing preferences, no
 provider isolation. Use native provider controls for mandatory restrictions.
 
 **Choose model alternatives for one session** allows one additional model and
-variant per unpinned specialist. Only providers already in the selected profile
+variant per unpinned specialist. For both adaptive options, roles with native, team,
+personal project or terminal assignments (even effort alone) stay fixed at the confirmed
+choice, even when the profile supplied it. Only providers already in the selected profile
 are offered. Check the exact alternatives before confirming: choosing another
 provider can send project context there and incur charges. The coordinator can
 request the alternative on fresh direct calls for complex work. Omitting the
@@ -216,8 +223,7 @@ This option and adaptive effort are separate launch modes.
 The confirmation authorizes the listed `provider/model#variant` choices per specialist
 for that session only. Higher effort may cost more. The server plugin must advertise
 `adaptiveEffort`. Only unpinned roles with a profile default among `low`, `medium`, `high`
-and at least two of those variants advertised can vary. Native, team, personal project
-and terminal overrides stay fixed. Omitting the model keeps the profile default.
+and at least two of those variants advertised can vary. Omitting the model keeps the profile default.
 The choices apply to fresh direct dispatches. Native variant transport was checked
 with a loopback provider on OpenCode 2.6.6; autonomous selection remains unverified.
 

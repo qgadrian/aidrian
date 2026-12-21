@@ -1811,8 +1811,14 @@ inflates one archive at a time in memory (256 MiB each, 640 MiB aggregate).
 Fixed scripts copy chunks of at most 256 KiB through a primitive Latin-1 slot.
 Only metadata and body lengths return from the parser, in batches of at most
 128 events and 128 KiB. File bytes come from the independently checked archive.
-Eight NUL bytes in UID or GID mean absent ownership. The reader never applies
-ownership. Links, special files, extensions other than the local path record
+Eight NUL bytes in UID or GID mean absent ownership. Only the maintained reader
+accepts positive binary owners with marker `0x80` and at most 53 significant bits.
+It never transfers ownership. Alongside the standard 155-byte prefix it accepts
+a strict 130-byte prefix, NUL at offset 475, two octal timestamps and zero padding.
+Neither exception applies to the bootstrap archive. Only the reviewed SHA-512
+and exact destination for `@types/node@26.6.12` and `@types/ws@8.18.2` permit
+the respective `node/` and `ws/` roots. All others require `package/`.
+Links, special files, extensions other than the local path record
 above, path conflicts and malformed records fail the trial.
 There is no fallback to system archive tools. The controller limits the extraction
 command to 90 seconds; PID 1 exits independently after 105 seconds. On rejection

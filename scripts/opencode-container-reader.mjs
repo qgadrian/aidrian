@@ -13,15 +13,27 @@ function ok(value) {
 
 // Match every event to an independently checked physical record. Only the
 // maintained parser interprets PAX; require its result to reproduce all bytes.
-export function readFrames(raw, next, emit, prefix = 'node_modules/fixture', progress = { entry: 0 }, state = {}) {
+export function readFrames(raw, next, emit, prefix = 'node_modules/fixture', progress = { entry: 0 }, state = {}, integrity) {
   const { seen = new Set(), dirs = new Set(), explicit = new Set() } = state;
+  let root = 'package';
+  // Only @types/node 26.6.12 and @types/ws 8.18.2 use alternate roots.
+  for (const [folder, digest] of [
+    ['node', 'sha512-h66s0eBOU3ft10iH445vz5xkINr7pxStqYUwrKDsTPlSFX8cpr95NvPL7//EXRZSWHAS5lhQMp+sRWO5a3teXg=='],
+    ['ws', 'sha512-67MQl+fpWKVTT1NYdnmo3U4sc/xPo/zQBncVnI74qmQa0z/b+1g6iYqNmGCPbxO+zz2aklb08a0oHfegiVd0/w=='],
+  ]) {
+    const destination = `node_modules/@types/${folder}`;
+    if (prefix === destination || integrity === digest) {
+      ok(prefix === destination && integrity === digest);
+      root = folder;
+    }
+  }
   let pax, count = 0;
   const frames = [];
   function name(path, directory) {
     const clean = directory ? path.replace(/\/$/, '') : path;
-    ok((clean === 'package' && directory) || (clean.startsWith('package/') && !clean.endsWith('/')));
+    ok((clean === root && directory) || (clean.startsWith(`${root}/`) && !clean.endsWith('/')));
     ok(!clean.split('/').includes('node_modules'));
-    return prefix + clean.slice(7);
+    return prefix + clean.slice(root.length);
   }
   ok(raw.length <= 256 * 2 ** 20);
   unpack(raw, null, null, progress, (type, path, body, offset) => {
@@ -245,8 +257,8 @@ function bootstrap(pin, input) {
   const parse = bridge(vm, context);
   exercise(parse);
   const state = { seen: new Set(), dirs: new Set(), explicit: new Set() };
-  return (raw, prefix, emit, progress) =>
-    parse(raw, next => readFrames(raw, next, emit, prefix, progress, state));
+  return (raw, prefix, emit, progress, integrity) =>
+    parse(raw, next => readFrames(raw, next, emit, prefix, progress, state, integrity));
 }
 
 async function readerBytes(fetchBytes) {

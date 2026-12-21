@@ -393,6 +393,64 @@ test('synthetic reader corpus accepts directories and a local long path; rejects
   }
 });
 
+test('only the maintained reader admits complete historical time fields and safe binary owners', () => {
+  const end = Buffer.alloc(1024);
+  const archive = change => Buffer.concat([member('a', '0', h => {
+    h.write('package', 345);
+    change(h);
+  }), end]);
+  function physical(raw) {
+    const paths = [];
+    unpack(raw, null, null, { entry: 0 }, (_, path) => paths.push(path));
+    return paths;
+  }
+  const dates = h => {
+    h.write('12345670123\0', 476);
+    h.write('1234567012 \0', 488);
+  };
+  for (const change of [dates, ...[108, 116].flatMap(start =>
+    [1n, 0o7777777n, 0o10000000n, BigInt(Number.MAX_SAFE_INTEGER)].map(n =>
+      h => h.writeBigUInt64BE(0x8000000000000000n + n, start)))]) {
+    const raw = archive(change);
+    assert.deepEqual(physical(raw), ['package/a']);
+    assert.throws(() => unpack(raw, 'node_modules/foo', () => {}));
+  }
+  const long = `package/${'b'.repeat(147)}`;
+  const standard = archive(h => h.write(long, 345));
+  assert.deepEqual(physical(standard), [`${long}/a`]);
+  unpack(standard, 'node_modules/foo', path => assert.equal(path, `node_modules/foo/${long.slice(8)}/a`));
+  for (const change of [
+    h => { dates(h); h[474] = 1; }, h => { dates(h); h[475] = 1; }, h => { dates(h); h[500] = 1; },
+    h => { dates(h); h[476] = 56; }, h => { dates(h); h[499] = 1; },
+    h => { dates(h); h.fill(0, 476, 488); }, h => { dates(h); h.fill(0, 488, 500); },
+    h => h.writeBigUInt64BE(0x8000000000000000n, 108), h => h.writeBigUInt64BE(0x8020000000000000n, 116),
+    h => h.fill(255, 108, 116), h => { h[116] = 0x81; }, h => h.writeBigUInt64BE(0x8000000000000001n, 100),
+  ]) assert.throws(() => physical(archive(change)));
+});
+
+test('alternate roots require the exact verified tarball and destination together', () => {
+  function decode(root, destination, integrity) {
+    const path = `${root}/package.json`;
+    const events = [{ type: 'entry', offset: 512, entry: { path, type: 'File', size: 1 } },
+      { type: 'body', length: 1 }, { type: 'entryEnd' }, { type: 'end' }];
+    const files = [];
+    readFrames(Buffer.concat([member(path), Buffer.alloc(1024)]), () => events.shift(),
+      name => files.push(name), destination, undefined, {}, integrity);
+    return files;
+  }
+  for (const [root, integrity] of [
+    ['node', 'sha512-h66s0eBOU3ft10iH445vz5xkINr7pxStqYUwrKDsTPlSFX8cpr95NvPL7//EXRZSWHAS5lhQMp+sRWO5a3teXg=='],
+    ['ws', 'sha512-67MQl+fpWKVTT1NYdnmo3U4sc/xPo/zQBncVnI74qmQa0z/b+1g6iYqNmGCPbxO+zz2aklb08a0oHfegiVd0/w=='],
+  ]) {
+    const destination = `node_modules/@types/${root}`;
+    assert.deepEqual(decode(root, destination, integrity), [`${destination}/package.json`]);
+    assert.throws(() => decode('package', destination, integrity));
+    assert.throws(() => decode(root, destination, 'wrong'));
+    assert.throws(() => decode(root, `node_modules/foo/${destination}`, integrity));
+    assert.throws(() => decode(root, 'node_modules/@types/other', 'other'));
+  }
+});
+
 test('only UID and GID may omit their numeric value with eight NUL bytes', () => {
   function parse(block) {
     const files = [];
@@ -462,7 +520,7 @@ test('serialized offline reader verifies archive integrity before bounded inflat
     const pin = 'r';
     function bootstrap(pin, bytes) {
       if (bytes.toString() !== pin) throw Error();
-      return unpack;
+      return (raw, prefix, emit, progress) => unpack(raw, prefix, emit, progress);
     }`));
   function run(opaque, failure) {
     const digest = 'sha512-' + createHash('sha512').update('ok').digest('base64');

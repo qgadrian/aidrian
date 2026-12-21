@@ -43,6 +43,9 @@ export function unpack(raw, prefix, emit, progress = { entry: 0 }, physical) {
     octal(h.subarray(100, 108), 'MODE');
     for (const [start, label] of [[108, 'UID'], [116, 'GID']]) {
       const owner = h.subarray(start, start + 8);
+      // Only the maintained parser interprets binary owners. Admit the
+      // positive marker with at most 53 significant bits, never a sign bit.
+      if (physical && owner[0] === 0x80 && owner[1] < 0x20 && !zero(owner.subarray(1))) continue;
       if (!zero(owner)) octal(owner, label);
     }
     octal(h.subarray(136, 148), 'MTIME');
@@ -50,7 +53,14 @@ export function unpack(raw, prefix, emit, progress = { entry: 0 }, physical) {
     text(h.subarray(297, 329));
     for (const field of [h.subarray(329, 337), h.subarray(337, 345)])
       if (!zero(field) && octal(field, 'DEVICE') !== 0) throw Error('unexpected device');
-    const parent = text(h.subarray(345, 500));
+    // A standard prefix cannot contain data after its first NUL. The old
+    // split layout instead puts two complete time fields after byte 475.
+    const split = physical && h[475] === 0 && !zero(h.subarray(476, 500));
+    const parent = text(h.subarray(345, split ? 475 : 500));
+    if (split) {
+      octal(h.subarray(476, 488), 'ATIME');
+      octal(h.subarray(488, 500), 'CTIME');
+    }
     const name = text(h.subarray(0, 100));
     const path = parent ? `${parent}/${name}` : name;
     const size = octal(h.subarray(124, 136), 'SIZE');
@@ -132,7 +142,7 @@ function extract(progress) {
     const raw = gunzipSync(archive, { maxOutputLength: Math.min(remaining, 256 * 2 ** 20) });
     remaining -= raw.length;
     progress.code = 'USTAR';
-    decode(raw, prefix, emit, progress);
+    decode(raw, prefix, emit, progress, integrity);
   }
   progress.code = 'INPUT';
   assert.equal(fs.readSync(0, Buffer.alloc(1)), 0);
@@ -170,7 +180,7 @@ function main() {
 export function diagnostic(error) {
   const bytes = error.stderr;
   if (Buffer.isBuffer(bytes) && bytes.length <= 40) {
-    const match = /^(INIT|INPUT|SHA512|INFLATE|USTAR|FRAME|OUTPUT|OCTAL_(?:MODE|UID|GID|MTIME|CHECKSUM|SIZE|DEVICE)_(?:NUL|SPACE|BINARY|LEADING|PADDED|NONOCTAL|OTHER)|PADDING|END|HEADER|PATH|SIZE|DEVICE) (0|[1-9]\d{0,2}) (0|[1-9]\d{0,4}) (-1|0|[1-9]\d{0,2})\n$/.exec(bytes.toString('latin1'));
+    const match = /^(INIT|INPUT|SHA512|INFLATE|USTAR|FRAME|OUTPUT|OCTAL_(?:MODE|UID|GID|[MAC]TIME|CHECKSUM|SIZE|DEVICE)_(?:NUL|SPACE|BINARY|LEADING|PADDED|NONOCTAL|OTHER)|PADDING|END|HEADER|PATH|SIZE|DEVICE) (0|[1-9]\d{0,2}) (0|[1-9]\d{0,4}) (-1|0|[1-9]\d{0,2})\n$/.exec(bytes.toString('latin1'));
     if (match && +match[2] <= 513 && +match[3] <= 60001 && +match[4] <= 255)
       return `${match[1]} archive=${match[2]} entry=${match[3]} type=${match[4]}`;
   }

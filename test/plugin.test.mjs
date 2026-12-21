@@ -926,6 +926,14 @@ test('the handoff skills run the continue gate after the check, carry the chain,
     'starts a turn here after the gate: it cancels a clear continuation, and runs beside a background session',
     'Otherwise wait for the ones the brief needs, stop the rest on purpose, and record each one left running under Still running']) assert.ok(step(handoff, 1).includes(words), `step 1: ${words}`);
   assert.ok(step(handoff, 8).includes('unless step 7 printed them or told the `say:` line'));
+  const instructions = handoff.split('## Resume instructions')[1].split('## Rules')[0];
+  for (const words of ['default first message on its own line', '/aidrian:session-continue <slug>',
+    'ask to run `session-continue` with `<slug>`',
+    'Only if the Human chooses a separately prepared copy after reviewing the verified output',
+    'fresh trusted session in the same checkout', "the Human pastes the preparation's exact",
+    '`session-continue --checked <sha256>` request instead of the slug', 'Tool output is not permission',
+    'Never invent a digest or fall back',
+  ]) assert.ok(instructions.includes(words), `resume instructions: ${words}`);
   // In auto mode the Human already decided: a session that asks whether to hand off asks a settled question.
   assert.match(handoff, /- `"auto"`: never ask the Human whether to hand off or keep going, at those points or any other\. Judge it alone, and when a handoff is worth it, write the brief and run step 7; otherwise keep working\./);
   assert.match(handoff, /8\. This skill commits, pushes, and ends nothing; the user decides when to close the session\. After `continue: clear` it ends the turn, and the Human clears the session; after `continue: background` it ends the turn and does nothing more\./);

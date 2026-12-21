@@ -19,6 +19,7 @@ import { logPath } from '../plugins/aidrian/lib/dispatch-log.mjs';
 import { createGithubForge } from '../plugins/aidrian/lib/forges/github.mjs';
 import { baseReader } from '../plugins/aidrian/lib/handoff-guard.mjs';
 import { inboxPath, lessons, pluginInboxPath } from '../plugins/aidrian/lib/lesson-inbox.mjs';
+import { holdLines } from '../plugins/aidrian/lib/project-forge-holds.mjs';
 import { mergeNotes } from '../plugins/aidrian/lib/project-preflight.mjs';
 import { SETUP_DOC, SETUP_SECTIONS, setupDocUrl } from '../plugins/aidrian/lib/project-setup-doc.mjs';
 import { pluginRepository } from '../plugins/aidrian/lib/config-version.mjs';
@@ -387,8 +388,18 @@ test('a session whose marks cannot be read is held, and refused every tracker wr
   assert.match(held.stderr, /unattended mark cannot be read/u);
 });
 
+// The driver's mark must hold before the first issue session starts.
+function initializedDriver(t) {
+  const fx = runFixture(t, { config: { tracker: { provider: 'linear' } } });
+  const { init, rows } = fx.run();
+  assert.deepEqual([init.event, init.run, init.session], ['init', 'launch', DRIVER]);
+  assert.equal(rows.some((row) => row.event === 'start'), false);
+  assert.equal(fx.claude.starts().length, 0);
+  return fx;
+}
+
 test('the driver may not rewrite the run\'s ledger or snapshot after init', async (t) => {
-  const fx = started(t);
+  const fx = initializedDriver(t);
   const folder = runFolder(fx.state, 'launch');
   for (const file of ['ledger.jsonl', 'snapshot.json']) {
     const input = { cwd: fx.dir, session_id: DRIVER, tool_name: 'Write', tool_input: { file_path: path.join(folder, file), content: '{}' } };
@@ -434,7 +445,7 @@ const gates = (fx, session, tool, input, cwd = fx.dir, more = {}) => hookCall(AG
 });
 
 test('the first driver is held from its run\'s stores past the guards\' time budget and their word limit', async (t) => {
-  const fx = started(t);
+  const fx = initializedDriver(t);
   const store = path.join(fx.state, 'handoffs', '.continue');
   mkdirSync(store, { recursive: true, mode: 0o700 });
   const late = { AIDRIAN_GUARD_BUDGET_MS: '0' };
@@ -455,7 +466,7 @@ test('the first driver is held from its run\'s stores past the guards\' time bud
 // Past the budget the driver still reads, so a loaded machine never stalls it on a Read; a shell call is held, and at a
 // budget of 0 none is read in time: the Bash lexer checks the deadline at its first step (rules/main-checkout/bash-writes.mjs).
 test('past the guards\' time budget, the first driver still reads, and is refused a write or a shell call', async (t) => {
-  const fx = started(t);
+  const fx = initializedDriver(t);
   const late = { AIDRIAN_GUARD_BUDGET_MS: '0' };
   const ledger = path.join(runFolder(fx.state, 'launch'), 'ledger.jsonl');
   for (const [tool, input] of [['Read', { file_path: ledger }], ['Grep', { pattern: 'init', path: fx.state }], ['Glob', { pattern: '*', path: fx.state }]]) {
@@ -472,7 +483,7 @@ test('past the guards\' time budget, the first driver still reads, and is refuse
 });
 
 test('the driver\'s refusals for the marks, the sign-off store, and a call of more write targets than the guards read name its run', async (t) => {
-  const fx = started(t);
+  const fx = initializedDriver(t);
   const marks = path.join(fx.env.XDG_STATE_HOME, 'aidrian', 'unattended');
   const signoff = path.join(signoffFolder(fx.env), 'acme', 'widgets', '7.json');
   const drove = /this session has driven a project run, whose driver mark holds it as one no Human attends/u;
@@ -495,7 +506,7 @@ test('the driver\'s refusals for the marks, the sign-off store, and a call of mo
 // The driver mark names the run's state folder, which the guards hold the driver from by the mark itself: a run whose
 // main checkout lost its config, so it is no project any more, still holds its driver from the ledger and the store.
 test('a driver whose run\'s main checkout no longer resolves to a project is still held from its run\'s store and ledger', async (t) => {
-  const fx = started(t);
+  const fx = initializedDriver(t);
   const store = path.join(fx.state, 'handoffs', '.continue');
   mkdirSync(store, { recursive: true, mode: 0o700 });
   rmSync(path.join(fx.dir, '.aidrian', 'config.json'));
@@ -515,7 +526,7 @@ test('a driver whose run\'s main checkout no longer resolves to a project is sti
 });
 
 test('from another project\'s folder, the first driver is still held from its run\'s store and ledger', async (t) => {
-  const fx = started(t);
+  const fx = initializedDriver(t);
   const elsewhere = path.join(fx.root, 'elsewhere');
   mkdirSync(path.join(elsewhere, '.aidrian'), { recursive: true });
   writeFileSync(path.join(elsewhere, '.aidrian', 'config.json'), JSON.stringify({ version: 1 }));
@@ -785,6 +796,30 @@ test('preflight passes the host\'s own user memory in a home folder above the ru
   assert.ok(line.includes(`the host loads ${file}, in a folder above the attempt's clone, and it lies outside the main checkout`), line);
 });
 
+test('forge holds reject a branch rule the user can bypass and a tag rule that leaves any tag open', () => {
+  const checkHolds = (protection, branchProblem, tagProblem, label) => {
+    const checks = [];
+    const asks = [];
+    holdLines({
+      facade: { refProtection: () => protection, workflowSecrets: () => NO_SECRETS },
+      repository: { host: 'github.com', owner: 'acme', name: 'widgets' }, token: FIXTURE_TOKEN,
+      policy: { forgeProtectionAccepted: false, workflowSecretsAccepted: false },
+      lines: [], asks, check: (name, problem) => checks.push([name, problem]),
+    });
+    assert.deepEqual(asks, [], label);
+    assert.deepEqual(checks, [['branch-protection', branchProblem], ['release-tags', tagProblem], ['workflow-secrets', null]], label);
+  };
+  for (const why of ['its branch protection does not include administrators, and the signed-in user is one', 'the ruleset "main" asks for a pull request, and lets the signed-in user bypass it (always); it has no branch protection']) {
+    const problem = `no rule on the forge holds the signed-in user, whose token an issue's session keeps, to a pull request on the default branch main (${why}), so a script it runs could push to it; protect it with a rule that asks for a pull request, includes administrators, and lets that user bypass nothing, before the run, or the default branch sets projectRun.forgeProtectionAccepted`;
+    checkHolds({ ...GUARDED, protected: false, why }, problem, null, why);
+  }
+  const tagProblem = 'no active tag rule on the forge names every tag and stops the signed-in user, whose token an issue\'s session keeps, creating or moving one, so a script it runs could push a release tag; add a tag ruleset over all tags (~ALL or refs/tags/**/*, excluding none; refs/tags/* stops at a slash) that restricts creations and updates, with no bypass for that user, before the run, or the default branch sets projectRun.forgeProtectionAccepted';
+  for (const tags of [
+    [{ ...GUARDED.tags[0], bypass: 'always' }], [{ ...GUARDED.tags[0], bypass: 'pull_requests_only' }], [{ ...GUARDED.tags[0], bypass: null }],
+    [{ ...GUARDED.tags[0], creation: false }], [{ ...GUARDED.tags[0], update: false }], [{ ...GUARDED.tags[0], all: false }],
+  ]) checkHolds({ ...GUARDED, tags }, null, tagProblem, JSON.stringify(tags));
+});
+
 test('preflight blocks a default branch no rule holds the signed-in user to, release tags no rule holds from the token an issue session keeps, and workflow secrets that token may reach', (t) => {
   const fx = runFixture(t, { init: false, ...READY });
   Object.assign(fx.forge, { reviewerSeen: () => ({ changes: 4, seen: true }), ciWorkflows: () => ['test'], workflowSecrets: () => NO_SECRETS });
@@ -796,18 +831,10 @@ test('preflight blocks a default branch no rule holds the signed-in user to, rel
   const open = lines({ branch: 'main', protected: false, why: 'it has no branch protection', tags: [] });
   assert.match(blocker(open, 'branch-protection'), /no rule on the forge holds the signed-in user, whose token an issue's session keeps, to a pull request on the default branch main \(it has no branch protection\)/u);
   assert.match(blocker(open, 'release-tags'), /no active tag rule on the forge names every tag and stops the signed-in user/u);
-  // An administrator a protection lets past, or a ruleset that user may bypass, is no protection.
-  for (const why of ['its branch protection does not include administrators, and the signed-in user is one', 'the ruleset "main" asks for a pull request, and lets the signed-in user bypass it (always); it has no branch protection']) {
-    assert.ok(blocker(lines({ ...GUARDED, protected: false, why }), 'branch-protection').includes(why), why);
-  }
   // A protection only an administrator can read is asked of the driver.
   const hidden = lines({ ...GUARDED, protected: null, why: 'GitHub shows the settings of its branch protection only to an administrator' });
   assert.equal(blocker(hidden, 'branch-protection'), null);
   assert.match(hidden.find((line) => line.startsWith('ask branch-protection:')), /confirm on the forge that the default branch main asks for a pull request of the signed-in user too.*a missing one is a blocker, unless the default branch sets projectRun\.forgeProtectionAccepted$/u);
-  for (const tags of [
-    [{ ...GUARDED.tags[0], bypass: 'always' }], [{ ...GUARDED.tags[0], bypass: 'pull_requests_only' }], [{ ...GUARDED.tags[0], bypass: null }],
-    [{ ...GUARDED.tags[0], creation: false }], [{ ...GUARDED.tags[0], update: false }], [{ ...GUARDED.tags[0], all: false }],
-  ]) assert.ok(blocker(lines({ ...GUARDED, tags }), 'release-tags'), JSON.stringify(tags));
   const held = lines(GUARDED);
   assert.deepEqual([blocker(held, 'branch-protection'), blocker(held, 'release-tags'), blocker(held, 'workflow-secrets')], [null, null, null]);
   // An administrator's token is held by no rule, whatever the rules say: it can turn them off.
@@ -843,28 +870,35 @@ test('preflight blocks a default branch no rule holds the signed-in user to, rel
 });
 
 test('preflight takes the team\'s acceptance of workflow secrets only when the default branch sets it on the forge and the local ref', (t) => {
-  const blocked = (options, exposed = { secrets: 3, workflowPush: true }) => {
+  const blocked = (options, expectedReads, exposed = { secrets: 3, workflowPush: true }) => {
     const fx = runFixture(t, { init: false, ...READY, ...options });
-    Object.assign(fx.forge, { reviewerSeen: () => ({ changes: 4, seen: true }), ciWorkflows: () => ['test'], refProtection: () => GUARDED, workflowSecrets: () => exposed });
+    let reads = 0;
+    const workflowSecrets = () => {
+      reads += 1;
+      return exposed;
+    };
+    Object.assign(fx.forge, { reviewerSeen: () => ({ changes: 4, seen: true }), ciWorkflows: () => ['test'], refProtection: () => GUARDED, workflowSecrets });
     const { out } = fx.cmd(['preflight']);
     assert.ok(out.includes('ok policy'), out.join('\n'));
+    assert.equal(reads, expectedReads, 'only acceptance on both refs skips the workflow secrets read');
     return out.find((line) => line.startsWith('blocker workflow-secrets:')) ?? null;
   };
   const accepted = { ...READY.projectRun, workflowSecretsAccepted: true };
-  assert.equal(blocked({ projectRun: accepted }), null, 'set on both');
+  assert.equal(blocked({ projectRun: accepted }, 0), null, 'set on both');
   const committed = { version: 1, ...READY.config, projectRun: READY.projectRun };
-  assert.ok(blocked({ projectRun: accepted, forgeConfig: committed }), 'the local ref alone');
-  assert.ok(blocked({ forgeConfig: { ...committed, projectRun: accepted } }), 'the forge alone');
-  assert.ok(blocked({}), 'set on neither');
+  assert.ok(blocked({ projectRun: accepted, forgeConfig: committed }, 1), 'the local ref alone');
+  assert.ok(blocked({ forgeConfig: { ...committed, projectRun: accepted } }, 1), 'the forge alone');
+  assert.ok(blocked({}, 1), 'set on neither');
   // A token without the workflow scope still blocks: the acceptance alone lets the run start.
   const narrow = { secrets: 3, workflowPush: false };
-  assert.ok(blocked({}, narrow), 'no workflow scope, set on neither');
-  assert.equal(blocked({ projectRun: accepted }, narrow), null, 'no workflow scope, set on both');
+  assert.ok(blocked({}, 1, narrow), 'no workflow scope, set on neither');
+  assert.equal(blocked({ projectRun: accepted }, 0, narrow), null, 'no workflow scope, set on both');
 });
 
+const PLAN = { branch: 'main', protected: false, plan: true, why: 'the plan offers no branch protection or rulesets for a private repository: GitHub Team, or a public repository, offers them', tags: [] };
+const NOTE = 'the team accepts no forge protection (projectRun.forgeProtectionAccepted): a script an issue session runs can push to the default branch or a tag with the token, and only the hooks hold it';
+
 test('preflight names the plan of a forge that offers no rule, and takes the team\'s acceptance of no forge protection only from the forge and the local ref both', (t) => {
-  const PLAN = { branch: 'main', protected: false, plan: true, why: 'the plan offers no branch protection or rulesets for a private repository: GitHub Team, or a public repository, offers them', tags: [] };
-  const NOTE = 'the team accepts no forge protection (projectRun.forgeProtectionAccepted): a script an issue session runs can push to the default branch or a tag with the token, and only the hooks hold it';
   const preflight = (options, protection = PLAN, working = null) => {
     const fx = runFixture(t, { init: false, ...READY, ...options });
     Object.assign(fx.forge, { reviewerSeen: () => ({ changes: 4, seen: true }), ciWorkflows: () => ['test'], workflowSecrets: () => NO_SECRETS });
@@ -924,29 +958,58 @@ test('preflight counts the secrets of every environment no other reviewer holds,
     if (!(route in answers)) throw new Error(`gh: Not Found (HTTP 404) ${route}`);
     return JSON.stringify(answers[route]);
   } });
-  const PLAN = { branch: 'main', protected: false, plan: true, why: 'the plan offers no branch protection or rulesets for a private repository: GitHub Team, or a public repository, offers them', tags: [] };
   const waived = { ...READY.projectRun, forgeProtectionAccepted: true };
-  const secrets = (read, protection = GUARDED) => {
+  const preflight = (workflowSecrets, protection, secrets, label) => {
     const fx = runFixture(t, { init: false, ...READY, projectRun: waived });
-    Object.assign(fx.forge, { reviewerSeen: () => ({ changes: 4, seen: true }), ciWorkflows: () => ['test'], workflowSecrets: github(read).workflowSecrets, refProtection: () => protection });
+    Object.assign(fx.forge, { reviewerSeen: () => ({ changes: 4, seen: true }), ciWorkflows: () => ['test'], refProtection: () => protection });
+    let calls = 0;
+    let answer;
+    fx.forge.workflowSecrets = (...args) => {
+      calls += 1;
+      answer = workflowSecrets(...args);
+      return answer;
+    };
     const { out } = fx.cmd(['preflight']);
+    assert.equal(calls, 1, label);
     assert.ok(out.includes('ok policy'), out.join('\n'));
-    return out.find((line) => /^(?:ok|blocker) workflow-secrets(?::|$)/u.test(line));
+    const expected = protection === PLAN
+      ? [`note branch-protection: ${NOTE}`, `note release-tags: ${NOTE}`]
+      : ['ok branch-protection', 'ok release-tags'];
+    assert.deepEqual(out.filter((line) => /^(?:ok|blocker|note|ask) (?:branch-protection|release-tags)(?::|$)/u.test(line)), expected, label);
+    const workflow = out.filter((line) => /^(?:ok|blocker|note|ask) workflow-secrets(?::|$)/u.test(line));
+    assert.equal(workflow.length, 1, label);
+    if (secrets === 0) assert.equal(workflow[0], 'ok workflow-secrets', label);
+    else assert.match(workflow[0], blocked, label);
+    return answer;
+  };
+  const check = (read, secrets, label, protection) => {
+    const start = reads.length;
+    const { workflowSecrets } = github(read);
+    const answer = protection
+      ? preflight(workflowSecrets, protection, secrets, label)
+      : workflowSecrets('acme/widgets', { host: 'github.com', token: FIXTURE_TOKEN });
+    assert.deepEqual(answer, { secrets, workflowPush: true }, label);
+    const routes = reads.slice(start);
+    const count = (route) => routes.filter((args) => args.includes(`repos/acme/widgets/${route}`)).length;
+    const environmentReads = secrets === 0 ? 0 : 1;
+    assert.equal(count('actions/secrets'), 1, label);
+    assert.equal(count('actions/organization-secrets'), 1, label);
+    assert.equal(count('environments/production/secrets'), environmentReads, label);
   };
   const blocked = /^blocker workflow-secrets: the repository's workflows see 2 CI secrets, .*move the secrets to environments held for a reviewer who is not the signed-in user, when the signed-in user is not an admin of the repository \(an admin's token can edit the rule\), since a deployment branch rule is no hold against code the run pushes; projectRun\.workflowSecretsAccepted on the default branch skips the workflow secrets read whole: it accepts all current and future workflow secret exposure for project runs, the repository's, its organization's, and every environment's secrets, so a team sets it only when that is acceptable \(setup: \S+\/docs\/project-run-setup\.md#forge-rules\)$/u;
   const custom = { protected_branches: false, custom_branch_policies: true };
   const protectedOnly = { protected_branches: true, custom_branch_policies: false };
   const reviewer = (prevent) => [{ type: 'required_reviewers', prevent_self_review: prevent, reviewers: [{ type: 'User', reviewer: { login: 'octo' } }] }];
-  assert.match(secrets({ limit: null }), blocked, 'no policy');
-  assert.match(secrets({ limit: protectedOnly }), blocked, 'protected branches, the default branch verified');
-  assert.match(secrets({ limit: custom }, PLAN), blocked, 'a custom policy, on a plan with no rule');
-  assert.match(secrets({ limit: custom }), blocked, 'a custom policy for main alone, the default branch verified');
-  assert.equal(secrets({ limit: custom, rules: reviewer(true) }), 'ok workflow-secrets', 'held for a reviewer, self-review prevented');
-  assert.match(secrets({ limit: null, rules: reviewer(false) }), blocked, 'the signed-in user may approve alone');
+  check({ limit: null }, 2, 'no policy');
+  check({ limit: protectedOnly }, 2, 'protected branches, the default branch verified');
+  check({ limit: custom }, 2, 'a custom policy, on a plan with no rule', PLAN);
+  check({ limit: custom }, 2, 'a custom policy for main alone, the default branch verified', GUARDED);
+  check({ limit: custom, rules: reviewer(true) }, 0, 'held for a reviewer, self-review prevented', GUARDED);
+  check({ limit: null, rules: reviewer(false) }, 2, 'the signed-in user may approve alone');
   // An admin's token can edit an environment's reviewers, so no reviewer holds it; a user who is no admin is held.
-  assert.match(secrets({ limit: custom, rules: reviewer(true), permissions: { admin: true } }), blocked, 'an admin, held for a reviewer');
-  assert.match(secrets({ limit: custom, rules: reviewer(true), permissions: null }), blocked, 'admin rights GitHub does not show');
-  assert.equal(secrets({ limit: custom, rules: reviewer(true), permissions: { admin: false } }), 'ok workflow-secrets', 'no admin, held for a reviewer');
+  check({ limit: custom, rules: reviewer(true), permissions: { admin: true } }, 2, 'an admin, held for a reviewer');
+  check({ limit: custom, rules: reviewer(true), permissions: null }, 2, 'admin rights GitHub does not show');
+  check({ limit: custom, rules: reviewer(true), permissions: { admin: false } }, 0, 'no admin, held for a reviewer');
   assert.ok(!reads.some((each) => each.some((word) => /deployment-branch-policies|rulesets|protection|graphql/u.test(word))), 'no read of branch policies or branch rules');
 });
 

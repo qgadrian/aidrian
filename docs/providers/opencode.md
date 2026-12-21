@@ -128,8 +128,10 @@ picker; native agents remain available according to OpenCode permissions.
 for confirmation before opening a fresh root with the chosen primary model or
 the current model. Only an explicit yes starts creation. The terminal must stay in
 the same project and on Home or the same session through confirmation, creation
-and readback. Before navigating, aidrian checks for a matching, unreverted root
-with a valid ID different from the starting session. These checks cannot prove
+and readback. Both responses must identify the same root, with no parent, fork
+or revert and a valid ID different from the starting session. Before navigating,
+aidrian compares the stored provider, model ID and variant with the confirmed
+choice. An omitted variant means `default`. These checks cannot prove
 the root has no history. No prompt is sent. The session stores child choices for fresh
 direct dispatches. Explicit models and resumed children keep native behavior.
 Build and Plan remain available. Existing review requirements still apply.

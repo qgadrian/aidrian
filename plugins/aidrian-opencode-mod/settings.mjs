@@ -247,6 +247,10 @@ export async function confirmSession(context, plan, location, profile, checkPins
   await openSession(context, plan, { directory }, { source, checkPins });
 }
 
+function unrevertedRoot(session) {
+  return session.parentID == null && session.fork == null && session.revert == null;
+}
+
 export async function openSession(context, plan, { directory }, { source, checkPins } = { source: sourceSession(context) }) {
   const checkStart = () => {
     const current = context.location ?? context.data.location.default();
@@ -260,13 +264,13 @@ export async function openSession(context, plan, { directory }, { source, checkP
   const created = await context.client.session.create({ ...plan, location: { directory } });
   checkStart();
   const id = created?.id;
-  if (!sessionId(id) || id === source || created.parentID != null || created.revert != null ||
+  if (!sessionId(id) || id === source || !unrevertedRoot(created) ||
       (created.location != null && created.location.directory !== directory)) {
     throw new Error('Expected a different root session in the confirmed project. No prompt was sent.');
   }
   const session = await context.client.session.get({ sessionID: id });
   checkStart();
-  if (session?.id !== id || session.parentID != null || session.revert != null || session.location?.directory !== directory) {
+  if (session?.id !== id || !unrevertedRoot(session) || session.location?.directory !== directory) {
     throw new Error('The returned root session does not match the confirmed project. No prompt was sent.');
   }
   if (session.metadata?.coordinatorProfile !== plan.metadata.coordinatorProfile ||
@@ -275,9 +279,10 @@ export async function openSession(context, plan, { directory }, { source, checkP
       !isDeepStrictEqual(session.metadata?.aidrianModels, plan.metadata.aidrianModels)) {
     throw new Error('The session did not retain the confirmed specialist models. No prompt was sent.');
   }
-  if (session.agent !== coordinator || !session.model || nativeName(session.model) !== nativeName(plan.model)) {
-    const actual = session.model ? nativeName(session.model) : 'no model';
-    throw new Error(`Expected ${coordinator} · ${nativeName(plan.model)}, received ${session.agent} · ${actual}. No prompt was sent.`);
+  const { model } = session;
+  if (session.agent !== coordinator || !model || model.providerID !== plan.model.providerID ||
+      model.id !== plan.model.id || (model.variant ?? 'default') !== (plan.model.variant ?? 'default')) {
+    throw new Error(`The returned session did not match ${coordinator} · ${nativeName(plan.model)}. No prompt was sent.`);
   }
   context.ui.router.navigate({ type: 'session', sessionID: id });
 }

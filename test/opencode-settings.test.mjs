@@ -18,9 +18,20 @@ test('only navigate after confirming stored child assignments', async () => {
   session.get = async () => ({ ...structuredClone(plan), id: 'ses_new', location: { directory: '/other' } });
   await assert.rejects(openSession(context, plan, location), /project/);
   assert.deepEqual(routes, []);
-  session.get = async () => ({ ...structuredClone(plan), id: 'ses_new', location });
+  const stored = { ...structuredClone(plan), id: 'ses_new', location };
+  session.get = async () => stored;
+  for (const field of ['providerID', 'id', 'variant']) {
+    const model = { ...plan.model, variant: 'high' };
+    stored.model = { ...model, [field]: [model[field]] };
+    await assert.rejects(openSession(context, { ...plan, model }, location), /did not match aidrian-coordinator/);
+    assert.deepEqual(routes, []);
+  }
+  stored.model = { ...plan.model, variant: 'default' };
   await openSession(context, plan, location);
   assert.equal(routes[0].sessionID, 'ses_new');
+  stored.model = { ...plan.model };
+  await openSession(context, plan, location);
+  assert.equal(routes[1].sessionID, 'ses_new');
 });
 
 test('only explicit consent on a stable route opens a different unreverted root', async () => {
@@ -52,7 +63,7 @@ test('only explicit consent on a stable route opens a different unreverted root'
   await declined.result;
   assert.deepEqual(declined.calls, ['confirm']);
   for (const field of ['created', 'stored']) {
-    for (const invalid of [{ parentID: 'ses_parent' }, { revert: {} }, { id: 'ses_old' }, { id: 'bad' }, { id: ['ses_new'] }]) {
+    for (const invalid of [{ parentID: 'ses_parent' }, { fork: {} }, { revert: {} }, { id: 'ses_old' }, { id: 'bad' }, { id: ['ses_new'] }]) {
       const { calls, result } = start({ [field]: invalid });
       await assert.rejects(result, /root session/);
       assert.deepEqual(calls, field === 'created' ? ['confirm', 'create'] : ['confirm', 'create', 'get']);

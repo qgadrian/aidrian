@@ -1617,6 +1617,9 @@ and sends Enter only after **Aidrian: Estimate handoff cost** appears. The termi
 with contexts 42 and 17, two calls, one compaction and root totals of 41 uncached input,
 8 output, 18 cache read and 0 cache write tokens. Any HTTP request to the loopback model server
 after the evidence is saved fails the trial, including a title request.
+Failed terminal waits name only the stage: startup, history readiness, palette or result.
+Other failures stay generic. If shutdown cannot be confirmed, the proof warns that it retained
+the disposable home without printing its path.
 A finished assistant reply without usage invalidates the read; a pending reply
 without usage is skipped.
 

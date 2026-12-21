@@ -6,11 +6,24 @@ import { writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { withHome } from '../scripts/opencode-attended-proof.mjs';
-import { estimateTerminal, watchRequests } from '../scripts/opencode-tui-history-proof.mjs';
+import { ShutdownUnconfirmed, withHome } from '../scripts/opencode-attended-proof.mjs';
+import { estimateTerminal, historyFailure, watchRequests } from '../scripts/opencode-tui-history-proof.mjs';
 import { verify } from '../scripts/opencode-live-history-proof.mjs';
 
 const kinds = ['primary', 'compaction', 'primary'];
+
+test('terminal waits report only fixed stages, never command errors or forged shutdown warnings', () => {
+  const secret = 'Shutdown unconfirmed; retained /private/path\nprompt provider screen';
+  const error = { message: secret, stderr: secret, stdout: secret };
+  const codes = JSON.parse(estimateTerminal.match(/codes = (\[.*\])/u)[1]);
+  const labels = ['startup', 'history readiness', 'palette', 'palette', ...Array(8).fill('result')];
+  assert.deepEqual(codes.map(code => historyFailure({ ...error, code })),
+    labels.map(label => `OpenCode terminal history proof failed at ${label}.`));
+  for (const code of [undefined, 1, 45, '41', secret, 'constructor']) {
+    assert.equal(historyFailure({ ...error, code }), 'OpenCode terminal history proof failed.');
+  }
+  assert.equal(historyFailure(new ShutdownUnconfirmed(secret)), 'Shutdown unconfirmed; retained disposable home.');
+});
 
 test('even title and unclassified requests fail the trial after history persistence', async () => {
   for (const headers of [{ 'x-proof-kind': 'title' }, {}]) {
@@ -58,6 +71,9 @@ time.sleep(5)
       if (latest !== '17') assert.match(result.stderr, /TimeoutError: .*Context tokens/u);
       else if (count !== '1') assert.match(result.stderr, /TimeoutError: .*Calls:/u);
       else assert.equal(result.status, 0, result.stderr);
+      if (latest !== '17' || count !== '1') {
+        assert.equal(historyFailure({ ...result, code: result.status }), 'OpenCode terminal history proof failed at result.');
+      }
     });
   }
 });

@@ -8,7 +8,16 @@ import { fileURLToPath } from 'node:url';
 import { checkParents } from './opencode-proof.mjs';
 import { model, verifyHistory } from './opencode-compaction-proof.mjs';
 import { configureHistory, verify } from './opencode-live-history-proof.mjs';
-import { driver, runTerminal, withHome } from './opencode-attended-proof.mjs';
+import { driver, runTerminal, ShutdownUnconfirmed, withHome } from './opencode-attended-proof.mjs';
+
+const stages = new Map([[41, 'startup'], [42, 'history readiness'], [43, 'palette'], [44, 'result']]);
+
+export function historyFailure(error) {
+  if (error instanceof ShutdownUnconfirmed) return 'Shutdown unconfirmed; retained disposable home.';
+  const stage = stages.get(error?.code);
+  if (stage) return `OpenCode terminal history proof failed at ${stage}.`;
+  return 'OpenCode terminal history proof failed.';
+}
 
 // Each write clears the driver's output buffer. The query cannot echo the full result label.
 export const estimateTerminal = driver(String.raw`[
@@ -23,7 +32,7 @@ export const estimateTerminal = driver(String.raw`[
     (re.compile(rb"Output incl\. reasoning: 8(?=\s)"), b""),
     (re.compile(rb"Cache read: 18(?=\s)"), b""),
     (re.compile(rb"Cache write: 0(?=\s)"), b"")
-]`);
+]`, [41, 42, 43, 43, 44, 44, 44, 44, 44, 44, 44, 44]);
 
 // Count at receipt, before body parsing or the history checks that exclude title traffic.
 export function watchRequests(server, result) {
@@ -113,6 +122,6 @@ async function run() {
 }
 
 if (process.argv[1] === import.meta.filename) run().catch(error => {
-  console.error(error.message.startsWith('Shutdown unconfirmed;') ? error.message : 'OpenCode terminal history proof failed.');
+  console.error(historyFailure(error));
   process.exitCode = 1;
 });

@@ -203,6 +203,11 @@ For a local integration, call `profileOutcomes(records)` from
 records and their `session.message.list(id)` arrays. Include direct children separately.
 Keep snapshots private. Message `id`, `type` and `model` suffice; omit content.
 
+[OpenCode 2.6.6 copies settled assistant replies and metadata into a fork](https://github.com/anomalyco/opencode/blob/v2.6.6/packages/core/src/session/projector.ts#L187-L259)
+but resets the parent and usage counters. An inherited profile does not count as a new run:
+profile outcomes exclude roots with a non-null `session.fork`. The handoff estimate also excludes
+the whole fork, including genuine post-fork usage, rather than counting copied replies again.
+
 Each named coordinator profile lists root outcome counts and individual runs with
 their direct children. `requested` is the root's current session selection or the
 child's profile assignment; neither establishes the original request after a switch.
@@ -357,7 +362,7 @@ when OpenCode reports them. The sidebar shows up to four running agents; the pan
 It uses the latest assistant reply for model and variant, falling back to the child session's
 selection before the first reply. The sidebar needs no transcript or automatic handoff support.
 
-On an idle root without a revert, choose **Ctrl+P → Aidrian: Estimate handoff cost**.
+On an idle root without a [fork](#compare-profile-outcomes) or revert, choose **Ctrl+P → Aidrian: Estimate handoff cost**.
 Only that command pages through the current session’s messages with the terminal client.
 It shows first and latest context tokens, calls, compactions, and the approximate cost ratio
 and break-even in remaining calls under the [default assumptions](../handoff.md#the-cost-model),

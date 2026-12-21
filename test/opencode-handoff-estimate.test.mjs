@@ -124,6 +124,7 @@ test('invalid roots decline before any request and changes during the read disca
     s => { s.route = null; }, s => { s.root = null; }, s => { s.root.parentID = 'private'; },
     s => { s.root.revert = {}; }, s => { s.status = 'running'; }, s => { s.root.id = 'ses_other'; },
     s => { s.root.id = s.route.sessionID = 'invalid'; },
+    s => { s.root.fork = { sessionID: 'ses_source' }; },
   ]) {
     for (const before of [true, false]) {
       const state = fixture();

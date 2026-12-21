@@ -22,6 +22,16 @@ test('dropping an approach reconciles only authorized drafts and resumes the ass
   assert.match(section, /Keep unmet acceptance criteria open.*Resume remaining authorized work in the same turn/);
 });
 
+test('separate answers require handbacks without delaying urgent corrections', () => {
+  const path = '../plugins/aidrian/skills/orchestration/references/briefs.md';
+  const section = readFileSync(new URL(path, import.meta.url), 'utf8')
+    .split('## Resume or fresh dispatch\n')[1].split('\n## ')[0].replace(/\s+/g, ' ');
+  assert.match(section, /separate answers, wait for each handback before the next resume/);
+  assert.match(section, /independent tasks, separate agents.*under the worktree rules/);
+  assert.match(section, /acknowledgment is not completion.*Check every obligation against any combined answer/);
+  assert.match(section, /urgent retractions or corrections.*#retracting-or-replacing-a-brief\) immediately/);
+});
+
 test('only a standalone quorum ends at the report', () => {
   const report = skill('quorum').split('## Report\n')[1];
   assert.ok(report.includes('Standalone, end here.'));

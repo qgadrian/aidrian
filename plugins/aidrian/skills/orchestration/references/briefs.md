@@ -73,6 +73,11 @@ another review, dispatch a fresh agent of the same type, with its previous repor
 Resume it only when the work needs history that report leaves out. On Claude Code a hook refuses such a resume once,
 with the numbers; the same message sent again within 10 minutes goes through.
 
+For separate answers, wait for each handback before the next resume. For independent tasks, separate agents
+can work in parallel under the worktree rules. An acknowledgment is not completion.
+Check every obligation against any combined answer. For urgent retractions or corrections, follow
+[Retracting or replacing a brief](#retracting-or-replacing-a-brief) immediately.
+
 ## Pushes and logs
 
 Every brief to an agent that pushes says:

@@ -2029,8 +2029,12 @@ one consistent host version throughout each run.
   confirms `aidrian handoff continue --route clear` falls back to `continue: none`. The probe checks the
   stamped bytes and verifies no continuation is armed. The second loads `session-continue` and follows
   its slug rule. The provider receives the checked brief despite an older match and a newer unrelated file.
-  Two further sessions receive the digest alone. The first reads the verified output. After the copy
-  changes, the second receives a refusal and no brief content, even with the original still present.
+  Outside both sessions, the probe runs the installed `aidrian handoff prepare BRIEF` on the named brief.
+  It checks that the instructions omit the private marker, no continuation is armed and no OpenCode
+  launch is requested on PATH. It runs the installed `aidrian handoff verify COPY SHA256` locally and
+  compares every brief byte before sending only `Run session-continue --checked SHA256` to a fresh reader.
+  That reader reads the verified output. After the copy
+  changes, another session receives a refusal and no brief content, even with the original still present.
   Each session loads its skill from the same disposable Git installation. This verifies scripted retrieval.
   It does not exercise automatic continuation
   or demonstrate that an unscripted model follows the instructions.

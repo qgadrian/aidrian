@@ -1,10 +1,11 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { installedRoots, installedSkill, nextCall, syntheticBrief, verifyRead } from '../scripts/opencode-brief-roundtrip-proof.mjs';
+import { installedRoots, installedSkill, nextCall, prepareReader, syntheticBrief, verifyRead } from '../scripts/opencode-brief-roundtrip-proof.mjs';
 
 test('installation discovery treats brackets in the temporary home literally', t => {
   const dir = mkdtempSync(join(tmpdir(), 'handoff-'));
@@ -27,6 +28,31 @@ test('all handoff sessions must load the requested skill from one installation',
 });
 
 const brief = syntheticBrief('synthetic-marker');
+const sha = createHash('sha256').update(brief).digest('hex');
+const copy = `/state/continued-${sha}.md`;
+const prompt = `Run session-continue --checked ${sha}`;
+const instructions = `Review locally\naidrian handoff verify '${copy}' ${sha}\nReview first\n${prompt}\n`;
+const verified = `verified: ${copy} follows:\n${brief}`;
+
+test('only explicit preparation and local verification yield the fixed reader prompt', () => {
+  const calls = [];
+  const result = prepareReader((...args) => {
+    calls.push(args);
+    return Buffer.from(calls.length === 1 ? instructions : verified);
+  }, '/state', 'synthetic-marker');
+  assert.deepEqual(calls, [['prepare', '/state/handoffs/2026-12-19-roundtrip.md'], ['verify', copy, sha]]);
+  assert.deepEqual(result, { copy, digest: sha, prompt });
+});
+
+test('private output, redirected instructions or nonexact verified bytes stop the reader', () => {
+  for (const [prepare, verify] of [[`synthetic-marker\n${instructions}`, verified],
+    [instructions.replace(copy, '/other'), verified], [instructions + 'launch\n', verified],
+    [instructions, verified.replace(copy, '/other')], [instructions, verified.trimEnd()], [instructions, verified + 'extra']]) {
+    const handoff = action => Buffer.from(action === 'prepare' ? prepare : verify);
+    assert.throws(() => prepareReader(handoff, '/state', 'synthetic-marker'));
+  }
+});
+
 const fallback = 'fallback: the clear route does not run on this host (OpenCode); a person resumes the brief';
 
 test('a checked reader verifies the digest without searching or reopening the brief', () => {

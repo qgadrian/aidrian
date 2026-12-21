@@ -1,15 +1,16 @@
 // Opt-in macOS proof. Standalone invocations share only a disposable project and home.
 import assert from 'node:assert/strict';
-import { execFile, execFileSync } from 'node:child_process';
+import { execFile, execFileSync, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { globSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, globSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { checkedSha, openStore, readArmed } from '../plugins/aidrian/lib/handoff-markers.mjs';
+import { shellQuoted } from '../plugins/aidrian/lib/project-decision.mjs';
 import { handoffCall } from './opencode-install-proof.mjs';
 import { install } from './opencode-proof-install.mjs';
 import { checkParents, stream } from './opencode-proof.mjs';
@@ -107,6 +108,22 @@ export function verifyRead(writer, result, brief) {
   assert.ok(content === brief || `${content}\n` === brief);
 }
 
+// The operator reviews bytes locally. Never execute instructions parsed from prepare.
+export function prepareReader(handoff, storeDir, marker) {
+  const brief = syntheticBrief(marker);
+  const digest = createHash('sha256').update(brief).digest('hex');
+  const copy = path.join(storeDir, `continued-${digest}.md`);
+  const prompt = `Run session-continue --checked ${digest}`;
+  const instructions = handoff('prepare', path.join(storeDir, 'handoffs', name));
+  assert.ok(!instructions.includes(marker));
+  assert.ok(instructions.includes(`\naidrian handoff verify ${shellQuoted(copy)} ${digest}\n`));
+  assert.ok(instructions.toString().endsWith(`\n${prompt}\n`));
+  const verified = handoff('verify', copy, digest);
+  assert.ok(verified.toString().startsWith(`verified: ${copy} `));
+  assert.ok(verified.subarray(verified.indexOf('\n') + 1).equals(Buffer.from(brief)));
+  return { copy, digest, prompt };
+}
+
 async function run() {
   const base = realpathSync(tmpdir());
   checkParents(base);
@@ -186,12 +203,25 @@ async function run() {
     await start('Run session-continue with slug roundtrip.');
     verifyRead(writer, results[1], brief);
     console.log('Manual fallback verified. A distinct session loaded session-continue and read the checked brief by slug.');
-    digest = checkedSha(store, name);
-    const copy = path.join(storeDir, `continued-${digest}.md`);
-    writeFileSync(copy, brief, { flag: 'wx', mode: 0o600 });
-    const prompt = `Run session-continue --checked ${digest}`;
+    const slugReader = results[1].split('\n')[0];
+    const cli = path.join(installed, 'lib', 'cli.mjs');
+    const operator = path.join(home, 'operator');
+    mkdirSync(operator);
+    writeFileSync(path.join(operator, 'opencode'), '#!/bin/sh\n: > "$HOME/unexpected-launch"\nexit 1\n', { mode: 0o700 });
+    const handoff = (...args) => {
+      const result = spawnSync('/usr/bin/sandbox-exec', ['-p', policy, process.execPath, cli, 'handoff', ...args],
+        { cwd, env: { ...env, PATH: `${operator}:${env.PATH}` }, timeout: 15000 });
+      assert.equal(result.status, 0);
+      assert.equal(result.stderr.length, 0);
+      return result.stdout;
+    };
+    const { copy, digest: checked, prompt } = prepareReader(handoff, storeDir, marker);
+    assert.ok(!existsSync(path.join(home, 'unexpected-launch')));
+    assert.equal(readArmed(store, writer), null);
+    digest = checked;
     await start(prompt);
     const [session, verified, ...lines] = results[1].split('\n');
+    assert.notEqual(session, slugReader);
     assert.ok(verified.startsWith(`verified: ${copy} `));
     verifyRead(writer, [session, ...lines].join('\n'), brief);
     writeFileSync(copy, `${brief}changed`);

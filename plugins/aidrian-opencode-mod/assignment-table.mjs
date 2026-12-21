@@ -3,7 +3,7 @@ import { coordinator, reference } from '../aidrian/opencode/orchestration.mjs';
 // Text columns inside OpenCode's standard dialog.
 const width = 54;
 
-export const shortName = id => id === coordinator ? 'Orchestrator' : id.replace(/^aidrian-/u, '');
+const shortName = id => id === coordinator ? 'Orchestrator' : id.replace(/^aidrian-/u, '');
 
 const cells = (id, ref) => [shortName(id), `${ref.providerID}/${ref.id}`, ref.variant ?? 'default'];
 

@@ -1,4 +1,4 @@
-// Opt-in synthetic lifecycle probe only. No OpenCode, plugin, workspace or model runs.
+// Synthetic by default; only --stage-only stages public packages.
 // Trust the named local Unix socket, daemon and cached official Node image. No host
 // paths, sockets, credentials or proxy settings are passed into the container.
 // Docker top rejects a stopped container: that and PID zero establish no daemon
@@ -13,12 +13,18 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { observeColima } from './opencode-container-observer.mjs';
+import { stage } from './opencode-container-stage.mjs';
+import { diagnostic, extractionProgram } from './opencode-container-extract.mjs';
 
 const usage = `node scripts/opencode-container-custody-proof.mjs --context <local-name>
 Runs two disposable stop/kill probes on Docker Linux cgroup v2 with cached
 node:24.21.0-bookworm-slim. Reports Docker task state only by default.
 --context colima --observe-colima also checks both pidfds and cgroup.events
-over nonroot Colima SSH. Removal before a zero read leaves emptiness unverified.`;
+over nonroot Colima SSH. Removal before a zero read leaves emptiness unverified.
+--context colima --observe-colima --stage-only --lock <path> --sha256 <approved digest>
+stages Linux arm64 dependencies from public npm without running probes or the SDK.`;
+
+const digest = 'sha256:d6aa754f16b3197301076f047b5def2f02ea1dbbc2ca920407d46d7ec7f87b20';
 
 // Serialized as Node programs; no checkout or helper files enter the sandbox.
 function descendant() {
@@ -52,13 +58,37 @@ function supervisor() {
   console.log(`reaped ${process.argv[3]}`);
 }
 
-function createArgs(image, nonce) {
-  const programs = [supervisor, launcher, descendant].map(fn => `(${fn})()`);
+function createArgs(image, programs, offline = false) {
+  const limits = offline ? ['192', '--memory', '2g', '--memory-swap', '2g', '--cpus', '2',
+    '--tmpfs', `/tmp:rw,noexec,nosuid,nodev,size=768m,mode=0700,uid=65534,gid=65534`,
+    '--log-opt', 'max-size=1m', '--log-opt', 'max-file=1', '--log-opt', 'compress=false'] :
+    ['32', '--memory', '128m'];
   // The cgroup counts threads: three overlapping Node processes peaked at 21 tasks on Colima.
   return ['create', '--pull=never', '--network', 'none', '--read-only', '--cap-drop', 'ALL',
-    '--security-opt', 'no-new-privileges', '--user', '65534:65534', '--pids-limit', '32',
-    '--memory', '128m', '--init=false', '--log-driver', 'local', '--entrypoint', 'node',
-    image, '-e', ...programs, nonce];
+    '--security-opt', 'no-new-privileges', '--user', '65534:65534', '--pids-limit', ...limits,
+    '--init=false', '--log-driver', 'local', '--entrypoint', 'node',
+    image, '-e', ...programs];
+}
+
+function offlineExtract(run, image, input) {
+  const lifetime = 'setTimeout(() => process.exit(98), 105000)';
+  const id = run(...createArgs(image, [lifetime], true));
+  assert.match(id, /^[a-f0-9]{64}$/);
+  let primary;
+  try {
+    run('start', id);
+    return run('exec', '-i', id, 'node', '-e', extractionProgram(), String(input.length), { archives: input });
+  } catch (error) {
+    primary = error;
+    throw error;
+  } finally {
+    try {
+      run('rm', '--force', id);
+    } catch (cleanup) {
+      if (!primary) throw cleanup;
+      throw new AggregateError([primary, cleanup], `Offline staging and removal failed for ${id}`);
+    }
+  }
 }
 
 async function observe(run, id, nonce) {
@@ -88,7 +118,8 @@ async function observe(run, id, nonce) {
 
 async function probe(run, image, mode, observer) {
   const nonce = randomUUID();
-  const id = run(...createArgs(image, nonce));
+  const programs = [supervisor, launcher, descendant].map(fn => `(${fn})()`);
+  const id = run(...createArgs(image, [...programs, nonce]));
   assert.match(id, /^[a-f0-9]{64}$/);
   try {
     run('start', id);
@@ -114,9 +145,11 @@ async function probe(run, image, mode, observer) {
   }
 }
 
-export async function prove(args, docker, observer = observeColima) {
+export async function prove(args, docker, observer = observeColima, prepare = stage) {
   const [flag, context] = args;
-  const vm = args.length === 3 && context === 'colima' && args[2] === '--observe-colima';
+  const staging = args.length === 8 && args[3] === '--stage-only' && args[4] === '--lock' && !!args[5] &&
+    args[6] === '--sha256' && /^[a-f0-9]{64}$/.test(args[7]);
+  const vm = (args.length === 3 || staging) && context === 'colima' && args[2] === '--observe-colima';
   assert.ok((args.length === 2 || vm) && flag === '--context' && /^[\w][\w.-]*$/.test(context), usage);
   const host = docker('context', 'inspect', context, '--format', '{{.Endpoints.docker.Host}}');
   assert.match(host, /^unix:\/\/\/[^ \r\n]+$/);
@@ -131,6 +164,13 @@ export async function prove(args, docker, observer = observeColima) {
     assert.ok(!image.Config.Healthcheck);
     const results = [];
     const monitor = vm ? observer : null;
+    if (staging) {
+      assert.equal(image.Architecture, 'arm64');
+      assert.ok(image.RepoDigests?.some(ref => ref === `node@${digest}` || ref === `docker.io/library/node@${digest}`),
+        'unapproved Node image digest');
+      const bundle = await prepare(input => offlineExtract(run, image.Id, input), args[5], args[7]);
+      return { dependencies: bundle.record, image: image.Id, digest };
+    }
     for (const mode of ['stop', 'kill']) results.push(await probe(run, image.Id, mode, monitor));
     return results;
   } finally {
@@ -145,8 +185,32 @@ function docker(...args) {
   }).trim();
 }
 
+export function dockerCommand(args, exec = execFileSync) {
+  const binary = Buffer.isBuffer(args.at(-1)?.archives);
+  let input;
+  if (binary) input = args.pop().archives;
+  let timeout = input ? 90000 : 8000;
+  if (args.length === 7 && args[4] === 'rm' && args[5] === '--force' && /^[a-f0-9]{64}$/.test(args[6]))
+    timeout = 30000;
+  const options = {
+    env: { PATH: process.env.PATH, HOME: process.env.HOME },
+    input, encoding: binary ? 'buffer' : 'utf8', stdio: 'pipe', timeout, killSignal: 'SIGKILL',
+    maxBuffer: binary ? 512 * 2 ** 20 + 32 : 2 ** 20,
+  };
+  if (!binary) return exec('docker', args, options).trim();
+  try {
+    return exec('docker', args, options);
+  } catch (error) {
+    // execFileSync includes captured bytes in output and may embed stderr in the message.
+    throw new Error(`Offline extraction failed (${diagnostic(error)})`);
+  }
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const args = process.argv.slice(2);
   if (args.length === 1 && args[0] === '--help') console.log(usage);
-  else console.log(JSON.stringify(await prove(args, docker), null, 2));
+  else {
+    const run = args[3] === '--stage-only' ? (...argv) => dockerCommand(argv) : docker;
+    console.log(JSON.stringify(await prove(args, run), null, 2));
+  }
 }

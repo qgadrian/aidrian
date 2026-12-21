@@ -1765,6 +1765,46 @@ it requests no extra permissions. Fixture deadlines bound work if the controller
 disappears, but stopped metadata may remain. Neither trial changes recovery or
 authorizes a retry.
 
+**Offline container staging (not live-verified).** Resolution is a separate operation:
+`node scripts/opencode-container-stage.mjs --lock-only <new-path>` requests only a
+public npm lock for `@opencode/sdk@2.6.6` and `@oven/bun-linux-aarch64@1.4.4`.
+Review the entire lock and retain its approved SHA-256 independently. The digest
+printed during resolution identifies the candidate; it does not approve it.
+Only lock resolution uses npm 11.19.0 beside Node, isolated config, no lifecycle
+scripts or bin links, and disabled git, remote URL, directory and file dependencies.
+
+Append `--observe-colima --stage-only --lock <reviewed-path> --sha256 <approved-digest>`
+to the Colima command to verify staging without starting the SDK. Staging
+requires a cached arm64 Node image with repository digest
+`sha256:d6aa754f16b3197301076f047b5def2f02ea1dbbc2ca920407d46d7ec7f87b20`.
+The controller checks the lock digest before acquisition and again before and after
+unpacking. It fetches only applicable public registry archives over HTTPS without
+redirects or credentials, checks each SHA-512 and holds the opaque bytes in memory.
+Limits are 512 archives, 96 MiB each, 256 MiB total, 30 seconds each and four minutes
+overall. No package installation or filesystem extraction runs on the host.
+
+An independent nonroot, read-only container with no network or host mounts and a
+private `noexec,nosuid,nodev` tmpfs checks the bytes again. The staging container
+uses one uncompressed local Docker log capped at 1 MiB. Node's built-in zlib
+inflates one archive at a time in memory (256 MiB each, 640 MiB aggregate). A strict
+ustar reader accepts only regular `package/` files. Directories, links, extensions
+including PAX and GNU long names, path conflicts or malformed records fail the trial.
+There is no fallback to system archive tools. The controller limits the extraction
+command to 90 seconds; PID 1 exits independently after 105 seconds. On rejection
+the reader drains the remaining bounded input before exiting. Only a fixed failure
+code, one-based archive and entry numbers (zero if unavailable), and the numeric
+type byte (−1 if unavailable) can cross stderr as a diagnostic. The first rejected
+octal field reports its name and category (all NUL, all spaces, binary, leading
+padding, other unsupported padding, nonoctal or other), never its bytes. The controller
+allows 30 seconds to remove that exact container. If staging and removal both fail,
+the report preserves both errors without printing archive bytes. On success it
+validates the returned frames, digest, and every
+applicable Linux arm64 glibc manifest. Frames are capped at 60,000 files and 512 MiB.
+Bun is optional only for
+npm's cross-platform resolution: the exact package and AArch64 executable are
+mandatory in the trial. The report includes package identities, versions, SHA-512
+integrity values and a SHA-256 fingerprint of the staged files.
+
 The recovery reader follows the same bounded message pages as usage collection. For a
 recorded root it reports `prompt-only` for the exact expected prompt alone, or `succeeded`
 when that prompt is followed by a text-only assistant reply with finish reason `stop`

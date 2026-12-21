@@ -1957,7 +1957,11 @@ one consistent host version throughout each run.
   The draft, knowledge proposal and quorum probes allow a delayed dispatch receipt within the existing
   45-second CLI timeout. The receipt must start with the successful background dispatch message and
   contain only one session ID. Only a later completion from that session counts.
-  The provider supplies the draft. Model judgment, native creation and updates on either tracker are unverified.
+  For a supervised simulation, `node scripts/opencode-issue-draft-proof.mjs --create` requests one child of #7.
+  An inert local `gh` records arguments and Markdown from stdin. The trial checks #8's labels for priority and effort,
+  feature label, milestone, body and dependency, one parent task-list edit and readback, and delivery of #8's number
+  and URL to the parent session. The provider scripts the content and calls. Neither trial verifies model judgment,
+  tracker permissions or real creation and updates on either tracker.
 - `node scripts/opencode-planning-proof.mjs` verifies local plan and initiative blueprint creation,
   a status update through `aidrian plan`, and a scripted stop when a required architect is unavailable.
   The provider supplies the decisions. The probe publishes nothing to a tracker.

@@ -95,6 +95,8 @@ test('profile launch freezes assignments, checks provider boundaries and preserv
     assert.equal(event.input.model, expected);
     event.input.model = 'other/model';
     await assert.rejects(applyChoices(ctx, event), /differs/);
+    await assert.rejects(applyChoices(ctx, { ...event, input: { agent: 'aidrian-architect' } }),
+      /missing role aidrian-architect.*preview and reapply.*idle/u);
     event.input.sessionID = 'resume';
     await applyChoices(ctx, event);
     assert.equal(event.input.model, 'other/model');

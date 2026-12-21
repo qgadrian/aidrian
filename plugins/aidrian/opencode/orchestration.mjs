@@ -237,7 +237,7 @@ export async function applyChoices(context, event) {
     } catch {
       return;
     }
-    if (!model) throw new Error('Specialist outside the confirmed profile.');
+    if (!model) throw new Error(`Specialist outside the confirmed profile: missing role ${input.agent}. Enable the role, then preview and reapply the profile while the session is idle.`);
     if (input.model !== undefined && input.model !== model) {
       if (permittedModels(session.metadata, input.agent).includes(input.model)) return;
       throw new Error('Model differs from the confirmed profile.');

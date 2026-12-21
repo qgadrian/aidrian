@@ -29,7 +29,13 @@ async function promptFollows(context, ref) {
   return false;
 }
 
-export async function applyToSession(context, plan, { id, directory, name, checkPins }) {
+export function productWarning(missing) {
+  if (!missing?.length) return [];
+  return [`Product quorum incomplete. Missing roles: ${missing.join(', ')}.`,
+    'Other work can continue. For product quorum, enable the missing roles, then preview and reapply the profile while idle.', ''];
+}
+
+export async function applyToSession(context, plan, { id, directory, name, checkPins, missingProductRoles }) {
   const { session } = context.client;
   const { dialog } = context.ui;
   const check = () => {
@@ -40,9 +46,11 @@ export async function applyToSession(context, plan, { id, directory, name, check
   check();
   const before = await session.get({ sessionID: id });
   // The plan was read again after the preview, so show exactly what gets stored.
-  const message = [planTable(plan), ''];
+  const message = [...productWarning(missingProductRoles), planTable(plan), ''];
   if (before.agent !== plan.agent) message.push(`Agent: ${before.agent ?? 'default'} → ${plan.agent}. Its instructions and permissions apply from the next reply.`);
-  message.push('Specialists not listed use the orchestrator model. Specialists already started keep their model.');
+  if (plan.metadata.coordinatorProfile) message.push('Only listed specialists can receive new direct calls.');
+  else message.push('Specialists not listed use the orchestrator model.');
+  message.push('Specialists already started keep their model.');
   if (!sameModel(before.model, plan.model)) message.push('The next reply can cost more: the new model starts without a prompt cache.');
   if (before.model?.providerID !== plan.model.providerID) message.push(`The conversation so far is sent to ${plan.model.providerID}.`);
   message.push('Other sessions and saved defaults stay as they are.');

@@ -1,5 +1,9 @@
 import '../scripts/test-state.mjs';
 import test from 'node:test';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import { applyToSession, openRoot } from '../plugins/aidrian-opencode-mod/session-profile.mjs';
 import { settings } from '../plugins/aidrian-opencode-mod/settings.mjs';
@@ -146,7 +150,33 @@ test('the picker applies a profile to the open session and leaves the defaults a
   assert.deepEqual(state.alerts, []);
   assert.equal(menus.at(-1).options[0].title, 'Apply to this session');
   assert.equal(state.stored.metadata.coordinatorProfile, 'openai');
+  assert.match(state.confirms.at(-1).message, /^Product quorum incomplete.*aidrian-code-reviewer.*aidrian-architect/u);
+  assert.match(state.confirms.at(-1).message, /Only listed specialists/u);
+  assert.doesNotMatch(state.confirms.at(-1).message, /not listed use/u);
   assert.deepEqual(saved, { projects: {}, cockpit: {}, personal: 'openai-low' });
+});
+
+test('new session warns before consent and leaves a limited setup intact', async () => {
+  const state = fixture();
+  state.context.ui.dialog.confirm = async value => state.confirms.push(value) === 1;
+  await menu(state, { projects: {}, cockpit: {} }, ['profiles', 'openai', 'once']).run();
+  assert.deepEqual(state.alerts, []);
+  assert.match(state.confirms[1].message, /^Product quorum incomplete.*aidrian-product-manager/u);
+  assert.deepEqual(state.calls, []);
+});
+
+test('local inspection uses defaults outside projects and subtracts present roles from configured quorum', t => {
+  const cwd = mkdtempSync(join(tmpdir(), 'product-roles-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const inspect = ids => JSON.parse(execFileSync(process.execPath, [
+    join(directory, 'plugins/aidrian-opencode-mod/project.mjs'), JSON.stringify(ids.map(id => ({ id }))),
+  ], { cwd })).missingProductRoles;
+  const defaults = inspect([]);
+  assert.ok(defaults.includes('aidrian-ux-researcher'));
+  assert.deepEqual(inspect(defaults), []);
+  mkdirSync(join(cwd, '.aidrian'));
+  writeFileSync(join(cwd, '.aidrian/config.json'), JSON.stringify({ version: 1, quorum: { product: { witness: { agent: 'explorer' } } } }));
+  assert.deepEqual(inspect(defaults), ['aidrian-explorer']);
 });
 
 test('native inheritance clears an applied profile and keeps the model without another assignment', async () => {
@@ -157,6 +187,7 @@ test('native inheritance clears an applied profile and keeps the model without a
   assert.deepEqual(state.alerts, []);
   assert.equal(menus[1].title, 'Model profiles · Default: Native inheritance · This session: openai');
   assert.deepEqual(state.stored.metadata, { other: 1, aidrianModels: {} });
+  assert.match(state.confirms.at(-1).message, /not listed use the orchestrator model/u);
   assert.deepEqual(state.stored.model, model);
 });
 

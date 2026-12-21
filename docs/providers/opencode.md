@@ -147,6 +147,13 @@ an Aidrian project ID. Existing terminal agent exceptions remain directory-speci
 Without a selection, native inheritance and existing project choices still apply.
 A default takes effect through **Start orchestrator session**. Opening OpenCode normally ignores it.
 
+Before starting or applying a profile, the confirmation lists any product quorum roles
+missing from the inspected specialists, using the project's quorum settings or the defaults.
+Other work can continue. A named profile allows new direct calls only to the specialists
+confirmed for that session. An unlisted role does not inherit the orchestrator model.
+To add a missing role, enable its matching [agent definition](#optional-agent-definitions),
+then preview and reapply the profile while the session is idle.
+
 **Apply to this session** appears when an open root session belongs to the terminal's project.
 After a confirmation that lists the assignments, it switches that session to `aidrian-coordinator`
 and the profile's orchestrator model, and replaces the stored specialist choices. The session must be idle.

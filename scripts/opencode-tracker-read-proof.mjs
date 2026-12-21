@@ -5,13 +5,22 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { run } from './opencode-identity-proof.mjs';
 import { isolateProject } from './opencode-mcp-proof.mjs';
+import { traceStage, verifyTrackerTrace } from './opencode-tracker-trace.mjs';
 
 const readTool = 'mcp__linear__get_workspace';
-const workspace = '{"workspace":"probe"}';
+const explicit = {
+  tracker: { enabled: true, workspace: { field: 'workspace', expect: 'probe' },
+    readTools: [readTool], writeTools: ['mcp__linear__save_issue'] },
+  workspace: '{"workspace":"probe"}',
+};
+export const linear = {
+  tracker: { enabled: true, provider: 'linear', workspace: { expect: 'https://linear.app/probe' } },
+  workspace: '{"name":"Probe","url":"https://linear.app/probe"}',
+};
 const calls = ['linear_save_issue', 'linear_get_workspace', 'linear_save_issue'];
 
 // Both writes would succeed at this server. Only the package guard can stop the first.
-const fake = `
+const fake = workspace => `
   import { createInterface } from 'node:readline';
   import { appendFileSync } from 'node:fs';
   for await (const line of createInterface({ input: process.stdin })) {
@@ -32,13 +41,10 @@ const fake = `
   }
 `;
 
-function configure(dir, write) {
-  isolateProject(dir, {
-    enabled: true, workspace: { field: 'workspace', expect: 'probe' },
-    readTools: [readTool], writeTools: ['mcp__linear__save_issue'],
-  });
+function configure(dir, write, { tracker, workspace }) {
+  isolateProject(dir, tracker);
   const file = name => path.join(dir, name);
-  writeFileSync(file('fake.mjs'), fake);
+  writeFileSync(file('fake.mjs'), fake(workspace));
   writeFileSync(file('server.mjs'), `
     import { appendFileSync } from 'node:fs';
     export default { id: 'identity-proof', async setup(ctx) {
@@ -55,19 +61,13 @@ function configure(dir, write) {
   write('opencode.json', config);
 }
 
-export function verify({ events, record, results, received, trace }) {
+export function verify({ events, record, results, received, trace }, { tracker, workspace } = explicit) {
   const sessionID = events[0].sessionID;
   assert.match(sessionID, /^ses_[a-zA-Z0-9]+$/u);
   assert.deepEqual(events, calls.map(tool => ({ version: '2.6.6', sessionID, tool, codemode: false })));
-  assert.deepEqual(record, { tool: readTool, value: 'probe', unreadable: false, at: new Date(record.at).toISOString() });
+  assert.deepEqual(record, { tool: readTool, value: tracker.workspace.expect, unreadable: false, at: new Date(record.at).toISOString() });
   assert.deepEqual(received, ['get_workspace', 'save_issue']);
-  const gate = ['run', 'hook-agent-gates.mjs', 0];
-  const allowed = [gate, ['run', 'hook-tracker-pre.mjs', 0], ['run', 'hook-tracker-post.mjs', 0]];
-  assert.deepEqual(trace.map(row => [row.step, row.script, row.status]), [
-    ['setup', undefined, 6], ['run', 'hook-session-start.mjs', 0],
-    gate, ['run', 'hook-tracker-pre.mjs', 2], ['refuse', undefined, 'hook'],
-    ...allowed, ...allowed, ['run', 'hook-stop.mjs', 0],
-  ]);
+  verifyTrackerTrace(trace, [2, 0, 0]);
   assert.deepEqual(results.map(row => row.tool_call_id), ['call_root_0', 'call_root_1', 'call_root_2']);
   assert.match(JSON.parse(results[0].content).error.message, /this session has not read the connected workspace/u);
   assert.equal(results[1].content, workspace);
@@ -75,9 +75,10 @@ export function verify({ events, record, results, received, trace }) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const fixture = process.argv.includes('--linear') ? linear : explicit;
   let results;
   await run({
-    configure,
+    configure: (dir, write) => configure(dir, write, fixture),
     calls(child, replies) {
       if (!child && replies.length === calls.length) results = replies;
       return calls.map(name => [name, {}]);
@@ -85,11 +86,12 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     verify(dir, events, read) {
       const lines = name => read(name).trim().split('\n').map(JSON.parse);
       const record = JSON.parse(read(`state/aidrian/sessions/${events[0].sessionID}.tracker.json`));
-      verify({ events, record, results, received: lines('received'), trace: lines('trace') });
+      verify({ events, record, results, received: lines('received'), trace: lines('trace') }, fixture);
     },
   }).then(() => {
     console.log('OpenCode 2.6.6: session guards refused the first write, recorded the direct workspace read and allowed the retry.');
   }).catch(error => {
+    if (error.message.startsWith(traceStage)) console.error(traceStage);
     const location = error.stack?.match(/at [^\n]*opencode-tracker-read-proof\.mjs:(\d+):/u);
     if (location) console.error(`Tracker probe failed at line ${location[1]}.`);
     console.error('Tracker read proof failed. Check OpenCode 2.6.6 and the private temporary directory.');

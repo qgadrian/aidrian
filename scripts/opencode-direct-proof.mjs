@@ -11,6 +11,7 @@ import { promisify } from 'node:util';
 import { completed, planChild, verifyDispatch } from './opencode-child-plan.mjs';
 import { checkParents, stream } from './opencode-proof.mjs';
 import { isolateProject } from './opencode-mcp-proof.mjs';
+import { traceStage, verifyTrackerTrace } from './opencode-tracker-trace.mjs';
 
 import { proofVersion } from './opencode-proof-version.mjs';
 
@@ -50,12 +51,8 @@ export function verifyDirect({ events, received, trace, results }, combined = fa
     tool, name: 'save_issue', namespace: 'linear', codemode: false, workspace,
   })));
   assert.deepEqual(received, ['probe']);
-  const gate = ['run', 'hook-agent-gates.mjs', 0];
-  assert.deepEqual(trace.map(row => [row.step, row.script, row.status]), combined ? [
-    ['setup', undefined, 6], ['run', 'hook-session-start.mjs', 0],
-    gate, ['run', script, 2], ['refuse', undefined, 'hook'],
-    gate, ['run', script, 0], ['run', 'hook-tracker-post.mjs', 0], ['run', 'hook-stop.mjs', 0],
-  ] : [
+  if (combined) verifyTrackerTrace(trace, [2, 0]);
+  else assert.deepEqual(trace.map(row => [row.step, row.script, row.status]), [
     ['setup', undefined, 2], ['run', script, 2], ['refuse', undefined, 'hook'], ['run', script, 0],
   ]);
   assert.deepEqual(results.map(row => row.tool_call_id), ['call_0', 'call_1']);
@@ -211,7 +208,8 @@ async function run(mode) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  await run(process.argv[2]).catch(() => {
+  await run(process.argv[2]).catch(error => {
+    if (error.message.startsWith(traceStage)) console.error(traceStage);
     console.error('Direct tracker proof failed. Check the OpenCode version and the private temporary directory.');
     process.exitCode = 1;
   });

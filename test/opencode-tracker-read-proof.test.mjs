@@ -1,7 +1,8 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { verify } from '../scripts/opencode-tracker-read-proof.mjs';
+import { linear, verify } from '../scripts/opencode-tracker-read-proof.mjs';
+import { expandTracker, trackerById } from '../plugins/aidrian/lib/trackers/index.mjs';
 
 const run = (script, status = 0) => ({ step: 'run', script: `hook-${script}.mjs`, status });
 const allowed = [run('agent-gates'), run('tracker-pre'), run('tracker-post')];
@@ -19,6 +20,32 @@ const proof = {
     '{"workspace":"probe"}', 'inert-probe-complete',
   ].map((content, i) => ({ content, tool_call_id: `call_root_${i}` })),
 };
+
+test('Linear defaults select both direct tools and record the synthetic workspace URL', () => {
+  const value = 'https://linear.app/probe';
+  assert.deepEqual(linear.tracker, { enabled: true, provider: 'linear', workspace: { expect: value } });
+  const tracker = expandTracker(linear.tracker, trackerById(linear.tracker.provider));
+  assert.ok(tracker.readTools.includes(proof.record.tool));
+  assert.ok(tracker.writeTools.includes('mcp__linear__save_*'));
+  assert.equal(tracker.workspace.field, 'url');
+  assert.equal(JSON.parse(linear.workspace).url, value);
+  const results = proof.results.with(1, { ...proof.results[1], content: linear.workspace });
+  const retry = { ...proof, results, record: { ...proof.record, value } };
+  verify(retry, linear);
+  assert.throws(() => verify({ ...retry, record: proof.record }, linear), assert.AssertionError);
+  assert.throws(() => verify({ ...retry, received: ['save_issue', ...proof.received] }, linear), assert.AssertionError);
+});
+
+test('only the two parallel checks within each call may finish in either order', () => {
+  for (const index of [2, 5, 8]) {
+    const swap = i => proof.trace.with(i, proof.trace[i + 1]).with(i + 1, proof.trace[i]);
+    verify({ ...proof, trace: swap(index) });
+    assert.throws(() => verify({ ...proof, trace: swap(index + 1) }), /^AssertionError.*Session tracker guard trace failed/u);
+    const trace = proof.trace.with(index + 1, run('tracker-pre', 1));
+    assert.throws(() => verify({ ...proof, trace }), assert.AssertionError);
+    assert.throws(() => verify({ ...proof, trace: proof.trace.with(index, proof.trace[index + 1]) }), assert.AssertionError);
+  }
+});
 
 test('the direct read must produce readable evidence in the same session', () => {
   verify(proof);

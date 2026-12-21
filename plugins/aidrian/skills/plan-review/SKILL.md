@@ -7,7 +7,8 @@ description: Review a local plan before anyone implements it. Use when asked to 
 
 Run the gates. Have `planning-agent` critique the plan, propose a diff, and apply it on Human approval. Never commit the plan.
 
-First follow `knowledge`. Load `product_sensitive` for critical flows and `security` for sensitive surfaces.
+Before you start, follow the `knowledge` skill.
+Load `product_sensitive` for critical flows and `security` for sensitive surfaces.
 
 ## Inputs
 

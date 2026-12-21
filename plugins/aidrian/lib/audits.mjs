@@ -549,13 +549,13 @@ export const searchLabels = (templates) => templates.filter((label) => !label.in
 
 // The start line while the audits folder holds untriaged items, '' otherwise. A report to import counts its parsed
 // items. Never throws: a broken folder, report, or triage record prints nothing rather than break the session.
-export function auditNudge(dir) {
+export function auditNudge(dir, command = 'aidrian') {
   try {
     const reports = listAudits(dir).filter((each) => each.untriaged > 0);
     if (!reports.length) return '';
     const items = reports.reduce((sum, each) => sum + each.untriaged, 0);
     const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
-    return `Audit inbox: ${plural(items, 'untriaged finding')} in ${plural(reports.length, 'report')}. The persona-audit-triage skill triages them.`;
+    return `Audit inbox: ${plural(items, 'untriaged finding')} in ${plural(reports.length, 'report')}. \`${command} audits list\` shows report status.`;
   } catch {
     return '';
   }

@@ -172,14 +172,14 @@ Fixes since 30d: 4; 3 held, 1 recurred.
 The main session's start line ends with one line about the inbox while a lesson is open, and with nothing otherwise:
 
 ```text
-Lesson inbox: 4 open (P2 3, P3 1), the oldest 9 days old. The lesson-triage skill drains it in a session opened for it.
+Lesson inbox: 4 open (P2 3, P3 1), the oldest 9 days old. `aidrian lesson list` shows open lessons in order. Only a person starts triage, in a separate session.
 ```
 
 It escalates, naming every reason, when a `P1` is open, when more than `lessons.maxOpen` lessons are open (20),
 or when the oldest is older than `lessons.maxAgeDays` days (14). It then asks the agent to tell the Human once:
 
 ```text
-Lesson inbox needs triage: 1 P1 open; the oldest is 31 days old, over 14. Tell the Human once, then go on with the task: ...
+Lesson inbox needs triage: 1 P1 open; the oldest is 31 days old, over 14. Tell the Human once, then go on with the task. `aidrian lesson list` shows open lessons in order. Only a person starts triage, in a separate session.
 ```
 
 A limit of `0` turns that reason off. [config.md](config.md) lists the keys.

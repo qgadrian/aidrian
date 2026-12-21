@@ -332,7 +332,7 @@ test('a folder of reports without sidecars counts the newest run, and the findin
   assert.deepEqual([old.report, old.status, old.replaced_by, old.untriaged], [OLD, 'replaced', NEW, 0]);
   assert.deepEqual([current.report, current.status, current.untriaged, current.awaiting_sort], [NEW, 'no-sidecar', 18, 3], 'its own 15 items and the 3 findings it must sort');
   assert.equal(old.awaiting_sort, 3);
-  assert.equal(auditNudge(dir), 'Audit inbox: 18 untriaged findings in 1 report. The persona-audit-triage skill triages them.');
+  assert.equal(auditNudge(dir), 'Audit inbox: 18 untriaged findings in 1 report. `aidrian audits list` shows report status.');
 });
 
 test('the start line is empty without audits, and never throws on a broken folder', (t) => {
@@ -345,7 +345,7 @@ test('the start line is empty without audits, and never throws on a broken folde
   assert.equal(auditNudge(dir), '', 'an unreadable triage record prints nothing');
   writeFileSync(path.join(dir, 'triage.json'), '{"version":1,"reports":{}}');
   writeFileSync(path.join(dir, 'front-desk-2026-06-01.json'), '{ broken');
-  assert.equal(auditNudge(dir), 'Audit inbox: 1 untriaged finding in 1 report. The persona-audit-triage skill triages them.', 'an invalid sidecar counts its prose');
+  assert.equal(auditNudge(dir), 'Audit inbox: 1 untriaged finding in 1 report. `aidrian audits list` shows report status.', 'an invalid sidecar counts its prose');
 });
 
 test('a triage record in a folder that cannot be searched throws, and never reads as no record', { skip: (process.platform === 'win32' || process.getuid?.() === 0) && 'needs folder modes that bind this user' }, (t) => {

@@ -585,15 +585,15 @@ test('the main session also hears about open lessons, escalated with the command
   assert.equal(names, NAMES('Codex'));
   assert.equal(voice, VOICE());
   assert.equal(format, FORMAT);
-  assert.equal(lessons, 'Lesson inbox: 2 open (P2 2), the oldest from today. The lesson-triage skill drains it in a session opened for it.');
+  const guidance = `\`${BY_PATH('aidrian')} lesson list\` shows open lessons in order. Only a person starts triage, in a separate session.`;
+  assert.equal(lessons, `Lesson inbox: 2 open (P2 2), the oldest from today. ${guidance}`);
   assert.equal(rest, '');
   assert.doesNotMatch((await hook({ input, args: ['--subagent'], XDG_STATE_HOME: xdg })).stdout, /Lesson inbox/);
 
   const urgent = spawnSync(path.join(BIN, 'aidrian'), ['lesson', 'add', '--tier', 'P1'], { cwd: EXAMPLE, input: 'lost a commit', encoding: 'utf8', env });
   assert.equal(urgent.status, 0);
   const escalated = (await hook({ input, XDG_STATE_HOME: xdg })).stdout.split('\n')[4];
-  assert.match(escalated, /^Lesson inbox needs triage: 1 P1 open\. Tell the Human once, then go on with the task: /);
-  assert.ok(escalated.endsWith(` \`${BY_PATH('aidrian')} lesson list\` shows the order.`), escalated);
+  assert.equal(escalated, `Lesson inbox needs triage: 1 P1 open. Tell the Human once, then go on with the task. ${guidance}`);
 });
 
 // A project with `docs` indexed, each a file of docs/, and optional config.
@@ -620,7 +620,7 @@ test('the main session hears how many decisions wait for the Human and how old t
   const input = JSON.stringify({ cwd: project });
   const { status, stdout } = await hook({ input });
   assert.equal(status, 0);
-  assert.match(stdout, /^Decisions to review: 2 \(oldest 3 days\)\. Tell the Human once, then go on with the task: the decision-review skill goes through them, and only a person starts it\.$/mu);
+  assert.equal(stdout.match(REMINDER)?.[0], `Decisions to review: 2 (oldest 3 days). Tell the Human once, then go on with the task. \`${BY_PATH('aidrian')} decisions list\` shows decision statuses. Only a person starts review.`);
   assert.doesNotMatch((await hook({ input, args: ['--subagent'] })).stdout, /Decisions to review/u);
   const one = decisionsProject(t, { 'a.md': unreviewed('one', 'unconfirmed', daysAgo(1)) });
   assert.match((await hook({ input: JSON.stringify({ cwd: one }) })).stdout, /^Decisions to review: 1 \(oldest 1 day\)\./mu);
@@ -670,7 +670,7 @@ test('the main session hears about untriaged persona audits only while some are;
   for (const name of ['front-desk-2026-05-02.md', 'front-desk-2026-05-02-2.md']) cpSync(path.join(fixtures, name), path.join(audits, name));
   const { status, stdout } = await run();
   assert.equal(status, 0);
-  assert.equal(stdout.split('\n')[4], 'Audit inbox: 18 untriaged findings in 1 report. The persona-audit-triage skill triages them.', 'after the format line');
+  assert.equal(stdout.split('\n')[4], `Audit inbox: 18 untriaged findings in 1 report. \`${BY_PATH('aidrian')} audits list\` shows report status.`, 'after the format line');
   assert.doesNotMatch((await run(['--subagent'])).stdout, /Audit inbox/);
 
   writeFileSync(path.join(audits, 'triage.json'), '{ cut short');

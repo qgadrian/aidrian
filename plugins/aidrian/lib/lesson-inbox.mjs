@@ -396,11 +396,10 @@ export function nudge(file, { command = 'aidrian', config, now = Date.now() } = 
   if (p1) reasons.push(`${p1} P1 open`);
   if (maxOpen && open.length > maxOpen) reasons.push(`${open.length} open, over ${maxOpen}`);
   if (maxAgeDays && oldest > maxAgeDays) reasons.push(`the oldest is ${days(oldest)} old, over ${maxAgeDays}`);
-  if (!reasons.length) {
-    return `Lesson inbox: ${open.length} open (${tierCounts(open)}), ${oldestText(oldest)}. The lesson-triage skill drains it in a session opened for it.`;
-  }
-  return `Lesson inbox needs triage: ${reasons.join('; ')}. Tell ${config.names.human} once, then go on with the task: ` +
-    `the lesson-triage skill drains it in a session opened for it, and \`${command} lesson list\` shows the order.`;
+  const notice = reasons.length
+    ? `Lesson inbox needs triage: ${reasons.join('; ')}. Tell ${config.names.human} once, then go on with the task.`
+    : `Lesson inbox: ${open.length} open (${tierCounts(open)}), ${oldestText(oldest)}.`;
+  return `${notice} \`${command} lesson list\` shows open lessons in order. Only a person starts triage, in a separate session.`;
 }
 
 export const ageDays = (at, now) => Math.floor((now - Date.parse(at)) / DAY_MS);

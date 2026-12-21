@@ -120,11 +120,12 @@ At the start of every session and subagent, the hook prints:
 - in the main session only, one more line while the [lesson inbox](lessons.md#session-start) holds open lessons;
 - in the main session only, one `Decisions to review: N (oldest X days)` line while the indexed docs hold unconfirmed
   [decision markers](project-folder.md#decision-markers), unless [`decisions.unreviewed.remind`](config.md#decisions) is `"off"`.
-  A doc it cannot read counts for nothing here, and never stops the hook. The line names the `decision-review` skill.
+  A doc it cannot read counts for nothing here, and never stops the hook. The line continues:
+  Tell the Human once, then go on with the task. `aidrian decisions list` shows decision statuses. Only a person starts review.
 - in the main session only, one `Tracker guard:` line while the guard is on and the host this session runs on reaches a known server of
   the tracker that `tracker.writeTools` leaves out, so a write through it passes unchecked. `aidrian check` says the fix.
 - in the main session only, one more line while the persona audits in the state folder hold untriaged items
-  ([Triage](personas.md#triage)): `Audit inbox: N untriaged findings in M reports. The persona-audit-triage skill triages them.`
+  ([Triage](personas.md#triage)): Audit inbox: N untriaged findings in M reports. `aidrian audits list` shows report status.
   Nothing prints when every item has a decision, or when the audits folder, a report, or `triage.json` cannot be read.
 
 Last, in the main session only and while `git.mainCheckout.guard` is on ([commit guard](#commit-guard)),

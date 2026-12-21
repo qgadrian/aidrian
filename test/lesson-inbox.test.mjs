@@ -797,14 +797,14 @@ test('the nudge is silent with nothing open, calm under the limits, and escalate
   assert.equal(line(), '');
   mkdirSync(path.dirname(file), { recursive: true });
   write([lesson('aaaaaaaa', 3), lesson('bbbbbbbb', 1, { tier: 'P3' })]);
-  assert.equal(line(), 'Lesson inbox: 2 open (P2 1, P3 1), the oldest 3 days old. The lesson-triage skill drains it in a session opened for it.');
+  assert.equal(line(), 'Lesson inbox: 2 open (P2 1, P3 1), the oldest 3 days old. `aidrian lesson list` shows open lessons in order. Only a person starts triage, in a separate session.');
   write([lesson('aaaaaaaa', 0)]);
   assert.match(line(), /^Lesson inbox: 1 open \(P2 1\), the oldest from today\./);
   write([lesson('aaaaaaaa', 30), lesson('bbbbbbbb', 1, { tier: 'P1' }), lesson('cccccccc', 1), { event: 'resolve', id: 'cccccccc', at: at(0), outcome: 'rejected', link: 'x' }]);
   assert.equal(
     line({ maxOpen: 1 }),
-    'Lesson inbox needs triage: 1 P1 open; 2 open, over 1; the oldest is 30 days old, over 14. Tell the Human once, then go on with the task: ' +
-      'the lesson-triage skill drains it in a session opened for it, and `aidrian lesson list` shows the order.',
+    'Lesson inbox needs triage: 1 P1 open; 2 open, over 1; the oldest is 30 days old, over 14. Tell the Human once, then go on with the task. ' +
+      '`aidrian lesson list` shows open lessons in order. Only a person starts triage, in a separate session.',
   );
   write([lesson('aaaaaaaa', 30), lesson('bbbbbbbb', 1)]);
   assert.match(line({ maxOpen: 0, maxAgeDays: 0 }), /^Lesson inbox: 2 open/, '0 turns a limit off');

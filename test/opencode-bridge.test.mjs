@@ -3489,6 +3489,44 @@ test('a root that moved ends in the last folder a read gave, on its own call or 
   }
 });
 
+for (const mode of ['missing', 'throwing', 'midstream', 'complete']) {
+  test(`session.deleted subscription: ${mode}`, async () => {
+    const trace = path.join(ROOT, `subscription-${mode}.jsonl`);
+    const notices = [];
+    const gate = Promise.withResolvers();
+    let attempts = 0;
+    const context = fakeContext({ subscribe() {
+      attempts++;
+      if (mode === 'throwing') throw new Error('private error');
+      return (async function* () {
+        yield { type: 'session.deleted', data: { sessionID: 'ses_private' } };
+        await gate.promise;
+        if (mode === 'midstream') throw new Error('private error');
+      })();
+    } });
+    if (mode === 'missing') delete context.event;
+    await bridge({ context, notices, events: EVENTS, routes: routesFile(`subscription-${mode}.json`, [END_ROUTE]),
+      env: { ...ENV, AIDRIAN_OPENCODE_TRACE: trace } });
+    await settle();
+    if (mode === 'midstream' || mode === 'complete') assert.deepEqual(notices, []);
+    gate.resolve();
+    await settle();
+    const failed = mode !== 'complete';
+    const notice = 'OpenCode’s session.deleted stream is unavailable. SessionEnd cleanup will not run for the rest of this setup.';
+    assert.equal(attempts, mode === 'missing' ? 0 : 1);
+    assert.deepEqual(notices, failed ? [notice] : []);
+    const lines = traceLines(trace);
+    assert.doesNotMatch(JSON.stringify(lines), /private/u);
+    assert.deepEqual(lines.filter(line => line.step === 'unregistered').map(({ at, ...line }) => line),
+      failed ? [{ step: 'unregistered', status: 'session.deleted' }] : []);
+    for (const hook of ['context', 'compaction']) {
+      const request = { sessionID: 'ses_main', system: [], messages: [] };
+      await context.hooks[hook](request);
+      assert.deepEqual(request.system, failed ? [startPart(notice, 'notice')] : []);
+    }
+  });
+}
+
 test('the bridge listens for a session`s end once, with a start and a Stop route both routed', async () => {
   let subscribed = 0;
   const context = fakeContext({ subscribe: () => { subscribed += 1; return eventStream().iterable; } });

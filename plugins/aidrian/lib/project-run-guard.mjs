@@ -22,7 +22,7 @@ import { PastDeadline } from './deadline.mjs';
 import { DROP_FILE } from './drop-file.mjs';
 import { BACKGROUND_HOPS, baseBranchConfig } from './handoff-continue.mjs';
 import { PROJECT_SUB, PROJECT_SUBCOMMANDS, PROJECT_WORD, stateFolders } from './handoff-guard.mjs';
-import { lookStarted, openStore, readStartedDated, SESSION_ID } from './handoff-markers.mjs';
+import { isStartClaimId, lookStarted, openStore, readStartedDated, SESSION_ID } from './handoff-markers.mjs';
 import { resolvedPath } from './fs.mjs';
 import { indexFilesIn } from './index-edits.mjs';
 import { detectHost, opaqueShellCommand } from './hosts/index.mjs';
@@ -329,8 +329,9 @@ function slugsShared(found, key, branch) {
   };
 }
 
-// Whether `row` is a start row as the gate writes it.
-export const isStartRow = (row) => row?.event === 'start' && typeof row.key === 'string' && ISSUE_KEY.test(row.key)
+// Whether `row` is a start row as the gate writes it. Legacy starts have no claim identity.
+export const isStartRow = (row) => row?.event === 'start' && (row.claimId === undefined || isStartClaimId(row.claimId))
+  && typeof row.key === 'string' && ISSUE_KEY.test(row.key)
   && Number.isInteger(row.attempt) && row.attempt >= 1 && row.attempt <= ATTEMPT_CEILING && START_OUTCOMES.includes(row.outcome)
   && isSession(row.session) && Number.isFinite(timeOf(row)) && typeof row.cwd === 'string' && path.isAbsolute(row.cwd) && typeof row.name === 'string'
   && (row.outcome !== 'started' || (isSession(row.id) && (row.child === null || isSession(row.child))));

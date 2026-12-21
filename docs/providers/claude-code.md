@@ -520,7 +520,7 @@ the account or the host refuses prints and exits with. A model read from the ses
 alias is not proven before the start. Accepted residuals:
 
 - A start the host refuses for its model is an uncertain launch, as any other non-zero exit: no retry, and the chain is
-  held for up to 24 hours.
+  held [until the start is settled](../handoff.md#recovering-an-unresolved-start).
 - A script that writes the transcript, which no hook sees, can name another model. It changes cost alone, inside the
   families above; the hooks refuse a session no Human attends a write there and a variable set on the gate's command.
 - A prompt the host writes in the middle of a turn, such as a message that arrives while the session works, reads as the

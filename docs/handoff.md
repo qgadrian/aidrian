@@ -245,25 +245,26 @@ whatever the config says, and `background` only when the config says `"backgroun
    The gate checks this at its hold, just before the host would start a session, so a start that cannot run for
    another reason, such as no host command on PATH, still names that reason, and arms no clear while the record lives.
    To prevent duplicate starts, the hold first takes the session's claim in the
-   continuation store, `claim-<session>.json`, a file made only when none is there, and a run that finds another's
-   live claim starts nothing. A run's claim lapses after 10 minutes. Replacing an expired claim takes separate
-   removal and creation steps, so simultaneous retries can both acquire it. The gate also checks the start record.
+   continuation store, `claim-<session>.json`. A run that finds another's live claim starts nothing.
+   Only a valid pre-launch claim lapses after 10 minutes. Each acquisition writes a fresh random 128-bit `claimId`.
+   A retry replaces an expired claim by atomic rename. A delayed gate cannot promote an expired claim or change
+   or remove a replacement: the owner must match on every write and removal. The gate also checks the start record.
    If the record cannot be read or validated, the shared gate refuses a new background
    or project start. The handoff gate leaves the clear route unarmed. Check the host's
    session list for earlier work before resuming the brief.
-   Once the hold files its pending mark, it keeps the
-   claim for 24 hours before the host starts anything, so a gate killed mid-start still holds the session; the gate
+   The hold confirms and keeps its exact claim before filing its pending mark, so a gate killed mid-start still holds the session; the gate
    drops it again once it knows no session runs unheld. After a start whose outcome is unknown, or a started session
-   the gate could neither hold nor stop, the kept claim blocks retries for up to 24 hours. After that the sweep can
-   remove it. Expiry alone cannot establish that the earlier session stopped.
+   the gate could neither hold nor stop, the kept claim blocks retries, direct clear and clear fallbacks until settled.
+   Neither the sweep nor the expiry of a pending mark or start record releases it.
    A claim whose content no read can check counts as kept once it is more than 5 seconds old. A
    subagent, and a session the background route started, may not remove a claim.
    With its claim kept, the hold reads whether the session is being stopped as the last hop of its chain
    ([Ending the last hop](#ending-the-last-hop)): a note of that stop from the last 60 seconds refuses the start, which
    prints `continue: none` and names the brief to resume by hand. The claim stays from before the host starts anything
    until the start record is there, so that stop's last check sees a start under way and stops nothing.
-   When the host listed the earlier session as done and the new start then made nothing, the handoff goes on by the
-   clear route, as with no earlier start.
+   Direct clear and fallbacks before the hold also refuse a live start record, even after the claim is gone.
+   When the hold confirmed the earlier session as done and the new start then made nothing, clear can proceed.
+   The gate rereads the record before arming clear: confirmation never covers a replacement record.
    A project run's driver is the one exception: when its last start record names a session of its own run's issues,
    which the run's ledger records it started, that session holds back the driver's handoff no more than it holds back
    the driver's next start, since the run's caps count it until the host lists it ended. This holds only for the
@@ -272,8 +273,12 @@ whatever the config says, and `background` only when the config says `"backgroun
    A session whose unattended mark names another project's main checkout, or none the gate can read, starts no
    background session: its chain floor lives in that project's store.
 
-The latest run decides: once the brief resolves and the session is known, any continuation the session armed before is
-gone, whatever the exit, so a clear never delivers an earlier brief.
+Once the brief resolves and the session is known, a later gate cancels the session's earlier armed marker,
+whatever the exit. Like an ordinary prompt, it records cancellation for that publication before waiting for
+cleanup. Promotion and delivery both check the record, even if cleanup timed out. A fresh publication of the
+same brief has a new random id. Cancellation cannot recall a clear already promoted before the first read. If two gates overlap after cancellation,
+the first to acquire the launch claim or publish clear holds the work. A delayed launch checks again for clear
+at acquisition, even if the successor already took the brief.
 The pass is a stamp the check writes when it exits 0 on a brief inside `<state>/handoffs/`, with the sha256 of its bytes:
 an edit after the check needs a new check. The 15 minutes fit a check and fix round in the turn that wrote the brief.
 Only the main session runs the gate: the [agent gates](hooks.md#agent-gates) hook refuses it to a subagent, whose shell
@@ -284,9 +289,48 @@ worktree and clone of the project. Every write is a temporary file and a rename.
 or a brief another user owns, a marker of the wrong shape, and a time outside its window, in the past or the future.
 A store whose state, handoffs, or store folder another user owns, or every user may write, is neither written nor read,
 where the system has user ids (not on Windows, where Node reports every writable folder as writable by others);
-a folder its group may write passes, since a umask of 002 is common. A sweep deletes the armed, ready, started, and
+a folder its group may write passes, since a umask of 002 is common. A sweep deletes the armed, ready, taken, started, and
 stamp files after 24 hours, and the chain floors, the kept briefs of the background route, and the records of the task
 worktrees `aidrian worktree new` made in a session ([agent gates](hooks.md#agent-gates)) after 30 days.
+
+### When claim cleanup is deferred
+
+A confirmed non-start, a confirmed stop, or a published successor settles a launch. If the gate cannot release
+the claim under the lock, it reports `launch claim cleanup deferred` and writes `claim-<claimId>.settled.json`.
+The outcome stands: follow a successful handoff to its successor, not a second launch. A failed launch with
+deferred cleanup arms no clear in that pass.
+
+The next acquisition, project start preflight, or clear publication checks at most one receipt, for the current
+session and exact claim ID. Under the launch lock it removes only that claim and receipt. After a successful
+launch the matching start record must still be readable and stays in place to prevent a duplicate. The receipt
+never expires, releases a replacement, or authorizes a launch by itself. An uncertain launch gets no receipt.
+If the receipt cannot be written either, the gate reports that failure and leaves the claim for review below.
+
+### Recovering an unresolved start
+
+The Human checks the host's session list and history for the launch folder and time. Let an active gate finish.
+Find the session that took the work and continue there, or stop it and confirm it ended. Before manual recovery,
+check the launch folder and host for detached work that may still be running, even if the session ended.
+If the outcome is still uncertain, leave the claim in place and do not retry. A missing listing alone is not proof.
+Once no gate or successor can still run, the Human can remove just `handoffs/.continue/claim-<session>.json`
+under the folder `aidrian state` prints, using the **launching** session's id, not the successor's.
+Never clear the whole store. A subagent or background session must not do this.
+
+The sweep rechecks expired armed, ready and taken markers under one lock before deleting them. If the lock
+is busy, it leaves those markers for the next sweep. Other cleanup proceeds independently.
+Claim changes, clear eligibility and publication, cancellation, promotion and take share that short lock in the
+continuation store. A writer that cannot get it within 500 ms refuses the
+change. The lock covers neither host calls nor ledger writes. This assumes one local filesystem with exclusive
+creation and atomic rename, not independent copies or a network filesystem with delayed visibility.
+Stop older gates and upgrade every writer before retrying: old versions can ignore ownership or expire a kept
+claim. Claims without an id retain their previous running or kept classification, but a new gate cannot prove
+ownership to release one. A malformed id never authorizes replacement. An upgrade cannot recover deleted claims;
+check earlier unresolved starts by hand.
+The claim protects one launching session in one store, not other sessions or projects. A project run separately
+checks uncertain issue attempts through `aidrian project wait`. That reconciliation depends on the host's listing
+and the run ledger. Check the recorded outcome rather than assuming the claim was released. It cannot settle an
+ordinary handoff, and removing a claim does not settle a run. Never manually remove a project claim while
+the run ledger has unresolved attempts or their status cannot be verified.
 
 ### The chain
 
@@ -403,13 +447,15 @@ judged.
    `say:` line tells the Human to type the clear command and then any message.
 2. A prompt in the session before the clear cancels the continuation, with one line in the turn that says so; the
    skill arms a new one at the next handoff. The host's own clear and compact commands cancel nothing.
-   So a continuation stays armed until the session goes on, however long the Human is away.
+   An armed continuation expires after 24 hours if the session does not go on.
 3. The clear ends the session: the session-end hook makes its continuation ready, bound to the host process the hook
    runs under. An exit or any other end does nothing here.
 4. The session the clear starts takes the ready continuation of its own host process, ended at most 10 seconds before.
    A session in another terminal runs under another host process, so it never takes it. While a `clear` continuation
    is armed but none is ready yet, the hook looks again every 100 ms for at most 600 ms, for a session end that has
-   not finished; a plain clear pays one directory listing.
+   not finished; a plain clear pays one directory listing. Taking renames the marker to `taken-<session>.json`.
+   This receipt cannot deliver again. It blocks another continuation from the old session for 24 hours after
+   the clear. A ready marker nobody took stops blocking after its 10-second delivery window.
 5. It holds the brief to the gate's checks again and to the sha256 it armed. When they pass, it records the chain
    floor of the new session, shows a banner that names the brief and says to send any message, and adds to the start
    context the brief's path, its slug, and the continuation's number, never the brief's text. The first message, unless
@@ -567,7 +613,7 @@ Limits:
 - The model and effort a start asks for are cost, never a permission: the new session may do no more with them, and any
   session may already dispatch a subagent on another model. A dear model is handed on at every hop of the chain until a
   person changes it, and the caps on a chain count hops, not money. A model the account or the host refuses ends the
-  start as any failed start does, with no second try, so an uncertain one holds the chain for up to 24 hours. Only the
+  start as any failed start does, with no second try, so an uncertain one holds the chain until settled. Only the
   background route does this: a [project run](#a-project-run)'s start asks for no model, since its caps count starts and
   hours, and it passes on the driver's effort as before.
 - Which host passes what: Claude Code passes both. Codex and OpenCode list no route, so they pass nothing, and nothing
@@ -581,7 +627,7 @@ Limits:
   (0600); the hook also reads `~/.local/state/aidrian/unattended/` of the user it runs as, which no variable moves.
   A mark lasts 30 days, as a floor does, and each write sweeps older ones; an entry the hook cannot check counts.
   The host lists the new session's id only seconds after it starts working, so before the start the gate files a
-  pending mark, `pending.<the gate's session id>.json` beside the marks, naming the start folder and the ids of the
+  pending mark, `pending.<launch claim id>.json` beside the marks, naming the start folder and the ids of the
   sessions the host lists then. For at most 5 minutes it holds every session with no mark of its own, wherever its
   calls run, but the session that ran the gate and the sessions the host listed before the start; one it cannot read,
   or one that names no listing, holds every session but the gate's. A folder cannot tell the new session apart, since
@@ -627,7 +673,8 @@ chain goes on from the hop that ran `init`.
   continuation, with a chain floor of 0 under the slug `project-<run>`, so it carries neither the driver's count nor
   another issue's. What bounds the sessions a run starts is the run's own caps in code: 1,000 starts a run and 4 at
   once, each also under the base branch's `projectRun.maxStarts` and `maxParallel`, 200 starts a day for a project,
-  and 3 attempts an issue.
+  and 3 attempts an issue. If a clear continuation already holds the driver's work, even one published while
+  the host lists sessions, the start refuses before recording an attempt. It leaves the clear marker intact.
 - **An issue's session starts no continuation.** Every host starts it confined, in a fresh clone under its sandbox,
   and a continuation would start outside both. It writes no brief either: the agent gate hook refuses it the handoffs
   folder ([hooks.md](hooks.md#agent-gates)). `aidrian handoff route` prints `route: none` for it, and

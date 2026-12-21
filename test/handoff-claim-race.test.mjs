@@ -2,7 +2,7 @@ import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -12,17 +12,20 @@ const markers = new URL('../plugins/aidrian/lib/handoff-markers.mjs', import.met
 const contender = `
   import { claimStart, keepClaim, openStore } from ${JSON.stringify(markers.href)};
   const store = openStore(process.argv[1], {});
-  process.once('message', session => {
+  process.on('message', ({ session, last }) => {
     const result = claimStart(store, session);
-    if (result.claimed && !keepClaim(store, session, { starting: true })) throw Error('Cannot retain claim');
-    process.send(result, () => process.disconnect());
+    if (result.claimed && !keepClaim(store, session, { claimId: result.claimId, starting: true })) throw Error('Cannot retain claim');
+    process.send(result, () => { if (last) process.disconnect(); });
   });
   process.send('ready');
 `;
 
-test('two processes competing for a fresh continuation leave one launch claim after exit', async t => {
+test('two processes competing for fresh and expired claims leave one owner apiece after exit', async t => {
   const state = mkdtempSync(join(tmpdir(), 'handoff-race-'));
-  const session = 'ses_source';
+  const store = openStore(state, {});
+  const expired = claimStart(store, 'ses_expired');
+  assert.equal(expired.claimed, true);
+  utimesSync(join(store.dir, 'claim-ses_expired.json'), 1, 1);
   const children = [];
   t.after(async () => {
     for (const { child } of children) if (child.exitCode === null && !child.signalCode) child.kill();
@@ -37,11 +40,16 @@ test('two processes competing for a fresh continuation leave one launch claim af
     children.push({ child, closed, receive, ready: receive() });
   }
   assert.deepEqual(await Promise.all(children.map(c => c.ready)), ['ready', 'ready']);
-  const replies = children.map(c => c.receive());
-  for (const { child } of children) child.send(session);
-  const results = await Promise.all(replies);
+  for (const session of ['ses_source', 'ses_expired']) {
+    const replies = children.map(c => c.receive());
+    for (const { child } of children) child.send({ session, last: session === 'ses_expired' });
+    const results = await Promise.all(replies);
+    const winners = results.filter(r => r.claimed);
+    assert.equal(winners.length, 1);
+    assert.match(winners[0].claimId, /^[a-f0-9]{32}$/u);
+    assert.notEqual(winners[0].claimId, expired.claimId);
+    assert.deepEqual(results.filter(r => r.busy), [{ busy: 'running' }]);
+  }
   assert.deepEqual(await Promise.all(children.map(c => c.closed)), [[0, null], [0, null]]);
-  assert.deepEqual(results.filter(r => r.claimed), [{ claimed: true }]);
-  assert.deepEqual(results.filter(r => r.busy), [{ busy: 'running' }]);
-  assert.deepEqual(claimStart(openStore(state, {}), session), { busy: 'running' });
+  for (const session of ['ses_source', 'ses_expired']) assert.deepEqual(claimStart(openStore(state, {}), session), { busy: 'running' });
 });

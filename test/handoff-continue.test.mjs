@@ -2,18 +2,20 @@ import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import fs, { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import { hostname, tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
 import { checkBrief, chainOf } from '../plugins/aidrian/lib/handoff-brief.mjs';
-import { BRIEF_WINDOW, continueBrief, effectiveRoute } from '../plugins/aidrian/lib/handoff-continue.mjs';
+import { BRIEF_WINDOW, cancelOnPrompt, continueBrief, effectiveRoute } from '../plugins/aidrian/lib/handoff-continue.mjs';
 import {
   arm,
   BRIEF_CAP,
   cancelArmed,
   checkedSha,
+  claimStart,
   noteFrom,
   openStore,
   promote,
@@ -78,7 +80,9 @@ test('the store: armed, then ready at a clear, then taken once, and only by the 
   assert.equal(takeReady(store, { hostPid: 4343 }), null, 'another host process never takes it');
   assert.equal(takeReady(store, { hostPid: 4242 }).session, 'session-1');
   assert.equal(takeReady(store, { hostPid: 4242 }), null, 'taken once');
-  assert.deepEqual(readdirSync(store.dir), [], 'the claimed file goes');
+  assert.deepEqual(readdirSync(store.dir).sort(), ['.launch-claims.lock.3', '.launch-claims.lock.3.released', 'taken-session-1.json'],
+    'no armed or ready file remains, only the released lock and the single delivery receipt');
+  assert.deepEqual(JSON.parse(readFileSync(path.join(store.dir, 'taken-session-1.json'), 'utf8')), ready);
 
   arm(store, marker(setting, { route: 'compact' }));
   assert.equal(promote(store, 'session-1', { hostPid: 4242 }), null, 'another route is not promoted at a clear');
@@ -88,6 +92,35 @@ test('the store: armed, then ready at a clear, then taken once, and only by the 
   assert.equal(cancelArmed(store, 'session-1', { route: 'clear' }).route, 'clear');
   assert.equal(readArmed(store, 'session-1'), null);
 });
+
+for (const source of ['prompt', 'later gate']) {
+  test(`a ${source} revokes the exact clear even when the launch lock times out`, t => {
+    const setting = setup(t);
+    const { store } = setting;
+    const session = 'session-1';
+    const now = Date.now();
+    const hostPid = 4242;
+    arm(store, marker(setting), { now });
+    const old = readArmed(store, session);
+    const lock = path.join(store.dir, '.launch-claims.lock.1');
+    writeFileSync(lock, JSON.stringify({ host: hostname(), pid: process.pid }), { flag: 'wx' });
+    if (source === 'prompt') {
+      const host = HOSTS.find(each => each.capabilities.handoffContinue?.routes.includes('clear'));
+      assert.match(cancelOnPrompt(store, host, { session, prompt: 'more work' }), /cancelled/u);
+    } else {
+      assert.notEqual(gate(setting).exitCode, 0, 'unchecked brief');
+    }
+    assert.ok(existsSync(path.join(store.dir, `armed-${session}.json`)), 'cleanup could not run');
+    rmSync(lock);
+    assert.equal(promote(store, session, { hostPid }), null);
+    // A promotion that read the publication just before cancellation could still finish copying it.
+    writeFileSync(path.join(store.dir, `ready-${session}.json`), JSON.stringify({ ...old, ended_at: now, host_pid: hostPid }), { mode: 0o600 });
+    assert.equal(takeReady(store, { hostPid }), null);
+    arm(store, marker(setting), { now });
+    assert.notEqual(promote(store, session, { hostPid }).publication, old.publication);
+    assert.equal(takeReady(store, { hostPid }).session, session);
+  });
+}
 
 test('a ready marker is taken only within ten seconds after its session ended, never from the future', (t) => {
   const setting = setup(t);
@@ -99,6 +132,21 @@ test('a ready marker is taken only within ten seconds after its session ended, n
   assert.equal(takeReady(store, { hostPid: 4242, now: now + 11_000 }), null, 'too old');
   assert.equal(takeReady(store, { hostPid: 4242, now: now - 5_000 }), null, 'ended in the future');
   assert.equal(takeReady(store, { hostPid: 4242, now: now + 9_000 }).slug, 'widget');
+});
+
+test('a late launch waits ten seconds for an untaken clear and a day for a delivered one', t => {
+  const setting = setup(t);
+  const { store } = setting;
+  for (const [session, window] of [['pending', 10_000], ['delivered', 24 * HOUR]]) {
+    arm(store, marker(setting, { session }));
+    const hostPid = session === 'delivered' ? 4242 : 4343;
+    const ready = promote(store, session, { hostPid });
+    if (session === 'delivered') assert.equal(takeReady(store, { hostPid }).session, session);
+    const now = ready.ended_at + window;
+    assert.deepEqual(claimStart(store, session, { now }), { busy: 'clear' });
+    assert.equal(claimStart(store, session, { now: now + 1 }).claimed, true);
+    assert.equal(takeReady(store, { hostPid, now: ready.ended_at + 1 }), null, 'a stale take cannot deliver beside a launch');
+  }
 });
 
 test('of two ready markers of one host process, the newest is taken', (t) => {
@@ -209,8 +257,46 @@ test('the sweep removes markers past a day and floors past thirty days, and leav
   for (const name of ['armed-session-1.json', 'from-session-1.json', '.armed-x.json.1.0123456789ab.tmp', 'notes.txt']) age(path.join(store.dir, name), 25 * HOUR);
   age(path.join(store.dir, 'from-session-2.json'), 31 * 24 * HOUR);
   sweep(store);
-  assert.deepEqual(readdirSync(store.dir).sort(), ['from-session-1.json', 'notes.txt']);
+  assert.deepEqual(readdirSync(store.dir).sort(), ['.launch-claims.lock.1', '.launch-claims.lock.1.released', 'from-session-1.json', 'notes.txt']);
   sweep(openStore(path.join(setting.root, 'nowhere'), { maxChain: 3 }));
+});
+
+test('one sweep lock protects fresh replacements of expired armed, ready and taken markers', t => {
+  const { store } = setup(t);
+  mkdirSync(store.dir, { recursive: true });
+  const fresh = new Set();
+  for (const kind of ['armed', 'ready', 'taken']) {
+    for (const session of ['replace', 'expired']) {
+      const file = path.join(store.dir, `${kind}-${session}.json`);
+      writeFileSync(file, 'old');
+      age(file, 25 * HOUR);
+      if (session === 'replace') fresh.add(file);
+    }
+  }
+  // Publish immediately after the sweep observes each old mtime, before it acts on that observation.
+  const stat = fs.lstatSync;
+  const replaced = new Set();
+  t.mock.method(fs, 'lstatSync', (file, ...args) => {
+    const result = stat(file, ...args);
+    if (fresh.has(file) && !replaced.has(file)) {
+      replaced.add(file);
+      writeFileSync(`${file}.new`, 'fresh');
+      fs.renameSync(`${file}.new`, file);
+    }
+    return result;
+  });
+  syncBuiltinESMExports();
+  try {
+    sweep(store);
+  } finally {
+    fs.lstatSync.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.deepEqual(replaced, fresh);
+  for (const file of fresh) assert.equal(readFileSync(file, 'utf8'), 'fresh');
+  assert.deepEqual(readdirSync(store.dir).sort(), [
+    '.launch-claims.lock.1', '.launch-claims.lock.1.released', 'armed-replace.json', 'ready-replace.json', 'taken-replace.json',
+  ]);
 });
 
 test('a store inside a checkout is never written or read', (t) => {
@@ -257,7 +343,9 @@ test('the gate arms a checked, fresh brief and says what the Human does', (t) =>
   assert.match(result.out[1], /^say: To continue from the brief widget, type \S+, then any message\. The new session resumes from \S+2026-11-15-widget\.md; .*session-continue skill and the slug widget\.$/u);
   const armed = readArmed(setting.store, 'session-1');
   const sha = createHash('sha256').update(readFileSync(setting.file)).digest('hex');
-  assert.deepEqual({ ...armed, armed_at: 0 }, { route: 'clear', session: 'session-1', brief: setting.file, slug: 'widget', chain: 0, sha256: sha, armed_at: 0 });
+  const { publication, ...fields } = armed;
+  assert.match(publication, /^[0-9a-f]{32}$/u);
+  assert.deepEqual({ ...fields, armed_at: 0 }, { route: 'clear', session: 'session-1', brief: setting.file, slug: 'widget', chain: 0, sha256: sha, armed_at: 0 });
 });
 
 test('the gate prints continue: none for none, and a fallback line for what cannot run here, arming nothing', (t) => {
@@ -537,7 +625,7 @@ test('the sweep deletes only the file names the store writes', (t) => {
   writeFileSync(path.join(store.dir, '.armed-s.json.12.0123456789ab.tmp'), '');
   for (const name of readdirSync(store.dir)) age(path.join(store.dir, name), 2 * 24 * HOUR);
   sweep(store);
-  assert.deepEqual(readdirSync(store.dir).sort(), [...foreign].sort());
+  assert.deepEqual(readdirSync(store.dir).sort(), [...foreign, '.launch-claims.lock.1', '.launch-claims.lock.1.released'].sort());
 });
 
 test('a store the disk will not write exits 2 with the error code, not a stack trace', { skip: process.getuid?.() === 0 && 'root writes anywhere' }, (t) => {

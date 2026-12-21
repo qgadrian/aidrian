@@ -692,7 +692,7 @@ function walkedRemoteChange(command, cwd) {
 // record (`from-`, `tasks-`) is not one: their names are common words, and the path rules cover them.
 const MARKER_NAME = new RegExp(ARMING_FILE.source, 'iu');
 // An unsure glob's part whose plain start names such a file, as `armed-*`.
-const MARKER_GLOB = /^(?:armed|ready|taken|gone|checked|started|claim|continued|worktree)-/iu;
+const MARKER_GLOB = /^(?:armed|ready|taken|cancelled|gone|checked|started|claim|continued|worktree)-/iu;
 // A request to end a session or a record that a terminal follows one (lib/terminal-replace.mjs), whose forgery would end
 // an attended session or move a terminal: named by the id shape a host gives a session, 8 hex digits or a whole UUID, as
 // the store writes them. `ending-` and `follow-` are common words, so a name such as `follow-up.json` stays out of it.
@@ -702,7 +702,7 @@ const RECORD_GLOB = /^(?:ending|follow)-[0-9a-f-]*$/iu;
 // A word of a command no lexer reads that names the store's folder by its own name.
 const STORE_FOLDER = /^\.continue$/iu;
 // A text that names the store's folder, or a marker in it.
-const STORE_NAME = /(?<![\w.-])(?:handoffs\/\.continue(?![\w-])|\.continue\/(?:armed|ready|from|checked|gone|tasks|taken|started|claim|continued|ending|follow|worktree)-)/iu;
+const STORE_NAME = /(?<![\w.-])(?:handoffs\/\.continue(?![\w-])|\.continue\/(?:armed|ready|from|checked|gone|tasks|taken|cancelled|started|claim|continued|ending|follow|worktree)-)/iu;
 // A path part a change of mode or owner reaches the store through: its folder, or the handoffs folder that holds it.
 const STORE_PART = /^(?:handoffs|\.continue)$/iu;
 // The programs that change a file's mode or owner. A store, handoffs, or state folder every user may write, or a marker

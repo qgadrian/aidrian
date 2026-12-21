@@ -10,8 +10,9 @@ import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import fs, { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import { hostname, tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
@@ -20,14 +21,14 @@ import { checkBrief, chainOf, commands } from '../plugins/aidrian/lib/handoff-br
 import { BACKGROUND_HOPS, backgroundNotice, backgroundPrompt, continueBrief, deliverCleared, routeOf, STALL_HOPS, UNHOOKED, ownerLines, unattendedHere, unhookedLine } from '../plugins/aidrian/lib/handoff-continue.mjs';
 import { handoffEnvDenial } from '../plugins/aidrian/lib/handoff-guard.mjs';
 import claudeCode from '../plugins/aidrian/lib/hosts/claude-code.mjs';
-import { CHAIN_CEILING, chainOwner, CLAIM_AGE, claimStart, keepClaim, noteFollow, noteFrom, noteStarted, openStore, readArmed, readFrom, readHop, readStarted, startedInBackground, takeEnding } from '../plugins/aidrian/lib/handoff-markers.mjs';
+import { CHAIN_CEILING, chainOwner, CLAIM_AGE, claimStart, dropClaim, keepClaim, launchBusy, noteFollow, noteFrom, noteStarted, openStore, promote, readArmed, readFrom, readHop, readStarted, startedInBackground, takeEnding, takeReady } from '../plugins/aidrian/lib/handoff-markers.mjs';
 import { claudeOnPath, readAsked, sessionEnded, sessionMode, sessionModel, startBackground, startChoice, startIn } from '../plugins/aidrian/lib/hosts/claude-code-background.mjs';
 import { HOSTS } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { findProject, stateDir } from '../plugins/aidrian/lib/project.mjs';
 import { startHeld } from '../plugins/aidrian/lib/session-start-gate.mjs';
 import { END_DELAY, endAfterTurn, terminalFolder } from '../plugins/aidrian/lib/terminal-replace.mjs';
 import { CONTINUATION_LEAD } from '../plugins/aidrian/lib/transcript.mjs';
-import { liftAttended, markUnattended, readUnattendedMark } from '../plugins/aidrian/lib/unattended-mark.mjs';
+import { liftAttended, markPending, markUnattended, readUnattendedMark } from '../plugins/aidrian/lib/unattended-mark.mjs';
 import { TEST_HOME } from './fixtures/test-home.mjs';
 
 const CLI = path.resolve(import.meta.dirname, '../plugins/aidrian/bin/aidrian');
@@ -376,7 +377,7 @@ test('before the host starts anything, a pending mark holds every session the ho
     others: [{ sessionId: OTHER, name: 'other work', kind: 'interactive', cwd: setting.root }],
     start: (args) => {
       // The window: the session runs, and the host has not listed its id yet.
-      during = { fresh: held(NEW_SESSION), old: held(SESSION), listed: held(OTHER), files: readdirSync(marks) };
+      during = { fresh: held(NEW_SESSION), old: held(SESSION), listed: held(OTHER), files: readdirSync(marks), claimId: JSON.parse(readFileSync(claimFile(setting), 'utf8')).claimId };
       return { status: 0, stdout: `backgrounded · abcd1234 · ${args[args.indexOf('--name') + 1]}\n`, stderr: '' };
     },
   });
@@ -384,7 +385,7 @@ test('before the host starts anything, a pending mark holds every session the ho
   assert.deepEqual(during.fresh, { root: setting.dir, cwd: setting.dir, pending: true }, 'a session the host had not listed, with no mark of its own, is held wherever it runs');
   assert.equal(during.old, null, 'never the session that ran the gate');
   assert.equal(during.listed, null, 'nor one the host listed before the start');
-  assert.deepEqual(during.files, [`pending.${SESSION}.json`]);
+  assert.deepEqual(during.files, [`pending.${during.claimId}.json`]);
   if (process.platform !== 'win32') assert.equal(statSync(marks).mode & 0o777, 0o700);
   assert.deepEqual(readdirSync(marks), [`${NEW_SESSION}.json`], 'the own mark replaced the pending one');
   assert.equal(held('plain-session'), null, 'after the start, an attended session is not held');
@@ -499,7 +500,8 @@ test('a launch whose outcome is unknown keeps its pending mark, arms nothing, an
     assert.match(result.out[1], reason, label);
     assert.match(result.out[1], /`claude agents` lists the background sessions, with the folder each started in, and `claude stop <id>` stops one\. Stop any session this start made before anything else resumes the brief widget; then a person resumes the brief$/u, label);
     assert.equal(readArmed(setting.store, SESSION), null, `${label}: no clear armed beside a session that may run`);
-    assert.deepEqual(readdirSync(path.join(xdg, 'aidrian', 'unattended')), [`pending.${SESSION}.json`], `${label}: the pending mark stays`);
+    const { claimId } = JSON.parse(readFileSync(claimFile(setting), 'utf8'));
+    assert.deepEqual(readdirSync(path.join(xdg, 'aidrian', 'unattended')), [`pending.${claimId}.json`], `${label}: the pending mark stays`);
     assert.deepEqual(readUnattendedMark(NEW_SESSION, { env, home: path.join(xdg, 'home') }), { root: setting.dir, cwd: setting.dir, pending: true }, `${label}: whatever started is held`);
   }
   // A non-zero exit while a background session the listing did not hold before now runs: unknown too.
@@ -772,11 +774,13 @@ test('a listing that lags still holds the new session to its floor, by the short
 
 test('a start the gate cannot hold to a floor is stopped and falls back; one it cannot stop arms nothing', (t) => {
   const setting = setup(t);
+  // The unstoppable launch leaves its pending hold in force. Keep it out of other tests' sessions.
+  const { env } = ownMarks(t, setting);
   passCheck(setting);
   // A folder where the floor's file goes: the write fails.
   mkdirSync(path.join(setting.store.dir, `from-${NEW_SESSION}.json`, 'x'), { recursive: true });
   const { run, calls } = fakeRun({ own: setting.dir });
-  const result = gate(setting, { run });
+  const result = gate(setting, { run, env });
   assert.equal(result.out[0], 'continue: clear');
   assert.equal(result.out[1], 'fallback: the background session abcd1234 started, but its chain floor, unattended mark, and start record could not all be recorded, so it was stopped; this handoff goes on by the clear route');
   assert.deepEqual(calls.filter((call) => call.args[0] === 'stop').map((call) => call.args), [['stop', 'abcd1234']]);
@@ -789,12 +793,13 @@ test('a start the gate cannot hold to a floor is stopped and falls back; one it 
     const answer = listing(command, args, options);
     return args[0] === 'agents' ? { ...answer, stdout: JSON.stringify(JSON.parse(answer.stdout).map((row) => ({ ...row, id: undefined }))) } : answer;
   };
-  const unstoppable = gate(setting, { run: unnamed });
+  const unstoppable = gate(setting, { run: unnamed, env });
   assert.deepEqual(unstoppable.out, [
     'continue: none',
     `fallback: the background session ${NEW_SESSION} started, but its chain floor, unattended mark, and start record could not all be recorded, and it could not be stopped, so it is still running: the host's own command stops it. Stop it before anything else resumes the brief widget; then a person resumes the brief`,
   ]);
   assert.equal(unstoppable.exitCode, 0);
+  assert.equal(readUnattendedMark('fresh-session', { env, home: setting.root }).pending, true);
   assert.equal(readArmed(setting.store, SESSION), null, 'no clear continuation armed beside the running session');
   assert.equal(readStarted(setting.store, SESSION), null);
 
@@ -1164,11 +1169,17 @@ test('one run of a session at a time: a run that starts while another holds the 
   const { env } = ownMarks(t, setting);
   const starts = [];
   let inner = null;
+  let owner;
   const outer = startHeld(heldArgs(setting, env, {
+    intent: ({ claimId }) => {
+      owner = claimId;
+      return true;
+    },
     launch: (hold) => {
       assert.equal(hold({ cwd: setting.dir, known: [] }), true);
-      // Kept from the hold on, so a gate killed from here fails closed for a day.
+      // Kept from the hold on, so a gate killed from here fails closed.
       assert.equal(JSON.parse(readFileSync(claimFile(setting), 'utf8')).kept, true);
+      assert.equal(JSON.parse(readFileSync(claimFile(setting), 'utf8')).claimId, owner);
       // A second run of the same session reaches its hold before the first recorded its start.
       inner = startHeld(heldArgs(setting, env, { launch: holdingLaunch(setting, starts, { id: 'feed0000', session: null, name: null, cwd: setting.dir, mode: 'auto' }), ended: () => true }));
       assert.equal(JSON.parse(readFileSync(claimFile(setting), 'utf8')).kept, true, 'the refused run leaves the holder\'s claim in place');
@@ -1178,9 +1189,165 @@ test('one run of a session at a time: a run that starts while another holds the 
     ended: () => true,
   }));
   assert.equal(outer.outcome, 'started');
+  assert.match(owner, /^[a-f0-9]{32}$/u);
+  assert.equal(outer.intended, true);
   assert.deepEqual(inner, { outcome: 'refused', busy: 'running' });
   assert.deepEqual(starts, ['abcd1234'], 'the second run started nothing');
   assert.equal(readdirSync(setting.store.dir).filter((name) => name.startsWith('claim-')).length, 0, 'the claim is gone once the start is recorded');
+});
+
+// Claim acquisition and promotion have released generations one and two. Hold the next generation until
+// startHeld returns, so release always meets contention regardless of machine speed.
+function contendedSettlement(t, outcome) {
+  const setting = setup(t);
+  const { env } = ownMarks(t, setting);
+  const { store } = setting;
+  const lock = path.join(store.dir, '.launch-claims.lock.3');
+  const args = heldArgs(setting, env, {
+    launch: (hold) => {
+      if (!hold({ cwd: setting.dir, known: [] })) return { problem: 'hold refused' };
+      writeFileSync(lock, JSON.stringify({ host: hostname(), pid: process.pid }), { flag: 'wx' });
+      if (outcome === 'none' || outcome === 'uncertain') return { problem: 'host failure', uncertain: outcome === 'uncertain' };
+      return { id: 'abcd1234', session: NEW_SESSION, name: null, cwd: setting.dir, mode: 'auto' };
+    },
+    ...(outcome === 'unheld' ? { record: {} } : {}),
+  });
+  const result = startHeld(args);
+  assert.equal(result.outcome, outcome);
+  const file = claimFile(setting);
+  const owner = JSON.parse(readFileSync(file, 'utf8'));
+  assert.equal(owner.kept, true);
+  rmSync(lock);
+  const receipt = path.join(store.dir, `claim-${owner.claimId}.settled.json`);
+  if (outcome === 'uncertain') {
+    assert.equal(result.cleanup, undefined);
+    assert.ok(!existsSync(receipt));
+  } else {
+    assert.match(result.cleanup, /cleanup deferred/u);
+    assert.ok(existsSync(receipt));
+  }
+  return { setting, store, env, result, owner, receipt, file };
+}
+
+test('a contended handoff reports cleanup without losing the successful destination or arming clear', t => {
+  const setting = setup(t);
+  passCheck(setting);
+  const { env } = ownMarks(t, setting);
+  const lock = path.join(setting.store.dir, '.launch-claims.lock.3');
+  const host = fakeRun({ own: setting.dir });
+  const run = (command, args, options) => {
+    if (args[0] === '--bg') writeFileSync(lock, JSON.stringify({ host: hostname(), pid: process.pid }), { flag: 'wx' });
+    return host.run(command, args, options);
+  };
+  const launched = gate(setting, { env, run });
+  assert.equal(launched.exitCode, 0);
+  assert.equal(launched.out[0], 'continue: background');
+  assert.match(launched.out[1], /abcd1234/u);
+  assert.match(launched.err[0], /launch claim cleanup deferred/u);
+  rmSync(lock);
+  const clear = gate(setting, { env, run, override: 'clear' });
+  assert.equal(clear.out[0], 'continue: none');
+  assert.equal(readArmed(setting.store, SESSION), null);
+  assert.ok(!existsSync(claimFile(setting)));
+  assert.equal(bgCalls(host.calls).length, 1);
+});
+
+test('contended non-start cleanup lets the next gate retry once the lock is free', t => {
+  const { setting, env, receipt, file } = contendedSettlement(t, 'none');
+  const starts = [];
+  const retry = startHeld(heldArgs(setting, env, { launch: holdingLaunch(setting, starts) }));
+  assert.equal(retry.outcome, 'started');
+  assert.deepEqual(starts, ['abcd1234']);
+  assert.ok(!existsSync(receipt) && !existsSync(file));
+});
+
+test('contended publication cleanup preserves the successful start and refuses duplicate work', t => {
+  const { setting, env, store, receipt } = contendedSettlement(t, 'started');
+  const starts = [];
+  const retry = startHeld(heldArgs(setting, env, { launch: holdingLaunch(setting, starts), ended: () => false }));
+  assert.equal(retry.outcome, 'refused');
+  assert.equal(retry.earlier.id, 'abcd1234');
+  assert.equal(readStarted(store, SESSION).session, NEW_SESSION);
+  assert.deepEqual(starts, []);
+  assert.ok(!existsSync(receipt));
+});
+
+test('contended publication cleanup cannot authorize a launch after the destination record disappears', t => {
+  const { store, file } = contendedSettlement(t, 'started');
+  rmSync(path.join(store.dir, `started-${SESSION}.json`));
+  utimesSync(file, 1, 1);
+  assert.deepEqual(claimStart(store, SESSION), { busy: 'kept' });
+});
+
+test('contended stop cleanup is retried by preflight, never by expiring an uncertain claim', t => {
+  const stopped = contendedSettlement(t, 'unheld');
+  assert.equal(stopped.result.stopped, true);
+  assert.equal(launchBusy(stopped.store, SESSION), null);
+  assert.ok(!existsSync(stopped.file));
+  const unknown = contendedSettlement(t, 'uncertain');
+  utimesSync(unknown.file, 1, 1);
+  assert.equal(launchBusy(unknown.store, SESSION), 'kept');
+  assert.deepEqual(claimStart(unknown.store, SESSION), { busy: 'kept' });
+});
+
+test('contended cleanup cannot release a replacement even if the old receipt is replayed', t => {
+  const { store, owner, file, receipt } = contendedSettlement(t, 'none');
+  const saved = readFileSync(receipt);
+  assert.equal(dropClaim(store, SESSION, owner), true);
+  const replacement = claimStart(store, SESSION);
+  assert.ok(keepClaim(store, SESSION, replacement));
+  writeFileSync(path.join(store.dir, `claim-${replacement.claimId}.settled.json`), saved);
+  assert.equal(launchBusy(store, SESSION), 'kept');
+  assert.deepEqual(claimStart(store, SESSION), { busy: 'kept' });
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).claimId, replacement.claimId);
+});
+
+test('a gate overtaken during the host listing cannot promote or drop the replacement claim', t => {
+  const setting = setup(t);
+  const { env } = ownMarks(t, setting);
+  recordStart(setting);
+  const starts = [];
+  let replacement, pending;
+  const held = startHeld(heldArgs(setting, env, {
+    launch: holdingLaunch(setting, starts),
+    ended: () => {
+      utimesSync(claimFile(setting), 1, 1);
+      replacement = claimStart(setting.store, SESSION);
+      pending = markPending(SESSION, { ...replacement, cwd: setting.root, root: setting.dir, known: [], env });
+      return true;
+    },
+    intent: () => { starts.push('intent'); return true; },
+  }));
+  assert.equal(replacement.claimed, true);
+  assert.deepEqual(held, { outcome: 'refused', busy: 'unknown', intended: false });
+  assert.deepEqual(starts, []);
+  const current = JSON.parse(readFileSync(claimFile(setting), 'utf8'));
+  assert.equal(current.claimId, replacement.claimId);
+  assert.equal(current.kept, false);
+  assert.equal(JSON.parse(readFileSync(pending, 'utf8')).cwd, setting.root);
+  assert.deepEqual(readdirSync(path.dirname(pending)), [path.basename(pending)]);
+});
+
+test('a delayed failed intent removes only its own pending mark after replacement', t => {
+  const setting = setup(t);
+  const { env } = ownMarks(t, setting);
+  const starts = [];
+  let pending;
+  const result = startHeld(heldArgs(setting, env, {
+    launch: holdingLaunch(setting, starts),
+    intent: (owner) => {
+      assert.ok(dropClaim(setting.store, SESSION, owner));
+      const next = claimStart(setting.store, SESSION);
+      assert.ok(keepClaim(setting.store, SESSION, { ...next, starting: true }));
+      pending = markPending(SESSION, { ...next, cwd: setting.root, root: setting.dir, known: [], env });
+      return false;
+    },
+  }));
+  assert.equal(result.outcome, 'none');
+  assert.deepEqual(starts, []);
+  assert.deepEqual(readdirSync(path.dirname(pending)), [path.basename(pending)]);
+  assert.equal(JSON.parse(readFileSync(pending, 'utf8')).cwd, setting.root);
+  assert.equal(readUnattendedMark(NEW_SESSION, { env, home: setting.root }).pending, true);
 });
 
 test('the start record is read at the hold\'s own time: one written after the gate\'s time still refuses', (t) => {
@@ -1223,21 +1390,36 @@ test('an adapter that starts a session though the hold refused has it stopped; o
   const running = startHeld(heldArgs(setting, env, { launch: ignoring, ended: () => false, stop: () => false }));
   assert.deepEqual(running, { outcome: 'unheld', started: made, stopped: false });
   const starts = [];
-  assert.deepEqual(startHeld(heldArgs(setting, env, { launch: holdingLaunch(setting, starts), ended: () => true })), { outcome: 'refused', busy: 'kept' }, 'the session it could not stop holds the claim for a day');
+  assert.deepEqual(startHeld(heldArgs(setting, env, { launch: holdingLaunch(setting, starts), ended: () => true })), { outcome: 'refused', busy: 'kept' }, 'the session it could not stop holds the claim');
   assert.deepEqual(starts, []);
 });
 
-test('after a start whose outcome is unknown, a run on new bytes is refused for the day and starts nothing', (t) => {
+test('after a start whose outcome is unknown, new bytes trigger no relaunch or clear even after a day', (t) => {
   const setting = setup(t);
   passCheck(setting);
   const { env } = ownMarks(t, setting);
   assert.equal(gate(setting, { run: fakeRun({ own: setting.dir, lag: Infinity, printId: false }).run, env }).out[0], 'continue: none');
   rerun(setting, brief(0).replace('Ship it.', 'Ship it now.'));
   const later = fakeRun({ own: setting.dir });
+  utimesSync(claimFile(setting), 1, 1);
   const result = gate(setting, { run: later.run, env });
-  assert.deepEqual(result.out, ['continue: none', 'fallback: an earlier start from this session may have made a background session the gate could not name or hold, so for 24 hours after it no other starts: `claude agents` lists the background sessions, with the folder each started in, and `claude stop <id>` stops one. A person can resume the brief widget by hand']);
+  assert.deepEqual(result.out, ['continue: none', 'fallback: an earlier start from this session is unresolved; no continuation runs until the claim is settled: `claude agents` lists the background sessions, with the folder each started in, and `claude stop <id>` stops one. Verify that no session still owns the work before resuming the brief widget by hand']);
+  assert.deepEqual(gate(setting, { run: later.run, env, override: 'clear' }).out, result.out);
   assert.deepEqual(bgCalls(later.calls), []);
   assert.equal(readArmed(setting.store, SESSION), null, 'no clear armed beside what may run');
+});
+
+test('a clear fallback cannot bypass an unreadable launch claim', (t) => {
+  const setting = setup(t, { local: null });
+  passCheck(setting);
+  writeFileSync(claimFile(setting), '{');
+  utimesSync(claimFile(setting), 1, 1);
+  const { run, calls } = fakeRun({ own: setting.dir });
+  const result = gate(setting, { run });
+  assert.equal(result.out[0], 'continue: none');
+  assert.match(result.out[1], /until the claim is settled/u);
+  assert.deepEqual(bgCalls(calls), []);
+  assert.equal(readArmed(setting.store, SESSION), null);
 });
 
 test('a session a gate of another project started, or whose mark names no project, starts nothing here; one of this project does', (t) => {
@@ -1356,31 +1538,34 @@ test('startIn starts the session in the real folder a link names', (t) => {
   assert.equal(held[0].cwd, folder, 'the pending mark names the real folder too');
 });
 
-test('a claim holds 10 minutes while a run starts a session, a kept one a day, and one no read can check is kept once it is not being written', (t) => {
+test('only the initial claim expires after 10 minutes; kept and unreadable claims survive a day', (t) => {
   const setting = setup(t);
   const file = claimFile(setting);
   const age = (ms) => {
     const when = (Date.now() - ms) / 1000;
     utimesSync(file, when, when);
   };
-  assert.deepEqual(claimStart(setting.store, SESSION), { claimed: true });
+  const initial = claimStart(setting.store, SESSION);
+  assert.equal(initial.claimed, true);
   assert.deepEqual(claimStart(setting.store, SESSION), { busy: 'running' });
   age(CLAIM_AGE + 1000);
-  assert.deepEqual(claimStart(setting.store, SESSION), { claimed: true }, 'a run\'s claim past CLAIM_AGE is taken again');
+  const replacement = claimStart(setting.store, SESSION);
+  assert.equal(replacement.claimed, true, 'a run\'s claim past CLAIM_AGE is taken again');
+  assert.notEqual(initial.claimId, replacement.claimId);
 
-  keepClaim(setting.store, SESSION);
+  assert.ok(keepClaim(setting.store, SESSION, replacement));
   age(CLAIM_AGE + 1000);
   assert.deepEqual(claimStart(setting.store, SESSION), { busy: 'kept' }, 'a kept claim outlives CLAIM_AGE');
   age(24 * 60 * 60 * 1000 + 1000);
-  assert.deepEqual(claimStart(setting.store, SESSION), { claimed: true }, 'a kept claim past a day is taken again');
+  assert.deepEqual(claimStart(setting.store, SESSION), { busy: 'kept' });
 
   // The claim a hold keeps as its start begins: a run's for CLAIM_AGE, then kept, so a gate killed mid-start holds.
-  keepClaim(setting.store, SESSION, { starting: true });
+  assert.ok(keepClaim(setting.store, SESSION, { claimId: replacement.claimId, starting: true }));
   assert.deepEqual(claimStart(setting.store, SESSION), { busy: 'running' });
   age(CLAIM_AGE + 1000);
   assert.deepEqual(claimStart(setting.store, SESSION), { busy: 'kept' });
   age(24 * 60 * 60 * 1000 + 1000);
-  assert.deepEqual(claimStart(setting.store, SESSION), { claimed: true });
+  assert.deepEqual(claimStart(setting.store, SESSION), { busy: 'kept' });
 
   writeFileSync(file, '{"at":');
   assert.deepEqual(claimStart(setting.store, SESSION), { busy: 'running' }, 'one being written');
@@ -1389,7 +1574,97 @@ test('a claim holds 10 minutes while a run starts a session, a kept one a day, a
   age(CLAIM_AGE + 1000);
   assert.deepEqual(claimStart(setting.store, SESSION), { busy: 'kept' });
   age(24 * 60 * 60 * 1000 + 1000);
-  assert.deepEqual(claimStart(setting.store, SESSION), { claimed: true });
+  assert.deepEqual(claimStart(setting.store, SESSION), { busy: 'kept' });
+});
+
+test('clear published after background cancellation owns the handoff through promotion and delivery', t => {
+  for (const phase of ['armed', 'ready', 'taken']) {
+    const setting = setup(t);
+    passCheck(setting);
+    const fake = fakeRun({ own: setting.dir });
+    let clear;
+    const result = gate(setting, { run: (...args) => {
+      if (!clear) {
+        // The background gate is in its first host call, after cancellation but before its hold.
+        clear = gate(setting, { override: 'clear' });
+        if (phase !== 'armed') promote(setting.store, SESSION, { hostPid: 4242 });
+        if (phase === 'taken') takeReady(setting.store, { hostPid: 4242 });
+      }
+      return fake.run(...args);
+    } });
+    assert.equal(clear.out[0], 'continue: clear');
+    assert.equal(result.out[0], 'continue: none', phase);
+    assert.match(result.out[1], /clear continuation/u);
+    assert.deepEqual(bgCalls(fake.calls), []);
+    assert.equal(existsSync(claimFile(setting)), false);
+    if (phase === 'armed') {
+      assert.equal(readArmed(setting.store, SESSION)?.route, 'clear');
+      assert.equal(gate(setting, { run: fake.run }).out[0], 'continue: background', 'a later gate cancels before acquiring');
+      assert.equal(promote(setting.store, SESSION, { hostPid: 4242 }), null);
+    } else {
+      assert.equal(readArmed(setting.store, SESSION), null);
+      assert.equal(takeReady(setting.store, { hostPid: 4242 })?.session, phase === 'ready' ? SESSION : undefined);
+      assert.equal(gate(setting, { override: 'clear' }).out[0], 'continue: none');
+    }
+  }
+});
+
+test('a rival process cannot acquire between the clear eligibility check and publication', t => {
+  const setting = setup(t);
+  passCheck(setting);
+  const markers = new URL('../plugins/aidrian/lib/handoff-markers.mjs', import.meta.url);
+  const contender = `
+    import { claimStart, openStore } from ${JSON.stringify(markers.href)};
+    console.log(JSON.stringify(claimStart(openStore(process.argv[1], {}), process.argv[2])));
+  `;
+  const rename = fs.renameSync;
+  let rival;
+  t.mock.method(fs, 'renameSync', (from, to) => {
+    if (to === path.join(setting.store.dir, `armed-${SESSION}.json`)) {
+      const state = path.dirname(setting.store.handoffs);
+      rival = spawnSync(process.execPath, ['--input-type=module', '-e', contender, state, SESSION], { encoding: 'utf8', timeout: 15000 });
+    }
+    return rename(from, to);
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.equal(gate(setting, { override: 'clear' }).out[0], 'continue: clear');
+  } finally {
+    fs.renameSync.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.equal(rival.status, 0, rival.stderr);
+  assert.deepEqual(JSON.parse(rival.stdout), { busy: 'unknown' }, 'the rival times out on the publication lock');
+  assert.equal(claimStart(setting.store, SESSION).busy, 'clear', 'the published marker now holds');
+});
+
+test('a background acquisition after clear cancellation blocks publication', t => {
+  const setting = setup(t);
+  passCheck(setting);
+  const result = gate(setting, { override: 'clear', chainOf: text => {
+    assert.equal(claimStart(setting.store, SESSION).claimed, true);
+    return chainOf(text);
+  } });
+  assert.equal(result.out[0], 'continue: none');
+  assert.equal(readArmed(setting.store, SESSION), null);
+  assert.equal(promote(setting.store, SESSION, { hostPid: 4242 }), null);
+});
+
+test('after a successful launch neither direct clear nor a stalled chain fallback can bypass the owner', t => {
+  const setting = setup(t, { text: brief(2) });
+  passCheck(setting);
+  assert.equal(gate(setting, { run: fakeRun({ own: setting.dir }).run }).out[0], 'continue: background');
+  assert.equal(existsSync(claimFile(setting)), false);
+  rerun(setting, brief(2).replace('Ship it.', 'Ship it now.'));
+  assert.ok(hopFloor(setting, 2, { tree: treeAt(setting), done: 0, stalls: STALL_HOPS - 1 }));
+  const { run, calls } = fakeRun({ own: setting.dir });
+  for (const override of ['clear', undefined]) {
+    const result = gate(setting, { run, override });
+    assert.equal(result.out[0], 'continue: none');
+    assert.match(result.out[1], /abcd1234 .*owns the work/u);
+    assert.equal(readArmed(setting.store, SESSION), null);
+  }
+  assert.deepEqual(bgCalls(calls), []);
 });
 
 test('a start the host made nothing of, after the host listed the earlier session as done, goes on by the clear route', (t) => {
@@ -1409,6 +1684,16 @@ test('a start the host made nothing of, after the host listed the earlier sessio
   assert.ok(calls.some((args) => args[0] === '--bg'), 'the hold passed and the start ran');
   assert.equal(readArmed(setting.store, SESSION)?.route, 'clear');
   assert.equal(existsSync(claimFile(setting)), false, 'nothing runs, so no claim is kept');
+  const replaced = gate(setting, { run: (command, args) => {
+    if (args[0] === '--bg') {
+      const earlier = readStarted(setting.store, SESSION);
+      assert.ok(noteStarted(setting.store, SESSION, { ...earlier, id: 'bbbb1234', session: null }));
+    }
+    return run(command, args);
+  } });
+  assert.equal(replaced.out[0], 'continue: none');
+  assert.match(replaced.out[1], /bbbb1234 .*owns the work/u);
+  assert.equal(readArmed(setting.store, SESSION), null);
 });
 
 // Entries shaped like a Claude Code 2.1.326 transcript that holds no `permission-mode` entry: each `user` entry carries

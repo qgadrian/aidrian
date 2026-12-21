@@ -127,7 +127,7 @@ async function trial(host, idle, changed, valid, sourceText, suffix) {
     const claim = claimStart(store(), source);
     if (!claim.claimed) return { busy: claim.busy };
     if (replay) throw new Error('Duplicate continuation admitted');
-    if (!keepClaim(store(), source, { starting: true })) throw new Error('Missing launch claim');
+    if (!keepClaim(store(), source, { claimId: claim.claimId, starting: true })) throw new Error('Missing launch claim');
     duringLaunch = claimStart(store(), source).busy;
     if (duringLaunch !== 'running') throw new Error('Duplicate launch admitted');
     const id = await create();
@@ -166,7 +166,7 @@ async function trial(host, idle, changed, valid, sourceText, suffix) {
       return Promise.all([request, receipt()]);
     }
     await turn(id, text);
-    if (!keepClaim(store(), source)) throw new Error('Missing completion claim');
+    if (!keepClaim(store(), source, { claimId: claim.claimId })) throw new Error('Missing completion claim');
     return id;
   }
   const refused = await resume(changed) === null;

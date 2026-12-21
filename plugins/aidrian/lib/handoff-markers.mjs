@@ -2,8 +2,10 @@
 // resumes it, in `<state>/handoffs/.continue/` (docs/handoff.md#continue). `aidrian handoff check` stamps a brief that
 // passed, the gate (lib/handoff-continue.mjs) arms it, and the hooks promote, take, and note it.
 //   checked-<brief name>.json  { sha256, at }                                       the brief that passed the check
-//   armed-<session>.json       { route, session, brief, slug, chain, sha256, armed_at }
+//   armed-<session>.json       { route, session, brief, slug, chain, sha256, publication, armed_at }
+//   cancelled-<digest>.json    revokes one publication through promotion and delivery
 //   ready-<session>.json       the armed marker, plus ended_at and host_pid          after the session ended by a clear
+//   taken-<session>.json       the consumed ready marker; a receipt, never delivered again
 //   from-<session>.json        { slug, chain, brief, route, parent, at }              the chain floor of a session;
 //                              a background hop's adds { tree, done, stalls }, the progress it starts from;
 //                              `parent`, the session that handed off, is optional, and only the snapshot reads it
@@ -12,8 +14,9 @@
 //                              `readAsked` reads it: it never decides whether the record holds
 // A project run's start (lib/project-run-gate.mjs) starts a session from no brief: its floor's `brief` is null, and its
 // start record has `sha256` and `brief` null and `project`, { run, issue, attempt }, in their place.
-//   claim-<session>.json       { at, kept, starting }   a gate run's claim on starting a session for it (claimStart),
+//   claim-<session>.json       { at, kept, starting, claimId }   a gate run's claim on starting a session for it (claimStart),
 //                              written before the host starts anything and removed once the start record is there
+//   claim-<claimId>.settled.json   an exact-owner cleanup receipt after a conclusive start and failed release
 //   continued-<sha256>.md      the bytes of a brief that passed, as the background session it started reads them
 //   ending-<session>.json      { shell, id, next, host_pid | own, at }   a session that ends itself once its turn ends,
 //                              so the terminal of the shell `shell` opens the background session `id`, whose full id is
@@ -43,6 +46,7 @@ import path from 'node:path';
 import { CONTINUE_ROUTES } from './config-schema.mjs';
 import { checkDeadline } from './deadline.mjs';
 import { checkoutHolding, foldCase, isObject, processUid, resolvedPath } from './fs.mjs';
+import { withLocks } from './jsonl.mjs';
 
 // A session id that may name a file.
 export const SESSION_ID = /^[\w-]{1,128}$/u;
@@ -72,8 +76,8 @@ export const OWN_ENDING_WINDOW = STARTED_AGE;
 // How long a record that a terminal follows a background session holds: a hop's session rarely runs longer.
 export const FOLLOW_AGE = 12 * 60 * 60 * 1000;
 // How long each kind of file lives: a read past it ignores the file, and the sweep deletes it.
-const AGES = { armed: DAY, ready: DAY, checked: DAY, tasks: DAY, taken: DAY, started: STARTED_AGE, claim: DAY, from: 30 * DAY, gone: 30 * DAY, continued: 30 * DAY, ending: OWN_ENDING_WINDOW, stopping: DAY, follow: FOLLOW_AGE, worktree: 30 * DAY };
-const KIND = /^(armed|ready|checked|tasks|taken|started|claim|from|gone|continued|ending|stopping|follow|worktree)-/u;
+const AGES = { cancelled: 2 * DAY, armed: DAY, ready: DAY, checked: DAY, tasks: DAY, taken: DAY, started: STARTED_AGE, claim: Infinity, from: 30 * DAY, gone: 30 * DAY, continued: 30 * DAY, ending: OWN_ENDING_WINDOW, stopping: DAY, follow: FOLLOW_AGE, worktree: 30 * DAY };
+const KIND = /^(cancelled|armed|ready|checked|tasks|taken|started|claim|from|gone|continued|ending|stopping|follow|worktree)-/u;
 // The highest chain a floor may hold. A floor is never read against session.handoff.maxChain: a floor above the limit of
 // the config that reads it is stricter, never void, so a lower maxChain in a worktree cannot drop it.
 export const CHAIN_CEILING = 10_000;
@@ -88,10 +92,10 @@ const MODE = /^[A-Za-z]{1,32}$/u;
 // The names of the files the store writes, and of its temporary files: the sweep deletes nothing else.
 const SESSION_PART = String.raw`[\w-]{1,128}`;
 const BRIEF_PART = String.raw`\d{4}-\d{2}-\d{2}-[A-Za-z0-9][A-Za-z0-9._-]{0,99}\.md`;
-const STORE_FILE = new RegExp(String.raw`^(?:(?:(?:armed|ready|tasks|started|claim|from|gone|ending|stopping|follow)-${SESSION_PART}|checked-${BRIEF_PART}|(?:taken-${SESSION_PART}\.\d+|worktree-${SESSION_PART})\.[0-9a-f]{12})\.json|continued-[0-9a-f]{64}\.md)$`, 'u');
+const STORE_FILE = new RegExp(String.raw`^(?:(?:(?:armed|ready|taken|tasks|started|claim|from|gone|ending|stopping|follow)-${SESSION_PART}|cancelled-[0-9a-f]{64}|claim-[0-9a-f]{32}\.settled|checked-${BRIEF_PART}|(?:taken-${SESSION_PART}\.\d+|worktree-${SESSION_PART})\.[0-9a-f]{12})\.json|continued-[0-9a-f]{64}\.md)$`, 'u');
 // The names of the files whose forgery would arm or deliver a continuation, or grant a session a worktree to write:
 // lib/handoff-guard.mjs refuses a subagent's write of one in any folder it cannot place.
-export const ARMING_FILE = new RegExp(String.raw`^(?:(?:(?:armed|ready|gone|started|claim)-${SESSION_PART}|checked-${BRIEF_PART}|(?:taken-${SESSION_PART}\.\d+|worktree-${SESSION_PART})\.[0-9a-f]{12})\.json|continued-[0-9a-f]{64}\.md)$`, 'u');
+export const ARMING_FILE = new RegExp(String.raw`^(?:(?:(?:armed|ready|taken|gone|started|claim)-${SESSION_PART}|cancelled-[0-9a-f]{64}|claim-[0-9a-f]{32}\.settled|checked-${BRIEF_PART}|(?:taken-${SESSION_PART}\.\d+|worktree-${SESSION_PART})\.[0-9a-f]{12})\.json|continued-[0-9a-f]{64}\.md)$`, 'u');
 const TEMPORARY = /^\.(.+)\.\d+\.[0-9a-f]{12}\.tmp$/u;
 // No read follows a symlink, and none waits on a FIFO or a device that has no writer.
 const NO_FOLLOW = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
@@ -225,7 +229,8 @@ const briefOf = (brief, slug) => typeof brief === 'string' && path.isAbsolute(br
   && BRIEF_FILE.test(path.basename(brief)) && slugOf(brief) === slug;
 
 function isArmed(value, maxChain) {
-  return isObject(value) && CONTINUE_ROUTES.includes(value.route) && value.route !== 'none' && typeof value.session === 'string'
+  return isObject(value) && (value.publication === undefined || isStartClaimId(value.publication))
+    && CONTINUE_ROUTES.includes(value.route) && value.route !== 'none' && typeof value.session === 'string'
     && SESSION_ID.test(value.session) && typeof value.slug === 'string' && SLUG.test(value.slug) && whole(value.chain, 0, maxChain)
     && typeof value.sha256 === 'string' && SHA256.test(value.sha256) && briefOf(value.brief, value.slug) && Number.isFinite(value.armed_at);
 }
@@ -361,21 +366,40 @@ function remove(store, name) {
 // Arms `marker`, { route, session, brief, slug, chain, sha256 }, for its session, over any marker armed before.
 // Returns the file, or null when the store is refused or the marker has a wrong shape.
 export function arm(store, marker, { now = Date.now() } = {}) {
-  const value = { route: marker.route, session: marker.session, brief: marker.brief, slug: marker.slug, chain: marker.chain, sha256: marker.sha256, armed_at: now };
+  const value = { route: marker.route, session: marker.session, brief: marker.brief, slug: marker.slug, chain: marker.chain, sha256: marker.sha256, publication: randomBytes(16).toString('hex'), armed_at: now };
   return isArmed(value, store.maxChain) ? writeMarker(store, sessionFile('armed', value.session), value) : null;
 }
+
+// Promotion copies the publication. Include the original fields so pre-upgrade markers also have a stable key.
+function cancellation({ session, route, brief, slug, chain, sha256, armed_at, publication }) {
+  const key = JSON.stringify([session, route, brief, slug, chain, sha256, armed_at, publication]);
+  return `cancelled-${createHash('sha256').update(key).digest('hex')}.json`;
+}
+
+const active = (store, marker) => absent(path.join(store.dir, cancellation(marker)));
 
 // The marker `session` armed, or null.
 export function readArmed(store, session, { now = Date.now() } = {}) {
   const marker = readMarker(store, sessionFile('armed', session), { now, field: 'armed_at', shape: isArmed });
-  return marker?.session === session ? marker : null;
+  return marker?.session === session && active(store, marker) ? marker : null;
 }
 
-// Deletes the marker `session` armed, when its route is `route` or no route is given. Returns what it deleted, or null.
+// Revoke before waiting for cleanup. A timed-out lock or a promotion already copying the marker cannot
+// undo cancellation. Only the exact publication observed before the wait may be removed afterwards.
 export function cancelArmed(store, session, { route, now = Date.now() } = {}) {
   const marker = readArmed(store, session, { now });
   if (!marker || (route !== undefined && marker.route !== route)) return null;
-  remove(store, sessionFile('armed', session));
+  const receipt = cancellation(marker);
+  writeMarker(store, receipt, { session });
+  try {
+    withLaunchLock(store, () => {
+      const name = sessionFile('armed', session);
+      const current = readMarker(store, name, { now, field: 'armed_at', shape: isArmed });
+      if (current && cancellation(current) === receipt) remove(store, name);
+    });
+  } catch {
+    // The receipt outlives both armed and ready markers. Sweep can remove the obsolete files later.
+  }
   return marker;
 }
 
@@ -383,37 +407,43 @@ export function cancelArmed(store, session, { route, now = Date.now() } = {}) {
 // `host_pid`, the host process the ending hook ran under. Any other armed marker of the session is deleted, as is a
 // `clear` one with no host process to bind it to: the session is over. Returns the ready marker, or null.
 export function promote(store, session, { hostPid, now = Date.now() } = {}) {
-  const marker = readArmed(store, session, { now });
-  if (!marker) return null;
-  const ready = marker.route === 'clear' && isPid(hostPid) ? { ...marker, ended_at: now, host_pid: hostPid } : null;
-  if (ready) writeMarker(store, sessionFile('ready', session), ready);
-  remove(store, sessionFile('armed', session));
-  return ready;
+  // A plain clear creates no store. Recheck after waiting for the lock.
+  if (!readArmed(store, session, { now })) return null;
+  return withLaunchLock(store, () => {
+    const marker = readArmed(store, session, { now });
+    if (!marker || claimBusy(store, session)) return null;
+    const ready = marker.route === 'clear' && isPid(hostPid) ? { ...marker, ended_at: now, host_pid: hostPid } : null;
+    if (ready) writeMarker(store, sessionFile('ready', session), ready);
+    remove(store, sessionFile('armed', session));
+    return ready;
+  });
 }
 
 // Claims the newest ready marker of the host process `hostPid` whose session ended at most READY_WINDOW ago, by
 // renaming it, so of two callers one gets it and the other null. Returns the marker, or null.
-export function takeReady(store, { hostPid, now = Date.now() } = {}) {
+export function takeReady(store, { hostPid, now } = {}) {
   if (store.refused || !isPid(hostPid)) return null;
   const read = (name) => {
-    const marker = readMarker(store, name, { now, field: 'ended_at', window: READY_WINDOW, shape: isReady });
-    return marker?.host_pid === hostPid ? marker : null;
+    const marker = readMarker(store, name, { now: now ?? Date.now(), field: 'ended_at', window: READY_WINDOW, shape: isReady });
+    return marker?.host_pid === hostPid && active(store, marker) ? marker : null;
   };
   const candidates = listStore(store)
     .filter((name) => /^ready-[\w-]{1,128}\.json$/u.test(name))
     .map((name) => [name, read(name)])
     .filter(([name, marker]) => marker && name === sessionFile('ready', marker.session))
     .sort(([, a], [, b]) => b.ended_at - a.ended_at);
-  for (const [name] of candidates) {
-    const claimed = `taken-${name.slice('ready-'.length, -'.json'.length)}.${process.pid}.${randomBytes(6).toString('hex')}.json`;
+  for (const [name, candidate] of candidates) {
     try {
-      renameSync(path.join(store.dir, name), path.join(store.dir, claimed));
+      const marker = withLaunchLock(store, () => {
+        const current = read(name);
+        if (current?.session !== candidate.session || claimBusy(store, current.session)) return null;
+        renameSync(path.join(store.dir, name), path.join(store.dir, sessionFile('taken', current.session)));
+        return current;
+      });
+      if (marker) return marker;
     } catch {
-      continue;
+      return null;
     }
-    const marker = read(claimed);
-    remove(store, claimed);
-    if (marker) return marker;
   }
   return null;
 }
@@ -640,30 +670,52 @@ export const CLAIM_AGE = 10 * 60 * 1000;
 // How long a claim whose content cannot be read yet counts as one being written; older, it counts as kept.
 const CLAIM_WRITE = 5 * 1000;
 
-// Takes the claim of `session` on starting a session, as one file made only when none is there: { claimed: true }, or
-// { busy } when it cannot: `running` while another run's claim holds, `kept` while a claim kept after a start whose
-// outcome is unknown holds (keepClaim), and `unknown` when the store is refused or the claim cannot be made or read.
-// A claim holds CLAIM_AGE from its file's modification time, a kept one a day, and one dated in the future holds too;
-// a lapsed one is removed and the claim taken again once. The caller removes it with dropClaim.
-// Removing a lapsed claim is not atomic: two runs that find the same lapsed claim in the same instant may each remove
-// the other's new one. That is accepted: it needs a run that died 10 minutes ago, and the start record still holds.
-export function claimStart(store, session, { now = Date.now() } = {}) {
-  const name = sessionFile('claim', session);
-  if (store.refused || !name) return { busy: 'unknown' };
-  const file = path.join(store.dir, name);
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    try {
-      mkdirSync(store.dir, { recursive: true, mode: 0o700 });
-      writeFileSync(file, `${JSON.stringify({ at: now, kept: false })}\n`, { flag: 'wx', mode: 0o600 });
-      return { claimed: true };
-    } catch (error) {
-      if (error.code !== 'EEXIST') return { busy: 'unknown' };
-    }
-    const held = claimHeld(store, file, now);
-    if (held) return { busy: held };
-    rmSync(file, { force: true });
+// One fixed lock for claim and clear transitions. Never run a host or ledger call under it.
+export function withLaunchLock(store, change) {
+  if (store.refused) return null;
+  const anchor = path.join(store.dir, '.launch-claims');
+  if (resolvedPath(store.dir) !== store.dir || looseFolder(store.dir, store.uid) || !absent(anchor)) return null;
+  mkdirSync(store.dir, { recursive: true, mode: 0o700 });
+  return withLocks([anchor], change, { waitMs: 500 });
+}
+
+// A gate can pause after cancelling the old marker. A clear published since then may already have
+// reached its successor. A receipt holds as long as a background start record, not just the delivery window.
+export function clearOwns(store, session, now) {
+  for (const kind of ['armed', 'ready', 'taken']) {
+    const armed = kind === 'armed';
+    const { value, unread } = lookMarker(store, sessionFile(kind, session), {
+      now, field: armed ? 'armed_at' : 'ended_at', shape: armed ? isArmed : isReady,
+      window: kind === 'ready' ? READY_WINDOW : DAY,
+    });
+    if (unread || (value?.route === 'clear' && (kind === 'taken' || active(store, value)))) return true;
   }
-  return { busy: 'running' };
+  return false;
+}
+
+function mutateClaim(store, session, now, change) {
+  const name = sessionFile('claim', session);
+  if (store.refused || !name) return null;
+  try {
+    return withLaunchLock(store, () => {
+      const at = now ?? Date.now(); // After waiting, so a lease cannot be promoted on a stale clock.
+      if (!Number.isSafeInteger(at) || at < 0) return null;
+      return change(name, at, claimState(store, path.join(store.dir, name), at));
+    });
+  } catch {
+    return null;
+  }
+}
+
+// Finish any exact deferred release first. Replace an expired pre-launch claim by rename, never unlinking it first.
+export function claimStart(store, session, { now } = {}) {
+  return mutateClaim(store, session, now, (name, at, current) => {
+    if (current.busy && !consumeSettlement(store, session, current.claimId)) return { busy: current.busy };
+    if (clearOwns(store, session, at)) return { busy: 'clear' };
+    const claimId = randomBytes(16).toString('hex');
+    writeMarker(store, name, { at, kept: false, claimId });
+    return { claimed: true, claimId };
+  }) ?? { busy: 'unknown' };
 }
 
 // Whether the claim of `session` holds now, without taking it: 'kept', 'running', or 'unknown', as claimStart's `busy`,
@@ -673,53 +725,118 @@ export function claimStart(store, session, { now = Date.now() } = {}) {
 export function claimBusy(store, session, { now = Date.now(), unread = false } = {}) {
   const name = sessionFile('claim', session);
   if (store.refused || !name) return 'unknown';
-  return claimHeld(store, path.join(store.dir, name), now, unread);
+  return claimState(store, path.join(store.dir, name), now, unread).busy;
 }
 
 // Whether the claim file `file` still holds: 'kept', 'running', 'unknown' for one that is no regular file of this user,
 // or null when it lapsed. Content it cannot read or check counts as a run's claim being written for CLAIM_WRITE, and as
-// a kept one after that, so a claim no read can check fails closed for a day: a file of MARKER_CAP bytes or more, text
+// a kept one after that, so a claim no read can check fails closed: a file of MARKER_CAP bytes or more, text
 // that is no JSON, and a value that is not a plain object whose `kept` is a boolean, and whose `starting`, when there,
 // is one too, such as `null` or a list.
-function claimHeld(store, file, now, unread = false) {
+function claimState(store, file, now, unread = false) {
   let stat;
   try {
     stat = lstatSync(file);
   } catch (error) {
-    return error.code === 'ENOENT' ? null : 'unknown';
+    return { busy: error.code === 'ENOENT' ? null : 'unknown' };
   }
-  if (!stat.isFile() || foreign(stat, store.uid)) return 'unknown';
-  const age = now - Math.floor(stat.mtimeMs);
+  if (!stat.isFile() || foreign(stat, store.uid)) return { busy: 'unknown' };
+  // A preflight can race a replacement. Never pair the previous owner's mtime with the new owner's bytes.
+  const found = readOwnFile(file, { uid: store.uid, cap: MARKER_CAP - 1 });
+  const age = now - Math.floor((found?.stat ?? stat).mtimeMs);
   let value;
   try {
-    value = stat.size < MARKER_CAP ? JSON.parse(readFileSync(file, 'utf8')) : undefined;
+    value = found ? JSON.parse(found.text) : undefined;
   } catch {
     value = undefined;
   }
-  if (!isClaim(value) && unread) return age <= CLAIM_AGE ? 'unknown' : null;
-  if (!isClaim(value)) value = age > CLAIM_WRITE ? { kept: true } : {};
-  if (value.kept !== true) return age <= CLAIM_AGE ? 'running' : null;
-  if (value.starting === true && age <= CLAIM_AGE) return 'running';
-  return age <= DAY ? 'kept' : null;
+  if (!isClaim(value)) {
+    if (unread) return { busy: age <= CLAIM_AGE ? 'unknown' : null };
+    return { busy: age > CLAIM_WRITE ? 'kept' : 'running' };
+  }
+  if (!value.kept && age > CLAIM_AGE) return { busy: null };
+  const running = !value.kept || (value.starting && age <= CLAIM_AGE);
+  return { busy: running ? 'running' : 'kept', claimId: value.claimId };
 }
 
-// Whether `value` is a claim as claimStart and keepClaim write it.
-const isClaim = (value) => isObject(value) && typeof value.kept === 'boolean' && (value.starting === undefined || typeof value.starting === 'boolean');
+// Legacy claims still block starts but no caller can prove ownership of one.
+export const isStartClaimId = (id) => typeof id === 'string' && /^[a-f0-9]{32}$/u.test(id);
+const isClaim = (value) => isObject(value) && Number.isSafeInteger(value.at) && value.at >= 0 &&
+  (value.claimId === undefined || isStartClaimId(value.claimId)) &&
+  typeof value.kept === 'boolean' && (value.starting === undefined || (value.kept && typeof value.starting === 'boolean'));
 
-// Keeps the claim of `session` for a day: after a start whose outcome is unknown, or a session that started and could not
+// Keeps the claim of `session` until settlement: after a start whose outcome is unknown, or a session that started and could not
 // be held or stopped, so no later run of `session` starts another beside it. `starting` marks one kept as the start
 // begins, which reads as a run's claim for CLAIM_AGE and as kept after it. Returns the file, or null.
-export function keepClaim(store, session, { now = Date.now(), starting = false } = {}) {
-  return writeMarker(store, sessionFile('claim', session), { at: now, kept: true, ...(starting ? { starting: true } : {}) });
+export function keepClaim(store, session, { claimId, now, starting = false } = {}) {
+  if (!isStartClaimId(claimId)) return null;
+  return mutateClaim(store, session, now, (name, at, current) => current.claimId === claimId
+    ? writeMarker(store, name, { at, claimId, kept: true, ...(starting ? { starting: true } : {}) })
+    : null);
 }
 
-// Removes the claim of `session`. Never throws.
-export function dropClaim(store, session) {
-  try {
-    remove(store, sessionFile('claim', session));
-  } catch {
-    // Gone already: the claim lapses with its age.
+// True only when this owner removed its claim. A stale settlement cannot release another launch.
+export function dropClaim(store, session, { claimId } = {}) {
+  if (!isStartClaimId(claimId)) return false;
+  return mutateClaim(store, session, undefined, (name, at, current) => {
+    if (current.claimId !== claimId) return false;
+    remove(store, name);
+    return true;
+  }) === true;
+}
+
+// A receipt is evidence of a conclusive result, not a second claim. Its name is unique to the acquisition:
+// a delayed writer cannot overwrite a replacement's receipt. No host call or lock wait is needed to publish it.
+const settlementFile = (claimId) => `claim-${claimId}.settled.json`;
+const settlementBytes = (session, claimId, marker) => `${JSON.stringify({ session, claimId, started: marker?.id ?? null, child: marker?.session ?? null })}\n`;
+
+// Only the common start gate knows which launches have conclusively finished. Keep the original result visible
+// even if the disk refuses the receipt too. A replacement needs no cleanup from this writer.
+export function settleClaim(store, session, claimId, marker) {
+  if (dropClaim(store, session, { claimId })) return null;
+  const name = sessionFile('claim', session);
+  if (!store.refused && name && isStartClaimId(claimId)) {
+    const current = claimState(store, path.join(store.dir, name), Date.now());
+    if (!current.busy || (current.claimId && current.claimId !== claimId)) return null;
+    try {
+      if (writeStoreFile(store, settlementFile(claimId), settlementBytes(session, claimId, marker))) {
+        return 'launch claim cleanup deferred; the next gate retries cleanup before deciding whether a new launch is allowed';
+      }
+    } catch {
+      // Leave the claim in place and surface the storage failure below.
+    }
   }
+  return 'launch claim cleanup could not be recorded; check the continuation store and the recorded outcome before retrying';
+}
+
+function hasSettlement(store, session, claimId) {
+  if (!isStartClaimId(claimId)) return false;
+  const read = readOwnFile(path.join(store.dir, settlementFile(claimId)), { uid: store.uid, cap: MARKER_CAP });
+  if (!read) return false;
+  if (read.text === settlementBytes(session, claimId)) return true;
+  // Publication is conclusive only while the matching record still protects the successor.
+  const started = readStarted(store, session);
+  return Boolean(started && read.text === settlementBytes(session, claimId, started));
+}
+
+// Called only under the launch lock, with the current claim read under that lock. Never remove the start record:
+// the normal prior-session check must still refuse a duplicate after a successful launch.
+function consumeSettlement(store, session, claimId) {
+  if (!hasSettlement(store, session, claimId)) return false;
+  remove(store, sessionFile('claim', session));
+  remove(store, settlementFile(claimId));
+  return true;
+}
+
+// Project preflight and clear publication can refuse before acquisition. Retry once, only for a matching receipt.
+export function launchBusy(store, session) {
+  const name = sessionFile('claim', session);
+  if (store.refused || !name) return 'unknown';
+  const current = claimState(store, path.join(store.dir, name), Date.now());
+  if (!hasSettlement(store, session, current.claimId)) return current.busy;
+  const released = mutateClaim(store, session, undefined, (file, at, owner) =>
+    owner.claimId === current.claimId && consumeSettlement(store, session, owner.claimId));
+  return released ? null : claimBusy(store, session);
 }
 
 const idOrNull = (value) => value === null || (typeof value === 'string' && SESSION_ID.test(value));
@@ -977,16 +1094,34 @@ export function checkedSha(store, name, { now = Date.now() } = {}) {
 // nothing else. Never throws.
 export function sweep(store, now = Date.now()) {
   if (store.refused) return;
+  const expiredClears = [];
   for (const name of listStore(store)) {
     const temporary = TEMPORARY.exec(name)?.[1];
     if (!STORE_FILE.test(temporary ?? name)) continue;
     const age = temporary ? DAY : AGES[KIND.exec(name)[1]];
     try {
       const file = path.join(store.dir, name);
-      if (now - Math.floor(lstatSync(file).mtimeMs) > age) unlinkSync(file);
+      if (now - Math.floor(lstatSync(file).mtimeMs) <= age) continue;
+      if (/^(?:armed|ready|taken)-[\w-]+\.json$/u.test(name)) expiredClears.push({ file, age });
+      else unlinkSync(file);
     } catch {
       // Gone already, or another sweep got it.
     }
+  }
+  // One bounded wait for the whole batch. A gate may have replaced any candidate since the listing.
+  if (!expiredClears.length) return;
+  try {
+    withLaunchLock(store, () => {
+      for (const { file, age } of expiredClears) {
+        try {
+          if (now - Math.floor(lstatSync(file).mtimeMs) > age) unlinkSync(file);
+        } catch {
+          // A missing or unwritable marker does not prevent checking the rest.
+        }
+      }
+    });
+  } catch {
+    // A busy store leaves the candidates for the next sweep.
   }
 }
 

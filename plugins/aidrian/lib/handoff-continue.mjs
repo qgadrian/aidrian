@@ -36,12 +36,13 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { isDeepStrictEqual } from 'node:util';
 
 import { baseBranchTip, commandConfig, committedConfig, handoffModelErrors, loadConfig, machineSwitch, stateDirProblem } from './config.mjs';
 import { CONTINUE_ROUTES } from './config-schema.mjs';
 import { foldCase, resolvedPath } from './fs.mjs';
 import { treeOf } from './git.mjs';
-import { arm, cancelArmed, CHAIN_CEILING, chainLimit, chainOwner, checkedSha, claimBusy, clearPending, dropStopping, floorFits, floorProgress, fresh, hasControl, keepBrief, lookStarted, noteEnding, noteFollow, noteFrom, noteLastEnding, noteStopping, openStore, ownerOfStarted, PLAIN_NAME, promote, readContainedBrief, readFollow, readFrom, readStarted, SESSION_ID, SLUG, slugOf, startedInBackground, storePath, sweep, takeEnding, takeReady } from './handoff-markers.mjs';
+import { arm, cancelArmed, CHAIN_CEILING, chainLimit, chainOwner, checkedSha, claimBusy, clearOwns, clearPending, dropStopping, floorFits, floorProgress, fresh, hasControl, keepBrief, launchBusy, lookStarted, noteEnding, noteFollow, noteFrom, noteLastEnding, noteStopping, openStore, ownerOfStarted, PLAIN_NAME, promote, readContainedBrief, readFollow, readFrom, readStarted, SESSION_ID, SLUG, slugOf, startedInBackground, storePath, sweep, takeEnding, takeReady, withLaunchLock } from './handoff-markers.mjs';
 import { continueRoutes, detectHost, promptReader, sessionIdentity, trustedTranscript } from './hosts/index.mjs';
 import { branchOf } from './handoff-sections.mjs';
 import { sectionItems } from './markdown-sections.mjs';
@@ -334,12 +335,18 @@ function decide({ found, store, session, routed, host, chainOf, env, now, run, w
 
 // Arms `route` for `session` and returns its lines: `continue: <route>`, the `fallback:` line when the handoff asked for
 // another route, and the `say:` line.
-function armed({ host, found, slug, chain, hash, store, session, now, route, fallback }) {
-  if (route === 'clear') {
-    const { unread } = priorStart(store, session);
-    if (unread) return unreadStart(unread, slug);
-  }
-  if (!arm(store, { route, session, brief: found.path, slug, chain, sha256: hash }, { now })) {
+function armed({ host, found, slug, chain, hash, store, session, now, route, fallback, confirmedEnded }) {
+  const publish = () => arm(store, { route, session, brief: found.path, slug, chain, sha256: hash }, { now });
+  // Keep the ownership reads and publication together. Host-specific advice is formatted after unlocking.
+  const result = route !== 'clear' ? { file: publish() } : withLaunchLock(store, () => {
+    const busy = launchBusy(store, session) ?? (clearOwns(store, session, Date.now()) ? 'clear' : null);
+    if (busy) return { busy };
+    const { earlier, unread } = priorStart(store, session);
+    if (unread || (earlier && !isDeepStrictEqual(earlier, confirmedEnded))) return { earlier, unread };
+    return { file: publish() };
+  });
+  if (result?.busy || result?.unread || result?.earlier) return refusedLines({ handoff: host.capabilities.handoffContinue, held: result, slug });
+  if (!result?.file) {
     return { exitCode: 2, out: [], err: [`could not arm the continuation of ${found.path}`] };
   }
   const steps = host.capabilities.handoffContinue.steps[route];
@@ -408,10 +415,11 @@ function startInBackground(ready) {
   if (driver && !(driver.run && driver.root && driver.state)) {
     return none(`this session holds a project run's driver mark that cannot be read whole, so its continuation could not be held as the run's driver; it starts no background session, and a person resumes the brief ${slug}`);
   }
+  let confirmedEnded;
   const fallBack = (why) => {
     const routed = byClear(host, why);
     if (routed.route !== 'clear') return none(routed.fallback);
-    return chain < store.maxChain ? armed({ ...ready, ...routed }) : none(`${why}; a person resumes the brief`);
+    return chain < store.maxChain ? armed({ ...ready, ...routed, confirmedEnded }) : none(`${why}; a person resumes the brief`);
   };
   const progress = progressOf({ store, session, now, cwd, text: found.bytes.toString('utf8') });
   if (progress.stalls >= STALL_HOPS) return fallBack(`stuck: no new commits or finished steps over the last ${STALL_HOPS} handoffs`);
@@ -436,7 +444,13 @@ function startInBackground(ready) {
     stop: (id) => handoff.stopBackground?.({ id, env, run }),
     // A driver's last start may be one of its run's issues, which the run's caps count while it runs: the start gate's
     // read of the same record (run-driver.mjs drivenRunStart). Every other record waits for the host's listing.
-    ended: (earlier) => (driver && drivenRunStart(session, earlier, { env, home })) || handoff.sessionEnded?.({ id: earlier.id, session: earlier.session, env, run }),
+    ended: (earlier) => {
+      if (driver && drivenRunStart(session, earlier, { env, home })) return true;
+      const answer = handoff.sessionEnded?.({ id: earlier.id, session: earlier.session, env, run });
+      // Only this record was confirmed done. Another launch can publish before clear is armed.
+      if (answer === true) confirmedEnded = earlier;
+      return answer;
+    },
     store,
     root,
     floor: { slug, chain: chain + 1, brief: found.path, route: 'background', progress, parent: session },
@@ -447,9 +461,19 @@ function startInBackground(ready) {
   if (held.outcome === 'started') {
     const { marker } = held;
     const { ending, stays } = handTerminal({ host, store, session, env, home, run, now, mode, id: marker.id, next: marker.session ?? null });
-    return startedLines(host, marker, { ending, stays, unhooked: ending === null && stays === null && unhooked({ host, store, session, env, home, now, mode }) });
+    const answer = startedLines(host, marker, { ending, stays, unhooked: ending === null && stays === null && unhooked({ host, store, session, env, home, now, mode }) });
+    if (held.cleanup) answer.err.push(`note claim: ${held.cleanup}`);
+    return answer;
   }
-  if (held.outcome === 'refused') return refusedLines({ handoff, held, slug });
+  if (held.outcome === 'refused') {
+    const answer = refusedLines({ handoff, held, slug });
+    if (held.cleanup) answer.err.push(`note claim: ${held.cleanup}`);
+    return answer;
+  }
+  if (held.cleanup) {
+    const why = held.stopped ? `background session ${held.started.id} was stopped` : `no background session started, since ${held.problem}`;
+    return none(`${why}; ${held.cleanup}`);
+  }
   if (held.outcome === 'uncertain') return uncertain({ handoff, slug, problem: held.problem });
   if (held.outcome === 'none') {
     // A start that failed before its hold never read the start record: a session it names still owns the work, unless
@@ -477,6 +501,7 @@ function unreadStart(reason, slug) {
 // `held.stopping` says the last hop's stop of this session is under way; `held.busy` names a claim it could not take;
 // else `held.earlier` is the live start record and `held.answer` what the host's listing said of it.
 function refusedLines({ handoff, held, slug }) {
+  if (held.busy === 'clear') return none('a clear continuation may already own the work, so no other continuation starts');
   if (held.unread) return unreadStart(held.unread, slug);
   if (held.stopping) {
     return none(`this session is being stopped as the last hop of its chain, after its turn ended with \`aidrian handoff end\`, so it starts no background session; a person resumes the brief ${slug} by hand`);
@@ -487,9 +512,9 @@ function refusedLines({ handoff, held, slug }) {
   if (held.busy) {
     const look = handoff.findLine?.() ?? 'the host\'s list of sessions names it';
     const why = held.busy === 'kept'
-      ? 'an earlier start from this session may have made a background session the gate could not name or hold, so for 24 hours after it no other starts'
+      ? 'an earlier start from this session is unresolved; no continuation runs until the claim is settled'
       : 'the gate could not take this session\'s claim on a start in the continuation store, so it starts none';
-    return none(`${why}: ${look}. A person can resume the brief ${slug} by hand`);
+    return none(`${why}: ${look}. Verify that no session still owns the work before resuming the brief ${slug} by hand`);
   }
   return none(owner(handoff, held.earlier, slug, held.answer));
 }
@@ -862,7 +887,7 @@ export async function takeCleared(store, hostPid) {
     // Read before the take: a session end writes its ready marker before it deletes the armed one.
     const { listed, armed } = clearPending(store, { now: Date.now() });
     if (!listed) return null;
-    const marker = takeReady(store, { hostPid, now: Date.now() });
+    const marker = takeReady(store, { hostPid });
     if (marker || !armed || look >= CLEAR_WAIT / CLEAR_STEP) return marker;
     await sleep(CLEAR_STEP);
   }

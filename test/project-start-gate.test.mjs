@@ -12,10 +12,10 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { ownIssue, runDriver } from '../plugins/aidrian/lib/project-run-guard.mjs';
+import { isStartRow, ownIssue, runDriver } from '../plugins/aidrian/lib/project-run-guard.mjs';
 
-import { CLAIM_AGE, claimStart, MARKER_CAP, noteStarted, readFrom, readStarted } from '../plugins/aidrian/lib/handoff-markers.mjs';
-import { stubGitSpawn } from '../plugins/aidrian/lib/git.mjs';
+import { arm, CLAIM_AGE, claimStart, dropClaim, keepClaim, MARKER_CAP, noteStarted, readFrom, readStarted } from '../plugins/aidrian/lib/handoff-markers.mjs';
+import { stubGitSpawn, withGitFacts } from '../plugins/aidrian/lib/git.mjs';
 import codex from '../plugins/aidrian/lib/hosts/codex.mjs';
 import { DETECT_VARS, detectHost } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { indexFilesOf } from '../plugins/aidrian/lib/index-edits.mjs';
@@ -34,7 +34,14 @@ import { decisionStoreFolder } from '../plugins/aidrian/lib/project-decision-sto
 import { projectId } from '../plugins/aidrian/lib/project.mjs';
 import { attemptFolder, guardedFolders, prepareAttempt, runLogFile, setUnsigned, signingProblem, sweepAttempts, UNSIGNED } from '../plugins/aidrian/lib/project-start.mjs';
 import { markUnattended, PENDING_AGE, readUnattendedMark } from '../plugins/aidrian/lib/unattended-mark.mjs';
-import { decidedEntry, decidedFixture, DRIVER, fakeClaude, HELD_REFS, keptFiles, ORIGIN, OTHER, runFixture, STARTED, testGlobalConfig } from './project-start-fixture.mjs';
+import { decidedEntry, decidedFixture, DRIVER, fakeClaude, HELD_REFS, keptFiles, ORIGIN, OTHER, runFixture as makeRun, STARTED, testGlobalConfig } from './project-start-fixture.mjs';
+
+// Setup and each driver command discover the same checkout repeatedly. Give each its own git fact cache:
+// roots and remotes stay put within a call, but several tests change origin between calls.
+function runFixture(t, options) {
+  const fx = withGitFacts(() => makeRun(t, options));
+  return { ...fx, cmd: (...args) => withGitFacts(() => fx.cmd(...args)) };
+}
 
 const SKILL = path.resolve(import.meta.dirname, '../plugins/aidrian/skills/autopilot/SKILL.md');
 const at = (ms) => new Date(ms).toISOString();
@@ -134,7 +141,8 @@ test('the driver starts the issue next lists in a fresh clone cut from the base 
   // The row pins the URL the clone's origin pushes to, which the issue session's one push must go to.
   const pushUrl = fx.git('-C', clone, 'remote', 'get-url', '--push', 'origin').trim();
   assert.ok(pushUrl.length > 0, 'the clone pushes somewhere');
-  const row = { event: 'start', key: 'ENG-1', attempt: 1, session: DRIVER, name, cwd: clone, branch: 'feat/eng-1-export', issueHours: 6, machine: { autoMerge: 'unset', unattendedWaiver: 'unset', unattendedSignoff: 'unset', reviewApprovals: 'unset', fullAutonomy: 'unset' }, drop: path.join(path.dirname(clone), 'drop'), pushUrl, head: fx.git('rev-parse', 'refs/remotes/origin/main').trim(), at: null };
+  assert.match(ahead.claimId, /^[a-f0-9]{32}$/u);
+  const row = { event: 'start', key: 'ENG-1', attempt: 1, session: DRIVER, claimId: ahead.claimId, name, cwd: clone, branch: 'feat/eng-1-export', issueHours: 6, machine: { autoMerge: 'unset', unattendedWaiver: 'unset', unattendedSignoff: 'unset', reviewApprovals: 'unset', fullAutonomy: 'unset' }, drop: path.join(path.dirname(clone), 'drop'), pushUrl, head: fx.git('rev-parse', 'refs/remotes/origin/main').trim(), at: null };
   assert.deepEqual({ ...ahead, at: null }, { ...row, outcome: 'uncertain', pending: true });
   assert.deepEqual([issue.event, issue.key, issue.state], ['issue', 'ENG-1', 'running']);
   assert.deepEqual({ ...start, at: null }, { ...row, outcome: 'started', id: STARTED[0].id, child: session });
@@ -1560,13 +1568,194 @@ test('a start whose outcome is unknown keeps the issue running until wait finds 
   assert.equal(claimStart(fx.store, DRIVER).claimed, true, 'the claim the start kept is dropped');
 });
 
-test('an unknown start the host never lists is settled once its pending mark has lapsed', (t) => {
+test('an unknown start stays running through empty and unavailable listings at any age, until delayed discovery', (t) => {
   const fx = runFixture(t);
   const claude = fakeClaude({ dir: fx.dir, start: () => ({ status: 1, stdout: '', stderr: 'timed out', listed: false }) });
   fx.cmd(['start', 'launch', 'ENG-1'], { spawn: claude.run });
-  const later = Date.now() + PENDING_AGE + 60_000;
-  const settled = fx.cmd(['wait', 'launch', '--max-wait', '0'], { spawn: claude.run, now: later });
-  assert.deepEqual(settled.out, ['orphan ENG-1 attempt 1 none listed', 'idle']);
+  const now = Date.now() + 7 * 86400_000;
+  const rows = fx.rows();
+  const claim = path.join(fx.store.dir, `claim-${DRIVER}.json`);
+  const blind = () => ({ status: 1, stdout: '', stderr: 'unavailable' });
+  for (const spawn of [blind, claude.run]) {
+    assert.deepEqual(fx.cmd(['wait', 'launch', '--max-wait', '0'], { spawn, now }).out, ['running ENG-1']);
+    assert.notEqual(fx.cmd(['start', 'launch', 'ENG-4'], { spawn, now }).exitCode, 0);
+    assert.deepEqual(fx.rows(), rows);
+    assert.ok(existsSync(claim));
+  }
+  let clock = now;
+  const pause = (ms) => {
+    assert.ok(ms > 0, 'no busy loop at the deadline margin');
+    clock += ms;
+  };
+  const waited = fx.cmd(['wait', 'launch', '--max-wait', '10'], { spawn: claude.run, now, clock: () => clock, pause });
+  assert.deepEqual(waited.out, ['running ENG-1']);
+  assert.ok(clock > now, 'no progress still waits between reads');
+  const { name, cwd } = rows.at(-1);
+  claude.sessions.push({ id: STARTED[0].id, sessionId: STARTED[0].session, name, cwd, kind: 'background' });
+  assert.deepEqual(fx.cmd(['wait', 'launch', '--max-wait', '0'], { spawn: claude.run, now }).out, ['orphan ENG-1 attempt 1 stopped 1', 'idle']);
+  assert.ok(!existsSync(claim));
+});
+
+test('wait discovers an unknown start during the final eight-second pause and settles it by the deadline', (t) => {
+  const fx = runFixture(t);
+  const claude = fakeClaude({ dir: fx.dir, start: () => ({ status: 1, stdout: '', stderr: 'timed out', listed: false }) });
+  fx.cmd(['start', 'launch', 'ENG-1'], { spawn: claude.run });
+  const { name, cwd } = fx.rows().at(-1);
+  const now = Date.now();
+  let clock = now;
+  const pause = (ms) => {
+    assert.equal(ms, 8_000);
+    clock += ms;
+    claude.sessions.push({ id: STARTED[0].id, sessionId: STARTED[0].session, name, cwd, kind: 'background' });
+  };
+  const waited = fx.cmd(['wait', 'launch', '--max-wait', '10'], { spawn: claude.run, now, clock: () => clock, pause });
+  assert.equal(clock - now, 8_000);
+  assert.deepEqual(waited.out, ['orphan ENG-1 attempt 1 stopped 1', 'idle']);
+  assert.equal(fx.run().states.get('ENG-1').state, 'open');
+});
+
+test('a stale orphan stop cannot settle a newer attempt or drop its claim', (t) => {
+  const fx = runFixture(t);
+  const claude = fakeClaude({ dir: fx.dir, start: () => ({ status: 1, stdout: '', stderr: 'timed out', listed: false }) });
+  fx.cmd(['start', 'launch', 'ENG-1'], { spawn: claude.run });
+  const row = fx.rows().at(-1);
+  claude.sessions.push({ id: STARTED[0].id, sessionId: STARTED[0].session, name: row.name, cwd: row.cwd, kind: 'background' });
+  const spawn = (cmd, args, options) => {
+    if (args[0] === 'stop') appendToRun(fx.state, 'launch', () => ({ rows: [{ ...row, attempt: 2, pending: true }] }));
+    return claude.run(cmd, args, options);
+  };
+  assert.deepEqual(fx.cmd(['wait', 'launch', '--max-wait', '0'], { spawn }).out, ['running ENG-1']);
+  assert.equal(fx.rows().at(-1).attempt, 2);
+  assert.ok(existsSync(path.join(fx.store.dir, `claim-${DRIVER}.json`)));
+});
+
+// A lost launch with a matching session finally visible. Seed the start directly so the competing gate can
+// acquire a real claim at any point in the stop, without launching a second host process.
+function lostLaunch(t, { legacy = false } = {}) {
+  const fx = runFixture(t);
+  const file = path.join(fx.store.dir, `claim-${DRIVER}.json`);
+  const { claimId } = claimStart(fx.store, DRIVER);
+  assert.match(claimId, /^[a-f0-9]{32}$/u);
+  assert.ok(keepClaim(fx.store, DRIVER, { claimId }));
+  const at = new Date().toISOString();
+  const row = { event: 'start', key: 'ENG-1', attempt: 1, session: DRIVER, name: 'launch · ENG-1 · 1', cwd: path.join(fx.root, 'eng-1'),
+    branch: 'feat/eng-1-export', outcome: 'uncertain', stopped: false, at, ...(legacy ? {} : { claimId }) };
+  appendToRun(fx.state, 'launch', () => ({ rows: [row, { event: 'issue', key: row.key, state: 'running', at }] }));
+  fx.claude.sessions.push({ id: STARTED[0].id, sessionId: STARTED[0].session, name: row.name, cwd: row.cwd, kind: 'background' });
+  const wait = (onStop) => fx.cmd(['wait', 'launch', '--max-wait', '0'], { spawn: (cmd, args, options) => {
+    if (args[0] === 'stop') onStop?.();
+    return fx.claude.run(cmd, args, options);
+  } }).out;
+  return { ...fx, row, file, wait };
+}
+
+for (const replacement of ['before write-ahead', 'another issue', 'another run', 'ordinary handoff']) {
+  test(`orphan cleanup cannot release a replacement claim: ${replacement}`, (t) => {
+    const fx = lostLaunch(t);
+    let saved;
+    const out = fx.wait(() => {
+      dropClaim(fx.store, DRIVER, { claimId: fx.row.claimId });
+      const { claimId } = claimStart(fx.store, DRIVER);
+      assert.match(claimId, /^[a-f0-9]{32}$/u);
+      assert.notEqual(claimId, fx.row.claimId);
+      if (replacement !== 'before write-ahead') assert.ok(keepClaim(fx.store, DRIVER, { claimId, starting: true }));
+      if (replacement === 'another issue' || replacement === 'another run') {
+        const run = replacement === 'another run' ? 'other' : 'launch';
+        if (run === 'other') {
+          // Simulate an independent run sharing this driver's marker store.
+          const folder = path.join(runsFolder(fx.state), run);
+          mkdirSync(folder);
+          writeFileSync(path.join(folder, 'snapshot.json'), readFileSync(path.join(runsFolder(fx.state), 'launch', 'snapshot.json')));
+          writeFileSync(path.join(folder, 'ledger.jsonl'), `${JSON.stringify({ ...fx.run().init, run })}\n`);
+        }
+        const written = appendToRun(fx.state, run, () => ({ rows: [
+          { ...fx.row, claimId, key: 'ENG-4', name: `${run} · ENG-4 · 1`, cwd: path.join(fx.root, 'eng-4'), pending: true },
+          { event: 'issue', key: 'ENG-4', state: 'running', at: fx.row.at },
+        ] }));
+        assert.equal(written.problem, undefined);
+      }
+      saved = readFileSync(fx.file);
+    });
+    assert.ok(saved);
+    const remaining = replacement === 'another issue' ? 'running ENG-4' : 'idle';
+    assert.deepEqual(out, ['orphan ENG-1 attempt 1 stopped 1', remaining]);
+    assert.equal(fx.rows().find((row) => row.event === 'orphan').claimId, fx.row.claimId);
+    assert.deepEqual(readFileSync(fx.file), saved);
+    assert.deepEqual(fx.wait(), [remaining]);
+    assert.deepEqual(readFileSync(fx.file), saved, 'retry leaves the replacement alone too');
+  });
+}
+
+test('a no-op settlement leaves cleanup to the next pass after an interrupted ledger commit', (t) => {
+  const fx = lostLaunch(t);
+  const { key, attempt, claimId, at } = fx.row;
+  // Another writer committed while the host stopped the session, then exited before releasing its claim.
+  fx.wait(() => appendToRun(fx.state, 'launch', () => ({ rows: [
+    { event: 'orphan', key, attempt, claimId, action: 'stopped', at },
+    { event: 'issue', key, state: 'open', at },
+  ] })));
+  assert.equal(fx.rows().filter((row) => row.event === 'orphan').length, 1);
+  assert.ok(existsSync(fx.file), 'the losing writer released nothing');
+  const rows = fx.rows();
+  assert.deepEqual(fx.wait(), ['idle']);
+  assert.ok(!existsSync(fx.file));
+  assert.deepEqual(fx.wait(), ['idle']);
+  assert.deepEqual(fx.rows(), rows, 'cleanup never repeats settlement');
+});
+
+test('cleanup skips a mismatched settlement and an incomplete settlement', (t) => {
+  const fx = lostLaunch(t);
+  const { key, attempt, claimId, at } = fx.row;
+  const stop = { event: 'orphan', key, attempt, claimId, action: 'stopped', at };
+  const saved = readFileSync(fx.file);
+  appendToRun(fx.state, 'launch', () => ({ rows: [
+    { ...stop, claimId: claimId.replace(/^./u, (first) => first === '0' ? '1' : '0') },
+    { event: 'issue', key, state: 'open', at },
+  ] }));
+  assert.deepEqual(fx.wait(), ['idle']);
+  assert.deepEqual(readFileSync(fx.file), saved);
+  appendToRun(fx.state, 'launch', () => ({ rows: [stop] }));
+  assert.deepEqual(fx.wait(), ['idle']);
+  assert.deepEqual(readFileSync(fx.file), saved);
+});
+
+test('a legacy start can settle but never releases a claim; malformed identities are not start rows', (t) => {
+  const fx = lostLaunch(t, { legacy: true });
+  assert.ok(isStartRow(fx.row));
+  for (const claimId of [null, 1, '', 'f'.repeat(31), 'A'.repeat(32), 'a'.repeat(33)]) {
+    assert.equal(isStartRow({ ...fx.row, claimId }), false);
+  }
+  const saved = readFileSync(fx.file);
+  assert.deepEqual(fx.wait(), ['orphan ENG-1 attempt 1 stopped 1', 'idle']);
+  assert.deepEqual(fx.wait(), ['idle']);
+  assert.deepEqual(readFileSync(fx.file), saved);
+});
+
+test('a clear published during the project start listing refuses the launch before write-ahead', (t) => {
+  const fx = runFixture(t);
+  let marker;
+  const spawn = (cmd, args, options) => {
+    if (!marker && args[0] === 'agents' && existsSync(work(fx))) {
+      marker = arm(fx.store, { route: 'clear', session: DRIVER, slug: 'widget', chain: 0,
+        brief: path.join(fx.state, 'handoffs', '2026-11-15-widget.md'), sha256: 'a'.repeat(64) });
+    }
+    return fx.claude.run(cmd, args, options);
+  };
+  const refused = fx.cmd(['start', 'launch', 'ENG-1'], { spawn });
+  assert.ok(marker && existsSync(marker));
+  assert.equal(refused.exitCode, 1);
+  assert.match(refused.err[0], /clear continuation may already own the work/u);
+  assert.deepEqual(fx.claude.starts(), []);
+  assert.deepEqual(fx.rows(), []);
+  assert.deepEqual(claimStart(fx.store, DRIVER), { busy: 'clear' });
+});
+
+test('a confirmed non-start gives the attempt back immediately', (t) => {
+  const fx = runFixture(t);
+  const claude = fakeClaude({ dir: fx.dir, start: () => ({ error: { code: 'ENOENT' }, stdout: '', stderr: '' }) });
+  assert.equal(fx.cmd(['start', 'launch', 'ENG-1'], { spawn: claude.run }).exitCode, 1);
+  assert.equal(fx.rows().at(-2).outcome, 'void');
+  assert.equal(fx.run().states.get('ENG-1').state, 'open');
   assert.ok(!existsSync(path.join(fx.store.dir, `claim-${DRIVER}.json`)));
 });
 
@@ -1591,9 +1780,11 @@ test('a policy the forge cannot answer now retries the start with no row written
   assert.ok(existsSync(claim), 'no claim dropped');
   assert.deepEqual(claude.calls.slice(listed), [], 'no session listed or stopped');
   // Once the forge answers, the start settles the orphan first.
+  const { name, cwd } = fx.rows().at(-1);
+  claude.sessions.push({ id: STARTED[0].id, sessionId: STARTED[0].session, name, cwd, kind: 'background' });
   fx.forge.contents = contents;
   const settled = fx.cmd(['start', 'launch', 'ENG-4'], { spawn: claude.run, now: later });
-  assert.ok(settled.out.includes('orphan ENG-1 attempt 1 none listed'), settled.out.join('\n'));
+  assert.ok(settled.out.includes('orphan ENG-1 attempt 1 stopped 1'), settled.out.join('\n'));
 });
 
 // The forge's read of the default branch's head inside the pin: an outage is a retry, as the policy read's is.

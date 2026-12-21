@@ -174,16 +174,17 @@ test('a start under way at the helper\'s last check stops nothing, and a start t
   const final = () => lastHopFinal({ root: hop.project.root, host: claudeCode, session: SESSION, token: 'a'.repeat(32), at: Date.now(), env: hop.env, home: TEST_HOME });
   const note = path.join(hop.store.dir, `stopping-${SESSION}.json`);
   // A gate of this session claimed its start before the helper's check, so its successor may publish after it.
-  assert.deepEqual(claimStart(hop.store, SESSION), { claimed: true });
-  assert.ok(keepClaim(hop.store, SESSION, { starting: true }));
+  const { claimId } = claimStart(hop.store, SESSION);
+  assert.match(claimId, /^[a-f0-9]{32}$/u);
+  assert.ok(keepClaim(hop.store, SESSION, { claimId, starting: true }));
   assert.equal(final(), false, 'a start under way: it stops nothing');
   assert.equal(existsSync(note), false, 'and it takes its note back, so that start goes on');
   assert.deepEqual(endOwnSession({ env: hop.env, cwd: hop.dir, home: TEST_HOME }).out[0], 'end: stays', 'nor does the command note a request meanwhile');
   // A claim kept after a start whose outcome is unknown: no gate of it writes anything more, so it stops.
-  assert.ok(keepClaim(hop.store, SESSION));
+  assert.ok(keepClaim(hop.store, SESSION, { claimId }));
   assert.equal(final(), true, 'a kept claim: it stops');
   assert.equal(existsSync(note), true, 'the stop is under way');
-  dropClaim(hop.store, SESSION);
+  assert.ok(dropClaim(hop.store, SESSION, { claimId }));
   // A gate whose start begins after that check reads the note once it claimed, and starts nothing.
   const starts = [];
   const brief = path.join(hop.dir, '2026-12-17-widget.md');

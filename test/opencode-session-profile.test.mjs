@@ -17,7 +17,7 @@ function fixture({ metadata, consent = true, during = () => {}, prompt, ...extra
   const stored = {
     id: 'ses_open', agent: 'build', model: { providerID: 'local', id: 'old' }, location: { directory }, metadata, ...extra,
   };
-  const state = { stored, status: 'idle', route: { type: 'session', sessionID: 'ses_open' }, calls: [], alerts: [], confirms: [] };
+  const state = { stored, status: 'idle', route: { type: 'session', sessionID: 'ses_open' }, calls: [], alerts: [], confirms: [], toasts: [] };
   const write = (name, change) => async input => {
     assert.equal(input.sessionID, 'ses_open');
     state.calls.push(name);
@@ -36,8 +36,9 @@ function fixture({ metadata, consent = true, during = () => {}, prompt, ...extra
         stored.metadata = input.metadata;
       }),
     } },
-    data: { session: { get: id => id === stored.id ? stored : undefined, status: () => state.status } },
+    data: { session: { root: id => id, get: id => id === stored.id ? stored : undefined, status: () => state.status } },
     ui: {
+      toast: { show: value => state.toasts.push(value.message) },
       router: { current: () => state.route, navigate: () => assert.fail('the session stays open') },
       model: { current: () => {
         const { providerID, id, variant } = prompt ?? stored.model;
@@ -57,11 +58,19 @@ test('applying replaces the old choices, keeps foreign metadata and labels the s
   const state = fixture({ metadata: { other: 1, coordinatorProfile: 'old', aidrianEfforts: { a: 1 }, modelAlternatives: { b: 2 } } });
   await state.apply();
   assert.deepEqual(state.calls, ['agent', 'model', 'metadata']);
-  assert.deepEqual(state.stored.metadata, { other: 1, ...plan.metadata });
+  assert.deepEqual(state.stored.metadata, { other: 1, ...plan.metadata, coordinatorProfileApplied: true });
   assert.equal(state.stored.agent, coordinator);
   assert.deepEqual(state.stored.model, plan.model);
   assert.match(state.confirms[0].message, /Agent: build → aidrian-coordinator/u);
+  assert.match(state.confirms[0].message, /cost more[^]*sent to openai/u);
+  assert.deepEqual(state.toasts, ['Profile openai applied to this session']);
   assert.deepEqual(state.alerts, []);
+});
+
+test('the confirmation warns only about what changes', async () => {
+  const state = fixture({ agent: coordinator, model: plan.model });
+  await state.apply();
+  assert.doesNotMatch(state.confirms[0].message, /Agent:|cost more|sent to/u);
 });
 
 test('nothing is written without consent or once the session, its state or the assignments changed', async () => {
@@ -89,6 +98,7 @@ test('a failed write reports a partial application', async () => {
 test('an unsent prompt selection that would replace the profile is reported', async () => {
   const state = fixture({ prompt: { providerID: 'local', id: 'draft' } });
   await state.apply();
+  assert.deepEqual(state.toasts, []);
   assert.match(state.alerts[0].message, /Select aidrian-coordinator and openai\/gpt-6\.3-astra#low/u);
 });
 
@@ -124,6 +134,17 @@ test('the picker applies a profile to the open session and leaves the defaults a
   assert.equal(menus.at(-1).options[0].title, 'Apply to this session');
   assert.equal(state.stored.metadata.coordinatorProfile, 'openai');
   assert.deepEqual(saved, { projects: {}, cockpit: {}, personal: 'openai-low' });
+});
+
+test('native inheritance clears an applied profile and keeps the model without another assignment', async () => {
+  const model = { providerID: astra.providerID, id: astra.id, variant: 'high' };
+  const state = fixture({ agent: coordinator, model, metadata: { other: 1, ...plan.metadata, coordinatorProfileApplied: true } });
+  const { menus, run } = menu(state, { projects: {}, cockpit: {} }, ['profiles', 'inherit', 'session']);
+  await run();
+  assert.deepEqual(state.alerts, []);
+  assert.equal(menus[1].title, 'Model profiles · Default: Native inheritance · This session: openai');
+  assert.deepEqual(state.stored.metadata, { other: 1, aidrianModels: {} });
+  assert.deepEqual(state.stored.model, model);
 });
 
 test('saving a profile asks where to use it, and Not now only keeps it', async () => {

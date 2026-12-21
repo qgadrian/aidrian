@@ -140,8 +140,8 @@ To uninstall, remove only the added roles and orchestration option and restart.
 ### Named model profiles
 
 In **Aidrian: Settings → Model profiles**, preview assignments before using a profile
-in the open session, in one new session, or as the default for new orchestrator sessions
-in this project or everywhere. The terminal stores
+in the open session, in one new session, or as the project or personal
+default for new orchestrator sessions. The terminal stores
 these choices privately. Project selections take precedence across worktrees sharing
 an Aidrian project ID. Existing terminal agent exceptions remain directory-specific.
 Without a selection, native inheritance and existing project choices still apply.
@@ -151,10 +151,12 @@ A default takes effect through **Start orchestrator session**. Opening OpenCode 
 After a confirmation it switches that session to `aidrian-coordinator` and the profile's
 orchestrator model, and replaces the stored specialist choices. The session must be idle.
 Specialists already started keep their model; other sessions and both defaults stay unchanged.
-The new model's provider receives the conversation so far and starts without a prompt cache.
+A new model starts without a prompt cache, and a new provider receives the conversation so far.
 A model or agent picked in the prompt but not yet sent wins over the session's own, so aidrian
 compares the prompt's model afterwards and asks for a check when it differs. It cannot read the
-prompt's agent. Applying **Native inheritance** clears the profile and keeps the current model.
+prompt's agent. Applying **Native inheritance** clears the profile. The model stays unless a native,
+team, personal project or terminal assignment sets one, and the agent stays `aidrian-coordinator`.
+The picker's title shows the saved default and, separately, the open session's profile.
 
 Under **Actions**, choose **Manage profiles** to create a personal profile or duplicate a template.
 To try a change, choose **Duplicate openai**, name the copy, adjust the roles
@@ -226,6 +228,8 @@ Keep snapshots private. Message `id`, `type` and `model` suffice; omit content.
 but resets the parent and usage counters. An inherited profile does not count as a new run:
 profile outcomes exclude roots with a non-null `session.fork`. The handoff estimate also excludes
 the whole fork, including genuine post-fork usage, rather than counting copied replies again.
+Sessions with a profile applied after launch (`coordinatorProfileApplied`) are excluded too: their
+counters include usage from before the switch.
 
 Each named coordinator profile lists root outcome counts and individual runs with
 their direct children. `requested` is the root's current session selection or the

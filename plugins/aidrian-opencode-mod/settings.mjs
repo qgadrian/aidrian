@@ -5,6 +5,7 @@ import { sessionId } from '../aidrian/lib/hosts/opencode-dispatch.mjs';
 import { adaptiveEfforts, alternative, assignment, available, coordinator, eligibleModel, eligibleRoles, launchPlan, nativeName, profileRpc, profileVersion, reference } from '../aidrian/opencode/orchestration.mjs';
 import { selection, templates, lookup, withProfile } from './profiles.mjs';
 import { editProfiles, previewSelection } from './profile-editor.mjs';
+import { profileName } from './rows.mjs';
 import { applyToSession, openRoot, sameChoices } from './session-profile.mjs';
 import { isDeepStrictEqual } from 'node:util';
 
@@ -301,12 +302,13 @@ export function settings(context) {
     const identity = await localIdentity().catch(() => undefined);
     const selectedName = identity === undefined ? undefined : selection(state, identity);
     const label = selectedName === 'inherit' ? 'Native inheritance' : selectedName;
+    const session = openRoot(context, project);
     const name = await dialog.select({
-      title: `Model profiles · Active: ${label ?? 'unknown'}`,
+      title: `Model profiles · Default: ${label ?? 'unknown'}${session ? ` · This session: ${profileName(context.data.session, session) ?? 'none'}` : ''}`,
       options: [
         ...names.map(key => ({ category: 'Profiles', title: key === 'inherit' ? 'Native inheritance' : key, value: key })),
         { category: 'Actions', title: 'Manage profiles', value: 'manage' },
-        { category: 'Actions', title: 'Clear project selection', value: 'clear-project', footer: state.personal ?? 'inherit' },
+        { category: 'Actions', title: 'Clear project default', value: 'clear-project', footer: state.personal ?? 'inherit' },
         { category: 'Actions', title: 'Clear personal default', value: 'clear-personal' },
       ],
     });
@@ -322,6 +324,7 @@ export function settings(context) {
       async () => (await inspect(context)).models);
     if (saved) return use(saved, true);
   }
+  // Reads everything again: the preview may have stayed open while assignments changed.
   async function apply(name, id, checkProfile) {
     const { profile, models } = await inspect(context);
     const pins = JSON.stringify(state.projects[project] ?? {});
@@ -338,8 +341,8 @@ export function settings(context) {
     const choose = (title, ...last) => dialog.select({ title, options: [
       ...(session ? [option('Apply to this session', 'session')] : []),
       option('Start one session', 'once'),
-      option('Default for new orchestrator sessions in this project', 'project'),
-      option('Default for new orchestrator sessions everywhere', 'personal'),
+      option('Project default for new orchestrator sessions', 'project'),
+      option('Personal default for new orchestrator sessions', 'personal'),
       ...(name === 'inherit' ? [] : [option('Start one session with adaptive effort', 'adaptive')]),
       ...(name !== 'inherit' && profile.adaptiveModels ? [option('Choose model alternatives for one session', 'alternatives')] : []),
       ...last,

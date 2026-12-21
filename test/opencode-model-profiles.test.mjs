@@ -59,9 +59,9 @@ test('project can select inheritance and clear preferences offline', async t => 
   await menu.commands[0].run();
   assert.equal(state.personal, undefined);
   assert.deepEqual(titles.filter(title => title.startsWith('Model profiles')), [
-    'Model profiles · Active: openai',
-    'Model profiles · Active: Native inheritance',
-    'Model profiles · Active: openai',
+    'Model profiles · Default: openai',
+    'Model profiles · Default: Native inheritance',
+    'Model profiles · Default: openai',
   ]);
 });
 

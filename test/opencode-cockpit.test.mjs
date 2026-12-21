@@ -1,10 +1,10 @@
 import '../scripts/test-state.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { rows, snapshotLines } from '../plugins/aidrian-opencode-mod/rows.mjs';
+import { profileLabel, rows, snapshotLines } from '../plugins/aidrian-opencode-mod/rows.mjs';
 import { localTarget, readSnapshot } from '../plugins/aidrian-opencode-mod/snapshot.mjs';
 import { fileURLToPath } from 'node:url';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -44,7 +44,7 @@ test('partial data and stale counts remain visible independently of handoff', ()
     worktrees: { mergedNotCleaned: 0, stale: true }, decisions: { provisional: 0 },
   };
   assert.deepEqual(plain(rows(snapshot)), [
-    'Unavailable or partial: prs', 'Tickets: #12', 'Lessons 3 · P1 1 P2 2 P3 0', '🧹 Merged worktrees: 0 (stale)',
+    'Unavailable or partial: prs', 'Tickets: #12', '📥 Lessons 3 · P1 1 P2 2 P3 0', '🧹 Merged worktrees: 0 (stale)',
   ]);
 });
 
@@ -116,4 +116,29 @@ test('both views distinguish PR state from check results', () => {
       assert.ok(stale[1].every(part => part.tone === 'muted'));
     }
   }
+});
+
+test('the profile label reads what the root session launched with, from the root or a child', () => {
+  const all = {
+    ses_named: { metadata: { coordinatorProfile: 'claude' } }, ses_child: { parentID: 'ses_named' }, ses_native: {},
+  };
+  const sessions = { get: id => all[id], root: id => all[id]?.parentID ?? id };
+  assert.equal(profileLabel(sessions, 'ses_named'), 'profile claude');
+  assert.equal(profileLabel(sessions, 'ses_child'), 'profile claude');
+  assert.equal(profileLabel(sessions, 'ses_native'), undefined);
+  assert.equal(profileLabel(sessions, undefined), undefined);
+});
+
+// OpenCode hashes this whole graph twice at every terminal start. Load command-only modules with load.mjs instead.
+test('the cockpit start graph stays small', () => {
+  const seen = new Set();
+  const walk = url => {
+    if (seen.has(url.href)) return;
+    seen.add(url.href);
+    const source = readFileSync(url, 'utf8');
+    for (const [, path] of source.matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*)['"](\.[^'"]+)['"]/gu)) walk(new URL(path, url));
+  };
+  walk(new URL('../plugins/aidrian-opencode-mod/tui.tsx', import.meta.url));
+  assert.ok(seen.size > 10, 'the walk follows imports');
+  assert.ok(seen.size <= 25, `${seen.size} files:\n${[...seen].join('\n')}`);
 });

@@ -4,7 +4,7 @@ import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "so
 import { manualHandoff } from "./manual-handoff.mjs"
 import { handoffEstimate } from "./handoff-estimate.mjs"
 import { localTarget, readSnapshot } from "./snapshot.mjs"
-import { snapshotLines } from "./rows.mjs"
+import { profileLabel, snapshotLines } from "./rows.mjs"
 import { agentModel, contextUsage, meter, promptCache, tokenLabel } from "./meter.mjs"
 import { codexEnabled, countdown, sessionUsage, subscriptions, usageLabel, usageThresholds, windowLabel } from "./subscriptions.mjs"
 import { settings } from "./settings.mjs"
@@ -285,6 +285,17 @@ export default Plugin.define({
           </Show>
         </>
       ),
+    })
+    context.ui.slot({
+      after: "prompt.footer.status",
+      render: props => {
+        const label = createMemo(() => prefs().profile ? profileLabel(sessions, props.sessionID) : undefined)
+        return (
+          <Show when={props.mode === "normal" && props.showDetails && label()}>
+            <text fg={context.theme.text.muted} wrapMode="none" truncate flexShrink={1} minWidth={0}>{label()}</text>
+          </Show>
+        )
+      },
     })
     context.ui.slot({
       append: "session.panel",

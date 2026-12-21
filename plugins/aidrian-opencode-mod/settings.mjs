@@ -9,7 +9,7 @@ import { isDeepStrictEqual } from 'node:util';
 
 const sections = {
   prs: 'Pull requests', tickets: 'Tickets', agents: 'Running agents', lessons: 'Lessons',
-  worktrees: 'Worktrees', decisions: 'Decisions', audits: 'Audit findings', providers: 'Provider usage',
+  worktrees: 'Worktrees', decisions: 'Decisions', audits: 'Audit findings', providers: 'Provider usage', profile: 'Session model profile',
   family: 'Include child usage', showEmpty: 'Show unused pinned providers',
 };
 const fields = { seconds: 'Refresh seconds (10–3600)', maximum: 'Sidebar PRs (1–10)', ticketPrefixes: 'Ticket prefixes (ENG|OPS)' };

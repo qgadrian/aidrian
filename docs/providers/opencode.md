@@ -164,6 +164,14 @@ and review the assignments again before setting a default.
 Deleting a profile clears a matching personal default and switches matching project
 selections to native inheritance. Existing sessions keep their original assignments.
 
+With the cockpit loaded, the status row under the prompt shows `profile <name>` when the root
+session launched with a named profile, in that session and its children. The label names the
+profile chosen at launch, so it stays after a manual model switch or a later profile edit.
+OpenCode hides it with the other prompt details and in shell mode, so a missing label alone does
+not prove that a session has no profile. The saved default never sets it.
+Turn it off with **Session model profile** in **Aidrian: Settings → Cockpit**. OpenCode 2.6.6 has no
+plugin slot in the row that shows the agent and model.
+
 `openai` uses GPT-6.3 Astra, with low effort for coordination, exploration, testing
 and documentation, high for architecture and review, medium elsewhere. `openai-low`
 uses low effort throughout. `openai-deepseek` assigns implementation to DeepSeek
@@ -359,6 +367,8 @@ The [cockpit](../../plugins/aidrian-opencode-mod/) adds a section above the nati
 It reads the [session snapshot](../handoff.md#the-snapshot) from the root session and lists running
 child sessions in a separate section near the top, with a context gauge, model and effort variant
 when OpenCode reports them. The sidebar shows up to four running agents; the panel shows all of them.
+OpenCode hashes every file a local terminal plugin imports before it finishes loading, so the cockpit
+loads the handoff commands' modules on first use. Restart the terminal after editing those modules.
 It uses the latest assistant reply for model and variant, falling back to the child session's
 selection before the first reply. The sidebar needs no transcript or automatic handoff support.
 

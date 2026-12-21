@@ -168,11 +168,56 @@ test('synthetic reader corpus accepts directories and a local long path; rejects
     ...(size ? [{ type: 'body', length: size }] : []), { type: 'entryEnd' },
   ];
   const end = { type: 'end' };
-  exercise(() => {
-    const events = [...entry(512, 'package/d/', 'Directory', 0), ...entry(1024, 'package/d/a'),
-      ...entry(3072, `package/d/${'b'.repeat(120)}`), end];
+  const long = `package/d/${'b'.repeat(120)}`;
+  const paths = new Map([[`140 path=${long}\n`, long], ['21 path=package/../a\n', 'package/../a']]);
+  exercise(archive => {
+    const events = [];
+    let override;
+    unpack(archive, null, null, { entry: 0 }, (type, path, body, offset) => {
+      if (type === 120) {
+        override = paths.get(body.toString());
+        return;
+      }
+      const directory = type === 53 || path.endsWith('/');
+      events.push(...entry(offset, override ?? path, directory ? 'Directory' : 'File', directory ? 0 : body.length));
+      override = undefined;
+    });
+    events.push(end);
     return () => events.shift();
   });
+  // Replay complete matching sequences independently of the corpus double.
+  // A valid first file must stay buffered when a later member is refused.
+  function replay(blocks, sequence, expected) {
+    const archive = Buffer.concat([member(), ...blocks, Buffer.alloc(1024)]);
+    const events = [...entry(512, 'package/a'), ...sequence, end];
+    const frames = [];
+    const read = () => readFrames(archive, () => events.shift(), name => frames.push(name));
+    if (expected instanceof RegExp) {
+      assert.throws(read, expected);
+      assert.deepEqual(frames, []);
+      assert.deepEqual(events, [...sequence.slice(sequence.findLastIndex(event => event.type === 'entry') + 1), end]);
+    } else {
+      read();
+      assert.deepEqual(frames, ['node_modules/fixture/a', expected]);
+      assert.deepEqual(events, []);
+    }
+  }
+  function pax(record) {
+    return member('PaxHeader', 'x', block => {
+      block.write(Buffer.byteLength(record).toString(8).padStart(11, '0') + '\0', 124);
+      block.write(record, 512);
+    });
+  }
+  replay([pax('19 path=package/bb\n'), member('package/b')], entry(2560, 'package/bb'), 'node_modules/fixture/bb');
+  replay([pax('21 path=package/../a\n'), member('package/b')], entry(2560, 'package/../a'), /invalid dependency frame/);
+  replay([pax('9 size=1\n'), member('package/b')], entry(2560, 'package/b'), /reader check failed/);
+  const emptyDir = path => member(path, '5', block => block.write('00000000000\0', 124)).subarray(0, 512);
+  const dir = emptyDir('package/d/');
+  const directory = entry(1536, 'package/d/', 'Directory', 0);
+  replay([dir, member('package/d/b')], [...directory, ...entry(2048, 'package/d/b')], 'node_modules/fixture/d/b');
+  replay([dir, member('package/d')], [...directory, ...entry(2048, 'package/d')], /invalid dependency frame/);
+  replay([emptyDir('package/a/')], entry(1536, 'package/a/', 'Directory', 0), /invalid dependency frame/);
+  replay([dir, dir], [...directory, ...entry(2048, 'package/d/', 'Directory', 0)], /reader check failed/);
   const raw = Buffer.concat([member(), Buffer.alloc(1024)]);
   const valid = () => [...entry(512, 'package/a'), end];
   const corrupt = Buffer.from(raw);

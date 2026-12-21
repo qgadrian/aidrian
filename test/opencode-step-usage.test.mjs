@@ -1,7 +1,17 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { proofMode } from '../scripts/opencode-compaction-proof.mjs';
 import { projectStep, verifySteps } from '../scripts/opencode-step-usage.mjs';
+
+test('step usage cannot replace routed or automatic compaction checks', () => {
+  for (const flags of [['--steps', '--routed'], ['--routed', '--steps'], ['--steps', '--automatic']]) {
+    assert.throws(() => proofMode(flags), /--steps must run alone/);
+  }
+  assert.throws(() => proofMode(['--steps'], {}), /--steps must run alone/);
+  assert.deepEqual(proofMode(['--steps']), { stepsOnly: true, routed: false });
+  assert.deepEqual(proofMode(['--routed'], {}), { stepsOnly: false, routed: true });
+});
 
 const idle = ['assistant', 'compaction', 'assistant'].map((type, id) => ({ type, id: String(id), sessionID: 's' }));
 const steps = [0, 2].flatMap(i => {

@@ -193,7 +193,14 @@ export function model(requests, { cached = false, primaryTokens, failCompact, wi
   });
 }
 
+export function proofMode(flags, automatic) {
+  const stepsOnly = flags.includes('--steps');
+  if (stepsOnly && (automatic || flags.length !== 1)) throw new Error('--steps must run alone on the manual compaction proof');
+  return { stepsOnly, routed: flags.includes('--routed') };
+}
+
 export async function run(automatic) {
+  const { stepsOnly, routed } = proofMode(process.argv.slice(2), automatic);
   const base = realpathSync(tmpdir());
   checkParents(base);
   const requests = [];
@@ -202,8 +209,7 @@ export async function run(automatic) {
   try {
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
-    const routed = process.argv.includes('--routed');
-    const steps = !automatic && process.argv.includes('--steps') && path.join(dir, 'steps');
+    const steps = stepsOnly && path.join(dir, 'steps');
     if (steps) writeFileSync(steps, '');
     configure(dir, server.address().port, automatic, routed, steps);
     const compact = path.join(dir, 'compact');
@@ -239,7 +245,7 @@ export async function run(automatic) {
       if (steps) {
         const rows = readFileSync(steps, 'utf8').split('\n').filter(Boolean).map(JSON.parse);
         verifySteps(rows, readIdle());
-        console.log(`OpenCode ${readIdle()[0].version}: two primary step pairs, no summary pair.`, rows);
+        console.log(`OpenCode ${readIdle()[0].version}: two primary step pairs, no summary pair.`);
         return;
       }
       console.log('Idle primary IDs match history: 30 + 12 cached, then 11 + 6 cached. No sample at compaction.');

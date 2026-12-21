@@ -3,7 +3,15 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { unpack } from '../scripts/opencode-container-extract.mjs';
-import { paxDigest, readFrames, reviewed } from '../scripts/opencode-container-reader.mjs';
+import { checkReviewedCount, paxDigest, readFrames, reviewed } from '../scripts/opencode-container-reader.mjs';
+
+test('only the reviewed lock requires exactly 29,926 emitted files', () => {
+  const digest = 'd45f3c9d9142e371a93bebde5fea627a893428ba9a511e087284a575d22cd56c';
+  assert.throws(() => checkReviewedCount(digest, 29925));
+  checkReviewedCount(digest, 29926);
+  assert.throws(() => checkReviewedCount(digest, 29927));
+  checkReviewedCount('0'.repeat(64), 29925);
+});
 
 const agent = 'sha512-MnA+YT8fwfJPgBx3m60MNqakm30XOkyIoH1y6huTQvC0PwZG7ki8NacLBcrPbNoo8vEZy7Jpuk7+jMO+CUovTQ==';
 const drizzle = 'sha512-xf5TudQhFplMMzjwgmMY5f64Sqbv4iwXxdTHBHqvLMt+SHyY8rAYhzNLQchEkDxiqMclTS/txPEOg5pdQy0Tcw==';

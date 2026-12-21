@@ -318,14 +318,17 @@ test('synthetic reader corpus accepts directories and a local long path; rejects
       const directory = type === 53 || path.endsWith('/');
       events.push(...entry(offset, override ?? path, directory ? 'Directory' : 'File', directory ? 0 : body.length));
       override = undefined;
-    });
+    }, archive.toString('latin1', 257, 265) === 'ustar  \0');
     events.push(end);
     const names = events.filter(event => event.entry).map(event => event.entry.path);
-    consume(() => events.shift());
+    let index = 0;
+    consume(() => events[index++]);
     accepted.push(names);
   });
   assert.deepEqual(accepted, [['package/d/', 'package/d/a', long],
     ['package/d/dated', 'package/owner', 'package/./literal'], ['ws/package.json', 'ws/index.d.ts'],
+    ['package/package.json', 'package/./literal', 'package/literal'],
+    ['package/d/', 'package/package.json', ...Array.from({ length: 4713 }, (_, i) => `package/d/${i}`)],
     ['package/a', 'package/b']]);
   // Replay complete matching sequences independently of the corpus double.
   // A valid first file must stay buffered when a later member is refused.

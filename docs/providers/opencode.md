@@ -1775,19 +1775,22 @@ Only that container loads the core, in a context without module resolution, proc
 filesystem access or dynamic code generation. The container, not the JS context,
 provides isolation. Success returns only package identity and the two pinned digests.
 
-The standalone check passed on synthetic archives in Colima before the split-input,
-historical timestamp, binary owner, interior dot and alternate root fixtures were added.
-These fixtures check exact file names and bytes and still need a live run.
+The standalone check passed in Colima at `8638dd2c`, including split input,
+historical timestamps, binary owners, interior dots and an alternate root.
+The later synthetic GNU and alias fixtures still need a live run.
 Independent physical checks cover
 checksums, sizes, padding and two terminating zero blocks. Only one local PAX path
 record up to 4096 bytes may precede an entry. Valid empty directories emit no frame;
 regular files must have safe, nonconflicting effective paths.
 
-**Offline container staging.** A separate diagnostic matched all 330 manifests
-in the reviewed lock. It counted 29,930 regular entries, 155 directories and
-seven local PAX headers. Four identical file pairs leave **29,926** expected
-output files. The diagnostic did not transfer a staged bundle; a successful
-end-to-end staging run remains unverified.
+**Offline container staging.** At `8638dd2c`, `--stage-only` passed in Colima.
+Of 389 locked packages, 330 applied to Linux ARM64 glibc. All 330 manifests and
+the ARM64 Bun executable were verified. A separate diagnostic counted 29,930
+regular entries, 155 directories and seven local PAX headers. Collapsing four
+identical pairs yielded **29,926 files** and **413,179,647 framed bytes** with
+SHA-256 `24ce2002246d74921017c5ebb94aef20105a2445c545d1da512048d8558edeb5`.
+Both trials removed their exact container IDs. Neither ran the SDK.
+
 Resolution is a separate operation:
 `node scripts/opencode-container-stage.mjs --lock-only <new-path>` requests only a
 public npm lock for `@opencode/sdk@2.6.6` and `@oven/bun-linux-aarch64@1.4.4`.
@@ -1835,7 +1838,8 @@ plus a matching archive manifest before publication:
 - `buffer-equal-constant-time` 1.0.1 has seven local PAX bodies. Their lengths
   and raw bytes in physical order must match a single reviewed digest bound to
   archive integrity. The parser must agree on literal file names, offsets, types
-  and sizes. The staging code does not interpret vendor fields.
+  and sizes. The staging code does not interpret vendor fields. The real seven
+  bodies passed staging; synthetic replacements fail the production digest check.
 - `agent-base`, `http-proxy-agent`, `https-proxy-agent` and `socks-proxy-agent`
   each have exactly one identical pair of regular files differing by one `./`.
   Emit the canonical name once. No PAX, package `bin` declaration, executable

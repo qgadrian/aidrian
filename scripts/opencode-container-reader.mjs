@@ -14,8 +14,8 @@ function ok(value) {
 
 // The same table binds the approved lock before download and the verified
 // archive and its own manifest before publication.
-export function reviewed(prefix, integrity) {
-  for (const [name, version, kind, digest] of [
+function reviewedPackages() {
+  return [
     ['@types/node', '26.6.12', 'node', 'sha512-h66s0eBOU3ft10iH445vz5xkINr7pxStqYUwrKDsTPlSFX8cpr95NvPL7//EXRZSWHAS5lhQMp+sRWO5a3teXg=='],
     ['@types/ws', '8.18.2', 'ws', 'sha512-67MQl+fpWKVTT1NYdnmo3U4sc/xPo/zQBncVnI74qmQa0z/b+1g6iYqNmGCPbxO+zz2aklb08a0oHfegiVd0/w=='],
     ['drizzle-orm', '1.0.0-rc.5-169397b', 'gnu', 'sha512-xf5TudQhFplMMzjwgmMY5f64Sqbv4iwXxdTHBHqvLMt+SHyY8rAYhzNLQchEkDxiqMclTS/txPEOg5pdQy0Tcw=='],
@@ -24,7 +24,11 @@ export function reviewed(prefix, integrity) {
     ['http-proxy-agent', '7.0.2', 'alias', 'sha512-T1gkAiYYDWYx3V5Bmyu7HcfcvL7mUrTWiM6yOfa3PIphViJ/gFPbvidQ+veqSOHci/PxBcDabeUNCzpOODJZig=='],
     ['https-proxy-agent', '7.0.6', 'alias', 'sha512-vK9P5/iUfdl95AI+JVyUuIcVtd4ofvtrOr3HNtM2yxC9bnMbEdp3x01OhQNnjb8IJYi38VlTE3mBXwcfvywuSw=='],
     ['socks-proxy-agent', '8.0.5', 'alias', 'sha512-HehCEsotFqbPW9sJ8WVYB6UbmIMv7kUUORIF2Nncq4VQvBfNBLibW9YZR5dlYCSUhwcD628pRllm7n+E+YTzJw=='],
-  ]) {
+  ];
+}
+
+export function reviewed(prefix, integrity) {
+  for (const [name, version, kind, digest] of reviewedPackages()) {
     const destination = `node_modules/${name}`;
     if (prefix === destination || integrity === digest) {
       ok(prefix === destination && integrity === digest);
@@ -178,11 +182,22 @@ export function exercise(parse) {
   const dotted = member('package/./literal', '0', 'dot');
   const legacy = Buffer.concat([historical, owned, dotted, end]);
   accept(legacy, [['d/dated', 'time'], ['owner', 'binary'], ['literal', 'dot']]);
-  // Exercise the post-verification root policy only, not a substitute archive pin.
+  // Exercise post-verification policies with synthetic contents, never
+  // substituting a fixture digest for an archive pin.
+  const integrity = name => reviewedPackages().find(row => row[0] === name)[3];
   const manifest = JSON.stringify({ name: '@types/ws', version: '8.18.2' });
   const alternate = Buffer.concat([member('ws/package.json', '0', manifest), member('ws/index.d.ts', '0', 'types'), end]);
-  const ws = 'sha512-67MQl+fpWKVTT1NYdnmo3U4sc/xPo/zQBncVnI74qmQa0z/b+1g6iYqNmGCPbxO+zz2aklb08a0oHfegiVd0/w==';
-  accept(alternate, [['package.json', manifest], ['index.d.ts', 'types']], 'node_modules/@types/ws', ws);
+  accept(alternate, [['package.json', manifest], ['index.d.ts', 'types']], 'node_modules/@types/ws', integrity('@types/ws'));
+  const agent = JSON.stringify({ name: 'agent-base', version: '7.1.4' });
+  const aliases = Buffer.concat([member('package/package.json', '0', agent), dotted,
+    member('package/literal', '0', 'dot'), end]);
+  accept(aliases, [['package.json', agent], ['literal', 'dot']], 'node_modules/agent-base', integrity('agent-base'));
+  const gnu = h => h.write('ustar  \0', 257);
+  const items = [['package.json', JSON.stringify({ name: 'drizzle-orm', version: '1.0.0-rc.5-169397b' })]];
+  for (let i = 0; i < 4713; i++) items.push([`d/${i}`, `value-${i}`]);
+  const historicalGNU = Buffer.concat([member('package/d/', '5', '', gnu),
+    ...items.map(([name, data]) => member(`package/${name}`, '0', data, gnu)), end]);
+  accept(historicalGNU, items, 'node_modules/drizzle-orm', integrity('drizzle-orm'));
   // With 262143-byte chunks the first cut splits the second header, the
   // next splits its body. Check both names and every byte, in order.
   const first = Buffer.alloc(261120, 0x61);
@@ -348,7 +363,7 @@ async function readerBytes(fetchBytes) {
   return framed.subarray(framed.indexOf(10) + 1);
 }
 
-const source = ["const { createHash } = require('node:crypto');", ok, reviewed, paxDigest, aliasSafe,
+const source = ["const { createHash } = require('node:crypto');", ok, reviewedPackages, reviewed, paxDigest, aliasSafe,
   readFrames, exercise, channel, events, sandbox, bridge, bootstrap,
   `const pin = ${JSON.stringify(pin)};`].join('\n');
 export const stagingProgram = extractionProgram(source);
@@ -380,8 +395,12 @@ export async function stageVerifiedReader(reader, scan, path, digest, fetchBytes
   size.writeUInt32BE(reader.length);
   const bundle = await stage(archives => scan(Buffer.concat([size, reader, archives]), stagingProgram),
     path, digest, fetchBytes);
-  if (digest === 'd45f3c9d9142e371a93bebde5fea627a893428ba9a511e087284a575d22cd56c')
-    ok(bundle.record.files === 29926);
+  checkReviewedCount(digest, bundle.record.files);
   bundle.record.reader = { ...receipt };
   return bundle;
+}
+
+export function checkReviewedCount(digest, files) {
+  if (digest === 'd45f3c9d9142e371a93bebde5fea627a893428ba9a511e087284a575d22cd56c')
+    ok(files === 29926);
 }

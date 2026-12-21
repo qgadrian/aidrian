@@ -59,6 +59,25 @@ for (const first of ['amber', 'blue']) {
   });
 }
 
+test('early delivery cannot release amber before blue arrives', t => {
+  const gate = resumeGate();
+  t.after(gate.close);
+  const released = [];
+  gate.hold('amber', response(), () => released.push('amber'));
+  assert.throws(() => gate.delivered(), /blue not released/u);
+  assert.deepEqual(released, []);
+});
+
+test('a duplicate blue request cannot reopen the gate after blue was released', t => {
+  const gate = resumeGate();
+  t.after(gate.close);
+  const released = [];
+  for (const name of ['amber', 'blue']) gate.hold(name, response(), () => released.push(name));
+  assert.throws(() => gate.hold('blue', response(), () => released.push('duplicate')), /blue already released/u);
+  gate.delivered();
+  assert.deepEqual(released, ['blue', 'amber']);
+});
+
 test('a disconnected first request cannot count as overlap', t => {
   const gate = resumeGate();
   t.after(gate.close);

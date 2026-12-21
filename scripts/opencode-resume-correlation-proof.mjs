@@ -43,6 +43,7 @@ export function verifyCorrelation({ folder, root, ids, corrections, deliveries, 
 // Keep amber pending through blue's correction and delivery, not just its first response.
 export function resumeGate() {
   const held = new Map();
+  let blueReleased = false;
   let deadline, timer, failure;
   function fail() {
     failure ??= Error('Resume disconnected or exceeded 15 seconds');
@@ -63,6 +64,7 @@ export function resumeGate() {
   }
   return {
     hold(name, res, answer) {
+      assert.ok(!blueReleased, 'blue already released');
       assert.ok(names.includes(name) && !held.has(name));
       if (!deadline) {
         deadline = performance.now() + 15000;
@@ -74,8 +76,10 @@ export function resumeGate() {
       assert.notEqual(held.get('amber').res, held.get('blue').res);
       available('amber');
       release('blue');
+      blueReleased = true;
     },
     delivered() {
+      assert.ok(blueReleased, 'blue not released');
       assert.equal(held.size, 1);
       release('amber');
       clearTimeout(timer);

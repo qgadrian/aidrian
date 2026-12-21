@@ -1783,8 +1783,11 @@ checksums, sizes, padding and two terminating zero blocks. Only one local PAX pa
 record up to 4096 bytes may precede an entry. Valid empty directories emit no frame;
 regular files must have safe, nonconflicting effective paths.
 
-**Offline container staging.** The Colima trial stopped on invalid padding at
-archive 117, entry 1 (directory); successful staging remains unverified.
+**Offline container staging.** A separate diagnostic matched all 330 manifests
+in the reviewed lock. It counted 29,930 regular entries, 155 directories and
+seven local PAX headers. Four identical file pairs leave **29,926** expected
+output files. The diagnostic did not transfer a staged bundle; a successful
+end-to-end staging run remains unverified.
 Resolution is a separate operation:
 `node scripts/opencode-container-stage.mjs --lock-only <new-path>` requests only a
 public npm lock for `@opencode/sdk@2.6.6` and `@oven/bun-linux-aarch64@1.4.4`.
@@ -1822,9 +1825,23 @@ the respective `node/` and `ws/` roots. All others require `package/`.
 Only regular files may have one literal interior `.` component, as in `package/./a`.
 Both physical and parser paths must be safe and agree after removing that component,
 except for a verified local PAX path override. Collision and size checks use the
-resulting path, so `package/a` and `package/./a` cannot both appear.
-Links, special files, extensions other than the local path record
-above, path conflicts and malformed records fail the trial.
+resulting path. The bootstrap never uses the dependency exceptions below.
+
+Each exception requires the exact locked name, version, destination and SHA-512,
+plus a matching archive manifest before publication:
+
+- `drizzle-orm` uses 4,715 historical GNU headers. Only the exact magic, all
+  zeroes from byte 345 onward, regular files and empty directories are allowed.
+- `buffer-equal-constant-time` 1.0.1 has seven local PAX bodies. Their lengths
+  and raw bytes in physical order must match a single reviewed digest bound to
+  archive integrity. The parser must agree on literal file names, offsets, types
+  and sizes. The staging code does not interpret vendor fields.
+- `agent-base`, `http-proxy-agent`, `https-proxy-agent` and `socks-proxy-agent`
+  each have exactly one identical pair of regular files differing by one `./`.
+  Emit the canonical name once. No PAX, package `bin` declaration, executable
+  mode, shebang, ELF, `bin` path or manifest alias is allowed.
+
+Links, special files, other extensions, other conflicts and malformed records fail the trial.
 There is no fallback to system archive tools. The controller limits the extraction
 command to 90 seconds; PID 1 exits independently after 105 seconds. On rejection
 the reader drains the remaining bounded input before exiting. Only a fixed failure

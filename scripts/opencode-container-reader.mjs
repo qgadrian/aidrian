@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { acquire, approved, checkFrame, stage } from './opencode-container-stage.mjs';
 import { extractionProgram, unpack } from './opencode-container-extract.mjs';
 
@@ -11,24 +12,50 @@ function ok(value) {
   if (!value) throw Error('reader check failed');
 }
 
-// Match every event to an independently checked physical record. Only the
-// maintained parser interprets PAX; require its result to reproduce all bytes.
-export function readFrames(raw, next, emit, prefix = 'node_modules/fixture', progress = { entry: 0 }, state = {}, integrity) {
-  const { seen = new Set(), dirs = new Set(), explicit = new Set() } = state;
-  let root = 'package';
-  // Only @types/node 26.6.12 and @types/ws 8.18.2 use alternate roots.
-  for (const [folder, digest] of [
-    ['node', 'sha512-h66s0eBOU3ft10iH445vz5xkINr7pxStqYUwrKDsTPlSFX8cpr95NvPL7//EXRZSWHAS5lhQMp+sRWO5a3teXg=='],
-    ['ws', 'sha512-67MQl+fpWKVTT1NYdnmo3U4sc/xPo/zQBncVnI74qmQa0z/b+1g6iYqNmGCPbxO+zz2aklb08a0oHfegiVd0/w=='],
+// The same table binds the approved lock before download and the verified
+// archive and its own manifest before publication.
+export function reviewed(prefix, integrity) {
+  for (const [name, version, kind, digest] of [
+    ['@types/node', '26.6.12', 'node', 'sha512-h66s0eBOU3ft10iH445vz5xkINr7pxStqYUwrKDsTPlSFX8cpr95NvPL7//EXRZSWHAS5lhQMp+sRWO5a3teXg=='],
+    ['@types/ws', '8.18.2', 'ws', 'sha512-67MQl+fpWKVTT1NYdnmo3U4sc/xPo/zQBncVnI74qmQa0z/b+1g6iYqNmGCPbxO+zz2aklb08a0oHfegiVd0/w=='],
+    ['drizzle-orm', '1.0.0-rc.5-169397b', 'gnu', 'sha512-xf5TudQhFplMMzjwgmMY5f64Sqbv4iwXxdTHBHqvLMt+SHyY8rAYhzNLQchEkDxiqMclTS/txPEOg5pdQy0Tcw=='],
+    ['buffer-equal-constant-time', '1.0.1', 'pax', 'sha512-zRpUiDwd/xk6ADqPMATG8vc9VPrkck7T07OIx0gnjmJAnHnTVXNQG3vfvWNuiZIkwu9KrKdA1iJKfsfTVxE6NA=='],
+    ['agent-base', '7.1.4', 'alias', 'sha512-MnA+YT8fwfJPgBx3m60MNqakm30XOkyIoH1y6huTQvC0PwZG7ki8NacLBcrPbNoo8vEZy7Jpuk7+jMO+CUovTQ=='],
+    ['http-proxy-agent', '7.0.2', 'alias', 'sha512-T1gkAiYYDWYx3V5Bmyu7HcfcvL7mUrTWiM6yOfa3PIphViJ/gFPbvidQ+veqSOHci/PxBcDabeUNCzpOODJZig=='],
+    ['https-proxy-agent', '7.0.6', 'alias', 'sha512-vK9P5/iUfdl95AI+JVyUuIcVtd4ofvtrOr3HNtM2yxC9bnMbEdp3x01OhQNnjb8IJYi38VlTE3mBXwcfvywuSw=='],
+    ['socks-proxy-agent', '8.0.5', 'alias', 'sha512-HehCEsotFqbPW9sJ8WVYB6UbmIMv7kUUORIF2Nncq4VQvBfNBLibW9YZR5dlYCSUhwcD628pRllm7n+E+YTzJw=='],
   ]) {
-    const destination = `node_modules/@types/${folder}`;
+    const destination = `node_modules/${name}`;
     if (prefix === destination || integrity === digest) {
       ok(prefix === destination && integrity === digest);
-      root = folder;
+      return { name, version, kind };
     }
   }
-  let pax, count = 0;
-  const frames = [];
+}
+
+export function paxDigest(integrity, bodies) {
+  const hash = createHash('sha256').update('aidrian:pax:v1\0').update(integrity).update('\0');
+  for (const body of bodies) {
+    const size = Buffer.alloc(4);
+    size.writeUInt32BE(body.length);
+    hash.update(size).update(body);
+  }
+  return hash.digest('hex');
+}
+
+function aliasSafe(path, mode, body) {
+  return !(mode & 0o111) && !path.split('/').includes('bin') && !path.endsWith('/package.json') &&
+    body.toString('latin1', 0, 2) !== '#!' && body.toString('latin1', 0, 4) !== '\x7fELF';
+}
+
+// Match every event to an independently checked physical record.
+export function readFrames(raw, next, emit, prefix = 'node_modules/fixture', progress = { entry: 0 }, state = {}, integrity) {
+  const { seen = new Set(), dirs = new Set(), explicit = new Set() } = state;
+  const policy = reviewed(prefix, integrity);
+  const kind = policy?.kind;
+  const root = kind === 'node' || kind === 'ws' ? kind : 'package';
+  let pax, count = 0, pairs = 0, dots = 0;
+  const metadata = [], frames = new Map();
   function name(path, directory) {
     const parts = (directory ? path.replace(/\/$/, '') : path).split('/');
     ok(parts[0] === root && (directory || parts.length > 1));
@@ -43,10 +70,14 @@ export function readFrames(raw, next, emit, prefix = 'node_modules/fixture', pro
     return parts.join('/');
   }
   ok(raw.length <= 256 * 2 ** 20);
-  unpack(raw, null, null, progress, (type, path, body, offset) => {
+  unpack(raw, null, null, progress, (type, path, body, offset, mode) => {
     ok(++count <= 60000);
     if (type === 120) {
-      ok(!pax && body.length && body.length <= 4096);
+      ok(kind !== 'alias' && !pax && body.length && body.length <= 4096);
+      if (kind === 'pax') {
+        ok(metadata.length < 7);
+        metadata.push(body);
+      }
       pax = body;
       return;
     }
@@ -58,16 +89,26 @@ export function readFrames(raw, next, emit, prefix = 'node_modules/fixture', pro
     ok(directory ? entry.type === 'Directory' && !body.length : entry.type === 'File' && !path.endsWith('/'));
     const physical = name(path, directory);
     const target = name(entry.path, directory);
-    if (pax) {
+    if (pax && kind === 'pax') {
+      ok(!directory && path === entry.path);
+    } else if (pax) {
       ok(pax.equals(Buffer.from(`${pax.length} path=${entry.path}\n`)));
       checkFrame(physical, body.length, new Set(), raw.length, new Set(), directory);
-      pax = undefined;
     } else ok(target === physical);
-    checkFrame(target, body.length, seen, raw.length, dirs, directory);
-    if (directory) {
-      ok(!explicit.has(target) && explicit.size < 100000);
-      explicit.add(target);
-    } else frames.push([target, body]);
+    const prior = frames.get(target);
+    if (kind === 'alias' && path.includes('/./')) ok(++dots === 1);
+    if (kind === 'alias' && prior && !directory) {
+      ok(++pairs === 1 && prior.safe && !pax && aliasSafe(path, mode, body));
+      ok(prior.path !== path && prior.path.replace('/./', '/') === path.replace('/./', '/') &&
+        prior.body.equals(body));
+    } else {
+      checkFrame(target, body.length, seen, raw.length, dirs, directory);
+      if (directory) {
+        ok(!explicit.has(target) && explicit.size < 100000);
+        explicit.add(target);
+      } else frames.set(target, { body, path, safe: kind === 'alias' && !pax && aliasSafe(path, mode, body) });
+    }
+    pax = undefined;
     let remaining = body.length, chunks = 0;
     while (remaining) {
       const chunk = next();
@@ -76,9 +117,19 @@ export function readFrames(raw, next, emit, prefix = 'node_modules/fixture', pro
       remaining -= chunk.length;
     }
     ok(next().type === 'entryEnd');
-  });
+  }, kind === 'gnu');
   ok(!pax && next().type === 'end');
-  for (const [target, body] of frames) emit(target, body);
+  if (kind === 'gnu') ok(count === 4715);
+  if (kind === 'pax') ok(metadata.length === 7 &&
+    paxDigest(integrity, metadata) === 'dde21ac83a7606adec5d1bcea6be6e87854bf422ae23037aaa23b64a20f1fdac');
+  if (policy) {
+    const manifest = frames.get(`${prefix}/package.json`);
+    ok(manifest?.path === `${root}/package.json` && manifest.body.length <= 2 ** 20);
+    const pkg = JSON.parse(manifest.body);
+    ok(pkg.name === policy.name && pkg.version === policy.version);
+    if (kind === 'alias') ok(pairs === 1 && dots === 1 && !Object.hasOwn(pkg, 'bin'));
+  }
+  for (const [target, { body }] of frames) emit(target, body);
 }
 
 // Fixed synthetic corpus only. No input from a project or dependency lock.
@@ -128,9 +179,10 @@ export function exercise(parse) {
   const legacy = Buffer.concat([historical, owned, dotted, end]);
   accept(legacy, [['d/dated', 'time'], ['owner', 'binary'], ['literal', 'dot']]);
   // Exercise the post-verification root policy only, not a substitute archive pin.
-  const alternate = Buffer.concat([member('ws/index.d.ts', '0', 'types'), end]);
+  const manifest = JSON.stringify({ name: '@types/ws', version: '8.18.2' });
+  const alternate = Buffer.concat([member('ws/package.json', '0', manifest), member('ws/index.d.ts', '0', 'types'), end]);
   const ws = 'sha512-67MQl+fpWKVTT1NYdnmo3U4sc/xPo/zQBncVnI74qmQa0z/b+1g6iYqNmGCPbxO+zz2aklb08a0oHfegiVd0/w==';
-  accept(alternate, [['index.d.ts', 'types']], 'node_modules/@types/ws', ws);
+  accept(alternate, [['package.json', manifest], ['index.d.ts', 'types']], 'node_modules/@types/ws', ws);
   // With 262143-byte chunks the first cut splits the second header, the
   // next splits its body. Check both names and every byte, in order.
   const first = Buffer.alloc(261120, 0x61);
@@ -296,7 +348,8 @@ async function readerBytes(fetchBytes) {
   return framed.subarray(framed.indexOf(10) + 1);
 }
 
-const source = [ok, readFrames, exercise, channel, events, sandbox, bridge, bootstrap,
+const source = ["const { createHash } = require('node:crypto');", ok, reviewed, paxDigest, aliasSafe,
+  readFrames, exercise, channel, events, sandbox, bridge, bootstrap,
   `const pin = ${JSON.stringify(pin)};`].join('\n');
 export const stagingProgram = extractionProgram(source);
 const receipt = { reader: 'tar@8.1.12', integrity: pin.integrity, sha256: pin.sha256 };
@@ -312,7 +365,10 @@ export async function readerCheck(scan, fetchBytes) {
 }
 
 export async function stageWithReader(scan, path, digest, fetchBytes) {
-  approved(path, digest);
+  for (const entry of approved(path, digest)) {
+    const policy = reviewed(entry.path, entry.integrity);
+    if (policy) ok(entry.name === policy.name && entry.version === policy.version);
+  }
   const reader = await readerBytes(fetchBytes);
   return stageVerifiedReader(reader, scan, path, digest, fetchBytes);
 }
@@ -324,6 +380,8 @@ export async function stageVerifiedReader(reader, scan, path, digest, fetchBytes
   size.writeUInt32BE(reader.length);
   const bundle = await stage(archives => scan(Buffer.concat([size, reader, archives]), stagingProgram),
     path, digest, fetchBytes);
+  if (digest === 'd45f3c9d9142e371a93bebde5fea627a893428ba9a511e087284a575d22cd56c')
+    ok(bundle.record.files === 29926);
   bundle.record.reader = { ...receipt };
   return bundle;
 }

@@ -2,7 +2,7 @@ import { checkFrame } from './opencode-container-stage.mjs';
 
 // Only POSIX ustar regular files reach emit. The pinned reader can instead
 // inspect physical records, including directories and local extended headers.
-export function unpack(raw, prefix, emit, progress = { entry: 0 }, physical) {
+export function unpack(raw, prefix, emit, progress = { entry: 0 }, physical, gnu = false) {
   const zero = bytes => bytes.every(b => b === 0);
   const text = bytes => {
     const end = bytes.indexOf(0);
@@ -36,11 +36,13 @@ export function unpack(raw, prefix, emit, progress = { entry: 0 }, physical) {
     progress.entry++;
     progress.type = h[156];
     const sum = h.reduce((n, b, i) => n + (i >= 148 && i < 156 ? 32 : b), 0);
-    if (octal(h.subarray(148, 156), 'CHECKSUM') !== sum || h.toString('latin1', 257, 265) !== 'ustar\0' + '00' ||
-        (![0, 48].includes(h[156]) && !(physical && [53, 120].includes(h[156]))) ||
+    const magic = h.toString('latin1', 257, 265);
+    const format = gnu ? physical && magic === 'ustar  \0' && zero(h.subarray(345)) : magic === 'ustar\0' + '00';
+    if (octal(h.subarray(148, 156), 'CHECKSUM') !== sum || !format ||
+        (![0, 48].includes(h[156]) && !(physical && (h[156] === 53 || (!gnu && h[156] === 120)))) ||
         !zero(h.subarray(157, 257)) || !zero(h.subarray(500)))
       throw Error('unsupported ustar header');
-    octal(h.subarray(100, 108), 'MODE');
+    const mode = octal(h.subarray(100, 108), 'MODE');
     for (const [start, label] of [[108, 'UID'], [116, 'GID']]) {
       const owner = h.subarray(start, start + 8);
       // Only the maintained parser interprets binary owners. Admit the
@@ -68,7 +70,7 @@ export function unpack(raw, prefix, emit, progress = { entry: 0 }, physical) {
     offset = start + Math.ceil(size / 512) * 512;
     if (offset > raw.length || !zero(raw.subarray(start + size, offset))) throw Error('invalid member size');
     if (physical) {
-      physical(h[156], path, raw.subarray(start, start + size), start);
+      physical(h[156], path, raw.subarray(start, start + size), start, mode);
       continue;
     }
     const [root, ...parts] = path.split('/');
@@ -90,8 +92,6 @@ function extract(progress) {
   assert.equal(process.getuid(), 65534);
   assert.equal(process.arch, 'arm64');
   const hash = createHash('sha256');
-  const seen = new Set();
-  const dirs = new Set();
   let bytes = 0;
   function write(data) {
     progress.code = 'OUTPUT';
@@ -101,7 +101,7 @@ function extract(progress) {
     progress.code = 'FRAME';
     const header = Buffer.from(JSON.stringify([path, data.length]) + '\n');
     bytes += header.length + data.length;
-    checkFrame(path, data.length, seen, bytes, dirs);
+    assert.ok(bytes <= 512 * 2 ** 20);
     hash.update(header).update(data);
     write(header);
     write(data);

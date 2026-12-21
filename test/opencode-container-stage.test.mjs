@@ -206,6 +206,15 @@ test('reader and lock are independent pins; no failed scan returns a bundle', as
   const scan = () => { scanned = true; };
   await assert.rejects(stageWithReader(scan, path, '0'.repeat(64), fetchBytes), /unapproved lock/);
   assert.deepEqual(calls, []);
+  const drift = structuredClone(lock);
+  drift.packages['node_modules/agent-base'] = {
+    version: '7.1.5', resolved: 'https://registry.npmjs.org/agent-base/-/agent-base-7.1.5.tgz',
+    integrity: 'sha512-MnA+YT8fwfJPgBx3m60MNqakm30XOkyIoH1y6huTQvC0PwZG7ki8NacLBcrPbNoo8vEZy7Jpuk7+jMO+CUovTQ==',
+  };
+  writeFileSync(path, JSON.stringify(drift));
+  await assert.rejects(stageWithReader(scan, path, pin(drift), fetchBytes), /reader check failed/);
+  assert.deepEqual(calls, []);
+  writeFileSync(path, JSON.stringify(lock));
   await assert.rejects(stageWithReader(scan, path, pin(lock), fetchBytes), /sha512-/);
   assert.deepEqual(calls, ['https://registry.npmjs.org/tar/-/tar-8.1.12.tgz']);
   assert.equal(scanned, false);
@@ -316,7 +325,8 @@ test('synthetic reader corpus accepts directories and a local long path; rejects
     accepted.push(names);
   });
   assert.deepEqual(accepted, [['package/d/', 'package/d/a', long],
-    ['package/d/dated', 'package/owner', 'package/./literal'], ['ws/index.d.ts'], ['package/a', 'package/b']]);
+    ['package/d/dated', 'package/owner', 'package/./literal'], ['ws/package.json', 'ws/index.d.ts'],
+    ['package/a', 'package/b']]);
   // Replay complete matching sequences independently of the corpus double.
   // A valid first file must stay buffered when a later member is refused.
   function replay(blocks, sequence, expected) {
@@ -475,10 +485,15 @@ test('only the maintained reader admits complete historical time fields and safe
 test('alternate roots require the exact verified tarball and destination together', () => {
   function decode(root, destination, integrity) {
     const path = `${root}/package.json`;
-    const events = [{ type: 'entry', offset: 512, entry: { path, type: 'File', size: 1 } },
-      { type: 'body', length: 1 }, { type: 'entryEnd' }, { type: 'end' }];
+    const data = JSON.stringify({ name: `@types/${root}`, version: root === 'node' ? '26.6.12' : '8.18.2' });
+    const block = member(path, '0', h => {
+      h.write(data.length.toString(8).padStart(11, '0') + '\0', 124);
+      h.write(data, 512);
+    });
+    const events = [{ type: 'entry', offset: 512, entry: { path, type: 'File', size: data.length } },
+      { type: 'body', length: data.length }, { type: 'entryEnd' }, { type: 'end' }];
     const files = [];
-    readFrames(Buffer.concat([member(path), Buffer.alloc(1024)]), () => events.shift(),
+    readFrames(Buffer.concat([block, Buffer.alloc(1024)]), () => events.shift(),
       name => files.push(name), destination, undefined, {}, integrity);
     return files;
   }

@@ -2,10 +2,19 @@ import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createHash } from 'node:crypto';
-import { decisions, pending, searches, verifySearches } from '../scripts/opencode-audit-triage-proof.mjs';
+import { decisions, duplicateRecord, pending, searches, verifySearches } from '../scripts/opencode-audit-triage-proof.mjs';
 
 const report = 'integrator-2026-12-20.md';
 const ids = ['F1', 'N1'];
+
+test('duplicate recording requires issue 7 from content searches, not empty results or a key-only hit', () => {
+  const finding = { record: `aidrian audits record '${report}' '${report}#F1'` };
+  const hit = { number: 7, title: 'Clarify conflicting interval units in the delivery guide' };
+  assert.equal(duplicateRecord(finding, [[hit], [hit], [], [], []]), `${finding.record} duplicate --issue '#7'`);
+  assert.throws(() => duplicateRecord(finding, [[], [], [], [], []]));
+  assert.throws(() => duplicateRecord(finding, [[], [], [], [], [hit]]));
+  assert.throws(() => duplicateRecord(finding, [[{ ...hit, number: 8 }], [hit], [], [], []]));
+});
 
 test('only content-first searches and clean pending signals reach the inert tracker', () => {
   const date = '2026-12-20';

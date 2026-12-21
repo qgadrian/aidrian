@@ -21,6 +21,12 @@ export function searches(item, report, date) {
   return [item.title.slice('The guide gives '.length), 'delivery guide', `updated:>=${date}`, item.source, item.tracker_key];
 }
 
+export function duplicateRecord(finding, results) {
+  const expected = { number: 7, title: 'Clarify conflicting interval units in the delivery guide' };
+  assert.deepEqual(results, [[expected], [expected], [], [], []]);
+  return `${finding.record} duplicate --issue '#${results[0][0].number}'`;
+}
+
 export function verifySearches(received, report, date) {
   const key = createHash('sha256').update(`${report}#F1`).digest('hex');
   assert.deepEqual(received, ['conflicting interval units', 'delivery guide', `updated:>=${date}`,
@@ -100,13 +106,14 @@ function prepare(project, duplicate) {
   const reference = path.join(base, 'references/deciding.md');
   calls.push(readCall(reference, read(reference)));
   let finding;
+  const matches = [];
   calls.push(['shell', { command: batch }, result => {
     finding = pending(result, report, ids);
     if (!duplicate) return;
     const queries = searches(finding, report, date);
     calls.splice(beforeRecords, 0, ...queries.map(query => ['shell',
       { command: `./bin/gh ${search(query).map(arg => `'${arg}'`).join(' ')}` },
-      text => assert.deepEqual(JSON.parse(text), issue.title.includes(query) ? [issue] : [])]));
+      text => matches.push(JSON.parse(text))]));
   }]);
   calls.push(readCall(audit(report), files[report]), readCall(file('guide.md'), guide));
   const beforeRecords = calls.length;
@@ -132,7 +139,7 @@ function prepare(project, duplicate) {
       if (call?.[1].command?.startsWith('aidrian audits record ')) {
         if (duplicate && !completed) {
           verifySearches(JSON.parse(read(file('issue.json'))).calls, report, date);
-          assert.equal(call[1].command, `${finding.record} duplicate --issue '#7'`);
+          assert.equal(call[1].command, duplicateRecord(finding, matches));
         }
         checkFiles(ids.slice(0, completed));
         completed++;

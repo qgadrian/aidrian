@@ -2,7 +2,12 @@ import { createHash } from 'node:crypto';
 import { realpathSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { checkedSha, readContainedBrief, verifyKept } from './handoff-markers.mjs';
+import { shellQuoted } from './project-decision.mjs';
 import { stateHeld } from './session-folder.mjs';
+
+export function verifyCommand({ copy, sha }) {
+  return `aidrian handoff verify ${shellQuoted(copy)} ${sha}`;
+}
 
 export function requireTrustedFolder(path) {
   if (typeof path !== 'string' || !isAbsolute(path) || /[\p{C}\p{Zl}\p{Zp}]/u.test(path) ||

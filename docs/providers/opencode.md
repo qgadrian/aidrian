@@ -392,8 +392,9 @@ stamp, changed bytes or a newer unchecked brief stops preparation. Review the br
 run `aidrian handoff check` again if needed.
 
 The command saves an owner-only `continued-<sha256>.md` directly under the configured state
-folder and verifies it. It never replaces an existing copy. After interruption or a duplicate
-request, inspect the existing file before retrying. Remove an incomplete copy only after
+folder and verifies it. The cockpit shows the exact shell-quoted verification command.
+An existing copy stops preparation without replacement or resume instructions. Only an
+identical private copy gets the verification command. Remove an incomplete copy only after
 checking its path. These manual copies remain until removed; delete them after use.
 
 Before sharing the brief with a model, run

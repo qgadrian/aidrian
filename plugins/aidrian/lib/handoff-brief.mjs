@@ -35,7 +35,7 @@ import { parseArgs } from 'node:util';
 import { HANDOFF_OPTIONS } from './command-args.mjs';
 import { commandConfig } from './config.mjs';
 import { projectStore } from './handoff-continue.mjs';
-import { checkedCandidate, matchesCheckedCopy, saveCheckedCopy } from './handoff-prepare.mjs';
+import { checkedCandidate, matchesCheckedCopy, saveCheckedCopy, verifyCommand } from './handoff-prepare.mjs';
 import { shellQuoted } from './project-decision.mjs';
 import { readFrom, stampChecked, verifyKept } from './handoff-markers.mjs';
 import { resolvePrior, samePath, takeSnapshot, unreadable, writeSnapshot } from './handoff-prior.mjs';
@@ -55,10 +55,6 @@ export { findSupersededBrief, resolvePrior, snapshotPath, takeSnapshot } from '.
 const MIN_IDENTIFIER_LENGTH = 3;
 // A wrap is not an edit: whitespace runs, newlines included, compare as one space.
 const flat = (text) => text.replace(/\s+/g, ' ');
-
-function verifyCommand({ copy, sha }) {
-  return `aidrian handoff verify ${shellQuoted(copy)} ${sha}`;
-}
 
 export const commands = {
   handoff: {

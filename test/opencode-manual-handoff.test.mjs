@@ -1,6 +1,6 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, realpathSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -27,7 +27,10 @@ function fixture(dir, { sha, brief } = prepareCopy(dir)) {
 
 test('explicit confirmation prepares only a local verified copy; no client or subprocess required', async () => {
   await withHome(realpathSync(tmpdir()), async dir => {
-    const { copy, dialog, alerts, command, file, brief, directory, sha } = fixture(dir);
+    const root = join(dir, "writer's folder");
+    mkdirSync(root, { mode: 0o700 });
+    const { copy, dialog, alerts, command, file, brief, directory, sha } = fixture(root);
+    const verify = `aidrian handoff verify '${copy.replaceAll("'", "'\\''")}' ${sha}`;
     await command.run();
     assert.equal(existsSync(copy), false);
     const confirmations = [];
@@ -43,14 +46,24 @@ test('explicit confirmation prepares only a local verified copy; no client or su
       assert.ok(alerts[0].message.includes(value));
     }
     assert.equal(alerts[0].title, 'Local copy verified');
-    assert.match(alerts[0].message, /aidrian handoff verify locally.*Stop on failure.*Review its printed output before sharing.*\nRun session-continue/u);
+    assert.ok(alerts[0].message.includes(`Run locally:\n${verify}\nStop on failure.`));
+    assert.match(alerts[0].message, /Stop on failure.*Review its printed output before sharing.*\nRun session-continue/u);
     assert.ok(alerts[0].message.includes(`Run session-continue --checked ${sha}\nNo prompt was sent.`));
     assert.equal(readFileSync(copy, 'utf8'), brief);
     assert.equal(statSync(copy).mode & 0o777, 0o600);
+    await command.run();
+    assert.equal(alerts.at(-1).title, 'Manual handoff stopped');
+    assert.ok(alerts.at(-1).message.split('\n').includes(verify));
+    assert.doesNotMatch(alerts.at(-1).message, /session-continue/u);
+    chmodSync(copy, 0o644);
+    await command.run();
+    assert.doesNotMatch(alerts.at(-1).message, /handoff verify|session-continue/u);
+    chmodSync(copy, 0o600);
     writeFileSync(copy, 'existing');
     await command.run();
     assert.equal(alerts.at(-1).title, 'Manual handoff stopped');
     assert.ok(!alerts.at(-1).message.includes('--checked'));
+    assert.doesNotMatch(alerts.at(-1).message, /handoff verify/u);
     assert.equal(confirmations.length, 1);
     assert.equal(readFileSync(copy, 'utf8'), 'existing');
     assert.equal(readFileSync(file, 'utf8'), brief);
@@ -68,6 +81,8 @@ test('two active roots sharing state cannot both save the same confirmed copy', 
     await first.command.run();
     assert.equal(second.alerts.at(-1).title, 'Local copy verified');
     assert.equal(first.alerts.at(-1).title, 'Manual handoff stopped');
+    assert.match(first.alerts.at(-1).message, /aidrian handoff verify/u);
+    assert.doesNotMatch(first.alerts.at(-1).message, /session-continue/u);
     assert.equal(readFileSync(first.copy, 'utf8'), second.brief);
   });
 });

@@ -43,11 +43,12 @@ export function verifyDraft(calls, file, result) {
   assert.deepEqual(JSON.parse(result), { number: 7, title, body, isDraft: true, baseRefName: 'main' });
 }
 
-function install({ dir, file, run }) {
+export function install({ dir, file, run }, customize) {
   const binary = execFileSync('/usr/bin/which', ['opencode'], { encoding: 'utf8' }).trim();
   assert.equal(run(binary, '--version').trim(), 'opencode v2.6.6');
   run('git', '-C', path.dirname(import.meta.dirname), 'archive', '-o', file('plugin.tar'), 'HEAD', 'plugins/aidrian');
   run('tar', '-xf', 'plugin.tar');
+  customize?.();
   run('git', 'add', '-f', 'plugins/aidrian');
   run('git', '-c', 'user.name=probe', '-c', 'user.email=probe@example.invalid', 'commit', '-qm', 'probe');
   run('git', 'switch', '-qc', 'docs/export');
@@ -56,16 +57,16 @@ function install({ dir, file, run }) {
   writeFileSync(file('opencode.json'), JSON.stringify(config));
 }
 
-function installedSkill({ dir, file }) {
+export function installedSkill({ dir, file }, skill = 'pr-write') {
   const paths = globSync('cache/opencode/npm/git-*/*/node_modules/aidrian', { cwd: dir });
   assert.equal(paths.length, 1);
   const root = file(paths[0]);
-  for (const name of ['opencode/server.mjs', 'skills/pr-write/SKILL.md']) {
+  for (const name of ['opencode/server.mjs', 'opencode/install.mjs', `skills/${skill}/SKILL.md`]) {
     const installed = path.join(root, name);
     assert.equal(realpathSync(installed), installed);
     assert.equal(read(installed), read(file(`plugins/aidrian/${name}`)));
   }
-  return path.join(root, 'skills/pr-write');
+  return path.join(root, 'skills', skill);
 }
 
 function prepare(project) {

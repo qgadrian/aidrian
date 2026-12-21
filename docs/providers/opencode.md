@@ -1946,6 +1946,11 @@ one consistent host version throughout each run.
   For attended work, check the target repository and branch first. The real skill can publish a draft
   and start review. Required product feedback that cannot run leaves the draft open. OpenCode
   offers neither merge skill. The Human handles merging after review and checks pass.
+- On macOS, `node scripts/opencode-attachment-proof.mjs` registers `pr-screenshot` only in a disposable
+  Git snapshot for OpenCode 2.6.6. A local recorder checks that failed preflight and declined confirmation
+  stop before upload. Simulated approval sends one synthetic path to the pinned repository and retries
+  the `pr-write` body embed after a missed readback, without uploading again. This tests scripted tool
+  transport, not model judgment, real confirmation or GitHub uploads.
 - A scripted model loaded `skill-writer` and `knowledge` on OpenCode 2.6.4 in a trial. The plugin leaves
   `skill-writer` out of the installed catalog because its case runner uses Claude.
 - `test/opencode-bridge.test.mjs` checks that each shipped skill appears exactly once: offered,

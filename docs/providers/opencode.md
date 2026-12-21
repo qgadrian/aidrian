@@ -1974,16 +1974,26 @@ To keep both paths agent-only, including an attended `quorum plan <path>`,
 set `quorum.plan.b.provider` to `agent` in `.aidrian/config.json`. Check `aidrian quorum roles plan` and
 [export](#optional-agent-definitions) the named roles. With the other defaults, these are `aidrian-code-reviewer`,
 `aidrian-product-manager` and a separate `aidrian-architect`. Stop before dispatch if any is missing.
-Both adversaries use the agent runner, so the ledger records `same_model: true`. The judge rules on cited objections
-and checks accepted changes for proportionality. A ruling is not permission to edit the plan or commit.
+Both adversaries use the agent runner, so the ledger records `same_model: true` regardless of model identity.
+The judge rules on cited objections and checks accepted changes for proportionality.
+A ruling is not permission to edit the plan or commit.
 
-The live trial covers standalone agent-only quorum, not the embedded triggers.
+For [participation and validation](../project-folder.md#quorum-ledgers), match each launch's host-issued `sessionID`
+to its completed result. Ignore identities in answers. Wait for delivery before resuming that child;
+two launches need two returns, even if they finish in reverse order. A nested coordinator without dispatch
+or delivery returns the gap to the parent for root coordination, rather than waiting in a shell.
+
+The scripted transport trial covers standalone agent-only plan quorum, not the embedded triggers.
 On macOS with OpenCode 2.6.6, run `nice -n 19 node scripts/opencode-quorum-proof.mjs` from a committed checkout.
-The probe installs `HEAD` from a disposable local Git source and uses a loopback provider. On 2.6.6 it matched
-the exported roles against the installed catalog, stopped before dispatch without the architect, and in a separate
-run received both adversaries' results before the architect ruled. The architect accepted CSV quoting and flagged
-nothing on the proportionality pass. All three `aidrian quorum check` calls returned zero problems. The ledger name
-and hash matched `git hash-object`; the plan stayed unchanged. The project had no commits. The probe removes its state on exit.
+The probe installs `HEAD` from a disposable local Git source and uses a loopback provider. It compares
+the loaded quorum body with the installed skill, apart from frontmatter and host wrapping. After each check,
+the probe requires both the summary and a marker the shell prints only on exit 0 before continuing or reporting.
+
+On 2.6.6 the probe matched the exported roles against the installed catalog, stopped before dispatch without
+the architect, and in a separate run received both adversaries' results before the architect ruled.
+The architect accepted CSV quoting and flagged nothing on the proportionality pass. All three `aidrian quorum check`
+calls returned zero problems. The ledger name and hash matched `git hash-object`; the plan stayed unchanged.
+The project had no commits. The probe removes its state on exit.
 Routing, answers and the stop are scripted, not production guards or a test of model judgment. This does not verify
 external Codex, rebuttals, escalation, decide or product mode, automatic starts, or unattended decisions.
 

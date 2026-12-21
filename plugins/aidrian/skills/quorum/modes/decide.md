@@ -45,13 +45,13 @@ and `even` holds `B` and `D`. The values below are the defaults.
   (`1`, `3`, `5`, `7`, `9`, `b`, `d`, or `f`), the runners swap: `A` takes `even`'s provider, agent, and fallback, and
   `B` takes `odd`'s; by default, `A` runs on Codex, with `code-reviewer` as its fallback, and `B` runs as `code-reviewer`.
   Options never swap.
-  The swap keeps one model from always arguing `true`.
+  The swap varies which runner argues `true`.
 - **Runner**: `runner` is `codex` while every run of that position went to Codex, and `agent` once one did not.
 - `same_model` is `true` exactly when two positions share a runner, which three or four positions always do.
-  `same_model_reason` says which positions share one and why, such as the Codex status line of a fallback.
+  `same_model_reason` says which positions share one and why, such as a safe fallback diagnostic.
   `quorum check` exits 1 when `same_model` does not match the runners.
 - **Judge**: `architect`. It rules on the cases and cross points, and once more on the rebuttals.
-  It runs on the host's model, so it may share a model with an advocate: the report shows the runners beside it.
+  Keep the judge separate even when its model overlaps an advocate's.
 
 ## Rounds
 
@@ -61,7 +61,10 @@ That is N cases, N cross-examinations, one ruling, at most N - 1 rebuttals, one 
 and one fallback per Codex position. Every agent dispatch and Codex run counts, fallbacks included.
 This run's cap is the `caps` entry `roles` prints for its position count.
 
-1. **Cases.** Every advocate in parallel, with the Case brief. Codex runs `aidrian quorum codex --mode case`.
+Follow ledger.md § Participation throughout. Each printed line, Codex status line or agent failure below
+means only its safe diagnostic, including in retries and coordinator-written escalations.
+
+1. **Cases.** Every advocate independently in parallel, with the Case brief. Codex runs `aidrian quorum codex --mode case`.
 2. A position still without a case (after its fallback, on Codex) stops the run with `blocked` before round 3, naming the
    position and the Codex status line, or the agent's failure.
    Otherwise, write the ledger with every field `references/ledger.md` § Decide-mode fields lists: `mode: decide`,
@@ -128,9 +131,12 @@ run `quorum check`.
 
 ## Report
 
-After the core's Ledger item, which also names each position's runner, the judge (its agent, `architect` by
-default, on the host's model), any swap, the question-file path the coordinator wrote, each cross point dropped, and
-each advocate with no cross answer:
+In the core's Ledger item name each position's runner, the judge's agent, any swap, the question-file path,
+each cross point dropped and each advocate with no cross answer. Use a model description such as
+“the judge (its agent, `architect` by default, on the host's model)” only if runtime evidence confirms it.
+Trace a case through an opposing cross point or judge response to a concession, change or unresolved disagreement.
+Distinguish a reply with no points from no reply; neither proves agreement. Report explicit agreement as such.
+Use safe diagnostics for dropped or missing answers. Then:
 
 1. **Ruling**: with no escalation, the governing winner and the reason. When any ruling escalates, `escalated` with
    the Human's answer, or `deferred` with the recommended answer. Name a ruling the coordinator wrote, after two
@@ -180,7 +186,7 @@ As an agent, put it in the handoff's artifacts. Change no file.
 ## Architect: ruling
 
 The first ruling gets the cases and the backed cross points. The final ruling gets the first ruling and the
-rebuttals. A retry gets the ruling and the line `quorum check` printed.
+rebuttals. A retry gets the ruling and the safe diagnostic for the failed check.
 
 ```text
 Role: judge and moderator of a decide quorum. Rule which position the evidence supports. Never vote to agree, and

@@ -379,6 +379,8 @@ the work of a handoff chain now, from the id of any earlier one, and writes noth
 done, to end itself once its turn ends ([handoff.md](handoff.md#ending-the-last-hop)).
 `aidrian report` summarizes the [dispatch log](dispatch-log.md).
 
+### Quorum ledgers
+
 The `quorum` skill runs in one of three modes, and its ledger records which in `mode`.
 A plan-mode ledger, `quorum/<name>-<plan-hash>.json`, records the objections two adversaries raised against a plan,
 the architect's ruling on each, and the Human's answers. `<name>` is the plan's file name without `.md`,
@@ -387,6 +389,20 @@ Its schema, `LEDGER_SCHEMA`, and the schemas of Codex's answers, `OBJECTIONS_SCH
 are defined in `lib/quorum/*-schema.mjs` and exported by `lib/quorum.mjs`.
 Each objection, ruling, and rebuttal cites its evidence as `{kind, ref, quote}`.
 The `quorum` skill's `references/ledger.md` lists every field.
+
+The skill reports **participation** separately from **validation**. For fresh work, the Ledger item gives
+each round's role, runner and outcome, separating agent calls (fresh or resumed) from external calls. Only
+observed child identities count as distinct; missing observations are unknown. `same_model` means runner
+overlap, not model identity. The report traces one claim through a response and its effect, or says what
+was missing. A launch is not a reply. Silence does not establish agreement.
+
+The coordinator checks a complete record against the current input and checkout before reuse. Reuse starts
+no new debate; open or invalid records restart. Only a final `aidrian quorum check` exit 0 validates the
+record. That does not imply approval, a winner or even zero warnings. A terminal failure reports `blocked`
+with the stage, safe field or citation position and reason. Product runs that end before a ledger report
+the premise or remaining options instead. The coordinator summarizes diagnostics, including on retries and
+fallbacks, without private prompts, host IDs, secrets or transcripts. The CLI's own output and the local
+ledger can contain source material. Neither is a public report or a record of host dispatches.
 
 A ledger written by the plan mode of the `quorum` skill carries `mode: plan`, and with it the fields its briefs fill:
 

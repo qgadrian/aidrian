@@ -158,6 +158,18 @@ shell, since one that never ends, such as a dev server, never wakes it.
 Checked by reading the transcripts of four such subagents and Claude Code 2.1.328's launch code. Not verified: a
 session with the fork-subagent mode turned off.
 
+## Quorum participation
+
+The `quorum` skill uses ordinary subagents. Match each Agent receipt to its own completed return;
+`async_launched` alone is not an answer. Use host delivery rather than a shell wait. If a nested
+coordinator cannot dispatch or receive answers, return the missing capability to the parent for root
+coordination. Neither a role name nor `same_model` identifies a model. The [ledger report](../project-folder.md#quorum-ledgers)
+separates observed participation from the final check and names reuse without claiming fresh debate.
+
+`test/hosts.test.mjs` checks Claude Code plugin inventory when the CLI is available. The shared tests
+check coordinator instructions and scripted records against the CLI. Neither exercises an attended
+Claude Code debate, verifies what a model relayed or proves that a live report omitted private data.
+
 ## Long commands
 
 Claude Code moves a background subagent's foreground command to the background once it ran 180 seconds, whatever timeout

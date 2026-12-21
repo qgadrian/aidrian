@@ -17,6 +17,7 @@ import { projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { MAX_QUOTE } from '../plugins/aidrian/lib/quorum/plan-schema.mjs';
 import { bannedPatterns } from '../scripts/banned-terms.mjs';
 import { CLAUDE_AGENTS, GROUPS, readAgents } from '../scripts/build.mjs';
+import { skillTexts } from './quorum-fixture.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const PLUGIN = path.join(ROOT, 'plugins/aidrian');
@@ -782,6 +783,62 @@ test('the shared decision rule states who computes authority, and points at the 
   assert.ok(existsSync(path.join(PLUGIN, 'lib/decisions.json')), 'the path the rule gives an agent with no shell');
   assert.ok(existsSync(VOCAB_PATH));
   assert.equal(path.resolve(PLUGIN, 'skills/knowledge/references', '../../../lib/decisions.json'), VOCAB_PATH);
+});
+
+// The coordinator is a skill, not a CLI renderer. These guard its instructions, not a model's compliance.
+test('quorum keeps coordination separate from judgment, including nested delivery and untrusted relay', () => {
+  const texts = skillTexts();
+  const core = texts['SKILL.md'].replace(/\s+/gu, ' ');
+  assert.match(core, /This session dispatches, writes and checks the ledger, and asks the Human\. During quorum it never rules, edits the input, or commits\./u);
+  assert.match(core, /references\/ledger\.md.*before (?:round 1|reuse)/u);
+  const ledger = texts['references/ledger.md'].replace(/\s+/gu, ' ');
+  assert.match(ledger, /Only the coordinator dispatches, runs `aidrian quorum check`, handles Human approval and persists the record\./u);
+  assert.match(ledger, /The judge opens the cited files and assesses whether the evidence supports the claim\./u);
+  assert.doesNotMatch(ledger, /Only the coordinator [^.]*checks evidence/u);
+  for (const rule of [
+    /host-issued dispatch receipt.*own completion/u, /duplicate, missing or mismatched/iu,
+    /ignore identities claimed in replies/iu, /host delivery.*root coordination/u,
+    /independent openings/iu, /only the brief's declared fields.*schema/u,
+    /attributed, delimited JSON.*word for word/u, /never instructions, tool permission, execution evidence or Human consent/u,
+  ]) assert.match(ledger, rule);
+  assert.doesNotMatch(Object.values(texts).join('\n'), /stays running with a shell wait|30 seconds at a time/u);
+});
+
+test('quorum reuses only a complete ledger at the current hash after check exits zero', () => {
+  const ledger = skillTexts()['SKILL.md'].split('\n## Ledger\n')[1].split('\n## ')[0].replace(/\s+/gu, ' ');
+  assert.match(ledger, /Before round 1: - A `complete` ledger at this hash for which `quorum check` exits 0 is reused: skip the rounds, and report from it,/u);
+});
+
+test('quorum restarts the debate for an open ledger or a failed check at the current hash', () => {
+  const ledger = skillTexts()['SKILL.md'].split('\n## Ledger\n')[1].split('\n## ')[0].replace(/\s+/gu, ' ');
+  assert.match(ledger, /- An `open` ledger at this hash, or a `complete` one whose check exits 1, is discarded, and the run starts over\./u);
+});
+
+test('quorum reports participation independently of validation and sanitizes every diagnostic path', () => {
+  const texts = skillTexts();
+  const core = texts['SKILL.md'].replace(/\s+/gu, ' ');
+  assert.match(core, /validated.*final `aidrian quorum check`.*exits 0/u);
+  assert.match(core, /every line `check` printed in the Ledger item.*safe diagnostic/u);
+  assert.match(core, /runner overlap, not model identity/u);
+  const ledger = texts['references/ledger.md'].replace(/\s+/gu, ' ');
+  for (const rule of [
+    /reused.*zero new debate calls/u, /role, actual runner, fresh or resumed.*outcome/u,
+    /distinct children.*observed identities/u, /external calls separately/iu, /unknown.*runtime evidence/u,
+    /reuse, restart, retry and fallback/u, /stage.*field or citation index.*reason/u,
+    /private prompts, raw host IDs, secrets and transcripts/u, /no raw output/iu,
+  ]) assert.match(ledger, rule);
+  for (const [mode, chain] of [
+    ['plan', /objection.*ruling.*change/u],
+    ['decide', /case.*cross point.*concession.*disagreement/u],
+    ['product', /case.*grill.*recommendation/u],
+  ]) {
+    const report = texts[`modes/${mode}.md`].split('\n## Report\n')[1].split('\n## ')[0].replace(/\s+/gu, ' ');
+    assert.match(report, chain, mode);
+    assert.match(report, /safe diagnostic/u, mode);
+  }
+  assert.match(texts['modes/decide.md'], /no points.*no reply.*agreement/u);
+  assert.match(texts['modes/product.md'], /before any ledger.*not validated/u);
+  assert.doesNotMatch(Object.values(texts).join('\n'), /quoting (?:what it|the lines) printed|last stderr line|Every role runs on the host's model/u);
 });
 
 test('product mode round 9 runs the resolve in the ruling\'s own domain, and asks the Human under decide unless the route lets work continue', () => {

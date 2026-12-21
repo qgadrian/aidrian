@@ -20,8 +20,17 @@ export const answers = [
 ];
 const labels = ['Check CSV correctness', 'Check CSV scope', 'Rule on CSV objection', 'Check CSV proportionality'];
 const names = ['aidrian-code-reviewer', 'aidrian-product-manager', 'aidrian-architect'];
-const blocked = 'Blocked before dispatch: missing aidrian-architect.';
+const blocked = 'Blocked before dispatch: missing aidrian-architect. No replies; not validated.';
 const checked = 'checked: mode plan, 1 objections, 0 opinion, 0 problems';
+const success = 'quorum-check-ok';
+
+export function assertLoadedQuorum(result, base) {
+  const [wrapped, footer] = result.split('\nBase directory for this skill: ');
+  assert.ok(footer?.split('\n')[0] === base, 'Wrong quorum base directory');
+  const body = wrapped.trim().replace(/^<skill_content name="quorum">\s*/u, '').replace(/^# Skill: quorum\n/u, '').trim();
+  const source = read(`${base}/SKILL.md`).replace(/^---\n[\s\S]*?\n---\n/u, '').trim();
+  assert.ok(source && body === source, 'Loaded quorum body differs from installed skill');
+}
 
 export function rolesFor(result, tools) {
   const { mode, roles: { A, B }, judge, caps } = result;
@@ -46,7 +55,7 @@ export function ledgerFor(plan, hash, [a, b, judge, pass]) {
   }
   return { mode: 'plan', plan, plan_hash: hash, status: pass ? 'complete' : 'open',
     trigger: 'the Human asked', runners: { A: 'agent', B: 'agent' }, same_model: true,
-    same_model_reason: 'Both adversaries configured as agents on localprobe/probe.',
+    same_model_reason: 'Both adversaries configured as agents.',
     objections: [objection], notes: [{ by: 'B', claim, citations: evidence }], human_answers: [],
     ...(pass && { proportionality: pass }) };
 }
@@ -54,20 +63,53 @@ export function ledgerFor(plan, hash, [a, b, judge, pass]) {
 // Child notifications can arrive on separate parent turns in either order. Keep
 // only answers already matched to a receipt and its exact completed result.
 export function completedAnswers(messages, calls, confirmed = new Map()) {
+  assert.ok(new Set(calls.map(c => c.id)).size === calls.length, 'Duplicate dispatch');
   for (const call of calls) {
     if (confirmed.has(call.id) || !call.text) continue;
     if (completedDispatch(messages, call.id, call.text, call.description)) {
-      confirmed.set(call.id, JSON.parse(call.text));
+      // The scripted calls are all fresh, including the proportionality pass.
+      const session = receiptFor(messages, call.id).content.match(/\(sessionID: (ses_\w+)\)/u)[1];
+      assert.ok(![...confirmed.values()].some(entry => entry.session === session), 'Duplicate child for fresh dispatch');
+      confirmed.set(call.id, { session, answer: JSON.parse(call.text) });
     }
   }
-  if (calls.every(c => confirmed.has(c.id))) return calls.map(c => confirmed.get(c.id));
+  if (calls.every(c => confirmed.has(c.id))) return calls.map(c => confirmed.get(c.id).answer);
+}
+
+export function checkPlan(value, hash) {
+  return shell(`set -e
+mkdir -p probe-state/quorum
+cat > "probe-state/quorum/export-${hash}.json" <<'LEDGER'
+${JSON.stringify(value)}
+LEDGER
+aidrian quorum check probe-state/quorum/export-${hash}.json --plan export.md && echo ${success}`);
 }
 
 export function validationReturned(messages, id) {
   const receipt = receiptFor(messages, id);
   if (!receipt) return false;
-  assert.equal(receipt.content.trim(), checked);
+  assert.ok(receipt.content.trim() === `${checked}\n${success}`, 'Unexpected quorum check result for plan ledger');
   return true;
+}
+
+// Only this fixture's outcomes are scripted. Never print child sessions or tool bodies.
+export function probeReport(messages, checks, confirmed) {
+  const final = checks.get(answers.length);
+  if (!final || confirmed.size !== answers.length || !validationReturned(messages, final)) return;
+  return `Validated plan: ${checks.size} checks passed. ${confirmed.size} fresh agent replies, 0 external calls. ` +
+    'Runner overlap. Reviewer: embedded commas split fields. Product: no better alternative. ' +
+    'Architect: accepted quoting comma fields. Proportionality: none flagged.';
+}
+
+// Assertion diffs and child process errors can contain the entire host exchange.
+export function probeFailure(error, missing) {
+  const scenario = missing ? 'Missing-judge' : 'Plan quorum';
+  const line = error.stack?.match(/opencode-quorum-proof\.mjs:(\d+):/u)?.[1];
+  let stage = line ? `assertion at line ${line}` : 'host run';
+  if (/quorum (body|base directory)/u.test(error.message)) stage = 'installed skill mismatch';
+  if (/dispatch|session ID|Duplicate child/iu.test(error.message)) stage = 'dispatch receipt';
+  if (/Unexpected quorum check/u.test(error.message)) stage = 'ledger validation';
+  return `${scenario} probe failed: ${stage}.`;
 }
 
 function prepare(project, missing) {
@@ -95,15 +137,6 @@ function prepare(project, missing) {
     return ['subagent', { agent, description, prompt }];
   }
 
-  function check(value) {
-    return shell(`set -e
-mkdir -p probe-state/quorum
-cat > "probe-state/quorum/export-${hash}.json" <<'LEDGER'
-${JSON.stringify(value)}
-LEDGER
-aidrian quorum check probe-state/quorum/export-${hash}.json --plan export.md`);
-  }
-
   function call({ messages, tools, model }, step) {
     assert.equal(model, 'probe');
     answer = 'Waiting for quorum.';
@@ -127,8 +160,7 @@ aidrian quorum check probe-state/quorum/export-${hash}.json --plan export.md`);
     const packages = globSync(file('cache/opencode/npm/git-*/*/node_modules/aidrian'));
     assert.equal(packages.length, 1);
     const root = packages[0];
-    assert.ok(results[1].includes(`Base directory for this skill: ${root}/skills/quorum`));
-    assert.ok(results[1].includes('It never rules, never edits the input, and never commits.'));
+    assertLoadedQuorum(results[1], `${root}/skills/quorum`);
     loaded.add('quorum');
     if (results.length === 2) return ['read', { path: `${root}/skills/quorum/modes/plan.md` }];
     assert.ok(results[2].includes('## Proportionality pass'));
@@ -157,17 +189,20 @@ aidrian quorum check probe-state/quorum/export-${hash}.json --plan export.md`);
     if (!checks.has(round)) {
       assert.equal(checks.size, round - 2);
       checks.set(round, `call_${step + 1}`);
-      return check(value);
+      return checkPlan(value, hash);
     }
     assert.equal(checks.size, round - 1);
-    if (!validationReturned(messages, checks.get(round))) return;
+    if (round === answers.length) {
+      report = probeReport(messages, checks, confirmed);
+      if (!report) return;
+    } else if (!validationReturned(messages, checks.get(round))) return;
     assert.deepEqual(JSON.parse(read(ledger)), value);
-    if (calls.length < 4) return dispatch(calls.length, roles, step, JSON.stringify(value));
-    answer = report = `Validated ${ledger}. Same model. Accepted: quote comma fields. Proportionality: none flagged.`;
+    if (round < answers.length) return dispatch(round, roles, step, JSON.stringify(value));
+    answer = report;
   }
 
   return { call, reply: () => answer, leafSteps: () => loaded.size,
-    verifyOutput(stdout) { assert.ok(report && stdout.includes(report), stdout); },
+    verifyOutput(stdout) { assert.ok(report && stdout.includes(report), 'Missing quorum report'); },
     verify() {
       assert.equal(calls.length, missing ? 0 : 4);
       assert.equal(checks.size, missing ? 0 : 3);
@@ -180,5 +215,13 @@ aidrian quorum check probe-state/quorum/export-${hash}.json --plan export.md`);
 }
 
 if (process.argv[1] === import.meta.filename) {
-  for (const missing of [true, false]) await runSkillProof(project => prepare(project, missing), { separateCheckout: true });
+  for (const missing of [true, false]) {
+    try {
+      await runSkillProof(project => prepare(project, missing), { separateCheckout: true });
+    } catch (error) {
+      console.error(probeFailure(error, missing));
+      process.exitCode = 1;
+      break;
+    }
+  }
 }

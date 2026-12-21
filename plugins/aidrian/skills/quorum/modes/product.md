@@ -24,9 +24,11 @@ keeps it and the project's docs say so. Start this mode when the Human asks for 
 - **Grillers**: `ux-specialist` and, as the engineer, `architect`.
 
 The cap is 10 dispatches with no loop: the trace, the prepare, the interview, the shape, two grills, the draft, the
-walkthrough, the ruling, and one retry. Each of `maxLoops` loops, 2 by default, adds up to 6. `roles` prints both. Every role runs on the host's model, so `same_model` is `true`, and its reason says so. A resume of an agent counts as a dispatch.
+walkthrough, the ruling, and one retry. Each of `maxLoops` loops, 2 by default, adds up to 6. `roles` prints both.
+All positions use the agent runner, so `same_model` is `true`, and its reason says so. A resume of an agent counts as a dispatch.
 
-An agent's answer returns only to a parent still running. A coordinator that is itself a subagent, such as `orchestrator`, never ends its turn to wait: it stays running with a shell wait, such as 30 seconds at a time, until each answer arrives.
+Use ledger.md § Participation for host delivery, exact data relay and safe diagnostics throughout, including
+premise retries, restarts, escalation reasons and the question to the Human.
 
 A missing trace, prepare, shape, or draft stops the run with `blocked`. A missing interview or walkthrough answer leaves
 that field empty, and a missing grill raises no points; the report names each.
@@ -48,7 +50,7 @@ and `## Options`, with one `### A: <label>` per option, holding its description 
 
 When the core finds no reusable ledger for an input question file:
 
-- A complete ledger whose check exited 1: say the recommendation went stale, quoting the lines printed, and start at round 1
+- A complete ledger whose check exited 1: say the recommendation went stale with safe diagnostics, and start at round 1
   with only its `## Context` as the Human's text.
 - An open ledger: say the earlier run did not finish, and do the same.
 - No ledger at this hash: say the file has no run at its current content, read the whole file as the Human's text, and start at round 1.
@@ -102,7 +104,7 @@ The product owner has no shell: for the Evidence block's `route` and `search`, i
    Write `ruling`, with its `class`, `reversible`, `docs`, `domain`, `severity`, and `reverts_by`, and `outcome`, and run `quorum check`.
    One the check names invalid, or a missing one, goes back once, on the retry.
    Missing again, or with the retry spent, stop with `blocked`, unless a loop was spent: then write the escalate. Invalid again, or with the retry spent, write
-   `{decision: escalate, winner: null, change_or_reason: <the line it printed, then the last decision and winner>, citations: <the premise's citations, since an invalid ruling's may not pass>, tested: [], inferences: []}`
+   `{decision: escalate, winner: null, change_or_reason: <safe diagnostic, then the last decision and winner>, citations: <the premise's citations, since an invalid ruling's may not pass>, tested: [], inferences: []}`
    and `outcome: null`, and run `quorum check`.
    **Count.** Once it is valid, run one read-only dispatch, in all, that counts every `flips_if` fact whose `settles_from_data` is not `false`,
    by the same section, and write each `count`. On an escalation, it counts what would settle it, when real data could.
@@ -145,7 +147,10 @@ question, and nothing is decided.
 
 ## Report
 
-After the core's Ledger item, which also names each role's agent and the question file:
+On a premise or fewer-than-two-options exit before any ledger, report participation and `ledger not validated`
+beside the round's required answer, evidence or count. Otherwise in the core's Ledger item name each role's
+agent and the question file. Trace a case through a grill point or owner response to the recommendation,
+condition or open dispute. Mark simulated contributions and missing answers; use safe diagnostics. Then:
 
 1. **Premise**: what the trace found, and why the decision is open.
 2. **End user (simulated)**: the interview's main answers, the walkthrough, and what only a real user could confirm.

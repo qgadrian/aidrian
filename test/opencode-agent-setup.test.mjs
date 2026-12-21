@@ -51,7 +51,7 @@ test('review team rejects mixed selections and preserves disabled and edited rol
   assert.throws(() => setup(root, 'install', [...team, id], true), /Usage/u);
   assert.deepEqual(readdirSync(root), []);
   const disabled = 'aidrian-coordinator';
-  writeFileSync(join(root, 'opencode.json'), JSON.stringify({ agents: { [disabled]: { disable: true } } }));
+  writeFileSync(join(root, 'opencode.json'), JSON.stringify({ agents: { [disabled]: { disabled: true } } }));
   const plan = setup(root, 'install', team, true);
   assert.equal(plan.find(item => item.id === disabled).action, 'preserve');
   assert.equal(fs.existsSync(join(root, 'agents', `${disabled}.md`)), false);

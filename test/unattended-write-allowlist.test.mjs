@@ -114,9 +114,10 @@ const refusedOf = (fx) => [
 
 test('a session no Human attends may not write git config or hooks, the user\'s or system\'s git config, or a startup file, by the write tool or the shell', (t) => {
   const fx = fixture(t);
+  const ask = fx.steady();
   for (const [file, reason] of refusedOf(fx)) {
     for (const input of [write(file), bash(`echo x >> ${file}`), bash(`cp /dev/null ${file}`), bash(`printf x | tee ${file}`), write(file, { agent_id: 'a5f0c1' })]) {
-      const denial = fx.ask(input);
+      const denial = ask(input);
       assert.ok(denial, `${input.tool_name} ${input.tool_input.command ?? file}`);
       assert.match(denial.reason, reason, file);
     }
@@ -275,17 +276,18 @@ test('a persona audit\'s report, sidecar, and screenshots pass by hand, and its 
   const fx = fixture(t);
   const audits = path.join(fx.state, 'audits');
   mkdirSync(audits, { recursive: true });
+  const ask = fx.steady();
   // A persona may be named anything a file is, `triage.json` included: only the record, its lock, and its copies refuse.
   for (const name of ['host-2026-11-22.md', 'host-2026-11-22.json', 'host-2026-11-22/home.png', 'triage.json-2026-11-22.md', 'triage.json.md']) {
     const file = path.join(audits, name);
-    for (const input of [write(file), bash(`echo x > ${file}`)]) assert.equal(fx.ask(input), null, name);
+    for (const input of [write(file), bash(`echo x > ${file}`)]) assert.equal(ask(input), null, name);
   }
   for (const name of ['triage.json', 'triage.json.lock', 'triage.json.lock.3', 'triage.json.lock.3.released', 'triage.json.123.tmp', 'TRIAGE.JSON']) {
     const file = path.join(audits, name);
-    for (const input of [write(file), bash(`echo x > ${file}`), bash(`rm -f ${file}`)]) assert.match(fx.ask(input)?.reason ?? '', /triage record/u, name);
+    for (const input of [write(file), bash(`echo x > ${file}`), bash(`rm -f ${file}`)]) assert.match(ask(input)?.reason ?? '', /triage record/u, name);
   }
-  assert.match(fx.ask(bash(`rm -rf ${audits}`))?.reason ?? '', /triage record/u);
-  assert.ok(fx.ask(bash(`rm -rf ${fx.state}`)), 'the whole state folder');
+  assert.match(ask(bash(`rm -rf ${audits}`))?.reason ?? '', /triage record/u);
+  assert.ok(ask(bash(`rm -rf ${fx.state}`)), 'the whole state folder');
   // A hard link to the record, made before, is the record.
   writeFileSync(path.join(audits, 'triage.json'), '{}\n');
   mkdirSync(path.join(fx.state, 'tmp'), { recursive: true });

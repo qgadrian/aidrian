@@ -148,14 +148,15 @@ Without a selection, native inheritance and existing project choices still apply
 A default takes effect through **Start orchestrator session**. Opening OpenCode normally ignores it.
 
 **Apply to this session** appears when an open root session belongs to the terminal's project.
-After a confirmation it switches that session to `aidrian-coordinator` and the profile's
-orchestrator model, and replaces the stored specialist choices. The session must be idle.
+After a confirmation that lists the assignments, it switches that session to `aidrian-coordinator`
+and the profile's orchestrator model, and replaces the stored specialist choices. The session must be idle.
 Specialists already started keep their model; other sessions and both defaults stay unchanged.
 A new model starts without a prompt cache, and a new provider receives the conversation so far.
-A model or agent picked in the prompt but not yet sent wins over the session's own, so aidrian
-compares the prompt's model afterwards and asks for a check when it differs. It cannot read the
-prompt's agent. Applying **Native inheritance** clears the profile. The model stays unless a native,
-team, personal project or terminal assignment sets one, and the agent stays `aidrian-coordinator`.
+A model or agent picked in the prompt but not yet sent wins over the session's own. aidrian compares
+the prompt's model afterwards and warns when it differs. It cannot read the prompt's agent, so it
+asks the operator to check that each time. Applying **Native inheritance** clears the profile. The
+session's model stays unless a native, team, personal project or terminal assignment sets one, and
+the agent becomes or stays `aidrian-coordinator`.
 The picker's title shows the saved default and, separately, the open session's profile.
 
 Under **Actions**, choose **Manage profiles** to create a personal profile or duplicate a template.

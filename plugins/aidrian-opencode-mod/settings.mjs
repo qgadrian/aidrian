@@ -332,7 +332,9 @@ export function settings(context) {
       checkProfile();
       if (JSON.stringify(state.projects[project] ?? {}) !== pins) throw new Error('Assignments changed. Preview the profile again.');
     };
-    const plan = launchPlan(active(profile, state, name), JSON.parse(pins), models, currentModel(context));
+    // Inherit from the session itself: the prompt can hold a model picked but never sent.
+    const { model } = await context.client.session.get({ sessionID: id });
+    const plan = launchPlan(active(profile, state, name), JSON.parse(pins), models, model ?? currentModel(context));
     return applyToSession(context, plan, { id, directory: project, name, checkPins });
   }
   async function use(name, saved) {

@@ -62,8 +62,9 @@ test('applying replaces the old choices, keeps foreign metadata and labels the s
   assert.equal(state.stored.agent, coordinator);
   assert.deepEqual(state.stored.model, plan.model);
   assert.match(state.confirms[0].message, /Agent: build → aidrian-coordinator/u);
+  assert.match(state.confirms[0].message, /aidrian-harness-mechanic: openai\/gpt-6\.3-astra#medium/u);
   assert.match(state.confirms[0].message, /cost more[^]*sent to openai/u);
-  assert.deepEqual(state.toasts, ['Profile openai applied to this session']);
+  assert.deepEqual(state.toasts, ['Profile openai applied to this session. Check that the prompt shows aidrian-coordinator.']);
   assert.deepEqual(state.alerts, []);
 });
 
@@ -84,6 +85,18 @@ test('nothing is written without consent or once the session, its state or the a
     await assert.rejects(state.apply(() => { if (state.changed) throw new Error('changed'); }));
     assert.deepEqual(state.calls, []);
   }
+});
+
+test('metadata another plugin writes during the switch is kept', async () => {
+  const state = fixture({ metadata: { other: 1 } });
+  const { session } = state.context.client;
+  const { switchModel } = session;
+  session.switchModel = async input => {
+    await switchModel(input);
+    state.stored.metadata = { other: 2, late: true };
+  };
+  await state.apply();
+  assert.deepEqual(state.stored.metadata, { other: 2, late: true, ...plan.metadata, coordinatorProfileApplied: true });
 });
 
 test('a failed write reports a partial application', async () => {
@@ -145,6 +158,14 @@ test('native inheritance clears an applied profile and keeps the model without a
   assert.equal(menus[1].title, 'Model profiles · Default: Native inheritance · This session: openai');
   assert.deepEqual(state.stored.metadata, { other: 1, aidrianModels: {} });
   assert.deepEqual(state.stored.model, model);
+});
+
+test('native inheritance keeps the session model over an unsent prompt choice', async () => {
+  const model = { providerID: astra.providerID, id: astra.id, variant: 'high' };
+  const state = fixture({ agent: coordinator, model, prompt: { ...model, variant: 'low' } });
+  await menu(state, { projects: {}, cockpit: {} }, ['profiles', 'inherit', 'session']).run();
+  assert.deepEqual(state.stored.model, model);
+  assert.deepEqual(state.alerts.map(({ title }) => title), ['Check the prompt selection']);
 });
 
 test('saving a profile asks where to use it, and Not now only keeps it', async () => {

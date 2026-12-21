@@ -57,6 +57,7 @@ test('invalid roots decline before any request and changes during the read disca
 
 test('no usage, failed reads and a switch to another eligible root reveal no details', async () => {
   for (const options of [
+    { data: [reply(90000), { ...reply(42), finish: 'stop', tokens: undefined }] },
     { data: [] }, { data: [reply(0)] }, { during() { throw Error('private'); } },
     { during() { this.root.id = this.route.sessionID = 'ses_other'; } },
   ]) {

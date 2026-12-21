@@ -31,7 +31,9 @@ function append(lines, message) {
     if (!['running', 'failed', 'completed'].includes(message.status)) return false;
     if (message.status === 'completed') lines.push(JSON.stringify({ type: 'system', subtype: 'compact_boundary', boundary: message.id }));
   }
-  if (message.type !== 'assistant' || message.tokens === undefined) return true;
+  if (message.type !== 'assistant') return true;
+  // Only a pending reply can lack usage without making the previous context stale.
+  if (message.tokens === undefined) return message.finish == null;
   const { id, model, tokens } = message;
   if (!name(model?.providerID) || !name(model.id) || !tokens ||
       ![tokens.input, tokens.output, tokens.cache?.read, tokens.cache?.write].every(count)) return false;

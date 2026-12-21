@@ -2,7 +2,7 @@ import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
-import { globSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { globSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -10,6 +10,7 @@ import { install } from './opencode-proof-install.mjs';
 import { promisify } from 'node:util';
 import { reportHash } from '../plugins/aidrian/lib/dispatch-rows.mjs';
 import { verifyBridge } from './opencode-child-idle-proof.mjs';
+import { reply, verifyEvidence, writeTinyTest } from './opencode-child-evidence-proof.mjs';
 import { checkParents, stream } from './opencode-proof.mjs';
 
 const missing = 'docs/idle-proof-missing.md';
@@ -18,7 +19,7 @@ const childScript = 'hook-subagent-stop.mjs';
 const policy = '(version 1)(allow default)(deny network-outbound)(allow network-outbound (remote tcp "localhost:*") (remote unix-socket))';
 const sandbox = '/usr/bin/sandbox-exec';
 
-export function verifyPackageChild({ guarded, clean, events, requests, rows, trace }) {
+export function verifyPackageChild({ guarded, clean, events, requests, rows, trace, rerun, checks }) {
   const roots = events.filter(e => !e.parentID);
   assert.ok(roots.length > 0);
   const rootTrace = trace.filter(r => r.script === 'hook-stop.mjs');
@@ -27,6 +28,11 @@ export function verifyPackageChild({ guarded, clean, events, requests, rows, tra
   assert.deepEqual(rootTrace.filter(r => r.step !== 'skip').map(r => [r.step, r.status]), roots.map(() => ['run', 0]));
   const children = events.filter(e => e.parentID);
   const { parentID: root, sessionID: child } = children[0];
+  if (rerun !== undefined) {
+    assert.equal(guarded, true);
+    assert.ok(roots.every(e => e.sessionID === root));
+    return verifyEvidence(rerun, children, checks, rows, trace, requests);
+  }
   const primary = requests.filter(r => r.sessionID === root);
   assert.ok(primary.length > 0);
   assert.equal(requests[0].sessionID, root);
@@ -56,7 +62,8 @@ ${claim}
   assert.equal(requests.at(-1).sessionID, root);
 }
 
-async function run(guarded, clean) {
+async function run({ guarded, clean, rerun }) {
+  const evidence = rerun !== undefined;
   const base = realpathSync(tmpdir());
   checkParents(base);
   const home = mkdtempSync(path.join(base, 'package-child-'));
@@ -71,6 +78,7 @@ async function run(guarded, clean) {
       const { messages } = JSON.parse(text);
       const answer = content => stream(res, { role: 'assistant', content });
       if (req.headers['x-kind'] !== 'primary') return answer('DONE');
+      if (evidence) return reply(res, messages, rerun, requests, req.headers['x-session']);
       const users = messages.filter(m => m.role === 'user').map(m => m.content);
       const sessionID = req.headers['x-session'];
       requests.push({ sessionID, users });
@@ -94,6 +102,12 @@ async function run(guarded, clean) {
       AIDRIAN_NODE: process.execPath, AIDRIAN_OPENCODE_TRACE: file('trace'),
       XDG_STATE_HOME: file('state'), XDG_DATA_HOME: file('data'), XDG_CACHE_HOME: file('cache'), XDG_CONFIG_HOME: file('config'),
       OPENCODE_DISABLE_MODELS_FETCH: '1', OPENCODE_DISABLE_AUTOUPDATE: '1', OPENCODE_DISABLE_DEFAULT_PLUGINS: '1' };
+    if (evidence) {
+      mkdirSync(file('bin'));
+      symlinkSync(process.execPath, file('bin/node'));
+      env.PATH = `${file('bin')}:${env.PATH}`;
+      writeTinyTest(cwd);
+    }
     const binary = execFileSync('/usr/bin/which', ['opencode'], { encoding: 'utf8' }).trim();
     const exec = (...args) => promisify(execFile)(sandbox, ['-p', policy, binary, ...args], { cwd, env, timeout: 45000 });
     assert.equal((await exec('--version')).stdout.trim(), 'opencode v2.6.6');
@@ -111,7 +125,12 @@ async function run(guarded, clean) {
         });
         await ctx.session.hook('experimental.idle', async ({ sessionID }) => {
           const { parentID } = await ctx.session.get({ sessionID });
-          appendFileSync(${JSON.stringify(file('events'))}, JSON.stringify({ sessionID, parentID }) + '\\n');
+          let turn;
+          if (${evidence} && parentID) {
+            const messages = await ctx.session.context({ sessionID });
+            turn = messages.findLast(m => m.type === 'user').id;
+          }
+          appendFileSync(${JSON.stringify(file('events'))}, JSON.stringify({ sessionID, parentID, turn }) + '\\n');
         });
       } };`);
     write('opencode.json', { plugins: [cwd, guarded ? { package: spec, options: { sessionGuards: true } } : spec],
@@ -126,7 +145,14 @@ async function run(guarded, clean) {
       assert.ok(readFileSync(file(`${installed[0]}/${name}`)).equals(readFileSync(file(`source/plugins/aidrian/${name}`))));
     }
     const lines = name => readFileSync(file(name), 'utf8').trim().split('\n').map(JSON.parse);
-    verifyPackageChild({ guarded, clean, requests, events: lines('events'), rows: lines('records/dispatch-log.jsonl'), trace: lines('trace') });
+    const events = lines('events');
+    const checks = evidence ? lines(`records/sessions/${events.find(e => e.parentID).parentID}/checks.jsonl`) : undefined;
+    verifyPackageChild({ guarded, clean, rerun, checks, requests, events, rows: lines('records/dispatch-log.jsonl'), trace: lines('trace') });
+    if (evidence) {
+      const outcome = rerun ? 'resumed run accepted' : 'stale claim corrected once';
+      console.log(`OpenCode 2.6.6 Git package: ${outcome}; root Stop passed.`);
+      return;
+    }
     console.log(`OpenCode 2.6.6 Git package: ${guarded ? clean ? 'clean child accepted' : 'missing file corrected once' : 'default skipped child Stop'}; root Stop passed.`);
   } finally {
     server.close();
@@ -137,6 +163,7 @@ async function run(guarded, clean) {
 
 if (process.argv[1] === import.meta.filename) {
   for (const [guarded, clean] of [[false, false], [true, false], [true, true]]) {
-    await run(guarded, clean);
+    await run({ guarded, clean });
   }
+  for (const rerun of [false, true]) await run({ guarded: true, rerun });
 }

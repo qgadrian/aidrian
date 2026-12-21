@@ -329,7 +329,10 @@ ran the agent gate successfully. The default guard registry still admits only ro
 `node scripts/opencode-package-child-proof.mjs` installs the committed plugin from a local Git
 repository on macOS. On OpenCode 2.6.6 the default skipped child Stop. With session guards,
 a missing file claim triggered one child correction and a clean report passed immediately.
-The parent received the final result and root Stop passed in all three cases.
+The probe also checked turn IDs in two guarded resume cases. A resumed child that claimed
+its earlier test pass received one correction. A child that reran the same test passed
+without correction. These cases cover sequential turns without compaction.
+The parent received the final result and root Stop passed in all five cases.
 
 On 2.6.6 `node scripts/opencode-direct-proof.mjs --combined` and
 `node scripts/opencode-github-proof.mjs --combined` loaded the server entry with the option enabled.

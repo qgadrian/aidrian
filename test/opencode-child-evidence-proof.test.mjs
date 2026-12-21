@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { reportHash } from '../plugins/aidrian/lib/dispatch-rows.mjs';
 import { checkedPrompt, verifyEvidence } from '../scripts/opencode-child-evidence-proof.mjs';
+import { verifyPackageChild } from '../scripts/opencode-package-child-proof.mjs';
 
 test('only one correction in the final user message is accepted', () => {
   const correction = { role: 'user', content: 'Correct the report' };
@@ -43,7 +44,21 @@ ${text}
   rows.push(accepted(final));
   trace.push(run(0));
   requests.push(result(final));
-  return { checks, rows, requests, trace, verify: () => verifyEvidence(rerun, events, checks, rows, trace, requests) };
+  return { events, checks, rows, requests, trace, verify: () => verifyEvidence(rerun, events, checks, rows, trace, requests) };
+}
+
+for (const rerun of [false, true]) {
+  test(`Git package requires root Stop and resumed child evidence (rerun: ${rerun})`, () => {
+    const proof = { ...fixture(rerun), guarded: true, rerun };
+    proof.events.push({ sessionID: 'ses_root' });
+    const verify = () => verifyPackageChild(proof);
+    assert.throws(verify, assert.AssertionError);
+    proof.trace.push({ script: 'hook-stop.mjs', step: 'run', status: 0 });
+    verify();
+    if (rerun) proof.checks.pop();
+    else proof.requests.splice(-2, 1);
+    assert.throws(verify, assert.AssertionError);
+  });
 }
 
 test('a resumed pass needs a separate successful check owned by the resumed child turn', () => {

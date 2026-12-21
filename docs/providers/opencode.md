@@ -774,7 +774,9 @@ after that wake. Multiple concurrent shells, resumes and compaction remain outsi
 These controlled timings establish no natural delivery order. Waiting for delivery alone
 cannot establish turn continuity, and production delivery remains disabled.
 
-Explicit cancellation remains unverified. A shell still running at `execute.after` supplies no
+The embedded SDK trial verified explicit cancellation only with direct process spawn.
+Cancellation remains unverified with the persistent PTY daemon or the installed bridge.
+A shell still running at `execute.after` supplies no
 test record. Even a successful later notification cannot support a test claim in the shared hook.
 
 `node scripts/opencode-child-brief-proof.mjs` and its `--nested` mode verified original

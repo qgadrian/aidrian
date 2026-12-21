@@ -543,7 +543,7 @@ export function pendingGroups(entry, { labels = [] } = {}) {
 // each `{persona}` or `{severity}` label filled from the item, one label per persona. An item with no severity, such as
 // a Not reached line, skips the severity labels. Never inherit report personas: imports derive them from file names.
 export function issueLabels(templates, item) {
-  const values = { persona: item.personas ?? [], severity: item.severity ? [item.severity] : [] };
+  const values = { persona: nonEmptyStrings(item.personas) ? item.personas : [], severity: item.severity ? [item.severity] : [] };
   const labels = templates.flatMap((template) => {
     const fields = [...template.matchAll(/\{(\w+)\}/gu)].map(([, field]) => field);
     return fields.reduce((filled, field) => filled.flatMap((label) => values[field].map((value) => label.replaceAll(`{${field}}`, value))), [template]);

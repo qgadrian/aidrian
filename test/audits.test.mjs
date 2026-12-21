@@ -550,6 +550,17 @@ test('each issue gets the configured labels: plain ones as they are, one persona
   assert.deepEqual(searchLabels(labels), ['persona-audit']);
 });
 
+test('pending skips malformed optional personas without inheriting report labels', () => {
+  const labels = ['persona-audit', 'persona:{persona}'];
+  for (const kind of ['not_reached', 'doc_gap']) {
+    for (const [personas, expected] of [['', []], [{}, []], [['owner', null], []], [['owner', ''], []], [['owner'], ['persona:owner']]]) {
+      const items = [{ kind, id: kind === 'not_reached' ? 'N1' : 'D1', text: 'Tablet width', personas }];
+      const [group] = pendingGroups({ personas: ['private-report'], items }, { labels });
+      assert.deepEqual(group.items[0].labels, ['persona-audit', ...expected], `${kind}: ${JSON.stringify(personas)}`);
+    }
+  }
+});
+
 test('tracker citations fall back to a generic audit for missing or invalid dates', () => {
   assert.equal(trackerReportTitle('private.md'), 'persona audit');
   assert.equal(trackerReportTitle('private-2026-02-30.md'), 'persona audit');

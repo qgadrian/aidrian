@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, globSync, readFileSync, writeFileSync } from 'node:fs';
 import { checkExports, installWithAgents, missingRoles } from './opencode-design-import-proof.mjs';
 import { runSkillProof } from './opencode-health-proof.mjs';
-import { completedReview } from './opencode-plan-review-proof.mjs';
+import { completedDispatch, receiptFor } from './opencode-plan-review-proof.mjs';
 
 const read = file => readFileSync(file, 'utf8');
 const shell = command => ['shell', { command }];
@@ -51,19 +51,12 @@ export function ledgerFor(plan, hash, [a, b, judge, pass]) {
     ...(pass && { proportionality: pass }) };
 }
 
-function receiptFor(messages, id) {
-  const receipts = messages.filter(m => m.role === 'tool' && m.tool_call_id === id);
-  assert.ok(receipts.length <= 1, `Duplicate tool receipt for ${id}`);
-  return receipts[0];
-}
-
 // Child notifications can arrive on separate parent turns in either order. Keep
 // only answers already matched to a receipt and its exact completed result.
 export function completedAnswers(messages, calls, confirmed = new Map()) {
   for (const call of calls) {
     if (confirmed.has(call.id) || !call.text) continue;
-    if (!receiptFor(messages, call.id)) continue;
-    if (completedReview(messages, call.id, call.text, call.description)) {
+    if (completedDispatch(messages, call.id, call.text, call.description)) {
       confirmed.set(call.id, JSON.parse(call.text));
     }
   }

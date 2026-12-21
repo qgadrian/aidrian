@@ -1817,6 +1817,8 @@ one consistent host version throughout each run.
   On macOS, `node scripts/opencode-issue-draft-proof.mjs` uses committed HEAD, a disposable Git install and a scripted
   loopback provider. It checks the exported role against the install, skill and reference reads, tracked source inspection
   before sizing, and delivery of a GitHub draft to the parent without fixture changes or new commits.
+  The draft, knowledge proposal and quorum probes allow a delayed dispatch receipt within the existing
+  45-second CLI timeout. Only a matching child completion after a valid receipt counts.
   The provider supplies the draft. Model judgment, native creation and updates on either tracker are unverified.
 - `node scripts/opencode-planning-proof.mjs` verifies local plan and initiative blueprint creation,
   a status update through `aidrian plan`, and a scripted stop when a required architect is unavailable.

@@ -4,7 +4,7 @@ import { globSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { checkInstalledRole } from './opencode-design-import-proof.mjs';
 import { fixtureVerifier, installForReadOnlyProof } from './opencode-proof-checkout.mjs';
 import { runSkillProof } from './opencode-health-proof.mjs';
-import { completedReview } from './opencode-plan-review-proof.mjs';
+import { completedDispatch } from './opencode-plan-review-proof.mjs';
 
 const agent = 'aidrian-explorer';
 const label = 'Check retry defaults';
@@ -60,7 +60,7 @@ function prepare(project) {
         dispatch = `call_${step + 1}`;
         return ['subagent', { agent, description: label, prompt: 'Check notes.md against retry.js. Read only.' }];
       }
-      if (!completedReview(messages, dispatch, finding, label)) {
+      if (!completedDispatch(messages, dispatch, finding, label)) {
         answer = 'Waiting for evidence.';
         return;
       }

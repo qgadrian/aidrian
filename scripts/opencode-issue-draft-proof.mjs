@@ -4,7 +4,7 @@ import { globSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { checkInstalledRole } from './opencode-design-import-proof.mjs';
 import { fixtureVerifier, installForReadOnlyProof } from './opencode-proof-checkout.mjs';
 import { runSkillProof } from './opencode-health-proof.mjs';
-import { completedReview } from './opencode-plan-review-proof.mjs';
+import { completedDispatch } from './opencode-plan-review-proof.mjs';
 
 const agent = 'aidrian-agent-issue-writer';
 const skill = 'agent-issue-writer';
@@ -118,7 +118,7 @@ function prepare(project) {
         return;
       }
       answer = 'Waiting for draft.';
-      if (payload && completedReview(messages, dispatch, payload, label)) {
+      if (payload && completedDispatch(messages, dispatch, payload, label)) {
         checked.add('receipt');
         answer = payload;
       }

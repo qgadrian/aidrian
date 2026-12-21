@@ -1,5 +1,5 @@
 // Checks against the real Claude Code, Codex, and OpenCode command lines. No model runs and no login are needed.
-// Each test skips when its command is not on PATH (as in CI), or when AIDRIAN_SKIP_HOSTS=1; OpenCode's also skips below
+// Each test skips when its command is not on PATH, or when AIDRIAN_SKIP_HOSTS=1; OpenCode's also skips below
 // major version 2.
 
 import '../scripts/test-state.mjs';

@@ -137,6 +137,41 @@ test('the test shards are 1..N, and N is the total in the job name and in --test
   assert.match(runs[0].run, new RegExp(`^npm test -- --test-shard="\\$SHARD/${total}"$`, 'u'));
 });
 
+test('one shard verifies OpenCode before extraction and requires a real pass, not a skip', async (t) => {
+  const { jobs } = await ciWorkflow();
+  const { steps, strategy: { matrix } } = jobs.test;
+  const [step] = steps.filter((each) => each.run?.includes('opencode-linux'));
+  assert.equal(step.shell, 'bash');
+  assert.deepEqual(step.env, { NODE: '${{ matrix.node }}', SHARD: '${{ matrix.shard }}' });
+  assert.match(step.run, /https:\/\/github\.com\/anomalyco\/opencode\/releases\/download\/v2\.6\.6\/opencode-linux-x64-baseline\.tar\.gz/u);
+  assert.match(step.run, /66c939505a2f03124afbe472501be419ab12c41458563ae09932c8bc6aa5072e/u);
+  const dir = mkdtempSync(path.join(tmpdir(), 'host-step-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const stubs = `
+    curl() { echo download; }
+    sha256sum() { cat >/dev/null; echo verify; return "$INVALID"; }
+    tar() { echo extract; ln -s /bin/sh "$bin/opencode"; }
+    node() { echo "$*"; echo "# pass $PASSES"; return "$FAIL"; }
+  `;
+  const run = (NODE, SHARD, overrides = {}) => spawnSync('bash', ['-eo', 'pipefail', '-c', stubs + step.run], {
+    encoding: 'utf8', env: { PATH: process.env.PATH, TMPDIR: dir, NODE, SHARD, INVALID: 0, PASSES: 1, FAIL: 0, ...overrides },
+  });
+  const selected = [];
+  for (const node of matrix.node) for (const shard of matrix.shard) {
+    const result = run(node, shard);
+    assert.equal(result.status, 0, result.stderr);
+    if (!result.stdout) continue;
+    selected.push([node, shard]);
+    assert.ok(result.stdout.startsWith('download\nverify\nextract\n--test --test-reporter=tap --test-name-pattern=^OpenCode loads the plugin folder test/hosts.test.mjs\n'));
+  }
+  assert.deepEqual(selected, [[24, 1]]);
+  const invalid = run(24, 1, { INVALID: 1 });
+  assert.notEqual(invalid.status, 0);
+  assert.equal(invalid.stdout, 'download\nverify\n');
+  assert.notEqual(run(24, 1, { PASSES: 0 }).status, 0, 'skip or no match');
+  assert.notEqual(run(24, 1, { FAIL: 1 }).status, 0, 'tee cannot hide a test failure');
+});
+
 test('ci.yml pins every action by its commit, keeps no credentials, and puts no expression in a run: body', async () => {
   const { jobs } = await ciWorkflow();
   for (const [id, job] of Object.entries(jobs)) {

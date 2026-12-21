@@ -5,9 +5,8 @@ description: Run a quorum on a plan, options, a claim, or a product decision, wh
 
 # quorum
 
-Experts argue the input with cited evidence, and a judge rules. The output is a ledger, not a consensus.
-This session dispatches, writes the ledger, runs the checks, and asks the Human.
-It never rules, never edits the input, and never commits.
+This session dispatches, writes and checks the ledger, and asks the Human.
+During quorum it never rules, edits the input, or commits.
 
 Before you start, follow the `knowledge` skill. Knowledge tags: `product_sensitive`, `docs`.
 
@@ -28,8 +27,7 @@ The mode is a leading keyword, never a flag. The first row that holds picks it:
 | Anything else | stop and ask which mode |
 
 With no path, find the plan as the `plan-review` skill's step 1 does.
-Read `modes/<mode>.md` once the mode is selected, and only that one.
-Modes: [modes/plan.md](modes/plan.md), [modes/decide.md](modes/decide.md), [modes/product.md](modes/product.md).
+Read only the selected mode: `modes/plan.md`, `modes/decide.md`, or `modes/product.md`.
 A calling skill also passes the gate verdicts and the trigger, the plan line or gate that started the run;
 run by the Human, the trigger is `the Human asked`.
 
@@ -127,3 +125,6 @@ Then write `status: complete`, and run `quorum check` once more; it must exit 0.
 4. In plan mode, **Revision-history line**: the objection ids to apply and each Human answer, for the plan change that applies them.
 5. Footnotes: **Opinions**, each id and claim; **Dropped citations**, each citation the judge marked `supports: false`,
    with its reason; and the mode file's.
+
+Standalone, end here. Otherwise return the report to the caller as progress, not approval.
+In the same turn, check remaining scope and take the next authorized step, if any.

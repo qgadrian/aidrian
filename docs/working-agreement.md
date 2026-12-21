@@ -15,9 +15,10 @@ How to build, check, and release a change is in [contributing.md](contributing.m
 
 ## Rules for every change
 
-- A merge confirmation settles that pull request. When an assignment spans several changes, check the remaining
-  scope and continue authorized work in the same turn. Report progress without ending the turn. Stop when the
-  assignment is complete, paused, cancelled, or blocked. A merge grants no new permission.
+- A standalone report ends the task. A nested ruling, background completion or merge confirmation settles only
+  that question, job or pull request. Report progress, check remaining scope and continue independent authorized
+  work in the same turn. None grants new permission. Stop when the assignment is complete, paused, cancelled
+  or blocked, including when all remaining work needs approval.
 - Edit agents in `agents-src/`, `providers/`, or `agent-addons/`, then `npm run build`.
   Never edit `plugins/aidrian/agents/` or `plugins/aidrian/codex/agents/` by hand.
 - `plugins/aidrian/lib/` and its scripts use Node 22 built-ins only: they run from the installed plugin, with no `npm ci`.

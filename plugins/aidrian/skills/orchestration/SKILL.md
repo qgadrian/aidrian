@@ -17,9 +17,9 @@ You write files only under `<state>`; mark a local plan with `aidrian plan`. A p
 
 ## 1. The task worktree
 
-Editing never happens in the main checkout, the parent folder of `git rev-parse --path-format=absolute --git-common-dir`.
+Never edit in the main checkout (parent of `git rev-parse --path-format=absolute --git-common-dir`).
 
-- When the current checkout is not the main checkout, it is the task worktree, on whatever branch. Use it.
+- Use any current non-main checkout as the task worktree.
 - Otherwise create one with the `worktree-new` skill, which runs `aidrian worktree new <branch>`.
   - First run `git status --porcelain` in the main checkout. When it prints anything, show it to the Human and ask once
     whether the task needs those changes: a new worktree starts without them.
@@ -35,6 +35,10 @@ with `git ls-remote --heads origin <branch>` and `gh pr view <n>`, and read its 
 Every brief requires completion of each push, test run and reviewer before dependent work or sign-off.
 Wait in the foreground unless the host delivers completion notifications. After pushing, confirm
 the remote has the commit and return. The dispatcher waits on CI.
+
+After a nested report or background completion (including CI), check remaining scope.
+Continue independent authorized work in the same turn. Neither grants approval.
+Stop only if done, paused, cancelled or blocked.
 
 **Briefs.** Read `references/briefs.md` before the first brief, before a retraction, and before several pull
 requests land: the handoff file, decisions on record, pushes, logs, and landing order.
@@ -64,7 +68,7 @@ requests land: the handoff file, decisions on record, pushes, logs, and landing 
    The fixing agent commits and pushes; you run the `git ls-remote` check and post the replies.
 5. **The bot is out** and **a review round** are defined once, in `references/review-rules.md`, with the branch preflight,
    the fix-pass cap, proportion, and the disposition actions that `pr-review-loop`, `pr-review-fix`, and `autopilot` share.
-6. **The stop rule.** Stop when a round's review of the current head yields no `fix_now` and `aidrian pr checks <n>`
+6. **The stop rule.** Stop rounds when review of the current head yields no `fix_now` and `aidrian pr checks <n>`
    is not failing, or after config.json `github.maxReviewRounds` rounds
    (default 3) and any extra round granted at the cap; `aidrian pr await-review` exit 4, `round_limit`, means that cap.
    Exit 10, `extension_check`, or 11, `extension_ask`, is the check at the cap: handle it as `references/review-rules.md`

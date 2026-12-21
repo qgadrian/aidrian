@@ -298,12 +298,12 @@ creates issues without asking, for unsupervised runs: it files what it would rec
 defers everything else, including a finding `product-manager` does not settle, records every decision, and ends with
 the issues it created. By default `audits.triage.labels` gives every issue the `persona-audit` label and adds labels
 for the item's severity and each persona it explicitly names. Items without personas no longer inherit the report's
-personas: imports can take those from a private file name. The duplicate search uses the plain label and content. Each issue
+personas: imports can take those from a private file name. Each issue
 body cites the audit date and original sidecar section position, such as `Source: persona audit on 2026-05-02,
 finding 1`, never the report name, title or free text. Without a recognized date suffix the citation says `persona audit`.
 Use only `tracker_key` (SHA-256 of the UTF-8 `audit_key`, in hex) for the footer and exact duplicate search.
 Never send the local key or file names, even in searches. Older issues are not rewritten and cannot match the new
-key by their old footer. Search by content first; the label and key are additional signals.
+key by their old footer. Search by content first; the key and any available plain labels are additional signals.
 Use `report` and screenshot paths under `<state>/audits/` for private lookup. Drafts, issues and duplicate
 comments omit local paths and screenshot file names, including in evidence. A duplicate comment grants no upload
 permission. For authorized issue uploads, use a neutral upload name, caption and alt text and only a safe remote

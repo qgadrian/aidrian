@@ -247,7 +247,7 @@ function pending({ values, rest: [name], dir, triage }) {
   }
   const labelled = searchLabels(triage.labels).join(' or ');
   console.log(triage.issueCreation === 'auto' ? 'Issues: created without asking, and listed at the end.' : 'Issues: each draft is shown to the Human before it is created.');
-  console.log(`Duplicates: open issues labelled ${labelled} are searched first.`);
+  console.log(`Duplicates: search open issues by content first.${labelled ? ` Also check for ${labelled} if labels are available.` : ''}`);
   for (const group of groups) {
     console.log(`## ${group.title}`);
     for (const item of group.items) console.log(`- ${item.title ?? item.text}${notes(item)}`);

@@ -585,7 +585,7 @@ test('pending --json carries the issue creation mode, the duplicate search label
   assert.deepEqual([out.issue_creation, out.search_labels], ['confirm', ['persona-audit']]);
   assert.deepEqual(out.groups[0].items[0].labels, ['persona-audit', 'persona:front-desk', 'severity:blocker']);
   assert.deepEqual(out.groups.find((g) => g.kind === 'not_reached').items[0].labels, ['persona-audit']);
-  assert.match((await run('pending', NEW)).stdout, /^Issues: each draft is shown to the Human before it is created\.\nDuplicates: open issues labelled persona-audit are searched first\.\n/u);
+  assert.match((await run('pending', NEW)).stdout, /^Issues: each draft is shown to the Human before it is created\.\nDuplicates: search open issues by content first\. Also check for persona-audit if labels are available\.\n/u);
 
   const configFile = path.join(root, '.aidrian/config.json');
   const config = JSON.parse(readFileSync(configFile, 'utf8'));

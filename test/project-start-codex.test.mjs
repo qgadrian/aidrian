@@ -8,6 +8,8 @@
 
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
+import { isDeepStrictEqual } from 'node:util';
+import { psProgram } from '../plugins/aidrian/lib/hosts/process-identity.mjs';
 import { spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { appendFileSync, chmodSync, closeSync, existsSync, linkSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -155,7 +157,7 @@ function codexRun(t, { projectRun = { allow: true, unverifiedHosts: true }, forg
 }
 
 // An adapter's start outside the gate: a folder, a log, a grant, and a hold that files a real pending mark.
-function adapterStart(t, fx, { beacon = () => true, wait = shortWait, limits, identify = () => true, caches, domains = DOMAINS } = {}) {
+function adapterStart(t, fx, { beacon = () => true, wait = shortWait, run, limits, identify = () => true, caches, domains = DOMAINS } = {}) {
   const cwd = path.join(fx.root, 'work');
   const grant = path.join(fx.root, 'grant');
   mkdirSync(cwd, { recursive: true });
@@ -164,7 +166,7 @@ function adapterStart(t, fx, { beacon = () => true, wait = shortWait, limits, id
   const hold = ({ cwd: folder, known }) => markPending(DRIVER, { cwd: folder, root: fx.dir, known, env: fx.env }) !== null;
   const prompt = 'Project run launch, issue ENG-1, attempt 1: work the issue.';
   const env = { ...fx.env, CODEX_SESSION_ID: DRIVER, CODEX_THREAD_ID: DRIVER };
-  return { cwd, grant, log, prompt, result: startProject({ cwd, prompt, name: 'launch · ENG-1 · 1', env, hold, identify, log, beacon, grants: [grant], domains, cacheVars: caches, wait, limits }) };
+  return { cwd, grant, log, prompt, result: startProject({ cwd, prompt, name: 'launch · ENG-1 · 1', env, hold, identify, log, beacon, grants: [grant], domains, cacheVars: caches, wait, run, limits }) };
 }
 
 test('Codex declares an unverified, confined project start behind its hook trust, its sandbox network, and its writable roots', () => {
@@ -323,10 +325,52 @@ test('each failed proof stops the process at once and names the proof', (t) => {
     const fx = runFixture(t);
     const fake = fakeCodex(t, fx.bin, { hook: false, ...mode });
     const log = path.join(fx.root, 'issue.1.jsonl');
-    const { result } = adapterStart(t, fx, { beacon: () => false, wait: until(() => fake.call() !== null && existsSync(log) && (mode.event !== 'thread' || mode.tool === false || readFileSync(log, 'utf8').includes('item.started'))) });
+    const ready = () => fake.call() !== null && existsSync(log) && (mode.event !== 'thread' || mode.tool === false || readFileSync(log, 'utf8').includes('item.started'));
+    const options = { beacon: () => false, wait: until(ready) };
+    const budget = mode.event === 'none' ? 120 : 720;
+    const steps = [];
+    const unexpectedReads = [];
+    const boundaryReads = 3; // Final poll, stop entry and first post-signal check, before any stop wait.
+    let substitutions = 0;
+    let boundary = 0;
+    if (mode.event === 'none' || mode.tool === false) {
+      let active = mode.event === 'none';
+      let armed = false;
+      options.identify = () => {
+        active = true;
+        return true;
+      };
+      options.wait = (ms) => {
+        if (active && boundary < boundaryReads) steps.push(ms);
+        const started = ready();
+        armed = active && steps.length < budget && started;
+        if (!started) pauseSync(ms);
+      };
+      // Unknown keeps polling but cannot authorize a signal. Delegate even unexpected retries.
+      options.run = (program, args, options) => {
+        const probe = armed;
+        armed = false;
+        const pid = fake.call()?.pid;
+        const own = pid && program === psProgram() && isDeepStrictEqual(args, ['-o', 'stat=', '-o', 'lstart=', '-p', String(pid)]);
+        if (probe && own) {
+          substitutions += 1;
+          return { error: new Error('ps failed') };
+        }
+        if (probe || (own && substitutions > 0 && steps.length < budget)) unexpectedReads.push(steps.length);
+        if (own && steps.length === budget && boundary < boundaryReads) boundary += 1;
+        return runCommand(program, args, options);
+      };
+    }
+    const { result } = adapterStart(t, fx, options);
+    assert.ok(gone(fake.call().pid), `${JSON.stringify(mode)}: the process runs no more`);
+    if (options.run) {
+      assert.deepEqual(steps, Array(budget).fill(250), proof);
+      assert.equal(boundary, boundaryReads, `${proof}: real reads before stop wait`);
+      assert.deepEqual(unexpectedReads, [], `${proof}: unexpected intermediate reads`);
+      assert.ok(substitutions > 0 && substitutions < budget, `${proof}: ${substitutions} substitutions`);
+    }
     assert.deepEqual([result.uncertain, result.proof], [false, proof], JSON.stringify(mode));
     assert.match(result.problem, message, JSON.stringify(mode));
-    assert.ok(gone(fake.call().pid), `${JSON.stringify(mode)}: the process runs no more`);
   }
 });
 

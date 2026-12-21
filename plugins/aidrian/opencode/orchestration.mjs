@@ -131,14 +131,15 @@ export function launchPlan(profile, overrides, models, selected) {
   const metadata = { aidrianModels };
   if (profile.name) {
     metadata.coordinatorProfile = profile.name;
+    const aidrianFutureModels = {};
     for (const role of profile.futureRoles ?? []) {
       try {
-        const choice = choiceFor(role);
-        (metadata.aidrianFutureModels ??= {})[role.id] = choice;
+        aidrianFutureModels[role.id] = choiceFor(role);
       } catch {
         // An unavailable optional assignment cannot block the installed roles.
       }
     }
+    if (Object.keys(aidrianFutureModels).length) Object.assign(metadata, { aidrianFutureModels });
   }
   return { agent: coordinator, model, metadata };
 }
@@ -254,7 +255,7 @@ export async function applyChoices(context, event, catalog) {
   }
   if (!session || session.parentID || session.agent !== coordinator) return;
   if (session.metadata?.coordinatorProfile) {
-    const { aidrianModels } = session.metadata;
+    const { aidrianModels, aidrianFutureModels: future } = session.metadata;
     if (!aidrianModels || typeof aidrianModels !== 'object' || Array.isArray(aidrianModels) || !Object.keys(aidrianModels).length) return;
     let model;
     try {
@@ -265,7 +266,6 @@ export async function applyChoices(context, event, catalog) {
     } catch {
       return;
     }
-    const future = session.metadata.aidrianFutureModels;
     if (!model && specialist(input.agent) && future && Object.hasOwn(future, input.agent)) {
       model = await laterModel(context, catalog, input.agent, future[input.agent]);
     }

@@ -1548,29 +1548,49 @@ const DELIVERED = [...new Set([
   ...ENABLED.filter((route) => route.matcher === null && Object.hasOwn(EVENTS, route.event)),
 ].map((route) => route.script))].sort();
 
-for (const verdict of ['refusal', 'control']) {
-  test(`recorded plugin GitHub ${verdict} routes native input to every matching session guard`, async () => {
-    const file = path.join(REPO, `test/fixtures/hosts/opencode/plugin-github-${verdict}.json`);
-    const { pre } = JSON.parse(readFileSync(file, 'utf8'));
-    const { name, namespace } = pre.opencode.info;
-    const context = fakeContext({ app: { ...APP, version: pre.opencode.version } });
+function replayPreTool(fixture, verdict, standard) {
+  test(`recorded ${fixture} ${verdict} routes native input to every matching session guard`, async () => {
+    const file = path.join(REPO, `test/fixtures/hosts/opencode/${fixture}-${verdict}.json`);
+    const { pre, script } = JSON.parse(readFileSync(file, 'utf8'));
+    const { version, info: { name, namespace }, model, provider } = pre.opencode;
+    const sessionID = pre.agent_id ?? pre.session_id;
+    const sessions = {};
+    if (pre.agent_id) sessions[sessionID] = { parentID: pre.session_id, location: { directory: SESSION_DIR } };
+    const messages = {};
+    if (model) messages[sessionID] = [{ type: 'assistant', id: 'm1', model: { id: model, providerID: provider } }];
+    const context = fakeContext({ app: { ...APP, version }, sessions, messages });
     const spawn = fakeSpawn();
     await setup(context, { guards: SESSION_GUARDS, spawn: spawn.spawn, env: ENV, node: process.execPath });
-    await context.hooks['execute.before']({
-      tool: pre.tool_name, sessionID: pre.session_id, id: pre.tool_use_id,
-      input: structuredClone(pre.tool_input), info: { name, options: { namespace } },
-    });
+    const event = beforeEvent({ tool: pre.tool_name, sessionID, id: pre.tool_use_id, input: structuredClone(pre.tool_input) });
+    if (namespace) event.info = { name, options: { namespace } };
+    if (model) event.messageID = 'm1';
+    await context.hooks['execute.before'](event);
+    assert.deepEqual(event.input, pre.tool_input);
 
-    // The wildcard, plugin GitHub and all-MCP rules match; the plain github rule does not.
     const before = spawn.calls.filter(call => sent(call).hook_event_name === 'PreToolUse');
-    assert.deepEqual(before.map(call => path.basename(call.args[0])).sort(),
-      ['hook-agent-gates.mjs', 'hook-mcp-github.mjs', 'hook-tracker-pre.mjs']);
+    const ran = before.map(call => path.basename(call.args[0])).sort();
+    assert.ok(ran.includes(script), script);
+    assert.deepEqual(ran, matchingScripts(['PreToolUse'], standard));
     for (const call of before) {
       const payload = sent(call);
       assert.deepEqual(payload, { ...pre, cwd: SESSION_DIR });
-      assert.equal(opencode.hookInput(payload).tool_name, `mcp__plugin_github__${name}`);
+      assert.equal(opencode.hookInput(payload).tool_name, standard);
     }
   });
+}
+
+for (const verdict of ['refusal', 'control']) {
+  replayPreTool('agent-gates', verdict, 'Write');
+  replayPreTool('write', verdict, 'Write');
+  replayPreTool('edit', verdict, 'Edit');
+  replayPreTool('patch', verdict, 'Edit');
+  replayPreTool('tracker', verdict, 'mcp__linear__save_issue');
+  const action = verdict === 'refusal' ? 'merge_pull_request' : 'add_issue_comment';
+  for (const prefix of ['', 'child-']) {
+    replayPreTool(`${prefix}bash`, verdict, 'Bash');
+    replayPreTool(`${prefix}github`, verdict, `mcp__github__${action}`);
+    replayPreTool(`${prefix}plugin-github`, verdict, `mcp__plugin_github__${action}`);
+  }
 }
 
 // Whether a hooks.json matcher fires on the tool `name` as Claude Code reads it (code.claude.com/docs/en/hooks): "*", empty,
@@ -1581,6 +1601,11 @@ const hooksJsonFires = (matcher, name) => {
   if (/^[A-Za-z0-9_ ,|-]+$/u.test(matcher)) return matcher.split(/\s*[|,]\s*/u).includes(name);
   return new RegExp(matcher, 'u').test(name);
 };
+
+function matchingScripts(events, name) {
+  return [...new Set(events.flatMap(event => HOOKS[event].filter(group => hooksJsonFires(group.matcher, name))
+    .flatMap(group => group.hooks.map(hook => /scripts\/(hook-[\w-]+\.mjs)/u.exec(hook.command)[1]))))].sort();
+}
 
 // Conformance: each OpenCode call the tests hold a payload of runs the scripts hooks.json fires on the name the adapter
 // reads from the payload the bridge sends, and a call whose name the leaf cannot read, as an MCP tool's with no info,
@@ -1610,8 +1635,7 @@ test('the bridge runs on each OpenCode call the scripts hooks.json fires on the 
     const ran = calls.map((call) => path.basename(call.args[0])).sort();
     const payload = { hook_event_name: 'PostToolUse', opencode: { version: APP.version, info: infoRead(event.info) }, session_id: event.sessionID, cwd: PROJECT_DIR, tool_name: event.tool, tool_input: event.input };
     const name = opencode.hookInput(payload).tool_name;
-    const expected = [...new Set(Object.keys(AFTER_ONLY).flatMap((standard) => HOOKS[standard].filter((group) => hooksJsonFires(group.matcher, name))
-      .flatMap((group) => group.hooks.map((hook) => /scripts\/(hook-[\w-]+\.mjs)/u.exec(hook.command)[1]))))].sort();
+    const expected = matchingScripts(Object.keys(AFTER_ONLY), name);
     assert.deepEqual(ran, expected, `${event.tool} as ${name}`);
     for (const call of calls) {
       assert.deepEqual(sent(call).opencode.info, infoRead(event.info), 'the info sent is the info the routes were picked by');

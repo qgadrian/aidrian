@@ -3,13 +3,13 @@ import assert from 'node:assert/strict';
 import { execFile, execFileSync, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { existsSync, globSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, globSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { checkedSha, clearPending, openStore } from '../plugins/aidrian/lib/handoff-markers.mjs';
+import { checkedSha, openStore } from '../plugins/aidrian/lib/handoff-markers.mjs';
 import { shellQuoted } from '../plugins/aidrian/lib/project-decision.mjs';
 import { handoffCall } from './opencode-install-proof.mjs';
 import { install } from './opencode-proof-install.mjs';
@@ -110,7 +110,8 @@ export function verifyRead(writer, result, brief) {
 
 function assertUnarmed(store) {
   assert.equal(store.refused, null);
-  assert.equal(clearPending(store).listed, false, 'unexpected armed or ready continuation');
+  const pending = readdirSync(store.dir).some(name => /^(?:armed|ready)-/u.test(name));
+  assert.equal(pending, false, 'unexpected armed or ready continuation');
 }
 
 // The operator reviews bytes locally. Never execute instructions parsed from prepare.

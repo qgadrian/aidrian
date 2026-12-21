@@ -2,10 +2,10 @@ import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { arm, openStore } from '../plugins/aidrian/lib/handoff-markers.mjs';
+import { arm, openStore, readArmed } from '../plugins/aidrian/lib/handoff-markers.mjs';
 import { installedRoots, installedSkill, nextCall, prepareReader, syntheticBrief, verifyRead } from '../scripts/opencode-brief-roundtrip-proof.mjs';
 
 test('installation discovery treats brackets in the temporary home literally', t => {
@@ -36,9 +36,14 @@ const instructions = `Review locally\naidrian handoff verify '${copy}' ${sha}\nR
 const verified = `verified: ${copy} follows:\n${brief}`;
 
 function disposableStore(t) {
-  const dir = mkdtempSync(join(tmpdir(), 'handoff-'));
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'handoff-')));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const store = openStore(dir);
+  const checkout = join(dir, 'project');
+  const state = join(dir, 'state');
+  mkdirSync(checkout);
+  mkdirSync(join(state, 'handoffs'), { recursive: true, mode: 0o700 });
+  const store = openStore(state, { checkouts: [checkout], maxChain: 3 });
+  assert.equal(store.refused, null);
   mkdirSync(store.dir, { recursive: true, mode: 0o700 });
   return store;
 }
@@ -63,6 +68,19 @@ test('another session armed during prepare stops the operator before verificatio
     return Buffer.from(instructions);
   };
   assert.throws(() => prepareReader(handoff, '/state', 'synthetic-marker', store), /unexpected armed/u);
+  assert.equal(readArmed(store, 'ses_other')?.route, 'clear');
+  assert.deepEqual(calls, ['prepare']);
+});
+
+test('a missing continuation store stops the operator before verification', t => {
+  const store = disposableStore(t);
+  const calls = [];
+  const handoff = action => {
+    calls.push(action);
+    rmSync(store.dir, { recursive: true });
+    return Buffer.from(instructions);
+  };
+  assert.throws(() => prepareReader(handoff, '/state', 'synthetic-marker', store), { code: 'ENOENT', path: store.dir });
   assert.deepEqual(calls, ['prepare']);
 });
 

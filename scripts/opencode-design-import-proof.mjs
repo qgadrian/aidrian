@@ -2,6 +2,8 @@
 import assert from 'node:assert/strict';
 import { existsSync, globSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { readCatalog } from '../plugins/aidrian/opencode/agents.mjs';
 import { runSkillProof } from './opencode-health-proof.mjs';
 import { completedReview } from './opencode-plan-review-proof.mjs';
 import { install } from './opencode-proof-install.mjs';
@@ -19,13 +21,13 @@ const roles = ['aidrian-design-source-explorer', 'aidrian-planning-agent'];
 const labels = ['Import card', 'Plan card'];
 const report = `Review ${output}/plan.md before implementation.`;
 
-export function missingRoles(tools) {
+export function missingRoles(tools, required = roles) {
   const catalog = tools.find(t => t.function.name === 'subagent')?.function.description ?? '';
   const offered = new Set([...catalog.matchAll(/^- ([\w-]+):/gmu)].map(match => match[1]));
-  return roles.filter(role => !offered.has(role));
+  return required.filter(role => !offered.has(role));
 }
 
-function prepare({ dir, file, run, env }, exported) {
+export function installWithAgents({ dir, file, run, env }, exported) {
   const repo = path.join(path.dirname(dir), 'source');
   const config = JSON.parse(read(file('opencode.json')));
   config.plugins = [install(repo, env)];
@@ -35,6 +37,27 @@ function prepare({ dir, file, run, env }, exported) {
   assert.deepEqual(Object.keys(agents), exported);
   mkdirSync(file('config/opencode'), { recursive: true });
   writeFileSync(file('config/opencode/opencode.json'), snippet);
+  return agents;
+}
+
+// Use the checkout's reader on installed data, never code from the cache.
+export function checkExports(agents, root) {
+  const installed = readCatalog(pathToFileURL(`${root}/opencode/`));
+  for (const [id, role] of Object.entries(agents)) {
+    assert.ok(role);
+    assert.deepEqual(installed[id], role, `Installed ${id} differs from the offered export`);
+  }
+}
+
+export function checkInstalledRole(tools, agents, base, id) {
+  assert.deepEqual(missingRoles(tools, [id]), []);
+  assert.ok(agents[id]);
+  checkExports(agents, path.resolve(base, '../..'));
+}
+
+function prepare(project, exported) {
+  const { dir, file, run } = project;
+  const agents = installWithAgents(project, exported);
   mkdirSync(file('bundle'));
   writeFileSync(file('bundle/card.html'), source);
   const expectStop = exported.length === 1;

@@ -18,6 +18,23 @@ const report = `Findings only: ${finding}`;
 const description = 'Review CSV export plan';
 const read = file => readFileSync(file, 'utf8');
 
+export function receiptFor(messages, id) {
+  const receipts = messages.filter(m => m.role === 'tool' && m.tool_call_id === id);
+  assert.ok(receipts.length <= 1, `Duplicate tool receipt for ${id}`);
+  return receipts[0];
+}
+
+// A parent turn can precede the dispatch receipt. Leave the proof incomplete
+// until a later turn supplies both messages within runSkillProof's deadline.
+export function completedDispatch(messages, id, text, label) {
+  const receipt = receiptFor(messages, id);
+  if (!receipt) return false;
+  const success = /^The subagent is working in the background \(sessionID: ses_[a-zA-Z0-9]+\)\.(?=\s|$)/u;
+  assert.match(receipt.content, success, 'Missing dispatched session ID in successful dispatch');
+  assert.doesNotMatch(receipt.content.replace(success, ''), /ses_[a-zA-Z0-9]+/u, 'Extra session ID in dispatch receipt');
+  return completedReview(messages, id, text, label);
+}
+
 export function completedReview(messages, dispatchID, expectedText = finding, label = description) {
   const receipt = messages.findIndex(m => m.role === 'tool' && m.tool_call_id === dispatchID);
   assert.ok(receipt >= 0, 'Missing dispatch receipt');

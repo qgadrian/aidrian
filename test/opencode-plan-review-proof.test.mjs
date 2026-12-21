@@ -1,15 +1,34 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { approvalReply, checkApproval, completedReview as checkReview, verifyReport } from '../scripts/opencode-plan-review-proof.mjs';
+import { approvalReply, checkApproval, completedDispatch, completedReview as checkReview, verifyReport } from '../scripts/opencode-plan-review-proof.mjs';
 
 const completedReview = messages => checkReview(messages, 'call_5');
 
 const finding = 'Important: line 1 omits the CSV quoting rule.';
-const receipt = { role: 'tool', tool_call_id: 'call_5', content: 'Working in the background (sessionID: ses_ABC123).' };
+const receipt = { role: 'tool', tool_call_id: 'call_5',
+  content: 'The subagent is working in the background (sessionID: ses_ABC123).\nWait for the result.' };
 const result = { role: 'user', content: `<background-result kind="subagent" sessionID="ses_ABC123" state="completed" description="Review CSV export plan">
 ${finding}
 </background-result>` };
+
+test('a delayed dispatch needs one valid receipt followed by the matching completion', () => {
+  const check = messages => completedDispatch(messages, 'call_5', finding, 'Review CSV export plan');
+  assert.equal(check([]), false);
+  assert.equal(check([{ ...receipt, tool_call_id: 'call_4' }, result]), false);
+  assert.equal(check([result, receipt]), false);
+  assert.equal(check([receipt]), false);
+  assert.equal(check([receipt, result]), true);
+  assert.throws(() => check([{ ...receipt, content: 'Failed' }, result]), /Missing dispatched session/u);
+  assert.throws(() => check([receipt, receipt, result]), /Duplicate tool receipt/u);
+});
+
+test('an interrupted or ambiguous dispatch cannot authenticate a matching completion', () => {
+  const check = content => completedDispatch([{ ...receipt, content }, result], 'call_5', finding, 'Review CSV export plan');
+  assert.throws(() => check('Interrupted (sessionID: ses_ABC123).'), /Missing dispatched session/u);
+  assert.throws(() => check(`Failed: ${receipt.content}`), /Missing dispatched session/u);
+  assert.throws(() => check(`${receipt.content}\n(sessionID: ses_other)`), /Extra session ID/u);
+});
 
 test('only the dispatched session can complete the review after its receipt', () => {
   assert.equal(completedReview([receipt, result]), true);

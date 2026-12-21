@@ -1753,6 +1753,35 @@ tested interfaces and versions.
 disabled on this host. Enabling session guards, installing a merge skill or using `--standalone`
 does not enable these features. A person reviews and merges the pull request outside OpenCode.
 
+### Supervised plan quorum
+
+Registering the shared `quorum` skill also makes it available inside `plan-review`. Before critique, step 3b
+runs automatically if a critical-flow or security gate ran, or the plan names a path in the project's ADR folder
+or the `adr-writer` skill. `--quorum` forces this step on other plans. `--no-quorum` skips it, not the gates.
+With no trigger or no quorum skill, the review reports why it skipped the step.
+
+By default, in both standalone and embedded plan quorum, A is `aidrian-code-reviewer` and B runs **external Codex**
+through `aidrian quorum codex`. A nonzero exit sends that attempt and later B rounds to `aidrian-product-manager`.
+Export A, the fallback and the separate judge `aidrian-architect`. For `plan-review` also export
+`aidrian-planning-agent` and any required gate roles (`aidrian-product-manager` or `aidrian-security-engineer`).
+
+To keep both paths agent-only, including an attended `quorum plan <path>`,
+set `quorum.plan.b.provider` to `agent` in `.aidrian/config.json`. Check `aidrian quorum roles plan` and
+[export](#optional-agent-definitions) the named roles. With the other defaults, these are `aidrian-code-reviewer`,
+`aidrian-product-manager` and a separate `aidrian-architect`. Stop before dispatch if any is missing.
+Both adversaries use the agent runner, so the ledger records `same_model: true`. The judge rules on cited objections
+and checks accepted changes for proportionality. A ruling is not permission to edit the plan or commit.
+
+The live trial covers standalone agent-only quorum, not the embedded triggers.
+On macOS with OpenCode 2.6.6, run `nice -n 19 node scripts/opencode-quorum-proof.mjs` from a committed checkout.
+The probe installs `HEAD` from a disposable local Git source and uses a loopback provider. On 2.6.6 it matched
+the exported roles against the installed catalog, stopped before dispatch without the architect, and in a separate
+run received both adversaries' results before the architect ruled. The architect accepted CSV quoting and flagged
+nothing on the proportionality pass. All three `aidrian quorum check` calls returned zero problems. The ledger name
+and hash matched `git hash-object`; the plan stayed unchanged. The project had no commits. The probe removes its state on exit.
+Routing, answers and the stop are scripted, not production guards or a test of model judgment. This does not verify
+external Codex, rebuttals, escalation, decide or product mode, automatic starts, or unattended decisions.
+
 ### Details and verification
 
 The 2.6.6 loopback runs repeated the 2.6.4 checks for agent identity and model selection, all 31
@@ -1839,9 +1868,30 @@ one consistent host version throughout each run.
   local plan change from `ready` to `open-questions`. Interactive questioning remains unverified.
 - `node scripts/opencode-persona-proof.mjs` verifies a scripted audit of a local guide. The report
   and sidecar passed `aidrian audits check` with an unavailable owner. Browser walks remain unverified.
+- `agent-issue-writer` makes the shared drafting **and creation** instructions available unless a definition already exists.
+  Registration neither installs the named writer nor grants tracker access or enforces draft mode.
+  For a draft, [export](#optional-agent-definitions) `aidrian-agent-issue-writer` and request `draft_only` without tracker access.
+  On macOS, `node scripts/opencode-issue-draft-proof.mjs` uses committed HEAD, a disposable Git install and a scripted
+  loopback provider. It checks the exported role against the install, skill and reference reads, tracked source inspection
+  before sizing, and delivery of a GitHub draft to the parent without fixture changes or new commits.
+  The draft, knowledge proposal and quorum probes allow a delayed dispatch receipt within the existing
+  45-second CLI timeout. The receipt must start with the successful background dispatch message and
+  contain only one session ID. Only a later completion from that session counts.
+  The provider supplies the draft. Model judgment, native creation and updates on either tracker are unverified.
 - `node scripts/opencode-planning-proof.mjs` verifies local plan and initiative blueprint creation,
   a status update through `aidrian plan`, and a scripted stop when a required architect is unavailable.
   The provider supplies the decisions. The probe publishes nothing to a tracker.
+- For `knowledge-update`, [export](#optional-agent-definitions) `aidrian-explorer` for local evidence
+  and `aidrian-github-archaeologist` for pull requests and issues. `generate` needs both.
+  In an attended session, approve the proposal before any write, then approve the commit separately.
+  Neither approval requests a push. On macOS, `node scripts/opencode-knowledge-update-proof.mjs`
+  checks a disposable Git install of HEAD: a scripted local `extend` reads the installed step and evidence
+  guide, checks the offered explorer against the installed catalog (including permissions and instructions),
+  then dispatches it and waits for its findings before proposing an edit without writing.
+  The proof compares checkout status, fixture file contents, symlink targets and Git history, excluding
+  OpenCode's runtime cache, data, state and temporary Bun libraries. npm caches outside the checkout.
+  This tests transport, not autonomous judgment or approval enforcement. `generate`, `refresh`, remote sources,
+  tracker access and post-approval actions remain unverified.
 - For `design-import`, [export](#optional-agent-definitions) `aidrian-design-source-explorer` and
   `aidrian-planning-agent` before starting. If either is unavailable, the skill names the missing roles
   and stops before creating a worktree or dispatching the explorer. Otherwise it stops after one local commit for plan review.

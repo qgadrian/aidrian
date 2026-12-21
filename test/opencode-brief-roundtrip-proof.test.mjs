@@ -1,10 +1,12 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import test from 'node:test';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { installedRoots, installedSkill, nextCall, syntheticBrief, verifyRead } from '../scripts/opencode-brief-roundtrip-proof.mjs';
+import { arm, openStore, readArmed } from '../plugins/aidrian/lib/handoff-markers.mjs';
+import { installedRoots, installedSkill, nextCall, prepareReader, syntheticBrief, verifyRead } from '../scripts/opencode-brief-roundtrip-proof.mjs';
 
 test('installation discovery treats brackets in the temporary home literally', t => {
   const dir = mkdtempSync(join(tmpdir(), 'handoff-'));
@@ -27,6 +29,71 @@ test('all handoff sessions must load the requested skill from one installation',
 });
 
 const brief = syntheticBrief('synthetic-marker');
+const sha = createHash('sha256').update(brief).digest('hex');
+const copy = `/state/continued-${sha}.md`;
+const prompt = `Run session-continue --checked ${sha}`;
+const instructions = `Review locally\naidrian handoff verify '${copy}' ${sha}\nReview first\n${prompt}\n`;
+const verified = `verified: ${copy} follows:\n${brief}`;
+
+function disposableStore(t) {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'handoff-')));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const checkout = join(dir, 'project');
+  const state = join(dir, 'state');
+  mkdirSync(checkout);
+  mkdirSync(join(state, 'handoffs'), { recursive: true, mode: 0o700 });
+  const store = openStore(state, { checkouts: [checkout], maxChain: 3 });
+  assert.equal(store.refused, null);
+  mkdirSync(store.dir, { recursive: true, mode: 0o700 });
+  return store;
+}
+
+test('only explicit preparation and local verification yield the fixed reader prompt', t => {
+  const calls = [];
+  const result = prepareReader((...args) => {
+    calls.push(args);
+    return Buffer.from(calls.length === 1 ? instructions : verified);
+  }, '/state', 'synthetic-marker', disposableStore(t));
+  assert.deepEqual(calls, [['prepare', '/state/handoffs/2026-12-19-roundtrip.md'], ['verify', copy, sha]]);
+  assert.deepEqual(result, { copy, digest: sha, prompt });
+});
+
+test('another session armed during prepare stops the operator before verification', t => {
+  const store = disposableStore(t);
+  const calls = [];
+  const handoff = action => {
+    calls.push(action);
+    assert.ok(arm(store, { session: 'ses_other', route: 'clear', chain: 0, sha256: sha,
+      brief: join(store.handoffs, '2026-12-19-roundtrip.md'), slug: 'roundtrip' }));
+    return Buffer.from(instructions);
+  };
+  assert.throws(() => prepareReader(handoff, '/state', 'synthetic-marker', store), /unexpected armed/u);
+  assert.equal(readArmed(store, 'ses_other')?.route, 'clear');
+  assert.deepEqual(calls, ['prepare']);
+});
+
+test('a missing continuation store stops the operator before verification', t => {
+  const store = disposableStore(t);
+  const calls = [];
+  const handoff = action => {
+    calls.push(action);
+    rmSync(store.dir, { recursive: true });
+    return Buffer.from(instructions);
+  };
+  assert.throws(() => prepareReader(handoff, '/state', 'synthetic-marker', store), { code: 'ENOENT', path: store.dir });
+  assert.deepEqual(calls, ['prepare']);
+});
+
+test('private output, redirected instructions or nonexact verified bytes stop the reader', t => {
+  const store = disposableStore(t);
+  for (const [prepare, verify] of [[`synthetic-marker\n${instructions}`, verified],
+    [instructions.replace(copy, '/other'), verified], [instructions + 'launch\n', verified],
+    [instructions, verified.replace(copy, '/other')], [instructions, verified.trimEnd()], [instructions, verified + 'extra']]) {
+    const handoff = action => Buffer.from(action === 'prepare' ? prepare : verify);
+    assert.throws(() => prepareReader(handoff, '/state', 'synthetic-marker', store));
+  }
+});
+
 const fallback = 'fallback: the clear route does not run on this host (OpenCode); a person resumes the brief';
 
 test('a checked reader verifies the digest without searching or reopening the brief', () => {

@@ -846,6 +846,13 @@ the remaining production tool-guard gaps.” The scripted model
 received the warning in its next request, replied `done`, and the hook returned 0. The probe checks the
 installed scripts against the snapshot and requires exactly two model requests for the task.
 
+On macOS with OpenCode 2.6.6, `node scripts/opencode-install-proof.mjs --handoff-modes` ran each mode
+in a fresh Git install with default plugin options. At exactly 10,000 input tokens (1,000 cached),
+root Stop sent the model the exact shared `auto` instruction or `ask` question once, then accepted
+the correction. With `off`, Stop accepted the first reply without a reminder. The probe checks the
+live context sample, not an injected history reader. `auto` changes the reminder, not the
+[continuation route](../handoff.md#the-route-the-host-runs): a person resumes the brief.
+
 `node scripts/opencode-install-proof.mjs --handoff-candidate` sets a 10,000-token ceiling in a private
 project with automatic handoff. On OpenCode 2.6.4 the model received the reminder after a scripted
 10,000-token request and loaded `session-handoff` from the installed package. The probe checks the

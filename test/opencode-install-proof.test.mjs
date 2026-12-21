@@ -11,7 +11,7 @@ import { summaryContext } from '../plugins/aidrian/lib/summary-context.mjs';
 import { GUARDS, SESSION_GUARDS } from '../plugins/aidrian/opencode/routes.mjs';
 import { checkGuards } from '../scripts/opencode-evidence.mjs';
 import { reminder } from '../scripts/opencode-prompt-proof.mjs';
-import { command, handoffCall, handoffReminder, installLauncher, observeHook, postVerdict, verifyReset,
+import { command, handoffCall, handoffReminder, installLauncher, observeHook, postVerdict, verifyMode, verifyReset,
   stopVerdict, verifyCandidate, verifyDefaultAgents, verifyDelivery, verifyInstall, verifyPrompt, verifyStopCandidate, verifySummary } from '../scripts/opencode-install-proof.mjs';
 
 const skills = ['skills/session-handoff/SKILL.md', 'skills/session-handoff/references/brief-template.md',
@@ -286,6 +286,51 @@ test('both Stop calls require the recorded host version', () => {
     assert.equal(verdict('2.6.6', active, '2.6.6'), active ? 'retry' : 'first');
     assert.equal(verdict(undefined, active), 'invalid');
   }
+});
+
+test('installed modes require the exact root ceiling sample and an unmeasured retry', () => {
+  const sample = { tokens: 10000, boundary: null };
+  const check = changes => stopVerdict(JSON.stringify({ hook_event_name: 'Stop', opencode: { version: '2.6.6' },
+    stop_hook_active: false, context_sample: sample, ...changes }), '2.6.6', true);
+  assert.equal(check({}), 'first');
+  assert.equal(check({ stop_hook_active: true, context_sample: undefined }), 'retry');
+  for (const context_sample of [undefined, { ...sample, tokens: 9999 }, { ...sample, tokens: 10001 }, { ...sample, boundary: 'old' }]) {
+    assert.equal(check({ context_sample }), 'invalid');
+  }
+  for (const change of [{ usage_lines: [] }, { agent_id: 'child' }, { stop_hook_active: true }]) assert.equal(check(change), 'invalid');
+});
+
+for (const mode of ['auto', 'ask', 'off']) test(`installed ${mode} requires exact delivery, Stop results and Git bytes`, t => {
+  const reason = mode => sampleReminder({ tokens: 10000, boundary: null }, { mode, maxTokens: 10000 }, null).reason;
+  const first = [{ role: 'user', content: 'Run the probe' }];
+  const retry = content => [...first, { role: 'assistant', content: 'Checkpoint ready.' }, { role: 'user', content }];
+  const enabled = mode !== 'off';
+  const turns = enabled ? [first, retry(reason(mode))] : [first];
+  const stop = status => ({ step: 'run', script: 'hook-stop.mjs', status });
+  const trace = [{ step: 'setup', status: 5 }, { step: 'run', script: 'hook-session-start.mjs', status: 0 }];
+  if (enabled) trace.push(stop(2), { step: 'send-back', status: 'stop' });
+  trace.push(stop(0));
+  const scripts = trace.filter(row => row.step === 'run').map(row => row.script);
+  const { dir, paths, installed } = packagePair(t, scripts,
+    ['lib/session-length.mjs', 'lib/hosts/opencode-transcript.mjs', 'opencode/routes.mjs']);
+  const check = (requests = turns, steps = trace) => verifyMode(dir, paths, steps, requests, mode);
+  const verdict = path.join(dir, 'verdict');
+  writeFileSync(verdict, 'first\ninvalid\n');
+  assert.throws(() => check(), /ceiling sample/u);
+  writeFileSync(verdict, enabled ? 'first\nretry\n' : 'first\n');
+  check();
+  assert.throws(() => check(turns, trace.with(-1, stop(2))));
+  assert.throws(() => check(turns, trace.slice(0, -1)));
+  assert.throws(() => check([...turns, retry(reason('auto'))]));
+  assert.throws(() => check([[{ role: 'system', content: reason('ask') }, ...first], ...turns.slice(1)]));
+  if (enabled) {
+    assert.throws(() => check([first]));
+    for (const content of [reason(mode === 'ask' ? 'auto' : 'ask'), reason(mode).slice(1), reason(mode).repeat(2),
+      Array(2).fill({ type: 'text', text: reason(mode) })]) assert.throws(() => check([first, retry(content)]));
+    assert.throws(() => check(turns, trace.with(2, stop(0))));
+  }
+  writeFileSync(path.join(installed, 'lib/session-length.mjs'), 'changed');
+  assert.throws(() => check(), /differs from Git/u);
 });
 
 test('the installed Stop candidate requires one send-back followed by a clean idle', t => {

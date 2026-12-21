@@ -212,10 +212,14 @@ export function postVerdict(bytes, cwd, script = hooks[1], candidate = false, ve
   } catch { return 'invalid'; }
 }
 
-export function stopVerdict(bytes, version = '2.6.4') {
+export function stopVerdict(bytes, version = '2.6.4', checkSample = false) {
   try {
     const input = JSON.parse(bytes);
     if (input.hook_event_name !== 'Stop' || input.opencode?.version !== version) return 'invalid';
+    if (checkSample) {
+      if (input.agent_id !== undefined || input.usage_lines !== undefined) return 'invalid';
+      assert.deepEqual(input.context_sample, input.stop_hook_active ? undefined : ceiling);
+    }
     if (input.stop_hook_active === false) return 'first';
     if (input.stop_hook_active === true) return 'retry';
   } catch {
@@ -235,7 +239,7 @@ export function observeHook(dir, entry, files = fs, candidate = false, observeSt
   files.readFileSync = (fd, ...args) => {
     const input = read(fd, ...args);
     if (fd === 0) {
-      const verdict = stop ? stopVerdict(input, version) : postVerdict(input, path.join(dir, 'project'), name, candidate, version);
+      const verdict = stop ? stopVerdict(input, version, observeStop === 'ceiling') : postVerdict(input, path.join(dir, 'project'), name, candidate, version);
       appendFileSync(path.join(dir, 'verdict'), verdict + '\n');
     }
     return input;
@@ -247,7 +251,7 @@ export function installLauncher(dir, candidate = false, observeStop = false, ver
   const launcher = path.join(dir, 'node-launcher');
   writeFileSync(launcher, `#!/bin/sh\nexec node --import "$HOME/observe.mjs" "$@"\n`, { mode: 0o700 });
   writeFileSync(path.join(dir, 'observe.mjs'), `import { observeHook } from ${JSON.stringify(import.meta.url)};
-    observeHook(import.meta.dirname, process.argv[1], undefined, ${Boolean(candidate)}, ${Boolean(observeStop)}, ${JSON.stringify(version)});`);
+    observeHook(import.meta.dirname, process.argv[1], undefined, ${Boolean(candidate)}, ${JSON.stringify(observeStop)}, ${JSON.stringify(version)});`);
   return launcher;
 }
 
@@ -303,6 +307,11 @@ export function verifySummary(dir, paths, trace, requests) {
 const prompts = ['Start the probe', 'Continue the probe', 'Finish the probe'];
 const promptReplies = ['First step complete.', 'I finished the second step.', 'Done.'];
 
+function conversation(messages) {
+  return messages.filter(m => m.role !== 'system').map(({ role, content }) =>
+    [role, typeof content === 'string' ? content : content.map(part => part.text).join('')]);
+}
+
 export function verifyPrompt(dir, paths, trace, turns) {
   const helper = 'names-reminder.mjs';
   const scripts = [hooks[0], hooks[2], hooks[0], helper, hooks[2], hooks[0], helper, hooks[2]];
@@ -314,9 +323,7 @@ export function verifyPrompt(dir, paths, trace, turns) {
   for (const [i, messages] of turns.entries()) {
     const attachment = i === 2 ? `\n\nAttached file: aidrian\nDescription: aidrian hook context\n\n${reminder}` : '';
     history.push(['user', prompts[i] + attachment]);
-    const actual = messages.filter(m => m.role !== 'system').map(({ role, content }) =>
-      [role, typeof content === 'string' ? content : content.map(part => part.text).join('')]);
-    assert.deepEqual(actual, history, new ProbeFailure('unexpected resumed prompt or names attachment'));
+    assert.deepEqual(conversation(messages), history, new ProbeFailure('unexpected resumed prompt or names attachment'));
     assert.equal(JSON.stringify(messages).split('Names: the last reply said').length - 1, i === 2 ? 1 : 0,
       new ProbeFailure('unexpected names reminder count'));
     history.push(['assistant', promptReplies[i]]);
@@ -355,7 +362,40 @@ function isStop(candidate) {
 }
 
 const handoffSettings = { mode: 'auto', maxTokens: 10000 };
-const expectedReminder = sampleReminder({ tokens: handoffSettings.maxTokens, boundary: null }, handoffSettings, null).reason;
+const ceiling = { tokens: handoffSettings.maxTokens, boundary: null };
+const expectedReminder = sampleReminder(ceiling, handoffSettings, null).reason;
+
+function checkpoint(res) {
+  return stream(res, { role: 'assistant', content: 'Checkpoint ready.' }, false,
+    { prompt_tokens: ceiling.tokens, completion_tokens: 3, prompt_tokens_details: { cached_tokens: 1000 } });
+}
+
+export function verifyMode(dir, paths, trace, turns, mode) {
+  const expected = sampleReminder(ceiling, { ...handoffSettings, mode }, null)?.reason;
+  const history = [['user', 'Run the probe']];
+  const scripts = [hooks[0], hooks[2]];
+  const steps = [['setup', undefined, 5], ['run', hooks[0], 0]];
+  if (mode !== 'off') {
+    assert.ok(expected);
+    history.push(['assistant', 'Checkpoint ready.'], ['user', expected]);
+    scripts.push(hooks[2]);
+    steps.push(['run', hooks[2], 2], ['send-back', undefined, 'stop']);
+  }
+  steps.push(['run', hooks[2], 0]);
+  assert.deepEqual(trace.map(({ step, script, status }) => [step, script, status]), steps, new ProbeFailure('unexpected mode trace'));
+  assert.equal(readFileSync(path.join(dir, 'verdict'), 'utf8'), expected ? 'first\nretry\n' : 'first\n',
+    new ProbeFailure('unexpected ceiling sample or retry'));
+  verifyPackage(dir, paths, scripts, ['lib/session-length.mjs', 'lib/hosts/opencode-transcript.mjs', 'opencode/routes.mjs']);
+  assert.equal(turns.length, expected ? 2 : 1, new ProbeFailure('unexpected mode turn count'));
+  for (const [i, messages] of turns.entries()) {
+    assert.deepEqual(conversation(messages), history.slice(0, i ? 3 : 1), new ProbeFailure('unexpected mode delivery'));
+    for (const candidate of ['auto', 'ask']) {
+      const { reason } = sampleReminder(ceiling, { ...handoffSettings, mode: candidate }, null);
+      const copies = JSON.stringify(messages).split(JSON.stringify(reason).slice(1, -1)).length - 1;
+      assert.equal(copies, i && candidate === mode ? 1 : 0, new ProbeFailure('unexpected reminder count'));
+    }
+  }
+}
 
 export function verifyReset({ sessionID, idle, requests, trace, verdict }) {
   verifyHost(idle, sessionID);
@@ -404,7 +444,7 @@ export function handoffReminder(messages) {
   return parts.some(part => part.type === 'text' && typeof part.text === 'string' && part.text.includes(expectedReminder));
 }
 
-async function run(candidate) {
+async function run(candidate, mode) {
   const prompt = candidate === '--prompt';
   const summary = candidate === '--summary';
   const reset = candidate === '--handoff-reset';
@@ -429,6 +469,11 @@ async function run(candidate) {
         'Confirmed **#12 merged into `main`**.\n\nNext priority: closing the remaining production tool-guard gaps.');
       const { messages, tools } = body;
       if (!tools?.some(t => t.function?.name === 'shell')) return stream(res, { role: 'assistant', content: 'done' });
+      if (mode) {
+        observations.push(messages);
+        if (observations.length > 1) return stream(res, { role: 'assistant', content: 'done' });
+        return checkpoint(res);
+      }
       if (prompt) {
         observations.push(messages);
         return stream(res, { role: 'assistant', content: promptReplies[observations.length - 1] ?? 'done' });
@@ -439,8 +484,7 @@ async function run(candidate) {
         const reminded = handoffReminder(messages);
         if (!replies.length) observations.push(reminded);
         if (observations.length === 1 && !reminded && !replies.length) {
-          return stream(res, { role: 'assistant', content: 'Checkpoint ready.' }, false,
-            { prompt_tokens: 10000, completion_tokens: 3, prompt_tokens_details: { cached_tokens: 1000 } });
+          return checkpoint(res);
         }
         if (!reminded || replies.length > 1 || results || observations.length !== 2) throw new ProbeFailure('unexpected handoff request');
         if (replies.length === 1) {
@@ -474,10 +518,10 @@ async function run(candidate) {
       AIDRIAN_OPENCODE_TRACE: file('trace'),
       OPENCODE_DISABLE_MODELS_FETCH: '1', OPENCODE_DISABLE_AUTOUPDATE: '1', OPENCODE_DISABLE_DEFAULT_PLUGINS: '1' };
     const spec = snapshot(file('source'), env);
-    if (prompt || handoff || reset) {
+    if (prompt || handoff || reset || mode) {
       const config = file('project/.aidrian/config.json');
       const settings = prompt ? { names: { human: 'ProbeHuman', ai: 'ProbeAssistant' } }
-        : { state: { dir: file('record') }, session: { handoff: handoffSettings } };
+        : { state: { dir: file('record') }, session: { handoff: { ...handoffSettings, mode: mode ?? 'auto' } } };
       writeFileSync(config, JSON.stringify({ ...JSON.parse(readFileSync(config)), ...settings }));
     }
     if (candidate === '--blocking-candidate') guardedCheckout(cwd, env);
@@ -487,7 +531,7 @@ async function run(candidate) {
     assert.ok(path.isAbsolute(opencode));
     const cli = execFileSync(sandbox, ['-p', policy, opencode, '--version'], { cwd, env, encoding: 'utf8', timeout: 10000 }).trim();
     assert.match(cli, /^opencode v2\.6\.(?:4|6)$/u, new ProbeFailure('unexpected CLI version'));
-    env.AIDRIAN_NODE = installLauncher(dir, candidate, stop || reset, cli.slice('opencode v'.length));
+    env.AIDRIAN_NODE = installLauncher(dir, candidate, mode ? 'ceiling' : stop || reset, cli.slice('opencode v'.length));
     console.log(cli);
     env.PATH = `${file('tools')}:/usr/bin:/bin:/usr/sbin:/sbin`;
     server.listen(0, '127.0.0.1');
@@ -510,6 +554,12 @@ async function run(candidate) {
       return;
     }
     await turn();
+    if (mode) {
+      if (failure) throw failure;
+      verifyMode(dir, lines('paths'), lines('trace'), observations, mode);
+      console.log(`Git install: ${mode} delivery and Stop verdicts verified at 10,000 tokens.`);
+      return;
+    }
     if (reset) {
       const sessionID = readFileSync(file('session'), 'utf8');
       writeFileSync(file('ready'), '');
@@ -567,10 +617,11 @@ async function run(candidate) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const candidate = process.argv[2];
-  if (process.argv.length > 3 || ![undefined, '--blocking-candidate', '--stop-candidate', '--handoff-candidate', '--handoff-reset', '--summary', '--prompt'].includes(candidate)) {
-    throw new Error('Expected only optional --blocking-candidate, --stop-candidate, --handoff-candidate, --handoff-reset, --summary or --prompt');
+  if (process.argv.length > 3 || ![undefined, '--blocking-candidate', '--stop-candidate', '--handoff-candidate', '--handoff-reset', '--handoff-modes', '--summary', '--prompt'].includes(candidate)) {
+    throw new Error('Expected only optional --blocking-candidate, --stop-candidate, --handoff-candidate, --handoff-reset, --handoff-modes, --summary or --prompt');
   }
-  await run(candidate).catch(error => {
+  const modes = candidate === '--handoff-modes' ? ['auto', 'ask', 'off'] : [undefined];
+  for (const mode of modes) await run(candidate, mode).catch(error => {
     const reason = error instanceof ProbeFailure ? error.message : error.code ?? error.name;
     console.error(`Git install proof failed (${reason}). Requires macOS sandbox-exec and OpenCode 2.6.4 or 2.6.6.`);
     process.exitCode = 1;

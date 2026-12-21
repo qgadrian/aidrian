@@ -378,6 +378,13 @@ test('the gate prints continue: none for none, and a fallback line for what cann
   assert.equal(readArmed(setting.store, 'session-1'), null, 'a later run that continues nothing cancels the earlier marker');
 });
 
+test('the check retry quotes the entire path including spaces and apostrophes', (t) => {
+  const setting = setup(t, undefined, { state: "../writer's state" });
+  const result = gate(setting);
+  assert.equal(result.exitCode, 1);
+  assert.ok(result.err.join('\n').includes(`run \`aidrian handoff check '${setting.file.replaceAll("'", "'\\''")}'\` first`));
+});
+
 test('the gate refuses, exit 1, a brief with no passing check of its bytes, or one too old or dated in the future', (t) => {
   const setting = setup(t);
   const refused = (result, pattern) => {

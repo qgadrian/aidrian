@@ -18,6 +18,23 @@ function fixture(dir) {
   return { file, copy, sha, brief, run, start };
 }
 
+test('prepare-command prints only a quoted command for a checked brief and saves nothing', async () => {
+  await withHome(realpathSync(tmpdir()), root => {
+    const dir = join(root, "writer's state");
+    const { cli, env, file, sha } = prepareCopy(dir);
+    const show = () => spawnSync(process.execPath, [cli, 'handoff', 'prepare-command', file],
+      { cwd: join(dir, 'writer'), env, encoding: 'utf8' });
+    const result = show();
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout, `aidrian handoff prepare '${file.replaceAll("'", "'\\''")}'\n`);
+    assert.equal(existsSync(join(dir, 'probe-state', `continued-${sha}.md`)), false);
+    writeFileSync(file, 'changed');
+    const stale = show();
+    assert.equal(stale.status, 2);
+    assert.equal(stale.stdout, '');
+  });
+});
+
 test('prepare selects the explicit older checked brief and prints only attended instructions', async () => {
   await withHome(realpathSync(tmpdir()), dir => {
     const { file, copy, sha, brief, run } = fixture(join(dir, "writer's state"));

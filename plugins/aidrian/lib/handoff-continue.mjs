@@ -46,6 +46,7 @@ import { arm, cancelArmed, CHAIN_CEILING, chainLimit, chainOwner, checkedSha, cl
 import { continueRoutes, detectHost, promptReader, sessionIdentity, trustedTranscript } from './hosts/index.mjs';
 import { branchOf } from './handoff-sections.mjs';
 import { sectionItems } from './markdown-sections.mjs';
+import { shellQuoted } from './project-decision.mjs';
 import { committedConfigFile, defaultStateDir, findProject, projectAt, projectCheckouts, stateDir } from './project.mjs';
 import { pushPreflight } from './push-preflight.mjs';
 import { priorStart, safely, startHeld } from './session-start-gate.mjs';
@@ -313,7 +314,7 @@ function decide({ found, store, session, routed, host, chainOf, env, now, run, w
   }
 
   if (chain === null || checkedSha(store, path.basename(found.path), { now }) !== hash) {
-    return refuse(`${found.path} has no passing check of its current text: run \`aidrian handoff check ${found.path}\` first, then run this again`);
+    return refuse(`${found.path} has no passing check of its current text: run \`aidrian handoff check ${shellQuoted(found.path)}\` first, then run this again`);
   }
   // A continued session's floor holds for every brief it writes, whatever its slug: a handoff under another name is
   // still the same run of continuations.

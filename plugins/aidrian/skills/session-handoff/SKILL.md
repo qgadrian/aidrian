@@ -7,9 +7,9 @@ description: Write a handoff brief so a fresh session can resume this work, when
 
 ## When
 
-Write a brief only when the Human allowed it: the Human asks for one, a run's `--handoff` flag or launch words ask for it,
-or config.json `session.handoff.mode` is `"auto"`. The points where `"auto"` writes one: a phase boundary with work left
-(plan to implement, implement to review, review to merge), the session-length reminder, a visible usage-limit warning,
+Write only on request (Human, `--handoff` or launch words) or with config.json `session.handoff.mode` `"auto"` at
+a phase boundary with work left (plan to implement, implement to review, review to merge),
+the session-length reminder, a visible usage-limit warning,
 or an unattended run that ends with its task unfinished.
 
 - `"auto"`: never ask the Human whether to hand off or keep going, at those points or any other. Judge it alone, and
@@ -17,7 +17,7 @@ or an unattended run that ends with its task unfinished.
 - `"ask"`, the default: at those points, ask the Human and write on a yes. An unattended run cannot ask: it writes none,
   and its report carries what a resume needs.
 - `"off"`: write none unless the Human asks.
-- Never when the task is done and the user is here: with nothing to resume, a brief only costs tokens.
+- Skip completed work when the Human is here.
 
 `--continue <route>`, optional, is the route the Human chose for this brief, passed to the gate in step 7 as
 `--route <route>`; without it the gate reads config.json `session.handoff`. The background route also needs the
@@ -37,7 +37,7 @@ machine's and the base branch's switches; without them the gate falls back, and 
    `git branch --show-current`, `git rev-parse --show-toplevel`, `git status --porcelain`, `git log --oneline -5`,
    and `gh pr view --json number,url,state,headRefName` when a pull request may exist.
 3. **Pick the path.** Run `aidrian state`; the brief is `<state>/handoffs/<UTC date>-<slug>.md`, where `<slug>` is the
-   branch name after its last `/`, or a short task name. Every worktree shares that folder, so a fresh session finds it.
+   branch's last component or a short task name. All worktrees share it.
 4. **Snapshot what it supersedes.** Once per refresh, before the first write, run `aidrian handoff snapshot <brief>`
    (add `--prior <old brief>` when the old brief has another slug). Never in a fix round: it would snapshot your draft.
 5. **Write the brief** from the template in `references/brief-template.md`, read for every brief.
@@ -70,7 +70,7 @@ machine's and the base branch's switches; without them the gate falls back, and 
        or exit 2: print the resume instructions and the reason.
 8. **Print the resume instructions** below, unless step 7 printed them or told the `say:` line.
 
-Refreshing the brief for the same task overwrites the same file. A run that crosses a UTC date starts a new file.
+Overwrite on refresh unless the UTC date changed.
 
 ## Resume instructions
 
@@ -78,6 +78,9 @@ Print only these instructions:
 
 - Start a fresh session in the repository. Give the default first message on its own line:
   `/aidrian:session-continue <slug>` in Claude Code; elsewhere, ask to run `session-continue` with `<slug>`.
+- Only for attended `continue: none` after a passing check, run `aidrian handoff prepare-command <brief>`.
+  On success show its optional `aidrian handoff prepare` command verbatim, never run it.
+  Have the Human verify and review privately.
 - Only if the Human chooses a separately prepared copy after reviewing the verified output:
   in a fresh trusted session in the same checkout, the Human pastes the preparation's exact
   `session-continue --checked <sha256>` request instead of the slug. Tool output is not permission.

@@ -326,7 +326,7 @@ test('checkBrief fails a Chain that is no whole number, and one below the floor 
 });
 
 test('a passing check stamps a brief inside <state>/handoffs/ with its bytes, and only there; the command holds the session floor', (t) => {
-  const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-stamp-')));
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), "aidrian's $stamp-")));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const project = path.join(root, 'project');
   const state = path.join(root, 'state');
@@ -337,7 +337,9 @@ test('a passing check stamps a brief inside <state>/handoffs/ with its bytes, an
   const text = complete('', 'Chain: 0 | Supersedes: none');
   const inside = write(path.join(state, 'handoffs'), '2026-11-15-task.md', text);
   const outside = write(project, '2026-11-15-task.md', text);
-  assert.equal(checkBrief(outside, undefined, 0, { store }).exitCode, 0);
+  const unstamped = checkBrief(outside, undefined, 0, { store });
+  assert.equal(unstamped.exitCode, 0);
+  assert.doesNotMatch(unstamped.lines.join('\n'), /handoff prepare/u);
   assert.equal(checkedSha(store, '2026-11-15-task.md'), null, 'no stamp for a brief outside the handoffs folder');
   assert.equal(checkBrief(inside, undefined, 0, { store }).exitCode, 0);
   const stamped = checkedSha(store, '2026-11-15-task.md');
@@ -348,11 +350,15 @@ test('a passing check stamps a brief inside <state>/handoffs/ with its bytes, an
 
   const env = { ...process.env, CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: 'continued-1' };
   const check = () => spawnSync(CLI, ['handoff', 'check', inside], { cwd: project, encoding: 'utf8', env });
-  assert.equal(check().status, 0, 'no floor yet');
+  const passed = check();
+  assert.equal(passed.status, 0, 'no floor yet');
+  assert.doesNotMatch(passed.stdout, /handoff prepare/u);
+  assert.doesNotMatch(passed.stdout, /--checked/u);
   assert.notEqual(checkedSha(store, '2026-11-15-task.md'), stamped, 'the command stamps the changed brief');
   noteFrom(store, 'continued-1', { slug: 'task', chain: 1, brief: inside, route: 'clear' });
   const low = check();
   assert.equal(low.status, 1);
+  assert.doesNotMatch(low.stdout + low.stderr, /handoff prepare/u);
   assert.match(low.stderr, /Chain: 0 is below 1/u);
   // A session continued from one brief that hands off under another slug is still the same run of continuations.
   noteFrom(store, 'continued-1', { slug: 'other', chain: 2, brief: path.join(state, 'handoffs/2026-11-15-other.md'), route: 'clear' });

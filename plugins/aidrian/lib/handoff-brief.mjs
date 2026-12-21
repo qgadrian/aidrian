@@ -62,19 +62,23 @@ function verifyCommand({ copy, sha }) {
 
 export const commands = {
   handoff: {
-    usage: '(check | snapshot) BRIEF [--prior BRIEF] | prepare BRIEF | continue BRIEF [--route ROUTE] | route [--route ROUTE] | verify COPY SHA256 | owner ID | end',
+    usage: '(check | snapshot) BRIEF [--prior BRIEF] | prepare-command BRIEF | prepare BRIEF | continue BRIEF [--route ROUTE] | route [--route ROUTE] | verify COPY SHA256 | owner ID | end',
     about: 'snapshot the brief a refresh supersedes, check the new brief holds the sections a resume needs, carries its identifiers, and wraps its lines, then arm its continuation; prepare saves a checked copy for manual resume; route prints the continue route this host runs, and writes nothing; verify checks the copy against its sha256 and prints the verified brief; owner names the background session that owns the work of a handoff chain now; end asks the last background hop of a chain, its work done, to end itself once this turn ends',
     async run(args) {
       const { values, positionals } = parseArgs({ args, allowPositionals: true, options: HANDOFF_OPTIONS });
       const [action, brief, ...extra] = positionals;
       const usage = () => problem(usageLines('handoff', commands.handoff.usage, 'usage: ').join('\n'));
-      if (action === 'prepare') {
+      if (action === 'prepare' || action === 'prepare-command') {
         if (!brief || extra.length || values.prior !== undefined || values.route !== undefined) return usage();
         const project = projectAt(process.cwd());
         const config = commandConfig(project, { exitCode: 2 });
         let candidate;
         try {
           candidate = checkedCandidate(projectStore(project, config), () => brief);
+          if (action === 'prepare-command') {
+            console.log(`aidrian handoff prepare ${shellQuoted(candidate.path)}`);
+            return 0;
+          }
           saveCheckedCopy(candidate);
         } catch (error) {
           if (candidate && error.code === 'EEXIST' && matchesCheckedCopy(candidate, { requirePrivate: true })) {
@@ -390,9 +394,7 @@ function carryForward(briefPath, briefText, prior) {
 // for the check again.
 function stamp(store, briefPath, bytes, lines) {
   try {
-    if (stampChecked(store, briefPath, createHash('sha256').update(bytes).digest('hex'))) {
-      lines.push(`Optional manual copy: aidrian handoff prepare ${shellQuoted(path.resolve(briefPath))}`);
-    }
+    stampChecked(store, briefPath, createHash('sha256').update(bytes).digest('hex'));
   } catch (error) {
     lines.push(`The pass could not be recorded for \`aidrian handoff continue\` (${error.code ?? error.message}).`);
   }

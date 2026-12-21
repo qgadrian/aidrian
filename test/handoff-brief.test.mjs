@@ -352,7 +352,7 @@ test('a passing check stamps a brief inside <state>/handoffs/ with its bytes, an
   const check = () => spawnSync(CLI, ['handoff', 'check', inside], { cwd: project, encoding: 'utf8', env });
   const passed = check();
   assert.equal(passed.status, 0, 'no floor yet');
-  assert.ok(passed.stdout.includes(`Optional manual copy: aidrian handoff prepare '${inside.replace("'", "'\\''")}'\n`));
+  assert.doesNotMatch(passed.stdout, /handoff prepare/u);
   assert.doesNotMatch(passed.stdout, /--checked/u);
   assert.notEqual(checkedSha(store, '2026-11-15-task.md'), stamped, 'the command stamps the changed brief');
   noteFrom(store, 'continued-1', { slug: 'task', chain: 1, brief: inside, route: 'clear' });

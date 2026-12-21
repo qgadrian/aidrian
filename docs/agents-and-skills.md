@@ -93,7 +93,7 @@ Claude Code runs each skill as `/aidrian:<skill>`. In Codex, select a skill from
 | --- | --- |
 | `planning-agent` | Writes or revises a local plan file. |
 | `plan-review` | Critiques a local plan. The Human approves each change. A gate stops re-running once it adds only minor findings, which go to the code review. |
-| `issue-plan` | Creates or revises an issue plan. Only the Human starts it in a dedicated session with the skill. If unavailable, `plan-review` explains that requirement rather than substituting the local planner. |
+| `issue-plan` | Creates or revises an issue plan. Only the Human starts it. If unavailable, `plan-review` points to a session where `issue-plan` is available rather than substituting the local planner. |
 | `initiative-agent` | Breaks a broad goal into a project of ordered tracker issues. |
 | `agent-issue-writer` | Drafts or creates tracker issues for agents. |
 | `challenge` | Tests a plan against the docs and code, one question at a time. |
@@ -136,7 +136,7 @@ Claude Code runs each skill as `/aidrian:<skill>`. In Codex, select a skill from
 | `knowledge` | Loads the project's rules. Every agent preloads it. |
 | `knowledge-update` | Adds or refreshes knowledge docs from evidence. |
 | `lesson` | Captures a session lesson into the inbox. |
-| `lesson-triage` | Routes each open lesson to a fix. Only the Human starts it in a dedicated session with the skill. If unavailable, `harness-health` points to such a session; `aidrian lesson list` only inspects the inbox. |
+| `lesson-triage` | Routes each open lesson to a fix. Only the Human starts it in a dedicated session with the skill. If unavailable, `harness-health` points to such a session; `aidrian lesson list` only lists pending lessons. |
 | `decision-review` | Goes through the decisions agents made alone with the Human: keep, undo, or change each. Only a person starts it. |
 | `harness-health` | Explains the top problems in `aidrian report health`. |
 | `harness-setup` | Sets up a project in one guided session through `harness-librarian`; on a set-up project, runs `harness-health`. |

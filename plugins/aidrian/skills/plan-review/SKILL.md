@@ -37,8 +37,9 @@ Skip backups, editor and temporary files, and `.json` files. Without a path, tak
 Several: list up to five newest first and ask. None: stop. Never build a plan from the conversation.
 Point to `planning-agent` only for non-issue plans.
 
-For missing or stale issue plans, only the Human starts `issue-plan` in a dedicated session where installed.
-If absent, explain that a supporting session is needed. Never substitute `planning-agent` for issue revision.
+For missing or stale issue plans, only the Human starts `issue-plan` where installed.
+If absent, explain that the Human needs a session where `issue-plan` is available.
+Never substitute `planning-agent` for issue revision.
 
 ## 2. Preflight
 

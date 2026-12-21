@@ -53,7 +53,7 @@ Agents are named as `aidrian:<name>` in Claude Code and `aidrian-<name>` in Code
 
 | Fix | Problems | What to do |
 | --- | --- | --- |
-| `lesson-triage` | A P1 lesson, a fix that recurred, or an inbox past `lessons.maxOpen` or `lessons.maxAgeDays` | Only the Human starts `lesson-triage` in a dedicated session where installed. If absent, explain that triage needs a session with the skill. `aidrian lesson list` is for read-only inspection, not triage. |
+| `lesson-triage` | A P1 lesson, a fix that recurred, or an inbox past `lessons.maxOpen` or `lessons.maxAgeDays` | Only the Human starts `lesson-triage` in a dedicated session where installed. If absent, explain that triage needs a session with the skill. `aidrian lesson list` only lists pending lessons. |
 | `split-doc` | The `always` docs over budget, a tagged doc over `taggedDocBytes`, one doc taking most of the bytes read, or a tagged doc nobody read | `harness-librarian` splits the doc into a short rule card and a reference, or drops its tags so that only search finds it. |
 | `agent-prompt` | An agent re-dispatched, or sent back by the stop hook, too often | `harness-mechanic` reviews that agent's prompt when it is a plugin agent (`lesson.target` is `plugin`); a project's own agent goes to the agent that owns its file. |
 | `deny-rule` | One of the plugin's rules blocking again and again | Check the rule against what the agents tried, which `aidrian report` shows as its most frequent match: reword the rule's message or the blocked agent's instructions, or capture a lesson. |

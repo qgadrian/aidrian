@@ -7,6 +7,21 @@ function skill(name) {
   return readFileSync(new URL(`../plugins/aidrian/skills/${name}/SKILL.md`, import.meta.url), 'utf8');
 }
 
+test('dropping an approach reconciles only authorized drafts and resumes the assignment', () => {
+  assert.match(skill('orchestration'), /Read `references\/briefs.md` .*when dropping an approach/);
+  const path = '../plugins/aidrian/skills/orchestration/references/briefs.md';
+  const section = readFileSync(new URL(path, import.meta.url), 'utf8')
+    .split('## Dropping an approach\n')[1].split('\n## ')[0].replace(/\s+/g, ' ');
+  assert.match(section, /pause or advisory review leaves drafts open.*decision within the assignment's authorized scope/);
+  assert.match(section, /Verify ownership, head SHA and status.*active writers and owners of dependent work.*Recheck/);
+  assert.ok(section.includes('owners of dependent work; confirm they have stopped or redirected affected work'));
+  assert.match(section, /Close only an unchanged, open, superseded draft owned by this assignment and only with permission/);
+  assert.match(section, /Explain why.*evidence.*keep the branch.*verify closure/);
+  assert.ok(section.includes('On uncertainty or a mismatch, hand off rather than assume closure'));
+  assert.match(section, /If permitted, update the parent tracker.*Otherwise record those in the handoff with the owner of the pending update/);
+  assert.match(section, /Keep unmet acceptance criteria open.*Resume remaining authorized work in the same turn/);
+});
+
 test('only a standalone quorum ends at the report', () => {
   const report = skill('quorum').split('## Report\n')[1];
   assert.ok(report.includes('Standalone, end here.'));

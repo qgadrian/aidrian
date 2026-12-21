@@ -301,12 +301,98 @@ test('an attempt branch resumes only when cut from the snapshot\'s branch the ea
   assert.equal(existsSync(runFolder(state, 'fourth')), false);
 });
 
+// One synchronous call at a time. Only pauseSync advances the clock; jsonl still reads
+// the holder on disk and asks the OS whether it lives, including at the deadline.
+function withLockClock(trace, call) {
+  const [now, wait, kill] = [Date.now, Atomics.wait, process.kill];
+  const start = Date.now();
+  let reads = 0;
+  Object.assign(trace, { checks: 0, waits: 0, elapsed: 0, violation: null });
+  const reject = (message) => {
+    trace.violation ??= new Error(message);
+    throw trace.violation;
+  };
+  function checkOwner(...args) {
+    if (args.length !== 2 || args[0] !== process.pid || args[1] !== 0) reject('unexpected owner probe');
+    if (trace.checks !== trace.waits || trace.checks >= 501) reject('extra owner check');
+    try {
+      const alive = Reflect.apply(kill, this, args);
+      if (alive === true) trace.checks++;
+      else trace.violation ??= new Error('owner check failed');
+      return alive;
+    } catch (error) {
+      // jsonl catches errors from process.kill.
+      trace.violation ??= error;
+      throw error;
+    }
+  }
+  function poll(view, index, expected, ms) {
+    if (arguments.length !== 4 || !(view instanceof Int32Array) || view.length !== 1 || view[0] !== 0
+      || !(view.buffer instanceof SharedArrayBuffer) || view.buffer.byteLength !== 4
+      || index !== 0 || expected !== 0 || ms !== 10) reject('unexpected lock poll');
+    if (trace.checks !== trace.waits + 1) reject('missing owner check');
+    if (trace.waits >= 500) reject('extra lock poll');
+    trace.waits++;
+    trace.elapsed += ms;
+    reads = 0;
+    return 'timed-out';
+  }
+  try {
+    Date.now = () => {
+      if (++reads > 1000) reject('lock clock stalled');
+      return start + trace.elapsed;
+    };
+    Atomics.wait = poll;
+    process.kill = checkOwner;
+    return call();
+  } finally {
+    try {
+      if (process.kill !== kill) process.kill = kill;
+    } finally {
+      try {
+        if (Atomics.wait !== wait) Atomics.wait = wait;
+      } finally {
+        if (Date.now !== now) Date.now = now;
+      }
+    }
+  }
+}
+
+function verifyPolls(trace) {
+  if (trace.violation) throw trace.violation;
+  assert.deepEqual([trace.waits, trace.elapsed, trace.checks], [500, 5000, 501], 'incomplete lock trace');
+}
+
+function assertLiveLock(file, call) {
+  // This process's live pid, but a nonce it never acquired.
+  const lock = `${file}.lock.99`;
+  writeFileSync(lock, JSON.stringify({ pid: process.pid, host: hostname(), nonce: 'other' }), { flag: 'wx' });
+  const owner = readFileSync(lock);
+  const entries = () => readdirSync(path.dirname(file)).sort();
+  const before = entries();
+  assert.deepEqual(before.filter((name) => name.startsWith(`${path.basename(file)}.lock.`)), [path.basename(lock)]);
+  const trace = {};
+  assert.throws(() => withLockClock(trace, call), (error) => error.code === LOCKED);
+  verifyPolls(trace);
+  assert.deepEqual(readFileSync(lock), owner);
+  assert.deepEqual(entries(), before, 'no release or new generation');
+}
+
 test('init holds the runs lock while it checks and makes the run: a live foreign lock makes it throw, and no run is made', (t) => {
+  const methods = () => [Date.now, Atomics.wait, process.kill];
+  const originals = methods();
+  const empty = {};
+  const marker = new Error('marker');
+  assert.equal(withLockClock(empty, () => marker), marker);
+  assert.deepEqual(methods(), originals);
+  assert.throws(() => verifyPolls(empty), /incomplete lock trace/u);
+  assert.throws(() => withLockClock({}, () => { throw marker; }), (error) => error === marker);
+  assert.deepEqual(methods(), originals);
+
   const { state, input, init } = setup(t);
+  const file = input(SNAPSHOT);
   mkdirSync(runsFolder(state), { recursive: true });
-  // Another live process holds the lock: this process's own pid, with a nonce it never wrote, so it is not held here.
-  writeFileSync(path.join(runsFolder(state), '.runs.lock.99'), JSON.stringify({ pid: process.pid, host: hostname(), nonce: 'other' }));
-  assert.throws(() => init('launch', input(SNAPSHOT)), (error) => error.code === LOCKED);
+  assertLiveLock(path.join(runsFolder(state), '.runs'), () => init('launch', file));
   assert.ok(!existsSync(runFolder(state, 'launch')));
 });
 
@@ -450,17 +536,30 @@ test('the pinned repository refuses an owner or name of . or ..', (t) => {
 });
 
 test('a ledger row is appended under the ledger\'s lock, and a run id of a wrong shape appends none', (t) => {
+  // Even a caller that catches the observer's exception cannot hide a bad poll.
+  for (const [ms, problem] of [[11, /unexpected lock poll/u], [10, /missing owner check/u]]) {
+    const trace = {};
+    withLockClock(trace, () => {
+      assert.throws(() => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms), problem);
+    });
+    assert.throws(() => verifyPolls(trace), problem);
+  }
+
   const { state, input, init } = setup(t);
   assert.equal(init('launch', input(SNAPSHOT)).exitCode, 0);
   const ledger = ledgerPath(state, 'launch');
-  writeFileSync(`${ledger}.lock.99`, JSON.stringify({ pid: process.pid, host: hostname(), nonce: 'other' }));
-  assert.throws(() => recordIssue(state, 'launch', { key: 'ENG-1', state: 'running' }), (error) => error.code === LOCKED);
+  const original = readFileSync(ledger);
+  assertLiveLock(ledger, () => recordIssue(state, 'launch', { key: 'ENG-1', state: 'running' }));
+  assert.deepEqual(readFileSync(ledger), original);
   assert.equal(ledgerRows(state, 'launch').length, 1, 'nothing appended while another holds the lock');
   writeFileSync(`${ledger}.lock.99.released`, '');
   recordIssue(state, 'launch', { key: 'ENG-1', state: 'running' });
+  const appended = readFileSync(ledger);
+  assert.deepEqual(appended.subarray(0, original.length), original);
   assert.deepEqual(ledgerRows(state, 'launch').slice(1).map(({ event, key, state: issueState }) => [event, key, issueState]), [['issue', 'ENG-1', 'running']]);
   assert.equal(recordIssue(state, '../escape', { key: 'ENG-1', state: 'done' }).problem, '"../escape" is not a run id');
   assert.ok(!existsSync(path.join(state, 'escape')));
+  assert.deepEqual(readFileSync(ledger), appended);
 });
 
 test('recording to a run that is not there makes no folder or lock, and init still works after', (t) => {

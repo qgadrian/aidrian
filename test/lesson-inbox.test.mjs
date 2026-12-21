@@ -7,11 +7,12 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { DEFAULTS, pluginRepository } from '../plugins/aidrian/lib/config.mjs';
-import { appendRow } from '../plugins/aidrian/lib/jsonl.mjs';
-import { formatStats } from '../plugins/aidrian/lib/lesson-cli.mjs';
-import { fold, lessonStats, moveLessons, nudge, parseCapture, similarLessons, triageOrder } from '../plugins/aidrian/lib/lesson-inbox.mjs';
+import { appendRow, realFile } from '../plugins/aidrian/lib/jsonl.mjs';
+import { commands, formatStats } from '../plugins/aidrian/lib/lesson-cli.mjs';
+import { fold, lessonStats, moveLessons, nudge, parseCapture, pluginInboxPath, similarLessons, triageOrder } from '../plugins/aidrian/lib/lesson-inbox.mjs';
 import { pluginProjectId } from '../plugins/aidrian/lib/project.mjs';
 import { cliCall } from './cli-call.mjs';
+import { verifyPolls, withLockClock } from './jsonl-lock-clock.mjs';
 
 const CLI = path.resolve(import.meta.dirname, '../plugins/aidrian/bin/aidrian');
 const DAY = 86_400_000;
@@ -401,27 +402,63 @@ test('every lesson command that writes waits for the inbox lock: resolve, add --
   }
 });
 
+async function assertLocked(consumer, run, cliArgs) {
+  const file = realFile(await consumer.inbox());
+  const plugin = realFile(pluginInboxPath(consumer.env));
+  assert.ok(plugin < file, 'the plugin lock comes first');
+  const lock = holdLock(file);
+  const entries = (inbox) => readdirSync(path.dirname(inbox)).sort();
+  const before = entries(file);
+  const owner = readFileSync(lock);
+  const data = existsSync(plugin) ? ['inbox.jsonl'] : [];
+  assert.deepEqual(entries(plugin), [...data, 'inbox.jsonl.lock.1', 'inbox.jsonl.lock.1.released']);
+
+  // runCli awaits the import. Only the handler's synchronous part polls the lock.
+  const original = commands.lesson.run;
+  const methods = [Date.now, Atomics.wait, process.kill];
+  const trace = {};
+  let calls = 0;
+  let result;
+  try {
+    commands.lesson.run = function (...args) {
+      commands.lesson.run = original;
+      calls++;
+      return withLockClock(trace, () => Reflect.apply(original, this, args));
+    };
+    result = await run(cliArgs);
+  } finally {
+    if (!calls) commands.lesson.run = original;
+  }
+  assert.equal(calls, 1);
+  assert.equal(commands.lesson.run, original);
+  assert.deepEqual([Date.now, Atomics.wait, process.kill], methods);
+  verifyPolls(trace);
+  assert.deepEqual(result, { status: 1, stdout: '', stderr: `${file} is locked by another process (pid ${process.pid}, ${lock}); try again\n` });
+  assert.deepEqual(entries(file), before, 'no release, new generation or new inbox');
+  assert.deepEqual(readFileSync(lock), owner);
+  assert.deepEqual(entries(plugin), [...data, 'inbox.jsonl.lock.2', 'inbox.jsonl.lock.2.released']);
+  assert.equal(JSON.parse(readFileSync(`${plugin}.lock.2`, 'utf8')).pid, process.pid);
+}
+
 test('a writer whose lock stays held fails with one line and writes nothing', async (t) => {
-  const { run, add, inbox } = setup(t);
-  const id = add('to resolve');
-  const before = readFileSync(await inbox(), 'utf8');
-  // This test's own process holds the lock and never lets it go while the command waits.
-  const lock = holdLock(await inbox());
-  const resolved = await run(['resolve', id, '--outcome', 'rejected', '--link', 'x']);
-  assert.deepEqual([resolved.status, resolved.stdout, resolved.stderr], [1, '', `${await inbox()} is locked by another process (pid ${process.pid}, ${lock}); try again\n`]);
-  assert.equal(readFileSync(await inbox(), 'utf8'), before);
+  const consumer = setup(t);
+  const id = consumer.add('to resolve');
+  const file = await consumer.inbox();
+  const before = readFileSync(file);
+  await assertLocked(consumer, consumer.run, ['resolve', id, '--outcome', 'rejected', '--link', 'x']);
+  assert.deepEqual(readFileSync(file), before);
+  assert.equal(existsSync(pluginInboxPath(consumer.env)), false);
 });
 
 test('update writes nothing when it cannot lock the inbox a new target moves the lesson to', async (t) => {
   const consumer = setup(t);
   const plugin = await checkout(consumer, 'plugin', pluginRepository());
   const id = consumer.add('a plugin lesson', ['--target', 'plugin']);
-  const before = readFileSync(await plugin.inbox(), 'utf8');
+  const before = readFileSync(await plugin.inbox());
   // The move back goes to the consumer's inbox, which the plugin's checkout neither reads nor writes otherwise.
-  const lock = holdLock(await consumer.inbox());
-  const back = await plugin.run(['update', id, '--target', 'project']);
-  assert.deepEqual([back.status, back.stdout, back.stderr], [1, '', `${await consumer.inbox()} is locked by another process (pid ${process.pid}, ${lock}); try again\n`]);
-  assert.equal(readFileSync(await plugin.inbox(), 'utf8'), before, 'no update row without its move');
+  await assertLocked(consumer, plugin.run, ['update', id, '--target', 'project']);
+  assert.equal(existsSync(await consumer.inbox()), false);
+  assert.deepEqual(readFileSync(await plugin.inbox()), before, 'no update row without its move');
   assert.deepEqual((await plugin.json(['list', id])).map((row) => row.target), ['plugin']);
 });
 

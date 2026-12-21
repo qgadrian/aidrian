@@ -28,6 +28,7 @@ function compare(expected, observed, metadata, agent) {
   const difference = same ? 'different-variant' : 'different-model';
   if (same && (!expected.variant || !observed.variant)) return 'unknown-variant';
   if (same && expected.variant === observed.variant) return 'match';
+  if (metadata?.modelAlternatives && metadata.aidrianEfforts) return difference;
   if (!metadata || !/^aidrian-[a-z][a-z0-9-]{0,79}$/u.test(agent) || agent === coordinator) return difference;
   const model = `${observed.providerID}/${observed.id}`;
   if (observed.providerID.includes('/') || !/^[a-zA-Z0-9][a-zA-Z0-9._-]*(?:\/[a-zA-Z0-9][a-zA-Z0-9._:-]*)+$/u.test(model) ||

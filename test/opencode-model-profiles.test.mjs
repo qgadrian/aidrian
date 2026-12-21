@@ -38,7 +38,13 @@ test('project can select inheritance and clear preferences offline', async t => 
     location: { directory },
     storage: { store: () => [state, fn => fn(state)] },
     data: { location: { model: { sync: async () => {}, list: () => [] } } },
-    client: { rpc: () => { assert.ok(online); return { inspect: async () => ({ directory, roles: [{ id: coordinator }, { id: worker }] }) }; } },
+    client: { rpc: () => {
+      assert.ok(online);
+      return { inspect: async (_, options) => ({
+        directory: options?.location?.directory ?? cwd,
+        roles: [{ id: coordinator }, { id: worker }],
+      }) };
+    } },
     ui: { model: { current: () => undefined }, dialog: {
       select: ({ title }) => { titles.push(title); return keys.shift(); },
       confirm: () => true, alert: ({ message }) => assert.fail(message),

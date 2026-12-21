@@ -1,7 +1,7 @@
 import '../scripts/test-state.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { configure, preferences, parseField, openSession } from '../plugins/aidrian-opencode-mod/settings.mjs';
+import { configure, preferences, parseField, openSession, confirmSession } from '../plugins/aidrian-opencode-mod/settings.mjs';
 import { providerUsage, sessionUsage, subscriptions } from '../plugins/aidrian-opencode-mod/subscriptions.mjs';
 import { nativeName } from '../plugins/aidrian/opencode/orchestration.mjs';
 
@@ -13,9 +13,25 @@ test('only navigate after confirming stored child assignments', async () => {
   const context = { client: { session }, ui: { router: { navigate: route => routes.push(route) } } };
   await assert.rejects(openSession(context, plan), /specialist models/);
   assert.deepEqual(routes, []);
-  session.get = async () => ({ ...structuredClone(plan), id: 'new' });
-  await openSession(context, plan);
+  const location = { directory: process.cwd() };
+  session.get = async () => ({ ...structuredClone(plan), id: 'new', location: { directory: '/other' } });
+  await assert.rejects(openSession(context, plan, location), /project/);
+  assert.deepEqual(routes, []);
+  session.get = async () => ({ ...structuredClone(plan), id: 'new', location });
+  await openSession(context, plan, location);
   assert.equal(routes[0].sessionID, 'new');
+});
+
+test('switching terminal projects during confirmation prevents creation', async () => {
+  const location = { directory: process.cwd() };
+  let created = false;
+  const context = {
+    location,
+    ui: { dialog: { confirm: async () => { location.directory = '/other'; return true; } } },
+    client: { session: { create: async () => { created = true; } } },
+  };
+  await assert.rejects(confirmSession(context, { metadata: {} }, location, { roles: [] }), /project/);
+  assert.equal(created, false);
 });
 
 test('cockpit persists only saved changes and reset restores CLI options', async () => {

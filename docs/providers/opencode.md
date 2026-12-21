@@ -139,6 +139,19 @@ these choices privately. Project selections take precedence across worktrees sha
 an Aidrian project ID. Existing terminal agent exceptions remain directory-specific.
 Without a selection, native inheritance and existing project choices still apply.
 
+Choose **Manage profiles** to create a personal profile or duplicate a template.
+To try a change, choose **Duplicate openai**, name the copy, adjust the roles
+and choose **Save profile**. Reopen **Model profiles**, select the copy, review
+the assignments and choose **Start one session**. This leaves both defaults intact.
+Set a default model, then choose model and variant exceptions by responsibility.
+Selecting inheritance removes an exception. Save checks the current model catalogue;
+Cancel discards the draft. Saving does not select a new profile. Editing an active
+one affects future launches. Renaming updates project and personal selections.
+If a profile changes, disappears or gets renamed during preview, reopen the picker
+and review the assignments again before setting a default.
+Deleting a profile clears a matching personal default and switches matching project
+selections to native inheritance. Existing sessions keep their original assignments.
+
 `openai` uses GPT-6.3 Astra, with low effort for coordination, exploration, testing
 and documentation, high for architecture and review, medium elsewhere. `openai-low`
 uses low effort throughout. `openai-deepseek` assigns implementation to DeepSeek
@@ -150,6 +163,23 @@ coordinator calls must match the confirmed role and model when session metadata 
 available. Resumes, nested calls, separate review engines, other plugins and unreadable
 session metadata remain outside this check. Profiles are routing preferences, not
 provider isolation. Use native provider controls for mandatory restrictions.
+
+**Choose model alternatives for one session** allows one additional model and
+variant per unpinned specialist. Only providers already in the selected profile
+are offered. Check the exact alternatives before confirming: choosing another
+provider can send project context there and incur charges. The coordinator can
+request the alternative on fresh direct calls for complex work. Omitting the
+model keeps the original choice. There is no automatic retry or failover.
+This option and adaptive effort are separate launch modes.
+
+**Start one session with adaptive effort** appears after previewing a named profile.
+The confirmation authorizes the listed `provider/model#variant` choices per specialist
+for that session only. Higher effort may cost more. The server plugin must advertise
+`adaptiveEffort`. Only unpinned roles with a profile default among `low`, `medium`, `high`
+and at least two of those variants advertised can vary. Native, team, personal project
+and terminal overrides stay fixed. Omitting the model keeps the profile default.
+The choices apply to fresh direct dispatches. Native variant transport was checked
+with a loopback provider on OpenCode 2.6.6; autonomous selection remains unverified.
 
 ### Compare profile outcomes
 

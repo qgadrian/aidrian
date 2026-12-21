@@ -1,0 +1,89 @@
+import '../scripts/test-state.mjs';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { editProfiles, previewSelection, saveProfile } from '../plugins/aidrian-opencode-mod/profile-editor.mjs';
+import { templates } from '../plugins/aidrian-opencode-mod/profiles.mjs';
+
+const models = [{ providerID: 'openai', id: 'gpt-6.3-astra', variants: [{ id: 'low' }, { id: 'high' }] }];
+const base = templates['openai-low'];
+const high = { providerID: 'openai', id: 'gpt-6.3-astra', variant: 'high' };
+
+test('default selection rejects edits, deletion and rename after preview without changing defaults', () => {
+  for (const scope of ['personal', 'project']) {
+    for (const change of ['edit', 'delete', 'rename']) {
+      const state = { profiles: { trial: structuredClone(base) }, personal: 'trial', selections: { a: 'trial' } };
+      const save = previewSelection(state, 'trial', 'a');
+      if (change === 'edit') state.profiles.trial.default.effort = 'high';
+      else saveProfile(state, { original: 'trial', before: base, name: 'next', draft: change === 'rename' ? base : undefined }, models);
+      const current = structuredClone(state);
+      assert.throws(() => save(state, scope), /changed|Unknown profile/);
+      assert.deepEqual(state, current);
+    }
+  }
+});
+
+test('unchanged custom profiles, templates and inheritance can become defaults', () => {
+  for (const name of ['trial', 'openai-low', 'inherit']) {
+    const state = { profiles: { trial: base } };
+    const save = previewSelection(state, name, 'a');
+    const current = structuredClone(state);
+    save(current, 'personal');
+    assert.equal(current.personal, name);
+    assert.equal(current.selections, undefined);
+    save(current, 'project');
+    assert.deepEqual(current.selections, { a: name });
+  }
+});
+
+function run(state, ...keys) {
+  const next = () => keys.shift();
+  return editProfiles({ select: next, prompt: next, confirm: next }, state, fn => fn(state), models, next, () => models);
+}
+
+test('a withdrawn variant cannot replace the active profile during editing', async () => {
+  const state = { profiles: { trial: structuredClone(base) }, personal: 'trial' };
+  const keys = ['trial', 'edit', 'default', ':save', ':cancel'];
+  const alerts = [];
+  const dialog = { select: () => keys.shift(), alert: value => alerts.push(value.title) };
+  await editProfiles(dialog, state, fn => fn(state), models, () => high,
+    async () => [{ ...models[0], variants: [{ id: 'low' }] }]);
+  assert.deepEqual(alerts, ['Profile not saved']);
+  assert.deepEqual(state, { profiles: { trial: base }, personal: 'trial' });
+});
+
+test('duplicate creates a separate draft and cancellation keeps the saved selection', async () => {
+  const state = {};
+  await run(state, 'openai-low', 'trial', 'review', high, ':save');
+  assert.equal(state.profiles.trial.review.effort, 'high');
+  assert.equal(base.review, undefined);
+  assert.equal(state.personal, undefined);
+  await run(state, 'trial', 'edit', 'review', 'inherit', ':cancel');
+  assert.equal(state.profiles.trial.review.effort, 'high');
+});
+
+test('create, rename and delete update only the corresponding defaults', async () => {
+  const state = {};
+  await run(state, ':new', 'trial', 'default', high, ':save');
+  state.personal = 'trial';
+  state.selections = { a: 'trial', b: 'openai' };
+  await run(state, 'trial', 'edit', ':rename', 'new-name', ':save');
+  assert.equal(state.personal, 'new-name');
+  assert.deepEqual(state.selections, { a: 'new-name', b: 'openai' });
+  await run(state, 'new-name', 'delete', false);
+  assert.equal(state.personal, 'new-name');
+  await run(state, 'new-name', 'delete', true);
+  assert.equal(state.personal, undefined);
+  assert.deepEqual(state.selections, { a: 'inherit', b: 'openai' });
+  assert.deepEqual(state.profiles, {});
+});
+
+test('invalid choices and stale writes leave stored profiles intact', () => {
+  const state = { profiles: { trial: base } };
+  for (const name of ['openai', 'trial', 'manage', '__proto__', 'constructor', '']) {
+    assert.throws(() => saveProfile(state, { name, draft: base }, models));
+  }
+  assert.throws(() => saveProfile(state, { name: 'new', draft: {} }, models), /default model/);
+  assert.throws(() => saveProfile(state, { name: 'new', draft: base }, []), /unavailable/);
+  assert.throws(() => saveProfile(state, { original: 'trial', before: {}, name: 'next', draft: base }, models), /changed/);
+  assert.deepEqual(state, { profiles: { trial: base } });
+});

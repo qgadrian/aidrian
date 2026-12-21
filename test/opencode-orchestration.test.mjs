@@ -38,6 +38,12 @@ test('an inherited child follows the draft coordinator without pinning its model
   assert.throws(() => launchPlan({ roles: effortOnly }, draft, models, root), /unsupported variant/);
 });
 
+test('role inspection advertises both optional routing modes to every installer', () => {
+  const profile = inspectRoles(agents, catalog);
+  assert.equal(profile.adaptiveEffort, true);
+  assert.equal(profile.adaptiveModels, true);
+});
+
 test('effort alone follows the selected primary and allows terminal replacement', () => {
   const profile = inspectRoles(agents, catalog);
   profile.roles = projectRoles(profile.roles, { explorer: { effort: 'low' }, orchestrator: { effort: 'low' } });

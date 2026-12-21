@@ -1,8 +1,9 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import { assignment, available, coordinator, launchPlan, nativeName, profileRpc, profileVersion } from '../aidrian/opencode/orchestration.mjs';
+import { adaptiveEfforts, alternative, assignment, available, coordinator, eligibleModel, eligibleRoles, launchPlan, nativeName, profileRpc, profileVersion, reference } from '../aidrian/opencode/orchestration.mjs';
 import { selection, templates, lookup, withProfile } from './profiles.mjs';
+import { editProfiles, previewSelection } from './profile-editor.mjs';
 import { isDeepStrictEqual } from 'node:util';
 
 const sections = {
@@ -87,7 +88,7 @@ async function chooseModel(dialog, models) {
 async function inspect(context) {
   const location = context.location ?? context.data.location.default();
   if (location.directory !== process.cwd()) throw new Error('Open the trusted local project from its launch directory.');
-  const profile = await context.client.rpc(profileRpc).inspect({});
+  const profile = await context.client.rpc(profileRpc).inspect({}, { location: { directory: location.directory } });
   if (profile.directory !== location.directory) throw new Error('The bridge and terminal have different project directories.');
   try {
     const script = fileURLToPath(new URL('./project.mjs', import.meta.url));
@@ -151,32 +152,112 @@ async function assignments(context, saved, persist, state) {
   }
 }
 
-async function start(context, overrides, state, name) {
+export function alternativeOptions(raw, overrides, profile, models, metadata) {
+  if (!raw.adaptiveModels) throw new Error('Update the Aidrian server plugin for model alternatives.');
+  const options = new Map();
+  for (const { id } of eligibleRoles(raw, overrides)) {
+    const choices = models.filter(model => eligibleModel(profile, metadata, id, model));
+    if (choices.length) options.set(id, choices);
+  }
+  if (!options.size) throw new Error('No unpinned specialist has another available model in this profile.');
+  return options;
+}
+
+async function alternatives(dialog, raw, overrides, profile, models, metadata) {
+  const options = alternativeOptions(raw, overrides, profile, models, metadata);
+  const draft = {};
+  while (true) {
+    const id = await dialog.select({ title: 'Optional model for complex work', options: [
+      ...[...options.keys()].map(id => option(id, id, draft[id] ?? 'Fixed')),
+      option('Review alternatives', ':review'), cancel,
+    ] });
+    if (!id || id === 'cancel') return;
+    if (id === ':review') {
+      if (Object.keys(draft).length) return draft;
+      throw new Error('Select at least one alternative.');
+    }
+    const ref = await chooseModel(dialog, options.get(id));
+    if (ref === 'inherit') delete draft[id];
+    else if (ref) draft[id] = alternative(raw, overrides, profile, models, metadata, id, ref);
+  }
+}
+
+async function start(context, state, name, adaptive) {
   const { profile: raw, location, models } = await inspect(context);
+  const overrides = state.projects[location.directory] ?? {};
+  const pinsAtLaunch = JSON.stringify(overrides);
+  const checkPins = () => {
+    if (JSON.stringify(state.projects[location.directory] ?? {}) !== pinsAtLaunch) {
+      throw new Error('Assignments changed. Preview the profile again.');
+    }
+  };
   const profile = active(raw, state, name);
   const plan = launchPlan(profile, overrides, models, currentModel(context));
+  if (adaptive === 'effort') plan.metadata.aidrianEfforts = adaptiveEfforts(raw, overrides, models, plan.metadata);
+  if (adaptive === 'model') {
+    const choices = await alternatives(context.ui.dialog, raw, overrides, profile, models, plan.metadata);
+    if (!choices) return;
+    const fresh = await inspect(context);
+    const current = active(fresh.profile, state, name);
+    const pins = state.projects[process.cwd()] ?? {};
+    const updated = launchPlan(current, pins, fresh.models, currentModel(context));
+    if (!isDeepStrictEqual(updated, plan) || fresh.profile.identity !== raw.identity) {
+      throw new Error('Assignments changed. Preview the profile again.');
+    }
+    for (const [id, value] of Object.entries(choices)) {
+      const [pair, variant] = value.split('#');
+      const ref = reference({ model: pair, effort: variant }, id);
+      alternative(fresh.profile, pins, current, fresh.models, updated.metadata, id, ref);
+    }
+    updated.metadata.modelAlternatives = choices;
+    checkPins();
+    return confirmSession(context, updated, fresh.location, current, checkPins);
+  }
+  return confirmSession(context, plan, location, profile, checkPins);
+}
+
+export async function confirmSession(context, plan, location, profile, checkPins) {
+  const { directory } = location;
+  const adaptive = plan.metadata.aidrianEfforts;
   const summary = profile.roles.map(role => {
     if (role.id === coordinator) return `Primary: ${nativeName(plan.model)}`;
     const choice = plan.metadata.aidrianModels[role.id];
+    const variants = plan.metadata.aidrianEfforts?.[role.id];
+    if (variants) return `${role.id}: ${variants.map(value => `${choice.model}#${value}`).join(', ')} (default: ${choice.effort})`;
     const name = choice ? choice.model + (choice.effort ? `#${choice.effort}` : '') : nativeName(plan.model);
-    return `${role.id}: ${name}`;
+    const other = plan.metadata.modelAlternatives?.[role.id];
+    return `${role.id}: ${name}${other ? ` · alternative: ${other}` : ''}`;
   });
   if (profile.name) summary.unshift(`${profile.name} · permitted providers: ${profile.providers.join(', ')}`);
-  const ok = await context.ui.dialog.confirm({ title: 'Start a new coordinated session?', message: summary.join('\n') });
+  if (adaptive) summary.unshift('Authorize the coordinator to choose the listed variants for each new specialist in this session only. Higher effort may cost more.');
+  if (plan.metadata.modelAlternatives) summary.unshift('Authorize these alternatives for fresh direct calls in this session only. Project context may reach another provider and incur charges.');
+  let title = adaptive ? 'Authorize these model variants and start one session?' : 'Start a new coordinated session?';
+  if (plan.metadata.modelAlternatives) title = 'Authorize these model alternatives and start one session?';
+  const ok = await context.ui.dialog.confirm({ title, message: summary.join('\n') });
   if (!ok) return;
-  await openSession(context, plan, location);
+  const current = context.location ?? context.data.location.default();
+  if (current?.directory !== directory || process.cwd() !== directory) {
+    throw new Error('The terminal project changed. Preview the profile again.');
+  }
+  checkPins?.();
+  await openSession(context, plan, { directory });
 }
 
 export async function openSession(context, plan, location) {
   const created = await context.client.session.create({ ...plan, location });
   const session = await context.client.session.get({ sessionID: created.id });
   if (session.metadata?.coordinatorProfile !== plan.metadata.coordinatorProfile ||
+      !isDeepStrictEqual(session.metadata?.modelAlternatives, plan.metadata.modelAlternatives) ||
+      !isDeepStrictEqual(session.metadata?.aidrianEfforts, plan.metadata.aidrianEfforts) ||
       !isDeepStrictEqual(session.metadata?.aidrianModels, plan.metadata.aidrianModels)) {
     throw new Error('The session did not retain the confirmed specialist models. No prompt was sent.');
   }
   if (session.agent !== coordinator || !session.model || nativeName(session.model) !== nativeName(plan.model)) {
     const actual = session.model ? nativeName(session.model) : 'no model';
     throw new Error(`Expected ${coordinator} · ${nativeName(plan.model)}, received ${session.agent} · ${actual}. No prompt was sent.`);
+  }
+  if (session.id !== created.id || !location?.directory || session.location?.directory !== location.directory) {
+    throw new Error('The returned session does not match the confirmed project. No prompt was sent.');
   }
   context.ui.router.navigate({ type: 'session', sessionID: session.id });
 }
@@ -201,6 +282,7 @@ export function settings(context) {
       title: `Model profiles · Active: ${label ?? 'unknown'}`,
       options: [
         ...names.map(key => option(key === 'inherit' ? 'Native inheritance' : key, key)),
+        option('Manage profiles', 'manage'),
         option('Clear project selection', 'clear-project', state.personal ?? 'inherit'),
         option('Clear personal default', 'clear-personal'),
       ],
@@ -212,8 +294,11 @@ export function settings(context) {
       return update(s => { if (s.selections) delete s.selections[id]; });
     }
     const { profile, models } = await inspect(context);
+    if (name === 'manage') return editProfiles(dialog, state, update, models, chooseModel,
+      async () => (await inspect(context)).models);
     const id = profile.identity;
     const preview = active(profile, state, name);
+    const saveSelection = previewSelection(state, name, id);
     const overrides = state.projects[project] ?? {};
     const selected = currentModel(context);
     // Saving native inheritance is valid even before a primary model is selected.
@@ -226,14 +311,14 @@ export function settings(context) {
     const scope = await dialog.select({ title: `Use ${name}`, options: [
       option('Start one session', 'once'), option('Set project default', 'project'),
       option('Set personal default', 'personal'),
+      ...(name === 'inherit' ? [] : [option('Start one session with adaptive effort', 'adaptive')]),
+      ...(name !== 'inherit' && profile.adaptiveModels ? [option('Choose model alternatives for one session', 'alternatives')] : []),
     ] });
     if (!scope) return;
-    if (scope === 'once') return start(context, overrides, state, name);
-    await update(s => {
-      s.selections ??= {};
-      if (scope === 'personal') s.personal = name;
-      if (scope === 'project') s.selections[id] = name;
-    });
+    if (scope === 'once') return start(context, state, name);
+    if (scope === 'adaptive') return start(context, state, name, 'effort');
+    if (scope === 'alternatives') return start(context, state, name, 'model');
+    await update(s => saveSelection(s, scope));
   }
   const cockpit = () => configure(dialog, context.options, state.cockpit, draft => update(s => { s.cockpit = draft; }));
   async function menu() {
@@ -245,7 +330,7 @@ export function settings(context) {
     if (key === 'cockpit') return cockpit();
     if (key === 'profiles') return profiles();
     if (key === 'models') return assignments(context, state.projects[project], draft => update(s => { s.projects[project] = draft; }), state);
-    if (key === 'start') return start(context, state.projects[project] ?? {}, state);
+    if (key === 'start') return start(context, state);
   }
   const command = (id, title, action) => ({
     id, title, palette: true,

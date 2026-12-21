@@ -92,6 +92,7 @@ test('model alternatives match exact recorded names; missing variants give no au
   assert.equal(comparison(options, { ...alternate, variant: undefined }), 'unknown-variant');
   assert.equal(comparison({ modelAlternatives: { other: 'second/group/probe#high' } }, alternate), 'different-model');
   const both = { ...options, aidrianEfforts: { [agent]: ['low', 'high'] } };
+  assert.equal(comparison(both, alternate), 'different-model');
   assert.equal(comparison(both, { ...model, variant: 'high' }), 'different-variant');
   const bare = { modelAlternatives: { [agent]: 'second/group/probe' } };
   assert.equal(comparison(bare, { ...alternate, variant: 'default' }), 'listed-alternative');

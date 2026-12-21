@@ -26,7 +26,8 @@ import { summaryContext } from '../lib/summary-context.mjs';
 import { Buffer } from 'node:buffer';
 import path from 'node:path';
 
-import { idleContext, lastAssistantText, markOf, modelIdentity, sessionCall, skipped } from './call.mjs';
+import { idleContext, lastAssistantText, markOf, modelIdentity, READ_MS, readsOf, sessionCall, skipped } from './call.mjs';
+import { effortGuidance } from './orchestration.mjs';
 import { answered, run, settle, transform } from './output.mjs';
 
 const START = 'SessionStart';
@@ -90,6 +91,18 @@ async function systemParts(runner, sessionID) {
   if (runner.notices.length > 0) parts.push(systemPart(runner.notices.join('\n'), 'notice'));
   const lines = typeof sessionID === 'string' ? await runner.starts.get(sessionID) : null;
   if (typeof lines === 'string' && lines !== '') parts.push(systemPart(lines, 'start'));
+  if (runner.context?.options?.orchestration === true && typeof sessionID === 'string' && sessionID) {
+    const reads = readsOf(runner.context, READ_MS);
+    try {
+      const session = await reads.get(sessionID);
+      const guidance = session?.id === sessionID && effortGuidance(session);
+      if (guidance) parts.push(systemPart(guidance, 'effort'));
+    } catch {
+      // Optional guidance must never suppress the hook notices or session start.
+    } finally {
+      reads.end();
+    }
+  }
   return parts;
 }
 

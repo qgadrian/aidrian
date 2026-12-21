@@ -62,7 +62,7 @@ export function inspectRoles(agents, catalog) {
     const ref = agent.model;
     roles.push({ id: agent.id, source: ref ? 'native' : 'inherit', ...(ref && { ref }) });
   }
-  return { roles, conflicts };
+  return { roles, conflicts, adaptiveEffort: true, adaptiveModels: true };
 }
 
 // A native model without a variant requests its own default. It must not
@@ -127,6 +127,92 @@ export function launchPlan(profile, overrides, models, selected) {
   return { agent: coordinator, model, metadata };
 }
 
+const efforts = ['low', 'medium', 'high'];
+const specialist = id => typeof id === 'string' && /^aidrian-[a-z][a-z0-9-]{0,79}$/u.test(id) && id !== coordinator;
+const safeModel = model => typeof model === 'string' && model.length <= 256 &&
+  /^[a-zA-Z0-9][a-zA-Z0-9._-]*(?:\/[a-zA-Z0-9][a-zA-Z0-9._:-]*)+$/u.test(model);
+
+// Inspect the roles before profile defaults are filled in: even an effort-only project pin wins.
+export function adaptiveEfforts(raw, overrides, models, { coordinatorProfile, aidrianModels }) {
+  if (raw.adaptiveEffort !== true) throw new Error('Update the Aidrian server plugin before using adaptive effort.');
+  if (!coordinatorProfile) throw new Error('Select a named profile for adaptive effort.');
+  const allowed = {};
+  for (const { id, ref, effort } of raw.roles) {
+    if (!specialist(id) || ref || effort || Object.hasOwn(overrides, id)) continue;
+    const choice = aidrianModels[id];
+    if (!safeModel(choice?.model) || !efforts.includes(choice.effort)) continue;
+    const resolved = reference(choice, id);
+    const model = models.find(m => m.providerID === resolved.providerID && m.id === resolved.id);
+    const variants = efforts.filter(value => model?.variants.some(v => v.id === value));
+    if (variants.length > 1 && variants.includes(choice.effort)) allowed[id] = variants;
+  }
+  if (!Object.keys(allowed).length) throw new Error('No unpinned specialist has multiple supported effort levels.');
+  return allowed;
+}
+
+export function eligibleRoles(raw, overrides) {
+  return raw.roles.filter(({ id, ref, effort }) => specialist(id) && !ref && !effort && !Object.hasOwn(overrides, id));
+}
+
+export function eligibleModel(profile, { aidrianModels }, id, ref) {
+  const model = `${ref.providerID}/${ref.id}`;
+  return profile.providers.includes(ref.providerID) && safeModel(model) && model !== aidrianModels[id].model;
+}
+
+export function alternative(raw, overrides, profile, models, metadata, id, ref) {
+  if (raw.adaptiveModels !== true) throw new Error('Update the Aidrian server plugin for model alternatives.');
+  if (!metadata.coordinatorProfile || !eligibleRoles(raw, overrides).some(role => role.id === id)) {
+    throw new Error('Choose an unpinned specialist in a named profile.');
+  }
+  if (!profile.providers.includes(ref.providerID)) throw new Error('Provider outside the selected profile.');
+  available(ref, models, id);
+  const model = `${ref.providerID}/${ref.id}`;
+  const { aidrianModels } = metadata;
+  if (model === aidrianModels[id].model) throw new Error('Choose a different model or use adaptive effort.');
+  if (!safeModel(model) || (ref.variant && !/^[a-zA-Z0-9_-]{1,48}$/u.test(ref.variant))) {
+    throw new Error('Unsupported alternative model or variant identifier.');
+  }
+  return nativeName(ref);
+}
+
+function permittedModels({ modelAlternatives, aidrianEfforts: allowed, aidrianModels }, id) {
+  if (modelAlternatives && allowed) return [];
+  const alternate = modelAlternatives?.[id];
+  if (specialist(id) && typeof alternate === 'string' && aidrianModels?.[id]) {
+    const [model, variant, ...extra] = alternate.split('#');
+    if (model !== aidrianModels[id].model && !extra.length && safeModel(model) &&
+        (variant === undefined || /^[a-zA-Z0-9_-]{1,48}$/u.test(variant))) {
+      return [alternate];
+    }
+  }
+  if (!specialist(id) || !allowed || !Object.hasOwn(allowed, id)) return [];
+  const variants = allowed[id];
+  const choice = aidrianModels?.[id];
+  if (!safeModel(choice?.model) || !Array.isArray(variants) || variants.length < 2 || variants.length > efforts.length ||
+      new Set(variants).size !== variants.length ||
+      !variants.includes(choice.effort) || !variants.every(value => efforts.includes(value))) return [];
+  return variants.map(value => `${choice.model}#${value}`);
+}
+
+export function effortGuidance(session) {
+  const metadata = session?.metadata;
+  if (session?.agent !== coordinator || session.parentID || !metadata?.coordinatorProfile) return '';
+  const rows = [];
+  const { modelAlternatives, aidrianEfforts } = metadata;
+  for (const id of Object.keys(modelAlternatives ?? aidrianEfforts ?? {})) {
+    const choices = permittedModels(metadata, id);
+    if (choices.length) rows.push(`${id}: ${choices.join(', ')}`);
+  }
+  if (!rows.length) return '';
+  return [
+    'For this session only, the Human authorized these subagent.model choices for fresh direct dispatches.',
+    metadata.modelAlternatives
+      ? 'Omit model for the profile default. Choose a listed alternative only for complex work or a substantive unresolved failure. Never retry automatically.'
+      : 'Omit model for the profile default. When permitted, choose low for routine work, medium for standard work or high for complex work.',
+    ...rows,
+  ].join('\n');
+}
+
 // Only a fresh direct dispatch from an explicitly configured coordinator receives its frozen choices.
 export async function applyChoices(context, event) {
   if (event.tool !== 'subagent' || event.agent !== coordinator) return;
@@ -152,7 +238,10 @@ export async function applyChoices(context, event) {
       return;
     }
     if (!model) throw new Error('Specialist outside the confirmed profile.');
-    if (input.model !== undefined && input.model !== model) throw new Error('Model differs from the confirmed profile.');
+    if (input.model !== undefined && input.model !== model) {
+      if (permittedModels(session.metadata, input.agent).includes(input.model)) return;
+      throw new Error('Model differs from the confirmed profile.');
+    }
     event.input = { ...input, model };
     return;
   }

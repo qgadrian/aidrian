@@ -42,22 +42,28 @@ test('OpenCode refuses a merge command even with a received review', (t) => {
   assert.equal(result.command, undefined);
 });
 
-test('a bridge without merge guard delivery gets neither approval nor a merge command', (t) => {
+test('hosts without merge guard delivery get neither approval nor a merge command', (t) => {
   const r = repo(t);
   r.record((state) => {
     state.outcome = { status: 'received', head: HEAD, at: '2026-11-03T14:00:00.000Z' };
   });
-  for (const args of [['7', '--json'], ['7', '--check', '--json']]) {
-    for (const capabilities of [{}, { mergeGuard: false }]) {
-      const { forge } = cliForge(r.text);
-      const lines = [];
-      const code = runAutoMergeCommand(args, r.project, { forge, runHost: { name: 'Example', delivery: 'bridge', capabilities },
-        out: { log: (line) => lines.push(line), error: assert.fail } });
-      assert.equal(code, 1);
-      const result = JSON.parse(lines[0]);
-      assert.equal(result.reason, 'host');
-      assert.equal(result.effective, false);
-      assert.equal(result.command, undefined);
+  for (const host of [...HOSTS, { name: 'Example', delivery: 'bridge' }]) {
+    const missing = { ...host.capabilities };
+    delete missing.mergeGuard;
+    for (const capabilities of [missing, { ...missing, mergeGuard: false }]) {
+      const runHost = { ...host, capabilities };
+      for (const args of [['7', '--json'], ['7', '--check', '--json']]) {
+        const label = `${host.id ?? host.name}: mergeGuard=${capabilities.mergeGuard ?? 'missing'}, ${args.join(' ')}`;
+        const { forge } = cliForge(r.text);
+        const lines = [];
+        const code = runAutoMergeCommand(args, r.project, { forge, runHost,
+          out: { log: (line) => lines.push(line), error: assert.fail } });
+        assert.equal(code, 1, label);
+        const result = JSON.parse(lines[0]);
+        assert.equal(result.reason, 'host', label);
+        assert.equal(result.effective, false, label);
+        assert.equal(result.command, undefined, label);
+      }
     }
   }
 });

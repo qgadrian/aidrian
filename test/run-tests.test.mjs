@@ -163,6 +163,46 @@ test('the arguments after the script reach the runner', (t) => {
   assert.deepEqual(Object.keys(rows(run.stderr)), ['quiet.test.mjs']);
 });
 
+test('only local runs with parallelism above three and no explicit concurrency default to two files', (t) => {
+  const where = folder(t);
+  const setup = pathToFileURL(path.join(ROOT, 'scripts/test-state.mjs')).href;
+  for (const [parallelism, ci, args, capped] of [
+    [4, undefined, [], true],
+    [4, '', ['--test-reporter=tap', 'quiet.test.mjs'], true],
+    [4, undefined, ['--test-shard=1/2'], true],
+    [1, undefined, [], false],
+    [3, undefined, [], false],
+    [4, '1', [], false],
+    [4, 'false', ['--test-shard=1/2'], false],
+    [4, undefined, ['--test-concurrency=1'], false],
+    [4, undefined, ['--test-shard=1/2', '--test-concurrency', '5'], false],
+    [4, undefined, ['--test-concurrency=bad'], false],
+    [4, undefined, ['--test-concurrency'], false],
+  ]) {
+    const ciStatement = ci === undefined ? 'delete process.env.CI' : `process.env.CI = ${JSON.stringify(ci)}`;
+    const expectedFlags = capped ? ['--test-concurrency=2'] : [];
+    const preload = `
+      import childProcess from 'node:child_process';
+      import { EventEmitter } from 'node:events';
+      import { syncBuiltinESMExports } from 'node:module';
+      import os from 'node:os';
+      ${ciStatement};
+      os.availableParallelism = () => ${parallelism};
+      childProcess.spawn = (_, argv) => {
+        console.log(JSON.stringify(argv));
+        const child = new EventEmitter();
+        process.nextTick(() => child.emit('exit', 0));
+        return child;
+      };
+      syncBuiltinESMExports();
+    `;
+    const run = runTests(where, args, ['--import', `data:text/javascript,${encodeURIComponent(preload)}`]);
+    assert.equal(run.status, 0, run.stderr);
+    assert.deepEqual(JSON.parse(run.stdout), ['--test', '--import', setup, ...expectedFlags, ...args],
+      `parallelism=${parallelism} CI=${ci} ${args.join(' ')}`);
+  }
+});
+
 test('the run exits with the runner`s status, and 1 when a signal ended the runner', (t) => {
   const where = folder(t);
   assert.equal(runTests(where, ['fails.test.mjs']).status, 1);

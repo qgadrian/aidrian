@@ -55,6 +55,12 @@ the numbers a change to the suite's time moves. The counts cover the processes a
 a command or hook a test starts counts as one, and the processes it starts in turn are not counted.
 A file run alone, `node --test test/<name>.test.mjs`, still works the same way, with no table.
 
+When `CI` is unset or empty and Node reports more than three available hardware threads (`os.availableParallelism()`),
+the script defaults to two test files at a time, including for selected files and local shards. This limits contention
+but can make a run take longer on an idle machine. The limit applies per invocation, not across simultaneous runs.
+Otherwise Node keeps its default, including when `CI=false` (a nonempty value). To override either default, pass
+`--test-concurrency=N` or `--test-concurrency N` before the files, for example `npm test -- --test-concurrency=1 test/run-tests.test.mjs`.
+
 `make` lists the same tasks.
 
 A change under `plugins/aidrian-claude-mod/` also passes `claude plugin validate plugins/aidrian-claude-mod` and

@@ -93,7 +93,7 @@ import { fenceFor, writeIssueFile } from './project-issue-text.mjs';
 import { keptLines, keptPrompt } from './project-kept.mjs';
 import { appendToRun, attendedProblem, haltOf, issueBranch, planRun, readCapped, readRun, recordedHead, runFolder, runPlace, runsFolder, RUN_ID, SERIAL, withRunLock } from './project-run.mjs';
 import { custody, custodyWaiverProblem, driverOf, endedIn, hostContinued, isStartRow, ISSUE_ATTEMPTS, latestStart, resultAuthorProblem, resumerProblem, runStore, spentAttempts, startRows, startsOf, timeOf, ATTEMPT_CEILING } from './project-run-guard.mjs';
-import { accessProblem, feedbackHeld, guardedFolders, haltAnswer, hostStartProblem, indexLinkProblem, linkTripwire, placeHolders, prepareAttempt, runLog, runLogFile, stateWorkFolders, sweepAttempts, unverifiedNote, writeShellVars } from './project-start.mjs';
+import { accessProblem, feedbackHeld, guardedFolders, haltAnswer, hostStartProblem, indexLinkProblem, linkTripwire, missingProjectStart, placeHolders, prepareAttempt, runLog, runLogFile, stateWorkFolders, sweepAttempts, unverifiedNote, writeShellVars } from './project-start.mjs';
 import { ancestorProblem, commitFiles, commitGitlinks, isGuarded, namedFiles, pushProblem, repositoryProblem, trustProblem } from './project-trust.mjs';
 import { holdsProblem } from './project-forge-holds.mjs';
 import { runnerCheck } from './project-runners.mjs';
@@ -685,8 +685,9 @@ function startContext(given) {
   const pushed = pushProblem(project.root, found.init.repository);
   if (pushed) return plain(pushed);
   const facade = given.forge ?? forgeFor(project.root);
-  const cap = detectHost({ env }).capabilities.projectStart;
-  if (!cap) return plain('this host declares no way to start a project run\'s session (capabilities.projectStart)');
+  const host = detectHost({ env });
+  const cap = host.capabilities.projectStart;
+  if (!cap) return plain(missingProjectStart(host));
   if (cap.confined !== true) {
     return { answer: haltAnswer('this host\'s project start is not confined to a fresh clone under its own sandbox (capabilities.projectStart.confined), and a session no Human attends starts only confined') };
   }

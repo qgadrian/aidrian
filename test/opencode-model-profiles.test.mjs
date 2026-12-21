@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import { coordinator, projectRoles, launchPlan, applyChoices } from '../plugins/aidrian/opencode/orchestration.mjs';
 import { lookup, selection, withProfile } from '../plugins/aidrian-opencode-mod/profiles.mjs';
-import { settings } from '../plugins/aidrian-opencode-mod/settings.mjs';
+import { assignmentOptions, settings } from '../plugins/aidrian-opencode-mod/settings.mjs';
 
 const worker = 'aidrian-harness-mechanic';
 const models = [
@@ -16,11 +16,11 @@ const models = [
 const roles = projectRoles([{ id: coordinator }, { id: worker }]);
 const profile = (name, batch = roles) => withProfile({ roles: batch }, name, lookup({}, name));
 
-test('personal effort overrides a matching native assignment without masking a different model', () => {
+test('profile effort replaces personal effort without masking a different native model', () => {
   const personal = { 'harness-mechanic': { effort: 'high' } };
   const plan = ref => launchPlan(profile('openai-low', projectRoles(
     [{ id: coordinator }, { id: worker, ref }], personal, personal)), {}, models);
-  assert.equal(plan(models[0]).metadata.aidrianModels[worker].effort, 'high');
+  assert.equal(plan(models[0]).metadata.aidrianModels[worker].effort, 'low');
   assert.throws(() => plan(models[1]), /native/);
 });
 
@@ -103,9 +103,27 @@ test('profile launch freezes assignments, checks provider boundaries and preserv
   assert.throws(() => launchPlan(profile('openai-deepseek'), {}, models.slice(0, 1)), /unavailable/);
 });
 
-test('effort-only exceptions are checked against the selected provider and native conflicts are visible', () => {
+test('profile preview and launch replace project pairs, including fallback, unless pinned in the terminal', () => {
+  const project = { model: 'deepseek/deepseek-flash', effort: 'high' };
+  const batch = projectRoles([...roles, { id: 'aidrian-integrator' }],
+    { orchestrator: project, integrator: project }, { 'harness-mechanic': project });
+  const named = profile('openai', batch);
+  const plan = launchPlan(named, {}, models);
+  assert.equal(plan.model.variant, 'low');
+  assert.deepEqual(plan.metadata.aidrianModels[worker], lookup({}, 'openai').implementation);
+  assert.deepEqual(plan.metadata.aidrianModels['aidrian-integrator'], lookup({}, 'openai').default);
+  assert.equal(assignmentOptions(named.roles, {})[2].description,
+    'openai/gpt-6.3-astra#medium · model: openai / default · effort: openai / default');
+  const pin = { ...models[0], variant: 'high' };
+  assert.equal(launchPlan(named, { [worker]: pin }, models).metadata.aidrianModels[worker].effort, 'high');
+  assert.deepEqual(launchPlan(profile('inherit', batch), {}, models).metadata.aidrianModels[worker], project);
+});
+
+test('profile replaces effort-only settings but still checks variants and native conflicts', () => {
   const batch = projectRoles(roles, { 'harness-mechanic': { effort: 'medium' } });
-  assert.throws(() => launchPlan(profile('openai-deepseek', batch), {}, models), /unsupported variant/);
+  const named = profile('openai-deepseek', batch);
+  assert.equal(launchPlan(named, {}, models).metadata.aidrianModels[worker].effort, 'high');
+  assert.throws(() => launchPlan(named, {}, [models[0], { ...models[1], variants: [] }]), /unsupported variant/);
   const native = projectRoles([{ id: coordinator }, { id: worker, ref: models[1] }]);
   assert.throws(() => launchPlan(profile('openai', native), {}, models), /native/);
 });

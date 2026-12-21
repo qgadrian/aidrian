@@ -9,17 +9,63 @@ test('only navigate after confirming stored child assignments', async () => {
   const plan = { agent: 'aidrian-coordinator', model: { providerID: 'p', id: 'm' },
     metadata: { aidrianModels: { 'aidrian-explorer': { model: 'p/m' } } } };
   const routes = [];
-  const session = { create: async () => ({ id: 'new' }), get: async () => ({ ...plan, metadata: {} }) };
-  const context = { client: { session }, ui: { router: { navigate: route => routes.push(route) } } };
-  await assert.rejects(openSession(context, plan), /specialist models/);
-  assert.deepEqual(routes, []);
   const location = { directory: process.cwd() };
-  session.get = async () => ({ ...structuredClone(plan), id: 'new', location: { directory: '/other' } });
+  const session = { create: async () => ({ id: 'ses_new' }), get: async () => ({ ...plan, id: 'ses_new', location, metadata: {} }) };
+  const router = { current: () => ({ type: 'home' }), navigate: route => routes.push(route) };
+  const context = { location, client: { session }, ui: { router } };
+  await assert.rejects(openSession(context, plan, location), /specialist models/);
+  assert.deepEqual(routes, []);
+  session.get = async () => ({ ...structuredClone(plan), id: 'ses_new', location: { directory: '/other' } });
   await assert.rejects(openSession(context, plan, location), /project/);
   assert.deepEqual(routes, []);
-  session.get = async () => ({ ...structuredClone(plan), id: 'new', location });
+  session.get = async () => ({ ...structuredClone(plan), id: 'ses_new', location });
   await openSession(context, plan, location);
-  assert.equal(routes[0].sessionID, 'new');
+  assert.equal(routes[0].sessionID, 'ses_new');
+});
+
+test('only explicit consent on a stable route opens a different unreverted root', async () => {
+  const plan = { agent: 'aidrian-coordinator', model: { providerID: 'p', id: 'm' }, metadata: {} };
+  function start({ consent = true, created, stored, change, home } = {}) {
+    const location = { directory: process.cwd() };
+    const route = home ? { type: 'home' } : { type: 'session', sessionID: 'ses_old' };
+    const calls = [];
+    const step = name => {
+      calls.push(name);
+      if (change === `${name}:route`) route.sessionID = 'ses_other';
+      if (change === `${name}:project`) location.directory = '/other';
+    };
+    const session = {
+      create: async () => { step('create'); return { id: 'ses_new', ...created }; },
+      get: async () => { step('get'); return { ...plan, location, id: 'ses_new', ...stored }; },
+    };
+    const router = { current: () => route, navigate: target => calls.push(target.sessionID) };
+    const dialog = { confirm: async () => { step('confirm'); return consent; } };
+    const context = { location, client: { session }, ui: { router, dialog } };
+    return { calls, result: confirmSession(context, plan, location, { roles: [] }) };
+  }
+  for (const home of [true, false]) {
+    const { calls, result } = start({ home });
+    await result;
+    assert.deepEqual(calls, ['confirm', 'create', 'get', 'ses_new']);
+  }
+  const declined = start({ consent: 'true' });
+  await declined.result;
+  assert.deepEqual(declined.calls, ['confirm']);
+  for (const field of ['created', 'stored']) {
+    for (const invalid of [{ parentID: 'ses_parent' }, { revert: {} }, { id: 'ses_old' }, { id: 'bad' }, { id: ['ses_new'] }]) {
+      const { calls, result } = start({ [field]: invalid });
+      await assert.rejects(result, /root session/);
+      assert.deepEqual(calls, field === 'created' ? ['confirm', 'create'] : ['confirm', 'create', 'get']);
+    }
+  }
+  const steps = ['confirm', 'create', 'get'];
+  for (const [index, step] of steps.entries()) {
+    for (const field of ['route', 'project']) {
+      const { calls, result } = start({ change: `${step}:${field}` });
+      await assert.rejects(result, /project or route/);
+      assert.deepEqual(calls, steps.slice(0, index + 1));
+    }
+  }
 });
 
 test('switching terminal projects during confirmation prevents creation', async () => {
@@ -27,7 +73,8 @@ test('switching terminal projects during confirmation prevents creation', async 
   let created = false;
   const context = {
     location,
-    ui: { dialog: { confirm: async () => { location.directory = '/other'; return true; } } },
+    ui: { router: { current: () => ({ type: 'home' }) },
+      dialog: { confirm: async () => { location.directory = '/other'; return true; } } },
     client: { session: { create: async () => { created = true; } } },
   };
   await assert.rejects(confirmSession(context, { metadata: {} }, location, { roles: [] }), /project/);

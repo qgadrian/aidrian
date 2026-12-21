@@ -126,7 +126,11 @@ picker; native agents remain available according to OpenCode permissions.
 
 **Start orchestrator session** checks advertised models and variants, then asks
 for confirmation before opening a fresh root with the chosen primary model or
-the current model. No prompt is sent. The session stores child choices for fresh
+the current model. Only an explicit yes starts creation. The terminal must stay in
+the same project and on Home or the same session through confirmation, creation
+and readback. Before navigating, aidrian checks for a matching, unreverted root
+with a valid ID different from the starting session. These checks cannot prove
+the root has no history. No prompt is sent. The session stores child choices for fresh
 direct dispatches. Explicit models and resumed children keep native behavior.
 Build and Plan remain available. Existing review requirements still apply.
 To uninstall, remove only the added roles and orchestration option and restart.

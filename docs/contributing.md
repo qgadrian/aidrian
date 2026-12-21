@@ -28,7 +28,8 @@ and each record's retention to those 30 days.
 
 Before recording success, `Tests (Node 24, 1/2)` also downloads the official OpenCode 2.6.6 Linux x64 baseline archive,
 checks its SHA-256 before extraction and runs the package registration test separately, independent of file sharding.
-The test must pass: a missing or invalid CLI, a skip or no matching test fails the job.
+CI requires the named test's TAP success line without a skip or TODO directive. Node can count the file itself
+as a pass when no test matches, so the pass count alone cannot prove registration.
 
 Push a change once its touched tests pass, and let CI run the commands of `npm run check`: a full local run on a loaded machine once
 held a fix back for two hours. Run it locally only when CI cannot, once, before marking ready.

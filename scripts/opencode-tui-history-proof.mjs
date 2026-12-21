@@ -33,6 +33,14 @@ async function probe(ctx, directory) {
     pages.push(page.data.length);
     return page;
   } } }, sessionID);
+  ctx.ui.router.navigate({ type: 'session', sessionID });
+  await ctx.data.session.sync(sessionID);
+  let estimate;
+  await handoffEstimate({
+    client: ctx.client, data: ctx.data,
+    ui: { router: ctx.ui.router, dialog: { alert({ message }) { estimate = message; } } },
+  }).run();
+  if (!estimate?.startsWith('Context tokens: first 42, latest 17\nCalls: 2 · Compactions: 1\n')) throw Error();
   return { sessionID, pages, text, cancelled };
 }
 
@@ -52,6 +60,7 @@ async function run() {
       writeFileSync(join(plugin, 'tui.ts'), `
         import { writeFileSync } from 'node:fs';
         import { readClientUsage } from ${JSON.stringify(fileURLToPath(source))};
+        import { handoffEstimate } from ${JSON.stringify(fileURLToPath(new URL('../plugins/aidrian-opencode-mod/handoff-estimate.mjs', import.meta.url)))};
         ${probe.toString()}
         export default { id: 'terminal-history', setup(ctx) {
           setTimeout(() => probe(ctx, ${JSON.stringify(dir)})

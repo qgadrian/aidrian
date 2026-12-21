@@ -51,6 +51,11 @@ functional('invalid session, missing terminal client or failed continuation give
   assert.equal(calls, 2);
 });
 
+functional('a finished reply without usage invalidates earlier context', async () => {
+  const missing = { ...assistant, id: 'msg_b', finish: 'stop', tokens: undefined };
+  assert.equal(await read(() => page([assistant, missing])), null);
+});
+
 functional('the shared handoff fold sees the whole session in order, without message bodies', async () => {
   const requests = [];
   const text = await read((request) => {

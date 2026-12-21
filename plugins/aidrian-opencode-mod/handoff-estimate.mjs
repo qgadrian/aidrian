@@ -1,0 +1,42 @@
+import { readClientUsage } from '../aidrian/lib/hosts/opencode-transcript.mjs';
+import { BRIEF_CALLS, RESUME_TOKENS, handoffCost, sessionUsage } from '../aidrian/lib/session-length.mjs';
+
+function idleRoot(ctx) {
+  const route = ctx.ui.router.current();
+  const id = route?.sessionID;
+  if (route?.type !== 'session' || typeof id !== 'string' || !/^ses_[A-Za-z0-9]+$/u.test(id)) return;
+  const sessions = ctx.data.session;
+  const root = sessions.get(id);
+  if (root?.id === id && root.parentID == null && root.revert == null && sessions.status(id) === 'idle') return id;
+}
+
+async function estimate(ctx) {
+  const id = idleRoot(ctx);
+  if (!id) return;
+  const text = await readClientUsage(ctx.client, id);
+  if (!text || idleRoot(ctx) !== id) return;
+  const usage = sessionUsage(text);
+  const { first, last, calls, compactions } = usage;
+  if (![first, last].every(n => Number.isSafeInteger(n) && n > 0)) return;
+  const { ratio, breakEven } = handoffCost(usage);
+  const payoff = breakEven == null ? 'none' : `~${Math.ceil(breakEven)} more calls`;
+  return [
+    `Context tokens: first ${first}, latest ${last}`,
+    `Calls: ${calls} · Compactions: ${compactions}`,
+    `Current vs fresh: ~${ratio.toPrecision(3)}× · Break-even: ${payoff}`,
+    `Defaults: ${BRIEF_CALLS} brief calls, ${RESUME_TOKENS} resume tokens`,
+  ].join('\n');
+}
+
+export function handoffEstimate(ctx) {
+  return {
+    id: 'aidrian.handoff-estimate', title: 'Aidrian: Estimate handoff cost', palette: true,
+    async run() {
+      const message = await estimate(ctx).catch(() => null);
+      await ctx.ui.dialog.alert({
+        title: 'Handoff estimate',
+        message: message ?? 'Unavailable. Stay on an idle, unreverted root with recorded usage.',
+      });
+    },
+  };
+}

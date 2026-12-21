@@ -57,6 +57,24 @@ test('screenshot confirmation identifies the resolved pull request before upload
   assert.match(before, /named body section or a new comment\)\. Get one explicit confirmation per request/u);
 });
 
+test('screenshot publication and readback stay on the confirmed pull request and destination', () => {
+  const skill = read('../pr-screenshot/SKILL.md');
+  const embed = section(skill, '4. Embed');
+  assert.ok(embed.includes('give `pr-write` the confirmed pull request number `<n>`, repository `<owner>/<repo>`, section and markup'));
+  for (const action of ['view', 'edit', 'comment']) assert.ok(embed.includes(`gh pr ${action} <n> --repo <owner>/<repo>`), action);
+  assert.ok(embed.includes('on that existing pull request only'));
+  assert.ok(embed.includes('Save the new comment URL or ID from the posting result'));
+  const verify = section(skill, '5. Verify');
+  for (const rule of [
+    'gh pr view <n> --repo <owner>/<repo> --json number,url,body,comments',
+    'each reference in the confirmed named body section', 'exact new comment matching the saved URL or ID',
+    'exactly once across the body and all comments', 'Never re-upload',
+    'incomplete or ambiguous evidence, a wrong location or a duplicate, retry the read only',
+    "Never change another person's comment", 'complete readback proves a reference absent everywhere',
+    'repair just that missing reference', 'Never repost the comment',
+  ]) assert.ok(verify.includes(rule), rule);
+});
+
 test('an unverified invariant the session can prove itself is gathered, never a question to the Human of how', () => {
   const plan = read('references/review-plan.md');
   const fix = section(plan, '`fix_required`');

@@ -461,7 +461,9 @@ team, an error, or a missing field, takes the next route as before. It runs loca
 posts the run's command and result lines as a comment of the pull request, and ingests the screenshots with
 `aidrian pr ingest`, which keeps them on this machine, and a visual reviewer cites them as `capture:<key>`. The
 session never posts the screenshots on this route: publishing them stays with the `pr-screenshot` skill and its own
-confirmation. It never posts a secret or session token from the login.
+confirmation. That skill verifies each reference in the confirmed pull request's named section or exact new comment
+and checks for duplicates across the body and all comments. Incomplete evidence calls for another read, not another upload.
+The session never posts a secret or session token from the login.
 With both switches on, the judge settles an invariant the run proves with `aidrian pr settle <PR> --flow <id> --accept
 <invariant> --evidence <url> --reason "<what it shows>" --head <sha> --judge <agent>`, `<url>` being that comment.
 With either off, the session asks the Human to approve that `--accept`, not how to get the proof. A local run settles

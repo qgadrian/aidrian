@@ -2123,7 +2123,7 @@ one consistent host version throughout each run.
   records `background: true` and `status: "async_launched"`. Otherwise `background` is false and `status`
   is null. A false flag means the launch was not confirmed, not that the caller waited for the child.
   On 2.6.6 `node scripts/opencode-role-proof.mjs` matched `agent_id` to the independently observed
-  child on fresh, resumed and nested dispatches.
+  child on fresh, resumed and nested dispatches. All three rows recorded `background: true` and `status: "async_launched"`.
 - An MCP server whose namespace ends in `_`, holds `__`, or is `opencode`, `automation`, `machine`, or `browser`, or
   whose tool's effective name starts with `mcp__`, has no standard name: its calls run no route and are counted
   unguarded after execution. In tests the before-call hook refuses any unidentified tool with trace status `unknown`

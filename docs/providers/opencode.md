@@ -1206,7 +1206,7 @@ session read that fails is no run, traced as a `skip` with `read`, and neither i
 gets, the plugin's `bin/` first on the service's, so its lines name commands as a shell there finds them; a session
 with a `PATH` of its own in OpenCode is not read. No script runs on a request of a session that started. A session's
 `session.deleted` event drops its kept lines. The bridge registers `context` and `compaction` when it has something
-for them: a start route, a `SessionEnd` subscription that could fail later, a `PreCompact` route
+for them: a `session.deleted` subscription (including for start or Stop alone), a `PreCompact` route
 (compaction only), or a notice, such as the one that says no Node was found.
 
 Every hook that is no tool hook, the start, stop, compaction, and prompt hooks, runs with the root session's own folder,

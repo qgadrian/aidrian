@@ -147,8 +147,8 @@ async function registerAll(context, seams) {
     }
   }
   if (!await register(() => context.shell.hook('create.before', (event) => addBin(event, bin)))) lost(trace, notices, 'create.before', [], "aidrian's bin folder is not put on the shell's PATH");
-  // SessionEnd can lose its stream after setup, even with no start route to carry the notice.
-  const deliver = notices.length > 0 || hooks.has('context') || hooks.has(DELETED_EVENT);
+  // Even Stop alone listens for deletion and can lose the stream after setup.
+  const deliver = notices.length > 0 || runner.listening;
   if (deliver) await add(context.session, 'context', contextHook(runner), "aidrian's start lines and these notices do not reach the model");
   if (absolute(node) && hooks.has('context') && !hooks.has('prompt')) {
     await add(context.session, 'prompt', namesHook(runner, scripts), 'the names reminder is unavailable');

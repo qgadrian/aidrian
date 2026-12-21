@@ -165,9 +165,10 @@ Deleting a profile clears a matching personal default and switches matching proj
 selections to native inheritance. Existing sessions keep their original assignments.
 
 With the cockpit loaded, the status row under the prompt shows `profile <name>` when the root
-session launched with a named profile, in that session and its children. A session without the label
-started natively or with native inheritance, whatever the saved default is. The label names the
+session launched with a named profile, in that session and its children. The label names the
 profile chosen at launch, so it stays after a manual model switch or a later profile edit.
+OpenCode hides it with the other prompt details and in shell mode, so a missing label alone does
+not prove that a session has no profile. The saved default never sets it.
 Turn it off with **Session model profile** in **Aidrian: Settings → Cockpit**. OpenCode 2.6.6 has no
 plugin slot in the row that shows the agent and model.
 

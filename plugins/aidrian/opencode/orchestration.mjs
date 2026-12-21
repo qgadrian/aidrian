@@ -84,7 +84,10 @@ export function projectRoles(roles, defaults = {}, local = {}) {
     else if (effort) effortSource = native ? 'native' : 'team';
     const sources = { model: modelSource, effort: effortSource };
     if (!model) return { id: role.id, effort, sources };
-    return { id: role.id, ref: reference({ model, effort }, role.id), sources };
+    const resolved = { id: role.id, ref: reference({ model, effort }, role.id), sources };
+    // Keep the installed pair for profile conflict checks across the project helper's JSON boundary.
+    if (native && (personal.model || personal.effort)) resolved.nativeRef = native;
+    return resolved;
   });
 }
 

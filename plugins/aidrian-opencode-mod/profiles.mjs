@@ -52,12 +52,9 @@ export function withProfile(profile, name, choices) {
     const group = Object.keys(groups).find(key => groups[key].includes(role.id));
     const key = group && choices[group] ? group : 'default';
     const ref = reference(choices[key], key);
-    if (role.sources.model === 'native') {
-      // A personal effort replaced the native variant before this point. Only the model is still native.
-      const expected = role.sources.effort === 'personal project' ? { ...ref, variant: role.ref.variant } : ref;
-      if (nativeName(role.ref) !== nativeName(expected)) {
-        return { ...role, conflict: `native ${nativeName(role.ref)} differs from ${nativeName(ref)}` };
-      }
+    const native = role.nativeRef ?? ((role.sources?.model ?? role.source) === 'native' ? role.ref : undefined);
+    if (native && nativeName(native) !== nativeName(ref)) {
+      return { ...role, conflict: `native ${nativeName(native)} differs from ${nativeName(ref)}` };
     }
     const source = `${name} / ${key}`;
     return { ...role, effort: undefined, ref, sources: { model: source, effort: source } };

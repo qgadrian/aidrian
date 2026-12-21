@@ -16,11 +16,28 @@ const models = [
 const roles = projectRoles([{ id: coordinator }, { id: worker }]);
 const profile = (name, batch = roles) => withProfile({ roles: batch }, name, lookup({}, name));
 
-test('profile effort replaces personal effort without masking a different native model', () => {
+test('future roles without source metadata receive the profile fallback', () => {
+  const [role] = profile('openai', [{ id: 'aidrian-product-manager' }]).roles;
+  assert.deepEqual(role.ref, { providerID: 'openai', id: 'gpt-6.3-astra', variant: 'medium' });
+});
+
+test('personal model cannot hide a native conflict from a named profile', () => {
+  const id = 'aidrian-product-manager';
+  const batch = projectRoles([{ id: coordinator }, { id, ref: { providerID: 'native', id: 'custom' } }],
+    {}, { 'product-manager': { model: 'personal/local' } });
+  assert.deepEqual(profile('inherit', batch).roles[1].ref, { providerID: 'personal', id: 'local' });
+  const named = profile('openai', JSON.parse(JSON.stringify(batch)));
+  assert.throws(() => launchPlan(named, {}, models), /native native\/custom differs/);
+  assert.equal(launchPlan(named, { [id]: models[0] }, models).metadata.aidrianModels[id].model, 'openai/gpt-6.3-astra');
+});
+
+test('profile checks the original native model and variant before replacing personal effort', () => {
   const personal = { 'harness-mechanic': { effort: 'high' } };
   const plan = ref => launchPlan(profile('openai-low', projectRoles(
     [{ id: coordinator }, { id: worker, ref }], personal, personal)), {}, models);
-  assert.equal(plan(models[0]).metadata.aidrianModels[worker].effort, 'low');
+  assert.equal(plan({ ...models[0], variant: 'low' }).metadata.aidrianModels[worker].effort, 'low');
+  assert.throws(() => plan(models[0]), /native/);
+  assert.throws(() => plan({ ...models[0], variant: 'medium' }), /#medium differs/);
   assert.throws(() => plan(models[1]), /native/);
 });
 

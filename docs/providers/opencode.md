@@ -147,7 +147,8 @@ an Aidrian project ID. Existing terminal agent exceptions remain directory-speci
 When starting a session or explicitly applying a named profile, each role takes both model
 and effort from the profile, including its fallback, ahead of team and personal project settings.
 Explicit terminal choices for individual roles still win within the profile's providers.
-A conflicting native assignment still requires a terminal override. With **Native inheritance**
+A different installed native model or variant still requires a terminal override, even
+when a personal project setting masks it. With **Native inheritance**
 or no selection, project choices still apply before parent inheritance.
 A default takes effect through **Start orchestrator session**. Opening OpenCode normally ignores it.
 

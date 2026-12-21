@@ -140,15 +140,26 @@ To uninstall, remove only the added roles and orchestration option and restart.
 ### Named model profiles
 
 In **Aidrian: Settings → Model profiles**, preview assignments before using a profile
-once, for a project, or as the personal default across projects. The terminal stores
+in the open session, in one new session, or as the default for new orchestrator sessions
+in this project or everywhere. The terminal stores
 these choices privately. Project selections take precedence across worktrees sharing
 an Aidrian project ID. Existing terminal agent exceptions remain directory-specific.
 Without a selection, native inheritance and existing project choices still apply.
+A default takes effect through **Start orchestrator session**. Opening OpenCode normally ignores it.
+
+**Apply to this session** appears when an open root session belongs to the terminal's project.
+After a confirmation it switches that session to `aidrian-coordinator` and the profile's
+orchestrator model, and replaces the stored specialist choices. The session must be idle.
+Specialists already started keep their model; other sessions and both defaults stay unchanged.
+The new model's provider receives the conversation so far and starts without a prompt cache.
+A model or agent picked in the prompt but not yet sent wins over the session's own, so aidrian
+compares the prompt's model afterwards and asks for a check when it differs. It cannot read the
+prompt's agent. Applying **Native inheritance** clears the profile and keeps the current model.
 
 Under **Actions**, choose **Manage profiles** to create a personal profile or duplicate a template.
 To try a change, choose **Duplicate openai**, name the copy, adjust the roles
-and choose **Save profile**. Reopen **Model profiles**, select the copy, review
-the assignments and choose **Start one session**. This leaves both defaults intact.
+and choose **Save profile**. aidrian then asks where to use the copy: choose **Start one session**
+and review the assignments, which leaves both defaults intact, or **Not now** to only keep it.
 Under **Models**, **Fallback model** supplies the model and effort for responsibilities
 without an explicit assignment. **Orchestrator** sets the model for the primary
 agent (`aidrian-coordinator`). Rename, save and cancel appear under **Actions**.
@@ -157,7 +168,7 @@ settings selects it on ordinary startup. Native startup uses OpenCode's model
 selection. Choose **Start orchestrator session** to apply the Aidrian profile
 and confirm specialist assignments for a new session.
 Selecting inheritance removes an exception. Save checks the current model catalogue;
-Cancel discards the draft. Saving does not select a new profile. Editing an active
+Cancel discards the draft. Saving alone does not select a new profile. Editing an active
 one affects future launches. Renaming updates project and personal selections.
 If a profile changes, disappears or gets renamed during preview, reopen the picker
 and review the assignments again before setting a default.
@@ -165,8 +176,8 @@ Deleting a profile clears a matching personal default and switches matching proj
 selections to native inheritance. Existing sessions keep their original assignments.
 
 With the cockpit loaded, the status row under the prompt shows `profile <name>` when the root
-session launched with a named profile, in that session and its children. The label names the
-profile chosen at launch, so it stays after a manual model switch or a later profile edit.
+session launched with a named profile or had one applied, in that session and its children. The
+label names the profile last applied, so it stays after a manual model switch or a later profile edit.
 OpenCode hides it with the other prompt details and in shell mode, so a missing label alone does
 not prove that a session has no profile. The saved default never sets it.
 Turn it off with **Session model profile** in **Aidrian: Settings → Cockpit**. OpenCode 2.6.6 has no

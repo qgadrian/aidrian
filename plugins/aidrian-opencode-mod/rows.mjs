@@ -72,7 +72,7 @@ export function rows(snapshot, detail = false, settings = {}) {
   return result;
 }
 
-// The profile frozen into the root session at launch. A saved default does not reach sessions already open.
+// The profile the root session launched with or had applied. A saved default does not reach sessions already open.
 export function profileLabel(sessions, id) {
   const name = id && sessions.get(sessions.root(id))?.metadata?.coordinatorProfile;
   return typeof name === 'string' && name ? `profile ${name}` : undefined;

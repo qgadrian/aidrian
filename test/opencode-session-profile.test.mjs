@@ -1,0 +1,141 @@
+import '../scripts/test-state.mjs';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { applyToSession, openRoot } from '../plugins/aidrian-opencode-mod/session-profile.mjs';
+import { settings } from '../plugins/aidrian-opencode-mod/settings.mjs';
+import { coordinator } from '../plugins/aidrian/opencode/orchestration.mjs';
+
+const directory = process.cwd();
+const worker = 'aidrian-harness-mechanic';
+const astra = { providerID: 'openai', id: 'gpt-6.3-astra', variants: ['low', 'medium', 'high'].map(id => ({ id })) };
+const plan = {
+  agent: coordinator, model: { providerID: 'openai', id: 'gpt-6.3-astra', variant: 'low' },
+  metadata: { coordinatorProfile: 'openai', aidrianModels: { [worker]: { model: 'openai/gpt-6.3-astra', effort: 'medium' } } },
+};
+
+function fixture({ metadata, consent = true, during = () => {}, prompt, ...extra } = {}) {
+  const stored = {
+    id: 'ses_open', agent: 'build', model: { providerID: 'local', id: 'old' }, location: { directory }, metadata, ...extra,
+  };
+  const state = { stored, status: 'idle', route: { type: 'session', sessionID: 'ses_open' }, calls: [], alerts: [], confirms: [] };
+  const write = (name, change) => async input => {
+    assert.equal(input.sessionID, 'ses_open');
+    state.calls.push(name);
+    if (state.fail === name) throw new Error('offline');
+    change(input);
+  };
+  state.context = {
+    location: { directory },
+    client: { session: {
+      get: async () => structuredClone(stored),
+      create: () => assert.fail('no session may be created'),
+      switchAgent: write('agent', ({ agent }) => { stored.agent = agent; }),
+      switchModel: write('model', ({ model }) => { stored.model = model; }),
+      update: write('metadata', input => {
+        assert.deepEqual(Object.keys(input).sort(), ['metadata', 'sessionID']);
+        stored.metadata = input.metadata;
+      }),
+    } },
+    data: { session: { get: id => id === stored.id ? stored : undefined, status: () => state.status } },
+    ui: {
+      router: { current: () => state.route, navigate: () => assert.fail('the session stays open') },
+      model: { current: () => {
+        const { providerID, id, variant } = prompt ?? stored.model;
+        return { providerID, modelID: id, variant };
+      } },
+      dialog: {
+        confirm: async value => { state.confirms.push(value); during(state); return consent; },
+        alert: async value => { state.alerts.push(value); },
+      },
+    },
+  };
+  state.apply = (checkPins = () => {}) => applyToSession(state.context, plan, { id: 'ses_open', directory, name: 'openai', checkPins });
+  return state;
+}
+
+test('applying replaces the old choices, keeps foreign metadata and labels the session last', async () => {
+  const state = fixture({ metadata: { other: 1, coordinatorProfile: 'old', aidrianEfforts: { a: 1 }, modelAlternatives: { b: 2 } } });
+  await state.apply();
+  assert.deepEqual(state.calls, ['agent', 'model', 'metadata']);
+  assert.deepEqual(state.stored.metadata, { other: 1, ...plan.metadata });
+  assert.equal(state.stored.agent, coordinator);
+  assert.deepEqual(state.stored.model, plan.model);
+  assert.match(state.confirms[0].message, /Agent: build → aidrian-coordinator/u);
+  assert.deepEqual(state.alerts, []);
+});
+
+test('nothing is written without consent or once the session, its state or the assignments changed', async () => {
+  for (const consent of [false, null, 'true']) {
+    const declined = fixture({ consent });
+    await declined.apply();
+    assert.deepEqual(declined.calls, []);
+  }
+  for (const during of [s => { s.status = 'running'; }, s => { s.route = { type: 'home' }; }, s => { s.changed = true; }]) {
+    const state = fixture({ during });
+    await assert.rejects(state.apply(() => { if (state.changed) throw new Error('changed'); }));
+    assert.deepEqual(state.calls, []);
+  }
+});
+
+test('a failed write reports a partial application', async () => {
+  for (const step of ['agent', 'model', 'metadata']) {
+    const state = fixture();
+    state.fail = step;
+    await assert.rejects(state.apply(), /partly applied/u);
+    assert.equal(state.stored.metadata, undefined);
+  }
+});
+
+test('an unsent prompt selection that would replace the profile is reported', async () => {
+  const state = fixture({ prompt: { providerID: 'local', id: 'draft' } });
+  await state.apply();
+  assert.match(state.alerts[0].message, /Select aidrian-coordinator and openai\/gpt-6\.3-astra#low/u);
+});
+
+test('only a root session of the terminal project on screen qualifies', () => {
+  assert.equal(openRoot(fixture().context, directory), 'ses_open');
+  assert.equal(openRoot(fixture({ parentID: 'ses_parent' }).context, directory), undefined);
+  assert.equal(openRoot(fixture({ location: { directory: '/other' } }).context, directory), undefined);
+  const home = fixture();
+  home.route = { type: 'home' };
+  assert.equal(openRoot(home.context, directory), undefined);
+});
+
+function menu(state, saved, keys) {
+  const menus = [];
+  Object.assign(state.context, {
+    storage: { store: () => [saved, async fn => fn(saved)] },
+  });
+  state.context.data.location = { model: { sync: async () => {}, list: () => [astra] } };
+  state.context.client.rpc = () => ({ inspect: async () => ({
+    directory, profileVersion: 1, adaptiveModels: true, roles: [{ id: coordinator }, { id: worker }],
+  }) });
+  state.context.ui.dialog.select = async value => { menus.push(value); return keys.shift(); };
+  state.context.ui.dialog.prompt = async () => keys.shift();
+  return { menus, run: () => settings(state.context).commands[0].run() };
+}
+
+test('the picker applies a profile to the open session and leaves the defaults alone', async () => {
+  const state = fixture();
+  const saved = { projects: {}, cockpit: {}, personal: 'openai-low' };
+  const { menus, run } = menu(state, saved, ['profiles', 'openai', 'session']);
+  await run();
+  assert.deepEqual(state.alerts, []);
+  assert.equal(menus.at(-1).options[0].title, 'Apply to this session');
+  assert.equal(state.stored.metadata.coordinatorProfile, 'openai');
+  assert.deepEqual(saved, { projects: {}, cockpit: {}, personal: 'openai-low' });
+});
+
+test('saving a profile asks where to use it, and Not now only keeps it', async () => {
+  for (const scope of ['later', undefined, 'session', 'project']) {
+    const state = fixture();
+    const saved = { projects: {}, cockpit: {} };
+    const { menus, run } = menu(state, saved, ['profiles', 'manage', 'openai-low', 'trial', ':save', scope]);
+    await run();
+    assert.deepEqual(state.alerts, []);
+    assert.equal(menus.at(-1).title, 'Saved trial. Use it now?');
+    assert.ok(saved.profiles.trial);
+    assert.equal(state.stored.metadata?.coordinatorProfile, scope === 'session' ? 'trial' : undefined);
+    assert.deepEqual(Object.values(saved.selections ?? {}), scope === 'project' ? ['trial'] : []);
+  }
+});

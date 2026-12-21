@@ -62,7 +62,7 @@ export function inspectRoles(agents, catalog) {
     const ref = agent.model;
     roles.push({ id: agent.id, source: ref ? 'native' : 'inherit', ...(ref && { ref }) });
   }
-  return { roles, conflicts };
+  return { roles, conflicts, adaptiveEffort: true, adaptiveModels: true };
 }
 
 // A native model without a variant requests its own default. It must not

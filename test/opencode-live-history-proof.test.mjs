@@ -7,10 +7,21 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { ShutdownUnconfirmed, withHome } from '../scripts/opencode-attended-proof.mjs';
-import { estimateTerminal, historyFailure, TerminalFailure, watchRequests } from '../scripts/opencode-tui-history-proof.mjs';
+import { estimateTerminal, historyFailure, TerminalFailure, verifyCounters, watchRequests } from '../scripts/opencode-tui-history-proof.mjs';
 import { verify } from '../scripts/opencode-live-history-proof.mjs';
 
 const kinds = ['primary', 'compaction', 'primary'];
+
+test('session counters include the summary and distinguish zero cost from missing cost', () => {
+  const tokens = { input: 132, output: 19, reasoning: 0, cache: { read: 18, write: 0 } };
+  verifyCounters({ tokens, cost: 0 });
+  assert.throws(() => verifyCounters({ tokens }));
+  assert.throws(() => verifyCounters({ tokens, cost: 1 }));
+  assert.throws(() => verifyCounters({ tokens: { ...tokens, reasoning: undefined }, cost: 0 }));
+  assert.throws(() => verifyCounters({ tokens: { ...tokens, input: 41, output: 8 }, cost: 0 }));
+  assert.throws(() => verifyCounters({ tokens: { ...tokens, input: 133, output: 18 }, cost: 0 }));
+});
+
 const terminalFailure = cause => historyFailure(new TerminalFailure('Terminal failed', { cause }));
 
 test('terminal waits report only fixed stages, never command errors or forged shutdown warnings', () => {

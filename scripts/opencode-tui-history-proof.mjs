@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkParents } from './opencode-proof.mjs';
+import { usage } from '../plugins/aidrian-opencode-mod/profile-outcomes.mjs';
 import { model, verifyHistory } from './opencode-compaction-proof.mjs';
 import { configureHistory, verify } from './opencode-live-history-proof.mjs';
 import { driver, runTerminal, ShutdownUnconfirmed, withHome } from './opencode-attended-proof.mjs';
@@ -71,7 +72,14 @@ async function probe(ctx, directory) {
   ctx.ui.router.navigate({ type: 'session', sessionID });
   await ctx.data.session.sync(sessionID);
   if (ctx.ui.router.current().sessionID !== sessionID || ctx.data.session.status(sessionID) !== 'idle') throw Error();
-  return { sessionID, pages, text, cancelled };
+  const { tokens, cost } = ctx.data.session.get(sessionID);
+  return { sessionID, pages, text, cancelled, counters: { tokens, cost } };
+}
+
+export function verifyCounters(counters) {
+  const { input, output, reasoning, cache } = counters.tokens;
+  assert.deepEqual([input, output, reasoning, cache.read, cache.write], [41 + 91, 8 + 11, 0, 18, 0]);
+  assert.deepEqual(usage(counters), { tokens: 67 + 102, cost: 0 });
 }
 
 async function run() {
@@ -111,13 +119,15 @@ async function run() {
       checkRequests();
       const rows = readFileSync(join(dir, 'rows'), 'utf8').trim().split('\n').map(JSON.parse);
       await verify(rows, requests.map(r => r.kind));
-      const { sessionID, pages, text, cancelled } = JSON.parse(readFileSync(resultFile, 'utf8'));
+      const { sessionID, pages, text, cancelled, counters } = JSON.parse(readFileSync(resultFile, 'utf8'));
+      verifyCounters(counters);
       assert.equal(sessionID, rows[0].sessionID);
       assert.equal(cancelled, true);
       assert.deepEqual(pages, [1, 1, 1, 1, 1, 1, 0]);
       verifyHistory(text, requests);
       assert.equal(JSON.parse(text.split('\n')[1]).boundary, rows[0].data[0].id);
       console.log(`OpenCode 2.6.6: ${pages.length} live pages, palette estimate 42 → 17, two calls across one compaction.`);
+      console.log('Session: 169 tokens including 102 summary tokens, reported cost 0.');
     });
   } finally {
     server.close();

@@ -49,7 +49,7 @@ function compare(expected, observed, metadata, agent) {
 }
 
 // Use Session.Info counters once, independently of how many messages the caller loaded.
-function usage({ tokens, cost }) {
+export function usage({ tokens, cost }) {
   const counts = [tokens?.input, tokens?.output, tokens?.reasoning, tokens?.cache?.read, tokens?.cache?.write];
   let total = null;
   if (counts.every(n => Number.isSafeInteger(n) && n >= 0)) {

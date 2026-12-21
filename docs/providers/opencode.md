@@ -2082,7 +2082,11 @@ one consistent host version throughout each run.
   only in a disposable plugin copy. It lists a synthetic report before loading the skill, checks that
   no decision exists, reads local tracker guidance and evidence, then scripts two separate deferrals
   in `confirm` mode. It checks the stored decisions and reruns `pending` and `list` outside OpenCode.
-  This tests transport, not human confirmation, model judgment, tracker operations, uploads or `auto` mode.
+  Add `--duplicate` to search an inert local GitHub stand-in by title words, surface and update date,
+  then by the clean source and tracker key from `pending`. The probe checks the exact searches exclude
+  local keys, filenames and paths, records the matching issue against the original local audit key and
+  defers the access gap. This tests scripted transport, not human confirmation, model judgment, real
+  tracker operations, uploads or `auto` mode.
   The installed plugin does not offer this skill.
 - `agent-issue-writer` makes the shared drafting **and creation** instructions available unless a definition already exists.
   Registration neither installs the named writer nor grants tracker access or enforces draft mode.

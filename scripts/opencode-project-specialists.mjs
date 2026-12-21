@@ -1,7 +1,9 @@
-import { lstatSync, readFileSync } from 'node:fs';
+import { lstatSync, readdirSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
+import { DEFINITION_CAP, PROJECT_AGENTS, readDefinition } from '../plugins/aidrian/lib/hosts/claude-code-agents.mjs';
 import { openCodeFields, parseAgentSource } from './build.mjs';
 
+const builtins = new Set(['build', 'plan', 'general', 'explore', 'compaction', 'title', 'summary']);
 const actions = new Map([
   ['Read', 'read'], ['Glob', 'glob'], ['Grep', 'grep'], ['Skill', 'skill'],
   ['AskUserQuestion', 'question'], ['WebFetch', 'webfetch'], ['WebSearch', 'websearch'],
@@ -36,12 +38,28 @@ function restrictions(meta, warnings) {
   return permissions;
 }
 
-function specialist(project, id) {
-  if (!/^[a-z0-9][a-z0-9-]*$/.test(id)) throw new Error('Expected a project agent ID.');
-  const file = join(project, '.claude', 'agents', `${id}.md`);
-  if (!lstatSync(file).isFile()) throw new Error(`${id}: expected a regular file`);
-  const text = readFileSync(file, 'utf8').replaceAll('\r\n', '\n');
-  const { meta, body } = parseAgentSource(text, id);
+function sources(project) {
+  let directory = realpathSync(project);
+  // readDefinition normally follows links. Reject linked ancestors before listing any children.
+  for (const part of PROJECT_AGENTS.split('/')) {
+    directory = join(directory, part);
+    if (!lstatSync(directory).isDirectory()) throw new Error(`Expected an unlinked directory: ${directory}`);
+  }
+  return { directory, files: new Set(readdirSync(directory)) };
+}
+
+function specialist({ directory, files }, id) {
+  if (!/^[a-z0-9][a-z0-9-]*$/.test(id) || builtins.has(id) || id.startsWith('aidrian-')) {
+    throw new Error(`Invalid or reserved project agent ID: ${id}`);
+  }
+  const filename = `${id}.md`;
+  if (!files.has(filename)) throw new Error(`${id}: missing ${filename}`);
+  const file = join(directory, filename);
+  const entry = lstatSync(file);
+  if (!entry.isFile() || entry.nlink !== 1) throw new Error(`${id}: expected an unlinked regular file`);
+  const source = readDefinition(file);
+  if (source?.bytes !== entry.size) throw new Error(`${id}: unreadable, changed or larger than ${DEFINITION_CAP} bytes`);
+  const { meta, body } = parseAgentSource(source.text.replaceAll('\r\n', '\n'), id);
   const { name, description, permissionMode = 'default', skills = [] } = meta;
   if (name !== id || typeof description !== 'string' || !description.trim() || !body) {
     throw new Error(`${id}: expected matching name, description and instructions`);
@@ -65,7 +83,8 @@ function specialist(project, id) {
 try {
   const [project, ...ids] = process.argv.slice(2);
   if (!ids.length || new Set(ids).size !== ids.length) throw new Error('Specify a project and distinct agent IDs.');
-  const agents = Object.fromEntries(ids.map(id => [id, specialist(project, id)]));
+  const folder = sources(project);
+  const agents = Object.fromEntries(ids.map(id => [id, specialist(folder, id)]));
   console.log(JSON.stringify({ agents }, null, 2));
 } catch (error) {
   console.error(error.message);

@@ -33,6 +33,13 @@ as a project `agents` JSON snippet. Use the original names, without a plugin pre
 node scripts/opencode-project-specialists.mjs /path/to/project local-reviewer local-editor
 ```
 
+Each ID must start with a lowercase ASCII letter or digit and contain only lowercase ASCII
+letters, digits and hyphens. The filename stem and frontmatter `name` must match it exactly.
+OpenCode built-ins (including hidden agents) and the `aidrian-` prefix are reserved.
+Use a trusted, stable project root. Both directories below it must be real directories, and
+each source must be a readable regular file of at most 64 KiB, not a symbolic or hard link.
+Duplicate IDs or any failed selection leave stdout empty.
+
 Only stdout contains definitions. Review stderr for omitted tools, model settings, MCP servers
 and skills (listed in the prompt, not preloaded). The exporter preserves the instruction body,
 registers nothing and writes no files. Compare with existing definitions before manually copying

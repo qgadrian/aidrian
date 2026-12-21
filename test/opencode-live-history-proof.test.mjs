@@ -1,9 +1,41 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
 import test from 'node:test';
+import { withHome } from '../scripts/opencode-attended-proof.mjs';
+import { estimateTerminal } from '../scripts/opencode-tui-history-proof.mjs';
 import { verify } from '../scripts/opencode-live-history-proof.mjs';
 
 const kinds = ['primary', 'compaction', 'primary'];
+
+test('estimate trial gates keyboard input and requires the rendered counts', { skip: process.platform !== 'darwin' }, async t => {
+  if (spawnSync('python3', ['-I', '-c', 'from termios import tcsetwinsize']).status !== 0) {
+    return t.skip('Requires python3 with termios.tcsetwinsize');
+  }
+  const stub = String.raw`
+import os, select, time, tty
+tty.setraw(0)
+def expect(marker, keys):
+    assert not select.select([0], [], [], 0.05)[0]
+    print(marker, flush=True)
+    for key in keys:
+        assert os.read(0, 1) == bytes([key])
+expect("HistoryTrial HistoryReady", b"\x10")
+expect("Commands", b"estimate handoff cost")
+expect("Aidrian: \033[1mEstimate handoff cost", b"\r")
+print("Handoff estimate\nContext tokens: first 42, latest 17\nCalls: 2 · Compactions: 1", flush=True)
+time.sleep(5)
+`;
+  for (const [from, to] of [['', ''], ['latest 17', 'latest 18'], ['Compactions: 1', 'Compactions: 0']]) {
+    await withHome(tmpdir(), async dir => {
+      const result = spawnSync('python3', ['-c', estimateTerminal, '2', 'python3', '-c', stub.replace(from, to)],
+        { cwd: dir, encoding: 'utf8', timeout: 6000 });
+      if (!from) assert.equal(result.status, 0, result.stderr);
+      else assert.match(result.stderr, /TimeoutError: b'(Context tokens|Calls:)/u);
+    });
+  }
+});
 const boundary = { type: 'compaction', status: 'completed', id: 'summary' };
 const first = { version: '2.6.4', sessionID: 'ses_probe', id: 'ses_probe', data: [boundary] };
 const assistant = { type: 'assistant', id: 'reply', model: { providerID: 'localprobe', id: 'probe' },

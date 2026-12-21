@@ -112,7 +112,7 @@ async function probe(ctx, record, directory, instruction, fixture) {
 
 const trials = String.raw`[(b"SourceRoot", b""), (b"CancelTrial", b"\x1b"), (b"StayTrial", b"\r"),
                          (b"SwitchTrial", b"\x1b[B\r"), (b"DestinationRoot", b""), (b"TrialComplete", b"")]`;
-function driver(steps) {
+export function driver(steps) {
   return String.raw`
 import os, pty, re, signal, sys, termios, time
 seconds = int(sys.argv[1])

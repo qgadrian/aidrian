@@ -61,6 +61,25 @@ time.sleep(5)
     });
   }
 });
+
+test('each recorded total rejects a longer number at its own terminal marker', () => {
+  // Run the production marker list without starting a PTY or waiting for four timeouts.
+  const steps = estimateTerminal.match(/    steps = (\[[\s\S]*?\n\])/u)?.[1];
+  assert.ok(steps);
+  const result = spawnSync('python3', ['-I', '-c', String.raw`
+import re
+steps = ${steps}
+labels = [b"Uncached input: 41", b"Output incl. reasoning: 8", b"Cache read: 18", b"Cache write: 0"]
+screen = b" ".join(labels) + b" "
+markers = [marker for marker, _ in steps[-4:]]
+assert len(markers) == len(labels)
+for label, marker in zip(labels, markers):
+    assert marker.search(screen).group() == label, label
+    wrong = screen.replace(label, label + (b"1" if label.endswith(b" 0") else b"0"))
+    assert [m for m in markers if not m.search(wrong)] == [marker], wrong
+`], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+});
 const boundary = { type: 'compaction', status: 'completed', id: 'summary' };
 const first = { version: '2.6.4', sessionID: 'ses_probe', id: 'ses_probe', data: [boundary] };
 const assistant = { type: 'assistant', id: 'reply', model: { providerID: 'localprobe', id: 'probe' },

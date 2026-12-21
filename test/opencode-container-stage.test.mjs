@@ -8,7 +8,9 @@ import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { acquire, checkFrame, closure, pack, resolveOnly, stage } from '../scripts/opencode-container-stage.mjs';
 import { diagnostic as parseDiagnostic, extractionProgram, unpack } from '../scripts/opencode-container-extract.mjs';
-import { exercise, readerCheck, readFrames } from '../scripts/opencode-container-reader.mjs';
+import vm from 'node:vm';
+import { bridge, channel, events, exercise, readerCheck, readFrames, sandbox, stageWithReader,
+  stagingProgram } from '../scripts/opencode-container-reader.mjs';
 
 const dependencies = { '@opencode/sdk': '2.6.6', '@oven/bun-linux-aarch64': '1.4.4' };
 const lock = { lockfileVersion: 3, packages: { '': { name: 'aidrian-sdk-custody',
@@ -161,6 +163,98 @@ test('reader acquisition pins the only URL, compressed limit and integrity befor
   assert.equal(scanned, false);
 });
 
+test('reader and lock are independent pins; no failed scan returns a bundle', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'reader-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, 'lock');
+  writeFileSync(path, JSON.stringify(lock));
+  const calls = [];
+  const fetchBytes = url => { calls.push(url.href); return response('wrong reader'); };
+  let scanned = false;
+  const scan = () => { scanned = true; };
+  await assert.rejects(stageWithReader(scan, path, '0'.repeat(64), fetchBytes), /unapproved lock/);
+  assert.deepEqual(calls, []);
+  await assert.rejects(stageWithReader(scan, path, pin(lock), fetchBytes), /sha512-/);
+  assert.deepEqual(calls, ['https://registry.npmjs.org/tar/-/tar-8.1.12.tgz']);
+  assert.equal(scanned, false);
+  const packages = url => response(closure(lock).find(e => e.resolved === url.href).name);
+  await assert.rejects(stage(() => { throw Error('reader failed'); }, path, pin(lock), packages), /reader failed/);
+  await assert.rejects(stage(() => frames().subarray(0, -32), path, pin(lock), packages));
+});
+
+test('primitive channel rejects missing, repeated, inconsistent and oversized chunks and malformed batches', () => {
+  class Parser {
+    push() {}
+    end() {}
+    next() { return { type: 'end' }; }
+  }
+  for (const [offset, length, chunk] of [[0, 3, 'a'], [2, 3, 'b'], [1, 4, 'b'], [1, 3, ''],
+    [1, 3, 'abc'], [1, 3, '\u0100'], [1, 3, {}]]) {
+    const stream = channel(Parser);
+    stream.push(0, 3, 'a');
+    assert.throws(() => stream.push(offset, length, chunk));
+  }
+  const stream = channel(Parser);
+  assert.throws(() => stream.push(0, 300000, 'a'.repeat(262145)));
+  stream.push(0, 3, 'a');
+  assert.throws(() => stream.pull());
+  stream.push(1, 3, 'bc');
+  assert.throws(() => stream.pull()); // second end after terminal event
+  for (const result of [undefined, {}, '[]', '{}', '[', '[{"type":"end"},{"type":"body"}]',
+    JSON.stringify(Array(129).fill({ type: 'body' })), JSON.stringify([{ path: 'é'.repeat(65536) }])])
+    assert.throws(events(() => result));
+  for (const value of [undefined, { type: 'entry', entry: { path: 'x'.repeat(9000) } }]) {
+    const broken = channel(class extends Parser { next() { return value; } });
+    broken.push(0, 1, 'a');
+    assert.throws(() => broken.pull());
+  }
+});
+
+test('fixed VM scripts transfer split headers and binary payloads; batch events and clear references', () => {
+  const context = sandbox(vm);
+  assert.throws(() => vm.runInContext('Object.defineProperty(globalThis, "latin1", {set() {}})', context));
+  assert.throws(() => vm.runInContext('Function("return 1")()', context));
+  assert.equal(vm.runInContext('typeof process + typeof require', context), 'undefinedundefined');
+  // Synthetic event producer, never a package. The first chunk ends one byte
+  // before the second header ends; the next boundary splits the second body.
+  vm.runInContext(`const module = { exports: { Parser: class {
+    constructor(options) {
+      if (!options.strict || options.maxMetaEntrySize !== 4096) throw Error();
+      this.chunks = []; this.queue = [];
+    }
+    push(chunk) {
+      if (!(chunk instanceof Uint8Array) || chunk.length > 262144) throw Error();
+      this.chunks.push(chunk);
+    }
+    end() {
+      const all = new Uint8Array(526336);
+      let n = 0;
+      for (const chunk of this.chunks) { all.set(chunk, n); n += chunk.length; }
+      if (n !== all.length || this.chunks.length !== 3 || all[262143] || all[262144] !== 255 ||
+          all[524285] !== 255 || all[524286] !== 255) throw Error();
+      for (const [path, offset, size] of [['package/a', 512, 261120], ['package/b', 262144, 263168]]) {
+        this.queue.push({ type:'entry', offset, entry:{ path, type:'File', size } });
+        for (let i = 0; i < size; i += 1024) this.queue.push({ type:'body', data:{ length:1024 } });
+        this.queue.push({ type:'entryEnd' });
+      }
+      this.queue.push({ type:'end' });
+    }
+    next() { const e = this.queue.shift(); this.offset = e?.offset; return e; }
+  } } };`, context);
+  const parse = bridge(vm, context);
+  const block = (name, size, byte) => Buffer.concat([
+    member(name, '0', h => h.write(size.toString(8).padStart(11, '0') + '\0', 124)).subarray(0, 512),
+    Buffer.alloc(size, byte),
+  ]);
+  const raw = Buffer.concat([block('package/a', 261120, 0), block('package/b', 263168, 255), Buffer.alloc(1024)]);
+  const result = [];
+  parse(raw, next => readFrames(raw, next, (name, data) => result.push([name, data.length]), 'node_modules/foo'));
+  assert.deepEqual(result, [['node_modules/foo/a', 261120], ['node_modules/foo/b', 263168]]);
+  assert.throws(() => parse(raw, () => { throw Error('stop'); }), /stop/);
+  assert.equal(context.latin1, '');
+  assert.equal(vm.runInContext('stream', context), undefined);
+});
+
 test('synthetic reader corpus accepts directories and a local long path; rejects incomplete events', () => {
   // Event double only. The actual reader is never loaded by a host test.
   const entry = (offset, path, type = 'File', size = 1) => [
@@ -170,7 +264,7 @@ test('synthetic reader corpus accepts directories and a local long path; rejects
   const end = { type: 'end' };
   const long = `package/d/${'b'.repeat(120)}`;
   const paths = new Map([[`140 path=${long}\n`, long], ['21 path=package/../a\n', 'package/../a']]);
-  exercise(archive => {
+  exercise((archive, consume) => {
     const events = [];
     let override;
     unpack(archive, null, null, { entry: 0 }, (type, path, body, offset) => {
@@ -183,7 +277,7 @@ test('synthetic reader corpus accepts directories and a local long path; rejects
       override = undefined;
     });
     events.push(end);
-    return () => events.shift();
+    consume(() => events.shift());
   });
   // Replay complete matching sequences independently of the corpus double.
   // A valid first file must stay buffered when a later member is refused.
@@ -220,6 +314,27 @@ test('synthetic reader corpus accepts directories and a local long path; rejects
   replay([dir, dir], [...directory, ...entry(2048, 'package/d/', 'Directory', 0)], /reader check failed/);
   const raw = Buffer.concat([member(), Buffer.alloc(1024)]);
   const valid = () => [...entry(512, 'package/a'), end];
+  const state = { seen: new Set(), dirs: new Set(), explicit: new Set() };
+  const published = [];
+  function decode(prefix, archive, sequence) {
+    readFrames(archive, () => sequence.shift(), name => published.push(name), prefix, { entry: 0 }, state);
+  }
+  decode('node_modules/one', raw, valid());
+  decode('node_modules/two', raw, valid());
+  assert.throws(() => decode('node_modules/one', raw, valid()), /invalid dependency frame/);
+  assert.throws(() => decode('node_modules/one', Buffer.concat([emptyDir('package/a/'), Buffer.alloc(1024)]),
+    [...entry(512, 'package/a/', 'Directory', 0), end]), /invalid dependency frame/);
+  assert.deepEqual(published, ['node_modules/one/a', 'node_modules/two/a']);
+  for (const mutate of [
+    list => { list[0].offset++; }, list => { list[1].length = 0; }, list => { list[1].length = 2; },
+    list => list.splice(1, 1), list => list.splice(1, 0, list[1]), list => list.reverse(), list => list.pop(),
+  ]) {
+    const sequence = valid();
+    mutate(sequence);
+    const frames = [];
+    assert.throws(() => readFrames(raw, () => sequence.shift(), name => frames.push(name)));
+    assert.deepEqual(frames, []);
+  }
   const corrupt = Buffer.from(raw);
   corrupt[0] ^= 1;
   const padded = Buffer.from(raw);
@@ -310,10 +425,16 @@ test('strict regular ustar rejects links, extensions, unsafe paths, conflicts an
 });
 
 test('serialized offline reader verifies archive integrity before bounded inflation and seals frames', () => {
-  const program = new Function('require', 'process', extractionProgram());
+  const program = new Function('require', 'process', extractionProgram(`
+    const pin = 'r';
+    function bootstrap(pin, bytes) {
+      if (bytes.toString() !== pin) throw Error();
+      return unpack;
+    }`));
   function run(opaque, failure) {
     const digest = 'sha512-' + createHash('sha512').update('ok').digest('base64');
-    const input = Buffer.from(JSON.stringify(['node_modules/foo', 2, digest]) + '\n' + opaque);
+    const input = Buffer.from('\0\0\0\x01' + (failure === 'reader' ? 'x' : 'r') +
+      JSON.stringify(['node_modules/foo', 2, digest]) + '\n' + opaque);
     let offset = 0;
     let diagnostic;
     const output = [];
@@ -344,7 +465,8 @@ test('serialized offline reader verifies archive integrity before bounded inflat
         return Buffer.concat([member(), Buffer.alloc(1024)]);
       } } };
     const proc = { getuid: () => 65534, arch: 'arm64', argv: ['node', String(input.length)] };
-    program(name => modules[name], proc);
+    const execute = failure === 'pin' ? new Function('require', 'process', stagingProgram) : program;
+    execute(name => modules[name], proc);
     assert.equal(offset, input.length);
     if (failure) {
       assert.equal(proc.exitCode, 1);
@@ -354,6 +476,8 @@ test('serialized offline reader verifies archive integrity before bounded inflat
     return Buffer.concat(output);
   }
   const frames = run('ok');
+  assert.equal(run('ok', 'pin'), 'INIT 0 0 -1\n');
+  assert.equal(run('ok', 'reader'), 'INIT 0 0 -1\n');
   assert.equal(frames.subarray(0, -32).toString(), '["node_modules/foo/a",1]\na');
   assert.deepEqual(frames.subarray(-32), createHash('sha256').update(frames.subarray(0, -32)).digest());
   assert.equal(run('no-private-data', 'integrity'), 'SHA512 1 0 -1\n');

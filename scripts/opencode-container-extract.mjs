@@ -1,6 +1,6 @@
 import { checkFrame } from './opencode-container-stage.mjs';
 
-// Only POSIX ustar regular files reach emit. The synthetic reader can instead
+// Only POSIX ustar regular files reach emit. The pinned reader can instead
 // inspect physical records, including directories and local extended headers.
 export function unpack(raw, prefix, emit, progress = { entry: 0 }, physical) {
   const zero = bytes => bytes.every(b => b === 0);
@@ -108,6 +108,10 @@ function extract(progress) {
     }
     return data;
   }
+  const readerSize = read(4).readUInt32BE();
+  assert.ok(readerSize > 0 && readerSize < 2 ** 20);
+  const decode = bootstrap(pin, read(readerSize));
+  assert.ok(progress.remaining > 0);
   let remaining = 640 * 2 ** 20;
   while (progress.remaining) {
     progress.code = 'INPUT';
@@ -128,7 +132,7 @@ function extract(progress) {
     const raw = gunzipSync(archive, { maxOutputLength: Math.min(remaining, 256 * 2 ** 20) });
     remaining -= raw.length;
     progress.code = 'USTAR';
-    unpack(raw, prefix, emit, progress);
+    decode(raw, prefix, emit, progress);
   }
   progress.code = 'INPUT';
   assert.equal(fs.readSync(0, Buffer.alloc(1)), 0);
@@ -173,6 +177,6 @@ export function diagnostic(error) {
   return ['EPIPE', 'ETIMEDOUT', 'ENOBUFS'].includes(error.code) ? error.code : 'FAILED';
 }
 
-export function extractionProgram() {
-  return [checkFrame, unpack, extract, main, 'main()'].join('\n');
+export function extractionProgram(reader) {
+  return [checkFrame, unpack, reader, extract, main, 'main()'].join('\n');
 }

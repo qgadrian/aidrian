@@ -1,5 +1,5 @@
-import { acquire, checkFrame } from './opencode-container-stage.mjs';
-import { unpack } from './opencode-container-extract.mjs';
+import { acquire, approved, checkFrame, stage } from './opencode-container-stage.mjs';
+import { extractionProgram, unpack } from './opencode-container-extract.mjs';
 
 const pin = {
   resolved: 'https://registry.npmjs.org/tar/-/tar-8.1.12.tgz',
@@ -13,18 +13,18 @@ function ok(value) {
 
 // Match every event to an independently checked physical record. Only the
 // maintained parser interprets PAX; require its result to reproduce all bytes.
-export function readFrames(raw, next, emit) {
-  const seen = new Set(), dirs = new Set(), explicit = new Set();
+export function readFrames(raw, next, emit, prefix = 'node_modules/fixture', progress = { entry: 0 }, state = {}) {
+  const { seen = new Set(), dirs = new Set(), explicit = new Set() } = state;
   let pax, count = 0;
   const frames = [];
   function name(path, directory) {
     const clean = directory ? path.replace(/\/$/, '') : path;
     ok((clean === 'package' && directory) || (clean.startsWith('package/') && !clean.endsWith('/')));
     ok(!clean.split('/').includes('node_modules'));
-    return `node_modules/fixture${clean.slice(7)}`;
+    return prefix + clean.slice(7);
   }
   ok(raw.length <= 256 * 2 ** 20);
-  unpack(raw, null, null, { entry: 0 }, (type, path, body, offset) => {
+  unpack(raw, null, null, progress, (type, path, body, offset) => {
     ok(++count <= 60000);
     if (type === 120) {
       ok(!pax && body.length && body.length <= 4096);
@@ -44,13 +44,14 @@ export function readFrames(raw, next, emit) {
     const target = name(entry.path, directory);
     checkFrame(target, body.length, seen, raw.length, dirs, directory);
     if (directory) {
-      ok(!explicit.has(target));
+      ok(!explicit.has(target) && explicit.size < 100000);
       explicit.add(target);
     } else frames.push([target, body]);
-    let remaining = body.length;
+    let remaining = body.length, chunks = 0;
     while (remaining) {
       const chunk = next();
-      ok(chunk.type === 'body' && Number.isSafeInteger(chunk.length) && chunk.length > 0 && chunk.length <= remaining);
+      ok(++chunks <= 2048 && chunk.type === 'body' && Number.isSafeInteger(chunk.length) &&
+        chunk.length > 0 && chunk.length <= remaining && chunk.length <= 256 * 1024);
       remaining -= chunk.length;
     }
     ok(next().type === 'entryEnd');
@@ -84,7 +85,7 @@ export function exercise(parse) {
   const pax = meta(`140 path=${path}\n`);
   const good = Buffer.concat([dir, file, pax, file, end]);
   const frames = [];
-  readFrames(good, parse(good), (name, data) => frames.push(`${name}:${data}`));
+  parse(good, next => readFrames(good, next, (name, data) => frames.push(`${name}:${data}`)));
   ok(frames.join(',') === `node_modules/fixture/d/a:a,node_modules/fixture/${path.slice(8)}:a`);
   const bad = Buffer.from(file);
   bad[0] ^= 1;
@@ -95,18 +96,123 @@ export function exercise(parse) {
     ...Array.from('123467SgLK', type => [member('package/a', type)])]) {
     const raw = Buffer.concat([...blocks, end]);
     let rejected = false;
-    try { readFrames(raw, parse(raw), () => {}); } catch { rejected = true; }
+    try { parse(raw, next => readFrames(raw, next, () => {})); } catch { rejected = true; }
     ok(rejected);
   }
 }
 
-// Serialized for the offline container only. No host-realm objects or
-// callbacks enter the context. The container, not node:vm, is the boundary.
-function bootstrap(pin) {
+// Runs wholly inside the restricted context. Only primitive slots and a
+// bounded JSON string cross realms; bodies stay in the original archive.
+export function channel(Parser) {
+  let parser, received = 0, expected, ended = false;
+  return {
+    push(offset, length, chunk) {
+      if (ended || offset !== received || !Number.isSafeInteger(length) || length > 256 * 2 ** 20 ||
+          typeof chunk !== 'string' || !chunk.length || chunk.length > 256 * 1024 ||
+          received + chunk.length > length || (parser && expected !== length)) throw Error();
+      expected = length;
+      parser ??= new Parser({ strict: true, maxMetaEntrySize: 4096 });
+      const bytes = new Uint8Array(chunk.length);
+      for (let i = 0; i < bytes.length; i++) {
+        const byte = chunk.charCodeAt(i);
+        if (byte > 255) throw Error();
+        bytes[i] = byte;
+      }
+      parser.push(bytes);
+      return received += bytes.length;
+    },
+    pull() {
+      if (!parser || received !== expected) throw Error();
+      if (!ended) parser.end();
+      ended = true;
+      const batch = [];
+      let chars = 0;
+      // Even at three UTF-8 bytes per code unit, including a final 8192
+      // character item and separators, this stays under 128 KiB.
+      while (batch.length < 128 && chars < 32768) {
+        const { type, entry, data } = parser.next();
+        const item = JSON.stringify({ type, offset: parser.offset, length: data?.length, entry: entry && {
+          type: entry.type, path: entry.path, size: entry.size, linkpath: entry.linkpath,
+          ignore: entry.ignore, invalid: entry.invalid } });
+        if (item.length > 8192) throw Error();
+        batch.push(item);
+        chars += item.length;
+        if (type === 'end') {
+          if (parser.next() !== undefined) throw Error();
+          parser = undefined;
+          break;
+        }
+      }
+      return '[' + batch.join(',') + ']';
+    },
+  };
+}
+
+export function events(pull) {
+  let batch = [], done = false;
+  return () => {
+    ok(!done);
+    if (!batch.length) {
+      const text = pull();
+      ok(typeof text === 'string' && Buffer.byteLength(text) <= 128 * 1024);
+      batch = JSON.parse(text);
+      ok(Array.isArray(batch) && batch.length && batch.length <= 128);
+    }
+    const event = batch.shift();
+    done = event.type === 'end';
+    ok(!done || !batch.length);
+    return event;
+  };
+}
+
+export function sandbox(vm) {
+  const context = vm.createContext(vm.constants.DONT_CONTEXTIFY, { codeGeneration: { strings: false, wasm: false } });
+  for (const key of ['latin1', 'chunkOffset', 'archiveLength'])
+    Object.defineProperty(context, key, { value: key === 'latin1' ? '' : 0, writable: true, configurable: false });
+  return context;
+}
+
+// Fixed scripts compiled once. No archive bytes enter JavaScript source.
+export function bridge(vm, context) {
+  const compile = source => {
+    const script = new vm.Script(source);
+    return () => {
+      try { return script.runInContext(context); } catch { throw Error('reader failed'); }
+    };
+  };
+  const start = compile(`let stream; const makeChannel = ${channel}`);
+  start();
+  const reset = compile('stream = undefined');
+  const begin = compile('stream = makeChannel(module.exports.Parser); void 0');
+  const push = compile('stream.push(chunkOffset, archiveLength, latin1)');
+  const pull = compile('stream.pull()');
+  return (raw, consume) => {
+    try {
+      begin();
+      context.archiveLength = raw.length;
+      for (let offset = 0; offset < raw.length;) {
+        const end = Math.min(offset + 256 * 1024 - 1, raw.length);
+        context.chunkOffset = offset;
+        context.latin1 = raw.toString('latin1', offset, end);
+        ok(push() === end);
+        context.latin1 = '';
+        offset = end;
+      }
+      consume(events(pull));
+    } finally {
+      context.latin1 = '';
+      context.chunkOffset = context.archiveLength = 0;
+      reset();
+    }
+  };
+}
+
+// Serialized for the offline container only. The container, not node:vm,
+// is the isolation boundary.
+function bootstrap(pin, input) {
   const { createHash } = require('node:crypto');
   const vm = require('node:vm');
   ok(process.arch === 'arm64' && process.getuid() === 65534);
-  const input = require('node:fs').readFileSync(0);
   ok(input.length < 2 ** 20 && 'sha512-' + createHash('sha512').update(input).digest('base64') === pin.integrity);
   const raw = require('node:zlib').gunzipSync(input, { maxOutputLength: 4 * 2 ** 20 });
   const seen = new Set(), dirs = new Set();
@@ -118,41 +224,48 @@ function bootstrap(pin) {
   });
   ok(seen.size === 382 && manifest.name === 'tar' && manifest.version === '8.1.12');
   ok(reader.length === 77874 && createHash('sha256').update(reader).digest('hex') === pin.sha256);
-  const context = vm.createContext(Object.create(null), { codeGeneration: { strings: false, wasm: false } });
-  const run = code => vm.runInContext(code, context, { timeout: 2000 });
+  const context = sandbox(vm);
+  const run = code => new vm.Script(code).runInContext(context, { timeout: 2000 });
   run(`const module = { exports: {} }, exports = module.exports;
     class TextEncoder {}
     class TextDecoder {
       decode(bytes) { return decodeURIComponent(Array.from(bytes, b => '%' + b.toString(16).padStart(2,'0')).join('')) }
     }`);
   run(new TextDecoder('utf-8', { fatal: true }).decode(reader));
-  run(`let parser;
-    function pull() {
-      const event = parser.next();
-      if (!event) throw Error();
-      const { type, entry, data } = event;
-      return JSON.stringify({ type, offset: parser.offset, length: data?.length, entry: entry && {
-        type: entry.type, path: entry.path, size: entry.size, linkpath: entry.linkpath,
-        ignore: entry.ignore, invalid: entry.invalid } });
-    }`);
-  exercise(raw => {
-    run(`parser = new module.exports.Parser({strict:true, maxMetaEntrySize:4096});
-      parser.push(Uint8Array.of(${raw.join(',')})); parser.end()`);
-    return () => {
-      const event = run('pull()');
-      ok(typeof event === 'string');
-      return JSON.parse(event);
-    };
-  });
-  process.stdout.write(pin.sha256);
+  const parse = bridge(vm, context);
+  exercise(parse);
+  const state = { seen: new Set(), dirs: new Set(), explicit: new Set() };
+  return (raw, prefix, emit, progress) =>
+    parse(raw, next => readFrames(raw, next, emit, prefix, progress, state));
 }
 
-export async function readerCheck(scan, fetchBytes) {
+async function readerBytes(fetchBytes) {
   const framed = await acquire([{ ...pin, applicable: true, path: 'node_modules/tar' }], fetchBytes, 2 ** 20 - 1);
-  const input = framed.subarray(framed.indexOf(10) + 1);
-  const program = [ok, checkFrame, unpack, readFrames, exercise, bootstrap,
-    `try { bootstrap(${JSON.stringify(pin)}) } catch { process.exitCode = 1 }`].join('\n');
+  return framed.subarray(framed.indexOf(10) + 1);
+}
+
+const source = [ok, readFrames, exercise, channel, events, sandbox, bridge, bootstrap,
+  `const pin = ${JSON.stringify(pin)};`].join('\n');
+export const stagingProgram = extractionProgram(source);
+const receipt = { reader: 'tar@8.1.12', integrity: pin.integrity, sha256: pin.sha256 };
+
+export async function readerCheck(scan, fetchBytes) {
+  const input = await readerBytes(fetchBytes);
+  const program = [checkFrame, unpack, source,
+    `try { bootstrap(pin, require('node:fs').readFileSync(0)); process.stdout.write(pin.sha256) }
+     catch { process.exitCode = 1 }`].join('\n');
   const output = scan(input, program);
   ok(Buffer.isBuffer(output) && output.equals(Buffer.from(pin.sha256)));
-  return { reader: 'tar@8.1.12', integrity: pin.integrity, sha256: pin.sha256 };
+  return { ...receipt };
+}
+
+export async function stageWithReader(scan, path, digest, fetchBytes) {
+  approved(path, digest);
+  const reader = await readerBytes(fetchBytes);
+  const size = Buffer.alloc(4);
+  size.writeUInt32BE(reader.length);
+  const bundle = await stage(archives => scan(Buffer.concat([size, reader, archives]), stagingProgram),
+    path, digest, fetchBytes);
+  bundle.record.reader = { ...receipt };
+  return bundle;
 }

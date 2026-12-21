@@ -1765,7 +1765,7 @@ it requests no extra permissions. Fixture deadlines bound work if the controller
 disappears, but stopped metadata may remain. Neither trial changes recovery or
 authorizes a retry.
 
-**Synthetic reader check (not live-verified).** `node scripts/opencode-container-custody-proof.mjs
+**Synthetic reader check.** `node scripts/opencode-container-custody-proof.mjs
 --context colima --observe-colima --reader-check` accepts no lock, archive or SDK arguments.
 It fetches only the pinned public `tar@8.1.12` archive (under 1 MiB) and checks SHA-512
 on both sides of the offline container boundary described below. The strict regular-file
@@ -1775,11 +1775,12 @@ Only that container loads the core, in a context without module resolution, proc
 filesystem access or dynamic code generation. The container, not the JS context,
 provides isolation. Success returns only package identity and the two pinned digests.
 
-The strict parser receives synthetic archives only. Independent physical checks cover
+The standalone check passed on synthetic archives in Colima before staging integration.
+That run did not verify the new chunk transfer or real dependency staging.
+Independent physical checks cover
 checksums, sizes, padding and two terminating zero blocks. Only one local PAX path
 record up to 4096 bytes may precede an entry. Valid empty directories emit no frame;
-regular files must have safe, nonconflicting effective paths. The check neither
-enables this reader for real dependencies nor changes the staging command.
+regular files must have safe, nonconflicting effective paths.
 
 **Offline container staging (not live-verified).** Resolution is a separate operation:
 `node scripts/opencode-container-stage.mjs --lock-only <new-path>` requests only a
@@ -1800,12 +1801,16 @@ Limits are 512 archives, 96 MiB each, 256 MiB total, 30 seconds each and four mi
 overall. No package installation or filesystem extraction runs on the host.
 
 An independent nonroot, read-only container with no network or host mounts and a
-private `noexec,nosuid,nodev` tmpfs checks the bytes again. The staging container
-uses one uncompressed local Docker log capped at 1 MiB. Node's built-in zlib
-inflates one archive at a time in memory (256 MiB each, 640 MiB aggregate). A strict
-ustar reader accepts only regular `package/` files. Eight NUL bytes in UID or GID
-mean absent ownership. The reader never applies ownership. Directories, links, extensions
-including PAX and GNU long names, path conflicts or malformed records fail the trial.
+private `noexec,nosuid,nodev` tmpfs checks the bytes again. It verifies the separately
+pinned reader once and runs the synthetic check before reading any dependency.
+It uses one uncompressed local Docker log capped at 1 MiB. Node's built-in zlib
+inflates one archive at a time in memory (256 MiB each, 640 MiB aggregate).
+Fixed scripts copy chunks of at most 256 KiB through a primitive Latin-1 slot.
+Only metadata and body lengths return from the parser, in batches of at most
+128 events and 128 KiB. File bytes come from the independently checked archive.
+Eight NUL bytes in UID or GID mean absent ownership. The reader never applies
+ownership. Links, special files, extensions other than the local path record
+above, path conflicts and malformed records fail the trial.
 There is no fallback to system archive tools. The controller limits the extraction
 command to 90 seconds; PID 1 exits independently after 105 seconds. On rejection
 the reader drains the remaining bounded input before exiting. Only a fixed failure
@@ -1820,7 +1825,7 @@ applicable Linux arm64 glibc manifest. Frames are capped at 60,000 files and 512
 Bun is optional only for
 npm's cross-platform resolution: the exact package and AArch64 executable are
 mandatory in the trial. The report includes package identities, versions, SHA-512
-integrity values and a SHA-256 fingerprint of the staged files.
+integrity values, the reader pins and a SHA-256 fingerprint of the staged files.
 
 The recovery reader follows the same bounded message pages as usage collection. For a
 recorded root it reports `prompt-only` for the exact expected prompt alone, or `succeeded`

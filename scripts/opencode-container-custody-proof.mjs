@@ -13,9 +13,8 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { observeColima } from './opencode-container-observer.mjs';
-import { stage } from './opencode-container-stage.mjs';
-import { diagnostic, extractionProgram } from './opencode-container-extract.mjs';
-import { readerCheck } from './opencode-container-reader.mjs';
+import { diagnostic } from './opencode-container-extract.mjs';
+import { readerCheck, stageWithReader } from './opencode-container-reader.mjs';
 
 const usage = `node scripts/opencode-container-custody-proof.mjs --context <local-name>
 Runs two disposable stop/kill probes on Docker Linux cgroup v2 with cached
@@ -72,7 +71,7 @@ function createArgs(image, programs, offline = false) {
     image, '-e', ...programs];
 }
 
-function offlineExtract(run, image, input, program = extractionProgram()) {
+function offlineExtract(run, image, input, program) {
   const lifetime = 'setTimeout(() => process.exit(98), 105000)';
   const id = run(...createArgs(image, [lifetime], true));
   assert.match(id, /^[a-f0-9]{64}$/);
@@ -147,7 +146,7 @@ async function probe(run, image, mode, observer) {
   }
 }
 
-export async function prove(args, docker, observer = observeColima, prepare = stage, check = readerCheck) {
+export async function prove(args, docker, observer = observeColima, prepare = stageWithReader, check = readerCheck) {
   const [flag, context] = args;
   const staging = args.length === 8 && args[3] === '--stage-only' && args[4] === '--lock' && !!args[5] &&
     args[6] === '--sha256' && /^[a-f0-9]{64}$/.test(args[7]);
@@ -171,8 +170,9 @@ export async function prove(args, docker, observer = observeColima, prepare = st
       assert.equal(image.Architecture, 'arm64');
       assert.ok(image.RepoDigests?.some(ref => ref === `node@${digest}` || ref === `docker.io/library/node@${digest}`),
         'unapproved Node image digest');
-      if (reader) return await check((input, program) => offlineExtract(run, image.Id, input, program));
-      const bundle = await prepare(input => offlineExtract(run, image.Id, input), args[5], args[7]);
+      const scan = (input, program) => offlineExtract(run, image.Id, input, program);
+      if (reader) return await check(scan);
+      const bundle = await prepare(scan, args[5], args[7]);
       return { dependencies: bundle.record, image: image.Id, digest };
     }
     for (const mode of ['stop', 'kill']) results.push(await probe(run, image.Id, mode, monitor));

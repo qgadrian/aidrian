@@ -346,7 +346,15 @@ It reads the [session snapshot](../handoff.md#the-snapshot) from the root sessio
 child sessions in a separate section near the top, with a context gauge, model and effort variant
 when OpenCode reports them. The sidebar shows up to four running agents; the panel shows all of them.
 It uses the latest assistant reply for model and variant, falling back to the child session's
-selection before the first reply. It needs no transcript or automatic handoff support.
+selection before the first reply. The sidebar needs no transcript or automatic handoff support.
+
+On an idle root without a revert, choose **Ctrl+P → Aidrian: Estimate handoff cost**.
+Only that command pages through the current session’s messages with the terminal client.
+It shows first and latest context tokens, calls, compactions, and the approximate cost ratio
+and break-even in remaining calls under the [default assumptions](../handoff.md#the-cost-model),
+not project settings or measured resume costs. It saves nothing and sends no prompt.
+Missing usage, a failed read or a different root at completion makes the estimate unavailable.
+The client does not establish an authenticated or atomic snapshot. This is not a server reminder.
 
 For a local terminal, add this entry to `plugins` in `~/.config/opencode/cli.json`, preserving existing entries.
 Replace both paths with absolute paths in a trusted, stable checkout. The binary runs locally with Node 22 or later
@@ -1578,6 +1586,7 @@ OpenCode 2.6.6 standalone terminal. Its supplied client exposes `ctx.client.mess
 `ctx.client.session.message` exposes only `get`. For the root created by the probe, ascending order and
 then `cursor.next` returned six one-message pages and an empty final page. The projected usage retained
 both contexts (42 and 17 tokens) and the completed boundary ID seen at idle. A pre-aborted request rejected.
+The probe also checks the estimate command against those counts, capturing the alert instead of opening a dialog.
 
 `readClientUsage` normally requests 100 messages at a time, with one second total, 20 pages and 8 MiB
 of decoded JSON checked after delivery. Only usage and boundary metadata survive projection. The proof
@@ -1825,7 +1834,7 @@ named below, not independent model decisions, real tracker updates or publicatio
 | Coordination | [Optional coordinator and cockpit](#coordinated-sessions-and-personal-settings) with model and effort settings | Starting a coordinated session opens a fresh root after confirmation. It sends no prompt and resumes no work. |
 | Prompt, compaction and stop | Native summary context includes the shared checklist. Root Stop can request another turn at the token ceiling. | Blocking prompt and compaction routes remain disabled. |
 | Handoff | Even in `auto` mode, a reminder to write a brief leaves [resumption](#prepare-a-checked-brief-for-manual-handoff) to a person in a fresh session. | No automatic delivery or continuation route. |
-| History and usage | Default server Stop samples context tokens, without complete history or cost. The [cockpit](#context-meter-and-provider-usage) sums loaded messages only. | [Private history probes](#private-history-proof) distinguish offline reads from live usage in an application-owned SDK host. |
+| History and usage | Default server Stop samples context tokens, without complete history or cost. The [cockpit](#optional-terminal-cockpit) meter sums loaded messages; the explicit handoff estimate reads paginated history. | [Private history probes](#private-history-proof) distinguish offline reads from live usage in an application-owned SDK host. |
 | Background work | OpenCode runs child sessions and background shells. | The harness neither launches nor manages background project or handoff sessions. Host exit does not prove descendants stopped. |
 
 **OpenCode constraints.** On 2.6.4 an [independent shell](#independent-shell-probe) could run

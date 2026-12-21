@@ -49,7 +49,7 @@ When `coverage` reports a switch off or a partial window, say so once; it explai
 ## 3. Fix table
 
 Each problem's fix is the row its `fix` names, never another.
-Agents are named as `aidrian:<name>` in Claude Code and `aidrian-<name>` in Codex.
+Agents are named as `aidrian:<name>` in Claude Code and `aidrian-<name>` in Codex and OpenCode.
 
 | Fix | Problems | What to do |
 | --- | --- | --- |

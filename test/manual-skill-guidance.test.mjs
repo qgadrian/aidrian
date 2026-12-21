@@ -16,6 +16,14 @@ test('missing and stale issue plans need a Human-led issue planning session', ()
   assert.match(guidance, /`issue-plan --mode revise`.*review as is, or stop.*critical flow, offer only revise or stop/u);
 });
 
+test('health uses the shared agent naming rule for every host', () => {
+  const health = skill('harness-health');
+  if (/^Before you start, follow the `knowledge` skill\./mu.test(health)) return;
+  const names = skill('knowledge').match(/Look for it (as `aidrian:<name>` [^\n]+)/u);
+  assert.ok(names);
+  assert.ok(health.includes(names[1]), names[1]);
+});
+
 test('the health fix row distinguishes manual triage from inbox inspection', () => {
   const row = skill('harness-health').split('\n').find(line => line.startsWith('| `lesson-triage` |'));
   assert.match(row, /Only the Human starts `lesson-triage` in a dedicated session where installed/u);

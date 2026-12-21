@@ -1622,6 +1622,23 @@ the proof rather than counting as absence.
 All five SDK 2.6.6 trials passed with npm's default dependency resolution. They check reminder
 delivery, not model prices or a model's response to the question.
 
+On macOS, opt in to the pre-prompt readiness trial with
+`nice -n 19 node scripts/opencode-embedded-readiness-proof.mjs`. The application waits
+for the bridge to register `experimental.idle` successfully and finish setup, and for
+a separate observer to register its hooks. Only that in-memory signal permits the first
+prompt. Neither a trace nor an HTTP request establishes readiness.
+
+On SDK 2.6.6, no plugin entered setup within five seconds after `sessions.create` returned
+in any mode: bridge present, bridge omitted, or bridge idle registration set to reject.
+All three hosts closed with zero prompts and zero model requests. Only the eager test
+fixture exercised the controls. Live registration remains inconclusive: the deadline
+does not establish what triggers setup or authorize unattended work.
+
+The published declarations describe the API, not setup timing: `@opencode/sdk@2.6.6`
+`dist/opencode.d.ts` lines 16–18 and 31 (`CreateOptions.plugins` and `create`), and
+`@opencode/plugin@2.6.6` `dist/promise/session.d.ts` lines 226, 233 and 236
+(`http.request`, `experimental.idle` and `hook`).
+
 On macOS, `node scripts/opencode-embedded-continuation-proof.mjs` uses the same disposable
 SDK 2.6.6 setup. After the source root's idle callback and stored idle message, the application
 runs `aidrian handoff verify` on a changed synthetic copy. The trial confirmed refusal with

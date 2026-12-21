@@ -552,13 +552,18 @@ test('tracker citations omit private finding titles and both kinds of free text 
   const { audits, run } = project(t);
   const data = sidecar();
   const privateText = 'See /private/audit/patient.png and private-note.jpg';
+  data.findings[0].id = 'F3';
+  data.findings[1].id = 'F8';
+  data.not_reached[0].id = 'N5';
+  data.doc_gaps[0].id = 'D7';
   data.findings[0].title = data.not_reached[0].text = data.doc_gaps[0].text = privateText;
   writeFileSync(path.join(audits, data.report), '');
   writeFileSync(path.join(audits, data.report.replace(/\.md$/, '.json')), JSON.stringify(data));
   const result = await run('pending', data.report, '--json');
   assert.equal(result.status, 0, result.stderr);
   const items = JSON.parse(result.stdout).groups.flatMap((group) => group.items);
-  for (const [id, label] of [['F1', 'finding'], ['N1', 'unreached item'], ['D1', 'persona doc gap']]) {
+  assert.equal(items.find((item) => item.id === 'F8').source, 'Source: the front-desk walk on 2026-06-01, finding 2');
+  for (const [id, label] of [['F3', 'finding'], ['N5', 'unreached item'], ['D7', 'persona doc gap']]) {
     const item = items.find((entry) => entry.id === id);
     assert.equal(item.source, `Source: the front-desk walk on 2026-06-01, ${label} 1`);
     assert.equal(item.title ?? item.text, privateText);

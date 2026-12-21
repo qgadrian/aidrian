@@ -211,15 +211,22 @@ function nextStep(report, replaced) {
 function pending({ values, rest: [name], dir, triage }) {
   const { report, problem } = locate(dir, name);
   if (problem) return fail(problem);
-  const entry = listAudits(dir).find((each) => each.report === report);
+  const reports = listAudits(dir);
+  const entry = reports.find((each) => each.report === report);
   if (entry.status === 'no-sidecar' || entry.status === 'invalid') return fail(`${capital(entry.title)}: ${statusText(entry)}`);
-  if (entry.status === 'replaced') return fail(`${capital(entry.title)} is replaced by ${listAudits(dir).find((each) => each.report === entry.replaced_by)?.title}: triage that report`);
+  if (entry.status === 'replaced') return fail(`${capital(entry.title)} is replaced by ${reports.find((each) => each.report === entry.replaced_by)?.title}: triage that report`);
+  // Explicit IDs can skip numbers. Cite the original section order, even for findings from older runs.
+  const positions = new Map();
+  for (const run of reports) {
+    for (const section of [run.findings, run.not_reached, run.doc_gaps]) {
+      section.forEach((item, index) => positions.set(`${run.report}#${item.id}`, index + 1));
+    }
+  }
   const groups = pendingGroups(entry, { labels: triage.labels });
   for (const item of groups.flatMap((group) => group.items)) {
     const what = item.kind === 'not_reached' ? 'unreached item' : item.kind === 'doc_gap' ? 'persona doc gap' : 'finding';
-    // The validated section number survives triage reordering. Titles and free text may name local files.
-    item.source = `Source: ${item.report_title ?? reportTitle(item.report)}, ${what} ${item.id.slice(1)}`;
     item.audit_key = `${item.report}#${item.id}`;
+    item.source = `Source: ${item.report_title ?? reportTitle(item.report)}, ${what} ${positions.get(item.audit_key)}`;
     // The exact command that records this item, through the report under triage, with the decision still to add;
     // each value is one shell argument, whatever its file name holds.
     item.record = `aidrian audits record ${shellQuote(report)} ${shellQuote(item.audit_key)}`;

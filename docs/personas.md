@@ -298,7 +298,7 @@ creates issues without asking, for unsupervised runs: it files what it would rec
 defers everything else, including a finding `product-manager` does not settle, records every decision, and ends with
 the issues it created. `audits.triage.labels` gives every issue the `persona-audit` label, one per persona, and one
 for its severity by default; the duplicate search queries the plain label as well as the finding's words. Each issue
-body cites the report and the item's number in its section, such as `Source: the front-desk walk on 2026-05-02,
+body cites the report and the item's position in its original sidecar section, such as `Source: the front-desk walk on 2026-05-02,
 finding 1`, never the raw title or free text. The machine key, `<report file>#<id>`, stays hidden in a footer.
 Use `report` and screenshot paths under `<state>/audits/` for private lookup. Drafts, issues and duplicate
 comments omit local paths and screenshot file names, including in evidence. A duplicate comment grants no upload

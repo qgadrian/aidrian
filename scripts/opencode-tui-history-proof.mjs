@@ -1,7 +1,7 @@
 // Opt-in macOS proof, in a disposable standalone terminal.
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,12 +13,21 @@ import { driver, runTerminal, withHome } from './opencode-attended-proof.mjs';
 // Each write clears the driver's output buffer. The query cannot echo the full result label.
 export const estimateTerminal = driver(String.raw`[
     (b"HistoryTrial", b""), (b"HistoryReady", b"\x10"),
-    (b"Commands", b"estimate handoff cost"),
+    (b"Search commands", b"estimate handoff cost"),
     (b"Aidrian: Estimate handoff cost", b"\r"),
     (b"Handoff estimate", b""),
-    (b"Context tokens: first 42, latest 17", b""),
-    ("Calls: 2 · Compactions: 1".encode(), b"")
+    (re.compile(rb"Context tokens: first 42, latest 17(?=\s)"), b""),
+    (re.compile(r"Calls: 2 · Compactions: 1(?=\s)".encode()), b"")
 ]`);
+
+// Count at receipt, before body parsing or the history checks that exclude title traffic.
+export function watchRequests(server, result) {
+  let extra = 0;
+  server.on('request', () => {
+    if (existsSync(result)) extra++;
+  });
+  return () => assert.equal(extra, 0, 'Unexpected HTTP traffic after history was saved');
+}
 
 async function probe(ctx, directory) {
   const location = ctx.location ?? ctx.data.location.default();
@@ -66,6 +75,8 @@ async function run() {
         { package: mod, options: { providerUsage: { enabled: false } } },
       ] }));
       const source = new URL('../plugins/aidrian/lib/hosts/opencode-transcript.mjs', import.meta.url);
+      const resultFile = join(dir, 'result');
+      const checkRequests = watchRequests(server, resultFile);
       writeFileSync(join(plugin, 'tui.ts'), `
         import { writeFileSync } from 'node:fs';
         import { readClientUsage } from ${JSON.stringify(fileURLToPath(source))};
@@ -73,15 +84,16 @@ async function run() {
         export default { id: 'terminal-history', setup(ctx) {
           setTimeout(() => probe(ctx, ${JSON.stringify(dir)})
             .then(result => {
-              writeFileSync(${JSON.stringify(join(dir, 'result'))}, JSON.stringify(result));
+              writeFileSync(${JSON.stringify(resultFile)}, JSON.stringify(result));
               ctx.ui.toast.show({ message: 'HistoryReady', variant: 'success' });
             }).catch(() => {}), 1000);
         } };
       `);
       await runTerminal(dir, estimateTerminal);
+      checkRequests();
       const rows = readFileSync(join(dir, 'rows'), 'utf8').trim().split('\n').map(JSON.parse);
       await verify(rows, requests.map(r => r.kind));
-      const { sessionID, pages, text, cancelled } = JSON.parse(readFileSync(join(dir, 'result'), 'utf8'));
+      const { sessionID, pages, text, cancelled } = JSON.parse(readFileSync(resultFile, 'utf8'));
       assert.equal(sessionID, rows[0].sessionID);
       assert.equal(cancelled, true);
       assert.deepEqual(pages, [1, 1, 1, 1, 1, 1, 0]);

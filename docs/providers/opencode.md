@@ -1591,9 +1591,10 @@ OpenCode 2.6.6 standalone terminal. Its supplied client exposes `ctx.client.mess
 then `cursor.next` returned six one-message pages and an empty final page. The projected usage retained
 both contexts (42 and 17 tokens) and the completed boundary ID seen at idle. A pre-aborted request rejected.
 The probe loads the checkout’s cockpit in a temporary `cli.json` with provider usage disabled.
-After saving the history evidence, it sends Ctrl+P, waits for **Commands**, searches for `estimate handoff cost`
+After saving the history evidence, it sends Ctrl+P, waits for **Search commands**, searches for `estimate handoff cost`
 and sends Enter only after **Aidrian: Estimate handoff cost** appears. The terminal must print the estimate
-with contexts 42 and 17, two calls and one compaction, without another model request.
+with contexts 42 and 17, two calls and one compaction. Any HTTP request to the loopback model server
+after the evidence is saved fails the trial, including a title request.
 A finished assistant reply without usage invalidates the read; a pending reply
 without usage is skipped.
 

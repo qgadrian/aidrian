@@ -827,6 +827,17 @@ per turn for the original missing file across compaction, despite a different ma
 `node scripts/opencode-marker-proof.mjs` verified one correction for a
 missing handoff and one for an invalid marker, with a clean control and no handoff writes.
 
+`node scripts/opencode-resume-correlation-proof.mjs` checked two `general` children of one
+parent on OpenCode 2.6.6. After separate launches the parent resumed amber and blue in one
+tool batch with different replacement markers. The loopback provider held both requests
+open before answering blue, then waited for the parent to receive blue's corrected answer
+before answering amber (15 s gate, 45 s run limit). Each child got one correction per turn
+for its own original marker. Dispatch and stop records matched the child and parent IDs,
+the parent received each answer under the right ID, and both test folders stayed empty.
+This standalone trial uses a disposable project and a test-only child stop route. It does
+not establish natural scheduling order, concurrent resumes of the same child, persistence
+across restart, or permission to write handoffs.
+
 The production Stop route uses OpenCode's `experimental.idle` session hook. On a root session's idle
 it sends `hook-stop.mjs` the root session's own folder, `stop_hook_active`, `last_assistant_message`, the text of the
 last assistant message of `session.context`, which gives every message since the latest compaction, read under the

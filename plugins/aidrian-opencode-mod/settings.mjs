@@ -7,7 +7,7 @@ import { selection, templates, lookup, withProfile } from './profiles.mjs';
 import { editProfiles, previewSelection } from './profile-editor.mjs';
 import { profileName } from './rows.mjs';
 import { planTable, previewTable } from './assignment-table.mjs';
-import { applyToSession, openRoot, productWarning, sameChoices } from './session-profile.mjs';
+import { applyToSession, openRoot, profileNotice, sameChoices } from './session-profile.mjs';
 import { isDeepStrictEqual } from 'node:util';
 
 const sections = {
@@ -128,7 +128,11 @@ export function assignmentOptions(roles, draft, selected) {
 
 function active(profile, state, name = selection(state, profile.identity)) {
   if (name !== 'inherit' && profile.profileVersion !== profileVersion) throw new Error('Update the Aidrian server plugin before using named profiles.');
-  return withProfile(profile, name, lookup(state, name));
+  const choices = lookup(state, name);
+  const selected = withProfile(profile, name, choices);
+  if (!choices || !profile.candidates?.length) return selected;
+  const roles = profile.candidates.map(id => ({ id }));
+  return { ...selected, futureRoles: withProfile({ roles }, name, choices).roles };
 }
 
 async function assignments(context, saved, persist, state) {
@@ -250,7 +254,7 @@ export async function confirmSession(context, plan, location, profile, checkPins
   if (plan.metadata.modelAlternatives) summary.unshift('Authorize these alternatives for fresh direct calls in this session only. Project context may reach another provider and incur charges.');
   let title = adaptive ? 'Authorize these model variants and start one session?' : 'Start a new orchestrator session?';
   if (plan.metadata.modelAlternatives) title = 'Authorize these model alternatives and start one session?';
-  summary.unshift(...productWarning(profile, plan.metadata.coordinatorProfile));
+  summary.unshift(...profileNotice(profile, plan.metadata));
   const ok = await context.ui.dialog.confirm({ title, message: summary.join('\n') });
   if (ok !== true) return;
   await openSession(context, plan, { directory }, { source, checkPins });

@@ -151,8 +151,14 @@ Before starting or applying a profile, the confirmation lists any product quorum
 missing from the inspected specialists, using the project's quorum settings or the defaults.
 Other work can continue. A named profile allows new direct calls only to the specialists
 confirmed for that session. An unlisted role does not inherit the orchestrator model.
-To add a missing packaged role, enable its matching [agent definition](#optional-agent-definitions),
-then preview and reapply the profile while the session is idle.
+The confirmation groups absent packaged specialists by the exact model and variant authorized
+if installed later. These use the named profile and terminal pins, not project defaults.
+Unavailable assignments, hidden roles and conflicting definitions are excluded. Nothing is installed
+or granted permissions. After enabling a matching [agent definition](#optional-agent-definitions),
+each new direct call checks the role again, including its instructions, restrictions and any native
+model. Only the confirmed fixed model is allowed, even with adaptive effort or alternatives.
+Removing the role stops those calls. Older sessions and roles not covered by the confirmation
+need a new preview and profile application while idle.
 Project roles appear under their own names. Named profiles cannot dispatch them, even after
 reapplying. With **Native inheritance**, check their availability in OpenCode before product
 quorum: the profile inspection verifies only packaged roles.

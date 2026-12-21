@@ -45,7 +45,7 @@ export async function install(context, client) {
   await setup(context, { guards, client });
   if (context.options?.orchestration === true) {
     const catalog = readCatalog();
-    await context.tool.hook('execute.before', event => applyChoices(context, event));
+    await context.tool.hook('execute.before', event => applyChoices(context, event, catalog));
     await context.rpc.register(profileRpc, {
       inspect: async () => {
         const directory = context.location.directory;

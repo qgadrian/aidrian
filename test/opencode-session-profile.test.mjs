@@ -5,9 +5,10 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
-import { applyToSession, openRoot } from '../plugins/aidrian-opencode-mod/session-profile.mjs';
+import { applyToSession, openRoot, sameChoices } from '../plugins/aidrian-opencode-mod/session-profile.mjs';
 import { settings } from '../plugins/aidrian-opencode-mod/settings.mjs';
-import { coordinator } from '../plugins/aidrian/opencode/orchestration.mjs';
+import { applyChoices, coordinator, inspectRoles } from '../plugins/aidrian/opencode/orchestration.mjs';
+import { readCatalog } from '../plugins/aidrian/opencode/agents.mjs';
 
 const directory = process.cwd();
 const worker = 'aidrian-harness-mechanic';
@@ -128,14 +129,14 @@ test('only a root session of the terminal project on screen qualifies', () => {
   assert.equal(openRoot(home.context, directory), undefined);
 });
 
-function menu(state, saved, keys) {
+function menu(state, saved, keys, candidates) {
   const menus = [];
   Object.assign(state.context, {
     storage: { store: () => [saved, async fn => fn(saved)] },
   });
   state.context.data.location = { model: { sync: async () => {}, list: () => [astra] } };
   state.context.client.rpc = () => ({ inspect: async () => ({
-    directory, profileVersion: 1, adaptiveModels: true, roles: [{ id: coordinator }, { id: worker }],
+    directory, profileVersion: 1, adaptiveModels: true, candidates, roles: [{ id: coordinator }, { id: worker }],
   }) });
   state.context.ui.dialog.select = async value => { menus.push(value); return keys.shift(); };
   state.context.ui.dialog.prompt = async () => keys.shift();
@@ -159,10 +160,63 @@ test('the picker applies a profile to the open session and leaves the defaults a
 test('new session warns before consent and leaves a limited setup intact', async () => {
   const state = fixture();
   state.context.ui.dialog.confirm = async value => state.confirms.push(value) === 1;
-  await menu(state, { projects: {}, cockpit: {} }, ['profiles', 'openai', 'once']).run();
+  await menu(state, { projects: {}, cockpit: {} }, ['profiles', 'openai', 'once'], ['aidrian-architect', 'aidrian-code-reviewer']).run();
   assert.deepEqual(state.alerts, []);
   assert.match(state.confirms[1].message, /^Product quorum incomplete.*aidrian-product-manager/u);
+  assert.match(state.confirms[1].message, /openai\/gpt-6\.3-astra#high: aidrian-architect, aidrian-code-reviewer/u);
   assert.deepEqual(state.calls, []);
+});
+
+test('a limited coordinator can use a later packaged reviewer only while it matches the frozen confirmation', async () => {
+  const catalog = readCatalog();
+  const agent = id => ({ ...catalog[id], id });
+  const id = 'aidrian-code-reviewer';
+  const installed = [agent(worker), { ...agent('aidrian-architect'), hidden: true },
+    { ...agent('aidrian-ux-specialist'), system: 'changed' }];
+  const { candidates } = inspectRoles(installed, catalog);
+  for (const role of installed) assert.ok(!candidates.includes(role.id));
+  const state = fixture();
+  const pin = { providerID: astra.providerID, id: astra.id, variant: 'low' };
+  const pins = { [id]: pin, 'aidrian-product-manager': { ...pin, variant: 'unavailable' },
+    'aidrian-ux-researcher': { ...pin, providerID: 'other' } };
+  const saved = { projects: { [directory]: pins }, cockpit: {} };
+  const picker = menu(state, saved, ['profiles', 'openai', 'session'], candidates);
+  state.context.data.location.model.list = () => [astra, { ...astra, providerID: 'other' }];
+  await picker.run();
+  assert.deepEqual(state.alerts, []);
+  const { metadata } = state.stored;
+  assert.match(state.confirms.at(-1).message, /openai\/gpt-6\.3-astra#low: .*aidrian-code-reviewer/u);
+  assert.equal(metadata.aidrianModels[id], undefined);
+  assert.equal(metadata.aidrianFutureModels[id].effort, 'low');
+  for (const excluded of ['aidrian-product-manager', 'aidrian-ux-researcher']) assert.equal(metadata.aidrianFutureModels[excluded], undefined);
+  assert.ok(!sameChoices(metadata, { ...metadata, aidrianFutureModels: undefined }));
+  pins[id] = { ...pin, variant: 'high' };
+  let live = [];
+  const context = { session: state.context.client.session, agent: { list: async () => ({ data: live }) } };
+  const dispatch = async (input = {}) => {
+    const event = { agent: coordinator, tool: 'subagent', input: { agent: id, ...input } };
+    await applyChoices(context, event, catalog);
+    return event.input.model;
+  };
+  await assert.rejects(dispatch(), /missing/u);
+  live = undefined;
+  await assert.rejects(dispatch(), /Cannot verify availability/u);
+  live = [agent(id)];
+  assert.equal(await dispatch(), 'openai/gpt-6.3-astra#low');
+  live = [{ ...agent(id), model: pin }];
+  assert.equal(await dispatch({ model: 'openai/gpt-6.3-astra#low' }), 'openai/gpt-6.3-astra#low');
+  metadata.aidrianEfforts = { [id]: ['low', 'high'] };
+  await assert.rejects(dispatch({ model: 'openai/gpt-6.3-astra#high' }), /differs/u);
+  for (const change of [{ hidden: true }, { system: 'changed' }, { permissions: [] }, { model: pins[id] }]) {
+    live = [{ ...agent(id), ...change }];
+    await assert.rejects(dispatch(), /missing|conflicting/u);
+  }
+  live = [];
+  await assert.rejects(dispatch(), /missing/u);
+  assert.equal(await dispatch({ sessionID: 'resume' }), undefined);
+  assert.equal(await dispatch({ agent: worker }), 'openai/gpt-6.3-astra#medium');
+  state.stored.parentID = 'ses_parent';
+  assert.equal(await dispatch(), undefined);
 });
 
 test('local inspection distinguishes missing packaged roles from a project witness in both profiles', async t => {
@@ -196,7 +250,7 @@ test('local inspection distinguishes missing packaged roles from a project witne
 
 test('native inheritance clears an applied profile and keeps the model without another assignment', async () => {
   const model = { providerID: astra.providerID, id: astra.id, variant: 'high' };
-  const state = fixture({ agent: coordinator, model, metadata: { other: 1, ...plan.metadata, coordinatorProfileApplied: true } });
+  const state = fixture({ agent: coordinator, model, metadata: { other: 1, ...plan.metadata, aidrianFutureModels: { old: {} }, coordinatorProfileApplied: true } });
   const { menus, run } = menu(state, { projects: {}, cockpit: {} }, ['profiles', 'inherit', 'session']);
   await run();
   assert.deepEqual(state.alerts, []);

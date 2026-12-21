@@ -85,6 +85,7 @@ try {
   if (!ids.length || new Set(ids).size !== ids.length) throw new Error('Specify a project and distinct agent IDs.');
   const folder = sources(project);
   const agents = Object.fromEntries(ids.map(id => [id, specialist(folder, id)]));
+  console.error('Review permissions before installation: agent ask rules can override global denials.');
   console.log(JSON.stringify({ agents }, null, 2));
 } catch (error) {
   console.error(error.message);

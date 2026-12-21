@@ -1,3 +1,4 @@
+import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { linkSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -71,6 +72,7 @@ test('exclusions also close shell and delegation; unsupported tools are reported
   const result = fixture(t, 'tools: Read, Edit, Write, Bash, Agent, Unknown\ndisallowedTools: [Edit]');
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stderr, /not mapped: Unknown/);
+  assert.match(result.stderr, /Review permissions before installation: agent ask rules can override global denials\./);
   const { agents } = JSON.parse(result.stdout);
   assert.deepEqual(Object.keys(agents), ['local']);
   assert.equal(agents.local.mode, 'subagent');

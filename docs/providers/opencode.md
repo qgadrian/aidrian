@@ -49,8 +49,9 @@ V2 [permissions](https://opencode.ai/docs/permissions) deny everything first, th
 mapped tools on the explicit list minus exclusions. Without `tools`, only Read, Glob and Grep
 are candidates. Edit and Write must both be present for editing (including patch), shell or
 delegation; shell and delegation also require Bash and Agent respectively. Scoped tool rules
-and non-default permission modes stop export. Review every exception: agent rules can override
-global denials, and shell access is not sandboxed. No live dispatch is part of this check.
+and non-default permission modes stop export. Each successful export warns on stderr to review
+permissions before installation: agent `ask` rules can override global denials. Shell access
+is not sandboxed. No live dispatch is part of this check.
 
 ### Managed global setup
 

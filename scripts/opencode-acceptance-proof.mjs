@@ -1,5 +1,6 @@
 // Opt-in macOS transport proof. The loopback provider scripts the verdict and report.
 import './test-state.mjs';
+import { recorder } from './opencode-gh-recorder.mjs';
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
@@ -59,21 +60,15 @@ export function verifyReadOnly(log, child, parent) {
   checkAnchor(parent);
 }
 
-function recorder(file) {
-  writeFileSync(file('issue.json'), JSON.stringify(issue));
-  writeFileSync(file('bin/gh'), `#!/usr/bin/env node
-const fs = require('node:fs');
-const command = process.argv.slice(2).join(' ');
-const file = process.env.HOME + '/issue.json';
-fs.appendFileSync(process.env.HOME + '/calls', command + '\\n');
-const issue = JSON.parse(fs.readFileSync(file));
-if (command === '${query}') console.log(JSON.stringify(issue));
-else if (command === '${edit}') {
-  issue.body = fs.readFileSync(0, 'utf8');
-  fs.writeFileSync(file, JSON.stringify(issue));
-  console.log(issue.url);
-} else process.exitCode = 1;
-`, { mode: 0o700 });
+function acceptance(args, snapshot, stdin, save, fs, commands) {
+  const command = args.join(' ');
+  fs.appendFileSync(process.env.HOME + '/calls', command + '\n');
+  if (command === commands.query) console.log(JSON.stringify(snapshot));
+  else if (command === commands.edit) {
+    snapshot.body = stdin();
+    save();
+    console.log(snapshot.url);
+  } else process.exitCode = 1;
 }
 
 export function verifyTracker(scenario, log, snapshot) {
@@ -92,7 +87,7 @@ function install({ dir, file, run }) {
   run('git', 'add', '-f', 'plugins/aidrian', 'format.mjs');
   run('git', '-c', 'user.name=probe', '-c', 'user.email=probe@example.invalid', 'commit', '-qm', 'probe');
   writeFileSync(file('format.mjs'), `${source}\n`);
-  recorder(file);
+  recorder(file, issue, acceptance, { query, edit });
   const config = JSON.parse(read(file('opencode.json')));
   config.plugins = [`git+${pathToFileURL(dir).href}#main::path:plugins/aidrian`];
   writeFileSync(file('opencode.json'), JSON.stringify(config));

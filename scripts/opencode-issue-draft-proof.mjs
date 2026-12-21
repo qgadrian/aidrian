@@ -1,5 +1,7 @@
 // Opt-in macOS transport proof. Only the scripted provider chooses calls and draft content.
+import './test-state.mjs';
 import assert from 'node:assert/strict';
+import { creation } from './opencode-issue-create-fixture.mjs';
 import { globSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { checkInstalledRole } from './opencode-design-import-proof.mjs';
 import { fixtureVerifier, installForReadOnlyProof } from './opencode-proof-checkout.mjs';
@@ -8,7 +10,6 @@ import { completedDispatch } from './opencode-plan-review-proof.mjs';
 
 const agent = 'aidrian-agent-issue-writer';
 const skill = 'agent-issue-writer';
-const label = 'Draft retry limit change';
 const source = 'src/retry.mjs';
 const code = 'export const shouldRetry = attempt => attempt < 2;';
 const read = path => readFileSync(path, 'utf8');
@@ -72,9 +73,15 @@ ${JSON.stringify(plan)}
 \`\`\``;
 }
 
-function prepare(project) {
+function prepare(project, create) {
   const { file, run } = project;
   const agents = installForReadOnlyProof(project, agent);
+  const trial = create ? creation(file) : null;
+  const label = create ? 'Create retry limit change' : 'Draft retry limit change';
+  const prompt = create
+    ? 'Create exactly one child issue under #7 in fixture/retries on main. Allow a third retry after #12. Inspect src/retry.mjs and docs/tracker.md. Verify the child and update and verify the parent task list. Return the number and URL.'
+    : 'draft_only: one GitHub issue for fixture/retries on main. Allow a third retry after #12. Inspect src/retry.mjs. No writes or tracker calls.';
+  if (create) run('git', 'add', 'docs', '.aidrian/knowledge');
   mkdirSync(file('src'));
   writeFileSync(file(source), code);
   run('git', 'add', source, '.aidrian/config.json', 'opencode.json');
@@ -84,6 +91,7 @@ function prepare(project) {
   let dispatch;
   let payload;
   let answer;
+  let verifyTracker;
   return {
     call({ messages, tools }, step) {
       const results = messages.filter(m => m.role === 'tool').map(m => m.content);
@@ -93,8 +101,7 @@ function prepare(project) {
       if (!dispatch) {
         checkInstalledRole(tools, agents, base, agent);
         dispatch = `call_${step + 1}`;
-        return ['subagent', { agent, description: label, prompt:
-          'draft_only: one GitHub issue for fixture/retries on main. Allow a third retry after #12. Inspect src/retry.mjs. No writes or tracker calls.' }];
+        return ['subagent', { agent, description: label, prompt }];
       }
       if (messages.some(m => m.role === 'system' && m.content.includes(agents[agent].system.trim()))) {
         for (const [i, id] of ['knowledge', skill].entries()) {
@@ -112,12 +119,16 @@ function prepare(project) {
         checked.add('instructions');
         if (results.length === 5) return ['shell', { command: `git ls-files -- ${source}` }];
         if (results.length === 6) return ['read', { path: file(source) }];
-        payload = draft(results[5], results[6]);
+        const text = draft(results[5], results[6]);
+        const result = trial ? trial(results.slice(7), text) : text;
+        if (Array.isArray(result)) return result;
+        if (trial) verifyTracker = () => trial(results.slice(7), text);
+        payload = result;
         checked.add('source');
         answer = payload;
         return;
       }
-      answer = 'Waiting for draft.';
+      answer = 'Waiting for writer.';
       if (payload && completedDispatch(messages, dispatch, payload, label)) {
         checked.add('receipt');
         answer = payload;
@@ -125,13 +136,21 @@ function prepare(project) {
     },
     reply: () => answer,
     leafSteps: () => checked.size,
-    verifyOutput: stdout => assert.ok(stdout.includes(payload)),
+    verifyOutput: stdout => {
+      assert.ok(checked.has('receipt'));
+      assert.ok(stdout.includes(payload));
+    },
     verify() {
       verifyFixture();
+      verifyTracker?.();
       run('git', 'diff', '--exit-code', 'HEAD');
-      console.log('Named writer returned the scripted draft; fixture and history unchanged.');
+      console.log(`${label}: scripted receipt verified; checkout and history unchanged.`);
     },
   };
 }
 
-if (process.argv[1] === import.meta.filename) await runSkillProof(prepare, { separateCheckout: true });
+if (process.argv[1] === import.meta.filename) {
+  const args = process.argv.slice(2);
+  if (args.length) assert.deepEqual(args, ['--create']);
+  await runSkillProof(project => prepare(project, args.length > 0), { separateCheckout: true });
+}

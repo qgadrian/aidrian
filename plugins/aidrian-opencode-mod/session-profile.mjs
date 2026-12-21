@@ -29,13 +29,22 @@ async function promptFollows(context, ref) {
   return false;
 }
 
-export function productWarning(missing) {
-  if (!missing?.length) return [];
-  return [`Product quorum incomplete. Missing roles: ${missing.join(', ')}.`,
-    'Other work can continue. For product quorum, enable the missing roles, then preview and reapply the profile while idle.', ''];
+export function productWarning({ missingProductRoles, projectProductRoles }, named) {
+  const lines = [];
+  if (missingProductRoles?.length) {
+    lines.push(`Product quorum incomplete. Missing roles: ${missingProductRoles.join(', ')}.`,
+      'Enable matching packaged roles, then preview and reapply the profile while idle.');
+  }
+  if (projectProductRoles?.length) {
+    lines.push(`Product quorum project roles: ${projectProductRoles.join(', ')}.`);
+    if (named) lines.push('Named profiles do not support project roles. Use native inheritance and verify availability in OpenCode.');
+    else lines.push('Availability unverified. Check these roles in OpenCode before product quorum.');
+  }
+  if (lines.length) lines.push('Other work can continue.', '');
+  return lines;
 }
 
-export async function applyToSession(context, plan, { id, directory, name, checkPins, missingProductRoles }) {
+export async function applyToSession(context, plan, { id, directory, name, checkPins, profile = {} }) {
   const { session } = context.client;
   const { dialog } = context.ui;
   const check = () => {
@@ -46,7 +55,7 @@ export async function applyToSession(context, plan, { id, directory, name, check
   check();
   const before = await session.get({ sessionID: id });
   // The plan was read again after the preview, so show exactly what gets stored.
-  const message = [...productWarning(missingProductRoles), planTable(plan), ''];
+  const message = [...productWarning(profile, plan.metadata.coordinatorProfile), planTable(plan), ''];
   if (before.agent !== plan.agent) message.push(`Agent: ${before.agent ?? 'default'} → ${plan.agent}. Its instructions and permissions apply from the next reply.`);
   if (plan.metadata.coordinatorProfile) message.push('Only listed specialists can receive new direct calls.');
   else message.push('Specialists not listed use the orchestrator model.');

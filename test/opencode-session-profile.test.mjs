@@ -165,18 +165,33 @@ test('new session warns before consent and leaves a limited setup intact', async
   assert.deepEqual(state.calls, []);
 });
 
-test('local inspection uses defaults outside projects and subtracts present roles from configured quorum', t => {
+test('local inspection distinguishes missing packaged roles from a project witness in both profiles', async t => {
   const cwd = mkdtempSync(join(tmpdir(), 'product-roles-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const inspect = ids => JSON.parse(execFileSync(process.execPath, [
     join(directory, 'plugins/aidrian-opencode-mod/project.mjs'), JSON.stringify(ids.map(id => ({ id }))),
-  ], { cwd })).missingProductRoles;
-  const defaults = inspect([]);
+  ], { cwd }));
+  const defaults = inspect([]).missingProductRoles;
   assert.ok(defaults.includes('aidrian-ux-researcher'));
-  assert.deepEqual(inspect(defaults), []);
+  assert.deepEqual(inspect(defaults).missingProductRoles, []);
   mkdirSync(join(cwd, '.aidrian'));
   writeFileSync(join(cwd, '.aidrian/config.json'), JSON.stringify({ version: 1, quorum: { product: { witness: { agent: 'explorer' } } } }));
-  assert.deepEqual(inspect(defaults), ['aidrian-explorer']);
+  assert.deepEqual(inspect(defaults).missingProductRoles, ['aidrian-explorer']);
+  writeFileSync(join(cwd, '.aidrian/config.json'), JSON.stringify({ version: 1, quorum: { product: { witness: { agent: 'local-witness' } } } }));
+  const profile = inspect(defaults);
+  assert.deepEqual(profile.missingProductRoles, []);
+  assert.deepEqual(profile.projectProductRoles, ['local-witness']);
+  for (const name of ['openai', 'inherit']) {
+    const state = fixture({ consent: false });
+    const metadata = name === 'inherit' ? { aidrianModels: {} } : plan.metadata;
+    await applyToSession(state.context, { ...plan, metadata }, { id: 'ses_open', directory, name, profile, checkPins() {} });
+    const { message } = state.confirms[0];
+    assert.match(message, /project roles: local-witness/u);
+    assert.doesNotMatch(message, /aidrian-local-witness|reapply|Missing roles/u);
+    if (name === 'inherit') assert.match(message, /Availability unverified/u);
+    else assert.match(message, /Named profiles do not support project roles/u);
+    assert.deepEqual(state.calls, []);
+  }
 });
 
 test('native inheritance clears an applied profile and keeps the model without another assignment', async () => {

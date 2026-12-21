@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
+import { sessionId } from '../aidrian/lib/hosts/opencode-dispatch.mjs';
 import { adaptiveEfforts, alternative, assignment, available, coordinator, eligibleModel, eligibleRoles, launchPlan, nativeName, profileRpc, profileVersion, reference } from '../aidrian/opencode/orchestration.mjs';
 import { selection, templates, lookup, withProfile } from './profiles.mjs';
 import { editProfiles, previewSelection } from './profile-editor.mjs';
@@ -216,8 +217,16 @@ async function start(context, state, name, adaptive) {
   return confirmSession(context, plan, location, profile, checkPins);
 }
 
+function sourceSession(context) {
+  const route = context.ui.router?.current?.();
+  if (route?.type === 'home' && route.sessionID == null) return null;
+  if (route?.type === 'session' && sessionId(route.sessionID)) return route.sessionID;
+}
+
 export async function confirmSession(context, plan, location, profile, checkPins) {
   const { directory } = location;
+  const initial = context.location ?? context.data?.location.default();
+  const source = initial?.directory === directory && process.cwd() === directory ? sourceSession(context) : undefined;
   const adaptive = plan.metadata.aidrianEfforts;
   const summary = profile.roles.map(role => {
     if (role.id === coordinator) return `Orchestrator: ${nativeName(plan.model)}`;
@@ -234,32 +243,48 @@ export async function confirmSession(context, plan, location, profile, checkPins
   let title = adaptive ? 'Authorize these model variants and start one session?' : 'Start a new orchestrator session?';
   if (plan.metadata.modelAlternatives) title = 'Authorize these model alternatives and start one session?';
   const ok = await context.ui.dialog.confirm({ title, message: summary.join('\n') });
-  if (!ok) return;
-  const current = context.location ?? context.data.location.default();
-  if (current?.directory !== directory || process.cwd() !== directory) {
-    throw new Error('The terminal project changed. Preview the profile again.');
-  }
-  checkPins?.();
-  await openSession(context, plan, { directory });
+  if (ok !== true) return;
+  await openSession(context, plan, { directory }, { source, checkPins });
 }
 
-export async function openSession(context, plan, location) {
-  const created = await context.client.session.create({ ...plan, location });
-  const session = await context.client.session.get({ sessionID: created.id });
+function unrevertedRoot(session) {
+  return session.parentID == null && session.fork == null && session.revert == null;
+}
+
+export async function openSession(context, plan, { directory }, { source, checkPins } = { source: sourceSession(context) }) {
+  const checkStart = () => {
+    const current = context.location ?? context.data.location.default();
+    if (current?.directory !== directory || process.cwd() !== directory ||
+        source === undefined || sourceSession(context) !== source) {
+      throw new Error('The terminal project or route changed. Preview the profile again.');
+    }
+    checkPins?.();
+  };
+  checkStart();
+  const created = await context.client.session.create({ ...plan, location: { directory } });
+  checkStart();
+  const id = created?.id;
+  if (!sessionId(id) || id === source || !unrevertedRoot(created) ||
+      (created.location != null && created.location.directory !== directory)) {
+    throw new Error('Expected a different root session in the confirmed project. No prompt was sent.');
+  }
+  const session = await context.client.session.get({ sessionID: id });
+  checkStart();
+  if (session?.id !== id || !unrevertedRoot(session) || session.location?.directory !== directory) {
+    throw new Error('The returned root session does not match the confirmed project. No prompt was sent.');
+  }
   if (session.metadata?.coordinatorProfile !== plan.metadata.coordinatorProfile ||
       !isDeepStrictEqual(session.metadata?.modelAlternatives, plan.metadata.modelAlternatives) ||
       !isDeepStrictEqual(session.metadata?.aidrianEfforts, plan.metadata.aidrianEfforts) ||
       !isDeepStrictEqual(session.metadata?.aidrianModels, plan.metadata.aidrianModels)) {
     throw new Error('The session did not retain the confirmed specialist models. No prompt was sent.');
   }
-  if (session.agent !== coordinator || !session.model || nativeName(session.model) !== nativeName(plan.model)) {
-    const actual = session.model ? nativeName(session.model) : 'no model';
-    throw new Error(`Expected ${coordinator} · ${nativeName(plan.model)}, received ${session.agent} · ${actual}. No prompt was sent.`);
+  const { model } = session;
+  if (session.agent !== coordinator || !model || model.providerID !== plan.model.providerID ||
+      model.id !== plan.model.id || (model.variant ?? 'default') !== (plan.model.variant ?? 'default')) {
+    throw new Error(`The returned session did not match ${coordinator} · ${nativeName(plan.model)}. No prompt was sent.`);
   }
-  if (session.id !== created.id || !location?.directory || session.location?.directory !== location.directory) {
-    throw new Error('The returned session does not match the confirmed project. No prompt was sent.');
-  }
-  context.ui.router.navigate({ type: 'session', sessionID: session.id });
+  context.ui.router.navigate({ type: 'session', sessionID: id });
 }
 
 export function settings(context) {

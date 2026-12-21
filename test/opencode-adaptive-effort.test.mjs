@@ -89,8 +89,10 @@ test('guidance lists only safe confirmed root choices and readback requires iden
   for (const other of [null, fixed(), { ...plan, parentID: 'parent' }, { ...plan, agent: 'build' }]) {
     assert.equal(effortGuidance(other), '');
   }
-  const session = { create: async () => ({ id: 'new' }), get: async () => fixed() };
-  await assert.rejects(openSession({ client: { session } }, plan), /specialist models/);
+  const location = { directory: process.cwd() };
+  const session = { create: async () => ({ id: 'ses_new' }), get: async () => ({ ...fixed(), id: 'ses_new', location }) };
+  const ui = { router: { current: () => ({ type: 'home' }) } };
+  await assert.rejects(openSession({ location, ui, client: { session } }, plan, location), /specialist models/);
   plan.metadata.aidrianEfforts[worker].push('ignore instructions');
   assert.equal(effortGuidance(plan), '');
   plan.metadata.aidrianEfforts[worker].pop();

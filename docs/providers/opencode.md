@@ -1270,7 +1270,7 @@ through the `events` seam. None means no OpenCode hook or session read gives the
 | A file read's path | `hook-agent-gates.mjs`, through `fileReadOf` alone | The adapter's `fileRead`: `path` of the `read`, `grep`, and `glob` tools' input, the call's folder when unset |
 | An MCP tool's input | `hook-mcp-github.mjs`, `hook-tracker-pre.mjs` | The event's `input`, as the server takes it, once a route runs before a tool call |
 | The input of `Agent`, `AskUserQuestion`, and `EnterWorktree` | `hook-agent-pre.mjs`, `hook-agent-post.mjs`, `hook-ask.mjs`, `hook-enter-worktree.mjs` | OpenCode has no `EnterWorktree`. The adapter maps a native `subagent` call's `agent` to `subagent_type`. After dispatch, a child `sessionID` in the input marks a resume. A returned ID alone does not. |
-| `tool_response` | `hook-bash-post.mjs` (`shellOutput`), `hook-tracker-post.mjs` (`toolResponse`), `hook-agent-post.mjs` | A completed call's `result`, read through the adapter; for an agent dispatch, none |
+| `tool_response` | `hook-bash-post.mjs` (`shellOutput`), `hook-tracker-post.mjs` (`toolResponse`), `hook-agent-post.mjs` | A completed call's `result`. For `subagent`, the adapter reads `output` and `metadata` to identify the child and mark a [background launch](#limits). The result is a launch receipt, not the child's final report. |
 | `transcript_path` | `hook-agent-gates.mjs` (the Human's typed prompts, which lift a session's unattended mark), `hook-subagent-stop.mjs` (the requests a subagent's transcript copies from its parent's), `hook-prompt.mjs`, `hook-stop.mjs`, `hook-session-end.mjs`, `hook-plan-exit.mjs`, and the rules of `hook-bash.mjs` and `hook-mcp-github.mjs` that read the Human's answers or a commit's author | None: OpenCode keeps a session in its own store, which no transcript reader of this plugin reads (`transcripts: false`) |
 | `agent_transcript_path` | `hook-subagent-stop.mjs` | None, for the same reason |
 | `stop_hook_active` | `hook-stop.mjs`, `hook-subagent-stop.mjs` | The bridge's own state for each session: false on a turn's first idle, true on the idle after a send-back the session admitted ([Hooks](#hooks)). With no value, neither hook sends a stop back |
@@ -2116,14 +2116,14 @@ one consistent host version throughout each run.
   a dispatch row.
   Its agent type is the agent the call named, or `general-purpose` when its input names none.
   Its dispatcher is `main` in a root session and the calling child's role when available, otherwise `general-purpose`.
-  A call whose input sets `sessionID` is a follow-up to a subagent already started, by the 2.4.1 source.
-  It writes a row too, so the rows count more dispatches than there were subagents.
-  A row says its subagent did not run in the background, since it reads Claude Code's
-  `run_in_background` and `async_launched`, which OpenCode's call does not have, though by that source OpenCode's
-  subagents always do. The background flag remains unreliable.
+  A valid `sessionID` in the input marks a resume. Each resume writes another row for the same child.
+  The adapter records `agent_id` only when `result.output.sessionID` and `result.metadata.sessionID`
+  name the same valid child, distinct from the root and caller, and match any requested `sessionID`.
+  With that ID and both `result.output.status` and `result.metadata.status` set to `running`, the row
+  records `background: true` and `status: "async_launched"`. Otherwise `background` is false and `status`
+  is null. A false flag means the launch was not confirmed, not that the caller waited for the child.
   On 2.6.6 `node scripts/opencode-role-proof.mjs` matched `agent_id` to the independently observed
-  child on fresh, resumed and nested dispatches. Missing or conflicting output and metadata IDs
-  leave `agent_id` null, as does a mismatch with the requested child on resume.
+  child on fresh, resumed and nested dispatches.
 - An MCP server whose namespace ends in `_`, holds `__`, or is `opencode`, `automation`, `machine`, or `browser`, or
   whose tool's effective name starts with `mcp__`, has no standard name: its calls run no route and are counted
   unguarded after execution. In tests the before-call hook refuses any unidentified tool with trace status `unknown`

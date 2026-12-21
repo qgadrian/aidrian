@@ -169,12 +169,13 @@ says so in its `fallback:` line. A route the host does not list falls back the s
 | `clear` | Claude Code: verified on 2.1.325: [Handoff continuation](providers/claude-code.md#handoff-continuation) |
 | `background` | Claude Code: on 2.1.326, with `claude --bg`: [The background route](providers/claude-code.md#the-background-route) |
 | any | Codex: none, so every route falls back to `"none"` |
+| any | OpenCode: `"none"`; a person [resumes the brief manually](providers/opencode.md#prepare-a-checked-brief-for-manual-handoff), even with `mode: "auto"` |
 
 ### The route the host runs
 
 `aidrian handoff route [--route <route>]` prints `route: <route>`, the route a handoff would go on by here, as the gate
 decides it from `--route` or `session.handoff.continue` and the host's routes. A route the host does not run prints
-`route: none` and the `fallback:` line, as with `"compact"` on Claude Code in this release or any route on Codex.
+`route: none` and the `fallback:` line, as with `"compact"` on Claude Code or `"clear"` on Codex or OpenCode.
 A background route either switch keeps off prints `route: clear` and the `fallback:` line that names the switch.
 A session whose unattended mark names a run or an issue of a [project run](config.md#project-run) prints `route: none`
 on every route, whatever `--route` or the config says, with the `fallback:` line `a confined issue session starts no

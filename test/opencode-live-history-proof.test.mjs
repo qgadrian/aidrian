@@ -46,7 +46,7 @@ print("Handoff estimate\nContext tokens: first 42, latest 17", end="", flush=Tru
 time.sleep(0.05)
 print("\033[0mLATEST\nCalls: 2 · Compactions: 1", end="", flush=True)
 time.sleep(0.05)
-print("\033[0mCOUNT ", flush=True)
+print("\033[0mCOUNT \nRecorded root replies (tokens):\nUncached input: 41 · Output incl. reasoning: 8\nCache read: 18 · Cache write: 0 ", flush=True)
 time.sleep(5)
 `;
   for (const [latest, count] of [['17', '1'], ['18', '1'], ['17', '0'], ['170', '1'], ['17', '10']]) {

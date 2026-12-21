@@ -17,7 +17,12 @@ export const estimateTerminal = driver(String.raw`[
     (b"Aidrian: Estimate handoff cost", b"\r"),
     (b"Handoff estimate", b""),
     (re.compile(rb"Context tokens: first 42, latest 17(?=\s)"), b""),
-    (re.compile(r"Calls: 2 · Compactions: 1(?=\s)".encode()), b"")
+    (re.compile(r"Calls: 2 · Compactions: 1(?=\s)".encode()), b""),
+    (b"Recorded root replies (tokens):", b""),
+    (re.compile(rb"Uncached input: 41(?=\s)"), b""),
+    (re.compile(rb"Output incl\. reasoning: 8(?=\s)"), b""),
+    (re.compile(rb"Cache read: 18(?=\s)"), b""),
+    (re.compile(rb"Cache write: 0(?=\s)"), b"")
 ]`);
 
 // Count at receipt, before body parsing or the history checks that exclude title traffic.

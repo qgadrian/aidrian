@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { checkedSha, openStore, readArmed } from '../plugins/aidrian/lib/handoff-markers.mjs';
+import { checkedSha, clearPending, openStore } from '../plugins/aidrian/lib/handoff-markers.mjs';
 import { shellQuoted } from '../plugins/aidrian/lib/project-decision.mjs';
 import { handoffCall } from './opencode-install-proof.mjs';
 import { install } from './opencode-proof-install.mjs';
@@ -108,13 +108,19 @@ export function verifyRead(writer, result, brief) {
   assert.ok(content === brief || `${content}\n` === brief);
 }
 
+function assertUnarmed(store) {
+  assert.equal(store.refused, null);
+  assert.equal(clearPending(store).listed, false, 'unexpected armed or ready continuation');
+}
+
 // The operator reviews bytes locally. Never execute instructions parsed from prepare.
-export function prepareReader(handoff, storeDir, marker) {
+export function prepareReader(handoff, storeDir, marker, store) {
   const brief = syntheticBrief(marker);
   const digest = createHash('sha256').update(brief).digest('hex');
   const copy = path.join(storeDir, `continued-${digest}.md`);
   const prompt = `Run session-continue --checked ${digest}`;
   const instructions = handoff('prepare', path.join(storeDir, 'handoffs', name));
+  assertUnarmed(store);
   assert.ok(!instructions.includes(marker));
   assert.ok(instructions.includes(`\naidrian handoff verify ${shellQuoted(copy)} ${digest}\n`));
   assert.ok(instructions.toString().endsWith(`\n${prompt}\n`));
@@ -197,7 +203,7 @@ async function run() {
     const store = openStore(storeDir, { checkouts: [cwd] });
     assert.equal(readFileSync(path.join(folder, name), 'utf8'), brief);
     assert.equal(checkedSha(store, name), createHash('sha256').update(brief).digest('hex'));
-    assert.equal(readArmed(store, writer), null);
+    assertUnarmed(store);
     for (const other of ['2026-12-18-roundtrip.md', '2026-12-20-unrelated.md']) writeFileSync(path.join(folder, other), 'decoy');
     reader = true;
     await start('Run session-continue with slug roundtrip.');
@@ -215,9 +221,9 @@ async function run() {
       assert.equal(result.stderr.length, 0);
       return result.stdout;
     };
-    const { copy, digest: checked, prompt } = prepareReader(handoff, storeDir, marker);
+    const { copy, digest: checked, prompt } = prepareReader(handoff, storeDir, marker, store);
     assert.ok(!existsSync(path.join(home, 'unexpected-launch')));
-    assert.equal(readArmed(store, writer), null);
+    assertUnarmed(store);
     digest = checked;
     await start(prompt);
     const [session, verified, ...lines] = results[1].split('\n');

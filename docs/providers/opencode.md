@@ -2030,8 +2030,9 @@ one consistent host version throughout each run.
   stamped bytes and verifies no continuation is armed. The second loads `session-continue` and follows
   its slug rule. The provider receives the checked brief despite an older match and a newer unrelated file.
   Outside both sessions, the probe runs the installed `aidrian handoff prepare BRIEF` on the named brief.
-  It checks that the instructions omit the private marker, no continuation is armed and no OpenCode
-  launch is requested on PATH. It runs the installed `aidrian handoff verify COPY SHA256` locally and
+  After the writer and again immediately after preparation, the probe checks for armed or ready
+  continuations across all sessions in the disposable store. It checks that the instructions omit the
+  private marker and no OpenCode launch is requested on PATH. It runs the installed `aidrian handoff verify COPY SHA256` locally and
   compares every brief byte before sending only `Run session-continue --checked SHA256` to a fresh reader.
   That reader reads the verified output. After the copy
   changes, another session receives a refusal and no brief content, even with the original still present.

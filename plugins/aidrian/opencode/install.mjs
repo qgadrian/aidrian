@@ -29,6 +29,7 @@ const skills = {
   'specialist-review': new URL('../skills/specialist-review/SKILL.md', import.meta.url),
   'issue-verify-ac': new URL('../skills/issue-verify-ac/SKILL.md', import.meta.url),
   'pr-write': new URL('../skills/pr-write/SKILL.md', import.meta.url),
+  'pr-screenshot': new URL('../skills/pr-screenshot/SKILL.md', import.meta.url),
   'pr-review-loop': new URL('../skills/pr-review-loop/SKILL.md', import.meta.url),
   'worktree-integrate': new URL('../skills/worktree-integrate/SKILL.md', import.meta.url),
   'pr-review': new URL('../skills/pr-review/SKILL.md', import.meta.url),

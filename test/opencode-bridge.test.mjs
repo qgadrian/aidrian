@@ -1301,14 +1301,13 @@ test('each lib leaf the bridge may import imports node: built-ins alone', () => 
 
 const offeredSkills = ['knowledge', 'adr-writer', 'lesson', 'harness-health', 'session-handoff', 'session-continue',
   'worktree-new', 'worktree-cleanup', 'challenge', 'persona-audit', 'planning-agent', 'initiative-agent', 'agent-issue-writer', 'plan-review', 'quorum',
-  'design-import', 'knowledge-update', 'specialist-review', 'issue-verify-ac', 'pr-write', 'pr-review-loop', 'worktree-integrate', 'pr-review', 'pr-review-fix',
+  'design-import', 'knowledge-update', 'specialist-review', 'issue-verify-ac', 'pr-write', 'pr-screenshot', 'pr-review-loop', 'worktree-integrate', 'pr-review', 'pr-review-fix',
   'orchestration', 'issue-implement', 'plan-implement', 'pr-product-feedback'];
 
 test('OpenCode classifies every shipped skill exactly once', () => {
   const excluded = [
     ['pr-auto-merge', 'The Human merges on OpenCode.'],
     ['persona-audit-triage', 'Recording triage decisions for audit findings is unverified.'],
-    ['pr-screenshot', 'Uploading pull request evidence through gh-image is unverified.'],
     ['skill-writer', 'Running skill evaluation cases on OpenCode is unverified.'],
   ];
   for (const [id, reason] of excluded) assert.match(reason, /\S/u, id);
@@ -1316,6 +1315,7 @@ test('OpenCode classifies every shipped skill exactly once', () => {
   const root = path.join(PLUGIN, 'skills');
   const shipped = readdirSync(root).filter(id => existsSync(path.join(root, id, 'SKILL.md')));
   const classified = [...offeredSkills, ...manualSkills(), ...excluded.map(([id]) => id)];
+  assert.deepEqual([offeredSkills.length, manualSkills().size, excluded.length], [29, 8, 3]);
   assert.deepEqual(classified.sort(), shipped.sort());
 });
 
@@ -1438,7 +1438,10 @@ test('the server offers knowledge with its own references, preserves existing sk
   skills.set('design-import', projectImport);
   const projectUpdate = { name: 'project update' };
   skills.set('knowledge-update', projectUpdate);
+  const projectScreenshot = { name: 'project screenshot' };
+  skills.set('pr-screenshot', projectScreenshot);
   await server.setup({ ...fakeContext(), skill: context.skill });
+  assert.equal(skills.get('pr-screenshot'), projectScreenshot);
   assert.equal(skills.get('knowledge-update'), projectUpdate);
   assert.equal(skills.get('design-import'), projectImport);
   assert.equal(skills.get('knowledge').name, 'existing');

@@ -408,10 +408,10 @@ An existing copy stops preparation without replacement or resume instructions. O
 identical private copy gets the verification command. Remove an incomplete copy only after
 checking its path. These manual copies remain until removed; delete them after use.
 
-Before sharing the brief with a model, run
-`aidrian handoff verify "<absolute-copy-path>" <sha256>` locally with the digest from the
-confirmation. For both new and identical private copies, stop on failure or incomplete
-output. Review the printed brief. In a fresh trusted local session
+For both new and identical private copies, run the displayed
+`aidrian handoff verify "<absolute-copy-path>" <sha256>` command locally with the digest
+shown in that command. Stop on failure or incomplete output. Review the printed brief
+before sharing it with a model. In a fresh trusted local session
 in the same checkout with the updated `session-continue` skill, ask
 `Run session-continue --checked <sha256>` with that digest. The skill verifies the copy again
 and uses the printed bytes. A missing copy or changed digest stops the resume. The cockpit

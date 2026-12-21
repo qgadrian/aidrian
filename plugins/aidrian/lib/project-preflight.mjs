@@ -53,7 +53,7 @@ import { landedPull, openPullHead } from './project-result.mjs';
 import { forgeHead, parallelOf, teamPolicy } from './project-run-gate.mjs';
 import { NO_TRUST_RECORD } from './project-recheck.mjs';
 import { setupPointer } from './project-setup-doc.mjs';
-import { accessProblem, commitProblem, guardedFolders, hostStartProblem, PROBE_BRANCH } from './project-start.mjs';
+import { accessProblem, commitProblem, guardedFolders, hostStartProblem, missingProjectStart, PROBE_BRANCH } from './project-start.mjs';
 import { ancestorProblem, pushProblem, repositoryProblem } from './project-trust.mjs';
 import { cardState, REVIEW_SUMMARY_CARD_MARKER } from './review/bot-card.mjs';
 import { trackerOfEndpoint } from './tracker-guard.mjs';
@@ -118,8 +118,9 @@ export function preflightCommand({ project, config, run = null, env = process.en
   const policy = read.problem ? { solo: base.config?.solo === true, unverifiedHosts: fallback.unverifiedHosts === true, outsideSandbox: fallback.outsideSandbox ?? [] } : read;
   const machine = machineSwitch(project.localHandoffBackground, () => policy.solo === true, project);
   check('machine', machine === 'on' ? null : 'this machine has not turned on sessions no Human attends: add "handoff": { "background": "on" } to its git-ignored local file, or the team sets solo');
-  const cap = detectHost({ env }).capabilities.projectStart;
-  check('host', hostCheck(cap, policy, env));
+  const host = detectHost({ env });
+  const cap = host.capabilities.projectStart;
+  check('host', hostCheck(host, policy, env));
   // The token the access check hands the issue sessions, held here alone, which the forge reads below are made with.
   const access = { token: null };
   if (!place.problem) trustLines({ cap, state: place.state, env, home, lines, check });
@@ -167,7 +168,7 @@ export function preflightCommand({ project, config, run = null, env = process.en
     asks.push(`ask labels: confirm with ${tracker.adapter.run.labelRead} that the team has the label ${JSON.stringify(base.config?.projectRun?.decisionLabel)}${typeof status === 'string' ? `, and with ${tracker.adapter.run.statusRead} the status ${JSON.stringify(status)}` : ''}; a missing one is a blocker${setupPointer('labels')}`);
   }
   lines.push(...asks);
-  if (typeof cap?.limitContinue !== 'function') lines.push('ask usage-limit: confirm this host carries on by itself after a usage limit, since a limit stops the driver too');
+  if (cap && typeof cap.limitContinue !== 'function') lines.push('ask usage-limit: confirm this host carries on by itself after a usage limit, since a limit stops the driver too');
   // Where the team sets projectRun.fullAuto: what it changes, and everything that still waits on a person.
   lines.push(...fullAutoLines({ base, policy: read, projectKey: projectId(project), env }));
   // Where full autonomy is on, the team's on the forge and this machine's: one line. It
@@ -193,9 +194,10 @@ function commitCheck({ state, run, main, env }) {
   return commitProblem({ state, env, url: origin.status === 0 ? origin.stdout.trim() : null, branch: branch ?? PROBE_BRANCH, run: branch ? run : null });
 }
 
-// Why the host `cap` (capabilities.projectStart) may not start a run's session under `policy`, or null.
-function hostCheck(cap, policy, env) {
-  if (!cap) return 'this host declares no way to start a project run\'s session';
+// Why the host may not start a run's session under `policy`, or null.
+function hostCheck(host, policy, env) {
+  const cap = host.capabilities.projectStart;
+  if (!cap) return missingProjectStart(host);
   if (cap.confined !== true) return 'this host\'s project start is not confined to a fresh clone under its own sandbox';
   return hostStartProblem(cap, policy, env);
 }
@@ -230,8 +232,9 @@ export function recheckLines({ project, config, run, repository, names, env = pr
   if (policy.transient) return [...lines, `retry policy: ${policy.problem}`];
   check('policy', policy.problem ?? null);
   if (policy.problem) return lines;
-  const cap = detectHost({ env }).capabilities.projectStart;
-  if (names.includes('host')) check('host', hostCheck(cap, policy, env));
+  const host = detectHost({ env });
+  const cap = host.capabilities.projectStart;
+  if (names.includes('host')) check('host', hostCheck(host, policy, env));
   // A host that keeps no record of trusted folders, as Codex, answers the trust check with NO_TRUST_RECORD, the one line
   // the re-check counts as its answer (project-recheck.mjs); a host with no project start fails the host check instead.
   if (names.includes('trust') && cap && typeof cap.trust !== 'function') lines.push(NO_TRUST_RECORD);

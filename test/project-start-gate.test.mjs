@@ -19,6 +19,7 @@ import { stubGitSpawn, withGitFacts } from '../plugins/aidrian/lib/git.mjs';
 import codex from '../plugins/aidrian/lib/hosts/codex.mjs';
 import { DETECT_VARS, detectHost } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { indexFilesOf } from '../plugins/aidrian/lib/index-edits.mjs';
+import { recheckLines } from '../plugins/aidrian/lib/project-preflight.mjs';
 import { CEILINGS, HOST_FILE_REASON, HOST_FILE_RESIDUAL, INDEX_EDITS_LINE, ISSUE_ATTEMPTS, machineStopText, POLICY_FILES_LINE, PROJECT_PARALLEL, PROJECT_STARTS, PROJECT_STARTS_PER_DAY, policyFilesAt, projectPrompt, reviewedProblem, spellingAt, startDocsAt, startGuards, teamPolicy } from '../plugins/aidrian/lib/project-run-gate.mjs';
 import { pushCheckoutProblem } from '../plugins/aidrian/lib/issue-push-checkout.mjs';
 import { stopLine } from '../plugins/aidrian/lib/project-stops.mjs';
@@ -1990,6 +1991,30 @@ test('the host\'s own user memory in a home folder above the state folder refuse
   assert.ok(refused.err[0].includes(`the host loads ${path.join(home.root, 'CLAUDE.md')}, in a folder above the attempt's clone, and it lies outside the main checkout`), refused.err[0]);
 });
 
+const rerun = '(capabilities.projectStart). Rerun aidrian project preflight on a host that supports confined project sessions.';
+
+test('project host guidance agrees at preflight and recheck without asking unsupported hosts about limits', (t) => {
+  const fx = runFixture(t);
+  const cli = { ...fx.env };
+  for (const name of DETECT_VARS) delete cli[name];
+  for (const [env, reason, ask = false] of [
+    [cli, 'no session host detected'],
+    [{ ...cli, OPENCODE: '1', OPENCODE_SESSION_ID: DRIVER }, 'OpenCode does not support project sessions'],
+    [fx.env, null],
+    [{ ...cli, CODEX_THREAD_ID: DRIVER }, null, true],
+  ]) {
+    const lines = fx.cmd(['preflight'], { env }).out;
+    const line = lines.find((text) => /^(ok|blocker) host\b/u.test(text));
+    if (reason) assert.ok(line?.startsWith(`blocker host: ${reason} ${rerun}`), line ?? lines.join('\n'));
+    else if (ask) assert.match(line, /^blocker host: .*hook trust reads absent/u);
+    else assert.equal(line, 'ok host');
+    assert.equal(lines.some((text) => text.startsWith('ask usage-limit:')), ask);
+    const checked = recheckLines({ ...fx, env, run: 'launch', repository: fx.run().init.repository, names: ['host'] });
+    assert.ok(checked.includes(line), checked.join('\n'));
+  }
+  assert.deepEqual(fx.claude.calls, []);
+});
+
 test('OpenCode refuses project starts even with unverified hosts allowed and session guards configured', (t) => {
   const fx = runFixture(t, { projectRun: { allow: true, unverifiedHosts: true } });
   const env = { ...fx.env };
@@ -2004,7 +2029,7 @@ test('OpenCode refuses project starts even with unverified hosts allowed and ses
     assert.equal(host.capabilities.setUp({ env: { HOME: fx.home }, root: fx.dir }), true);
     const result = fx.cmd(['start', 'launch', 'ENG-1'], { env });
     assert.equal(result.exitCode, 1);
-    assert.deepEqual(result.err, ['aidrian project start: this host declares no way to start a project run\'s session (capabilities.projectStart)']);
+    assert.deepEqual(result.err, [`aidrian project start: OpenCode does not support project sessions ${rerun}`]);
     assert.deepEqual(fx.rows(), before);
     assert.deepEqual(fx.claude.calls, []);
   }
@@ -2021,7 +2046,7 @@ test('start refuses a host that declares no project start', (t) => {
   const env = { ...fx.env, CODEX_THREAD_ID: DRIVER };
   for (const name of ['CLAUDECODE', 'CLAUDE_CODE_SESSION_ID', 'CLAUDE_CONFIG_DIR']) delete env[name];
   const result = fx.cmd(['start', 'launch', 'ENG-1'], { env });
-  assert.deepEqual(result.err, ['aidrian project start: this host declares no way to start a project run\'s session (capabilities.projectStart)']);
+  assert.deepEqual(result.err, [`aidrian project start: Codex does not support project sessions ${rerun}`]);
   assert.deepEqual(fx.claude.starts(), []);
 });
 

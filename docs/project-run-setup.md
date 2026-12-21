@@ -309,6 +309,10 @@ The [Full autonomy, solo](config-recipes.md#full-autonomy-solo) recipe sets most
 
 ## Host start
 
+If `blocker host` names a host without project sessions or says no session host was detected, rerun
+`aidrian project preflight` inside a host that supports confined project sessions. The usage-limit question
+only applies to hosts that can start project sessions.
+
 Neither host's project start is verified by a live run, so a run starts sessions only where the default branch, on the
 forge and by its local ref, sets `projectRun.unverifiedHosts: true` (`blocker host`); read
 [its risk](providers/claude-code.md#project-start) first. On Codex, also trust every hook of this plugin in Codex's hooks

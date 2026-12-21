@@ -35,7 +35,7 @@ import path from 'node:path';
 import { ATTEMPT_KEEP, attemptOf, GIT_PLACEHOLDERS, KEPT_FOLDERS, systemReal } from './attempt-clone.mjs';
 import { isWithin, readSmallJson, resolvedPath } from './fs.mjs';
 import { gateGit, WHOLE_TREE_BUFFER } from './git.mjs';
-import { nestedPathspecs } from './hosts/index.mjs';
+import { hostName, nestedPathspecs, UNKNOWN_HOST } from './hosts/index.mjs';
 import { claimedSource, forgeToken, gitCredentialVars, keepTokenFiles, sessionToken, tokenDigest, tokenFiles, tokenRecordThere, tokenVars } from './project-token.mjs';
 import { loadConfig } from './config.mjs';
 import { keptCandidate, pinnedFolders, takeKept } from './project-kept.mjs';
@@ -72,6 +72,11 @@ export const unverifiedNote = (cap) => (isUnverified(cap)
 export const haltAnswer = (cause, { note = [], lines = [], lift = 'fix it, then start again' } = {}) => ({
   exitCode: 1, out: [`halt ${cause}`, ...note, ...lines], err: [`aidrian project start: halt: ${cause}; ${lift}`],
 });
+
+export function missingProjectStart(host) {
+  const reason = host === UNKNOWN_HOST ? 'no session host detected' : `${hostName(host)} does not support project sessions`;
+  return `${reason} (capabilities.projectStart). Rerun aidrian project preflight on a host that supports confined project sessions.`;
+}
 
 // Why the host `cap` (capabilities.projectStart) may not start a session under the team's `policy`, or null: a start
 // no live run has checked the base branch has not allowed through projectRun.unverifiedHosts, and a host whose hooks

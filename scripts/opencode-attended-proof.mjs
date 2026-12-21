@@ -134,22 +134,23 @@ try:
     for index, (marker, keys) in enumerate(steps):
         signal.alarm(seconds)
         pattern = re.compile(re.escape(marker)) if isinstance(marker, bytes) else marker
-        while not pattern.search(re.sub(rb"\x1b\[[0-9;?]*[a-zA-Z]", b"", screen)):
-            chunk = os.read(fd, 65536)
-            if not chunk: raise EOFError(marker)
-            screen = (screen + chunk)[-500000:]
+        try:
+            while not pattern.search(re.sub(rb"\x1b\[[0-9;?]*[a-zA-Z]", b"", screen)):
+                chunk = os.read(fd, 65536)
+                if not chunk: raise EOFError(marker)
+                screen = (screen + chunk)[-500000:]
+        except (EOFError, OSError):
+            codes = ${JSON.stringify(waitCodes)}
+            if index < len(codes):
+                import traceback
+                traceback.print_exc()
+                sys.exit(codes[index])
+            raise
         if callable(keys):
             keys()
         elif keys:
             os.write(fd, keys)
             screen = b""
-except (TimeoutError, EOFError, OSError):
-    codes = ${JSON.stringify(waitCodes)}
-    if codes and index < len(codes):
-        import traceback
-        traceback.print_exc()
-        sys.exit(codes[index])
-    raise
 finally:
     signal.alarm(0)
     # forkpty creates a private session. Keep its leader unreaped until signalling.

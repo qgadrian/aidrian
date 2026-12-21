@@ -12,9 +12,11 @@ import { driver, runTerminal, ShutdownUnconfirmed, withHome } from './opencode-a
 
 const stages = new Map([[41, 'startup'], [42, 'history readiness'], [43, 'palette'], [44, 'result']]);
 
+export class TerminalFailure extends Error {}
+
 export function historyFailure(error) {
   if (error instanceof ShutdownUnconfirmed) return 'Shutdown unconfirmed; retained disposable home.';
-  const stage = stages.get(error?.code);
+  const stage = error instanceof TerminalFailure && stages.get(error.cause?.code);
   if (stage) return `OpenCode terminal history proof failed at ${stage}.`;
   return 'OpenCode terminal history proof failed.';
 }
@@ -103,7 +105,9 @@ async function run() {
             }).catch(() => {}), 1000);
         } };
       `);
-      await runTerminal(dir, estimateTerminal);
+      await runTerminal(dir, estimateTerminal).catch(cause => {
+        throw new TerminalFailure('Terminal failed', { cause });
+      });
       checkRequests();
       const rows = readFileSync(join(dir, 'rows'), 'utf8').trim().split('\n').map(JSON.parse);
       await verify(rows, requests.map(r => r.kind));

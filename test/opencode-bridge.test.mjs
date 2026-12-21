@@ -2750,12 +2750,12 @@ test('stop_hook_active: false on a turn`s first idle, true after a send-back the
   const child = await stopBridge('stop-child', { context: fakeContext({ sessions: { ses_child: { parentID: 'ses_main' } } }), spawn: stopHook(), env: { ...ENV, AIDRIAN_OPENCODE_TRACE: trace } });
   await child.idle('ses_child');
   assert.equal(child.calls.length, 0, 'a child session`s idle runs no Stop route');
-  assert.deepEqual(traceLines(trace).map(({ at, ...rest }) => rest), [{ step: 'setup', status: 1 }, { step: 'skip', script: 'hook-stop.mjs', status: 'subagent' }]);
+  assert.deepEqual(traceLines(trace).map(({ at, ...rest }) => rest), [{ step: 'setup', status: 3 }, { step: 'skip', script: 'hook-stop.mjs', status: 'subagent' }]);
   const unreadTrace = path.join(ROOT, 'trace-stop-unread.jsonl');
   const unread = await stopBridge('stop-unread', { context: fakeContext({ sessions: { ses_main: new Error('read failed') } }), spawn: stopHook(), env: { ...ENV, AIDRIAN_OPENCODE_TRACE: unreadTrace } });
   await unread.idle('ses_main');
   assert.equal(unread.calls.length, 0, 'a root session whose read fails is read as a child: no Stop route');
-  assert.deepEqual(traceLines(unreadTrace).map(({ at, ...rest }) => rest), [{ step: 'setup', status: 1 }, { step: 'skip', script: 'hook-stop.mjs', status: 'subagent' }]);
+  assert.deepEqual(traceLines(unreadTrace).map(({ at, ...rest }) => rest), [{ step: 'setup', status: 3 }, { step: 'skip', script: 'hook-stop.mjs', status: 'subagent' }]);
 });
 
 test('an idle whose last message announces work sends the session back with the announce check`s reason, and the idle after it sends nothing', { skip: process.platform === 'win32' }, async () => {
@@ -3488,6 +3488,57 @@ test('a root that moved ends in the last folder a read gave, on its own call or 
     assert.deepEqual(ends(calls).map((call) => [call.options.cwd, sent(call).cwd]), [[SESSION_DIR, SESSION_DIR]], name);
   }
 });
+
+for (const mode of ['missing', 'throwing', 'midstream', 'complete', 'Stop-only delayed rejection']) {
+  test(`session.deleted subscription: ${mode}`, async () => {
+    const stopOnly = mode === 'Stop-only delayed rejection';
+    const trace = path.join(ROOT, `subscription-${mode}.jsonl`);
+    const notices = [];
+    const gate = Promise.withResolvers();
+    let attempts = 0;
+    const context = fakeContext({ subscribe() {
+      attempts++;
+      if (stopOnly) return gate.promise;
+      if (mode === 'throwing') throw new Error('private error');
+      return (async function* () {
+        yield { type: 'session.deleted', data: { sessionID: 'ses_private' } };
+        await gate.promise;
+        if (mode === 'midstream') throw new Error('private error');
+      })();
+    } });
+    if (mode === 'missing') delete context.event;
+    context.options = { orchestration: true };
+    const routes = stopOnly ? [STOP_ROUTE] : [END_ROUTE];
+    await bridge({ context, notices, events: EVENTS, routes: routesFile(`subscription-${mode}.json`, routes),
+      env: { ...ENV, AIDRIAN_OPENCODE_TRACE: trace } });
+    await settle();
+    if (stopOnly || mode === 'midstream' || mode === 'complete') assert.deepEqual(notices, []);
+    if (stopOnly) {
+      for (const hook of ['context', 'compaction']) {
+        const request = { sessionID: 'ses_main', system: [], messages: [] };
+        await context.hooks[hook](request);
+        assert.deepEqual(request.system, []);
+      }
+      assert.deepEqual(context.reads, []);
+      gate.reject(new Error('private error'));
+    } else gate.resolve();
+    await settle();
+    const failed = mode !== 'complete';
+    const notice = 'OpenCode’s session.deleted stream is unavailable. SessionEnd cleanup will not run for the rest of this setup.';
+    assert.equal(attempts, mode === 'missing' ? 0 : 1);
+    assert.deepEqual(notices, failed ? [notice] : []);
+    const lines = traceLines(trace);
+    assert.doesNotMatch(JSON.stringify(lines), /private/u);
+    assert.deepEqual(lines.filter(line => line.step === 'unregistered').map(({ at, ...line }) => line),
+      failed ? [{ step: 'unregistered', status: 'session.deleted' }] : []);
+    for (const hook of ['context', 'compaction']) {
+      const request = { sessionID: 'ses_main', system: [], messages: [] };
+      await context.hooks[hook](request);
+      assert.deepEqual(request.system, failed ? [startPart(notice, 'notice')] : []);
+    }
+    assert.deepEqual(context.reads, []);
+  });
+}
 
 test('the bridge listens for a session`s end once, with a start and a Stop route both routed', async () => {
   let subscribed = 0;

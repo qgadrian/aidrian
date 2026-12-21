@@ -1178,7 +1178,8 @@ sweep even when the tool did finish. Otherwise the bridge
 asks `session.list` for one child of the root by `parentID`, under a two-second deadline. A nonempty or paginated
 answer skips cleanup with `children`. An unavailable API, timeout or unreadable answer skips it with `read`.
 Only a complete empty page permits cleanup. The bridge reads the event from OpenCode's event stream: if that stream fails or is absent, no
-`SessionEnd` runs for the rest of that setup, and no notice says so. The [live probe](#limits) covers child
+`SessionEnd` runs for the rest of that setup. The bridge records one notice for subsequent model and
+compaction requests, even if the stream fails after setup. The [live probe](#limits) covers child
 cancellation. A simulated child-first deletion tests retention before a guarded call settles.
 
 ### Session hooks and what reaches the model
@@ -1212,7 +1213,10 @@ session read that fails is no run, traced as a `skip` with `read`, and neither i
 gets, the plugin's `bin/` first on the service's, so its lines name commands as a shell there finds them; a session
 with a `PATH` of its own in OpenCode is not read. No script runs on a request of a session that started. A session's
 `session.deleted` event drops its kept lines. The bridge registers `context` and `compaction` when it has something
-for them: a start route, a `PreCompact` route, or a notice, such as the one that says no Node was found.
+for them: a `session.deleted` subscription (including for start or Stop alone), a `PreCompact` route
+(compaction only), or a notice, such as the one that says no Node was found.
+Callbacks registered solely for notices read no session, whether the failure occurs during setup or later.
+A routed `PreCompact` still supplies its checklist.
 
 Every hook that is no tool hook, the start, stop, compaction, and prompt hooks, runs with the root session's own folder,
 from its session read, as its folder and its payload's `cwd`, and a child's `--subagent` start with the child's own. A
@@ -1363,9 +1367,8 @@ through the `events` seam. None means no OpenCode hook or session read gives the
 
 ## Troubleshooting
 
-A session hears only of what failed at setup, in the bridge's notices
-([Session hooks](#session-hooks-and-what-reaches-the-model)); every later failure is silent there, a session's end that
-ran nothing included, so the bridge keeps one trace. With `AIDRIAN_OPENCODE_TRACE` naming an absolute file in the
+The bridge's [notices](#session-hooks-and-what-reaches-the-model) cover setup failures and loss of the
+`session.deleted` stream. For individual skipped calls, check the trace. With `AIDRIAN_OPENCODE_TRACE` naming an absolute file in the
 environment OpenCode's plugins run in, the bridge appends one JSON line a step, `{ at, step, script, status, count }`,
 each field after `step` only where it applies, to that file, which it creates owner-only; a file already there keeps
 its mode. `at` is the time, `script` a hook script's file name, `status` a word or a number from the table below, and
@@ -1378,6 +1381,7 @@ Set it as `AIDRIAN_NODE` is set: `opencode service set env AIDRIAN_OPENCODE_TRAC
 | --- | --- | --- |
 | `setup` | Once, when OpenCode loads the plugin | Successful callback registrations excluding `create.before`. Default: 5 (`execute.after`, `experimental.idle`, `context`, `prompt` and `compaction`). Session guards: 6 (adds `execute.before`; both stop routes share idle). No Node or unreadable route list: 2 (`context` and `compaction` for notices). |
 | `off` | Once, at setup, when it found no Node, before `setup` | `node` |
+| `unregistered` | Once per setup if the event subscription is missing or fails, including during delivery | `session.deleted`, without event data or error text |
 | `unregistered` | At setup, for each OpenCode hook that failed to register, and each route whose script is not on disk, before `setup` | The OpenCode hook, such as `execute.after`, with `script`, one line for each script it would have run (`create.before`, `context`, and `compaction` have no `script`), or `missing`, with the script not on disk at setup, whose route stays registered: each call checks again, as a `run` with `missing` until the script is restored |
 | `run` | Each time it ran a script, or found it gone | The exit code or signal, `timeout` when it killed the script at its time, a start error's code, such as `ENOENT`, or `missing`, a script not on disk when the call came, which it does not spawn, or gone when it exited 1, and it runs again on the first call after it is restored; each of the last two ends that call alone, and on a blocking route refuses a subagent's call |
 | `skip` | A call, or a session's start, stop, prompt, compaction, or end, it sent nothing for, and once at setup for a route list it could not read | `status` (after a call that did not complete), `command` (after a shell call whose `command` is no text), `session` (no session id, a session's end included), `cwd` (after a shell call whose `workdir` names no folder here, such as one on another machine, or whose session's folder is gone or could not be read while its `workdir` is neither absolute nor `~`, before a start, stop, prompt, or compaction route whose session's folder is not on disk, and at the end of a root whose last folder is not on disk), `unguarded` (a tool whose name the leaf does not read, such as an MCP tool with no `info`, with `count`, how many such calls this setup has met), `read` (a walk that did not finish ([Session ids](#session-ids)), before a start or a prompt or compaction route, and the end of a session the bridge cannot tell is a root ([Session end](#session-end))), `subagent` (child idle without `SubagentStop`, idle with unreadable ancestry even with guards on, or child end since only roots run `SessionEnd`), or `routes` (at setup: `routes.generated.json` is missing or no JSON list, so no tool hook is registered) |
@@ -1996,7 +2000,9 @@ one consistent host version throughout each run.
   wait for the sweep too.
 - A session read that fails puts the session's start off to its next callback, so a model step can run without the
   start lines.
-- If OpenCode's event stream fails or is absent, `SessionEnd` stops running for that setup, with no notice.
+- If OpenCode's event stream fails or is absent, `SessionEnd` stops running for that setup without retry.
+  The bridge records one notice and, when tracing is enabled, one `unregistered` line with status `session.deleted`.
+  The model sees the notice only on a later context or compaction request. Normal stream completion is silent.
 - The start lines go into `system` with the values a project and its machine hold: those of `config.json` and the names
   of `.aidrian.local.json` over them, doc paths, and the main checkout's branch name.
 - On macOS, `node scripts/opencode-draft-proof.mjs` loaded `pr-write` from a disposable Git

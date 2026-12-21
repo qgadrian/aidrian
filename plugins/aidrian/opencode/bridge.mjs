@@ -60,7 +60,7 @@ import { briefFor, dropBriefs, rememberBrief } from './briefs.mjs';
 import { appendContext, BLOCKING_HOOK, isFile, run, settle, transform } from './output.mjs';
 import { readRoutes, selectRoutes } from './route-select.mjs';
 import { admits, DELETED_EVENT, eventsFor, GUARDS } from './routes.mjs';
-import { addChecklist, addPromptPart, compactionHook, contextHook, namesHook, promptFields, sessionRoutes, started } from './session-hooks.mjs';
+import { addChecklist, addPromptPart, compactionHook, contextHook, namesHook, noticeHook, promptFields, sessionRoutes, started } from './session-hooks.mjs';
 
 // The OpenCode session hook that runs before a session goes idle, where a Stop route can send it back.
 const IDLE_HOOK = 'experimental.idle';
@@ -147,13 +147,19 @@ async function registerAll(context, seams) {
     }
   }
   if (!await register(() => context.shell.hook('create.before', (event) => addBin(event, bin)))) lost(trace, notices, 'create.before', [], "aidrian's bin folder is not put on the shell's PATH");
-  if (notices.length > 0 || hooks.has('context')) await add(context.session, 'context', contextHook(runner), "aidrian's start lines and these notices do not reach the model");
-  if (absolute(node) && hooks.has('context') && !hooks.has('prompt')) {
+  // Even Stop alone listens for deletion and can lose the stream after setup.
+  const start = absolute(node) && hooks.has('context');
+  const compact = absolute(node) && hooks.has('compaction');
+  const noticeOnly = !start && (runner.listening || notices.length > 0) ? noticeHook(runner) : null;
+  if (start || noticeOnly) await add(context.session, 'context', noticeOnly ?? contextHook(runner), "aidrian's start lines and these notices do not reach the model");
+  if (start && !hooks.has('prompt')) {
     await add(context.session, 'prompt', namesHook(runner, scripts), 'the names reminder is unavailable');
   }
-  if (notices.length > 0 || hooks.has('context') || hooks.has('compaction')) {
-    const checklist = absolute(node) && hooks.has('compaction') ? sessionRoutes(runner, 'compaction', 'PreCompact', { apply: addChecklist }) : null;
+  if (start || compact) {
+    const checklist = compact ? sessionRoutes(runner, 'compaction', 'PreCompact', { apply: addChecklist }) : null;
     await add(context.session, 'compaction', compactionHook(runner, checklist), "aidrian's start lines and compaction checklist do not reach the compaction request");
+  } else if (noticeOnly) {
+    await add(context.session, 'compaction', noticeOnly, "aidrian's notices do not reach the compaction request");
   }
   trace('setup', { status: registered });
 }
@@ -341,8 +347,7 @@ function idleSteps(runner, hook) {
 // timeouts, so what that start saves goes with the end, then runs its SessionEnd routes when it is a root (endSteps), then
 // drops its `stop_hook_active`, its start lines, and its kept folder, for as long as OpenCode's event stream
 // runs, listening once a setup. Events are read one at a time, so a root's end has run before the next event is read.
-// Only `session.deleted` runs anything: an archived session is not ended, and runs no hook. A stream that fails ends
-// the listening and nothing else.
+// Only `session.deleted` runs anything. Normal stream completion at shutdown needs no notice.
 function listen(runner) {
   if (runner.listening) return;
   runner.listening = true;
@@ -359,8 +364,12 @@ function listen(runner) {
     forgetSession(runner, sessionID);
   });
   (async () => {
-    for await (const event of runner.context.event.subscribe({ types: [DELETED_EVENT] })) await drop(event);
-  })().catch(() => {});
+    const stream = await runner.context.event.subscribe({ types: [DELETED_EVENT] });
+    for await (const event of stream) await drop(event);
+  })().catch(() => {
+    runner.trace('unregistered', { status: DELETED_EVENT });
+    runner.notices.push('OpenCode’s session.deleted stream is unavailable. SessionEnd cleanup will not run for the rest of this setup.');
+  });
 }
 
 // The steps of a session's end, on its `session.deleted` event: the SessionEnd routes of `events`, sent the deleted

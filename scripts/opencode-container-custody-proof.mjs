@@ -15,6 +15,7 @@ import { pathToFileURL } from 'node:url';
 import { observeColima } from './opencode-container-observer.mjs';
 import { stage } from './opencode-container-stage.mjs';
 import { diagnostic, extractionProgram } from './opencode-container-extract.mjs';
+import { readerCheck } from './opencode-container-reader.mjs';
 
 const usage = `node scripts/opencode-container-custody-proof.mjs --context <local-name>
 Runs two disposable stop/kill probes on Docker Linux cgroup v2 with cached
@@ -22,7 +23,8 @@ node:24.21.0-bookworm-slim. Reports Docker task state only by default.
 --context colima --observe-colima also checks both pidfds and cgroup.events
 over nonroot Colima SSH. Removal before a zero read leaves emptiness unverified.
 --context colima --observe-colima --stage-only --lock <path> --sha256 <approved digest>
-stages Linux arm64 dependencies from public npm without running probes or the SDK.`;
+stages Linux arm64 dependencies from public npm without running probes or the SDK.
+--context colima --observe-colima --reader-check checks only the pinned reader on synthetic archives.`;
 
 const digest = 'sha256:d6aa754f16b3197301076f047b5def2f02ea1dbbc2ca920407d46d7ec7f87b20';
 
@@ -70,14 +72,14 @@ function createArgs(image, programs, offline = false) {
     image, '-e', ...programs];
 }
 
-function offlineExtract(run, image, input) {
+function offlineExtract(run, image, input, program = extractionProgram()) {
   const lifetime = 'setTimeout(() => process.exit(98), 105000)';
   const id = run(...createArgs(image, [lifetime], true));
   assert.match(id, /^[a-f0-9]{64}$/);
   let primary;
   try {
     run('start', id);
-    return run('exec', '-i', id, 'node', '-e', extractionProgram(), String(input.length), { archives: input });
+    return run('exec', '-i', id, 'node', '-e', program, String(input.length), { archives: input });
   } catch (error) {
     primary = error;
     throw error;
@@ -145,11 +147,12 @@ async function probe(run, image, mode, observer) {
   }
 }
 
-export async function prove(args, docker, observer = observeColima, prepare = stage) {
+export async function prove(args, docker, observer = observeColima, prepare = stage, check = readerCheck) {
   const [flag, context] = args;
   const staging = args.length === 8 && args[3] === '--stage-only' && args[4] === '--lock' && !!args[5] &&
     args[6] === '--sha256' && /^[a-f0-9]{64}$/.test(args[7]);
-  const vm = (args.length === 3 || staging) && context === 'colima' && args[2] === '--observe-colima';
+  const reader = args.length === 4 && args[3] === '--reader-check';
+  const vm = (args.length === 3 || staging || reader) && context === 'colima' && args[2] === '--observe-colima';
   assert.ok((args.length === 2 || vm) && flag === '--context' && /^[\w][\w.-]*$/.test(context), usage);
   const host = docker('context', 'inspect', context, '--format', '{{.Endpoints.docker.Host}}');
   assert.match(host, /^unix:\/\/\/[^ \r\n]+$/);
@@ -164,10 +167,11 @@ export async function prove(args, docker, observer = observeColima, prepare = st
     assert.ok(!image.Config.Healthcheck);
     const results = [];
     const monitor = vm ? observer : null;
-    if (staging) {
+    if (staging || reader) {
       assert.equal(image.Architecture, 'arm64');
       assert.ok(image.RepoDigests?.some(ref => ref === `node@${digest}` || ref === `docker.io/library/node@${digest}`),
         'unapproved Node image digest');
+      if (reader) return await check((input, program) => offlineExtract(run, image.Id, input, program));
       const bundle = await prepare(input => offlineExtract(run, image.Id, input), args[5], args[7]);
       return { dependencies: bundle.record, image: image.Id, digest };
     }
@@ -210,7 +214,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const args = process.argv.slice(2);
   if (args.length === 1 && args[0] === '--help') console.log(usage);
   else {
-    const run = args[3] === '--stage-only' ? (...argv) => dockerCommand(argv) : docker;
-    console.log(JSON.stringify(await prove(args, run), null, 2));
+    const run = ['--stage-only', '--reader-check'].includes(args[3]) ? (...argv) => dockerCommand(argv) : docker;
+    try {
+      console.log(JSON.stringify(await prove(args, run), null, 2));
+    } catch (error) {
+      if (args[3] !== '--reader-check') throw error;
+      console.error('READER_CHECK_FAILED');
+      process.exitCode = 1;
+    }
   }
 }

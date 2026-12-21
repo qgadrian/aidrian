@@ -54,13 +54,14 @@ export function closure(lock) {
 }
 
 // Also serialized into the receiver. No archive parser or extraction of links.
-export function checkFrame(name, size, seen, total, dirs) {
+export function checkFrame(name, size, seen, total, dirs, directory = false) {
   if (!/^node_modules\/[^/]/.test(name) || name.length > 1024 ||
       name.split('/').some(s => !s || s === '.' || s === '..' || /[\\\x00-\x1f]/.test(s)) ||
-      seen.has(name) || dirs?.has(name) || seen.size >= 60000 || !Number.isSafeInteger(size) ||
+      seen.has(name) || (!directory && dirs?.has(name)) || seen.size >= 60000 || !Number.isSafeInteger(size) ||
       size < 0 || size > 160 * 2 ** 20 || total > 512 * 2 ** 20) throw Error('invalid dependency frame');
   const parts = name.split('/');
   if (parts.length > 64 || parts.some(s => Buffer.byteLength(s) > 255)) throw Error('oversize path');
+  if (directory) dirs.add(name);
   while (parts.length > 1) {
     parts.pop();
     const parent = parts.join('/');
@@ -68,7 +69,7 @@ export function checkFrame(name, size, seen, total, dirs) {
     dirs?.add(parent);
     if (dirs?.size > 100000) throw Error('directory limit');
   }
-  seen.add(name);
+  if (!directory) seen.add(name);
 }
 
 export function pack(output, entries) {
@@ -169,7 +170,7 @@ function request(url, signal) {
   });
 }
 
-export async function acquire(entries, fetchBytes = request) {
+export async function acquire(entries, fetchBytes = request, maxSize = 96 * 2 ** 20) {
   const targets = entries.filter(e => e.applicable);
   assert.ok(targets.length > 0 && targets.length <= 512);
   const archives = [];
@@ -192,7 +193,7 @@ export async function acquire(entries, fetchBytes = request) {
         signal.throwIfAborted();
         total += chunk.length;
         size += chunk.length;
-        assert.ok(size <= 96 * 2 ** 20 && total <= 256 * 2 ** 20 && chunks.length < 65536, 'archive limit');
+        assert.ok(size <= maxSize && total <= 256 * 2 ** 20 && chunks.length < 65536, 'archive limit');
         chunks.push(chunk);
       }
       assert.ok(response.complete && size > 0);

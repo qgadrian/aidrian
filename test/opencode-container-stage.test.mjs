@@ -8,6 +8,7 @@ import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { acquire, checkFrame, closure, pack, resolveOnly, stage } from '../scripts/opencode-container-stage.mjs';
 import { diagnostic as parseDiagnostic, extractionProgram, unpack } from '../scripts/opencode-container-extract.mjs';
+import { exercise, readerCheck, readFrames } from '../scripts/opencode-container-reader.mjs';
 
 const dependencies = { '@opencode/sdk': '2.6.6', '@oven/bun-linux-aarch64': '1.4.4' };
 const lock = { lockfileVersion: 3, packages: { '': { name: 'aidrian-sdk-custody',
@@ -148,6 +149,56 @@ function member(name = 'package/a', type = '0', change = () => {}) {
   block.write(checksum.toString(8).padStart(6, '0') + '\0 ', 148);
   return block;
 }
+
+test('reader acquisition pins the only URL, compressed limit and integrity before scanning', async () => {
+  let scanned = false;
+  for (const bytes of [Buffer.alloc(1), Buffer.alloc(2 ** 20)]) {
+    await assert.rejects(readerCheck(() => { scanned = true; }, url => {
+      assert.equal(url.href, 'https://registry.npmjs.org/tar/-/tar-8.1.12.tgz');
+      return response(bytes);
+    }), bytes.length === 1 ? /sha512-/ : /archive limit/);
+  }
+  assert.equal(scanned, false);
+});
+
+test('synthetic reader corpus accepts directories and a local long path; rejects incomplete events', () => {
+  // Event double only. The actual reader is never loaded by a host test.
+  const entry = (offset, path, type = 'File', size = 1) => [
+    { type: 'entry', offset, entry: { path, type, size } },
+    ...(size ? [{ type: 'body', length: size }] : []), { type: 'entryEnd' },
+  ];
+  const end = { type: 'end' };
+  exercise(() => {
+    const events = [...entry(512, 'package/d/', 'Directory', 0), ...entry(1024, 'package/d/a'),
+      ...entry(3072, `package/d/${'b'.repeat(120)}`), end];
+    return () => events.shift();
+  });
+  const raw = Buffer.concat([member(), Buffer.alloc(1024)]);
+  const valid = () => [...entry(512, 'package/a'), end];
+  const corrupt = Buffer.from(raw);
+  corrupt[0] ^= 1;
+  const padded = Buffer.from(raw);
+  padded[513] = 1;
+  for (const archive of [corrupt, padded, raw.subarray(0, -512), Buffer.concat([raw, member()])]) {
+    const events = valid();
+    assert.throws(() => readFrames(archive, () => events.shift(), () => {}));
+  }
+  for (const path of ['package/a', 'package/a/b', 'package/node_modules/b', 'package/../b']) {
+    const events = [...entry(512, 'package/a'), ...entry(1536, path), end];
+    const archive = Buffer.concat([member(), member(path), Buffer.alloc(1024)]);
+    assert.throws(() => readFrames(archive, () => events.shift(), () => {}));
+  }
+  for (const change of [{ ignore: true }, { invalid: true }, { size: 2 }, { path: '/a' }, { type: 'Link' }, null]) {
+    const events = entry(512, 'package/a');
+    if (change) {
+      Object.assign(events[0].entry, change);
+      events.push(end);
+    }
+    const frames = [];
+    assert.throws(() => readFrames(raw, () => events.shift(), name => frames.push(name)));
+    assert.deepEqual(frames, []);
+  }
+});
 
 test('only UID and GID may omit their numeric value with eight NUL bytes', () => {
   function parse(block) {

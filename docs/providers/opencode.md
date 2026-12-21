@@ -1765,6 +1765,22 @@ it requests no extra permissions. Fixture deadlines bound work if the controller
 disappears, but stopped metadata may remain. Neither trial changes recovery or
 authorizes a retry.
 
+**Synthetic reader check (not live-verified).** `node scripts/opencode-container-custody-proof.mjs
+--context colima --observe-colima --reader-check` accepts no lock, archive or SDK arguments.
+It fetches only the pinned public `tar@8.1.12` archive (under 1 MiB) and checks SHA-512
+on both sides of the offline container boundary described below. The strict regular-file
+reader checks at most 4 MiB inflated, exactly 382 files, package identity and the
+77,874-byte CommonJS core's SHA-256. No files are installed or written.
+Only that container loads the core, in a context without module resolution, process,
+filesystem access or dynamic code generation. The container, not the JS context,
+provides isolation. Success returns only package identity and the two pinned digests.
+
+The strict parser receives synthetic archives only. Independent physical checks cover
+checksums, sizes, padding and two terminating zero blocks. Only one local PAX path
+record up to 4096 bytes may precede an entry. Valid empty directories emit no frame;
+regular files must have safe, nonconflicting effective paths. The check neither
+enables this reader for real dependencies nor changes the staging command.
+
 **Offline container staging (not live-verified).** Resolution is a separate operation:
 `node scripts/opencode-container-stage.mjs --lock-only <new-path>` requests only a
 public npm lock for `@opencode/sdk@2.6.6` and `@oven/bun-linux-aarch64@1.4.4`.

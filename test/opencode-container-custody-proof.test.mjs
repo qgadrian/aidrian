@@ -67,6 +67,20 @@ test('requires explicit local context, Linux v2 and a cached volume-free image b
 });
 
 const vmArgs = ['--context', 'colima', '--observe-colima'];
+test('reader check takes no SDK inputs and uses only the pinned offline container', async () => {
+  const args = [...vmArgs, '--reader-check'];
+  const unexpected = () => assert.fail('unexpected SDK, observer or Docker access');
+  for (const invalid of [[...args, '--lock', 'x'], [...args, '--sdk'], ['--context', 'local', '--reader-check']])
+    await assert.rejects(prove(invalid, unexpected, unexpected, unexpected, unexpected), /--context colima/);
+  await assert.rejects(prove(args, fixture({ digests: [] }).docker, unexpected, unexpected, unexpected), /image digest/);
+  const { docker, calls } = fixture();
+  await prove(args, docker, unexpected, unexpected, scan => scan(Buffer.from('opaque'), 'synthetic'));
+  assert.deepEqual(calls.map(([cmd]) => cmd), ['info', 'image', 'create', 'start', 'exec', 'rm']);
+  assertSingleLog(calls[2]);
+  assert.ok(calls[2].some(arg => arg.includes('noexec,nosuid,nodev')));
+  assert.equal(calls[4][5], 'synthetic');
+});
+
 const stageArgs = [...vmArgs, '--stage-only', '--lock', 'reviewed', '--sha256', 'a'.repeat(64)];
 const bundle = () => ({ record: { fingerprint: 'a'.repeat(64), bytes: 1, files: 1 }, input: Buffer.from('a') });
 

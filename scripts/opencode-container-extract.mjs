@@ -1,8 +1,8 @@
 import { checkFrame } from './opencode-container-stage.mjs';
 
-// Only POSIX ustar regular files. No directory creation, link handling, PAX
-// overrides, GNU extensions or interpretation of package-supplied permissions.
-export function unpack(raw, prefix, emit, progress = { entry: 0 }) {
+// Only POSIX ustar regular files reach emit. The synthetic reader can instead
+// inspect physical records, including directories and local extended headers.
+export function unpack(raw, prefix, emit, progress = { entry: 0 }, physical) {
   const zero = bytes => bytes.every(b => b === 0);
   const text = bytes => {
     const end = bytes.indexOf(0);
@@ -37,7 +37,8 @@ export function unpack(raw, prefix, emit, progress = { entry: 0 }) {
     progress.type = h[156];
     const sum = h.reduce((n, b, i) => n + (i >= 148 && i < 156 ? 32 : b), 0);
     if (octal(h.subarray(148, 156), 'CHECKSUM') !== sum || h.toString('latin1', 257, 265) !== 'ustar\0' + '00' ||
-        ![0, 48].includes(h[156]) || !zero(h.subarray(157, 257)) || !zero(h.subarray(500)))
+        (![0, 48].includes(h[156]) && !(physical && [53, 120].includes(h[156]))) ||
+        !zero(h.subarray(157, 257)) || !zero(h.subarray(500)))
       throw Error('unsupported ustar header');
     octal(h.subarray(100, 108), 'MODE');
     for (const [start, label] of [[108, 'UID'], [116, 'GID']]) {
@@ -52,13 +53,17 @@ export function unpack(raw, prefix, emit, progress = { entry: 0 }) {
     const parent = text(h.subarray(345, 500));
     const name = text(h.subarray(0, 100));
     const path = parent ? `${parent}/${name}` : name;
-    const [root, ...parts] = path.split('/');
-    if (root !== 'package' || !parts.length || parts.some(s => !s || s === '..' || s === '.' ||
-        s === 'node_modules' || /[\\\x00-\x1f]/.test(s))) throw Error('unsafe archive member');
     const size = octal(h.subarray(124, 136), 'SIZE');
     const start = offset + 512;
     offset = start + Math.ceil(size / 512) * 512;
     if (offset > raw.length || !zero(raw.subarray(start + size, offset))) throw Error('invalid member size');
+    if (physical) {
+      physical(h[156], path, raw.subarray(start, start + size), start);
+      continue;
+    }
+    const [root, ...parts] = path.split('/');
+    if (root !== 'package' || !parts.length || parts.some(s => !s || s === '..' || s === '.' ||
+        s === 'node_modules' || /[\\\x00-\x1f]/.test(s))) throw Error('unsafe archive member');
     emit(`${prefix}/${parts.join('/')}`, raw.subarray(start, start + size));
   }
   throw Error('missing archive terminator');

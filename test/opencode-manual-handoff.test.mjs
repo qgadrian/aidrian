@@ -46,7 +46,8 @@ test('explicit confirmation prepares only a local verified copy; no client or su
       assert.ok(alerts[0].message.includes(value));
     }
     assert.equal(alerts[0].title, 'Local copy verified');
-    assert.ok(alerts[0].message.includes(`Run locally:\n${verify}\nStop on failure.`));
+    const guidance = `Run locally:\n${verify}\nStop on failure or incomplete output. Review its printed output before sharing.`;
+    assert.ok(alerts[0].message.includes(guidance));
     assert.match(alerts[0].message, /Stop on failure.*Review its printed output before sharing.*\nRun session-continue/u);
     assert.ok(alerts[0].message.includes(`Run session-continue --checked ${sha}\nNo prompt was sent.`));
     assert.equal(readFileSync(copy, 'utf8'), brief);
@@ -54,6 +55,7 @@ test('explicit confirmation prepares only a local verified copy; no client or su
     await command.run();
     assert.equal(alerts.at(-1).title, 'Manual handoff stopped');
     assert.ok(alerts.at(-1).message.split('\n').includes(verify));
+    assert.ok(alerts.at(-1).message.includes(guidance));
     assert.doesNotMatch(alerts.at(-1).message, /session-continue/u);
     chmodSync(copy, 0o644);
     await command.run();

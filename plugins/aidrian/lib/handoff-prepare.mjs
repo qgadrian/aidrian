@@ -9,6 +9,11 @@ export function verifyCommand({ copy, sha }) {
   return `aidrian handoff verify ${shellQuoted(copy)} ${sha}`;
 }
 
+export function verificationGuidance(candidate) {
+  return `Run locally:\n${verifyCommand(candidate)}\n` +
+    'Stop on failure or incomplete output. Review its printed output before sharing.';
+}
+
 export function requireTrustedFolder(path) {
   if (typeof path !== 'string' || !isAbsolute(path) || /[\p{C}\p{Zl}\p{Zp}]/u.test(path) ||
       realpathSync(path) !== path || !stateHeld(path)) throw new Error();

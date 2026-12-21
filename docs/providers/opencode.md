@@ -410,7 +410,8 @@ checking its path. These manual copies remain until removed; delete them after u
 
 Before sharing the brief with a model, run
 `aidrian handoff verify "<absolute-copy-path>" <sha256>` locally with the digest from the
-confirmation. Stop on failure. Review the printed brief. In a fresh trusted local session
+confirmation. For both new and identical private copies, stop on failure or incomplete
+output. Review the printed brief. In a fresh trusted local session
 in the same checkout with the updated `session-continue` skill, ask
 `Run session-continue --checked <sha256>` with that digest. The skill verifies the copy again
 and uses the printed bytes. A missing copy or changed digest stops the resume. The cockpit

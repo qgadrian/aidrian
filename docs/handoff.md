@@ -1648,7 +1648,8 @@ only if the existing copy grants no permissions to group or others, passes verif
 and matches the brief byte for byte. Preparation never changes permissions or repeats
 the resume prompt on refusal.
 
-Run the printed `aidrian handoff verify` command locally. Stop on failure or incomplete
+For both new and identical private copies, run the printed `aidrian handoff verify`
+command locally. Stop on failure or incomplete
 output. Review the printed brief before pasting `Run session-continue --checked <sha256>`
 with the printed digest into a fresh trusted local session in the same checkout.
 Preparation starts no session and sends no prompt.

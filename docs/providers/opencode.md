@@ -1643,6 +1643,13 @@ OpenCode 2.6.6 standalone terminal. Its supplied client exposes `ctx.client.mess
 `ctx.client.session.message` exposes only `get`. For the root created by the probe, ascending order and
 then `cursor.next` returned six one-message pages and an empty final page. The projected usage retained
 both contexts (42 and 17 tokens) and the completed boundary ID seen at idle. A pre-aborted request rejected.
+
+After the final session sync, `ctx.data.session.get(sessionID)` reported 132 uncached input, 19 output,
+18 cache read, zero cache write and zero reasoning tokens. The profile outcomes helper counted 169 tokens:
+67 from the two primary requests **plus** 91 input and 11 output from the requested compaction summary.
+The history estimate below excludes that summary. The loopback model reported zero session cost;
+this checks neither provider billing nor nonzero prices. The trial covers one root, not child sessions.
+
 The probe loads the checkout’s cockpit in a temporary `cli.json` with provider usage disabled.
 After saving the history evidence, it sends Ctrl+P, waits for **Search commands**, searches for `estimate handoff cost`
 and sends Enter only after **Aidrian: Estimate handoff cost** appears. The terminal must print the estimate

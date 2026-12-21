@@ -20,6 +20,15 @@ const CLI = path.join(ROOT, 'plugins/aidrian/bin/aidrian');
 const SKILL = path.join(ROOT, 'plugins/aidrian/skills/harness-health/SKILL.md');
 const NOW = Date.parse('2026-10-29T12:00:00Z');
 const SINCE = parseSince('30d', NOW);
+
+test('sessions and health disclose usage excluded for unsupported writes', () => {
+  const model = 'openai/gpt-6.3-astra';
+  const rows = [{ event: 'session', ts: at(1), session_id: 'p', models: [model], tokens_by_model: { [model]: { cache_write: 1 } } }];
+  assert.deepEqual(summarizeSessions(rows).unknown_models, [model]);
+  const health = summarizeHealth({ rows, sinceMs: SINCE, now: NOW, knowledge: EMPTY_KNOWLEDGE, reviews: null, config: configWith() });
+  assert.deepEqual(health.signals.prices.unpriced, [model]);
+  assert.deepEqual(health.signals.prices.partial, [model]);
+});
 const at = (hoursAgo) => new Date(NOW - hoursAgo * 3_600_000).toISOString();
 
 // config.json's defaults, with `health` over telemetry.health.
@@ -217,6 +226,20 @@ test('summarizeHealth names the leading cause of the send-backs, and keeps one s
   const [unrecorded] = health([...legacy, ...['g1', 'g2', 'g3'].flatMap((task) => run('code-reviewer', 's9', task))]).problems;
   assert.equal(unrecorded.summary, 'code-reviewer: the stop hook sent back 2 of 5 runs (40%), over 10%; the leading cause, in 2 runs: cause not recorded.');
   assert.deepEqual(unrecorded.lesson, lesson('code-reviewer'));
+});
+
+test('the session cost trend excludes incomplete estimates separately from logged fallback but totals keep priced siblings', () => {
+  const session = (i, fields) => ({ event: 'session', ts: at(100 - i), session_id: `p${i}`, ...fields });
+  const rows = Array.from({ length: 10 }, (_, i) => session(i, priced(1)));
+  const model = 'openai/gpt-5.5';
+  rows.push(session(10, { tokens_by_model: { ...priced(100).tokens_by_model, [model]: { cache_write: 5 } } }),
+    session(11, { tokens_by_model: { unknown: { input: 20 } } }),
+    session(12, { models: [model], tokens: { input: 20 }, cost_usd: 2 }));
+  const health = summarizeHealth({ rows, sinceMs: SINCE, now: NOW, knowledge: EMPTY_KNOWLEDGE, reviews: null, config: configWith() });
+  const { cost } = health.signals;
+  assert.deepEqual([cost.sessions, cost.sample.n, cost.incomplete, cost.kept_logged, cost.cost_usd], [13, 10, 2, 1, 112]);
+  assert.deepEqual([cost.older.avg_usd, cost.newer.avg_usd, cost.change_percent, cost.top.cost_usd], [1, 1, 0, 1]);
+  assert.match(formatHealth(health, { file: 'f', since: '30d' }), /2 with unpriced usage left out of the halves/u);
 });
 
 test('the session cost trend compares only sessions priced at today`s tables, and counts those that kept their logged price', () => {

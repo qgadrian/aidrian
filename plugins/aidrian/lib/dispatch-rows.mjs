@@ -246,7 +246,7 @@ export function sessionRow(input, project, { env = process.env, now = Date.now()
   const minutes = acc?.firstTs && acc.lastTs ? Math.round((Date.parse(acc.lastTs) - Date.parse(acc.firstTs)) / 6000) / 10 : null;
   const cost = estimateCostUsd(perModel);
   const side = ({ perModel: usage, requests, tool_requests: toolRequests, tool_calls: toolCalls }) => ({
-    tokens: sumTokens(usage), tokens_by_model: tokensByModel(usage), cost_usd: estimateCostUsd(usage).total,
+    tokens: sumTokens(usage), tokens_by_model: tokensByModel(usage), cost_usd: estimateCostUsd(usage, cost.unknownModels).total,
     requests, tool_requests: toolRequests, tool_calls: toolCalls,
   });
   return {

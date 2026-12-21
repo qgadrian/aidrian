@@ -35,9 +35,12 @@ function append(lines, message) {
   const { id, model, tokens } = message;
   if (!name(model?.providerID) || !name(model.id) || !tokens ||
       ![tokens.input, tokens.output, tokens.cache?.read, tokens.cache?.write].every(count)) return false;
+  // V2 reports reasoning separately but bills it at the output rate.
+  const { reasoning = 0 } = tokens;
+  if (!count(reasoning) || !count(tokens.output + reasoning)) return false;
   // TokenUsage.Info does not distinguish cache write lifetimes. Keep the unsplit total.
   const usage = {
-    input_tokens: tokens.input, output_tokens: tokens.output,
+    input_tokens: tokens.input, output_tokens: tokens.output + reasoning,
     cache_read_input_tokens: tokens.cache.read, cache_creation_input_tokens: tokens.cache.write,
   };
   lines.push(JSON.stringify({ type: 'assistant', message: { id, model: `${model.providerID}/${model.id}`, usage } }));

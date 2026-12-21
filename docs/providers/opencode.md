@@ -1652,6 +1652,25 @@ the classifier must start twice with `limit: 1`, following the SDK's own cursors
 each time, and return `succeeded` without another provider request. This control
 checks stable history, not the synthetic edit between pages.
 
+## Historical price estimates
+
+The history reader counts reasoning once as output for every provider, as OpenCode 2.6.6 does in `calculateCost2`.
+Missing reasoning counts as zero. Invalid counts or an unsafe sum invalidate the read. Prompt size stays unchanged.
+The SDK's `contextSizedTokens` can rescale input counts relative to billed tokens, so these are estimates, not invoices.
+
+[OpenAI Standard text prices](https://developers.openai.com/api/docs/pricing/) read 2026-12-21, in USD per million
+input / output / cache-read tokens:
+
+| Exact model (apart from `#variant`) | Up to 272,000 prompt tokens | Above 272,000 |
+| --- | --- | --- |
+| `openai/gpt-5.5` | 5 / 30 / 0.50 | 10 / 45 / 1 |
+| `openai/gpt-6.3-astra` | 8 / 40 / 0.40 | 16 / 60 / 0.80 |
+
+Cache hits count toward the threshold. The rate applies to the whole request. No bare name, alias or gateway inherits
+these prices. Neither row prices writes: GPT-5.5 lists no rate and Astra's 30-minute and 12-hour rates cannot be
+mapped to the recorded counts. [Dispatch estimates](../dispatch-log.md#model-prices) omit that model's usage in
+the affected row, not its priced siblings. This does not change costs reported directly by OpenCode.
+
 ## Limits
 
 Work only in a task worktree. Never merge from OpenCode. A successful test in a disposable project

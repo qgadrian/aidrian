@@ -13,7 +13,7 @@ import { priceTables } from './hosts/index.mjs';
 import { SEND_BACK_CAUSES } from './dispatch-log.mjs';
 import { lessonStats } from './lesson-inbox.mjs';
 import { deliverySignal, denialSignal, roundLimitSignal } from './lesson-signals.mjs';
-import { priceFor, rowCostUsd, STALE_DAYS, staleTables } from './model-prices.mjs';
+import { priceFor, rowCostUsd, STALE_DAYS, staleTables, unpricedModels } from './model-prices.mjs';
 import { summarizeSessions } from './report-sessions.mjs';
 
 // Each kind of problem, worst first, and its fix: the row of the harness-health skill's fix table that answers it.
@@ -364,16 +364,19 @@ function costSignal(rows, sinceMs, { minSample, costRisePercent }, add) {
   const summary = summarizeSessions(rows, { sinceMs });
   const ended = endedSessions(rows.filter((row) => row.event === 'session' && Date.parse(row.ts) >= sinceMs))
     .sort((a, b) => Date.parse(a.ts) - Date.parse(b.ts));
-  const comparable = ended.map((row) => ({ row, cost: rowCostUsd(row) })).filter(({ cost }) => cost.exact);
+  // Repricing can succeed while omitting a model. Only complete estimates belong in either half.
+  const repriced = ended.map((row) => ({ row, cost: rowCostUsd(row) })).filter(({ cost }) => cost.exact);
+  const comparable = repriced.filter(({ row }) => !unpricedModels([row]).length);
   const half = Math.floor(comparable.length / 2);
   const average = (list) => (list.length ? sumOf(list, ({ cost }) => cost.usd) / list.length : null);
   const older = average(comparable.slice(0, half));
   const newer = average(comparable.slice(half));
   const top = comparable.reduce((best, item) => (!best || item.cost.usd > best.cost.usd ? item : best), null);
-  const kept = ended.length - comparable.length;
+  const kept = ended.length - repriced.length;
+  const incomplete = repriced.length - comparable.length;
   const base = {
     sample: { n: comparable.length, of: 'sessions priced at today\'s list prices' }, sessions: ended.length, kept_logged: kept,
-    cost_usd: summary.cost_usd, main_cost_usd: summary.main.cost_usd,
+    incomplete, cost_usd: summary.cost_usd, main_cost_usd: summary.main.cost_usd,
     subagents_cost_usd: summary.subagents.cost_usd, older: { n: half, avg_usd: older }, newer: { n: comparable.length - half, avg_usd: newer },
     change_percent: null, top: top && { session_id: top.row.session_id, ts: top.row.ts, cost_usd: top.cost.usd },
   };
@@ -385,7 +388,8 @@ function costSignal(rows, sinceMs, { minSample, costRisePercent }, add) {
     value: base.change_percent, threshold: costRisePercent, sample: base.sample,
     summary: `The newer ${plural(base.newer.n, 'session')} cost ${money(newer)} a session against ${money(older)} for the older ${half}, ` +
       `up ${base.change_percent}%, over ${costRisePercent}%; the most costly was ${top.row.session_id} at ${money(top.cost.usd)}` +
-      `${kept ? `; ${plural(kept, 'session')} kept the price ${kept === 1 ? 'it' : 'they'} logged, left out` : ''}.`,
+      `${kept ? `; ${plural(kept, 'session')} kept the price ${kept === 1 ? 'it' : 'they'} logged, left out` : ''}` +
+      `${incomplete ? `; ${incomplete} incomplete estimates left out` : ''}.`,
     lesson: { tier: 'P2', kind: 'improvement', target: null, key: 'health:cost-rise' },
   });
   return { status: PROBLEM, ...base };
@@ -397,18 +401,21 @@ function costSignal(rows, sinceMs, { minSample, costRisePercent }, add) {
 // only in the plugin's own repository, whose maintainer reads the pages again; elsewhere the line shows its date, unranked.
 function pricesSignal(rows, sinceMs, now, { tables, pluginRepository }, add) {
   const ran = rows.filter((row) => (row.event === 'session' || row.event === 'stop') && Date.parse(row.ts) >= sinceMs);
-  const models = [...new Set(ran.flatMap((row) => (Array.isArray(row.models) ? row.models : [])))].sort();
+  const models = [...new Set(ran.flatMap((row) => [...(Array.isArray(row.models) ? row.models : []), ...Object.keys(row.tokens_by_model ?? {})]))].sort();
   const priced = models.map((model) => [model, priceFor(model, tables)]);
   const fallback = priced.filter(([, price]) => price?.fallback).map(([model]) => model);
-  const unpriced = priced.filter(([, price]) => !price).map(([model]) => model);
+  const unpriced = unpricedModels(ran, tables);
+  const partial = unpriced.filter((model) => priceFor(model, tables));
   const stale = staleTables(now, tables);
   const sample = { n: models.length, of: 'models' };
   if (fallback.length || unpriced.length) {
-    const named = [...fallback.map((model) => `${model} (at its family's price)`), ...unpriced.map((model) => `${model} (unpriced, $0)`)];
+    const named = [...fallback.map((model) => `${model} (at its family's price)`),
+      ...unpriced.map((model) => partial.includes(model) ? `${model} (unsupported cache writes)` : `${model} (unpriced, $0)`)];
     const verb = named.length === 1 ? 'has no price row of its own' : 'have no price row of their own';
     add('price-fallback', {
       value: named.length, threshold: 0, sample,
-      summary: `${plural(named.length, 'model')} in the window ${verb}, so the cost is an estimate: ${named.join(', ')}.`,
+      summary: partial.length ? `Incomplete pricing in the window: ${named.join(', ')}.` :
+        `${plural(named.length, 'model')} in the window ${verb}, so the cost is an estimate: ${named.join(', ')}.`,
       lesson: { tier: 'P3', kind: 'improvement', target: 'plugin', key: 'health:price-fallback' },
     });
   }
@@ -420,7 +427,7 @@ function pricesSignal(rows, sinceMs, now, { tables, pluginRepository }, add) {
     });
   }
   const status = fallback.length || unpriced.length || (stale.length && pluginRepository) ? PROBLEM : OK;
-  return { status, sample, fallback, unpriced, stale, stale_ranked: pluginRepository };
+  return { status, sample, fallback, unpriced, ...(partial.length && { partial }), stale, stale_ranked: pluginRepository };
 }
 
 // The lesson inbox: P1 lessons, the backlog against lessons.maxOpen and lessons.maxAgeDays, and fixes since `sinceMs`
@@ -513,14 +520,16 @@ export function formatHealth({ thresholds, problems, signals }, { file, since, s
   const trend = cost.change_percent === null ? '' : `; ${money(cost.newer.avg_usd)} a session in the newer half against ${money(cost.older.avg_usd)}, ` +
     `${cost.change_percent >= 0 ? 'up' : 'down'} ${Math.abs(cost.change_percent)}% (threshold ${thresholds.health.costRisePercent}%)`;
   const keptLogged = cost.kept_logged ? `, ${cost.kept_logged} of them at the price they logged and left out of the halves` : '';
+  const partial = cost.incomplete ? `, ${cost.incomplete} with unpriced usage left out of the halves` : '';
   lines.push(`${head('Session cost', cost)} (${n(cost.older.n, minSample)} sessions a half); ` +
-    `${plural(cost.sessions, 'session')}, ${money(cost.cost_usd)}${keptLogged}${trend}`);
+    `${plural(cost.sessions, 'session')}, ${money(cost.cost_usd)}${keptLogged}${partial}${trend}`);
   const without = [...prices.fallback, ...prices.unpriced];
   const listed = without.length ? `: ${without.join(', ')}` : '';
   const dates = prices.stale.map((table) => `${table.host} on ${table.read_on}`).join(', ');
   const owner = prices.stale_ranked ? '' : " (the plugin's to update; not a problem here)";
   const read = prices.stale.length ? `tables read over ${STALE_DAYS} days ago: ${dates}${owner}` : `every table read within ${STALE_DAYS} days`;
-  lines.push(`${head('Model prices', prices)}; ${plural(prices.sample.n, 'model')} in the window, ${without.length} without a price row of its own${listed}; ${read}`);
+  const gap = prices.partial?.length ? 'with incomplete pricing' : 'without a price row of its own';
+  lines.push(`${head('Model prices', prices)}; ${plural(prices.sample.n, 'model')} in the window, ${without.length} ${gap}${listed}; ${read}`);
   const oldest = lessons.oldest_days === null ? '' : `, the oldest ${lessons.oldest_days} days`;
   lines.push(`${head('Lessons', lessons)}; ${lessons.sample.n} open, ${lessons.p1} P1${oldest}; ` +
     `${plural(lessons.fixes, 'fix', 'fixes')} in the window, ${lessons.recurred.length} recurred`);

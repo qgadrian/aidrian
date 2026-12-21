@@ -10,8 +10,50 @@ import { costUsd, modelsWithoutRow, priceFor, rowCostUsd, STALE_DAYS, staleTable
 import { aggregateUsage, estimateCostUsd } from '../plugins/aidrian/lib/transcript.mjs';
 
 const DAY = 86_400_000;
+const gpt = 'openai/gpt-5.5';
+const astra = 'openai/gpt-6.3-astra';
 const table = (rows, models = []) => ({ host: 'fake', models, rows });
 const row = (fields) => ({ input: 1, output: 2, source: 'https://example.test/prices', readOn: '2026-01-01', ...fields });
+
+test('qualified prices ignore only the variant and win over earlier version rows', () => {
+  for (const model of [gpt, astra]) {
+    const bare = model.split('/')[1];
+    const collision = table([row({ match: bare })]);
+    assert.equal(priceFor(`${model}#high`, [collision, ...priceTables()]).host, 'opencode');
+    for (const id of [bare, `gateway/${model}`, `vendor/${bare}`, `${model}-latest`, `${model}-20261221`, model.replaceAll('.', '-')]) {
+      assert.equal(priceFor(id), null, id);
+    }
+  }
+});
+
+test('Standard prices split whole requests above 272k including hits, not at equality or by aggregate', () => {
+  for (const [model, expected] of [[`${gpt}#high`, 3.183], [astra, 4.9864]]) {
+    const line = (id, hits) => JSON.stringify({ type: 'assistant', message: { id, model,
+      usage: { input_tokens: 200000, cache_read_input_tokens: hits, output_tokens: 1000 } } });
+    const { perModel } = aggregateUsage([line('a', 72000), line('b', 72001)].join('\n'));
+    assert.equal(perModel[model].over.calls, 1);
+    assert.equal(perModel[model].over.cacheRead, 72001);
+    assert.deepEqual(estimateCostUsd(perModel), { total: expected, byModel: { [model]: expected }, unknownModels: [] });
+    assert.equal(rowCostUsd({ tokens_by_model: tokensByModel(perModel) }).usd, expected);
+  }
+});
+
+test('unsupported writes skip only that model before validating tier evidence', () => {
+  const usage = { input: 1000, output: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0 };
+  for (const model of [gpt, astra]) {
+    assert.equal(costUsd({ ...usage, over: { ...usage, cacheWrite1h: 1 } }, priceFor(model)), null);
+    const perModel = { [model]: { ...usage, cacheWrite5m: 1 }, 'claude-opus-4-6': usage };
+    assert.deepEqual(estimateCostUsd(perModel), { total: 0.005, byModel: { 'claude-opus-4-6': 0.005 }, unknownModels: [model] });
+    for (const writes of [{ cache_write: 1 }, { cache_write_5m: 1 }, { cache_write_1h: 1 },
+      { cache_write: 1, cache_write_5m: 0 }, { over: { cache_write: 1 } }, { over: { cache_write_1h: 1 }, over_prompt: 272000 }]) {
+      const byModel = { [model]: { input: 1000, ...writes }, 'claude-opus-4-6': { input: 1000 } };
+      assert.deepEqual(rowCostUsd({ cost_usd: 9, tokens_by_model: byModel }),
+        { usd: 0.005, logged: 9, exact: true, by_model: { 'claude-opus-4-6': 0.005 } });
+    }
+    assert.deepEqual(rowCostUsd({ models: [model], tokens: { input: 1000, over: {} }, cost_usd: 9 }),
+      { usd: 9, logged: 9, exact: false, by_model: {} });
+  }
+});
 
 test('a row matches its own version: never a later version, and through a date or a host suffix', () => {
   const rates = (model) => [priceFor(model)?.input, priceFor(model)?.output, priceFor(model)?.fallback];

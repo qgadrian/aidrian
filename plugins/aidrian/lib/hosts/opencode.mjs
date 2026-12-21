@@ -166,7 +166,16 @@ export default {
   modelsKey: 'opencode',
   // Configuration accepts free text. Only agentCallValues selects a native model.
   modelChoices: { model: null, effort: null },
-  modelPrices: { models: [], rows: [] },
+  modelPrices: {
+    models: [],
+    rows: [
+      { match: 'openai/gpt-5.5', input: 5, output: 30, cacheRead: 0.1, over: { prompt: 272000, input: 10, output: 45 } },
+      { match: 'openai/gpt-6.3-astra', input: 8, output: 40, cacheRead: 0.05, over: { prompt: 272000, input: 16, output: 60 } },
+    ].map((row) => ({
+      ...row, exactIdentity: true, cacheWrites: false,
+      source: 'https://developers.openai.com/api/docs/pricing/', readOn: '2026-12-21',
+    })),
+  },
   identityVars: ['OPENCODE_SESSION_ID'],
   detectVars: ['OPENCODE', 'OPENCODE_SESSION_ID'],
   payloadMark,

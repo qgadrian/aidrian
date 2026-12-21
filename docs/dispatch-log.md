@@ -320,7 +320,8 @@ Most costly sessions, top 3:
 - **tool calls per request that made one**: 1.00 means every turn made one tool call at a time;
   a higher number means the agent batched independent calls into one turn, which saves a round trip each.
 - **Cache writes**: a 1-hour write costs 2x the input price, a 5-minute write 1.25x. A large 1-hour share explains a cost that tokens alone do not.
-- **Unpriced models**: a model no [price table](#model-prices) knows counts as $0 in every figure; this line names it.
+- **Unpriced models** names models with usage excluded from estimates, including unsupported cache writes.
+  Other rows for the same model can still contribute to the total.
   `--json` lists them in `unknown_models`.
 - **Per effort**: `-` is a session whose main conversation recorded no level, such as one logged before the field existed.
 - A session logged before the main and subagent split counts in the total, per day, and per effort; a `Partial:` line says how many.
@@ -518,7 +519,9 @@ Each signal names its sample and is judged by config.json [`telemetry.health`](c
   so a price change between the halves is no rise: a problem when the newer half costs over `costRisePercent` more a
   session than the older half. Only the sessions priced at today's tables compare: one that keeps the price it logged
   is left out of the halves, the sample, and the most costly session, and the line counts it, as `--json` does in
-  `kept_logged`; the session count and total still cover every session. Fix: `cost`.
+  `kept_logged`. A session repriced with any model omitted also stays out of the comparison and the most costly
+  session, counted separately as `incomplete`. The session count and total still include all sessions and the
+  priced portion of each incomplete estimate. Fix: `cost`.
 - **Model prices**, over the models the window's `session` and `stop` rows ran, priced by the tables as they are now:
   a problem when a model has no [price row](#model-prices) of its own, so a family's fallback row priced it or none did.
   A table that holds a row read over 60 days ago is a problem only in a checkout of the plugin's own repository,
@@ -566,14 +569,20 @@ assuming no host. A table has:
   `match` is a version, such as `opus-4-1`, and matches a model id where that version ends: at its end, before a date
   (`-20250805`), before a hyphen and a non-digit (`-latest`, `-v1`), or before any character but a hyphen or a digit (`[1m]`, `@`).
   A dot followed by a digit continues the version. For example, `openrouter/anthropic/claude-opus-4.6`
-  uses the `opus-4-6` row. Lookup ignores the provider path and `#variant`; reports keep the full key.
+  uses the `opus-4-6` row. Version lookup ignores the provider path and `#variant`; reports keep the full key.
+  A row with `exactIdentity: true` instead matches the entire provider/model except `#variant`, before version lookup.
+  It never participates in version or family matching.
   So `opus-4` never prices `opus-4-5`, and an alias that adds a digit, such as `claude-opus-4-0`, needs a row of its own.
   `cacheRead` is a cache hit's multiple of the input rate, 0.1 unless set; cache writes cost 1.25x (5 minutes) and 2x (1 hour).
+  With `cacheWrites: false`, any write makes that model's usage in the row unpriced, even without a tier split.
+  A session excludes that model from both the main and subagent estimates even if only one side wrote to the cache.
+  Token counts remain intact. Other models still count. Sessions and health name the affected model.
   `over` is the price of a request whose prompt, cache reads and writes included, is over `over.prompt` tokens.
   A row with `fallback: true` prices a family's model that no row of its own names, at the family's newest price, and
   flags it, so `aidrian report health` names the model. A row with `unconfirmed` is a retired price the page no longer lists.
   A retired model keeps such a row, so the newer family price of a fallback row never re-prices it.
 
+[OpenCode](providers/opencode.md#historical-price-estimates) supplies two qualified Standard prices.
 Codex has no prices yet: nothing reads its transcripts, so its sessions have no cost. A model no table prices costs $0
 and is named as unpriced. The repository's `model-prices` skill says how a maintainer reads the price pages and updates the rows.
 

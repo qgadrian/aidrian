@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { sampleReminder } from '../plugins/aidrian/lib/session-length.mjs';
-import { runEmbedded } from './opencode-embedded-history-proof.mjs';
+import { isProofEntry, runEmbedded } from './opencode-embedded-history-proof.mjs';
 
 const reason = mode => sampleReminder({ tokens: 10000, boundary: null }, { mode, maxTokens: 10000 }, null).reason;
 
@@ -83,7 +83,7 @@ function prepare(dir, cwd, mode) {
   return { program, check: (result, requests) => verify(result, requests, mode) };
 }
 
-if (process.argv[1] === import.meta.filename) {
+if (isProofEntry(import.meta)) {
   for (const mode of ['auto', 'ask', 'off']) {
     await runEmbedded((dir, cwd) => prepare(dir, cwd, mode), { primaryTokens: () => 10000 });
     console.log('Verified embedded Stop handoff mode: ' + mode);

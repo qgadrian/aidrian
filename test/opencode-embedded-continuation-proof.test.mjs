@@ -1,11 +1,58 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { paginatedRecovery, receiptReady, releaseShell, verify, verifyGroup, verifyRecovery, verifyStart, verifyToolReceipt } from '../scripts/opencode-embedded-continuation-proof.mjs';
+import { isProofEntry } from '../scripts/opencode-embedded-history-proof.mjs';
 import { firstTurnStatus } from '../plugins/aidrian/lib/hosts/opencode-recovery.mjs';
+
+test('early Node 22 fallback requires a resolved script and excludes eval and print', () => {
+  const { filename } = import.meta;
+  assert.equal(isProofEntry({ filename }, '', []), false);
+  assert.equal(isProofEntry({ filename }, `${filename}/missing`, []), false);
+  assert.equal(isProofEntry({ filename }, filename, []), true);
+  for (const flag of ['-e', '-p', '-pe', '--eval', '--eval=code', '--print', '--print=code']) {
+    assert.equal(isProofEntry({ filename }, filename, [flag]), false, flag);
+  }
+  assert.equal(isProofEntry({ filename, main: false }, filename, []), false);
+  assert.equal(isProofEntry({ filename, main: true }, '', []), true);
+});
+
+function invokeProof(...args) {
+  return spawnSync(process.execPath, [...args, '--paginated', '--interrupt'], {
+    cwd: new URL('../', import.meta.url), env: { ...process.env, PATH: '' }, encoding: 'utf8',
+  });
+}
+
+test('eval importing the proof with its path as the first argument does not run it', () => {
+  const relative = './scripts/opencode-embedded-continuation-proof.mjs';
+  const absolute = join(import.meta.dirname, '..', relative);
+  for (const entry of [absolute, relative]) {
+    const result = invokeProof('-e', 'import(process.argv[1]).then(() => console.log("imported"))', entry);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout.trim(), 'imported');
+    const cli = invokeProof(entry);
+    assert.equal(cli.status, 1, cli.stderr);
+    assert.match(cli.stderr, /--paginated requires the orderly completed turn/);
+  }
+});
+
+test('a symlinked proof validates conflicting flags before starting the SDK', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'proof-entry-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const alias = join(dir, 'checkout');
+  symlinkSync(new URL('../', import.meta.url), alias, 'dir');
+  const entry = join(alias, 'scripts', 'opencode-embedded-continuation-proof.mjs');
+  assert.equal(isProofEntry({ filename: entry }, entry, ['--preserve-symlinks-main']), true);
+  for (const options of [[], ['--preserve-symlinks-main']]) {
+    const result = invokeProof(...options, entry);
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /--paginated requires the orderly completed turn/);
+  }
+});
 
 test('paginated control requires two fresh SDK starts and follows each native cursor', async t => {
   t.mock.method(performance, 'now', () => 0);

@@ -1,10 +1,11 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { correlationProbe, verify } from '../scripts/opencode-root-correlation-proof.mjs';
+import { EventEmitter } from 'node:events';
+import { correlationProbe, overlapGate, verify } from '../scripts/opencode-root-correlation-proof.mjs';
 
-async function fixture() {
-  const probe = correlationProbe();
+async function fixture(concurrent = false) {
+  const probe = correlationProbe(concurrent);
   const hooks = {};
   await probe.observe({ hook(name, fn) { hooks[name] = fn; } });
   const result = { id: 'ses_a', ready: true, events: ['closed'], idle: [], reads: [] };
@@ -26,6 +27,7 @@ async function fixture() {
           messages: [{ role: 'user', content: text }] });
         result.reads.push(sessionID);
         result.idle.push(sessionID);
+        if (concurrent) return Promise.resolve().then(() => assert.equal(requests.length, 2));
       },
     },
     message: { list({ sessionID }) {
@@ -35,6 +37,75 @@ async function fixture() {
   };
   await probe.run(host, { id: result.id }, result);
   return { result, requests };
+}
+
+test('concurrent evidence joins independently by root and exact overlap pair', async () => {
+  const { result, requests } = await fixture(true);
+  const overlap = requests.map(row => row.correlation);
+  const check = () => verify(result, requests, { concurrent: true, overlap });
+  for (const rows of [result.prompts, result.contexts, result.http, result.stored, requests,
+    result.idle, result.reads, overlap]) {
+    rows.reverse();
+    check();
+    rows.reverse();
+    const last = rows.pop();
+    assert.throws(check);
+    rows.push(rows[0]);
+    assert.throws(check);
+    rows[1] = last;
+  }
+  assert.throws(() => verify(result, requests, { concurrent: true }), assert.AssertionError);
+  [requests[0].messages, requests[1].messages] = [requests[1].messages, requests[0].messages];
+  assert.throws(check, assert.AssertionError);
+});
+
+function barrier(t) {
+  const gate = overlapGate();
+  t.after(gate.close);
+  const released = [];
+  function receive(correlation = crypto.randomUUID()) {
+    const res = Object.assign(new EventEmitter(), { writable: true, destroy() { this.destroyed = true; } });
+    gate.withhold('primary', [{ correlation }], res, () => released.push(gate.evidence()));
+    return { res, correlation };
+  }
+  return { gate, receive, released };
+}
+
+test('only two live primary receipts release, with the pair recorded first', t => {
+  const { gate, receive, released } = barrier(t);
+  const first = receive();
+  assert.equal(gate.withhold('title'), false);
+  assert.deepEqual(released, []);
+  const second = receive();
+  const pair = [first.correlation, second.correlation];
+  assert.deepEqual(released, [pair, pair]);
+  assert.equal(first.res.listenerCount('close'), 0);
+  assert.ok(receive().res.destroyed);
+  assert.throws(gate.evidence, /extra/);
+});
+
+for (const reason of ['disconnect', 'timeout', 'headersSent', 'writableEnded', 'duplicate', 'invalid']) {
+  test(`held primary fails closed: ${reason}`, t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const { gate, receive, released } = barrier(t);
+    const { res, correlation } = receive();
+    if (reason === 'disconnect') res.emit('close');
+    if (reason === 'timeout') {
+      t.mock.timers.tick(9999);
+      assert.equal(res.destroyed, undefined);
+      t.mock.timers.tick(1);
+    }
+    if (reason === 'headersSent' || reason === 'writableEnded') {
+      res[reason] = true;
+      receive();
+    }
+    if (reason === 'duplicate') receive(correlation);
+    if (reason === 'invalid') receive('not-a-uuid');
+    assert.ok(res.destroyed);
+    assert.ok(receive().res.destroyed);
+    assert.throws(gate.evidence);
+    assert.deepEqual(released, []);
+  });
 }
 
 test('only primary receipts count', async () => {

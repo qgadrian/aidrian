@@ -461,6 +461,7 @@ test('a git call that writes its output to a file names that file to the write a
   const fx = fixture(t);
   const ref = path.join(fx.dir, '.git', 'refs', 'heads', 'feat', 'x');
   const elsewhere = path.join(fx.root, 'elsewhere');
+  const ask = fx.steady();
   for (const [command, reason] of [
     [`git log -1 --format=%H --output=${ref} HEAD`, /git folder|shared git/u],
     [`git log -1 --format=%H --output ${ref} HEAD`, /git folder|shared git/u],
@@ -486,9 +487,9 @@ test('a git call that writes its output to a file names that file to the write a
     [`git -C ${fx.worktree} -C ${path.join(fx.home, '.claude')} bundle create settings.json HEAD`, /a dot file or folder of the user's home folder/u],
     ['git bundle create "$OUT" HEAD', /whose name is missing or built at run time/u],
     ['git bundle create', /whose name is missing or built at run time/u],
-  ]) assert.match(fx.ask(bash(command))?.reason ?? '', reason, command);
+  ]) assert.match(ask(bash(command))?.reason ?? '', reason, command);
   for (const command of [`git log -1 --output=${path.join(fx.temp, 'log.txt')}`, `git format-patch -1 -o ${path.join(fx.temp, 'p')}`, 'git log --oneline -3', 'git diff --output-indicator-new=+ HEAD', 'git log -- --output=x', `git bundle create ${path.join(fx.temp, 'all.bundle')} --all`, 'git bundle create - HEAD', `git bundle verify ${path.join(fx.root, 'elsewhere', 'x.bundle')}`, `git -C ${fx.root} -C ${fx.worktree} log -1 --output=log.txt`]) {
-    assert.equal(fx.ask(bash(command)), null, command);
+    assert.equal(ask(bash(command)), null, command);
   }
 });
 
@@ -541,6 +542,7 @@ test('a session no Human attends marks with aidrian plan only a plan it may writ
 
 test('a session no Human attends never publishes, withdraws, or changes a package or its owners on a registry', (t) => {
   const fx = fixture(t);
+  const ask = fx.steady();
   const refused = [
     'npm publish', 'npm publish --access public', 'npm --registry https://registry.npmjs.org publish', 'npm unpublish x@1.0.0', 'npm dist-tag add x@1.0.0 latest',
     'npm deprecate x "gone"', 'npm owner add other x', 'npm access set status=public x', 'npm token create',
@@ -563,12 +565,12 @@ test('a session no Human attends never publishes, withdraws, or changes a packag
     'pnpm --filter web publish', 'pnpm -F web publish', 'pnpm --filter=web publish', 'yarn workspace web publish', 'yarn workspace web npm publish',
     'cargo +nightly publish', 'npm --loglevel verbose publish', 'npm --registry=https://registry.npmjs.org publish',
   ];
-  for (const command of refused) assert.match(fx.ask(bash(command))?.reason ?? '', /a package on a registry, or its owners/u, command);
+  for (const command of refused) assert.match(ask(bash(command))?.reason ?? '', /a package on a registry, or its owners/u, command);
   for (const command of ['npm install', 'npm ci', 'npm run publish-docs', 'npm view x', 'pnpm install', 'yarn install', 'yarn npm info x', 'bun install', 'gem install x', 'bundle install',
     'cargo build', 'cargo fetch', 'twine check dist/*', 'python -m pip install x', 'uv sync', 'uv add x', 'poetry install', 'npm pack',
     'npm owner ls x', 'npm dist-tag ls x', 'pnpm owner ls x', 'npm access list packages', 'lerna run build', 'npx changeset version', 'npm exec -- tsc',
     'bundle exec rake test', 'cargo +nightly build', 'yarn workspace web build']) {
-    assert.equal(fx.ask(bash(command)), null, command);
+    assert.equal(ask(bash(command)), null, command);
   }
 });
 
@@ -640,16 +642,17 @@ test('a review or attest record, and the dispatch records, are refused by the wr
   const fx = fixture(t);
   const reviews = path.join(fx.state, 'reviews');
   mkdirSync(reviews, { recursive: true });
+  const ask = fx.steady();
   for (const name of ['pr-7-review.json', 'pr-7-review-o--r.json', 'pr-7-o--r.json', 'pr-7/findings/x.json']) {
     const file = path.join(reviews, name);
     for (const input of [write(file), bash(`echo '{}' > ${file}`), bash(`rm -f ${file}`)]) {
-      assert.match(fx.ask(input)?.reason ?? '', /the review and attest records/u, `${input.tool_input.command ?? file}`);
+      assert.match(ask(input)?.reason ?? '', /the review and attest records/u, `${input.tool_input.command ?? file}`);
     }
   }
-  assert.match(fx.ask(bash(`rm -rf ${reviews}`))?.reason ?? '', /the review and attest records/u);
-  assert.match(fx.ask(bash(`rm -rf ${fx.state}/dispatch`))?.reason ?? '', /the dispatch records/u);
-  assert.match(fx.ask(bash(`rm -f ${reviews}/pr-7-*.json`))?.reason ?? '', /the review and attest records/u);
-  assert.equal(fx.ask(bash(`rm -f ${reviews}/pr-7/captures/abc/*.png`)), null, 'a capture glob');
+  assert.match(ask(bash(`rm -rf ${reviews}`))?.reason ?? '', /the review and attest records/u);
+  assert.match(ask(bash(`rm -rf ${fx.state}/dispatch`))?.reason ?? '', /the dispatch records/u);
+  assert.match(ask(bash(`rm -f ${reviews}/pr-7-*.json`))?.reason ?? '', /the review and attest records/u);
+  assert.equal(ask(bash(`rm -f ${reviews}/pr-7/captures/abc/*.png`)), null, 'a capture glob');
 });
 
 test('a patch writes a review manifest only by adding it whole, on each host', (t) => {
@@ -1900,8 +1903,9 @@ test('a target built at run time refuses when the whole command names a refused 
 test('mkdir of the reviews or dispatch folder itself passes; below it, with a mode, or rm, rmdir, or mv of it refuse', (t) => {
   const fx = fixture(t);
   const [reviews, dispatch] = ['reviews', 'dispatch'].map((name) => path.join(fx.state, name));
+  const ask = fx.steady();
   for (const command of [`mkdir -p ${reviews}`, `mkdir ${dispatch}`, `mkdir -p ${reviews} ${dispatch}`, `mkdir -p ${reviews} && echo '{}' > ${reviews}/pr-7.json.tmp`]) {
-    assert.equal(fx.ask(bash(command)), null, command);
+    assert.equal(ask(bash(command)), null, command);
   }
   for (const [command, reason] of [
     [`mkdir -p ${reviews}/sub`, /the review and attest records/u],
@@ -1913,9 +1917,9 @@ test('mkdir of the reviews or dispatch folder itself passes; below it, with a mo
     [`rmdir ${dispatch}`, /the dispatch records/u],
     [`mv ${reviews} ${fx.temp}/old`, /the review and attest records/u],
   ]) {
-    assert.match(fx.ask(bash(command))?.reason ?? '', reason, command);
+    assert.match(ask(bash(command))?.reason ?? '', reason, command);
   }
-  assert.match(fx.ask(write(reviews))?.reason ?? '', /the review and attest records/u, 'the write tool on the folder itself');
+  assert.match(ask(write(reviews))?.reason ?? '', /the review and attest records/u, 'the write tool on the folder itself');
 });
 
 // A host's own scratch folder under the home folder, such as a job's `tmp` in a host dot folder, is refused, and an agent

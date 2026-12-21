@@ -1,7 +1,7 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { execFile, spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, realpathSync, renameSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, realpathSync, renameSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import test from 'node:test';
@@ -66,6 +66,39 @@ test('prepare refuses wrong arguments, another root, aliases, changed bytes and 
     renameSync(file, `${file}.saved`);
     symlinkSync(outside, file);
     refuses(file);
+  });
+});
+
+function assertTrustRefusal({ run, file, copy }) {
+  const result = run(file);
+  assert.equal(result.status, 2, result.stderr);
+  assert.equal(result.stdout, '');
+  assert.doesNotMatch(result.stderr, /session-continue|--checked/u);
+  assert.equal(existsSync(copy), false);
+}
+
+test('prepare refuses a checked brief in world-writable project state', async () => {
+  await withHome(realpathSync(tmpdir()), dir => {
+    const checked = fixture(dir);
+    const state = dirname(checked.copy);
+    const mode = statSync(state).mode & 0o7777;
+    try {
+      chmodSync(state, mode | 0o002);
+      assertTrustRefusal(checked);
+    } finally {
+      chmodSync(state, mode);
+    }
+  });
+});
+
+test('prepare refuses a symlinked .continue directory even with the original check stamp', async () => {
+  await withHome(realpathSync(tmpdir()), dir => {
+    const checked = fixture(dir);
+    const markers = join(dirname(checked.file), '.continue');
+    const target = join(dir, 'original-markers');
+    renameSync(markers, target);
+    symlinkSync(target, markers, 'dir');
+    assertTrustRefusal(checked);
   });
 });
 

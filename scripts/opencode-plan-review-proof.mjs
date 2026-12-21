@@ -27,7 +27,12 @@ export function receiptFor(messages, id) {
 // A parent turn can precede the dispatch receipt. Leave the proof incomplete
 // until a later turn supplies both messages within runSkillProof's deadline.
 export function completedDispatch(messages, id, text, label) {
-  return Boolean(receiptFor(messages, id)) && completedReview(messages, id, text, label);
+  const receipt = receiptFor(messages, id);
+  if (!receipt) return false;
+  const success = /^The subagent is working in the background \(sessionID: ses_[a-zA-Z0-9]+\)\.(?=\s|$)/u;
+  assert.match(receipt.content, success, 'Missing dispatched session ID in successful dispatch');
+  assert.doesNotMatch(receipt.content.replace(success, ''), /ses_[a-zA-Z0-9]+/u, 'Extra session ID in dispatch receipt');
+  return completedReview(messages, id, text, label);
 }
 
 export function completedReview(messages, dispatchID, expectedText = finding, label = description) {

@@ -24,7 +24,8 @@ test('configured plan roles require the separate architect before dispatch', asy
 
 test('both adversaries must return their own completed result before ruling', () => {
   const calls = answers.slice(0, 2).map((a, i) => ({ id: `call_${i}`, description: `role${i}`, text: JSON.stringify(a) }));
-  const receipts = calls.map(({ id }, i) => ({ role: 'tool', tool_call_id: id, content: `(sessionID: ses_${i})` }));
+  const receipts = calls.map(({ id }, i) => ({ role: 'tool', tool_call_id: id,
+    content: `The subagent is working in the background (sessionID: ses_${i}).` }));
   const results = calls.map(({ description, text }, i) => ({ role: 'user',
     content: `<background-result kind="subagent" sessionID="ses_${i}" state="completed" description="${description}">\n${text}\n</background-result>` }));
   assert.equal(completedAnswers([...receipts, results[1]], calls), undefined);
@@ -43,7 +44,8 @@ test('both adversaries must return their own completed result before ruling', ()
 
 test('child text waits for its dispatch receipt and a subsequent matching completion', () => {
   const call = { id: 'dispatch', description: 'Check CSV scope', text: JSON.stringify(answers[1]) };
-  const receipt = { role: 'tool', tool_call_id: call.id, content: '(sessionID: ses_scope)' };
+  const receipt = { role: 'tool', tool_call_id: call.id,
+    content: 'The subagent is working in the background (sessionID: ses_scope).' };
   const result = { role: 'user', content: `<background-result kind="subagent" sessionID="ses_scope" state="completed" description="${call.description}">\n${call.text}\n</background-result>` };
   const confirmed = new Map();
   const collect = (...messages) => completedAnswers(messages, [call], confirmed);

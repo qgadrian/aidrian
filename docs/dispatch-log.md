@@ -10,7 +10,8 @@ on this machine only, shared by every worktree of the repository.
 Three hooks append the dispatch, stop, and session rows on Claude Code, the last through a worker
 (see [`session`](#session-when-a-session-ends)); on OpenCode the bridge's dispatch hook appends a dispatch row too,
 with the child session ID when the structured results agree ([its limits](providers/opencode.md#limits)).
-No OpenCode hook appends a stop or session row.
+With `sessionGuards` enabled, OpenCode's `SubagentStop` hook also appends `stop` rows for child sessions.
+OpenCode writes no `session` row.
 The plugin's blocking hooks append a `hook_deny` row,
 the review commands append a `review_extension` row, `aidrian pr file-residuals --brief` a `judge_brief` row, or the hook before
 an Agent tool call does in a project run's issue session, and `aidrian decisions` appends the decision rows,
@@ -39,6 +40,11 @@ A row holds names, counts, durations, costs, and file paths. It never holds a pr
 | `duration_ms`, `tool_uses` | Wall time and tool calls, as the host reports them. A background dispatch reports neither. |
 | `prompt_sha256` | The sha256 of the prompt the dispatch sent, never the prompt. `null` when the call gave none. A row written before the field has none. |
 | `brief_mark` | The mark on the prompt's first line, `<!-- aidrian-brief: <mark> -->`, as a brief the plugin generates carries one, else `null`. [The residual floor](config.md#the-residual-floor) proves its judge from this row: the one dispatch with the head's mark after the brief's [`judge_brief`](#judge_brief-when-a-residual-judges-brief-is-issued) row, whose `prompt_sha256` is the brief's, whose `main_thread` is `true`, and whose `resumed` is `false`. A row written before the field has none. |
+
+On OpenCode, a verified child ID and `running` in both the result's `output.status` and `metadata.status`
+set `background: true` and `status: "async_launched"`. Otherwise the row records `false` and `null`;
+that does not prove a foreground call. On OpenCode 2.6.6, `node scripts/opencode-role-proof.mjs`
+verified the child IDs and both background fields on all three launches: fresh, resumed and nested.
 
 ### `stop`: when a subagent ends
 
@@ -610,7 +616,8 @@ counted in the `Partial:` line. A table that drops a tier prices every token at 
 
 ## Limits
 
-- **Claude Code only**, except `hook_deny` rows and OpenCode's `dispatch` rows.
+- **Claude Code only**, except `hook_deny` rows and OpenCode's `dispatch` and guarded child `stop` rows.
+  `node scripts/opencode-child-evidence-proof.mjs` checks the child's `stop` rows before and after a resume.
   Codex has no Agent tool, and its stop and session payloads are not verified.
   The hooks let any payload they cannot read pass: a transcript with no Claude Code usage writes no `session` row,
   and a stop payload without `stop_hook_active` is never sent back.
@@ -622,7 +629,8 @@ counted in the `Partial:` line. A table that drops a tier prices every token at 
 - **Only the plugin's own blocks.** A block by Claude Code's permissions, or by another plugin's or the project's hook, writes no row.
 - **Costs are estimates** from list prices, read on the date each [price row](#model-prices) records, and priced
   [at report time](#prices-at-report-time). A model no table prices counts as zero.
-- **A background dispatch** writes its `dispatch` row at launch, without time or tool counts; its `stop` row has the rest.
+- **A background dispatch** writes its `dispatch` row at launch, without time or tool counts.
+  Further counts depend on the host supplying them in a `stop` row.
   The report counts `stop` rows with no `dispatch` row, so a host change that breaks the join is visible.
 - **The delivery check reads the last message only, line by line.** It cannot know a path the dispatcher expected but
   the agent never named, and it reads a path mentioned on the same line as a delivery word as a claim.

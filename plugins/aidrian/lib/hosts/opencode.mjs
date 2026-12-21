@@ -10,7 +10,7 @@ import path from 'node:path';
 
 import { foldPath } from '../fs.mjs';
 import { mcpToolName, NATIVE_NAMES, RAW_NAMES, standardToolName } from './opencode-names.mjs';
-import { dispatchedChild, sessionId } from './opencode-dispatch.mjs';
+import { dispatchedChild, dispatchRunning, sessionId } from './opencode-dispatch.mjs';
 import { setUp } from './opencode-setup.mjs';
 import { patchEdit } from './patch.mjs';
 import { responseObjects } from './response.mjs';
@@ -94,8 +94,10 @@ function dispatchResult(input, args) {
   const native = { ...input.tool_response };
   delete native.agentId;
   delete native.resumedAgentId;
+  delete native.status;
   const id = dispatchedChild(native, args, input.session_id, input.agent_id);
   if (id) native.agentId = id;
+  if (id && dispatchRunning(native)) native.status = 'async_launched';
   return native;
 }
 
@@ -130,10 +132,11 @@ function standardPayload(input) {
   let named = standard === null || standard === input.tool_name ? input : { ...input, tool_name: standard, raw_tool_name: input.tool_name };
   if (input.tool_name === 'subagent' && standard === 'Agent') {
     let args = agentInput(input.tool_input);
-    // Only the dispatch log needs the resume alias. Keep native rewrite inputs intact.
+    // Only the dispatch log needs these aliases. Keep native rewrite inputs intact.
     if (input.hook_event_name === 'PostToolUse' && isObject(args)) {
       args = { ...args };
       delete args.resume;
+      delete args.run_in_background;
       if (sessionId(args.sessionID)) args.resume = args.sessionID;
     }
     named = { ...named, tool_input: args };

@@ -11,7 +11,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import claudeCode from '../plugins/aidrian/lib/hosts/claude-code.mjs';
-import { blockingChildren, runningChildren, wakingChildren } from '../plugins/aidrian/lib/dispatch-rows.mjs';
+import { blockingChildren, dispatchRow, runningChildren, wakingChildren } from '../plugins/aidrian/lib/dispatch-rows.mjs';
 import codex from '../plugins/aidrian/lib/hosts/codex.mjs';
 import { nestedProtected as anyHostNested, credentialStores, fileEditOf, fileReadOf, HOSTS, nestedGlobs, otherPlaceholders, packagePrograms, protectedFile, UNKNOWN_HOST } from '../plugins/aidrian/lib/hosts/index.mjs';
 import opencode, { NO_SESSION } from '../plugins/aidrian/lib/hosts/opencode.mjs';
@@ -600,6 +600,31 @@ test('an OpenCode subagent call`s agent reads as subagent_type, whatever the cal
   assert.equal(read('subagent', { ...given, subagent_type: 'reviewer' }).subagent_type, 'explore');
   for (const input of [{ description: 'd' }, { agent: 7 }, { agent: '' }, null, 'text', []]) assert.deepEqual(read('subagent', input), input, JSON.stringify(input));
   assert.deepEqual(read('shell', { command: 'ls', agent: 'explore' }), { command: 'ls', agent: 'explore' }, 'another tool`s agent field is its own');
+});
+
+test('only verified running OpenCode launches log as background on fresh, resumed and nested calls', () => {
+  const child = { sessionID: 'ses_child', status: 'running' };
+  const row = (args, caller, output = child, metadata = child) => {
+    const input = Object.freeze({ agent: 'explore', ...args });
+    const post = sentCall('subagent', input, { hook_event_name: 'PostToolUse', agent_id: caller,
+      tool_response: Object.freeze({ output, metadata, ...(args.run_in_background && { status: 'async_launched', agentId: 'spoof' }) }) });
+    return dispatchRow(opencode.hookInput(post));
+  };
+  for (const [args, caller, resumed] of [[{}, undefined, false], [{ sessionID: child.sessionID }, undefined, true], [{}, 'ses_parent', false]]) {
+    const result = row(args, caller);
+    assert.deepEqual([result.background, result.status, result.agent_id, result.resumed, result.main_thread],
+      [true, 'async_launched', child.sessionID, resumed, !caller]);
+  }
+  const spoof = { run_in_background: true };
+  for (const result of [row(spoof, child.sessionID), row({ sessionID: 'ses_other' }),
+    row(spoof, undefined, child, {}), row({}, undefined, child, { ...child, sessionID: 'ses_other' })]) {
+    assert.deepEqual([result.background, result.status, result.agent_id], [false, null, null]);
+  }
+  for (const other of [{ sessionID: child.sessionID }, { ...child, status: 'failed' }]) {
+    for (const result of [row(spoof, undefined, other), row(spoof, undefined, child, other)]) {
+      assert.deepEqual([result.background, result.status], [false, null]);
+    }
+  }
 });
 
 test('completed dispatches require consistent structured child IDs', () => {

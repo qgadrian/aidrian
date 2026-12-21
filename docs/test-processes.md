@@ -27,6 +27,29 @@ A file over its budget has two ways out. Run its commands and hooks in the test'
 ([Commands](#commands-in-the-tests-process), [Hooks](contributing.md#hooks-in-the-tests-process)), or add or raise its entry, by the
 same rule, in the same pull request, and say why in the pull request's description. A lowered count may lower its entry the same way.
 
+## Running issues without an attempt clone
+
+Only stop-action decisions (including catch-up) and direct feedback ingestion opt in to `test/project-drop-fixture.mjs`.
+Each gets a fresh `runFixture`, including the main repository, bare remote and initialized run. `startHeld` files
+the child's floor, mark and start record without calling a host. The ledger lock covers the reservation and
+running transition together, then the settlement of that claim. The child never gets the driver's mark.
+Stop tests can run only the child's `stop-action launch ENG-1`, with or without `--catch-up`. Feedback tests
+call `ingestFeedback` on a fresh read, never a substitute for the driver's wait.
+
+The failed-job rerun through its cap and the driver's wait through the printed feedback line and record start
+the issue in a real attempt clone. They check the same persisted rows, identities, paths, guarded folders and
+session chain as the lighter setups, plus the fixture host start and its passed confinement proof. The lighter
+setups check for no host call, checkout or confinement claim before and after use. Negative controls change one
+fact on a copy of the observations, or try a forbidden command or session before any delegation.
+Keep full starts for grants, roles, launch and auto-merge gates, result handovers, waits, permissions, settlement
+races, sweeps and restarts. A case needing more than the two narrow operations keeps the full start by default.
+
+Compare `npm test -- test/project-stops.test.mjs test/project-feedback.test.mjs` before and after with the same
+fixture-home reads, Node, environment and concurrency. Match all cases and loop counts. For each timed row compare
+direct Git calls and Git plus other starts: removing 24 stop and 10 feedback launches and attempt clones should
+save at least 72 and 30 respectively in **both** counts. Account for other starts separately. The table excludes
+descendants, so moving work to a child is not a saving. These two files do not measure suite speed.
+
 ## Commands in the test's process
 
 `bin/aidrian` starts `lib/cli.mjs`, which sets the process's exit code to `await runCli(argv)`, its export that holds

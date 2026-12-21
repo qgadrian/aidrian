@@ -7,7 +7,7 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -20,6 +20,8 @@ import { classifyStop, POLICY_REASONS, STOP_ACTIONS, STOP_CAPS, STOPS_FILE, stop
 import { emptyState, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 import { archiveFile } from '../plugins/aidrian/lib/stop-history.mjs';
 import { markFolder, markPending, markUnattended } from '../plugins/aidrian/lib/unattended-mark.mjs';
+import { TEST_HOME } from './fixtures/test-home.mjs';
+import { assertFullDrop, stopDrop } from './project-drop-fixture.mjs';
 import { decidedFixture, DRIVER, OTHER, runFixture, STARTED } from './project-start-fixture.mjs';
 
 const HEAD = 'a'.repeat(40);
@@ -196,6 +198,7 @@ test('a sign-off the Human owes parks with its line on an issue with a recorded 
 
 test('stop-action reruns the failed jobs of first runs of the head through the forge, records it, and parks the second time', (t) => {
   const fx = stopped(t, { checks: [checkRow('e2e', 'FAILURE', 41), checkRow('lint', 'SUCCESS', 41)] });
+  assertFullDrop(fx);
   const first = fx.act(on());
   assert.equal(first.exitCode, 0, first.err.join('\n'));
   assert.match(first.out[0], /^rerun_checks ENG-1 #12 at aaaaaaa: its checks fail: e2e=FAILURE \(1 of 1 for this head\); the forge started the failed jobs of 1 workflow run again; then run the pr-auto-merge skill again$/u);
@@ -209,9 +212,17 @@ test('stop-action reruns the failed jobs of first runs of the head through the f
 });
 
 test('a failing check that is an app status, a fork\'s run, a run of another head or branch, or a run that ran twice is not run again: it parks', (t) => {
-  const status = stopped(t, { checks: [checkRow('deploy', 'FAILURE', 999, { workflow: null })] });
+  const status = stopped(t, { fx: stopDrop(t, { controls: true }), checks: [checkRow('deploy', 'FAILURE', 999, { workflow: null })] });
+  const options = { session: CHILD, forge: status.forge, autoMerge: () => on() };
+  const args = ['stop-action', 'launch', 'ENG-1'];
+  assert.throws(() => status.cmd(['wait', 'launch'], options), { code: 'ERR_ASSERTION', message: /^stop command/u });
+  assert.throws(() => status.cmd([...args, '--other'], options), { code: 'ERR_ASSERTION', message: /^stop command/u });
+  assert.throws(() => status.cmd(args, { ...options, now: 0 }), { code: 'ERR_ASSERTION', message: /^stop options/u });
+  assert.throws(() => status.act(on(), DRIVER), { code: 'ERR_ASSERTION', message: /^stop session/u });
+  assert.deepEqual(status.writes, []);
+  assert.deepEqual(readdirSync(status.drop), []);
   assert.match(status.act(on()).out[0], /^park ENG-1 #12 .*not every failing check is an Actions run of this repository/u);
-  const fork = stopped(t, { checks: [checkRow('e2e', 'FAILURE', 41, { repo: 'evil/fork' })] });
+  const fork = stopped(t, { fx: stopDrop(t), checks: [checkRow('e2e', 'FAILURE', 41, { repo: 'evil/fork' })] });
   assert.match(fork.act(on()).out[0], /^park .*not every failing check is an Actions run/u);
   for (const [run, why] of [
     [{ run_attempt: 2 }, /workflow run 41 ran 2 times on head aaaaaaa already/u],
@@ -219,14 +230,14 @@ test('a failing check that is an app status, a fork\'s run, a run of another hea
     [{ head_branch: 'feat/other' }, /is not a run of head/u],
     [{ head_repository: { full_name: 'evil/widgets' } }, /is not a run of head/u],
   ]) {
-    const fx = stopped(t, { checks: [checkRow('e2e', 'FAILURE', 41)], runs: { 41: run } });
+    const fx = stopped(t, { fx: stopDrop(t), checks: [checkRow('e2e', 'FAILURE', 41)], runs: { 41: run } });
     assert.match(fx.act(on()).out[0], why);
     assert.equal(called(fx, 'rerunFailedChecks').length, 0);
   }
 });
 
 test('a branch behind its base is merged up to date on the forge, rebased only under the rebase strategy where its rules allow force, and never past the cap', (t) => {
-  const fx = stopped(t, { merge: { mergeStateStatus: 'BEHIND' } });
+  const fx = stopped(t, { fx: stopDrop(t), merge: { mergeStateStatus: 'BEHIND' } });
   assert.match(fx.act(on()).out[0], /^update_branch ENG-1 #12 at aaaaaaa: it is behind main; the new head voids every sign-off .* \(1 of 2 for this issue\); the forge merged main into it; then run the pr-auto-merge skill again$/u);
   assert.deepEqual(called(fx, 'updateBranch')[0], ['updateBranch', 'acme/widgets', 12, { host: 'github.com', expectedHead: HEAD, method: 'merge' }]);
   assert.equal(called(fx, 'branchAllowsForce').length, 0, 'squash never asks for force');
@@ -234,13 +245,13 @@ test('a branch behind its base is merged up to date on the forge, rebased only u
   assert.equal(called(fx, 'updateBranch').at(-1)[3].method, 'merge', 'the branch rules forbid force: the base is merged in');
   assert.match(fx.act(on()).out[0], /^park .*base update has reached its cap of 2 for this issue/u);
   assert.equal(called(fx, 'updateBranch').length, 2);
-  const rebase = stopped(t, { merge: { mergeStateStatus: 'BEHIND' }, force: true });
+  const rebase = stopped(t, { fx: stopDrop(t), merge: { mergeStateStatus: 'BEHIND' }, force: true });
   assert.match(rebase.act(on({ strategy: 'rebase' })).out[0], /the forge rebased it onto main/u);
   assert.equal(called(rebase, 'updateBranch')[0][3].method, 'rebase');
 });
 
 test('stop-action answers a conflict, a stale review after an update, a missing bot, pending checks, and a merge, each recorded against its cap', (t) => {
-  const fx = stopped(t, { merge: { mergeable: 'CONFLICTING', mergeStateStatus: 'DIRTY' } });
+  const fx = stopped(t, { fx: stopDrop(t), merge: { mergeable: 'CONFLICTING', mergeStateStatus: 'DIRTY' } });
   assert.match(fx.act(on()).out[0], /^merge_base ENG-1 #12 at aaaaaaa: .*\(1 of 2 for this issue\); run `git fetch origin main feat\/eng-1-export`, and when it fails, run it again in this turn, up to three times in all; when it still fails, merge nothing and record the result pr_open with a stop that names the failed fetch, never asking this command again for it; `git merge-base --is-ancestor origin\/feat\/eng-1-export HEAD`/u);
   fx.gh.view = { ...fx.gh.view, mergeable: 'MERGEABLE', mergeStateStatus: 'CLEAN', headRefOid: NEW };
   assert.match(fx.act(off('review', { head: NEW })).out[0], /^review_round ENG-1 #12 at bbbbbbb: a base update made this head/u);
@@ -265,18 +276,18 @@ test('a forge read or action that fails waits under the wait cap, and parks only
     // A checks read that fails waits on the retry cap, never on the pending checks' cap of this head.
     [['checks'], {}, /^wait ENG-1 #12 at aaaaaaa: the forge could not list the checks of #12 now \("gh: checks failed \(HTTP 502\)"\) \(1 of 3 for this attempt\); wait 60 seconds/u],
   ]) {
-    const fx = stopped(t, { fail, ...given });
+    const fx = stopped(t, { fail, ...given, fx: stopDrop(t) });
     assert.match(fx.act(on()).out[0], why, fail[0]);
     assert.match(fx.act(on()).out[0], /\(2 of 3 for this attempt\); wait 300 seconds in all, in 2 foreground waits of at most 150 seconds each, never one longer call, which the host moves to the background, then run the pr-auto-merge skill again$/u, `${fail[0]}: backs off`);
     assert.match(fx.act(on()).out[0], /\(3 of 3 for this attempt\); wait 900 seconds in all, in 6 foreground waits of at most 150 seconds each/u, `${fail[0]}: backs off`);
     assert.match(fx.act(on()).out[0], /^park .*failed 3 times in this attempt already/u, `${fail[0]}: spent`);
   }
-  const exit3 = stopped(t);
+  const exit3 = stopped(t, { fx: stopDrop(t) });
   assert.match(exit3.act({ error: 'aidrian pr auto-merge: could not read the gh user (HTTP 502)' }).out[0], /^wait ENG-1 #12 at aaaaaaa: aidrian pr auto-merge could not answer now/u);
 });
 
 test('a pull request retargeted to another base parks with no forge update', (t) => {
-  const fx = stopped(t, { merge: { baseRefName: 'release', mergeStateStatus: 'BEHIND' } });
+  const fx = stopped(t, { fx: stopDrop(t), merge: { baseRefName: 'release', mergeStateStatus: 'BEHIND' } });
   assert.match(fx.act(on()).out[0], /^park ENG-1 #12 at aaaaaaa: it targets release, not the default branch main/u);
   assert.equal(called(fx, 'updateBranch').length, 0);
   // The catch-up at an attempt's start parks it the same way, before it reads any conflict.
@@ -285,7 +296,7 @@ test('a pull request retargeted to another base parks with no forge update', (t)
 });
 
 test('the catch-up gives a merged or closed pull request the answer stop-action gives without it', (t) => {
-  const fx = stopped(t, { merge: { state: 'MERGED' } });
+  const fx = stopped(t, { fx: stopDrop(t), merge: { state: 'MERGED' } });
   const plain = fx.act(on()).out;
   assert.match(plain[0], /^done ENG-1 #12 at aaaaaaa: the forge shows it merged; record the result merged/u);
   assert.deepEqual(fx.catchUp().out, plain);
@@ -370,7 +381,7 @@ test('a merge the result command refuses as merged parks on one decision that na
 });
 
 test('the catch-up at an attempt\'s start merges a base a draft conflicts with, under the base-update cap, and otherwise goes on', (t) => {
-  const fx = stopped(t, { merge: { isDraft: true, mergeable: 'CONFLICTING', mergeStateStatus: 'DIRTY' } });
+  const fx = stopped(t, { fx: stopDrop(t), merge: { isDraft: true, mergeable: 'CONFLICTING', mergeStateStatus: 'DIRTY' } });
   assert.match(fx.catchUp().out[0], /^merge_base ENG-1 #12 at aaaaaaa: it conflicts with main; .*\(1 of 2 for this issue\); run `git fetch origin main feat\/eng-1-export`, and when it fails, run it again in this turn, up to three times in all; when it still fails, merge nothing and record the result pr_open with a stop that names the failed fetch, never asking this command again for it; `git merge-base --is-ancestor origin\/feat\/eng-1-export HEAD`.*`git -c merge\.renames=false merge-tree --write-tree --name-only HEAD origin\/main`.*; then go on with the work, the checks and the review on the new head$/u);
   fx.gh.view = { ...fx.gh.view, mergeable: 'UNKNOWN', mergeStateStatus: 'UNKNOWN', headRefOid: NEW };
   assert.match(fx.catchUp().out[0], /^wait ENG-1 #12 at bbbbbbb: the forge has not worked out yet whether it merges \(1 of 3 for this head\); wait 60 seconds, then run this command again$/u);
@@ -386,20 +397,20 @@ test('the catch-up at an attempt\'s start merges a base a draft conflicts with, 
 });
 
 test('a stop history that is a link, a FIFO, a hard link, or holds a row the command did not write parks, without blocking or writing elsewhere', (t) => {
-  const link = stopped(t);
+  const link = stopped(t, { fx: stopDrop(t) });
   writeFileSync(path.join(link.root, 'elsewhere.jsonl'), '');
   symlinkSync(path.join(link.root, 'elsewhere.jsonl'), path.join(link.drop, STOPS_FILE));
   assert.match(link.act(on()).out[0], /^park ENG-1 at an unknown head: the stop history of attempt 1: .*cannot be opened as a file \(ELOOP\)/u);
-  const fifo = stopped(t);
+  const fifo = stopped(t, { fx: stopDrop(t) });
   execFileSync('mkfifo', [path.join(fifo.drop, STOPS_FILE)]);
   assert.match(fifo.act(on()).out[0], /^park .*is not a regular file/u, 'no hang on the FIFO');
-  const hard = stopped(t);
+  const hard = stopped(t, { fx: stopDrop(t) });
   const target = path.join(hard.root, 'target.jsonl');
   writeFileSync(target, '');
   linkSync(target, path.join(hard.drop, STOPS_FILE));
   assert.match(hard.act(on()).out[0], /^park .*has 2 links/u);
   assert.equal(readFileSync(target, 'utf8'), '', 'nothing written through the link');
-  const planted = stopped(t);
+  const planted = stopped(t, { fx: stopDrop(t) });
   writeFileSync(path.join(planted.drop, STOPS_FILE), `${JSON.stringify({ action: 'park', head: HEAD })}\n`);
   assert.match(planted.act(on()).out[0], /^park .*holds a row the stop command did not write/u);
 });
@@ -459,7 +470,7 @@ test('only the issue\'s own session runs it: not the driver, another issue\'s se
 });
 
 test('it finds the issue\'s own pull request only, in the pinned repository', (t) => {
-  const fx = stopped(t);
+  const fx = stopped(t, { fx: stopDrop(t) });
   fx.gh.view = { ...fx.gh.view, headRefName: 'feat/other' };
   assert.match(fx.act(on()).err[0], /pull request #12 is not from the issue's own branch feat\/eng-1-export/u);
   fx.gh.view = { ...fx.gh.view, headRefName: 'feat/eng-1-export', url: 'https://github.com/evil/widgets/pull/12' };
@@ -500,19 +511,19 @@ test('the closing-word check holds a session whose mark names a run\'s issue to 
   const root = mkdtempSync(path.join(tmpdir(), 'aidrian-stops-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const env = { ...process.env, XDG_STATE_HOME: path.join(root, 'state') };
-  assert.equal(runIssueOf(CHILD, { env }), undefined, 'no mark');
+  assert.equal(runIssueOf(CHILD, { env, home: TEST_HOME }), undefined, 'no mark');
   markUnattended(OTHER, { root, env });
-  assert.equal(runIssueOf(OTHER, { env }), undefined, 'a mark with no run');
+  assert.equal(runIssueOf(OTHER, { env, home: TEST_HOME }), undefined, 'a mark with no run');
   markUnattended(CHILD, { root, env, tags: { project: 'launch', issue: 'ENG-1' } });
-  assert.equal(runIssueOf(CHILD, { env }), 'ENG-1');
+  assert.equal(runIssueOf(CHILD, { env, home: TEST_HOME }), 'ENG-1');
   writeFileSync(path.join(markFolder(env), `${CHILD}.json`), JSON.stringify({ root, project: 'launch', issue: '../x' }));
-  assert.equal(runIssueOf(CHILD, { env }), null, 'tags of a wrong shape');
+  assert.equal(runIssueOf(CHILD, { env, home: TEST_HOME }), null, 'tags of a wrong shape');
   writeFileSync(path.join(markFolder(env), `${CHILD}.json`), 'not json');
-  assert.equal(runIssueOf(CHILD, { env }), null, 'a mark it cannot read');
+  assert.equal(runIssueOf(CHILD, { env, home: TEST_HOME }), null, 'a mark it cannot read');
   const pending = STARTED[2].session;
   mkdirSync(path.join(root, 'work'), { recursive: true });
   markPending(DRIVER, { cwd: path.join(root, 'work'), root, known: [], env });
-  assert.equal(runIssueOf(pending, { env }), null, 'a session a pending mark holds: every reference counts');
+  assert.equal(runIssueOf(pending, { env, home: TEST_HOME }), null, 'a session a pending mark holds: every reference counts');
 });
 
 // The GitHub adapter over a recording gh.

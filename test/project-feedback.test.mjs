@@ -13,6 +13,7 @@ import test from 'node:test';
 import { HANDED_MOST, handedStands, itemState, recordPath } from '../plugins/aidrian/lib/feedback-record.mjs';
 import { FEEDBACK_DROP, FEEDBACK_RECEIPT } from '../plugins/aidrian/lib/feedback-handover.mjs';
 import { ingestFeedback } from '../plugins/aidrian/lib/project-feedback.mjs';
+import { assertFullDrop, feedbackDrop } from './project-drop-fixture.mjs';
 import { recordIssue, runFixture } from './project-start-fixture.mjs';
 
 const HEAD = 'a'.repeat(40);
@@ -20,10 +21,13 @@ const URL12 = 'https://github.com/acme/widgets/pull/12';
 const BRANCH = 'feat/eng-1-export';
 
 // A run whose ENG-1 started, a forge that shows #12 open from its branch, and `member`, the author's standing.
-function started(t, { view = {}, association = 'MEMBER', decidedBy } = {}) {
-  const fx = runFixture(t);
-  const start = fx.cmd(['start', 'launch', 'ENG-1']);
-  assert.equal(start.exitCode, 0, start.err.join('\n'));
+function started(t, { view = {}, association = 'MEMBER', decidedBy, fx: projected, anchor = false } = {}) {
+  const fx = projected ?? runFixture(t);
+  if (!projected) {
+    const start = fx.cmd(['start', 'launch', 'ENG-1']);
+    assert.equal(start.exitCode, 0, start.err.join('\n'));
+  }
+  if (anchor) assertFullDrop(fx);
   const own = fx.forge.change;
   fx.forge.change = (ref, fields, options) => (ref === '12' ? { state: 'OPEN', headRefName: BRANCH, headRefOid: HEAD, baseRefName: 'main', url: URL12, isCrossRepository: false, ...view } : own(ref, fields, options));
   fx.forge.pull = (repo, n, options) => {
@@ -37,7 +41,11 @@ function started(t, { view = {}, association = 'MEMBER', decidedBy } = {}) {
   const hand = (value) => {
     writeFileSync(path.join(drop, FEEDBACK_DROP), JSON.stringify({ run: 'launch', key: 'ENG-1', attempt, pr: 12, repository: 'github.com/acme/widgets', head: HEAD, base: 'main', at: new Date((given += 1)).toISOString(), ...value }));
   };
-  const takeIn = () => ingestFeedback({ project: fx.project, state: fx.state, run: 'launch', found: fx.run(), forge: fx.forge, env: fx.env, now: Date.now() });
+  const takeIn = () => {
+    const lines = ingestFeedback({ project: fx.project, state: fx.state, run: 'launch', found: fx.run(), forge: fx.forge, env: fx.env, now: Date.now() });
+    if (projected) fx.assertNoLaunch();
+    return lines;
+  };
   const file = recordPath(fx.state, 'acme/widgets', 12);
   const record = () => JSON.parse(readFileSync(file, 'utf8'));
   // The gate's receipt, apart from the hash that ties it to its hand-over.
@@ -64,7 +72,7 @@ const FORGED = {
 };
 
 test('with the opt-in off, the gate records the titles and kinds alone: no session data answers an item or names the Human', (t) => {
-  const fx = started(t);
+  const fx = started(t, { fx: feedbackDrop(t, { controls: true }) });
   fx.hand(FORGED);
   assert.deepEqual(fx.takeIn(), ['feedback ENG-1 #12 recorded 3 items at aaaaaaa, decided by human']);
   const record = fx.record();
@@ -86,7 +94,7 @@ test('with the opt-in off, the gate records the titles and kinds alone: no sessi
 
 test('the gate takes limited from the forge, never from the hand-over', (t) => {
   for (const [association, limited] of [['NONE', true], ['MEMBER', false]]) {
-    const fx = started(t, { association });
+    const fx = started(t, { fx: feedbackDrop(t), association });
     fx.hand({ items: [pm('A gap', 'choice')], limited: !limited });
     assert.equal(fx.takeIn().length, 1);
     assert.equal(fx.record().limited, limited, association);
@@ -95,7 +103,7 @@ test('the gate takes limited from the forge, never from the hand-over', (t) => {
 
 test('a hand-over drops no owed item and lowers no kind, and one the record lists is never applied again', (t) => {
   const view = {};
-  const fx = started(t, { view, decidedBy: 'product-manager' });
+  const fx = started(t, { fx: feedbackDrop(t), view, decidedBy: 'product-manager' });
   fx.hand({ items: [pm('Export names no time zone', 'choice'), pm('The export button hides', 'defect')] });
   fx.takeIn();
   // A later read that finds nothing, or the same gap as a lower kind, leaves both owed at their kinds.
@@ -153,7 +161,7 @@ test('a hand-over drops no owed item and lowers no kind, and one the record list
 });
 
 test('with the opt-in on GitHub, each verdict is the product manager\'s, never the Human\'s, and never over the Human\'s answer', (t) => {
-  const fx = started(t, { decidedBy: 'product-manager' });
+  const fx = started(t, { fx: feedbackDrop(t), decidedBy: 'product-manager' });
   fx.hand(FORGED);
   assert.deepEqual(fx.takeIn(), ['feedback ENG-1 #12 recorded 3 items at aaaaaaa, decided by product-manager']);
   const items = fx.record().items;
@@ -177,7 +185,7 @@ test('with the opt-in on GitHub, each verdict is the product manager\'s, never t
 });
 
 test('with the opt-in, a re-check at a new head confirms a fix, and the pull request owes nothing', (t) => {
-  const fx = started(t, { decidedBy: 'product-manager' });
+  const fx = started(t, { fx: feedbackDrop(t), decidedBy: 'product-manager' });
   fx.hand({ items: [pm('The export button hides', 'defect', { verdict: { decision: 'fix-now' } })] });
   fx.takeIn();
   const later = 'd'.repeat(40);
@@ -204,7 +212,7 @@ test('with the opt-in, a re-check at a new head confirms a fix, and the pull req
 
 test('the gate refuses a hand-over of another pull request, attempt, or shape, and records nothing', (t) => {
   const view = {};
-  const fx = started(t, { view });
+  const fx = started(t, { fx: feedbackDrop(t), view });
   const cases = [
     [{ headRefName: 'feat/other' }, {}, /pull request #12 is not from the issue's branch feat\/eng-1-export/u],
     [{ isCrossRepository: true }, {}, /not from the issue's branch/u],
@@ -239,7 +247,7 @@ test('the gate refuses a hand-over of another pull request, attempt, or shape, a
 });
 
 test('a forge that cannot answer now leaves the hand-over for the next wait', (t) => {
-  const fx = started(t);
+  const fx = started(t, { fx: feedbackDrop(t) });
   fx.forge.change = () => {
     throw Object.assign(new Error('gh: HTTP 502'), { stderr: 'gh: HTTP 502' });
   };
@@ -251,7 +259,7 @@ test('a forge that cannot answer now leaves the hand-over for the next wait', (t
 
 test('a receipt that cannot be written keeps the hand-over, says so once, and a later read delivers the receipt alone', (t) => {
   const view = {};
-  const fx = started(t, { view, decidedBy: 'product-manager' });
+  const fx = started(t, { fx: feedbackDrop(t), view, decidedBy: 'product-manager' });
   const receipt = path.join(fx.drop, FEEDBACK_RECEIPT);
   // A folder at the receipt's path is no receipt: the gate takes the hand-over in, and the receipt's rename fails.
   fx.hand({ items: [pm('The export button hides', 'defect', { verdict: { decision: 'fix-now' } })] });
@@ -280,7 +288,7 @@ test('a receipt that cannot be written keeps the hand-over, says so once, and a 
 });
 
 test('the driver\'s wait takes the hand-over in and prints its line', (t) => {
-  const fx = started(t);
+  const fx = started(t, { anchor: true });
   fx.hand({ none_found: true });
   const waited = fx.cmd(['wait', 'launch', '--max-wait', '0']);
   assert.equal(waited.exitCode, 0, waited.err.join('\n'));
@@ -339,7 +347,7 @@ test('a drop folder the gate cannot write is refused once per attempt, before an
 });
 
 test('a config GitHub gives that cannot be read refuses the hand-over; a forge that fails to answer leaves it', (t) => {
-  const fx = started(t);
+  const fx = started(t, { fx: feedbackDrop(t) });
   fx.serveConfig({ ...fx.committed, review: { productFeedback: { auto: true, files: ['src/**'], decidedBy: 'pm' } } });
   fx.hand({ items: [pm('A gap', 'choice')] });
   const [line] = fx.takeIn();

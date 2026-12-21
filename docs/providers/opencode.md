@@ -1208,6 +1208,7 @@ with a `PATH` of its own in OpenCode is not read. No script runs on a request of
 `session.deleted` event drops its kept lines. The bridge registers `context` and `compaction` when it has something
 for them: a `session.deleted` subscription (including for start or Stop alone), a `PreCompact` route
 (compaction only), or a notice, such as the one that says no Node was found.
+Callbacks registered solely for a possible stream failure read no session and add only notices.
 
 Every hook that is no tool hook, the start, stop, compaction, and prompt hooks, runs with the root session's own folder,
 from its session read, as its folder and its payload's `cwd`, and a child's `--subagent` start with the child's own. A

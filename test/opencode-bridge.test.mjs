@@ -3507,13 +3507,21 @@ for (const mode of ['missing', 'throwing', 'midstream', 'complete', 'Stop-only d
       })();
     } });
     if (mode === 'missing') delete context.event;
+    if (stopOnly) context.options = { orchestration: true };
     const routes = stopOnly ? [STOP_ROUTE] : [END_ROUTE];
     await bridge({ context, notices, events: EVENTS, routes: routesFile(`subscription-${mode}.json`, routes),
       env: { ...ENV, AIDRIAN_OPENCODE_TRACE: trace } });
     await settle();
     if (stopOnly || mode === 'midstream' || mode === 'complete') assert.deepEqual(notices, []);
-    if (stopOnly) gate.reject(new Error('private error'));
-    else gate.resolve();
+    if (stopOnly) {
+      for (const hook of ['context', 'compaction']) {
+        const request = { sessionID: 'ses_main', system: [], messages: [] };
+        await context.hooks[hook](request);
+        assert.deepEqual(request.system, []);
+      }
+      assert.deepEqual(context.reads, []);
+      gate.reject(new Error('private error'));
+    } else gate.resolve();
     await settle();
     const failed = mode !== 'complete';
     const notice = 'OpenCode’s session.deleted stream is unavailable. SessionEnd cleanup will not run for the rest of this setup.';
@@ -3528,6 +3536,7 @@ for (const mode of ['missing', 'throwing', 'midstream', 'complete', 'Stop-only d
       await context.hooks[hook](request);
       assert.deepEqual(request.system, failed ? [startPart(notice, 'notice')] : []);
     }
+    if (stopOnly) assert.deepEqual(context.reads, []);
   });
 }
 

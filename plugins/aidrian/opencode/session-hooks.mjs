@@ -84,11 +84,18 @@ async function start(runner, event, { root, agent, cwd }) {
   return verdict.context;
 }
 
+function noticeParts({ notices }) {
+  return notices.length ? [systemPart(notices.join('\n'), 'notice')] : [];
+}
+
+export function noticeHook(runner) {
+  return settle((event) => addParts(event, noticeParts(runner)));
+}
+
 // The system parts each model step and compaction request of the session `sessionID` carries, once its start ran: the bridge's notices, and the
 // session's own start lines, a root's or a child's `--subagent` ones.
 async function systemParts(runner, sessionID) {
-  const parts = [];
-  if (runner.notices.length > 0) parts.push(systemPart(runner.notices.join('\n'), 'notice'));
+  const parts = noticeParts(runner);
   const lines = typeof sessionID === 'string' ? await runner.starts.get(sessionID) : null;
   if (typeof lines === 'string' && lines !== '') parts.push(systemPart(lines, 'start'));
   if (runner.context?.options?.orchestration === true && typeof sessionID === 'string' && sessionID) {

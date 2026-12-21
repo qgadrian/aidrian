@@ -60,7 +60,7 @@ import { briefFor, dropBriefs, rememberBrief } from './briefs.mjs';
 import { appendContext, BLOCKING_HOOK, isFile, run, settle, transform } from './output.mjs';
 import { readRoutes, selectRoutes } from './route-select.mjs';
 import { admits, DELETED_EVENT, eventsFor, GUARDS } from './routes.mjs';
-import { addChecklist, addPromptPart, compactionHook, contextHook, namesHook, promptFields, sessionRoutes, started } from './session-hooks.mjs';
+import { addChecklist, addPromptPart, compactionHook, contextHook, namesHook, noticeHook, promptFields, sessionRoutes, started } from './session-hooks.mjs';
 
 // The OpenCode session hook that runs before a session goes idle, where a Stop route can send it back.
 const IDLE_HOOK = 'experimental.idle';
@@ -148,14 +148,17 @@ async function registerAll(context, seams) {
   }
   if (!await register(() => context.shell.hook('create.before', (event) => addBin(event, bin)))) lost(trace, notices, 'create.before', [], "aidrian's bin folder is not put on the shell's PATH");
   // Even Stop alone listens for deletion and can lose the stream after setup.
-  const deliver = notices.length > 0 || runner.listening;
-  if (deliver) await add(context.session, 'context', contextHook(runner), "aidrian's start lines and these notices do not reach the model");
+  const full = notices.length > 0 || hooks.has('context');
+  const noticeOnly = runner.listening && !full ? noticeHook(runner) : null;
+  if (full || noticeOnly) await add(context.session, 'context', noticeOnly ?? contextHook(runner), "aidrian's start lines and these notices do not reach the model");
   if (absolute(node) && hooks.has('context') && !hooks.has('prompt')) {
     await add(context.session, 'prompt', namesHook(runner, scripts), 'the names reminder is unavailable');
   }
-  if (deliver || hooks.has('compaction')) {
+  if (full || hooks.has('compaction')) {
     const checklist = absolute(node) && hooks.has('compaction') ? sessionRoutes(runner, 'compaction', 'PreCompact', { apply: addChecklist }) : null;
     await add(context.session, 'compaction', compactionHook(runner, checklist), "aidrian's start lines and compaction checklist do not reach the compaction request");
+  } else if (noticeOnly) {
+    await add(context.session, 'compaction', noticeOnly, "aidrian's notices do not reach the compaction request");
   }
   trace('setup', { status: registered });
 }

@@ -12,10 +12,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
+import { observeColima } from './opencode-container-observer.mjs';
 
 const usage = `node scripts/opencode-container-custody-proof.mjs --context <local-name>
 Runs two disposable stop/kill probes on Docker Linux cgroup v2 with cached
-node:24.21.0-bookworm-slim. Reports Docker task state, not cgroup emptiness.`;
+node:24.21.0-bookworm-slim. Reports Docker task state only by default.
+--context colima --observe-colima also checks both pidfds and cgroup.events
+over nonroot Colima SSH. Removal before a zero read leaves emptiness unverified.`;
 
 // Serialized as Node programs; no checkout or helper files enter the sandbox.
 function descendant() {
@@ -51,8 +54,9 @@ function supervisor() {
 
 function createArgs(image, nonce) {
   const programs = [supervisor, launcher, descendant].map(fn => `(${fn})()`);
+  // The cgroup counts threads: three overlapping Node processes peaked at 21 tasks on Colima.
   return ['create', '--pull=never', '--network', 'none', '--read-only', '--cap-drop', 'ALL',
-    '--security-opt', 'no-new-privileges', '--user', '65534:65534', '--pids-limit', '16',
+    '--security-opt', 'no-new-privileges', '--user', '65534:65534', '--pids-limit', '32',
     '--memory', '128m', '--init=false', '--log-driver', 'local', '--entrypoint', 'node',
     image, '-e', ...programs, nonce];
 }
@@ -82,15 +86,20 @@ async function observe(run, id, nonce) {
   throw new Error('Missing adopted descendant or launcher exit receipt');
 }
 
-async function probe(run, image, mode) {
+async function probe(run, image, mode, observer) {
   const nonce = randomUUID();
   const id = run(...createArgs(image, nonce));
   assert.match(id, /^[a-f0-9]{64}$/);
   try {
     run('start', id);
     const active = await observe(run, id, nonce);
-    if (mode === 'stop') run('stop', '--timeout=3', id);
-    else run('kill', '--signal=KILL', id);
+    const stop = () => {
+      if (mode === 'stop') run('stop', '--timeout=3', id);
+      else run('kill', '--signal=KILL', id);
+    };
+    let evidence = { cgroupEmpty: 'unverified' };
+    if (observer) evidence = await observer(id, active.daemonRows, stop);
+    else stop();
     const state = JSON.parse(run('inspect', '--type=container', '-f', '{{json .State}}', id));
     assert.equal(state.Status, 'exited');
     assert.equal(state.Running, false);
@@ -99,15 +108,16 @@ async function probe(run, image, mode) {
     assert.equal(state.ExitCode, mode === 'stop' ? 0 : 137);
     assert.throws(() => run('top', id), error =>
       error.status === 1 && String(error.stderr).toLowerCase().includes(`container ${id} is not running`));
-    return { mode, id, active, exitCode: state.ExitCode, daemonPid: 0, top: 'not running', cgroupEmpty: 'unverified' };
+    return { mode, id, active, exitCode: state.ExitCode, daemonPid: 0, top: 'not running', ...evidence };
   } finally {
     run('rm', '--force', id);
   }
 }
 
-export async function prove(args, docker) {
+export async function prove(args, docker, observer = observeColima) {
   const [flag, context] = args;
-  assert.ok(args.length === 2 && flag === '--context' && /^[\w][\w.-]*$/.test(context), usage);
+  const vm = args.length === 3 && context === 'colima' && args[2] === '--observe-colima';
+  assert.ok((args.length === 2 || vm) && flag === '--context' && /^[\w][\w.-]*$/.test(context), usage);
   const host = docker('context', 'inspect', context, '--format', '{{.Endpoints.docker.Host}}');
   assert.match(host, /^unix:\/\/\/[^ \r\n]+$/);
   const config = mkdtempSync(join(tmpdir(), 'custody-'));
@@ -120,7 +130,8 @@ export async function prove(args, docker) {
     assert.deepEqual(Object.keys(image.Config.Volumes ?? {}), []);
     assert.ok(!image.Config.Healthcheck);
     const results = [];
-    for (const mode of ['stop', 'kill']) results.push(await probe(run, image.Id, mode));
+    const monitor = vm ? observer : null;
+    for (const mode of ['stop', 'kill']) results.push(await probe(run, image.Id, mode, monitor));
     return results;
   } finally {
     rmSync(config, { recursive: true, force: true });

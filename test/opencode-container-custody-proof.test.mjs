@@ -1,7 +1,10 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
 import test from 'node:test';
 import { prove } from '../scripts/opencode-container-custody-proof.mjs';
+import { observeColima } from '../scripts/opencode-container-observer.mjs';
 
 const args = ['--context', 'local'];
 const image = `sha256:${'a'.repeat(64)}`;
@@ -44,7 +47,7 @@ function fixture(overrides = {}) {
 
 test('requires explicit local context, Linux v2 and a cached volume-free image before create', async () => {
   let contacted = false;
-  for (const invalid of [[], ['--context', '-x'], [...args, '--privileged']]) {
+  for (const invalid of [[], ['--context', '-x'], [...args, '--privileged'], [...args, '--observe-colima']]) {
     await assert.rejects(prove(invalid, () => { contacted = true; }));
   }
   assert.equal(contacted, false);
@@ -52,6 +55,54 @@ test('requires explicit local context, Linux v2 and a cached volume-free image b
     const { calls, docker } = fixture(options);
     await assert.rejects(prove(args, docker));
     assert.ok(!calls.some(([cmd]) => cmd === 'create'));
+  }
+});
+
+const vmArgs = ['--context', 'colima', '--observe-colima'];
+
+function fakeObserver(ready, outcome, code = 0) {
+  return (id, rows, stop) => {
+    const child = new EventEmitter();
+    child.stdout = new PassThrough();
+    const key = `${id} 20 22`;
+    function finish() {
+      child.exitCode = code;
+      child.stdout.end(`terminated ${key} ${outcome}\n`);
+      child.emit('close', code);
+    }
+    child.kill = finish;
+    return observeColima(id, rows, () => {
+      stop();
+      finish();
+    }, (command, argv, options) => {
+      assert.equal(command, 'colima');
+      assert.deepEqual(argv.slice(0, 5), ['ssh', '--', 'python3', '-u', '-c']);
+      assert.deepEqual(argv.slice(-3), [id, '20', '22']);
+      assert.equal(options.timeout, 20000);
+      child.exitCode = null;
+      child.stdout.write(`ready ${ready ?? key}\n`);
+      return child;
+    });
+  };
+}
+
+test('only an explicit zero read verifies emptiness; removal preserves both pidfd exits', async () => {
+  for (const outcome of ['zero', 'unverified']) {
+    const results = await prove(vmArgs, fixture().docker, fakeObserver(null, outcome));
+    assert.equal(results.length, 2);
+    for (const result of results) {
+      assert.deepEqual(result.pidfdExits, ['20', '22']);
+      assert.equal(result.cgroupEmpty, outcome === 'zero' ? 'observed' : 'unverified');
+    }
+  }
+});
+
+test('wrong VM readiness prevents stop; malformed or failed observer never passes; cleanup still runs', async () => {
+  for (const [ready, outcome, code] of [['wrong', 'zero', 0], [null, 'missing', 0], [null, 'zero', 1]]) {
+    const { docker, calls } = fixture();
+    await assert.rejects(prove(vmArgs, docker, fakeObserver(ready, outcome, code)));
+    assert.equal(calls.some(([command]) => command === 'stop'), !ready);
+    assert.deepEqual(calls.at(-1), ['rm', '--force', 'b'.repeat(64)]);
   }
 });
 
@@ -65,7 +116,7 @@ test('isolated cached image, distinct receipts, exact owned IDs and both exit pa
   for (const call of calls.filter(([cmd]) => cmd === 'create')) {
     assert.deepEqual(call.slice(0, -4), ['create', '--pull=never', '--network', 'none', '--read-only',
       '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--user', '65534:65534',
-      '--pids-limit', '16', '--memory', '128m', '--init=false', '--log-driver', 'local',
+      '--pids-limit', '32', '--memory', '128m', '--init=false', '--log-driver', 'local',
       '--entrypoint', 'node', image, '-e']);
   }
   assert.deepEqual(calls.filter(([cmd]) => cmd === 'rm'), results.map(r => ['rm', '--force', r.id]));

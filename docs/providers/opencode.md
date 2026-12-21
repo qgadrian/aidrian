@@ -825,6 +825,16 @@ project with automatic handoff. On OpenCode 2.6.4 the model received the reminde
 10,000-token request and loaded `session-handoff` from the installed package. The probe checks the
 skill body and both reference paths. It stops before writing a brief or starting a fresh session.
 
+`node scripts/opencode-install-proof.mjs --handoff-reset` uses the same ceiling and an unmodified
+Git install in a disposable project. On OpenCode 2.6.6, three standalone runs resumed one root.
+The loopback model received one reminder at 10,000 input tokens including cache reads, none on a
+repeat at the ceiling, then one after a separate observer requested compaction. Every assistant idle
+must report 9,988 input tokens plus 12 cache reads before compaction and 9,994 plus 6 after,
+with zero cache writes. The summary idle
+had a completed boundary ID and no send-back. Both later idles retained that ID. Each correction
+ended with Stop returning 0. The probe counts new deliveries, not reminders retained in history.
+It tests explicit compaction, not automatic compaction, a failed summary or a brief transfer.
+
 The installed server supplies no test overrides. Stop runs the whole script at root idle,
 including message checks even with the default token ceiling of zero. A send-back adds a synthetic message
 and can spend another model turn. Unscripted decisions and automatic continuation remain unverified.

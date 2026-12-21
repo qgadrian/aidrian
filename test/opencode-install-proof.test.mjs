@@ -11,11 +11,52 @@ import { summaryContext } from '../plugins/aidrian/lib/summary-context.mjs';
 import { GUARDS, SESSION_GUARDS } from '../plugins/aidrian/opencode/routes.mjs';
 import { checkGuards } from '../scripts/opencode-evidence.mjs';
 import { reminder } from '../scripts/opencode-prompt-proof.mjs';
-import { command, handoffCall, handoffReminder, installLauncher, observeHook, postVerdict,
+import { command, handoffCall, handoffReminder, installLauncher, observeHook, postVerdict, verifyReset,
   stopVerdict, verifyCandidate, verifyDefaultAgents, verifyDelivery, verifyInstall, verifyPrompt, verifyStopCandidate, verifySummary } from '../scripts/opencode-install-proof.mjs';
 
 const skills = ['skills/session-handoff/SKILL.md', 'skills/session-handoff/references/brief-template.md',
   'skills/session-handoff/references/brief-reread.md', 'skills/session-continue/SKILL.md'];
+
+test('installed reset needs two clean corrections around a silent repeat and completed summary in one root', () => {
+  const reason = sampleReminder({ tokens: 10000, boundary: null }, { mode: 'auto', maxTokens: 10000 }, null).reason;
+  const primary = content => ({ kind: 'primary', messages: [{ role: 'user', content }] });
+  const summary = { kind: 'compaction' };
+  const requests = [primary('start'), primary(reason), primary('repeat'), summary, summary,
+    primary('Loopback probe marker'), primary([{ type: 'text', text: reason }])];
+  requests[2].messages.unshift(...requests[1].messages);
+  const sessionID = 'ses_root';
+  const idle = Array.from({ length: 6 }, (_, i) => ({
+    sessionID, version: '2.6.6', id: `m${i}`, boundary: i < 3 ? null : 'm3',
+    type: 'assistant', finish: 'stop',
+    tokens: i < 3 ? { input: 9988, cache: { read: 12, write: 0 } } : { input: 9994, cache: { read: 6, write: 0 } },
+  }));
+  Object.assign(idle[3], { type: 'compaction', status: 'completed' });
+  const run = (script, status = 0) => ({ step: 'run', script, status });
+  const start = [{ step: 'setup', status: 5 }, run('hook-session-start.mjs')];
+  const clean = run('hook-stop.mjs');
+  const correction = [run('hook-stop.mjs', 2), { step: 'send-back', status: 'stop' }, clean];
+  const trace = [...start, ...correction, ...start, run('names-reminder.mjs'), clean, clean, ...start, ...correction];
+  const verdict = 'first\nretry\nfirst\nfirst\nfirst\nretry\n';
+  const proof = { sessionID, idle, requests, trace, verdict };
+  verifyReset(proof);
+  const reject = change => assert.throws(() => verifyReset({ ...proof, ...change }));
+  for (const i of [0, 1, 2, 4, 5]) {
+    const tokens = { input: 10000, cache: { read: 0, write: 0 } };
+    reject({ idle: idle.with(i, { ...idle[i], tokens }) });
+  }
+  for (const [i, change] of [[0, { tokens: {} }], [2, { sessionID: 'ses_other' }], [3, { status: 'failed' }],
+    [3, { id: '' }], [4, { boundary: null }], [5, { id: 'm4' }]]) reject({ idle: idle.with(i, { ...idle[i], ...change }) });
+  for (const i of [1, 6]) {
+    reject({ requests: requests.with(i, primary('missing')) });
+    reject({ requests: requests.with(i, primary(reason.repeat(2))) });
+  }
+  reject({ requests: requests.with(2, primary(reason)) });
+  reject({ requests: requests.filter(row => row !== summary) });
+  reject({ requests: requests.with(5, primary('missing')) });
+  for (const i of [4, 8, 9, 14]) reject({ trace: trace.with(i, run('hook-stop.mjs', 2)) });
+  reject({ verdict: verdict.replace('retry', 'first') });
+  reject({ verdict: verdict.slice(0, -6) });
+});
 
 test('handoff reads require both installed reference paths and complete skill and reference bodies', t => {
   const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'installed-skills-')));

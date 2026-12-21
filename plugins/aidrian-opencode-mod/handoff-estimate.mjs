@@ -1,5 +1,6 @@
 import { readClientUsage } from '../aidrian/lib/hosts/opencode-transcript.mjs';
-import { aggregateUsage, sumTokens } from '../aidrian/lib/transcript.mjs';
+import { priceFor } from '../aidrian/lib/model-prices.mjs';
+import { aggregateUsage, estimateCostUsd, sumTokens } from '../aidrian/lib/transcript.mjs';
 import { BRIEF_CALLS, RESUME_TOKENS, handoffCost, sessionUsage } from '../aidrian/lib/session-length.mjs';
 
 function idleRoot(ctx) {
@@ -11,6 +12,18 @@ function idleRoot(ctx) {
   if (root?.id === id && root.parentID == null && root.revert == null && sessions.status(id) === 'idle') return id;
 }
 
+function recordedCost(perModel) {
+  for (const model of Object.keys(perModel)) {
+    const price = priceFor(model);
+    // History joins two IDs. Extra separators lose that boundary; lookup also strips variants.
+    if (model.split('/').length !== 2 || !price?.exactIdentity || price.match !== model) return '';
+  }
+  const { total, unknownModels } = estimateCostUsd(perModel);
+  if (unknownModels.length || !Number.isFinite(total)) return '';
+  const amount = total === 0 ? '<0.0001' : total.toFixed(4);
+  return ` Est. USD ${amount}`;
+}
+
 async function estimate(ctx) {
   const id = idleRoot(ctx);
   if (!id) return;
@@ -19,14 +32,15 @@ async function estimate(ctx) {
   const usage = sessionUsage(text);
   const { first, last, calls, compactions } = usage;
   if (![first, last].every(n => Number.isSafeInteger(n) && n > 0)) return;
-  const { input, output, cache_read, cache_write } = sumTokens(aggregateUsage(text).perModel);
+  const { perModel } = aggregateUsage(text);
+  const { input, output, cache_read, cache_write } = sumTokens(perModel);
   if (![input, output, cache_read, cache_write].every(n => Number.isSafeInteger(n) && n >= 0)) return;
   const { ratio, breakEven } = handoffCost(usage);
   const payoff = breakEven == null ? 'none' : `~${Math.ceil(breakEven)} more calls`;
   return [
     `Context tokens: first ${first}, latest ${last}`,
     `Calls: ${calls} · Compactions: ${compactions}`,
-    'Recorded root replies (tokens):',
+    `Recorded root replies (tokens):${recordedCost(perModel)}`,
     `Uncached input: ${input} · Output incl. reasoning: ${output}`,
     `Cache read: ${cache_read} · Cache write: ${cache_write}`,
     `Current vs fresh: ~${ratio.toPrecision(3)}× · Break-even: ${payoff}`,

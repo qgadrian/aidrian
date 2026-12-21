@@ -83,17 +83,16 @@ function configure(home, cwd, port) {
     options: { baseURL: `http://127.0.0.1:${port}/v1`, apiKey: 'dummy' }, models: { probe: { name: 'probe', tool_call: true } } } } });
 }
 
-async function run(cause) {
+export async function markerTrial(create) {
   const base = realpathSync(tmpdir());
   checkParents(base);
   const home = mkdtempSync(path.join(base, 'marker-proof-'));
   const file = name => path.join(home, name);
   const cwd = file('project');
   const folders = [file('records/dispatch'), file('outside')];
-  const target = cause && path.join(folders[Number(cause === 'marker')], 'probe-general.json');
-  const requests = [];
   const files = [];
   const snapshot = () => files.push(folders.flatMap(folder => readdirSync(folder)));
+  const trial = create(folders);
   let failure;
   const server = createServer(async (req, res) => {
     try {
@@ -104,18 +103,7 @@ async function run(cause) {
       if (req.headers['x-kind'] !== 'primary') return answer('DONE');
       const session = req.headers['x-session'];
       const tool = messages.at(-1).role === 'tool';
-      const text = checkedPrompt(messages, !tool && cause && requests.length === 2 && session === requests[1].session);
-      if (tool) return answer('DONE');
-      requests.push({ session, text });
-      if (requests.length === 1) {
-        const args = { agent: 'general', description, prompt: brief(target) };
-        return stream(res, { role: 'assistant', tool_calls: [{ index: 0, id: 'launch', type: 'function',
-          function: { name: 'subagent', arguments: JSON.stringify(args) } }] }, true);
-      }
-      if (requests.length > 2) snapshot();
-      if (session === requests[0].session) return answer('DONE');
-      assert.ok(requests.length <= 3, 'Unexpected extra child correction');
-      answer(requests.length === 2 ? initial : revised);
+      trial.reply({ session, messages, tool, answer, res, snapshot });
     } catch (error) {
       failure ??= error;
       res.writeHead(400).end();
@@ -139,13 +127,40 @@ async function run(cause) {
     if (failure) throw failure;
     snapshot();
     const lines = name => readFileSync(file(name), 'utf8').trim().split('\n').map(JSON.parse);
-    verifyMarker({ cause, target, requests, files, rows: lines('records/dispatch-log.jsonl'), trace: lines('trace') });
-    console.log(`OpenCode 2.6.6: ${cause ? `one ${cause} correction` : 'clean control'}, parent received final report, both folders empty.`);
+    trial.verify({ files, rows: lines('records/dispatch-log.jsonl'), trace: lines('trace') });
   } finally {
+    trial.close?.();
     server.close();
     server.closeAllConnections();
     rmSync(home, { recursive: true, force: true });
   }
+}
+
+function run(cause) {
+  return markerTrial(folders => {
+    const target = cause && path.join(folders[Number(cause === 'marker')], 'probe-general.json');
+    const requests = [];
+    return {
+      reply({ session, messages, tool, answer, res, snapshot }) {
+        const text = checkedPrompt(messages, !tool && cause && requests.length === 2 && session === requests[1].session);
+        if (tool) return answer('DONE');
+        requests.push({ session, text });
+        if (requests.length === 1) {
+          const args = { agent: 'general', description, prompt: brief(target) };
+          return stream(res, { role: 'assistant', tool_calls: [{ index: 0, id: 'launch', type: 'function',
+            function: { name: 'subagent', arguments: JSON.stringify(args) } }] }, true);
+        }
+        if (requests.length > 2) snapshot();
+        if (session === requests[0].session) return answer('DONE');
+        assert.ok(requests.length <= 3, 'Unexpected extra child correction');
+        answer(requests.length === 2 ? initial : revised);
+      },
+      verify(data) {
+        verifyMarker({ cause, target, requests, ...data });
+        console.log(`OpenCode 2.6.6: ${cause ? `one ${cause} correction` : 'clean control'}, parent received final report, both folders empty.`);
+      },
+    };
+  });
 }
 
 if (process.argv[1] === import.meta.filename) {

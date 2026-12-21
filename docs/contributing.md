@@ -271,8 +271,11 @@ since that plugin's latest tag that change its folder; with none, that plugin re
 the version in every file that carries it, and prints one result line for the plugin. It reads the current version
 from the files that its latest tag holds: a version file a pull request added may hold an older version, from the
 branch's last merge of main, and the release raises it with the others. A first job, with no write token,
-runs `release` and writes its commit and result lines as outputs, then installs with `npm ci --ignore-scripts` and runs
-`npm run check`. A second job, the only one with the write token, first fails unless that commit is a full sha that
+runs `release` and writes its commit and result lines as outputs, then installs with `npm ci --ignore-scripts`.
+On Node 24 it runs the two parts of `npm run check` as separate steps: `npm run check:static`, then `npm test`
+once, without shards. A static failure skips the tests. Either failure blocks the second job.
+
+The second job, the only one with the write token, first fails unless the first job's commit is a full sha that
 is on `origin/main`. It installs nothing, caches nothing, and runs no repository code but `scripts/version.mjs`, one call
 per step: `release --expect` runs `release` again on that commit and fails, before it writes, unless its result lines
 are the first job's; `commit-and-tag --results` commits the version files once as
@@ -281,6 +284,13 @@ version is written, so a marketplace that versions both plugins serves one plugi
 The job then pushes the commit and the tags at once, with no git hook, and publishes each tag's release notes; only
 aidrian's release is marked the repository's latest. A plugin's notes list every pull request merged since that
 plugin's previous tag, the other plugin's too, since both share one history.
+
+To measure the next eligible Release run, use one successful attempt and record the run and attempt numbers.
+For `Release static checks (Node 24)` and `Release npm test (Node 24, unsharded)`, subtract each step's `started_at`
+from its `completed_at`. The suite time includes npm, runner overhead and cleanup, not installation or static checks.
+A missing or unsuccessful step gives no sample. Keep attempts separate. Never start or retry a release for timing.
+The first job checks out current main and applies the version changes, so the event SHA need not identify the code tested.
+Report the checked revision as unknown unless existing metadata establishes it independently. Do not use logs to fill gaps.
 
 A pull request that merges while that run works does not make it start over. The release commit stays on the commit the
 first job checked, so a tag on it never names a tree no check passed on; the exception is a plugin's first release, which

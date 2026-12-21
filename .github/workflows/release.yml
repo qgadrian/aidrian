@@ -2,10 +2,10 @@ name: Release
 
 # A release is a version change on main: hosts install each plugin from main and cache it by version.
 # After each merge, scripts/version.mjs release raises each plugin's version for its own commits since its own latest
-# tag, at the level their subjects call for. A first job, with no write token, runs it and npm run check. A second job,
-# the only one with the write token, first fails unless the first job's commit is a full sha already on main, then
-# installs nothing and runs no repository code but scripts/version.mjs: it runs release again on that commit, requires
-# the same result lines, commits and tags, pushes, and publishes the notes.
+# tag, at the level their subjects call for. The read-only job raises the versions, then runs npm run check:static
+# and npm test in separate steps. Only the second job has the write token. It first fails unless the first job's
+# commit is a full sha already on main. It installs nothing and runs no repository code but scripts/version.mjs:
+# it runs release again on that commit, requires the same result lines, commits and tags, pushes, and publishes the notes.
 # The release commit and the tags on it stay on the commit the first job checked; only a plugin's first release tags an
 # older commit, the one that added its manifest. When main moved meanwhile, the push step merges that release commit onto
 # the newest main and pushes the merge, so merges that land during a check do not stop a release; they release in the next
@@ -85,8 +85,11 @@ jobs:
       - name: Install dependencies
         run: npm ci --ignore-scripts
 
-      - name: Check the release
-        run: npm run check
+      - name: Release static checks (Node 24)
+        run: npm run check:static
+
+      - name: Release npm test (Node 24, unsharded)
+        run: npm test
 
   release:
     name: Release

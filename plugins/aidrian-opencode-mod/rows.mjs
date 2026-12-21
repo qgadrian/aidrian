@@ -50,7 +50,7 @@ export function rows(snapshot, detail = false, settings = {}) {
   const { links, tickets, prs, lessons, decisions, audits, worktrees, errors } = snapshot;
   const result = [];
   if (errors?.length) result.push([span(`Unavailable or partial: ${errors.join(', ')}`, 'warning')]);
-  if (settings.worktrees !== false && links) result.push([span('Worktree: '), span(links.branch, 'warning', true)]);
+  if (settings.worktrees !== false && links) result.push([span('⎇ Worktree: '), span(links.branch, 'warning', true)]);
   if (settings.tickets !== false && tickets?.length) result.push([span('Tickets: '), span(tickets.map(t => t.key).join(', '), 'ticket')]);
   const changes = prs?.filter(pr => settings.prs !== false && (detail || !['merged', 'closed'].includes(pr.state))) ?? [];
   // Keep conflicts and failed checks visible even when the session has touched many changes.
@@ -61,7 +61,7 @@ export function rows(snapshot, detail = false, settings = {}) {
   if (settings.lessons !== false && lessons?.open) {
     const { P1, P2, P3 } = lessons.byTier;
     const priority = P1 ? 'warning' : 'muted';
-    result.push([span(`Lessons ${lessons.open}`), span(' · ', 'muted'), span(`P1 ${P1}`, priority), span(` P2 ${P2} P3 ${P3}`, 'muted')]);
+    result.push([span(`📥 Lessons ${lessons.open}`), span(' · ', 'muted'), span(`P1 ${P1}`, priority), span(` P2 ${P2} P3 ${P3}`, 'muted')]);
   }
   if (settings.worktrees !== false && (worktrees?.mergedNotCleaned || worktrees?.stale)) {
     const age = worktrees.stale ? ' (stale)' : '';
@@ -70,4 +70,10 @@ export function rows(snapshot, detail = false, settings = {}) {
   if (settings.decisions !== false && decisions?.provisional) result.push([span(`⚖️ Provisional decisions: ${decisions.provisional}`)]);
   if (settings.audits !== false && audits?.untriaged) result.push([span(`🔎 Untriaged findings: ${audits.untriaged}`)]);
   return result;
+}
+
+// The profile frozen into the root session at launch. A saved default does not reach sessions already open.
+export function profileLabel(sessions, id) {
+  const name = id && sessions.get(sessions.root(id))?.metadata?.coordinatorProfile;
+  return typeof name === 'string' && name ? `profile ${name}` : undefined;
 }

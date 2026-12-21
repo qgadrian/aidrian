@@ -1,11 +1,10 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { latestBrief, openStore } from '../aidrian/lib/handoff-markers.mjs';
-import { checkedCandidate, matchesCheckedCopy, requireTrustedFolder, saveCheckedCopy, verificationGuidance } from '../aidrian/lib/handoff-prepare.mjs';
+import { load } from './load.mjs';
 
 // A CLI plugin can be connected to a remote server even when the paths agree.
 // Keep the checked bytes local. Never put them into a client call or a dialog.
-function candidate(context, cwd) {
+function candidate(context, cwd, { latestBrief, openStore, checkedCandidate, requireTrustedFolder }) {
   const { directory, state } = context.options.manualHandoff;
   const route = context.ui.router.current();
   const location = context.location ?? context.data.location.default();
@@ -24,7 +23,7 @@ function candidate(context, cwd) {
   return { summary, bytes, copy, sha };
 }
 
-function existingCopy(copy) {
+function existingCopy(copy, { matchesCheckedCopy, verificationGuidance }) {
   const message = matchesCheckedCopy(copy, { requirePrivate: true })
     ? `An identical local copy already exists.\n${verificationGuidance(copy)}`
     : `Local copy already exists: ${copy.copy}\nDo not use it.`;
@@ -39,9 +38,13 @@ export function manualHandoff(context, cwd = process.cwd, now = Date.now) {
     busy = true;
     let writing = false;
     try {
-      const before = candidate(context, cwd);
+      const [markers, prepare] = await Promise.all([
+        load('../aidrian/lib/handoff-markers.mjs'), load('../aidrian/lib/handoff-prepare.mjs'),
+      ]);
+      const lib = { ...markers, ...prepare };
+      const before = candidate(context, cwd, lib);
       if (existsSync(before.copy)) {
-        await dialog.alert(existingCopy(before));
+        await dialog.alert(existingCopy(before, lib));
         return;
       }
       const started = now();
@@ -51,19 +54,19 @@ export function manualHandoff(context, cwd = process.cwd, now = Date.now) {
         label: { confirm: 'Save local copy', cancel: 'Cancel' },
       });
       if (ok !== true) return;
-      const next = candidate(context, cwd);
+      const next = candidate(context, cwd, lib);
       const age = now() - started;
       if (age < 0 || age > 60000 || next.summary !== before.summary) throw new Error();
       writing = true;
       try {
-        saveCheckedCopy(next);
+        lib.saveCheckedCopy(next);
       } catch (error) {
         if (error.code !== 'EEXIST') throw error;
-        await dialog.alert(existingCopy(next));
+        await dialog.alert(existingCopy(next, lib));
         return;
       }
       await dialog.alert({ title: 'Local copy verified', message: `${next.summary}\n` +
-        `${verificationGuidance(next)} In a fresh trusted local session in this checkout, ask:\n` +
+        `${lib.verificationGuidance(next)} In a fresh trusted local session in this checkout, ask:\n` +
         `Run session-continue --checked ${next.sha}\nNo prompt was sent.` });
     } catch {
       const message = writing

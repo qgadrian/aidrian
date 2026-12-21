@@ -1,8 +1,5 @@
 import { sessionId } from '../aidrian/lib/hosts/opencode-dispatch.mjs';
-import { readClientUsage } from '../aidrian/lib/hosts/opencode-transcript.mjs';
-import { priceFor } from '../aidrian/lib/model-prices.mjs';
-import { aggregateUsage, estimateCostUsd, sumTokens } from '../aidrian/lib/transcript.mjs';
-import { BRIEF_CALLS, RESUME_TOKENS, handoffCost, sessionUsage } from '../aidrian/lib/session-length.mjs';
+import { load } from './load.mjs';
 
 function idleRoot(ctx) {
   const route = ctx.ui.router.current();
@@ -14,7 +11,7 @@ function idleRoot(ctx) {
   if (sessions.status(id) === 'idle') return id;
 }
 
-function recordedCost(perModel) {
+function recordedCost(perModel, { priceFor, estimateCostUsd }) {
   for (const model of Object.keys(perModel)) {
     const price = priceFor(model);
     // History joins two IDs. Extra separators lose that boundary; lookup also strips variants.
@@ -29,6 +26,11 @@ function recordedCost(perModel) {
 async function estimate(ctx) {
   const id = idleRoot(ctx);
   if (!id) return;
+  const [{ readClientUsage }, { priceFor }, { aggregateUsage, estimateCostUsd, sumTokens }, session] = await Promise.all([
+    load('../aidrian/lib/hosts/opencode-transcript.mjs'), load('../aidrian/lib/model-prices.mjs'),
+    load('../aidrian/lib/transcript.mjs'), load('../aidrian/lib/session-length.mjs'),
+  ]);
+  const { BRIEF_CALLS, RESUME_TOKENS, handoffCost, sessionUsage } = session;
   const text = await readClientUsage(ctx.client, id);
   if (!text || idleRoot(ctx) !== id) return;
   const usage = sessionUsage(text);
@@ -42,7 +44,7 @@ async function estimate(ctx) {
   return [
     `Context tokens: first ${first}, latest ${last}`,
     `Calls: ${calls} · Compactions: ${compactions}`,
-    `Recorded root replies (tokens):${recordedCost(perModel)}`,
+    `Recorded root replies (tokens):${recordedCost(perModel, { priceFor, estimateCostUsd })}`,
     `Uncached input: ${input} · Output incl. reasoning: ${output}`,
     `Cache read: ${cache_read} · Cache write: ${cache_write}`,
     `Current vs fresh: ~${ratio.toPrecision(3)}× · Break-even: ${payoff}`,

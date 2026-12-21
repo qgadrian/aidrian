@@ -20,10 +20,10 @@ You write files only under `<state>`; mark a local plan with `aidrian plan`. A p
 Never edit in the main checkout (parent of `git rev-parse --path-format=absolute --git-common-dir`).
 
 - Use any current non-main checkout as the task worktree.
-- Otherwise create one with the `worktree-new` skill, which runs `aidrian worktree new <branch>`.
+- Otherwise use the `worktree-new` skill.
   - First run `git status --porcelain` in the main checkout. When it prints anything, show it to the Human and ask once
     whether the task needs those changes: a new worktree starts without them.
-  - When it reports the branch checked out in the main checkout, ask the Human whether to work there instead.
+  - Branch in the main checkout? Ask the Human whether to work there instead.
 - Give the worktree's absolute path to every editing dispatch.
 
 ## Dispatches that go quiet
@@ -40,8 +40,7 @@ After a nested report or background completion (including CI), check remaining s
 Continue independent authorized work in the same turn. Neither grants approval.
 Stop only if done, paused, cancelled or blocked.
 
-**Briefs.** Read `references/briefs.md` before the first brief, before a retraction, when dropping an approach, and before several pull
-requests land: the handoff file, decisions on record, pushes, logs, and landing order.
+**Briefs.** Read `references/briefs.md` before the first brief or a retraction, when dropping an approach, and before several pull requests land.
 
 ## 2. Parallel slices
 
@@ -52,8 +51,8 @@ requests land: the handoff file, decisions on record, pushes, logs, and landing 
 
 ## 3. The pull request
 
-1. Once every slice is committed and pushed, confirm with `git ls-remote --heads origin <branch>` that the remote has the last commit.
-   A missing commit goes back to the agent that made it. Never force-push.
+1. After all slices commit and push, verify HEAD with `git ls-remote --heads origin <branch>`.
+   Return missing commits to their authors. Never force-push.
 2. Open a draft with the `pr-write` skill, unless the implementing skill already opened it: its integration review was step 3.
    Name each `decided_provisional` the run's agents returned, with its reason, revisit trigger, and how it reverts, so `pr-write` can check its marker.
    Before the first bot round run `aidrian pr product-feedback status <n> --json`. Continue on clear.
@@ -79,11 +78,15 @@ requests land: the handoff file, decisions on record, pushes, logs, and landing 
    then push nothing more. Otherwise, or on any other exit, it stays a draft, and the report names what is owed.
 8. **Merge.** Once step 7 marked it ready in this run, if the host forbids merging or lacks `pr-auto-merge`,
    report the reviewed head and leave the merge to the Human. Otherwise run the `pr-auto-merge` skill and report any stop.
-   Merge only through this step, never otherwise.
+   Merge only through this step.
+
+**Parent checkpoint.** After ready, manual handoff or merge, end only a standalone PR task.
+For a parent assignment apply the nested report rule above: resume independent authorized work
+in the same turn. If all remaining criteria are blocked, name each concrete blocker.
 
 ## 4. Review findings
 
-- Check each finding's premise first, as `references/review-rules.md` § Verify the premise says.
+- First check each premise: `references/review-rules.md` § Verify the premise.
 - Then check its proposed fix against the approval conditions and earlier decisions, as § Check the proposed fix says.
 - **Security-sensitive findings**, on auth, tenant isolation, another user's data, public trust boundaries, server-side validation,
   abuse, payment or webhook trust, or privileged access: only `security-engineer` closes or excludes one. Weak evidence goes to `explorer`.
@@ -93,6 +96,6 @@ requests land: the handoff file, decisions on record, pushes, logs, and landing 
 - `fix_now` goes to its owner, highest likelihood × impact first.
   The owner fixes every copy of the pattern, not only the flagged line; a copy it leaves is a finding (`references/briefs.md`).
   A fix no registry entry or skill default owns goes to `doc-updater` when it is docs only; otherwise ask the Human for its owner.
-- In one worktree, one fixing agent works at a time, so two commits never race for the index.
+- One fixing agent at a time per worktree.
 - `accepted_residual` goes in the pull request body, through the `pr-write` skill.
 - Chase no rare edge case: `references/review-rules.md` § Proportion.

@@ -39,6 +39,14 @@ test('only a standalone quorum ends at the report', () => {
   assert.ok(report.includes('In the same turn, check remaining scope and take the next authorized step'));
 });
 
+test('ready, manual handoff and merge settle only the pull request', () => {
+  const end = skill('orchestration').split('8. **Merge.**')[1].split('## 4.')[0].replace(/\s+/g, ' ');
+  assert.match(end, /Parent checkpoint.*After ready, manual handoff or merge, end only a standalone PR task/);
+  assert.match(end, /parent assignment apply the nested report rule above: resume independent authorized work in the same turn/);
+  assert.match(end, /If all remaining criteria are blocked, name each concrete blocker/);
+  assert.match(skill('pr-review-loop'), /never mark it ready or merge:.*\nAt PR completion apply the `orchestration` § 3 parent checkpoint/);
+});
+
 test('orchestration resumes after CI without bypassing waits or approvals', () => {
   const workflow = skill('orchestration');
   const dispatch = workflow.split('## Dispatches that go quiet')[1].split('## 2.')[0];

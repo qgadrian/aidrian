@@ -16,7 +16,8 @@ How to build, check, and release a change is in [contributing.md](contributing.m
 ## Rules for every change
 
 - A standalone report ends the task. A nested ruling, background completion or merge confirmation settles only
-  that question, job or pull request. Report progress, check remaining scope and continue independent authorized
+  that question, job or pull request. The same applies at ready or manual handoff. If all remaining criteria
+  are blocked, name the blocker for each. Report progress, check remaining scope and continue independent authorized
   work in the same turn. None grants new permission. Stop when the assignment is complete, paused, cancelled
   or blocked, including when all remaining work needs approval.
 - When a decision drops an approach, reconcile owned drafts, dependent work and the parent issue before continuing.

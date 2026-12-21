@@ -1,10 +1,28 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { decisions, pending } from '../scripts/opencode-audit-triage-proof.mjs';
+import { createHash } from 'node:crypto';
+import { decisions, pending, searches, verifySearches } from '../scripts/opencode-audit-triage-proof.mjs';
 
 const report = 'integrator-2026-12-20.md';
 const ids = ['F1', 'N1'];
+
+test('only content-first searches and clean pending signals reach the inert tracker', () => {
+  const date = '2026-12-20';
+  const audit_key = `${report}#F1`;
+  const item = { audit_key, title: 'The guide gives conflicting interval units', allowed_decisions: ['duplicate', 'defer'],
+    source: `Source: persona audit on ${date}, finding 1`, tracker_key: createHash('sha256').update(audit_key).digest('hex') };
+  const calls = searches(item, report, date).map(query =>
+    ['issue', 'list', '--repo', 'fixture/guide', '--state', 'open', '--search', query, '--json', 'number,title']);
+  verifySearches(calls, report, date);
+  assert.throws(() => verifySearches(calls.toReversed(), report, date));
+  for (const leak of [audit_key, report, 'guide.md', '/local/screen.png']) {
+    assert.throws(() => searches({ ...item, source: leak }, report, date));
+    assert.throws(() => verifySearches([[...calls[0], leak], ...calls.slice(1)], report, date));
+  }
+  assert.throws(() => searches({ ...item, tracker_key: '0'.repeat(64) }, report, date));
+  assert.throws(() => searches({ ...item, allowed_decisions: ['defer'] }, report, date));
+});
 
 test('requires confirm mode, both pending groups in order and an empty final queue', () => {
   const groups = ids.map(id => ({ items: [{ audit_key: `${report}#${id}`, allowed_decisions: ['defer'] }] }));
@@ -23,6 +41,12 @@ test('rejects premature bulk decisions, extra state and claims of human authoriz
   decisions(record, report, ids);
   assert.throws(() => decisions(record, report, ['F1']));
   assert.throws(() => decisions({ ...record, extra: true }, report, ids));
+  assert.throws(() => decisions(record, report, ids, true));
+  record.reports[report].F1 = { ...entry, decision: 'duplicate', issue: '#7' };
+  decisions(record, report, ids, true);
+  record.reports[report].F1.issue = '#8';
+  assert.throws(() => decisions(record, report, ids, true));
+  record.reports[report].F1 = entry;
   entry.by = 'human';
   assert.throws(() => decisions(record, report, ids));
 });

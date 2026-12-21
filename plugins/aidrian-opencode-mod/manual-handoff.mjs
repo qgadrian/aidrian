@@ -1,8 +1,7 @@
-import { createHash } from 'node:crypto';
-import { existsSync, realpathSync, writeFileSync } from 'node:fs';
-import { isAbsolute, join } from 'node:path';
-import { checkedSha, latestBrief, openStore, readContainedBrief, verifyKept } from '../aidrian/lib/handoff-markers.mjs';
-import { stateHeld } from '../aidrian/lib/session-folder.mjs';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { latestBrief, openStore } from '../aidrian/lib/handoff-markers.mjs';
+import { checkedCandidate, requireTrustedFolder, saveCheckedCopy } from '../aidrian/lib/handoff-prepare.mjs';
 
 // A CLI plugin can be connected to a remote server even when the paths agree.
 // Keep the checked bytes local. Never put them into a client call or a dialog.
@@ -14,20 +13,13 @@ function candidate(context, cwd) {
   if (!session || session.parentID != null || session.id !== route.sessionID ||
       !/^ses_[A-Za-z0-9]+$/u.test(session.id) || location?.directory !== directory ||
       session.location?.directory !== directory || cwd() !== directory) throw new Error();
-  for (const path of [directory, state]) {
-    if (typeof path !== 'string' || !isAbsolute(path) || /[\p{C}\p{Zl}\p{Zp}]/u.test(path) ||
-        realpathSync(path) !== path || !stateHeld(path)) throw new Error();
-  }
+  requireTrustedFolder(directory);
+  requireTrustedFolder(state);
   const store = openStore(state, { checkouts: [directory] });
-  if (store.refused || realpathSync(store.handoffs) !== store.handoffs ||
-      !stateHeld(store.handoffs) || !stateHeld(store.dir)) throw new Error();
-  const name = latestBrief(store)?.name;
-  if (!name) throw new Error();
-  const sha = checkedSha(store, name);
-  if (!sha) throw new Error();
-  const { bytes, path } = readContainedBrief(store, join(store.handoffs, name));
-  if (!bytes || createHash('sha256').update(bytes).digest('hex') !== sha) throw new Error();
-  const copy = join(state, `continued-${sha}.md`);
+  const { bytes, path, sha, copy } = checkedCandidate(store, () => {
+    const name = latestBrief(store)?.name;
+    return name && join(store.handoffs, name);
+  });
   const summary = `Active session: ${session.id}\nNewest project brief: ${path}\nSHA-256: ${sha}\nLocal copy: ${copy}\nIntended new local session: ${directory}`;
   return { summary, bytes, copy, sha };
 }
@@ -56,10 +48,8 @@ export function manualHandoff(context, cwd = process.cwd, now = Date.now) {
       const next = candidate(context, cwd);
       const age = now() - started;
       if (age < 0 || age > 60000 || next.summary !== before.summary) throw new Error();
-      // Separate from the continuation store. Exclusive creation also covers other terminals.
       writing = true;
-      writeFileSync(next.copy, next.bytes, { flag: 'wx', mode: 0o600 });
-      if (!verifyKept(next.copy, next.sha).bytes?.equals(next.bytes)) throw new Error();
+      saveCheckedCopy(next);
       await dialog.alert({ title: 'Local copy verified', message: `${next.summary}\n` +
         'Run aidrian handoff verify locally with the quoted copy path and SHA-256 above. Stop on failure. ' +
         'Review its printed output before sharing. In a fresh trusted local session in this checkout, ask:\n' +

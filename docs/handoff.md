@@ -1626,6 +1626,22 @@ Most projects set only `mode`. A config written before these settings became a g
 
 A project that adopts the group sets `requires.aidrian` to the release that ships it ([Plugin version](config.md#plugin-version)).
 
+## Prepare a checked brief by hand
+
+From the trusted checkout, run `aidrian handoff prepare BRIEF` with the path to one
+regular file directly in the project's `handoffs` folder. This shared CLI command needs
+no host route. It uses that file even when another session wrote a newer brief.
+Symlinks, an untrusted store, a missing or expired check stamp, or changed bytes stop
+preparation. Run `aidrian handoff check BRIEF` again if the check is no longer current.
+
+Preparation saves a private copy (`0600`) at `<state>/continued-<sha256>.md` and
+verifies it without printing the brief. Only one writer can create it. An existing
+copy, even an incomplete one, stops preparation and stays untouched.
+Run the printed `aidrian handoff verify` command locally. Stop on failure or incomplete
+output. Review the printed brief before pasting `Run session-continue --checked <sha256>`
+with the printed digest into a fresh trusted local session in the same checkout.
+Preparation starts no session and sends no prompt.
+
 ## The skills
 
 - The default first message uses the slug. For a separately prepared manual copy saved

@@ -1628,6 +1628,10 @@ A project that adopts the group sets `requires.aidrian` to the release that ship
 
 ## Prepare a checked brief by hand
 
+When a check records a passing stamp, it prints an optional command with the brief's shell-quoted absolute path.
+For attended `continue: none`, `session-handoff` shows that command after the default slug instructions.
+It never runs preparation. The Human can prepare and review the copy privately.
+
 From the trusted checkout, run `aidrian handoff prepare BRIEF` with the path to one
 regular file directly in the project's `handoffs` folder. This shared CLI command needs
 no host route. It uses that file even when another session wrote a newer brief.

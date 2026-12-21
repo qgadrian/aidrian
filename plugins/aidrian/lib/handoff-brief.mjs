@@ -390,7 +390,9 @@ function carryForward(briefPath, briefText, prior) {
 // for the check again.
 function stamp(store, briefPath, bytes, lines) {
   try {
-    stampChecked(store, briefPath, createHash('sha256').update(bytes).digest('hex'));
+    if (stampChecked(store, briefPath, createHash('sha256').update(bytes).digest('hex'))) {
+      lines.push(`Optional manual copy: aidrian handoff prepare ${shellQuoted(path.resolve(briefPath))}`);
+    }
   } catch (error) {
     lines.push(`The pass could not be recorded for \`aidrian handoff continue\` (${error.code ?? error.message}).`);
   }

@@ -502,7 +502,11 @@ Use only with local servers in trusted projects. CLI plugins also run on remote 
 cannot distinguish a remote directory from a local one with the same path. It skips the snapshot when the
 root session directory differs from the terminal launch directory. Launch from the desired checkout.
 Live checks on OpenCode 2.6.6 covered the local sidebar, project counts, partial data and opening the panel.
-Populated change lists have fixture coverage; live subagent display remains unverified.
+On macOS, `node scripts/opencode-running-agents-proof.mjs` runs a disposable standalone terminal against
+a loopback model. With the root selected and the child response held, the cockpit rendered
+`Running agents · 1` and `◐ Run WORKER`. After release, the root received the completed result and both
+sessions went idle. Accumulated terminal output cannot show whether the row disappeared.
+Populated change lists have fixture coverage.
 
 ## Update
 

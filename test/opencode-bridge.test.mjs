@@ -1304,6 +1304,21 @@ const offeredSkills = ['knowledge', 'adr-writer', 'lesson', 'harness-health', 's
   'design-import', 'knowledge-update', 'specialist-review', 'issue-verify-ac', 'pr-write', 'pr-review-loop', 'worktree-integrate', 'pr-review', 'pr-review-fix',
   'orchestration', 'issue-implement', 'plan-implement', 'pr-product-feedback'];
 
+test('OpenCode classifies every shipped skill exactly once', () => {
+  const excluded = {
+    'pr-auto-merge': 'The Human merges on OpenCode.',
+    'persona-audit-triage': 'Recording triage decisions for audit findings is unverified.',
+    'pr-screenshot': 'Uploading pull request evidence through gh-image is unverified.',
+    'skill-writer': 'Running skill evaluation cases on OpenCode is unverified.',
+  };
+  for (const [id, reason] of Object.entries(excluded)) assert.match(reason, /\S/u, id);
+
+  const root = path.join(PLUGIN, 'skills');
+  const shipped = readdirSync(root).filter(id => existsSync(path.join(root, id, 'SKILL.md')));
+  const classified = [...offeredSkills, ...manualSkills(), ...Object.keys(excluded)];
+  assert.deepEqual(classified.sort(), shipped.sort());
+});
+
 test('knowledge update researchers named by the evidence guide are exportable on OpenCode', async () => {
   const { agentSnippet } = await import('../plugins/aidrian/opencode/agent-export.mjs');
   const guide = readFileSync(path.join(PLUGIN, 'skills/knowledge-update/references/evidence.md'), 'utf8');

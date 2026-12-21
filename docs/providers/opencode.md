@@ -1861,6 +1861,8 @@ one consistent host version throughout each run.
   offers neither merge skill. The Human handles merging after review and checks pass.
 - A scripted model loaded `skill-writer` and `knowledge` on OpenCode 2.6.4 in a trial. The plugin leaves
   `skill-writer` out of the installed catalog because its case runner uses Claude.
+- `test/opencode-bridge.test.mjs` checks that each shipped skill appears exactly once: offered,
+  manual-only, or excluded for a stated reason. The check also rejects entries for removed skills.
 - On 2.6.6 `node scripts/opencode-manual-skill-proof.mjs` showed that `autoinvoke: false` hides
   guidance but still permits loading a skill by ID. The bridge therefore omits manual-only skills
   from its catalog; it cannot prevent another source from supplying them.

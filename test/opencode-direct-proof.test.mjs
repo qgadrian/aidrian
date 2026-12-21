@@ -107,6 +107,13 @@ test('direct MCP proof requires native identity, a policy refusal at the model a
     { step: 'run', script: 'hook-tracker-post.mjs', status: 0 }, { step: 'run', script: 'hook-stop.mjs', status: 0 },
   ] };
   verifyDirect(combined, true);
+  for (const index of [2, 5]) {
+    const swap = i => combined.trace.with(i, combined.trace[i + 1]).with(i + 1, combined.trace[i]);
+    verifyDirect({ ...combined, trace: swap(index) }, true);
+    assert.throws(() => verifyDirect({ ...combined, trace: swap(index + 1) }, true), /^AssertionError.*Session tracker guard trace failed/u);
+    const trace = combined.trace.with(index + 1, { step: 'run', script, status: 1 });
+    assert.throws(() => verifyDirect({ ...combined, trace }, true), assert.AssertionError);
+  }
   assert.throws(() => verifyDirect(proof, true));
   for (const i of combined.trace.keys()) {
     assert.throws(() => verifyDirect({ ...combined, trace: combined.trace.toSpliced(i, 1) }, true));

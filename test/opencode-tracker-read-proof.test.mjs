@@ -40,7 +40,9 @@ test('only the two parallel checks within each call may finish in either order',
   for (const index of [2, 5, 8]) {
     const swap = i => proof.trace.with(i, proof.trace[i + 1]).with(i + 1, proof.trace[i]);
     verify({ ...proof, trace: swap(index) });
-    assert.throws(() => verify({ ...proof, trace: swap(index + 1) }), assert.AssertionError);
+    assert.throws(() => verify({ ...proof, trace: swap(index + 1) }), /^AssertionError.*Session tracker guard trace failed/u);
+    const trace = proof.trace.with(index + 1, run('tracker-pre', 1));
+    assert.throws(() => verify({ ...proof, trace }), assert.AssertionError);
     assert.throws(() => verify({ ...proof, trace: proof.trace.with(index, proof.trace[index + 1]) }), assert.AssertionError);
   }
 });

@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { run } from './opencode-identity-proof.mjs';
 import { isolateProject } from './opencode-mcp-proof.mjs';
+import { traceStage, verifyTrackerTrace } from './opencode-tracker-trace.mjs';
 
 const readTool = 'mcp__linear__get_workspace';
 const explicit = {
@@ -66,18 +67,7 @@ export function verify({ events, record, results, received, trace }, { tracker, 
   assert.deepEqual(events, calls.map(tool => ({ version: '2.6.6', sessionID, tool, codemode: false })));
   assert.deepEqual(record, { tool: readTool, value: tracker.workspace.expect, unreadable: false, at: new Date(record.at).toISOString() });
   assert.deepEqual(received, ['get_workspace', 'save_issue']);
-  const steps = trace.map(row => [row.step, row.script, row.status]);
-  assert.deepEqual(steps.shift(), ['setup', undefined, 6]);
-  assert.deepEqual(steps.shift(), ['run', 'hook-session-start.mjs', 0]);
-  for (const status of [2, 0, 0]) {
-    // Only the two before-call hooks for this call run in parallel.
-    assert.deepEqual(steps.splice(0, 2).sort(), [
-      ['run', 'hook-agent-gates.mjs', 0], ['run', 'hook-tracker-pre.mjs', status],
-    ]);
-    const outcome = status === 2 ? ['refuse', undefined, 'hook'] : ['run', 'hook-tracker-post.mjs', 0];
-    assert.deepEqual(steps.shift(), outcome);
-  }
-  assert.deepEqual(steps, [['run', 'hook-stop.mjs', 0]]);
+  verifyTrackerTrace(trace, [2, 0, 0]);
   assert.deepEqual(results.map(row => row.tool_call_id), ['call_root_0', 'call_root_1', 'call_root_2']);
   assert.match(JSON.parse(results[0].content).error.message, /this session has not read the connected workspace/u);
   assert.equal(results[1].content, workspace);
@@ -101,6 +91,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   }).then(() => {
     console.log('OpenCode 2.6.6: session guards refused the first write, recorded the direct workspace read and allowed the retry.');
   }).catch(error => {
+    if (error.message.startsWith(traceStage)) console.error(traceStage);
     const location = error.stack?.match(/at [^\n]*opencode-tracker-read-proof\.mjs:(\d+):/u);
     if (location) console.error(`Tracker probe failed at line ${location[1]}.`);
     console.error('Tracker read proof failed. Check OpenCode 2.6.6 and the private temporary directory.');

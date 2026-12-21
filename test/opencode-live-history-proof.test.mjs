@@ -62,7 +62,7 @@ time.sleep(5)
   }
 });
 
-test('each recorded total rejects a longer number at its own terminal marker', () => {
+test('each recorded total rejects a longer number at its own terminal marker', t => {
   // Run the production marker list without starting a PTY or waiting for four timeouts.
   const steps = estimateTerminal.match(/    steps = (\[[\s\S]*?\n\])/u)?.[1];
   assert.ok(steps);
@@ -78,6 +78,8 @@ for label, marker in zip(labels, markers):
     wrong = screen.replace(label, label + (b"1" if label.endswith(b" 0") else b"0"))
     assert [m for m in markers if not m.search(wrong)] == [marker], wrong
 `], { encoding: 'utf8' });
+  if (result.error?.code === 'ENOENT') return t.skip('Requires python3 to check the terminal markers');
+  assert.ifError(result.error);
   assert.equal(result.status, 0, result.stderr);
 });
 const boundary = { type: 'compaction', status: 'completed', id: 'summary' };

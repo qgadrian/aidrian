@@ -5,6 +5,8 @@ import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { agentSnippet, setupRoot } from '../opencode/agent-export.mjs';
 import { coordinator } from '../opencode/orchestration.mjs';
+import { DEFAULTS } from '../lib/config-defaults.mjs';
+import { quorumRoles } from '../lib/quorum.mjs';
 
 const digest = text => createHash('sha256').update(text).digest('hex');
 const stat = path => lstatSync(path, { throwIfNoEntry: false });
@@ -139,10 +141,18 @@ function definitions(ids) {
   return agents;
 }
 
-export function setup(root, operation, ids, apply = false) {
+function reviewTeam() {
+  const { roles, judge } = quorumRoles('product', DEFAULTS.quorum);
+  const ids = new Set([coordinator]);
+  for (const role of [...Object.values(roles), judge]) ids.add(`aidrian-${role.agent}`);
+  return [...ids];
+}
+
+export function setup(root, operation, selection, apply = false) {
+  const ids = selection.length === 1 && selection[0] === '--review-team' ? reviewTeam() : selection;
   if (!['install', 'sync', 'remove'].includes(operation) || !ids.length ||
       ids.some(id => !/^aidrian-[a-z0-9-]+$/u.test(id)) || new Set(ids).size !== ids.length) {
-    throw new Error('Usage: [--apply] install|sync|remove aidrian-<role> ...');
+    throw new Error('Usage: [--apply] install|sync|remove (--review-team | aidrian-<role> ...)');
   }
   if (!directory(root)) throw new Error('Expected an existing global OpenCode directory.');
   const folder = join(root, 'agents');

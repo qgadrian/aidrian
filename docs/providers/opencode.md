@@ -26,22 +26,25 @@ delivered the exported explorer instructions to the same child on both turns.
 
 ### Managed global setup
 
-From a checkout, preview selected roles, then repeat with `--apply` to write them:
+**Recommended for product reviews:** from a checkout, preview the primary `aidrian-coordinator`
+and the default product quorum subagents. Check each action, then repeat with `--apply`:
 
 ```sh
 setup=plugins/aidrian/scripts/opencode-agent-setup.mjs
-node "$setup" install aidrian-coordinator aidrian-explorer
-node "$setup" --apply install aidrian-coordinator aidrian-explorer
-node "$setup" sync aidrian-coordinator aidrian-explorer
-node "$setup" remove aidrian-coordinator aidrian-explorer
+node "$setup" install --review-team
+node "$setup" --apply install --review-team
+node "$setup" sync --review-team
+node "$setup" remove --review-team
 ```
 
 `sync` previews updates after a plugin upgrade. `remove` previews deletion. Add `--apply`
 before either verb to proceed. Install adds missing files only; sync leaves missing files alone.
 Each file in `$XDG_CONFIG_HOME/opencode/agents` (default `~/.config/opencode/agents`)
-contains the packaged prompt, description, mode and deny rules. The example installs a primary
-`aidrian-coordinator` with the orchestrator's instructions and restrictions, plus one explorer
-subagent. The separate `aidrian-orchestrator` subagent stays untouched. Setup sets no model.
+contains the packaged prompt, description, mode and deny rules. The coordinator uses the
+orchestrator's instructions and restrictions. The separate `aidrian-orchestrator` subagent stays untouched.
+Setup sets no model. `--review-team` uses this checkout's defaults, not project overrides or
+a previous install record. For a custom selection, replace the flag with exact IDs, for example
+`node "$setup" install aidrian-coordinator aidrian-explorer`. No other roles are added.
 For coordinated launch, enable `orchestration: true` in the server plugin options as described
 under [Coordinated sessions](#coordinated-sessions-and-personal-settings). Skip the project
 JSON export for roles already installed globally.

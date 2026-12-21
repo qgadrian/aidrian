@@ -9,6 +9,8 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { agentSnippet, setupRoot } from '../plugins/aidrian/opencode/agent-export.mjs';
 import { setup } from '../plugins/aidrian/scripts/opencode-agent-setup.mjs';
+import { DEFAULTS } from '../plugins/aidrian/lib/config-defaults.mjs';
+import { quorumRoles } from '../plugins/aidrian/lib/quorum.mjs';
 
 test('only an unambiguous global config directory is eligible', () => {
   assert.equal(setupRoot({ XDG_CONFIG_HOME: '/fixture' }), '/fixture/opencode');
@@ -25,6 +27,43 @@ function fixture(t) {
   const run = (operation, apply = true) => setup(root, operation, [id], apply)[0].action;
   return { root, file, run };
 }
+
+test('review team matches explicit default product roles on preview, rerun and removal', t => {
+  const { root } = fixture(t);
+  const { roles, judge } = quorumRoles('product', DEFAULTS.quorum);
+  const ids = new Set(['aidrian-coordinator']);
+  for (const role of [...Object.values(roles), judge]) ids.add(`aidrian-${role.agent}`);
+  const team = ['--review-team'];
+  const preview = setup(root, 'install', team);
+  assert.deepEqual(preview, setup(root, 'install', [...ids]));
+  assert.deepEqual(readdirSync(root), []);
+  assert.deepEqual(setup(root, 'install', team, true), preview);
+  for (const operation of ['install', 'sync']) {
+    assert.deepEqual(setup(root, operation, team, true), [...ids].map(id => ({ id, action: 'unchanged' })));
+  }
+  assert.deepEqual(setup(root, 'remove', team, true), [...ids].map(id => ({ id, action: 'remove' })));
+  assert.deepEqual(readdirSync(join(root, 'agents')), []);
+});
+
+test('review team rejects mixed selections and preserves disabled and edited roles', t => {
+  const { root } = fixture(t);
+  const team = ['--review-team'];
+  assert.throws(() => setup(root, 'install', [...team, id], true), /Usage/u);
+  assert.deepEqual(readdirSync(root), []);
+  const disabled = 'aidrian-coordinator';
+  writeFileSync(join(root, 'opencode.json'), JSON.stringify({ agents: { [disabled]: { disabled: true } } }));
+  const plan = setup(root, 'install', team, true);
+  assert.equal(plan.find(item => item.id === disabled).action, 'preserve');
+  assert.equal(fs.existsSync(join(root, 'agents', `${disabled}.md`)), false);
+  const edited = plan.find(item => item.action === 'install').id;
+  const file = join(root, 'agents', `${edited}.md`);
+  writeFileSync(file, 'local edits');
+  for (const operation of ['install', 'sync']) {
+    assert.throws(() => setup(root, operation, team, true), /Unmanaged or edited/u);
+  }
+  assert.equal(setup(root, 'remove', team, true).find(item => item.id === edited).action, 'preserve');
+  assert.equal(readFileSync(file, 'utf8'), 'local edits');
+});
 
 test('preview, install, upgrade and remove only the selected definition', t => {
   const { root, file, run } = fixture(t);

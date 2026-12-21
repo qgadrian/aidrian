@@ -4,6 +4,7 @@ import test from 'node:test';
 import { mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setImmediate } from 'node:timers/promises';
 import { legacyEntry, trial, verify } from '../scripts/opencode-embedded-readiness-proof.mjs';
 import { sampleReminder } from '../plugins/aidrian/lib/session-length.mjs';
 
@@ -19,7 +20,8 @@ test('before Node 22.18, resolve both entry paths but exclude eval imports', t =
 });
 
 for (const mode of ['positive', 'omit', 'reject']) {
-  test(`registration after inventory returns: ${mode}`, async () => {
+  test(`registration after inventory returns: ${mode}`, async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
     const id = 'ses_root';
     const handlers = [];
     const token = Promise.resolve('registered');
@@ -50,11 +52,12 @@ for (const mode of ['positive', 'omit', 'reject']) {
       message: { list: () => ({ data: [{ type: 'assistant' }, { type: 'assistant' }, { type: 'idle', outcome: 'succeeded' }] }) },
       close() {},
     };
+    let register;
     const sdk = { async create({ plugins }) {
       host.plugin = { list({ location }) {
-        setImmediate(async () => {
+        register = async () => {
           for (const plugin of plugins) await plugin.setup({ session, location });
-        });
+        };
         return { location };
       }};
       return host;
@@ -71,7 +74,12 @@ for (const mode of ['positive', 'omit', 'reject']) {
         await registration;
       }
     }});
-    const result = await trial(sdk, plugin, mode, 100);
+    const pending = trial(sdk, plugin, mode);
+    // Let inventory settle with the deadline frozen, then finish setup before expiring controls.
+    await setImmediate();
+    await register();
+    if (mode !== 'positive') t.mock.timers.tick(5000);
+    const result = await pending;
     assert.deepEqual(result.events.slice(0, 3), ['created', 'inventory', 'listed']);
     assert.equal(verify(mode, result, requests), mode === 'positive' ? 'ready' : 'blocked');
     assert.throws(() => verify(mode, result, [...requests, { kind: 'primary' }]));

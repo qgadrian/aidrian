@@ -24,6 +24,27 @@ in a private global configuration and checked their instructions and last matchi
 Separate test entries verified project overrides and disables. A scripted dispatch and resume
 delivered the exported explorer instructions to the same child on both turns.
 
+### Project specialists
+
+From a checkout with `npm ci` complete, print selected `.claude/agents/<name>.md` files
+as a project `agents` JSON snippet. Use the original names, without a plugin prefix:
+
+```sh
+node scripts/opencode-project-specialists.mjs /path/to/project local-reviewer local-editor
+```
+
+Only stdout contains definitions. Review stderr for omitted tools, model settings, MCP servers
+and skills (listed in the prompt, not preloaded). The exporter preserves the instruction body,
+registers nothing and writes no files. Compare with existing definitions before manually copying
+missing entries into project `opencode.jsonc`. Avoid built-in or configured name collisions.
+
+V2 [permissions](https://opencode.ai/docs/permissions) deny everything first, then ask for
+mapped tools on the explicit list minus exclusions. Without `tools`, only Read, Glob and Grep
+are candidates. Edit and Write must both be present for editing (including patch), shell or
+delegation; shell and delegation also require Bash and Agent respectively. Scoped tool rules
+and non-default permission modes stop export. Review every exception: agent rules can override
+global denials, and shell access is not sandboxed. No live dispatch is part of this check.
+
 ### Managed global setup
 
 **Recommended for product reviews:** from a checkout, preview the primary `aidrian-coordinator`

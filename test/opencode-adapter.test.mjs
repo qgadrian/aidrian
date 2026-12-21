@@ -34,7 +34,8 @@ test('OpenCode is registered last, with the bridge delivery', () => {
   assert.equal(HOSTS.at(-1), opencode);
   assert.deepEqual([opencode.id, opencode.name, opencode.ai, opencode.delivery, opencode.modelsKey], ['opencode', 'OpenCode', 'OpenCode', 'bridge', 'opencode']);
   assert.deepEqual(opencode.modelChoices, { model: null, effort: null });
-  assert.deepEqual(opencode.modelPrices, { models: [], rows: [] });
+  assert.deepEqual(opencode.modelPrices.models, []);
+  assert.deepEqual(opencode.modelPrices.rows.map((row) => row.match), ['openai/gpt-5.5', 'openai/gpt-6.3-astra']);
   assert.deepEqual(opencode.identityVars, ['OPENCODE_SESSION_ID']);
   assert.deepEqual(opencode.detectVars, ['OPENCODE', 'OPENCODE_SESSION_ID']);
   assert.deepEqual(opencode.projectFolders, {});

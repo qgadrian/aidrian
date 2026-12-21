@@ -20,6 +20,15 @@ const CLI = path.join(ROOT, 'plugins/aidrian/bin/aidrian');
 const SKILL = path.join(ROOT, 'plugins/aidrian/skills/harness-health/SKILL.md');
 const NOW = Date.parse('2026-10-29T12:00:00Z');
 const SINCE = parseSince('30d', NOW);
+
+test('sessions and health disclose usage excluded for unsupported writes', () => {
+  const model = 'openai/gpt-6.3-astra';
+  const rows = [{ event: 'session', ts: at(1), session_id: 'p', models: [model], tokens_by_model: { [model]: { cache_write: 1 } } }];
+  assert.deepEqual(summarizeSessions(rows).unknown_models, [model]);
+  const health = summarizeHealth({ rows, sinceMs: SINCE, now: NOW, knowledge: EMPTY_KNOWLEDGE, reviews: null, config: configWith() });
+  assert.deepEqual(health.signals.prices.unpriced, [model]);
+  assert.deepEqual(health.signals.prices.partial, [model]);
+});
 const at = (hoursAgo) => new Date(NOW - hoursAgo * 3_600_000).toISOString();
 
 // config.json's defaults, with `health` over telemetry.health.

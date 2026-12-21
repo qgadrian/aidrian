@@ -3,7 +3,13 @@
 
 import { loggedCost, loggedNote, money } from './dispatch-log.mjs';
 import { endedSessions } from './jsonl.mjs';
-import { loggedByModel, priceFor, rowCostUsd } from './model-prices.mjs';
+import { loggedByModel, priceFor, rowCostUsd, unpricedModels } from './model-prices.mjs';
+
+function unpricedNote(models = []) {
+  if (!models.length) return [];
+  const label = models.some((model) => priceFor(model)) ? 'Models with unpriced usage excluded' : 'Unpriced models, counted as $0';
+  return [`${label}: ${models.join(', ')}`];
+}
 
 // The view lists this many sessions, most costly first.
 const TOP_SESSIONS = 5;
@@ -88,8 +94,7 @@ export function summarizeSessions(rows, { sinceMs = 0 } = {}) {
     subagents: finish(subagents),
     by_day: group((row) => row.ts.slice(0, 10)).map(({ key, ...rest }) => ({ day: key, ...rest })).sort((a, b) => a.day.localeCompare(b.day)),
     // A model no price table knows today costs $0 in every figure; this names it.
-    unknown_models: [...new Set(sessions.flatMap((row) => [...(Array.isArray(row.models) ? row.models : []), ...Object.keys(row.tokens_by_model ?? {})])
-      .filter((model) => typeof model === 'string' && !priceFor(model)))].sort(),
+    unknown_models: unpricedModels(sessions),
     by_model: [...models.values()].map((entry) => ({ ...entry, cost_usd: round(entry.cost_usd), cost_logged_usd: round(entry.cost_logged_usd) })).sort((a, b) => b.cost_usd - a.cost_usd || b.tokens - a.tokens),
     by_effort: group((row) => row.effort ?? null).map(({ key, ...rest }) => ({ effort: key, ...rest })).sort((a, b) => b.cost_usd - a.cost_usd),
     top: [...sessions].sort((a, b) => usd(b) - usd(a)).slice(0, TOP_SESSIONS).map((row) => ({
@@ -143,7 +148,7 @@ export function formatSessions(summary, { file, since, skipped, notes = [] }) {
   const hour = main.tokens.cache_write_1h + subagents.tokens.cache_write_1h;
   lines.push(
     `${plural(summary.count, 'session')}, ${money(summary.cost_usd)} estimated${loggedNote(summary.cost_usd, summary.cost_logged_usd)}${twice}`,
-    ...(summary.unknown_models?.length ? [`Unpriced models, counted as $0: ${summary.unknown_models.join(', ')}`] : []),
+    ...unpricedNote(summary.unknown_models),
     `Main conversation: ${money(main.cost_usd)}${sideShare(main, sides)}, ` +
       `${tokenCount(allTokens(main.tokens))} tokens, ${perToolRequest(main)} tool calls per request that made one`,
     `Subagents: ${money(subagents.cost_usd)}${sideShare(subagents, sides)}, ` +

@@ -33,12 +33,17 @@ function matches(row, model) {
 // report can name the model instead of pricing it silently as another.
 export function priceFor(model, tables = priceTables()) {
   if (typeof model !== 'string' || model === '') return null;
-  // Keep the full reporting key, but never price the provider or reasoning variant.
-  const identity = model.split('#', 1)[0].split('/').at(-1);
+  // A qualified identity takes precedence over version matches in any table.
+  const qualified = model.split('#', 1)[0];
+  const identity = qualified.split('/').at(-1);
   if (!identity) return null;
+  for (const table of tables) {
+    const row = table.rows.find((each) => each.exactIdentity && each.match === qualified);
+    if (row) return { ...row, host: table.host, fallback: false };
+  }
   for (const fallback of [false, true]) {
     for (const table of tables) {
-      const row = table.rows.find((each) => Boolean(each.fallback) === fallback && matches(each, identity));
+      const row = table.rows.find((each) => !each.exactIdentity && Boolean(each.fallback) === fallback && matches(each, identity));
       if (row) return { ...row, host: table.host, fallback };
     }
   }
@@ -54,7 +59,9 @@ const minus = (whole, part) => Object.fromEntries(Object.entries(whole).map(([ke
 
 // The USD of one model's usage, { input, output, cacheRead, cacheWrite5m, cacheWrite1h } in tokens, at `price`.
 // `usage.over` holds the part of it sent by requests whose prompt was over the row's `over.prompt`, billed at `over`'s rates.
+// Returns null when writes cannot be priced, even if they occur only in the tier split.
 export function costUsd(usage, price) {
+  if (unsupportedWrites(usage, price)) return null;
   const read = price.cacheRead ?? CACHE_READ_MULT;
   if (!price.over || !usage.over) return usd(usage, price, read);
   return usd(minus(usage, usage.over), price, read) + usd(usage.over, price.over, price.over.cacheRead ?? read);
@@ -64,6 +71,27 @@ const isObject = (value) => typeof value === 'object' && value !== null && !Arra
 const round4 = (usd) => Math.round(usd * 10000) / 10000;
 // Sets `record[key]` as an own data property, so a model named __proto__ never reaches Object.prototype.
 const setOwn = (record, key, value) => Object.defineProperty(record, key, { value, enumerable: true, writable: true, configurable: true });
+
+// Check raw evidence before choosing a split: a zero split can contradict a positive legacy total.
+function unsupportedWrites(tokens, price) {
+  return price?.cacheWrites === false && [tokens, tokens?.over].some((part) =>
+    part && [part.cacheWrite5m, part.cacheWrite1h, part.cache_write, part.cache_write_5m, part.cache_write_1h].some((n) => n > 0));
+}
+
+// A model may have a price but still have some usage missing from report totals.
+export function unpricedModels(rows, tables = priceTables()) {
+  const missing = new Set();
+  for (const row of rows) {
+    const models = Array.isArray(row.models) ? row.models : [];
+    for (const model of new Set([...models, ...Object.keys(row.tokens_by_model ?? {})])) {
+      if (typeof model !== 'string') continue;
+      const price = priceFor(model, tables);
+      const tokens = isObject(row.tokens_by_model) ? row.tokens_by_model[model] : models.length === 1 && row.tokens;
+      if (!price || unsupportedWrites(tokens, price)) missing.add(model);
+    }
+  }
+  return [...missing].sort();
+}
 
 // A dispatch-log row's tokens, snake_case as the row holds them, as the usage costUsd reads. A row written before the
 // cache-write split holds only `cache_write`, counted as 5-minute writes.
@@ -85,7 +113,7 @@ function priced(entries, tables) {
   for (const [model, tokens] of entries) {
     if (!isObject(tokens)) return null;
     const price = priceFor(model, tables);
-    if (!price) continue;
+    if (!price || unsupportedWrites(tokens, price)) continue;
     if (price.over && (!isObject(tokens.over) || tokens.over_prompt !== price.over.prompt)) return null;
     const usage = isObject(tokens.over) ? { ...usageOf(tokens), over: usageOf(tokens.over) } : usageOf(tokens);
     const cost = costUsd(usage, price);

@@ -113,11 +113,11 @@ export function estimateCostUsd(perModel) {
   const byModel = {};
   for (const [model, usage] of Object.entries(perModel)) {
     const price = priceFor(model);
-    if (!price) {
+    const cost = price ? costUsd(usage, price) : null;
+    if (cost === null) {
       unknownModels.push(model);
       continue;
     }
-    const cost = costUsd(usage, price);
     ownEntry(byModel, model, () => Math.round(cost * 10000) / 10000);
     total += cost;
   }

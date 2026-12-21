@@ -13,7 +13,7 @@ import { priceTables } from './hosts/index.mjs';
 import { SEND_BACK_CAUSES } from './dispatch-log.mjs';
 import { lessonStats } from './lesson-inbox.mjs';
 import { deliverySignal, denialSignal, roundLimitSignal } from './lesson-signals.mjs';
-import { priceFor, rowCostUsd, STALE_DAYS, staleTables } from './model-prices.mjs';
+import { priceFor, rowCostUsd, STALE_DAYS, staleTables, unpricedModels } from './model-prices.mjs';
 import { summarizeSessions } from './report-sessions.mjs';
 
 // Each kind of problem, worst first, and its fix: the row of the harness-health skill's fix table that answers it.
@@ -397,18 +397,21 @@ function costSignal(rows, sinceMs, { minSample, costRisePercent }, add) {
 // only in the plugin's own repository, whose maintainer reads the pages again; elsewhere the line shows its date, unranked.
 function pricesSignal(rows, sinceMs, now, { tables, pluginRepository }, add) {
   const ran = rows.filter((row) => (row.event === 'session' || row.event === 'stop') && Date.parse(row.ts) >= sinceMs);
-  const models = [...new Set(ran.flatMap((row) => (Array.isArray(row.models) ? row.models : [])))].sort();
+  const models = [...new Set(ran.flatMap((row) => [...(Array.isArray(row.models) ? row.models : []), ...Object.keys(row.tokens_by_model ?? {})]))].sort();
   const priced = models.map((model) => [model, priceFor(model, tables)]);
   const fallback = priced.filter(([, price]) => price?.fallback).map(([model]) => model);
-  const unpriced = priced.filter(([, price]) => !price).map(([model]) => model);
+  const unpriced = unpricedModels(ran, tables);
+  const partial = unpriced.filter((model) => priceFor(model, tables));
   const stale = staleTables(now, tables);
   const sample = { n: models.length, of: 'models' };
   if (fallback.length || unpriced.length) {
-    const named = [...fallback.map((model) => `${model} (at its family's price)`), ...unpriced.map((model) => `${model} (unpriced, $0)`)];
+    const named = [...fallback.map((model) => `${model} (at its family's price)`),
+      ...unpriced.map((model) => partial.includes(model) ? `${model} (unsupported cache writes)` : `${model} (unpriced, $0)`)];
     const verb = named.length === 1 ? 'has no price row of its own' : 'have no price row of their own';
     add('price-fallback', {
       value: named.length, threshold: 0, sample,
-      summary: `${plural(named.length, 'model')} in the window ${verb}, so the cost is an estimate: ${named.join(', ')}.`,
+      summary: partial.length ? `Incomplete pricing in the window: ${named.join(', ')}.` :
+        `${plural(named.length, 'model')} in the window ${verb}, so the cost is an estimate: ${named.join(', ')}.`,
       lesson: { tier: 'P3', kind: 'improvement', target: 'plugin', key: 'health:price-fallback' },
     });
   }
@@ -420,7 +423,7 @@ function pricesSignal(rows, sinceMs, now, { tables, pluginRepository }, add) {
     });
   }
   const status = fallback.length || unpriced.length || (stale.length && pluginRepository) ? PROBLEM : OK;
-  return { status, sample, fallback, unpriced, stale, stale_ranked: pluginRepository };
+  return { status, sample, fallback, unpriced, ...(partial.length && { partial }), stale, stale_ranked: pluginRepository };
 }
 
 // The lesson inbox: P1 lessons, the backlog against lessons.maxOpen and lessons.maxAgeDays, and fixes since `sinceMs`
@@ -520,7 +523,8 @@ export function formatHealth({ thresholds, problems, signals }, { file, since, s
   const dates = prices.stale.map((table) => `${table.host} on ${table.read_on}`).join(', ');
   const owner = prices.stale_ranked ? '' : " (the plugin's to update; not a problem here)";
   const read = prices.stale.length ? `tables read over ${STALE_DAYS} days ago: ${dates}${owner}` : `every table read within ${STALE_DAYS} days`;
-  lines.push(`${head('Model prices', prices)}; ${plural(prices.sample.n, 'model')} in the window, ${without.length} without a price row of its own${listed}; ${read}`);
+  const gap = prices.partial?.length ? 'with incomplete pricing' : 'without a price row of its own';
+  lines.push(`${head('Model prices', prices)}; ${plural(prices.sample.n, 'model')} in the window, ${without.length} ${gap}${listed}; ${read}`);
   const oldest = lessons.oldest_days === null ? '' : `, the oldest ${lessons.oldest_days} days`;
   lines.push(`${head('Lessons', lessons)}; ${lessons.sample.n} open, ${lessons.p1} P1${oldest}; ` +
     `${plural(lessons.fixes, 'fix', 'fixes')} in the window, ${lessons.recurred.length} recurred`);

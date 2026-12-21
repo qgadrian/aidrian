@@ -192,6 +192,14 @@ test('a session row as written now, whose subagents made no request, is priced w
   }
 });
 
+test('unsupported writes exclude only the affected session from a model total', () => {
+  const model = 'openai/gpt-5.5';
+  const session = (session_id, tokens) => ({ event: 'session', ts: '2026-10-29T10:00:00Z', session_id, models: [model], tokens });
+  const summary = summarizeSessions([session('a', { cache_write: 1 }), session('b', { input: 100000, over: {}, over_prompt: 272000 })]);
+  assert.equal(summary.cost_usd, 0.5);
+  assert.match(formatSessions(summary, { file: 'f', since: '7d', skipped: 0 }), /Models with unpriced usage excluded: openai\/gpt-5\.5/u);
+});
+
 test('a model the price map does not know is listed as unpriced, not silently $0', () => {
   const row = { event: 'session', ts: '2026-10-29T10:00:00Z', session_id: 'u1', cost_usd: 1, models: ['claude-opus-5-5', 'gpt-x'],
     tokens_by_model: {}, cost_by_model: { 'claude-opus-5-5': 1 }, main: { tokens: {}, cost_usd: 1 }, subagents: { tokens: {}, cost_usd: 0 } };

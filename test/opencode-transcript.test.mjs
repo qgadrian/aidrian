@@ -71,8 +71,18 @@ functional('the shared handoff fold sees the whole session in order, without mes
   assert.deepEqual(sessionUsage(text), {
     calls: 2, first: 32, last: 92, model: 'local/probe', oneHourCache: false, compactions: 1,
   });
-  assert.equal(aggregateUsage(text).perModel['local/probe'].output, 8);
+  assert.equal(aggregateUsage(text).perModel['local/probe'].output, 10);
   assert.equal(await read(() => page([])), '');
+});
+
+functional('historical estimates bill separate reasoning once as output without increasing prompt size', async () => {
+  const project = (reasoning) => read(() => page([{ ...assistant, model: { providerID: 'openai', id: 'gpt-5.5' },
+    tokens: { input: 1000, output: 1000, reasoning, cache: { read: 0, write: 0 } } }]));
+  const text = await project(2000);
+  assert.equal(sessionUsage(text).first, 1000);
+  assert.equal(estimateCostUsd(aggregateUsage(text).perModel).total, 0.095);
+  assert.equal(estimateCostUsd(aggregateUsage(await project(undefined)).perModel).total, 0.035);
+  for (const invalid of [null, -1, 0.5, '2', Number.MAX_SAFE_INTEGER]) assert.equal(await project(invalid), null);
 });
 
 functional('historical usage keeps providers separate while sharing the same model price', async () => {

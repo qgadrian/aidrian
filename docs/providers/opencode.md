@@ -1015,7 +1015,7 @@ fixture's `live` flag, its provenance line, and the pull request's review.
 | `hook-tracker-pre.mjs` | opt-in | live on OpenCode 2.6.6 | CI replays the direct workspace refusal and control through the tracker hook and checks child identity. |
 | `hook-ask.mjs` | no | - | No verified refusal and control pair |
 | `hook-agent-pre.mjs` | no | - | Exported agents and [coordinated sessions](#coordinated-sessions-and-personal-settings) use native model choices independently of this hook |
-| `hook-markdown-wrap.mjs` | yes | live on OpenCode 2.6.6 | `node scripts/opencode-markdown-proof.mjs` verified a Git installation. Only the long line produced feedback. Both files retained their exact content. |
+| `hook-markdown-wrap.mjs` | yes | live on OpenCode 2.6.6 | `node scripts/opencode-markdown-proof.mjs` verified both writes and one [scripted follow-up edit](#hook-context-in-a-tool-result) on a local Git installation. |
 | `hook-agent-post.mjs` | yes | live on OpenCode 2.6.6 | `node scripts/opencode-role-proof.mjs` verified the root, resumed and nested dispatch records. |
 | `hook-plan-exit.mjs` | no | - | Claude Code's `ExitPlanMode` tool |
 | `hook-tracker-post.mjs` | yes | live on OpenCode 2.6.6 | `node scripts/opencode-tracker-read-proof.mjs` verified that a direct read recorded the expected workspace and allowed an identical retry of a refused write against an inert tracker. |
@@ -1141,8 +1141,11 @@ bridge keeps it from `execute.before`, once every before-route answered and none
 session's id and the event's `id`, in one map cleared whole once it holds 256 calls (`CONTEXTS_MAX` in `bridge.mjs`),
 and takes it out on that call's `execute.after`, whatever its status. A `warn` hit reaches the agent with the call's
 result, and is lost for a call with no event id and for one the size bound cleared. No hook context goes to the trace
-or into `system`. On 2.6.6 the Markdown write probe verified the appended feedback in the next
-model request. `node scripts/opencode-warning-proof.mjs` checked a separate before-call warning:
+or into `system`. On macOS with OpenCode 2.6.6, the scripted loopback provider received a warning
+for `long.md:3` and none for `clean.md`. The probe checked both files before requesting one `edit`
+to split line 3 at sentence boundaries. It checked each result by call ID, including the edit's
+success without a stale warning, and verified the final bytes of both files.
+`node scripts/opencode-warning-proof.mjs` checked a separate before-call warning:
 the terms rule reached the model once on the successful write result. The subsequent shell result
 contained only its own output.
 
@@ -1959,7 +1962,8 @@ one consistent host version throughout each run.
   The local human name overrode the project value, the project AI name remained, and the same request
   included the required knowledge document path and a warning naming the main checkout's current branch.
 - A hook's context, `hook-markdown-wrap.mjs`'s line-length feedback among them, is appended to a completed call's
-  result ([Hook context in a tool result](#hook-context-in-a-tool-result)); no model turn has shown it read there.
+  result ([Hook context in a tool result](#hook-context-in-a-tool-result)). The scripted follow-up verifies
+  delivery and correction, not whether a model independently chooses to act on the feedback.
   An errored call's context is dropped. A kept `PreToolUse` context is lost for a call with no event id and for one
   the 256-call bound cleared, and one whose `execute.after` never comes, as when a plugin loaded after this one
   refuses the call, stays in the map until that bound clears it or the same call id is seen again in that session.

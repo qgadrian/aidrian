@@ -13,22 +13,34 @@ const writes = [
   { path: 'clean.md', content: '# Heading\n\nA synthetic sentence.\n' },
 ];
 
+const wrapped = line.replaceAll('. ', '.\n');
+const edit = { path: 'long.md', oldString: line, newString: wrapped };
+const replies = [
+  `Created file successfully: long.md
+The write to long.md succeeded; do not repeat it. 1 line(s) you wrote exceed 100 characters:
+  long.md:3: ${line.length} characters
+Fix those lines with a follow-up edit: break at sentence boundaries, one sentence per line, never inside a backtick span or a link.`,
+  'Created file successfully: clean.md',
+  'Edited long.md (1 replacement)',
+];
+
 export function nextCall(body, step) {
   const results = body.messages.filter(message => message.role === 'tool');
   assert.equal(results.length, step);
-  assert.ok(step <= writes.length);
+  assert.ok(step <= replies.length);
   for (const [index, result] of results.entries()) {
     assert.equal(result.tool_call_id, `call_${index + 1}`);
-    const success = `Created file successfully: ${writes[index].path}`;
-    if (index === 1) assert.equal(result.content, success);
-    else {
-      assert.equal(result.content, `${success}
-The write to long.md succeeded; do not repeat it. 1 line(s) you wrote exceed 100 characters:
-  long.md:3: ${line.length} characters
-Fix those lines with a follow-up edit: break at sentence boundaries, one sentence per line, never inside a backtick span or a link.`);
-    }
+    assert.equal(result.content, replies[index]);
   }
-  return writes[step] ? ['write', writes[step]] : null;
+  if (writes[step]) return ['write', writes[step]];
+  return step === writes.length ? ['edit', edit] : null;
+}
+
+export function verifyFiles(file, fixed) {
+  for (const write of writes) {
+    const expected = fixed ? write.content.replace(line, wrapped) : write.content;
+    assert.deepEqual(readFileSync(file(write.path)), Buffer.from(expected));
+  }
 }
 
 function prepare({ dir, file, run }) {
@@ -43,16 +55,23 @@ function prepare({ dir, file, run }) {
   config.plugins = [`git+${pathToFileURL(dir).href}#main::path:plugins/aidrian`];
   writeFileSync(file('opencode.json'), JSON.stringify(config));
   writeFileSync(file('.aidrian/config.json'), '{"version":1,"docs":{"wrapLimit":100}}');
+  let checked = 0;
   return {
-    call: nextCall,
+    call(body, step) {
+      const call = nextCall(body, step);
+      if (step === writes.length) verifyFiles(file, false);
+      checked = step;
+      return call;
+    },
+    leafSteps: () => checked,
     verify() {
       const installed = globSync('cache/opencode/npm/git-*/*/node_modules/aidrian', { cwd: dir });
       assert.equal(installed.length, 1);
       for (const name of ['package.json', 'opencode/server.mjs', 'scripts/hook-markdown-wrap.mjs']) {
         assert.ok(readFileSync(file(`${installed[0]}/${name}`)).equals(readFileSync(file(`plugins/aidrian/${name}`))));
       }
-      for (const write of writes) assert.equal(readFileSync(file(write.path), 'utf8'), write.content);
-      console.log('OpenCode 2.6.6: the model received wrap feedback only for the long line. Both writes stayed intact.');
+      verifyFiles(file, true);
+      console.log('OpenCode 2.6.6: both writes verified. One scripted edit wrapped long.md:3 without another warning.');
     },
   };
 }

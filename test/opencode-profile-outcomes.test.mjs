@@ -47,6 +47,11 @@ test('a fork inherits a profile but adds no run and still needs a unique ID', ()
   assert.throws(() => profileOutcomes([fork, fork]), /unique session IDs/u);
 });
 
+test('a session with a profile applied after launch adds no run', () => {
+  const applied = { session: { ...session, metadata: { ...metadata, coordinatorProfileApplied: true } }, messages: [reply] };
+  assert.deepEqual(profileOutcomes([applied, { session: child }]), []);
+});
+
 test('missing evidence stays unknown, including unavailable revert boundaries', () => {
   const partial = { ...child, agent: 'other', revert: { messageID: 'cut' } };
   const messages = [{ ...reply, model: { providerID: 'local', id: 'probe' } }, { type: 'assistant' }, { id: 'cut' }, reply];

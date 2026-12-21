@@ -15,6 +15,7 @@ function checkName(state, name, original) {
   }
 }
 
+// Without a scope the returned function only checks that the previewed profile is unchanged.
 export function previewSelection(state, name, project) {
   const before = name === 'inherit' ? undefined : copy(lookup(state, name));
   return (current, scope) => {
@@ -111,7 +112,7 @@ export async function editProfiles(dialog, state, update, models, chooseModel, r
       else if (selected === ':save') {
         models = await refreshModels();
         await update(s => saveProfile(s, { original, before, name, draft }, models));
-        return;
+        return name;
       } else {
         const ref = await chooseModel(dialog, models);
         if (ref === 'inherit') delete draft[selected];

@@ -5,6 +5,8 @@ import { sessionId } from '../aidrian/lib/hosts/opencode-dispatch.mjs';
 import { adaptiveEfforts, alternative, assignment, available, coordinator, eligibleModel, eligibleRoles, launchPlan, nativeName, profileRpc, profileVersion, reference } from '../aidrian/opencode/orchestration.mjs';
 import { selection, templates, lookup, withProfile } from './profiles.mjs';
 import { editProfiles, previewSelection } from './profile-editor.mjs';
+import { profileName } from './rows.mjs';
+import { applyToSession, openRoot, sameChoices } from './session-profile.mjs';
 import { isDeepStrictEqual } from 'node:util';
 
 const sections = {
@@ -273,10 +275,7 @@ export async function openSession(context, plan, { directory }, { source, checkP
   if (session?.id !== id || !unrevertedRoot(session) || session.location?.directory !== directory) {
     throw new Error('The returned root session does not match the confirmed project. No prompt was sent.');
   }
-  if (session.metadata?.coordinatorProfile !== plan.metadata.coordinatorProfile ||
-      !isDeepStrictEqual(session.metadata?.modelAlternatives, plan.metadata.modelAlternatives) ||
-      !isDeepStrictEqual(session.metadata?.aidrianEfforts, plan.metadata.aidrianEfforts) ||
-      !isDeepStrictEqual(session.metadata?.aidrianModels, plan.metadata.aidrianModels)) {
+  if (!sameChoices(session.metadata, plan.metadata)) {
     throw new Error('The session did not retain the confirmed specialist models. No prompt was sent.');
   }
   const { model } = session;
@@ -303,12 +302,13 @@ export function settings(context) {
     const identity = await localIdentity().catch(() => undefined);
     const selectedName = identity === undefined ? undefined : selection(state, identity);
     const label = selectedName === 'inherit' ? 'Native inheritance' : selectedName;
+    const session = openRoot(context, project);
     const name = await dialog.select({
-      title: `Model profiles · Active: ${label ?? 'unknown'}`,
+      title: `Model profiles · Default: ${label ?? 'unknown'}${session ? ` · This session: ${profileName(context.data.session, session) ?? 'none'}` : ''}`,
       options: [
         ...names.map(key => ({ category: 'Profiles', title: key === 'inherit' ? 'Native inheritance' : key, value: key })),
         { category: 'Actions', title: 'Manage profiles', value: 'manage' },
-        { category: 'Actions', title: 'Clear project selection', value: 'clear-project', footer: state.personal ?? 'inherit' },
+        { category: 'Actions', title: 'Clear project default', value: 'clear-project', footer: state.personal ?? 'inherit' },
         { category: 'Actions', title: 'Clear personal default', value: 'clear-personal' },
       ],
     });
@@ -318,9 +318,39 @@ export function settings(context) {
       const id = identity ?? await localIdentity();
       return update(s => { if (s.selections) delete s.selections[id]; });
     }
-    const { profile, models } = await inspect(context);
-    if (name === 'manage') return editProfiles(dialog, state, update, models, chooseModel,
+    if (name !== 'manage') return use(name);
+    const { models } = await inspect(context);
+    const saved = await editProfiles(dialog, state, update, models, chooseModel,
       async () => (await inspect(context)).models);
+    if (saved) return use(saved, true);
+  }
+  // Reads everything again: the preview may have stayed open while assignments changed.
+  async function apply(name, id, checkProfile) {
+    const { profile, models } = await inspect(context);
+    const pins = JSON.stringify(state.projects[project] ?? {});
+    const checkPins = () => {
+      checkProfile();
+      if (JSON.stringify(state.projects[project] ?? {}) !== pins) throw new Error('Assignments changed. Preview the profile again.');
+    };
+    // Inherit from the session itself: the prompt can hold a model picked but never sent.
+    const { model } = await context.client.session.get({ sessionID: id });
+    const plan = launchPlan(active(profile, state, name), JSON.parse(pins), models, model ?? currentModel(context));
+    return applyToSession(context, plan, { id, directory: project, name, checkPins });
+  }
+  async function use(name, saved) {
+    const { profile, models } = await inspect(context);
+    const session = openRoot(context, project);
+    const choose = (title, ...last) => dialog.select({ title, options: [
+      ...(session ? [option('Apply to this session', 'session')] : []),
+      option('Start one session', 'once'),
+      option('Project default for new orchestrator sessions', 'project'),
+      option('Personal default for new orchestrator sessions', 'personal'),
+      ...(name === 'inherit' ? [] : [option('Start one session with adaptive effort', 'adaptive')]),
+      ...(name !== 'inherit' && profile.adaptiveModels ? [option('Choose model alternatives for one session', 'alternatives')] : []),
+      ...last,
+    ] });
+    let scope = saved && await choose(`Saved ${name}. Use it now?`, option('Not now', 'later'));
+    if (saved && (!scope || scope === 'later')) return;
     const id = profile.identity;
     const preview = active(profile, state, name);
     const saveSelection = previewSelection(state, name, id);
@@ -333,13 +363,9 @@ export function settings(context) {
     const ok = await dialog.confirm({ title: `Assignments · ${name}`,
       message: rows.map(row => `${row.title}: ${row.description}`).join('\n') });
     if (!ok) return;
-    const scope = await dialog.select({ title: `Use ${name}`, options: [
-      option('Start one session', 'once'), option('Set project default', 'project'),
-      option('Set personal default', 'personal'),
-      ...(name === 'inherit' ? [] : [option('Start one session with adaptive effort', 'adaptive')]),
-      ...(name !== 'inherit' && profile.adaptiveModels ? [option('Choose model alternatives for one session', 'alternatives')] : []),
-    ] });
+    scope ||= await choose(`Use ${name}`);
     if (!scope) return;
+    if (scope === 'session') return apply(name, session, () => saveSelection(state));
     if (scope === 'once') return start(context, state, name);
     if (scope === 'adaptive') return start(context, state, name, 'effort');
     if (scope === 'alternatives') return start(context, state, name, 'model');

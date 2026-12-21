@@ -5,7 +5,8 @@ export const profileRpc = {
   events: {},
   methods: { inspect: { input: { type: 'object', additionalProperties: false }, output: { type: 'object' } } },
 };
-export const profileVersion = 1;
+// Both ends must understand how to replace consent for specialists installed later.
+export const profileVersion = 2;
 const segment = /^[^\s\p{C}#/\\]+$/u;
 const valid = value => typeof value === 'string' && segment.test(value) && value !== '.' && value !== '..';
 

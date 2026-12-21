@@ -127,7 +127,7 @@ export function assignmentOptions(roles, draft, selected) {
 }
 
 function active(profile, state, name = selection(state, profile.identity)) {
-  if (name !== 'inherit' && profile.profileVersion !== profileVersion) throw new Error('Update the Aidrian server plugin before using named profiles.');
+  if (name !== 'inherit' && profile.profileVersion !== profileVersion) throw new Error('Update the Aidrian server plugin and cockpit together before using named profiles.');
   const choices = lookup(state, name);
   const selected = withProfile(profile, name, choices);
   if (!choices || !profile.candidates?.length) return selected;

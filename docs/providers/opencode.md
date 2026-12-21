@@ -139,6 +139,10 @@ To uninstall, remove only the added roles and orchestration option and restart.
 
 ### Named model profiles
 
+Update the cockpit and server plugin together. Named profiles require matching protocol
+versions so reapplying a profile replaces consent for later installations. **Native inheritance**
+remains available across versions.
+
 In **Aidrian: Settings → Model profiles**, preview assignments before using a profile
 in the open session, in one new session, or as the project or personal
 default for new orchestrator sessions. The terminal stores

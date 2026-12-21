@@ -39,7 +39,7 @@ test('only the authorized coordinator receives guidance and failed reads retain 
 test('only unpinned roles on a compatible bridge can vary advertised effort', () => {
   const { metadata } = adaptive();
   assert.deepEqual(metadata.aidrianEfforts, { [worker]: ['low', 'high'] });
-  assert.equal(profileVersion, 1);
+  assert.equal(profileVersion, 2);
   assert.throws(() => adaptiveEfforts({ roles, profileVersion }, overrides, models, metadata), /Update/);
   assert.throws(() => adaptiveEfforts(raw, overrides, [], metadata), /No unpinned/);
   assert.equal(fixed().metadata.aidrianEfforts, undefined);

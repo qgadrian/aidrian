@@ -929,6 +929,8 @@ test('the handoff skills run the continue gate after the check, carry the chain,
   const instructions = handoff.split('## Resume instructions')[1].split('## Rules')[0];
   for (const words of ['default first message on its own line', '/aidrian:session-continue <slug>',
     'ask to run `session-continue` with `<slug>`',
+    "Attended manual resume only: if slugs overlap, suggest replacing `<slug>` with the brief's exact `.md` path.",
+    "Don't print it. It selects the file but cannot verify its contents.",
     'Only for attended `continue: none` after a passing check, run `aidrian handoff prepare-command <brief>`',
     'On success show its optional `aidrian handoff prepare` command verbatim, never run it',
     'Have the Human verify and review privately',

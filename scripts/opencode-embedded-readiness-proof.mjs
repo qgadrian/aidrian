@@ -14,7 +14,7 @@ export function forward(target, key, replacement) {
   });
 }
 
-export async function trial(OpenCode, createEmbeddedPlugin, mode, deadline = 5000) {
+export async function trial(OpenCode, createEmbeddedPlugin, mode, deadline = 5000, probe) {
   const events = [], reads = [], idle = [];
   const location = { directory: process.cwd() };
   function matches(value, source) {
@@ -57,12 +57,16 @@ export async function trial(OpenCode, createEmbeddedPlugin, mode, deadline = 500
     if (!matches(ctx.location, 'observer')) return;
     await ctx.session.hook('http.request', event => {
       event.request.headers.set('x-proof-kind', event.kind);
-      if (event.kind === 'primary') events.push('primary');
+      if (event.kind === 'primary') {
+        events.push('primary');
+        probe?.primary(event);
+      }
     });
     await ctx.session.hook('experimental.idle', ({ sessionID }) => {
       idle.push(sessionID);
       if (idle.length === 2) done.resolve();
     });
+    if (probe) await probe.observe(ctx.session);
     events.push('observer');
     observed.resolve();
   }};
@@ -97,6 +101,7 @@ export async function trial(OpenCode, createEmbeddedPlugin, mode, deadline = 500
       return result;
     }
     if (mode !== 'positive') throw Error('Unexpected readiness in control');
+    if (probe) return await probe.run(host, root, result);
     events.push('prompt');
     await host.sessions.prompt({ sessionID: id, text: 'Run the probe' });
     const timeout = setTimeout(() => done.reject(Error('Missing second idle')), 15000);

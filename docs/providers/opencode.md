@@ -1642,6 +1642,15 @@ neither setup started within five seconds after session creation. The host close
 a prompt or provider request. These observations do not guarantee what triggers setup,
 establish readiness for other sessions or authorize unattended work.
 
+`nice -n 19 node scripts/opencode-root-correlation-proof.mjs` checked two parentless roots
+created before either submission in one disposable SDK 2.6.6 host and project. After bridge
+and observer registration, each sequential prompt matched its root and exact text at the
+prompt and context hooks. A unique test header linked each primary HTTP callback to its
+loopback user text, excluding title requests. Each stored user ID matched the prompt
+message ID and each root finished with successful idle. This checks correlation, not
+authorization or concurrent turns. Hook fields: `@opencode/plugin@2.6.6`
+`dist/promise/session.d.ts` lines 14–43 and 87–94.
+
 The published declarations describe the API, not setup timing: `@opencode/sdk@2.6.6`
 `dist/opencode.d.ts` lines 16–18 and 31 (`CreateOptions.plugins` and `create`), and
 `@opencode/plugin@2.6.6` `dist/promise/session.d.ts` lines 226, 233 and 236

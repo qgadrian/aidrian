@@ -16,6 +16,7 @@ import * as interactiveAlias from '../lib/rules/interactive-alias.mjs';
 import * as mergeReview from '../lib/rules/github/merge-review.mjs';
 import * as prBody from '../lib/rules/github/pr-body.mjs';
 import * as publicText from '../lib/rules/github/public-text.mjs';
+import * as staleBody from '../lib/rules/github/stale-body.mjs';
 import * as productFeedbackAnswer from '../lib/rules/product-feedback-answer.mjs';
 import * as productFeedbackPost from '../lib/rules/product-feedback-post.mjs';
 import * as readyChecks from '../lib/rules/github/ready-checks.mjs';
@@ -60,6 +61,8 @@ const RULES = [
   ['grep-exit-chain', grepExitChain],
   ['dependency-link', dependencyLink],
   ['interactive-alias', interactiveAlias],
+  // Before every rule that judges a post's text: another session's text is not one to correct.
+  ['stale-body', staleBody],
   ['attribution', attribution],
   // Before the pull request body rule, whose title deny quotes the title: a private word gets this rule's deny first.
   ['public-text', publicText],
